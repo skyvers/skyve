@@ -737,8 +737,10 @@ C2 adds threads, messages, members and the user directory.
   The same job purges notifications read more than the configured number of days ago.
   It is scheduled only where `jobScheduler` is on (one node of a cluster fires reminders). Each run fires at most 1,000
   reminders per customer (the rest go at the next run), so one customer cannot hold the job, and each reminder fires on
-  its own; one that fails is logged once and marked fired without a notification, so it is never retried and
-  cannot fill a later run. The job reaches the service's own internal operations, not `EXT.getCockpit()`, which
+  its own, and only while it is still unfired and due (a reminder the user moves in the meantime is left alone); one
+  that fails is logged once and marked fired without a notification, so it is never retried and cannot fill a later
+  run. After 3 failures in a row the customer's run stops and its remaining reminders wait for the next run, so a
+  fault that is not one reminder's (a schema or database problem) cannot mark them all fired. The job reaches the service's own internal operations, not `EXT.getCockpit()`, which
   carries only what applications and the servlet need. A user has at most 200 unfired reminders; creating another is
   refused with a message.
 
