@@ -427,6 +427,9 @@ public class ViewJSONManipulator extends ViewVisitor {
 		}
 		result.put("_title", title);
 
+		// the bean's business key, for the cockpit's context: escaped for HTML as every value of the response is
+		result.put("_bizKey", OWASP.escapeHtml(bean.getBizKey()));
+
 		// put the view changed/dirty flag in
 		Bean currentBean = webContextToReference.getNullableCurrentBean();
 		Boolean changed = (currentBean == null) ? Boolean.FALSE : Boolean.valueOf(currentBean.hasChanged());

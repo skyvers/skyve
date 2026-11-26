@@ -1206,8 +1206,9 @@ SKYVE.PF = function() {
 				else if (m.type == 'j') {
 					window[m.method](m.argument);
 				}
-				else if (m.type == 'c') {
-					// a cockpit item says only what changed, for the cockpit to fetch
+				else if ((m.type == 'c') && document.getElementById('skyveCockpitHost')) {
+					// a cockpit item says only what changed, for the cockpit to fetch, on a page that has the cockpit
+					// (its host, from the cockpit:panel composite, which only a user who can use the cockpit gets)
 					SKYVE.cockpit.changed(m);
 				}
 			}

@@ -351,6 +351,9 @@ public class FacesView extends HarnessView {
 	 * {@link org.skyve.util.OWASP#escapeJsString(String)}; or {@code null} when the page shows no record, as a list
 	 * does.
 	 *
+	 * <p>Complexity: the {@code cockpit:panel} composite renders it again with every ajax response, and each call
+	 * evaluates the bean's {@code getBizKey()}, whose expression can read the bean's associations.
+	 *
 	 * @return the context, or the script literal {@code null}
 	 */
 	public @Nonnull String getCockpitContext() {

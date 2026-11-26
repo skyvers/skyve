@@ -163,6 +163,29 @@ class HarnessViewTest {
 		assertFalse(mount.contains("O'Brien"), mount);
 	}
 
+	/**
+	 * A name with HTML's special characters is escaped for a script string only, not for HTML: the pages write the
+	 * literal with h:outputScript, unescaped, so the panel gets the name as it is ({@code CockpitTemplateStructureTest}
+	 * checks the pages, the browser check that SmartClient's mount has the exact name).
+	 */
+	@Test
+	void cockpitMountEscapesANameForAScriptNotForHtml() {
+		User user = mock(User.class);
+		when(user.getId()).thenReturn("user1");
+		when(user.getContactName()).thenReturn("A<B & C>");
+		Map<String, Object> sessionMap = new HashMap<>();
+		sessionMap.put(WebContext.USER_SESSION_ATTRIBUTE_NAME, user);
+		installContext(sessionMap, new HashMap<>());
+		HarnessView view = new HarnessView() {
+			private static final long serialVersionUID = 1L;
+		};
+
+		String mount = Objects.requireNonNull(view.getCockpitMount());
+
+		assertTrue(mount.endsWith("name:'" + OWASP.escapeJsString("A<B & C>") + "'}}"), mount);
+		assertFalse(mount.contains("&lt;") || mount.contains("&amp;"), mount);
+	}
+
 	@Test
 	void cockpitMountGivesANullNameForAUserWithNoContactName() {
 		User user = mock(User.class);

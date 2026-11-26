@@ -212,8 +212,8 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 
 	/**
 	 * The messages are i18n keys, answered in the user's language: here German, from a refusal before the user is
-	 * established (the CSRF check, a method), a refusal of a user without the cockpit, a call's own failure and a
-	 * validation failure.
+	 * established (the CSRF check, a method), a refusal of a user without the cockpit, a call's own failure, and
+	 * validation failures from the servlet and from DefaultCockpit.
 	 */
 	@Test
 	void aUserWhoseLanguageIsNotEnglishGetsTheMessagesTranslated() throws Exception {
@@ -226,12 +226,21 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 		Answer refused = new Request("GET", "/counts").as(carol).send();
 		Answer unknown = new Request("GET", "/nothing").as(alice).send();
 		Answer noDue = new Request("POST", "/reminders").as(alice).json("{\"text\":\"No due\"}").send();
+		Notification fired = commit(notification(alice, Kind.reminder, "Fired", minutesAgo(5), null));
+		Notification mention = commit(notification(alice, Kind.mention, "Mention", minutesAgo(5), null));
+		Answer past = new Request("POST", "/notifications/" + fired.getBizId() + "/remind").as(alice)
+							.json("{\"due\":\"" + iso(minutesAgo(1)) + "\"}").send();
+		Answer notAReminder = new Request("POST", "/notifications/" + mention.getBizId() + "/remind").as(alice)
+								.json("{\"due\":\"" + iso(minutesAgo(-60)) + "\"}").send();
 
 		assertEquals("Die Seite ist veraltet. Laden Sie sie neu und versuchen Sie es erneut.", json(wrongToken).get("error"));
 		assertEquals("Diesen Cockpit-Aufruf gibt es nicht.", json(put).get("error"));
 		assertEquals("Sie k\u00F6nnen das Cockpit nicht verwenden.", json(refused).get("error"));
 		assertEquals("Diesen Cockpit-Aufruf gibt es nicht.", json(unknown).get("error"));
 		assertEquals("Eine Erinnerung braucht einen F\u00E4lligkeitszeitpunkt.", json(noDue).get("error"));
+		// DefaultCockpit's own validation messages
+		assertEquals("Eine Erinnerung muss in der Zukunft f\u00E4llig sein.", json(past).get("error"));
+		assertEquals("Nur eine Erinnerung kann Sie erneut erinnern.", json(notAReminder).get("error"));
 	}
 
 	@Test
@@ -475,6 +484,11 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 
 		assertEquals(200, update.status, update.body);
 		assertEquals(Cockpit.MAX_UNFIRED_REMINDERS, items(new Request("GET", "/reminders").as(alice).send()).size());
+
+		// in the user's language
+		alice.setLanguageTag("de");
+		assertBadRequest(new Request("POST", "/reminders").as(alice).json("{\"due\":\"" + due + "\",\"text\":\"201st\"}").send(),
+							"Sie haben bereits 200 Erinnerungen. L\u00F6schen Sie eine, bevor Sie eine weitere hinzuf\u00FCgen.");
 	}
 
 	@Test

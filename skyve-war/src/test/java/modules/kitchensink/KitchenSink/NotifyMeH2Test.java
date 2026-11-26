@@ -28,14 +28,19 @@ import modules.admin.domain.Contact;
 import modules.admin.domain.AdminDocument;
 import modules.kitchensink.KitchenSink.actions.NotifyMe;
 import modules.kitchensink.domain.KitchenSink;
+import jakarta.inject.Inject;
 import util.AbstractH2TestTruncate;
 
 /**
  * The kitchen sink's Notify Me action, the cockpit SAIL tests' server-side push: it notifies the signed-in user, linking
  * to their contact when they have one.
  */
-class NotifyMeH2Test extends AbstractH2TestTruncate {
+@SuppressWarnings("java:S5786") // public so that Weld injects the action (docs/ai/test-patterns.md)
+public class NotifyMeH2Test extends AbstractH2TestTruncate {
 	private static final String COCKPIT_ROLE = "admin.BasicUser";
+
+	@Inject
+	private NotifyMe action;
 
 	private User superUser;
 	private Set<String> cockpitRoles;
@@ -67,7 +72,7 @@ class NotifyMeH2Test extends AbstractH2TestTruncate {
 		AbstractPersistence.get().setUser(user);
 		KitchenSink bean = KitchenSink.newInstance();
 
-		assertSame(bean, new NotifyMe().execute(bean, null).getBean());
+		assertSame(bean, action.execute(bean, null).getBean());
 		AbstractPersistence.get().setUser(superUser);
 
 		Notification notification = onlyNotificationOf(user);
@@ -82,7 +87,7 @@ class NotifyMeH2Test extends AbstractH2TestTruncate {
 		UserImpl user = cockpitUser(null);
 		AbstractPersistence.get().setUser(user);
 
-		new NotifyMe().execute(KitchenSink.newInstance(), null);
+		action.execute(KitchenSink.newInstance(), null);
 		AbstractPersistence.get().setUser(superUser);
 
 		Notification notification = onlyNotificationOf(user);
@@ -90,14 +95,41 @@ class NotifyMeH2Test extends AbstractH2TestTruncate {
 		assertNull(notification.getLinkBizId());
 	}
 
+	@Test
+	void notifiesWithoutALinkWhenTheUsersContactIsMissing() {
+		UserImpl user = cockpitUser(UUID.randomUUID().toString());
+		AbstractPersistence.get().setUser(user);
+
+		action.execute(KitchenSink.newInstance(), null);
+		AbstractPersistence.get().setUser(superUser);
+
+		assertNull(onlyNotificationOf(user).getLinkBizId());
+	}
+
+	@Test
+	void sendsNothingToAUserWithoutTheCockpit() {
+		UserImpl user = user(null);
+		AbstractPersistence.get().setUser(user);
+
+		action.execute(KitchenSink.newInstance(), null);
+		AbstractPersistence.get().setUser(superUser);
+
+		assertEquals(0, notificationsOf(user).size());
+	}
+
 	private UserImpl cockpitUser(String contactId) {
+		UserImpl result = user(contactId);
+		result.addRole((RoleImpl) Objects.requireNonNull(superUser.getCustomer().getModule(AppConstants.ADMIN_MODULE_NAME).getRole("BasicUser")));
+		return result;
+	}
+
+	private static UserImpl user(String contactId) {
 		UserImpl result = new UserImpl();
 		result.setCustomerName(CUSTOMER);
 		result.setName("alice");
 		result.setId(UUID.randomUUID().toString());
 		result.setContactId(contactId);
 		result.setContactName("alice Contact");
-		result.addRole((RoleImpl) Objects.requireNonNull(superUser.getCustomer().getModule(AppConstants.ADMIN_MODULE_NAME).getRole("BasicUser")));
 		return result;
 	}
 
@@ -105,10 +137,17 @@ class NotifyMeH2Test extends AbstractH2TestTruncate {
 	 * The recipient's one notification, read as the super user.
 	 */
 	private static Notification onlyNotificationOf(User recipient) {
-		List<Notification> result = CORE.getPersistence().newBizQL("select bean from {admin.Notification} as bean where bean.recipientUserId = :userId")
-																.putParameter("userId", recipient.getId())
-																.beanResults();
+		List<Notification> result = notificationsOf(recipient);
 		assertEquals(1, result.size());
 		return result.get(0);
+	}
+
+	/**
+	 * The recipient's notifications, read as the super user.
+	 */
+	private static List<Notification> notificationsOf(User recipient) {
+		return CORE.getPersistence().newBizQL("select bean from {admin.Notification} as bean where bean.recipientUserId = :userId")
+										.putParameter("userId", recipient.getId())
+										.beanResults();
 	}
 }

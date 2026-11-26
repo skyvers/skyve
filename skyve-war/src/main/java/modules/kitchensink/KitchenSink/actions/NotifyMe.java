@@ -23,8 +23,8 @@ public class NotifyMe implements ServerSideAction<KitchenSink> {
 	/**
 	 * Sends the notification, in a transaction of its own, then pushes it to the user's open pages.
 	 *
-	 * @param bean	The kitchen sink, unchanged.
-	 * @param webContext	The current web context.
+	 * @param bean	The kitchen sink, which the action leaves as it is.
+	 * @param webContext	Not used: the user notified is the thread's.
 	 * @return	The kitchen sink.
 	 */
 	@Override

@@ -14,5 +14,5 @@
 	<h:outputStylesheet name="editorial/assets/css/themes/dark.css?v=#{bean.webResourceFileVersion}" library="skyve" media="(prefers-color-scheme: dark)" rendered="#{not _skyveTheme.forcedDark and not _skyveTheme.smartClient}" />
 	<link type="text/css" rel="stylesheet" href="pages/css/admin.css?v=#{bean.webResourceFileVersion}" />
 	<script type="text/javascript" src="skyve/prime/skyve-min.js?v=#{bean.webResourceFileVersion}"></script><c:if test="#{bean.sailRecording}"><script type="text/javascript" src="skyve/sail/recorder-pf-min.js?v=#{bean.webResourceFileVersion}"></script></c:if>
-	<ui:fragment rendered="#{not iframe and bean.canUseCockpit}"><link type="text/css" rel="stylesheet" href="skyve/vue/cockpit.css?v=#{bean.webResourceFileVersion}" /><script type="module" src="skyve/vue/cockpit.js?v=#{bean.webResourceFileVersion}"></script></ui:fragment>
+	<ui:fragment rendered="#{not iframe and showCockpit}"><link type="text/css" rel="stylesheet" href="skyve/vue/cockpit.css?v=#{bean.webResourceFileVersion}" /><script type="module" src="skyve/vue/cockpit.js?v=#{bean.webResourceFileVersion}"></script></ui:fragment>
 </ui:composition>

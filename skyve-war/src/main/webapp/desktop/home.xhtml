@@ -39,6 +39,7 @@
 				<link type="text/css" rel="stylesheet" href="skyve/editorial/assets/fonts/montserrat/montserrat.css?v=#{desktop.webResourceFileVersion}" />
 				<link type="text/css" rel="stylesheet" href="skyve/vue/cockpit.css?v=#{desktop.webResourceFileVersion}" />
 				<script type="module" src="skyve/vue/cockpit.js?v=#{desktop.webResourceFileVersion}"></script>
+				<!-- here, not in basic.css, which a customer's own stylesheet replaces -->
 				<style type="text/css">
 					.skyveCockpitButton {
 						align-items: center;
@@ -105,7 +106,8 @@
 			<h:outputText value="#{desktop.localeScript}" escape="false" />
 			<script type="text/javascript" src="skyve/desktop/skyve-min.js?v=#{desktop.webResourceFileVersion}"></script><c:if test="#{desktop.sailRecording}"><script type="text/javascript" src="skyve/sail/recorder-sc-min.js?v=#{desktop.webResourceFileVersion}"></script></c:if>
 			<c:if test="#{desktop.canUseCockpit}">
-				<script type="text/javascript">isc.BizUtil.cockpitMount=#{desktop.cockpitMount};</script>
+				<!-- h:outputScript, not a script element: Facelets writes #{} in a script element's text HTML-escaped -->
+				<h:outputScript>isc.BizUtil.cockpitMount=#{desktop.cockpitMount};</h:outputScript>
 			</c:if>
 			<c:if test="#{desktop.mapType eq 'gmap'}">
 				<script type="text/javascript" src="skyve/desktop/skyve-gmap-min.js?v=#{desktop.webResourceFileVersion}"></script>

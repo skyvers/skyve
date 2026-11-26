@@ -87,6 +87,7 @@ import org.skyve.metadata.view.View;
 import org.skyve.metadata.view.View.ViewType;
 import org.skyve.report.ReportFormat;
 import org.skyve.util.JSON;
+import org.skyve.util.OWASP;
 import org.skyve.util.Util;
 
 import modules.test.AbstractSkyveTest;
@@ -337,6 +338,29 @@ class ViewJSONManipulatorTest extends AbstractSkyveTest {
 		assertFalse(values.containsKey("not" + flaggedIdentifier));
 		assertEquals(Boolean.FALSE, values.get(notTextedIdentifier));
 		assertFalse(values.containsKey(BindUtil.conditionIdentifier(texted)));
+	}
+
+	/**
+	 * The edit response carries the bean's business key as _bizKey, for the cockpit's context, escaped for HTML as
+	 * the response's other values are, so a hostile key arrives inert.
+	 */
+	@Test
+	void theResponseCarriesTheBusinessKeyEscaped() throws Exception {
+		String hostile = "O'Brien \"</script><img src=x onerror=alert(1)> & \\";
+		AllAttributesPersistent bean = Util.constructRandomInstance(u, m, aapd, 0);
+		bean.setText(hostile);
+		ViewJSONManipulator vjm = new ViewJSONManipulator(u, m, aapd, createView(), TEST_UXUI, bean, 0, 0, false);
+		vjm.visit();
+		AbstractWebContext ctx = mockWebContext();
+		ctx.setCurrentBean(bean);
+
+		String json = vjm.toJSON(ctx, null);
+		@SuppressWarnings("unchecked")
+		Map<String, Object> values = (Map<String, Object>) java.util.Objects.requireNonNull(JSON.unmarshall(json));
+
+		assertEquals(OWASP.escapeHtml(hostile), values.get("_bizKey"));
+		assertFalse(json.contains("<img"), json);
+		assertFalse(json.contains("</script>"), json);
 	}
 
 	@Test

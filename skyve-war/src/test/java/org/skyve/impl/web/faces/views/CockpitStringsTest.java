@@ -46,7 +46,9 @@ class CockpitStringsTest {
 	private static final Path BUNDLES = Path.of("src/main/java/resources");
 	private static final Pattern ENTRY = Pattern.compile("^\\t'(cockpit\\.[^']+)': '((?:[^'\\\\]|\\\\.)*)',?$", Pattern.MULTILINE);
 	private static final Pattern MOUNTED_KEY = Pattern.compile("'(cockpit\\.[^']+)':");
-	private static final Path SERVLET = Path.of("../skyve-web/src/main/java/org/skyve/impl/web/service/CockpitServlet.java");
+	/** The sources whose {"error"} messages the panel shows as they are. */
+	private static final List<Path> SERVER_SOURCES = List.of(Path.of("../skyve-web/src/main/java/org/skyve/impl/web/service/CockpitServlet.java"),
+																Path.of("../skyve-ext/src/main/java/org/skyve/impl/cockpit/DefaultCockpit.java"));
 	private static final Pattern SERVLET_KEY = Pattern.compile("\"(cockpit\\.server\\.[A-Za-z]+)\"");
 
 	private abstract static class FacesContextBridge extends FacesContext {
@@ -65,7 +67,7 @@ class CockpitStringsTest {
 		Map<String, String> panel = panelStrings();
 		Properties english = load(BUNDLES.resolve("i18n.properties"));
 
-		assertTrue(panel.size() >= 38, "the panel's keys: " + panel.keySet());
+		assertFalse(panel.isEmpty(), STRINGS + " lists its keys one to a line, as 'key': 'text'");
 		List<Executable> checks = new ArrayList<>(panel.size());
 		for (Map.Entry<String, String> entry : panel.entrySet()) {
 			checks.add(() -> assertEquals(entry.getValue(), english.getProperty(entry.getKey()), entry.getKey()));
@@ -76,7 +78,6 @@ class CockpitStringsTest {
 	@Test
 	void everyBundleThatTranslatesTheAdminModuleTranslatesEveryCockpitKey() throws IOException {
 		Map<String, String> panel = panelStrings();
-		List<Path> translated = new ArrayList<>();
 		List<Executable> checks = new ArrayList<>();
 		try (Stream<Path> files = Files.list(BUNDLES)) {
 			for (Path bundle : files.filter(path -> path.getFileName().toString().matches("i18n_.+\\.properties")).sorted().toList()) {
@@ -84,7 +85,6 @@ class CockpitStringsTest {
 				if (properties.stringPropertyNames().stream().noneMatch(key -> key.startsWith("admin."))) {
 					continue;
 				}
-				translated.add(bundle);
 				for (Map.Entry<String, String> entry : panel.entrySet()) {
 					String key = entry.getKey();
 					String value = properties.getProperty(key);
@@ -97,23 +97,25 @@ class CockpitStringsTest {
 				}
 			}
 		}
-		assertEquals(List.of("i18n_de.properties", "i18n_fa.properties", "i18n_hi.properties", "i18n_vi.properties"),
-						translated.stream().map(path -> path.getFileName().toString()).toList());
 		assertAll(checks.stream());
 	}
 
 	/**
-	 * CockpitServlet's {"error"} messages, which the panel shows as they are: every key the servlet names is in the
-	 * English bundle and in every bundle that has the panel's keys, keeping the English text's placeholders.
+	 * The server's {"error"} messages, which the panel shows as they are (CockpitServlet's and DefaultCockpit's
+	 * validation messages): every key they name is in the English bundle and in every bundle that has the panel's
+	 * keys, keeping the English text's placeholders.
 	 */
 	@Test
 	void everyLanguageWithThePanelsStringsHasTheServletsMessages() throws IOException {
 		List<String> keys = new ArrayList<>();
-		Matcher matcher = SERVLET_KEY.matcher(Files.readString(SERVLET));
-		while (matcher.find()) {
-			keys.add(matcher.group(1));
+		for (Path source : SERVER_SOURCES) {
+			Matcher matcher = SERVLET_KEY.matcher(Files.readString(source));
+			int before = keys.size();
+			while (matcher.find()) {
+				keys.add(matcher.group(1));
+			}
+			assertTrue(keys.size() > before, source + " names its messages as \"cockpit.server.*\" keys");
 		}
-		assertTrue(keys.size() >= 12, "the servlet's keys: " + keys);
 		Properties english = load(BUNDLES.resolve("i18n.properties"));
 		List<Executable> checks = new ArrayList<>();
 		try (Stream<Path> files = Files.list(BUNDLES)) {

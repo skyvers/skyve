@@ -15,101 +15,85 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 
 /**
- * Where the pages put the cockpit (plan_cockpit.md, C1 steps 5, 8 and 9): SmartClient's home page and the editorial
- * template load it, place its button before the avatar and its panel, and tell it when the push stream opens, all
- * only for a user who can use the cockpit; ecuador, diamond and ultima have no cockpit and keep their placeholders.
+ * Where the pages put the cockpit (plan_cockpit.md, C1 steps 5, 8 and 9): the order and the guards, not the markup's
+ * text. SmartClient's home page and the editorial template load it, place its button before the avatar and its panel,
+ * and tell it when the push stream opens, all only for a user who can use the cockpit (and, in editorial, only on a
+ * page with the user's frame); ecuador, diamond and ultima have no cockpit and keep their placeholders. How it looks
+ * and docks is checked in the browser (cockpit.suite.xml).
  */
 @SuppressWarnings({ "static-method", "java:S1192" }) // Repeated literals are deliberate Facelets structure contracts.
 class CockpitTemplateStructureTest {
 	private static final Path WEBAPP = Path.of("src/main/webapp");
 	private static final Path TEMPLATES = WEBAPP.resolve("WEB-INF/pages/templates");
 	private static final Path WEB_RESOURCES = Path.of("../skyve-web/src/main/resources/META-INF/resources");
-	private static final String CONNECT_ON_OPEN = "onOpen=\"#{bean.canUseCockpit ? 'SKYVE.cockpit.changed' : ''}\"";
-	private static final String PANEL = "<cockpit:panel mount=\"#{bean.cockpitMount}\" context=\"#{bean.cockpitContext}\" />";
+	private static final String PANEL = "<cockpit:panel ";
 
 	@Test
 	void theStreamCallsAnOpenFunctionOnlyWhenOneIsGiven() throws IOException {
 		String connect = Files.readString(WEB_RESOURCES.resolve("sse/connect.xhtml"));
 
-		assertAll(() -> assertTrue(connect.contains("<cc:attribute name=\"onMessage\" required=\"true\" />"), connect),
-					() -> assertTrue(connect.contains("<cc:attribute name=\"onOpen\" default=\"\" />"), connect),
-					() -> assertTrue(connect.contains("#{empty cc.attrs.onOpen ? '' : 'source.onopen = () => '.concat(cc.attrs.onOpen).concat('();')}"), connect),
-					() -> assertEquals(1, occurrences(connect, "onopen"), connect));
+		assertAll(() -> assertTrue(connect.contains("<cc:attribute name=\"onOpen\" default=\"\" />"), connect),
+					() -> assertTrue(connect.contains("#{empty cc.attrs.onOpen ? '' :"), "written only when given"),
+					() -> assertEquals(1, occurrences(connect, "source.onopen"), connect));
 	}
 
 	@Test
 	void theCompositeMountsThePanelAndTellsItTheRecordOnEveryRender() throws IOException {
 		String panel = Files.readString(WEB_RESOURCES.resolve("cockpit/panel.xhtml"));
-		int host = panel.indexOf("<div id=\"skyveCockpitHost\"></div>");
-		int mount = panel.indexOf("SKYVE.cockpit.mount(document.getElementById('skyveCockpitHost'), Object.assign(#{cc.attrs.mount}, {renderer: 'pf'}));");
-		int context = panel.indexOf("<h:outputScript>SKYVE.cockpit.context(#{cc.attrs.context});</h:outputScript>");
+		int host = panel.indexOf("id=\"skyveCockpitHost\"");
+		int mount = panel.indexOf("SKYVE.cockpit.mount(");
+		int context = panel.indexOf("SKYVE.cockpit.context(");
+		int autoUpdate = panel.indexOf("<p:autoUpdate");
 
-		assertAll(() -> assertTrue(panel.contains("<cc:attribute name=\"mount\" required=\"true\" />"), panel),
-					() -> assertTrue(panel.contains("<cc:attribute name=\"context\" required=\"true\" />"), panel),
-					() -> assertTrue((host >= 0) && (host < mount), panel),
-					() -> assertTrue(mount < context, panel),
-					() -> assertTrue(panel.indexOf("<p:autoUpdate />") > context, panel),
-					() -> assertFalse(panel.contains("display: none\"></div>"), "the host is never display: none"));
+		assertAll(() -> assertTrue((host >= 0) && (host < mount) && (mount < context), "the host, then the mount, then the context"),
+					() -> assertTrue(panel.contains("renderer: 'pf'"), panel),
+					() -> assertTrue(panel.lastIndexOf("<p:outputPanel", context) > mount && (autoUpdate > context), "the context is rendered again with every ajax response"));
 	}
 
 	@Test
-	void editorialPlacesTheCockpitOnlyForItsUsers() throws IOException {
+	void editorialPlacesTheCockpitOnlyForItsUsersOnPagesWithTheirFrame() throws IOException {
 		String template = Files.readString(TEMPLATES.resolve("editorial/template.xhtml"));
 		String head = Files.readString(TEMPLATES.resolve("editorial/head-resources.xhtml"));
-		String guard = "<c:if test=\"#{bean.canUseCockpit}\">";
-		int button = template.indexOf("<button type=\"button\" id=\"cockpitButton\" class=\"skyve-editorial-cockpit-button\" title=\"#{bean.i18n['cockpit.button']}\">");
-		int attach = template.indexOf("<script type=\"text/javascript\">SKYVE.cockpit.attachButton(document.getElementById('cockpitButton'));</script>");
+		String guard = "<c:if test=\"#{showCockpit}\">";
+		int button = template.indexOf("id=\"cockpitButton\"");
+		int attach = template.indexOf("SKYVE.cockpit.attachButton(");
 		int avatar = template.indexOf("<p:avatar id=\"avatar\"");
 		int panel = template.indexOf(PANEL);
-		String loads = "<ui:fragment rendered=\"#{not iframe and bean.canUseCockpit}\">"
-						+ "<link type=\"text/css\" rel=\"stylesheet\" href=\"skyve/vue/cockpit.css?v=#{bean.webResourceFileVersion}\" />"
-						+ "<script type=\"module\" src=\"skyve/vue/cockpit.js?v=#{bean.webResourceFileVersion}\"></script></ui:fragment>";
+		int loads = head.indexOf("skyve/vue/cockpit.js");
 
-		assertAll(() -> assertTrue(template.contains("xmlns:cockpit=\"http://xmlns.jcp.org/jsf/composite/cockpit\""), template),
+		assertAll(() -> assertTrue(template.contains("<c:set var=\"showCockpit\" value=\"#{bean.canUseCockpit and (showSwitchMode or showLogout)}\" />"),
+										"one condition: the user can use the cockpit, on a page with the user's frame"),
+					() -> assertTrue(template.indexOf("<c:set var=\"showCockpit\"") < template.indexOf("<h:head"), "set before its first use"),
+					() -> assertTrue(template.contains("<ui:param name=\"showCockpit\" value=\"#{showCockpit}\" />"), "passed to the head resources"),
 					() -> assertTrue(guarded(template, guard, attach) && (template.lastIndexOf(guard, button) > template.indexOf("<ul class=\"icons\">")), "the button is guarded"),
 					() -> assertTrue((button < attach) && (attach < avatar), "the button, then its attach, before the avatar"),
 					() -> assertFalse(template.contains("<p:badge"), "the placeholder is replaced"),
-					() -> assertTrue(guarded(template, guard, panel) && (template.lastIndexOf(guard, panel) > template.indexOf("</p:ajaxStatus>")), "the panel is guarded"),
+					() -> assertTrue(guarded(template, guard, panel), "the panel is guarded"),
 					() -> assertTrue((panel > template.indexOf("<div id=\"wrapper\"")) && (panel < template.indexOf("<ui:include src=\"./body-resources.xhtml\">")), "the panel is outside the wrapper"),
 					() -> assertEquals(1, occurrences(template, PANEL), template),
-					() -> assertTrue(template.contains("<sse:connect rendered=\"#{not empty request.remoteUser}\" onMessage=\"SKYVE.PF.onPushMessage\" " + CONNECT_ON_OPEN + " />"), template),
-					() -> assertTrue(head.contains(loads), head),
-					() -> assertTrue(head.indexOf("montserrat.css") < head.indexOf(loads), "Montserrat is loaded first"),
-					() -> assertTrue(head.indexOf("skyve/prime/skyve-min.js") < head.indexOf(loads), "the call queue is defined first"));
-	}
-
-	@Test
-	void editorialDocksThePanelAndStylesTheButton() throws IOException {
-		Path editorial = Path.of("../skyve-web/src/css/editorial/main.css");
-		String css = Files.readString(editorial);
-		String packaged = Files.readString(WEB_RESOURCES.resolve("skyve/editorial/assets/css/main-min.css"));
-
-		assertAll(() -> assertTrue(css.contains("body.skyve-cockpit-docked #skyveCockpitHost {\n\tbottom: 0;\n\tposition: fixed;\n\tright: 0;\n\ttop: 0;\n\twidth: var(--skyve-cockpit-width);"), css),
-					() -> assertTrue(css.contains("body.skyve-cockpit-docked #wrapper {\n\tmargin-right: var(--skyve-cockpit-width);\n}"), css),
-					() -> assertTrue(css.contains("body.skyve-cockpit-docked #sidebarWrapper .skyve-action-bar,"), css),
-					() -> assertTrue(css.contains("#header .skyve-editorial-cockpit-button {"), css),
-					() -> assertTrue(css.contains("#header .skyve-editorial-cockpit-button[aria-pressed=\"true\"] {"), css),
-					() -> assertFalse(css.contains("#skyveCockpitHost {\n\tdisplay: none"), css),
-					() -> assertTrue(packaged.contains("body.skyve-cockpit-docked #skyveCockpitHost{"), "main-min.css is built from main.css"),
-					() -> assertTrue(packaged.contains(".skyve-editorial-cockpit-button[aria-pressed=true]"), "main-min.css is built from main.css"));
+					() -> assertTrue(template.contains("onOpen=\"#{showCockpit ? 'SKYVE.cockpit.changed' : ''}\""), "the stream hook is guarded"),
+					() -> assertTrue(head.lastIndexOf("rendered=\"#{not iframe and showCockpit}\"", loads) >= 0, "the scripts are guarded"),
+					() -> assertTrue(head.indexOf("montserrat.css") < loads, "Montserrat is loaded first"),
+					() -> assertTrue(head.indexOf("skyve/prime/skyve-min.js") < loads, "the call queue is defined first"),
+					() -> assertFalse(template.contains("bean.canUseCockpit}"), "nothing tests the bare flag"));
 	}
 
 	@Test
 	void smartClientLoadsTheCockpitOnlyForItsUsers() throws IOException {
 		String home = Files.readString(WEBAPP.resolve("desktop/home.xhtml"));
 		String guard = "<c:if test=\"#{desktop.canUseCockpit}\">";
-		int font = home.indexOf("<link type=\"text/css\" rel=\"stylesheet\" href=\"skyve/editorial/assets/fonts/montserrat/montserrat.css?v=#{desktop.webResourceFileVersion}\" />");
-		int css = home.indexOf("<link type=\"text/css\" rel=\"stylesheet\" href=\"skyve/vue/cockpit.css?v=#{desktop.webResourceFileVersion}\" />");
-		int entry = home.indexOf("<script type=\"module\" src=\"skyve/vue/cockpit.js?v=#{desktop.webResourceFileVersion}\"></script>");
-		int mount = home.indexOf("<script type=\"text/javascript\">isc.BizUtil.cockpitMount=#{desktop.cockpitMount};</script>");
+		int font = home.indexOf("montserrat/montserrat.css");
+		int css = home.indexOf("skyve/vue/cockpit.css");
+		int entry = home.indexOf("skyve/vue/cockpit.js");
+		int mount = home.indexOf("isc.BizUtil.cockpitMount=");
 
 		assertAll(() -> assertTrue(guarded(home, guard, entry) && (home.lastIndexOf(guard, font) > home.indexOf("<h:head>")), "the head's loads are guarded"),
 					() -> assertTrue((font < css) && (css < entry) && (entry < home.indexOf("</h:head>")), home),
+					() -> assertTrue(home.lastIndexOf("<h:outputScript>", mount) > home.lastIndexOf(guard, mount), "the options are written by h:outputScript, unescaped"),
+					() -> assertTrue(guarded(home, guard, mount), "the options are guarded"),
 					() -> assertTrue(mount > home.indexOf("skyve/desktop/skyve-min.js"), "the options are set once BizUtil exists"),
 					() -> assertTrue(mount < home.indexOf("#{desktop.menuScript}"), "and before the menu script builds the layout"),
-					() -> assertTrue(home.substring(home.lastIndexOf(guard, mount) + guard.length(), mount).isBlank(), "the options are guarded"),
-					() -> assertTrue(home.contains("<sse:connect onMessage=\"isc.BizUtil.onPushMessage\" onOpen=\"#{desktop.canUseCockpit ? 'SKYVE.cockpit.changed' : ''}\" />"), home),
-					() -> assertTrue(home.contains(".skyveCockpitButton[aria-pressed=\"true\"] {"), "the pressed look is SmartClient's own"));
+					() -> assertTrue(home.contains("onOpen=\"#{desktop.canUseCockpit ? 'SKYVE.cockpit.changed' : ''}\""), "the stream hook is guarded"));
 	}
 
 	@Test

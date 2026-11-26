@@ -767,9 +767,6 @@ class FacesViewTest {
 		assertFalse(url.contains("_h=64"));
 	}
 
-	@SuppressWarnings({ "java:S112", "java:S3011" }) // Reflection configures private compatibility state without a JSF container.
-	// ----- getCockpitContext -----
-
 	@Test
 	void cockpitContextIsNullOnAPageWithNoRecord() throws Exception {
 		FacesView view = new FacesView();
@@ -816,6 +813,7 @@ class FacesViewTest {
 		assertTrue(view.getCockpitContext().contains(",bizKey:null,webId:'web123'}"));
 	}
 
+	@SuppressWarnings({ "java:S112", "java:S3011" }) // Reflection configures private compatibility state without a JSF container.
 	private static void setPrivateField(FacesView view, String fieldName, Object value) throws Exception {
 		Field field = FacesView.class.getDeclaredField(fieldName);
 		field.setAccessible(true);

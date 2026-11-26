@@ -12,6 +12,9 @@
 		lang="#{bean.languageTag}" xml:lang="#{bean.languageTag}"
 		dir="#{bean.dir}">
 	<f:view contentType="text/html" encoding="UTF-8">
+		<!-- The cockpit (its scripts, button, panel and stream hook) is on a page with the user's frame (the avatar),
+			for a user who can use it; public pages (public, self registration, unsubscribe) have no such frame -->
+		<c:set var="showCockpit" value="#{bean.canUseCockpit and (showSwitchMode or showLogout)}" />
 		<h:head id="head">
 	        <f:facet name="first">
 	            <meta http-equiv="X-UA-Compatible" content="IE=EDGE" />
@@ -29,6 +32,7 @@
 			<ui:include src="./head-resources.xhtml">
 				<ui:param name="bean" value="#{bean}" />
 				<ui:param name="iframe" value="false" />
+				<ui:param name="showCockpit" value="#{showCockpit}" />
 			</ui:include>
 			<script type="text/javascript">
 				<!-- PF8 doesnt work with touch on - a.swipe is not a function when registering swipeLeft and swipeRight -->
@@ -65,7 +69,7 @@
 							</p:outputPanel>
 							<c:if test="#{showSwitchMode or showLogout}">
 								<ul class="icons">
-									<c:if test="#{bean.canUseCockpit}">
+									<c:if test="#{showCockpit}">
 										<li>
 											<!-- The cockpit's button: the cockpit keeps its badge, label and pressed state (aria-pressed) -->
 											<button type="button" id="cockpitButton" class="skyve-editorial-cockpit-button" title="#{bean.i18n['cockpit.button']}">
@@ -123,7 +127,7 @@
 							</p:growl>
 
 							<!-- Do not establish an SSE EventSource for a public user (user in session but no principal established) -->
-							<sse:connect rendered="#{not empty request.remoteUser}" onMessage="SKYVE.PF.onPushMessage" onOpen="#{bean.canUseCockpit ? 'SKYVE.cockpit.changed' : ''}" />
+							<sse:connect rendered="#{not empty request.remoteUser}" onMessage="SKYVE.PF.onPushMessage" onOpen="#{showCockpit ? 'SKYVE.cockpit.changed' : ''}" />
 
 							<!-- Need separate growl for push coz autoUpdated growl wont respond through javascript -->
 							<p:growl id="pushGrowl" widgetVar="pushGrowl" for="push" escape="false" />
@@ -187,7 +191,7 @@
 				</f:facet>
 			</p:ajaxStatus>
 
-			<c:if test="#{bean.canUseCockpit}">
+			<c:if test="#{showCockpit}">
 				<!-- The cockpit's panel, docked by body.skyve-cockpit-docked in main.css -->
 				<cockpit:panel mount="#{bean.cockpitMount}" context="#{bean.cockpitContext}" />
 			</c:if>

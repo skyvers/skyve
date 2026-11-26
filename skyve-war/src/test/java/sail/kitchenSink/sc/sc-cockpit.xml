@@ -20,8 +20,10 @@
 			<executeAsync><![CDATA[
 				localStorage.removeItem('skyve.cockpit.open');
 				const counts = await fetch('cockpit/counts');
+				if (! counts.ok) throw new Error(`GET cockpit/counts answered ${counts.status}`);
 				const token = counts.headers.get('X-CSRF-TOKEN');
-				await fetch('cockpit/notifications/read', {method: 'POST', headers: {'Content-Type': 'application/json', 'X-CSRF-TOKEN': token}, body: '{}'});
+				const read = await fetch('cockpit/notifications/read', {method: 'POST', headers: {'Content-Type': 'application/json', 'X-CSRF-TOKEN': token}, body: '{}'});
+				if (! read.ok) throw new Error(`POST cockpit/notifications/read answered ${read.status}`);
 			]]></executeAsync>
 		</method>
 	</interaction>
@@ -61,12 +63,20 @@
 				return document.querySelector('#skyve-cockpit .skyve-cockpit-notification.skyve-cockpit-unread') !== null;
 			]]></waitFor>
 			<comment>Docked on the right of the desktop, inside its 10 pixel padding</comment>
-			<testScript message="The panel is docked, the page made room for it and the button shows as pressed"><![CDATA[
+			<testScript message="The panel is docked on the right and the button shows as pressed"><![CDATA[
 				const panel = document.getElementById('skyve-cockpit').getBoundingClientRect();
 				const button = [...document.querySelectorAll('.skyveCockpitButton')].find((b) => b.offsetParent !== null);
 				return document.body.classList.contains('skyve-cockpit-docked') && (Math.round(window.innerWidth - panel.right) === 10) &&
-						(panel.width >= 320) && (panel.height > 500) && (button.getAttribute('aria-pressed') === 'true') &&
-						document.getElementById('skyveCockpitHost').getBoundingClientRect().width === panel.width;
+						(panel.width >= 320) && (panel.height > 500) && (button.getAttribute('aria-pressed') === 'true');
+			]]></testScript>
+			<comment>The details panel ends where the panel starts</comment>
+			<comment>SmartClient lays the desktop out again after the column widens, in a reflow of its own</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return isc.Canvas.getById('details').getPageRight() <= Math.round(document.getElementById('skyve-cockpit').getBoundingClientRect().left);
+			]]></waitFor>
+			<testScript message="The page made room for the panel"><![CDATA[
+				const panel = document.getElementById('skyve-cockpit').getBoundingClientRect();
+				return isc.Canvas.getById('details').getPageRight() <= Math.round(panel.left);
 			]]></testScript>
 		</method>
 	</interaction>
@@ -87,8 +97,7 @@
 		<description>Marks the notification read from the panel and checks the badge clears, then closes the panel.</description>
 		<method>
 			<execute><![CDATA[
-				const row = document.querySelector('#skyve-cockpit .skyve-cockpit-notification.skyve-cockpit-unread');
-				[...row.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Mark read' || b.getAttribute('aria-label') === 'Mark read' || b.title === 'Mark read').click();
+				document.querySelector('#skyve-cockpit .skyve-cockpit-unread button[aria-label="Mark read"]').click();
 			]]></execute>
 			<comment>The mark read is posted, and the cockpit fetches the counts</comment>
 			<waitFor timeoutMillis="20000"><![CDATA[

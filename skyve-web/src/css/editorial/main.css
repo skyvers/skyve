@@ -4305,6 +4305,7 @@ body.skyve-cockpit-docked #wrapper {
 	margin-right: var(--skyve-cockpit-width);
 }
 
+/* the #sidebarWrapper pair outranks the narrow and wide layouts' own #sidebarWrapper rules that set right: 0 */
 body.skyve-cockpit-docked #header,
 body.skyve-cockpit-docked .skyve-action-bar,
 body.skyve-cockpit-docked .action-bar,

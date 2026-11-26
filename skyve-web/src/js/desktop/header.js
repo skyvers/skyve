@@ -104,6 +104,7 @@ isc.BizHeader.addMethods({
 		// The cockpit's button, before the avatar (styled in home.xhtml): the cockpit keeps its badge, label and pressed
 		// state (aria-pressed). It is attached each time the flow draws it, as a redraw replaces the button.
 		if (isc.BizUtil.canUseCockpit) {
+			const attach = (flow) => SKYVE.cockpit.attachButton(flow.getHandle().querySelector(".skyveCockpitButton"));
 			this.addMember(
 				isc.HTMLFlow.create({
 					width: 50,
@@ -113,12 +114,12 @@ isc.BizHeader.addMethods({
 						</button>`,
 					draw() {
 						this.Super("draw", arguments);
-						SKYVE.cockpit.attachButton(this.getHandle().querySelector(".skyveCockpitButton"));
+						attach(this);
 						return this;
 					},
 					redraw() {
 						this.Super("redraw", arguments);
-						SKYVE.cockpit.attachButton(this.getHandle().querySelector(".skyveCockpitButton"));
+						attach(this);
 						return this;
 					},
 				}),
