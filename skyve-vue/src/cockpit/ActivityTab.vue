@@ -51,10 +51,17 @@ function overdue(reminder) {
 }
 
 /**
+ * The separator between parts of a line, with its spaces (strings hold none, as .properties loading would drop them).
+ */
+function separator() {
+	return ` ${t('cockpit.separator')} `;
+}
+
+/**
  * A notification's second line: its text, and who it is from.
  */
 function detail(notification) {
-	return [notification.text, notification.from?.name].filter(Boolean).join(` ${t('cockpit.separator')} `);
+	return [notification.text, notification.from?.name].filter(Boolean).join(separator());
 }
 
 /**
@@ -211,7 +218,7 @@ function keyList(event) {
 						<span class="skyve-cockpit-row-detail">
 							<time :datetime="reminder.fired ?? reminder.due">{{ reminderWhen(reminder) }}</time>
 							<template v-if="reminder.about">
-								{{ ` ${t('cockpit.separator')} ` }}<a class="skyve-cockpit-record" :href="recordUrl(reminder.about)" @click="openAbout($event, reminder.about)">{{ reminder.about.bizKey || t('cockpit.record') }}</a>
+								{{ separator() }}<a class="skyve-cockpit-record" :href="recordUrl(reminder.about)" @click="openAbout($event, reminder.about)">{{ reminder.about.bizKey || t('cockpit.record') }}</a>
 							</template>
 						</span>
 					</span>

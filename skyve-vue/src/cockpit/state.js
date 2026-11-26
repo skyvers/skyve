@@ -56,7 +56,11 @@ export const state = reactive({
 	context: null,
 	/** i18n key to text, from mount(). */
 	strings: {},
-	/** The message of the last failed call, shown in the panel until dismissed, or null. */
+	/**
+	 * The message of the last failed call, or null. A failed user action's message stays until the user dismisses it or
+	 * acts again; a background fetch's clears on a later successful fetch; opening the panel clears either (see
+	 * attempt() in activity.js).
+	 */
 	error: null
 });
 

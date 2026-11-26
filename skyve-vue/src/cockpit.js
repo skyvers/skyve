@@ -12,8 +12,9 @@
  * - changed(item): a push item {type: "c", what, thread} changed something, or with no item the push stream has just
  *   (re)opened. Always fetches the counts. With no item or what "activity", also fetches the Activity tab's lists
  *   when they are on screen; "messages" and "inbox" fetch the counts only (C2 adds an open thread's messages).
- * - open(), close(): open or close the panel, remembered in localStorage. Before mount() they set the state that the
- *   mounted panel shows, whatever order a replayed queue holds them in.
+ * - open(), close(): open or close the panel, remembered in localStorage. The open state the last page stored is
+ *   restored on mount on a wide window only (a sheet over every page as it loads would hide it). Before mount() they
+ *   set the state that the mounted panel shows, whatever order a replayed queue holds them in.
  *
  * What hosts observe:
  * - While the panel is open and docked (a window 960 pixels wide or more): the class skyve-cockpit-docked on body and

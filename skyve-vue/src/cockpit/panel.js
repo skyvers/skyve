@@ -26,13 +26,7 @@ function onShortcut(event) {
 	}
 }
 
-/**
- * Toggles the panel on a click of a host button. One function for every button, so that attaching a button again
- * (after it was forgotten for leaving the document) does not add a second listener.
- */
-function onButtonClick() {
-	togglePanel();
-}
+
 
 /**
  * Mounts the panel into the element the host placed for it, and fetches the counts. On the first mount it also
@@ -133,7 +127,8 @@ export function attachButton(button) {
 		return;
 	}
 	button.setAttribute('aria-keyshortcuts', 'Control+.');
-	button.addEventListener('click', onButtonClick);
+	// one function for every button, so attaching a button again does not add a second listener
+	button.addEventListener('click', togglePanel);
 	buttons.add(button);
 	updateButton(button, buttonState());
 }

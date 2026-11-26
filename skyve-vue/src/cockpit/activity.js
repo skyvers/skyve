@@ -28,31 +28,46 @@ export const activity = reactive({
 let sequence = 0;
 /** The sequence number when the error shown was set. */
 let failedAt = 0;
+/** Whether the error shown came from the user's own action (kept until they dismiss it or act again). */
+let userError = false;
 
 /**
- * Runs one operation against the server. On success, clears an error shown from before it began (a stale one, such as
- * a background fetch that failed while the network was down), but not one from an operation that failed while it ran.
- * On failure, shows the message: a ServerError's own; for anything else (the panel's own failure, such as an answer of
- * the wrong shape) a general message, with the detail in the console. Resolves true on success.
+ * The message for a failure: a ServerError's own; for anything else (the panel's own failure, such as an answer of the
+ * wrong shape) a general message, with the detail in the console.
  */
-async function attempt(operation) {
+function messageOf(error) {
+	if (error instanceof ServerError) {
+		return error.message;
+	}
+	console.error('SKYVE.cockpit', error);
+	return t('cockpit.error.unexpected');
+}
+
+/**
+ * Runs one operation against the server and shows its failure. Resolves true on success.
+ * - An action of the user's (byUser: mark read, mark all read, Show more, save or delete a reminder) clears the message
+ *   shown as it starts, and its own failure stays until the user dismisses it or acts again: no background fetch
+ *   clears it.
+ * - A background fetch (counts and lists, driven by mount, opening and pushes) that succeeds clears a background
+ *   failure from before it began (a stale one, such as from a moment the network was down), but not one from an
+ *   operation that failed while it ran (counts and lists are fetched together, and one may fail alone).
+ */
+async function attempt(operation, byUser = false) {
+	if (byUser) {
+		state.error = null;
+	}
 	const started = ++sequence;
 	try {
 		await operation();
-		if (failedAt < started) {
+		if (!byUser && !userError && (failedAt < started)) {
 			state.error = null;
 		}
 		return true;
 	}
 	catch (error) {
 		failedAt = ++sequence;
-		if (error instanceof ServerError) {
-			state.error = error.message;
-		}
-		else {
-			console.error('SKYVE.cockpit', error);
-			state.error = t('cockpit.error.unexpected');
-		}
+		userError = byUser;
+		state.error = messageOf(error);
 		return false;
 	}
 }
@@ -96,8 +111,8 @@ function refresh(enqueue, task) {
 }
 
 /**
- * Fetches the unread counts for the badge and the tabs. (On a queue of its own, with the same once-more rule as the
- * Activity tab's refresh, rather than an in-flight flag that would restate that rule.)
+ * Fetches the unread counts for the badge and the tabs, on a queue of its own with the same once-more rule as the
+ * Activity tab's refresh.
  */
 export const refreshCounts = refresh(serial(), () => attempt(async () => {
 	const counts = await call('counts');
@@ -144,7 +159,7 @@ export function loadMore() {
 				const shown = new Set(activity.notifications.map((n) => n.id));
 				activity.notifications.push(...items('notifications', page).filter((n) => !shown.has(n.id)));
 				activity.more = Boolean(page.more);
-			});
+			}, true);
 		}
 		activity.loadingMore = false;
 	});
@@ -155,7 +170,7 @@ export function loadMore() {
  * marks the row read here, and fetches the counts. Resolves true when the server did.
  */
 export async function markRead(notification) {
-	const done = await attempt(() => call(`notifications/${encodeURIComponent(notification.id)}/read`, {}, true));
+	const done = await attempt(() => call(`notifications/${encodeURIComponent(notification.id)}/read`, {}, true), true);
 	if (done) {
 		notification.read ??= new Date().toISOString();
 		refreshCounts();
@@ -167,7 +182,7 @@ export async function markRead(notification) {
  * Marks all the user's notifications read, here and on the server, and fetches the counts.
  */
 export async function markAllRead() {
-	if (await attempt(() => call('notifications/read', {}))) {
+	if (await attempt(() => call('notifications/read', {}), true)) {
 		const now = new Date().toISOString();
 		for (const notification of activity.notifications) {
 			notification.read ??= now;
@@ -178,14 +193,20 @@ export async function markAllRead() {
 
 /**
  * Creates a reminder, or updates one when it has an id, then fetches the reminders. Resolves true when it was saved,
- * even if the list could not be fetched afterwards (that error is shown; saving again would make a second reminder).
+ * even if the list could not be fetched afterwards: the message then says it was saved (saving again would make a
+ * second reminder), and the list is fetched again on the next open or changed().
  */
 export async function saveReminder(reminder) {
-	const saved = await attempt(() => call('reminders', reminder));
+	const saved = await attempt(() => call('reminders', reminder), true);
 	if (saved) {
 		await attempt(async () => {
-			activity.reminders = items('reminders', await call('reminders'));
-		});
+			try {
+				activity.reminders = items('reminders', await call('reminders'));
+			}
+			catch (error) {
+				throw new ServerError(t('cockpit.reminders.savedUnlisted', messageOf(error)));
+			}
+		}, true);
 	}
 	return saved;
 }
@@ -194,7 +215,7 @@ export async function saveReminder(reminder) {
  * Deletes a reminder. Resolves true when the server did.
  */
 export async function deleteReminder(reminder) {
-	const deleted = await attempt(() => call(`reminders/${encodeURIComponent(reminder.id)}/delete`, {}));
+	const deleted = await attempt(() => call(`reminders/${encodeURIComponent(reminder.id)}/delete`, {}), true);
 	if (deleted) {
 		activity.reminders = activity.reminders.filter((r) => r.id !== reminder.id);
 	}

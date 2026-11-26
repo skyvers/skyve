@@ -8,8 +8,8 @@
  * What it assumes of the real server, which CockpitServlet (S6) must match:
  * - GET counts answers {activity, messages, inbox}, all numbers, never an empty body.
  * - GET notifications?limit=n answers {items, more}: newest first, at most n, more a boolean. With before=<ISO time>,
- *   only those created at or before it (inclusive), so equal created times across a page's end are not skipped; equal
- *   times keep one order from call to call (here by id).
+ *   only those created at or before it (inclusive), so equal created times across a page's end are not skipped.
+ *   Assumed, not a plan rule: equal times keep one order from call to call (here by id).
  * - GET reminders answers {items}, due first, fired ones included.
  * - A notification's link, from and read, and a reminder's about and fired, are null when absent (not missing);
  *   an about's bizKey may be null. Times are ISO timestamps in UTC (ending Z).
@@ -26,7 +26,7 @@ const server = {
 	notifications: [],
 	/** Reminders, any order (answers are sorted due first). */
 	reminders: [],
-	/** When true, the next call fails with a 500 and an {"error"} answer. */
+	/** When true, the next call made fails with a 500 and an {"error"} answer. */
 	failNext: false,
 	/** When true, a change made through the panel pushes {type: "c", what: "activity"}, as CockpitServlet does. */
 	pushOnChange: true,
@@ -202,10 +202,12 @@ window.fetch = async (input, init = {}) => {
 	const path = url.pathname.substring(at + '/cockpit/'.length);
 	const body = init.body ? JSON.parse(init.body) : undefined;
 	server.requests.push({ method, path: path + url.search, body, keepalive: Boolean(init.keepalive) });
+	// the next call made fails, whatever calls are still being answered
+	const fail = server.failNext;
+	server.failNext = false;
 	// answer on a later task, as a server would
 	await new Promise((resolve) => setTimeout(resolve, 0));
-	if (server.failNext) {
-		server.failNext = false;
+	if (fail) {
 		return answer(500, { error: 'Simulated failure from the stand-in server.' });
 	}
 	return route(method, path, url.searchParams, body);

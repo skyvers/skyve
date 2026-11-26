@@ -20,13 +20,14 @@ export function recordUrl({ module, document, bizId }) {
 
 /**
  * A failed call, with a message for the user. Errors of any other kind are the panel's own and are not shown as they
- * are (see fail() in activity.js).
+ * are (see attempt() in activity.js).
  */
 export class ServerError extends Error {}
 
 /**
  * Calls the cockpit server: a GET when there is no body, otherwise a POST of the body as JSON. Same origin, so the
- * session cookie goes with it. POSTs carry no CSRF token yet (the plan's open decision); this is where it will go.
+ * session cookie goes with it. Every request the panel makes goes through here, so Skyve's per-session CSRF token
+ * (plan decision 46, not built yet) will be added here and nowhere else.
  * keepalive lets a POST finish when the page unloads straight after it (a mark read as its record opens); only those
  * calls ask for it, as browsers limit keepalive bodies to 64 KB.
  * Resolves with the JSON answered (null for an empty answer). Rejects with a ServerError whose message is for the

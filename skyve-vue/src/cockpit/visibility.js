@@ -55,6 +55,7 @@ export function closePanel() {
 
 /**
  * Opens the panel when it is closed (as the user does, so focus moves into it) and closes it when it is open.
+ * Used directly as the host buttons' click listener; it ignores the event.
  */
 export function togglePanel() {
 	if (state.open) {

@@ -46,5 +46,6 @@ export const ENGLISH = Object.freeze({
 	'cockpit.reminders.text': 'Remind me to',
 	'cockpit.reminders.save': 'Save',
 	'cockpit.reminders.cancel': 'Cancel',
-	'cockpit.reminders.required': 'Enter when and what to remind you of.'
+	'cockpit.reminders.required': 'Enter when and what to remind you of.',
+	'cockpit.reminders.savedUnlisted': 'The reminder was saved, but the reminders could not be shown again: {0}'
 });
