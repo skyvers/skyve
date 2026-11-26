@@ -733,6 +733,10 @@ C2 adds threads, messages, members and the user directory.
   customer, so this one loops over the customers that have cockpit roles and works on each as that customer's
   super user. A fired reminder creates a `reminder` notification.
   The same job purges notifications read more than the configured number of days ago.
+  It is scheduled only where `jobScheduler` is on (one node of a cluster fires reminders). Each run fires at most 1,000
+  reminders per customer (the rest go at the next run), so one customer cannot hold the job, and each reminder fires on
+  its own, so one that fails is logged and skipped. A user has at most 200 unfired reminders; creating another is
+  refused with a message.
 
 ### Messages (C2)
 
