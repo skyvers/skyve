@@ -395,7 +395,7 @@ Read on 26 November 2026 at `21317dcb3e`.
   - Later, the Forms and Flows designers and the form filler (decision 34), each loaded only where it is used.
 - **Shared chunks.** Vite puts what entries share (Vue, PrimeVue's base, Skyve's support code) into chunks that every
   entry imports, so one Vue runtime serves them all and the browser downloads it once. Inside an entry, rarely used
-  parts load with `import()` on first use: the snapshot picker, the column filter calendar, a dialog.
+  parts load with `import()` on first use: the column filter calendar, a dialog.
 - **Privacy.** Module scope keeps minified names away from SmartClient and PrimeFaces scripts, which is what the IIFE
   was for. Entries still publish their functions on `window.SKYVE` (`SKYVE.listgrid`, `SKYVE.cockpit`), as now.
 - **Loading.** A plain `<script type="module" src="skyve/vue/<entry>.js?v=...">`, not `h:outputScript`. A module's
@@ -835,8 +835,10 @@ and Mike settle the next phases (Q&A track below), so that C2 and C3 are ready t
 - The call queue: `common/util.js` defines `SKYVE.listgrid(config)` and the `SKYVE.cockpit` methods below as stubs
   that queue, each only if it is not defined already. `SKYVE.listgrid` keeps each call's arguments in
   `SKYVE.listgrid.queue`, an array of argument arrays; `SKYVE.cockpit` is an object whose stub methods push
-  `[methodName, argumentsArray]` onto `SKYVE.cockpit.queue` in call order. Each entry takes the queue, replaces the
-  stub with the real function or object, and replays the queue in order. An entry still works when no stub exists
+  `[methodName, argumentsArray]` onto `SKYVE.cockpit.queue` in call order, except that a `changed` call equal to one
+  already queued is not queued again (pushes keep arriving if the entry never loads). Each entry takes the queue,
+  replaces the stub with the real function or object, and replays the queue in order, each call on its own so that
+  one that throws does not stop the rest. An entry still works when no stub exists
   (the dev page), creating `window.SKYVE` if need be.
 - `SKYVE.cockpit`: `mount(element, {strings, user: {id, name}, renderer: "sc" | "pf"})`; `attachButton(element)` (the
   cockpit keeps the badge inside it current and toggles the panel on click); `context({module, document, bizId,
@@ -914,8 +916,10 @@ entry exists for C1.
    new entry and its chunks are fetched (decision 45: the other three are not checked in the browser).
 6. (Done before C0.) The trim (decision 35) is on `skyve12` in `9ea2b1f516`; C0 keeps `src/primeflex.css` with the
    list grid's entry.
-7. Lazy parts with `import()`: the snapshot picker, and other parts a first render does not need. Record the sizes
-   before and after, per entry and chunk, raw and gzipped.
+7. Lazy parts with `import()`: parts a first render does not need, such as the column filter calendars and the error
+   dialog. The snapshot picker stays in the first render: it is on by default, so loading it lazily only added a
+   second round trip and a late toolbar shift (S1, 26 November 2026). Record the sizes before and after, per entry
+   and chunk, raw and gzipped, for a default grid.
 8. Gzip (decision 37): add the `compress` rule to skyve-war's `undertow-handlers.conf`. With `curl -H 'Accept-Encoding:
    gzip'`, check a Vue entry and chunk, a PrimeFaces resource, a SmartClient script and a stylesheet come back
    `Content-Encoding: gzip`; and that a page, a list servlet response and `/sse/stream` do not; with `curl -N` on
