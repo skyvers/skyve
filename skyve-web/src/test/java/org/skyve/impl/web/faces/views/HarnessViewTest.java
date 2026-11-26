@@ -2,6 +2,7 @@ package org.skyve.impl.web.faces.views;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
@@ -12,6 +13,7 @@ import static org.mockito.Mockito.when;
 import java.security.Principal;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Objects;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -20,6 +22,7 @@ import org.skyve.impl.web.AbstractWebContext;
 import org.skyve.metadata.repository.ProvidedRepository;
 import org.skyve.metadata.router.UxUi;
 import org.skyve.metadata.user.User;
+import org.skyve.util.OWASP;
 import org.skyve.web.WebContext;
 
 import jakarta.faces.context.ExternalContext;
@@ -121,6 +124,57 @@ class HarnessViewTest {
 			ProvidedRepositoryFactory.set(originalRepository);
 		}
 		verifyNoInteractions(repository);
+	}
+
+	@Test
+	void cockpitMountIsNullWithNoSessionUser() {
+		installContext(new HashMap<>(), new HashMap<>());
+		HarnessView view = new HarnessView() {
+			private static final long serialVersionUID = 1L;
+		};
+
+		assertNull(view.getCockpitMount());
+	}
+
+	/**
+	 * The mount options carry every cockpit string and the session user, as a script literal that a value cannot break
+	 * out of. This module's test bundle has no cockpit keys, so each string is its key; {@code CockpitStringsTest}
+	 * (skyve-war) checks the texts and the keys against the panel's list.
+	 */
+	@Test
+	void cockpitMountGivesTheStringsAndTheUserEscapedForAScript() {
+		User user = mock(User.class);
+		when(user.getId()).thenReturn("user'1");
+		when(user.getContactName()).thenReturn("O'Brien </script><script>alert(1)</script>");
+		Map<String, Object> sessionMap = new HashMap<>();
+		sessionMap.put(WebContext.USER_SESSION_ATTRIBUTE_NAME, user);
+		installContext(sessionMap, new HashMap<>());
+		HarnessView view = new HarnessView() {
+			private static final long serialVersionUID = 1L;
+		};
+
+		String mount = Objects.requireNonNull(view.getCockpitMount());
+
+		assertTrue(mount.startsWith("{strings:{'cockpit.title':'cockpit.title','cockpit.close':'cockpit.close',"), mount);
+		assertTrue(mount.contains(",'cockpit.remindAgain.past':'cockpit.remindAgain.past'},user:{"), mount);
+		assertTrue(mount.endsWith("user:{id:'" + OWASP.escapeJsString("user'1") + "',name:'"
+									+ OWASP.escapeJsString("O'Brien </script><script>alert(1)</script>") + "'}}"), mount);
+		assertFalse(mount.contains("</script>"), mount);
+		assertFalse(mount.contains("O'Brien"), mount);
+	}
+
+	@Test
+	void cockpitMountGivesANullNameForAUserWithNoContactName() {
+		User user = mock(User.class);
+		when(user.getId()).thenReturn("user1");
+		Map<String, Object> sessionMap = new HashMap<>();
+		sessionMap.put(WebContext.USER_SESSION_ATTRIBUTE_NAME, user);
+		installContext(sessionMap, new HashMap<>());
+		HarnessView view = new HarnessView() {
+			private static final long serialVersionUID = 1L;
+		};
+
+		assertTrue(Objects.requireNonNull(view.getCockpitMount()).endsWith("user:{id:'user1',name:null}}"));
 	}
 
 	private static ExternalContext installContext(Map<String, Object> sessionMap, Map<String, Object> requestMap) {

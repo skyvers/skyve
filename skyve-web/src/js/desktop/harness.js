@@ -22,6 +22,10 @@ isc.BizUtil.addClassProperties({
 	 * @param {string} logoSrc - source URL for the logo image.
 	 */
 	createBodyLayout: function (logoSrc) {
+		const members = [this.createLeftMenuPanel(logoSrc), this.createRightDetailsPanel()];
+		if (isc.BizUtil.canUseCockpit) {
+			members.push(this.createCockpitPanel());
+		}
 		isc.HLayout.create({
 			ID: "body",
 			autoDraw: true,
@@ -29,8 +33,70 @@ isc.BizUtil.addClassProperties({
 			height: "100%",
 			backgroundColor: "whitesmoke",
 			padding: 10,
-			members: [this.createLeftMenuPanel(logoSrc), this.createRightDetailsPanel()],
+			members,
 		});
+		if (isc.BizUtil.canUseCockpit) {
+			// drawn by now, so the element is in the document
+			SKYVE.cockpit.mount(document.getElementById("skyveCockpitHost"), {
+				...isc.BizUtil.cockpitMount,
+				renderer: "sc",
+			});
+		}
+	},
+
+	/**
+	 * Creates the column on the right of the body that holds the cockpit's panel (skyve/vue/cockpit.js), as wide as
+	 * the panel while it is open and docked, and otherwise 1 pixel (below 960 pixels the panel is a full-screen
+	 * sheet, fixed, inside it). It opens the records the cockpit links to in place.
+	 * @returns {isc.Canvas} the column.
+	 */
+	createCockpitPanel: function () {
+		const panel = isc.Canvas.create({
+			width: 1,
+			height: "100%",
+			overflow: "hidden",
+			redrawOnResize: false,
+			contents: '<div id="skyveCockpitHost" style="height:100%"></div>',
+		});
+		window.addEventListener("skyve-cockpit-layout", (event) => {
+			panel.setWidth(event.detail.docked ? event.detail.width : 1);
+		});
+		window.addEventListener("skyve-cockpit-open-record", (event) => {
+			if (this.openCockpitRecord(event.detail)) {
+				event.preventDefault();
+			}
+		});
+		return panel;
+	},
+
+	/**
+	 * Opens a record that the cockpit links to, in place of the harness's view, as the menu opens an edit view. The
+	 * link is not trusted: a module or document name that is not a plain name is left to the cockpit, which goes to
+	 * the router URL. The server checks access to the view and the record as for any other edit.
+	 * @param {Object} link - {module, document, bizId}.
+	 * @returns {boolean} whether the record is being opened here.
+	 */
+	openCockpitRecord: function (link) {
+		const plain = (value) => typeof value === "string" && /^[A-Za-z_]\w*$/.test(value);
+		const { module, document: documentName, bizId } = link || {};
+		if (!plain(module) || !plain(documentName) || typeof bizId !== "string" || !bizId) {
+			return false;
+		}
+		const details = isc.Canvas.getById("details");
+		if (isc.BizUtil._currentView === isc.ListView.contents) {
+			details.hideMember(isc.ListView.contents);
+		} else if (isc.BizUtil._currentView) {
+			if (details.hasMember(isc.BizUtil._currentView)) {
+				details.hideMember(isc.BizUtil._currentView);
+			}
+			isc.BizUtil.relinquishEditView(isc.BizUtil._currentView);
+		}
+		isc.BizUtil.getEditView(module, documentName, (view) => {
+			details.addMember(view);
+			isc.BizUtil._currentView = view;
+			view.editInstance(bizId);
+		});
+		return true;
 	},
 
 	/**

@@ -101,16 +101,30 @@ isc.BizHeader.addMethods({
 			: `<div style="width:32px;height:32px;border-radius:50%;background:#6c757d;color:#fff;
                 display:flex;align-items:center;justify-content:center">${userInitials}</div>`;
 
-		// Badge placeholder
-/* This is what the badge will look like in SC - uncomment this when its time in cockpit.
-			const avatarHtml = `
-            <div style="position:relative;cursor:pointer;display:inline-block;padding-top:10px">
-                ${avatar32}
-                <span style="position:absolute;top:2px;right:-5px;background:red;color:white;font-size:12px;
-                             padding:2px 6px;border-radius:50%;">4</span>
-            </div>
-        `;
-*/
+		// The cockpit's button, before the avatar (styled in home.xhtml): the cockpit keeps its badge, label and pressed
+		// state (aria-pressed). It is attached each time the flow draws it, as a redraw replaces the button.
+		if (isc.BizUtil.canUseCockpit) {
+			this.addMember(
+				isc.HTMLFlow.create({
+					width: 50,
+					height: "100%",
+					contents: `<button type="button" class="skyveCockpitButton" title="${isc.makeXMLSafe(isc.BizUtil.cockpitMount.strings["cockpit.button"])}">
+							<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.8 7L4 20l1.1-4.4A8 8 0 1 1 21 12z"/></svg>
+						</button>`,
+					draw() {
+						this.Super("draw", arguments);
+						SKYVE.cockpit.attachButton(this.getHandle().querySelector(".skyveCockpitButton"));
+						return this;
+					},
+					redraw() {
+						this.Super("redraw", arguments);
+						SKYVE.cockpit.attachButton(this.getHandle().querySelector(".skyveCockpitButton"));
+						return this;
+					},
+				}),
+			);
+		}
+
 		const avatarHtml = `
 		    <div style="position:relative;cursor:pointer;display:inline-block;padding-top:10px">
 		        ${avatar32}

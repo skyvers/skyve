@@ -1206,6 +1206,10 @@ SKYVE.PF = function() {
 				else if (m.type == 'j') {
 					window[m.method](m.argument);
 				}
+				else if (m.type == 'c') {
+					// a cockpit item says only what changed, for the cockpit to fetch
+					SKYVE.cockpit.changed(m);
+				}
 			}
 			
 			if (growls.length > 0) {

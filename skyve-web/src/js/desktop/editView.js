@@ -993,6 +993,8 @@ isc.EditView.addMethods({
 
 		// Display growls and messages
 		this._displayGrowlsAndMessages(growls, messages);
+
+		isc.BizUtil.cockpitContext();
 	},
 
 	/**

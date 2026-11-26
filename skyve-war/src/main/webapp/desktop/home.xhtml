@@ -34,10 +34,41 @@
 			<h:outputText value="#{desktop.skyveVersionComment}" escape="false" />			
 			-->
 			<link rel="stylesheet" type="text/css" href="#{desktop.cssRelativeFileNameUrl}" />
+			<c:if test="#{desktop.canUseCockpit}">
+				<!-- The cockpit: its panel is placed by isc.BizUtil.createCockpitPanel() and its button by header.js -->
+				<link type="text/css" rel="stylesheet" href="skyve/editorial/assets/fonts/montserrat/montserrat.css?v=#{desktop.webResourceFileVersion}" />
+				<link type="text/css" rel="stylesheet" href="skyve/vue/cockpit.css?v=#{desktop.webResourceFileVersion}" />
+				<script type="module" src="skyve/vue/cockpit.js?v=#{desktop.webResourceFileVersion}"></script>
+				<style type="text/css">
+					.skyveCockpitButton {
+						align-items: center;
+						background: transparent;
+						border: 0;
+						border-radius: 6px;
+						color: #BEC4C9;
+						cursor: pointer;
+						display: inline-flex;
+						height: 36px;
+						justify-content: center;
+						margin-top: 7px;
+						padding: 0;
+						position: relative;
+						width: 36px;
+					}
+					.skyveCockpitButton:hover {
+						color: #F1F7FC;
+					}
+					.skyveCockpitButton[aria-pressed="true"] {
+						background: rgba(255, 255, 255, 0.2);
+						box-shadow: inset 0 0 0 2px #F1F7FC;
+						color: #F1F7FC;
+					}
+				</style>
+			</c:if>
 		</h:head>
 		<h:body bgcolor="#e0e0e0" marginheight="0" marginwidth="0" leftmargin="0" topmargin="0">
 
-			<sse:connect onMessage="isc.BizUtil.onPushMessage" />
+			<sse:connect onMessage="isc.BizUtil.onPushMessage" onOpen="#{desktop.canUseCockpit ? 'SKYVE.cockpit.changed' : ''}" />
 
 			<p:growl id="growl" widgetVar="growl" globalOnly="true" escape="false" />
 			<h:form prependId="false">
@@ -73,6 +104,9 @@
 			<script type="text/javascript" src="#{desktop.smartClientDir}/skins/#{desktop.skin}/load_skin.js"></script>
 			<h:outputText value="#{desktop.localeScript}" escape="false" />
 			<script type="text/javascript" src="skyve/desktop/skyve-min.js?v=#{desktop.webResourceFileVersion}"></script><c:if test="#{desktop.sailRecording}"><script type="text/javascript" src="skyve/sail/recorder-sc-min.js?v=#{desktop.webResourceFileVersion}"></script></c:if>
+			<c:if test="#{desktop.canUseCockpit}">
+				<script type="text/javascript">isc.BizUtil.cockpitMount=#{desktop.cockpitMount};</script>
+			</c:if>
 			<c:if test="#{desktop.mapType eq 'gmap'}">
 				<script type="text/javascript" src="skyve/desktop/skyve-gmap-min.js?v=#{desktop.webResourceFileVersion}"></script>
 			</c:if>

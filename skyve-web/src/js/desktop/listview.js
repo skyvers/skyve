@@ -126,6 +126,7 @@ isc.ListView.addClassProperties({
 		}
 
 		isc.ListView._header.replace(iconMarkup, title, "", "");
+		isc.BizUtil.cockpitContext();
 	},
 
 	/**

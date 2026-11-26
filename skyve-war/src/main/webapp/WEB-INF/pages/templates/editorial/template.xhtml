@@ -8,6 +8,7 @@
 		xmlns:pe="http://primefaces.org/ui/extensions"
 		xmlns:s="http://skyve.org/xml/ui"
 		xmlns:sse="http://xmlns.jcp.org/jsf/composite/sse"
+		xmlns:cockpit="http://xmlns.jcp.org/jsf/composite/cockpit"
 		lang="#{bean.languageTag}" xml:lang="#{bean.languageTag}"
 		dir="#{bean.dir}">
 	<f:view contentType="text/html" encoding="UTF-8">
@@ -64,12 +65,19 @@
 							</p:outputPanel>
 							<c:if test="#{showSwitchMode or showLogout}">
 								<ul class="icons">
+									<c:if test="#{bean.canUseCockpit}">
+										<li>
+											<!-- The cockpit's button: the cockpit keeps its badge, label and pressed state (aria-pressed) -->
+											<button type="button" id="cockpitButton" class="skyve-editorial-cockpit-button" title="#{bean.i18n['cockpit.button']}">
+												<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.8 7L4 20l1.1-4.4A8 8 0 1 1 21 12z" /></svg>
+											</button>
+											<script type="text/javascript">SKYVE.cockpit.attachButton(document.getElementById('cockpitButton'));</script>
+										</li>
+									</c:if>
 									<li>
-										<p:badge value="4" visible="false">
-											<p:avatar id="avatar" shape="circle" label="#{bean.userContactInitials}" style="cursor:pointer">
-												<p:graphicImage style="width:100%;height:100%;object-fit:cover" value="#{bean.userContactImageUrl}" rendered="#{not empty bean.userContactImageUrl}" />
-											</p:avatar>
-										</p:badge>
+										<p:avatar id="avatar" shape="circle" label="#{bean.userContactInitials}" style="cursor:pointer">
+											<p:graphicImage style="width:100%;height:100%;object-fit:cover" value="#{bean.userContactImageUrl}" rendered="#{not empty bean.userContactImageUrl}" />
+										</p:avatar>
 									</li>
 								</ul>
 							</c:if>
@@ -115,7 +123,7 @@
 							</p:growl>
 
 							<!-- Do not establish an SSE EventSource for a public user (user in session but no principal established) -->
-							<sse:connect rendered="#{not empty request.remoteUser}" onMessage="SKYVE.PF.onPushMessage" />
+							<sse:connect rendered="#{not empty request.remoteUser}" onMessage="SKYVE.PF.onPushMessage" onOpen="#{bean.canUseCockpit ? 'SKYVE.cockpit.changed' : ''}" />
 
 							<!-- Need separate growl for push coz autoUpdated growl wont respond through javascript -->
 							<p:growl id="pushGrowl" widgetVar="pushGrowl" for="push" escape="false" />
@@ -178,6 +186,11 @@
 					<h:outputText value="" />
 				</f:facet>
 			</p:ajaxStatus>
+
+			<c:if test="#{bean.canUseCockpit}">
+				<!-- The cockpit's panel, docked by body.skyve-cockpit-docked in main.css -->
+				<cockpit:panel mount="#{bean.cockpitMount}" context="#{bean.cockpitContext}" />
+			</c:if>
 
 			<!-- Scripts -->
 			<ui:include src="./body-resources.xhtml">

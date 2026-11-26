@@ -52,6 +52,7 @@ import org.skyve.metadata.model.document.Bizlet;
 import org.skyve.metadata.model.document.Document;
 import org.skyve.metadata.user.User;
 import org.skyve.metadata.view.View;
+import org.skyve.util.OWASP;
 import org.skyve.web.WebContext;
 
 import jakarta.annotation.Nullable;
@@ -767,6 +768,54 @@ class FacesViewTest {
 	}
 
 	@SuppressWarnings({ "java:S112", "java:S3011" }) // Reflection configures private compatibility state without a JSF container.
+	// ----- getCockpitContext -----
+
+	@Test
+	void cockpitContextIsNullOnAPageWithNoRecord() throws Exception {
+		FacesView view = new FacesView();
+		assertEquals("null", view.getCockpitContext(), "no conversation, as on a list");
+
+		setPrivateField(view, "currentBean", new BeanMapAdapter(mock(Bean.class), null));
+		assertEquals("null", view.getCockpitContext(), "a bean but no conversation");
+
+		view.setWebContext(new MockWebContext());
+		setPrivateField(view, "currentBean", new BeanMapAdapter(null, null));
+		assertEquals("null", view.getCockpitContext(), "a conversation but no bean");
+	}
+
+	@Test
+	void cockpitContextIsTheRecordShownEscapedForAScript() throws Exception {
+		FacesView view = new FacesView();
+		MockWebContext webContext = new MockWebContext();
+		webContext.setKey("web123");
+		view.setWebContext(webContext);
+		Bean bean = mock(Bean.class);
+		when(bean.getBizModule()).thenReturn("kitchensink");
+		when(bean.getBizDocument()).thenReturn("ActionsFixture");
+		when(bean.getBizId()).thenReturn("id1");
+		when(bean.getBizKey()).thenReturn("O'Brien </script>");
+		setPrivateField(view, "currentBean", new BeanMapAdapter(bean, webContext));
+
+		assertEquals("{module:'kitchensink',document:'ActionsFixture',bizId:'id1',bizKey:'"
+						+ OWASP.escapeJsString("O'Brien </script>") + "',webId:'web123'}",
+						view.getCockpitContext());
+	}
+
+	@Test
+	void cockpitContextGivesANullBizKeyWhenTheBeanHasNone() throws Exception {
+		FacesView view = new FacesView();
+		MockWebContext webContext = new MockWebContext();
+		webContext.setKey("web123");
+		view.setWebContext(webContext);
+		Bean bean = mock(Bean.class);
+		when(bean.getBizModule()).thenReturn("kitchensink");
+		when(bean.getBizDocument()).thenReturn("ActionsFixture");
+		when(bean.getBizId()).thenReturn("id1");
+		setPrivateField(view, "currentBean", new BeanMapAdapter(bean, webContext));
+
+		assertTrue(view.getCockpitContext().contains(",bizKey:null,webId:'web123'}"));
+	}
+
 	private static void setPrivateField(FacesView view, String fieldName, Object value) throws Exception {
 		Field field = FacesView.class.getDeclaredField(fieldName);
 		field.setAccessible(true);
