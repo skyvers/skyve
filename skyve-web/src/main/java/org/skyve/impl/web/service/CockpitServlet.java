@@ -1,10 +1,7 @@
 package org.skyve.impl.web.service;
 
-import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.PrintWriter;
-import java.nio.charset.Charset;
-import java.nio.charset.IllegalCharsetNameException;
 import java.nio.charset.StandardCharsets;
 import java.security.Principal;
 import java.time.Instant;
@@ -81,7 +78,7 @@ public class CockpitServlet extends HttpServlet {
 	private static final String REMINDERS = "reminders";
 	private static final String READ = "read";
 	private static final String DUE = "due";
-	/** The longest {@code POST} body taken, in characters. */
+	/** The longest {@code POST} body taken, in bytes. */
 	private static final int MAX_BODY_LENGTH = 65536;
 	/** How many years ahead a time can be. */
 	private static final int MAX_YEARS_AHEAD = 10;
@@ -107,6 +104,7 @@ public class CockpitServlet extends HttpServlet {
 	private static final String BAD_PAGE = "The page asked for is not valid.";
 	private static final String BAD_REQUEST = "The request is not valid.";
 	private static final String NO_DUE = "A reminder needs a due time.";
+	private static final String TOO_FAR_AHEAD = "A reminder can be due at most " + MAX_YEARS_AHEAD + " years ahead.";
 	private static final String NO_TEXT = "A reminder needs text.";
 
 	/**
@@ -263,7 +261,7 @@ public class CockpitServlet extends HttpServlet {
 	 * @param user	The user.
 	 * @return	{@code true} for the public user.
 	 */
-	// not WebUtil.isPublicUser, which is package-private and outside this stream's files
+	// not WebUtil.isPublicUser, which is package-private
 	private static boolean isPublicUser(@Nonnull User user) {
 		String customerName = user.getCustomerName();
 		return (customerName != null) &&
@@ -290,7 +288,9 @@ public class CockpitServlet extends HttpServlet {
 		if (! isJson(request)) {
 			return Answer.error(HttpServletResponse.SC_UNSUPPORTED_MEDIA_TYPE, NOT_JSON);
 		}
-		if (! isKnownCharset(request.getCharacterEncoding())) {
+		// JSON is UTF-8 (RFC 8259), so a body that says it is in another charset would be misread
+		String charset = request.getCharacterEncoding();
+		if ((charset != null) && (! StandardCharsets.UTF_8.name().equalsIgnoreCase(charset))) {
 			return Answer.error(HttpServletResponse.SC_BAD_REQUEST, BAD_REQUEST);
 		}
 		String body = read(request);
@@ -331,7 +331,7 @@ public class CockpitServlet extends HttpServlet {
 	/**
 	 * Answers a {@code POST}, whose JSON content type has been checked.
 	 *
-	 * @param body	The request's body, at most {@value #MAX_BODY_LENGTH} characters.
+	 * @param body	The request's body, at most {@value #MAX_BODY_LENGTH} bytes of UTF-8.
 	 * @param cockpit	The cockpit service.
 	 * @param user	The signed-in user.
 	 * @param path	The path after {@code /cockpit/}, split at each {@code /}.
@@ -378,10 +378,7 @@ public class CockpitServlet extends HttpServlet {
 												@Nonnull User user,
 												@Nonnull String notificationId) {
 		Map<String, Object> json = parse(body);
-		Timestamp due = (json == null) ? null : time(json.get(DUE));
-		if (due == null) {
-			return Answer.error(HttpServletResponse.SC_BAD_REQUEST, NO_DUE);
-		}
+		Timestamp due = due((json == null) ? null : json.get(DUE));
 		Reminder reminder = cockpit.remindAgain(user, notificationId, due);
 		return (reminder == null) ?
 				Answer.error(HttpServletResponse.SC_NOT_FOUND, NO_SUCH_NOTIFICATION) :
@@ -461,10 +458,7 @@ public class CockpitServlet extends HttpServlet {
 		if (json == null) {
 			return Answer.error(HttpServletResponse.SC_BAD_REQUEST, BAD_REQUEST);
 		}
-		Timestamp due = time(json.get(DUE));
-		if (due == null) {
-			return Answer.error(HttpServletResponse.SC_BAD_REQUEST, NO_DUE);
-		}
+		Timestamp due = due(json.get(DUE));
 		String text = string(json.get("text"));
 		if (text == null) {
 			return Answer.error(HttpServletResponse.SC_BAD_REQUEST, NO_TEXT);
@@ -472,7 +466,7 @@ public class CockpitServlet extends HttpServlet {
 		Object id = json.get("id");
 		Object aboutValue = json.get("about");
 		About about = about(aboutValue);
-		if (((id != null) && (! ((id instanceof String string) && (string.length() <= BIZ_ID_LENGTH)))) ||
+		if (((id != null) && (! isBizId(id))) ||
 				((aboutValue != null) && (about == null))) {
 			return Answer.error(HttpServletResponse.SC_BAD_REQUEST, BAD_REQUEST);
 		}
@@ -523,7 +517,7 @@ public class CockpitServlet extends HttpServlet {
 			String moduleName = string(about.get(MODULE));
 			String documentName = string(about.get(DOCUMENT));
 			String bizId = string(about.get(BIZ_ID));
-			if ((moduleName != null) && (documentName != null) && (bizId != null) && (bizId.length() <= BIZ_ID_LENGTH)) {
+			if ((moduleName != null) && (documentName != null) && (bizId != null) && isBizId(bizId)) {
 				return new About(moduleName, documentName, bizId, string(about.get("bizKey")));
 			}
 		}
@@ -547,48 +541,21 @@ public class CockpitServlet extends HttpServlet {
 	}
 
 	/**
-	 * Tells whether a request's charset is one Java can decode, so that reading the body cannot fail on it.
-	 *
-	 * @param charset	The charset the request names, or {@code null} for none (then UTF-8 is used).
-	 * @return	{@code true} when there is none or it is supported.
-	 */
-	private static boolean isKnownCharset(@Nullable String charset) {
-		try {
-			return (charset == null) || Charset.isSupported(charset);
-		}
-		catch (@SuppressWarnings("unused") IllegalCharsetNameException e) {
-			return false;
-		}
-	}
-
-	/**
-	 * Reads a {@code POST} body, as UTF-8 when the request names no charset, refusing one longer than
-	 * {@value #MAX_BODY_LENGTH} characters (a cockpit body is under 3 KB).
+	 * Reads a {@code POST} body as UTF-8, refusing one longer than {@value #MAX_BODY_LENGTH} bytes (a cockpit body is
+	 * under 3 KB). The declared length is checked first; as it can be absent or wrong, no more than one byte over the
+	 * limit is read either way.
 	 *
 	 * @param request	The request.
 	 * @return	The body, or {@code null} when it is too long.
 	 * @throws IOException	when the body cannot be read.
 	 */
+	@SuppressWarnings("resource") // the container owns the request's input stream
 	private static @Nullable String read(@Nonnull HttpServletRequest request) throws IOException {
 		if (request.getContentLengthLong() > MAX_BODY_LENGTH) {
 			return null;
 		}
-		if (request.getCharacterEncoding() == null) {
-			request.setCharacterEncoding(StandardCharsets.UTF_8.name());
-		}
-		StringBuilder result = new StringBuilder(256);
-		try (BufferedReader reader = request.getReader()) {
-			// the content length can be absent or wrong, so count what is read too
-			char[] buffer = new char[1024];
-			int read;
-			while ((read = reader.read(buffer)) >= 0) {
-				if ((result.length() + read) > MAX_BODY_LENGTH) {
-					return null;
-				}
-				result.append(buffer, 0, read);
-			}
-		}
-		return result.toString();
+		byte[] bytes = request.getInputStream().readNBytes(MAX_BODY_LENGTH + 1);
+		return (bytes.length > MAX_BODY_LENGTH) ? null : new String(bytes, StandardCharsets.UTF_8);
 	}
 
 	/**
@@ -613,28 +580,71 @@ public class CockpitServlet extends HttpServlet {
 	}
 
 	/**
-	 * Parses an ISO 8601 time with an offset, such as {@code 2026-11-27T09:00:00.000Z}, from 1970 to
-	 * {@value #MAX_YEARS_AHEAD} years from now. The bound is relative so that no database's year limit is met in any
-	 * time zone the server binds times in.
+	 * Parses an ISO 8601 time with an offset, such as {@code 2026-11-27T09:00:00.000Z}.
 	 *
 	 * @param value	The value, from a body or a parameter.
-	 * @return	The time, or {@code null} when the value is not such a time or is outside those years.
+	 * @return	The instant, or {@code null} when the value is not such a time.
 	 */
-	private static @Nullable Timestamp time(@Nullable Object value) {
+	private static @Nullable Instant instant(@Nullable Object value) {
 		if (value instanceof String string) {
 			try {
-				Instant instant = OffsetDateTime.parse(string).toInstant();
-				if (instant.isBefore(Instant.EPOCH) ||
-						instant.isAfter(OffsetDateTime.now(ZoneOffset.UTC).plusYears(MAX_YEARS_AHEAD).toInstant())) {
-					return null;
-				}
-				return new Timestamp(instant.toEpochMilli());
+				return OffsetDateTime.parse(string).toInstant();
 			}
 			catch (@SuppressWarnings("unused") DateTimeException e) {
 				return null;
 			}
 		}
 		return null;
+	}
+
+	/**
+	 * Tells whether an instant is more than {@value #MAX_YEARS_AHEAD} years from now. The bound is relative so that no
+	 * database's year limit is met in any time zone the server binds times in.
+	 *
+	 * @param instant	The instant.
+	 * @return	{@code true} when it is too far ahead.
+	 */
+	private static boolean isTooFarAhead(@Nonnull Instant instant) {
+		return instant.isAfter(OffsetDateTime.now(ZoneOffset.UTC).plusYears(MAX_YEARS_AHEAD).toInstant());
+	}
+
+	/**
+	 * Parses the {@code before} of a page: a time from 1970 to {@value #MAX_YEARS_AHEAD} years from now.
+	 *
+	 * @param value	The parameter.
+	 * @return	The time, or {@code null} when it is not such a time.
+	 */
+	private static @Nullable Timestamp time(@Nonnull String value) {
+		Instant instant = instant(value);
+		return ((instant == null) || instant.isBefore(Instant.EPOCH) || isTooFarAhead(instant)) ? null : new Timestamp(instant.toEpochMilli());
+	}
+
+	/**
+	 * Parses a reminder's {@code due}: a time from 1970 to {@value #MAX_YEARS_AHEAD} years from now.
+	 *
+	 * @param value	The body's {@code due}, or {@code null} when the body has none.
+	 * @return	The time.
+	 * @throws ValidationException	when it is not such a time, answered 400 with its message.
+	 */
+	private static @Nonnull Timestamp due(@Nullable Object value) {
+		Instant instant = instant(value);
+		if ((instant == null) || instant.isBefore(Instant.EPOCH)) {
+			throw new ValidationException(new Message(NO_DUE));
+		}
+		if (isTooFarAhead(instant)) {
+			throw new ValidationException(new Message(TOO_FAR_AHEAD));
+		}
+		return new Timestamp(instant.toEpochMilli());
+	}
+
+	/**
+	 * Tells whether a body value can be a bizId: text no longer than a bizId.
+	 *
+	 * @param value	The value.
+	 * @return	{@code true} for text of at most {@value #BIZ_ID_LENGTH} characters.
+	 */
+	private static boolean isBizId(@Nullable Object value) {
+		return (value instanceof String string) && (string.length() <= BIZ_ID_LENGTH);
 	}
 
 	/**

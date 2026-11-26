@@ -45,7 +45,8 @@ import jakarta.annotation.Nullable;
  * the customer), and runs with customer-wide document permission scopes, because no role has privileges on the
  * documents: with the user's own scopes a query would return nothing.
  *
- * <p>The job's operations ({@link #getDueReminderIds(int)}, {@link #fireReminder(String)}, {@link #markFired(String)},
+ * <p>The job's operations ({@link #getDueReminderIds(int)}, {@link #fireReminder(String)},
+ * {@link #markFiredWithoutNotification(String)},
  * {@link #purgeReadNotifications()} and {@link #deleteFiredReminders()}) are package-private, for
  * {@link CockpitJob} alone, rather than part of the {@link Cockpit} interface that applications see.
  *
@@ -94,8 +95,9 @@ public class DefaultCockpit implements Cockpit {
 	private static final String SELECT_DUE_REMINDER_IDS = "select bean.bizId from " + REMINDERS + WHERE_CUSTOMER +
 															" and bean.firedTime is null and bean.dueTime <= :" + NOW +
 															" order by bean.dueTime, bean.bizId";
-	private static final String SELECT_UNFIRED_REMINDER = SELECT + REMINDERS + WHERE_CUSTOMER + AND_ID + " and bean.firedTime is null";
-	private static final String MARK_FIRED = "update " + REMINDERS + " set bean.firedTime = :" + NOW + WHERE_CUSTOMER + AND_ID;
+	private static final String STILL_DUE = " and bean.firedTime is null and bean.dueTime <= :" + NOW;
+	private static final String SELECT_DUE_REMINDER = SELECT + REMINDERS + WHERE_CUSTOMER + AND_ID + STILL_DUE;
+	private static final String MARK_FIRED = "update " + REMINDERS + " set bean.firedTime = :" + NOW + WHERE_CUSTOMER + AND_ID + STILL_DUE;
 	private static final String PURGE_READ_NOTIFICATIONS = "delete from " + NOTIFICATIONS + WHERE_CUSTOMER +
 																" and bean.readTime < :" + CUTOFF;
 	private static final String DELETE_FIRED_REMINDERS = "delete from " + REMINDERS + WHERE_CUSTOMER +
@@ -277,14 +279,20 @@ public class DefaultCockpit implements Cockpit {
 	 * about, its link that record, and its created time the reminder's due time. The caller commits and then pushes
 	 * {@link #ACTIVITY} to the owner.
 	 *
+	 * <p>It fires only while the reminder is still unfired and due: one the user moved into the future, fired
+	 * elsewhere or deleted since its id was read is left alone.
+	 *
 	 * @param reminderId	The reminder's bizId, from {@link #getDueReminderIds(int)}.
-	 * @return	The fired reminder, or {@code null} when it has fired, or been deleted, since its id was read.
+	 * @return	The fired reminder, or {@code null} when it is no longer unfired and due.
+	 * @throws org.skyve.domain.messages.OptimisticLockException	when the user saved the reminder while it was being
+	 * 			fired, so that the user's version stands.
 	 */
 	static @Nullable Reminder fireReminder(@Nonnull String reminderId) {
 		return elevated(p -> {
-			Reminder reminder = p.newBizQL(SELECT_UNFIRED_REMINDER)
+			Reminder reminder = p.newBizQL(SELECT_DUE_REMINDER)
 									.putParameter(CUSTOMER, p.getUser().getCustomerName())
 									.putParameter(BIZ_ID, reminderId)
+									.putParameter(NOW, new Timestamp())
 									.beanResult();
 			if (reminder == null) {
 				return null;
@@ -314,16 +322,18 @@ public class DefaultCockpit implements Cockpit {
 
 	/**
 	 * Marks a reminder of the customer of the persistence's user fired without a notification, for {@link CockpitJob},
-	 * when firing it failed, so that it is not tried again every minute.
+	 * when firing it failed, so that it is not tried again every minute. Only a reminder that is still unfired and due
+	 * is marked, so one the user has moved meanwhile is left alone. The caller commits.
 	 *
 	 * @param reminderId	The reminder's bizId.
+	 * @return	The number of reminders marked, 0 or 1.
 	 */
-	static void markFired(@Nonnull String reminderId) {
-		elevated(p -> Integer.valueOf(p.newBizQL(MARK_FIRED)
-										.putParameter(CUSTOMER, p.getUser().getCustomerName())
-										.putParameter(BIZ_ID, reminderId)
-										.putParameter(NOW, new Timestamp())
-										.execute()));
+	static int markFiredWithoutNotification(@Nonnull String reminderId) {
+		return elevated(p -> Integer.valueOf(p.newBizQL(MARK_FIRED)
+												.putParameter(CUSTOMER, p.getUser().getCustomerName())
+												.putParameter(BIZ_ID, reminderId)
+												.putParameter(NOW, new Timestamp())
+												.execute())).intValue();
 	}
 
 	/**

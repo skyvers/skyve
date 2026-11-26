@@ -13,10 +13,8 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.PrintWriter;
-import java.io.StringReader;
 import java.io.StringWriter;
 import java.security.Principal;
 import java.time.Instant;
@@ -374,21 +372,22 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 	}
 
 	@Test
-	void aBogusCharsetOrAnIdLongerThanABizIdIsRefused() throws Exception {
+	void aCharsetOtherThanUtf8OrAnIdLongerThanABizIdIsRefused() throws Exception {
 		String due = iso(minutesAgo(-60));
 		String tooLong = "x".repeat(37);
 
-		assertBadRequest(new Request("POST", "/reminders").as(alice).json("{\"due\":\"" + due + "\",\"text\":\"t\"}").charset("bogus").send(),
-							"The request is not valid.");
-		assertBadRequest(new Request("POST", "/reminders").as(alice).json("{\"due\":\"" + due + "\",\"text\":\"t\"}").charset("not a name!").send(),
-							"The request is not valid.");
+		for (String charset : new String[] {"bogus", "not a name!", "ISO-8859-1"}) {
+			assertBadRequest(new Request("POST", "/reminders").as(alice).json("{\"due\":\"" + due + "\",\"text\":\"t\"}").charset(charset).send(),
+								"The request is not valid.");
+		}
 		assertBadRequest(new Request("POST", "/reminders").as(alice)
 							.json("{\"due\":\"" + due + "\",\"text\":\"t\",\"about\":{\"module\":\"admin\",\"document\":\"Contact\",\"bizId\":\"" + tooLong + "\"}}").send(),
 							"The request is not valid.");
 		assertBadRequest(new Request("POST", "/reminders").as(alice).json("{\"id\":\"" + tooLong + "\",\"due\":\"" + due + "\",\"text\":\"t\"}").send(),
 							"The request is not valid.");
-		Answer utf8 = new Request("POST", "/reminders").as(alice).json("{\"due\":\"" + due + "\",\"text\":\"t\"}").charset("UTF-8").send();
+		Answer utf8 = new Request("POST", "/reminders").as(alice).json("{\"due\":\"" + due + "\",\"text\":\"\u00e9t\u00e9 \u20ac\"}").charset("utf-8").send();
 		assertEquals(200, utf8.status, utf8.body);
+		assertEquals("\u00e9t\u00e9 \u20ac", json(utf8).get("text"), "the body is read as UTF-8");
 	}
 
 	@Test
@@ -403,11 +402,17 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 	@Test
 	void aTimeOutOfRangeIsRefused() throws Exception {
 		String elevenYears = OffsetDateTime.now(ZoneOffset.UTC).plusYears(11).toInstant().toString();
-		for (String time : new String[] {"+999999999-12-31T23:59:59Z", "9999-12-31T23:59:59Z", elevenYears, "1969-12-31T23:59:59Z"}) {
+		for (String time : new String[] {"+999999999-12-31T23:59:59Z", "9999-12-31T23:59:59Z", elevenYears}) {
 			assertBadRequest(new Request("POST", "/reminders").as(alice).json("{\"due\":\"" + time + "\",\"text\":\"t\"}").send(),
-								"A reminder needs a due time.");
+								"A reminder can be due at most 10 years ahead.");
 			assertBadRequest(new Request("GET", "/notifications").as(alice).parameter("before", time).send(), "The page asked for is not valid.");
 		}
+		assertBadRequest(new Request("POST", "/reminders").as(alice).json("{\"due\":\"1969-12-31T23:59:59Z\",\"text\":\"t\"}").send(),
+							"A reminder needs a due time.");
+		assertBadRequest(new Request("GET", "/notifications").as(alice).parameter("before", "1969-12-31T23:59:59Z").send(), "The page asked for is not valid.");
+		Notification fired = commit(notification(alice, Kind.reminder, "Fired", minutesAgo(5), null));
+		assertBadRequest(new Request("POST", "/notifications/" + fired.getBizId() + "/remind").as(alice).json("{\"due\":\"" + elevenYears + "\"}").send(),
+							"A reminder can be due at most 10 years ahead.");
 	}
 
 	@Test
@@ -959,6 +964,40 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 		}
 	}
 
+	/** A request body, as the container would give it: the bytes of its text in UTF-8. */
+	private static final class Body extends jakarta.servlet.ServletInputStream {
+		private final java.io.ByteArrayInputStream bytes;
+
+		private Body(String text) {
+			bytes = new java.io.ByteArrayInputStream(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+		}
+
+		@Override
+		public int read() {
+			return bytes.read();
+		}
+
+		@Override
+		public int read(byte[] buffer, int offset, int length) {
+			return bytes.read(buffer, offset, length);
+		}
+
+		@Override
+		public boolean isFinished() {
+			return bytes.available() == 0;
+		}
+
+		@Override
+		public boolean isReady() {
+			return true;
+		}
+
+		@Override
+		public void setReadListener(jakarta.servlet.ReadListener listener) {
+			// reads never block
+		}
+	}
+
 	/** What the servlet answered. */
 	private static final class Answer {
 		private int status = 200;
@@ -1091,7 +1130,7 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 			when(request.getContentType()).thenReturn((charset == null) ? contentType : (contentType + "; charset=" + charset));
 			when(request.getCharacterEncoding()).thenReturn(charset);
 			when(request.getHeader("X-CSRF-TOKEN")).thenReturn(sessionsToken ? sessionToken : token);
-			when(request.getReader()).thenReturn(new BufferedReader(new StringReader((body == null) ? "" : body)));
+			when(request.getInputStream()).thenReturn(new Body((body == null) ? "" : body));
 			for (Map.Entry<String, String> parameter : parameters.entrySet()) {
 				when(request.getParameter(parameter.getKey())).thenReturn(parameter.getValue());
 			}

@@ -351,42 +351,16 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 	}
 
 	@Test
-	void theRunEndsWhenAFailedReminderCannotEvenBeMarkedFired() {
-		UtilImpl.COCKPIT_NOTIFICATION_RETENTION_DAYS = 30;
-		User owner = cockpitUser("alice", null);
-		Reminder stuck = commit(reminder(owner, "Stuck", minutesAgo(2), null));
-		Reminder later = commit(reminder(owner, "Later", minutesAgo(1), null));
-		Notification readLongAgo = commit(notification(owner, "read 31 days ago", daysAgo(40), daysAgo(31)));
-		// as if the database were gone: the reminder can be neither fired nor marked fired
-		sql("alter table ADM_Notification add constraint cockpit_test_notification check (title <> 'Stuck')");
-		sql("alter table ADM_Reminder add constraint cockpit_test_reminder check (firedTime is null or text <> 'Stuck')");
-		try {
-			new CockpitJob().execute(null);
-		}
-		finally {
-			reopen();
-			sql("alter table ADM_Reminder drop constraint cockpit_test_reminder");
-			sql("alter table ADM_Notification drop constraint cockpit_test_notification");
-		}
-
-		Persistence p = CORE.getPersistence();
-		assertNull(reminder(p, stuck).getFiredTime());
-		assertNull(reminder(p, later).getFiredTime(), "the run ended before the next reminder");
-		assertNotNull(p.retrieve(AppConstants.ADMIN_MODULE_NAME, AppConstants.NOTIFICATION_DOCUMENT_NAME, readLongAgo.getBizId()), "and before the purge");
-		assertEquals(1L, count(p, NOTIFICATIONS, owner), "no notification was made; only the old read one is there");
-	}
-
-	@Test
-	void aPurgeThatFailsIsRolledBackAndTheRunCarriesOn() {
+	void aPurgeThatFailsIsRolledBackWhole() {
 		UtilImpl.COCKPIT_NOTIFICATION_RETENTION_DAYS = 30;
 		User owner = cockpitUser("alice", null);
 		Reminder due = commit(reminder(owner, "Fires", minutesAgo(1), null));
 		Notification readLongAgo = commit(notification(owner, "read 31 days ago", daysAgo(40), daysAgo(31)));
 		Reminder firedLongAgo = commit(reminder(owner, "fired 31 days ago", daysAgo(40), daysAgo(31)));
-		// a row that refers to the old notification, so the database refuses to delete it
-		sql("create table cockpit_test_reference (notification varchar(36) references ADM_Notification(bizId))");
+		// a row that refers to the old fired reminder, so the database refuses the purge's second delete
+		sql("create table cockpit_test_reference (reminder varchar(36) references ADM_Reminder(bizId))");
 		try {
-			sql("insert into cockpit_test_reference values ('" + readLongAgo.getBizId() + "')");
+			sql("insert into cockpit_test_reference values ('" + firedLongAgo.getBizId() + "')");
 			new CockpitJob().execute(null);
 		}
 		finally {
@@ -396,9 +370,172 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 
 		Persistence p = CORE.getPersistence();
 		assertNotNull(reminder(p, due).getFiredTime(), "the reminders fired before the purge stay fired");
-		assertNotNull(p.retrieve(AppConstants.ADMIN_MODULE_NAME, AppConstants.NOTIFICATION_DOCUMENT_NAME, readLongAgo.getBizId()));
-		assertNotNull(p.retrieve(AppConstants.ADMIN_MODULE_NAME, AppConstants.REMINDER_DOCUMENT_NAME, firedLongAgo.getBizId()),
-						"the purge's two deletes are rolled back together");
+		assertNotNull(p.retrieve(AppConstants.ADMIN_MODULE_NAME, AppConstants.REMINDER_DOCUMENT_NAME, firedLongAgo.getBizId()));
+		assertNotNull(p.retrieve(AppConstants.ADMIN_MODULE_NAME, AppConstants.NOTIFICATION_DOCUMENT_NAME, readLongAgo.getBizId()),
+						"the first delete is rolled back with the second");
+	}
+
+	@Test
+	void aFailedReminderThatCannotBeMarkedFiredIsTriedAgainAndTheRestStillRun() {
+		UtilImpl.COCKPIT_NOTIFICATION_RETENTION_DAYS = 30;
+		User owner = cockpitUser("alice", null);
+		Reminder stuck = commit(reminder(owner, "Stuck", minutesAgo(2), null));
+		Reminder later = commit(reminder(owner, "Later", minutesAgo(1), null));
+		Notification readLongAgo = commit(notification(owner, "read 31 days ago", daysAgo(40), daysAgo(31)));
+		// the reminder can be neither fired nor marked fired
+		sql("alter table ADM_Notification add constraint cockpit_test_notification check (title <> 'Stuck')");
+		sql("alter table ADM_Reminder add constraint cockpit_test_reminder check (firedTime is null or text <> 'Stuck')");
+		try {
+			new CockpitJob().execute(null);
+			new CockpitJob().execute(null);
+		}
+		finally {
+			reopen();
+			sql("alter table ADM_Reminder drop constraint cockpit_test_reminder");
+			sql("alter table ADM_Notification drop constraint cockpit_test_notification");
+		}
+
+		Persistence p = CORE.getPersistence();
+		assertNull(reminder(p, stuck).getFiredTime(), "still unfired, so it is tried at the next run");
+		assertNotNull(reminder(p, later).getFiredTime());
+		assertNull(p.retrieve(AppConstants.ADMIN_MODULE_NAME, AppConstants.NOTIFICATION_DOCUMENT_NAME, readLongAgo.getBizId()), "the purge ran");
+	}
+
+	@Test
+	void threeFailuresInARowStopTheCustomersRunAndTheNextCustomerStillRuns() {
+		User owner = cockpitUser("alice", null);
+		UserImpl demoOwner = cockpitUser("dave", null);
+		demoOwner.setCustomerName("demo");
+		List<Reminder> failing = new ArrayList<>();
+		for (int i = 1; i <= CockpitJob.MAX_FAILURES_IN_A_ROW; i++) {
+			failing.add(commit(reminder(owner, "Fails " + i, minutesAgo(10L - i), null)));
+		}
+		Reminder later = commit(reminder(owner, "Later", minutesAgo(1), null));
+		Reminder inDemo = commit(reminder(demoOwner, "In demo", minutesAgo(1), null));
+		sql("alter table ADM_Notification add constraint cockpit_test_notification check (title not like 'Fails%')");
+		try {
+			new CockpitJob().execute(null);
+		}
+		finally {
+			reopen();
+			sql("alter table ADM_Notification drop constraint cockpit_test_notification");
+		}
+
+		Persistence p = CORE.getPersistence();
+		for (Reminder reminder : failing) {
+			assertNotNull(reminder(p, reminder).getFiredTime(), "each failure is marked fired");
+		}
+		assertNull(reminder(p, later).getFiredTime(), "the customer's run stopped, so it waits for the next run");
+		assertNotNull(reminder(p, inDemo).getFiredTime(), "the next customer still ran");
+	}
+
+	@Test
+	void aSuccessResetsTheCountOfFailuresInARow() {
+		User owner = cockpitUser("alice", null);
+		commit(reminder(owner, "Fails 1", minutesAgo(9), null));
+		commit(reminder(owner, "Fires 1", minutesAgo(8), null));
+		commit(reminder(owner, "Fails 2", minutesAgo(7), null));
+		commit(reminder(owner, "Fails 3", minutesAgo(6), null));
+		Reminder last = commit(reminder(owner, "Fires 2", minutesAgo(5), null));
+		sql("alter table ADM_Notification add constraint cockpit_test_notification check (title not like 'Fails%')");
+		try {
+			new CockpitJob().execute(null);
+		}
+		finally {
+			reopen();
+			sql("alter table ADM_Notification drop constraint cockpit_test_notification");
+		}
+
+		assertNotNull(reminder(CORE.getPersistence(), last).getFiredTime(), "two failures in a row after a success do not stop the run");
+		assertEquals(2L, count(CORE.getPersistence(), NOTIFICATIONS, owner));
+	}
+
+	@Test
+	void aReminderMovedAfterItsIdWasReadIsNeitherFiredNorMarkedAndFiresAtItsNewTime() {
+		User owner = cockpitUser("alice", null);
+		Reminder moved = commit(reminder(owner, "Moved", minutesAgo(1), null));
+		assertEquals(List.of(moved.getBizId()), DefaultCockpit.getDueReminderIds(CockpitJob.MAX_REMINDERS_PER_RUN));
+		// the owner moves it to tomorrow before the job reaches it
+		Persistence p = CORE.getPersistence();
+		p.newSQL("update ADM_Reminder set dueTime = :due where bizId = :bizId")
+			.putParameter("due", minutesAgo(-24 * 60))
+			.putParameter("bizId", moved.getBizId(), false)
+			.execute();
+		p.commit(false);
+		p.evictAllCached();
+		p.begin();
+
+		assertNull(DefaultCockpit.fireReminder(moved.getBizId()));
+		assertEquals(0, DefaultCockpit.markFiredWithoutNotification(moved.getBizId()));
+		p.commit(false);
+		p.evictAllCached();
+		p.begin();
+		assertNull(reminder(p, moved).getFiredTime());
+		assertEquals(0L, count(p, NOTIFICATIONS, owner));
+
+		// its new time comes
+		sql("update ADM_Reminder set dueTime = dateadd(minute, -1, current_timestamp) where bizId = '" + moved.getBizId() + "'");
+		new CockpitJob().execute(null);
+		assertNotNull(reminder(reopen(), moved).getFiredTime());
+		assertEquals("Moved", onlyNotificationOf(owner).getTitle());
+	}
+
+	@Test
+	void aReminderItsOwnerSavesWhileItFiresIsLeftAsTheOwnerSavedIt() {
+		User owner = cockpitUser("alice", null);
+		Receiver receiver = receiver(owner);
+		Reminder saved = commit(reminder(owner, "Saved meanwhile", minutesAgo(1), null));
+		// as the job's notification is inserted, the owner's own save commits on another connection
+		sql("create trigger cockpit_test_owner_saves before insert on ADM_Notification for each row call \"" + OwnerSaves.class.getName() + "\"");
+		try {
+			new CockpitJob().execute(null);
+		}
+		finally {
+			reopen();
+			sql("drop trigger cockpit_test_owner_saves");
+		}
+
+		Reminder after = reminder(CORE.getPersistence(), saved);
+		assertEquals("Changed by its owner", after.getText(), "the owner's version stands");
+		assertNull(after.getFiredTime(), "not marked fired, though still due: the lock failure is not the reminder's failure");
+		assertEquals(0L, count(CORE.getPersistence(), NOTIFICATIONS, owner));
+		assertTrue(receiver.messages.isEmpty());
+	}
+
+	/**
+	 * An H2 trigger that, when the notification of the reminder "Saved meanwhile" is inserted, saves that reminder as
+	 * its owner would, on a connection of its own: new text and a new version. It stays due, so a failure that was
+	 * treated as the reminder's would mark it fired.
+	 */
+	public static final class OwnerSaves implements org.h2.api.Trigger {
+		@Override
+		public void fire(java.sql.Connection connection, Object[] oldRow, Object[] newRow) throws java.sql.SQLException {
+			if (java.util.Arrays.asList(newRow).contains("Saved meanwhile")) {
+				try (java.sql.Connection owners = java.sql.DriverManager.getConnection("jdbc:h2:mem:test", "user", "password");
+						java.sql.Statement statement = owners.createStatement()) {
+					statement.executeUpdate("update ADM_Reminder set text = 'Changed by its owner', bizVersion = bizVersion + 1 " +
+												"where text = 'Saved meanwhile'");
+				}
+			}
+		}
+	}
+
+	@Test
+	void aDueReminderWithLongTextFiresWithItsTitleAndTextShortened() {
+		User owner = cockpitUser("alice", null);
+		Reminder reminder = reminder(owner, "r".repeat(300), minutesAgo(1), null);
+		reminder.setAboutModuleName(AppConstants.ADMIN_MODULE_NAME);
+		reminder.setAboutDocumentName(Contact.DOCUMENT_NAME);
+		reminder.setAboutBizId(UUID.randomUUID().toString());
+		reminder.setAboutBizKey("k".repeat(1024));
+		commit(reminder);
+
+		new CockpitJob().execute(null);
+
+		reopen();
+		Notification notification = onlyNotificationOf(owner);
+		assertEquals("r".repeat(199) + '…', notification.getTitle());
+		assertEquals("k".repeat(499) + '…', notification.getText());
 	}
 
 	@Test
