@@ -265,11 +265,13 @@ These go into `docs/ai/plan_c2.md` when it is written.
     members can be mentioned (the list shows others greyed out as not members); in a record thread a person who cannot
     read the record is warned about before posting; in a direct message a mention adds no one.
 
-49. **The digest email is built in code** (Mike), as HTML with a plain-text alternative, sent with `EXT.sendMail`, its
+49. **The digest email is built in code** (Mike), as HTML (Skyve's `Mail` has one body, so no plain-text part), sent
+    with `EXT.getMailService().sendMail` (`EXT.sendMail` is deprecated), its
     wording all i18n keys (installations change it through the bundles; no admin template document). Subject "7
     unread messages in <application name>". Message text is cut at 300 characters, shown as typed (decision 27), and a
     deleted message never appears; a record thread is named by the record's bizKey. A thread's link is
-    `<server URL>?a=c&t=<thread id>`, a new router action that opens the home page with the panel on that thread; a
+    `<server URL>?t=<thread id>`, a plain parameter that the cockpit entry reads to open the panel on that thread
+    (`a=c` is already the calendar action, so no router action is added); a
     record thread's link opens the record with the panel on its thread; both go through normal sign-in and security.
     The footer says how to turn the digest off in the panel (no unauthenticated unsubscribe link). A new installation
     setting, `cockpit.digestIncludesText` (default true), leaves message text out when false, so the email lists only
@@ -288,7 +290,8 @@ These go into `docs/ai/plan_c2.md` when it is written.
 51. **The export rule is a query filter** (Mike): a default method on `DocumentConverter` that adds to the export
     job's query (for example `restrictExport(DocumentFilter filter, Timestamp now)`, doing nothing by default), not a
     per-row check, so every row a batch returns is exportable and young messages never fill a batch. The message
-    converter adds `created < now - 20 minutes`. Tested as H2 tests through the real job, with a fixed clock: audit and
+    converter adds `created < now - 20 minutes`. Tested as H2 tests through the real job, writing each row's `createdTime` rather than adding a clock seam (the
+    project's test restraint rule): audit and
     mail log export unchanged; a message at 19 minutes stays and one at 21 minutes goes; a batch fills with exportable
     rows when young messages outnumber the batch size; an edit in the window is exported with its final text, a delete
     in the window never reaches the archive, and a delete after export hides the message from both stores; a thread
@@ -827,8 +830,8 @@ C2 sends a catch-up digest by email, not one email per message (decision 17).
 - **What it looks like.** "You have 7 unread messages in 3 conversations", then for each thread its name, how many
   unread, and the latest three messages with author, time and text (plain text, markdown left as typed), and a link
   that opens the thread in the panel (and the record, for a record thread). Sent with `EXT.sendMail`.
-- **Bookkeeping.** Sending a digest sets the digested time on the notifications it included, in the same transaction
-  as the `MailLog`. There is no per-user record of digests.
+- **Bookkeeping.** After a digest is sent, the notifications it included get their digested time (the `MailLog` is
+  written by the mail service in its own transaction, so it cannot share one). There is no per-user record of digests.
 - **Not sent** to users with no email address, or who have turned the digest off (the embedded `cockpit` preference on
   `admin.User`). Muted threads create no
   notifications, so they never appear.
@@ -1044,8 +1047,8 @@ reminders; Skyve and applications can notify and remind users from code.
    handlers (`desktop/util.js`, `prime/pf.js`) passing it to `SKYVE.cockpit.changed`.
 6. `CockpitServlet` and its `web.xml` declaration at `/cockpit/*`, following `SmartClientSnapServlet` as described in
    [Server endpoints](#server-endpoints), with the JSON shapes there; its matcher in `SpringSecurityConfig`; add it to
-   `SpringSecurityConfigAccessTest`, `FacesThemeSensitiveEndpointPropagationTest` and `docs/theme-resolution.md`. CSRF
-   is left for now (decision 18).
+   `SpringSecurityConfigAccessTest`, `FacesThemeSensitiveEndpointPropagationTest` and `docs/theme-resolution.md`. Every
+   `POST` goes through one CSRF check, wired to the per-session token when that work merges (decision 46).
 7. The `cockpit.js` entry module (from C0), plain Vue with its own stylesheet (decision 43): panel, four tabs (Messages, Inbox and
    Assistant show "coming" until their phases), Activity tab, counts, `context()`, `changed()`.
 8. SmartClient: when `isc.BizUtil.canUseCockpit`, load the `cockpit.js` module, `cockpit.css` and Montserrat's
