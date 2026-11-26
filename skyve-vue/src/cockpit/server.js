@@ -24,10 +24,23 @@ export function recordUrl({ module, document, bizId }) {
  */
 export class ServerError extends Error {}
 
+/** The header that carries Skyve's per-session CSRF token both ways (plan decision 46). */
+const CSRF_HEADER = 'X-CSRF-TOKEN';
+/** The CSRF token from the last answer that carried one, or null before any has. */
+let csrfToken = null;
+/** Lets POSTs made before the first answer go once it has arrived (with the token, from the first counts answer). */
+let firstAnswered;
+const firstAnswer = new Promise((resolve) => {
+	firstAnswered = resolve;
+});
+
 /**
  * Calls the cockpit server: a GET when there is no body, otherwise a POST of the body as JSON. Same origin, so the
- * session cookie goes with it. Every request the panel makes goes through here, so Skyve's per-session CSRF token
- * (plan decision 46, not built yet) will be added here and nowhere else.
+ * session cookie goes with it. Every request the panel makes goes through here, and so does Skyve's per-session CSRF
+ * token (plan "CSRF: how the cockpit uses Skyve's token"): it is kept from the X-CSRF-TOKEN header of every answer
+ * that has one (the last wins, error answers included) and sent in that header on every POST. A POST made before any
+ * answer has arrived waits for the first (the counts, fetched on mount); if that brought no token, the POST goes
+ * without one, and the server's refusal (403 with {"error"}) is shown like any failure: no retry, no sign out.
  * keepalive lets a POST finish when the page unloads straight after it (a mark read as its record opens); only those
  * calls ask for it, as browsers limit keepalive bodies to 64 KB.
  * Resolves with the JSON answered (null for an empty answer). Rejects with a ServerError whose message is for the
@@ -37,8 +50,14 @@ export class ServerError extends Error {}
 export async function call(path, body, { keepalive = false } = {}) {
 	const init = { headers: { Accept: 'application/json' } };
 	if (body !== undefined) {
+		if (csrfToken === null) {
+			await firstAnswer;
+		}
 		init.method = 'POST';
 		init.headers['Content-Type'] = 'application/json';
+		if (csrfToken !== null) {
+			init.headers[CSRF_HEADER] = csrfToken;
+		}
 		init.body = JSON.stringify(body);
 		init.keepalive = keepalive;
 	}
@@ -49,6 +68,8 @@ export async function call(path, body, { keepalive = false } = {}) {
 	catch {
 		throw new ServerError(t('cockpit.error.network'));
 	}
+	csrfToken = response.headers.get(CSRF_HEADER) ?? csrfToken;
+	firstAnswered();
 	const text = await response.text();
 	let json = null;
 	try {

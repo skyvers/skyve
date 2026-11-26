@@ -3,9 +3,13 @@
  * in the plan's JSON shapes, by replacing window.fetch for paths under /cockpit/. Never imported by the entry.
  *
  * window.cockpitStandIn exposes its data and switches to the dev page and the browser checks. With ?ties in the page's
- * URL, the 19th to 22nd newest notifications share one created time (across the first page's end).
+ * URL, the 19th to 22nd newest notifications share one created time (across the first page's end); with ?hold, GETs
+ * are not answered until cockpitStandIn.release(); with ?notoken, no answer carries a CSRF token.
  *
  * What it assumes of the real server, which CockpitServlet (S6) must match:
+ * - Every answer, errors included, carries the session's CSRF token in an X-CSRF-TOKEN header (plan "CSRF: how the
+ *   cockpit uses Skyve's token"). A POST whose X-CSRF-TOKEN header is missing or not the session's token is refused
+ *   with 403 {"error"}, before anything else, and the user stays signed in.
  * - GET counts answers {activity, messages, inbox}, all numbers, never an empty body.
  * - GET notifications?limit=n answers {items, more}: newest first, at most n, more a boolean. With before=<ISO time>,
  *   only those created at or before it (inclusive), so equal created times across a page's end are not skipped.
@@ -36,12 +40,18 @@ const server = {
 	reminders: [],
 	/** When true, the next call made fails with a 500 and an {"error"} answer. */
 	failNext: false,
+	/** The session's CSRF token: sent on every answer (unless ?notoken), and required on every POST. */
+	token: 'csrf-1',
+	/** Whether answers carry the token (?notoken turns it off). */
+	sendToken: !new URLSearchParams(window.location.search).has('notoken'),
+	/** Resolves held GETs (?hold). */
+	release: null,
 	/** When true, a change made through the panel pushes {type: "c", what: "activity"}, as CockpitServlet does. */
 	pushOnChange: true,
 	/** The unread counts of the tabs that come in later phases, for GET /cockpit/counts. */
 	messages: 0,
 	inbox: 0,
-	/** Every call made: {method, path, body, keepalive}. */
+	/** Every call made: {method, path, body, keepalive, csrf} (csrf: the X-CSRF-TOKEN sent, or null). */
 	requests: [],
 	/** The next id. */
 	nextId: 1
@@ -97,10 +107,11 @@ function seed() {
  * A JSON answer.
  */
 function answer(status, body) {
-	return new Response((body === undefined) ? null : JSON.stringify(body), {
-		status,
-		headers: { 'Content-Type': 'application/json' }
-	});
+	const headers = { 'Content-Type': 'application/json' };
+	if (server.sendToken) {
+		headers['X-CSRF-TOKEN'] = server.token;
+	}
+	return new Response((body === undefined) ? null : JSON.stringify(body), { status, headers });
 }
 
 /** The counts, as GET /cockpit/counts answers. */
@@ -238,6 +249,14 @@ function route(method, path, params, body) {
 
 const realFetch = window.fetch.bind(window);
 
+/** With ?hold, the GETs wait on this until cockpitStandIn.release() (server.release). */
+let held = null;
+if (new URLSearchParams(window.location.search).has('hold')) {
+	held = new Promise((resolve) => {
+		server.release = resolve;
+	});
+}
+
 window.fetch = async (input, init = {}) => {
 	const url = new URL((typeof input === 'string') ? input : input.url, window.location.href);
 	const at = url.pathname.indexOf('/cockpit/');
@@ -247,12 +266,19 @@ window.fetch = async (input, init = {}) => {
 	const method = init.method ?? 'GET';
 	const path = url.pathname.substring(at + '/cockpit/'.length);
 	const body = init.body ? JSON.parse(init.body) : undefined;
-	server.requests.push({ method, path: path + url.search, body, keepalive: Boolean(init.keepalive) });
+	const csrf = init.headers?.['X-CSRF-TOKEN'] ?? null;
+	server.requests.push({ method, path: path + url.search, body, keepalive: Boolean(init.keepalive), csrf });
 	// the next call made fails, whatever calls are still being answered
 	const fail = server.failNext;
 	server.failNext = false;
 	// answer on a later task, as a server would
 	await new Promise((resolve) => setTimeout(resolve, 0));
+	if ((method === 'GET') && held) {
+		await held;
+	}
+	if ((method === 'POST') && (csrf !== server.token)) {
+		return answer(403, { error: 'The security token did not match. Reload the page.' });
+	}
 	if (fail) {
 		return answer(500, { error: 'Simulated failure from the stand-in server.' });
 	}
@@ -262,6 +288,15 @@ window.fetch = async (input, init = {}) => {
 seed();
 
 window.cockpitStandIn = {
+	/** Lets held GETs (?hold) be answered. */
+	release() {
+		server.release?.();
+	},
+	/** Gives the session a new CSRF token, as a sign in does: answers from now on carry it, POSTs need it. */
+	newToken() {
+		server.token = `csrf-${Number(server.token.split('-')[1]) + 1}`;
+		return server.token;
+	},
 	server,
 	counts,
 	/** Adds an unread notification, as the server would on EXT.getCockpit().notify(...).send(), without a push. */
