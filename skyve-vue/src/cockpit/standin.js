@@ -10,11 +10,14 @@
  * - GET notifications?limit=n answers {items, more}: newest first, at most n, more a boolean. With before=<ISO time>,
  *   only those created at or before it (inclusive), so equal created times across a page's end are not skipped.
  *   Assumed, not a plan rule: equal times keep one order from call to call (here by id).
- * - GET reminders answers {items}, due first, fired ones included.
+ * - GET reminders answers {items}: the reminders not fired yet, due first (plan decision 54).
  * - A notification's link, from and read, and a reminder's about and fired, are null when absent (not missing);
  *   an about's bizKey may be null. Times are ISO timestamps in UTC (ending Z).
  * - POST bodies: {} to notifications/{id}/read, notifications/read and reminders/{id}/delete; {due, text, about} to
  *   reminders, plus id to update, about being null or the {module, document, bizId, bizKey} the reminder came with.
+ * - POST notifications/{id}/remind with {due} (an ISO time) answers the new reminder {id, due, text, about, fired}:
+ *   made from the notification (its title as the text, its link plus its text as bizKey as the about), and the
+ *   notification is marked read. A notification of another kind than "reminder" is refused with a 4xx {"error"}.
  * - Any 2xx answer to a POST is success, with an empty body (as here for notifications/read) or any JSON with no error.
  * - A failure answers {"error": "a message for the user"} with a 4xx or 5xx status; the message is shown as it is.
  */
@@ -40,24 +43,36 @@ const server = {
 };
 
 /**
- * A new notification. Every fifth links to nothing, every seventh is a system notice with no sender.
+ * The kind of the seeded notification numbered i: Notification 43 is a fired reminder's, every seventh a system notice,
+ * the rest mentions.
+ */
+function kindOf(i) {
+	if (i === 43) {
+		return 'reminder';
+	}
+	return (i % 7 === 0) ? 'system' : 'mention';
+}
+
+/**
+ * A new notification. Every fifth links to nothing; system notices and reminders have no sender.
  */
 function notification(i, minutesAgo, read) {
 	const created = new Date(Date.now() - (minutesAgo * MINUTE)).toISOString();
 	return {
 		id: `n${server.nextId++}`,
-		kind: (i % 7 === 0) ? 'system' : 'mention',
+		kind: kindOf(i),
 		title: `Notification ${i}`,
 		text: `Timesheet for week ${i}`,
 		link: (i % 5 === 0) ? null : { module: 'time', document: 'Timesheet', bizId: `ts${i}` },
-		from: (i % 7 === 0) ? null : { id: 'u2', name: 'Priya Shah' },
+		from: (kindOf(i) === 'mention') ? { id: 'u2', name: 'Priya Shah' } : null,
 		created,
 		read: read ? created : null
 	};
 }
 
 /**
- * Seeds 45 notifications (the newest 3 unread) and three reminders: one due, one overdue and one fired.
+ * Seeds 45 notifications (the newest 3 unread, one of them a fired reminder's) and three reminders: one due, one
+ * overdue and one fired (which GET reminders leaves out).
  */
 function seed() {
 	const ties = new URLSearchParams(window.location.search).has('ties');
@@ -156,6 +171,28 @@ function readOne(id) {
 }
 
 /**
+ * POST /cockpit/notifications/{id}/remind: a new reminder from a fired reminder's notification, which becomes read.
+ */
+function remindAgain(id, body) {
+	const found = server.notifications.find((n) => n.id === id);
+	if (!found) {
+		return answer(404, { error: 'That notification no longer exists.' });
+	}
+	if (found.kind !== 'reminder') {
+		return answer(400, { error: 'Only a reminder can remind you again.' });
+	}
+	if (!body?.due) {
+		return answer(400, { error: 'A reminder needs a due time.' });
+	}
+	const reminder = { id: `r${server.nextId++}`, due: body.due, text: found.title,
+		about: found.link ? { ...found.link, bizKey: found.text } : null, fired: null };
+	server.reminders.push(reminder);
+	found.read ??= new Date().toISOString();
+	push();
+	return answer(200, reminder);
+}
+
+/**
  * The calls, as [method, path pattern, handler(match, params, body)].
  */
 const ROUTES = [
@@ -167,7 +204,8 @@ const ROUTES = [
 		return answer(204);
 	}],
 	['POST', /^notifications\/([^/]+)\/read$/, (match) => readOne(decodeURIComponent(match[1]))],
-	['GET', /^reminders$/, () => answer(200, { items: [...server.reminders].sort((a, b) => a.due.localeCompare(b.due)) })],
+	['GET', /^reminders$/, () => answer(200, { items: server.reminders.filter((r) => !r.fired).sort((a, b) => a.due.localeCompare(b.due)) })],
+	['POST', /^notifications\/([^/]+)\/remind$/, (match, params, body) => remindAgain(decodeURIComponent(match[1]), body)],
 	['POST', /^reminders$/, (match, params, body) => saveReminder(body)],
 	['POST', /^reminders\/([^/]+)\/delete$/, (match) => {
 		const id = decodeURIComponent(match[1]);

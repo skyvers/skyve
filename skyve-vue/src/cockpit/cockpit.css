@@ -311,7 +311,9 @@
 }
 
 .skyve-cockpit .skyve-cockpit-row {
+	position: relative;
 	display: flex;
+	flex-wrap: wrap;
 	align-items: flex-start;
 	gap: 4px;
 	border-radius: 10px;
@@ -376,10 +378,6 @@
 	color: var(--skyve-cockpit-warning);
 }
 
-.skyve-cockpit .skyve-cockpit-fired .skyve-cockpit-mark {
-	color: var(--skyve-cockpit-success);
-}
-
 .skyve-cockpit .skyve-cockpit-row-text {
 	display: flex;
 	flex: 1 1 auto;
@@ -395,10 +393,6 @@
 
 .skyve-cockpit .skyve-cockpit-unread .skyve-cockpit-row-title {
 	font-weight: 600;
-}
-
-.skyve-cockpit .skyve-cockpit-fired .skyve-cockpit-row-title {
-	color: var(--skyve-cockpit-text-muted);
 }
 
 .skyve-cockpit .skyve-cockpit-row-detail {
@@ -504,4 +498,64 @@
 
 .skyve-cockpit-badge[hidden] {
 	display: none;
+}
+
+/* "Remind me again" on a fired reminder's notification: a menu button, its menu, and the chosen-time form */
+.skyve-cockpit .skyve-cockpit-remind {
+	position: relative;
+	margin: 2px 0 0;
+}
+
+.skyve-cockpit .skyve-cockpit-menu {
+	position: absolute;
+	top: 100%;
+	right: 0;
+	z-index: 2;
+	min-width: 200px;
+	margin-top: 4px;
+	padding: 4px;
+	border: 1px solid var(--skyve-cockpit-border);
+	border-radius: 8px;
+	background: var(--skyve-cockpit-bg);
+	box-shadow: 0 8px 24px rgb(15 23 42 / 0.18);
+	list-style: none;
+}
+
+.skyve-cockpit .skyve-cockpit-menu-item {
+	display: block;
+	width: 100%;
+	min-height: 36px;
+	padding: 0 10px;
+	border: 0;
+	border-radius: 6px;
+	background: transparent;
+	color: var(--skyve-cockpit-text);
+	text-align: left;
+	white-space: nowrap;
+	cursor: pointer;
+}
+
+.skyve-cockpit .skyve-cockpit-menu-item:hover,
+.skyve-cockpit .skyve-cockpit-menu-item:focus {
+	background: var(--skyve-cockpit-accent-soft);
+}
+
+.skyve-cockpit .skyve-cockpit-remind-form {
+	display: flex;
+	flex: 1 0 100%;
+	order: 1;
+	flex-wrap: wrap;
+	align-items: flex-end;
+	gap: 8px;
+	padding: 0 10px 10px 30px;
+}
+
+.skyve-cockpit .skyve-cockpit-remind-form .skyve-cockpit-label,
+.skyve-cockpit .skyve-cockpit-remind-form .skyve-cockpit-field-error {
+	flex: 1 0 100%;
+}
+
+.skyve-cockpit .skyve-cockpit-remind-form .skyve-cockpit-input {
+	flex: 1 1 180px;
+	width: auto;
 }

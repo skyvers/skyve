@@ -13,8 +13,8 @@ import ActivityTab from './ActivityTab.vue';
 const TABS = ['assistant', 'messages', 'inbox', 'activity'];
 /** How far an arrow key moves the drag handle, in pixels. */
 const KEY_STEP = 16;
-/** The focusable elements a sheet keeps Tab within. */
-const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+/** The elements Tab reaches in a sheet (not a menu's items, which are reached with the arrow keys). */
+const FOCUSABLE = ':is(a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), [tabindex]):not([tabindex="-1"])';
 
 /**
  * A sheet is modal, so it takes focus whenever it appears: opened by the host's open(), restored by a replayed queue,

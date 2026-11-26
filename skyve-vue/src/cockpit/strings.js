@@ -41,11 +41,17 @@ export const ENGLISH = Object.freeze({
 	'cockpit.reminders.delete': 'Delete reminder',
 	'cockpit.reminders.due': 'Due {0}',
 	'cockpit.reminders.overdue': 'Overdue, due {0}',
-	'cockpit.reminders.fired': 'Reminded {0}',
 	'cockpit.reminders.when': 'When',
 	'cockpit.reminders.text': 'Remind me to',
 	'cockpit.reminders.save': 'Save',
 	'cockpit.reminders.cancel': 'Cancel',
 	'cockpit.reminders.required': 'Enter when and what to remind you of.',
-	'cockpit.reminders.savedUnlisted': 'The reminder was saved, but the reminders could not be shown again: {0}'
+	'cockpit.reminders.savedUnlisted': 'The reminder was saved, but the reminders could not be shown again: {0}',
+	'cockpit.remindAgain': 'Remind me again',
+	'cockpit.remindAgain.hour': 'In an hour',
+	'cockpit.remindAgain.tomorrow': 'Tomorrow at 9:00',
+	'cockpit.remindAgain.nextWeek': 'This time next week',
+	'cockpit.remindAgain.choose': 'Choose a time',
+	'cockpit.remindAgain.when': 'Remind me at',
+	'cockpit.remindAgain.required': 'Choose when to be reminded.'
 });

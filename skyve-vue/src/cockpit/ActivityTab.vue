@@ -1,7 +1,8 @@
 <script setup>
 /**
- * The Activity tab: the user's reminders, due first, and their notifications, newest first and paged. A notification
- * opens its record (and is marked read on the way); reminders are created, edited and deleted here.
+ * The Activity tab: the user's reminders (those not fired yet), due first, and their notifications, newest first and
+ * paged. A notification opens its record (and is marked read on the way); a fired reminder's notification can set it
+ * again (RemindAgain); reminders are created, edited and deleted here.
  */
 import { nextTick, onMounted, onBeforeUnmount, ref } from 'vue';
 import { t } from './state.js';
@@ -9,6 +10,7 @@ import { activity, refreshActivity, loadMore, markRead, markAllRead, deleteRemin
 import { recordUrl } from './server.js';
 import { ago, dateTime } from './format.js';
 import ReminderEditor from './ReminderEditor.vue';
+import RemindAgain from './RemindAgain.vue';
 
 /** Marks the elements that arrow keys move between in a list, one per row. */
 const ROW = '[data-skyve-cockpit-row]';
@@ -33,21 +35,19 @@ onMounted(() => {
 onBeforeUnmount(() => clearInterval(ticker));
 
 /**
- * A reminder's due or fired time, as a line under its text.
+ * A reminder's due time, as a line under its text.
  */
 function reminderWhen(reminder) {
-	if (reminder.fired) {
-		return t('cockpit.reminders.fired', dateTime(reminder.fired));
-	}
 	const key = overdue(reminder) ? 'cockpit.reminders.overdue' : 'cockpit.reminders.due';
 	return t(key, dateTime(reminder.due));
 }
 
 /**
- * Whether a reminder's time has passed and it has not fired yet (the server fires reminders every minute).
+ * Whether a reminder's time has passed (it has not fired yet, or the server would not list it: the server fires
+ * reminders every minute).
  */
 function overdue(reminder) {
-	return !reminder.fired && (new Date(reminder.due) < now.value);
+	return new Date(reminder.due) < now.value;
 }
 
 /**
@@ -208,7 +208,7 @@ function keyList(event) {
 					v-for="reminder in activity.reminders"
 					:key="reminder.id"
 					class="skyve-cockpit-row skyve-cockpit-reminder"
-					:class="{ 'skyve-cockpit-fired': reminder.fired, 'skyve-cockpit-overdue': overdue(reminder) }"
+					:class="{ 'skyve-cockpit-overdue': overdue(reminder) }"
 				>
 					<span class="skyve-cockpit-mark" aria-hidden="true">
 						<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg>
@@ -216,7 +216,7 @@ function keyList(event) {
 					<span class="skyve-cockpit-row-text">
 						<span class="skyve-cockpit-row-title">{{ reminder.text }}</span>
 						<span class="skyve-cockpit-row-detail">
-							<time :datetime="reminder.fired ?? reminder.due">{{ reminderWhen(reminder) }}</time>
+							<time :datetime="reminder.due">{{ reminderWhen(reminder) }}</time>
 							<template v-if="reminder.about">
 								{{ separator() }}<a class="skyve-cockpit-record" :href="recordUrl(reminder.about)" @click="openAbout($event, reminder.about)">{{ reminder.about.bizKey || t('cockpit.record') }}</a>
 							</template>
@@ -274,6 +274,7 @@ function keyList(event) {
 							{{ ago(notification.created, now) }}
 						</time>
 					</component>
+					<RemindAgain v-if="notification.kind === 'reminder'" :notification="notification" />
 					<button
 						v-if="!notification.read"
 						type="button"

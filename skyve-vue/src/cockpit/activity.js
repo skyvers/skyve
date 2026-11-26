@@ -20,7 +20,7 @@ export const activity = reactive({
 	loading: false,
 	/** Whether an older page is being fetched. */
 	loadingMore: false,
-	/** The user's reminders, due first, fired ones included. */
+	/** The user's reminders that have not fired, due first (a fired one is a notification). */
 	reminders: []
 });
 
@@ -224,6 +224,24 @@ export async function saveReminder(reminder) {
 		});
 	}
 	return saved;
+}
+
+/**
+ * "Remind me again" from a fired reminder's notification: the server makes a new reminder from it, due when given, and
+ * marks the notification read. Here the notification is marked read, the counts are fetched and the new reminder (the
+ * answer) joins the list in due order. A user action. Resolves true when the server made it.
+ */
+export async function remindAgain(notification, due) {
+	return attemptByUser(async () => {
+		const reminder = await call(`notifications/${encodeURIComponent(notification.id)}/remind`, { due });
+		if (!reminder?.id || !reminder.due) {
+			throw new TypeError(`POST cockpit/notifications/${notification.id}/remind: no reminder`);
+		}
+		notification.read ??= new Date().toISOString();
+		refreshCounts();
+		activity.reminders = [...activity.reminders.filter((r) => r.id !== reminder.id), reminder]
+			.sort((a, b) => new Date(a.due) - new Date(b.due));
+	});
 }
 
 /**
