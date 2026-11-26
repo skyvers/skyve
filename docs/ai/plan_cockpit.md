@@ -910,7 +910,7 @@ entry exists for C1.
 8. Gzip (decision 37): add the `compress` rule to skyve-war's `undertow-handlers.conf`. With `curl -H 'Accept-Encoding:
    gzip'`, check a Vue entry and chunk, a PrimeFaces resource, a SmartClient script and a stylesheet come back
    `Content-Encoding: gzip`; and that a page, a list servlet response and `/sse/stream` do not; with `curl -N` on
-   `/sse/stream`, a push (a growl from a kitchen-sink action) arrives at once. Drop `.mjs` from the rule if no output
+   `/sse/stream`, a push arrives at once (no kitchen-sink action pushes; Control Panel's Generate Test Data pushes a growl). Drop `.mjs` from the rule if no output
    uses it.
 9. `docs/skyve-12-changes.md` (new, in the form of `docs/skyve-10-changes.md`): re-copying the PrimeFaces templates for
    the Vue list grid, and gzip with how to comment it out.
