@@ -246,6 +246,13 @@ scheduled. C3 and C4 are outlined.
     (it still stays open across navigation on a wide window). "Remind me again" for "the same time next week" is seven
     days from now at the current time of day.
 
+56. **skyve-vue gets Vitest** (Mike, 27 November 2026) as a dev dependency, run by `npm test` and by `build.xml` before
+    the build, so a failing test fails the build. Its first tests are committed unit tests for the code that was guarded
+    only by browser flows outside the repo: `DateFormat.js` (the converters' patterns, offsets, daylight saving gaps and
+    overlaps, written-out expectations), `SnapshotService` (outcome rules, the `isc.warn` decoder, the CSRF token), the
+    `common/util.js` stubs (queue, `changed` coalescing, the load-time warning) and the entries' replay; then the
+    cockpit's pure modules, and in C2 the markdown renderer. The browser flows stay as gate evidence.
+
 ### Decisions for C2, from the Q&A track (26 November 2026)
 
 These go into `docs/ai/plan_c2.md` when it is written.
@@ -1183,8 +1190,8 @@ C2 (refined in its own plan):
 - **PrimeVue 3 is the older line.** Staying on it (decision 42) defers the move rather than avoiding it; when it is
   needed, the [appendix](#appendix-primevue-4-and-tailwind-deferred) has the plan. Keeping the cockpit off PrimeVue
   keeps that move to the list grid alone.
-- **skyve-vue has no JavaScript tests.** `DateFormat.js` was checked against luxon with a throwaway script. A small
-  test runner (Vitest) would let that comparison, and the converters' number formatting, become committed tests.
+- **skyve-vue's JavaScript tests** are Vitest from decision 56; before it, `DateFormat.js` was checked only with
+  throwaway scripts.
 - **The push queue drops when full** and the per-user stream cap closes the oldest tab's stream. Content-free pushes and
   fetching counts on every open make both harmless; do not put content in pushes later.
 - **The archive list model has no scoping.** Messages avoid it. Any future archived document readable by ordinary users
