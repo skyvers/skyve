@@ -2,6 +2,8 @@
 import { PrimeIcons } from 'primevue/api';
 import { SnapshotService } from '@/service/SnapshotService';
 import Button from 'primevue/button';
+import Dialog from 'primevue/dialog';
+import TieredMenu from 'primevue/tieredmenu';
 import { SNAP_KEY_PREFIX } from './support/Util';
 
 const LABEL_CUTOFF = 45;
@@ -15,6 +17,8 @@ function truncateLabel(label) {
 }
 
 export default {
+    // loaded with the picker (see ListGrid.vue); Button and InputText are registered on the app (see listgrid.js)
+    components: { Dialog, TieredMenu },
     props: {
         documentQuery: String,
         snapshotState: Object,

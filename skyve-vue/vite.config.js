@@ -1,11 +1,11 @@
 import { fileURLToPath, URL } from 'node:url'
 
-import { defineConfig } from 'vite'
+import { defineConfig, normalizePath } from 'vite'
 import vue from '@vitejs/plugin-vue'
 
 // https://vitejs.dev/config/
-// PrimeFaces adds the icon stylesheet to a Skyve page, so the bundle leaves it out; the dev page (npm run dev) has no
-// PrimeFaces, so it gets primeicons here. (index.html is the build's entry, so a <link> there would be bundled.)
+// PrimeFaces adds the icon stylesheet to a Skyve page, so the build leaves it out; the dev page (npm run dev) has no
+// PrimeFaces, so it gets primeicons here.
 const devIcons = {
     name: 'skyve-dev-primeicons',
     apply: 'serve',
@@ -16,23 +16,44 @@ const devIcons = {
     }]
 };
 
+/**
+ * The entry modules, each with its own stylesheet (<name>.js and <name>.css), loaded by a page with
+ * <script type="module" src="skyve/vue/<name>.js?v=..."> and a <link> to <name>.css. index.html is only the dev page.
+ */
+const ENTRIES = ['listgrid', 'cockpit'];
+const ENTRY_FILES = Object.fromEntries(ENTRIES.map((name) => [name, fileURLToPath(new URL(`./src/${name}.js`, import.meta.url))]));
+const ENTRY_IDS = new Set(Object.values(ENTRY_FILES).map((file) => normalizePath(file)));
+
 export default defineConfig({
     plugins: [vue(), devIcons],
     build: {
-        // skyve.js is loaded by Faces as a classic <script>, not a module.
-        // Wrap it in an IIFE so its minified top-level names (eg L, $) stay private
-        // and other page scripts can't overwrite them (or vice versa).
+        // ES modules: the entries keep fixed names (a page names them, with Skyve's web resource version); the chunks
+        // they share or load on first use are named by content hash, so a browser keeps them until they change.
+        // Module scope keeps the minified top-level names (eg L, $) away from the page's other scripts.
         modulePreload: { polyfill: false },
-        // Keep the CSS in its own skyve.css (an IIFE build would otherwise inline it into skyve.js)
-        cssCodeSplit: false,
-        rollupOptions: {
+        rolldownOptions: {
+            input: ENTRY_FILES,
             output: {
-                format: 'iife',
-                entryFileNames: 'assets/skyve.js',
-                // the single CSS file comes out as style.css; build.xml expects skyve.css
+                entryFileNames: '[name].js',
+                // Everything an entry imports statically goes into "shared" chunks (one per set of entries and lazy
+                // parts using it), so an entry chunk holds only its own module and nothing imports it: a chunk
+                // importing ./listgrid.js would load a second copy, as the page loads listgrid.js?v=...
+                codeSplitting: {
+                    groups: [{
+                        name: 'shared',
+                        tags: ['$initial'],
+                        entriesAware: true,
+                        test: (id) => !ENTRY_IDS.has(id)
+                    }]
+                },
+                chunkFileNames: (chunkInfo) => chunkInfo.name.startsWith('shared~') ? 'shared-[hash].js' : '[name]-[hash].js',
+                // An entry's styles all land on the shared chunk that only that entry uses (shared~<entry>), as
+                // shared modules and lazy parts import no CSS: name them for the entry.
+                // build.xml copies the whole output to skyve/vue.
                 assetFileNames: (assetInfo) => {
                     const name = assetInfo.names?.[0] ?? assetInfo.name;
-                    return (name === 'style.css') ? 'assets/skyve.css' : 'assets/[name].[ext]';
+                    const entry = ENTRIES.find((candidate) => name === `shared~${candidate}.css`);
+                    return entry ? `${entry}.css` : '[name]-[hash][extname]';
                 }
             }
         },

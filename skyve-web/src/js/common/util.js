@@ -3,6 +3,31 @@ if (!window.SKYVE) {
 	window.SKYVE = {};
 }
 
+// Stubs for the functions of skyve-vue's entry modules (skyve/vue/listgrid.js and cockpit.js) that queue the calls made
+// before the entry has run: a module runs once the page is parsed, after the page's inline scripts (such as the
+// SKYVE.listgrid(...) call written by VueListGridScript). Each entry takes its queue, replaces its stub and replays
+// the queued calls in order. A stub is defined only if the function is not already there.
+(function () {
+	if (!SKYVE.listgrid) {
+		// the arguments of each call
+		const queue = [];
+		SKYVE.listgrid = function (...args) {
+			queue.push(args);
+		};
+		SKYVE.listgrid.queue = queue;
+	}
+	if (!SKYVE.cockpit) {
+		// [method name, arguments] for each call
+		const queue = [];
+		SKYVE.cockpit = { queue };
+		for (const method of ["mount", "attachButton", "context", "changed", "open", "close"]) {
+			SKYVE.cockpit[method] = function (...args) {
+				queue.push([method, args]);
+			};
+		}
+	}
+})();
+
 SKYVE.Util = (function () {
 	const context = `${window.location}`.substring(
 		0,

@@ -1,6 +1,8 @@
 <script>
+import Calendar from 'primevue/calendar';
 
 export default {
+    components: { Calendar },
     props: {
         modelValue: {
             type: String

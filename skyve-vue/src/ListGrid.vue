@@ -1,6 +1,8 @@
 <script>
+import { defineAsyncComponent } from 'vue';
 import Column from 'primevue/column';
 import { FilterOperator } from 'primevue/api';
+import { DomHandler } from 'primevue/utils';
 import { MatchModes } from './support/MatchModes';
 import Dropdown from 'primevue/dropdown';
 import { openDocInNewWindow, openDocInSameWindow, SNAP_KEY_PREFIX, unsanitiseBinding } from './support/Util';
@@ -95,6 +97,17 @@ async function callRemoteCommand(commandName, paramsObj) {
 const SCROLL_DRIVEN_ANIMATIONS = (typeof CSS !== 'undefined') && !!CSS.supports?.('animation-timeline: view()');
 
 export default {
+    // Loaded on first use, as a grid's first render does without them: the filter calendars are in the column filter
+    // menu (rendered when it opens - see alignFilterMenu()), the dialog shows a load error and the snapshot picker
+    // joins the toolbar when it has loaded (see observeToolbar()). The other components are registered on the app
+    // (see listgrid.js).
+    components: {
+        Calendar: defineAsyncComponent(() => import('primevue/calendar')),
+        DateOnlyCalendar: defineAsyncComponent(() => import('./DateOnlyCalendar.vue')),
+        TimeCalendar: defineAsyncComponent(() => import('./TimeCalendar.vue')),
+        Dialog: defineAsyncComponent(() => import('primevue/dialog')),
+        SnapshotPicker: defineAsyncComponent(() => import('./SnapshotPicker.vue'))
+    },
     props: {
         owningModule: String,
         owningDocument: String,
@@ -180,7 +193,7 @@ export default {
             type: String,
             default: null
         },
-        // Changes each time the grid's container is rendered on the server (see main.js)
+        // Changes each time the grid's container is rendered on the server (see listgrid.js)
         renderedAt: {
             type: Number,
             default: 0
@@ -197,6 +210,8 @@ export default {
             firstRow: 0,
             pageSize: 50,
             errorText: '',
+            // The error dialog is rendered (and so loaded) from the first error on
+            errorShown: false,
 
             multiSortMeta: [],
 
@@ -630,6 +645,7 @@ export default {
                 const errorResponse = payload?.response?.data;
                 console.error('Something went wrong retrieving list contents', payload);
                 this.errorText = errorResponse;
+                this.errorShown = true;
                 this.loading = false;
                 this.quietLoad = false;
                 throw new Error('Error loading grid contents');
@@ -1080,6 +1096,18 @@ export default {
             this.toolbarStacked = (required > (available + 1));
         },
         /**
+         * Position the open column filter menu again once its calendar has rendered, as PrimeVue does when the menu
+         * opens. The first time a page opens a date or time filter, the calendar is still loading then, so a menu
+         * opening upwards (near the bottom of the window) would otherwise overlap its button once the calendar is in.
+         */
+        alignFilterMenu() {
+            const button = this.$refs.datatable?.$el?.querySelector('.p-column-filter-menu-button-open');
+            const menu = button && document.getElementById(button.getAttribute('aria-controls'));
+            if (menu) {
+                DomHandler.absolutePosition(menu, button);
+            }
+        },
+        /**
          * Lay out the toolbar at most once per animation frame.
          */
         requestToolbarLayout() {
@@ -1093,6 +1121,7 @@ export default {
         },
         /**
          * Watch the toolbar and its controls for size changes (eg the grid is resized or a label changes).
+         * Called again when the snapshot picker has loaded, as it is a new control.
          */
         observeToolbar() {
             const toolbar = this.$refs.toolbar;
@@ -1266,7 +1295,7 @@ export default {
     />
 
     <!-- Error Dialog for any load errors -->
-    <Dialog
+    <Dialog v-if="errorShown"
         modal
         header="Warning"
         :visible="!!errorText"
@@ -1351,6 +1380,7 @@ export default {
 
                     <!-- Snapshot CRUD control -->
                     <SnapshotPicker v-if="showSnap"
+                        @vue:mounted="observeToolbar"
                         :documentQuery="dataSource"
                         :snapshotState="snapshotState"
                         @snapshotChanged="snapshotChanged"
@@ -1425,11 +1455,13 @@ export default {
                     </Dropdown>
                     <DateOnlyCalendar
                         v-else-if="col.type == 'date'"
+                        @vue:mounted="alignFilterMenu"
                         v-model="filterModel.value"
                         :dateFormat="col.calendar.dateFormat"
                     />
                     <Calendar
                         v-else-if="col.type == 'dateTime'"
+                        @vue:mounted="alignFilterMenu"
                         v-model="filterModel.value"
                         :dateFormat="col.calendar.dateFormat"
                         :showTime="col.calendar.showTime"
@@ -1437,6 +1469,7 @@ export default {
                     />
                     <Calendar
                         v-else-if="col.type == 'timestamp'"
+                        @vue:mounted="alignFilterMenu"
                         v-model="filterModel.value"
                         :dateFormat="col.calendar.dateFormat"
                         :showTime="col.calendar.showTime"
@@ -1446,6 +1479,7 @@ export default {
                     />
                     <TimeCalendar
                         v-else-if="col.type == 'time'"
+                        @vue:mounted="alignFilterMenu"
                         v-model="filterModel.value"
                         :hourFormat="col.calendar.hourFormat"
                         :showSeconds="col.calendar.showSeconds"

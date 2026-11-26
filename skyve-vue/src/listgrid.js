@@ -1,3 +1,6 @@
+// The list grid's entry module (skyve/vue/listgrid.js): window.SKYVE.listgrid, for the PrimeFaces views with a
+// Vue list grid. Its styles are all imported here, so that they all go into listgrid.css.
+
 // Lara theme in the primevue cascade layer - see theme.css
 import "./theme.css";
 import "primevue/resources/primevue.min.css";
@@ -7,9 +10,6 @@ import "./primeflex.css";
 
 import { createApp, h, reactive } from 'vue'
 import ListGrid from './ListGrid.vue'
-import TimeCalendar from './TimeCalendar.vue'
-import DateOnlyCalendar from './DateOnlyCalendar.vue'
-import SnapshotPicker from './SnapshotPicker.vue'
 import Image from './Image.vue'
 
 import PrimeVue, { defaultOptions } from 'primevue/config'
@@ -20,10 +20,7 @@ import Button from 'primevue/button'
 import InputText from 'primevue/inputtext'
 import MultiSelect from 'primevue/multiselect';
 import TriStateCheckbox from 'primevue/tristatecheckbox';
-import Calendar from 'primevue/calendar';
 import Dropdown from 'primevue/dropdown';
-import TieredMenu from 'primevue/tieredmenu';
-import Dialog from 'primevue/dialog';
 import ContextMenu from "primevue/contextmenu";
 
 // SKYVE name space definition
@@ -79,13 +76,7 @@ function mount(gridConfig, container) {
     grid.component('InputText', InputText);
     grid.component('MultiSelect', MultiSelect);
     grid.component('TriStateCheckbox', TriStateCheckbox);
-    grid.component('Calendar', Calendar);
     grid.component('Dropdown', Dropdown);
-    grid.component('TieredMenu', TieredMenu);
-    grid.component('TimeCalendar', TimeCalendar);
-    grid.component('DateOnlyCalendar', DateOnlyCalendar);
-    grid.component('SnapshotPicker', SnapshotPicker);
-    grid.component('Dialog', Dialog);
     grid.component('ContextMenu', ContextMenu);
     grid.component('Image', Image);
 
@@ -97,15 +88,6 @@ function mount(gridConfig, container) {
     window[gridConfig.containerId] = grid;
 }
 
-/**
- * Create (or refresh) a list grid.
- *
- * This is called when the grid's container is rendered - on page load and whenever the
- * container is re-rendered by a faces ajax update.
- * When re-rendered, the existing grid (and its state - page, sort, filters, selection etc)
- * is put back in place of the new (empty) container straight away and its data is
- * refreshed in the background, like a faces data table rendered with its rows.
- */
 /**
  * PrimeVue's Lara theme uses its own font (Inter). Unless the page has remapped PrimeVue's
  * --font-family (eg the editorial template's vue.css), use the page's font so the grid and its
@@ -123,7 +105,18 @@ function alignFont() {
     }
 }
 
-window.SKYVE.listgrid = function (gridConfig) {
+/**
+ * Create (or refresh) a list grid.
+ *
+ * This is called when the grid's container is rendered - on page load and whenever the
+ * container is re-rendered by a faces ajax update.
+ * When re-rendered, the existing grid (and its state - page, sort, filters, selection etc)
+ * is put back in place of the new (empty) container straight away and its data is
+ * refreshed in the background, like a faces data table rendered with its rows.
+ *
+ * @param {Object} gridConfig the grid's configuration, written by VueListGridScript
+ */
+function listgrid(gridConfig) {
     const id = gridConfig.containerId;
     // containerId is the container's client id; fall back to an id suffix match for older callers
     const target = document.getElementById(id) ?? document.querySelector("[id$='" + id + "']");
@@ -151,4 +144,12 @@ window.SKYVE.listgrid = function (gridConfig) {
         }
         sweepDetachedGrids();
     }, 0);
+}
+
+// Replace the stub in common/util.js (in skyve-min.js), which queued the calls made before this module ran: the page's
+// inline SKYVE.listgrid(...) call runs first, as a module runs once the page is parsed. The dev page has no stub.
+const queue = window.SKYVE.listgrid?.queue ?? [];
+window.SKYVE.listgrid = listgrid;
+for (const args of queue) {
+    listgrid(...args);
 }
