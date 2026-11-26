@@ -112,13 +112,6 @@ class SuperUserTest {
 
 	@Test
 	@SuppressWarnings("static-method")
-	void canUseCockpitAlwaysReturnsFalse() {
-		SuperUser user = new SuperUser();
-		assertFalse(user.canUseCockpit());
-	}
-
-	@Test
-	@SuppressWarnings("static-method")
 	void canUseCockpitIsFalseEvenWhenTheSuperUserHoldsACockpitRole() {
 		// the same customer and role give an ordinary user the cockpit
 		assertTrue(UserImplTest.canUseCockpit(new UserImpl(), Set.of("admin.BasicUser"), "BasicUser"));

@@ -45,7 +45,7 @@ public interface Reminder extends PersistentBean {
 	/**
 	 * Returns the id of the user to remind, whose reminder it is.
 	 *
-	 * <p>This is the authoritative owner of the reminder: it always equals the bean's
+	 * <p>This is the authoritative owner of the reminder: it must equal the bean's
 	 * {@code bizUserId}, and queries filter on it because it is indexed, which {@code bizUserId}
 	 * cannot be from metadata.
 	 *
@@ -103,9 +103,9 @@ public interface Reminder extends PersistentBean {
 	@Nullable Timestamp getFiredTime();
 
 	/**
-	 * Sets the id of the user to remind, whose reminder it is; always the bean's {@code bizUserId}.
+	 * Sets the id of the user to remind, whose reminder it is; it must equal the bean's {@code bizUserId}.
 	 *
-	 * @param ownerUserId the user id (a bizId, at most 36 characters); required
+	 * @param ownerUserId the user id, a bizId (36 characters); required
 	 */
 	void setOwnerUserId(@Nullable String ownerUserId);
 
@@ -126,21 +126,21 @@ public interface Reminder extends PersistentBean {
 	/**
 	 * Sets the module name of the record the reminder is about.
 	 *
-	 * @param aboutModuleName the module name, at most 128 characters
+	 * @param aboutModuleName the module name, at most 128 characters (longer fails validation on save)
 	 */
 	void setAboutModuleName(@Nullable String aboutModuleName);
 
 	/**
 	 * Sets the document name of the record the reminder is about.
 	 *
-	 * @param aboutDocumentName the document name, at most 128 characters
+	 * @param aboutDocumentName the document name, at most 128 characters (longer fails validation on save)
 	 */
 	void setAboutDocumentName(@Nullable String aboutDocumentName);
 
 	/**
 	 * Sets the bizId of the record the reminder is about.
 	 *
-	 * @param aboutBizId the bizId, at most 36 characters
+	 * @param aboutBizId the bizId (36 characters)
 	 */
 	void setAboutBizId(@Nullable String aboutBizId);
 

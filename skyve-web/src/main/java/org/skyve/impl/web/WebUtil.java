@@ -388,7 +388,7 @@ public class WebUtil {
 	 * @param repository repository used to resolve public-user name
 	 * @return {@code true} when the user matches the customer's public-user account
 	 */
-	public static boolean isPublicUser(@Nonnull User user, @Nonnull ProvidedRepository repository) {
+	static boolean isPublicUser(@Nonnull User user, @Nonnull ProvidedRepository repository) {
 		String customerName = user.getCustomerName();
 		if (customerName == null) {
 			return false;

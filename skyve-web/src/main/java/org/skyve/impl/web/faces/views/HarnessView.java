@@ -493,17 +493,19 @@ public abstract class HarnessView extends LocalisableView {
 	 * Returns whether the current user can use the cockpit, for the PrimeFaces templates
 	 * and SmartClient's home page.
 	 *
-	 * <p>The customer's public user (on public pages) never gets the cockpit, even when it holds
-	 * a cockpit role. That check reads the public user's name from the repository, so it runs
-	 * only for a user who holds a cockpit role.
+	 * <p>Only a signed-in request gets the cockpit. The customer's public user (on public pages) is
+	 * never signed in: {@code PublicFacesView} installs it only when the request has no principal, and
+	 * the login page removes it from the session. So the public user never gets the cockpit, even when
+	 * it holds a cockpit role. This needs no query, so the templates can evaluate it as often as they like.
 	 *
 	 * @return {@code true} when the cockpit is available
 	 */
 	public boolean isCanUseCockpit() {
+		if (FacesContext.getCurrentInstance().getExternalContext().getUserPrincipal() == null) {
+			return false;
+		}
 		User u = getUser();
-		return (u != null) &&
-				u.canUseCockpit() &&
-				(! WebUtil.isPublicUser(u, ProvidedRepositoryFactory.getNullSafe()));
+		return ((u != null) && (u.canUseCockpit()));
 	}
 
 	/**

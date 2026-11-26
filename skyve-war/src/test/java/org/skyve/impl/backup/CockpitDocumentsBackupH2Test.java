@@ -5,20 +5,21 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import org.junit.jupiter.api.Test;
 import org.skyve.CORE;
 import org.skyve.domain.Bean;
+import org.skyve.domain.app.AppConstants;
 import org.skyve.metadata.customer.Customer;
 import org.skyve.metadata.model.Attribute.Sensitivity;
 
 import util.AbstractH2Test;
 
 /**
- * Checks that a redacted backup redacts the personal text of the cockpit's admin documents, their bizKey copies
- * included, and keeps the ids the cockpit needs.
+ * Checks that the personal sensitivity of the cockpit's admin documents, their bizKey copies included, reaches the
+ * backup {@link Table} that {@code BackupJob} redacts from, and that their ids stay unmarked.
  */
 @SuppressWarnings("static-method")
 class CockpitDocumentsBackupH2Test extends AbstractH2Test {
 	@Test
 	void notificationBackupFieldsCarryTheirSensitivity() {
-		Table table = table("Notification");
+		Table table = table(AppConstants.NOTIFICATION_DOCUMENT_NAME);
 
 		assertEquals(Sensitivity.personal, table.fields.get(Bean.BIZ_KEY).getSensitivity());
 		assertEquals(Sensitivity.personal, table.fields.get("title").getSensitivity());
@@ -30,7 +31,7 @@ class CockpitDocumentsBackupH2Test extends AbstractH2Test {
 
 	@Test
 	void reminderBackupFieldsCarryTheirSensitivity() {
-		Table table = table("Reminder");
+		Table table = table(AppConstants.REMINDER_DOCUMENT_NAME);
 
 		assertEquals(Sensitivity.personal, table.fields.get(Bean.BIZ_KEY).getSensitivity());
 		assertEquals(Sensitivity.personal, table.fields.get("text").getSensitivity());
@@ -45,7 +46,7 @@ class CockpitDocumentsBackupH2Test extends AbstractH2Test {
 	private static Table table(String documentName) {
 		Customer customer = CORE.getCustomer();
 		Table result = new Table("ADM_" + documentName, "ADM_" + documentName);
-		result.addFieldsFromDocument(customer, customer.getModule("admin").getDocument(customer, documentName));
+		result.addFieldsFromDocument(customer, customer.getModule(AppConstants.ADMIN_MODULE_NAME).getDocument(customer, documentName));
 		return result;
 	}
 }

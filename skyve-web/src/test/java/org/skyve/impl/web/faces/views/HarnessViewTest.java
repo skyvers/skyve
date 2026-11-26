@@ -9,6 +9,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import java.security.Principal;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -91,12 +92,13 @@ class HarnessViewTest {
 
 	@Test
 	@SuppressWarnings("boxing")
-	void canUseCockpitFollowsTheSessionUserAndNeverTheCustomersPublicUser() {
+	void canUseCockpitNeedsASignedInUserWithACockpitRoleAndNoRepositoryLookup() {
 		ProvidedRepository originalRepository = ProvidedRepositoryFactory.get();
 		ProvidedRepository repository = mock(ProvidedRepository.class);
-		when(repository.retrievePublicUserName("demo")).thenReturn("guest");
 		Map<String, Object> sessionMap = new HashMap<>();
-		installContext(sessionMap, new HashMap<>());
+		ExternalContext externalContext = installContext(sessionMap, new HashMap<>());
+		Principal principal = mock(Principal.class);
+		when(externalContext.getUserPrincipal()).thenReturn(principal);
 		HarnessView view = new HarnessView() {
 			private static final long serialVersionUID = 1L;
 		};
@@ -105,32 +107,29 @@ class HarnessViewTest {
 			assertFalse(view.isCanUseCockpit(), "no session user");
 
 			User user = mock(User.class);
-			when(user.getCustomerName()).thenReturn("demo");
-			when(user.getName()).thenReturn("admin");
 			sessionMap.put(WebContext.USER_SESSION_ATTRIBUTE_NAME, user);
-			assertFalse(view.isCanUseCockpit(), "user without a cockpit role");
+			assertFalse(view.isCanUseCockpit(), "signed-in user without a cockpit role");
 
 			when(user.canUseCockpit()).thenReturn(true);
-			assertTrue(view.isCanUseCockpit(), "user with a cockpit role");
+			assertTrue(view.isCanUseCockpit(), "signed-in user with a cockpit role, whatever the customer's public user");
 
-			User publicUser = mock(User.class);
-			when(publicUser.getCustomerName()).thenReturn("demo");
-			when(publicUser.getName()).thenReturn("guest");
-			when(publicUser.canUseCockpit()).thenReturn(true);
-			sessionMap.put(WebContext.USER_SESSION_ATTRIBUTE_NAME, publicUser);
+			// a public page: PublicFacesView installs the public user only when there is no principal
+			when(externalContext.getUserPrincipal()).thenReturn(null);
 			assertFalse(view.isCanUseCockpit(), "the public user, though it holds a cockpit role");
 		}
 		finally {
 			ProvidedRepositoryFactory.set(originalRepository);
 		}
+		verifyNoInteractions(repository);
 	}
 
-	private static void installContext(Map<String, Object> sessionMap, Map<String, Object> requestMap) {
+	private static ExternalContext installContext(Map<String, Object> sessionMap, Map<String, Object> requestMap) {
 		FacesContext facesContext = mock(FacesContext.class);
 		ExternalContext externalContext = mock(ExternalContext.class);
 		when(facesContext.getExternalContext()).thenReturn(externalContext);
 		when(externalContext.getSessionMap()).thenReturn(sessionMap);
 		when(externalContext.getRequestMap()).thenReturn(requestMap);
 		FacesContextBridge.setCurrent(facesContext);
+		return externalContext;
 	}
 }

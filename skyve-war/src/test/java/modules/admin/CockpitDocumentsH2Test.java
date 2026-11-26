@@ -3,8 +3,8 @@ package modules.admin;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -12,10 +12,10 @@ import java.util.TreeMap;
 
 import org.junit.jupiter.api.Test;
 import org.skyve.CORE;
+import org.skyve.domain.app.AppConstants;
 import org.skyve.impl.metadata.model.document.field.Field;
 import org.skyve.impl.metadata.model.document.field.Field.IndexType;
 import org.skyve.impl.metadata.model.document.field.LengthField;
-import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.user.RoleImpl;
 import org.skyve.impl.metadata.user.UserImpl;
 import org.skyve.metadata.customer.Customer;
@@ -35,28 +35,29 @@ import util.AbstractH2Test;
  */
 @SuppressWarnings("static-method")
 class CockpitDocumentsH2Test extends AbstractH2Test {
-	private static final List<String> DOCUMENTS = List.of("Notification", "Reminder");
+	private static final List<String> DOCUMENTS = List.of(AppConstants.NOTIFICATION_DOCUMENT_NAME, AppConstants.REMINDER_DOCUMENT_NAME);
 
 	@Test
 	void noRoleInAnyModuleHasPrivilegesOnTheCockpitDocuments() {
 		Customer customer = CORE.getCustomer();
-		List<String> roles = new ArrayList<>();
+		int roles = 0;
 		for (Module module : customer.getModules()) {
 			for (Role role : module.getRoles()) {
-				roles.add(module.getName() + '.' + role.getName());
+				roles++;
 				UserImpl user = userWith((RoleImpl) role);
 				for (String document : DOCUMENTS) {
-					assertEquals(DocumentPermissionScope.none, user.getScope("admin", document), role.getName() + " on " + document);
+					assertEquals(DocumentPermissionScope.none, user.getScope(AppConstants.ADMIN_MODULE_NAME, document),
+									role.getName() + " on " + document);
 					assertFalse(user.canReadDocument(document(document)), role.getName() + " reads " + document);
 				}
 			}
 		}
-		assertFalse(roles.isEmpty());
+		assertTrue(roles > 0);
 	}
 
 	@Test
 	void notificationFieldsHaveTheirRequiredFlagsLengthsIndexesAndSensitivity() {
-		Document notification = document("Notification");
+		Document notification = document(AppConstants.NOTIFICATION_DOCUMENT_NAME);
 		assertEquals("ADM_Notification", Objects.requireNonNull(notification.getPersistent()).getPersistentIdentifier());
 		assertFalse(notification.isAudited());
 		assertEquals(Sensitivity.personal, notification.getBizKeySensitity());
@@ -79,7 +80,7 @@ class CockpitDocumentsH2Test extends AbstractH2Test {
 
 	@Test
 	void reminderFieldsHaveTheirRequiredFlagsLengthsIndexesAndSensitivity() {
-		Document reminder = document("Reminder");
+		Document reminder = document(AppConstants.REMINDER_DOCUMENT_NAME);
 		assertEquals("ADM_Reminder", Objects.requireNonNull(reminder.getPersistent()).getPersistentIdentifier());
 		assertFalse(reminder.isAudited());
 		assertEquals(Sensitivity.personal, reminder.getBizKeySensitity());
@@ -113,7 +114,7 @@ class CockpitDocumentsH2Test extends AbstractH2Test {
 
 	private static Document document(String name) {
 		Customer customer = CORE.getCustomer();
-		Document result = customer.getModule("admin").getDocument(customer, name);
+		Document result = customer.getModule(AppConstants.ADMIN_MODULE_NAME).getDocument(customer, name);
 		assertNotNull(result);
 		return result;
 	}
@@ -124,7 +125,6 @@ class CockpitDocumentsH2Test extends AbstractH2Test {
 		result.setName("role-" + role.getName());
 		result.setId("role-" + role.getName());
 		result.addRole(role);
-		Objects.requireNonNull(ProvidedRepositoryFactory.get()).resetMenus(result);
 		return result;
 	}
 }

@@ -175,7 +175,7 @@ public interface Notification extends PersistentBean {
 	/**
 	 * Returns the id of the user the notification is for.
 	 *
-	 * <p>This is the authoritative owner of the notification: it always equals the bean's
+	 * <p>This is the authoritative owner of the notification: it must equal the bean's
 	 * {@code bizUserId}, and queries filter on it because it is indexed, which {@code bizUserId}
 	 * cannot be from metadata.
 	 *
@@ -261,9 +261,9 @@ public interface Notification extends PersistentBean {
 	@Nullable Timestamp getReadTime();
 
 	/**
-	 * Sets the id of the user the notification is for; always the bean's {@code bizUserId}.
+	 * Sets the id of the user the notification is for; it must equal the bean's {@code bizUserId}.
 	 *
-	 * @param recipientUserId the recipient's user id (a bizId, at most 36 characters); required
+	 * @param recipientUserId the recipient's user id, a bizId (36 characters); required
 	 */
 	void setRecipientUserId(@Nullable String recipientUserId);
 
@@ -291,35 +291,35 @@ public interface Notification extends PersistentBean {
 	/**
 	 * Sets the module name of the record the notification links to.
 	 *
-	 * @param linkModuleName the module name, at most 128 characters
+	 * @param linkModuleName the module name, at most 128 characters (longer fails validation on save)
 	 */
 	void setLinkModuleName(@Nullable String linkModuleName);
 
 	/**
 	 * Sets the document name of the record the notification links to.
 	 *
-	 * @param linkDocumentName the document name, at most 128 characters
+	 * @param linkDocumentName the document name, at most 128 characters (longer fails validation on save)
 	 */
 	void setLinkDocumentName(@Nullable String linkDocumentName);
 
 	/**
 	 * Sets the bizId of the record the notification links to.
 	 *
-	 * @param linkBizId the bizId, at most 36 characters
+	 * @param linkBizId the bizId (36 characters)
 	 */
 	void setLinkBizId(@Nullable String linkBizId);
 
 	/**
 	 * Sets the id of the message thread the notification links to.
 	 *
-	 * @param linkThreadId the thread id, at most 36 characters
+	 * @param linkThreadId the thread id, a bizId (36 characters)
 	 */
 	void setLinkThreadId(@Nullable String linkThreadId);
 
 	/**
 	 * Sets the id of the user who caused the notification.
 	 *
-	 * @param fromUserId the user id, at most 36 characters
+	 * @param fromUserId the user id, a bizId (36 characters)
 	 */
 	void setFromUserId(@Nullable String fromUserId);
 

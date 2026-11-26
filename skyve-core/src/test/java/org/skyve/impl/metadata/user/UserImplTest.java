@@ -426,7 +426,7 @@ class UserImplTest {
 		// admin.BasicUser is also a text search role, so the cockpit is shown to follow only its own roles
 		customer.getTextSearchRoles().add("admin.BasicUser");
 		ProvidedRepository repository = mock(ProvidedRepository.class);
-		// lenient: SuperUser's override never reads its customer
+		// lenient: SuperUserTest runs this under MockitoExtension's strict stubs, and SuperUser never reads its customer
 		lenient().when(repository.getCustomer("acme")).thenReturn(customer);
 		ProvidedRepository previousRepository = ProvidedRepositoryFactory.get();
 		ProvidedRepositoryFactory.set(repository);
