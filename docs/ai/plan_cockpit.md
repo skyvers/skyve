@@ -245,6 +245,16 @@ These go into `docs/ai/plan_c2.md` when it is written.
     members can be mentioned (the list shows others greyed out as not members); in a record thread a person who cannot
     read the record is warned about before posting; in a direct message a mention adds no one.
 
+49. **The digest email is built in code** (Mike), as HTML with a plain-text alternative, sent with `EXT.sendMail`, its
+    wording all i18n keys (installations change it through the bundles; no admin template document). Subject "7
+    unread messages in <application name>". Message text is cut at 300 characters, shown as typed (decision 27), and a
+    deleted message never appears; a record thread is named by the record's bizKey. A thread's link is
+    `<server URL>?a=c&t=<thread id>`, a new router action that opens the home page with the panel on that thread; a
+    record thread's link opens the record with the panel on its thread; both go through normal sign-in and security.
+    The footer says how to turn the digest off in the panel (no unauthenticated unsubscribe link). A new installation
+    setting, `cockpit.digestIncludesText` (default true), leaves message text out when false, so the email lists only
+    threads and counts.
+
 ### Open decisions
 
 None. CSRF was the last one; see decision 46.
