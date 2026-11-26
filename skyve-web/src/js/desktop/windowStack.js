@@ -122,6 +122,7 @@ isc.WindowStack.addClassProperties({
 					opener.rerender();
 				}
 			}
+			isc.BizUtil.cockpitContext();
 		}
 	},
 

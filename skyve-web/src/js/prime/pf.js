@@ -1206,6 +1206,11 @@ SKYVE.PF = function() {
 				else if (m.type == 'j') {
 					window[m.method](m.argument);
 				}
+				else if ((m.type == 'c') && document.getElementById('skyveCockpitHost')) {
+					// a cockpit item says only what changed, for the cockpit to fetch, on a page that has the cockpit
+					// (its host, from the cockpit:panel composite, which only a user who can use the cockpit gets)
+					SKYVE.cockpit.changed(m);
+				}
 			}
 			
 			if (growls.length > 0) {
@@ -1312,6 +1317,9 @@ SKYVE.PF = function() {
 						'.sidebar' + viewSuffix + '.inactive{margin-right:-' + floatingWidth + 'px;}.sidebar' + viewSuffix + '.inactive .toggle:before{content:\'<\';}' +
 						'@media screen and (max-width:' + breakpoint + 'px){' +
 							'.sidebar' + viewSuffix + '{box-shadow:0 0 5em 0 rgba(0,0,0,0.175);position:fixed;top:0;right:0;width:' + floatingWidth + 'px;height:100%;z-index:10000;}' +
+							// beside a docked cockpit (editorial: see skyve-cockpit-docked in main.css), and under it (its host is
+							// z-index 23), so that when it is slid out (inactive) it goes behind the panel, not over it
+							'body.skyve-cockpit-docked .sidebar' + viewSuffix + '{right:var(--skyve-cockpit-width);z-index:22;}' +
 							'.sidebar' + viewSuffix + '.inactive{box-shadow:none;}' +
 							'.sidebar' + viewSuffix + '>.inner{position:absolute;top:0;right:0;width:100%;height:100%;overflow-x:hidden;overflow-y:auto;-webkit-overflow-scrolling:touch;}' +
 							'.sidebar' + viewSuffix + ' .toggle{display:flex;}' +

@@ -31,6 +31,7 @@ import org.skyve.metadata.user.User;
 import org.skyve.persistence.BizQL;
 import org.skyve.persistence.Persistence;
 import org.skyve.util.PushMessage;
+import org.skyve.util.Util;
 import org.skyve.util.logging.SkyveLoggerFactory;
 import org.slf4j.Logger;
 
@@ -49,6 +50,9 @@ import jakarta.annotation.Nullable;
  * {@link #markFiredWithoutNotification(String)}, {@link #purgeReadNotifications()},
  * {@link #purgeUnreadNotifications()} and {@link #deleteFiredReminders()}) are package-private, for
  * {@link CockpitJob} alone, rather than part of the {@link Cockpit} interface that applications see.
+ *
+ * <p>The messages of the {@link ValidationException}s it throws, which the cockpit's panel shows as they are, are
+ * {@code cockpit.server.*} i18n keys, in the language of the thread persistence's user.
  *
  * <p>Thread-safe: holds no state.
  */
@@ -234,10 +238,10 @@ public class DefaultCockpit implements Cockpit {
 				return null;
 			}
 			if (notification.getKind() != Kind.reminder) {
-				throw new ValidationException(new Message("Only a reminder can remind you again."));
+				throw new ValidationException(new Message(Util.nullSafeI18n("cockpit.server.notAReminder")));
 			}
 			if (due.getTime() <= System.currentTimeMillis()) {
-				throw new ValidationException(new Message("A reminder must be due in the future."));
+				throw new ValidationException(new Message(Util.nullSafeI18n("cockpit.server.dueInFuture")));
 			}
 
 			Reminder result = newReminder(user);
@@ -479,8 +483,8 @@ public class DefaultCockpit implements Cockpit {
 								.putParameter(BIZ_ID, reminder.getBizId())
 								.scalarResult(Number.class);
 			if ((others != null) && (others.longValue() >= MAX_UNFIRED_REMINDERS)) {
-				throw new ValidationException(new Message("You have " + MAX_UNFIRED_REMINDERS +
-															" reminders already. Delete one before adding another."));
+				throw new ValidationException(new Message(Util.nullSafeI18n("cockpit.server.tooManyReminders",
+																			String.valueOf(MAX_UNFIRED_REMINDERS))));
 			}
 		}
 		Document document = document(p, reminder);

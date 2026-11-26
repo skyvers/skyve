@@ -1,0 +1,113 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!--
+	PrimeFaces SAIL script for the cockpit, a member of cockpit.suite.xml: a push from the server updates the badge with no
+	page load, the panel opens and docks, it stays open across a page load, and a notification is marked read.
+	The push comes from the kitchen sink's Notify Me action, which notifies the signed-in user. Each wait is for
+	something asynchronous the step names; there are no pauses. It marks the user's notifications read first and closes
+	the panel last, so it can run again on the same server.
+-->
+<automation uxui="tablet" userAgentType="tablet"
+			xsi:schemaLocation="http://www.skyve.org/xml/sail ../../../../main/java/schemas/sail.xsd"
+			xmlns="http://www.skyve.org/xml/sail"
+			xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<description>Signs in as admin in PrimeFaces (the editorial template), sends the user a cockpit notification from the Kitchen Sink, and checks the cockpit's badge shows it without a page load, that the cockpit opens docked beside the page and stays open on the next page, and that marking the notification read clears the badge.</description>
+	<interaction name="Login">
+		<description>Signs in as admin, with no unread notifications and the cockpit closed.</description>
+		<method>
+			<login user="admin" password="admin" />
+			<comment>Start with no unread notifications and the panel closed, so the counts below are this run's</comment>
+			<executeAsync><![CDATA[
+				localStorage.removeItem('skyve.cockpit.open');
+				const counts = await fetch('cockpit/counts');
+				if (! counts.ok) throw new Error(`GET cockpit/counts answered ${counts.status}`);
+				const token = counts.headers.get('X-CSRF-TOKEN');
+				const read = await fetch('cockpit/notifications/read', {method: 'POST', headers: {'Content-Type': 'application/json', 'X-CSRF-TOKEN': token}, body: '{}'});
+				if (! read.ok) throw new Error(`POST cockpit/notifications/read answered ${read.status}`);
+			]]></executeAsync>
+		</method>
+	</interaction>
+	<interaction name="A push updates the badge">
+		<description>Runs Notify Me on the Kitchen Sink and checks the cockpit's button says one unread notification, on the same page.</description>
+		<method>
+			<navigateEdit module="kitchensink" document="KitchenSink" />
+			<comment>The cockpit module loads after the page, and fetches the counts when it mounts</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return (! ('queue' in SKYVE.cockpit)) && [...document.querySelectorAll('#cockpitButton')].some((b) => b.getAttribute('aria-label') === 'Cockpit');
+			]]></waitFor>
+			<comment>A mark that a page load would clear</comment>
+			<execute><![CDATA[
+				window.sailCockpitSamePage = true;
+			]]></execute>
+			<dataEnter binding="text" value="SAIL cockpit {run}" />
+			<action name="NotifyMe" />
+			<comment>The push arrives over the stream and the cockpit fetches the counts</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return [...document.querySelectorAll('#cockpitButton')].some((b) => (b.offsetParent !== null) && (b.getAttribute('aria-label') === 'Cockpit, 1 unread'));
+			]]></waitFor>
+			<testScript message="The badge shows 1, on the page the action ran on"><![CDATA[
+				const button = [...document.querySelectorAll('#cockpitButton')].find((b) => b.offsetParent !== null);
+				const badge = button.querySelector('.skyve-cockpit-badge');
+				return (window.sailCockpitSamePage === true) && (! badge.hidden) && (badge.textContent === '1') && (button.getAttribute('aria-pressed') === 'false');
+			]]></testScript>
+		</method>
+	</interaction>
+	<interaction name="The panel opens and docks">
+		<description>Opens the cockpit from its button and checks it docks beside the page and lists the notification, unread.</description>
+		<method>
+			<execute><![CDATA[
+				[...document.querySelectorAll('#cockpitButton')].find((b) => b.offsetParent !== null).click();
+			]]></execute>
+			<comment>The panel renders, then fetches its notifications</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return document.querySelector('#skyve-cockpit .skyve-cockpit-notification.skyve-cockpit-unread') !== null;
+			]]></waitFor>
+			<comment>Docked on the right edge of the window</comment>
+			<testScript message="The panel is docked on the right and the button shows as pressed"><![CDATA[
+				const panel = document.getElementById('skyve-cockpit').getBoundingClientRect();
+				const button = [...document.querySelectorAll('#cockpitButton')].find((b) => b.offsetParent !== null);
+				return document.body.classList.contains('skyve-cockpit-docked') && (Math.round(window.innerWidth - panel.right) === 0) &&
+						(panel.width >= 320) && (panel.height > 500) && (button.getAttribute('aria-pressed') === 'true');
+			]]></testScript>
+			<comment>The content wrapper ends where the panel starts</comment>
+			<testScript message="The page made room for the panel"><![CDATA[
+				const panel = document.getElementById('skyve-cockpit').getBoundingClientRect();
+				return Math.round(document.getElementById('wrapper').getBoundingClientRect().right) === Math.round(panel.left);
+			]]></testScript>
+		</method>
+	</interaction>
+	<interaction name="The panel stays open on the next page">
+		<description>Opens another page and checks the cockpit is open and docked there too.</description>
+		<method>
+			<navigateEdit module="kitchensink" document="ActionsFixture" />
+			<comment>The cockpit module loads after the page and restores the open panel when it mounts</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return document.querySelector('#skyve-cockpit .skyve-cockpit-notification.skyve-cockpit-unread') !== null;
+			]]></waitFor>
+			<testScript message="The panel is open and docked after the page load"><![CDATA[
+				return (window.sailCockpitSamePage === undefined) && document.body.classList.contains('skyve-cockpit-docked');
+			]]></testScript>
+		</method>
+	</interaction>
+	<interaction name="A notification is marked read">
+		<description>Marks the notification read from the panel and checks the badge clears, then closes the panel.</description>
+		<method>
+			<execute><![CDATA[
+				document.querySelector('#skyve-cockpit .skyve-cockpit-unread button[aria-label="Mark read"]').click();
+			]]></execute>
+			<comment>The mark read is posted, and the cockpit fetches the counts</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return [...document.querySelectorAll('#cockpitButton')].every((b) => b.getAttribute('aria-label') === 'Cockpit');
+			]]></waitFor>
+			<testScript message="The notification shows as read and the badge is hidden"><![CDATA[
+				const button = [...document.querySelectorAll('#cockpitButton')].find((b) => b.offsetParent !== null);
+				return (document.querySelector('#skyve-cockpit .skyve-cockpit-unread') === null) && button.querySelector('.skyve-cockpit-badge').hidden;
+			]]></testScript>
+			<execute><![CDATA[
+				SKYVE.cockpit.close();
+			]]></execute>
+			<testScript message="The panel is closed and the page has its room back"><![CDATA[
+				return (! document.body.classList.contains('skyve-cockpit-docked')) && (localStorage.getItem('skyve.cockpit.open') === 'false');
+			]]></testScript>
+		</method>
+	</interaction>
+</automation>

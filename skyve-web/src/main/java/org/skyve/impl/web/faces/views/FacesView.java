@@ -344,6 +344,37 @@ public class FacesView extends HarnessView {
 		return currentBean;
 	}
 
+	/**
+	 * Returns the record this page shows, for the cockpit's {@code SKYVE.cockpit.context(...)}: the bean the view edits
+	 * (the one zoomed into, when the view is zoomed in), persisted or not, as a JavaScript object literal for a script
+	 * block, {@code {module, document, bizId, bizKey, webId}}, with every value escaped with
+	 * {@link org.skyve.util.OWASP#escapeJsString(String)}; or {@code null} when the page shows no record, as a list
+	 * does.
+	 *
+	 * <p>Complexity: the {@code cockpit:panel} composite renders it again with every ajax response, and each call
+	 * evaluates the bean's {@code getBizKey()}, whose expression can read the bean's associations.
+	 *
+	 * @return the context, or the script literal {@code null}
+	 */
+	public @Nonnull String getCockpitContext() {
+		Bean target = (currentBean == null) ? null : currentBean.getBean();
+		if ((webContext == null) || (target == null)) {
+			return "null";
+		}
+		StringBuilder result = new StringBuilder(256);
+		result.append("{module:");
+		appendJsString(result, target.getBizModule());
+		result.append(",document:");
+		appendJsString(result, target.getBizDocument());
+		result.append(",bizId:");
+		appendJsString(result, target.getBizId());
+		result.append(",bizKey:");
+		appendJsString(result, target.getBizKey());
+		result.append(",webId:");
+		appendJsString(result, webContext.getWebId());
+		return result.append('}').toString();
+	}
+
 	private long id = 0;
 
 	/**

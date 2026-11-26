@@ -233,5 +233,6 @@
 	
 	<actions>
 		<defaults />
+		<action className="NotifyMe" displayName="Notify Me" iconStyleClass="fa-solid fa-bell" />
 	</actions>
 </view>

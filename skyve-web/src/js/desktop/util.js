@@ -758,7 +758,8 @@ isc.BizUtil.addClassMethods({
 	 * Gets an edit view for a module and document.
 	 * @param {string} moduleName - the module name.
 	 * @param {string} documentName - the document name.
-	 * @param {Function} onViewCreated - the callback when the view is created.
+	 * @param {Function} onViewCreated - the callback when the view is created; not called when the server could not
+	 * generate it.
 	 */
 	getEditView: function (moduleName, documentName, onViewCreated) {
 		if (!isc.BizUtil._modules[moduleName]) {
@@ -782,6 +783,9 @@ isc.BizUtil.addClassMethods({
 				httpMethod: "GET",
 				actionURL: `${SKYVE.Util.CONTEXT_URL}smartgen?_mod=${moduleName}&_doc=${documentName}`,
 				callback: function () {
+					// a view that could not be generated (no such document, or no access) is answered with a warning
+					// and no create function: record nothing, so a later request asks the server again
+					if (typeof window[moduleName][`create${documentName}`] !== "function") return;
 					isc.BizUtil._modules[moduleName][documentName] = {
 						_used: [],
 						_unused: [],
@@ -906,6 +910,8 @@ isc.BizUtil.addClassMethods({
 	 * A pushed growl is added to the growls showing: it arrives on its own schedule, such as a job's when it finishes, and
 	 * must not remove a growl the user has not read yet, such as the "started" growl of the action that started the job.
 	 * PrimeFaces pages show pushed growls in a growl of their own for the same reason.
+	 * A cockpit item (type c) says only what changed, for the cockpit to fetch, when the user can use the cockpit.
+	 * Items of other types are ignored.
 	 * @param {Array} pushMessage - the push messages to handle.
 	 */
 	onPushMessage: function (pushMessage) {
@@ -924,6 +930,8 @@ isc.BizUtil.addClassMethods({
 				if (view && view.rerender) view.rerender();
 			} else if (m.type === "j") {
 				window[m.method](m.argument);
+			} else if (m.type === "c" && isc.BizUtil.canUseCockpit) {
+				SKYVE.cockpit.changed(m);
 			}
 		});
 
@@ -935,6 +943,32 @@ isc.BizUtil.addClassMethods({
 					: messages[0];
 			if (warn) isc.warn(markup);
 			else isc.say(markup);
+		}
+	},
+
+	/**
+	 * Tells the cockpit (when it is on) which record the user has open: that of the edit view in the window on top, or
+	 * of the harness's view when no window is open; none for a list, the dashboard or a window that holds no edit view.
+	 * It reads the view's values and business key (the edit response's _bizKey) as they were last scattered, so it can
+	 * be called whenever what is shown may have changed: after a scatter, when a window closes and when a list is
+	 * shown.
+	 */
+	cockpitContext: function () {
+		if (!isc.BizUtil.canUseCockpit) return;
+		const stack = isc.WindowStack._stack;
+		const view = stack.length > 0 ? stack[stack.length - 1].items[0] : isc.BizUtil.getCurrentView();
+		if (view?._vm) {
+			const values = view._vm.getValues();
+			SKYVE.cockpit.context({
+				module: view._mod,
+				document: view._doc,
+				bizId: values.bizId ?? null,
+				// text, not markup: never put it into HTML unescaped
+				bizKey: view._bizKey ?? null,
+				webId: values._c ?? null,
+			});
+		} else {
+			SKYVE.cockpit.context(null);
 		}
 	},
 });

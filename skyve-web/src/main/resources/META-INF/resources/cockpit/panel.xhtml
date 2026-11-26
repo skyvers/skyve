@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml"
+	xmlns:cc="http://xmlns.jcp.org/jsf/composite"
+	xmlns:h="http://java.sun.com/jsf/html"
+	xmlns:p="http://primefaces.org/ui">
+	<!--
+		The cockpit on a PrimeFaces page: the element its panel mounts into, the mount, and the record the page shows,
+		told to the cockpit again with every ajax response. The page loads skyve/vue/cockpit.js and cockpit.css (the
+		calls before then are queued, see common/util.js) and places the element: while the panel is open and docked
+		the cockpit puts the class skyve-cockpit-docked on the body, and below 960 pixels it shows the panel as a
+		full-screen sheet inside the element, so the element must not be display: none.
+	-->
+	<cc:interface>
+		<!-- the mount options besides the renderer, a script object literal (HarnessView.getCockpitMount()) -->
+		<cc:attribute name="mount" required="true" />
+		<!-- the record the page shows, a script object literal or null (FacesView.getCockpitContext()) -->
+		<cc:attribute name="context" required="true" />
+	</cc:interface>
+
+	<cc:implementation>
+		<div id="skyveCockpitHost"></div>
+		<h:outputScript>
+			SKYVE.cockpit.mount(document.getElementById('skyveCockpitHost'), Object.assign(#{cc.attrs.mount}, {renderer: 'pf'}));
+		</h:outputScript>
+		<p:outputPanel id="context" style="display: none">
+			<h:outputScript>SKYVE.cockpit.context(#{cc.attrs.context});</h:outputScript>
+			<p:autoUpdate />
+		</p:outputPanel>
+	</cc:implementation>
+</html>

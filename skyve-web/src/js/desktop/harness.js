@@ -18,10 +18,15 @@ isc.BizUtil.addClassProperties({
 	},
 
 	/**
-	 * Creates the main body layout with left-hand menu and right-hand details panel.
+	 * Creates the main body layout: the left-hand menu, the right-hand details panel and, when the user can use the
+	 * cockpit, its column on the right (see createCockpitPanel), which mounts the panel as it is drawn.
 	 * @param {string} logoSrc - source URL for the logo image.
 	 */
 	createBodyLayout: function (logoSrc) {
+		const members = [this.createLeftMenuPanel(logoSrc), this.createRightDetailsPanel()];
+		if (isc.BizUtil.canUseCockpit) {
+			members.push(this.createCockpitPanel());
+		}
 		isc.HLayout.create({
 			ID: "body",
 			autoDraw: true,
@@ -29,8 +34,93 @@ isc.BizUtil.addClassProperties({
 			height: "100%",
 			backgroundColor: "whitesmoke",
 			padding: 10,
-			members: [this.createLeftMenuPanel(logoSrc), this.createRightDetailsPanel()],
+			members,
 		});
+	},
+
+	/**
+	 * Creates the column on the right of the body that holds the cockpit's panel (skyve/vue/cockpit.js), as wide as
+	 * the panel while it is open and docked, and otherwise 1 pixel (below 960 pixels the panel is a full-screen
+	 * sheet, fixed, inside it). The panel is mounted when the column is drawn, and mounted again if it is ever redrawn,
+	 * as a redraw replaces the column's content; both are hooked, as SmartClient's draw does not call redraw. It opens the records the cockpit links to in place.
+	 * @returns {isc.Canvas} the column.
+	 */
+	createCockpitPanel: function () {
+		const mount = () => SKYVE.cockpit.mount(document.getElementById("skyveCockpitHost"), {
+			...isc.BizUtil.cockpitMount,
+			renderer: "sc",
+		});
+		const panel = isc.Canvas.create({
+			width: 1,
+			height: "100%",
+			overflow: "hidden",
+			redrawOnResize: false,
+			contents: '<div id="skyveCockpitHost" style="height:100%"></div>',
+			draw() {
+				this.Super("draw", arguments);
+				mount();
+				return this;
+			},
+			redraw() {
+				this.Super("redraw", arguments);
+				mount();
+				return this;
+			},
+		});
+		window.addEventListener("skyve-cockpit-layout", (event) => {
+			panel.setWidth(event.detail.docked ? event.detail.width : 1);
+		});
+		window.addEventListener("skyve-cockpit-open-record", (event) => {
+			if (this.openCockpitRecord(event.detail)) {
+				event.preventDefault();
+			}
+		});
+		return panel;
+	},
+
+	/**
+	 * Opens a record that the cockpit links to, in place of the harness's view, as the menu opens an edit view. The
+	 * link is not trusted: unless its module is one the menu or a loaded view knows and its document is a plain name
+	 * that is not an Object property, it is left to the cockpit, which goes to the router URL. The server checks access
+	 * to the view and the record as for any other edit, and the current view is hidden only once the view has come.
+	 * @param {Object} link - {module, document, bizId}.
+	 * @returns {boolean} whether the record is being opened here.
+	 */
+	openCockpitRecord: function (link) {
+		const { module, document: documentName, bizId } = link || {};
+		const knownModule = typeof module === "string" &&
+			(Object.hasOwn(isc.BizUtil._modules, module) || isc.Canvas.getById(`${module}Tree`)?.data?.root?.name === module);
+		const plainDocument = typeof documentName === "string" && /^[A-Za-z_]\w*$/.test(documentName) &&
+			!(documentName in Object.prototype);
+		if (!knownModule || !plainDocument || typeof bizId !== "string" || !bizId) {
+			return false;
+		}
+		// the current view stays until the server has given the document's view: a failed one (no such document, or
+		// one the user may not open) answers with a warning and calls nothing back
+		isc.BizUtil.getEditView(module, documentName, (view) => {
+			const details = isc.Canvas.getById("details");
+			this.hideCurrentView(details);
+			details.addMember(view);
+			isc.BizUtil._currentView = view;
+			view.editInstance(bizId);
+		});
+		return true;
+	},
+
+	/**
+	 * Hides the harness's current view: the list view, or an edit view, which is given back to its pool.
+	 * @param {isc.VLayout} details - the details panel.
+	 */
+	hideCurrentView: function (details) {
+		const view = isc.BizUtil._currentView;
+		if (view === isc.ListView.contents) {
+			details.hideMember(view);
+		} else if (view) {
+			if (details.hasMember(view)) {
+				details.hideMember(view);
+			}
+			isc.BizUtil.relinquishEditView(view);
+		}
 	},
 
 	/**
@@ -185,14 +275,7 @@ isc.BizUtil.addClassProperties({
 	 * @param {isc.VLayout} details - the details panel.
 	 */
 	handleEditView: function (leaf, viewer, details) {
-		if (isc.BizUtil._currentView === isc.ListView.contents) {
-			details.hideMember(isc.ListView.contents);
-		} else if (isc.BizUtil._currentView) {
-			if (details.hasMember(isc.BizUtil._currentView)) {
-				details.hideMember(isc.BizUtil._currentView);
-			}
-			isc.BizUtil.relinquishEditView(isc.BizUtil._currentView);
-		}
+		this.hideCurrentView(details);
 
 		isc.BizUtil.getEditView(
 			leaf.module ? leaf.module : viewer.data.root.name,
@@ -213,12 +296,7 @@ isc.BizUtil.addClassProperties({
 	 */
 	handleListView: function (leaf, viewer, details) {
 		if (isc.BizUtil._currentView !== isc.ListView.contents) {
-			if (isc.BizUtil._currentView) {
-				if (details.hasMember(isc.BizUtil._currentView)) {
-					details.hideMember(isc.BizUtil._currentView);
-				}
-				isc.BizUtil.relinquishEditView(isc.BizUtil._currentView);
-			}
+			this.hideCurrentView(details);
 			isc.BizUtil._currentView = isc.ListView.contents;
 			details.showMember(isc.ListView.contents);
 		}
@@ -433,12 +511,7 @@ isc.BizUtil.addClassProperties({
 		const details = isc.Canvas.getById("details");
 
 		if (isc.BizUtil._currentView !== isc.ListView.contents) {
-			if (isc.BizUtil._currentView) {
-				if (details.hasMember(isc.BizUtil._currentView)) {
-					details.hideMember(isc.BizUtil._currentView);
-				}
-				isc.BizUtil.relinquishEditView(isc.BizUtil._currentView);
-			}
+			this.hideCurrentView(details);
 			isc.BizUtil._currentView = isc.ListView.contents;
 			details.showMember(isc.ListView.contents);
 		}

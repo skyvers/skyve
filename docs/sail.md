@@ -2028,6 +2028,7 @@ ITs where you meant to run unit tests.
 | `KitchenSinkSuiteSailIT` | `sail/kitchenSink/kitchensink.suite.xml`: the PF and SC conformance scripts, the PF row link script, the SC find script and a one-file workflow; see [Kitchen sink: conformance](#kitchen-sink-conformance). It supplies `{var:password}` in code. | both | `sail` `smoke` |
 | `PrimeFacesKitchenSinkSailIT` | the kitchen sink checks that need Java: a switch to SmartClient with PrimeFaces' user menu and `<switchMode/>` back (`switchModeFromSmartClient`), the find and option steps' failures (`unmatchedOptionsColumnsAndRowsFail`), and the window steps' and `listGridTool`'s failures (`windowAndToolFailures`) | PF, tablet | `sail` `smoke` |
 | `ConvertersSuiteSailIT` | `sail/kitchenSink/converters.suite.xml`: a member per group of converters and renderer (`pf/pf-converters-*.xml`, `sc/sc-converters-*.xml`): entry in fields and inline grid cells, then Vue list grid and data table filters (PF) or list grid filters (SC); see [Kitchen sink: converters](#kitchen-sink-converters) | both, PF tablet | `sail` |
+| `CockpitSuiteSailIT` | `sail/kitchenSink/cockpit.suite.xml`: the cockpit in each renderer (`pf/pf-cockpit.xml`, `sc/sc-cockpit.xml`): a push to the badge, docking, staying open across a page load, refused record links (SC), mark read; see [Kitchen sink: cockpit](#kitchen-sink-cockpit) | both, PF tablet | `sail` |
 | `SmartClientKitchenSinkSailIT` | inline scripts that check the find steps' failures (`findFailures`) and the window steps' failures (`windowFailures`) | SC | `sail` `smoke` |
 | `KitchenSinkWorkflowSailIT` | `sail/kitchenSink/workflow/workflow-1..3`: a workflow of three files (PF tablet, SC, PF tablet); the one-file workflow is a member of the kitchen sink suite | both | `sail` `smoke` |
 | `PrimeFacesSailTestStrategyIT` | inline scripts, 3 tests, one per strategy; refuses a `sail.testStrategy` override | PF, tablet | `sail` `smoke` |
@@ -3122,6 +3123,25 @@ between two shown values (1.005 is `1.01`, -2.345 is `-2.35`, 0.12345 is
 a browser holds exactly (9,007,199,254,740,991). `ConvertersFixtureBizlet`
 stores the values a field does not keep when they are typed, for a fixture whose
 name ends with " half way". The rules they check are in [Converters](#converters).
+
+### Kitchen sink: cockpit
+
+The cockpit suite, `sail/kitchenSink/cockpit.suite.xml`, which
+`CockpitSuiteSailIT` runs (tag `sail`), has one script per renderer
+(`pf/pf-cockpit.xml` on the editorial template, `sc/sc-cockpit.xml`), each
+independent. It needs the `demo` customer's cockpit roles. A script marks the
+admin's notifications read through `/cockpit`, then sends one from the server
+with the Kitchen Sink's Notify Me action (`modules.kitchensink.KitchenSink.actions.NotifyMe`,
+which notifies the signed-in user with a link to their contact; the view's
+required Text is typed first, as the server validates the bean before an
+action), waits for the push to reach the cockpit's badge and checks the page did
+not load again; opens the panel and checks it docked and the page made room for
+it; opens another page and checks the panel is still open; in SmartClient,
+sends record links with a module the desktop does not know or a document that is
+not a plain name and checks each is refused with the view unchanged; and marks the
+notification read and checks the badge clears. Each wait is a `waitFor` on what
+the step names (the module loading, the push, the counts fetch, SmartClient's
+reflow).
 
 ### Converters
 

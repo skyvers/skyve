@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!--
+	The cockpit suite: one script per renderer, each independent, on the demo customer's kitchen sink (the demo customer
+	has cockpit roles). CockpitSuiteSailIT runs it.
+-->
+<suite evidence="failures"
+		xsi:schemaLocation="http://www.skyve.org/xml/sail ../../../../main/java/schemas/sail.xsd"
+		xmlns="http://www.skyve.org/xml/sail"
+		xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<description>Checks the cockpit in PrimeFaces and in SmartClient: a notification sent from the server shows on the cockpit's badge without a page load, the cockpit opens docked beside the page and stays open on the next page, and marking the notification read clears the badge.</description>
+	<member file="pf/pf-cockpit.xml"/>
+	<member file="sc/sc-cockpit.xml"/>
+</suite>

@@ -59,7 +59,7 @@ export function openDocInNewWindow({ module, document, bizId }) {
  * @returns {String} The original, unsanitised, binding
  */
 export function unsanitiseBinding(binding = '') {
-    let result = binding.replaceAll(/_(\d*)_/g, '\[$1\]');
-    result = result.replaceAll('_', '.');
-    return result;
+    // _n_ is [n] and any other _ is ., in one pass from the left. Not replaceAll: SmartClient patches
+    // String.prototype.replaceAll to split and join, which takes a pattern's $1 or a function literally.
+    return binding.replace(/_(\d*)_|_/g, (match, index) => ((index === undefined) ? '.' : `[${index}]`));
 }

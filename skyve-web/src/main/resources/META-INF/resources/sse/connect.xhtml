@@ -4,6 +4,9 @@
 	xmlns:h="http://java.sun.com/jsf/html">
 	<cc:interface>
 		<cc:attribute name="onMessage" required="true" />
+		<!-- Optional: a function called with no arguments each time the stream opens, at first and after every
+			reconnect (a reconnect does not replay the pushes missed while the stream was down) -->
+		<cc:attribute name="onOpen" default="" />
 	</cc:interface>
 	
 	<cc:implementation>
@@ -17,6 +20,7 @@
 					let data = JSON.parse(msg.data);
 					#{cc.attrs.onMessage}(data);
 				}
+				#{empty cc.attrs.onOpen ? '' : 'source.onopen = () => '.concat(cc.attrs.onOpen).concat('();')}
 
 				window.addEventListener('beforeunload', () => source.close());
 			});

@@ -948,7 +948,9 @@ isc.EditView.addMethods({
 		this._header.replace(icon, values._title, link, help);
 
 		// Remove sensitive data before submitting
-		const { _title, _valueMaps, _growls, _messages, ...cleanedValues } = values;
+		const { _title, _valueMaps, _growls, _messages, _bizKey, ...cleanedValues } = values;
+		// the business key, kept for the cockpit's context (isc.BizUtil.cockpitContext), not as a value of the view
+		this._bizKey = _bizKey;
 
 		const valueMaps = _valueMaps;
 		const growls = _growls;
@@ -993,6 +995,8 @@ isc.EditView.addMethods({
 
 		// Display growls and messages
 		this._displayGrowlsAndMessages(growls, messages);
+
+		isc.BizUtil.cockpitContext();
 	},
 
 	/**

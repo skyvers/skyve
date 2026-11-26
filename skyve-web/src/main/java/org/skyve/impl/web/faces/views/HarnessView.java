@@ -1,6 +1,7 @@
 package org.skyve.impl.web.faces.views;
 
 import java.io.File;
+import java.util.Locale;
 import java.util.Set;
 
 import org.skyve.CORE;
@@ -40,6 +41,25 @@ import jakarta.servlet.http.HttpSession;
 @SuppressWarnings("java:S1192") // Repeated literals are deliberate harness view script fragments.
 public abstract class HarnessView extends LocalisableView {
 	private static final long serialVersionUID = 2805839690076647L;
+
+	/**
+	 * The cockpit's i18n keys: the keys of skyve-vue's {@code src/cockpit/strings.js}, which the panel reads from the
+	 * strings it is mounted with (see {@link #getCockpitMount()}). {@code CockpitStringsTest} keeps the two lists and
+	 * the bundles the same.
+	 */
+	private static final String[] COCKPIT_STRING_KEYS = {
+		"cockpit.title", "cockpit.close", "cockpit.button", "cockpit.button.unread", "cockpit.resize", "cockpit.tabs",
+		"cockpit.tab.assistant", "cockpit.tab.messages", "cockpit.tab.inbox", "cockpit.tab.activity", "cockpit.tab.unread",
+		"cockpit.coming", "cockpit.loading", "cockpit.error.network", "cockpit.error.server", "cockpit.error.unexpected",
+		"cockpit.error.dismiss", "cockpit.separator", "cockpit.record", "cockpit.notifications",
+		"cockpit.notifications.none", "cockpit.notifications.more", "cockpit.notifications.markAllRead",
+		"cockpit.notifications.markRead", "cockpit.notifications.unread", "cockpit.reminders", "cockpit.reminders.new",
+		"cockpit.reminders.edit", "cockpit.reminders.delete", "cockpit.reminders.due", "cockpit.reminders.overdue",
+		"cockpit.reminders.when", "cockpit.reminders.text", "cockpit.reminders.save", "cockpit.reminders.cancel",
+		"cockpit.reminders.required", "cockpit.reminders.savedUnlisted", "cockpit.remindAgain", "cockpit.remindAgain.hour",
+		"cockpit.remindAgain.tomorrow", "cockpit.remindAgain.nextWeek", "cockpit.remindAgain.choose",
+		"cockpit.remindAgain.when", "cockpit.remindAgain.required", "cockpit.remindAgain.past"
+	};
 
 	private String logoRelativeFileNameUrl;
 
@@ -508,6 +528,56 @@ public abstract class HarnessView extends LocalisableView {
 		}
 		User u = getUser();
 		return ((u != null) && (u.canUseCockpit()));
+	}
+
+	/**
+	 * Returns what the page passes to {@code SKYVE.cockpit.mount(element, options)} besides the renderer, as a
+	 * JavaScript object literal for a script block: {@code {strings: {key: text, ...}, user: {id, name}}}, with the
+	 * cockpit's strings in the session user's locale (as {@link Util#nullSafeI18n(String, Locale, String...)} gives
+	 * them: in English when the user has no locale or a string has no translation) and the user's id and contact name.
+	 * Every value is escaped with {@link OWASP#escapeJsString(String)}.
+	 *
+	 * <p>Complexity: one bundle lookup per cockpit key; call it once per page, where {@link #isCanUseCockpit()} is true.
+	 *
+	 * @return the options, or {@code null} when there is no session user
+	 */
+	public @Nullable String getCockpitMount() {
+		User u = getUser();
+		if (u == null) {
+			return null;
+		}
+		Locale locale = u.getLocale();
+		StringBuilder result = new StringBuilder(4096);
+		result.append("{strings:{");
+		for (int i = 0; i < COCKPIT_STRING_KEYS.length; i++) {
+			String key = COCKPIT_STRING_KEYS[i];
+			if (i > 0) {
+				result.append(',');
+			}
+			result.append('\'').append(key).append("':");
+			appendJsString(result, Util.nullSafeI18n(key, locale));
+		}
+		result.append("},user:{id:");
+		appendJsString(result, u.getId());
+		result.append(",name:");
+		appendJsString(result, u.getContactName());
+		return result.append("}}").toString();
+	}
+
+	/**
+	 * Appends a value to a script as a single-quoted JavaScript string, escaped with
+	 * {@link OWASP#escapeJsString(String)}, or as {@code null}.
+	 *
+	 * @param script the script being built
+	 * @param value the value, or {@code null}
+	 */
+	static void appendJsString(@Nonnull StringBuilder script, @Nullable String value) {
+		if (value == null) {
+			script.append("null");
+		}
+		else {
+			script.append('\'').append(OWASP.escapeJsString(value)).append('\'');
+		}
 	}
 
 	/**
