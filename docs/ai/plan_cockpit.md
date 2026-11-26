@@ -253,6 +253,9 @@ scheduled. C3 and C4 are outlined.
     `common/util.js` stubs (queue, `changed` coalescing, the load-time warning) and the entries' replay; then the
     cockpit's pure modules, and in C2 the markdown renderer. The browser flows stay as gate evidence.
 
+57. **`CockpitServlet`'s error texts are i18n keys** (Mike, 27 November 2026), in the user's locale and in the same
+    bundles and languages as the panel's strings, since the panel shows `{"error"}` as it arrives.
+
 ### Decisions for C2, from the Q&A track (26 November 2026)
 
 These go into `docs/ai/plan_c2.md` when it is written.
