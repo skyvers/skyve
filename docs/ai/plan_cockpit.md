@@ -258,8 +258,8 @@ scheduled. C3 and C4 are outlined.
 
 58. **Skyve's `JSONReader` gets a nesting limit** (Mike, 27 November 2026): a body nested deeper than the limit is
     refused with a parse error instead of overflowing the stack, for every caller of `JSON.unmarshall`, not only the
-    cockpit. The limit is generous enough for every Skyve client's JSON (filter criteria, snapshots, views) and far
-    below the depth that overflows a default thread stack.
+    cockpit. The limit is 128 (from review: class-tagged objects take four stack frames a level, so 256 sat near a
+    512 KB stack's edge), generous for every Skyve client's JSON (filter criteria take two levels a sub-clause).
 59. **Unread notifications are purged too, after a year by default** (Mike, 27 November 2026), so a user cannot fill the
     table for ever with reminders that fire unread: the installation setting `cockpit.unreadNotificationRetentionDays`
     (default 365, at least `cockpit.notificationRetentionDays`), read into `UtilImpl`, documented in the sample
