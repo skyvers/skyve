@@ -3,10 +3,13 @@ package org.skyve.impl.web.service;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.PrintWriter;
+import java.nio.charset.Charset;
+import java.nio.charset.IllegalCharsetNameException;
 import java.nio.charset.StandardCharsets;
 import java.security.Principal;
 import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.time.DateTimeException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -59,8 +62,10 @@ import jakarta.servlet.http.HttpSession;
  * notification or reminder answers 404, as an unknown one does.
  *
  * <p>Each request begins and commits its own transaction, and a request that changed something pushes
- * {@link Cockpit#ACTIVITY} to the user on the line after the commit, so that the user's other tabs refresh and a
- * failed commit pushes nothing. Declared in {@code web.xml}: commenting it out there removes the endpoint.
+ * {@link Cockpit#ACTIVITY} to the user on the line after the commit, so that the user's other tabs refresh; a request
+ * that fails or is refused is rolled back and pushes nothing. (A failure inside the commit itself is only logged by
+ * Skyve's persistence, so such a request still answers as if it worked, and pushes.) Declared in {@code web.xml}:
+ * commenting it out there removes the endpoint.
  */
 public class CockpitServlet extends HttpServlet {
 	private static final long serialVersionUID = 4373090052396101571L;
@@ -78,10 +83,10 @@ public class CockpitServlet extends HttpServlet {
 	private static final String DUE = "due";
 	/** The longest {@code POST} body taken, in characters. */
 	private static final int MAX_BODY_LENGTH = 65536;
-	/** The deepest a {@code POST} body's objects and arrays may nest. */
-	private static final int MAX_DEPTH = 8;
-	/** The latest time taken, the end of the year 9999. */
-	private static final Instant LATEST = Instant.parse("9999-12-31T23:59:59.999Z");
+	/** How many years ahead a time can be. */
+	private static final int MAX_YEARS_AHEAD = 10;
+	/** The length of a bizId, a UUID, the longest id a body can carry. */
+	private static final int BIZ_ID_LENGTH = 36;
 	private static final String MODULE = "module";
 	private static final String DOCUMENT = "document";
 	private static final String BIZ_ID = "bizId";
@@ -258,6 +263,7 @@ public class CockpitServlet extends HttpServlet {
 	 * @param user	The user.
 	 * @return	{@code true} for the public user.
 	 */
+	// not WebUtil.isPublicUser, which is package-private and outside this stream's files
 	private static boolean isPublicUser(@Nonnull User user) {
 		String customerName = user.getCustomerName();
 		return (customerName != null) &&
@@ -283,6 +289,9 @@ public class CockpitServlet extends HttpServlet {
 		}
 		if (! isJson(request)) {
 			return Answer.error(HttpServletResponse.SC_UNSUPPORTED_MEDIA_TYPE, NOT_JSON);
+		}
+		if (! isKnownCharset(request.getCharacterEncoding())) {
+			return Answer.error(HttpServletResponse.SC_BAD_REQUEST, BAD_REQUEST);
 		}
 		String body = read(request);
 		if (body == null) {
@@ -463,7 +472,8 @@ public class CockpitServlet extends HttpServlet {
 		Object id = json.get("id");
 		Object aboutValue = json.get("about");
 		About about = about(aboutValue);
-		if (((id != null) && (! (id instanceof String))) || ((aboutValue != null) && (about == null))) {
+		if (((id != null) && (! ((id instanceof String string) && (string.length() <= BIZ_ID_LENGTH)))) ||
+				((aboutValue != null) && (about == null))) {
 			return Answer.error(HttpServletResponse.SC_BAD_REQUEST, BAD_REQUEST);
 		}
 
@@ -505,14 +515,15 @@ public class CockpitServlet extends HttpServlet {
 	 * Reads the {@code about} of a {@code POST reminders} body.
 	 *
 	 * @param value	The value: {@code {"module", "document", "bizId", "bizKey"?}} or {@code null}.
-	 * @return	The record, or {@code null} when the value is {@code null} or is not such an object.
+	 * @return	The record, or {@code null} when the value is {@code null} or is not such an object (a bizId longer than
+	 * 			a bizId is refused).
 	 */
 	private static @Nullable About about(@Nullable Object value) {
 		if (value instanceof Map<?, ?> about) {
 			String moduleName = string(about.get(MODULE));
 			String documentName = string(about.get(DOCUMENT));
 			String bizId = string(about.get(BIZ_ID));
-			if ((moduleName != null) && (documentName != null) && (bizId != null)) {
+			if ((moduleName != null) && (documentName != null) && (bizId != null) && (bizId.length() <= BIZ_ID_LENGTH)) {
 				return new About(moduleName, documentName, bizId, string(about.get("bizKey")));
 			}
 		}
@@ -533,6 +544,21 @@ public class CockpitServlet extends HttpServlet {
 		int semicolon = contentType.indexOf(';');
 		String mediaType = ((semicolon < 0) ? contentType : contentType.substring(0, semicolon)).trim();
 		return JSON_CONTENT_TYPE.equalsIgnoreCase(mediaType);
+	}
+
+	/**
+	 * Tells whether a request's charset is one Java can decode, so that reading the body cannot fail on it.
+	 *
+	 * @param charset	The charset the request names, or {@code null} for none (then UTF-8 is used).
+	 * @return	{@code true} when there is none or it is supported.
+	 */
+	private static boolean isKnownCharset(@Nullable String charset) {
+		try {
+			return (charset == null) || Charset.isSupported(charset);
+		}
+		catch (@SuppressWarnings("unused") IllegalCharsetNameException e) {
+			return false;
+		}
 	}
 
 	/**
@@ -566,67 +592,30 @@ public class CockpitServlet extends HttpServlet {
 	}
 
 	/**
-	 * Parses a {@code POST} body as a JSON object. Class names in it are not honoured, and objects and arrays nested
-	 * more than {@value #MAX_DEPTH} deep are refused before parsing, so a body cannot overflow the parser's stack.
+	 * Parses a {@code POST} body as a JSON object. Class names in it are not honoured. The parser recurses for each
+	 * nested object or array, and reads more than strict JSON (single-quoted strings, unquoted keys), so a deeply
+	 * nested body is not refused by counting brackets beforehand: the stack overflow it causes is caught and the body
+	 * refused. The body's size is already bounded, which bounds the work.
 	 *
 	 * @param body	The body.
-	 * @return	The object's properties, or {@code null} when the body is not a JSON object or is nested too deep.
+	 * @return	The object's properties, or {@code null} when the body is not a JSON object or is nested too deep to parse.
 	 */
+	@SuppressWarnings("java:S1181") // a StackOverflowError from a deeply nested body is the client's, and answered 400
 	private static @Nullable Map<String, Object> parse(@Nonnull String body) {
-		if (depth(body) > MAX_DEPTH) {
-			return null;
-		}
 		try {
 			// Typed reading ignores any "class" property, at any depth, so a body cannot name a class to load
 			return JSON.unmarshall(body, Map.class);
 		}
-		catch (Exception e) {
+		catch (Exception | StackOverflowError e) {
 			LOGGER.debug("Cockpit request body is not a JSON object", e);
 			return null;
 		}
 	}
 
 	/**
-	 * Returns how deep a JSON text's objects and arrays nest, ignoring brackets inside strings.
-	 *
-	 * <p>Complexity: O(n) in the length of the text.
-	 *
-	 * @param json	The text.
-	 * @return	The deepest nesting, 0 for a bare value.
-	 */
-	private static int depth(@Nonnull String json) {
-		int result = 0;
-		int depth = 0;
-		boolean inString = false;
-		boolean escaped = false;
-		for (int i = 0, l = json.length(); i < l; i++) {
-			char c = json.charAt(i);
-			if (escaped) {
-				escaped = false;
-			}
-			else if (inString) {
-				if (c == '\\') {
-					escaped = true;
-				}
-				else if (c == '"') {
-					inString = false;
-				}
-			}
-			else if (c == '"') {
-				inString = true;
-			}
-			else if ((c == '{') || (c == '[')) {
-				result = Math.max(result, ++depth);
-			}
-			else if ((c == '}') || (c == ']')) {
-				depth--;
-			}
-		}
-		return result;
-	}
-
-	/**
-	 * Parses an ISO 8601 time with an offset, such as {@code 2026-11-27T09:00:00.000Z}, from 1970 to the end of 9999.
+	 * Parses an ISO 8601 time with an offset, such as {@code 2026-11-27T09:00:00.000Z}, from 1970 to
+	 * {@value #MAX_YEARS_AHEAD} years from now. The bound is relative so that no database's year limit is met in any
+	 * time zone the server binds times in.
 	 *
 	 * @param value	The value, from a body or a parameter.
 	 * @return	The time, or {@code null} when the value is not such a time or is outside those years.
@@ -635,7 +624,8 @@ public class CockpitServlet extends HttpServlet {
 		if (value instanceof String string) {
 			try {
 				Instant instant = OffsetDateTime.parse(string).toInstant();
-				if (instant.isBefore(Instant.EPOCH) || instant.isAfter(LATEST)) {
+				if (instant.isBefore(Instant.EPOCH) ||
+						instant.isAfter(OffsetDateTime.now(ZoneOffset.UTC).plusYears(MAX_YEARS_AHEAD).toInstant())) {
 					return null;
 				}
 				return new Timestamp(instant.toEpochMilli());

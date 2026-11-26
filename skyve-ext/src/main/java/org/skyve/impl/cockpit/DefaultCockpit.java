@@ -45,7 +45,7 @@ import jakarta.annotation.Nullable;
  * the customer), and runs with customer-wide document permission scopes, because no role has privileges on the
  * documents: with the user's own scopes a query would return nothing.
  *
- * <p>The job's operations ({@link #getDueReminders(int)}, {@link #fireReminder(Reminder)},
+ * <p>The job's operations ({@link #getDueReminderIds(int)}, {@link #fireReminder(String)}, {@link #markFired(String)},
  * {@link #purgeReadNotifications()} and {@link #deleteFiredReminders()}) are package-private, for
  * {@link CockpitJob} alone, rather than part of the {@link Cockpit} interface that applications see.
  *
@@ -91,9 +91,11 @@ public class DefaultCockpit implements Cockpit {
 	private static final String UNFIRED_DUE_FIRST = " and bean.firedTime is null order by bean.dueTime, bean.bizId";
 	private static final String COUNT_OTHER_UNFIRED = "select count(bean) from " + REMINDERS + OWNER_IS_USER +
 															" and bean.firedTime is null and bean.bizId <> :" + BIZ_ID;
-	private static final String SELECT_DUE_REMINDERS = SELECT + REMINDERS + WHERE_CUSTOMER +
+	private static final String SELECT_DUE_REMINDER_IDS = "select bean.bizId from " + REMINDERS + WHERE_CUSTOMER +
 															" and bean.firedTime is null and bean.dueTime <= :" + NOW +
 															" order by bean.dueTime, bean.bizId";
+	private static final String SELECT_UNFIRED_REMINDER = SELECT + REMINDERS + WHERE_CUSTOMER + AND_ID + " and bean.firedTime is null";
+	private static final String MARK_FIRED = "update " + REMINDERS + " set bean.firedTime = :" + NOW + WHERE_CUSTOMER + AND_ID;
 	private static final String PURGE_READ_NOTIFICATIONS = "delete from " + NOTIFICATIONS + WHERE_CUSTOMER +
 																" and bean.readTime < :" + CUTOFF;
 	private static final String DELETE_FIRED_REMINDERS = "delete from " + REMINDERS + WHERE_CUSTOMER +
@@ -251,33 +253,43 @@ public class DefaultCockpit implements Cockpit {
 	}
 
 	/**
-	 * Returns the reminders of the customer of the persistence's user that are due (at or before now) and have not
-	 * fired, due first, for {@link CockpitJob}, which runs as each customer's super user.
+	 * Returns the ids of the reminders of the customer of the persistence's user that are due (at or before now) and
+	 * have not fired, due first, for {@link CockpitJob}, which runs as each customer's super user and fires each in a
+	 * transaction of its own.
 	 *
-	 * @param maxResults	The most reminders to return, so that one run's work is bounded.
+	 * @param maxResults	The most ids to return, so that one run's work is bounded.
 	 * @return	A new mutable list; never {@code null}.
 	 */
-	static @Nonnull List<Reminder> getDueReminders(int maxResults) {
-		return elevated(p -> p.newBizQL(SELECT_DUE_REMINDERS)
+	static @Nonnull List<String> getDueReminderIds(int maxResults) {
+		return elevated(p -> p.newBizQL(SELECT_DUE_REMINDER_IDS)
 								.putParameter(CUSTOMER, p.getUser().getCustomerName())
 								.putParameter(NOW, new Timestamp())
 								.setMaxResults(maxResults)
-								.beanResults());
+								.scalarResults(String.class));
 	}
 
 	/**
-	 * Fires a reminder, for {@link CockpitJob}: creates its {@link Kind#reminder} notification and sets its fired time.
+	 * Fires a reminder of the customer of the persistence's user, for {@link CockpitJob}: creates its
+	 * {@link Kind#reminder} notification and sets its fired time.
 	 *
 	 * <p>The notification is for the reminder's owner, with the owner's {@code bizUserId} and
 	 * {@code bizDataGroupId}. Its title is the reminder's text, its text the bizKey of the record the reminder is
 	 * about, its link that record, and its created time the reminder's due time. The caller commits and then pushes
 	 * {@link #ACTIVITY} to the owner.
 	 *
-	 * @param reminder	The reminder to fire, from {@link #getDueReminders(int)}.
-	 * @return	The saved notification.
+	 * @param reminderId	The reminder's bizId, from {@link #getDueReminderIds(int)}.
+	 * @return	The fired reminder, or {@code null} when it has fired, or been deleted, since its id was read.
 	 */
-	static @Nonnull Notification fireReminder(@Nonnull Reminder reminder) {
+	static @Nullable Reminder fireReminder(@Nonnull String reminderId) {
 		return elevated(p -> {
+			Reminder reminder = p.newBizQL(SELECT_UNFIRED_REMINDER)
+									.putParameter(CUSTOMER, p.getUser().getCustomerName())
+									.putParameter(BIZ_ID, reminderId)
+									.beanResult();
+			if (reminder == null) {
+				return null;
+			}
+
 			// The notification is the owner's: take their id and data group from the reminder
 			Notification notification = Notification.newInstance(p.getUser());
 			String ownerUserId = reminder.getOwnerUserId();
@@ -293,12 +305,25 @@ public class DefaultCockpit implements Cockpit {
 			notification.setLinkDocumentName(reminder.getAboutDocumentName());
 			notification.setLinkBizId(reminder.getAboutBizId());
 			notification.setCreatedTime(reminder.getDueTime());
-			notification = shortenAndSave(p, notification);
+			shortenAndSave(p, notification);
 
 			reminder.setFiredTime(new Timestamp());
-			p.save(reminder);
-			return notification;
+			return p.save(reminder);
 		});
+	}
+
+	/**
+	 * Marks a reminder of the customer of the persistence's user fired without a notification, for {@link CockpitJob},
+	 * when firing it failed, so that it is not tried again every minute.
+	 *
+	 * @param reminderId	The reminder's bizId.
+	 */
+	static void markFired(@Nonnull String reminderId) {
+		elevated(p -> Integer.valueOf(p.newBizQL(MARK_FIRED)
+										.putParameter(CUSTOMER, p.getUser().getCustomerName())
+										.putParameter(BIZ_ID, reminderId)
+										.putParameter(NOW, new Timestamp())
+										.execute()));
 	}
 
 	/**
@@ -460,11 +485,16 @@ public class DefaultCockpit implements Cockpit {
 	 *
 	 * @param document	The document.
 	 * @param attributeName	The attribute.
-	 * @return	Its length, or {@link Integer#MAX_VALUE} when it declares none.
+	 * @return	Its length.
+	 * @throws IllegalStateException	when the document has no such text attribute, so that a renamed attribute fails
+	 * 									loudly rather than turning shortening off.
 	 */
 	private static int length(@Nonnull Document document, @Nonnull String attributeName) {
 		Attribute attribute = document.getAttribute(attributeName);
-		return (attribute instanceof LengthField field) ? field.getLength() : Integer.MAX_VALUE;
+		if (attribute instanceof LengthField field) {
+			return field.getLength();
+		}
+		throw new IllegalStateException(document.getOwningModuleName() + '.' + document.getName() + " has no text attribute " + attributeName);
 	}
 
 	/**

@@ -20,6 +20,9 @@ import java.io.StringReader;
 import java.io.StringWriter;
 import java.security.Principal;
 import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
@@ -360,13 +363,47 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 		assertEquals("{\"error\":\"The request is too large.\"}", declared.body);
 		assertEquals(413, large.status);
 		assertBadRequest(deep, "The request is not valid.");
+		// shapes Skyve's lenient parser reads but a bracket count would not: a single-quoted string, stray closers and an
+		// unquoted key with a quote in it, each 30,000 deep; the parser's stack overflow is the client's, a 400
+		String nested = "[".repeat(30_000);
+		for (String body : new String[] {"['\"'," + nested, "{\"a\":1," + "]".repeat(15_000) + "[".repeat(15_005), "{a\"b:" + nested}) {
+			assertBadRequest(new Request("POST", "/reminders").as(alice).json(body).send(), "The request is not valid.");
+		}
 		assertEquals(200, bracketsInText.status, bracketsInText.body);
 		assertEquals("[[[[[[[[[[ {{{{{{{{{{ \" [[[[[[", json(bracketsInText).get("text"));
 	}
 
 	@Test
+	void aBogusCharsetOrAnIdLongerThanABizIdIsRefused() throws Exception {
+		String due = iso(minutesAgo(-60));
+		String tooLong = "x".repeat(37);
+
+		assertBadRequest(new Request("POST", "/reminders").as(alice).json("{\"due\":\"" + due + "\",\"text\":\"t\"}").charset("bogus").send(),
+							"The request is not valid.");
+		assertBadRequest(new Request("POST", "/reminders").as(alice).json("{\"due\":\"" + due + "\",\"text\":\"t\"}").charset("not a name!").send(),
+							"The request is not valid.");
+		assertBadRequest(new Request("POST", "/reminders").as(alice)
+							.json("{\"due\":\"" + due + "\",\"text\":\"t\",\"about\":{\"module\":\"admin\",\"document\":\"Contact\",\"bizId\":\"" + tooLong + "\"}}").send(),
+							"The request is not valid.");
+		assertBadRequest(new Request("POST", "/reminders").as(alice).json("{\"id\":\"" + tooLong + "\",\"due\":\"" + due + "\",\"text\":\"t\"}").send(),
+							"The request is not valid.");
+		Answer utf8 = new Request("POST", "/reminders").as(alice).json("{\"due\":\"" + due + "\",\"text\":\"t\"}").charset("UTF-8").send();
+		assertEquals(200, utf8.status, utf8.body);
+	}
+
+	@Test
+	void aTimeIsTakenUpToTenYearsAhead() throws Exception {
+		String nineYears = OffsetDateTime.now(ZoneOffset.UTC).plusYears(9).truncatedTo(ChronoUnit.SECONDS).toInstant().toString();
+		Answer answer = new Request("POST", "/reminders").as(alice).json("{\"due\":\"" + nineYears + "\",\"text\":\"t\"}").send();
+
+		assertEquals(200, answer.status, answer.body);
+		assertEquals(nineYears, json(answer).get("due"));
+	}
+
+	@Test
 	void aTimeOutOfRangeIsRefused() throws Exception {
-		for (String time : new String[] {"+999999999-12-31T23:59:59Z", "10000-01-01T00:00:00Z", "1969-12-31T23:59:59Z"}) {
+		String elevenYears = OffsetDateTime.now(ZoneOffset.UTC).plusYears(11).toInstant().toString();
+		for (String time : new String[] {"+999999999-12-31T23:59:59Z", "9999-12-31T23:59:59Z", elevenYears, "1969-12-31T23:59:59Z"}) {
 			assertBadRequest(new Request("POST", "/reminders").as(alice).json("{\"due\":\"" + time + "\",\"text\":\"t\"}").send(),
 								"A reminder needs a due time.");
 			assertBadRequest(new Request("GET", "/notifications").as(alice).parameter("before", time).send(), "The page asked for is not valid.");
@@ -946,6 +983,7 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 		private boolean registered = true;
 		private boolean hasSession = true;
 		private long contentLength = -1L;
+		private String charset;
 		/** The X-CSRF-TOKEN header to send: the session's token unless told otherwise. */
 		private boolean sessionsToken = true;
 		private String token;
@@ -980,6 +1018,12 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 		/** Sends the request with no session at all. */
 		private Request noSession() {
 			hasSession = false;
+			return this;
+		}
+
+		/** Names this charset in the Content-Type. */
+		private Request charset(String name) {
+			charset = name;
 			return this;
 		}
 
@@ -1044,7 +1088,8 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 			when(request.getLocale()).thenReturn(java.util.Locale.ENGLISH);
 			String principalName = (principal && (user != null)) ? user.getCustomerName() + '/' + user.getName() : null;
 			when(request.getUserPrincipal()).thenReturn((principalName == null) ? null : (Principal) () -> principalName);
-			when(request.getContentType()).thenReturn(contentType);
+			when(request.getContentType()).thenReturn((charset == null) ? contentType : (contentType + "; charset=" + charset));
+			when(request.getCharacterEncoding()).thenReturn(charset);
 			when(request.getHeader("X-CSRF-TOKEN")).thenReturn(sessionsToken ? sessionToken : token);
 			when(request.getReader()).thenReturn(new BufferedReader(new StringReader((body == null) ? "" : body)));
 			for (Map.Entry<String, String> parameter : parameters.entrySet()) {

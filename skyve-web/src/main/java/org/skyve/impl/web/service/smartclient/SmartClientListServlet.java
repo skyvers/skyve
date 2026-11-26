@@ -729,7 +729,8 @@ public class SmartClientListServlet extends HttpServlet {
 	 * Sets the {@code X-CSRF-TOKEN} response header to the session's CSRF token, issuing the token the first time
 	 * ({@link StateUtil#getSessionToken(HttpSession)}). The SmartClient and Flutter clients and the cockpit panel send it
 	 * back with each request. The token is the same for every request of the session, so requests in flight together all carry
-	 * a valid token. Nothing is set when the request has no session.
+	 * a valid token. Nothing is set when the request has no session. Public so that {@code CockpitServlet}, in
+	 * another package, shares it.
 	 *
 	 * <p>Side effects: sets the header; may store the session's token in the session.
 	 *

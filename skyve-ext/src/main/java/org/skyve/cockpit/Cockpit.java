@@ -31,6 +31,9 @@ import jakarta.annotation.Nullable;
  * the {@code admin.Notification} and {@code admin.Reminder} documents declare (a title 200 characters, a text 500).
  * A user has at most {@value #MAX_UNFIRED_REMINDERS} reminders that have not fired; saving another is refused.
  *
+ * <p>Reminders are fired by Skyve's cockpit job, which runs every minute only on an instance whose job scheduler runs
+ * ({@code jobScheduler} is true) and only for customers with cockpit roles.
+ *
  * <p>Thread-safe: implementations hold no mutable state.
  */
 public interface Cockpit {
@@ -241,7 +244,8 @@ public interface Cockpit {
 	 */
 	public static interface ReminderBuilder {
 		/**
-		 * Sets when the reminder is due, which is required. A reminder due in the past fires within a minute.
+		 * Sets when the reminder is due, which is required. A reminder due in the past fires within a minute, on an
+		 * instance whose job scheduler runs.
 		 *
 		 * @param due	The due time; copied.
 		 * @return	This builder.
