@@ -5,26 +5,41 @@ import static org.hamcrest.CoreMatchers.not;
 import static org.hamcrest.CoreMatchers.nullValue;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.contains;
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.greaterThan;
+import static org.hamcrest.Matchers.hasItems;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.Mockito.doThrow;
+import static org.junit.jupiter.api.Assertions.fail;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
+import java.io.BufferedReader;
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.BlockingDeque;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
+import org.glassfish.jersey.media.sse.OutboundEvent;
 import org.glassfish.jersey.server.ResourceConfig;
 import org.glassfish.jersey.servlet.ServletContainer;
 import org.glassfish.jersey.servlet.ServletProperties;
@@ -60,6 +75,8 @@ import jakarta.ws.rs.client.WebTarget;
 import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.sse.InboundSseEvent;
 import jakarta.ws.rs.sse.OutboundSseEvent;
+import jakarta.ws.rs.sse.Sse;
+import jakarta.ws.rs.sse.SseBroadcaster;
 import jakarta.ws.rs.sse.SseEventSink;
 import jakarta.ws.rs.sse.SseEventSource;
 
@@ -86,6 +103,12 @@ import jakarta.ws.rs.sse.SseEventSource;
 class SseClientHandlerTest extends JerseyTest {
 
 	private static final String TEST_USER_ID = "dead-beef";
+
+	/**
+	 * How long a test waits for something that should happen at once: well under the one-minute keep-alive
+	 * the eviction tests set, so nothing they see can come from a keep-alive.
+	 */
+	private static final int AWAIT_SECONDS = 5;
 
 	private boolean originalForceNonPersistentCaching;
 	private String originalCacheDirectory;
@@ -129,6 +152,7 @@ class SseClientHandlerTest extends JerseyTest {
 	void clearReceiversAfterTest() throws IOException {
 		org.skyve.util.PushMessage.stopReaper();
 		org.skyve.util.PushMessage.RECEIVERS.clear();
+		SessionInjectionServletFilter.SERVED.clear();
 		stopCaching();
 	}
 
@@ -241,46 +265,53 @@ class SseClientHandlerTest extends JerseyTest {
 		}
 	}
 
+	/**
+	 * close() from another thread deregisters the receiver and drops queued messages, and the request thread ends
+	 * the stream: it sends the last event and closes the sink as streamEvents returns. The request runs on the test
+	 * thread; the close comes in during its first keep-alive.
+	 */
 	@Test
 	@SuppressWarnings("static-method")
 	void testCloseCleansUpHandlerState() throws Exception {
 		SseClientHandler handler = new SseClientHandler();
-		TrackingSseEventSink sink = new TrackingSseEventSink();
+		RecordingSink sink = new RecordingSink();
+		org.skyve.util.PushMessage queued = new org.skyve.util.PushMessage().growl(MessageSeverity.info, "queued");
+		sink.onSend(0, () -> {
+			handler.sendMessage(queued);
+			assertTrue(org.skyve.util.PushMessage.RECEIVERS.contains(handler));
+			handler.close();
+			assertFalse(org.skyve.util.PushMessage.RECEIVERS.contains(handler), "close() should deregister the receiver");
+			assertFalse(queueContains(handler, queued), "close() should drop queued messages");
+			assertFalse(sink.isClosed(), "close() leaves the sink to the request thread");
+		});
 
-		setSink(handler, sink);
-		org.skyve.util.PushMessage.RECEIVERS.add(handler);
-		getMessageQueue(handler).offerLast(new org.skyve.util.PushMessage().growl(MessageSeverity.info, "queued"));
+		serve(handler, sink);
 
-		assertTrue(org.skyve.util.PushMessage.RECEIVERS.contains(handler));
-		assertFalse(getMessageQueue(handler).isEmpty());
-
-		handler.close();
-
-		assertFalse(org.skyve.util.PushMessage.RECEIVERS.contains(handler), "close() should deregister the receiver");
-		assertTrue(getMessageQueue(handler).isEmpty(), "close() should clear queued messages");
-		assertTrue(sink.isClosed(), "close() should close the sink");
+		assertTrue(sink.isClosed(), "the request thread closes the sink");
+		assertEquals(2, sink.sent.size(), "the keep-alive and the last event, not the dropped message");
+		assertClosingEvent(sink.sent.get(1));
 
 		// Ensure idempotency
 		handler.close();
 		assertFalse(org.skyve.util.PushMessage.RECEIVERS.contains(handler));
 	}
 
+	/**
+	 * A sink that fails to close as the request ends does not stop the clean-up.
+	 */
 	@Test
 	@SuppressWarnings("static-method")
 	void testCloseCleansUpAfterSinkIOException() throws Exception {
 		SseClientHandler handler = new SseClientHandler();
-		SseEventSink sink = mock(SseEventSink.class);
-		doThrow(new IOException("Connection reset")).when(sink).close();
-		setSink(handler, sink);
-		org.skyve.util.PushMessage.RECEIVERS.add(handler);
-		getMessageQueue(handler).offerLast(new org.skyve.util.PushMessage().growl(MessageSeverity.info, "queued"));
+		RecordingSink sink = new RecordingSink();
+		sink.failClose = true;
+		sink.onSend(0, handler::close);
 
-		handler.close();
+		serve(handler, sink);
 		handler.close();
 
-		verify(sink).close();
+		assertEquals(1, sink.closeCalls, "closed once, by the request thread");
 		assertFalse(org.skyve.util.PushMessage.RECEIVERS.contains(handler));
-		assertTrue(getMessageQueue(handler).isEmpty());
 	}
 
 	@Test
@@ -292,9 +323,120 @@ class SseClientHandlerTest extends JerseyTest {
 		setSink(handler, sink);
 		handler.close();
 
-		handler.sendMessage(new org.skyve.util.PushMessage().growl(MessageSeverity.info, "after-close"));
+		org.skyve.util.PushMessage afterClose = new org.skyve.util.PushMessage().growl(MessageSeverity.info, "after-close");
+		handler.sendMessage(afterClose);
 
-		assertTrue(getMessageQueue(handler).isEmpty(), "sendMessage() should be ignored after close");
+		assertFalse(queueContains(handler, afterClose), "sendMessage() should be ignored after close");
+	}
+
+	/**
+	 * F1's registration window: close() comes in while the first keep-alive is being written, before the loop's
+	 * first check. The last event is still sent.
+	 */
+	@Test
+	@SuppressWarnings("static-method")
+	void testLastEventIsSentWhenClosedWhileRegistering() throws Exception {
+		SseClientHandler handler = new SseClientHandler();
+		RecordingSink sink = new RecordingSink();
+		sink.onSend(0, handler::close);
+
+		serve(handler, sink);
+
+		assertEquals(2, sink.sent.size());
+		assertEquals("keep-alive", sink.sent.get(0).getComment());
+		assertClosingEvent(sink.sent.get(1));
+	}
+
+	/**
+	 * F1's mid-send window: close() comes in while a push is being written. The push completes, then the last
+	 * event is sent.
+	 */
+	@Test
+	@SuppressWarnings("static-method")
+	void testLastEventIsSentWhenClosedDuringAPush() throws Exception {
+		SseClientHandler handler = new SseClientHandler();
+		RecordingSink sink = new RecordingSink();
+		sink.onSend(0, () -> handler.sendMessage(new org.skyve.util.PushMessage().growl(MessageSeverity.info, "push")));
+		sink.onSend(1, handler::close);
+
+		serve(handler, sink);
+
+		assertEquals(3, sink.sent.size());
+		assertThat(String.valueOf(sink.sent.get(1).getData()), containsString("\"push\""));
+		assertClosingEvent(sink.sent.get(2));
+	}
+
+	/**
+	 * F1's full queue: pushes that passed sendMessage's closed check refill the queue after close() cleared it,
+	 * so the wake-up does not fit. The loop still ends on closed and sends the last event, not those pushes.
+	 */
+	@Test
+	@SuppressWarnings("static-method")
+	void testLastEventIsSentWhenTheWakeUpIsLostToAFullQueue() throws Exception {
+		int originalQueueSize = UtilImpl.PUSH_MESSAGE_QUEUE_SIZE;
+		UtilImpl.PUSH_MESSAGE_QUEUE_SIZE = 2;
+		try {
+			SseClientHandler handler = new SseClientHandler();
+			RecordingSink sink = new RecordingSink();
+			sink.onSend(0, () -> {
+				handler.close();
+				// as if racing pushes had filled the queue between close()'s clear and its wake-up
+				BlockingDeque<org.skyve.util.PushMessage> queue = getMessageQueue(handler);
+				queue.clear();
+				assertTrue(queue.offerLast(new org.skyve.util.PushMessage().growl(MessageSeverity.info, "racing 1")));
+				assertTrue(queue.offerLast(new org.skyve.util.PushMessage().growl(MessageSeverity.info, "racing 2")));
+				assertEquals(0, queue.remainingCapacity(), "no room for a wake-up");
+			});
+
+			serve(handler, sink);
+
+			assertEquals(2, sink.sent.size(), "the keep-alive and the last event");
+			assertClosingEvent(sink.sent.get(1));
+		}
+		finally {
+			UtilImpl.PUSH_MESSAGE_QUEUE_SIZE = originalQueueSize;
+		}
+	}
+
+	/**
+	 * A failed send closes the sink, so no last event follows it, even when close() came in during that send.
+	 */
+	@Test
+	@SuppressWarnings("static-method")
+	void testNoLastEventAfterAFailedSend() throws Exception {
+		SseClientHandler handler = new SseClientHandler();
+		RecordingSink sink = new RecordingSink();
+		sink.onSend(0, () -> {
+			handler.close();
+			sink.failSends = true;
+		});
+		sink.onSend(1, () -> fail("nothing is sent after the first send fails"));
+
+		serve(handler, sink);
+
+		assertEquals(1, sink.sent.size());
+		assertTrue(sink.isClosed());
+	}
+
+	/**
+	 * The same for a push: close() comes in while a push is being written, the write fails, and nothing follows.
+	 */
+	@Test
+	@SuppressWarnings("static-method")
+	void testNoLastEventAfterAFailedPush() throws Exception {
+		SseClientHandler handler = new SseClientHandler();
+		RecordingSink sink = new RecordingSink();
+		sink.onSend(0, () -> handler.sendMessage(new org.skyve.util.PushMessage().growl(MessageSeverity.info, "push")));
+		sink.onSend(1, () -> {
+			handler.close();
+			sink.failSends = true;
+		});
+		sink.onSend(2, () -> fail("nothing is sent after the push fails"));
+
+		serve(handler, sink);
+
+		assertEquals(2, sink.sent.size());
+		assertTrue(sink.isClosed());
 	}
 
 	@Test
@@ -443,7 +585,8 @@ class SseClientHandlerTest extends JerseyTest {
 				TimeUnit.MILLISECONDS.sleep(500);
 
 				assertFalse(org.skyve.util.PushMessage.RECEIVERS.contains(existingHandler), "Old handler should be evicted");
-				assertTrue(existingSink.isClosed(), "Evicted sink should be closed");
+				assertFalse(existingSink.isClosed(), "the evicting request leaves the sink to the evicted stream's request thread");
+				assertEquals(1, getMessageQueue(existingHandler).size(), "a wake-up waits for the evicted stream's request thread");
 				assertEquals(1, org.skyve.util.PushMessage.RECEIVERS.size(), "New handler should be registered in its place");
 			}
 
@@ -454,6 +597,77 @@ class SseClientHandlerTest extends JerseyTest {
 			assertEquals(0, org.skyve.util.PushMessage.RECEIVERS.size(), "Handler should deregister after client closes");
 		} finally {
 			org.skyve.util.PushMessage.RECEIVERS.clear();
+			UtilImpl.PUSH_MAX_RECEIVERS_PER_USER = originalMaxPerUser;
+			UtilImpl.PUSH_KEEP_ALIVE_TIME_IN_SECONDS = originalKeepAlive;
+		}
+	}
+
+	/**
+	 * An evicted stream ends at once: its response ends with the last event (the reconnection delay, no event
+	 * ID), its receiver is gone, its request returns without waiting for a keep-alive, and the evicting stream
+	 * is not held up. The keep-alive is a minute, so nothing here waits for one.
+	 */
+	@Test
+	void testEvictedStreamEndsAtOnceAndFreesItsThread() throws Exception {
+		int originalMaxPerUser = UtilImpl.PUSH_MAX_RECEIVERS_PER_USER;
+		int originalKeepAlive = UtilImpl.PUSH_KEEP_ALIVE_TIME_IN_SECONDS;
+		UtilImpl.PUSH_MAX_RECEIVERS_PER_USER = 1;
+		UtilImpl.PUSH_KEEP_ALIVE_TIME_IN_SECONDS = 60;
+		List<RawStream> streams = new ArrayList<>();
+		try {
+			RawStream oldest = open(streams);
+			org.skyve.util.PushMessage.PushMessageReceiver evicted = org.skyve.util.PushMessage.RECEIVERS.iterator().next();
+
+			RawStream newest = open(streams);
+
+			assertTrue(within(oldest.served), "the evicted stream's request returned, so its worker thread is free");
+			assertTrue(within(oldest.ended), "the evicted stream's response ends");
+			assertThat(oldest.lines(), hasItems(": closed", "retry: 60000", "data: []"));
+			assertTrue(oldest.lines().stream().noneMatch(line -> line.startsWith("id:")), "the last event has no ID");
+			assertFalse(org.skyve.util.PushMessage.RECEIVERS.contains(evicted), "the evicted receiver is gone");
+			assertEquals(1, org.skyve.util.PushMessage.RECEIVERS.size(), "the cap holds");
+			assertFalse(newest.served.isDone(), "the newest stream is still served");
+		}
+		finally {
+			closeAll(streams);
+			UtilImpl.PUSH_MAX_RECEIVERS_PER_USER = originalMaxPerUser;
+			UtilImpl.PUSH_KEEP_ALIVE_TIME_IN_SECONDS = originalKeepAlive;
+		}
+	}
+
+	/**
+	 * Six streams for one user with the default cap of 5 (six tabs): the oldest is evicted, and when it
+	 * reconnects it is the newest and evicts the next oldest, one at a time, so five streams are always
+	 * open and every open one gets a push.
+	 */
+	@Test
+	void testSixStreamsEvictOldestFirstAndKeepTheCap() throws Exception {
+		int originalMaxPerUser = UtilImpl.PUSH_MAX_RECEIVERS_PER_USER;
+		int originalKeepAlive = UtilImpl.PUSH_KEEP_ALIVE_TIME_IN_SECONDS;
+		UtilImpl.PUSH_MAX_RECEIVERS_PER_USER = 5;
+		UtilImpl.PUSH_KEEP_ALIVE_TIME_IN_SECONDS = 60;
+		List<RawStream> streams = new ArrayList<>();
+		try {
+			for (int i = 0; i < 6; i++) {
+				open(streams);
+			}
+			assertEvicted(streams.get(0), "the first stream");
+			assertEquals(5, org.skyve.util.PushMessage.RECEIVERS.size(), "the cap holds at six");
+
+			// the first tab reconnects
+			open(streams);
+			assertEvicted(streams.get(1), "the next oldest");
+			assertEquals(5, org.skyve.util.PushMessage.RECEIVERS.size(), "the cap holds after the reconnection");
+
+			EXT.push(new org.skyve.util.PushMessage().user(TEST_USER_ID).growl(MessageSeverity.info, "to the open five"));
+			for (int i = 2; i < 7; i++) {
+				RawStream stream = streams.get(i);
+				assertTrue(within(stream.line("\"to the open five\"")), "stream " + i + " gets the push");
+				assertFalse(stream.served.isDone(), "stream " + i + " is still served");
+			}
+		}
+		finally {
+			closeAll(streams);
 			UtilImpl.PUSH_MAX_RECEIVERS_PER_USER = originalMaxPerUser;
 			UtilImpl.PUSH_KEEP_ALIVE_TIME_IN_SECONDS = originalKeepAlive;
 		}
@@ -690,6 +904,102 @@ class SseClientHandlerTest extends JerseyTest {
 		}
 	}
 
+	/**
+	 * Opens a stream to the endpoint and waits for its first keep-alive, which the server sends once the
+	 * stream's receiver is registered (and so once any eviction it caused is done).
+	 *
+	 * @param streams	the test's open streams, which the new one is added to
+	 * @return the stream
+	 */
+	private RawStream open(List<RawStream> streams) throws IOException {
+		RawStream stream = new RawStream(getBaseUri().resolve("stream").toURL());
+		streams.add(stream);
+		assertTrue(within(stream.line(": keep-alive")), "stream " + (streams.size() - 1) + " opened without waiting");
+		return stream;
+	}
+
+	/**
+	 * Asserts that an evicted stream's request returned and its response ended with the last event.
+	 *
+	 * @param stream	the stream
+	 * @param which	the stream, for the messages
+	 */
+	private static void assertEvicted(RawStream stream, String which) {
+		assertTrue(within(stream.served), which + " is evicted and its request returned");
+		assertTrue(within(stream.ended), which + "'s response ended");
+		assertThat(which + " ended with the last event", stream.lines(), hasItems(": closed", "retry: 60000", "data: []"));
+	}
+
+	/**
+	 * Ends every stream: closes each receiver (which wakes its request thread) and drops the connections,
+	 * so that no request thread is left waiting for a keep-alive after the test.
+	 */
+	private static void closeAll(List<RawStream> streams) {
+		for (org.skyve.util.PushMessage.PushMessageReceiver receiver : org.skyve.util.PushMessage.RECEIVERS) {
+			receiver.close();
+		}
+		for (RawStream stream : streams) {
+			stream.connection.disconnect();
+		}
+	}
+
+	/**
+	 * @param future	what to wait for
+	 * @return whether the future completed within {@link #AWAIT_SECONDS}
+	 */
+	private static boolean within(CompletableFuture<Void> future) {
+		try {
+			future.copy().orTimeout(AWAIT_SECONDS, TimeUnit.SECONDS).join();
+			return true;
+		}
+		catch (@SuppressWarnings("unused") CompletionException e) {
+			return false;
+		}
+	}
+
+	/**
+	 * Runs a stream's request on the test thread, as the container's request thread would: with the test user's
+	 * session, the sink, and a stand-in for the container's {@link Sse}. Returns when the request does.
+	 *
+	 * @param handler	the handler
+	 * @param sink	the sink
+	 */
+	private static void serve(SseClientHandler handler, SseEventSink sink) throws Exception {
+		UserImpl user = new UserImpl();
+		user.setId(TEST_USER_ID);
+		user.setName("test-user");
+		HttpSession session = mock(HttpSession.class);
+		when(session.getId()).thenReturn("served-on-the-test-thread");
+		when(session.getAttribute(WebContext.USER_SESSION_ATTRIBUTE_NAME)).thenReturn(user);
+		StateUtil.addSession(TEST_USER_ID, session);
+		HttpServletRequest request = mock(HttpServletRequest.class);
+		when(request.getSession(false)).thenReturn(session);
+		Field field = SseClientHandler.class.getDeclaredField("sse");
+		field.setAccessible(true);
+		field.set(handler, new TestSse());
+
+		handler.streamEvents(sink, request, null);
+	}
+
+	/**
+	 * Asserts that an event is the last event of a stream closed by another thread.
+	 *
+	 * @param event	the event
+	 */
+	private static void assertClosingEvent(OutboundSseEvent event) {
+		assertEquals("closed", event.getComment());
+		assertEquals(UtilImpl.PUSH_KEEP_ALIVE_TIME_IN_SECONDS * 1000L, event.getReconnectDelay());
+		assertEquals("[]", event.getData());
+		assertThat("no event ID", event.getId(), is(nullValue()));
+	}
+
+	/**
+	 * @return whether the handler's queue holds the message
+	 */
+	private static boolean queueContains(SseClientHandler handler, org.skyve.util.PushMessage message) throws Exception {
+		return getMessageQueue(handler).contains(message);
+	}
+
 	@SuppressWarnings("unchecked")
 	private static BlockingDeque<org.skyve.util.PushMessage> getMessageQueue(SseClientHandler handler) throws Exception {
 		Field field = SseClientHandler.class.getDeclaredField("messageQueue");
@@ -713,6 +1023,157 @@ class SseClientHandlerTest extends JerseyTest {
 		Method method = SseClientHandler.class.getDeclaredMethod("underGlobalReceiverLimit");
 		method.setAccessible(true);
 		return ((Boolean) method.invoke(null)).booleanValue();
+	}
+
+	/**
+	 * A stream read as plain text lines on its own thread, so a test sees exactly what the server wrote,
+	 * when the response ends, and does not reconnect as {@link SseEventSource} would. Its request carries
+	 * a tag, so {@link SessionInjectionServletFilter} completes {@link #served} when that request returns.
+	 */
+	private static final class RawStream {
+		private final HttpURLConnection connection;
+		private final List<String> lines = new ArrayList<>();
+		private final Map<String, CompletableFuture<Void>> waiting = new HashMap<>();
+		private final CompletableFuture<Void> ended = new CompletableFuture<>();
+		private final CompletableFuture<Void> served = new CompletableFuture<>();
+
+		/**
+		 * Connects and starts reading.
+		 *
+		 * @param url	the endpoint
+		 */
+		RawStream(URL url) throws IOException {
+			String tag = UUID.randomUUID().toString();
+			SessionInjectionServletFilter.SERVED.put(tag, served);
+			connection = (HttpURLConnection) url.openConnection();
+			connection.setRequestProperty("Accept", "text/event-stream");
+			connection.setRequestProperty(SessionInjectionServletFilter.TAG_HEADER, tag);
+			InputStream in = connection.getInputStream();
+			Thread reader = new Thread(() -> read(in), "sse-test-reader");
+			reader.setDaemon(true);
+			reader.start();
+		}
+
+		/**
+		 * Reads lines until the response ends (or the test drops the connection).
+		 */
+		private void read(InputStream in) {
+			try (BufferedReader reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
+				for (String line = reader.readLine(); line != null; line = reader.readLine()) {
+					add(line);
+				}
+			}
+			catch (@SuppressWarnings("unused") IOException e) {
+				// dropped by the test
+			}
+			ended.complete(null);
+		}
+
+		/**
+		 * Records a line and completes the futures waiting for it.
+		 */
+		private synchronized void add(String line) {
+			lines.add(line);
+			waiting.forEach((text, future) -> {
+				if (line.contains(text)) {
+					future.complete(null);
+				}
+			});
+		}
+
+		/**
+		 * @param text	what a line must contain
+		 * @return a future completed when a line containing the text has arrived
+		 */
+		synchronized CompletableFuture<Void> line(String text) {
+			if (lines.stream().anyMatch(line -> line.contains(text))) {
+				return CompletableFuture.completedFuture(null);
+			}
+			return waiting.computeIfAbsent(text, k -> new CompletableFuture<>());
+		}
+
+		/**
+		 * @return the lines so far
+		 */
+		synchronized List<String> lines() {
+			return new ArrayList<>(lines);
+		}
+	}
+
+	/**
+	 * A sink that records what is sent and can run an action during a given send (on the request thread,
+	 * standing in for another thread's call at that moment). Sends complete at once unless told to fail.
+	 */
+	private static final class RecordingSink implements SseEventSink {
+		private final List<OutboundSseEvent> sent = new ArrayList<>();
+		private final Map<Integer, ThrowingRunnable> duringSend = new HashMap<>();
+		private boolean closed;
+		private int closeCalls;
+		private boolean failClose;
+		private boolean failSends;
+
+		/**
+		 * @param index	which send, from 0
+		 * @param action	what to run during it
+		 */
+		void onSend(int index, ThrowingRunnable action) {
+			duringSend.put(Integer.valueOf(index), action);
+		}
+
+		@Override
+		public boolean isClosed() {
+			return closed;
+		}
+
+		@Override
+		public java.util.concurrent.CompletionStage<?> send(OutboundSseEvent event) {
+			ThrowingRunnable action = duringSend.get(Integer.valueOf(sent.size()));
+			sent.add(event);
+			if (action != null) {
+				try {
+					action.run();
+				}
+				catch (Exception e) {
+					throw new IllegalStateException(e);
+				}
+			}
+			return failSends ? CompletableFuture.failedFuture(new IOException("Connection reset")) : CompletableFuture.completedFuture(null);
+		}
+
+		@Override
+		public void close() throws IOException {
+			closeCalls++;
+			closed = true;
+			if (failClose) {
+				throw new IOException("Connection reset");
+			}
+		}
+	}
+
+	/**
+	 * An action that may throw, run by {@link RecordingSink} during a send.
+	 */
+	@FunctionalInterface
+	private interface ThrowingRunnable {
+		/**
+		 * Runs the action.
+		 */
+		void run() throws Exception;
+	}
+
+	/**
+	 * Stands in for the container's {@link Sse}: Jersey's own event builder.
+	 */
+	private static final class TestSse implements Sse {
+		@Override
+		public OutboundSseEvent.Builder newEventBuilder() {
+			return new OutboundEvent.Builder();
+		}
+
+		@Override
+		public SseBroadcaster newBroadcaster() {
+			throw new UnsupportedOperationException("not used by SseClientHandler");
+		}
 	}
 
 	/**
@@ -752,6 +1213,16 @@ class SseClientHandlerTest extends JerseyTest {
 	 * without a real login flow.
 	 */
 	public static class SessionInjectionServletFilter implements Filter {
+		/**
+		 * The request header a {@link RawStream} tags its request with.
+		 */
+		static final String TAG_HEADER = "X-Test-Stream";
+
+		/**
+		 * Futures by tag, completed when the tagged request returns through this filter: the resource
+		 * method has returned, and the worker thread is free.
+		 */
+		static final Map<String, CompletableFuture<Void>> SERVED = new ConcurrentHashMap<>();
 
 		@Override
 		public void doFilter(ServletRequest request, ServletResponse response, FilterChain chain)
@@ -766,7 +1237,16 @@ class SseClientHandlerTest extends JerseyTest {
 			session.setAttribute(WebContext.USER_SESSION_ATTRIBUTE_NAME, u);
 			StateUtil.addSession(TEST_USER_ID, session);
 
-			chain.doFilter(request, response);
+			String tag = hsr.getHeader(TAG_HEADER);
+			try {
+				chain.doFilter(request, response);
+			}
+			finally {
+				CompletableFuture<Void> served = (tag == null) ? null : SERVED.remove(tag);
+				if (served != null) {
+					served.complete(null);
+				}
+			}
 		}
 
 	}
