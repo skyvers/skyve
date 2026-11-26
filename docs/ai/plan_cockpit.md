@@ -236,7 +236,9 @@ scheduled. C3 and C4 are outlined.
     not need it). A `reminder` notification has a "Remind me again" action (in an hour, tomorrow at 9:00, the same time
     next week, or a chosen time), which calls `POST /cockpit/notifications/{id}/remind` with `{"due"}`: the server makes
     a new reminder from the notification (title as text, link and text as the record it is about), marks the
-    notification read, and answers the new reminder. Other kinds of notification are refused.
+    notification read, and answers the new reminder (the `reminder` shape, which the panel needs). A `due` in the past,
+    an unknown notification or another user's, and other kinds of notification are refused; reminding again from a
+    read notification, or twice, is allowed.
 
 55. **The panel's small behaviours** (Mike, from S5's build): **Control+.** opens and closes the panel (Control on
     macOS too, where Command+. is the system's); Escape closes only the full-screen sheet, not the docked panel; the
@@ -927,7 +929,7 @@ and Mike settle the next phases (Q&A track below), so that C2 and C3 are ready t
     width}`, for SmartClient, which sizes its layout in script.
   - Opening a record link dispatches a cancellable `skyve-cockpit-open-record` on `window` with `{module, document,
     bizId}`; if no host handler cancels it, the cockpit goes to the router URL `?a=e&m=...&d=...&i=...`.
-  - Errors: a failed user action (mark read, mark all read, save, delete, show more) shows its message until the user
+  - Errors: a failed user action (mark read, mark all read, save, delete, show more, remind me again) shows its message until the user
     dismisses it or takes their next action; nothing in the background (a push-driven fetch, opening the panel, a
     later background failure) clears or replaces it. A background fetch's error clears on a successful
     background fetch that began after the failure, or when the panel opens.
