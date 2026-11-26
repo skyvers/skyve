@@ -789,14 +789,33 @@ and Mike settle the next phases (Q&A track below), so that C2 and C3 are ready t
 
 **Contracts fixed here, so streams do not wait for each other.**
 
-- Entries and files: `skyve/vue/listgrid.js`, `listgrid.css`, `cockpit.js`, `cockpit.css`.
+- Entries and files: `skyve/vue/listgrid.js`, `listgrid.css`, `cockpit.js`, `cockpit.css`. The entries' sources are
+  `skyve-vue/src/listgrid.js` and `skyve-vue/src/cockpit.js`; S1 creates `cockpit.js` empty, S5 writes its body.
 - The call queue: `common/util.js` defines `SKYVE.listgrid(config)` and the `SKYVE.cockpit` methods below as stubs
-  that queue; each entry replaces them and replays the queue.
+  that queue, each only if it is not defined already. `SKYVE.listgrid` keeps each call's arguments in
+  `SKYVE.listgrid.queue`, an array of argument arrays; `SKYVE.cockpit` is an object whose stub methods push
+  `[methodName, argumentsArray]` onto `SKYVE.cockpit.queue` in call order. Each entry takes the queue, replaces the
+  stub with the real function or object, and replays the queue in order. An entry still works when no stub exists
+  (the dev page), creating `window.SKYVE` if need be.
 - `SKYVE.cockpit`: `mount(element, {strings, user: {id, name}, renderer: "sc" | "pf"})`; `attachButton(element)` (the
   cockpit keeps the badge inside it current and toggles the panel on click); `context({module, document, bizId,
   bizKey, webId} | null)`; `changed(item)`; `open()`, `close()`.
+  - `changed(item)` takes the push item `{type: "c", what: "activity" | "messages" | "inbox", thread}` (`thread` only
+    with `messages`); `changed()` with no item means the stream has just opened, and fetches counts.
+  - Making room: the host places the mount element (a fixed column in editorial, a canvas in SmartClient's layout).
+    The cockpit owns open or closed, the width (dragged, with a minimum and maximum) and `localStorage`, and below
+    960 pixels shows itself as a full-screen sheet whatever the host does. While it is open and docked it puts the
+    class `skyve-cockpit-docked` on `body` and `--skyve-cockpit-width` (pixels) on `document.documentElement`, and
+    whenever open, docked or width changes it dispatches `skyve-cockpit-layout` on `window` with `{open, docked,
+    width}`, for SmartClient, which sizes its layout in script.
+  - Opening a record link dispatches a cancellable `skyve-cockpit-open-record` on `window` with `{module, document,
+    bizId}`; if no host handler cancels it, the cockpit goes to the router URL `?a=e&m=...&d=...&i=...`.
+  - `strings` is a map of i18n key to text. The cockpit's keys are listed in one file in `src/cockpit/`, with English
+    text used only on the dev page.
 - The renderers' flag: `isc.BizUtil.canUseCockpit` (SmartClient) and `HarnessView.isCanUseCockpit()` (PrimeFaces).
 - The `/cockpit` calls and JSON shapes in [Server endpoints](#server-endpoints).
+- The push item on the wire: `PushMessage.cockpit(what)` and `cockpit(what, thread)` add `{"type": "c", "what": ...,
+  "thread": ...}` to the message's items.
 
 **Streams.**
 
@@ -804,9 +823,9 @@ and Mike settle the next phases (Q&A track below), so that C2 and C3 are ready t
 |---|---|---|---|
 | S1 `c0-vue` | C0 steps 1 to 4, 6, 7 | `skyve-vue/` (except `src/cockpit/`), `skyve-web/src/js/common/util.js`, `ConverterRegistrationTest` | Nothing |
 | S2 `c0-web` | C0 steps 5, 8, 9 | The four `view.xhtml`, `ThemeFaceletsStructureTest`, `undertow-handlers.conf`, `docs/skyve-12-changes.md` | Nothing (the entry names are fixed above); its browser checks run once S1 is merged |
-| S3 `c1-switch` | C1 steps 1 and 3 | Customer XML and schemas, `CustomerMetaData`, `CustomerImpl`, `User` and its implementations, `UserTest`, `DesktopView`, `HarnessView`, `skyve.json`, the admin documents, generated domain | Nothing |
+| S3 `c1-switch` | C1 steps 1 and 3 | Customer XML and schemas, `CustomerMetaData`, `CustomerImpl`, `User` and its implementations, `UserTest`, `DesktopView`, `HarnessView`, `skyve.json`, the setting in `UtilImpl` and its read in `SkyveContextListener`, the admin documents and their i18n keys, generated domain | Nothing |
 | S5 `c1-panel` | C1 step 7, against the JSON shapes with a stand-in server on the dev page | `skyve-vue/src/cockpit/` and the `cockpit.js` entry's body | Nothing; merged after S1 |
-| S6 `c1-server` | C1 steps 4, 5 (the push item), 6, 10 | skyve-ext's cockpit package, `EXT`, `PushMessage`, `CockpitServlet`, `web.xml`, `SpringSecurityConfig` and the tests that list servlets, `QuartzJobScheduler`, `docs/theme-resolution.md` | S3, S4 |
+| S6 `c1-server` | C1 steps 4, 5 (the push item), 6, 10 | skyve-ext's cockpit package, `EXT`, `PushMessage`, `CockpitServlet`, `web.xml`, `SpringSecurityConfig` and the tests that list servlets, `QuartzJobScheduler`, `docs/theme-resolution.md`, `SkyveContextListener` (after S3) | S3 |
 | S7 `c1-wiring` | C1 steps 5 (the client side), 8, 9 | `sse/connect.xhtml`, `desktop/util.js`, `prime/pf.js`, `header.js`, `desktop/home.xhtml`, editorial's `template.xhtml` and `head-resources.xhtml`, the `<cockpit:panel/>` composite, the template structure tests | S1, S3 (flags), S5 (API); `view.xhtml` stays S2's |
 
 **Order.**
