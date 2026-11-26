@@ -727,8 +727,9 @@ C2 adds threads, messages, members and the user directory.
   `firedTime`).
 - **How it is reached.** Not by injection. `Cockpit` is an interface in skyve-ext, and its implementation is held by
   `CockpitStaticSingleton`, set at startup in `SkyveContextListener`, as `MailServiceStaticSingleton` is.
-  `EXT.getCockpit()` returns it, alongside `EXT.getMailService()`. `CockpitServlet`, the reminder and digest job, and
-  application code all use `EXT.getCockpit()`, and tests can set a replacement on the singleton (decision 32).
+  `EXT.getCockpit()` returns it, alongside `EXT.getMailService()`. `CockpitServlet` and application code use
+  `EXT.getCockpit()`, and tests can set a replacement on the singleton (decision 32); the reminder job uses the
+  service's internal operations (see below).
 - **Reminders fire** from a job that Skyve schedules every minute when any customer has cockpit roles, from
   `QuartzJobScheduler` as `scheduleArchiveJob` is, rather than from a `JobSchedule` row. A job runs as one user of one
   customer, so this one loops over the customers that have cockpit roles and works on each as that customer's
@@ -1045,7 +1046,7 @@ reminders; Skyve and applications can notify and remind users from code.
    reminders](#notifications-and-reminders-c1)), their interfaces in skyve-core; generate the domain with
    `DomainGenerator` and commit `src/generated` and `src/generatedTest`.
 4. The `Cockpit` interface, its implementation, `CockpitStaticSingleton` (set in `SkyveContextListener`),
-   `EXT.getCockpit()` and `CockpitInjectable` with its `SkyveCDIProducer` entry (decision 53): notify, remind, counts, mark read, reminder firing and the purge. `send()` and `save()` write in
+   `EXT.getCockpit()` and `CockpitInjectable` with its `SkyveCDIProducer` entry (decision 53): notify, remind, counts, mark read, and (internal to the service, for the job) reminder firing and the purge. `send()` and `save()` write in
    their own transaction and push after committing it, as in [Notifications and
    reminders](#notifications-and-reminders-c1); their javadoc says a notification is not undone by a rollback of the
    caller's transaction.
