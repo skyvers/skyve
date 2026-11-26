@@ -22,6 +22,8 @@ import MultiSelect from 'primevue/multiselect';
 import TriStateCheckbox from 'primevue/tristatecheckbox';
 import Dropdown from 'primevue/dropdown';
 import ContextMenu from "primevue/contextmenu";
+// In the first render, not loaded on first use: it shows a failure, and a failure may be that the network is down
+import Dialog from 'primevue/dialog';
 
 // SKYVE name space definition
 window.SKYVE ??= {};
@@ -78,6 +80,7 @@ function mount(gridConfig, container) {
     grid.component('TriStateCheckbox', TriStateCheckbox);
     grid.component('Dropdown', Dropdown);
     grid.component('ContextMenu', ContextMenu);
+    grid.component('Dialog', Dialog);
     grid.component('Image', Image);
 
     grid.mount(container);

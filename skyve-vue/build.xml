@@ -5,9 +5,14 @@
 	<target name="copy-artifacts" depends="build-vue">
 		<!-- The entries (listgrid.js and .css, cockpit.js and .css) keep their names and the chunks are named by
 			content hash, so the old files go first: the IIFE bundle (skyve.js and skyve.css) and chunks of older builds -->
-		<fail message="No dist/listgrid.js: the Vite build wrote no list grid entry, so the old files are kept">
+		<fail message="No dist/listgrid.js or dist/listgrid.css: the Vite build did not write the list grid entry, so the old files are kept">
 			<condition>
-				<not><available file="./dist/listgrid.js" /></not>
+				<not>
+					<and>
+						<available file="./dist/listgrid.js" />
+						<available file="./dist/listgrid.css" />
+					</and>
+				</not>
 			</condition>
 		</fail>
 		<echo>Replacing the skyve-web vue directory with the dist directory</echo>

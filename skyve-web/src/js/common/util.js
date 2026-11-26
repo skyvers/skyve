@@ -6,8 +6,9 @@ if (!window.SKYVE) {
 // Stubs for the functions of skyve-vue's entry modules (skyve/vue/listgrid.js and cockpit.js) that queue the calls made
 // before the entry has run: a module runs once the page is parsed, after the page's inline scripts (such as the
 // SKYVE.listgrid(...) call written by VueListGridScript). Each entry takes its queue, replaces its stub and replays
-// the queued calls in order; the queue goes with the stub (the entry's function has none). A stub is defined only if
-// the function is not already there.
+// the queued calls in order; the queue goes with the stub (the entry's function has none), so a reference to a stub
+// taken before the entry ran keeps queueing into a queue that is never replayed. SKYVE.cockpit.queue is a key of the
+// stub object beside its methods. A stub is defined only if the function is not already there.
 (function () {
 	if (!SKYVE.listgrid) {
 		// the arguments of each call

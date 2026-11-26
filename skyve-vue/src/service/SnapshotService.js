@@ -75,6 +75,30 @@ function serverWarning(body) {
 }
 
 /**
+ * What a successful call returns: a 2xx status and the body the action returns.
+ *
+ * @param {Response} response the response
+ * @param {String} body its body
+ * @param {Function|null} parse as for call()
+ * @returns {*} the result (true for an empty body), or undefined when the call did not succeed
+ */
+function result(response, body, parse) {
+    if (!response.ok) {
+        return undefined;
+    }
+    if (parse === null) {
+        return (body.trim() === '') ? true : undefined;
+    }
+    try {
+        return parse(JSON.parse(body));
+    }
+    catch {
+        // not JSON: not what the action returns
+        return undefined;
+    }
+}
+
+/**
  * Make one snapshot call and decide its outcome, for every action. Every snapshot request goes through here: it keeps
  * the CSRF token from each response and sends it with each change (see csrfToken).
  * Success is a 2xx status and the body the action returns: empty (parse is null), or JSON that parse accepts.
@@ -115,24 +139,9 @@ async function call(values, parse, failure) {
     if (warning !== null) {
         throw new SnapshotError(warning || failure);
     }
-    if (response.ok) {
-        if (parse === null) {
-            if (body.trim() === '') {
-                return true;
-            }
-        }
-        else {
-            let result;
-            try {
-                result = parse(JSON.parse(body));
-            }
-            catch {
-                // not JSON: a failure, as below
-            }
-            if (result !== undefined) {
-                return result;
-            }
-        }
+    const value = result(response, body, parse);
+    if (value !== undefined) {
+        return value;
     }
     throw new SnapshotError(failure);
 }

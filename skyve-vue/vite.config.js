@@ -20,20 +20,25 @@ const devIcons = {
  * The entry modules, each with its own stylesheet (<name>.js and <name>.css), loaded by a page with
  * <script type="module" src="skyve/vue/<name>.js?v=..."> and a <link> to <name>.css. index.html is only the dev page.
  *
- * The CSS rule: no module used by a lazy part or by another entry may import CSS (a <style> block counts). Its CSS
- * would go into a file of its own that no page links. A module in one entry's first render only may (ListGrid.vue's
- * <style> blocks are in listgrid.css); an entry's own stylesheets are imported by the entry module itself.
- * checkOutput fails the build when the rule or the "no chunk imports an entry" rule (see codeSplitting) is broken.
+ * The CSS rule: every stylesheet is in an entry's <name>.css, so CSS is imported only by modules in one entry's first
+ * render (ListGrid.vue's <style> blocks are in listgrid.css), and an entry's own stylesheets by the entry module. CSS
+ * from a module that a first render shares with a lazy part or with another entry would go into a file no page links,
+ * which is the failure the rule prevents. CSS that only a lazy part imports would work (Vite loads it with the part)
+ * but is kept out too, so that every stylesheet is where a page links it. A <style> block counts as an import.
+ * checkOutput fails the build when the rule or the "no chunk imports an entry" rule (see codeSplitting) is broken,
+ * or when an entry of STYLED_ENTRIES wrote no stylesheet.
  */
 const ENTRIES = ['listgrid', 'cockpit'];
+/** The entries that have styles, whose <name>.css a page links (add cockpit when its entry imports styles). */
+const STYLED_ENTRIES = ['listgrid'];
 const ENTRY_FILES = Object.fromEntries(ENTRIES.map((name) => [name, fileURLToPath(new URL(`./src/${name}.js`, import.meta.url))]));
 const ENTRY_IDS = new Set(Object.values(ENTRY_FILES).map((file) => normalizePath(file)));
 const ENTRY_STYLESHEETS = new Set(ENTRIES.map((name) => `${name}.css`));
 
 /**
- * Fail the build when a chunk imports an entry (statically or with import()), or when it writes any stylesheet but an
- * entry's (see the CSS rule above). Both would break a page with no error: a second copy of the entry, or styles in
- * a file no page links.
+ * Fail the build when a chunk imports an entry (statically or with import()), when it writes any stylesheet but an
+ * entry's (see the CSS rule above), or when a styled entry's stylesheet is missing. Each would break a page with no
+ * error: a second copy of the entry, styles outside the file a page links, or a page linking a file not there.
  */
 const checkOutput = {
     name: 'skyve-check-output',
@@ -50,8 +55,14 @@ const checkOutput = {
                 }
             }
             else if (file.fileName.endsWith('.css') && !ENTRY_STYLESHEETS.has(file.fileName)) {
-                this.error(`${file.fileName} holds CSS imported by a module that a lazy part or another entry uses: ` +
-                            'no page links it (see the CSS rule in vite.config.js)');
+                this.error(`${file.fileName} holds CSS that is not in an entry's stylesheet: it was imported by a lazy ` +
+                            'part, or by a module that a first render shares with a lazy part or another entry ' +
+                            '(see the CSS rule in vite.config.js)');
+            }
+        }
+        for (const name of STYLED_ENTRIES) {
+            if (!(`${name}.css` in bundle)) {
+                this.error(`No ${name}.css: the ${name} entry's styles were not written, and its pages link that file`);
             }
         }
     }
@@ -64,6 +75,9 @@ export default defineConfig({
         // they share or load on first use are named by content hash, so a browser keeps them until they change.
         // Module scope keeps the minified top-level names (eg L, $) away from the page's other scripts.
         modulePreload: { polyfill: false },
+        // The list grid's first render is one shared chunk of about 615 KB (DataTable and the rest of PrimeVue's parts
+        // it uses), which is expected: warn only above that
+        chunkSizeWarningLimit: 700,
         rolldownOptions: {
             input: ENTRY_FILES,
             output: {

@@ -98,16 +98,13 @@ async function callRemoteCommand(commandName, paramsObj) {
 const SCROLL_DRIVEN_ANIMATIONS = (typeof CSS !== 'undefined') && !!CSS.supports?.('animation-timeline: view()');
 
 export default {
-    // The filter calendars and the dialog are loaded on first use, as a grid's first render does without them: the
-    // calendars are in the column filter menu (rendered when it opens - see alignFilterMenu()) and the dialog shows a
-    // load error or a failed snapshot call. A lazy part imports no CSS (see the rule in vite.config.js). The snapshot
-    // picker is on by default, so it is in the first render. The other components are registered on the app (see
-    // listgrid.js).
+    // The filter calendars are loaded on first use: they are only in the column filter menu, rendered when it opens
+    // (see alignFilterMenu()). The snapshot picker is on by default, so it is in the first render. The other
+    // components are registered on the app (see listgrid.js).
     components: {
         Calendar: defineAsyncComponent(() => import('primevue/calendar')),
         DateOnlyCalendar: defineAsyncComponent(() => import('./DateOnlyCalendar.vue')),
         TimeCalendar: defineAsyncComponent(() => import('./TimeCalendar.vue')),
-        Dialog: defineAsyncComponent(() => import('primevue/dialog')),
         SnapshotPicker
     },
     props: {
@@ -214,8 +211,6 @@ export default {
             errorText: '',
             // A failed snapshot call's message, plain text (errorText is the list servlet's HTML)
             errorMessage: '',
-            // The error dialog is rendered (and so loaded) from the first error on
-            errorShown: false,
 
             multiSortMeta: [],
 
@@ -649,7 +644,6 @@ export default {
                 const errorResponse = payload?.response?.data;
                 console.error('Something went wrong retrieving list contents', payload);
                 this.errorText = errorResponse;
-                this.errorShown = true;
                 this.loading = false;
                 this.quietLoad = false;
                 throw new Error('Error loading grid contents');
@@ -1106,7 +1100,6 @@ export default {
          */
         showErrorMessage(message) {
             this.errorMessage = message;
-            this.errorShown = true;
         },
         /**
          * Close the error dialog.
@@ -1318,7 +1311,7 @@ export default {
     />
 
     <!-- Error Dialog for any load errors, and failed snapshot calls -->
-    <Dialog v-if="errorShown"
+    <Dialog
         modal
         header="Warning"
         :visible="!!(errorText || errorMessage)"
@@ -1329,8 +1322,10 @@ export default {
                 <div>
                     <span class="pi pi-exclamation-triangle" />
                 </div>
-                <div v-if="errorMessage" style="white-space: pre-line">{{ errorMessage }}</div>
-                <div v-else v-html="errorText" />
+                <div>
+                    <div v-if="errorMessage" style="white-space: pre-line">{{ errorMessage }}</div>
+                    <div v-if="errorText" v-html="errorText" />
+                </div>
             </span>
             <div class="flex flex-row justify-content-center">
                 <Button

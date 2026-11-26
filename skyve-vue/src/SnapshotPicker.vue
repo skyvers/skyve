@@ -1,5 +1,4 @@
 <script>
-import { defineAsyncComponent } from 'vue';
 import { PrimeIcons } from 'primevue/api';
 import { SnapshotError, SnapshotService } from '@/service/SnapshotService';
 import Button from 'primevue/button';
@@ -17,12 +16,8 @@ function truncateLabel(label) {
 }
 
 export default {
-    // The new snapshot dialog is loaded when it is first shown, as is the grid's error dialog (see ListGrid.vue). No
-    // CSS here: see the rule in vite.config.js. Button and InputText are registered on the app (see listgrid.js).
-    components: {
-        Dialog: defineAsyncComponent(() => import('primevue/dialog')),
-        TieredMenu
-    },
+    // Button, Dialog and InputText are registered on the app (see listgrid.js)
+    components: { TieredMenu },
     props: {
         documentQuery: String,
         snapshotState: Object,
@@ -34,8 +29,6 @@ export default {
             snapshots: [],
             selectedSnapshot: null,
             showDialog: false,
-            // The dialog is rendered (and so loaded) from its first showing on
-            dialogShown: false,
 			loading: false,
             snapshotName: ''
         };
@@ -95,6 +88,8 @@ export default {
                     let result = {
                         label: truncateLabel(currSnap.name),
                         icon: PrimeIcons.CAMERA,
+                        // the menu opens as the list reloads (see beforeShow()): until it answers this is the old list
+                        disabled: this.loading,
                         items: [
                             optionalAction,
                             {
@@ -116,15 +111,19 @@ export default {
         toggle(event) {
             this.$refs.menu.toggle(event);
         },
+        /**
+         * Reload the snapshots as the menu opens. Until the list answers, the menu shows the previous list, disabled.
+         */
         beforeShow(event) {
 			this.reload();
         },
         /**
          * Load the snapshots. On a failure the list is left as it was and the failure is shown (see failed()).
          *
+         * @param {String} [done] when reloading after a change, what the change did, said before the failure
          * @returns {Promise<Boolean>} whether the snapshots were loaded
          */
-        async reload() {
+        async reload(done) {
 			this.loading = true;
             try {
                 const queryObj = { documentQuery: this.documentQuery };
@@ -132,7 +131,7 @@ export default {
                 return true;
             }
             catch (err) {
-                this.failed(err);
+                this.failed(err, done);
                 return false;
             }
 			finally {
@@ -143,16 +142,17 @@ export default {
          * Show a failed snapshot call to the user, in the grid's error dialog (the failed event), as plain text.
          *
          * @param {Error} err the failure; a SnapshotError's message is for the user
+         * @param {String} [done] what succeeded before the failure, said first
          */
-        failed(err) {
+        failed(err, done) {
             console.warn('Snapshot call failed', err);
-            this.$emit('failed', (err instanceof SnapshotError) ? err.message : 'The snapshot operation was unsuccessful.');
+            const message = (err instanceof SnapshotError) ? err.message : 'The snapshot operation was unsuccessful.';
+            this.$emit('failed', done ? `${done}\n${message}` : message);
         },
         chooseSnapshot(snapshot) {
             this.selectedSnapshot = snapshot ?? null;
         },
         confirmCreate() {
-            this.dialogShown = true;
             this.showDialog = true;
         },
         async createSnapshot() {
@@ -169,12 +169,13 @@ export default {
                     snapshot: this.snapshotState
                 });
             } catch (err) {
-                // nothing is selected
+                // nothing is selected, and the name is kept for another try
+                this.snapshotName = name;
                 this.failed(err);
                 return null;
             }
 
-            if (!await this.reload()) {
+            if (!await this.reload('The snapshot was saved, but the list of snapshots could not be refreshed.')) {
                 return null;
             }
             const newSnapshot = this.snapshots.find(snap => snap.bizId == result.bizId);
@@ -191,7 +192,9 @@ export default {
                 this.failed(err);
                 return;
             }
-            await this.reload();
+            if (!await this.reload('The snapshot was deleted, but the list of snapshots could not be refreshed.')) {
+                this.snapshots = this.snapshots.filter(snap => snap.bizId != currSnap.bizId);
+            }
             if (this.selectedSnapshot?.bizId == currSnap?.bizId) {
                 this.clearSnapshot();
             }
@@ -210,7 +213,7 @@ export default {
 
             // The snapshot we just updated will
             // need to be refreshed
-            await this.reload();
+            await this.reload('The snapshot was updated, but the list of snapshots could not be refreshed.');
         },
         clearSnapshot() {
             this.selectedSnapshot = null;
@@ -262,7 +265,7 @@ export default {
         popup
     >
     </TieredMenu>
-    <Dialog v-if="dialogShown"
+    <Dialog
         :visible="showDialog"
         modal
         header="Enter the new Snapshot name"
