@@ -2,6 +2,8 @@ package org.skyve.impl.web.service.smartclient;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -12,6 +14,7 @@ import static org.mockito.Mockito.when;
 import java.io.IOException;
 import java.io.PrintWriter;
 import java.io.StringWriter;
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.security.Principal;
 import java.util.Collections;
@@ -35,6 +38,7 @@ import org.skyve.impl.cache.StateUtil;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.util.UtilImpl;
+import org.skyve.impl.util.json.JSONReader;
 import org.skyve.impl.web.AbstractWebContext;
 import org.skyve.impl.web.RequestUxUiSelection;
 import org.skyve.impl.web.UserAgent;
@@ -115,6 +119,27 @@ class SmartClientListServletH2Test extends AbstractSkyveTest {
 
 		assertSuccessfulFetch(body);
 		assertTrue(body.contains(bean.getBizId()));
+	}
+
+	/**
+	 * Verifies an advanced criterion nested past the JSON reader's limit fails with the reader's parse exception,
+	 * not a stack overflow, and that the servlet answers it with its normal error response.
+	 */
+	@Test
+	void advancedCriteriaNestedTooDeepAreAParseErrorNotAStackOverflow() throws Exception {
+		String deep = "{\"operator\":\"and\",\"criteria\":" + "[".repeat(30_000) + "]".repeat(30_000) + "}";
+
+		InvocationTargetException e = assertThrows(InvocationTargetException.class,
+				() -> invokeFetch(0, 10, null, new String[] { deep }, null, null, false, new TreeMap<>(Map.of("operator", "and"))));
+		IllegalStateException cause = assertInstanceOf(IllegalStateException.class, e.getCause());
+		assertEquals("Malformed JSON - nested deeper than " + JSONReader.MAX_DEPTH, cause.getMessage());
+
+		CapturedResponse response = service(newRequest(u)
+				.param("_operationType", Operation.fetch.toString())
+				.param("_dataSource", CONTACTS_DATASOURCE)
+				.param("operator", "and")
+				.param("criteria", deep)).doGet();
+		assertUnexpectedFetchError(response.body());
 	}
 
 	@Test

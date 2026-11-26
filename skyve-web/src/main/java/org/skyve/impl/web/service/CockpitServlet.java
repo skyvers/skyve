@@ -559,21 +559,19 @@ public class CockpitServlet extends HttpServlet {
 	}
 
 	/**
-	 * Parses a {@code POST} body as a JSON object. Class names in it are not honoured. The parser recurses for each
-	 * nested object or array, and reads more than strict JSON (single-quoted strings, unquoted keys), so a deeply
-	 * nested body is not refused by counting brackets beforehand: the stack overflow it causes is caught and the body
-	 * refused. The body's size is already bounded, which bounds the work.
+	 * Parses a {@code POST} body as a JSON object. Class names in it are not honoured. The parser refuses a body nested
+	 * deeper than {@link org.skyve.impl.util.json.JSONReader#MAX_DEPTH} as malformed, and the body's size is already
+	 * bounded, which bounds the work.
 	 *
 	 * @param body	The body.
 	 * @return	The object's properties, or {@code null} when the body is not a JSON object or is nested too deep to parse.
 	 */
-	@SuppressWarnings("java:S1181") // a StackOverflowError from a deeply nested body is the client's, and answered 400
 	private static @Nullable Map<String, Object> parse(@Nonnull String body) {
 		try {
 			// Typed reading ignores any "class" property, at any depth, so a body cannot name a class to load
 			return JSON.unmarshall(body, Map.class);
 		}
-		catch (Exception | StackOverflowError e) {
+		catch (Exception e) {
 			LOGGER.debug("Cockpit request body is not a JSON object", e);
 			return null;
 		}

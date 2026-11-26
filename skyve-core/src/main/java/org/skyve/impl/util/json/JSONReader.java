@@ -39,9 +39,24 @@ import jakarta.annotation.Nullable;
  * document context are supplied, attribute values are converted via the document's
  * declared {@link org.skyve.domain.types.converters.Converter}.
  *
+ * <p>Objects and arrays may nest no deeper than {@value #MAX_DEPTH}: the reader recurses for
+ * each one, so a deeper value is refused as malformed instead of overflowing the stack.
+ *
  * <p>Threading: not thread-safe. Create a new instance per parse operation.
  */
 public class JSONReader {
+	/**
+	 * The deepest that objects and arrays may nest, the outermost counting as 1. A deeper value
+	 * is refused with an {@link IllegalStateException}, as other malformed JSON is.
+	 *
+	 * <p>Skyve's clients nest far less: SmartClient advanced criteria take two levels per
+	 * sub-clause, and snapshots, view values and Flutter edits a few more. The reader takes two
+	 * stack frames per level, so a 512 KB thread stack overflows at about 750 levels of objects and
+	 * a 1 MB one at about 1,700; this limit stays well below both, after whatever the stack already
+	 * holds when parsing starts.
+	 */
+	public static final int MAX_DEPTH = 256;
+
 	/**
 	 * Selects how an object encountered in the JSON stream is interpreted.
 	 *
@@ -87,6 +102,8 @@ public class JSONReader {
 	private Customer customer;
 	private JSONMode mode = JSONMode.auto;
 	private int stringLength;
+	/** The number of objects and arrays the parse is currently inside. */
+	private int depth;
 	private CharacterIterator it;
 	private char c;
 	private Object token;
@@ -115,10 +132,12 @@ public class JSONReader {
 	 *
 	 * @param string JSON text containing exactly one value; must not be {@code null}
 	 * @return the reconstructed object, dynamic map/list, scalar value, or {@code null}
-	 * @throws Exception if the JSON is malformed or an identified object cannot be reconstructed
+	 * @throws Exception if the JSON is malformed, nested deeper than {@value #MAX_DEPTH}, or an identified
+	 *         object cannot be reconstructed
 	 */
 	public @Nullable Object read(@Nonnull String string) throws Exception {
 		stringLength = string.length();
+		depth = 0;
 		it = new StringCharacterIterator(string);
 		c = it.first();
 		return read();
@@ -134,8 +153,8 @@ public class JSONReader {
 	 * @param string JSON text
 	 * @param type target Java type
 	 * @return deserialised value, or {@code null} when the JSON value is null
-	 * @throws Exception when the JSON is malformed or cannot be converted to the
-	 *         target type
+	 * @throws Exception when the JSON is malformed, nested deeper than {@value #MAX_DEPTH}, or
+	 *         cannot be converted to the target type
 	 * @since 10.0
 	 */
 	public @Nullable <T> T read(@Nonnull String string, @Nonnull Class<T> type) throws Exception {
@@ -177,10 +196,11 @@ public class JSONReader {
 	 * Reads the next token or complete JSON value from the current parser position.
 	 *
 	 * <p>Side effects: advances the source iterator and replaces the current token.
-	 * Object and array tokens are parsed recursively.
+	 * Object and array tokens are parsed recursively, no deeper than {@value #MAX_DEPTH}.
 	 *
 	 * @return the parsed value or structural token, or {@code null} for JSON {@code null}
 	 * @throws Exception if a nested value is malformed or cannot be reconstructed
+	 * @throws IllegalStateException if an object or array nests deeper than {@value #MAX_DEPTH}
 	 */
 	@SuppressWarnings({"java:S3776", "java:S6541"}) // Complexity OK
 	private @Nullable Object read() throws Exception {
@@ -195,7 +215,9 @@ public class JSONReader {
 			token = string('\'');
 			break;
 		case '[':
+			nest();
 			token = array();
+			depth--;
 			break;
 		case ']':
 			token = ARRAY_END;
@@ -204,7 +226,9 @@ public class JSONReader {
 			token = COMMA;
 			break;
 		case '{':
+			nest();
 			token = object();
+			depth--;
 			break;
 		case '}':
 			token = OBJECT_END;
@@ -232,6 +256,24 @@ public class JSONReader {
 		}
 // Util.LOGGER.info("token: {}", token); // enable this line to see the token stream
 		return token;
+	}
+
+	/**
+	 * Counts entry into an object or array, refusing it when it nests deeper than {@value #MAX_DEPTH}.
+	 *
+	 * <p>The count is of the recursion itself, so lenient forms such as single-quoted strings,
+	 * unquoted keys and stray closers cannot hide nesting from it. A refused parse is abandoned,
+	 * and {@link #read(String)} starts the count afresh.
+	 *
+	 * <p>Side effects: increments the parser's nesting depth.
+	 *
+	 * @throws IllegalStateException if the object or array would nest deeper than {@value #MAX_DEPTH}
+	 */
+	private void nest() {
+		depth++;
+		if (depth > MAX_DEPTH) {
+			throw new IllegalStateException("Malformed JSON - nested deeper than " + MAX_DEPTH);
+		}
 	}
 
 	/**

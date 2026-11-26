@@ -26,6 +26,7 @@ import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 import org.skyve.domain.Bean;
 import org.skyve.domain.PersistentBean;
 import org.skyve.domain.types.converters.Converter;
@@ -1078,6 +1079,143 @@ class JSONReaderTest {
 	void malformedUnterminatedObjectThrows() {
 		JSONReader reader = new JSONReader(null);
 		assertThrows(IllegalStateException.class, () -> reader.read("{\"a\":1"));
+	}
+
+	// ---- nesting limit ------------------------------------------------------
+
+	/** Verifies arrays nested to the limit are read, and one level more is refused as malformed. */
+	@Test
+	void nestedArraysAreReadToTheLimitAndRefusedPastIt() throws Exception {
+		int limit = JSONReader.MAX_DEPTH;
+
+		assertEquals(limit, depth(new JSONReader(null).read("[".repeat(limit) + "]".repeat(limit))));
+		assertTooDeep("[".repeat(limit + 1) + "]".repeat(limit + 1));
+	}
+
+	/** Verifies objects nested to the limit are read, and one level more is refused as malformed. */
+	@Test
+	void nestedObjectsAreReadToTheLimitAndRefusedPastIt() throws Exception {
+		int limit = JSONReader.MAX_DEPTH;
+
+		assertEquals(limit, depth(new JSONReader(null).read("{\"a\":".repeat(limit) + "0" + "}".repeat(limit))));
+		assertTooDeep("{\"a\":".repeat(limit + 1) + "0" + "}".repeat(limit + 1));
+	}
+
+	/** Verifies objects and arrays count alike towards the limit when they alternate. */
+	@Test
+	void mixedNestingIsReadToTheLimitAndRefusedPastIt() throws Exception {
+		int pairs = JSONReader.MAX_DEPTH / 2;
+		String atLimit = "[{\"a\":".repeat(pairs) + "0" + "}]".repeat(pairs);
+
+		assertEquals(JSONReader.MAX_DEPTH, depth(new JSONReader(null).read(atLimit)));
+		assertTooDeep("[" + atLimit + "]");
+	}
+
+	/** Verifies single-quoted strings, read leniently, do not hide nesting from the limit. */
+	@Test
+	void singleQuotedNestingIsReadToTheLimitAndRefusedPastIt() throws Exception {
+		int limit = JSONReader.MAX_DEPTH;
+
+		assertEquals(limit, depth(new JSONReader(null).read("{'a':".repeat(limit) + "'v'" + "}".repeat(limit))));
+		assertTooDeep("{'a':".repeat(limit + 1) + "'v'" + "}".repeat(limit + 1));
+	}
+
+	/** Verifies unquoted keys, read leniently, do not hide nesting from the limit. */
+	@Test
+	void unquotedKeyNestingIsReadToTheLimitAndRefusedPastIt() throws Exception {
+		int limit = JSONReader.MAX_DEPTH;
+
+		assertEquals(limit, depth(new JSONReader(null).read("{a:".repeat(limit) + "0" + "}".repeat(limit))));
+		assertTooDeep("{a:".repeat(limit + 1) + "0" + "}".repeat(limit + 1));
+	}
+
+	/**
+	 * Verifies stray closers, read leniently as array elements, do not hide nesting from the limit.
+	 * A bracket count would see each {@code [} closed by the {@code }} after it; the reader still
+	 * recurses for every {@code [}.
+	 */
+	@Test
+	void strayCloserNestingIsReadToTheLimitAndRefusedPastIt() throws Exception {
+		int limit = JSONReader.MAX_DEPTH;
+
+		assertEquals(List.of("}", "}"), new JSONReader(null).read("[}".repeat(limit) + "]".repeat(limit)));
+		assertTooDeep("[}".repeat(limit + 1) + "]".repeat(limit + 1));
+	}
+
+	/** Verifies bodies 30,000 deep, far past a thread stack's overflow, are refused without overflowing it. */
+	@Test
+	void bodiesThirtyThousandDeepAreRefusedWithoutAStackOverflow() {
+		String nested = "[".repeat(30_000);
+
+		assertTooDeep(nested + "]".repeat(30_000));
+		assertTooDeep("{\"a\":".repeat(30_000) + "0" + "}".repeat(30_000));
+		// shapes a bracket count misses: a single-quoted quote, stray closers, and an unquoted key with a quote in it
+		assertTooDeep("['\"'," + nested);
+		assertTooDeep("{\"a\":1," + "]".repeat(15_000) + "[".repeat(15_005));
+		assertTooDeep("{a\"b:" + nested);
+	}
+
+	/** Verifies typed and document reads are refused past the limit as dynamic reads are. */
+	@Test
+	void typedAndDocumentReadsAreRefusedPastTheLimit() throws Exception {
+		String deep = "[".repeat(30_000);
+		JSONReader typedReader = new JSONReader(null);
+		JSONReader documentReader = new JSONReader(documentContext().user());
+
+		assertTooDeep(() -> typedReader.read("{\"a\":" + deep, Map.class));
+		assertTooDeep(() -> documentReader.read("{\"bizModule\":\"test\",\"bizDocument\":\"Document\",\"items\":" + deep));
+	}
+
+	/** Verifies a refused read leaves no depth behind, so the same reader reads a body at the limit next. */
+	@Test
+	void aReaderReadsToTheLimitAfterARefusal() throws Exception {
+		int limit = JSONReader.MAX_DEPTH;
+		JSONReader reader = new JSONReader(null);
+
+		assertTooDeep(() -> reader.read("[".repeat(limit + 1)));
+		assertEquals(limit, depth(reader.read("[".repeat(limit) + "]".repeat(limit))));
+	}
+
+	/**
+	 * Asserts a new reader refuses a body as nested too deep, with its parse exception and not a stack overflow.
+	 *
+	 * @param json	The body.
+	 */
+	private static void assertTooDeep(String json) {
+		assertTooDeep(() -> new JSONReader(null).read(json));
+	}
+
+	/**
+	 * Asserts a read is refused as nested too deep, with the reader's parse exception and not a stack overflow.
+	 *
+	 * @param read	The read.
+	 */
+	private static void assertTooDeep(Executable read) {
+		IllegalStateException e = assertThrows(IllegalStateException.class, read);
+		assertEquals("Malformed JSON - nested deeper than " + JSONReader.MAX_DEPTH, e.getMessage());
+	}
+
+	/**
+	 * The depth of the deepest object or array in a value read, the outermost counting as 1.
+	 *
+	 * @param value	The value read.
+	 * @return	The depth, or 0 for a scalar.
+	 */
+	private static int depth(Object value) {
+		int result = 0;
+		if (value instanceof List<?> list) {
+			for (Object element : list) {
+				result = Math.max(result, depth(element));
+			}
+			result++;
+		}
+		else if (value instanceof Map<?, ?> map) {
+			for (Object element : map.values()) {
+				result = Math.max(result, depth(element));
+			}
+			result++;
+		}
+		return result;
 	}
 
 	// ---- unicode() — lowercase and uppercase hex branch coverage ------------
