@@ -3,12 +3,14 @@
  * "Remind me again" on a fired reminder's notification (plan decision 54): a menu button whose menu sets the
  * reminder again in an hour, tomorrow at 9:00, at this time next week, or at a time chosen in a small form below the
  * row. Keyboard use follows the menu button pattern: Enter, Space or the arrow keys open the menu; the arrow keys,
- * Home and End move in it; Escape closes it (and the form) and puts focus back on the button.
+ * Home and End move in it; Escape in the menu closes the menu, and Escape in the form closes the form, each putting
+ * focus back on the button; Tab from the menu closes it and moves on from the button. One choice at a time: while
+ * one is being sent, the others are ignored.
  */
 import { nextTick, ref } from 'vue';
 import { t } from './state.js';
 import { remindAgain } from './activity.js';
-import { toLocalInput, fromLocalInput } from './format.js';
+import { toLocalInput, fromLocalInput, nextHour } from './format.js';
 
 const props = defineProps({
 	/** The notification of a fired reminder (kind "reminder"). */
@@ -21,7 +23,10 @@ function onTheMinute(date) {
 	return date;
 }
 
-/** The choices that set the reminder at once: [i18n key, the time]. Days are local, so 9:00 is 9:00 where the user is. */
+/**
+ * The choices that set the reminder at once: [i18n key, the time]. Tomorrow and next week move the calendar day, not
+ * a number of hours, so the local time holds across a daylight saving change.
+ */
 const NOW_CHOICES = [
 	['cockpit.remindAgain.hour', () => onTheMinute(new Date(Date.now() + 3600000))],
 	['cockpit.remindAgain.tomorrow', () => {
@@ -41,7 +46,8 @@ const menuId = `skyve-cockpit-remind-${props.notification.id}`;
 const expanded = ref(false);
 const choosing = ref(false);
 const due = ref('');
-const missing = ref(false);
+/** The form's message key, when what was entered cannot be sent (nothing, or a time in the past), or null. */
+const invalid = ref(null);
 const saving = ref(false);
 const button = ref(null);
 const menu = ref(null);
@@ -89,7 +95,11 @@ function keyButton(event) {
 	}
 }
 
-/** Inside the menu: the arrow keys move (and wrap), Home and End go to the ends, Escape closes. */
+/**
+ * Inside the menu: the arrow keys move (and wrap), Home and End go to the ends, Escape closes it. Tab closes it and
+ * puts focus on the button first, so that Tab moves on from there (and a sheet's Tab trap, which knows the button and
+ * not the items, keeps it inside).
+ */
 function keyMenu(event) {
 	const all = items();
 	const i = all.indexOf(document.activeElement);
@@ -104,6 +114,9 @@ function keyMenu(event) {
 		event.stopPropagation();
 		closeMenu(true);
 	}
+	else if (event.key === 'Tab') {
+		closeMenu(true);
+	}
 }
 
 /** Focus leaving the button and the menu (a click elsewhere, or Tab) closes the menu. */
@@ -113,44 +126,58 @@ function focusOut(event) {
 	}
 }
 
-/** Sets the reminder again at the time given; focus goes back to the button once it is done. */
+/**
+ * Sends the reminder's time (an ISO timestamp). On success the form, if open, closes and focus returns to the button;
+ * on failure the form stays open with focus where it was, and the message shows by the rule at state.error.
+ */
 async function set(when) {
 	saving.value = true;
-	const done = await remindAgain(props.notification, when.toISOString());
+	const done = await remindAgain(props.notification, when);
 	saving.value = false;
 	if (done) {
 		choosing.value = false;
-	}
-	await nextTick();
-	if (done) {
 		button.value.focus();
 	}
 }
 
-/** One of the menu's immediate choices. */
+/** One of the menu's immediate choices (ignored while a choice is being sent). */
 function chooseNow(time) {
-	closeMenu(true);
-	set(time());
+	closeMenu(false);
+	if (saving.value) {
+		button.value.focus();
+	}
+	else {
+		set(time().toISOString());
+	}
 }
 
-/** "Choose a time": opens the form below the row, an hour from now on the hour. */
+/** "Choose a time": opens the form below the row, at the next whole hour (ignored while a choice is being sent). */
 async function chooseTime() {
-	closeMenu(false);
-	const next = new Date();
-	next.setHours(next.getHours() + 1, 0, 0, 0);
-	due.value = toLocalInput(next.toISOString());
-	missing.value = false;
+	closeMenu(!saving.value);
+	if (saving.value) {
+		return;
+	}
+	due.value = toLocalInput(nextHour());
+	invalid.value = null;
 	choosing.value = true;
 	await nextTick();
 	input.value.focus();
 }
 
-/** The form's Save. */
+/** The form's Save: refuses nothing entered or a time in the past before sending. */
 function save() {
 	const when = fromLocalInput(due.value);
-	missing.value = !when;
-	if (when && !saving.value) {
-		set(new Date(when));
+	if (!when) {
+		invalid.value = 'cockpit.remindAgain.required';
+	}
+	else if (new Date(when) <= new Date()) {
+		invalid.value = 'cockpit.remindAgain.past';
+	}
+	else {
+		invalid.value = null;
+		if (!saving.value) {
+			set(when);
+		}
 	}
 }
 
@@ -171,6 +198,7 @@ function cancel() {
 			:aria-expanded="String(expanded)"
 			:aria-controls="menuId"
 			:aria-label="t('cockpit.remindAgain')"
+			:aria-disabled="String(saving)"
 			:title="t('cockpit.remindAgain')"
 			@click="toggle"
 			@keydown="keyButton"
@@ -185,6 +213,7 @@ function cancel() {
 			role="menu"
 			:aria-label="t('cockpit.remindAgain')"
 			@keydown="keyMenu"
+			@mousedown.prevent
 		>
 			<button
 				v-for="[key, time] in NOW_CHOICES"
@@ -218,12 +247,12 @@ function cancel() {
 			class="skyve-cockpit-input"
 			type="datetime-local"
 			required
-			:aria-invalid="String(missing)"
+			:aria-invalid="String(invalid !== null)"
 		>
 		<button type="submit" class="skyve-cockpit-button skyve-cockpit-primary" :aria-disabled="String(saving)">
 			{{ t('cockpit.reminders.save') }}
 		</button>
 		<button type="button" class="skyve-cockpit-button" @click="cancel">{{ t('cockpit.reminders.cancel') }}</button>
-		<p v-if="missing" class="skyve-cockpit-field-error" role="alert">{{ t('cockpit.remindAgain.required') }}</p>
+		<p v-if="invalid" class="skyve-cockpit-field-error" role="alert">{{ t(invalid) }}</p>
 	</form>
 </template>

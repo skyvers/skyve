@@ -15,9 +15,13 @@
  *   an about's bizKey may be null. Times are ISO timestamps in UTC (ending Z).
  * - POST bodies: {} to notifications/{id}/read, notifications/read and reminders/{id}/delete; {due, text, about} to
  *   reminders, plus id to update, about being null or the {module, document, bizId, bizKey} the reminder came with.
- * - POST notifications/{id}/remind with {due} (an ISO time) answers the new reminder {id, due, text, about, fired}:
- *   made from the notification (its title as the text, its link plus its text as bizKey as the about), and the
- *   notification is marked read. A notification of another kind than "reminder" is refused with a 4xx {"error"}.
+ * - POST notifications/{id}/remind with {due} (an ISO time) answers the new reminder {id, due, text, about, fired}
+ *   (plan decision 54): made from the notification, its title as the text and its link plus its text (as bizKey) as
+ *   the about, or null for a notification with no link; the notification is marked read, and activity is pushed to
+ *   the user after the commit. It may be done again from the same notification, read or not. Refused with a 4xx
+ *   {"error"}: a due in the past (400), a notification of another kind than "reminder" (400), and an unknown
+ *   notification or another user's (404, the same answer, so it does not reveal that one exists). The panel prefers
+ *   the answered reminder, but takes any 2xx as done (the server has acted) and then fetches the reminders.
  * - Any 2xx answer to a POST is success, with an empty body (as here for notifications/read) or any JSON with no error.
  * - A failure answers {"error": "a message for the user"} with a 4xx or 5xx status; the message is shown as it is.
  */
@@ -183,6 +187,9 @@ function remindAgain(id, body) {
 	}
 	if (!body?.due) {
 		return answer(400, { error: 'A reminder needs a due time.' });
+	}
+	if (new Date(body.due) <= new Date()) {
+		return answer(400, { error: 'A reminder must be due in the future.' });
 	}
 	const reminder = { id: `r${server.nextId++}`, due: body.due, text: found.title,
 		about: found.link ? { ...found.link, bizKey: found.text } : null, fired: null };

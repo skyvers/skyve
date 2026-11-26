@@ -81,3 +81,12 @@ export function fromLocalInput(value) {
 	const d = value ? new Date(value) : null;
 	return d && !Number.isNaN(d.getTime()) ? d.toISOString() : null;
 }
+
+/**
+ * The next whole hour (at 10:30, 11:00), as an ISO timestamp: when a new reminder's form starts.
+ */
+export function nextHour() {
+	const due = new Date();
+	due.setHours(due.getHours() + 1, 0, 0, 0);
+	return due.toISOString();
+}

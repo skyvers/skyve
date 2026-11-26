@@ -6,7 +6,7 @@
 import { onMounted, ref } from 'vue';
 import { t } from './state.js';
 import { saveReminder } from './activity.js';
-import { toLocalInput, fromLocalInput } from './format.js';
+import { toLocalInput, fromLocalInput, nextHour } from './format.js';
 
 const props = defineProps({
 	/** The reminder to edit, or null for a new one. */
@@ -14,13 +14,7 @@ const props = defineProps({
 });
 const emit = defineEmits(['done']);
 
-/** A new reminder is due an hour from now, on the hour. */
-function nextHour() {
-	const due = new Date();
-	due.setHours(due.getHours() + 1, 0, 0, 0);
-	return due.toISOString();
-}
-
+// a new reminder starts at the next whole hour
 const due = ref(toLocalInput(props.reminder?.due ?? nextHour()));
 const text = ref(props.reminder?.text ?? '');
 const missing = ref(false);

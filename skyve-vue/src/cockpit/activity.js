@@ -214,34 +214,52 @@ export async function markAllRead() {
 export async function saveReminder(reminder) {
 	const saved = await attemptByUser(() => call('reminders', reminder));
 	if (saved) {
-		await attemptByUser(async () => {
-			try {
-				activity.reminders = items('reminders', await call('reminders'));
-			}
-			catch (error) {
-				throw new ServerError(t('cockpit.reminders.savedUnlisted', messageOf(error)));
-			}
-		});
+		await refetchReminders();
 	}
 	return saved;
 }
 
 /**
- * "Remind me again" from a fired reminder's notification: the server makes a new reminder from it, due when given, and
- * marks the notification read. Here the notification is marked read, the counts are fetched and the new reminder (the
- * answer) joins the list in due order. A user action. Resolves true when the server made it.
+ * Fetches the reminders after a user action made one, as part of that action: a failure says the reminder was made
+ * (doing it again would make a second), and the list is fetched again on the next open or changed().
+ */
+async function refetchReminders() {
+	await attemptByUser(async () => {
+		try {
+			activity.reminders = items('reminders', await call('reminders'));
+		}
+		catch (error) {
+			throw new ServerError(t('cockpit.reminders.savedUnlisted', messageOf(error)));
+		}
+	});
+}
+
+/**
+ * "Remind me again" from a fired reminder's notification (plan decision 54): the server makes a new reminder from it,
+ * due at due (an ISO timestamp), marks the notification read and answers the new reminder. A user action under the
+ * rule at state.error.
+ * On success it changes, here: the notification given (its read time is set), the counts (fetched again) and the
+ * Reminders list (the answered reminder joins it in due order; a 2xx answer without one still counts as done, as the
+ * server has acted, and the list is fetched instead). On failure nothing changes but the message shown.
+ * Resolves true on success.
  */
 export async function remindAgain(notification, due) {
-	return attemptByUser(async () => {
-		const reminder = await call(`notifications/${encodeURIComponent(notification.id)}/remind`, { due });
-		if (!reminder?.id || !reminder.due) {
-			throw new TypeError(`POST cockpit/notifications/${notification.id}/remind: no reminder`);
-		}
+	let answered = null;
+	const done = await attemptByUser(async () => {
+		answered = await call(`notifications/${encodeURIComponent(notification.id)}/remind`, { due });
+	});
+	if (done) {
 		notification.read ??= new Date().toISOString();
 		refreshCounts();
-		activity.reminders = [...activity.reminders.filter((r) => r.id !== reminder.id), reminder]
-			.sort((a, b) => new Date(a.due) - new Date(b.due));
-	});
+		if (answered?.id && answered.due) {
+			activity.reminders = [...activity.reminders.filter((r) => r.id !== answered.id), answered]
+				.sort((a, b) => new Date(a.due) - new Date(b.due));
+		}
+		else {
+			await refetchReminders();
+		}
+	}
+	return done;
 }
 
 /**

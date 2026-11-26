@@ -53,5 +53,6 @@ export const ENGLISH = Object.freeze({
 	'cockpit.remindAgain.nextWeek': 'This time next week',
 	'cockpit.remindAgain.choose': 'Choose a time',
 	'cockpit.remindAgain.when': 'Remind me at',
-	'cockpit.remindAgain.required': 'Choose when to be reminded.'
+	'cockpit.remindAgain.required': 'Choose when to be reminded.',
+	'cockpit.remindAgain.past': 'Choose a time in the future.'
 });

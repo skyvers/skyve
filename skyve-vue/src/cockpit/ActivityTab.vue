@@ -43,8 +43,8 @@ function reminderWhen(reminder) {
 }
 
 /**
- * Whether a reminder's time has passed (it has not fired yet, or the server would not list it: the server fires
- * reminders every minute).
+ * Whether a reminder's time has passed. The server lists only reminders that have not fired, and fires them every
+ * minute, so an overdue one shows only until then.
  */
 function overdue(reminder) {
 	return new Date(reminder.due) < now.value;
@@ -168,13 +168,17 @@ async function remove(event, reminder) {
 }
 
 /**
- * Arrow keys move between a list's rows; Home and End go to the first and the last.
+ * Arrow keys move between a list's rows; Home and End go to the first and the last. Not from inside a form (the
+ * chosen-time form below a row), whose inputs use those keys themselves.
  */
 function keyList(event) {
+	if (event.target.closest('form')) {
+		return;
+	}
 	const rows = [...event.currentTarget.querySelectorAll(ROW)];
 	const i = rows.findIndex((row) => row.closest('li').contains(document.activeElement));
 	const to = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: rows.length - 1 }[event.key];
-	if ((to !== undefined) && rows[to] && (event.target.tagName !== 'TEXTAREA')) {
+	if ((to !== undefined) && rows[to]) {
 		event.preventDefault();
 		rows[to].focus();
 	}
@@ -274,7 +278,6 @@ function keyList(event) {
 							{{ ago(notification.created, now) }}
 						</time>
 					</component>
-					<RemindAgain v-if="notification.kind === 'reminder'" :notification="notification" />
 					<button
 						v-if="!notification.read"
 						type="button"
@@ -285,6 +288,8 @@ function keyList(event) {
 					>
 						<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5 9-10" /></svg>
 					</button>
+					<!-- after Mark read, so that its chosen-time form, on a line of its own below, is also last in Tab order -->
+					<RemindAgain v-if="notification.kind === 'reminder'" :notification="notification" />
 				</li>
 			</ul>
 			<button

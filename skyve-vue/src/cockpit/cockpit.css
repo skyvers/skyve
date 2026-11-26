@@ -518,7 +518,6 @@
 	border-radius: 8px;
 	background: var(--skyve-cockpit-bg);
 	box-shadow: 0 8px 24px rgb(15 23 42 / 0.18);
-	list-style: none;
 }
 
 .skyve-cockpit .skyve-cockpit-menu-item {
@@ -543,7 +542,6 @@
 .skyve-cockpit .skyve-cockpit-remind-form {
 	display: flex;
 	flex: 1 0 100%;
-	order: 1;
 	flex-wrap: wrap;
 	align-items: flex-end;
 	gap: 8px;
