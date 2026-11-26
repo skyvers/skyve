@@ -4,7 +4,10 @@ import { state, setOpen } from './state.js';
 /** The panel's root element's id. */
 export const PANEL_ID = 'skyve-cockpit';
 
-/** The host buttons that toggle the panel and carry the badge (see attachButton in panel.js). */
+/**
+ * The host buttons that toggle the panel and carry the badge (see attachButton in panel.js). Held here rather than in
+ * panel.js so that closePanel can return focus to one without panel.js and the components importing each other.
+ */
 export const buttons = new Set();
 
 /** The element that had focus when the user opened the panel, to return to on close. */
@@ -13,12 +16,13 @@ let opener = null;
 /**
  * Moves focus to the panel's selected tab.
  */
-function focusPanel() {
+export function focusPanel() {
 	document.getElementById(PANEL_ID)?.querySelector('[role="tab"][aria-selected="true"]')?.focus();
 }
 
 /**
- * Opens the panel. With focus, as when the user opens it, focus moves into the panel and goes back on close.
+ * Opens the panel. When focus is true (the user opened it from the button or the shortcut), focus moves into the panel
+ * and the element that had it is remembered for closePanel. A sheet takes focus whatever opened it (see Cockpit.vue).
  */
 export function openPanel(focus) {
 	if (!state.open) {
@@ -31,14 +35,13 @@ export function openPanel(focus) {
 }
 
 /**
- * Closes the panel. When focus was inside it, focus goes back to where the panel was opened from, or to the button.
+ * Closes the panel and remembers it. When focus was inside it, focus goes back to where the panel was opened from, or
+ * to the button.
  */
 export function closePanel() {
-	if (!state.open) {
-		return;
-	}
 	const panel = document.getElementById(PANEL_ID);
 	const hadFocus = panel?.contains(document.activeElement);
+	// set even when already closed: a close() before mount() must win over the open state stored by the last page
 	setOpen(false);
 	if (hadFocus) {
 		const back = (opener?.isConnected && !panel.contains(opener)) ? opener : [...buttons].find((b) => b.isConnected);

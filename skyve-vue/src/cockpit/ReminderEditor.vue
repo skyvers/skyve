@@ -1,7 +1,7 @@
 <script setup>
 /**
- * The form that creates a reminder, or edits one: when (a date and time) and what. Emits done with true when the
- * reminder was saved, or false when the user cancelled.
+ * The form that creates a reminder, or edits one: when (a date and time) and what. Emits done when the reminder was
+ * saved or the user cancelled.
  */
 import { onMounted, ref } from 'vue';
 import { t } from './state.js';
@@ -47,7 +47,7 @@ async function save() {
 	const saved = await saveReminder(reminder);
 	saving.value = false;
 	if (saved) {
-		emit('done', true);
+		emit('done');
 	}
 }
 
@@ -55,7 +55,7 @@ async function save() {
  * Leaves the form without saving.
  */
 function cancel() {
-	emit('done', false);
+	emit('done');
 }
 </script>
 

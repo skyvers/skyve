@@ -1,6 +1,6 @@
 import { createApp, watchEffect } from 'vue';
 import Cockpit from './Cockpit.vue';
-import { state, t } from './state.js';
+import { state, t, restoreOpen } from './state.js';
 import { refreshCounts } from './activity.js';
 import { buttons, togglePanel } from './visibility.js';
 
@@ -27,16 +27,20 @@ function onShortcut(event) {
 }
 
 /**
- * Mounts the panel into the element the host placed for it, and fetches the counts.
+ * Mounts the panel into the element the host placed for it, and fetches the counts. On the first mount it also
+ * restores the open state from the last page (see restoreOpen) and starts listening for the shortcut and for the
+ * window's width. A second mount unmounts the panel and mounts it again, into the element given, with the new strings.
+ * @param {HTMLElement} element where the panel goes.
+ * @param {{strings: Object<string, string>, user: {id: string, name: string}, renderer: string}} options
+ *        strings is the i18n key to text map (keys in strings.js). user and renderer ("sc" or "pf") are accepted for
+ *        the contract but not used until C2 and C4.
  */
-export function mountPanel(element, { strings = {}, user = null, renderer = null } = {}) {
+export function mountPanel(element, { strings = {} } = {}) {
 	if (!element) {
 		console.error('SKYVE.cockpit.mount: no element to mount into');
 		return;
 	}
 	state.strings = strings;
-	state.user = user;
-	state.renderer = renderer;
 	if (app) {
 		app.unmount();
 	}
@@ -45,8 +49,9 @@ export function mountPanel(element, { strings = {}, user = null, renderer = null
 		window.addEventListener('resize', () => {
 			state.windowWidth = window.innerWidth;
 		});
+		state.windowWidth = window.innerWidth;
+		restoreOpen();
 	}
-	state.windowWidth = window.innerWidth;
 	app = createApp(Cockpit);
 	app.mount(element);
 	state.mounted = true;
@@ -68,11 +73,25 @@ function buttonState() {
 }
 
 /**
+ * The badge inside a host button, made again if the host has replaced the button's content.
+ */
+function badgeOf(button) {
+	let badge = button.querySelector(':scope > .skyve-cockpit-badge');
+	if (!badge) {
+		badge = document.createElement('span');
+		badge.className = 'skyve-cockpit-badge';
+		badge.setAttribute('aria-hidden', 'true');
+		button.append(badge);
+	}
+	return badge;
+}
+
+/**
  * Brings a host button up to date: its badge shows the unread total, its label says it, and it shows as pressed
  * while the panel is open.
  */
 function updateButton(button, { badge, hidden, label, pressed }) {
-	const element = button.querySelector(':scope > .skyve-cockpit-badge');
+	const element = badgeOf(button);
 	element.textContent = badge;
 	element.hidden = hidden;
 	button.setAttribute('aria-label', label);
@@ -82,22 +101,27 @@ function updateButton(button, { badge, hidden, label, pressed }) {
 watchEffect(() => {
 	const look = buttonState();
 	for (const button of buttons) {
-		updateButton(button, look);
+		if (button.isConnected) {
+			updateButton(button, look);
+		}
+		else {
+			// the host redrew its header: forget the old button (it attaches the new one)
+			buttons.delete(button);
+		}
 	}
 });
 
 /**
  * Makes a host button the cockpit's: a click toggles the panel, and the cockpit keeps the badge inside it current.
+ * The button must already be in the document (one that leaves it is forgotten) and must take child elements: the
+ * cockpit appends a span.skyve-cockpit-badge, positioned on its top right corner, so the host gives the button
+ * position: relative. The cockpit sets the button's aria-label (with the unread total), aria-pressed (while the panel
+ * is open) and aria-keyshortcuts; the pressed look is the host's ([aria-pressed="true"]). Attaching it again does
+ * nothing.
  */
 export function attachButton(button) {
 	if (!button || buttons.has(button)) {
 		return;
-	}
-	if (!button.querySelector(':scope > .skyve-cockpit-badge')) {
-		const badge = document.createElement('span');
-		badge.className = 'skyve-cockpit-badge';
-		badge.setAttribute('aria-hidden', 'true');
-		button.append(badge);
 	}
 	button.setAttribute('aria-keyshortcuts', 'Control+.');
 	button.addEventListener('click', () => togglePanel(true));

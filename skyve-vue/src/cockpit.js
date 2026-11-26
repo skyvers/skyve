@@ -4,6 +4,29 @@
  * Pages load this as a module, so it runs after their inline scripts. Calls they make before then go to the stub that
  * skyve-web's common/util.js defines, which queues them as [methodName, argumentsArray] in SKYVE.cockpit.queue; this
  * module replaces the stub with the real API and replays the queue in order. It works with no stub too.
+ *
+ * SKYVE.cockpit:
+ * - mount(element, {strings, user, renderer}): puts the panel in the element (see mountPanel in cockpit/panel.js).
+ * - attachButton(element): makes a host button the cockpit's toggle and badge (see attachButton in cockpit/panel.js).
+ * - context({module, document, bizId, bizKey, webId} | null): records the open view (read from C2 on).
+ * - changed(item): a push item {type: "c", what, thread} changed something, or with no item the push stream has just
+ *   (re)opened: fetches the counts, and the Activity tab's lists when they are on screen.
+ * - open(), close(): open or close the panel, remembered in localStorage. Before mount() they set the state that the
+ *   mounted panel shows, whatever order a replayed queue holds them in.
+ *
+ * What hosts observe:
+ * - While the panel is open and docked (a window 960 pixels wide or more): the class skyve-cockpit-docked on body and
+ *   --skyve-cockpit-width (pixels) on the root element, to make room for it.
+ * - skyve-cockpit-layout on window, with detail {open, docked, width}, whenever one of those changes.
+ * - skyve-cockpit-open-record on window, cancellable, with detail {module, document, bizId}, when the user opens a
+ *   record from the panel. A host that cancels it opens the record itself; otherwise the page goes to its router URL.
+ *
+ * What a host provides:
+ * - A mount element it places (a fixed column in editorial, a canvas in SmartClient) with a height when docked. Below
+ *   960 pixels the panel is a fixed full-screen sheet inside it, so the element must not be display: none when narrow
+ *   (a zero width is fine), and no ancestor of it may have a transform (which would clip the sheet).
+ * - A button for attachButton that takes child elements and has position: relative (the badge sits on its top right
+ *   corner). The cockpit sets its aria-label and aria-pressed; the pressed look is the host's ([aria-pressed="true"]).
  */
 import './cockpit/cockpit.css';
 import { state } from './cockpit/state.js';
@@ -26,56 +49,23 @@ function activityShown() {
 	return state.mounted && state.open && (state.tab === 'activity');
 }
 
-/** window.SKYVE.cockpit */
+/** window.SKYVE.cockpit (see the header) */
 const cockpit = {
-	/**
-	 * Mounts the panel into the element the host placed for it.
-	 * @param {HTMLElement} element where the panel goes: a fixed column in editorial, a canvas in SmartClient.
-	 * @param {{strings: Object<string, string>, user: {id: string, name: string}, renderer: string}} options
-	 *        the i18n key to text map (keys in cockpit/strings.js), the signed-in user, and "sc" or "pf".
-	 */
-	mount(element, options) {
-		mountPanel(element, options);
-	},
-
-	/**
-	 * Makes a host button the cockpit's: a click toggles the panel, and its badge shows the unread total.
-	 * @param {HTMLElement} element the button.
-	 */
-	attachButton(element) {
-		attachButton(element);
-	},
-
-	/**
-	 * Records the view that is open, or null on a list or the home page.
-	 * @param {{module: string, document: string, bizId: string, bizKey: string, webId: string}|null} context
-	 */
+	mount: mountPanel,
+	attachButton,
 	context(context) {
 		state.context = context ?? null;
 	},
-
-	/**
-	 * Something the cockpit shows has changed. With a push item {type: "c", what, thread}, what changed; with no item,
-	 * the push stream has just opened, so pushes may have been missed. Either way the counts are fetched again, and
-	 * the Activity tab's lists when they are on screen (C2 adds fetching an open thread's new messages).
-	 * @param {{type: string, what: string, thread: string}} [item]
-	 */
 	changed(item) {
 		refreshCounts();
 		if ((!item || (item.what === 'activity')) && activityShown()) {
 			refreshActivity();
 		}
 	},
-
-	/** Opens the panel. */
 	open() {
 		openPanel(false);
 	},
-
-	/** Closes the panel. */
-	close() {
-		closePanel();
-	}
+	close: closePanel
 };
 
 window.SKYVE ??= {};

@@ -1,6 +1,9 @@
 /**
  * The dev page's host: the stand-in server, the queueing stub that skyve-web's common/util.js provides on real pages,
  * calls made before the entry loads (to show the queue replayed), and the page's controls. Dev page only.
+ * ?nostub loads the entry with no stub; ?pre=open or ?pre=close calls that before mount(); ?theme=<name> and &dark
+ * set editorial's variables. The browser checks that drive this page are kept outside the repository, in
+ * ~/skyve-sail-work/cockpit/c1-panel-checks/checks.mjs (npm run dev -- --port 5182, then node checks.mjs).
  */
 import './standin.js';
 import { ENGLISH } from './strings.js';
@@ -48,6 +51,12 @@ if (params.has('nostub')) {
 }
 else {
 	stub();
+	if (params.get('pre') === 'open') {
+		window.SKYVE.cockpit.open();
+	}
+	else if (params.get('pre') === 'close') {
+		window.SKYVE.cockpit.close();
+	}
 	host();
 	log(`queued before the entry: ${window.SKYVE.cockpit.queue.map(([name]) => name).join(', ')}`);
 	await import('../cockpit.js');
@@ -55,6 +64,7 @@ else {
 
 // the same module instance as the entry's, as Vite serves it once: to show what context() recorded
 const { state } = await import('./state.js');
+window.cockpitDevState = state;
 const showContext = () => {
 	$('dev-context-shown').textContent = JSON.stringify(state.context);
 };

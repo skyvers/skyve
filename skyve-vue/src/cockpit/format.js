@@ -43,6 +43,8 @@ export function dateTime(iso) {
 
 /**
  * A past timestamp relative to now, such as "now", "5 minutes ago" or "yesterday", or its date after a week.
+ * now is the time to measure from, in milliseconds (Date.now()): the caller's ticking clock, so that the text follows
+ * it as it changes.
  */
 export function ago(iso, now) {
 	const seconds = (now - new Date(iso)) / 1000;

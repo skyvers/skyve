@@ -16,6 +16,9 @@ const server = {
 	failNext: false,
 	/** When true, a change made through the panel pushes {type: "c", what: "activity"}, as CockpitServlet does. */
 	pushOnChange: true,
+	/** The unread counts of the tabs that come in later phases, for GET /cockpit/counts. */
+	messages: 0,
+	inbox: 0,
 	/** Every call made: {method, path, body}. */
 	requests: [],
 	/** The next id. */
@@ -66,7 +69,7 @@ function answer(status, body) {
 
 /** The counts, as GET /cockpit/counts answers. */
 function counts() {
-	return { activity: server.notifications.filter((n) => !n.read).length, messages: 0, inbox: 0 };
+	return { activity: server.notifications.filter((n) => !n.read).length, messages: server.messages, inbox: server.inbox };
 }
 
 /**
@@ -79,13 +82,13 @@ function push() {
 }
 
 /**
- * GET /cockpit/notifications?before=&limit=: newest first, older than before, at most limit.
+ * GET /cockpit/notifications?before=&limit=: newest first, created at or before before, at most limit.
  */
 function notifications(params) {
 	const before = params.get('before');
 	const limit = Math.min(Number.parseInt(params.get('limit'), 10) || 20, 100);
 	const older = server.notifications
-		.filter((n) => !before || (n.created < before))
+		.filter((n) => !before || (n.created <= before))
 		.sort((a, b) => b.created.localeCompare(a.created));
 	return { items: older.slice(0, limit), more: older.length > limit };
 }

@@ -3,7 +3,7 @@ import { reactive, computed, watch } from 'vue';
 /** The narrowest the docked panel can be dragged, in pixels. */
 export const MIN_WIDTH = 320;
 /** The widest the docked panel can be dragged, in pixels (and never more than half the window). */
-export const MAX_WIDTH = 640;
+const MAX_WIDTH = 640;
 /** The docked panel's width before the user drags it. */
 const DEFAULT_WIDTH = 380;
 /** Below this window width the panel is a full-screen sheet instead of docking. */
@@ -42,8 +42,8 @@ function store(key, value) {
 export const state = reactive({
 	/** Whether mount() has put the panel on the page. */
 	mounted: false,
-	/** Whether the panel is open (kept in localStorage). */
-	open: load(OPEN_KEY) === 'true',
+	/** Whether the panel is open (kept in localStorage, and restored by restoreOpen() when mounted). */
+	open: false,
 	/** The width the user chose, in pixels (kept in localStorage); see width below for the width shown. */
 	chosenWidth: Number.parseInt(load(WIDTH_KEY), 10) || DEFAULT_WIDTH,
 	/** The window's width, kept current by mount(). */
@@ -56,10 +56,6 @@ export const state = reactive({
 	context: null,
 	/** i18n key to text, from mount(). */
 	strings: {},
-	/** The signed-in user, {id, name}, from mount(). */
-	user: null,
-	/** The renderer hosting the panel, "sc" or "pf", from mount(). */
-	renderer: null,
 	/** The message of the last failed call, shown in the panel until dismissed, or null. */
 	error: null
 });
@@ -74,7 +70,7 @@ export const maxWidth = computed(() => Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, M
 export const width = computed(() => clampWidth(state.chosenWidth));
 
 /** Whether the panel is on the page, open and docked. */
-export const docked = computed(() => state.mounted && state.open && wide.value);
+const docked = computed(() => state.mounted && state.open && wide.value);
 
 /**
  * Keeps a width within the minimum and the maximum for this window.
@@ -83,12 +79,27 @@ export function clampWidth(value) {
 	return Math.min(maxWidth.value, Math.max(MIN_WIDTH, Math.round(value)));
 }
 
+/** Whether open() or close() has been called, so that restoreOpen() leaves their choice alone. */
+let openChosen = false;
+
 /**
  * Opens or closes the panel and remembers it.
  */
 export function setOpen(open) {
+	openChosen = true;
 	state.open = open;
 	store(OPEN_KEY, open);
+}
+
+/**
+ * Reopens the panel when it was open on the last page, as the panel is mounted. Only on a wide window: a sheet that
+ * covered every page as it loaded would hide the page the user went to. Calls to open() or close() made before
+ * mount() (a replayed queue) win over what was stored.
+ */
+export function restoreOpen() {
+	if (!openChosen) {
+		state.open = (load(OPEN_KEY) === 'true') && wide.value;
+	}
 }
 
 /**
@@ -100,7 +111,8 @@ export function saveWidth() {
 }
 
 /**
- * The text for an i18n key, with {0}, {1}... replaced by the arguments. A key with no text shows as the key itself.
+ * The text for an i18n key, with {0}, {1}... replaced by the arguments. A key with no text shows as the key itself,
+ * and a placeholder with no argument is left as it is.
  */
 export function t(key, ...args) {
 	const text = state.strings[key] ?? key;

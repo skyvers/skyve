@@ -4,7 +4,7 @@
  * opens its record (and is marked read on the way); reminders are created, edited and deleted here.
  */
 import { nextTick, onMounted, onBeforeUnmount, ref } from 'vue';
-import { state, t } from './state.js';
+import { t } from './state.js';
 import { activity, refreshActivity, loadMore, markRead, markAllRead, deleteReminder, openRecord } from './activity.js';
 import { recordUrl } from './server.js';
 import { ago, dateTime } from './format.js';
@@ -53,11 +53,11 @@ function overdue(reminder) {
  * A notification's second line: its text, and who it is from.
  */
 function detail(notification) {
-	return [notification.text, notification.from?.name].filter(Boolean).join(' · ');
+	return [notification.text, notification.from?.name].filter(Boolean).join(t('cockpit.separator'));
 }
 
 /**
- * Whether a notification links to a record (C2 adds links to threads).
+ * Whether a notification links to a record.
  */
 function recordLink(notification) {
 	return notification.link?.bizId ? notification.link : null;
@@ -79,7 +79,7 @@ function browserClick(event) {
 }
 
 /**
- * Opens a notification: marks it read, and opens its record (a thread link opens the Messages tab).
+ * Opens a notification: marks it read, and opens its record when it links to one.
  */
 function openNotification(event, notification) {
 	const link = recordLink(notification);
@@ -92,9 +92,6 @@ function openNotification(event, notification) {
 	}
 	if (link) {
 		openRecord(link);
-	}
-	else if (notification.link?.thread) {
-		state.tab = 'messages';
 	}
 }
 
@@ -213,8 +210,7 @@ function keyList(event) {
 						<span class="skyve-cockpit-row-detail">
 							<time :datetime="reminder.fired ?? reminder.due">{{ reminderWhen(reminder) }}</time>
 							<template v-if="reminder.about">
-								·
-								<a class="skyve-cockpit-record" :href="recordUrl(reminder.about)" @click="openAbout($event, reminder.about)">{{ reminder.about.bizKey }}</a>
+								{{ t('cockpit.separator') }}<a class="skyve-cockpit-record" :href="recordUrl(reminder.about)" @click="openAbout($event, reminder.about)">{{ reminder.about.bizKey || t('cockpit.record') }}</a>
 							</template>
 						</span>
 					</span>
@@ -243,9 +239,9 @@ function keyList(event) {
 
 		<section class="skyve-cockpit-section" aria-labelledby="skyve-cockpit-notifications">
 			<h3 id="skyve-cockpit-notifications" class="skyve-cockpit-heading">{{ t('cockpit.notifications') }}</h3>
-			<output v-if="!activity.loaded" class="skyve-cockpit-empty">{{ t('cockpit.loading') }}</output>
-			<p v-else-if="!activity.notifications.length" class="skyve-cockpit-empty">{{ t('cockpit.notifications.none') }}</p>
-			<ul v-else class="skyve-cockpit-list" @keydown="keyList">
+			<output v-if="activity.loading" class="skyve-cockpit-empty">{{ t('cockpit.loading') }}</output>
+			<p v-else-if="activity.loaded && !activity.notifications.length" class="skyve-cockpit-empty">{{ t('cockpit.notifications.none') }}</p>
+			<ul v-else-if="activity.notifications.length" class="skyve-cockpit-list" @keydown="keyList">
 				<li
 					v-for="notification in activity.notifications"
 					:key="notification.id"
@@ -262,7 +258,7 @@ function keyList(event) {
 						<span class="skyve-cockpit-dot" aria-hidden="true"></span>
 						<span class="skyve-cockpit-row-text">
 							<span class="skyve-cockpit-row-title">
-								{{ notification.title }}<span v-if="!notification.read" class="skyve-cockpit-sr">, {{ t('cockpit.notifications.unread') }}</span>
+								{{ notification.title }}<span v-if="!notification.read" class="skyve-cockpit-sr">{{ t('cockpit.notifications.unread') }}</span>
 							</span>
 							<span v-if="detail(notification)" class="skyve-cockpit-row-detail">{{ detail(notification) }}</span>
 						</span>

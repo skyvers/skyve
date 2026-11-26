@@ -4,9 +4,9 @@
  * with a drag handle on its left edge to change its width; a full-screen sheet (a modal dialog) on a narrow one.
  * The handle is a button (dragged, or moved with the arrow keys) whose label says the width.
  */
-import { nextTick } from 'vue';
+import { nextTick, watch } from 'vue';
 import { state, t, wide, width, maxWidth, clampWidth, saveWidth, MIN_WIDTH } from './state.js';
-import { closePanel, PANEL_ID } from './visibility.js';
+import { closePanel, focusPanel, PANEL_ID } from './visibility.js';
 import ActivityTab from './ActivityTab.vue';
 
 /** The tabs, in order. Messages, Inbox and Assistant come in later phases. */
@@ -15,6 +15,21 @@ const TABS = ['assistant', 'messages', 'inbox', 'activity'];
 const KEY_STEP = 16;
 /** The focusable elements a sheet keeps Tab within. */
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+/**
+ * A sheet is modal, so it takes focus whenever it appears: opened by the host's open(), restored by a replayed queue,
+ * or a docked panel's window narrowed. (Not a <dialog> with showModal(): the panel is one element whether docked or a
+ * sheet, so a window resized across 960 pixels keeps what is in it, such as a reminder being typed.)
+ */
+watch(() => state.open && !wide.value, (sheet) => {
+	if (sheet) {
+		nextTick(() => {
+			if (!document.getElementById(PANEL_ID)?.contains(document.activeElement)) {
+				focusPanel();
+			}
+		});
+	}
+}, { immediate: true });
 
 /**
  * A tab's unread count: Assistant has none.

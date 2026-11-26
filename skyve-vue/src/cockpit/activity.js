@@ -1,6 +1,7 @@
 import { reactive } from 'vue';
-import { state } from './state.js';
-import { call, recordUrl } from './server.js';
+import { state, t, wide } from './state.js';
+import { call, recordUrl, ServerError, unexpected } from './server.js';
+import { closePanel } from './visibility.js';
 
 /** How many notifications a page holds. */
 const PAGE = 20;
@@ -15,6 +16,8 @@ export const activity = reactive({
 	more: false,
 	/** Whether the first page has arrived. */
 	loaded: false,
+	/** Whether the first page is being fetched (false again if that failed, so "Loading" does not stay). */
+	loading: false,
 	/** Whether an older page is being fetched. */
 	loadingMore: false,
 	/** The user's reminders, due first, fired ones included. */
@@ -22,45 +25,66 @@ export const activity = reactive({
 });
 
 /**
- * Shows a failed call's message in the panel.
+ * Shows a failed call's message in the panel. Anything other than a ServerError is the panel's own failure (such as an
+ * answer of the wrong shape), so the user gets a general message and the console the detail.
  */
 function fail(error) {
-	state.error = error.message;
+	if (error instanceof ServerError) {
+		state.error = error.message;
+	}
+	else {
+		console.error('SKYVE.cockpit', error);
+		state.error = t('cockpit.error.unexpected');
+	}
 }
 
 /**
- * Wraps a refresh so that calls made while one is running do not run alongside it: they run it once more after it
- * ends, so the last state the server reports is the one shown and answers never arrive out of order.
+ * The items of a list answer ({items: [...]}), or a ServerError when the answer has none.
  */
-function coalesced(refresh) {
-	let running = null;
-	let again = false;
-	const once = async () => {
-		again = false;
-		await refresh();
-		if (again) {
-			await once();
-		}
+function items(answer) {
+	if (!Array.isArray(answer?.items)) {
+		throw unexpected();
+	}
+	return answer.items;
+}
+
+/**
+ * A queue that runs its tasks one at a time, in the order given, whether or not earlier ones failed.
+ * Returns the function that adds a task and resolves with its result.
+ */
+function serial() {
+	let tail = Promise.resolve();
+	return (task) => {
+		const run = tail.then(task);
+		tail = run.catch(() => undefined);
+		return run;
 	};
+}
+
+/**
+ * A refresh on a serial queue that is queued at most once: calls made before it starts share it, and calls made while
+ * it runs queue it once more, so the last state the server reports is the one shown.
+ */
+function refresh(enqueue, task) {
+	let queued = null;
 	return () => {
-		if (running) {
-			again = true;
-		}
-		else {
-			running = once().finally(() => {
-				running = null;
-			});
-		}
-		return running;
+		queued ??= enqueue(() => {
+			queued = null;
+			return task();
+		});
+		return queued;
 	};
 }
 
 /**
  * Fetches the unread counts for the badge and the tabs.
  */
-export const refreshCounts = coalesced(async () => {
+export const refreshCounts = refresh(serial(), async () => {
 	try {
 		const counts = await call('counts');
+		if (!counts) {
+			throw unexpected();
+		}
 		state.counts = { activity: counts.activity ?? 0, messages: counts.messages ?? 0, inbox: counts.inbox ?? 0 };
 	}
 	catch (error) {
@@ -68,67 +92,66 @@ export const refreshCounts = coalesced(async () => {
 	}
 });
 
-/**
- * Fetches the newest notifications again, as many as are shown (at least a page), so that new ones appear at the
- * top and read states are current without losing the pages already loaded.
- */
-async function refreshNotifications() {
-	const limit = Math.max(PAGE, activity.notifications.length);
-	const page = await call(`notifications?limit=${limit}`);
-	activity.notifications = page.items;
-	activity.more = page.more;
-	activity.loaded = true;
-}
+/** The Activity tab's fetches, one at a time, so that a refresh and a "Show more" cannot interleave. */
+const activityQueue = serial();
 
 /**
- * Fetches the user's reminders.
+ * Fetches the first page of notifications again (dropping older pages loaded, so that new ones appear at the top and
+ * read states are current), and the reminders.
  */
-async function refreshReminders() {
-	const reminders = await call('reminders');
-	activity.reminders = reminders.items;
-}
-
-/**
- * Fetches the Activity tab's notifications and reminders.
- */
-export const refreshActivity = coalesced(async () => {
+export const refreshActivity = refresh(activityQueue, async () => {
+	activity.loading = !activity.loaded;
 	try {
-		await Promise.all([refreshNotifications(), refreshReminders()]);
-	}
-	catch (error) {
-		fail(error);
-	}
-});
-
-/**
- * Fetches the page of notifications older than the oldest shown.
- */
-export async function loadMore() {
-	const oldest = activity.notifications.at(-1);
-	if (activity.loadingMore || !oldest) {
-		return;
-	}
-	activity.loadingMore = true;
-	try {
-		const page = await call(`notifications?before=${encodeURIComponent(oldest.created)}&limit=${PAGE}`);
-		const shown = new Set(activity.notifications.map((n) => n.id));
-		activity.notifications.push(...page.items.filter((n) => !shown.has(n.id)));
-		activity.more = page.more;
+		const [page, reminders] = await Promise.all([call(`notifications?limit=${PAGE}`), call('reminders')]);
+		activity.notifications = items(page);
+		activity.more = Boolean(page.more);
+		activity.reminders = items(reminders);
+		activity.loaded = true;
 	}
 	catch (error) {
 		fail(error);
 	}
 	finally {
-		activity.loadingMore = false;
+		activity.loading = false;
 	}
+});
+
+/**
+ * Fetches the page of notifications older than those shown. before is the created time of the oldest shown; the
+ * server answers those created at or before it, newest first, so notifications that share that time are not skipped,
+ * and the ones already shown are dropped here by id.
+ */
+export function loadMore() {
+	if (activity.loadingMore) {
+		return Promise.resolve();
+	}
+	activity.loadingMore = true;
+	return activityQueue(async () => {
+		const oldest = activity.notifications.at(-1);
+		try {
+			if (oldest) {
+				const page = await call(`notifications?before=${encodeURIComponent(oldest.created)}&limit=${PAGE}`);
+				const shown = new Set(activity.notifications.map((n) => n.id));
+				activity.notifications.push(...items(page).filter((n) => !shown.has(n.id)));
+				activity.more = Boolean(page.more);
+			}
+		}
+		catch (error) {
+			fail(error);
+		}
+		finally {
+			activity.loadingMore = false;
+		}
+	});
 }
 
 /**
- * Marks one notification read. Resolves true when the server did.
+ * Marks one notification read: tells the server (with keepalive, as opening its record may leave the page at once),
+ * marks the row read here, and fetches the counts. Resolves true when the server did.
  */
 export async function markRead(notification) {
 	try {
-		await call(`notifications/${encodeURIComponent(notification.id)}/read`, {});
+		await call(`notifications/${encodeURIComponent(notification.id)}/read`, {}, true);
 		notification.read ??= new Date().toISOString();
 		refreshCounts();
 		return true;
@@ -140,7 +163,7 @@ export async function markRead(notification) {
 }
 
 /**
- * Marks all the user's notifications read.
+ * Marks all the user's notifications read, here and on the server, and fetches the counts.
  */
 export async function markAllRead() {
 	try {
@@ -157,12 +180,12 @@ export async function markAllRead() {
 }
 
 /**
- * Creates a reminder, or updates one when it has an id. Resolves true when the server saved it.
+ * Creates a reminder, or updates one when it has an id, then fetches the reminders. Resolves true when it was saved.
  */
 export async function saveReminder(reminder) {
 	try {
 		await call('reminders', reminder);
-		await refreshReminders();
+		activity.reminders = items(await call('reminders'));
 		return true;
 	}
 	catch (error) {
@@ -188,9 +211,13 @@ export async function deleteReminder(reminder) {
 
 /**
  * Opens a record: a host that shows records in place (SmartClient) cancels the skyve-cockpit-open-record event and
- * opens it itself; otherwise the page goes to the record's router URL.
+ * opens it itself; otherwise the page goes to the record's router URL. A sheet closes first, as it would cover the
+ * record (and, closed, it stays closed on the next page).
  */
 export function openRecord({ module, document, bizId }) {
+	if (!wide.value) {
+		closePanel();
+	}
 	const event = new CustomEvent('skyve-cockpit-open-record', { cancelable: true, detail: { module, document, bizId } });
 	if (window.dispatchEvent(event)) {
 		window.location.assign(recordUrl({ module, document, bizId }));
