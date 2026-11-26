@@ -111,11 +111,11 @@ class HarnessViewTest {
 			assertFalse(view.isCanUseCockpit(), "signed-in user without a cockpit role");
 
 			when(user.canUseCockpit()).thenReturn(true);
-			assertTrue(view.isCanUseCockpit(), "signed-in user with a cockpit role, whatever the customer's public user");
+			assertTrue(view.isCanUseCockpit(), "signed-in user with a cockpit role");
 
-			// a public page: PublicFacesView installs the public user only when there is no principal
+			// no principal (a public page), as when PublicFacesView has installed the public user
 			when(externalContext.getUserPrincipal()).thenReturn(null);
-			assertFalse(view.isCanUseCockpit(), "the public user, though it holds a cockpit role");
+			assertFalse(view.isCanUseCockpit(), "no principal (a public page), though the user holds a cockpit role");
 		}
 		finally {
 			ProvidedRepositoryFactory.set(originalRepository);

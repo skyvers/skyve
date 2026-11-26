@@ -496,7 +496,7 @@ class DesktopViewTest {
 
 	/**
 	 * The menu script tells SmartClient whether the user can use the cockpit, beside whether they can switch mode:
-	 * only a signed-in user with a cockpit role can, never the public user of a request with no principal.
+	 * only a signed-in user with a cockpit role can, and no request with no principal (a public page) can.
 	 */
 	@Test
 	void preRenderWritesTheCockpitFlagBesideCanSwitchMode() {
@@ -508,10 +508,11 @@ class DesktopViewTest {
 		String withCockpit = editMenuScript(user, "admin", true);
 		assertTrue(withCockpit.contains("isc.BizUtil.canUseCockpit=true;\n"), withCockpit);
 
-		UserImpl publicUser = mockUser();
-		when(Boolean.valueOf(publicUser.canUseCockpit())).thenReturn(Boolean.TRUE);
-		String publicScript = editMenuScript(publicUser, "admin", false);
-		assertTrue(publicScript.contains("isc.BizUtil.canUseCockpit=false;\n"), publicScript);
+		// no principal (a public page), though the user holds a cockpit role
+		UserImpl noPrincipalUser = mockUser();
+		when(Boolean.valueOf(noPrincipalUser.canUseCockpit())).thenReturn(Boolean.TRUE);
+		String noPrincipalScript = editMenuScript(noPrincipalUser, "admin", false);
+		assertTrue(noPrincipalScript.contains("isc.BizUtil.canUseCockpit=false;\n"), noPrincipalScript);
 	}
 
 	/**
