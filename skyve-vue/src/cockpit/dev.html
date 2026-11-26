@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1.0">
+	<title>Cockpit dev page</title>
+	<style>
+		/* A stand-in host page, laid out as editorial's frame: a top bar, the content, and a fixed column for the panel */
+		body {
+			margin: 0;
+			font-family: system-ui, sans-serif;
+			background: var(--skyve-editorial-page-bg, #f8fafc);
+			color: var(--skyve-editorial-menu-text, #444c56);
+		}
+
+		.dev-topbar {
+			position: fixed;
+			inset: 0 0 auto 0;
+			height: 56px;
+			display: flex;
+			align-items: center;
+			gap: 12px;
+			padding: 0 16px;
+			background: #1f2a3a;
+			color: #f8fafc;
+		}
+
+		.dev-topbar .dev-spacer {
+			flex: 1;
+		}
+
+		#dev-cockpit-button {
+			position: relative;
+			width: 40px;
+			height: 40px;
+			border-radius: 10px;
+			border: 1px solid rgb(255 255 255 / 0.3);
+			background: transparent;
+			color: inherit;
+			cursor: pointer;
+		}
+
+		#dev-cockpit-button[aria-pressed="true"] {
+			background: rgb(255 255 255 / 0.2);
+		}
+
+		.dev-avatar {
+			width: 32px;
+			height: 32px;
+			border-radius: 50%;
+			background: #64748b;
+			display: grid;
+			place-items: center;
+			font-size: 12px;
+		}
+
+		main {
+			padding: 72px 16px 16px;
+		}
+
+		body.skyve-cockpit-docked main {
+			margin-right: var(--skyve-cockpit-width);
+		}
+
+		#dev-cockpit {
+			position: fixed;
+			top: 56px;
+			right: 0;
+			bottom: 0;
+			width: var(--skyve-cockpit-width, 0);
+		}
+
+		fieldset {
+			margin: 0 0 12px;
+			display: flex;
+			flex-wrap: wrap;
+			gap: 8px;
+			align-items: center;
+		}
+
+		#dev-log {
+			font: 12px ui-monospace, monospace;
+			white-space: pre-wrap;
+			max-height: 240px;
+			overflow: auto;
+			background: rgb(0 0 0 / 0.05);
+			padding: 8px;
+		}
+	</style>
+</head>
+
+<body>
+	<header class="dev-topbar">
+		<strong>Skyve</strong>
+		<span class="dev-spacer"></span>
+		<button id="dev-cockpit-button" type="button">
+			<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.8 7L4 20l1.1-4.4A8 8 0 1 1 21 12z" /></svg>
+		</button>
+		<span class="dev-avatar" aria-hidden="true">MS</span>
+	</header>
+
+	<main>
+		<h1>Cockpit dev page</h1>
+		<p>The panel against a stand-in server (standin.js). <code>?nostub</code> loads the entry with no queueing stub.</p>
+		<fieldset>
+			<legend>Server and push</legend>
+			<button id="dev-add" type="button">Add a notification and push</button>
+			<button id="dev-add-silent" type="button">Add a notification, no push</button>
+			<button id="dev-push" type="button">Push activity</button>
+			<button id="dev-reopen" type="button">Stream reopened</button>
+			<button id="dev-read-elsewhere" type="button">Read all in another tab</button>
+			<button id="dev-fail" type="button">Fail the next call</button>
+		</fieldset>
+		<fieldset>
+			<legend>Host</legend>
+			<label><input id="dev-host-records" type="checkbox"> Host opens records</label>
+			<button id="dev-context" type="button">Set the context</button>
+			<button id="dev-open" type="button">open()</button>
+			<button id="dev-close" type="button">close()</button>
+		</fieldset>
+		<fieldset>
+			<legend>Editorial variables</legend>
+			<label>Theme
+				<select id="dev-theme-select">
+					<option value="">None (the fallbacks)</option>
+					<option value="blue">Blue</option>
+					<option value="emerald">Emerald</option>
+					<option value="indigo">Indigo</option>
+					<option value="custom">Custom</option>
+				</select>
+			</label>
+			<label><input id="dev-dark" type="checkbox"> Dark</label>
+		</fieldset>
+		<p>Context: <code id="dev-context-shown">none</code></p>
+		<div id="dev-log" aria-live="off"></div>
+	</main>
+
+	<div id="dev-cockpit"></div>
+
+	<script type="module" src="./dev.js"></script>
+</body>
+
+</html>

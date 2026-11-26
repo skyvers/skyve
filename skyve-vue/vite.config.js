@@ -30,7 +30,7 @@ const devIcons = {
  */
 const ENTRIES = ['listgrid', 'cockpit'];
 /** The entries that have styles, whose <name>.css a page links (add cockpit when its entry imports styles). */
-const STYLED_ENTRIES = ['listgrid'];
+const STYLED_ENTRIES = ['listgrid', 'cockpit'];
 const ENTRY_FILES = Object.fromEntries(ENTRIES.map((name) => [name, fileURLToPath(new URL(`./src/${name}.js`, import.meta.url))]));
 const ENTRY_IDS = new Set(Object.values(ENTRY_FILES).map((file) => normalizePath(file)));
 const ENTRY_STYLESHEETS = new Set(ENTRIES.map((name) => `${name}.css`));
