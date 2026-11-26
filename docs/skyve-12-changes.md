@@ -14,9 +14,9 @@ What is new in Skyve 12, and what an application has to do to take it.
   on WildFly. See [Gzip](#gzip).
 - **The Vue list grid loads as ES modules.** A PrimeFaces view loads a small entry module,
   `skyve/vue/listgrid.js`, which imports the rest of the list grid from hashed chunks that the
-  browser caches until they change; the date and time filter calendars load when a filter
-  first opens. A default grid's first render downloads 157 KB of script gzipped, against
-  171 KB before; after a date filter has been opened it is about the same as before. It
+  browser caches until they change. The date and time filter calendars load when a filter
+  first opens. A default grid's first render downloads 159 KB of script gzipped, against
+  171 KB before; opening a date filter adds 18 KB, a little more than before in all. It
   replaces `skyve/vue/skyve.js` and `skyve/vue/skyve.css`, which are gone. See
   [The Vue list grid's tags](#the-vue-list-grids-tags).
 
