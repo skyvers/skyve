@@ -437,7 +437,7 @@ It goes in skyve-war's `WEB-INF/undertow-handlers.conf`, which Undertow reads fr
 the two SameSite rules:
 
 ```
-path-suffix('.js', '.mjs', '.css', '.svg', '.json', '.map') or path-prefix('/jakarta.faces.resource/') -> compress
+path-suffix('.js', '.css', '.svg', '.json', '.map') or path-prefix('/jakarta.faces.resource/') -> { header(header=Vary, value=Accept-Encoding); compress }
 ```
 
 (One line: the file takes one rule per line. This rule parses with WildFly 42's Undertow 2.4.4, checked 26 November
@@ -451,8 +451,10 @@ resources, whose URLs end in `.xhtml` (`primefaces.js.xhtml?ln=primefaces`).
 - **Never the SSE stream.** Compression buffers output, which would hold back pushes; `/sse` matches no rule, and C0
   step 8 checks it is sent uncompressed.
 - **Images, fonts in WOFF2 and zipped downloads** are already compressed and match no rule.
-- **The `NeverExpiresFilter` and `PublicCacheControlFilter` headers are unchanged**; Undertow adds `Content-Encoding`
-  and `Vary: Accept-Encoding`, so caches keep both versions apart.
+- **The `NeverExpiresFilter` and `PublicCacheControlFilter` headers are unchanged.** Undertow's `compress` adds
+  `Content-Encoding` but not `Vary` (found in C0, WildFly 42), so the rule sets `Vary: Accept-Encoding` itself on every
+  response it matches; without it a shared cache could hand a year-cached gzipped script to a client that did not ask
+  for gzip. `.mjs` was dropped: Vite writes `.js`.
 - The exact predicate and the paths that SmartClient and Faces resources are served from are checked against a running
   server in C0 step 8 before the rule is final.
 
