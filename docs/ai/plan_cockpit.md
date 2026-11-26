@@ -436,7 +436,8 @@ Read on 26 November 2026 at `21317dcb3e`.
 - `SmartClientSnapServlet` is a session-level servlet (not tied to one conversation) that takes an action per request,
   calls `persistence.begin()` and then `WebUtil.processUserPrincipalForRequest(...)`, which sets the persistence's
   user, and runs its own `commit`. It sends a new `X-CSRF-TOKEN` for mutating actions; the check
-  (`SmartClientListServlet.checkCsrfToken`) is commented out.
+  (`SmartClientListServlet.checkCsrfToken`) was commented out when this was read; since `90e6ac4226` (decision 46) it
+  checks the session's one token on every change.
 - `SpringSecurityConfig` (skyve-war) names every servlet path. After them, any other `GET` is permitted to anyone, any
   other `POST` needs a signed-in user, and every other method is denied. `SpringSecurityConfigAccessTest`,
   `FacesThemeSensitiveEndpointPropagationTest` and `docs/theme-resolution.md` list the servlets too.
