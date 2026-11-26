@@ -492,7 +492,7 @@ resources, whose URLs end in `.xhtml` (`primefaces.js.xhtml?ln=primefaces`).
   shadows and the panel's width are fixed values in the stylesheet, not taken from editorial.
 - **Font.** Montserrat is hosted in skyve-web (`skyve/editorial/assets/fonts/montserrat/montserrat.css`, a variable
   font split by character set, so a page with only English text loads the 35 KB Latin file). The editorial template
-  loads it already; the cockpit's entry loads the same stylesheet on the other templates and SmartClient's home page,
+  loads it already; SmartClient's `home.xhtml` loads the same stylesheet when the cockpit is on (C1 step 8),
   so the font is the same everywhere and the browser caches one copy.
 - **Dark mode.** Follows editorial's (system setting or forced) through the variables. On other templates and in
   SmartClient the cockpit is light, as they give it no dark values.
@@ -527,7 +527,7 @@ C1:
 | Call | Does |
 |---|---|
 | `GET /cockpit/counts` | `{activity, messages, inbox}` for the user |
-| `GET /cockpit/notifications?before=&limit=` | A page of notifications, newest first |
+| `GET /cockpit/notifications?before=&limit=` | A page of notifications, newest first. `before` is the `created` time of the oldest one the panel shows; the answer holds those created at or before it, and the panel drops ids it already has, so equal timestamps across a page boundary are not lost |
 | `POST /cockpit/notifications/{id}/read`, `POST /cockpit/notifications/read` | Mark one, or all, read |
 | `GET /cockpit/reminders` | The user's reminders, due first |
 | `POST /cockpit/reminders` | Create or update a reminder (with `id` to update) |
@@ -826,7 +826,7 @@ and Mike settle the next phases (Q&A track below), so that C2 and C3 are ready t
 | S3 `c1-switch` | C1 steps 1 and 3 | Customer XML and schemas, `CustomerMetaData`, `CustomerImpl`, `User` and its implementations, `UserTest`, `DesktopView`, `HarnessView`, `skyve.json`, the setting in `UtilImpl` and its read in `SkyveContextListener`, the admin documents and their i18n keys, generated domain | Nothing |
 | S5 `c1-panel` | C1 step 7, against the JSON shapes with a stand-in server on the dev page | `skyve-vue/src/cockpit/` and the `cockpit.js` entry's body | Nothing; merged after S1 |
 | S6 `c1-server` | C1 steps 4, 5 (the push item), 6, 10 | skyve-ext's cockpit package, `EXT`, `PushMessage`, `CockpitServlet`, `web.xml`, `SpringSecurityConfig` and the tests that list servlets, `QuartzJobScheduler`, `docs/theme-resolution.md`, `SkyveContextListener` (after S3) | S3 |
-| S7 `c1-wiring` | C1 steps 5 (the client side), 8, 9 | `sse/connect.xhtml`, `desktop/util.js`, `prime/pf.js`, `header.js`, `desktop/home.xhtml`, editorial's `template.xhtml` and `head-resources.xhtml`, the `<cockpit:panel/>` composite, the template structure tests | S1, S3 (flags), S5 (API); `view.xhtml` stays S2's |
+| S7 `c1-wiring` | C1 steps 5 (the client side), 8, 9 | `sse/connect.xhtml`, `desktop/util.js`, `prime/pf.js`, `header.js`, `desktop/home.xhtml`, editorial's `template.xhtml` and `head-resources.xhtml`, the `<cockpit:panel/>` composite, the template structure tests, the panel's i18n keys (from `src/cockpit/strings.js`) in skyve-web's bundles | S1, S3 (flags), S5 (API); `view.xhtml` stays S2's |
 
 **Order.**
 
