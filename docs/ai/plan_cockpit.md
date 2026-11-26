@@ -285,6 +285,11 @@ These go into `docs/ai/plan_c2.md` when it is written.
     calls `inboxChanged(user)`. The kitchen-sink stand-in provider is registered by an observer in the `demo` customer,
     as an application would.
 
+53. **A `CockpitInjectable` in C1** (Mike): a stateless CDI proxy implementing `Cockpit` and delegating every call to
+    `EXT.getCockpit()`, produced by `SkyveCDIProducer`, as `MailServiceInjectable` is for `MailService`. The service
+    itself stays in `CockpitStaticSingleton` (decision 32); this only lets CDI beans write `@Inject Cockpit cockpit;`.
+    Built by S6 with the service, with a test as `MailServiceInjectable`'s.
+
 ### Open decisions
 
 None. CSRF was the last one; see decision 46.
@@ -921,7 +926,7 @@ and Mike settle the next phases (Q&A track below), so that C2 and C3 are ready t
 | S2 `c0-web` | C0 steps 5, 8, 9 | The four `view.xhtml`, `ThemeFaceletsStructureTest`, `undertow-handlers.conf`, `docs/skyve-12-changes.md` | Nothing (the entry names are fixed above); its browser checks run once S1 is merged |
 | S3 `c1-switch` | C1 steps 1 and 3 | Customer XML and schemas, `CustomerMetaData`, `CustomerImpl`, `User` and its implementations, `UserTest`, `DesktopView`, `HarnessView`, `skyve.json`, the setting in `UtilImpl` and its read in `SkyveContextListener`, the two document constants in `AppConstants`, `WebUtil.isPublicUser` (made public for the flag), the admin documents and their i18n keys, generated domain | Nothing |
 | S5 `c1-panel` | C1 step 7, against the JSON shapes with a stand-in server on the dev page | `skyve-vue/src/cockpit/` and the `cockpit.js` entry's body | Nothing; merged after S1 |
-| S6 `c1-server` | C1 steps 4, 5 (the push item), 6, 10 | skyve-ext's cockpit package, `EXT`, `PushMessage`, `CockpitServlet`, `web.xml`, `SpringSecurityConfig` and the tests that list servlets, `QuartzJobScheduler`, `docs/theme-resolution.md`, `SkyveContextListener` (after S3) | S3 |
+| S6 `c1-server` | C1 steps 4, 5 (the push item), 6, 10 | skyve-ext's cockpit package, `EXT`, `CockpitInjectable` and `SkyveCDIProducer`, `PushMessage`, `CockpitServlet`, `web.xml`, `SpringSecurityConfig` and the tests that list servlets, `QuartzJobScheduler`, `docs/theme-resolution.md`, `SkyveContextListener` (after S3) | S3 |
 | S7 `c1-wiring` | C1 steps 5 (the client side), 8, 9 | `sse/connect.xhtml`, `desktop/util.js`, `prime/pf.js`, `header.js`, `desktop/home.xhtml`, editorial's `template.xhtml` and `head-resources.xhtml`, the `<cockpit:panel/>` composite, the template structure tests, the panel's i18n keys (from `src/cockpit/strings.js`) in skyve-web's bundles | S1, S3 (flags), S5 (API); `view.xhtml` stays S2's |
 
 **Order.**
@@ -1006,8 +1011,8 @@ reminders; Skyve and applications can notify and remind users from code.
 3. Admin documents `Notification` and `Reminder` in `admin.xml` (no role privileges, see [Notifications and
    reminders](#notifications-and-reminders-c1)), their interfaces in skyve-core; generate the domain with
    `DomainGenerator` and commit `src/generated` and `src/generatedTest`.
-4. The `Cockpit` interface, its implementation, `CockpitStaticSingleton` (set in `SkyveContextListener`) and
-   `EXT.getCockpit()`: notify, remind, counts, mark read, reminder firing and the purge. `send()` and `save()` write in
+4. The `Cockpit` interface, its implementation, `CockpitStaticSingleton` (set in `SkyveContextListener`),
+   `EXT.getCockpit()` and `CockpitInjectable` with its `SkyveCDIProducer` entry (decision 53): notify, remind, counts, mark read, reminder firing and the purge. `send()` and `save()` write in
    their own transaction and push after committing it, as in [Notifications and
    reminders](#notifications-and-reminders-c1); their javadoc says a notification is not undone by a rollback of the
    caller's transaction.
