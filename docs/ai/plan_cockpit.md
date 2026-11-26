@@ -236,6 +236,15 @@ These go into `docs/ai/plan_c2.md` when it is written.
     owner can hand ownership to another member; a member can leave, and the owner leaves only after handing it on.
     Administrators list channels and members (decision 29) but cannot add themselves.
 
+48. **The `@` mention list** (Mike accepted 8 results and 20 mentions). `GET /cockpit/users?q=` answers `{id, name}`
+    only (no email, user name or roles) from the directory of decision 23: from the first character typed, a
+    case-insensitive match on the contact's name and the user name, the first 8 by name, leaving out the poster,
+    inactive users and users without a cockpit role (checked on the server against `<cockpitRoles>`). A message
+    mentions at most 20 distinct people, and a person mentioned twice is notified once. The server checks every mention
+    again when the post arrives and drops, with a warning, any that fail, whatever the client sent. In a channel only
+    members can be mentioned (the list shows others greyed out as not members); in a record thread a person who cannot
+    read the record is warned about before posting; in a direct message a mention adds no one.
+
 ### Open decisions
 
 None. CSRF was the last one; see decision 46.
