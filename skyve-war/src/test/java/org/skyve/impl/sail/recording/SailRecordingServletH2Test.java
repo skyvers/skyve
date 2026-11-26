@@ -92,6 +92,18 @@ class SailRecordingServletH2Test extends AbstractSkyveTest {
 					() -> assertEquals(2, recording.getStepCount()));
 	}
 
+	/**
+	 * Verifies a batch nested past the JSON reader's limit is refused as a batch that is not JSON, where the stack
+	 * overflow it caused before escaped the servlet's {@code catch (Exception)}.
+	 */
+	@Test
+	void aBatchNestedTooDeepIsRefusedAsNotJson() throws Exception {
+		SailRecording recording = SailRecording.start(session, u);
+		Response deep = post("{\"_csrf\":\"" + token() + "\",\"steps\":" + "[".repeat(30_000) + "]".repeat(30_000) + "}");
+		assertAll(() -> verify(deep.response).sendError(HttpServletResponse.SC_FORBIDDEN),
+					() -> assertEquals(0, recording.getStepCount()));
+	}
+
 	@Test
 	void theCapIsReported() throws Exception {
 		UtilImpl.SAIL_RECORDING_MAXIMUM_STEPS = 1;

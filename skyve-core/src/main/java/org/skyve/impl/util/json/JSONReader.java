@@ -49,13 +49,12 @@ public class JSONReader {
 	 * The deepest that objects and arrays may nest, the outermost counting as 1. A deeper value
 	 * is refused with an {@link IllegalStateException}, as other malformed JSON is.
 	 *
-	 * <p>Skyve's clients nest far less: SmartClient advanced criteria take two levels per
-	 * sub-clause, and snapshots, view values and Flutter edits a few more. The reader takes two
-	 * stack frames per level, so a 512 KB thread stack overflows at about 750 levels of objects and
-	 * a 1 MB one at about 1,700; this limit stays well below both, after whatever the stack already
-	 * holds when parsing starts.
+	 * <p>Skyve's own clients nest well under 50 levels: SmartClient advanced criteria take two
+	 * per sub-clause, so this allows 63 nested sub-clauses. The reader takes two stack frames per
+	 * level for maps, arrays and documents, and four for objects naming a {@code class}; even nested
+	 * only from those, this is about a quarter of the depth that overflows a 512 KB thread stack.
 	 */
-	public static final int MAX_DEPTH = 256;
+	public static final int MAX_DEPTH = 128;
 
 	/**
 	 * Selects how an object encountered in the JSON stream is interpreted.

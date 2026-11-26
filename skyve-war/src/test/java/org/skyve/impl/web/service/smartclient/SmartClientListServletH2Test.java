@@ -126,7 +126,7 @@ class SmartClientListServletH2Test extends AbstractSkyveTest {
 	 * not a stack overflow, and that the servlet answers it with its normal error response.
 	 */
 	@Test
-	void advancedCriteriaNestedTooDeepAreAParseErrorNotAStackOverflow() throws Exception {
+	void aCriterionNestedTooDeepIsMalformedAndAnUnexpectedError() throws Exception {
 		String deep = "{\"operator\":\"and\",\"criteria\":" + "[".repeat(30_000) + "]".repeat(30_000) + "}";
 
 		InvocationTargetException e = assertThrows(InvocationTargetException.class,

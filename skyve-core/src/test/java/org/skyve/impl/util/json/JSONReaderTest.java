@@ -21,6 +21,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -1140,6 +1141,65 @@ class JSONReaderTest {
 
 		assertEquals(List.of("}", "}"), new JSONReader(null).read("[}".repeat(limit) + "]".repeat(limit)));
 		assertTooDeep("[}".repeat(limit + 1) + "]".repeat(limit + 1));
+	}
+
+	/** Verifies documents nested to the limit are read in bean mode, each level a document and its collection. */
+	@Test
+	void nestedDocumentsAreReadToTheLimitAndRefusedPastIt() throws Exception {
+		ReaderDocument document = mock(ReaderDocument.class);
+		List<Object> items = new ArrayList<>();
+		when(document.getItems()).thenReturn(items);
+		DocumentContext context = documentContext(document);
+		int levels = JSONReader.MAX_DEPTH / 2;
+		String atLimit = "{\"bizModule\":\"test\",\"bizDocument\":\"Document\",\"items\":[".repeat(levels) + "]}".repeat(levels);
+
+		assertSame(document, new JSONReader(context.user()).read(atLimit));
+		// every level but the innermost adds its child, the one mocked document, to the collection
+		assertEquals(levels - 1, items.size());
+		assertTooDeep(() -> new JSONReader(context.user()).read("[" + atLimit + "]"));
+	}
+
+	/** Verifies objects naming a class, nested to the limit, are read and reconstructed, each level a bean and its list. */
+	@Test
+	void nestedClassTaggedObjectsAreReadToTheLimitAndRefusedPastIt() throws Exception {
+		int levels = JSONReader.MAX_DEPTH / 2;
+		String open = "{\"class\":\"org.skyve.impl.util.json.JSONReaderTest$TestBean\",\"values\":[";
+		String atLimit = open.repeat(levels) + "]}".repeat(levels);
+
+		Object value = new JSONReader(null).read(atLimit);
+		int beans = 0;
+		while (value instanceof TestBean bean) {
+			beans++;
+			value = bean.getValues().isEmpty() ? null : bean.getValues().get(0);
+		}
+		assertEquals(levels, beans);
+		assertTooDeep("[" + atLimit + "]");
+	}
+
+	/**
+	 * Verifies the depth falls again as each object or array closes, so bodies with many more siblings than the limit,
+	 * and sibling subtrees each just under it, are read.
+	 */
+	@Test
+	void wideBodiesAreReadWhateverTheirWidth() throws Exception {
+		int limit = JSONReader.MAX_DEPTH;
+		StringBuilder wideObject = new StringBuilder("{");
+		for (int i = 0; i < 1_000; i++) {
+			wideObject.append("\"o").append(i).append("\":{},\"a").append(i).append("\":[],");
+		}
+		wideObject.append("\"end\":0}");
+		String deep = "[".repeat(limit - 1) + "]".repeat(limit - 1);
+
+		List<?> objects = (List<?>) Objects.requireNonNull(new JSONReader(null).read("[" + "{},".repeat(1_000) + "{}]"));
+		List<?> arrays = (List<?>) Objects.requireNonNull(new JSONReader(null).read("[" + "[],".repeat(1_000) + "[]]"));
+		Map<?, ?> properties = (Map<?, ?>) Objects.requireNonNull(new JSONReader(null).read(wideObject.toString()));
+		List<?> subtrees = (List<?>) Objects.requireNonNull(new JSONReader(null).read("[" + (deep + ",").repeat(5) + deep + "]"));
+
+		assertEquals(1_001, objects.size());
+		assertEquals(1_001, arrays.size());
+		assertEquals(2_001, properties.size());
+		assertEquals(6, subtrees.size());
+		assertEquals(limit, depth(subtrees));
 	}
 
 	/** Verifies bodies 30,000 deep, far past a thread stack's overflow, are refused without overflowing it. */
