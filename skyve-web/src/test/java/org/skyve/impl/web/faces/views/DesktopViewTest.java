@@ -31,6 +31,7 @@ import org.junit.jupiter.api.Test;
 import org.skyve.domain.Bean;
 import org.skyve.impl.metadata.module.menu.EditItem;
 import org.skyve.impl.metadata.module.menu.ListItem;
+import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.user.UserImpl;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.sail.recording.SailRecording;
@@ -43,6 +44,7 @@ import org.skyve.metadata.module.Module;
 import org.skyve.metadata.module.menu.Menu;
 import org.skyve.metadata.module.menu.MenuItem;
 import org.skyve.metadata.module.query.MetaDataQueryDefinition;
+import org.skyve.metadata.repository.ProvidedRepository;
 import org.skyve.metadata.router.UxUi;
 import org.skyve.metadata.user.User;
 import org.skyve.metadata.user.UserAccess;
@@ -501,10 +503,29 @@ class DesktopViewTest {
 		String withoutCockpit = editMenuScript("admin");
 		assertTrue(withoutCockpit.contains("isc.BizUtil.canSwitchMode=false;\nisc.BizUtil.canUseCockpit=false;\n"), withoutCockpit);
 
-		UserImpl user = mockUser();
-		when(Boolean.valueOf(user.canUseCockpit())).thenReturn(Boolean.TRUE);
-		String withCockpit = editMenuScript(user, "admin");
-		assertTrue(withCockpit.contains("isc.BizUtil.canUseCockpit=true;\n"), withCockpit);
+		ProvidedRepository originalRepository = ProvidedRepositoryFactory.get();
+		ProvidedRepository repository = mock(ProvidedRepository.class);
+		when(repository.retrievePublicUserName("demo")).thenReturn("guest");
+		ProvidedRepositoryFactory.set(repository);
+		try {
+			UserImpl user = mockUser();
+			when(user.getCustomerName()).thenReturn("demo");
+			when(user.getName()).thenReturn("admin");
+			when(Boolean.valueOf(user.canUseCockpit())).thenReturn(Boolean.TRUE);
+			String withCockpit = editMenuScript(user, "admin");
+			assertTrue(withCockpit.contains("isc.BizUtil.canUseCockpit=true;\n"), withCockpit);
+
+			// the customer's public user never gets the cockpit, though it holds a cockpit role
+			UserImpl publicUser = mockUser();
+			when(publicUser.getCustomerName()).thenReturn("demo");
+			when(publicUser.getName()).thenReturn("guest");
+			when(Boolean.valueOf(publicUser.canUseCockpit())).thenReturn(Boolean.TRUE);
+			String publicScript = editMenuScript(publicUser, "admin");
+			assertTrue(publicScript.contains("isc.BizUtil.canUseCockpit=false;\n"), publicScript);
+		}
+		finally {
+			ProvidedRepositoryFactory.set(originalRepository);
+		}
 	}
 
 	/**

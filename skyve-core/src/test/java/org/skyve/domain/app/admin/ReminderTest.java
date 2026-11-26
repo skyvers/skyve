@@ -3,15 +3,12 @@ package org.skyve.domain.app.admin;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
-import static org.mockito.Mockito.withSettings;
 
 import org.junit.jupiter.api.Test;
 import org.skyve.domain.app.AppConstants;
 import org.skyve.domain.messages.DomainException;
-import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.metadata.customer.Customer;
 import org.skyve.metadata.model.document.Document;
 import org.skyve.metadata.module.Module;
@@ -30,24 +27,6 @@ class ReminderTest {
 		when(document.newInstance(user)).thenReturn(reminder);
 
 		assertSame(reminder, Reminder.newInstance(user));
-	}
-
-	@Test
-	@SuppressWarnings("static-method")
-	void newInstanceWithNoUserUsesTheCurrentUser() throws Exception {
-		User user = mock(User.class);
-		Reminder reminder = mock(Reminder.class);
-		Document document = mockDocument(user);
-		when(document.newInstance(user)).thenReturn(reminder);
-		AbstractPersistence persistence = mock(AbstractPersistence.class, withSettings().defaultAnswer(CALLS_REAL_METHODS));
-		persistence.setUser(user);
-		persistence.setForThread();
-		try {
-			assertSame(reminder, Reminder.newInstance());
-		}
-		finally {
-			NotificationTest.clearThreadPersistence();
-		}
 	}
 
 	@Test

@@ -222,7 +222,6 @@ class LocalDesignRepositoryTest {
 		when(customer.getTextSearchRoles()).thenReturn(Set.of());
 		when(customer.getFlagRoles()).thenReturn(Set.of());
 		when(customer.getSwitchModeRoles()).thenReturn(Set.of());
-		when(customer.getCockpitRoles()).thenReturn(Set.of());
 
 		assertDoesNotThrow(() -> repository.validateCustomerForGenerateDomain(customer));
 	}
@@ -245,7 +244,6 @@ class LocalDesignRepositoryTest {
 		when(customer.getTextSearchRoles()).thenReturn(Set.of());
 		when(customer.getFlagRoles()).thenReturn(Set.of());
 		when(customer.getSwitchModeRoles()).thenReturn(Set.of());
-		when(customer.getCockpitRoles()).thenReturn(Set.of());
 
 		doReturn(module).when(repository).getModule(customer, "admin");
 
@@ -266,7 +264,6 @@ class LocalDesignRepositoryTest {
 		when(customer.getTextSearchRoles()).thenReturn(Set.of("admin.missingRole"));
 		when(customer.getFlagRoles()).thenReturn(Set.of());
 		when(customer.getSwitchModeRoles()).thenReturn(Set.of());
-		when(customer.getCockpitRoles()).thenReturn(Set.of());
 		when(module.getRole("missingRole")).thenReturn(null);
 
 		doReturn(module).when(repository).getModule(customer, "admin");
@@ -312,7 +309,6 @@ class LocalDesignRepositoryTest {
 		when(customer.getTextSearchRoles()).thenReturn(Set.of());
 		when(customer.getFlagRoles()).thenReturn(Set.of());
 		when(customer.getSwitchModeRoles()).thenReturn(Set.of());
-		when(customer.getCockpitRoles()).thenReturn(Set.of());
 
 		doReturn(null).when(repository).getModule(customer, "unknown");
 
@@ -341,7 +337,6 @@ class LocalDesignRepositoryTest {
 		when(customer.getTextSearchRoles()).thenReturn(Set.of());
 		when(customer.getFlagRoles()).thenReturn(Set.of());
 		when(customer.getSwitchModeRoles()).thenReturn(Set.of());
-		when(customer.getCockpitRoles()).thenReturn(Set.of());
 
 		when(moduleFromCustomer.getRole("missingRole")).thenReturn(null);
 
@@ -1021,7 +1016,6 @@ class LocalDesignRepositoryTest {
 		when(customer.getTextSearchRoles()).thenReturn(Set.of("admin.someRole"));
 		when(customer.getFlagRoles()).thenReturn(Set.of());
 		when(customer.getSwitchModeRoles()).thenReturn(Set.of());
-		when(customer.getCockpitRoles()).thenReturn(Set.of());
 
 		doReturn(null).when(repository).getModule(customer, "admin");
 

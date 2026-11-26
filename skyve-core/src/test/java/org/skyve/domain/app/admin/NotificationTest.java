@@ -4,12 +4,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
-import static org.mockito.Mockito.withSettings;
 
-import java.lang.reflect.Field;
 import java.util.List;
 import java.util.stream.Stream;
 
@@ -17,7 +14,6 @@ import org.junit.jupiter.api.Test;
 import org.skyve.domain.app.AppConstants;
 import org.skyve.domain.app.admin.Notification.Kind;
 import org.skyve.domain.messages.DomainException;
-import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.metadata.customer.Customer;
 import org.skyve.metadata.model.document.Bizlet.DomainValue;
 import org.skyve.metadata.model.document.Document;
@@ -76,24 +72,6 @@ class NotificationTest {
 
 	@Test
 	@SuppressWarnings("static-method")
-	void newInstanceWithNoUserUsesTheCurrentUser() throws Exception {
-		User user = mock(User.class);
-		Notification notification = mock(Notification.class);
-		Document document = mockDocument(user);
-		when(document.newInstance(user)).thenReturn(notification);
-		AbstractPersistence persistence = mock(AbstractPersistence.class, withSettings().defaultAnswer(CALLS_REAL_METHODS));
-		persistence.setUser(user);
-		persistence.setForThread();
-		try {
-			assertSame(notification, Notification.newInstance());
-		}
-		finally {
-			clearThreadPersistence();
-		}
-	}
-
-	@Test
-	@SuppressWarnings("static-method")
 	void newInstanceWrapsAFailureInADomainException() throws Exception {
 		User user = mock(User.class);
 		Document document = mockDocument(user);
@@ -116,12 +94,5 @@ class NotificationTest {
 		when(customer.getModule(AppConstants.ADMIN_MODULE_NAME)).thenReturn(module);
 		when(module.getDocument(customer, AppConstants.NOTIFICATION_DOCUMENT_NAME)).thenReturn(result);
 		return result;
-	}
-
-	@SuppressWarnings({"unchecked", "java:S3011"}) // Test cleanup must access the framework-owned thread-local
-	static void clearThreadPersistence() throws ReflectiveOperationException {
-		Field field = AbstractPersistence.class.getDeclaredField("threadLocalPersistence");
-		field.setAccessible(true);
-		((ThreadLocal<AbstractPersistence>) field.get(null)).remove();
 	}
 }

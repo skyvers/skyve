@@ -3,7 +3,6 @@ package org.skyve.domain.app.admin;
 import java.util.List;
 import java.util.stream.Stream;
 
-import org.skyve.CORE;
 import org.skyve.domain.PersistentBean;
 import org.skyve.domain.app.AppConstants;
 import org.skyve.domain.messages.DomainException;
@@ -150,20 +149,13 @@ public interface Notification extends PersistentBean {
 	}
 
 	/**
-	 * Creates a new notification using the current user context.
+	 * Creates a new notification for its recipient.
 	 *
-	 * @return a new notification
-	 */
-	public static @Nonnull Notification newInstance() {
-		return newInstance(CORE.getUser());
-	}
-
-	/**
-	 * Creates a new notification for the supplied user context.
+	 * <p>Pass the user the notification is for, not the user who causes it: the new bean takes the
+	 * supplied user's customer, {@code bizUserId} and {@code bizDataGroupId}, so that the recipient's
+	 * data-group-scoped queries find it. Set {@link #setRecipientUserId(String)} to the same user's id.
 	 *
-	 * <p>The new bean takes the supplied user's {@code bizUserId} and {@code bizDataGroupId}.
-	 *
-	 * @param user the user context used to resolve customer/module/document metadata
+	 * @param user the recipient, whose customer also resolves the document
 	 * @return a new notification
 	 * @throws DomainException when metadata lookup or instantiation fails
 	 */
@@ -182,6 +174,10 @@ public interface Notification extends PersistentBean {
 
 	/**
 	 * Returns the id of the user the notification is for.
+	 *
+	 * <p>This is the authoritative owner of the notification: it always equals the bean's
+	 * {@code bizUserId}, and queries filter on it because it is indexed, which {@code bizUserId}
+	 * cannot be from metadata.
 	 *
 	 * @return the recipient's user id
 	 */
@@ -265,79 +261,79 @@ public interface Notification extends PersistentBean {
 	@Nullable Timestamp getReadTime();
 
 	/**
-	 * Sets the id of the user the notification is for.
+	 * Sets the id of the user the notification is for; always the bean's {@code bizUserId}.
 	 *
-	 * @param recipientUserId the recipient's user id
+	 * @param recipientUserId the recipient's user id (a bizId, at most 36 characters); required
 	 */
 	void setRecipientUserId(@Nullable String recipientUserId);
 
 	/**
 	 * Sets what the notification is about.
 	 *
-	 * @param kind the kind
+	 * @param kind the kind; required
 	 */
 	void setKind(@Nullable Kind kind);
 
 	/**
 	 * Sets the notification's title.
 	 *
-	 * @param title the title
+	 * @param title the title, at most 200 characters (longer fails validation on save); required
 	 */
 	void setTitle(@Nullable String title);
 
 	/**
 	 * Sets the notification's short text.
 	 *
-	 * @param text the text, or {@code null} for none
+	 * @param text the text, at most 500 characters (longer fails validation on save), or {@code null} for none
 	 */
 	void setText(@Nullable String text);
 
 	/**
 	 * Sets the module name of the record the notification links to.
 	 *
-	 * @param linkModuleName the module name
+	 * @param linkModuleName the module name, at most 128 characters
 	 */
 	void setLinkModuleName(@Nullable String linkModuleName);
 
 	/**
 	 * Sets the document name of the record the notification links to.
 	 *
-	 * @param linkDocumentName the document name
+	 * @param linkDocumentName the document name, at most 128 characters
 	 */
 	void setLinkDocumentName(@Nullable String linkDocumentName);
 
 	/**
 	 * Sets the bizId of the record the notification links to.
 	 *
-	 * @param linkBizId the bizId
+	 * @param linkBizId the bizId, at most 36 characters
 	 */
 	void setLinkBizId(@Nullable String linkBizId);
 
 	/**
 	 * Sets the id of the message thread the notification links to.
 	 *
-	 * @param linkThreadId the thread id
+	 * @param linkThreadId the thread id, at most 36 characters
 	 */
 	void setLinkThreadId(@Nullable String linkThreadId);
 
 	/**
 	 * Sets the id of the user who caused the notification.
 	 *
-	 * @param fromUserId the user id
+	 * @param fromUserId the user id, at most 36 characters
 	 */
 	void setFromUserId(@Nullable String fromUserId);
 
 	/**
 	 * Sets the name of who or what caused the notification.
 	 *
-	 * @param fromName the name
+	 * @param fromName the name, at most 200 characters (longer fails validation on save)
 	 */
 	void setFromName(@Nullable String fromName);
 
 	/**
 	 * Sets when the notification was created.
 	 *
-	 * @param createdTime the creation time
+	 * @param createdTime the creation time; required (a new bean defaults it to now)
 	 */
 	void setCreatedTime(@Nullable Timestamp createdTime);
 

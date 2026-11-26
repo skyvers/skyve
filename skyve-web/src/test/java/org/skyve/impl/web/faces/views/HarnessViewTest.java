@@ -91,20 +91,38 @@ class HarnessViewTest {
 
 	@Test
 	@SuppressWarnings("boxing")
-	void canUseCockpitFollowsTheSessionUser() {
+	void canUseCockpitFollowsTheSessionUserAndNeverTheCustomersPublicUser() {
+		ProvidedRepository originalRepository = ProvidedRepositoryFactory.get();
+		ProvidedRepository repository = mock(ProvidedRepository.class);
+		when(repository.retrievePublicUserName("demo")).thenReturn("guest");
 		Map<String, Object> sessionMap = new HashMap<>();
 		installContext(sessionMap, new HashMap<>());
 		HarnessView view = new HarnessView() {
 			private static final long serialVersionUID = 1L;
 		};
-		assertFalse(view.isCanUseCockpit(), "no session user");
+		ProvidedRepositoryFactory.set(repository);
+		try {
+			assertFalse(view.isCanUseCockpit(), "no session user");
 
-		User user = mock(User.class);
-		sessionMap.put(WebContext.USER_SESSION_ATTRIBUTE_NAME, user);
-		assertFalse(view.isCanUseCockpit(), "user without a cockpit role");
+			User user = mock(User.class);
+			when(user.getCustomerName()).thenReturn("demo");
+			when(user.getName()).thenReturn("admin");
+			sessionMap.put(WebContext.USER_SESSION_ATTRIBUTE_NAME, user);
+			assertFalse(view.isCanUseCockpit(), "user without a cockpit role");
 
-		when(user.canUseCockpit()).thenReturn(true);
-		assertTrue(view.isCanUseCockpit(), "user with a cockpit role");
+			when(user.canUseCockpit()).thenReturn(true);
+			assertTrue(view.isCanUseCockpit(), "user with a cockpit role");
+
+			User publicUser = mock(User.class);
+			when(publicUser.getCustomerName()).thenReturn("demo");
+			when(publicUser.getName()).thenReturn("guest");
+			when(publicUser.canUseCockpit()).thenReturn(true);
+			sessionMap.put(WebContext.USER_SESSION_ATTRIBUTE_NAME, publicUser);
+			assertFalse(view.isCanUseCockpit(), "the public user, though it holds a cockpit role");
+		}
+		finally {
+			ProvidedRepositoryFactory.set(originalRepository);
+		}
 	}
 
 	private static void installContext(Map<String, Object> sessionMap, Map<String, Object> requestMap) {

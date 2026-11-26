@@ -16,7 +16,7 @@
 	<pluralAlias>Notifications</pluralAlias>
 	<audited>false</audited>
 	<iconStyleClass>fa-solid fa-bell</iconStyleClass>
-	<bizKey expression="{title}" />
+	<bizKey expression="{title}" sensitivity="personal" />
 	<implements>
 		<interface>org.skyve.domain.app.admin.Notification</interface>
 	</implements>
@@ -29,11 +29,11 @@
 		<enum name="kind" required="true" implementingEnumClassName="org.skyve.domain.app.admin.Notification$Kind">
 			<displayName>admin.notification.kind.displayName</displayName>
 		</enum>
-		<text name="title" required="true">
+		<text name="title" required="true" sensitivity="personal">
 			<displayName>admin.notification.title.displayName</displayName>
 			<length>200</length>
 		</text>
-		<text name="text">
+		<text name="text" sensitivity="personal">
 			<displayName>admin.notification.text.displayName</displayName>
 			<length>500</length>
 		</text>

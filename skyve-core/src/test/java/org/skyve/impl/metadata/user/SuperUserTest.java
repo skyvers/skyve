@@ -12,6 +12,7 @@ import static org.mockito.Mockito.when;
 
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 
 import org.junit.jupiter.api.Test;
@@ -114,6 +115,14 @@ class SuperUserTest {
 	void canUseCockpitAlwaysReturnsFalse() {
 		SuperUser user = new SuperUser();
 		assertFalse(user.canUseCockpit());
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void canUseCockpitIsFalseEvenWhenTheSuperUserHoldsACockpitRole() {
+		// the same customer and role give an ordinary user the cockpit
+		assertTrue(UserImplTest.canUseCockpit(new UserImpl(), Set.of("admin.BasicUser"), "BasicUser"));
+		assertFalse(UserImplTest.canUseCockpit(new SuperUser(), Set.of("admin.BasicUser"), "BasicUser"));
 	}
 
 	@Test

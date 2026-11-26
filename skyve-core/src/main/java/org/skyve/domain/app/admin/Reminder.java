@@ -1,6 +1,5 @@
 package org.skyve.domain.app.admin;
 
-import org.skyve.CORE;
 import org.skyve.domain.PersistentBean;
 import org.skyve.domain.app.AppConstants;
 import org.skyve.domain.messages.DomainException;
@@ -20,20 +19,13 @@ import jakarta.annotation.Nullable;
  */
 public interface Reminder extends PersistentBean {
 	/**
-	 * Creates a new reminder using the current user context.
+	 * Creates a new reminder for the user to remind.
 	 *
-	 * @return a new reminder
-	 */
-	public static @Nonnull Reminder newInstance() {
-		return newInstance(CORE.getUser());
-	}
-
-	/**
-	 * Creates a new reminder for the supplied user context.
+	 * <p>Pass the user the reminder is for, not the user who makes it: the new bean takes the
+	 * supplied user's customer, {@code bizUserId} and {@code bizDataGroupId}, so that the user's
+	 * data-group-scoped queries find it. Set {@link #setOwnerUserId(String)} to the same user's id.
 	 *
-	 * <p>The new bean takes the supplied user's {@code bizUserId} and {@code bizDataGroupId}.
-	 *
-	 * @param user the user context used to resolve customer/module/document metadata
+	 * @param user the user to remind, whose customer also resolves the document
 	 * @return a new reminder
 	 * @throws DomainException when metadata lookup or instantiation fails
 	 */
@@ -52,6 +44,10 @@ public interface Reminder extends PersistentBean {
 
 	/**
 	 * Returns the id of the user to remind, whose reminder it is.
+	 *
+	 * <p>This is the authoritative owner of the reminder: it always equals the bean's
+	 * {@code bizUserId}, and queries filter on it because it is indexed, which {@code bizUserId}
+	 * cannot be from metadata.
 	 *
 	 * @return the user id
 	 */
@@ -107,51 +103,51 @@ public interface Reminder extends PersistentBean {
 	@Nullable Timestamp getFiredTime();
 
 	/**
-	 * Sets the id of the user to remind, whose reminder it is.
+	 * Sets the id of the user to remind, whose reminder it is; always the bean's {@code bizUserId}.
 	 *
-	 * @param ownerUserId the user id
+	 * @param ownerUserId the user id (a bizId, at most 36 characters); required
 	 */
 	void setOwnerUserId(@Nullable String ownerUserId);
 
 	/**
 	 * Sets when the reminder is due.
 	 *
-	 * @param dueTime the due time
+	 * @param dueTime the due time; required
 	 */
 	void setDueTime(@Nullable Timestamp dueTime);
 
 	/**
 	 * Sets what to remind the user of.
 	 *
-	 * @param text the text
+	 * @param text the text, at most 500 characters (longer fails validation on save); required
 	 */
 	void setText(@Nullable String text);
 
 	/**
 	 * Sets the module name of the record the reminder is about.
 	 *
-	 * @param aboutModuleName the module name
+	 * @param aboutModuleName the module name, at most 128 characters
 	 */
 	void setAboutModuleName(@Nullable String aboutModuleName);
 
 	/**
 	 * Sets the document name of the record the reminder is about.
 	 *
-	 * @param aboutDocumentName the document name
+	 * @param aboutDocumentName the document name, at most 128 characters
 	 */
 	void setAboutDocumentName(@Nullable String aboutDocumentName);
 
 	/**
 	 * Sets the bizId of the record the reminder is about.
 	 *
-	 * @param aboutBizId the bizId
+	 * @param aboutBizId the bizId, at most 36 characters
 	 */
 	void setAboutBizId(@Nullable String aboutBizId);
 
 	/**
 	 * Sets the bizKey of the record the reminder is about.
 	 *
-	 * @param aboutBizKey the bizKey
+	 * @param aboutBizKey the bizKey, at most 1024 characters (longer fails validation on save)
 	 */
 	void setAboutBizKey(@Nullable String aboutBizKey);
 

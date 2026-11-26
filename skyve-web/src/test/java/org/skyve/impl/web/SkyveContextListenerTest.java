@@ -707,18 +707,37 @@ class SkyveContextListenerTest {
 
 	@Test
 	@SuppressWarnings("static-method")
-	void testConfigureCockpitSettingsRejectsARetentionOfLessThanOneDay() {
+	void testConfigureCockpitSettingsAcceptsARetentionOfOneDay() throws Exception {
 		int originalRetentionDays = UtilImpl.COCKPIT_NOTIFICATION_RETENTION_DAYS;
 		try {
 			Map<String, Object> properties = new HashMap<>();
-			properties.put("cockpit", Map.of("notificationRetentionDays", Integer.valueOf(0)));
+			properties.put("cockpit", Map.of("notificationRetentionDays", Integer.valueOf(1)));
 
-			InvocationTargetException thrown = assertThrows(InvocationTargetException.class,
-					() -> invokePrivateStatic("configureCockpitSettings", new Class<?>[] {Map.class}, properties));
+			invokePrivateStatic("configureCockpitSettings", new Class<?>[] {Map.class}, properties);
 
-			assertThat(thrown.getCause(), instanceOf(IllegalStateException.class));
-			assertEquals("cockpit.notificationRetentionDays must be greater than 0", thrown.getCause().getMessage());
-			assertEquals(originalRetentionDays, UtilImpl.COCKPIT_NOTIFICATION_RETENTION_DAYS);
+			assertEquals(1, UtilImpl.COCKPIT_NOTIFICATION_RETENTION_DAYS);
+		}
+		finally {
+			UtilImpl.COCKPIT_NOTIFICATION_RETENTION_DAYS = originalRetentionDays;
+		}
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void testConfigureCockpitSettingsRejectsARetentionOfLessThanOneDay() {
+		int originalRetentionDays = UtilImpl.COCKPIT_NOTIFICATION_RETENTION_DAYS;
+		try {
+			for (int days : new int[] {0, -5}) {
+				Map<String, Object> properties = new HashMap<>();
+				properties.put("cockpit", Map.of("notificationRetentionDays", Integer.valueOf(days)));
+
+				InvocationTargetException thrown = assertThrows(InvocationTargetException.class,
+						() -> invokePrivateStatic("configureCockpitSettings", new Class<?>[] {Map.class}, properties));
+
+				assertThat(thrown.getCause(), instanceOf(IllegalStateException.class));
+				assertEquals("cockpit.notificationRetentionDays must be greater than 0", thrown.getCause().getMessage(), String.valueOf(days));
+				assertEquals(originalRetentionDays, UtilImpl.COCKPIT_NOTIFICATION_RETENTION_DAYS, String.valueOf(days));
+			}
 		}
 		finally {
 			UtilImpl.COCKPIT_NOTIFICATION_RETENTION_DAYS = originalRetentionDays;

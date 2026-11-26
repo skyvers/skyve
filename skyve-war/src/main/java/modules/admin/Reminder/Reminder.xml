@@ -16,7 +16,7 @@
 	<pluralAlias>Reminders</pluralAlias>
 	<audited>false</audited>
 	<iconStyleClass>fa-solid fa-clock</iconStyleClass>
-	<bizKey expression="{text}" />
+	<bizKey expression="{text}" sensitivity="personal" />
 	<implements>
 		<interface>org.skyve.domain.app.admin.Reminder</interface>
 	</implements>
@@ -29,7 +29,7 @@
 		<timestamp name="dueTime" required="true">
 			<displayName>admin.reminder.dueTime.displayName</displayName>
 		</timestamp>
-		<text name="text" required="true">
+		<text name="text" required="true" sensitivity="personal">
 			<displayName>admin.reminder.text.displayName</displayName>
 			<length>500</length>
 		</text>
@@ -45,7 +45,7 @@
 		<id name="aboutBizId">
 			<displayName>admin.reminder.aboutBizId.displayName</displayName>
 		</id>
-		<text name="aboutBizKey">
+		<text name="aboutBizKey" sensitivity="personal">
 			<displayName>admin.reminder.aboutBizKey.displayName</displayName>
 			<description>admin.reminder.aboutBizKey.description</description>
 			<length>1024</length>
