@@ -28,8 +28,6 @@ export const activity = reactive({
 let sequence = 0;
 /** The sequence number when the error shown was set. */
 let failedAt = 0;
-/** Whether the error shown came from the user's own action (kept until they dismiss it or act again). */
-let userError = false;
 
 /**
  * The message for a failure: a ServerError's own; for anything else (the panel's own failure, such as an answer of the
@@ -43,31 +41,51 @@ function messageOf(error) {
 	return t('cockpit.error.unexpected');
 }
 
+/** Whether the message shown is a user action's, which nothing in the background may clear or replace. */
+function userErrorShown() {
+	return (state.error !== null) && state.errorByUser;
+}
+
 /**
- * Runs one operation against the server and shows its failure. Resolves true on success.
- * - An action of the user's (byUser: mark read, mark all read, Show more, save or delete a reminder) clears the message
- *   shown as it starts, and its own failure stays until the user dismisses it or acts again: no background fetch
- *   clears it.
- * - A background fetch (counts and lists, driven by mount, opening and pushes) that succeeds clears a background
- *   failure from before it began (a stale one, such as from a moment the network was down), but not one from an
- *   operation that failed while it ran (counts and lists are fetched together, and one may fail alone).
+ * Runs one of the user's actions against the server and shows its failure, by the rule at state.error: it clears the
+ * message shown as it starts, and its own failure stays until the user dismisses it or acts again.
+ * Resolves true on success.
  */
-async function attempt(operation, byUser = false) {
-	if (byUser) {
-		state.error = null;
+async function attemptByUser(operation) {
+	state.error = null;
+	try {
+		await operation();
+		return true;
 	}
+	catch (error) {
+		failedAt = ++sequence;
+		state.error = messageOf(error);
+		state.errorByUser = true;
+		return false;
+	}
+}
+
+/**
+ * Runs a background fetch against the server, by the rule at state.error: its success clears a background failure
+ * from before it began (not one from a fetch that failed while it ran: counts and lists are fetched together and one
+ * may fail alone), and its failure is shown unless a user action's message is. Resolves true on success.
+ */
+async function attemptInBackground(operation) {
 	const started = ++sequence;
 	try {
 		await operation();
-		if (!byUser && !userError && (failedAt < started)) {
+		if (!userErrorShown() && (failedAt < started)) {
 			state.error = null;
 		}
 		return true;
 	}
 	catch (error) {
-		failedAt = ++sequence;
-		userError = byUser;
-		state.error = messageOf(error);
+		const message = messageOf(error);
+		if (!userErrorShown()) {
+			failedAt = ++sequence;
+			state.error = message;
+			state.errorByUser = false;
+		}
 		return false;
 	}
 }
@@ -114,7 +132,7 @@ function refresh(enqueue, task) {
  * Fetches the unread counts for the badge and the tabs, on a queue of its own with the same once-more rule as the
  * Activity tab's refresh.
  */
-export const refreshCounts = refresh(serial(), () => attempt(async () => {
+export const refreshCounts = refresh(serial(), () => attemptInBackground(async () => {
 	const counts = await call('counts');
 	if (!counts) {
 		throw new TypeError('GET cockpit/counts: no body');
@@ -131,7 +149,7 @@ const activityQueue = serial();
  */
 export const refreshActivity = refresh(activityQueue, async () => {
 	activity.loading = !activity.loaded;
-	await attempt(async () => {
+	await attemptInBackground(async () => {
 		const [page, reminders] = await Promise.all([call(`notifications?limit=${PAGE}`), call('reminders')]);
 		activity.notifications = items('notifications', page);
 		activity.more = Boolean(page.more);
@@ -154,12 +172,12 @@ export function loadMore() {
 	return activityQueue(async () => {
 		const oldest = activity.notifications.at(-1);
 		if (oldest) {
-			await attempt(async () => {
+			await attemptByUser(async () => {
 				const page = await call(`notifications?before=${encodeURIComponent(oldest.created)}&limit=${PAGE}`);
 				const shown = new Set(activity.notifications.map((n) => n.id));
 				activity.notifications.push(...items('notifications', page).filter((n) => !shown.has(n.id)));
 				activity.more = Boolean(page.more);
-			}, true);
+			});
 		}
 		activity.loadingMore = false;
 	});
@@ -170,7 +188,7 @@ export function loadMore() {
  * marks the row read here, and fetches the counts. Resolves true when the server did.
  */
 export async function markRead(notification) {
-	const done = await attempt(() => call(`notifications/${encodeURIComponent(notification.id)}/read`, {}, true), true);
+	const done = await attemptByUser(() => call(`notifications/${encodeURIComponent(notification.id)}/read`, {}, true));
 	if (done) {
 		notification.read ??= new Date().toISOString();
 		refreshCounts();
@@ -182,7 +200,7 @@ export async function markRead(notification) {
  * Marks all the user's notifications read, here and on the server, and fetches the counts.
  */
 export async function markAllRead() {
-	if (await attempt(() => call('notifications/read', {}), true)) {
+	if (await attemptByUser(() => call('notifications/read', {}))) {
 		const now = new Date().toISOString();
 		for (const notification of activity.notifications) {
 			notification.read ??= now;
@@ -197,16 +215,16 @@ export async function markAllRead() {
  * second reminder), and the list is fetched again on the next open or changed().
  */
 export async function saveReminder(reminder) {
-	const saved = await attempt(() => call('reminders', reminder), true);
+	const saved = await attemptByUser(() => call('reminders', reminder));
 	if (saved) {
-		await attempt(async () => {
+		await attemptByUser(async () => {
 			try {
 				activity.reminders = items('reminders', await call('reminders'));
 			}
 			catch (error) {
 				throw new ServerError(t('cockpit.reminders.savedUnlisted', messageOf(error)));
 			}
-		}, true);
+		});
 	}
 	return saved;
 }
@@ -215,7 +233,7 @@ export async function saveReminder(reminder) {
  * Deletes a reminder. Resolves true when the server did.
  */
 export async function deleteReminder(reminder) {
-	const deleted = await attempt(() => call(`reminders/${encodeURIComponent(reminder.id)}/delete`, {}), true);
+	const deleted = await attemptByUser(() => call(`reminders/${encodeURIComponent(reminder.id)}/delete`, {}));
 	if (deleted) {
 		activity.reminders = activity.reminders.filter((r) => r.id !== reminder.id);
 	}

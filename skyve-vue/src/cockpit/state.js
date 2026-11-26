@@ -57,11 +57,17 @@ export const state = reactive({
 	/** i18n key to text, from mount(). */
 	strings: {},
 	/**
-	 * The message of the last failed call, or null. A failed user action's message stays until the user dismisses it or
-	 * acts again; a background fetch's clears on a later successful fetch; opening the panel clears either (see
-	 * attempt() in activity.js).
+	 * The message of the last failed call, or null. The rule (the plan's contract), kept by attemptByUser and
+	 * attemptInBackground in activity.js and by openPanel:
+	 * - A failed user action's message (mark read, mark all read, save, delete, Show more) stays until the user
+	 *   dismisses it or takes their next action. Nothing in the background clears or replaces it: not a background
+	 *   fetch's success or failure, nor opening the panel.
+	 * - A failed background fetch's message (counts and lists, from mount, opening and pushes) clears on a later
+	 *   background success that began after the failure, or when the panel opens.
 	 */
-	error: null
+	error: null,
+	/** Whether error came from a user action (see error). */
+	errorByUser: false
 });
 
 /** Whether the panel docks beside the page (a wide window) rather than covering it as a sheet. */

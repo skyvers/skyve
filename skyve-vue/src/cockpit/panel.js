@@ -26,8 +26,6 @@ function onShortcut(event) {
 	}
 }
 
-
-
 /**
  * Mounts the panel into the element the host placed for it, and fetches the counts. On the first mount it also
  * restores the open state from the last page (see restoreOpen) and starts listening for the shortcut and for the

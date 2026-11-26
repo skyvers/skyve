@@ -27,9 +27,11 @@ export function focusPanel() {
 export function openPanel(focus) {
 	if (!state.open) {
 		opener = focus ? document.activeElement : null;
-		// a message left by a background fetch while closed is stale by now; the Activity tab's own fetch on opening
-		// reports anything still wrong
-		state.error = null;
+		// a background fetch's message is stale by now (the next fetch reports anything still wrong); a user action's
+		// stays (the rule at state.error)
+		if (!state.errorByUser) {
+			state.error = null;
+		}
 		setOpen(true);
 	}
 	if (focus) {
