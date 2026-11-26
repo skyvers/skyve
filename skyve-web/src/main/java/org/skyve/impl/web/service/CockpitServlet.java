@@ -21,6 +21,7 @@ import org.skyve.domain.messages.Message;
 import org.skyve.domain.messages.SessionEndedException;
 import org.skyve.domain.messages.ValidationException;
 import org.skyve.domain.types.Timestamp;
+import org.skyve.impl.cache.StateUtil;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.web.WebErrorUtil;
@@ -37,6 +38,7 @@ import jakarta.annotation.Nullable;
 import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import jakarta.servlet.http.HttpSession;
 
 /**
  * The cockpit panel's server: counts, notifications and reminders as JSON, at {@code /cockpit/*}.
@@ -46,7 +48,8 @@ import jakarta.servlet.http.HttpServletResponse;
  * {@code POST notifications/read}, {@code POST notifications/{id}/read}, {@code POST notifications/{id}/remind},
  * {@code POST reminders} and {@code POST reminders/{id}/delete}. Every answer is JSON; a failure is
  * {@code {"error": "..."}} with a 4xx or 5xx status, and its text is for the user, never an exception's message.
- * Only {@code GET} and {@code POST} are answered, and a {@code POST} must send {@code application/json}.
+ * Only {@code GET} and {@code POST} are answered, and a {@code POST} must send the session's CSRF token in its
+ * {@code X-CSRF-TOKEN} header and {@code application/json}.
  *
  * <p>Each request is refused (403) unless it has a principal, its user can use the cockpit and is not the customer's
  * public user. Without a principal, the user would be the session's, which is the public user after any public page.
@@ -65,6 +68,8 @@ public class CockpitServlet extends HttpServlet {
 	private static final String GET = "GET";
 	private static final String POST = "POST";
 	private static final String JSON_CONTENT_TYPE = "application/json";
+	/** The header that carries the session's CSRF token, in every response and back in every {@code POST}. */
+	private static final String CSRF_TOKEN_HEADER = "X-CSRF-TOKEN";
 	private static final String NOTIFICATIONS = "notifications";
 	private static final String REMINDERS = "reminders";
 	private static final String READ = "read";
@@ -81,6 +86,7 @@ public class CockpitServlet extends HttpServlet {
 	private static final String REFUSED = "You cannot use the cockpit.";
 	private static final String NO_SUCH_CALL = "There is no such cockpit call.";
 	private static final String NOT_JSON = "The cockpit takes JSON.";
+	private static final String CSRF_REFUSED = "The page is out of date. Reload it and try again.";
 	private static final String NO_SUCH_NOTIFICATION = "That notification no longer exists.";
 	private static final String NO_SUCH_REMINDER = "That reminder no longer exists.";
 	private static final String BAD_PAGE = "The page asked for is not valid.";
@@ -133,6 +139,11 @@ public class CockpitServlet extends HttpServlet {
 	/**
 	 * Answers a {@code GET} or {@code POST}; any other method answers 405.
 	 *
+	 * <p>A {@code POST} is refused (403) before anything else unless its {@code X-CSRF-TOKEN} header is the session's
+	 * per-session CSRF token ({@link StateUtil#checkSessionToken(HttpSession, String)}); the user is not signed out.
+	 * Every response to a request with a session carries that token in its {@code X-CSRF-TOKEN} header, issuing it
+	 * the first time, for the panel to send back.
+	 *
 	 * @param request	The request.
 	 * @param response	The response.
 	 * @throws IOException	when the answer cannot be written.
@@ -143,13 +154,26 @@ public class CockpitServlet extends HttpServlet {
 							@SuppressWarnings("null") @Nonnull HttpServletResponse response)
 	throws IOException {
 		String method = request.getMethod();
-		if (GET.equals(method) || POST.equals(method)) {
-			write(response, process(request, POST.equals(method)));
+		boolean post = POST.equals(method);
+		Answer answer;
+		if (post && (! StateUtil.checkSessionToken(request.getSession(false), request.getHeader(CSRF_TOKEN_HEADER)))) {
+			// before anything else; the user stays signed in, and no session id is logged
+			LOGGER.warn("Cockpit POST refused: its CSRF token was missing or not its session's");
+			answer = Answer.error(HttpServletResponse.SC_FORBIDDEN, CSRF_REFUSED);
+		}
+		else if (post || GET.equals(method)) {
+			answer = process(request, post);
 		}
 		else {
 			response.setHeader("Allow", GET + ", " + POST);
-			write(response, Answer.error(HttpServletResponse.SC_METHOD_NOT_ALLOWED, NO_SUCH_CALL));
+			answer = Answer.error(HttpServletResponse.SC_METHOD_NOT_ALLOWED, NO_SUCH_CALL);
 		}
+		// after the request, as signing in from the principal can make the session
+		HttpSession session = request.getSession(false);
+		if (session != null) {
+			response.setHeader(CSRF_TOKEN_HEADER, StateUtil.getSessionToken(session));
+		}
+		write(response, answer);
 	}
 
 	/**
@@ -239,7 +263,6 @@ public class CockpitServlet extends HttpServlet {
 		if (! isJson(request)) {
 			return Answer.error(HttpServletResponse.SC_UNSUPPORTED_MEDIA_TYPE, NOT_JSON);
 		}
-		checkCsrfToken(request);
 		return answerPost(request, cockpit, user, path);
 	}
 
@@ -467,20 +490,6 @@ public class CockpitServlet extends HttpServlet {
 			}
 		}
 		return null;
-	}
-
-	/**
-	 * Checks the request's CSRF token, which every {@code POST} goes through.
-	 *
-	 * <p>Does nothing yet. Skyve's per-session CSRF token, which the cockpit will check here, is being built as
-	 * separate work (plan decision 46); until it is merged, the cockpit's {@code POST}s go unchecked, in development
-	 * only. Wiring the real check in is this one method: answer 403 with the {@code error} shape when it fails.
-	 *
-	 * @param request	The request, whose token header the check will read.
-	 */
-	@SuppressWarnings("java:S1172") // the request is what the per-session CSRF check will read
-	private static void checkCsrfToken(@Nonnull HttpServletRequest request) {
-		// Nothing yet: see the Javadoc
 	}
 
 	/**

@@ -226,6 +226,66 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 		assertBadRequest(new Request("GET", "/counts").as(alice).send(), "First problem. Second problem.");
 	}
 
+	@Test
+	void aPostWithoutTheSessionsCsrfTokenIsRefusedForEveryPostCallAndChangesNothing() throws Exception {
+		Notification notification = commit(notification(alice, Kind.reminder, "Unread", minutesAgo(5), null));
+		Reminder reminder = commit(reminder(alice, "Kept", minutesAgo(-60)));
+		Receiver receiver = receiver(alice);
+
+		for (Call call : everyCall(notification.getBizId(), reminder.getBizId())) {
+			if ("POST".equals(call.method)) {
+				for (String header : new String[] {null, "wrong", ""}) {
+					Answer answer = new Request(call.method, call.path).as(alice).json(call.body).token(header).send();
+					assertEquals(403, answer.status, call + " with " + header);
+					assertEquals("{\"error\":\"The page is out of date. Reload it and try again.\"}", answer.body, call.toString());
+					assertEquals(answer.sessionToken, answer.headers.get("X-CSRF-TOKEN"), call.toString());
+				}
+			}
+		}
+
+		assertTrue(receiver.messages.isEmpty());
+		assertEquals("{\"activity\":1,\"messages\":0,\"inbox\":0}", new Request("GET", "/counts").as(alice).send().body);
+		assertEquals(List.of(reminder.getBizId()), ids(items(new Request("GET", "/reminders").as(alice).send())));
+		assertEquals("Kept", items(new Request("GET", "/reminders").as(alice).send()).get(0).get("text"));
+	}
+
+	@Test
+	void aPostWithTheSessionsCsrfTokenWorks() throws Exception {
+		Notification notification = commit(notification(alice, Kind.system, "Unread", minutesAgo(5), null));
+
+		Answer answer = new Request("POST", "/notifications/" + notification.getBizId() + "/read").as(alice).json("{}").send();
+
+		assertEquals(200, answer.status, answer.body);
+		assertEquals("{\"activity\":0,\"messages\":0,\"inbox\":0}", new Request("GET", "/counts").as(alice).send().body);
+	}
+
+	@Test
+	void aGetNeedsNoCsrfToken() throws Exception {
+		for (Call call : everyCall("n1", "r1")) {
+			if ("GET".equals(call.method)) {
+				Answer answer = new Request(call.method, call.path).as(alice).token(null).send();
+				assertEquals(200, answer.status, call.toString());
+			}
+		}
+	}
+
+	@Test
+	void everyResponseCarriesTheSessionsCsrfToken() throws Exception {
+		List<Answer> answers = new ArrayList<>();
+		for (Call call : everyCall("n1", "r1")) {
+			answers.add(new Request(call.method, call.path).as(alice).body(call.body).send());
+			answers.add(new Request(call.method, call.path).session(alice).body(call.body).send());
+		}
+		answers.add(new Request("PUT", "/counts").as(alice).send());
+		answers.add(new Request("GET", "/nothing").as(alice).send());
+		answers.add(new Request("POST", "/notifications/read").as(alice).body("{}").contentType("text/plain").send());
+
+		for (Answer answer : answers) {
+			assertNotNull(answer.sessionToken);
+			assertEquals(answer.sessionToken, answer.headers.get("X-CSRF-TOKEN"), answer.status + " " + answer.body);
+		}
+	}
+
 	// ======== the calls ========
 
 	@Test
@@ -727,6 +787,8 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 		private String contentType;
 		private final Map<String, String> headers = new HashMap<>();
 		private String body;
+		/** The session's CSRF token, which the response should carry. */
+		private String sessionToken;
 	}
 
 	/**
@@ -739,6 +801,9 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 		private User user;
 		private boolean principal;
 		private boolean registered = true;
+		/** The X-CSRF-TOKEN header to send: the session's token unless told otherwise. */
+		private boolean sessionsToken = true;
+		private String token;
 		private String contentType;
 		private String body;
 
@@ -764,6 +829,13 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 		/** Leaves the session unregistered for the user, as after the user's password changed. */
 		private Request unregistered() {
 			registered = false;
+			return this;
+		}
+
+		/** Sends this X-CSRF-TOKEN header (null for none) instead of the session's token. */
+		private Request token(String header) {
+			sessionsToken = false;
+			token = header;
 			return this;
 		}
 
@@ -795,7 +867,13 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 		private Answer send() throws IOException {
 			HttpSession session = mock(HttpSession.class);
 			when(session.getId()).thenReturn("cockpit-session-" + UUID.randomUUID());
-			when(session.getAttribute(WebContext.USER_SESSION_ATTRIBUTE_NAME)).thenReturn(user);
+			Map<String, Object> attributes = new HashMap<>();
+			attributes.put(WebContext.USER_SESSION_ATTRIBUTE_NAME, user);
+			when(session.getAttribute(org.mockito.ArgumentMatchers.anyString())).thenAnswer(invocation -> attributes.get(invocation.getArgument(0)));
+			doAnswer(invocation -> attributes.put(invocation.getArgument(0), invocation.getArgument(1)))
+					.when(session).setAttribute(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any());
+			// the panel has the token from an earlier response
+			String sessionToken = StateUtil.getSessionToken(session);
 			if (registered && (user != null)) {
 				StateUtil.addSession(user.getId(), session);
 			}
@@ -809,12 +887,14 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 			String principalName = (principal && (user != null)) ? user.getCustomerName() + '/' + user.getName() : null;
 			when(request.getUserPrincipal()).thenReturn((principalName == null) ? null : (Principal) () -> principalName);
 			when(request.getContentType()).thenReturn(contentType);
+			when(request.getHeader("X-CSRF-TOKEN")).thenReturn(sessionsToken ? sessionToken : token);
 			when(request.getReader()).thenReturn(new BufferedReader(new StringReader((body == null) ? "" : body)));
 			for (Map.Entry<String, String> parameter : parameters.entrySet()) {
 				when(request.getParameter(parameter.getKey())).thenReturn(parameter.getValue());
 			}
 
 			Answer result = new Answer();
+			result.sessionToken = sessionToken;
 			StringWriter sink = new StringWriter();
 			HttpServletResponse response = mock(HttpServletResponse.class);
 			when(response.getWriter()).thenReturn(new PrintWriter(sink, true));
