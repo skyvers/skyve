@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<document name="Notification"
+			xmlns="http://www.skyve.org/xml/document"
+			xsi:schemaLocation="http://www.skyve.org/xml/document ../../../schemas/document.xsd"
+			xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<documentation>
+		<![CDATA[
+			One item in a user's cockpit Activity tab: a mention, a message, an inbox item, a reminder that fell due or a system notice.
+			No role has privileges on this document; users reach their own notifications only through the cockpit's servlet, which reads them by user id.
+			Links (to a record, or to a message thread) are stored as strings, not foreign keys, because a notification is written in a transaction of its own that cannot see the caller's uncommitted rows, and it outlives the record it points at.
+			Read notifications are purged after cockpit.notificationRetentionDays (default 30); they are not archived.
+		]]>
+	</documentation>
+	<persistent name="ADM_Notification" />
+	<singularAlias>Notification</singularAlias>
+	<pluralAlias>Notifications</pluralAlias>
+	<audited>false</audited>
+	<iconStyleClass>fa-solid fa-bell</iconStyleClass>
+	<bizKey expression="{title}" sensitivity="personal" />
+	<implements>
+		<interface>org.skyve.domain.app.admin.Notification</interface>
+	</implements>
+	<attributes>
+		<id name="recipientUserId" required="true">
+			<documentation>The id of the user the notification is for. Indexed for a user's unread count and pages.</documentation>
+			<displayName>admin.notification.recipientUserId.displayName</displayName>
+			<index>database</index>
+		</id>
+		<enum name="kind" required="true" implementingEnumClassName="org.skyve.domain.app.admin.Notification$Kind">
+			<displayName>admin.notification.kind.displayName</displayName>
+		</enum>
+		<text name="title" required="true" sensitivity="personal">
+			<displayName>admin.notification.title.displayName</displayName>
+			<length>200</length>
+		</text>
+		<text name="text" sensitivity="personal">
+			<displayName>admin.notification.text.displayName</displayName>
+			<length>500</length>
+		</text>
+		<text name="linkModuleName">
+			<displayName>admin.notification.linkModuleName.displayName</displayName>
+			<description>admin.notification.linkModuleName.description</description>
+			<length>128</length>
+		</text>
+		<text name="linkDocumentName">
+			<displayName>admin.notification.linkDocumentName.displayName</displayName>
+			<length>128</length>
+		</text>
+		<id name="linkBizId">
+			<displayName>admin.notification.linkBizId.displayName</displayName>
+		</id>
+		<id name="linkThreadId">
+			<displayName>admin.notification.linkThreadId.displayName</displayName>
+			<description>admin.notification.linkThreadId.description</description>
+		</id>
+		<id name="fromUserId">
+			<displayName>admin.notification.fromUserId.displayName</displayName>
+			<description>admin.notification.fromUserId.description</description>
+		</id>
+		<text name="fromName" sensitivity="personal">
+			<displayName>admin.notification.fromName.displayName</displayName>
+			<description>admin.notification.fromName.description</description>
+			<length>200</length>
+		</text>
+		<timestamp name="createdTime" required="true">
+			<displayName>admin.notification.createdTime.displayName</displayName>
+			<defaultValue>{TIMESTAMP}</defaultValue>
+		</timestamp>
+		<timestamp name="readTime">
+			<documentation>When the user read the notification; null while it is unread. Indexed for the purge of notifications read before a date.</documentation>
+			<displayName>admin.notification.readTime.displayName</displayName>
+			<index>database</index>
+		</timestamp>
+	</attributes>
+</document>

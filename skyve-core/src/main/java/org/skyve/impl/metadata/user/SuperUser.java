@@ -190,6 +190,16 @@ public class SuperUser extends UserImpl {
 	}
 
 	/**
+	 * Denies use of the cockpit: the super user runs jobs and has no browser.
+	 *
+	 * @return always {@code false}.
+	 */
+	@Override
+	public boolean canUseCockpit() {
+		return false;
+	}
+
+	/**
 	 * Allows update access to every document type.
 	 *
 	 * @param document the target document metadata.

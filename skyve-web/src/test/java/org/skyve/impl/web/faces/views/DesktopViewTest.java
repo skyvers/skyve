@@ -22,6 +22,7 @@ import static org.mockito.Mockito.when;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.security.Principal;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -494,11 +495,39 @@ class DesktopViewTest {
 	}
 
 	/**
+	 * The menu script tells SmartClient whether the user can use the cockpit, beside whether they can switch mode:
+	 * only a signed-in user with a cockpit role can, and no request with no principal (a public page) can.
+	 */
+	@Test
+	void preRenderWritesTheCockpitFlagBesideCanSwitchMode() {
+		String withoutCockpit = editMenuScript("admin");
+		assertTrue(withoutCockpit.contains("isc.BizUtil.canSwitchMode=false;\nisc.BizUtil.canUseCockpit=false;\n"), withoutCockpit);
+
+		UserImpl user = mockUser();
+		when(Boolean.valueOf(user.canUseCockpit())).thenReturn(Boolean.TRUE);
+		String withCockpit = editMenuScript(user, "admin", true);
+		assertTrue(withCockpit.contains("isc.BizUtil.canUseCockpit=true;\n"), withCockpit);
+
+		// no principal (a public page), though the user holds a cockpit role
+		UserImpl noPrincipalUser = mockUser();
+		when(Boolean.valueOf(noPrincipalUser.canUseCockpit())).thenReturn(Boolean.TRUE);
+		String noPrincipalScript = editMenuScript(noPrincipalUser, "admin", false);
+		assertTrue(noPrincipalScript.contains("isc.BizUtil.canUseCockpit=false;\n"), noPrincipalScript);
+	}
+
+	/**
 	 * Pre-renders an edit of a module "admin" whose menu has an edit item of a document owned by the given module,
 	 * returning the menu script.
 	 */
 	private static String editMenuScript(String owningModuleName) {
-		UserImpl user = mockUser();
+		return editMenuScript(mockUser(), owningModuleName, true);
+	}
+
+	/**
+	 * Pre-renders an edit as {@link #editMenuScript(String)} does, for the given mocked user, in a signed-in request
+	 * (one with a principal) or not.
+	 */
+	private static String editMenuScript(UserImpl user, String owningModuleName, boolean signedIn) {
 		Customer customer = user.getCustomer();
 		Module menuModule = mockModule(customer, "admin");
 		if (! "admin".equals(owningModuleName)) {
@@ -518,7 +547,7 @@ class DesktopViewTest {
 		view.setWebActionParameter(WebAction.e);
 		view.setBizModuleParameter("admin");
 		view.setBizDocumentParameter("Contact");
-		FacesContext facesContext = preRender(view);
+		FacesContext facesContext = preRender(view, signedIn);
 
 		verify(facesContext, never()).addMessage(any(), any());
 		String result = view.getMenuScript();
@@ -616,6 +645,13 @@ class DesktopViewTest {
 	 * Pre-renders the view in a desktop SmartClient request of a Faces context that records any action error.
 	 */
 	private static FacesContext preRender(DesktopView view) {
+		return preRender(view, true);
+	}
+
+	/**
+	 * Pre-renders the view as {@link #preRender(DesktopView)} does, in a signed-in request (one with a principal) or not.
+	 */
+	private static FacesContext preRender(DesktopView view, boolean signedIn) {
 		HttpServletRequest request = mock(HttpServletRequest.class);
 		RequestUxUiSelectionTestUtil.install(request,
 												UserAgentType.desktop,
@@ -623,6 +659,10 @@ class DesktopViewTest {
 												UxUi.newSmartClient(UxUi.DESKTOP_NAME, "casablanca", "saga-blue"));
 		ExternalContext externalContext = mock(ExternalContext.class);
 		when(externalContext.getRequest()).thenReturn(request);
+		if (signedIn) {
+			Principal principal = mock(Principal.class);
+			when(externalContext.getUserPrincipal()).thenReturn(principal);
+		}
 		FacesContext result = mock(FacesContext.class);
 		when(result.getExternalContext()).thenReturn(externalContext);
 		PartialViewContext partialViewContext = mock(PartialViewContext.class);

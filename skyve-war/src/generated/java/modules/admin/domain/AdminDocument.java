@@ -72,6 +72,10 @@ public enum AdminDocument implements ModuleDocument {
 	MODULE_DOCUMENT("ModuleDocument"),
 	/** The "MonitoringDashboard" document. */
 	MONITORING_DASHBOARD("MonitoringDashboard"),
+	/** The "Notification" document. */
+	NOTIFICATION("Notification"),
+	/** The "Reminder" document. */
+	REMINDER("Reminder"),
 	/** The "ReportDataset" document. */
 	REPORT_DATASET("ReportDataset"),
 	/** The "ReportManager" document. */

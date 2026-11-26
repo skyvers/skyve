@@ -431,6 +431,79 @@ public class FluentCustomer {
 	}
 
 	/**
+	 * Adds a cockpit feature role.
+	 *
+	 * @param role feature role wrapper
+	 * @return this builder
+	 */
+	public @Nonnull FluentCustomer addCockpitRole(@Nonnull FluentCustomerFeatureRole role) {
+		customer.getCockpitRoles().add(role.get());
+		return this;
+	}
+
+	/**
+	 * Removes one module-scoped cockpit role.
+	 *
+	 * @param moduleName module name
+	 * @param name role name
+	 * @return this builder
+	 */
+	public @Nonnull FluentCustomer removeCockpitModuleRole(@Nonnull String moduleName, @Nonnull String name) {
+		customer.getCockpitRoles().removeIf(r -> moduleName.equals(r.getModuleName()) && name.equals(r.getName()));
+		return this;
+	}
+
+	/**
+	 * Removes one customer-scoped cockpit role.
+	 *
+	 * @param name role name
+	 * @return this builder
+	 */
+	public @Nonnull FluentCustomer removeCockpitCustomerRole(@Nonnull String name) {
+		customer.getCockpitRoles().removeIf(r -> (r.getModuleName() == null) && name.equals(r.getName()));
+		return this;
+	}
+
+	/**
+	 * Removes all cockpit roles.
+	 *
+	 * @return this builder
+	 */
+	public @Nonnull FluentCustomer clearCockpitRoles() {
+		customer.getCockpitRoles().clear();
+		return this;
+	}
+	
+	/**
+	 * Finds a module-scoped cockpit role.
+	 *
+	 * @param moduleName module name
+	 * @param name role name
+	 * @return matching role wrapper, or {@code null}
+	 */
+	public @Nullable FluentCustomerFeatureRole findCockpitModuleRole(@Nonnull String moduleName, @Nonnull String name) {
+		CustomerFeatureRoleMetaData result = customer.getCockpitRoles().stream().filter(r -> moduleName.equals(r.getModuleName()) && name.equals(r.getName())).findAny().orElse(null);
+		if (result != null) {
+			return new FluentCustomerFeatureRole(result);
+		}
+		return null;
+	}
+
+	/**
+	 * Finds a customer-scoped cockpit role.
+	 *
+	 * @param name role name
+	 * @return matching role wrapper, or {@code null}
+	 */
+	public @Nullable FluentCustomerFeatureRole findCockpitCustomerRole(@Nonnull String name) {
+		CustomerFeatureRoleMetaData result = customer.getCockpitRoles().stream().filter(r -> (r.getModuleName() == null) && name.equals(r.getName())).findAny().orElse(null);
+		if (result != null) {
+			return new FluentCustomerFeatureRole(result);
+		}
+		return null;
+	}
+
+	/**
 	 * Adds an interceptor class by fully qualified class name.
 	 *
 	 * @param fullyQualifiedClassName interceptor class name

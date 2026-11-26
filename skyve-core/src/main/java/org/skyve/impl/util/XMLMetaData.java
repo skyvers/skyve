@@ -1426,6 +1426,7 @@ public class XMLMetaData {
 				removeEmptyChildElements(node, new String[] { "textSearchRoles",
 																"flagRoles",
 																"switchModeRoles",
+																"cockpitRoles",
 																"interceptors",
 																"observers" });
 			}
