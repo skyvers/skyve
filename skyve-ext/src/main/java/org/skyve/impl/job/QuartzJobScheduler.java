@@ -32,6 +32,7 @@ import org.skyve.domain.messages.DomainException;
 import org.skyve.domain.messages.Message;
 import org.skyve.domain.messages.ValidationException;
 import org.skyve.impl.archive.job.ArchiveJob;
+import org.skyve.impl.cockpit.CockpitJob;
 import org.skyve.impl.backup.RestoreJob;
 import org.skyve.impl.bind.BindUtil;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
@@ -66,6 +67,8 @@ import jakarta.annotation.Nullable;
 public class QuartzJobScheduler implements JobScheduler {
 	private static final String REPORT_JOB_CLASS_NAME = "modules.admin.ReportTemplate.jobs.ReportJob";
 	private static final String INTERNAL_JOB_GROUP_NAME = "INTERNAL";
+	/** Runs the cockpit's job at the start of every minute. */
+	private static final String COCKPIT_JOB_CRON = "0 * * * * ?";
 	private static final Logger LOGGER = SkyveLoggerFactory.getLogger(QuartzJobScheduler.class);
 
 	// The quartz job scheduler singleton
@@ -227,6 +230,8 @@ public class QuartzJobScheduler implements JobScheduler {
 
 		scheduleArchiveJob();
 
+		scheduleCockpitJob();
+
 		// Do expired state eviction as schedule in the CRON expression in the application properties file
 		// starting in 5 minutes time to ensure the system has settled down
 		if (UtilImpl.STATE_EVICT_CRON != null) {
@@ -294,6 +299,40 @@ public class QuartzJobScheduler implements JobScheduler {
                   .log("Could not schedule archive job");
         }
     }
+
+	/**
+	 * Schedules the cockpit's job to run every minute, if this Skyve instance schedules jobs and any customer has
+	 * cockpit roles. The job fires due reminders and purges old notifications and fired reminders.
+	 */
+	private static void scheduleCockpitJob() {
+		if (! UtilImpl.JOB_SCHEDULER) {
+			LOGGER.info("Cockpit Job was not scheduled because this instance does not schedule jobs (jobScheduler is false).");
+			return;
+		}
+		if (CockpitJob.getCockpitCustomerNames().isEmpty()) {
+			LOGGER.info("Cockpit Job was not scheduled because no customer has cockpit roles.");
+			return;
+		}
+
+		JobDetail detail = JobBuilder.newJob(CockpitJob.class)
+										.withIdentity("Cockpit Job", INTERNAL_JOB_GROUP_NAME)
+										.storeDurably()
+										.build();
+		Trigger trigger = TriggerBuilder.newTrigger()
+										.forJob(detail)
+										.withIdentity("Cockpit Job Trigger", INTERNAL_JOB_GROUP_NAME)
+										// Pausing the internal group will not fire any missed executions
+										.withSchedule(CronScheduleBuilder.cronSchedule(COCKPIT_JOB_CRON).withMisfireHandlingInstructionDoNothing())
+										.startNow()
+										.build();
+		try {
+			JOB_SCHEDULER.scheduleJob(detail, trigger);
+			LOGGER.info("Cockpit Job [cron={}] scheduled for {}", COCKPIT_JOB_CRON, trigger.getNextFireTime());
+		}
+		catch (SchedulerException e) {
+			LOGGER.error("Cockpit Job was not scheduled because - {}", e.getLocalizedMessage());
+		}
+	}
 
     /**
      * {@inheritDoc}

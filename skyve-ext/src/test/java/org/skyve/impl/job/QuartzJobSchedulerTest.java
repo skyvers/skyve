@@ -47,6 +47,8 @@ import org.skyve.domain.app.AppConstants;
 import org.skyve.domain.messages.DomainException;
 import org.skyve.domain.messages.ValidationException;
 import org.skyve.impl.backup.RestoreJob;
+import org.skyve.impl.cockpit.CockpitJob;
+import org.skyve.impl.metadata.customer.CustomerImpl;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.util.UtilImpl;
@@ -209,10 +211,7 @@ class QuartzJobSchedulerTest {
 	/** Confirms that startup registers garbage collection with the configured internal cron trigger. */
 	@Test
 	void scheduleInternalJobsRegistersContentGarbageCollectorCronTrigger() throws Exception {
-		Method method = QuartzJobScheduler.class.getDeclaredMethod("scheduleInternalJobs");
-		method.setAccessible(true);
-
-		method.invoke(null);
+		scheduleInternalJobs(true, Set.of());
 
 		ArgumentCaptor<JobDetail> details = ArgumentCaptor.forClass(JobDetail.class);
 		ArgumentCaptor<Trigger> triggers = ArgumentCaptor.forClass(Trigger.class);
@@ -228,6 +227,93 @@ class QuartzJobSchedulerTest {
 			}
 		}
 		throw new AssertionError("Content garbage collection job was not scheduled");
+	}
+
+	/** Confirms that startup schedules the cockpit's job every minute when a customer has cockpit roles. */
+	@Test
+	void scheduleInternalJobsSchedulesTheCockpitJobEveryMinuteWhenACustomerHasCockpitRoles() throws Exception {
+		scheduleInternalJobs(true, Set.of("admin.BasicUser"));
+
+		ArgumentCaptor<JobDetail> details = ArgumentCaptor.forClass(JobDetail.class);
+		ArgumentCaptor<Trigger> triggers = ArgumentCaptor.forClass(Trigger.class);
+		verify(scheduler, atLeast(4)).scheduleJob(details.capture(), triggers.capture());
+		int index = cockpitJobIndex(details.getAllValues());
+		assertThat(details.getAllValues().get(index).getKey(), is(new JobKey("Cockpit Job", "INTERNAL")));
+		Trigger trigger = triggers.getAllValues().get(index);
+		assertThat(trigger.getKey(), is(new TriggerKey("Cockpit Job Trigger", "INTERNAL")));
+		assertThat(((CronTrigger) trigger).getCronExpression(), is("0 * * * * ?"));
+	}
+
+	/** Confirms that a cockpit job the scheduler cannot take is logged, and startup carries on. */
+	@Test
+	void scheduleInternalJobsCarriesOnWhenTheCockpitJobCannotBeScheduled() throws Exception {
+		doThrow(new SchedulerException("refused")).when(scheduler).scheduleJob(
+				org.mockito.ArgumentMatchers.argThat((JobDetail detail) -> (detail != null) && CockpitJob.class.equals(detail.getJobClass())),
+				any(Trigger.class));
+
+		scheduleInternalJobs(true, Set.of("admin.BasicUser"));
+
+		verify(scheduler, atLeast(4)).scheduleJob(any(JobDetail.class), any(Trigger.class));
+	}
+
+	/** Confirms that no customer with cockpit roles means no cockpit job. */
+	@Test
+	void scheduleInternalJobsDoesNotScheduleTheCockpitJobWhenNoCustomerHasCockpitRoles() throws Exception {
+		scheduleInternalJobs(true, Set.of());
+
+		ArgumentCaptor<JobDetail> details = ArgumentCaptor.forClass(JobDetail.class);
+		verify(scheduler, atLeast(3)).scheduleJob(details.capture(), any(Trigger.class));
+		assertThat(cockpitJobIndex(details.getAllValues()), is(-1));
+	}
+
+	/** Confirms that an instance that does not schedule jobs does not fire reminders either. */
+	@Test
+	void scheduleInternalJobsDoesNotScheduleTheCockpitJobWhenThisInstanceDoesNotScheduleJobs() throws Exception {
+		scheduleInternalJobs(false, Set.of("admin.BasicUser"));
+
+		ArgumentCaptor<JobDetail> details = ArgumentCaptor.forClass(JobDetail.class);
+		verify(scheduler, atLeast(3)).scheduleJob(details.capture(), any(Trigger.class));
+		assertThat(cockpitJobIndex(details.getAllValues()), is(-1));
+	}
+
+	/**
+	 * Runs the scheduler's internal job registration with one customer, "acme", that has the cockpit roles given.
+	 */
+	private static void scheduleInternalJobs(boolean jobScheduler, Set<String> cockpitRoles) throws Exception {
+		ProvidedRepository originalRepository = ProvidedRepositoryFactory.get();
+		boolean originalJobScheduler = UtilImpl.JOB_SCHEDULER;
+		String originalCustomer = UtilImpl.CUSTOMER;
+		try {
+			ProvidedRepository repository = mock(ProvidedRepository.class);
+			CustomerImpl customer = mock(CustomerImpl.class);
+			when(customer.getCockpitRoles()).thenReturn(cockpitRoles);
+			when(repository.getAllCustomerNames()).thenReturn(List.of("acme"));
+			when(repository.getCustomer("acme")).thenReturn(customer);
+			ProvidedRepositoryFactory.set(repository);
+			UtilImpl.JOB_SCHEDULER = jobScheduler;
+			UtilImpl.CUSTOMER = null;
+
+			Method method = QuartzJobScheduler.class.getDeclaredMethod("scheduleInternalJobs");
+			method.setAccessible(true);
+			method.invoke(null);
+		}
+		finally {
+			ProvidedRepositoryFactory.set(originalRepository);
+			UtilImpl.JOB_SCHEDULER = originalJobScheduler;
+			UtilImpl.CUSTOMER = originalCustomer;
+		}
+	}
+
+	/**
+	 * Returns the index of the cockpit job among the job details scheduled, or -1 when it was not scheduled.
+	 */
+	private static int cockpitJobIndex(List<JobDetail> details) {
+		for (int i = 0, l = details.size(); i < l; i++) {
+			if (CockpitJob.class.equals(details.get(i).getJobClass())) {
+				return i;
+			}
+		}
+		return -1;
 	}
 
 	@Test

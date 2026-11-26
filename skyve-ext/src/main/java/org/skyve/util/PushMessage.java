@@ -36,7 +36,11 @@ public class PushMessage {
 	private static final String ITEM_MESSAGE = "message";
 	private static final String ITEM_METHOD = "method";
 	private static final String ITEM_ARGUMENT = "argument";
-	
+	private static final String ITEM_WHAT = "what";
+	private static final String ITEM_THREAD = "thread";
+	/** The type of a cockpit item. */
+	private static final String ITEM_TYPE_COCKPIT = "c";
+
 	/**
 	 * Holds the connected clients.
 	 */
@@ -215,6 +219,57 @@ public class PushMessage {
 		item.put(ITEM_ARGUMENT, argumentJSON);
 		items.add(item);
 		return this;
+	}
+
+	/**
+	 * Tell the cockpit panel that something changed, so that it fetches what changed from the server.
+	 * The item carries no content: {@code {"type": "c", "what": what}}.
+	 *
+	 * <p>A message with a cockpit item must name its users; {@link org.skyve.EXT#push(PushMessage)} refuses one that
+	 * names none rather than broadcast it.
+	 *
+	 * @param what	What changed: {@code activity}, {@code messages} or {@code inbox}.
+	 * @return	This message.
+	 */
+	public @Nonnull PushMessage cockpit(@Nonnull String what) {
+		Map<String, Object> item = new TreeMap<>();
+		item.put(ITEM_TYPE, ITEM_TYPE_COCKPIT);
+		item.put(ITEM_WHAT, what);
+		items.add(item);
+		return this;
+	}
+
+	/**
+	 * Tell the cockpit panel that a message thread changed, so that it fetches the counts and, if that thread is open,
+	 * its new messages. The item carries no content: {@code {"type": "c", "what": what, "thread": thread}}.
+	 *
+	 * <p>A message with a cockpit item must name its users; {@link org.skyve.EXT#push(PushMessage)} refuses one that
+	 * names none rather than broadcast it.
+	 *
+	 * @param what	What changed, {@code messages} for a thread.
+	 * @param thread	The bizId of the thread that changed.
+	 * @return	This message.
+	 */
+	public @Nonnull PushMessage cockpit(@Nonnull String what, @Nonnull String thread) {
+		cockpit(what);
+		items.get(items.size() - 1).put(ITEM_THREAD, thread);
+		return this;
+	}
+
+	/**
+	 * Tells whether this message has a cockpit item, which must be for named users.
+	 *
+	 * <p>Complexity: O(i) in the number of items.
+	 *
+	 * @return	{@code true} when {@link #cockpit(String)} or {@link #cockpit(String, String)} added an item.
+	 */
+	public boolean hasCockpitItem() {
+		for (Map<String, Object> item : items) {
+			if (ITEM_TYPE_COCKPIT.equals(item.get(ITEM_TYPE))) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	@Override

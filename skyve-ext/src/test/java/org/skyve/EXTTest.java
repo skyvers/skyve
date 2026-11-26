@@ -103,6 +103,39 @@ class EXTTest {
 		assertEquals(4, recvJoker.getMessages().size());
 	}
 
+	/**
+	 * A cockpit item is always for named users, so a cockpit push that names none is refused, not broadcast.
+	 */
+	@Test
+	@SuppressWarnings("static-method")
+	void testPushRefusesACockpitItemForNoUsers() {
+		TestReceiver recvBatman = new TestReceiver(BATMAN_USERID);
+		PushMessage.RECEIVERS.add(recvBatman);
+
+		PushMessage message = growlBroadcastMessage().cockpit("activity");
+		assertThrows(IllegalArgumentException.class, () -> EXT.push(message));
+
+		assertTrue(recvBatman.getMessages().isEmpty());
+	}
+
+	/**
+	 * A cockpit push that names its users reaches only them.
+	 */
+	@Test
+	@SuppressWarnings("static-method")
+	void testPushSendsACockpitItemToItsUsers() {
+		TestReceiver recvBatman = new TestReceiver(BATMAN_USERID);
+		TestReceiver recvJoker = new TestReceiver(JOKER_USERID);
+		PushMessage.RECEIVERS.add(recvBatman);
+		PushMessage.RECEIVERS.add(recvJoker);
+
+		PushMessage message = new PushMessage().cockpit("activity").user(BATMAN_USERID);
+		EXT.push(message);
+
+		assertEquals(List.of(message), recvBatman.getMessages());
+		assertTrue(recvJoker.getMessages().isEmpty());
+	}
+
 	@Test
 	@SuppressWarnings("static-method")
 	void testReaperRemovesStaleReceiverAndClosesIt() {

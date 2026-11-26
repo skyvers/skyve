@@ -156,6 +156,9 @@ public class SpringSecurityConfig {
 				.requestMatchers("/bizexport.*").authenticated()
 				// Secure the Server-sent event stream; see SseApplication
 				.requestMatchers("/sse/**").authenticated()
+				// Secure the cockpit servlet, which answers GET and POST only; other methods fall to denyAll below
+				.requestMatchers(HttpMethod.GET, "/cockpit/**").authenticated()
+				.requestMatchers(HttpMethod.POST, "/cockpit/**").authenticated()
 				// Permit all GET requests by default
 				.requestMatchers(HttpMethod.GET, "/**").permitAll()
 				//  Secure all POST requests by default
