@@ -1,5 +1,5 @@
 <script>
-import { defineAsyncComponent } from 'vue';
+import { defineAsyncComponent, h } from 'vue';
 import SnapshotPicker from './SnapshotPicker.vue';
 import Column from 'primevue/column';
 import { FilterOperator } from 'primevue/api';
@@ -97,14 +97,31 @@ async function callRemoteCommand(commandName, paramsObj) {
  */
 const SCROLL_DRIVEN_ANIMATIONS = (typeof CSS !== 'undefined') && !!CSS.supports?.('animation-timeline: view()');
 
+/**
+ * Shown in the column filter menu in place of a calendar that could not be loaded: a page left open across a
+ * redeploy still names the old chunk, which the deployment no longer has.
+ */
+const CALENDAR_NOT_LOADED = {
+    render: () => h('span', 'The calendar could not be loaded. Reload the page to filter this column.')
+};
+
+/**
+ * A filter calendar loaded on first use (see components), with CALENDAR_NOT_LOADED if it cannot be.
+ *
+ * @param {Function} loader imports the calendar
+ */
+function lazyCalendar(loader) {
+    return defineAsyncComponent({ loader, errorComponent: CALENDAR_NOT_LOADED });
+}
+
 export default {
     // The filter calendars are loaded on first use: they are only in the column filter menu, rendered when it opens
     // (see alignFilterMenu()). The snapshot picker is on by default, so it is in the first render. The other
     // components are registered on the app (see listgrid.js).
     components: {
-        Calendar: defineAsyncComponent(() => import('primevue/calendar')),
-        DateOnlyCalendar: defineAsyncComponent(() => import('./DateOnlyCalendar.vue')),
-        TimeCalendar: defineAsyncComponent(() => import('./TimeCalendar.vue')),
+        Calendar: lazyCalendar(() => import('primevue/calendar')),
+        DateOnlyCalendar: lazyCalendar(() => import('./DateOnlyCalendar.vue')),
+        TimeCalendar: lazyCalendar(() => import('./TimeCalendar.vue')),
         SnapshotPicker
     },
     props: {

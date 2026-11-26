@@ -10,17 +10,21 @@ if (!window.SKYVE) {
 // taken before the entry ran keeps queueing into a queue that is never replayed. SKYVE.cockpit.queue is a key of the
 // stub object beside its methods. A stub is defined only if the function is not already there.
 (function () {
+	// { name, entry, queue, stub, current } for each stub defined here (see the load listener below)
+	const stubs = [];
 	if (!SKYVE.listgrid) {
 		const queue = [];
 		SKYVE.listgrid = function (...args) {
 			queue.push(args);
 		};
 		SKYVE.listgrid.queue = queue;
+		stubs.push({ name: "SKYVE.listgrid", entry: "skyve/vue/listgrid.js", queue, stub: SKYVE.listgrid, current: () => SKYVE.listgrid });
 	}
 	if (!SKYVE.cockpit) {
 		// [method name, arguments] for each call
 		const queue = [];
 		SKYVE.cockpit = { queue };
+		stubs.push({ name: "SKYVE.cockpit", entry: "skyve/vue/cockpit.js", queue, stub: SKYVE.cockpit, current: () => SKYVE.cockpit });
 		for (const method of ["mount", "attachButton", "context", "changed", "open", "close"]) {
 			SKYVE.cockpit[method] = function (...args) {
 				// pushes keep calling changed(item) if the entry never loads: a change already queued is not queued again
@@ -34,6 +38,18 @@ if (!window.SKYVE) {
 			};
 		}
 	}
+
+	// An entry is a module script in the page, so it has run by the window's load event. A stub that is still in place
+	// then and holds calls means the page never loaded its entry, for example an application's own view.xhtml from
+	// before Skyve 12 (see docs/skyve-12-changes.md); nothing else would say so, as the calls just wait.
+	window.addEventListener("load", function () {
+		for (const s of stubs) {
+			if ((s.current() === s.stub) && (s.queue.length > 0)) {
+				console.warn(`${s.name} was called but ${s.entry} has not run, so the calls are waiting: does the page ` +
+								"load it? A template from before Skyve 12 does not (see docs/skyve-12-changes.md).");
+			}
+		}
+	});
 })();
 
 SKYVE.Util = (function () {

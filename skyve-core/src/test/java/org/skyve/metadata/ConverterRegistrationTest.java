@@ -100,8 +100,8 @@ class ConverterRegistrationTest {
 	}
 
 	/**
-	 * A Vue list grid's cells show a date or time with the Luxon pattern of the column's converter, which must be
-	 * the Java converter's pattern (Luxon reads the letters Skyve's patterns use as SimpleDateFormat does).
+	 * A Vue list grid's cells show a date or time with the pattern of the column's converter, which must be the Java
+	 * converter's pattern (skyve-vue's DateFormat.js reads the letters Skyve's patterns use as SimpleDateFormat does).
 	 */
 	@Test
 	void vueFormatsEachDateAndTimeCellWithItsJavaConverterPattern() throws IOException {
