@@ -11,7 +11,6 @@ if (!window.SKYVE) {
 // stub object beside its methods. A stub is defined only if the function is not already there.
 (function () {
 	if (!SKYVE.listgrid) {
-		// the arguments of each call
 		const queue = [];
 		SKYVE.listgrid = function (...args) {
 			queue.push(args);

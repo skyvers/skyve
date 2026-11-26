@@ -75,8 +75,8 @@ export default defineConfig({
         // they share or load on first use are named by content hash, so a browser keeps them until they change.
         // Module scope keeps the minified top-level names (eg L, $) away from the page's other scripts.
         modulePreload: { polyfill: false },
-        // The list grid's first render is one shared chunk of about 615 KB (DataTable and the rest of PrimeVue's parts
-        // it uses), which is expected: warn only above that
+        // The list grid's first render is one shared chunk (DataTable and the rest of the PrimeVue parts it uses),
+        // larger than the default warning's 500 KB, which is expected: warn only above 700 KB
         chunkSizeWarningLimit: 700,
         rolldownOptions: {
             input: ENTRY_FILES,

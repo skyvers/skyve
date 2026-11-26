@@ -57,7 +57,8 @@ function htmlToText(html) {
 /**
  * The server's message when the body is its failure script (isc.warn('...');), as plain text. The literal is written
  * by OWASP.escapeJsStringWithHtmlFormatting, which escapes only \\ and \' (a line break is already <br/>), so a
- * backslash is dropped from before the character it escapes.
+ * backslash is dropped from before the character it escapes. Any other escape (eg \n or \u003C from a move to
+ * OWASP.escapeJs) gives the generic message rather than wrong text.
  *
  * @param {String} body the response body
  * @returns {String|null} the message ('' when the script is not a single string literal), or null when the body is
@@ -68,7 +69,8 @@ function serverWarning(body) {
         return null;
     }
     const literal = SERVER_WARNING.exec(body)?.[1];
-    if (literal === undefined) {
+    // each escape is a backslash and the character after it, taken in pairs from the start
+    if ((literal === undefined) || [...literal.matchAll(/\\(.)/gs)].some((escape) => !['\\', "'"].includes(escape[1]))) {
         return '';
     }
     return htmlToText(literal.replace(/\\(.)/gs, '$1'));
