@@ -525,20 +525,22 @@ the two SameSite rules:
 path-suffix('.js', '.css', '.svg', '.json', '.map') or (path-prefix('/jakarta.faces.resource/') and path-suffix('.js.xhtml', '.css.xhtml', '.svg.xhtml', '.json.xhtml', '.map.xhtml')) -> { header(header=Vary, value=Accept-Encoding); compress }
 ```
 
-(One line: the file takes one rule per line. This rule parses with WildFly 42's Undertow 2.4.4, checked 26 November
-2026.) The suffixes cover the static files, SmartClient's under `isomorphic130/` included; under the Faces resource
-prefix, whose URLs end in `.xhtml` (`components.js.xhtml?ln=primefaces`), the same five types are named with `.xhtml`.
-The prefix alone was narrowed to these after the C0 phase review: it also matched PrimeFaces' fonts, images and dynamic
-content (checked 27 November 2026: PrimeFaces' script, style and SVG still compressed; its `.woff2`, `.ttf` and `.png`
-not).
+(One line: the file takes one rule per line. This rule was last checked on a server on 27 November 2026, with WildFly
+42's Undertow 2.4.4.) The suffixes cover the static files, SmartClient's under `isomorphic130/` included; under the
+Faces resource prefix, whose URLs end in `.xhtml` (`components.js.xhtml?ln=primefaces`), the same five types are named
+with `.xhtml`. The Faces half does not take the whole prefix, which would also compress PrimeFaces' fonts and images:
+raster images and WOFF2 gain nothing, and the other font formats are fallbacks a browser fetches only without WOFF2.
+Checked on 27 November 2026: PrimeFaces' script, style and SVG are compressed; its `.woff2`, `.ttf` and `.png` are not.
 
 - **Static script, style and SVG only, by path.** These are the bulk of every first load and the same for every user.
-  Pages, Faces partial responses and the JSON from the list and snap servlets are left uncompressed for now: they carry
-  session data next to the session's CSRF token, which is the case the BREACH attack on compressed HTTPS needs. They can
-  be added later, with that weighed.
+  Pages, Faces partial responses and the JSON from the list and snap servlets are left uncompressed for now: they hold
+  session data, and they also carry the session's CSRF token (a page in its body, the SmartClient servlets in the
+  `X-CSRF-TOKEN` header). Session data compressed in responses that carry a secret is the case the BREACH attack on
+  compressed HTTPS needs. They can be added later, with that weighed.
 - **Never the SSE stream.** Compression buffers output, which would hold back pushes; `/sse` matches no rule, and C0
   step 8 checks it is sent uncompressed.
-- **Images, fonts and zipped downloads** are already compressed and match no rule, static or Faces resources.
+- **Raster images, fonts and zipped downloads** match no rule, static or Faces resources. Raster images, WOFF2 and zips
+  are already compressed; TTF, OTF and EOT are not, but browsers fetch them only when they cannot use WOFF2.
 - **The `NeverExpiresFilter` and `PublicCacheControlFilter` headers are unchanged.** Undertow's `compress` adds
   `Content-Encoding` but not `Vary` (found in C0, WildFly 42), so the rule sets `Vary: Accept-Encoding` itself on every
   response it matches; without it a shared cache could hand a year-cached gzipped script to a client that did not ask

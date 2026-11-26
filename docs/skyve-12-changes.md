@@ -18,8 +18,9 @@ What is new in Skyve 12, and what an application has to do to take it.
   replaces `skyve/vue/skyve.js` and `skyve/vue/skyve.css`, which are gone. See
   [The Vue list grid's tags](#the-vue-list-grids-tags).
   - A default grid's first render downloads 618 KB of script (159 KB gzipped) and 225 KB of
-    style (27 KB gzipped), against 744 KB (188 KB) and 563 KB (63 KB) for the last release's
-    `skyve.js` and `skyve.css`. Opening a date or time filter adds 18 KB gzipped.
+    style (27 KB gzipped), against 744 KB (188 KB) and 563 KB (63 KB) for `skyve.js` and
+    `skyve.css` before these changes (Skyve 10.0). Opening a date or time filter adds 18 KB
+    gzipped.
   - Pages with the Vue list grid no longer load PrimeFlex 3, the primeicons stylesheet
     (PrimeFaces loads its own) or luxon. See item 7 below.
 - **The Vue list grid's snapshot picker shows its failures.** A failed list, create, update or
@@ -152,11 +153,15 @@ path-suffix('.js', '.css', '.svg', '.json', '.map') or (path-prefix('/jakarta.fa
   ends in `.xhtml`, so the same five types are named again with it; they cover PrimeFaces'
   script, style and SVG.
 - **What is not:** pages, Faces partial responses, servlet responses such as `smartlist`,
-  and the push stream `/sse/stream`. Pages and servlet responses carry session data next to
-  the session's CSRF token, which is the same in every response of the session: a secret
-  repeated in compressed responses is what the BREACH attack on compressed HTTPS needs. The
-  push stream must not be buffered. Images, fonts and zip downloads, static or Faces
-  resources, are already compressed and match no rule.
+  and the push stream `/sse/stream`. Pages and servlet responses hold session data, and they
+  also carry the session's CSRF token: a page in its body, the SmartClient servlets in the
+  `X-CSRF-TOKEN` header. Session data compressed in responses that carry a secret is the case
+  the BREACH attack on compressed HTTPS needs, so they stay uncompressed. The push stream must
+  not be buffered.
+- **Images, fonts and downloads:** raster images, fonts and zip downloads match no rule,
+  static or Faces resources. Raster images, WOFF2 fonts and zips are already compressed; the
+  other font formats (TTF, OTF, EOT) are not, but browsers fetch them only when they cannot
+  use WOFF2.
 - **Caching:** each matching response says `Vary: Accept-Encoding`, so a shared cache keeps
   the compressed and uncompressed copies apart. Skyve's other caching headers are unchanged.
 - **Sizes:** for example SmartClient's `ISC_Core.js` goes from 1.6 MB to 415 KB, and
