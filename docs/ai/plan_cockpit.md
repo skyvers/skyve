@@ -223,9 +223,8 @@ scheduled. C3 and C4 are outlined.
 46. **CSRF uses one token per session, for the whole of Skyve.** PrimeFaces and SmartClient move to a per-session
     token, built on `skyve12` as separate work; the cockpit uses the same token and the same check, not one of its
     own. The panel sends it in a header on every `POST`, and `CockpitServlet` checks it on every `POST`. It does not
-    rotate, so concurrent posts and several tabs work. Until that work is merged into `cockpit`, C1's `POST`s go
-    unchecked in development only, and the cockpit's side is wired in when it lands. What the cockpit needs from it is
-    in [CSRF: what the cockpit needs](#csrf-what-the-cockpit-needs).
+    rotate, so concurrent posts and several tabs work. That work is merged into `cockpit` (`90e6ac4226`); how the cockpit uses it is in
+    [CSRF: how the cockpit uses Skyve's token](#csrf-how-the-cockpit-uses-skyves-token).
 
 ### Decisions confirmed by Mike (26 November 2026, twelfth round, C1)
 
@@ -531,7 +530,7 @@ resources, whose URLs end in `.xhtml` (`primefaces.js.xhtml?ln=primefaces`).
 
 - **Static script, style and SVG only, by path.** These are the bulk of every first load and the same for every user.
   Pages, Faces partial responses and the JSON from the list and snap servlets are left uncompressed for now: they carry
-  session data next to the rotating CSRF token, which is the case the BREACH attack on compressed HTTPS needs. They can
+  session data next to the session's CSRF token, which is the case the BREACH attack on compressed HTTPS needs. They can
   be added later, with that weighed.
 - **Never the SSE stream.** Compression buffers output, which would hold back pushes; `/sse` matches no rule, and C0
   step 8 checks it is sent uncompressed.
@@ -590,22 +589,20 @@ resources, whose URLs end in `.xhtml` (`primefaces.js.xhtml?ln=primefaces`).
   bizId, bizKey, webId})` on every render, and clear it on a list or the home page. C1 records it. C2 uses it for `@this`
   and record threads, and C4 for the Assistant.
 
-### CSRF: what the cockpit needs
+### CSRF: how the cockpit uses Skyve's token
 
-From the per-session token work on `skyve12` (decision 46), so the cockpit can use it without code of its own:
+The per-session token (decision 46) is on `skyve12` in `90e6ac4226`, merged into `cockpit`. The cockpit uses it as
+the SmartClient servlets do:
 
-- **A check a plain servlet can call**: a public static method that takes the request (or the session and the token)
-  and says whether the token is the session's, with no Faces or SmartClient context needed. `CockpitServlet` calls it
-  on every `POST` and answers 403 when it fails, without signing the user out.
-- **The header name** it reads (SmartClient's servlets already use `X-CSRF-TOKEN`).
-- **The token in the page for script**, on SmartClient's home page and on every editorial PrimeFaces page (not only
-  in forms), in one documented place such as a `SKYVE.Util` property or a `<meta>` element, so the panel reads it
-  once at mount. Or, if the work prefers, a response header on a `GET`.
-- **What happens when the session changes** (sign-in, sign-out, session fixation protection): a new token, and the
-  page's copy refreshed or a reload expected.
-
-The panel adds the header in one place (`call` in `skyve-vue/src/cockpit/server.js`), and the servlet checks in one
-place, so wiring it in is small.
+- **The token.** `StateUtil.getSessionToken(session)` issues the session's one token (it stays the same for the
+  session's life and is replaced when the session id changes at sign in); `StateUtil.checkSessionToken(session,
+  token)` compares in constant time and rejects every token when the session has none.
+- **`CockpitServlet`** sets `X-CSRF-TOKEN` from `getSessionToken` on every response, and checks the request's
+  `X-CSRF-TOKEN` header with `checkSessionToken` on every `POST`, before anything else. A failure answers 403 with
+  the `error` shape and does not sign the user out.
+- **The panel** keeps the token from the `X-CSRF-TOKEN` header of the last response (the first call it makes is
+  `GET /cockpit/counts`) and sends it as `X-CSRF-TOKEN` on every `POST`, in `call()` only. A `POST` waits for a token if
+  none has arrived yet.
 
 ### Server endpoints
 
@@ -622,8 +619,9 @@ It follows `SmartClientSnapServlet`:
 - it begins and commits its own persistence per request, in a `try`/`finally`, and pushes on the line after the commit
   (decision 15), so a failed commit pushes nothing;
 - it answers JSON written with Skyve's `JSON` utility;
-- every `POST` is CSRF-checked with Skyve's per-session token (decision 46), sent in a header, through the shared
-  check that SmartClient's and PrimeFaces' servlets use; a failed check answers 403 with the `error` shape;
+- every `POST` is CSRF-checked with Skyve's per-session token (decision 46): `X-CSRF-TOKEN` set on every response
+  from `StateUtil.getSessionToken` and checked on every `POST` with `StateUtil.checkSessionToken`; a failed check
+  answers 403 with the `error` shape;
 - it uses only `GET` and `POST`. `SpringSecurityConfig` gets `.requestMatchers("/cockpit/**").authenticated()` with
   the other servlets, before the catch-all `GET` rule, so no call is open to an anonymous request; any other method
   would be denied by the configuration's final rule.
