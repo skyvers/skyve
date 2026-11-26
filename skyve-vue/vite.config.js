@@ -29,7 +29,7 @@ const devIcons = {
  * or when an entry of STYLED_ENTRIES wrote no stylesheet.
  */
 const ENTRIES = ['listgrid', 'cockpit'];
-/** The entries that have styles, whose <name>.css a page links (add cockpit when its entry imports styles). */
+/** The entries that have styles, whose <name>.css a page links. */
 const STYLED_ENTRIES = ['listgrid', 'cockpit'];
 const ENTRY_FILES = Object.fromEntries(ENTRIES.map((name) => [name, fileURLToPath(new URL(`./src/${name}.js`, import.meta.url))]));
 const ENTRY_IDS = new Set(Object.values(ENTRY_FILES).map((file) => normalizePath(file)));
@@ -75,8 +75,8 @@ export default defineConfig({
         // they share or load on first use are named by content hash, so a browser keeps them until they change.
         // Module scope keeps the minified top-level names (eg L, $) away from the page's other scripts.
         modulePreload: { polyfill: false },
-        // The list grid's first render is one shared chunk (DataTable and the rest of the PrimeVue parts it uses),
-        // larger than the default warning's 500 KB, which is expected: warn only above 700 KB
+        // The list grid's largest shared chunk (DataTable and the rest of the PrimeVue parts it uses) is larger than
+        // the default warning's 500 KB, which is expected: warn only above 700 KB
         chunkSizeWarningLimit: 700,
         rolldownOptions: {
             input: ENTRY_FILES,
