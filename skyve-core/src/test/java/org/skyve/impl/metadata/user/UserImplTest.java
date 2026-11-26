@@ -18,6 +18,7 @@ import java.util.Map;
 import java.util.Set;
 
 import org.junit.jupiter.api.Test;
+import org.skyve.impl.metadata.customer.CustomerImpl;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.metadata.MetaDataException;
@@ -404,6 +405,51 @@ class UserImplTest {
 		UserImpl user = new UserImpl();
 		user.addRole(role);
 		assertTrue(user.isInRole("admin", "BasicUser"));
+	}
+
+	/**
+	 * Answers {@link UserImpl#canUseCockpit()} for a user of a customer with the given cockpit roles
+	 * who holds the given module roles.
+	 */
+	private static boolean canUseCockpit(Set<String> cockpitRoles, String... userRoleNames) {
+		CustomerImpl customer = new CustomerImpl();
+		customer.getCockpitRoles().addAll(cockpitRoles);
+		customer.getTextSearchRoles().add("admin.BasicUser");
+		ProvidedRepository repository = mock(ProvidedRepository.class);
+		when(repository.getCustomer("acme")).thenReturn(customer);
+		ProvidedRepository previousRepository = ProvidedRepositoryFactory.get();
+		ProvidedRepositoryFactory.set(repository);
+		try {
+			Module module = mock(Module.class);
+			when(module.getName()).thenReturn("admin");
+			UserImpl user = new UserImpl();
+			user.setCustomerName("acme");
+			for (String userRoleName : userRoleNames) {
+				user.addRole(buildRole(module, userRoleName, "User", DocumentPermission._R__G));
+			}
+			return user.canUseCockpit();
+		}
+		finally {
+			ProvidedRepositoryFactory.set(previousRepository);
+		}
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void canUseCockpitIsFalseForACustomerWithNoCockpitRoles() {
+		assertFalse(canUseCockpit(Set.of(), "BasicUser"));
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void canUseCockpitIsTrueForAUserWithACockpitRole() {
+		assertTrue(canUseCockpit(Set.of("admin.Pilot", "admin.BasicUser"), "Clerk", "BasicUser"));
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void canUseCockpitIsFalseForAUserWithoutACockpitRole() {
+		assertFalse(canUseCockpit(Set.of("admin.Pilot"), "BasicUser"));
 	}
 
 	@Test

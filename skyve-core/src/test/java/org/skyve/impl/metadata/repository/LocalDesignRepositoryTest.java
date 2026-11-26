@@ -222,6 +222,7 @@ class LocalDesignRepositoryTest {
 		when(customer.getTextSearchRoles()).thenReturn(Set.of());
 		when(customer.getFlagRoles()).thenReturn(Set.of());
 		when(customer.getSwitchModeRoles()).thenReturn(Set.of());
+		when(customer.getCockpitRoles()).thenReturn(Set.of());
 
 		assertDoesNotThrow(() -> repository.validateCustomerForGenerateDomain(customer));
 	}
@@ -244,6 +245,7 @@ class LocalDesignRepositoryTest {
 		when(customer.getTextSearchRoles()).thenReturn(Set.of());
 		when(customer.getFlagRoles()).thenReturn(Set.of());
 		when(customer.getSwitchModeRoles()).thenReturn(Set.of());
+		when(customer.getCockpitRoles()).thenReturn(Set.of());
 
 		doReturn(module).when(repository).getModule(customer, "admin");
 
@@ -264,6 +266,29 @@ class LocalDesignRepositoryTest {
 		when(customer.getTextSearchRoles()).thenReturn(Set.of("admin.missingRole"));
 		when(customer.getFlagRoles()).thenReturn(Set.of());
 		when(customer.getSwitchModeRoles()).thenReturn(Set.of());
+		when(customer.getCockpitRoles()).thenReturn(Set.of());
+		when(module.getRole("missingRole")).thenReturn(null);
+
+		doReturn(module).when(repository).getModule(customer, "admin");
+
+		assertThrows(MetaDataException.class, () -> repository.validateCustomerForGenerateDomain(customer));
+	}
+
+	@Test
+	void validateCustomerForGenerateDomainThrowsForInvalidCockpitRole() {
+		LocalDesignRepository repository = spy(new LocalDesignRepository());
+		CustomerImpl customer = mock(CustomerImpl.class);
+		Module homeModule = mock(Module.class);
+		Module module = mock(Module.class);
+
+		when(customer.getName()).thenReturn("testCustomer");
+		when(customer.getHomeModule()).thenReturn(homeModule);
+		when(customer.getModuleEntries()).thenReturn(Map.of());
+		when(customer.getRoles()).thenReturn(List.of());
+		when(customer.getTextSearchRoles()).thenReturn(Set.of());
+		when(customer.getFlagRoles()).thenReturn(Set.of());
+		when(customer.getSwitchModeRoles()).thenReturn(Set.of());
+		when(customer.getCockpitRoles()).thenReturn(Set.of("admin.missingRole"));
 		when(module.getRole("missingRole")).thenReturn(null);
 
 		doReturn(module).when(repository).getModule(customer, "admin");
@@ -287,6 +312,7 @@ class LocalDesignRepositoryTest {
 		when(customer.getTextSearchRoles()).thenReturn(Set.of());
 		when(customer.getFlagRoles()).thenReturn(Set.of());
 		when(customer.getSwitchModeRoles()).thenReturn(Set.of());
+		when(customer.getCockpitRoles()).thenReturn(Set.of());
 
 		doReturn(null).when(repository).getModule(customer, "unknown");
 
@@ -315,6 +341,7 @@ class LocalDesignRepositoryTest {
 		when(customer.getTextSearchRoles()).thenReturn(Set.of());
 		when(customer.getFlagRoles()).thenReturn(Set.of());
 		when(customer.getSwitchModeRoles()).thenReturn(Set.of());
+		when(customer.getCockpitRoles()).thenReturn(Set.of());
 
 		when(moduleFromCustomer.getRole("missingRole")).thenReturn(null);
 
@@ -994,6 +1021,7 @@ class LocalDesignRepositoryTest {
 		when(customer.getTextSearchRoles()).thenReturn(Set.of("admin.someRole"));
 		when(customer.getFlagRoles()).thenReturn(Set.of());
 		when(customer.getSwitchModeRoles()).thenReturn(Set.of());
+		when(customer.getCockpitRoles()).thenReturn(Set.of());
 
 		doReturn(null).when(repository).getModule(customer, "admin");
 

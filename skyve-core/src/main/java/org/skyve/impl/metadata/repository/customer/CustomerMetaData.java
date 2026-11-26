@@ -52,6 +52,7 @@ import jakarta.xml.bind.annotation.adapters.XmlJavaTypeAdapter;
 							"textSearchRoles",
 							"flagRoles",
 							"switchModeRoles",
+							"cockpitRoles",
 							"interceptors",
 							"observers",
 							"JFreeChartPostProcessorClassName",
@@ -88,6 +89,7 @@ public class CustomerMetaData extends NamedMetaData implements ConvertibleMetaDa
 	private List<CustomerFeatureRoleMetaData> textSearchRoles = new ArrayList<>();
 	private List<CustomerFeatureRoleMetaData> flagRoles = new ArrayList<>();
 	private List<CustomerFeatureRoleMetaData> switchModeRoles = new ArrayList<>();
+	private List<CustomerFeatureRoleMetaData> cockpitRoles = new ArrayList<>();
 	private List<InterceptorMetaDataImpl> interceptors = new ArrayList<>();
 	private List<ObserverMetaDataImpl> observers = new ArrayList<>();
 	private String fullyQualifiedJFreeChartPostProcessorClassName;
@@ -319,6 +321,17 @@ public class CustomerMetaData extends NamedMetaData implements ConvertibleMetaDa
 	@XmlElement(namespace = XMLMetaData.CUSTOMER_NAMESPACE, name = "role", required = true)
 	public @Nonnull List<CustomerFeatureRoleMetaData> getSwitchModeRoles() {
 		return switchModeRoles;
+	}
+	
+	/**
+	 * Returns feature roles allowed to use the cockpit.
+	 *
+	 * @return mutable list of cockpit feature roles
+	 */
+	@XmlElementWrapper(namespace = XMLMetaData.CUSTOMER_NAMESPACE, name = "cockpitRoles")
+	@XmlElement(namespace = XMLMetaData.CUSTOMER_NAMESPACE, name = "role", required = true)
+	public @Nonnull List<CustomerFeatureRoleMetaData> getCockpitRoles() {
+		return cockpitRoles;
 	}
 	
 	/**
@@ -572,6 +585,12 @@ public class CustomerMetaData extends NamedMetaData implements ConvertibleMetaDa
 		if (switchModeRoles != null) {
 			Set<String> switchModeModuleRoles = result.getSwitchModeRoles();
 			populateFeatureRoles(switchModeRoles, switchModeModuleRoles, metaDataName, roles, moduleEntries);
+		}
+		
+		// Populate Cockpit Roles
+		if (cockpitRoles != null) {
+			Set<String> cockpitModuleRoles = result.getCockpitRoles();
+			populateFeatureRoles(cockpitRoles, cockpitModuleRoles, metaDataName, roles, moduleEntries);
 		}
 		
 		// Populate Interceptors

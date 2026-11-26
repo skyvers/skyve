@@ -1,7 +1,9 @@
 package org.skyve.impl.web.faces.views;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -85,6 +87,24 @@ class HarnessViewTest {
 
 		verify(repository).retrieveUser("demo/admin");
 		verifyNoInteractions(session);
+	}
+
+	@Test
+	@SuppressWarnings("boxing")
+	void canUseCockpitFollowsTheSessionUser() {
+		Map<String, Object> sessionMap = new HashMap<>();
+		installContext(sessionMap, new HashMap<>());
+		HarnessView view = new HarnessView() {
+			private static final long serialVersionUID = 1L;
+		};
+		assertFalse(view.isCanUseCockpit(), "no session user");
+
+		User user = mock(User.class);
+		sessionMap.put(WebContext.USER_SESSION_ATTRIBUTE_NAME, user);
+		assertFalse(view.isCanUseCockpit(), "user without a cockpit role");
+
+		when(user.canUseCockpit()).thenReturn(true);
+		assertTrue(view.isCanUseCockpit(), "user with a cockpit role");
 	}
 
 	private static void installContext(Map<String, Object> sessionMap, Map<String, Object> requestMap) {

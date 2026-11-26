@@ -494,11 +494,31 @@ class DesktopViewTest {
 	}
 
 	/**
+	 * The menu script tells SmartClient whether the user can use the cockpit, beside whether they can switch mode.
+	 */
+	@Test
+	void preRenderWritesTheCockpitFlagBesideCanSwitchMode() {
+		String withoutCockpit = editMenuScript("admin");
+		assertTrue(withoutCockpit.contains("isc.BizUtil.canSwitchMode=false;\nisc.BizUtil.canUseCockpit=false;\n"), withoutCockpit);
+
+		UserImpl user = mockUser();
+		when(Boolean.valueOf(user.canUseCockpit())).thenReturn(Boolean.TRUE);
+		String withCockpit = editMenuScript(user, "admin");
+		assertTrue(withCockpit.contains("isc.BizUtil.canUseCockpit=true;\n"), withCockpit);
+	}
+
+	/**
 	 * Pre-renders an edit of a module "admin" whose menu has an edit item of a document owned by the given module,
 	 * returning the menu script.
 	 */
 	private static String editMenuScript(String owningModuleName) {
-		UserImpl user = mockUser();
+		return editMenuScript(mockUser(), owningModuleName);
+	}
+
+	/**
+	 * Pre-renders an edit as {@link #editMenuScript(String)} does, for the given mocked user.
+	 */
+	private static String editMenuScript(UserImpl user, String owningModuleName) {
 		Customer customer = user.getCustomer();
 		Module menuModule = mockModule(customer, "admin");
 		if (! "admin".equals(owningModuleName)) {

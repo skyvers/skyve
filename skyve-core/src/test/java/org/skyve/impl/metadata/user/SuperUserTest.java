@@ -3,6 +3,7 @@ package org.skyve.impl.metadata.user;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.is;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.doReturn;
@@ -106,6 +107,13 @@ class SuperUserTest {
 	void canSwitchModeAlwaysReturnsTrue() {
 		SuperUser user = new SuperUser();
 		assertTrue(user.canSwitchMode());
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void canUseCockpitAlwaysReturnsFalse() {
+		SuperUser user = new SuperUser();
+		assertFalse(user.canUseCockpit());
 	}
 
 	@Test

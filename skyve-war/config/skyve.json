@@ -148,6 +148,12 @@
 		// Seconds after last successful send before a receiver is considered stale. 0 disables the reaper.
 		"staleReceiverTimeoutInSeconds": 60
 	},
+	// Cockpit settings - uncomment to change the defaults.
+	// The cockpit is switched on per customer by <cockpitRoles> in the customer XML, not here.
+//	"cockpit": {
+//		// Days a read notification is kept before it is purged; unread notifications are kept. Defaults to 30.
+//		"notificationRetentionDays": 30
+//	},
 	// Thumbnail settings
 	"thumbnail": {
 		// The number of thumb nails that can be made at once - 0 means half the processors.

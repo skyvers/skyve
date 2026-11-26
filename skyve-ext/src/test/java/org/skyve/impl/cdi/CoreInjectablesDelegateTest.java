@@ -77,6 +77,7 @@ class CoreInjectablesDelegateTest {
 		when(user.canReadDocument(document)).thenReturn(Boolean.TRUE);
 		when(user.canTextSearch()).thenReturn(Boolean.TRUE);
 		when(user.canSwitchMode()).thenReturn(Boolean.TRUE);
+		when(user.canUseCockpit()).thenReturn(Boolean.TRUE);
 		when(user.canUpdateDocument(document)).thenReturn(Boolean.TRUE);
 		when(user.canDeleteDocument(document)).thenReturn(Boolean.TRUE);
 		when(user.canExecuteAction(document, "go")).thenReturn(Boolean.TRUE);
@@ -117,6 +118,7 @@ class CoreInjectablesDelegateTest {
 			assertTrue(injectable.canReadDocument(document));
 			assertTrue(injectable.canTextSearch());
 			assertTrue(injectable.canSwitchMode());
+			assertTrue(injectable.canUseCockpit());
 			assertTrue(injectable.canUpdateDocument(document));
 			assertTrue(injectable.canDeleteDocument(document));
 			assertTrue(injectable.canExecuteAction(document, "go"));

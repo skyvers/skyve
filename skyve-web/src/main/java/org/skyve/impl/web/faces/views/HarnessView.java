@@ -490,6 +490,16 @@ public abstract class HarnessView extends LocalisableView {
 	}
 
 	/**
+	 * Returns whether the current user can use the cockpit, for the PrimeFaces templates.
+	 *
+	 * @return {@code true} when the cockpit is available
+	 */
+	public boolean isCanUseCockpit() {
+		User u = getUser();
+		return ((u != null) && (u.canUseCockpit()));
+	}
+
+	/**
 	 * Sets the UX/UI preference used when the next request is resolved.
 	 *
 	 * <p>This authorised mode switch changes only the session preference. It does not mutate
