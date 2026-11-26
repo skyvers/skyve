@@ -227,6 +227,17 @@ scheduled. C3 and C4 are outlined.
     unchecked in development only, and the cockpit's side is wired in when it lands. What the cockpit needs from it is
     in [CSRF: what the cockpit needs](#csrf-what-the-cockpit-needs).
 
+### Decisions confirmed by Mike (26 November 2026, twelfth round, C1)
+
+54. **A fired reminder leaves the Reminders list, and its notification offers "Remind me again"** (Mike). When a
+    reminder fires, its notification carries everything it held: the reminder's text as the title, the record's bizKey
+    as the text, the record as the link, the due time as its time. `GET /cockpit/reminders` returns unfired reminders
+    only; the reminder job deletes a reminder whose firing is more than the retention days old (the notification does
+    not need it). A `reminder` notification has a "Remind me again" action (in an hour, tomorrow at 9:00, the same time
+    next week, or a chosen time), which calls `POST /cockpit/notifications/{id}/remind` with `{"due"}`: the server makes
+    a new reminder from the notification (title as text, link and text as the record it is about), marks the
+    notification read, and answers the new reminder. Other kinds of notification are refused.
+
 ### Decisions for C2, from the Q&A track (26 November 2026)
 
 These go into `docs/ai/plan_c2.md` when it is written.
@@ -611,9 +622,10 @@ C1:
 | `GET /cockpit/counts` | `{activity, messages, inbox}` for the user |
 | `GET /cockpit/notifications?before=&limit=` | A page of notifications, newest first. `before` is the `created` time of the oldest one the panel shows; the answer holds those created at or before it, and the panel drops ids it already has, so equal timestamps across a page boundary are not lost |
 | `POST /cockpit/notifications/{id}/read`, `POST /cockpit/notifications/read` | Mark one, or all, read |
-| `GET /cockpit/reminders` | The user's reminders, due first |
+| `GET /cockpit/reminders` | The user's reminders that have not fired, due first (decision 54) |
 | `POST /cockpit/reminders` | Create or update a reminder (with `id` to update) |
 | `POST /cockpit/reminders/{id}/delete` | Delete a reminder |
+| `POST /cockpit/notifications/{id}/remind` | "Remind me again" from a `reminder` notification: `{"due"}` makes a new reminder (decision 54) |
 
 The paths and methods are the servlet's own routing; no JAX-RS is involved.
 
