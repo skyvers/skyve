@@ -275,7 +275,10 @@ scheduled. C3 and C4 are outlined.
     `@this` needs it).
 62. **An SSE stream evicted by the per-user cap is closed** (Mike): `SseClientHandler.evictExcessHandlers` ends the
     evicted stream's response, so its tab sees the stream close and reconnects (fetching counts, decision 22) instead of
-    silently receiving nothing. SmartClient's growls and modal windows stay above the panel (Mike).
+    silently receiving nothing. The stream's own thread ends it, so the worker thread is freed at once, with a last
+    event `retry: 20000` and `data: []` (no id): the tab waits 20 seconds before reconnecting, and every
+    `onPushMessage` handler, the cockpit's included, must ignore an empty array. SmartClient's growls and modal windows
+    stay above the panel (Mike).
 
 ### Decisions for C2, from the Q&A track (26 November 2026)
 
@@ -401,8 +404,8 @@ Read on 26 November 2026 at `21317dcb3e`.
   `j`. `EXT.push` sends one to the receivers of the users it names.
 - `SseClientHandler` (`skyve-web`, `/sse/stream`) registers one receiver per open stream in `PushMessage.RECEIVERS`,
   which is in memory. Its queue is bounded and drops the oldest message when full. A reconnect's `Last-Event-ID` keeps
-  event ids increasing but does not replay missed messages. There are caps per user (the oldest stream is closed) and in
-  total.
+  event ids increasing but does not replay missed messages. There are caps per user (the oldest stream is ended with an
+  empty push and a 20-second retry, decision 62) and in total.
 - The client is `sse/connect.xhtml`, a composite component that opens an `EventSource` and passes each message to
   `isc.BizUtil.onPushMessage` (`skyve-web/src/js/desktop/util.js`) or `SKYVE.PF.onPushMessage`
   (`skyve-web/src/js/prime/pf.js`). It has no open or error hook.
