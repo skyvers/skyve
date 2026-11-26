@@ -24,7 +24,10 @@ export const activity = reactive({
 	reminders: []
 });
 
-/** Counts the operations started and failed, so that a success clears only an error that came before it began. */
+/**
+ * Counts background fetches started and failed, so that a success clears only a background error from before it
+ * began.
+ */
 let sequence = 0;
 /** The sequence number when the background error shown was set (a user action's needs none: nothing clears it). */
 let failedAt = 0;

@@ -7,11 +7,11 @@
 let formatters = null;
 
 /**
- * The page's language as a BCP 47 tag (Java's en_AU becomes en-AU, sr_Latn_RS sr-Latn-RS), or undefined for the
+ * The page's language (Skyve's templates write the user's locale as a BCP 47 tag, such as en-AU), or undefined for the
  * browser's own when the page has none or one Intl does not accept.
  */
 function language() {
-	const lang = document.documentElement.lang?.replaceAll('_', '-');
+	const lang = document.documentElement.lang;
 	try {
 		return lang ? Intl.getCanonicalLocales(lang)[0] : undefined;
 	}
