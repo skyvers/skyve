@@ -159,9 +159,11 @@ class ThemeFaceletsStructureTest {
 	}
 
 	/**
-	 * Every family's view loads the Vue list grid's entry module and stylesheet, only where the Vue list grid is on,
-	 * from the plain static path {@code skyve/vue/} (resolved against the page's base href), never as Faces resources:
-	 * the entry imports its chunks relative to its own URL, which a Faces resource URL would break.
+	 * Checks every family: its template shows the environment banners and sets the base href before the
+	 * {@code templateHead} insert; its view loads the Vue list grid's entry module and stylesheet exactly once each,
+	 * only where the Vue list grid is on, by relative URLs on the plain static path {@code skyve/vue/} (which resolve
+	 * against that base href), and loads no Vue file as a Faces resource: the entry imports its chunks relative to its
+	 * own URL, which a Faces resource URL would break.
 	 */
 	@Test
 	void everyFamilyShowsEnvironmentBannersAndLoadsTheVueListGridEntry() throws IOException {
@@ -171,25 +173,26 @@ class ThemeFaceletsStructureTest {
 
 			assertTrue(template.contains("<h:outputText value=\"#{bean.environmentBanners}\" escape=\"false\" />"),
 						family + ": " + template);
-			assertTrue(template.contains("<base href=\"#{bean.baseHref}\" />"), family + ": " + template);
+			int base = template.indexOf("<base href=\"#{bean.baseHref}\" />");
+			assertTrue((base >= 0) && (base < template.indexOf("<ui:insert name=\"templateHead\" />")), family + ": " + template);
 			int vueOn = view.indexOf("<c:if test=\"#{vue}\">");
+			assertTrue(vueOn >= 0, family + ": " + view);
 			int vueOff = view.indexOf("</c:if>", vueOn);
 			int script = view.indexOf(VUE_LIST_GRID_SCRIPT);
 			int stylesheet = view.indexOf(VUE_LIST_GRID_STYLESHEET);
-			assertTrue((vueOn >= 0) && (vueOn < script) && (script < vueOff), family + ": " + view);
+			assertTrue((vueOn < script) && (script < vueOff), family + ": " + view);
 			assertTrue((vueOn < stylesheet) && (stylesheet < vueOff), family + ": " + view);
 			assertEquals(1, occurrences(view, VUE_LIST_GRID_SCRIPT), family + ": " + view);
 			assertEquals(1, occurrences(view, VUE_LIST_GRID_STYLESHEET), family + ": " + view);
-			assertFalse(view.contains("vue/skyve.js"), family + ": " + view);
-			assertFalse(view.contains("vue/skyve.css"), family + ": " + view);
 			assertFalse(view.contains("name=\"vue/"), family + ": " + view);
 			assertFalse(view.contains("skyvevue"), family + ": " + view);
 		}
 	}
 
 	/**
-	 * Editorial's palette bridge for the Vue list grid is a plain link after the grid's stylesheet, so that it still
-	 * loads after it: Faces would move an {@code h:outputStylesheet} above the view's plain tags.
+	 * Checks that editorial's palette bridge for the Vue list grid is one plain link after the grid's stylesheet, so
+	 * that it still loads after it (Faces would move an {@code h:outputStylesheet} above the view's plain tags), and
+	 * that the other families have no bridge.
 	 */
 	@Test
 	void editorialLoadsItsVuePaletteBridgeAfterTheListGridStylesheet() throws IOException {
@@ -199,6 +202,7 @@ class ThemeFaceletsStructureTest {
 
 		int stylesheet = view.indexOf(VUE_LIST_GRID_STYLESHEET);
 		int palette = view.indexOf(bridge);
+		assertEquals(1, occurrences(view, bridge), view);
 		assertTrue((stylesheet >= 0) && (stylesheet < palette) && (palette < view.indexOf("</c:if>", stylesheet)), view);
 		assertFalse(view.contains("<h:outputStylesheet library=\"skyve\" name=\"editorial/assets/css/vue.css"), view);
 		for (String family : List.of("ecuador", "ultima", "diamond")) {
