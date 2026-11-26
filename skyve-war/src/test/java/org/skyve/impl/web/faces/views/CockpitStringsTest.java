@@ -37,8 +37,8 @@ import jakarta.faces.context.FacesContext;
 /**
  * The cockpit's strings: the panel's list of keys (skyve-vue's {@code src/cockpit/strings.js}), the keys the pages
  * mount it with ({@link HarnessView#getCockpitMount()}) and Skyve's bundles stay the same. Every bundle that
- * translates the admin module translates every cockpit key, the English bundle has the panel's English, and no value
- * depends on spaces at its ends.
+ * translates the admin module translates every cockpit key, the English bundle has the panel's English, every
+ * language with the panel's strings has CockpitServlet's messages, and no value depends on spaces at its ends.
  */
 @SuppressWarnings("static-method")
 class CockpitStringsTest {
@@ -46,6 +46,8 @@ class CockpitStringsTest {
 	private static final Path BUNDLES = Path.of("src/main/java/resources");
 	private static final Pattern ENTRY = Pattern.compile("^\\t'(cockpit\\.[^']+)': '((?:[^'\\\\]|\\\\.)*)',?$", Pattern.MULTILINE);
 	private static final Pattern MOUNTED_KEY = Pattern.compile("'(cockpit\\.[^']+)':");
+	private static final Path SERVLET = Path.of("../skyve-web/src/main/java/org/skyve/impl/web/service/CockpitServlet.java");
+	private static final Pattern SERVLET_KEY = Pattern.compile("\"(cockpit\\.server\\.[A-Za-z]+)\"");
 
 	private abstract static class FacesContextBridge extends FacesContext {
 		static void setCurrent(FacesContext context) {
@@ -97,6 +99,41 @@ class CockpitStringsTest {
 		}
 		assertEquals(List.of("i18n_de.properties", "i18n_fa.properties", "i18n_hi.properties", "i18n_vi.properties"),
 						translated.stream().map(path -> path.getFileName().toString()).toList());
+		assertAll(checks.stream());
+	}
+
+	/**
+	 * CockpitServlet's {"error"} messages, which the panel shows as they are: every key the servlet names is in the
+	 * English bundle and in every bundle that has the panel's keys, keeping the English text's placeholders.
+	 */
+	@Test
+	void everyLanguageWithThePanelsStringsHasTheServletsMessages() throws IOException {
+		List<String> keys = new ArrayList<>();
+		Matcher matcher = SERVLET_KEY.matcher(Files.readString(SERVLET));
+		while (matcher.find()) {
+			keys.add(matcher.group(1));
+		}
+		assertTrue(keys.size() >= 12, "the servlet's keys: " + keys);
+		Properties english = load(BUNDLES.resolve("i18n.properties"));
+		List<Executable> checks = new ArrayList<>();
+		try (Stream<Path> files = Files.list(BUNDLES)) {
+			for (Path bundle : files.filter(path -> path.getFileName().toString().matches("i18n(_.+)?\\.properties")).sorted().toList()) {
+				Properties properties = load(bundle);
+				if (properties.getProperty("cockpit.title") == null) {
+					continue;
+				}
+				for (String key : keys) {
+					String value = properties.getProperty(key);
+					String englishValue = english.getProperty(key);
+					checks.add(() -> assertNotNull(value, bundle + ": " + key));
+					checks.add(() -> assertFalse((value != null) && value.isBlank(), bundle + ": " + key + " is blank"));
+					checks.add(() -> assertTrue((value == null) || value.equals(value.strip()), bundle + ": " + key + " has spaces at its end"));
+					checks.add(() -> assertEquals(Boolean.valueOf((englishValue != null) && englishValue.contains("{0}")),
+													Boolean.valueOf((value != null) && value.contains("{0}")),
+													bundle + ": " + key + "'s {0}"));
+				}
+			}
+		}
 		assertAll(checks.stream());
 	}
 

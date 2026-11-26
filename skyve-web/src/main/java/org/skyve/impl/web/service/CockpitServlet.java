@@ -33,6 +33,7 @@ import org.skyve.util.JSON;
 import org.skyve.util.PushMessage;
 import org.skyve.util.Util;
 import org.skyve.util.logging.SkyveLoggerFactory;
+import org.skyve.web.WebContext;
 import org.slf4j.Logger;
 
 import jakarta.annotation.Nonnull;
@@ -94,18 +95,21 @@ public class CockpitServlet extends HttpServlet {
 	private static final int MAX_LIMIT = 100;
 
 	private static final String ERROR = "error";
-	private static final String REFUSED = "You cannot use the cockpit.";
-	private static final String NO_SUCH_CALL = "There is no such cockpit call.";
-	private static final String NOT_JSON = "The cockpit takes JSON.";
-	private static final String TOO_LARGE = "The request is too large.";
-	private static final String CSRF_REFUSED = "The page is out of date. Reload it and try again.";
-	private static final String NO_SUCH_NOTIFICATION = "That notification no longer exists.";
-	private static final String NO_SUCH_REMINDER = "That reminder no longer exists.";
-	private static final String BAD_PAGE = "The page asked for is not valid.";
-	private static final String BAD_REQUEST = "The request is not valid.";
-	private static final String NO_DUE = "A reminder needs a due time.";
-	private static final String TOO_FAR_AHEAD = "A reminder can be due at most " + MAX_YEARS_AHEAD + " years ahead.";
-	private static final String NO_TEXT = "A reminder needs text.";
+	// The i18n keys of the messages answered as {"error"}, which the panel shows as they are: in the user's language,
+	// from the bundles that hold the panel's own strings. Util.nullSafeI18n takes the language from the persistence's
+	// user, the signed-in user once established; a refusal before or instead of that uses sessionText.
+	private static final String REFUSED = "cockpit.server.refused";
+	private static final String NO_SUCH_CALL = "cockpit.server.noSuchCall";
+	private static final String NOT_JSON = "cockpit.server.notJson";
+	private static final String TOO_LARGE = "cockpit.server.tooLarge";
+	private static final String CSRF_REFUSED = "cockpit.server.csrf";
+	private static final String NO_SUCH_NOTIFICATION = "cockpit.server.noSuchNotification";
+	private static final String NO_SUCH_REMINDER = "cockpit.server.noSuchReminder";
+	private static final String BAD_PAGE = "cockpit.server.badPage";
+	private static final String BAD_REQUEST = "cockpit.server.badRequest";
+	private static final String NO_DUE = "cockpit.server.noDue";
+	private static final String TOO_FAR_AHEAD = "cockpit.server.tooFarAhead";
+	private static final String NO_TEXT = "cockpit.server.noText";
 
 	/**
 	 * An answer to a request.
@@ -172,14 +176,14 @@ public class CockpitServlet extends HttpServlet {
 		if (post && (! StateUtil.checkSessionToken(request.getSession(false), request.getHeader(CSRF_TOKEN_HEADER)))) {
 			// before anything else; the user stays signed in, and no session id is logged
 			LOGGER.warn("Cockpit POST refused: its CSRF token was missing or not its session's");
-			answer = Answer.error(HttpServletResponse.SC_FORBIDDEN, CSRF_REFUSED);
+			answer = Answer.error(HttpServletResponse.SC_FORBIDDEN, sessionText(request, CSRF_REFUSED));
 		}
 		else if (post || GET.equals(method)) {
 			answer = process(request, post);
 		}
 		else {
 			response.setHeader("Allow", GET + ", " + POST);
-			answer = Answer.error(HttpServletResponse.SC_METHOD_NOT_ALLOWED, NO_SUCH_CALL);
+			answer = Answer.error(HttpServletResponse.SC_METHOD_NOT_ALLOWED, sessionText(request, NO_SUCH_CALL));
 		}
 		// after the request, as signing in from the principal can make the session
 		SmartClientListServlet.setCsrfTokenHeader(request, response);
@@ -203,7 +207,7 @@ public class CockpitServlet extends HttpServlet {
 		try {
 			persistence.begin();
 			user = cockpitUser(request);
-			result = (user == null) ? Answer.error(HttpServletResponse.SC_FORBIDDEN, REFUSED) : answer(request, user, post);
+			result = (user == null) ? Answer.error(HttpServletResponse.SC_FORBIDDEN, sessionText(request, REFUSED)) : answer(request, user, post);
 			if (result.status() >= HttpServletResponse.SC_BAD_REQUEST) {
 				// a refused call changes nothing, even a reminder retrieved before the refusal
 				persistence.rollback();
@@ -216,7 +220,7 @@ public class CockpitServlet extends HttpServlet {
 		catch (SessionEndedException e) {
 			persistence.rollback();
 			LOGGER.debug("Cockpit request refused as the session ended", e);
-			result = Answer.error(HttpServletResponse.SC_FORBIDDEN, REFUSED);
+			result = Answer.error(HttpServletResponse.SC_FORBIDDEN, sessionText(request, REFUSED));
 		}
 		catch (Exception e) {
 			persistence.rollback();
@@ -286,16 +290,16 @@ public class CockpitServlet extends HttpServlet {
 			return answerGet(request, cockpit, user, path);
 		}
 		if (! isJson(request)) {
-			return Answer.error(HttpServletResponse.SC_UNSUPPORTED_MEDIA_TYPE, NOT_JSON);
+			return Answer.error(HttpServletResponse.SC_UNSUPPORTED_MEDIA_TYPE, Util.nullSafeI18n(NOT_JSON));
 		}
 		// JSON is UTF-8 (RFC 8259), so a body that says it is in another charset would be misread
 		String charset = request.getCharacterEncoding();
 		if ((charset != null) && (! StandardCharsets.UTF_8.name().equalsIgnoreCase(charset))) {
-			return Answer.error(HttpServletResponse.SC_BAD_REQUEST, BAD_REQUEST);
+			return Answer.error(HttpServletResponse.SC_BAD_REQUEST, Util.nullSafeI18n(BAD_REQUEST));
 		}
 		String body = read(request);
 		if (body == null) {
-			return Answer.error(HttpServletResponse.SC_REQUEST_ENTITY_TOO_LARGE, TOO_LARGE);
+			return Answer.error(HttpServletResponse.SC_REQUEST_ENTITY_TOO_LARGE, Util.nullSafeI18n(TOO_LARGE));
 		}
 		return answerPost(body, cockpit, user, path);
 	}
@@ -325,7 +329,7 @@ public class CockpitServlet extends HttpServlet {
 					break;
 			}
 		}
-		return Answer.error(HttpServletResponse.SC_NOT_FOUND, NO_SUCH_CALL);
+		return Answer.error(HttpServletResponse.SC_NOT_FOUND, Util.nullSafeI18n(NO_SUCH_CALL));
 	}
 
 	/**
@@ -348,7 +352,7 @@ public class CockpitServlet extends HttpServlet {
 		if ((path.length == 3) && NOTIFICATIONS.equals(path[0]) && READ.equals(path[2])) {
 			return cockpit.markNotificationRead(user, path[1]) ?
 					Answer.changed(Map.of()) :
-					Answer.error(HttpServletResponse.SC_NOT_FOUND, NO_SUCH_NOTIFICATION);
+					Answer.error(HttpServletResponse.SC_NOT_FOUND, Util.nullSafeI18n(NO_SUCH_NOTIFICATION));
 		}
 		if ((path.length == 3) && NOTIFICATIONS.equals(path[0]) && "remind".equals(path[2])) {
 			return remindAgain(body, cockpit, user, path[1]);
@@ -359,9 +363,9 @@ public class CockpitServlet extends HttpServlet {
 		if ((path.length == 3) && REMINDERS.equals(path[0]) && "delete".equals(path[2])) {
 			return cockpit.deleteReminder(user, path[1]) ?
 					Answer.changed(Map.of()) :
-					Answer.error(HttpServletResponse.SC_NOT_FOUND, NO_SUCH_REMINDER);
+					Answer.error(HttpServletResponse.SC_NOT_FOUND, Util.nullSafeI18n(NO_SUCH_REMINDER));
 		}
-		return Answer.error(HttpServletResponse.SC_NOT_FOUND, NO_SUCH_CALL);
+		return Answer.error(HttpServletResponse.SC_NOT_FOUND, Util.nullSafeI18n(NO_SUCH_CALL));
 	}
 
 	/**
@@ -381,7 +385,7 @@ public class CockpitServlet extends HttpServlet {
 		Timestamp due = due((json == null) ? null : json.get(DUE));
 		Reminder reminder = cockpit.remindAgain(user, notificationId, due);
 		return (reminder == null) ?
-				Answer.error(HttpServletResponse.SC_NOT_FOUND, NO_SUCH_NOTIFICATION) :
+				Answer.error(HttpServletResponse.SC_NOT_FOUND, Util.nullSafeI18n(NO_SUCH_NOTIFICATION)) :
 				Answer.changed(reminder(reminder));
 	}
 
@@ -408,7 +412,7 @@ public class CockpitServlet extends HttpServlet {
 			}
 		}
 		if (((beforeParameter != null) && (before == null)) || (limit < 1)) {
-			return Answer.error(HttpServletResponse.SC_BAD_REQUEST, BAD_PAGE);
+			return Answer.error(HttpServletResponse.SC_BAD_REQUEST, Util.nullSafeI18n(BAD_PAGE));
 		}
 
 		// one more than the page tells whether there are more
@@ -456,25 +460,25 @@ public class CockpitServlet extends HttpServlet {
 	private static @Nonnull Answer saveReminder(@Nonnull String body, @Nonnull Cockpit cockpit, @Nonnull User user) {
 		Map<String, Object> json = parse(body);
 		if (json == null) {
-			return Answer.error(HttpServletResponse.SC_BAD_REQUEST, BAD_REQUEST);
+			return Answer.error(HttpServletResponse.SC_BAD_REQUEST, Util.nullSafeI18n(BAD_REQUEST));
 		}
 		Timestamp due = due(json.get(DUE));
 		String text = string(json.get("text"));
 		if (text == null) {
-			return Answer.error(HttpServletResponse.SC_BAD_REQUEST, NO_TEXT);
+			return Answer.error(HttpServletResponse.SC_BAD_REQUEST, Util.nullSafeI18n(NO_TEXT));
 		}
 		Object id = json.get("id");
 		Object aboutValue = json.get("about");
 		About about = about(aboutValue);
 		if (((id != null) && (! isBizId(id))) ||
 				((aboutValue != null) && (about == null))) {
-			return Answer.error(HttpServletResponse.SC_BAD_REQUEST, BAD_REQUEST);
+			return Answer.error(HttpServletResponse.SC_BAD_REQUEST, Util.nullSafeI18n(BAD_REQUEST));
 		}
 
 		// everything is checked before the reminder changes, as a retrieved reminder is saved by the commit
 		Reminder reminder = (id instanceof String string) ? cockpit.getReminder(user, string) : cockpit.newReminder(user);
 		if (reminder == null) {
-			return Answer.error(HttpServletResponse.SC_NOT_FOUND, NO_SUCH_REMINDER);
+			return Answer.error(HttpServletResponse.SC_NOT_FOUND, Util.nullSafeI18n(NO_SUCH_REMINDER));
 		}
 		reminder.setDueTime(due);
 		reminder.setText(text);
@@ -629,10 +633,10 @@ public class CockpitServlet extends HttpServlet {
 	private static @Nonnull Timestamp due(@Nullable Object value) {
 		Instant instant = instant(value);
 		if ((instant == null) || instant.isBefore(Instant.EPOCH)) {
-			throw new ValidationException(new Message(NO_DUE));
+			throw new ValidationException(new Message(Util.nullSafeI18n(NO_DUE)));
 		}
 		if (isTooFarAhead(instant)) {
-			throw new ValidationException(new Message(TOO_FAR_AHEAD));
+			throw new ValidationException(new Message(Util.nullSafeI18n(TOO_FAR_AHEAD, String.valueOf(MAX_YEARS_AHEAD))));
 		}
 		return new Timestamp(instant.toEpochMilli());
 	}
@@ -750,6 +754,21 @@ public class CockpitServlet extends HttpServlet {
 		result.put("about", about);
 		result.put("fired", iso(reminder.getFiredTime()));
 		return result;
+	}
+
+	/**
+	 * Returns a message in the session user's language, for an answer given before, or instead of, establishing the
+	 * request's user (as {@link Util#nullSafeI18n(String, java.util.Locale, String...)} gives it: in English with no session user, or
+	 * one with no locale).
+	 *
+	 * @param request	The request.
+	 * @param key	The message's i18n key.
+	 * @return	The message.
+	 */
+	private static @Nonnull String sessionText(@Nonnull HttpServletRequest request, @Nonnull String key) {
+		HttpSession session = request.getSession(false);
+		Object user = (session == null) ? null : session.getAttribute(WebContext.USER_SESSION_ATTRIBUTE_NAME);
+		return Util.nullSafeI18n(key, (user instanceof User u) ? u.getLocale() : null);
 	}
 
 	/**

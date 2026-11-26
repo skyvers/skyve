@@ -201,10 +201,37 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 
 		assertEquals(405, put.status);
 		assertEquals("GET, POST", put.headers.get("Allow"));
+		assertEquals("{\"error\":\"There is no such cockpit call.\"}", put.body);
 		assertEquals(404, unknownGet.status);
 		assertEquals("{\"error\":\"There is no such cockpit call.\"}", unknownGet.body);
 		assertEquals(404, unknownPost.status);
+		assertEquals("{\"error\":\"There is no such cockpit call.\"}", unknownPost.body);
 		assertEquals(404, noPath.status);
+		assertEquals("{\"error\":\"There is no such cockpit call.\"}", noPath.body);
+	}
+
+	/**
+	 * The messages are i18n keys, answered in the user's language: here German, from a refusal before the user is
+	 * established (the CSRF check, a method), a refusal of a user without the cockpit, a call's own failure and a
+	 * validation failure.
+	 */
+	@Test
+	void aUserWhoseLanguageIsNotEnglishGetsTheMessagesTranslated() throws Exception {
+		alice.setLanguageTag("de");
+		UserImpl carol = user("carol", null, false);
+		carol.setLanguageTag("de");
+
+		Answer wrongToken = new Request("POST", "/notifications/read").as(alice).token("wrong").json("{}").send();
+		Answer put = new Request("PUT", "/counts").as(alice).send();
+		Answer refused = new Request("GET", "/counts").as(carol).send();
+		Answer unknown = new Request("GET", "/nothing").as(alice).send();
+		Answer noDue = new Request("POST", "/reminders").as(alice).json("{\"text\":\"No due\"}").send();
+
+		assertEquals("Die Seite ist veraltet. Laden Sie sie neu und versuchen Sie es erneut.", json(wrongToken).get("error"));
+		assertEquals("Diesen Cockpit-Aufruf gibt es nicht.", json(put).get("error"));
+		assertEquals("Sie k\u00F6nnen das Cockpit nicht verwenden.", json(refused).get("error"));
+		assertEquals("Diesen Cockpit-Aufruf gibt es nicht.", json(unknown).get("error"));
+		assertEquals("Eine Erinnerung braucht einen F\u00E4lligkeitszeitpunkt.", json(noDue).get("error"));
 	}
 
 	@Test
@@ -818,7 +845,8 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 
 	private static void assertNotFound(Answer answer) {
 		assertEquals(404, answer.status, answer.body);
-		assertTrue(answer.body.startsWith("{\"error\":\"That "), answer.body);
+		assertTrue(Set.of("{\"error\":\"That notification no longer exists.\"}", "{\"error\":\"That reminder no longer exists.\"}")
+						.contains(answer.body), answer.body);
 	}
 
 	private static void assertBadRequest(Answer answer, String error) {
