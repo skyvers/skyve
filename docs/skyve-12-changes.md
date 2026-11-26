@@ -52,6 +52,8 @@ Work through this list. Each item links to the detail.
    the classes the grid uses (`flex`, `flex-row`, `flex-column`, `gap-2`, `gap-3`, `gap-5`,
    `justify-content-center` and `field`). A view of yours with the Vue list grid that relied
    on another PrimeFlex 3 class (`grid`, `col-6`, `align-items-center`, ...) loses it.
+8. **If you rebuild skyve-vue yourself, bump `WEB_RESOURCE_FILE_VERSION`.** See
+   [Caching the Vue list grid](#caching-the-vue-list-grid-and-bumping-the-version).
 
 `skyve:assemble` does items 5 and 6, but it does not merge: it deletes and replaces the Skyve
 files in your project, among them everything under `WEB-INF/pages` (your own template
@@ -131,9 +133,18 @@ URL. Each template's `view.xhtml` loads it with plain tags, not `h:outputScript`
   - `vue.css` after `listgrid.css`. Faces moves an `h:outputStylesheet` above the view's
     plain tags, which is why the bridge is a plain `<link>`.
 
-<!-- TODO (waiting on Mike): how the fixed-name listgrid.js and listgrid.css are cached:
-     revalidated on every page view, or a WEB_RESOURCE_FILE_VERSION bump is required whenever
-     the Vue output changes. Write that paragraph here. -->
+### Caching the Vue list grid, and bumping the version
+
+The entry modules (`listgrid.js`, and `cockpit.js`
+where the cockpit is on) keep fixed names and are loaded under
+`?v=#{bean.webResourceFileVersion}`, as Skyve's other bundles are, and cached for a year. Their
+stylesheets are loaded under the same `?v=` and sent `Cache-Control: public`, so the browser
+checks them again. The hashed chunks the entries import are cached for a year: a chunk's name
+changes whenever its content does. So **every release that changes skyve-vue's output must
+bump `WEB_RESOURCE_FILE_VERSION`**. The build deletes the old chunks, and a browser still
+holding an old entry asks for chunks that are gone, so the grid does not mount. An application
+that rebuilds skyve-vue itself and serves the result must bump the version too (it is
+`UtilImpl.WEB_RESOURCE_FILE_VERSION`, so in its own build of Skyve).
 
 ### Gzip
 
