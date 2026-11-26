@@ -34,6 +34,7 @@ class SkyveCDIProducerTest {
 			assertTrue(SkyveCDIProducer.getNumberGenerator() instanceof NumberGeneratorInjectable);
 			assertTrue(SkyveCDIProducer.getGeoIPService() instanceof GeoIPServiceInjectable);
 			assertTrue(SkyveCDIProducer.getMailService() instanceof MailServiceInjectable);
+			assertTrue(SkyveCDIProducer.getCockpit() instanceof CockpitInjectable);
 		});
 	}
 

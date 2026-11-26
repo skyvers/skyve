@@ -97,6 +97,18 @@ class FacesThemeSensitiveEndpointPropagationTest {
 				source.contains("secureResource("), target + ": " + sourcePath);
 	}
 
+	/**
+	 * The cockpit servlet is a reviewed exclusion: it reads and writes only the signed-in user's own notifications and
+	 * reminders, so nothing it answers depends on the UX/UI, and it must not start to without joining the list above.
+	 */
+	@Test
+	void theCockpitServletNeverConsultsTheUxUiSelection() throws Exception {
+		String source = Files.readString(Path.of("src/main/java/org/skyve/impl/web/service/CockpitServlet.java"));
+
+		assertTrue(source.contains("public class CockpitServlet extends HttpServlet"), source);
+		assertFalse(source.contains("UserAgent"), source);
+	}
+
 	@Test
 	@SuppressWarnings("boxing")
 	void deniedAccessRemainsDeniedForEmulatedSelection() {

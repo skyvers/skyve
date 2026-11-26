@@ -36,6 +36,9 @@ import org.skyve.dialog.Dialogs;
 import org.skyve.dialog.Question;
 import org.skyve.domain.number.NumberGenerator;
 import org.skyve.impl.dataaccess.sql.ConnectionCustomiserStaticSingleton;
+import org.skyve.cockpit.Cockpit;
+import org.skyve.impl.cockpit.CockpitStaticSingleton;
+import org.skyve.impl.cockpit.DefaultCockpit;
 import org.skyve.impl.dialog.DefaultDialogs;
 import org.skyve.impl.dialog.DialogsStaticSingleton;
 import org.skyve.impl.domain.number.NumberGeneratorStaticSingleton;
@@ -2166,10 +2169,12 @@ class SkyveContextListenerTest {
 		GeoIPService originalGeoIpService = GeoIPServiceStaticSingleton.get();
 		SMSService originalSmsService = SMSServiceStaticSingleton.get();
 		try {
+			CockpitStaticSingleton.set(mock(Cockpit.class));
 			invokePrivateStatic("configureServiceFactories", new Class<?>[] {Map.class}, Map.of());
 
 			assertThat(DialogsStaticSingleton.get(), instanceOf(DefaultDialogs.class));
 			assertNull(UtilImpl.SKYVE_DIALOGS_CLASS);
+			assertThat(CockpitStaticSingleton.get(), instanceOf(DefaultCockpit.class));
 		}
 		finally {
 			GeoIPServiceStaticSingleton.set(originalGeoIpService);

@@ -36,7 +36,11 @@ public class PushMessage {
 	private static final String ITEM_MESSAGE = "message";
 	private static final String ITEM_METHOD = "method";
 	private static final String ITEM_ARGUMENT = "argument";
-	
+	private static final String ITEM_WHAT = "what";
+	private static final String ITEM_THREAD = "thread";
+	/** The type of a cockpit item; {@link org.skyve.EXT#push(PushMessage)} checks for it by value. */
+	private static final String ITEM_TYPE_COCKPIT = "c";
+
 	/**
 	 * Holds the connected clients.
 	 */
@@ -213,6 +217,44 @@ public class PushMessage {
 		item.put(ITEM_TYPE, "j");
 		item.put(ITEM_METHOD, javascriptWindowFunctionName);
 		item.put(ITEM_ARGUMENT, argumentJSON);
+		items.add(item);
+		return this;
+	}
+
+	/**
+	 * Tell the cockpit panel that something changed, so that it fetches what changed from the server.
+	 * The item carries no content: {@code {"type": "c", "what": what}}.
+	 *
+	 * <p>A message with a cockpit item must name its users; {@link org.skyve.EXT#push(PushMessage)} refuses one that
+	 * names none rather than broadcast it.
+	 *
+	 * @param what	What changed: {@code activity}, {@code messages} or {@code inbox}.
+	 * @return	This message.
+	 */
+	public @Nonnull PushMessage cockpit(@Nonnull String what) {
+		Map<String, Object> item = new TreeMap<>();
+		item.put(ITEM_TYPE, ITEM_TYPE_COCKPIT);
+		item.put(ITEM_WHAT, what);
+		items.add(item);
+		return this;
+	}
+
+	/**
+	 * Tell the cockpit panel that a message thread changed, so that it fetches the counts and, if that thread is open,
+	 * its new messages. The item carries no content: {@code {"type": "c", "what": what, "thread": thread}}.
+	 *
+	 * <p>A message with a cockpit item must name its users; {@link org.skyve.EXT#push(PushMessage)} refuses one that
+	 * names none rather than broadcast it.
+	 *
+	 * @param what	What changed, {@code messages} for a thread.
+	 * @param thread	The bizId of the thread that changed.
+	 * @return	This message.
+	 */
+	public @Nonnull PushMessage cockpit(@Nonnull String what, @Nonnull String thread) {
+		Map<String, Object> item = new TreeMap<>();
+		item.put(ITEM_TYPE, ITEM_TYPE_COCKPIT);
+		item.put(ITEM_WHAT, what);
+		item.put(ITEM_THREAD, thread);
 		items.add(item);
 		return this;
 	}

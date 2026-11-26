@@ -1,0 +1,844 @@
+package org.skyve.impl.web.service;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.PrintWriter;
+import java.io.StringReader;
+import java.io.StringWriter;
+import java.security.Principal;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.skyve.CORE;
+import org.skyve.EXT;
+import org.skyve.cockpit.Cockpit;
+import org.skyve.dataaccess.sql.SQLDataAccess;
+import org.skyve.domain.PersistentBean;
+import org.skyve.domain.app.AppConstants;
+import org.skyve.domain.app.admin.Notification;
+import org.skyve.domain.app.admin.Notification.Kind;
+import org.skyve.domain.app.admin.Reminder;
+import org.skyve.domain.messages.Message;
+import org.skyve.domain.messages.ValidationException;
+import org.skyve.domain.types.Timestamp;
+import org.skyve.impl.cache.StateUtil;
+import org.skyve.impl.cockpit.CockpitStaticSingleton;
+import org.skyve.impl.metadata.customer.CustomerImpl;
+import org.skyve.impl.metadata.user.RoleImpl;
+import org.skyve.impl.metadata.user.UserImpl;
+import org.skyve.impl.persistence.AbstractPersistence;
+import org.skyve.metadata.user.User;
+import org.skyve.persistence.Persistence;
+import org.skyve.util.DataBuilder;
+import org.skyve.util.JSON;
+import org.skyve.util.PushMessage;
+import org.skyve.util.PushMessage.PushMessageReceiver;
+import org.skyve.util.test.SkyveFixture.FixtureType;
+import org.skyve.web.WebContext;
+
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import jakarta.servlet.http.HttpSession;
+import modules.admin.domain.AdminDocument;
+import modules.admin.User.UserExtension;
+import modules.admin.Configuration.ConfigurationExtension;
+import modules.admin.Startup.StartupBizlet;
+import util.AbstractH2TestTruncate;
+
+/**
+ * Tests {@link CockpitServlet} through the real servlet and the real cockpit service: who is refused, that one user
+ * cannot reach another's notifications or reminders by any call, every call's JSON shape, paging with equal times,
+ * "Remind me again" and its refusals, and the push after each change's commit.
+ */
+@SuppressWarnings({ "java:S5960", "java:S1192" }) // assertions and repeated JSON keys are test-only
+class CockpitServletH2Test extends AbstractH2TestTruncate {
+	private static final String COCKPIT_ROLE = "admin.BasicUser";
+	private static final String JSON_TYPE = "application/json";
+	private static final String NOTIFICATION_KEYS = "[id, kind, title, text, link, from, created, read]";
+	private static final String REMINDER_KEYS = "[id, due, text, about, fired]";
+
+	private User superUser;
+	private Set<String> cockpitRoles;
+	private boolean addedCockpitRole;
+	private UserImpl alice;
+	private UserImpl bob;
+
+	@BeforeEach
+	void switchTheCockpitOn() {
+		CockpitStaticSingleton.setDefault();
+		superUser = CORE.getPersistence().getUser();
+		cockpitRoles = ((CustomerImpl) superUser.getCustomer()).getCockpitRoles();
+		addedCockpitRole = cockpitRoles.add(COCKPIT_ROLE);
+		PushMessage.RECEIVERS.clear();
+		alice = user("alice", "groupA", true);
+		bob = user("bob", "groupB", true);
+	}
+
+	@AfterEach
+	void switchTheCockpitOff() {
+		if (addedCockpitRole) {
+			cockpitRoles.remove(COCKPIT_ROLE);
+		}
+		CockpitStaticSingleton.setDefault();
+		PushMessage.RECEIVERS.clear();
+		reopen();
+	}
+
+	// ======== who is refused ========
+
+	@Test
+	void aRequestWithNoPrincipalIsRefusedForEveryCall() throws Exception {
+		for (Call call : everyCall("n1", "r1")) {
+			Answer answer = new Request(call.method, call.path).session(alice).body(call.body).send();
+			assertRefused(answer, call.toString());
+		}
+	}
+
+	@Test
+	void theCustomersPublicUserIsRefusedEvenWithAPrincipal() throws Exception {
+		UserImpl publicUser = user("public." + System.nanoTime(), null, true);
+		makePublicUser(publicUser.getName());
+
+		for (Call call : everyCall("n1", "r1")) {
+			assertRefused(new Request(call.method, call.path).as(publicUser).body(call.body).send(), call.toString());
+		}
+	}
+
+	@Test
+	void aUserWithoutACockpitRoleIsRefused() throws Exception {
+		UserImpl carol = user("carol", null, false);
+
+		for (Call call : everyCall("n1", "r1")) {
+			assertRefused(new Request(call.method, call.path).as(carol).body(call.body).send(), call.toString());
+		}
+	}
+
+	@Test
+	void theUsersOfACustomerWithNoCockpitRolesAreRefused() throws Exception {
+		cockpitRoles.remove(COCKPIT_ROLE);
+
+		for (Call call : everyCall("n1", "r1")) {
+			assertRefused(new Request(call.method, call.path).as(alice).body(call.body).send(), call.toString());
+		}
+	}
+
+	@Test
+	void aSessionThatIsNoLongerTheUsersIsRefused() throws Exception {
+		Answer answer = new Request("GET", "/counts").as(alice).unregistered().send();
+
+		assertRefused(answer, "an unregistered session");
+	}
+
+	@Test
+	void anotherUsersNotificationOrReminderIsNotFoundByAnyCall() throws Exception {
+		Notification notification = commit(notification(bob, Kind.reminder, "Bob's", minutesAgo(5), null));
+		Reminder reminder = commit(reminder(bob, "Bob's reminder", minutesAgo(-60)));
+
+		assertEquals("{\"activity\":0,\"messages\":0,\"inbox\":0}", new Request("GET", "/counts").as(alice).send().body);
+		assertEquals(List.of(), items(new Request("GET", "/notifications").as(alice).send()));
+		assertEquals(List.of(), items(new Request("GET", "/reminders").as(alice).send()));
+		assertNotFound(new Request("POST", "/notifications/" + notification.getBizId() + "/read").as(alice).json("{}").send());
+		assertNotFound(new Request("POST", "/notifications/" + notification.getBizId() + "/remind").as(alice)
+							.json("{\"due\":\"" + iso(minutesAgo(-60)) + "\"}").send());
+		assertNotFound(new Request("POST", "/reminders").as(alice)
+							.json("{\"id\":\"" + reminder.getBizId() + "\",\"due\":\"" + iso(minutesAgo(-30)) + "\",\"text\":\"Mine now\",\"about\":null}").send());
+		assertNotFound(new Request("POST", "/reminders/" + reminder.getBizId() + "/delete").as(alice).json("{}").send());
+		new Request("POST", "/notifications/read").as(alice).json("{}").send();
+
+		Persistence p = CORE.getPersistence();
+		Notification bobsNotification = Objects.requireNonNull(p.retrieve(AppConstants.ADMIN_MODULE_NAME, AppConstants.NOTIFICATION_DOCUMENT_NAME, notification.getBizId()));
+		assertNull(bobsNotification.getReadTime(), "Alice marked none of Bob's notifications read");
+		Reminder bobsReminder = Objects.requireNonNull(p.retrieve(AppConstants.ADMIN_MODULE_NAME, AppConstants.REMINDER_DOCUMENT_NAME, reminder.getBizId()));
+		assertEquals("Bob's reminder", bobsReminder.getText());
+		assertEquals(0L, count("{admin.Reminder}", "ownerUserId", alice), "Alice did not remind herself from Bob's notification");
+		assertEquals("{\"activity\":1,\"messages\":0,\"inbox\":0}", new Request("GET", "/counts").as(bob).send().body);
+	}
+
+	@Test
+	void aPostThatIsNotJsonIsRefusedWith415() throws Exception {
+		Answer textPlain = new Request("POST", "/notifications/read").as(alice).body("{}").contentType("text/plain").send();
+		Answer none = new Request("POST", "/notifications/read").as(alice).body("{}").contentType(null).send();
+		Answer withCharset = new Request("POST", "/notifications/read").as(alice).body("{}").contentType("Application/JSON; charset=UTF-8").send();
+
+		assertEquals(415, textPlain.status);
+		assertEquals("{\"error\":\"The cockpit takes JSON.\"}", textPlain.body);
+		assertEquals(415, none.status);
+		assertEquals(200, withCharset.status);
+	}
+
+	@Test
+	void methodsOtherThanGetAndPostAndUnknownCallsAreRefused() throws Exception {
+		Answer put = new Request("PUT", "/counts").as(alice).send();
+		Answer unknownGet = new Request("GET", "/nothing").as(alice).send();
+		Answer unknownPost = new Request("POST", "/notifications/n1/nothing").as(alice).json("{}").send();
+		Answer noPath = new Request("GET", null).as(alice).send();
+
+		assertEquals(405, put.status);
+		assertEquals("GET, POST", put.headers.get("Allow"));
+		assertEquals(404, unknownGet.status);
+		assertEquals("{\"error\":\"There is no such cockpit call.\"}", unknownGet.body);
+		assertEquals(404, unknownPost.status);
+		assertEquals(404, noPath.status);
+	}
+
+	@Test
+	void anUnexpectedFailureAnswers500WithAReferenceAndNoInternals() throws Exception {
+		Cockpit broken = mock(Cockpit.class);
+		doThrow(new IllegalStateException("secret internals")).when(broken).countUnreadNotifications(org.mockito.ArgumentMatchers.any());
+		CockpitStaticSingleton.set(broken);
+
+		Answer answer = new Request("GET", "/counts").as(alice).send();
+
+		assertEquals(500, answer.status);
+		assertTrue(answer.body.startsWith("{\"error\":\"An error occurred while processing your request. Reference: "), answer.body);
+		assertFalse(answer.body.contains("secret"), answer.body);
+	}
+
+	@Test
+	void aValidationFailureAnswers400WithAllItsMessages() throws Exception {
+		Cockpit refusing = mock(Cockpit.class);
+		doThrow(new ValidationException(List.of(new Message("First problem."), new Message("Second problem."))))
+				.when(refusing).countUnreadNotifications(org.mockito.ArgumentMatchers.any());
+		CockpitStaticSingleton.set(refusing);
+
+		assertBadRequest(new Request("GET", "/counts").as(alice).send(), "First problem. Second problem.");
+	}
+
+	// ======== the calls ========
+
+	@Test
+	void countsAreTheUsersUnreadNotifications() throws Exception {
+		commit(notification(alice, Kind.system, "one", minutesAgo(3), null));
+		commit(notification(alice, Kind.system, "two", minutesAgo(2), null));
+		commit(notification(alice, Kind.system, "read", minutesAgo(1), minutesAgo(1)));
+
+		Answer answer = new Request("GET", "/counts").as(alice).send();
+
+		assertEquals(200, answer.status);
+		assertEquals(JSON_TYPE, answer.contentType);
+		assertEquals("{\"activity\":2,\"messages\":0,\"inbox\":0}", answer.body);
+	}
+
+	@Test
+	void notificationsAreInThePlansShape() throws Exception {
+		Timestamp created = minutesAgo(10);
+		Notification toRecord = notification(alice, Kind.mention, "Mentioned", created, null);
+		toRecord.setText("in Timesheet 12");
+		toRecord.setLinkModuleName("time");
+		toRecord.setLinkDocumentName("Timesheet");
+		toRecord.setLinkBizId("ts12");
+		toRecord.setFromUserId(bob.getId());
+		toRecord.setFromName("Bob Contact");
+		toRecord = commit(toRecord);
+		Notification thread = notification(alice, Kind.message, "Message", minutesAgo(20), minutesAgo(5));
+		thread.setLinkThreadId("thread-1");
+		thread = commit(thread);
+		Notification none = commit(notification(alice, Kind.system, "Notice", minutesAgo(30), null));
+
+		Answer answer = new Request("GET", "/notifications").as(alice).send();
+
+		assertEquals(200, answer.status);
+		Map<String, Object> json = json(answer);
+		assertEquals(Boolean.FALSE, json.get("more"));
+		List<Map<String, Object>> items = items(answer);
+		assertEquals(3, items.size());
+		Map<String, Object> first = items.get(0);
+		assertEquals(NOTIFICATION_KEYS, first.keySet().toString());
+		assertEquals(toRecord.getBizId(), first.get("id"));
+		assertEquals("mention", first.get("kind"));
+		assertEquals("Mentioned", first.get("title"));
+		assertEquals("in Timesheet 12", first.get("text"));
+		assertEquals(Map.of("module", "time", "document", "Timesheet", "bizId", "ts12"), first.get("link"));
+		assertEquals(Map.of("id", bob.getId(), "name", "Bob Contact"), first.get("from"));
+		assertEquals(Instant.ofEpochMilli(created.getTime()).toString(), first.get("created"));
+		assertNull(first.get("read"));
+		Map<String, Object> second = items.get(1);
+		assertEquals(thread.getBizId(), second.get("id"));
+		assertEquals(Map.of("thread", "thread-1"), second.get("link"));
+		assertTrue(((String) second.get("read")).endsWith("Z"), second.toString());
+		Map<String, Object> third = items.get(2);
+		assertEquals(none.getBizId(), third.get("id"));
+		assertTrue(third.containsKey("link") && (third.get("link") == null), third.toString());
+		assertTrue(third.containsKey("from") && (third.get("from") == null), third.toString());
+		assertNull(third.get("text"));
+	}
+
+	@Test
+	void pagesAreNewestFirstAndBeforeIsInclusiveSoEqualTimesAreNotLost() throws Exception {
+		// a page of 3 ends between two notifications created at the same time
+		Timestamp tie = minutesAgo(10);
+		List<String> expected = new ArrayList<>();
+		expected.add(commit(notification(alice, Kind.system, "newest", minutesAgo(1), null)).getBizId());
+		expected.add(commit(notification(alice, Kind.system, "newer", minutesAgo(2), null)).getBizId());
+		List<String> tied = new ArrayList<>();
+		for (int i = 0; i < 2; i++) {
+			tied.add(commit(notification(alice, Kind.system, "tied " + i, tie, null)).getBizId());
+		}
+		// equal times are in bizId order, descending
+		tied.sort(java.util.Comparator.reverseOrder());
+		expected.addAll(tied);
+		expected.add(commit(notification(alice, Kind.system, "oldest", minutesAgo(20), null)).getBizId());
+
+		// page as the panel does: before = the oldest shown's created time, dropping ids already shown
+		Set<String> shown = new LinkedHashSet<>();
+		String before = null;
+		boolean more = true;
+		int pages = 0;
+		while (more) {
+			Request request = new Request("GET", "/notifications").as(alice).parameter("limit", "3");
+			if (before != null) {
+				request.parameter("before", before);
+			}
+			Answer answer = request.send();
+			List<Map<String, Object>> items = items(answer);
+			assertTrue(items.size() <= 3, answer.body);
+			for (Map<String, Object> item : items) {
+				shown.add((String) item.get("id"));
+				before = (String) item.get("created");
+			}
+			more = ((Boolean) json(answer).get("more")).booleanValue();
+			assertTrue(++pages < 10, "paging stalled");
+		}
+
+		assertEquals(2, pages);
+		assertEquals(expected, new ArrayList<>(shown));
+	}
+
+	@Test
+	void aPageAskedForWithABadBeforeOrLimitIsRefused() throws Exception {
+		assertEquals(400, new Request("GET", "/notifications").as(alice).parameter("before", "yesterday").send().status);
+		assertEquals(400, new Request("GET", "/notifications").as(alice).parameter("limit", "many").send().status);
+		assertEquals(400, new Request("GET", "/notifications").as(alice).parameter("limit", "0").send().status);
+		Answer answer = new Request("GET", "/notifications").as(alice).parameter("limit", "1000").send();
+		assertEquals(200, answer.status);
+	}
+
+	@Test
+	void markingOneReadReadsItAndPushesActivityAfterTheCommit() throws Exception {
+		Notification first = commit(notification(alice, Kind.system, "one", minutesAgo(2), null));
+		commit(notification(alice, Kind.system, "two", minutesAgo(1), null));
+		Receiver receiver = receiver(alice);
+
+		Answer answer = new Request("POST", "/notifications/" + first.getBizId() + "/read").as(alice).json("{}").send();
+
+		assertEquals(200, answer.status);
+		assertEquals("{}", answer.body);
+		assertEquals(1, receiver.messages.size());
+		assertEquals(List.of(Map.of("type", "c", "what", "activity")), receiver.messages.get(0).getItems());
+		assertEquals(List.of(Long.valueOf(1)), receiver.unreadSeenByAnotherTransaction, "the push came after the commit");
+		assertEquals("{\"activity\":1,\"messages\":0,\"inbox\":0}", new Request("GET", "/counts").as(alice).send().body);
+		Notification read = Objects.requireNonNull(CORE.getPersistence().retrieve(AppConstants.ADMIN_MODULE_NAME, AppConstants.NOTIFICATION_DOCUMENT_NAME, first.getBizId()));
+		assertNotNull(read.getReadTime());
+	}
+
+	@Test
+	void markingAllReadReadsOnlyTheUsersAndPushesActivity() throws Exception {
+		commit(notification(alice, Kind.system, "one", minutesAgo(2), null));
+		commit(notification(alice, Kind.system, "two", minutesAgo(1), null));
+		commit(notification(bob, Kind.system, "Bob's", minutesAgo(1), null));
+		Receiver receiver = receiver(alice);
+
+		Answer answer = new Request("POST", "/notifications/read").as(alice).json("{}").send();
+
+		assertEquals(200, answer.status);
+		assertEquals(List.of(Long.valueOf(0)), receiver.unreadSeenByAnotherTransaction, "the push came after the commit");
+		assertEquals("{\"activity\":0,\"messages\":0,\"inbox\":0}", new Request("GET", "/counts").as(alice).send().body);
+		assertEquals("{\"activity\":1,\"messages\":0,\"inbox\":0}", new Request("GET", "/counts").as(bob).send().body);
+	}
+
+	@Test
+	void markingAnUnknownNotificationReadIsNotFoundAndPushesNothing() throws Exception {
+		Receiver receiver = receiver(alice);
+
+		assertNotFound(new Request("POST", "/notifications/" + UUID.randomUUID() + "/read").as(alice).json("{}").send());
+
+		assertTrue(receiver.messages.isEmpty());
+	}
+
+	@Test
+	void remindersAreCreatedListedDueFirstUpdatedAndDeleted() throws Exception {
+		Receiver receiver = receiver(alice);
+		String later = iso(minutesAgo(-120));
+		String sooner = iso(minutesAgo(-60));
+
+		Answer created = new Request("POST", "/reminders").as(alice)
+				.json("{\"due\":\"" + later + "\",\"text\":\"  Chase the invoice  \",\"about\":{\"module\":\"admin\",\"document\":\"Contact\",\"bizId\":\"c1\",\"bizKey\":\"INV-2291\"}}")
+				.send();
+		Answer plain = new Request("POST", "/reminders").as(alice).json("{\"due\":\"" + sooner + "\",\"text\":\"Call the bank\",\"about\":null}").send();
+
+		assertEquals(200, created.status, created.body);
+		Map<String, Object> reminder = json(created);
+		assertEquals(REMINDER_KEYS, reminder.keySet().toString());
+		assertEquals(later, reminder.get("due"));
+		assertEquals("Chase the invoice", reminder.get("text"));
+		assertEquals(Map.of("module", "admin", "document", "Contact", "bizId", "c1", "bizKey", "INV-2291"), reminder.get("about"));
+		assertNull(reminder.get("fired"));
+		assertEquals(200, plain.status, plain.body);
+		assertNull(json(plain).get("about"));
+		assertEquals(2, receiver.messages.size());
+
+		List<Map<String, Object>> listed = items(new Request("GET", "/reminders").as(alice).send());
+		assertEquals(List.of(json(plain).get("id"), reminder.get("id")), List.of(listed.get(0).get("id"), listed.get(1).get("id")));
+		assertEquals(REMINDER_KEYS, listed.get(0).keySet().toString());
+
+		String id = (String) reminder.get("id");
+		String moved = iso(minutesAgo(-30));
+		Answer updated = new Request("POST", "/reminders").as(alice)
+				.json("{\"id\":\"" + id + "\",\"due\":\"" + moved + "\",\"text\":\"Chase it now\",\"about\":null}").send();
+		assertEquals(200, updated.status, updated.body);
+		assertEquals(id, json(updated).get("id"));
+		assertEquals(moved, json(updated).get("due"));
+		assertEquals("Chase it now", json(updated).get("text"));
+		assertNull(json(updated).get("about"));
+		assertEquals(2, items(new Request("GET", "/reminders").as(alice).send()).size());
+
+		Answer deleted = new Request("POST", "/reminders/" + id + "/delete").as(alice).json("{}").send();
+		assertEquals(200, deleted.status);
+		assertEquals("{}", deleted.body);
+		assertEquals(List.of(json(plain).get("id")), ids(items(new Request("GET", "/reminders").as(alice).send())));
+		assertEquals(4, receiver.messages.size());
+	}
+
+	@Test
+	void theRemindersListLeavesOutFiredRemindersAndAnUpdateReArmsOne() throws Exception {
+		Reminder fired = reminder(alice, "Fired", minutesAgo(10));
+		fired.setFiredTime(minutesAgo(9));
+		fired = commit(fired);
+
+		assertEquals(List.of(), items(new Request("GET", "/reminders").as(alice).send()));
+
+		Answer updated = new Request("POST", "/reminders").as(alice)
+				.json("{\"id\":\"" + fired.getBizId() + "\",\"due\":\"" + iso(minutesAgo(-30)) + "\",\"text\":\"Again\",\"about\":null}").send();
+		assertEquals(200, updated.status, updated.body);
+		assertNull(json(updated).get("fired"));
+		assertEquals(List.of(fired.getBizId()), ids(items(new Request("GET", "/reminders").as(alice).send())));
+	}
+
+	@Test
+	void aReminderWithoutADueTimeOrTextOrWithABadBodyIsRefusedAndNothingChanges() throws Exception {
+		Reminder existing = commit(reminder(alice, "Existing", minutesAgo(-60)));
+		String due = iso(minutesAgo(-60));
+
+		assertBadRequest(new Request("POST", "/reminders").as(alice).json("{\"text\":\"No due\"}").send(), "A reminder needs a due time.");
+		assertBadRequest(new Request("POST", "/reminders").as(alice).json("{\"due\":\"tomorrow\",\"text\":\"Bad due\"}").send(), "A reminder needs a due time.");
+		assertBadRequest(new Request("POST", "/reminders").as(alice).json("{\"due\":\"" + due + "\",\"text\":\"  \"}").send(), "A reminder needs text.");
+		assertBadRequest(new Request("POST", "/reminders").as(alice).json("[1,2]").send(), "The request is not valid.");
+		assertBadRequest(new Request("POST", "/reminders").as(alice).json("not json").send(), "The request is not valid.");
+		assertBadRequest(new Request("POST", "/reminders").as(alice)
+							.json("{\"id\":3,\"due\":\"" + due + "\",\"text\":\"Bad id\"}").send(), "The request is not valid.");
+		assertBadRequest(new Request("POST", "/reminders").as(alice)
+							.json("{\"id\":\"" + existing.getBizId() + "\",\"due\":\"" + due + "\",\"text\":\"Changed\",\"about\":{\"module\":\"admin\"}}").send(),
+							"The request is not valid.");
+		assertBadRequest(new Request("POST", "/reminders").as(alice)
+							.json("{\"due\":\"" + due + "\",\"text\":\"Bad about\",\"about\":\"admin.Contact\"}").send(), "The request is not valid.");
+
+		assertEquals(List.of(existing.getBizId()), ids(items(new Request("GET", "/reminders").as(alice).send())));
+		assertEquals("Existing", items(new Request("GET", "/reminders").as(alice).send()).get(0).get("text"));
+	}
+
+	@Test
+	void aPostBodyNamingAClassDoesNotLoadIt() throws Exception {
+		Answer answer = new Request("POST", "/reminders").as(alice)
+				.json("{\"class\":\"java.lang.Thread\",\"due\":\"" + iso(minutesAgo(-60)) + "\",\"text\":\"Plain\",\"about\":null}").send();
+
+		assertEquals(200, answer.status, answer.body);
+		assertEquals("Plain", json(answer).get("text"));
+	}
+
+	@Test
+	void remindMeAgainMakesANewReminderFromTheNotificationAndMarksItRead() throws Exception {
+		Notification fired = notification(alice, Kind.reminder, "Chase the invoice", minutesAgo(5), null);
+		fired.setText("INV-2291");
+		fired.setLinkModuleName("admin");
+		fired.setLinkDocumentName("Contact");
+		fired.setLinkBizId("c1");
+		fired = commit(fired);
+		Receiver receiver = receiver(alice);
+		String due = iso(minutesAgo(-60));
+
+		Answer answer = new Request("POST", "/notifications/" + fired.getBizId() + "/remind").as(alice).json("{\"due\":\"" + due + "\"}").send();
+
+		assertEquals(200, answer.status, answer.body);
+		Map<String, Object> reminder = json(answer);
+		assertEquals(REMINDER_KEYS, reminder.keySet().toString());
+		assertEquals(due, reminder.get("due"));
+		assertEquals("Chase the invoice", reminder.get("text"));
+		assertEquals(Map.of("module", "admin", "document", "Contact", "bizId", "c1", "bizKey", "INV-2291"), reminder.get("about"));
+		assertNull(reminder.get("fired"));
+		assertEquals(1, receiver.messages.size());
+		assertEquals(List.of(Long.valueOf(0)), receiver.unreadSeenByAnotherTransaction, "the push came after the commit");
+		assertEquals(List.of(reminder.get("id")), ids(items(new Request("GET", "/reminders").as(alice).send())));
+
+		// from a read notification, and a second time, is allowed
+		Answer again = new Request("POST", "/notifications/" + fired.getBizId() + "/remind").as(alice).json("{\"due\":\"" + due + "\"}").send();
+		assertEquals(200, again.status, again.body);
+		assertEquals(2, items(new Request("GET", "/reminders").as(alice).send()).size());
+	}
+
+	@Test
+	void remindMeAgainFromANotificationWithNoLinkIsAboutNothing() throws Exception {
+		Notification fired = commit(notification(alice, Kind.reminder, "Call the bank", minutesAgo(5), null));
+
+		Answer answer = new Request("POST", "/notifications/" + fired.getBizId() + "/remind").as(alice)
+							.json("{\"due\":\"" + iso(minutesAgo(-60)) + "\"}").send();
+
+		assertEquals(200, answer.status, answer.body);
+		Map<String, Object> reminder = json(answer);
+		assertTrue(reminder.containsKey("about") && (reminder.get("about") == null), reminder.toString());
+	}
+
+	@Test
+	void remindMeAgainIsRefusedForEveryCaseInDecision54() throws Exception {
+		Notification fired = commit(notification(alice, Kind.reminder, "Fired", minutesAgo(5), null));
+		Notification mention = commit(notification(alice, Kind.mention, "Mention", minutesAgo(5), null));
+		Notification bobs = commit(notification(bob, Kind.reminder, "Bob's", minutesAgo(5), null));
+		String future = "{\"due\":\"" + iso(minutesAgo(-60)) + "\"}";
+		Receiver receiver = receiver(alice);
+
+		assertBadRequest(new Request("POST", "/notifications/" + fired.getBizId() + "/remind").as(alice)
+							.json("{\"due\":\"" + iso(minutesAgo(1)) + "\"}").send(), "A reminder must be due in the future.");
+		assertBadRequest(new Request("POST", "/notifications/" + fired.getBizId() + "/remind").as(alice).json("{}").send(), "A reminder needs a due time.");
+		assertBadRequest(new Request("POST", "/notifications/" + fired.getBizId() + "/remind").as(alice)
+							.json("{\"due\":\"soon\"}").send(), "A reminder needs a due time.");
+		assertBadRequest(new Request("POST", "/notifications/" + mention.getBizId() + "/remind").as(alice).json(future).send(),
+							"Only a reminder can remind you again.");
+		assertNotFound(new Request("POST", "/notifications/" + UUID.randomUUID() + "/remind").as(alice).json(future).send());
+		assertNotFound(new Request("POST", "/notifications/" + bobs.getBizId() + "/remind").as(alice).json(future).send());
+
+		assertTrue(receiver.messages.isEmpty());
+		assertEquals(List.of(), items(new Request("GET", "/reminders").as(alice).send()));
+		assertEquals("{\"activity\":2,\"messages\":0,\"inbox\":0}", new Request("GET", "/counts").as(alice).send().body);
+	}
+
+	@Test
+	void aNotificationFromAUserInOneDataGroupToAUserInAnotherAppearsForTheRecipient() throws Exception {
+		// Alice is in groupA and Bob in groupB; Alice's request sends Bob a notification
+		AbstractPersistence.get().setUser(alice);
+		EXT.getCockpit().notify(bob).title("From Alice").from(alice).send();
+		AbstractPersistence.get().setUser(superUser);
+
+		List<Map<String, Object>> items = items(new Request("GET", "/notifications").as(bob).send());
+
+		assertEquals(1, items.size());
+		assertEquals("From Alice", items.get(0).get("title"));
+		assertEquals(Map.of("id", alice.getId(), "name", "alice Contact"), items.get(0).get("from"));
+		assertEquals("{\"activity\":1,\"messages\":0,\"inbox\":0}", new Request("GET", "/counts").as(bob).send().body);
+		assertEquals(List.of(), items(new Request("GET", "/notifications").as(alice).send()));
+	}
+
+	// ======== support ========
+
+	/** A call, with the body a POST sends. */
+	private record Call(String method, String path, String body) {
+		// a value
+	}
+
+	/** Every call the servlet answers, with ids in the paths. */
+	private static List<Call> everyCall(String notificationId, String reminderId) {
+		String due = "{\"due\":\"" + iso(minutesAgo(-60)) + "\",\"text\":\"t\",\"about\":null}";
+		return List.of(new Call("GET", "/counts", null),
+						new Call("GET", "/notifications", null),
+						new Call("GET", "/reminders", null),
+						new Call("POST", "/notifications/read", "{}"),
+						new Call("POST", "/notifications/" + notificationId + "/read", "{}"),
+						new Call("POST", "/notifications/" + notificationId + "/remind", due),
+						new Call("POST", "/reminders", due),
+						new Call("POST", "/reminders/" + reminderId + "/delete", "{}"));
+	}
+
+	private static void assertRefused(Answer answer, String message) {
+		assertEquals(403, answer.status, message);
+		assertEquals("{\"error\":\"You cannot use the cockpit.\"}", answer.body, message);
+	}
+
+	private static void assertNotFound(Answer answer) {
+		assertEquals(404, answer.status, answer.body);
+		assertTrue(answer.body.startsWith("{\"error\":\"That "), answer.body);
+	}
+
+	private static void assertBadRequest(Answer answer, String error) {
+		assertEquals(400, answer.status, answer.body);
+		assertEquals("{\"error\":\"" + error + "\"}", answer.body);
+	}
+
+	private static Map<String, Object> json(Answer answer) throws Exception {
+		return JSON.unmarshall(answer.body, Map.class);
+	}
+
+	@SuppressWarnings("unchecked")
+	private static List<Map<String, Object>> items(Answer answer) throws Exception {
+		assertEquals(200, answer.status, answer.body);
+		return (List<Map<String, Object>>) json(answer).get("items");
+	}
+
+	private static List<Object> ids(List<Map<String, Object>> items) {
+		List<Object> result = new ArrayList<>(items.size());
+		for (Map<String, Object> item : items) {
+			result.add(item.get("id"));
+		}
+		return result;
+	}
+
+	private static String iso(Timestamp time) {
+		return Instant.ofEpochMilli(time.getTime()).toString();
+	}
+
+	private static Timestamp minutesAgo(long minutes) {
+		return new Timestamp(System.currentTimeMillis() - TimeUnit.MINUTES.toMillis(minutes));
+	}
+
+	private static Notification notification(User recipient, Kind kind, String title, Timestamp created, Timestamp read) {
+		Notification result = Notification.newInstance(recipient);
+		result.setRecipientUserId(recipient.getId());
+		result.setKind(kind);
+		result.setTitle(title);
+		result.setCreatedTime(created);
+		result.setReadTime(read);
+		return result;
+	}
+
+	private static Reminder reminder(User owner, String text, Timestamp due) {
+		Reminder result = EXT.getCockpit().newReminder(owner);
+		result.setText(text);
+		result.setDueTime(due);
+		return result;
+	}
+
+	/**
+	 * Saves and commits a bean in the thread's persistence, so that the servlet's requests see it as committed.
+	 */
+	private static <T extends PersistentBean> T commit(T bean) {
+		Persistence p = CORE.getPersistence();
+		T result = p.save(bean);
+		p.commit(false);
+		p.evictAllCached();
+		p.begin();
+		return result;
+	}
+
+	private static long count(String from, String userBinding, User user) {
+		Number result = CORE.getPersistence().newBizQL("select count(bean) from " + from + " as bean where bean." + userBinding + " = :userId")
+										.putParameter("userId", user.getId())
+										.scalarResult(Number.class);
+		return (result == null) ? 0L : result.longValue();
+	}
+
+	/**
+	 * Makes a user of this name the customer's public user, committed so that the repository's own connection sees it.
+	 */
+	private static void makePublicUser(String userName) {
+		UserExtension publicUser = new DataBuilder().fixture(FixtureType.crud).build(AdminDocument.USER);
+		publicUser.setUserName(userName);
+		publicUser = CORE.getPersistence().save(publicUser);
+		ConfigurationExtension configuration = new DataBuilder().fixture(FixtureType.crud).build(AdminDocument.CONFIGURATION);
+		configuration.getStartup().setMapLayer(StartupBizlet.MAP_LAYER_GMAP);
+		configuration.getStartup().setMailPort(Integer.valueOf(25));
+		configuration.setPublicUser(publicUser);
+		commit(configuration);
+	}
+
+	/**
+	 * Re-establishes the thread's persistence as the super user, after a request committed and removed it.
+	 */
+	private void reopen() {
+		AbstractPersistence persistence = AbstractPersistence.get();
+		persistence.setUser(superUser);
+		persistence.begin();
+	}
+
+	private UserImpl user(String name, String dataGroupId, boolean cockpitRole) {
+		UserImpl result = new UserImpl();
+		result.setCustomerName(CUSTOMER);
+		result.setName(name);
+		result.setId(UUID.randomUUID().toString());
+		result.setContactName(name + " Contact");
+		result.setDataGroupId(dataGroupId);
+		if (cockpitRole) {
+			result.addRole((RoleImpl) Objects.requireNonNull(superUser.getCustomer().getModule(AppConstants.ADMIN_MODULE_NAME).getRole("BasicUser")));
+		}
+		return result;
+	}
+
+	private Receiver receiver(User user) {
+		Receiver result = new Receiver(user.getId());
+		PushMessage.RECEIVERS.add(result);
+		return result;
+	}
+
+	/**
+	 * A push receiver that records each message and, when it arrives, how many of its user's notifications are
+	 * unread as another transaction sees them, which shows whether the push came after the commit.
+	 */
+	private final class Receiver implements PushMessageReceiver {
+		private final String userId;
+		private final List<PushMessage> messages = new ArrayList<>();
+		private final List<Long> unreadSeenByAnotherTransaction = new ArrayList<>();
+
+		private Receiver(String userId) {
+			this.userId = userId;
+		}
+
+		@Override
+		public String forUserId() {
+			return userId;
+		}
+
+		@Override
+		public void sendMessage(PushMessage message) {
+			messages.add(message);
+			// a connection of its own sees only what was committed
+			try (SQLDataAccess sql = EXT.newSQLDataAccess()) {
+				Number unread = sql.newSQL("select count(*) from ADM_Notification where recipientUserId = :userId and readTime is null")
+										.putParameter("userId", userId, false)
+										.scalarResult(Number.class);
+				unreadSeenByAnotherTransaction.add(Long.valueOf((unread == null) ? 0L : unread.longValue()));
+			}
+			catch (Exception e) {
+				throw new IllegalStateException(e);
+			}
+		}
+	}
+
+	/** What the servlet answered. */
+	private static final class Answer {
+		private int status = 200;
+		private String contentType;
+		private final Map<String, String> headers = new HashMap<>();
+		private String body;
+	}
+
+	/**
+	 * A request to the real servlet, from a mocked request whose session holds the user.
+	 */
+	private final class Request {
+		private final String method;
+		private final String path;
+		private final Map<String, String> parameters = new HashMap<>();
+		private User user;
+		private boolean principal;
+		private boolean registered = true;
+		private String contentType;
+		private String body;
+
+		private Request(String method, String path) {
+			this.method = method;
+			this.path = path;
+		}
+
+		/** Signs the request in as the user, with a principal. */
+		private Request as(User signedIn) {
+			user = signedIn;
+			principal = true;
+			return this;
+		}
+
+		/** Puts the user in the session but sends no principal, as after a public page. */
+		private Request session(User sessionUser) {
+			user = sessionUser;
+			principal = false;
+			return this;
+		}
+
+		/** Leaves the session unregistered for the user, as after the user's password changed. */
+		private Request unregistered() {
+			registered = false;
+			return this;
+		}
+
+		private Request parameter(String name, String value) {
+			parameters.put(name, value);
+			return this;
+		}
+
+		private Request json(String json) {
+			contentType = JSON_TYPE;
+			body = json;
+			return this;
+		}
+
+		private Request body(String content) {
+			body = content;
+			if ((content != null) && (contentType == null)) {
+				contentType = JSON_TYPE;
+			}
+			return this;
+		}
+
+		private Request contentType(String type) {
+			contentType = type;
+			return this;
+		}
+
+		@SuppressWarnings("resource") // the mocked request and response own their reader and writer
+		private Answer send() throws IOException {
+			HttpSession session = mock(HttpSession.class);
+			when(session.getId()).thenReturn("cockpit-session-" + UUID.randomUUID());
+			when(session.getAttribute(WebContext.USER_SESSION_ATTRIBUTE_NAME)).thenReturn(user);
+			if (registered && (user != null)) {
+				StateUtil.addSession(user.getId(), session);
+			}
+
+			HttpServletRequest request = mock(HttpServletRequest.class);
+			when(request.getMethod()).thenReturn(method);
+			when(request.getPathInfo()).thenReturn(path);
+			when(request.getSession()).thenReturn(session);
+			when(request.getSession(false)).thenReturn(session);
+			when(request.getLocale()).thenReturn(java.util.Locale.ENGLISH);
+			String principalName = (principal && (user != null)) ? user.getCustomerName() + '/' + user.getName() : null;
+			when(request.getUserPrincipal()).thenReturn((principalName == null) ? null : (Principal) () -> principalName);
+			when(request.getContentType()).thenReturn(contentType);
+			when(request.getReader()).thenReturn(new BufferedReader(new StringReader((body == null) ? "" : body)));
+			for (Map.Entry<String, String> parameter : parameters.entrySet()) {
+				when(request.getParameter(parameter.getKey())).thenReturn(parameter.getValue());
+			}
+
+			Answer result = new Answer();
+			StringWriter sink = new StringWriter();
+			HttpServletResponse response = mock(HttpServletResponse.class);
+			when(response.getWriter()).thenReturn(new PrintWriter(sink, true));
+			doAnswer(invocation -> {
+				result.status = invocation.<Integer>getArgument(0).intValue();
+				return null;
+			}).when(response).setStatus(anyInt());
+			doAnswer(invocation -> {
+				result.contentType = invocation.getArgument(0);
+				return null;
+			}).when(response).setContentType(org.mockito.ArgumentMatchers.anyString());
+			doAnswer(invocation -> {
+				result.headers.put(invocation.getArgument(0), invocation.getArgument(1));
+				return null;
+			}).when(response).setHeader(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString());
+
+			try {
+				new CockpitServlet().service(request, response);
+			}
+			finally {
+				reopen();
+			}
+			result.body = sink.toString();
+			return result;
+		}
+	}
+}

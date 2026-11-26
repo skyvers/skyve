@@ -1,0 +1,699 @@
+package org.skyve.impl.web.service;
+
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.PrintWriter;
+import java.nio.charset.StandardCharsets;
+import java.security.Principal;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+import org.skyve.EXT;
+import org.skyve.cockpit.Cockpit;
+import org.skyve.domain.app.admin.Notification;
+import org.skyve.domain.app.admin.Reminder;
+import org.skyve.domain.messages.Message;
+import org.skyve.domain.messages.SessionEndedException;
+import org.skyve.domain.messages.ValidationException;
+import org.skyve.domain.types.Timestamp;
+import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
+import org.skyve.impl.persistence.AbstractPersistence;
+import org.skyve.impl.web.WebErrorUtil;
+import org.skyve.impl.web.WebUtil;
+import org.skyve.metadata.user.User;
+import org.skyve.util.JSON;
+import org.skyve.util.PushMessage;
+import org.skyve.util.Util;
+import org.skyve.util.logging.SkyveLoggerFactory;
+import org.slf4j.Logger;
+
+import jakarta.annotation.Nonnull;
+import jakarta.annotation.Nullable;
+import jakarta.servlet.http.HttpServlet;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+
+/**
+ * The cockpit panel's server: counts, notifications and reminders as JSON, at {@code /cockpit/*}.
+ *
+ * <p>Calls, chosen by the method and the path after {@code /cockpit/}:
+ * {@code GET counts}, {@code GET notifications?before=&limit=}, {@code GET reminders},
+ * {@code POST notifications/read}, {@code POST notifications/{id}/read}, {@code POST notifications/{id}/remind},
+ * {@code POST reminders} and {@code POST reminders/{id}/delete}. Every answer is JSON; a failure is
+ * {@code {"error": "..."}} with a 4xx or 5xx status, and its text is for the user, never an exception's message.
+ * Only {@code GET} and {@code POST} are answered, and a {@code POST} must send {@code application/json}.
+ *
+ * <p>Each request is refused (403) unless it has a principal, its user can use the cockpit and is not the customer's
+ * public user. Without a principal, the user would be the session's, which is the public user after any public page.
+ * The {@link Cockpit} restricts every read and write to the signed-in user's id and customer, so another user's
+ * notification or reminder answers 404, as an unknown one does.
+ *
+ * <p>Each request begins and commits its own transaction, and a request that changed something pushes
+ * {@link Cockpit#ACTIVITY} to the user on the line after the commit, so that the user's other tabs refresh and a
+ * failed commit pushes nothing. Declared in {@code web.xml}: commenting it out there removes the endpoint.
+ */
+public class CockpitServlet extends HttpServlet {
+	private static final long serialVersionUID = 4373090052396101571L;
+
+	private static final Logger LOGGER = SkyveLoggerFactory.getLogger(CockpitServlet.class);
+
+	private static final String GET = "GET";
+	private static final String POST = "POST";
+	private static final String JSON_CONTENT_TYPE = "application/json";
+	private static final String NOTIFICATIONS = "notifications";
+	private static final String REMINDERS = "reminders";
+	private static final String READ = "read";
+	private static final String MODULE = "module";
+	private static final String DOCUMENT = "document";
+	private static final String BIZ_ID = "bizId";
+
+	/** The page size when a {@code GET notifications} gives no limit. */
+	private static final int DEFAULT_LIMIT = 20;
+	/** The largest page a {@code GET notifications} can ask for. */
+	private static final int MAX_LIMIT = 100;
+
+	private static final String ERROR = "error";
+	private static final String REFUSED = "You cannot use the cockpit.";
+	private static final String NO_SUCH_CALL = "There is no such cockpit call.";
+	private static final String NOT_JSON = "The cockpit takes JSON.";
+	private static final String NO_SUCH_NOTIFICATION = "That notification no longer exists.";
+	private static final String NO_SUCH_REMINDER = "That reminder no longer exists.";
+	private static final String BAD_PAGE = "The page asked for is not valid.";
+	private static final String BAD_REQUEST = "The request is not valid.";
+	private static final String NO_DUE = "A reminder needs a due time.";
+	private static final String NO_TEXT = "A reminder needs text.";
+
+	/**
+	 * An answer to a request.
+	 *
+	 * @param status	The HTTP status.
+	 * @param body	The JSON body, as maps, lists and values.
+	 * @param push	Whether the request changed something, so {@link Cockpit#ACTIVITY} is pushed after its commit.
+	 */
+	private record Answer(int status, @Nonnull Object body, boolean push) {
+		/**
+		 * Creates a 200 answer that pushes nothing.
+		 *
+		 * @param body	The JSON body.
+		 * @return	The answer.
+		 */
+		static @Nonnull Answer ok(@Nonnull Object body) {
+			return new Answer(HttpServletResponse.SC_OK, body, false);
+		}
+
+		/**
+		 * Creates a 200 answer to a request that changed something.
+		 *
+		 * @param body	The JSON body.
+		 * @return	The answer.
+		 */
+		static @Nonnull Answer changed(@Nonnull Object body) {
+			return new Answer(HttpServletResponse.SC_OK, body, true);
+		}
+
+		/**
+		 * Creates a failure.
+		 *
+		 * @param status	The 4xx or 5xx status.
+		 * @param message	The message for the user.
+		 * @return	The answer.
+		 */
+		static @Nonnull Answer error(int status, @Nonnull String message) {
+			Map<String, Object> body = new LinkedHashMap<>(2);
+			body.put(ERROR, message);
+			return new Answer(status, body, false);
+		}
+	}
+
+	/**
+	 * Answers a {@code GET} or {@code POST}; any other method answers 405.
+	 *
+	 * @param request	The request.
+	 * @param response	The response.
+	 * @throws IOException	when the answer cannot be written.
+	 */
+	@Override
+	@SuppressWarnings("java:S1989") // there exists JavaEE error pages
+	protected void service(@SuppressWarnings("null") @Nonnull HttpServletRequest request,
+							@SuppressWarnings("null") @Nonnull HttpServletResponse response)
+	throws IOException {
+		String method = request.getMethod();
+		if (GET.equals(method) || POST.equals(method)) {
+			write(response, process(request, POST.equals(method)));
+		}
+		else {
+			response.setHeader("Allow", GET + ", " + POST);
+			write(response, Answer.error(HttpServletResponse.SC_METHOD_NOT_ALLOWED, NO_SUCH_CALL));
+		}
+	}
+
+	/**
+	 * Answers a request in a transaction of its own, pushing {@link Cockpit#ACTIVITY} to the user on the line after
+	 * the commit when the request changed something. A refused or failed request is rolled back and pushes nothing.
+	 *
+	 * @param request	The request.
+	 * @param post	Whether it is a {@code POST}.
+	 * @return	The answer.
+	 */
+	private static @Nonnull Answer process(@Nonnull HttpServletRequest request, boolean post) {
+		AbstractPersistence persistence = AbstractPersistence.get();
+		User user = null;
+		Answer result;
+		try {
+			persistence.begin();
+			user = cockpitUser(request);
+			result = (user == null) ? Answer.error(HttpServletResponse.SC_FORBIDDEN, REFUSED) : answer(request, user, post);
+			if (result.status() >= HttpServletResponse.SC_BAD_REQUEST) {
+				// a refused call changes nothing, even a reminder retrieved before the refusal
+				persistence.rollback();
+			}
+		}
+		catch (ValidationException e) {
+			persistence.rollback();
+			result = Answer.error(HttpServletResponse.SC_BAD_REQUEST, messageText(e));
+		}
+		catch (SessionEndedException e) {
+			persistence.rollback();
+			LOGGER.debug("Cockpit request refused as the session ended", e);
+			result = Answer.error(HttpServletResponse.SC_FORBIDDEN, REFUSED);
+		}
+		catch (Exception e) {
+			persistence.rollback();
+			result = unexpected(e);
+		}
+		finally {
+			persistence.commit(true);
+		}
+		if (result.push() && (user != null)) {
+			EXT.push(new PushMessage().cockpit(Cockpit.ACTIVITY).user(user));
+		}
+		return result;
+	}
+
+	/**
+	 * Returns the signed-in user, if they may use the cockpit.
+	 *
+	 * <p>The principal is required: without one, {@link WebUtil#processUserPrincipalForRequest} answers the session's
+	 * user, which is the public user after any public page, and the security configuration lets any {@code GET}
+	 * through. The public user is refused by name too, as anyone can sign in with its credentials.
+	 *
+	 * @param request	The request.
+	 * @return	The user, set on the thread's persistence, or {@code null} when the request is refused.
+	 */
+	private static @Nullable User cockpitUser(@Nonnull HttpServletRequest request) {
+		Principal principal = request.getUserPrincipal();
+		if (principal == null) {
+			return null;
+		}
+		User user = WebUtil.processUserPrincipalForRequest(request, principal.getName());
+		if ((user == null) ||
+				(! user.canUseCockpit()) ||
+				WebUtil.isPublicUser(user, ProvidedRepositoryFactory.getNullSafe())) {
+			return null;
+		}
+		return user;
+	}
+
+	/**
+	 * Routes a request from a user who may use the cockpit.
+	 *
+	 * @param request	The request.
+	 * @param user	The signed-in user.
+	 * @param post	Whether it is a {@code POST}.
+	 * @return	The answer.
+	 * @throws IOException	when a {@code POST} body cannot be read.
+	 */
+	private static @Nonnull Answer answer(@Nonnull HttpServletRequest request, @Nonnull User user, boolean post)
+	throws IOException {
+		String pathInfo = request.getPathInfo();
+		String[] path = (pathInfo == null) ? new String[0] : pathInfo.substring(1).split("/", -1);
+		Cockpit cockpit = EXT.getCockpit();
+		if (! post) {
+			return answerGet(request, cockpit, user, path);
+		}
+		if (! isJson(request)) {
+			return Answer.error(HttpServletResponse.SC_UNSUPPORTED_MEDIA_TYPE, NOT_JSON);
+		}
+		checkCsrfToken(request);
+		return answerPost(request, cockpit, user, path);
+	}
+
+	/**
+	 * Answers a {@code GET}.
+	 *
+	 * @param request	The request.
+	 * @param cockpit	The cockpit service.
+	 * @param user	The signed-in user.
+	 * @param path	The path after {@code /cockpit/}, split at each {@code /}.
+	 * @return	The answer.
+	 */
+	private static @Nonnull Answer answerGet(@Nonnull HttpServletRequest request,
+												@Nonnull Cockpit cockpit,
+												@Nonnull User user,
+												@Nonnull String[] path) {
+		if (path.length == 1) {
+			switch (path[0]) {
+				case "counts":
+					return Answer.ok(counts(cockpit.countUnreadNotifications(user)));
+				case NOTIFICATIONS:
+					return notifications(request, cockpit, user);
+				case REMINDERS:
+					return reminders(cockpit, user);
+				default:
+					break;
+			}
+		}
+		return Answer.error(HttpServletResponse.SC_NOT_FOUND, NO_SUCH_CALL);
+	}
+
+	/**
+	 * Answers a {@code POST}, whose JSON content type has been checked.
+	 *
+	 * @param request	The request.
+	 * @param cockpit	The cockpit service.
+	 * @param user	The signed-in user.
+	 * @param path	The path after {@code /cockpit/}, split at each {@code /}.
+	 * @return	The answer.
+	 * @throws IOException	when the body cannot be read.
+	 */
+	private static @Nonnull Answer answerPost(@Nonnull HttpServletRequest request,
+												@Nonnull Cockpit cockpit,
+												@Nonnull User user,
+												@Nonnull String[] path)
+	throws IOException {
+		if ((path.length == 2) && NOTIFICATIONS.equals(path[0]) && READ.equals(path[1])) {
+			cockpit.markAllNotificationsRead(user);
+			return Answer.changed(new LinkedHashMap<>(0));
+		}
+		if ((path.length == 3) && NOTIFICATIONS.equals(path[0]) && READ.equals(path[2])) {
+			return cockpit.markNotificationRead(user, path[1]) ?
+					Answer.changed(new LinkedHashMap<>(0)) :
+					Answer.error(HttpServletResponse.SC_NOT_FOUND, NO_SUCH_NOTIFICATION);
+		}
+		if ((path.length == 3) && NOTIFICATIONS.equals(path[0]) && "remind".equals(path[2])) {
+			return remindAgain(request, cockpit, user, path[1]);
+		}
+		if ((path.length == 1) && REMINDERS.equals(path[0])) {
+			return saveReminder(request, cockpit, user);
+		}
+		if ((path.length == 3) && REMINDERS.equals(path[0]) && "delete".equals(path[2])) {
+			return cockpit.deleteReminder(user, path[1]) ?
+					Answer.changed(new LinkedHashMap<>(0)) :
+					Answer.error(HttpServletResponse.SC_NOT_FOUND, NO_SUCH_REMINDER);
+		}
+		return Answer.error(HttpServletResponse.SC_NOT_FOUND, NO_SUCH_CALL);
+	}
+
+	/**
+	 * Answers {@code POST notifications/{id}/remind} ("Remind me again") from {@code {"due"}}.
+	 *
+	 * @param request	The request.
+	 * @param cockpit	The cockpit service.
+	 * @param user	The signed-in user.
+	 * @param notificationId	The notification's bizId, from the path.
+	 * @return	The new reminder, or 400 without a due time, or 404 when the user has no such notification.
+	 * @throws IOException	when the body cannot be read.
+	 */
+	private static @Nonnull Answer remindAgain(@Nonnull HttpServletRequest request,
+												@Nonnull Cockpit cockpit,
+												@Nonnull User user,
+												@Nonnull String notificationId)
+	throws IOException {
+		Map<String, Object> body = body(request);
+		Timestamp due = (body == null) ? null : time(body.get("due"));
+		if (due == null) {
+			return Answer.error(HttpServletResponse.SC_BAD_REQUEST, NO_DUE);
+		}
+		Reminder reminder = cockpit.remindAgain(user, notificationId, due);
+		return (reminder == null) ?
+				Answer.error(HttpServletResponse.SC_NOT_FOUND, NO_SUCH_NOTIFICATION) :
+				Answer.changed(reminder(reminder));
+	}
+
+	/**
+	 * Answers {@code GET notifications?before=&limit=}: a page newest first, created at or before {@code before},
+	 * and whether there are more.
+	 *
+	 * @param request	The request.
+	 * @param cockpit	The cockpit service.
+	 * @param user	The signed-in user.
+	 * @return	The answer, or 400 when {@code before} or {@code limit} is not valid.
+	 */
+	private static @Nonnull Answer notifications(@Nonnull HttpServletRequest request, @Nonnull Cockpit cockpit, @Nonnull User user) {
+		String beforeParameter = Util.processStringValue(request.getParameter("before"));
+		Timestamp before = (beforeParameter == null) ? null : time(beforeParameter);
+		String limitParameter = Util.processStringValue(request.getParameter("limit"));
+		int limit = DEFAULT_LIMIT;
+		if (limitParameter != null) {
+			try {
+				limit = Math.min(Integer.parseInt(limitParameter), MAX_LIMIT);
+			}
+			catch (@SuppressWarnings("unused") NumberFormatException e) {
+				limit = 0;
+			}
+		}
+		if (((beforeParameter != null) && (before == null)) || (limit < 1)) {
+			return Answer.error(HttpServletResponse.SC_BAD_REQUEST, BAD_PAGE);
+		}
+
+		// one more than the page tells whether there are more
+		List<Notification> notifications = cockpit.getNotifications(user, before, limit + 1);
+		int size = Math.min(notifications.size(), limit);
+		List<Object> items = new ArrayList<>(size);
+		for (int i = 0; i < size; i++) {
+			items.add(notification(notifications.get(i)));
+		}
+		Map<String, Object> result = new LinkedHashMap<>(4);
+		result.put("items", items);
+		result.put("more", Boolean.valueOf(notifications.size() > limit));
+		return Answer.ok(result);
+	}
+
+	/**
+	 * Answers {@code GET reminders}: the user's reminders that have not fired, due first.
+	 *
+	 * @param cockpit	The cockpit service.
+	 * @param user	The signed-in user.
+	 * @return	The answer.
+	 */
+	private static @Nonnull Answer reminders(@Nonnull Cockpit cockpit, @Nonnull User user) {
+		List<Reminder> reminders = cockpit.getUnfiredReminders(user);
+		List<Object> items = new ArrayList<>(reminders.size());
+		for (Reminder reminder : reminders) {
+			items.add(reminder(reminder));
+		}
+		Map<String, Object> result = new LinkedHashMap<>(2);
+		result.put("items", items);
+		return Answer.ok(result);
+	}
+
+	/**
+	 * Answers {@code POST reminders}: creates a reminder, or updates the user's reminder with the {@code id} given,
+	 * from {@code {"id"?, "due", "text", "about": {"module", "document", "bizId", "bizKey"} | null}}. An update
+	 * re-arms a reminder that has fired meanwhile, so that it fires again at its new time.
+	 *
+	 * @param request	The request.
+	 * @param cockpit	The cockpit service.
+	 * @param user	The signed-in user.
+	 * @return	The saved reminder, or 400 when the body is not valid, or 404 when the user has no such reminder.
+	 * @throws IOException	when the body cannot be read.
+	 */
+	private static @Nonnull Answer saveReminder(@Nonnull HttpServletRequest request, @Nonnull Cockpit cockpit, @Nonnull User user)
+	throws IOException {
+		Map<String, Object> body = body(request);
+		if (body == null) {
+			return Answer.error(HttpServletResponse.SC_BAD_REQUEST, BAD_REQUEST);
+		}
+		Timestamp due = time(body.get("due"));
+		if (due == null) {
+			return Answer.error(HttpServletResponse.SC_BAD_REQUEST, NO_DUE);
+		}
+		String text = string(body.get("text"));
+		if (text == null) {
+			return Answer.error(HttpServletResponse.SC_BAD_REQUEST, NO_TEXT);
+		}
+		Object id = body.get("id");
+		Object aboutValue = body.get("about");
+		About about = about(aboutValue);
+		if (((id != null) && (! (id instanceof String))) || ((aboutValue != null) && (about == null))) {
+			return Answer.error(HttpServletResponse.SC_BAD_REQUEST, BAD_REQUEST);
+		}
+
+		// everything is checked before the reminder changes, as a retrieved reminder is saved by the commit
+		Reminder reminder = (id instanceof String string) ? cockpit.getReminder(user, string) : cockpit.newReminder(user);
+		if (reminder == null) {
+			return Answer.error(HttpServletResponse.SC_NOT_FOUND, NO_SUCH_REMINDER);
+		}
+		reminder.setDueTime(due);
+		reminder.setText(text);
+		reminder.setAboutModuleName((about == null) ? null : about.moduleName());
+		reminder.setAboutDocumentName((about == null) ? null : about.documentName());
+		reminder.setAboutBizId((about == null) ? null : about.bizId());
+		reminder.setAboutBizKey((about == null) ? null : about.bizKey());
+		reminder.setFiredTime(null);
+		return Answer.changed(reminder(cockpit.saveReminder(reminder)));
+	}
+
+	/**
+	 * The record a reminder is about, from a {@code POST reminders} body.
+	 *
+	 * @param moduleName	The record's module.
+	 * @param documentName	The record's document.
+	 * @param bizId	The record's bizId.
+	 * @param bizKey	The record's bizKey as the panel had it, or {@code null}.
+	 */
+	private record About(@Nonnull String moduleName, @Nonnull String documentName, @Nonnull String bizId, @Nullable String bizKey) {
+		// a value
+	}
+
+	/**
+	 * Reads the {@code about} of a {@code POST reminders} body.
+	 *
+	 * @param value	The value: {@code {"module", "document", "bizId", "bizKey"?}} or {@code null}.
+	 * @return	The record, or {@code null} when the value is {@code null} or is not such an object.
+	 */
+	private static @Nullable About about(@Nullable Object value) {
+		if (value instanceof Map<?, ?> about) {
+			String moduleName = string(about.get(MODULE));
+			String documentName = string(about.get(DOCUMENT));
+			String bizId = string(about.get(BIZ_ID));
+			if ((moduleName != null) && (documentName != null) && (bizId != null)) {
+				return new About(moduleName, documentName, bizId, string(about.get("bizKey")));
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * Checks the request's CSRF token, which every {@code POST} goes through.
+	 *
+	 * <p>Does nothing yet. Skyve's per-session CSRF token, which the cockpit will check here, is being built as
+	 * separate work (plan decision 46); until it is merged, the cockpit's {@code POST}s go unchecked, in development
+	 * only. Wiring the real check in is this one method: answer 403 with the {@code error} shape when it fails.
+	 *
+	 * @param request	The request, whose token header the check will read.
+	 */
+	@SuppressWarnings("java:S1172") // the request is what the per-session CSRF check will read
+	private static void checkCsrfToken(@Nonnull HttpServletRequest request) {
+		// Nothing yet: see the Javadoc
+	}
+
+	/**
+	 * Tells whether a request's body is JSON, by its content type (with or without parameters such as the charset).
+	 *
+	 * @param request	The request.
+	 * @return	{@code true} for {@code application/json}.
+	 */
+	private static boolean isJson(@Nonnull HttpServletRequest request) {
+		String contentType = request.getContentType();
+		if (contentType == null) {
+			return false;
+		}
+		int semicolon = contentType.indexOf(';');
+		String mediaType = ((semicolon < 0) ? contentType : contentType.substring(0, semicolon)).trim();
+		return JSON_CONTENT_TYPE.equalsIgnoreCase(mediaType);
+	}
+
+	/**
+	 * Reads a {@code POST} body as a JSON object, read as UTF-8 when the request names no charset. Class names in the
+	 * body are not honoured.
+	 *
+	 * @param request	The request.
+	 * @return	The object's properties, or {@code null} when the body is not a JSON object.
+	 * @throws IOException	when the body cannot be read.
+	 */
+	private static @Nullable Map<String, Object> body(@Nonnull HttpServletRequest request) throws IOException {
+		if (request.getCharacterEncoding() == null) {
+			request.setCharacterEncoding(StandardCharsets.UTF_8.name());
+		}
+		StringBuilder json = new StringBuilder(256);
+		try (BufferedReader reader = request.getReader()) {
+			char[] buffer = new char[1024];
+			int read;
+			while ((read = reader.read(buffer)) >= 0) {
+				json.append(buffer, 0, read);
+			}
+		}
+		try {
+			// Typed reading ignores any "class" property, so a body cannot name a class to load
+			return JSON.unmarshall(json.toString(), Map.class);
+		}
+		catch (Exception e) {
+			LOGGER.debug("Cockpit request body is not a JSON object", e);
+			return null;
+		}
+	}
+
+	/**
+	 * Parses an ISO 8601 time with an offset, such as {@code 2026-11-27T09:00:00.000Z}.
+	 *
+	 * @param value	The value, from a body or a parameter.
+	 * @return	The time, or {@code null} when the value is not such a time.
+	 */
+	private static @Nullable Timestamp time(@Nullable Object value) {
+		if (value instanceof String string) {
+			try {
+				return new Timestamp(OffsetDateTime.parse(string).toInstant().toEpochMilli());
+			}
+			catch (@SuppressWarnings("unused") DateTimeParseException e) {
+				return null;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * Returns a body value as text.
+	 *
+	 * @param value	The value.
+	 * @return	The trimmed text, or {@code null} when the value is not text or is blank.
+	 */
+	private static @Nullable String string(@Nullable Object value) {
+		return (value instanceof String string) ? Util.processStringValue(string) : null;
+	}
+
+	/**
+	 * Formats a time as ISO 8601 in UTC, as {@link Instant#toString()} does.
+	 *
+	 * @param time	The time.
+	 * @return	The formatted time, or {@code null} for {@code null}.
+	 */
+	private static @Nullable String iso(@Nullable Timestamp time) {
+		return (time == null) ? null : Instant.ofEpochMilli(time.getTime()).toString();
+	}
+
+	/**
+	 * Builds the {@code counts} shape. Messages and inbox come in later phases, so they are 0.
+	 *
+	 * @param activity	The number of unread notifications.
+	 * @return	{@code {"activity", "messages", "inbox"}}.
+	 */
+	private static @Nonnull Map<String, Object> counts(long activity) {
+		Map<String, Object> result = new LinkedHashMap<>(4);
+		result.put("activity", Long.valueOf(activity));
+		result.put("messages", Integer.valueOf(0));
+		result.put("inbox", Integer.valueOf(0));
+		return result;
+	}
+
+	/**
+	 * Builds the {@code notification} shape.
+	 *
+	 * @param notification	The notification.
+	 * @return	{@code {"id", "kind", "title", "text", "link", "from", "created", "read"}}, where link is a record's
+	 * 			{@code {"module", "document", "bizId"}}, a thread's {@code {"thread"}} or {@code null}, and from is
+	 * 			{@code {"id", "name"}} or {@code null}.
+	 */
+	private static @Nonnull Map<String, Object> notification(@Nonnull Notification notification) {
+		Map<String, Object> link = null;
+		String threadId = notification.getLinkThreadId();
+		String moduleName = notification.getLinkModuleName();
+		if (threadId != null) {
+			link = new LinkedHashMap<>(2);
+			link.put("thread", threadId);
+		}
+		else if (moduleName != null) {
+			link = new LinkedHashMap<>(4);
+			link.put(MODULE, moduleName);
+			link.put(DOCUMENT, notification.getLinkDocumentName());
+			link.put(BIZ_ID, notification.getLinkBizId());
+		}
+		Map<String, Object> from = null;
+		String fromUserId = notification.getFromUserId();
+		String fromName = notification.getFromName();
+		if ((fromUserId != null) || (fromName != null)) {
+			from = new LinkedHashMap<>(4);
+			from.put("id", fromUserId);
+			from.put("name", fromName);
+		}
+		Notification.Kind kind = notification.getKind();
+
+		Map<String, Object> result = new LinkedHashMap<>(16);
+		result.put("id", notification.getBizId());
+		result.put("kind", (kind == null) ? null : kind.toCode());
+		result.put("title", notification.getTitle());
+		result.put("text", notification.getText());
+		result.put("link", link);
+		result.put("from", from);
+		result.put("created", iso(notification.getCreatedTime()));
+		result.put("read", iso(notification.getReadTime()));
+		return result;
+	}
+
+	/**
+	 * Builds the {@code reminder} shape.
+	 *
+	 * @param reminder	The reminder.
+	 * @return	{@code {"id", "due", "text", "about", "fired"}}, where about is
+	 * 			{@code {"module", "document", "bizId", "bizKey"}} or {@code null}.
+	 */
+	private static @Nonnull Map<String, Object> reminder(@Nonnull Reminder reminder) {
+		Map<String, Object> about = null;
+		String moduleName = reminder.getAboutModuleName();
+		if (moduleName != null) {
+			about = new LinkedHashMap<>(8);
+			about.put(MODULE, moduleName);
+			about.put(DOCUMENT, reminder.getAboutDocumentName());
+			about.put(BIZ_ID, reminder.getAboutBizId());
+			about.put("bizKey", reminder.getAboutBizKey());
+		}
+
+		Map<String, Object> result = new LinkedHashMap<>(8);
+		result.put("id", reminder.getBizId());
+		result.put("due", iso(reminder.getDueTime()));
+		result.put("text", reminder.getText());
+		result.put("about", about);
+		result.put("fired", iso(reminder.getFiredTime()));
+		return result;
+	}
+
+	/**
+	 * Joins a validation failure's messages, which are written for the user.
+	 *
+	 * @param e	The failure.
+	 * @return	The messages' text.
+	 */
+	private static @Nonnull String messageText(@Nonnull ValidationException e) {
+		StringBuilder result = new StringBuilder(128);
+		for (Message message : e.getMessages()) {
+			if (! result.isEmpty()) {
+				result.append(' ');
+			}
+			result.append(message.getText());
+		}
+		return result.toString();
+	}
+
+	/**
+	 * Logs an unexpected failure and answers 500 with a support reference only.
+	 *
+	 * @param t	The failure.
+	 * @return	The answer.
+	 */
+	private static @Nonnull Answer unexpected(@Nonnull Throwable t) {
+		String reference = WebErrorUtil.logUnexpectedAndGetReference(LOGGER, "Cockpit request failed", t);
+		return Answer.error(HttpServletResponse.SC_INTERNAL_SERVER_ERROR, WebErrorUtil.genericMessage(reference));
+	}
+
+	/**
+	 * Writes an answer as JSON.
+	 *
+	 * @param response	The response.
+	 * @param answer	The answer.
+	 * @throws IOException	when it cannot be written.
+	 */
+	private static void write(@Nonnull HttpServletResponse response, @Nonnull Answer answer) throws IOException {
+		response.setStatus(answer.status());
+		response.setContentType(JSON_CONTENT_TYPE);
+		response.setCharacterEncoding(StandardCharsets.UTF_8.name());
+		try (PrintWriter writer = response.getWriter()) {
+			writer.write(JSON.marshall(answer.body()));
+			writer.flush();
+		}
+	}
+}

@@ -37,6 +37,7 @@ import org.skyve.dialog.Dialogs;
 import org.skyve.domain.number.NumberGenerator;
 import org.skyve.impl.archive.support.ArchiveLuceneIndexerSingleton;
 import org.skyve.impl.content.AbstractContentManager;
+import org.skyve.impl.cockpit.CockpitStaticSingleton;
 import org.skyve.impl.dialog.DialogsStaticSingleton;
 import org.skyve.impl.dataaccess.sql.ConnectionCustomiserStaticSingleton;
 import org.skyve.impl.domain.number.NumberGeneratorStaticSingleton;
@@ -1120,7 +1121,7 @@ public class SkyveContextListener implements ServletContextListener {
 	}
 
 	/**
-	 * Installs the configured or default dialogs, GeoIP and SMS services.
+	 * Installs the configured or default dialogs, GeoIP and SMS services, and the cockpit service.
 	 *
 	 * @param factories	The {@code factories} configuration; never {@code null}.
 	 */
@@ -1157,6 +1158,8 @@ public class SkyveContextListener implements ServletContextListener {
 														"factories.smsServiceClass");
 			SMSServiceStaticSingleton.set(smsService);
 		}
+
+		CockpitStaticSingleton.setDefault();
 	}
 
 	private static void configureBootstrapSettings(@Nonnull Map<String, Object> properties) {

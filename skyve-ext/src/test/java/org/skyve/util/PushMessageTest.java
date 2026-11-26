@@ -112,6 +112,27 @@ class PushMessageTest {
 		assertSame(msg, msg.growl(MessageSeverity.info, "Test"));
 	}
 
+	// ======== cockpit() ========
+
+	@Test
+	void testCockpitAddsAContentFreeItemOfWhatChanged() {
+		PushMessage msg = new PushMessage().cockpit("activity");
+		assertEquals(List.of(Map.of("type", "c", "what", "activity")), msg.getItems());
+	}
+
+	@Test
+	void testCockpitWithAThreadAddsTheThread() {
+		PushMessage msg = new PushMessage().cockpit("messages", "thread-1");
+		assertEquals(List.of(Map.of("type", "c", "what", "messages", "thread", "thread-1")), msg.getItems());
+	}
+
+	@Test
+	void testCockpitReturnsSelf() {
+		PushMessage msg = new PushMessage();
+		assertSame(msg, msg.cockpit("inbox"));
+		assertSame(msg, msg.cockpit("messages", "thread-1"));
+	}
+
 	// ======== message() ========
 
 	@Test

@@ -6,6 +6,7 @@ import java.util.Map;
 import org.skyve.CORE;
 import org.skyve.addin.AddInManager;
 import org.skyve.cache.Caching;
+import org.skyve.cockpit.Cockpit;
 import org.skyve.domain.number.NumberGenerator;
 import org.skyve.job.JobScheduler;
 import org.skyve.metadata.customer.Customer;
@@ -154,5 +155,15 @@ public class SkyveCDIProducer implements Serializable {
 	@Produces
 	public static @Nonnull MailService getMailService() {
 		return new MailServiceInjectable();
+	}
+
+	/**
+	 * Produces the cockpit service proxy for CDI injection.
+	 *
+	 * @return A serializable {@link Cockpit} proxy.
+	 */
+	@Produces
+	public static @Nonnull Cockpit getCockpit() {
+		return new CockpitInjectable();
 	}
 }
