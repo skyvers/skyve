@@ -1199,6 +1199,9 @@ C2 (refined in its own plan):
   fetching counts on every open make both harmless; do not put content in pushes later.
 - **The archive list model has no scoping.** Messages avoid it. Any future archived document readable by ordinary users
   needs the same care, or the model needs scoping added.
+- **`AbstractHibernatePersistence.commit()` logs and swallows a `RollbackException`** (found by S6's review, 27
+  November 2026), so a failure inside a commit looks like success to its caller; the cockpit's push-after-commit and
+  its job rely on saves flushing first. Mike is looking into it himself, outside this plan.
 - **The archive schedule runs as one customer's user.** Check, in C2, whether export covers every customer of a
   multi-customer installation.
 - **Hot counters.** The unread counter update touches every member row of a channel on each post. That is fine for
