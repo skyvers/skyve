@@ -1,6 +1,9 @@
 <script>
+import Calendar from 'primevue/calendar';
+// Loaded on first use (see ListGrid.vue): no CSS here - see the rule in vite.config.js.
 
 export default {
+    components: { Calendar },
     props: {
         modelValue: {
             type: String,

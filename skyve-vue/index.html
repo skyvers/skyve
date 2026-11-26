@@ -15,7 +15,7 @@
     <div id="grid1"></div>
     <script
         type="module"
-        src="/src/main.js"
+        src="/src/listgrid.js"
     ></script>
 
     <script>
@@ -28,10 +28,12 @@
         window.onload = function () {
             SKYVE.listgrid(
                 {
-                    "targetSelector": "#grid",
-                    "module": "kitchensink",
+                    "containerId": "grid",
+                    "owningModule": "kitchensink",
+                    "owningDocument": "ListAttributes",
+                    "drivingModule": "kitchensink",
+                    "drivingDocument": "ListAttributes",
                     "query": "ListAttributes",
-                    "document": "ListAttributes",
                     "actions": {
                         "selected": "someTestSelectedAction",
                         "edited": null,

@@ -920,7 +920,7 @@ graph TD
 |----------|-------------|-----------------|------------------|
 | **JSF/Faces** | `FacesView` (`@Named("skyve")`, `@ViewScoped`) | Server-side component tree built by `FacesViewRenderer` from metadata | Conversation cached via `StateUtil`; `SkyveFacesPhaseListener` restores/caches per request |
 | **SmartClient** | `DesktopView` (request-scoped) | `SmartClientViewRenderer` generates JavaScript; `MetaDataServlet` serves JSON | Conversation via `SmartClientEditServlet`/`SmartClientListServlet` |
-| **Vue** | `SKYVE.listgrid` in `main.js` | PrimeVue `ListGrid` mounted into server-provided container; POSTs to `smartlist` | Snapshots persisted via `SnapshotService` (`type=vue`) |
+| **Vue** | `SKYVE.listgrid` in the `listgrid.js` entry module (skyve-vue) | PrimeVue `ListGrid` mounted into server-provided container; POSTs to `smartlist` | Snapshots persisted via `SnapshotService` (`type=vue`) |
 | **Flutter** | `SkyveRestClient` | `containerViewProvider` fetches view JSON; `SkyveViewModel` interprets into widgets | Client-side; `LoaderWidget` fetches `smartedit` payloads |
 
 ### Isomorphic Rendering
