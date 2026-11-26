@@ -275,6 +275,16 @@ These go into `docs/ai/plan_c2.md` when it is written.
     reads across the database and the archive in order with no gaps or duplicates; and export covers every customer of
     a two-customer installation (or the test shows it does not, and the job is fixed).
 
+### Decisions for C3, from the Q&A track (26 November 2026)
+
+52. **Inbox providers are registered per customer from an observer** (Mike), not found through CDI (decision 32):
+    `EXT.getCockpit().addInboxProvider(customer, provider)` in an `Observer`'s `startup(customer)`, cleared in its
+    `shutdown`; a provider registered again under the same `name()` replaces the earlier one. The cockpit asks only
+    the signed-in user's customer's providers, each call wrapped so that one that throws shows "could not load" in
+    its group and is logged. The badge's inbox count is the sum across providers, cached per user until a provider
+    calls `inboxChanged(user)`. The kitchen-sink stand-in provider is registered by an observer in the `demo` customer,
+    as an application would.
+
 ### Open decisions
 
 None. CSRF was the last one; see decision 46.
@@ -800,7 +810,7 @@ C2 sends a catch-up digest by email, not one email per message (decision 17).
 
 ### Inbox (C3)
 
-- `InboxProvider`, found through CDI as `DocumentConverter` is: `count(user)` and `items(user, page)`, where an item has a
+- `InboxProvider`, registered per customer from an observer (decision 52): `name()`, `count(user)` and `items(user, page)`, where an item has a
   title, subtitle, due time, the provider's name and a link to the view where it is actioned.
 - The Inbox tab lists items from every provider, grouped by provider. Opening an item opens its view in the page, and
   the action is taken there as for any view.
