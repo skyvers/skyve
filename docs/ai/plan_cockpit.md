@@ -265,8 +265,9 @@ scheduled. C3 and C4 are outlined.
     (default 365, at least `cockpit.notificationRetentionDays`), read into `UtilImpl`, documented in the sample
     `skyve.json`, and applied by the reminder job's purge alongside the read-notification purge (decision 24).
 
-60. **The fixed-name entries keep the year-long cache** (Mike, 27 November 2026): `listgrid.js`, `cockpit.js` and their
-    stylesheets are cached under `?v=WEB_RESOURCE_FILE_VERSION` as the bundles are, so **every release that changes
+60. **The fixed-name entries keep the year-long cache** (Mike, 27 November 2026): `listgrid.js` and `cockpit.js` are cached
+    for a year under `?v=WEB_RESOURCE_FILE_VERSION` as the bundles are (their stylesheets, under the same `?v=`, are
+    only `Cache-Control: public` and revalidated), so **every release that changes
     skyve-vue's output must bump `WEB_RESOURCE_FILE_VERSION`**: the build deletes the old hashed chunks, and a browser
     holding an old entry would ask for chunks that are gone. Mike bumps it at release; `docs/skyve-12-changes.md` says so.
 61. **SmartClient's view context carries the bizKey** (Mike): the edit response gains `_bizKey` from
