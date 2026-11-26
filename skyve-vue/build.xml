@@ -5,6 +5,11 @@
 	<target name="copy-artifacts" depends="build-vue">
 		<!-- The entries (listgrid.js and .css, cockpit.js and .css) keep their names and the chunks are named by
 			content hash, so the old files go first: the IIFE bundle (skyve.js and skyve.css) and chunks of older builds -->
+		<fail message="No dist/listgrid.js: the Vite build wrote no list grid entry, so the old files are kept">
+			<condition>
+				<not><available file="./dist/listgrid.js" /></not>
+			</condition>
+		</fail>
 		<echo>Replacing the skyve-web vue directory with the dist directory</echo>
 		<delete verbose="true">
 			<fileset dir="${skyvevueDir}" includes="**/*" />
@@ -16,6 +21,12 @@
 		</copy>
 		<!-- Drop the Lara theme's Inter font - the templates use their own font (see alignFont() in listgrid.js) -->
 		<replaceregexp file="${skyvevueDir}/listgrid.css" match="@font-face\{font-family:Inter var;[^}]*\}" replace="" flags="g" />
+		<!-- The fonts are not copied, so a font URL left in the stylesheet (eg the minified rule changed shape) would 404 -->
+		<fail message="listgrid.css still refers to a font file: the Inter @font-face strip no longer matches">
+			<condition>
+				<resourcecontains resource="${skyvevueDir}/listgrid.css" substring=".woff" />
+			</condition>
+		</fail>
 	</target>
 	<target name="build-vue">
 		<echo>Running npm/vite build [${os.name}]</echo>

@@ -1,5 +1,6 @@
 <script>
 import { defineAsyncComponent } from 'vue';
+import SnapshotPicker from './SnapshotPicker.vue';
 import Column from 'primevue/column';
 import { FilterOperator } from 'primevue/api';
 import { DomHandler } from 'primevue/utils';
@@ -97,16 +98,17 @@ async function callRemoteCommand(commandName, paramsObj) {
 const SCROLL_DRIVEN_ANIMATIONS = (typeof CSS !== 'undefined') && !!CSS.supports?.('animation-timeline: view()');
 
 export default {
-    // Loaded on first use, as a grid's first render does without them: the filter calendars are in the column filter
-    // menu (rendered when it opens - see alignFilterMenu()), the dialog shows a load error and the snapshot picker
-    // joins the toolbar when it has loaded (see observeToolbar()). The other components are registered on the app
-    // (see listgrid.js).
+    // The filter calendars and the dialog are loaded on first use, as a grid's first render does without them: the
+    // calendars are in the column filter menu (rendered when it opens - see alignFilterMenu()) and the dialog shows a
+    // load error or a failed snapshot call. A lazy part imports no CSS (see the rule in vite.config.js). The snapshot
+    // picker is on by default, so it is in the first render. The other components are registered on the app (see
+    // listgrid.js).
     components: {
         Calendar: defineAsyncComponent(() => import('primevue/calendar')),
         DateOnlyCalendar: defineAsyncComponent(() => import('./DateOnlyCalendar.vue')),
         TimeCalendar: defineAsyncComponent(() => import('./TimeCalendar.vue')),
         Dialog: defineAsyncComponent(() => import('primevue/dialog')),
-        SnapshotPicker: defineAsyncComponent(() => import('./SnapshotPicker.vue'))
+        SnapshotPicker
     },
     props: {
         owningModule: String,
@@ -210,6 +212,8 @@ export default {
             firstRow: 0,
             pageSize: 50,
             errorText: '',
+            // A failed snapshot call's message, plain text (errorText is the list servlet's HTML)
+            errorMessage: '',
             // The error dialog is rendered (and so loaded) from the first error on
             errorShown: false,
 
@@ -1096,9 +1100,29 @@ export default {
             this.toolbarStacked = (required > (available + 1));
         },
         /**
+         * Show a message in the error dialog as plain text (a failed snapshot call - see SnapshotPicker).
+         *
+         * @param {String} message the message
+         */
+        showErrorMessage(message) {
+            this.errorMessage = message;
+            this.errorShown = true;
+        },
+        /**
+         * Close the error dialog.
+         */
+        closeError() {
+            this.errorText = '';
+            this.errorMessage = '';
+        },
+        /**
          * Position the open column filter menu again once its calendar has rendered, as PrimeVue does when the menu
          * opens. The first time a page opens a date or time filter, the calendar is still loading then, so a menu
          * opening upwards (near the bottom of the window) would otherwise overlap its button once the calendar is in.
+         * Called by @vue:mounted on each filter calendar, once per opening: Vue gives the hook to the loaded calendar,
+         * not to its async wrapper (counted with Vue 3.5.43). It only positions the menu, so another call would do no
+         * harm. Assumes PrimeVue 3's ColumnFilter (its open button's class and aria-controls); if they change it finds
+         * nothing and does nothing.
          */
         alignFilterMenu() {
             const button = this.$refs.datatable?.$el?.querySelector('.p-column-filter-menu-button-open');
@@ -1121,7 +1145,6 @@ export default {
         },
         /**
          * Watch the toolbar and its controls for size changes (eg the grid is resized or a label changes).
-         * Called again when the snapshot picker has loaded, as it is a new control.
          */
         observeToolbar() {
             const toolbar = this.$refs.toolbar;
@@ -1294,25 +1317,26 @@ export default {
         @hide="contextMenuRow = null"
     />
 
-    <!-- Error Dialog for any load errors -->
+    <!-- Error Dialog for any load errors, and failed snapshot calls -->
     <Dialog v-if="errorShown"
         modal
         header="Warning"
-        :visible="!!errorText"
-        @update:visible="() => this.errorText = ''"
+        :visible="!!(errorText || errorMessage)"
+        @update:visible="closeError"
     >
         <span class="flex flex-column gap-5">
             <span class="flex flex-row gap-3">
                 <div>
                     <span class="pi pi-exclamation-triangle" />
                 </div>
-                <div v-html="errorText" />
+                <div v-if="errorMessage" style="white-space: pre-line">{{ errorMessage }}</div>
+                <div v-else v-html="errorText" />
             </span>
             <div class="flex flex-row justify-content-center">
                 <Button
                     type="button"
                     label="Ok"
-                    @click="() => this.errorText = ''"
+                    @click="closeError"
                 />
             </div>
         </span>
@@ -1380,7 +1404,7 @@ export default {
 
                     <!-- Snapshot CRUD control -->
                     <SnapshotPicker v-if="showSnap"
-                        @vue:mounted="observeToolbar"
+                        @failed="showErrorMessage"
                         :documentQuery="dataSource"
                         :snapshotState="snapshotState"
                         @snapshotChanged="snapshotChanged"

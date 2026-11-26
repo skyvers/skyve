@@ -1,5 +1,5 @@
 // The list grid's entry module (skyve/vue/listgrid.js): window.SKYVE.listgrid, for the PrimeFaces views with a
-// Vue list grid. Its styles are all imported here, so that they all go into listgrid.css.
+// Vue list grid. Its styles are imported here, so that they all go into listgrid.css (see the rule in vite.config.js).
 
 // Lara theme in the primevue cascade layer - see theme.css
 import "./theme.css";
@@ -148,8 +148,14 @@ function listgrid(gridConfig) {
 
 // Replace the stub in common/util.js (in skyve-min.js), which queued the calls made before this module ran: the page's
 // inline SKYVE.listgrid(...) call runs first, as a module runs once the page is parsed. The dev page has no stub.
+// Each call is replayed on its own, as each inline call was, so one that throws does not stop the others.
 const queue = window.SKYVE.listgrid?.queue ?? [];
 window.SKYVE.listgrid = listgrid;
 for (const args of queue) {
-    listgrid(...args);
+    try {
+        listgrid(...args);
+    }
+    catch (e) {
+        console.error('SKYVE.listgrid failed for a call made before listgrid.js ran', args, e);
+    }
 }
