@@ -28,8 +28,8 @@
 				<h:outputStylesheet library="primefaces" name="signature/signature.css" />
 				<h:outputScript library="primefaces" name="signature/signature.js" />
 				<c:if test="#{vue}">
-					<h:outputScript library="skyve" name="vue/skyve.js?v=#{bean.webResourceFileVersion}" />
-					<h:outputStylesheet library="skyve" name="vue/skyve.css?v=#{bean.webResourceFileVersion}" />
+					<script type="module" src="skyve/vue/listgrid.js?v=#{bean.webResourceFileVersion}"></script>
+					<link type="text/css" rel="stylesheet" href="skyve/vue/listgrid.css?v=#{bean.webResourceFileVersion}" />
 				</c:if>
 				<ui:insert name="head" />
 			</ui:define>

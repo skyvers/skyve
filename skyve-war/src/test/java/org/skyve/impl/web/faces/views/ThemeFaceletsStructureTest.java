@@ -25,6 +25,12 @@ class ThemeFaceletsStructureTest {
 	private static final String SHOW_MESSAGES_AFTER_THE_REFRESH = "owner.isc.BizUtil.growl.bind(owner.isc.BizUtil, owner.JSON.parse(args.uploadMessages), null, null, true)";
 	private static final Pattern RAW_TEMPLATE_NAME = Pattern.compile("(skyve|skyvePublic|skyveStartup|adminUnsubscribe)\\.templateName");
 	private static final List<String> FAMILIES = List.of("editorial", "ecuador", "ultima", "diamond");
+	/** The Vue list grid's entry module, on the static path, as every family's view loads it. */
+	private static final String VUE_LIST_GRID_SCRIPT =
+			"<script type=\"module\" src=\"skyve/vue/listgrid.js?v=#{bean.webResourceFileVersion}\"></script>";
+	/** The Vue list grid's stylesheet, on the static path, as every family's view loads it. */
+	private static final String VUE_LIST_GRID_STYLESHEET =
+			"<link type=\"text/css\" rel=\"stylesheet\" href=\"skyve/vue/listgrid.css?v=#{bean.webResourceFileVersion}\" />";
 	private static final List<String> DYNAMIC_CLIENT_PAGES = List.of("external/home.xhtml",
 			"external/edit.xhtml",
 			"external/list.xhtml",
@@ -152,19 +158,52 @@ class ThemeFaceletsStructureTest {
 		}
 	}
 
+	/**
+	 * Every family's view loads the Vue list grid's entry module and stylesheet, only where the Vue list grid is on,
+	 * from the plain static path {@code skyve/vue/} (resolved against the page's base href), never as Faces resources:
+	 * the entry imports its chunks relative to its own URL, which a Faces resource URL would break.
+	 */
 	@Test
-	void everyFamilyShowsEnvironmentBannersAndLoadsTheVueBundle() throws IOException {
+	void everyFamilyShowsEnvironmentBannersAndLoadsTheVueListGridEntry() throws IOException {
 		for (String family : FAMILIES) {
 			String template = read("WEB-INF/pages/templates/" + family + "/template.xhtml");
 			String view = read("WEB-INF/pages/templates/" + family + "/view.xhtml");
 
 			assertTrue(template.contains("<h:outputText value=\"#{bean.environmentBanners}\" escape=\"false\" />"),
 						family + ": " + template);
-			assertTrue(view.contains("<h:outputScript library=\"skyve\" name=\"vue/skyve.js?v=#{bean.webResourceFileVersion}\" />"),
-						family + ": " + view);
-			assertTrue(view.contains("<h:outputStylesheet library=\"skyve\" name=\"vue/skyve.css?v=#{bean.webResourceFileVersion}\" />"),
-						family + ": " + view);
+			assertTrue(template.contains("<base href=\"#{bean.baseHref}\" />"), family + ": " + template);
+			int vueOn = view.indexOf("<c:if test=\"#{vue}\">");
+			int vueOff = view.indexOf("</c:if>", vueOn);
+			int script = view.indexOf(VUE_LIST_GRID_SCRIPT);
+			int stylesheet = view.indexOf(VUE_LIST_GRID_STYLESHEET);
+			assertTrue((vueOn >= 0) && (vueOn < script) && (script < vueOff), family + ": " + view);
+			assertTrue((vueOn < stylesheet) && (stylesheet < vueOff), family + ": " + view);
+			assertEquals(1, occurrences(view, VUE_LIST_GRID_SCRIPT), family + ": " + view);
+			assertEquals(1, occurrences(view, VUE_LIST_GRID_STYLESHEET), family + ": " + view);
+			assertFalse(view.contains("vue/skyve.js"), family + ": " + view);
+			assertFalse(view.contains("vue/skyve.css"), family + ": " + view);
+			assertFalse(view.contains("name=\"vue/"), family + ": " + view);
 			assertFalse(view.contains("skyvevue"), family + ": " + view);
+		}
+	}
+
+	/**
+	 * Editorial's palette bridge for the Vue list grid is a plain link after the grid's stylesheet, so that it still
+	 * loads after it: Faces would move an {@code h:outputStylesheet} above the view's plain tags.
+	 */
+	@Test
+	void editorialLoadsItsVuePaletteBridgeAfterTheListGridStylesheet() throws IOException {
+		String view = read("WEB-INF/pages/templates/editorial/view.xhtml");
+		String bridge = "<link type=\"text/css\" rel=\"stylesheet\" "
+				+ "href=\"#{resource['skyve:editorial/assets/css/vue.css']}&amp;v=#{bean.webResourceFileVersion}\" />";
+
+		int stylesheet = view.indexOf(VUE_LIST_GRID_STYLESHEET);
+		int palette = view.indexOf(bridge);
+		assertTrue((stylesheet >= 0) && (stylesheet < palette) && (palette < view.indexOf("</c:if>", stylesheet)), view);
+		assertFalse(view.contains("<h:outputStylesheet library=\"skyve\" name=\"editorial/assets/css/vue.css"), view);
+		for (String family : List.of("ecuador", "ultima", "diamond")) {
+			String other = read("WEB-INF/pages/templates/" + family + "/view.xhtml");
+			assertFalse(other.contains("editorial/assets/css/vue.css"), family + ": " + other);
 		}
 	}
 
