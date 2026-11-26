@@ -102,8 +102,9 @@ scheduled. C3 and C4 are outlined.
 
 ### Decisions confirmed by Mike (26 November 2026, third round)
 
-20. **The documents live in the admin module**, next to Communication and Audit, with read-only interfaces in
-    `org.skyve.domain.app.admin` in skyve-core, as `MailLog` has, so that skyve-ext can use them.
+20. **The documents live in the admin module**, next to Communication and Audit, with interfaces in
+    `org.skyve.domain.app.admin` in skyve-core, getters and setters as `MailLog` has, so that skyve-ext can create
+    and read them.
 21. **The cockpit has its own button in the top bar, just before the avatar, and the badge moves onto it.** One click
     opens or closes the panel, and the button shows as pressed while the panel is open. The avatar opens the user menu
     as now, with no badge. The existing placeholders (the commented-out badge in `header.js` and the hidden
@@ -614,7 +615,13 @@ C2 adds threads, messages, members and the user directory.
   privileges, so the super user can write them for anyone. A `Notification` or `Reminder` takes the *recipient's*
   `bizUserId` and `bizDataGroupId`, not the caller's (a new bean takes the current user's), so the recipient's
   data-group-scoped queries find it. No role gets privileges on either document: users reach them only through
-  `/cockpit`, which reads them by the user's id.
+  `/cockpit`. With no privileges, a user-bound query on them returns nothing, and a retrieve by id checks nothing, so
+  the cockpit service reads and writes them with its own elevated persistence and restricts every query and every
+  by-id read, update or delete to the signed-in user's id (`recipientUserId`, `ownerUserId`) and customer. Built in
+  C1 step 3: `Notification` (`recipientUserId`, `kind`, `title` 200, `text` 500, `linkModuleName`,
+  `linkDocumentName`, `linkBizId`, `linkThreadId`, `fromUserId`, `fromName`, `createdTime`, `readTime`) and `Reminder`
+  (`ownerUserId`, `dueTime`, `text` 500, `aboutModuleName`, `aboutDocumentName`, `aboutBizId`, `aboutBizKey`,
+  `firedTime`).
 - **How it is reached.** Not by injection. `Cockpit` is an interface in skyve-ext, and its implementation is held by
   `CockpitStaticSingleton`, set at startup in `SkyveContextListener`, as `MailServiceStaticSingleton` is.
   `EXT.getCockpit()` returns it, alongside `EXT.getMailService()`. `CockpitServlet`, the reminder and digest job, and
@@ -832,7 +839,7 @@ and Mike settle the next phases (Q&A track below), so that C2 and C3 are ready t
 |---|---|---|---|
 | S1 `c0-vue` | C0 steps 1 to 4, 6, 7 | `skyve-vue/` (except `src/cockpit/`), `skyve-web/src/js/common/util.js`, `ConverterRegistrationTest` | Nothing |
 | S2 `c0-web` | C0 steps 5, 8, 9 | The four `view.xhtml`, `ThemeFaceletsStructureTest`, `undertow-handlers.conf`, `docs/skyve-12-changes.md` | Nothing (the entry names are fixed above); its browser checks run once S1 is merged |
-| S3 `c1-switch` | C1 steps 1 and 3 | Customer XML and schemas, `CustomerMetaData`, `CustomerImpl`, `User` and its implementations, `UserTest`, `DesktopView`, `HarnessView`, `skyve.json`, the setting in `UtilImpl` and its read in `SkyveContextListener`, the admin documents and their i18n keys, generated domain | Nothing |
+| S3 `c1-switch` | C1 steps 1 and 3 | Customer XML and schemas, `CustomerMetaData`, `CustomerImpl`, `User` and its implementations, `UserTest`, `DesktopView`, `HarnessView`, `skyve.json`, the setting in `UtilImpl` and its read in `SkyveContextListener`, the two document constants in `AppConstants`, the admin documents and their i18n keys, generated domain | Nothing |
 | S5 `c1-panel` | C1 step 7, against the JSON shapes with a stand-in server on the dev page | `skyve-vue/src/cockpit/` and the `cockpit.js` entry's body | Nothing; merged after S1 |
 | S6 `c1-server` | C1 steps 4, 5 (the push item), 6, 10 | skyve-ext's cockpit package, `EXT`, `PushMessage`, `CockpitServlet`, `web.xml`, `SpringSecurityConfig` and the tests that list servlets, `QuartzJobScheduler`, `docs/theme-resolution.md`, `SkyveContextListener` (after S3) | S3 |
 | S7 `c1-wiring` | C1 steps 5 (the client side), 8, 9 | `sse/connect.xhtml`, `desktop/util.js`, `prime/pf.js`, `header.js`, `desktop/home.xhtml`, editorial's `template.xhtml` and `head-resources.xhtml`, the `<cockpit:panel/>` composite, the template structure tests, the panel's i18n keys (from `src/cockpit/strings.js`) in skyve-web's bundles | S1, S3 (flags), S5 (API); `view.xhtml` stays S2's |
