@@ -265,6 +265,16 @@ These go into `docs/ai/plan_c2.md` when it is written.
     composer: Enter sends and Shift+Enter is a new line, `@` opens the mention list and `@this` links the open record,
     a count near the 8,000-character limit, and a draft kept per thread in `sessionStorage`.
 
+51. **The export rule is a query filter** (Mike): a default method on `DocumentConverter` that adds to the export
+    job's query (for example `restrictExport(DocumentFilter filter, Timestamp now)`, doing nothing by default), not a
+    per-row check, so every row a batch returns is exportable and young messages never fill a batch. The message
+    converter adds `created < now - 20 minutes`. Tested as H2 tests through the real job, with a fixed clock: audit and
+    mail log export unchanged; a message at 19 minutes stays and one at 21 minutes goes; a batch fills with exportable
+    rows when young messages outnumber the batch size; an edit in the window is exported with its final text, a delete
+    in the window never reaches the archive, and a delete after export hides the message from both stores; a thread
+    reads across the database and the archive in order with no gaps or duplicates; and export covers every customer of
+    a two-customer installation (or the test shows it does not, and the job is fixed).
+
 ### Open decisions
 
 None. CSRF was the last one; see decision 46.
