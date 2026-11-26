@@ -168,11 +168,13 @@ async function remove(event, reminder) {
 }
 
 /**
- * Arrow keys move between a list's rows; Home and End go to the first and the last. Not from inside a form (the
- * chosen-time form below a row), whose inputs use those keys themselves.
+ * Arrow keys move between a list's rows; Home and End go to the first and the last. Not from inside a form in the
+ * list (the chosen-time form below a row), whose inputs use those keys themselves; a form around the whole panel (a
+ * host's JSF form) does not count.
  */
 function keyList(event) {
-	if (event.target.closest('form')) {
+	const form = event.target.closest('form');
+	if (form && event.currentTarget.contains(form)) {
 		return;
 	}
 	const rows = [...event.currentTarget.querySelectorAll(ROW)];

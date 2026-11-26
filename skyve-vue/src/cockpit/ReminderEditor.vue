@@ -14,7 +14,6 @@ const props = defineProps({
 });
 const emit = defineEmits(['done']);
 
-// a new reminder starts at the next whole hour
 const due = ref(toLocalInput(props.reminder?.due ?? nextHour()));
 const text = ref(props.reminder?.text ?? '');
 const missing = ref(false);

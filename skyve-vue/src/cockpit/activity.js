@@ -238,10 +238,11 @@ async function refetchReminders() {
  * "Remind me again" from a fired reminder's notification (plan decision 54): the server makes a new reminder from it,
  * due at due (an ISO timestamp), marks the notification read and answers the new reminder. A user action under the
  * rule at state.error.
- * On success it changes, here: the notification given (its read time is set), the counts (fetched again) and the
- * Reminders list (the answered reminder joins it in due order; a 2xx answer without one still counts as done, as the
- * server has acted, and the list is fetched instead). On failure nothing changes but the message shown.
- * Resolves true on success.
+ * On success it changes, here: the notification given (its read time is set, or kept if it was read already), the
+ * counts (fetched again) and the Reminders list (the answered reminder joins it in due order). A 2xx answer without
+ * the reminder still counts as done, as the server has acted: the list is fetched instead, and if that fails the
+ * message says the reminder was made (cockpit.reminders.savedUnlisted). On failure of the call itself nothing changes
+ * but the message shown. Resolves true when the call succeeded, whatever became of the list.
  */
 export async function remindAgain(notification, due) {
 	let answered = null;

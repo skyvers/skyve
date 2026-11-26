@@ -127,8 +127,10 @@ function focusOut(event) {
 }
 
 /**
- * Sends the reminder's time (an ISO timestamp). On success the form, if open, closes and focus returns to the button;
- * on failure the form stays open with focus where it was, and the message shows by the rule at state.error.
+ * Sends the reminder's time (an ISO timestamp). On success the form, if open, closes and focus goes to the button.
+ * On failure the message shows by the rule at state.error and focus stays where it is: on the button for a menu
+ * choice (the menu put it there), in the form for a chosen time (the form stays open). The panel may have closed
+ * while the call ran, taking the button with it.
  */
 async function set(when) {
 	saving.value = true;
@@ -136,24 +138,24 @@ async function set(when) {
 	saving.value = false;
 	if (done) {
 		choosing.value = false;
-		button.value.focus();
+		button.value?.focus();
 	}
 }
 
-/** One of the menu's immediate choices (ignored while a choice is being sent). */
+/** One of the menu's immediate choices (ignored while a choice is being sent). Focus goes back to the button. */
 function chooseNow(time) {
-	closeMenu(false);
-	if (saving.value) {
-		button.value.focus();
-	}
-	else {
+	closeMenu(true);
+	if (!saving.value) {
 		set(time().toISOString());
 	}
 }
 
-/** "Choose a time": opens the form below the row, at the next whole hour (ignored while a choice is being sent). */
+/**
+ * "Choose a time": opens the form below the row, at the next whole hour, and focuses its input (ignored while a
+ * choice is being sent, with focus back on the button).
+ */
 async function chooseTime() {
-	closeMenu(!saving.value);
+	closeMenu(true);
 	if (saving.value) {
 		return;
 	}
@@ -164,7 +166,7 @@ async function chooseTime() {
 	input.value.focus();
 }
 
-/** The form's Save: refuses nothing entered or a time in the past before sending. */
+/** The form's Save: sends the time entered, unless it is empty or in the past (then it says so and sends nothing). */
 function save() {
 	const when = fromLocalInput(due.value);
 	if (!when) {
@@ -189,7 +191,8 @@ function cancel() {
 </script>
 
 <template>
-	<div class="skyve-cockpit-remind" @focusout="focusOut">
+	<!-- a press anywhere in here moves no focus, so a click is not lost where a click does not focus a button -->
+	<div class="skyve-cockpit-remind" @focusout="focusOut" @mousedown.prevent>
 		<button
 			ref="button"
 			type="button"
@@ -213,7 +216,6 @@ function cancel() {
 			role="menu"
 			:aria-label="t('cockpit.remindAgain')"
 			@keydown="keyMenu"
-			@mousedown.prevent
 		>
 			<button
 				v-for="[key, time] in NOW_CHOICES"
@@ -248,6 +250,7 @@ function cancel() {
 			type="datetime-local"
 			required
 			:aria-invalid="String(invalid !== null)"
+			@input="invalid = null"
 		>
 		<button type="submit" class="skyve-cockpit-button skyve-cockpit-primary" :aria-disabled="String(saving)">
 			{{ t('cockpit.reminders.save') }}
