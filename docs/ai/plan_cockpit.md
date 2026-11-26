@@ -227,6 +227,15 @@ scheduled. C3 and C4 are outlined.
     unchecked in development only, and the cockpit's side is wired in when it lands. What the cockpit needs from it is
     in [CSRF: what the cockpit needs](#csrf-what-the-cockpit-needs).
 
+### Decisions for C2, from the Q&A track (26 November 2026)
+
+These go into `docs/ai/plan_c2.md` when it is written.
+
+47. **Anyone who can use the cockpit can create a channel** (Mike), and becomes its owner. Only the owner adds and
+    removes members (decision 26), choosing them from the user directory that `@` mentions use (decision 23). The
+    owner can hand ownership to another member; a member can leave, and the owner leaves only after handing it on.
+    Administrators list channels and members (decision 29) but cannot add themselves.
+
 ### Open decisions
 
 None. CSRF was the last one; see decision 46.
