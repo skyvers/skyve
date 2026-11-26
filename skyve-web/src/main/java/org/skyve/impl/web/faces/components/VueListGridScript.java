@@ -55,7 +55,7 @@ import jakarta.faces.context.FacesContext;
 
 /**
  * This component isn't in the skyve.taglib.xml and has no @Component annotation and is not meant to be used on an XHTML page. 
- * The resources skyve/vue/skyve.js and skyve/vue/skyve.css are brought in view view.xhtml (if enabled)
+ * The resources skyve/vue/listgrid.js and skyve/vue/listgrid.css are brought in by view.xhtml (if enabled).
  */
 @SuppressWarnings("java:S1192") // Repeated literals are deliberate Vue list-grid script keys.
 public class VueListGridScript extends UIOutput {
