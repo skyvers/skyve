@@ -548,7 +548,14 @@ reminder:      {"id", "due": ISO timestamp, "text", "about": {"module", "documen
                 "fired": ISO timestamp | null}
 reminders:     {"items": [reminder...]}
 error:         {"error": "message"} with a 4xx or 5xx status
+
+POST bodies (JSON): reminders {"id"?, "due": ISO timestamp, "text", "about": {"module", "document", "bizId", "bizKey"} | null};
+the read and delete calls {}. Any 2xx answer whose body is empty or has no "error" is success; "error" is a string
+shown to the user as written, so it never carries internals.
 ```
+
+Paging stalls if more than a page of one user's notifications share one `created` time; one transaction per
+notification makes that unlikely, so C1 accepts it.
 
 C2 adds threads, messages, members and the user directory.
 
