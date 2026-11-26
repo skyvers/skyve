@@ -503,8 +503,8 @@ Read on 26 November 2026 at `21317dcb3e`.
 | Change | Measured result |
 |---|---|
 | PrimeFlex replaced by the rules used: `flex`, `flex-row`, `flex-column`, `gap-2`, `gap-3`, `gap-5`, `justify-content-center` (ListGrid and SnapshotPicker) and `.field` (top-labelled form fields, from `ResponsiveLayoutBuilder`), in `src/primeflex.css` | CSS 563 KB to 237 KB |
-| No primeicons stylesheet: PrimeFaces adds its own to every page, with the same codepoints for the five icons used; the dev page gets it from a serve-only Vite plugin | CSS to 225 KB |
-| luxon replaced by `src/support/DateFormat.js`, which parses the server's `yyyy-MM-dd`, `HH:mm:ss` and UTC timestamp strings and formats the converters' patterns. It matched luxon in 11.4 million cases across ten time zones, daylight saving gaps and pre-1900 local mean time included | Script 744 KB to 688 KB |
+| No primeicons stylesheet: PrimeFaces adds its own to every page, with the icons the grid uses (its own codepoints, consistent with its own font); the dev page gets it from a serve-only Vite plugin | CSS to 225 KB |
+| luxon replaced by `src/support/DateFormat.js`, which parses the server's `yyyy-MM-dd`, `HH:mm:ss` and UTC timestamp strings and formats the converters' patterns. It matched luxon in 11.4 million cases across ten time zones, pre-1900 local mean time included; since the C0 phase gate a value with no offset is formatted from its own fields, so a local time inside a daylight saving gap shows as given (luxon moved it an hour), as the Java converters do | Script 744 KB to 688 KB |
 
 Altogether: `skyve.js` 744 KB to 688 KB (187 to 171 KB gzipped), `skyve.css` 563 KB to 225 KB (61 to 27 KB gzipped).
 Splitting the entries (C0) then means a view with only a date field no longer loads DataTable (155 KB) and the rest.
