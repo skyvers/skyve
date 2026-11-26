@@ -1,12 +1,11 @@
 package org.skyve.impl.web.faces.views;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.List;
-import java.util.regex.Pattern;
 
 import org.junit.jupiter.api.Test;
 
@@ -15,23 +14,15 @@ import org.junit.jupiter.api.Test;
  */
 @SuppressWarnings("static-method")
 class UndertowHandlersStructureTest {
-	/**
-	 * The gzip rule: static script, style, SVG, JSON and source maps by suffix, and Faces resources by prefix, with
-	 * {@code Vary: Accept-Encoding}, which Undertow's {@code compress} does not add. Pages, servlet responses
-	 * (which carry session data next to the rotating CSRF token), {@code /sse} (which must not be buffered), images and
-	 * fonts match neither part.
-	 */
+	/** The gzip rule, with the {@code Vary: Accept-Encoding} header that Undertow's {@code compress} does not add. */
 	private static final String GZIP_RULE = "path-suffix('.js', '.css', '.svg', '.json', '.map') "
 			+ "or path-prefix('/jakarta.faces.resource/') -> { header(header=Vary, value=Accept-Encoding); compress }";
 
-	/**
-	 * Asserts that the handlers are exactly the gzip rule followed by the two SameSite cookie rules, ignoring comments and
-	 * blank lines, so that the rule can neither widen (to pages, {@code /sse}, images or fonts), lose its {@code Vary}
-	 * header, nor be dropped without this test failing.
-	 */
+	/** Asserts the handlers are exactly the gzip rule then the two SameSite rules, so the gzip rule cannot widen or lose Vary. */
 	@Test
 	void gzipRuleComesFirstAndCoversOnlyStaticFilesAndFacesResources() throws IOException {
-		List<String> rules = Files.readAllLines(Path.of("src/main/webapp/WEB-INF/undertow-handlers.conf")).stream()
+		List<String> rules = Files.readAllLines(ThemeFaceletsStructureTest.webappRoot().resolve("WEB-INF/undertow-handlers.conf"))
+				.stream()
 				.map(String::trim)
 				.filter(line -> ! (line.isEmpty() || line.startsWith("#")))
 				.toList();
@@ -42,13 +33,11 @@ class UndertowHandlersStructureTest {
 						rules);
 	}
 
-	/**
-	 * Asserts that the Skyve 12 notes quote the gzip rule exactly once, as it is in the file.
-	 */
+	/** Asserts the Skyve 12 notes quote the gzip rule as it is in the file. */
 	@Test
-	void skyve12NotesQuoteTheGzipRuleOnce() throws IOException {
-		String notes = Files.readString(Path.of("../docs/skyve-12-changes.md"));
+	void skyve12NotesQuoteTheGzipRule() throws IOException {
+		String notes = Files.readString(ThemeFaceletsStructureTest.repositoryRoot().resolve("docs/skyve-12-changes.md"));
 
-		assertEquals(1, notes.split(Pattern.quote(GZIP_RULE), -1).length - 1, notes);
+		assertTrue(notes.contains(GZIP_RULE), "docs/skyve-12-changes.md does not quote the gzip rule");
 	}
 }

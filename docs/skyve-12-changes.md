@@ -20,14 +20,14 @@ Work through this list. Each item links to the detail.
 1. **Update the PrimeFaces templates.** Your project's copies of the templates' `view.xhtml`
    load `vue/skyve.js` and `vue/skyve.css`, so the Vue list grid does not load until they are
    updated. See [The Vue list grid's tags](#the-vue-list-grids-tags).
-2. **Take the new `undertow-handlers.conf`** to get gzip. Behind a proxy, check the proxy
-   passes compressed responses through. See [Gzip](#gzip).
+2. **Take the new `undertow-handlers.conf`** to get gzip. See [Gzip](#gzip).
 
-`skyve:assemble` does both, but it does not merge: it deletes every file under your project's
-`WEB-INF/pages` (your own template families included) and its `WEB-INF/undertow-handlers.conf`,
-then copies Skyve's. If you changed any of them, keep them in version control, assemble, and
-then put your changes back on top of Skyve's new files: for a template, Skyve's new tags
-below; for `undertow-handlers.conf`, Skyve's gzip rule.
+`skyve:assemble` does both, but it does not merge: it deletes and replaces the Skyve files in
+your project, among them everything under `WEB-INF/pages` (your own template families
+included), `undertow-handlers.conf`, `web.xml` and `faces-config.xml`. If you changed any of
+them, keep them in version control, assemble, and then put your changes back on top of Skyve's
+new files: for a template, Skyve's new tags below; for `undertow-handlers.conf`, Skyve's gzip
+rule.
 
 ---
 
@@ -63,9 +63,8 @@ URL. Each template's `view.xhtml` loads it with plain tags, not `h:outputScript`
 
 ### Gzip
 
-Skyve compresses static script, style, SVG, JSON and source map files, and Faces resources,
-with gzip or deflate, for browsers that ask for it. The rule is in `WEB-INF/undertow-handlers.conf`,
-ahead of the two `samesite-cookie` rules:
+Skyve compresses static files and Faces resources with gzip, for browsers that ask for it.
+The rule is in `WEB-INF/undertow-handlers.conf`, ahead of the two `samesite-cookie` rules:
 
 ```
 path-suffix('.js', '.css', '.svg', '.json', '.map') or path-prefix('/jakarta.faces.resource/') -> { header(header=Vary, value=Accept-Encoding); compress }
@@ -74,9 +73,8 @@ path-suffix('.js', '.css', '.svg', '.json', '.map') or path-prefix('/jakarta.fac
 - **Where it applies:** Undertow reads `undertow-handlers.conf`, so this works on WildFly with
   no server change. Other servlet containers ignore the file; there, compress at the
   container or the proxy.
-- **What is compressed:** files ending `.js`, `.css`, `.svg`, `.json` or `.map`, which covers
-  Skyve's and SmartClient's (`isomorphic130/`) static files and the Vue list grid's chunks;
-  and anything under `jakarta.faces.resource/`, which covers PrimeFaces' resources.
+- **What is compressed:** the suffixes cover Skyve's and SmartClient's (`isomorphic130/`)
+  static files and the Vue list grid's chunks; the prefix covers PrimeFaces' resources.
 - **What is not:** pages, Faces partial responses, servlet responses such as `smartlist`,
   and the push stream `/sse/stream`. Pages and servlet responses carry session data next to
   the rotating CSRF token, which is what the BREACH attack on compressed HTTPS needs. The

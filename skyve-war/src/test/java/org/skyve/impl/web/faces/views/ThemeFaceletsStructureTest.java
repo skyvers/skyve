@@ -325,12 +325,20 @@ class ThemeFaceletsStructureTest {
 		return Files.readString(webappRoot().resolve(relativePath));
 	}
 
-	private static Path webappRoot() {
+	/**
+	 * Returns skyve-war's webapp directory, whether the tests run from skyve-war or from the repository root.
+	 * @return the webapp directory
+	 */
+	static Path webappRoot() {
 		Path fromModule = Path.of("src/main/webapp");
 		return Files.isDirectory(fromModule) ? fromModule : Path.of("skyve-war/src/main/webapp");
 	}
 
-	private static Path repositoryRoot() {
+	/**
+	 * Returns the repository root, whether the tests run from skyve-war or from the repository root.
+	 * @return the repository root
+	 */
+	static Path repositoryRoot() {
 		Path fromModule = Path.of("..").toAbsolutePath().normalize();
 		return Files.isRegularFile(fromModule.resolve("docs/theme-resolution.md"))
 				? fromModule
