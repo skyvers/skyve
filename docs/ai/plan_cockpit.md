@@ -255,6 +255,16 @@ These go into `docs/ai/plan_c2.md` when it is written.
     setting, `cockpit.digestIncludesText` (default true), leaves message text out when false, so the email lists only
     threads and counts.
 
+50. **The Messages tab is one column** (Mike), the thread list and an open thread taking turns, at any panel width.
+    The list: "This record" pinned at the top when an edit view is open (its thread, or "Start a discussion"), then
+    every thread most recent first (not grouped by kind), unread ones bold with a count, an icon for direct, channel or
+    record, a search box and a "New" button. An open thread: a header with back, name, member count and a menu (mute,
+    notify me of every message, members for the owner, leave); messages newest at the bottom, older ones loading on
+    scroll up, day separators, one author's messages within 5 minutes grouped, edit and delete only in the 15-minute
+    window, "message deleted" in place of removed text, and a "new messages" line where the user left off. The
+    composer: Enter sends and Shift+Enter is a new line, `@` opens the mention list and `@this` links the open record,
+    a count near the 8,000-character limit, and a draft kept per thread in `sessionStorage`.
+
 ### Open decisions
 
 None. CSRF was the last one; see decision 46.
