@@ -102,6 +102,8 @@ const SCROLL_DRIVEN_ANIMATIONS = (typeof CSS !== 'undefined') && !!CSS.supports?
  * redeploy still names the old chunk, which the deployment no longer has.
  */
 const CALENDAR_NOT_LOADED = {
+    // the calendar's props (v-model, dateFormat...) are not attributes of the message
+    inheritAttrs: false,
     render: () => h('span', 'The calendar could not be loaded. Reload the page to filter this column.')
 };
 

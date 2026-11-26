@@ -10,7 +10,7 @@ if (!window.SKYVE) {
 // taken before the entry ran keeps queueing into a queue that is never replayed. SKYVE.cockpit.queue is a key of the
 // stub object beside its methods. A stub is defined only if the function is not already there.
 (function () {
-	// { name, entry, queue, stub, current } for each stub defined here (see the load listener below)
+	// { name, entry, queue, stub, current } for each stub whose waiting calls are a fault (see the load listener below)
 	const stubs = [];
 	if (!SKYVE.listgrid) {
 		const queue = [];
@@ -24,7 +24,6 @@ if (!window.SKYVE) {
 		// [method name, arguments] for each call
 		const queue = [];
 		SKYVE.cockpit = { queue };
-		stubs.push({ name: "SKYVE.cockpit", entry: "skyve/vue/cockpit.js", queue, stub: SKYVE.cockpit, current: () => SKYVE.cockpit });
 		for (const method of ["mount", "attachButton", "context", "changed", "open", "close"]) {
 			SKYVE.cockpit[method] = function (...args) {
 				// pushes keep calling changed(item) if the entry never loads: a change already queued is not queued again
@@ -39,9 +38,10 @@ if (!window.SKYVE) {
 		}
 	}
 
-	// An entry is a module script in the page, so it has run by the window's load event. A stub that is still in place
-	// then and holds calls means the page never loaded its entry, for example an application's own view.xhtml from
-	// before Skyve 12 (see docs/skyve-12-changes.md); nothing else would say so, as the calls just wait.
+	// An entry is a module script in the page, so it has run by the window's load event. A list grid stub that is still
+	// in place then and holds calls means the page never loaded its entry, for example an application's own view.xhtml
+	// from before Skyve 12 (see docs/skyve-12-changes.md); nothing else would say so, as the calls just wait. Not the
+	// cockpit's: a page for a user who cannot use the cockpit has no cockpit entry, and its calls waiting is no fault.
 	window.addEventListener("load", function () {
 		for (const s of stubs) {
 			if ((s.current() === s.stub) && (s.queue.length > 0)) {

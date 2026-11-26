@@ -131,8 +131,8 @@ function format(year, month, day, hour, minute, second, pattern) {
 /**
  * Formats a parsed value with a pattern, in the browser's time zone.
  * A local value shows the fields it was given. A value with an offset is moved into the browser's time zone by the
- * browser's offset in whole minutes, as Luxon did; so a date before standard time zones (local mean time, whose
- * offset has seconds) shows the same minute and second as before.
+ * browser's offset at that instant, in whole minutes: for a date before standard time zones, whose local mean time
+ * offset has seconds, the seconds of the offset are dropped, so the value keeps its own seconds.
  */
 export function formatDate(parsed, pattern) {
     const date = parsed.date;
