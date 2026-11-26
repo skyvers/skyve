@@ -1,0 +1,507 @@
+/*
+	The cockpit's own stylesheet (decisions 43 and 44).
+
+	Every rule is scoped to the panel's root, .skyve-cockpit, or to the badge the cockpit puts in the host's button,
+	.skyve-cockpit-badge, and every class is prefixed skyve-cockpit-, so nothing here touches SmartClient or PrimeFaces.
+	Editorial's variables are mapped to the cockpit's own once, below, with editorial's default (light) values as
+	fallbacks for SmartClient and the other templates, which do not define them. Below the mapping only the cockpit's
+	names are used. Spacing, type sizes, radius, shadows and the width are fixed here. The font is named through the
+	variable; the hosts load Montserrat.
+*/
+.skyve-cockpit,
+.skyve-cockpit-badge {
+	--skyve-cockpit-accent: var(--skyve-editorial-accent, rgb(59 130 246));
+	--skyve-cockpit-accent-hover: var(--skyve-editorial-accent-hover, #2563eb);
+	--skyve-cockpit-accent-soft: var(--skyve-editorial-accent-soft, rgb(59 130 246 / 0.1));
+	--skyve-cockpit-focus: var(--skyve-editorial-focus-ring, rgb(59 130 246 / 0.28));
+	--skyve-cockpit-bg: var(--skyve-editorial-panel-bg, #fff);
+	--skyve-cockpit-header-bg: var(--skyve-editorial-panel-header-bg, #f3f6fb);
+	--skyve-cockpit-page-bg: var(--skyve-editorial-page-bg, #f8fafc);
+	--skyve-cockpit-border: var(--skyve-editorial-panel-border, #d2d7d9d9);
+	--skyve-cockpit-text: var(--skyve-editorial-menu-text, #444c56);
+	--skyve-cockpit-text-muted: var(--skyve-editorial-button-secondary-fg, #64748b);
+	--skyve-cockpit-success: var(--skyve-editorial-success, #16a34a);
+	--skyve-cockpit-success-soft: var(--skyve-editorial-success-soft, rgb(22 163 74 / 0.1));
+	--skyve-cockpit-warning: var(--skyve-editorial-warning, #d97706);
+	--skyve-cockpit-warning-soft: var(--skyve-editorial-warning-soft, rgb(217 119 6 / 0.12));
+	--skyve-cockpit-danger: var(--skyve-editorial-danger, #dc2626);
+	--skyve-cockpit-danger-soft: var(--skyve-editorial-danger-soft, rgb(220 38 38 / 0.1));
+	--skyve-cockpit-info: var(--skyve-editorial-info, #0284c7);
+	--skyve-cockpit-info-soft: var(--skyve-editorial-info-soft, rgb(2 132 199 / 0.1));
+	--skyve-cockpit-font: var(--skyve-editorial-font, "Montserrat", -apple-system, "Segoe UI", Roboto, sans-serif);
+}
+
+/* The panel: docked, it fills the host's column at its own width; the sheet below covers the window */
+.skyve-cockpit {
+	all: revert;
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	box-sizing: border-box;
+	height: 100%;
+	margin: 0;
+	padding: 0;
+	overflow: hidden;
+	border-left: 1px solid var(--skyve-cockpit-border);
+	background: var(--skyve-cockpit-bg);
+	color: var(--skyve-cockpit-text);
+	font-family: var(--skyve-cockpit-font);
+	font-size: 14px;
+	font-weight: 400;
+	line-height: 1.4;
+	text-align: left;
+}
+
+.skyve-cockpit.skyve-cockpit-sheet {
+	position: fixed;
+	inset: 0;
+	z-index: 1000000;
+	width: 100%;
+	height: 100%;
+	border-left: 0;
+}
+
+/* Host pages style these elements (editorial's buttons, lists and headings, for one): start them again from the
+   browser's own styles, then style them below */
+.skyve-cockpit :is(a, button, form, h2, h3, input, label, li, output, p, textarea, time, ul) {
+	all: revert;
+	box-sizing: border-box;
+	margin: 0;
+	padding: 0;
+	color: inherit;
+	font: inherit;
+	letter-spacing: normal;
+	text-transform: none;
+}
+
+.skyve-cockpit :focus-visible {
+	outline: 2px solid var(--skyve-cockpit-accent);
+	outline-offset: 0;
+	box-shadow: 0 0 0 4px var(--skyve-cockpit-focus);
+}
+
+.skyve-cockpit .skyve-cockpit-sr {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	margin: -1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
+}
+
+/* The drag handle on the docked panel's left edge */
+.skyve-cockpit .skyve-cockpit-resize {
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	left: 0;
+	z-index: 1;
+	width: 6px;
+	border: 0;
+	background: transparent;
+	cursor: col-resize;
+	touch-action: none;
+}
+
+.skyve-cockpit .skyve-cockpit-resize:hover,
+.skyve-cockpit .skyve-cockpit-resize:focus-visible {
+	background: var(--skyve-cockpit-accent-soft);
+	box-shadow: inset 2px 0 0 var(--skyve-cockpit-accent);
+	outline: 0;
+}
+
+.skyve-cockpit .skyve-cockpit-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	padding: 8px 8px 0 16px;
+	background: var(--skyve-cockpit-header-bg);
+}
+
+.skyve-cockpit .skyve-cockpit-title {
+	font-size: 15px;
+	font-weight: 600;
+}
+
+/* Tabs */
+.skyve-cockpit .skyve-cockpit-tabs {
+	display: flex;
+	gap: 4px;
+	padding: 0 8px;
+	border-bottom: 1px solid var(--skyve-cockpit-border);
+	background: var(--skyve-cockpit-header-bg);
+}
+
+.skyve-cockpit .skyve-cockpit-tab {
+	display: flex;
+	flex: 1 1 0;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	min-width: 0;
+	min-height: 44px;
+	padding: 0 4px;
+	border: 0;
+	border-bottom: 2px solid transparent;
+	background: transparent;
+	color: var(--skyve-cockpit-text-muted);
+	font-size: 13px;
+	font-weight: 500;
+	cursor: pointer;
+}
+
+.skyve-cockpit .skyve-cockpit-tab:hover {
+	color: var(--skyve-cockpit-text);
+}
+
+.skyve-cockpit .skyve-cockpit-tab[aria-selected="true"] {
+	border-bottom-color: var(--skyve-cockpit-accent);
+	color: var(--skyve-cockpit-text);
+	font-weight: 600;
+}
+
+.skyve-cockpit .skyve-cockpit-count {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	box-sizing: border-box;
+	min-width: 18px;
+	height: 18px;
+	padding: 0 5px;
+	border-radius: 9px;
+	background: var(--skyve-cockpit-page-bg);
+	font-size: 11px;
+	font-weight: 700;
+}
+
+.skyve-cockpit .skyve-cockpit-tab[aria-selected="true"] .skyve-cockpit-count {
+	background: var(--skyve-cockpit-accent);
+	color: var(--skyve-cockpit-bg);
+}
+
+/* A failed call's message */
+.skyve-cockpit .skyve-cockpit-error {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin: 8px 8px 0;
+	padding: 8px 8px 8px 12px;
+	border-radius: 8px;
+	background: var(--skyve-cockpit-danger-soft);
+	color: var(--skyve-cockpit-text);
+}
+
+.skyve-cockpit .skyve-cockpit-error-text {
+	flex: 1;
+}
+
+.skyve-cockpit .skyve-cockpit-body {
+	flex: 1 1 auto;
+	min-height: 0;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+}
+
+.skyve-cockpit .skyve-cockpit-coming,
+.skyve-cockpit .skyve-cockpit-empty {
+	display: block;
+	padding: 24px 16px;
+	color: var(--skyve-cockpit-text-muted);
+	text-align: center;
+}
+
+/* Buttons */
+.skyve-cockpit .skyve-cockpit-button {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	min-height: 36px;
+	padding: 0 12px;
+	border: 1px solid var(--skyve-cockpit-border);
+	border-radius: 8px;
+	background: var(--skyve-cockpit-bg);
+	color: var(--skyve-cockpit-text);
+	font-weight: 500;
+	cursor: pointer;
+}
+
+.skyve-cockpit .skyve-cockpit-button:hover {
+	background: var(--skyve-cockpit-page-bg);
+}
+
+.skyve-cockpit .skyve-cockpit-button.skyve-cockpit-primary {
+	border-color: var(--skyve-cockpit-accent);
+	background: var(--skyve-cockpit-accent);
+	color: var(--skyve-cockpit-bg);
+	font-weight: 600;
+}
+
+.skyve-cockpit .skyve-cockpit-button.skyve-cockpit-primary:hover {
+	border-color: var(--skyve-cockpit-accent-hover);
+	background: var(--skyve-cockpit-accent-hover);
+}
+
+.skyve-cockpit .skyve-cockpit-text-button {
+	min-height: 36px;
+	padding: 0 10px;
+	border: 0;
+	border-radius: 8px;
+	background: transparent;
+	color: var(--skyve-cockpit-accent);
+	font-weight: 600;
+	cursor: pointer;
+}
+
+.skyve-cockpit .skyve-cockpit-text-button:hover {
+	color: var(--skyve-cockpit-accent-hover);
+	background: var(--skyve-cockpit-accent-soft);
+}
+
+.skyve-cockpit .skyve-cockpit-icon-button {
+	display: inline-flex;
+	flex-shrink: 0;
+	align-items: center;
+	justify-content: center;
+	width: 36px;
+	height: 36px;
+	border: 0;
+	border-radius: 8px;
+	background: transparent;
+	color: var(--skyve-cockpit-text-muted);
+	cursor: pointer;
+}
+
+.skyve-cockpit .skyve-cockpit-icon-button:hover {
+	background: var(--skyve-cockpit-accent-soft);
+	color: var(--skyve-cockpit-text);
+}
+
+.skyve-cockpit [aria-disabled="true"] {
+	opacity: 0.6;
+	cursor: default;
+}
+
+/* The Activity tab */
+.skyve-cockpit .skyve-cockpit-toolbar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	padding: 12px 12px 4px 16px;
+}
+
+.skyve-cockpit .skyve-cockpit-section {
+	padding: 4px 0 8px;
+}
+
+.skyve-cockpit .skyve-cockpit-heading {
+	padding: 8px 16px 4px;
+	color: var(--skyve-cockpit-text-muted);
+	font-size: 12px;
+	font-weight: 600;
+}
+
+.skyve-cockpit .skyve-cockpit-list {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	padding: 0 8px;
+	list-style: none;
+}
+
+.skyve-cockpit .skyve-cockpit-row {
+	display: flex;
+	align-items: flex-start;
+	gap: 4px;
+	border-radius: 10px;
+}
+
+.skyve-cockpit .skyve-cockpit-row:hover {
+	background: var(--skyve-cockpit-page-bg);
+}
+
+.skyve-cockpit .skyve-cockpit-row.skyve-cockpit-unread {
+	background: var(--skyve-cockpit-accent-soft);
+}
+
+.skyve-cockpit .skyve-cockpit-row-main {
+	display: flex;
+	flex: 1 1 auto;
+	gap: 12px;
+	min-width: 0;
+	padding: 10px;
+	border: 0;
+	border-radius: 10px;
+	background: transparent;
+	color: var(--skyve-cockpit-text);
+	text-align: left;
+	text-decoration: none;
+	cursor: pointer;
+}
+
+.skyve-cockpit .skyve-cockpit-reminder {
+	padding: 10px 0 10px 10px;
+}
+
+.skyve-cockpit .skyve-cockpit-reminder .skyve-cockpit-icon-button,
+.skyve-cockpit .skyve-cockpit-notification .skyve-cockpit-icon-button {
+	margin: 2px 2px 0 0;
+}
+
+.skyve-cockpit .skyve-cockpit-reminder .skyve-cockpit-icon-button {
+	margin-top: -6px;
+}
+
+.skyve-cockpit .skyve-cockpit-dot {
+	flex-shrink: 0;
+	width: 8px;
+	height: 8px;
+	margin-top: 6px;
+	border-radius: 50%;
+}
+
+.skyve-cockpit .skyve-cockpit-unread .skyve-cockpit-dot {
+	background: var(--skyve-cockpit-accent);
+}
+
+.skyve-cockpit .skyve-cockpit-mark {
+	display: flex;
+	flex-shrink: 0;
+	margin: 1px 6px 0 0;
+	color: var(--skyve-cockpit-info);
+}
+
+.skyve-cockpit .skyve-cockpit-overdue .skyve-cockpit-mark {
+	color: var(--skyve-cockpit-warning);
+}
+
+.skyve-cockpit .skyve-cockpit-fired .skyve-cockpit-mark {
+	color: var(--skyve-cockpit-success);
+}
+
+.skyve-cockpit .skyve-cockpit-row-text {
+	display: flex;
+	flex: 1 1 auto;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+.skyve-cockpit .skyve-cockpit-row-title {
+	font-weight: 500;
+}
+
+.skyve-cockpit .skyve-cockpit-unread .skyve-cockpit-row-title {
+	font-weight: 600;
+}
+
+.skyve-cockpit .skyve-cockpit-fired .skyve-cockpit-row-title {
+	color: var(--skyve-cockpit-text-muted);
+}
+
+.skyve-cockpit .skyve-cockpit-row-detail {
+	color: var(--skyve-cockpit-text-muted);
+	font-size: 12px;
+}
+
+.skyve-cockpit .skyve-cockpit-time {
+	flex-shrink: 0;
+	color: var(--skyve-cockpit-text-muted);
+	font-size: 11px;
+	white-space: nowrap;
+}
+
+.skyve-cockpit .skyve-cockpit-record {
+	color: var(--skyve-cockpit-accent);
+	text-decoration: underline;
+}
+
+.skyve-cockpit .skyve-cockpit-record:hover {
+	color: var(--skyve-cockpit-accent-hover);
+}
+
+.skyve-cockpit .skyve-cockpit-more {
+	display: flex;
+	justify-content: center;
+	width: calc(100% - 32px);
+	margin: 8px 16px;
+}
+
+/* The reminder form */
+.skyve-cockpit .skyve-cockpit-editor {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	margin: 8px 12px;
+	padding: 4px 12px 12px;
+	border: 1px solid var(--skyve-cockpit-border);
+	border-radius: 10px;
+	background: var(--skyve-cockpit-page-bg);
+}
+
+.skyve-cockpit .skyve-cockpit-editor .skyve-cockpit-heading {
+	padding: 8px 0 0;
+}
+
+.skyve-cockpit .skyve-cockpit-label {
+	display: block;
+	font-size: 12px;
+	font-weight: 600;
+}
+
+.skyve-cockpit .skyve-cockpit-input {
+	display: block;
+	width: 100%;
+	min-height: 36px;
+	padding: 6px 10px;
+	border: 1px solid var(--skyve-cockpit-border);
+	border-radius: 8px;
+	background: var(--skyve-cockpit-bg);
+	color: var(--skyve-cockpit-text);
+	color-scheme: inherit;
+	resize: vertical;
+}
+
+.skyve-cockpit .skyve-cockpit-input[aria-invalid="true"] {
+	border-color: var(--skyve-cockpit-danger);
+}
+
+.skyve-cockpit .skyve-cockpit-field-error {
+	color: var(--skyve-cockpit-danger);
+	font-size: 12px;
+}
+
+.skyve-cockpit .skyve-cockpit-editor-actions {
+	display: flex;
+	gap: 8px;
+	padding-top: 4px;
+}
+
+/* The badge in the host's button (which positions it: the host gives the button position: relative) */
+.skyve-cockpit-badge {
+	all: revert;
+	position: absolute;
+	top: -6px;
+	right: -6px;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	box-sizing: border-box;
+	min-width: 20px;
+	height: 20px;
+	padding: 0 5px;
+	border-radius: 10px;
+	background: var(--skyve-cockpit-accent);
+	color: var(--skyve-cockpit-bg);
+	font-family: var(--skyve-cockpit-font);
+	font-size: 11px;
+	font-weight: 700;
+	line-height: 1;
+	pointer-events: none;
+}
+
+.skyve-cockpit-badge[hidden] {
+	display: none;
+}

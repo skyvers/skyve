@@ -1,0 +1,106 @@
+import { createApp, watchEffect } from 'vue';
+import Cockpit from './Cockpit.vue';
+import { state, t } from './state.js';
+import { refreshCounts } from './activity.js';
+import { buttons, togglePanel } from './visibility.js';
+
+/** The mounted Vue app, or null before mount(). */
+let app = null;
+
+/**
+ * Whether a key press is the cockpit's shortcut, Control and full stop (Control on macOS too, not Command).
+ */
+function isShortcut(event) {
+	return event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey &&
+			((event.key === '.') || (event.code === 'Period'));
+}
+
+/**
+ * Toggles the panel on the shortcut. Listens in the capture phase, so that SmartClient's and PrimeFaces' own key
+ * handling cannot stop it first.
+ */
+function onShortcut(event) {
+	if (isShortcut(event) && !event.repeat && !event.isComposing) {
+		event.preventDefault();
+		togglePanel(true);
+	}
+}
+
+/**
+ * Mounts the panel into the element the host placed for it, and fetches the counts.
+ */
+export function mountPanel(element, { strings = {}, user = null, renderer = null } = {}) {
+	if (!element) {
+		console.error('SKYVE.cockpit.mount: no element to mount into');
+		return;
+	}
+	state.strings = strings;
+	state.user = user;
+	state.renderer = renderer;
+	if (app) {
+		app.unmount();
+	}
+	else {
+		window.addEventListener('keydown', onShortcut, true);
+		window.addEventListener('resize', () => {
+			state.windowWidth = window.innerWidth;
+		});
+	}
+	state.windowWidth = window.innerWidth;
+	app = createApp(Cockpit);
+	app.mount(element);
+	state.mounted = true;
+	refreshCounts();
+}
+
+/**
+ * The host buttons' look: the unread total for the badge, the label that says it, and whether the panel is open.
+ * Reads all of its state up front, so that an effect using it follows the state even while no button is attached.
+ */
+function buttonState() {
+	const total = state.counts.activity + state.counts.messages + state.counts.inbox;
+	return {
+		badge: (total > 99) ? '99+' : String(total),
+		hidden: (total === 0),
+		label: total ? t('cockpit.button.unread', total) : t('cockpit.button'),
+		pressed: String(state.mounted && state.open)
+	};
+}
+
+/**
+ * Brings a host button up to date: its badge shows the unread total, its label says it, and it shows as pressed
+ * while the panel is open.
+ */
+function updateButton(button, { badge, hidden, label, pressed }) {
+	const element = button.querySelector(':scope > .skyve-cockpit-badge');
+	element.textContent = badge;
+	element.hidden = hidden;
+	button.setAttribute('aria-label', label);
+	button.setAttribute('aria-pressed', pressed);
+}
+
+watchEffect(() => {
+	const look = buttonState();
+	for (const button of buttons) {
+		updateButton(button, look);
+	}
+});
+
+/**
+ * Makes a host button the cockpit's: a click toggles the panel, and the cockpit keeps the badge inside it current.
+ */
+export function attachButton(button) {
+	if (!button || buttons.has(button)) {
+		return;
+	}
+	if (!button.querySelector(':scope > .skyve-cockpit-badge')) {
+		const badge = document.createElement('span');
+		badge.className = 'skyve-cockpit-badge';
+		badge.setAttribute('aria-hidden', 'true');
+		button.append(badge);
+	}
+	button.setAttribute('aria-keyshortcuts', 'Control+.');
+	button.addEventListener('click', () => togglePanel(true));
+	buttons.add(button);
+	updateButton(button, buttonState());
+}

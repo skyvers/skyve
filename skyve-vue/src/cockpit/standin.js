@@ -1,0 +1,209 @@
+/**
+ * A stand-in for Skyve's /cockpit server, for the dev page only (dev.html): it answers the panel's calls from memory,
+ * in the plan's JSON shapes, by replacing window.fetch for paths under /cockpit/. Never imported by the entry.
+ *
+ * window.cockpitStandIn exposes its data and switches to the dev page and the browser checks.
+ */
+const MINUTE = 60000;
+
+/** The stand-in's data and switches. */
+const server = {
+	/** Notifications, any order (answers are sorted newest first). */
+	notifications: [],
+	/** Reminders, any order (answers are sorted due first). */
+	reminders: [],
+	/** When true, the next call fails with a 500 and an {"error"} answer. */
+	failNext: false,
+	/** When true, a change made through the panel pushes {type: "c", what: "activity"}, as CockpitServlet does. */
+	pushOnChange: true,
+	/** Every call made: {method, path, body}. */
+	requests: [],
+	/** The next id. */
+	nextId: 1
+};
+
+/**
+ * A new notification. Every fifth links to nothing, every seventh is a system notice with no sender.
+ */
+function notification(i, minutesAgo, read) {
+	const created = new Date(Date.now() - (minutesAgo * MINUTE)).toISOString();
+	return {
+		id: `n${server.nextId++}`,
+		kind: (i % 7 === 0) ? 'system' : 'mention',
+		title: `Notification ${i}`,
+		text: `Timesheet for week ${i}`,
+		link: (i % 5 === 0) ? null : { module: 'time', document: 'Timesheet', bizId: `ts${i}` },
+		from: (i % 7 === 0) ? null : { id: 'u2', name: 'Priya Shah' },
+		created,
+		read: read ? created : null
+	};
+}
+
+/**
+ * Seeds 45 notifications (the newest 3 unread) and three reminders: one due, one overdue and one fired.
+ */
+function seed() {
+	for (let i = 1; i <= 45; i++) {
+		server.notifications.push(notification(46 - i, (i * 37) + 5, i > 3));
+	}
+	const at = (minutes) => new Date(Date.now() + (minutes * MINUTE)).toISOString();
+	server.reminders.push(
+		{ id: `r${server.nextId++}`, due: at(90), text: 'Chase the invoice', about: { module: 'admin', document: 'Contact', bizId: 'c1', bizKey: 'INV-2291' }, fired: null },
+		{ id: `r${server.nextId++}`, due: at(-3), text: 'Call the bank', about: null, fired: null },
+		{ id: `r${server.nextId++}`, due: at(-120), text: 'Submit the timesheet', about: null, fired: at(-119) }
+	);
+}
+
+/**
+ * A JSON answer.
+ */
+function answer(status, body) {
+	return new Response((body === undefined) ? null : JSON.stringify(body), {
+		status,
+		headers: { 'Content-Type': 'application/json' }
+	});
+}
+
+/** The counts, as GET /cockpit/counts answers. */
+function counts() {
+	return { activity: server.notifications.filter((n) => !n.read).length, messages: 0, inbox: 0 };
+}
+
+/**
+ * Tells the panel that activity changed, as the server's push would after its commit.
+ */
+function push() {
+	if (server.pushOnChange) {
+		setTimeout(() => window.SKYVE.cockpit.changed({ type: 'c', what: 'activity' }), 0);
+	}
+}
+
+/**
+ * GET /cockpit/notifications?before=&limit=: newest first, older than before, at most limit.
+ */
+function notifications(params) {
+	const before = params.get('before');
+	const limit = Math.min(Number.parseInt(params.get('limit'), 10) || 20, 100);
+	const older = server.notifications
+		.filter((n) => !before || (n.created < before))
+		.sort((a, b) => b.created.localeCompare(a.created));
+	return { items: older.slice(0, limit), more: older.length > limit };
+}
+
+/**
+ * POST /cockpit/reminders: creates a reminder, or updates the one with the id given.
+ */
+function saveReminder(body) {
+	if (!body?.due || !body.text) {
+		return answer(400, { error: 'A reminder needs a due time and text.' });
+	}
+	let reminder = body.id ? server.reminders.find((r) => r.id === body.id) : null;
+	if (body.id && !reminder) {
+		return answer(404, { error: 'That reminder no longer exists.' });
+	}
+	if (!reminder) {
+		reminder = { id: `r${server.nextId++}`, fired: null };
+		server.reminders.push(reminder);
+	}
+	Object.assign(reminder, { due: body.due, text: body.text, about: body.about ?? null });
+	if (reminder.fired && (reminder.due > new Date().toISOString())) {
+		reminder.fired = null;
+	}
+	push();
+	return answer(200, reminder);
+}
+
+/**
+ * Marks every notification read.
+ */
+function readAll() {
+	const now = new Date().toISOString();
+	server.notifications.forEach((n) => {
+		n.read ??= now;
+	});
+}
+
+/**
+ * POST /cockpit/notifications/{id}/read
+ */
+function readOne(id) {
+	const found = server.notifications.find((n) => n.id === id);
+	if (!found) {
+		return answer(404, { error: 'That notification no longer exists.' });
+	}
+	found.read ??= new Date().toISOString();
+	push();
+	return answer(200, {});
+}
+
+/**
+ * The calls, as [method, path pattern, handler(match, params, body)].
+ */
+const ROUTES = [
+	['GET', /^counts$/, () => answer(200, counts())],
+	['GET', /^notifications$/, (match, params) => answer(200, notifications(params))],
+	['POST', /^notifications\/read$/, () => {
+		readAll();
+		push();
+		return answer(204);
+	}],
+	['POST', /^notifications\/([^/]+)\/read$/, (match) => readOne(decodeURIComponent(match[1]))],
+	['GET', /^reminders$/, () => answer(200, { items: [...server.reminders].sort((a, b) => a.due.localeCompare(b.due)) })],
+	['POST', /^reminders$/, (match, params, body) => saveReminder(body)],
+	['POST', /^reminders\/([^/]+)\/delete$/, (match) => {
+		const id = decodeURIComponent(match[1]);
+		server.reminders = server.reminders.filter((r) => r.id !== id);
+		push();
+		return answer(200, {});
+	}]
+];
+
+/**
+ * Answers one call to /cockpit/<path>.
+ */
+function route(method, path, params, body) {
+	for (const [routeMethod, pattern, handle] of ROUTES) {
+		const match = (method === routeMethod) ? pattern.exec(path) : null;
+		if (match) {
+			return handle(match, params, body);
+		}
+	}
+	return answer(404, { error: `No such call: ${method} ${path}` });
+}
+
+const realFetch = window.fetch.bind(window);
+
+window.fetch = async (input, init = {}) => {
+	const url = new URL((typeof input === 'string') ? input : input.url, window.location.href);
+	const at = url.pathname.indexOf('/cockpit/');
+	if (at < 0) {
+		return realFetch(input, init);
+	}
+	const method = init.method ?? 'GET';
+	const path = url.pathname.substring(at + '/cockpit/'.length);
+	const body = init.body ? JSON.parse(init.body) : undefined;
+	server.requests.push({ method, path: path + url.search, body });
+	// answer on a later task, as a server would
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	if (server.failNext) {
+		server.failNext = false;
+		return answer(500, { error: 'Simulated failure from the stand-in server.' });
+	}
+	return route(method, path, url.searchParams, body);
+};
+
+seed();
+
+window.cockpitStandIn = {
+	server,
+	counts,
+	/** Adds an unread notification, as the server would on EXT.getCockpit().notify(...).send(), without a push. */
+	add() {
+		const n = notification(0, 0, false);
+		Object.assign(n, { title: 'New notification', text: 'Just sent', link: { module: 'time', document: 'Timesheet', bizId: 'tsNew' } });
+		server.notifications.push(n);
+		return n;
+	},
+	/** Marks everything read, as another tab of the same user would. */
+	readElsewhere: readAll
+};

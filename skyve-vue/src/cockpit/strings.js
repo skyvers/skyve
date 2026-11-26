@@ -1,0 +1,43 @@
+/**
+ * The cockpit's i18n keys, with their English text.
+ *
+ * This is the one list of the keys the panel reads from the `strings` map it is given by
+ * `SKYVE.cockpit.mount(element, {strings})`. Skyve's i18n bundles hold the real text; the English here is used only by
+ * the dev page (`dev.html`), and is never imported by the production entry. `{0}` is replaced with the first argument.
+ */
+export const ENGLISH = Object.freeze({
+	'cockpit.title': 'Cockpit',
+	'cockpit.close': 'Close the cockpit',
+	'cockpit.button': 'Cockpit',
+	'cockpit.button.unread': 'Cockpit, {0} unread',
+	'cockpit.resize': 'Resize the cockpit ({0} pixels wide): drag, or use the left and right arrow keys',
+	'cockpit.tabs': 'Cockpit sections',
+	'cockpit.tab.assistant': 'Assistant',
+	'cockpit.tab.messages': 'Messages',
+	'cockpit.tab.inbox': 'Inbox',
+	'cockpit.tab.activity': 'Activity',
+	'cockpit.tab.unread': '{0} unread',
+	'cockpit.coming': 'Coming in a later release.',
+	'cockpit.loading': 'Loading',
+	'cockpit.error.network': 'The cockpit could not reach the server.',
+	'cockpit.error.server': 'The server could not do that (status {0}).',
+	'cockpit.error.dismiss': 'Dismiss',
+	'cockpit.notifications': 'Notifications',
+	'cockpit.notifications.none': 'No notifications',
+	'cockpit.notifications.more': 'Show more',
+	'cockpit.notifications.markAllRead': 'Mark all read',
+	'cockpit.notifications.markRead': 'Mark read',
+	'cockpit.notifications.unread': 'Unread',
+	'cockpit.reminders': 'Reminders',
+	'cockpit.reminders.new': 'New reminder',
+	'cockpit.reminders.edit': 'Edit reminder',
+	'cockpit.reminders.delete': 'Delete reminder',
+	'cockpit.reminders.due': 'Due {0}',
+	'cockpit.reminders.overdue': 'Overdue, due {0}',
+	'cockpit.reminders.fired': 'Reminded {0}',
+	'cockpit.reminders.when': 'When',
+	'cockpit.reminders.text': 'Remind me to',
+	'cockpit.reminders.save': 'Save',
+	'cockpit.reminders.cancel': 'Cancel',
+	'cockpit.reminders.required': 'Enter when and what to remind you of.'
+});
