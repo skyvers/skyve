@@ -897,8 +897,9 @@ and Mike settle the next phases (Q&A track below), so that C2 and C3 are ready t
 
 - Maven runs in the stream's own rsync'd mirror; SAIL and WildFly on the stream's own port offset.
 - Streams touch only the files they own (table below). A stream that needs a change elsewhere asks the orchestrator.
-- Built artefacts are not committed by streams: both `skyve-min.js` bundles, skyve-vue's output in skyve-web and
-  `WEB_RESOURCE_FILE_VERSION` are rebuilt and bumped by the orchestrator after merging, once per phase. The generated
+- Built artefacts are not committed by streams: both `skyve-min.js` bundles and skyve-vue's output in skyve-web are
+  rebuilt by the orchestrator after merging, once per phase. `WEB_RESOURCE_FILE_VERSION` is not changed by this work:
+  Mike bumps it when he releases (26 November 2026). The generated
   domain is the exception: S3 owns it and commits it.
 - Each stream's gate: its unit tests and the tests named in its steps, in its mirror; a review; the fixes; the gate
   run again after the fixes.
@@ -992,8 +993,9 @@ entry exists for C1.
 5. The four PrimeFaces `view.xhtml` templates: replace the `h:outputScript`/`h:outputStylesheet` pair with `<script
    type="module">` and `<link>` tags for `listgrid.js` and `listgrid.css` on the static `skyve/vue/` path, with
    `?v=#{bean.webResourceFileVersion}`, still only where the Vue list grid is on. Update `ThemeFaceletsStructureTest`
-   to the new tags (it covers all four). Bump `WEB_RESOURCE_FILE_VERSION` and check on editorial in the browser that the
-   new entry and its chunks are fetched (decision 45: the other three are not checked in the browser).
+   to the new tags (it covers all four). Check on editorial in the browser that the new entry and its chunks are
+   fetched, and that a changed `WEB_RESOURCE_FILE_VERSION` (in a deployed copy only; Mike bumps the real one at
+   release) makes the browser fetch them again (decision 45: the other three are not checked in the browser).
 6. (Done before C0.) The trim (decision 35) is on `skyve12` in `9ea2b1f516`; C0 keeps `src/primeflex.css` with the
    list grid's entry.
 7. Lazy parts with `import()`: parts a first render does not need, such as the column filter calendars and the error
@@ -1057,8 +1059,8 @@ reminders; Skyve and applications can notify and remind users from code.
    `ThemeRoutingStructureTest`, `PrimeFacesHeadSailRecorderTest` and `ThemeFaceletsStructureTest`.
 10. The reminder and purge job, scheduled from `QuartzJobScheduler` when any customer has cockpit roles, looping over
     those customers (see [Notifications and reminders](#notifications-and-reminders-c1)).
-11. Rebuild both `skyve-min.js` bundles and skyve-vue's output, bump `WEB_RESOURCE_FILE_VERSION` once for the phase,
-    and add the cockpit's switch to `docs/skyve-12-changes.md`.
+11. Rebuild both `skyve-min.js` bundles and skyve-vue's output once for the phase (not `WEB_RESOURCE_FILE_VERSION`,
+    which Mike bumps at release), and add the cockpit's switch to `docs/skyve-12-changes.md`.
 
 **Exit.** The acceptance checklist for C1 passes in both renderers on the `demo` customer's kitchen sink.
 
