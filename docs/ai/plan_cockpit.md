@@ -874,8 +874,8 @@ and Mike settle the next phases (Q&A track below), so that C2 and C3 are ready t
     bizId}`; if no host handler cancels it, the cockpit goes to the router URL `?a=e&m=...&d=...&i=...`.
   - Errors: a failed user action (mark read, mark all read, save, delete, show more) shows its message until the user
     dismisses it or takes their next action; nothing in the background (a push-driven fetch, opening the panel, a
-    later background failure) clears or replaces it. A background fetch's error clears on a later successful
-    background fetch or when the panel opens.
+    later background failure) clears or replaces it. A background fetch's error clears on a successful
+    background fetch that began after the failure, or when the panel opens.
   - `strings` is a map of i18n key to text. The cockpit's keys are listed in one file in `src/cockpit/`, with English
     text used only on the dev page.
 - The renderers' flag: `isc.BizUtil.canUseCockpit` (SmartClient) and `HarnessView.isCanUseCockpit()` (PrimeFaces).
