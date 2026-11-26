@@ -399,19 +399,31 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 		assertNull(reminder(p, stuck).getFiredTime(), "still unfired, so it is tried at the next run");
 		assertNotNull(reminder(p, later).getFiredTime());
 		assertNull(p.retrieve(AppConstants.ADMIN_MODULE_NAME, AppConstants.NOTIFICATION_DOCUMENT_NAME, readLongAgo.getBizId()), "the purge ran");
+
+		// once the fault is gone, the next run fires it
+		new CockpitJob().execute(null);
+		p = reopen();
+		assertNotNull(reminder(p, stuck).getFiredTime());
+		assertEquals(2L, count(p, NOTIFICATIONS, owner), "Later's notification, and now Stuck's");
 	}
 
 	@Test
-	void threeFailuresInARowStopTheCustomersRunAndTheNextCustomerStillRuns() {
-		User owner = cockpitUser("alice", null);
-		UserImpl demoOwner = cockpitUser("dave", null);
-		demoOwner.setCustomerName("demo");
+	void threeFailuresInARowStopTheCustomersRunAndSkipItsPurgeAndTheNextCustomerStillRuns() {
+		UtilImpl.COCKPIT_NOTIFICATION_RETENTION_DAYS = 30;
+		// the failing customer is the one the job runs first, so that the next one's run shows it carried on
+		List<String> customers = CockpitJob.getCockpitCustomerNames();
+		assertTrue(customers.size() > 1, customers.toString());
+		UserImpl owner = cockpitUser("alice", null);
+		owner.setCustomerName(customers.get(0));
+		UserImpl nextOwner = cockpitUser("dave", null);
+		nextOwner.setCustomerName(customers.get(1));
 		List<Reminder> failing = new ArrayList<>();
 		for (int i = 1; i <= CockpitJob.MAX_FAILURES_IN_A_ROW; i++) {
 			failing.add(commit(reminder(owner, "Fails " + i, minutesAgo(10L - i), null)));
 		}
 		Reminder later = commit(reminder(owner, "Later", minutesAgo(1), null));
-		Reminder inDemo = commit(reminder(demoOwner, "In demo", minutesAgo(1), null));
+		Notification readLongAgo = commit(notification(owner, "read 31 days ago", daysAgo(40), daysAgo(31)));
+		Reminder next = commit(reminder(nextOwner, "In the next customer", minutesAgo(1), null));
 		sql("alter table ADM_Notification add constraint cockpit_test_notification check (title not like 'Fails%')");
 		try {
 			new CockpitJob().execute(null);
@@ -426,7 +438,69 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 			assertNotNull(reminder(p, reminder).getFiredTime(), "each failure is marked fired");
 		}
 		assertNull(reminder(p, later).getFiredTime(), "the customer's run stopped, so it waits for the next run");
-		assertNotNull(reminder(p, inDemo).getFiredTime(), "the next customer still ran");
+		assertNotNull(p.retrieve(AppConstants.ADMIN_MODULE_NAME, AppConstants.NOTIFICATION_DOCUMENT_NAME, readLongAgo.getBizId()),
+						"the stopped run skipped its purge");
+		assertNotNull(reminder(p, next).getFiredTime(), "the next customer still ran");
+	}
+
+	@Test
+	void aFailureOutsideOneReminderEndsOnlyThatCustomersRun() {
+		List<String> customers = CockpitJob.getCockpitCustomerNames();
+		assertTrue(customers.size() > 1, customers.toString());
+		UserImpl owner = cockpitUser("alice", null);
+		owner.setCustomerName(customers.get(0));
+		UserImpl nextOwner = cockpitUser("dave", null);
+		nextOwner.setCustomerName(customers.get(1));
+		Reminder first = commit(reminder(owner, "Pushed to a broken receiver", minutesAgo(2), null));
+		Reminder later = commit(reminder(owner, "Later", minutesAgo(1), null));
+		Reminder next = commit(reminder(nextOwner, "In the next customer", minutesAgo(1), null));
+		// the push after the first reminder's commit throws, which is not one reminder's failure
+		PushMessage.RECEIVERS.add(new PushMessageReceiver() {
+			@Override
+			public String forUserId() {
+				return owner.getId();
+			}
+
+			@Override
+			public void sendMessage(PushMessage message) {
+				throw new IllegalStateException("a broken receiver");
+			}
+		});
+
+		new CockpitJob().execute(null);
+
+		Persistence p = reopen();
+		assertNotNull(reminder(p, first).getFiredTime(), "committed before its push");
+		assertNull(reminder(p, later).getFiredTime(), "the customer's run ended at the failure");
+		assertNotNull(reminder(p, next).getFiredTime(), "the next customer still ran");
+	}
+
+	@Test
+	void aReminderChangedWhileItFiresNeitherCountsAsAFailureNorResetsTheCount() {
+		User owner = cockpitUser("alice", null);
+		commit(reminder(owner, "Fails 1", minutesAgo(9), null));
+		commit(reminder(owner, "Saved meanwhile 1", minutesAgo(8), null));
+		commit(reminder(owner, "Fails 2", minutesAgo(7), null));
+		Reminder afterTwo = commit(reminder(owner, "Fires after two", minutesAgo(6), null));
+		commit(reminder(owner, "Fails 3", minutesAgo(5), null));
+		commit(reminder(owner, "Fails 4", minutesAgo(4), null));
+		commit(reminder(owner, "Saved meanwhile 2", minutesAgo(3), null));
+		commit(reminder(owner, "Fails 5", minutesAgo(2), null));
+		Reminder afterThree = commit(reminder(owner, "Waits after three", minutesAgo(1), null));
+		sql("alter table ADM_Notification add constraint cockpit_test_notification check (title not like 'Fails%')");
+		sql("create trigger cockpit_test_owner_saves before insert on ADM_Notification for each row call \"" + OwnerSaves.class.getName() + "\"");
+		try {
+			new CockpitJob().execute(null);
+		}
+		finally {
+			reopen();
+			sql("drop trigger cockpit_test_owner_saves");
+			sql("alter table ADM_Notification drop constraint cockpit_test_notification");
+		}
+
+		Persistence p = CORE.getPersistence();
+		assertNotNull(reminder(p, afterTwo).getFiredTime(), "failure, change, failure is two failures, not three");
+		assertNull(reminder(p, afterThree).getFiredTime(), "failure, failure, change, failure is three in a row");
 	}
 
 	@Test
@@ -500,21 +574,35 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 		assertNull(after.getFiredTime(), "not marked fired, though still due: the lock failure is not the reminder's failure");
 		assertEquals(0L, count(CORE.getPersistence(), NOTIFICATIONS, owner));
 		assertTrue(receiver.messages.isEmpty());
+
+		// the next run fires it once, as its owner left it
+		new CockpitJob().execute(null);
+		reopen();
+		assertEquals("Changed by its owner", onlyNotificationOf(owner).getTitle());
+		assertNotNull(reminder(CORE.getPersistence(), saved).getFiredTime());
+		assertEquals(1, receiver.messages.size());
 	}
 
 	/**
-	 * An H2 trigger that, when the notification of the reminder "Saved meanwhile" is inserted, saves that reminder as
+	 * An H2 trigger that, when the notification of a reminder whose text starts "Saved meanwhile" is inserted, saves that reminder as
 	 * its owner would, on a connection of its own: new text and a new version. It stays due, so a failure that was
 	 * treated as the reminder's would mark it fired.
 	 */
 	public static final class OwnerSaves implements org.h2.api.Trigger {
 		@Override
 		public void fire(java.sql.Connection connection, Object[] oldRow, Object[] newRow) throws java.sql.SQLException {
-			if (java.util.Arrays.asList(newRow).contains("Saved meanwhile")) {
+			String saved = null;
+			for (Object value : newRow) {
+				if ((value instanceof String title) && title.startsWith("Saved meanwhile")) {
+					saved = title;
+				}
+			}
+			if (saved != null) {
 				try (java.sql.Connection owners = java.sql.DriverManager.getConnection("jdbc:h2:mem:test", "user", "password");
-						java.sql.Statement statement = owners.createStatement()) {
-					statement.executeUpdate("update ADM_Reminder set text = 'Changed by its owner', bizVersion = bizVersion + 1 " +
-												"where text = 'Saved meanwhile'");
+						java.sql.PreparedStatement statement = owners.prepareStatement("update ADM_Reminder set text = 'Changed by its owner', " +
+																							"bizVersion = bizVersion + 1 where text = ?")) {
+					statement.setString(1, saved);
+					statement.executeUpdate();
 				}
 			}
 		}

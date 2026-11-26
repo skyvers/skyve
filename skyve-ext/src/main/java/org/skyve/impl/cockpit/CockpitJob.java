@@ -27,8 +27,8 @@ import jakarta.annotation.Nullable;
 /**
  * The cockpit's job, which {@link org.skyve.impl.job.QuartzJobScheduler} runs every minute, but only on an instance
  * that schedules jobs ({@code jobScheduler} is true, so that one node of a cluster fires each reminder) and only when
- * some customer has cockpit roles. The customers are read at startup, so a customer given cockpit roles later needs a
- * restart.
+ * some customer has cockpit roles. Whether to schedule the job is decided at startup, so an instance whose customers
+ * have no cockpit roles then needs a restart once one is given them; each run reads the customers afresh.
  *
  * <p>For each customer with cockpit roles, as that customer's super user, it fires at most
  * {@value #MAX_REMINDERS_PER_RUN} of the reminders that are due, the earliest first, each retrieved and fired in a
@@ -37,17 +37,21 @@ import jakarta.annotation.Nullable;
  * unfired and due, so one the user moved meanwhile is left alone, and one the user saves while it fires (an optimistic
  * lock failure) is skipped, so the user's version stands. A reminder that fails to fire is rolled back, logged once
  * with its id and marked fired without a notification, so that it is not tried again (if marking it fails too, it is
- * tried at the next run). After {@value #MAX_FAILURES_IN_A_ROW} failures in a row the customer's run stops, unmarked
- * reminders waiting for the next run, so that a fault that is not one reminder's (a schema or database problem) cannot
- * mark them all fired; the run goes on to the next customer.
+ * tried at the next run). After {@value #MAX_FAILURES_IN_A_ROW} failures in a row the customer's run stops, with one
+ * log line naming the reminders it marked, and its other reminders wait unmarked for the next run, so that a fault that
+ * is not one reminder's (a schema or database problem) marks at most {@value #MAX_FAILURES_IN_A_ROW} per customer per
+ * run; the run goes on to the next customer. A skipped reminder (moved or saved meanwhile) neither counts as a failure
+ * nor resets the count.
  *
  * <p>Then, unless the customer's run stopped, it deletes in a transaction of its own the notifications read, and the
  * reminders fired, more than {@code cockpit.notificationRetentionDays} ago, even when some reminders failed. A purge
- * that fails is rolled back and logged, and the run goes on. Anything else that fails, such as reading the due
- * reminders or pushing, is thrown to Quartz and ends the run, and the next run starts again.
+ * that fails is rolled back and logged, and the run goes on. Anything else that fails in a customer's run, such as
+ * reading its due reminders or pushing, ends that customer's run with a log line, and the job goes on to the next
+ * customer; what was not done is done at the next run.
  *
- * <p>A reminder is fired at least once: a failure inside the commit itself is only logged by Skyve's persistence, so
- * such a reminder is counted and pushed, stays unfired, and is fired again at the next run. The job uses
+ * <p>A reminder is never fired twice. A failure inside the commit itself is only logged by Skyve's persistence, so the
+ * job treats such a reminder as fired and pushes its owner, though it stays unfired (nothing was written) and is fired
+ * at the next run, late; it does not count towards the {@value #MAX_FAILURES_IN_A_ROW} failures. The job uses
  * {@link DefaultCockpit}'s package-private operations, not the {@link Cockpit} interface.
  *
  * <p>Runs are never concurrent, so a reminder is not fired twice by overlapping runs.
@@ -73,7 +77,13 @@ public class CockpitJob implements Job {
 	@Override
 	public void execute(@Nullable JobExecutionContext context) {
 		for (String customerName : getCockpitCustomerNames()) {
-			execute(customerName);
+			try {
+				execute(customerName);
+			}
+			catch (RuntimeException e) {
+				LOGGER.error("The cockpit job's run for customer {} failed and ends there; the job goes on to the next customer",
+								customerName, e);
+			}
 		}
 	}
 
@@ -97,7 +107,7 @@ public class CockpitJob implements Job {
 
 			List<String> reminderIds = DefaultCockpit.getDueReminderIds(MAX_REMINDERS_PER_RUN);
 			commit(persistence);
-			if (fire(persistence, customerName, reminderIds)) {
+			if (fireAll(persistence, customerName, reminderIds)) {
 				purge(persistence, customerName);
 			}
 		}
@@ -111,12 +121,14 @@ public class CockpitJob implements Job {
 	 * What happened to one reminder the job tried to fire.
 	 */
 	private enum Outcome {
-		/** It fired, or was no longer due: either way not a failure. */
+		/** It fired, or was no longer due: either way not a failure, so the count of failures in a row restarts. */
 		DONE,
-		/** Its owner saved it while it fired, so their version stands: neither a success nor a failure. */
+		/** It was changed or deleted while it fired, so it was left as it is: the count of failures is unchanged. */
 		CHANGED,
-		/** It failed, and was marked fired without a notification if that could be done. */
-		FAILED
+		/** It failed, and was to be marked fired without a notification. */
+		FAILED,
+		/** It failed, and was marked fired without a notification. */
+		FAILED_AND_MARKED
 	}
 
 	/**
@@ -128,17 +140,25 @@ public class CockpitJob implements Job {
 	 * @param reminderIds	The due reminders' bizIds, earliest first.
 	 * @return	{@code false} when the run stopped after too many failures in a row.
 	 */
-	private static boolean fire(@Nonnull AbstractPersistence persistence, @Nonnull String customerName, @Nonnull List<String> reminderIds) {
+	private static boolean fireAll(@Nonnull AbstractPersistence persistence, @Nonnull String customerName, @Nonnull List<String> reminderIds) {
 		int failuresInARow = 0;
+		List<String> marked = new ArrayList<>(MAX_FAILURES_IN_A_ROW);
 		for (String reminderId : reminderIds) {
-			Outcome outcome = fire(persistence, reminderId);
+			Outcome outcome = fireOne(persistence, reminderId);
 			if (outcome == Outcome.DONE) {
 				failuresInARow = 0;
+				marked.clear();
 			}
-			else if ((outcome == Outcome.FAILED) && (++failuresInARow >= MAX_FAILURES_IN_A_ROW)) {
-				LOGGER.error("The cockpit job stops customer {}'s run after {} failures in a row; its other reminders wait for the next run",
-								customerName, Integer.valueOf(failuresInARow));
-				return false;
+			else if (outcome != Outcome.CHANGED) {
+				if (outcome == Outcome.FAILED_AND_MARKED) {
+					marked.add(reminderId);
+				}
+				if (++failuresInARow >= MAX_FAILURES_IN_A_ROW) {
+					LOGGER.error("The cockpit job stops customer {}'s run after {} failures in a row, having marked reminders {} fired " +
+									"without a notification; its other reminders wait for the next run",
+									customerName, Integer.valueOf(failuresInARow), marked);
+					return false;
+				}
 			}
 		}
 		return true;
@@ -151,23 +171,23 @@ public class CockpitJob implements Job {
 	 * @param reminderId	The reminder's bizId.
 	 * @return	What happened to it.
 	 */
-	private static @Nonnull Outcome fire(@Nonnull AbstractPersistence persistence, @Nonnull String reminderId) {
+	private static @Nonnull Outcome fireOne(@Nonnull AbstractPersistence persistence, @Nonnull String reminderId) {
 		Reminder reminder;
 		try {
 			reminder = DefaultCockpit.fireReminder(reminderId);
 			commit(persistence);
 		}
 		catch (OptimisticLockException e) {
-			// the user saved the reminder meanwhile: not the reminder's failure, and the user's version stands
-			LOGGER.info("The cockpit job left reminder {} as its owner changed it while it fired", reminderId, e);
+			// changed or deleted meanwhile (by its owner, or fired elsewhere): not the reminder's failure, and the change
+			// stands; Skyve's persistence has logged the stack already
+			LOGGER.info("The cockpit job left reminder {} as it was changed or deleted while it fired: {}", reminderId, e.getMessage());
 			abandon(persistence);
 			return Outcome.CHANGED;
 		}
 		catch (RuntimeException e) {
 			LOGGER.error("The cockpit job could not fire reminder {}, which is to be marked fired without a notification", reminderId, e);
 			abandon(persistence);
-			markFailedReminder(persistence, reminderId);
-			return Outcome.FAILED;
+			return markFailedReminder(persistence, reminderId) ? Outcome.FAILED_AND_MARKED : Outcome.FAILED;
 		}
 		String ownerUserId = (reminder == null) ? null : reminder.getOwnerUserId();
 		if (ownerUserId != null) {
@@ -182,15 +202,18 @@ public class CockpitJob implements Job {
 	 *
 	 * @param persistence	The thread's persistence, in a new transaction.
 	 * @param reminderId	The reminder's bizId.
+	 * @return	Whether it was marked.
 	 */
-	private static void markFailedReminder(@Nonnull AbstractPersistence persistence, @Nonnull String reminderId) {
+	private static boolean markFailedReminder(@Nonnull AbstractPersistence persistence, @Nonnull String reminderId) {
 		try {
 			DefaultCockpit.markFiredWithoutNotification(reminderId);
 			commit(persistence);
+			return true;
 		}
 		catch (RuntimeException e) {
 			LOGGER.error("The cockpit job could not mark reminder {} fired either, so it is tried again at the next run", reminderId, e);
 			abandon(persistence);
+			return false;
 		}
 	}
 
