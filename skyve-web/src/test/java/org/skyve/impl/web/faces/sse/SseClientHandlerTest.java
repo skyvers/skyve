@@ -6,6 +6,7 @@ import static org.hamcrest.CoreMatchers.nullValue;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.greaterThan;
+import static org.hamcrest.Matchers.hasItems;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -13,16 +14,26 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 
+import java.io.BufferedReader;
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.BlockingDeque;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.stream.Stream;
 
 import org.glassfish.jersey.server.ResourceConfig;
@@ -86,6 +97,12 @@ import jakarta.ws.rs.sse.SseEventSource;
 class SseClientHandlerTest extends JerseyTest {
 
 	private static final String TEST_USER_ID = "dead-beef";
+
+	/**
+	 * How long a test waits for something that should happen at once: well under the one-minute keep-alive
+	 * the eviction tests set, so nothing they see can come from a keep-alive.
+	 */
+	private static final int AWAIT_SECONDS = 5;
 
 	private boolean originalForceNonPersistentCaching;
 	private String originalCacheDirectory;
@@ -459,6 +476,77 @@ class SseClientHandlerTest extends JerseyTest {
 		}
 	}
 
+	/**
+	 * An evicted stream that is being served ends at once: its response ends with the reconnection delay,
+	 * its receiver is gone, its request thread leaves the send loop without waiting for a keep-alive, and
+	 * the evicting stream is not held up. The keep-alive is a minute, so nothing here waits for one.
+	 */
+	@Test
+	void testEvictedStreamEndsAtOnceAndFreesItsThread() throws Exception {
+		int originalMaxPerUser = UtilImpl.PUSH_MAX_RECEIVERS_PER_USER;
+		int originalKeepAlive = UtilImpl.PUSH_KEEP_ALIVE_TIME_IN_SECONDS;
+		UtilImpl.PUSH_MAX_RECEIVERS_PER_USER = 1;
+		UtilImpl.PUSH_KEEP_ALIVE_TIME_IN_SECONDS = 60;
+		List<RawStream> streams = new ArrayList<>();
+		try {
+			RawStream oldest = open(streams);
+			org.skyve.util.PushMessage.PushMessageReceiver evicted = org.skyve.util.PushMessage.RECEIVERS.iterator().next();
+
+			RawStream newest = open(streams);
+
+			assertTrue(oldest.awaitEnd(), "the evicted stream's response ends");
+			assertThat(oldest.lines, hasItems(": closed", "retry: 60000", "data: []"));
+			assertFalse(org.skyve.util.PushMessage.RECEIVERS.contains(evicted), "the evicted receiver is gone");
+			assertEquals(1, org.skyve.util.PushMessage.RECEIVERS.size(), "the cap holds");
+			assertEquals(1, awaitThreadsInSendLoop(1), "the evicted stream's thread left the send loop");
+			assertFalse(newest.ended.isDone(), "the newest stream is still open");
+		}
+		finally {
+			closeAll(streams);
+			UtilImpl.PUSH_MAX_RECEIVERS_PER_USER = originalMaxPerUser;
+			UtilImpl.PUSH_KEEP_ALIVE_TIME_IN_SECONDS = originalKeepAlive;
+		}
+	}
+
+	/**
+	 * Six streams for one user with the default cap of 5 (six tabs): the oldest is evicted, and when it
+	 * reconnects it is the newest and evicts the next oldest, one at a time, so five streams are always
+	 * open and every open one gets a push.
+	 */
+	@Test
+	void testSixStreamsEvictOldestFirstAndKeepTheCap() throws Exception {
+		int originalMaxPerUser = UtilImpl.PUSH_MAX_RECEIVERS_PER_USER;
+		int originalKeepAlive = UtilImpl.PUSH_KEEP_ALIVE_TIME_IN_SECONDS;
+		UtilImpl.PUSH_MAX_RECEIVERS_PER_USER = 5;
+		UtilImpl.PUSH_KEEP_ALIVE_TIME_IN_SECONDS = 60;
+		List<RawStream> streams = new ArrayList<>();
+		try {
+			for (int i = 0; i < 6; i++) {
+				open(streams);
+			}
+			assertTrue(streams.get(0).awaitEnd(), "the first stream is evicted");
+			assertEquals(5, org.skyve.util.PushMessage.RECEIVERS.size(), "the cap holds at six");
+
+			// the first tab reconnects
+			open(streams);
+			assertTrue(streams.get(1).awaitEnd(), "the reconnection evicts the next oldest");
+			assertEquals(5, org.skyve.util.PushMessage.RECEIVERS.size(), "the cap holds after the reconnection");
+			assertEquals(5, awaitThreadsInSendLoop(5), "the evicted streams' threads left the send loop");
+
+			EXT.push(new org.skyve.util.PushMessage().user(TEST_USER_ID).growl(MessageSeverity.info, "to the open five"));
+			for (int i = 2; i < 7; i++) {
+				RawStream stream = streams.get(i);
+				assertTrue(stream.awaitLine("\"to the open five\""), "stream " + i + " gets the push");
+				assertFalse(stream.ended.isDone(), "stream " + i + " is still open");
+			}
+		}
+		finally {
+			closeAll(streams);
+			UtilImpl.PUSH_MAX_RECEIVERS_PER_USER = originalMaxPerUser;
+			UtilImpl.PUSH_KEEP_ALIVE_TIME_IN_SECONDS = originalKeepAlive;
+		}
+	}
+
 	@Test
 	@SuppressWarnings("static-method")
 	void testReaperRemovesStaleReceivers() throws Exception {
@@ -690,6 +778,66 @@ class SseClientHandlerTest extends JerseyTest {
 		}
 	}
 
+	/**
+	 * Opens a stream to the endpoint and waits for its first keep-alive, which the server sends once the
+	 * stream's receiver is registered (and so once any eviction it caused is done).
+	 *
+	 * @param streams	the test's open streams, which the new one is added to
+	 * @return the stream
+	 */
+	private RawStream open(List<RawStream> streams) throws IOException, InterruptedException {
+		RawStream stream = new RawStream(getBaseUri().resolve("stream").toURL());
+		streams.add(stream);
+		assertTrue(stream.awaitLine(": keep-alive"), "stream " + (streams.size() - 1) + " opened without waiting");
+		return stream;
+	}
+
+	/**
+	 * Ends every stream: closes each receiver (which wakes its request thread) and drops the connections,
+	 * so that no request thread is left waiting for a keep-alive after the test.
+	 */
+	private static void closeAll(List<RawStream> streams) {
+		for (org.skyve.util.PushMessage.PushMessageReceiver receiver : org.skyve.util.PushMessage.RECEIVERS) {
+			receiver.close();
+		}
+		for (RawStream stream : streams) {
+			stream.connection.disconnect();
+		}
+	}
+
+	/**
+	 * Waits up to {@link #AWAIT_SECONDS} for the number of threads in {@code SseClientHandler.sendMessageLoop}
+	 * to come down to the expected number.
+	 *
+	 * @param expected	the number of streams still being served
+	 * @return the number of threads in the send loop when it reached the expected number, or at the time limit
+	 */
+	private static int awaitThreadsInSendLoop(int expected) throws InterruptedException {
+		long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(AWAIT_SECONDS);
+		int count = threadsInSendLoop();
+		while ((count > expected) && (System.nanoTime() < deadline)) {
+			TimeUnit.MILLISECONDS.sleep(20);
+			count = threadsInSendLoop();
+		}
+		return count;
+	}
+
+	/**
+	 * @return the number of threads whose stack is in {@code SseClientHandler.sendMessageLoop}
+	 */
+	private static int threadsInSendLoop() {
+		int result = 0;
+		for (StackTraceElement[] stack : Thread.getAllStackTraces().values()) {
+			for (StackTraceElement frame : stack) {
+				if (SseClientHandler.class.getName().equals(frame.getClassName()) && "sendMessageLoop".equals(frame.getMethodName())) {
+					result++;
+					break;
+				}
+			}
+		}
+		return result;
+	}
+
 	@SuppressWarnings("unchecked")
 	private static BlockingDeque<org.skyve.util.PushMessage> getMessageQueue(SseClientHandler handler) throws Exception {
 		Field field = SseClientHandler.class.getDeclaredField("messageQueue");
@@ -713,6 +861,73 @@ class SseClientHandlerTest extends JerseyTest {
 		Method method = SseClientHandler.class.getDeclaredMethod("underGlobalReceiverLimit");
 		method.setAccessible(true);
 		return ((Boolean) method.invoke(null)).booleanValue();
+	}
+
+	/**
+	 * A stream read as plain text lines on its own thread, so a test sees exactly what the server wrote,
+	 * when the response ends, and does not reconnect as {@link SseEventSource} would.
+	 */
+	private static final class RawStream {
+		private final HttpURLConnection connection;
+		private final List<String> lines = new CopyOnWriteArrayList<>();
+		private final CompletableFuture<Void> ended = new CompletableFuture<>();
+
+		/**
+		 * Connects and starts reading.
+		 *
+		 * @param url	the endpoint
+		 */
+		RawStream(URL url) throws IOException {
+			connection = (HttpURLConnection) url.openConnection();
+			connection.setRequestProperty("Accept", "text/event-stream");
+			InputStream in = connection.getInputStream();
+			Thread reader = new Thread(() -> read(in), "sse-test-reader");
+			reader.setDaemon(true);
+			reader.start();
+		}
+
+		/**
+		 * Reads lines until the response ends (or the test drops the connection).
+		 */
+		private void read(InputStream in) {
+			try (BufferedReader reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
+				for (String line = reader.readLine(); line != null; line = reader.readLine()) {
+					lines.add(line);
+				}
+			}
+			catch (@SuppressWarnings("unused") IOException e) {
+				// dropped by the test
+			}
+			ended.complete(null);
+		}
+
+		/**
+		 * @return whether the response ended within {@link #AWAIT_SECONDS}
+		 */
+		boolean awaitEnd() throws InterruptedException, ExecutionException {
+			try {
+				ended.get(AWAIT_SECONDS, TimeUnit.SECONDS);
+				return true;
+			}
+			catch (@SuppressWarnings("unused") TimeoutException e) {
+				return false;
+			}
+		}
+
+		/**
+		 * @param text	what a line must contain
+		 * @return whether a line containing the text arrived within {@link #AWAIT_SECONDS}
+		 */
+		boolean awaitLine(String text) throws InterruptedException {
+			long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(AWAIT_SECONDS);
+			while (lines.stream().noneMatch(line -> line.contains(text))) {
+				if (System.nanoTime() > deadline) {
+					return false;
+				}
+				TimeUnit.MILLISECONDS.sleep(20);
+			}
+			return true;
+		}
 	}
 
 	/**

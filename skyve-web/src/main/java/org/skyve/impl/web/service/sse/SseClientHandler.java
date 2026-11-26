@@ -46,9 +46,17 @@ import jakarta.ws.rs.sse.SseEventSink;
  *   <li>The client closes the connection ({@code SseEventSink.isClosed()}).</li>
  *   <li>A send operation times out or fails.</li>
  *   <li>The container interrupts the request thread during shutdown.</li>
- *   <li>The stale-receiver reaper calls {@link #close()} because no successful send
+ *   <li>{@link #close()} is called from another thread: by a newer stream for the same user
+ *       that evicts this one, or by the stale-receiver reaper because no successful send
  *       has occurred within {@link UtilImpl#PUSH_STALE_RECEIVER_TIMEOUT_IN_SECONDS}.</li>
  * </ul>
+ *
+ * <p><strong>Closing from another thread:</strong> {@link #close()} never closes the sink of a
+ * stream that is being served. It wakes the request thread instead, which sends a last event
+ * carrying the reconnection delay and returns, so the response ends and the worker thread is free
+ * at once. Closing the sink from the other thread would not end the response: the container ends
+ * it only when the request thread returns, which would be at the next keep-alive, and until then
+ * the closing thread waits for the sink's flush (as long as one keep-alive interval).
  *
  * <p><strong>Backpressure:</strong> inbound messages are placed onto a bounded
  * {@link LinkedBlockingDeque} (capacity {@link UtilImpl#PUSH_MESSAGE_QUEUE_SIZE}).
@@ -57,7 +65,10 @@ import jakarta.ws.rs.sse.SseEventSink;
  * <p><strong>Connection limits:</strong>
  * <ul>
  *   <li>Per-user: if {@link UtilImpl#PUSH_MAX_RECEIVERS_PER_USER} &gt; 0, the oldest
- *       handlers for that user are evicted before this one is registered.</li>
+ *       handlers for that user are evicted before this one is registered. An evicted stream
+ *       ends, so its {@code EventSource} reconnects after the reconnection delay and becomes
+ *       the newest stream, evicting the next oldest in turn: with one more tab than the cap,
+ *       the tabs take turns, one reconnecting at a time, one reconnection delay apart.</li>
  *   <li>Global: if {@link UtilImpl#PUSH_MAX_RECEIVERS_TOTAL} &gt; 0, the request is
  *       rejected when the limit is already reached.</li>
  * </ul>
@@ -69,6 +80,17 @@ import jakarta.ws.rs.sse.SseEventSink;
 @RequestScoped
 public class SseClientHandler implements PushMessageReceiver {
 	private static final Logger LOGGER = SkyveLoggerFactory.getLogger(SseClientHandler.class);
+
+	/**
+	 * Put on {@link #messageQueue} by {@link #cleanupAndClose()} to wake the request thread
+	 * waiting in {@link #sendMessageLoop}, which then ends the stream. Never sent.
+	 */
+	private static final PushMessage WAKE = new PushMessage();
+
+	/**
+	 * The data of the event that ends a stream closed by another thread: a push with no items.
+	 */
+	private static final String NO_ITEMS = "[]";
 
 	private final BlockingDeque<PushMessage> messageQueue = new LinkedBlockingDeque<>(UtilImpl.PUSH_MESSAGE_QUEUE_SIZE);
 
@@ -101,6 +123,13 @@ public class SseClientHandler implements PushMessageReceiver {
 	@SuppressWarnings({"java:S3077", "resource"})
 	private volatile SseEventSink sinkRef;
 	private final AtomicBoolean closed = new AtomicBoolean(false);
+
+	/**
+	 * Set once {@link #streamEvents} has the sink: from then on only the request thread closes it,
+	 * and {@link #cleanupAndClose()} on another thread wakes that thread instead.
+	 * Volatile because it is written by the request thread and read by evicting and reaper threads.
+	 */
+	private volatile boolean servedByRequestThread;
 	private String userId;
 	private String userName;
 
@@ -144,6 +173,7 @@ public class SseClientHandler implements PushMessageReceiver {
 			throws InterruptedException {
 
 		try (SseEventSink sink = eventSink) {
+			servedByRequestThread = true;
 			sinkRef = sink;
 
 			User user = WebUtil.getValidatedSessionUser(request);
@@ -200,7 +230,8 @@ public class SseClientHandler implements PushMessageReceiver {
 	 * it collects all currently registered handlers whose {@link #forUserId()} equals
 	 * this handler's user ID, sorts them oldest-first by {@link #createdAtMillis}, and
 	 * closes the excess ones so that after this handler is registered the per-user
-	 * count does not exceed the configured maximum.
+	 * count does not exceed the configured maximum. Closing returns at once: each
+	 * evicted stream's own request thread ends its response (see {@link #cleanupAndClose()}).
 	 *
 	 * <p>Called from {@link #streamEvents} before the handler is added to
 	 * {@link PushMessage#RECEIVERS}.
@@ -272,6 +303,10 @@ public class SseClientHandler implements PushMessageReceiver {
 	 *   <li>{@code sink.isClosed()} — the client has disconnected.</li>
 	 *   <li>{@link #closed} — {@link #cleanupAndClose()} has already been called
 	 *       (e.g. by the reaper).</li>
+	 *   <li>{@link #WAKE} is taken from the queue: {@link #cleanupAndClose()} was called
+	 *       on another thread (an eviction or the reaper). A last event carrying the
+	 *       reconnection delay is sent first ({@link #createClosing()}), so the client waits
+	 *       that long before it reconnects, as it does after a data event.</li>
 	 *   <li>A send attempt fails, times out, or is interrupted.</li>
 	 * </ul>
 	 *
@@ -288,6 +323,12 @@ public class SseClientHandler implements PushMessageReceiver {
 		while (!sink.isClosed() && !closed.get()) {
 			// Wait for a new PushMessage to be sent
 			PushMessage msg = messageQueue.poll(UtilImpl.PUSH_KEEP_ALIVE_TIME_IN_SECONDS, TimeUnit.SECONDS);
+
+			if (msg == WAKE) {
+				LOGGER.debug("Ending the stream to {}: closed by another thread", userName);
+				sendEvent(sink, createClosing());
+				return;
+			}
 
 			if (msg == null) {
 
@@ -356,6 +397,28 @@ public class SseClientHandler implements PushMessageReceiver {
 	 */
 	private @Nonnull OutboundSseEvent createKeepAlive() {
 		return sse.newEventBuilder().comment("keep-alive").build();
+	}
+
+	/**
+	 * Builds the last event sent when the stream is closed by another thread (an eviction or the reaper).
+	 *
+	 * <p>It carries the reconnection delay that data events carry, so a client that reconnects after
+	 * an eviction waits that long whether or not it has had a data event yet (a browser's own default
+	 * is a few seconds). With one more tab than the per-user cap, that delay is how often the tabs take
+	 * turns. Its data is an empty push (no items, which every push handler loops over to no effect)
+	 * because the JAX-RS writers write a reconnection delay only on an event with data, and an empty
+	 * data line would reach the handlers as an empty string, which is not JSON. It has no event ID, so
+	 * the client's {@code Last-Event-ID} stays that of the last real push.
+	 *
+	 * @return an {@link OutboundSseEvent} with a comment, a reconnection delay and an empty push
+	 */
+	private @Nonnull OutboundSseEvent createClosing() {
+		return sse.newEventBuilder()
+				.comment("closed")
+				.reconnectDelay(UtilImpl.PUSH_KEEP_ALIVE_TIME_IN_SECONDS * 1000L)
+				.data(NO_ITEMS)
+				.mediaType(MediaType.APPLICATION_JSON_TYPE)
+				.build();
 	}
 
 	/**
@@ -435,7 +498,13 @@ public class SseClientHandler implements PushMessageReceiver {
 	 *   <li>Removes this handler from {@link PushMessage#RECEIVERS}.</li>
 	 *   <li>Snapshots and nulls {@link #sinkRef} to release the reference.</li>
 	 *   <li>Clears {@link #messageQueue} to release queued message objects.</li>
-	 *   <li>Closes the sink if it is not already closed.</li>
+	 *   <li>If the stream is served by its request thread ({@link #servedByRequestThread}),
+	 *       puts {@link #WAKE} on the queue so that the thread waiting in {@link #sendMessageLoop}
+	 *       ends the stream at once rather than at the next keep-alive, and leaves the sink to
+	 *       that thread, which closes it as {@link #streamEvents} returns. On another thread,
+	 *       closing it would wait for the sink's flush, which cannot finish until the request
+	 *       thread returns.</li>
+	 *   <li>Otherwise closes the sink if it is not already closed.</li>
 	 * </ol>
 	 */
 	private void cleanupAndClose() {
@@ -448,7 +517,11 @@ public class SseClientHandler implements PushMessageReceiver {
 		sinkRef = null;
 		messageQueue.clear();
 
-		if (sink != null && !sink.isClosed()) {
+		if (servedByRequestThread) {
+			// Best effort: if a racing sendMessage() refilled the queue, the loop sends those and then sees closed.
+			messageQueue.offerLast(WAKE);
+		}
+		else if ((sink != null) && !sink.isClosed()) {
 			closeSink(sink);
 		}
 	}
