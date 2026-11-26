@@ -256,6 +256,15 @@ scheduled. C3 and C4 are outlined.
 57. **`CockpitServlet`'s error texts are i18n keys** (Mike, 27 November 2026), in the user's locale and in the same
     bundles and languages as the panel's strings, since the panel shows `{"error"}` as it arrives.
 
+58. **Skyve's `JSONReader` gets a nesting limit** (Mike, 27 November 2026): a body nested deeper than the limit is
+    refused with a parse error instead of overflowing the stack, for every caller of `JSON.unmarshall`, not only the
+    cockpit. The limit is generous enough for every Skyve client's JSON (filter criteria, snapshots, views) and far
+    below the depth that overflows a default thread stack.
+59. **Unread notifications are purged too, after a year by default** (Mike, 27 November 2026), so a user cannot fill the
+    table for ever with reminders that fire unread: the installation setting `cockpit.unreadNotificationRetentionDays`
+    (default 365, at least `cockpit.notificationRetentionDays`), read into `UtilImpl`, documented in the sample
+    `skyve.json`, and applied by the reminder job's purge alongside the read-notification purge (decision 24).
+
 ### Decisions for C2, from the Q&A track (26 November 2026)
 
 These go into `docs/ai/plan_c2.md` when it is written.
