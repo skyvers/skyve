@@ -471,7 +471,7 @@ Read on 26 November 2026 at `21317dcb3e`.
   - Later, the Forms and Flows designers and the form filler (decision 34), each loaded only where it is used.
 - **Shared chunks.** Vite puts what entries share (Vue, PrimeVue's base, Skyve's support code) into chunks that every
   entry imports, so one Vue runtime serves them all and the browser downloads it once. Inside an entry, rarely used
-  parts load with `import()` on first use: the column filter calendar, a dialog.
+  parts load with `import()` on first use: the column filter calendars.
 - **Privacy.** Module scope keeps minified names away from SmartClient and PrimeFaces scripts, which is what the IIFE
   was for. Entries still publish their functions on `window.SKYVE` (`SKYVE.listgrid`, `SKYVE.cockpit`), as now.
 - **Loading.** A plain `<script type="module" src="skyve/vue/<entry>.js?v=...">`, not `h:outputScript`. A module's
@@ -1005,8 +1005,9 @@ entry exists for C1.
    release) makes the browser fetch them again (decision 45: the other three are not checked in the browser).
 6. (Done before C0.) The trim (decision 35) is on `skyve12` in `9ea2b1f516`; C0 keeps `src/primeflex.css` with the
    list grid's entry.
-7. Lazy parts with `import()`: parts a first render does not need, such as the column filter calendars and the error
-   dialog. The snapshot picker stays in the first render: it is on by default, so loading it lazily only added a
+7. Lazy parts with `import()`: parts a first render does not need: the column filter calendars. The dialog stays in the
+   first render, because it is the only way a failure reaches the user and a lazy chunk cannot load when the network is
+   down (S1 review). The snapshot picker stays in the first render: it is on by default, so loading it lazily only added a
    second round trip and a late toolbar shift (S1, 26 November 2026). Record the sizes before and after, per entry
    and chunk, raw and gzipped, for a default grid.
 8. Gzip (decision 37): add the `compress` rule to skyve-war's `undertow-handlers.conf`. With `curl -H 'Accept-Encoding:
