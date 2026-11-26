@@ -362,7 +362,7 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 		assertEquals(413, large.status);
 		assertBadRequest(deep, "The request is not valid.");
 		// shapes Skyve's lenient parser reads but a bracket count would not: a single-quoted string, stray closers and an
-		// unquoted key with a quote in it, each 30,000 deep; the parser's stack overflow is the client's, a 400
+		// unquoted key with a quote in it, each 30,000 deep; the parser refuses each past its nesting limit, a 400
 		String nested = "[".repeat(30_000);
 		for (String body : new String[] {"['\"'," + nested, "{\"a\":1," + "]".repeat(15_000) + "[".repeat(15_005), "{a\"b:" + nested}) {
 			assertBadRequest(new Request("POST", "/reminders").as(alice).json(body).send(), "The request is not valid.");

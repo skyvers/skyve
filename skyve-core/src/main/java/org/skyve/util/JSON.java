@@ -106,7 +106,8 @@ public class JSON {
 	 * @param user current Skyve user, or {@code null} for no Skyve document reconstruction
 	 * @param json JSON text containing one value; must not be {@code null}
 	 * @return reconstructed object, dynamic map/list, scalar value, or {@code null}
-	 * @throws Exception if parsing or object reconstruction fails
+	 * @throws Exception if parsing or object reconstruction fails; JSON whose objects and arrays
+	 *         nest more than 128 deep is refused as malformed
 	 */
 	public static final @Nullable Object unmarshall(@Nullable User user, @Nonnull String json) 
 	throws Exception {
@@ -124,7 +125,8 @@ public class JSON {
 	 *
 	 * @param json JSON text containing one value; must not be {@code null}
 	 * @return reconstructed Java object, dynamic map/list, scalar value, or {@code null}
-	 * @throws Exception if parsing or Java object reconstruction fails
+	 * @throws Exception if parsing or Java object reconstruction fails; JSON whose objects and
+	 *         arrays nest more than 128 deep is refused as malformed
 	 */
 	public static final @Nullable Object unmarshall(@Nonnull String json) 
 	throws Exception {
@@ -145,8 +147,8 @@ public class JSON {
 	 * @param json JSON text
 	 * @param type target Java type
 	 * @return the consumed value, or {@code null} when the JSON value is null
-	 * @throws Exception when the JSON is malformed or cannot be converted to the
-	 *         target type
+	 * @throws Exception when the JSON is malformed (as is JSON whose objects and arrays nest
+	 *         more than 128 deep) or cannot be converted to the target type
 	 * @since 10.0
 	 */
 	public static final @Nullable <T> T unmarshall(@Nonnull String json, @Nonnull Class<T> type) throws Exception {
@@ -171,7 +173,8 @@ public class JSON {
 	 * @param json JSON text
 	 * @param type target Java type
 	 * @return the consumed value, or {@code null} when the JSON value is null
-	 * @throws Exception when the JSON is malformed or cannot be converted
+	 * @throws Exception when the JSON is malformed (as is JSON whose objects and arrays nest
+	 *         more than 128 deep) or cannot be converted
 	 * @since 10.0
 	 */
 	public static final @Nullable <T> T unmarshall(@Nonnull User user,

@@ -109,6 +109,8 @@ unsaved changes on it are lost. Other clients see a failed request.
   (it accepts the token or a mask of it), `maskToken(String)`, `removeSessionToken(HttpSession)`
   and `isSameToken(String, String)`;
   `FacesUtil.getCsrfToken()`; `LocalisableView.getCsrfToken()`.
+- Changed: `JSON.unmarshall` refuses JSON whose objects and arrays nest more than 128 deep as
+  malformed, instead of overflowing the stack.
 - Changed: `StateUtil.createToken()` returns a 32-digit hex `String`, not an `Integer`.
   `FacesView.setCsrfToken(String)` keeps nothing: the token is checked when the view is
   restored.

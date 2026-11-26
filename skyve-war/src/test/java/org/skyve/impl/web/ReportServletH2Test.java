@@ -128,6 +128,23 @@ class ReportServletH2Test extends AbstractSkyveTest {
 		verify(response).setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
 	}
 
+	/**
+	 * Verifies export values nested past the JSON reader's limit are answered with the export's error, where the
+	 * stack overflow they caused before escaped the servlet's {@code catch (Exception)}.
+	 */
+	@Test
+	void doExportWritesAnErrorForValuesNestedTooDeep() throws Exception {
+		CapturedOutput output = new CapturedOutput();
+		HttpServletRequest request = mock(HttpServletRequest.class);
+		HttpServletResponse response = exportResponse(output);
+		when(request.getParameter("values")).thenReturn("{\"ds\":" + "[".repeat(30_000) + "]".repeat(30_000) + "}");
+
+		invokeDoExport(request, response);
+
+		assertTrue(output.bytes().length > 0);
+		verify(response).setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
+	}
+
 	@Test
 	void doExportWritesHtmlMessageWhenValuesParameterMissing() throws Exception {
 		CapturedOutput output = new CapturedOutput();
