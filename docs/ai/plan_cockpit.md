@@ -542,7 +542,8 @@ resources, whose URLs end in `.xhtml` (`primefaces.js.xhtml?ln=primefaces`).
 
 - **Placement.** On screens 960 pixels wide and up, the panel docks on the right and the page content narrows to make
   room. Below that, it opens as a full-screen sheet over the page. Its width can be dragged, and the width and whether
-  it is open are kept in `localStorage`, so it stays open across navigation.
+  it is open are kept in `localStorage`, so it stays open across navigation on a wide window (on a narrow one it
+  starts closed, decision 55).
 - **SmartClient.** A canvas on the right of the desktop layout holds the element that Vue mounts into. `header.js`
   gains the cockpit button before the avatar, carrying the live badge (decision 21). `home.xhtml` loads the `cockpit.js`
   entry module and `cockpit.css`, not the list grid.
@@ -1130,7 +1131,7 @@ C1:
 - [ ] The panel docks on a wide screen and becomes a full-screen sheet on a narrow one, on the editorial template and in
       SmartClient.
 - [ ] Ecuador, diamond and ultima show no cockpit button or panel and look as before.
-- [ ] The panel stays open across navigation.
+- [ ] The panel stays open across navigation on a wide window, and starts closed on a narrow one.
 - [ ] A PrimeFaces view with a Vue list grid loads `cockpit.js` and `listgrid.js` and downloads Vue once.
 - [ ] `/cockpit` refuses an anonymous request for every call, and no call uses a method other than `GET` or `POST`.
 - [ ] A notification sent by a user in one data group to a user in another appears for the recipient.
