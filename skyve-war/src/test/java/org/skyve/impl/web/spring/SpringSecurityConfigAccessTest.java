@@ -182,6 +182,28 @@ class SpringSecurityConfigAccessTest {
 	}
 
 	@Test
+	void theCockpitAnswersOnlyASignedInGetOrPost() throws Exception {
+		for (String path : List.of("/cockpit/counts", "/cockpit/notifications", "/cockpit/reminders")) {
+			Outcome anonymous = get("GET", path, null);
+			assertFalse(anonymous.reachedTheApplication, path + " must not be reachable anonymously");
+			assertEquals("http://localhost/login", anonymous.response.getRedirectedUrl(), path);
+			assertTrue(get("GET", path, signedInSession()).reachedTheApplication, path);
+		}
+		for (String path : List.of("/cockpit/notifications/read", "/cockpit/notifications/n1/read", "/cockpit/notifications/n1/remind",
+				"/cockpit/reminders", "/cockpit/reminders/r1/delete")) {
+			Outcome anonymous = get("POST", path, null);
+			assertFalse(anonymous.reachedTheApplication, path + " must not be reachable anonymously");
+			assertEquals("http://localhost/login", anonymous.response.getRedirectedUrl(), path);
+			assertTrue(get("POST", path, signedInSession()).reachedTheApplication, path);
+		}
+		for (String method : List.of("PUT", "DELETE", "PATCH", "HEAD", "OPTIONS")) {
+			Outcome signedIn = get(method, "/cockpit/counts", signedInSession());
+			assertFalse(signedIn.reachedTheApplication, method);
+			assertEquals(403, signedIn.response.getStatus(), method);
+		}
+	}
+
+	@Test
 	void signingInChangesTheSessionIdSoAPlantedSessionIdIsUseless() throws Exception {
 		MockHttpSession planted = new MockHttpSession();
 		String plantedId = planted.getId();

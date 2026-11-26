@@ -291,7 +291,9 @@ built-in endpoints, so their ordinary URLs need no emulation parameter:
 
 The unassembled `src/js/react/View.js` prototype is not a built-in runtime producer. Logout,
 login-expiry, deliberately external destinations, and downloads whose targets do not consult UX/UI
-applicability remain reviewed exclusions.
+applicability remain reviewed exclusions. So does `/cockpit/*` (`CockpitServlet`): it reads and writes only
+the signed-in user's own notifications and reminders, so nothing it answers depends on the UX/UI, and
+`FacesThemeSensitiveEndpointPropagationTest` asserts that it never consults the selection.
 
 ## Security Contract
 

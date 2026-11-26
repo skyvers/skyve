@@ -559,6 +559,17 @@
 		<url-pattern>/sailrecording</url-pattern>
 	</servlet-mapping>
 
+	<!-- The cockpit panel's notifications and reminders (see docs/ai/plan_cockpit.md); comment both out to remove it -->
+	<servlet>
+		<servlet-name>CockpitServlet</servlet-name>
+		<servlet-class>org.skyve.impl.web.service.CockpitServlet</servlet-class>
+		<async-supported>true</async-supported>
+	</servlet>
+	<servlet-mapping>
+		<servlet-name>CockpitServlet</servlet-name>
+		<url-pattern>/cockpit/*</url-pattern>
+	</servlet-mapping>
+
 	<servlet>
 		<servlet-name>SmartClientGeneratorServlet</servlet-name>
 		<servlet-class>org.skyve.impl.web.service.smartclient.SmartClientGeneratorServlet</servlet-class>

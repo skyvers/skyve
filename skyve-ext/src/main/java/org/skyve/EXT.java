@@ -21,6 +21,7 @@ import org.skyve.addin.AddInManager;
 import org.skyve.bizport.BizPortSheet;
 import org.skyve.bizport.BizPortWorkbook;
 import org.skyve.cache.Caching;
+import org.skyve.cockpit.Cockpit;
 import org.skyve.content.ContentManager;
 import org.skyve.dataaccess.sql.SQLDataAccess;
 import org.skyve.dialog.Dialogs;
@@ -40,6 +41,7 @@ import org.skyve.impl.bizport.POIWorkbook;
 import org.skyve.impl.bizport.StandardGenerator;
 import org.skyve.impl.bizport.StandardLoader;
 import org.skyve.impl.cache.DefaultCaching;
+import org.skyve.impl.cockpit.CockpitStaticSingleton;
 import org.skyve.impl.content.AbstractContentManager;
 import org.skyve.impl.dataaccess.sql.SQLDataAccessImpl;
 import org.skyve.impl.dataaccess.sql.ConnectionCustomiserStaticSingleton;
@@ -198,6 +200,16 @@ public class EXT {
 	 */
 	public static @Nonnull MailService getMailService() {
 		return MailServiceStaticSingleton.getEffective();
+	}
+
+	/**
+	 * Get the cockpit service, for notifying and reminding users in the cockpit panel.
+	 *
+	 * @return The installed cockpit service; never {@code null}.
+	 * @throws IllegalStateException if no cockpit service has been installed at startup.
+	 */
+	public static @Nonnull Cockpit getCockpit() {
+		return CockpitStaticSingleton.get();
 	}
 
 	/**
@@ -462,6 +474,11 @@ public class EXT {
 	/**
 	 * Push a message to connected client user interfaces.
 	 * Stale receivers are skipped during iteration.
+	 * A message that names no users is broadcast to every connected user, except that a message with a cockpit
+	 * item ({@link PushMessage#cockpit(String)}) is refused, as a cockpit item is always for named users.
+	 *
+	 * @param message The message to push.
+	 * @throws IllegalArgumentException if the message has a cockpit item and names no users.
 	 */
 	public static void push(@Nonnull PushMessage message) {
 
@@ -469,6 +486,9 @@ public class EXT {
 
 		Set<String> userIds = message.getUserIds();
 		boolean broadcast = userIds.isEmpty();
+		if (broadcast && message.hasCockpitItem()) {
+			throw new IllegalArgumentException("A cockpit push must name its users: " + message);
+		}
 
 		for (PushMessageReceiver msgReceiver : PushMessage.RECEIVERS) {
 			// Skip receivers that have been detected as stale by the reaper or timeout logic
