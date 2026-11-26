@@ -100,8 +100,8 @@ public class CockpitInjectable implements Cockpit, Serializable {
 	 * {@inheritDoc}
 	 */
 	@Override
-	public @Nonnull Reminder saveReminder(@Nonnull Reminder reminder) {
-		return EXT.getCockpit().saveReminder(reminder);
+	public @Nonnull Reminder saveReminder(@Nonnull User owner, @Nonnull Reminder reminder) {
+		return EXT.getCockpit().saveReminder(owner, reminder);
 	}
 
 	/**
@@ -118,37 +118,5 @@ public class CockpitInjectable implements Cockpit, Serializable {
 	@Override
 	public @Nullable Reminder remindAgain(@Nonnull User user, @Nonnull String notificationId, @Nonnull Timestamp due) {
 		return EXT.getCockpit().remindAgain(user, notificationId, due);
-	}
-
-	/**
-	 * {@inheritDoc}
-	 */
-	@Override
-	public @Nonnull List<Reminder> getDueReminders() {
-		return EXT.getCockpit().getDueReminders();
-	}
-
-	/**
-	 * {@inheritDoc}
-	 */
-	@Override
-	public @Nonnull Notification fireReminder(@Nonnull Reminder reminder) {
-		return EXT.getCockpit().fireReminder(reminder);
-	}
-
-	/**
-	 * {@inheritDoc}
-	 */
-	@Override
-	public int purgeReadNotifications() {
-		return EXT.getCockpit().purgeReadNotifications();
-	}
-
-	/**
-	 * {@inheritDoc}
-	 */
-	@Override
-	public int deleteFiredReminders() {
-		return EXT.getCockpit().deleteFiredReminders();
 	}
 }

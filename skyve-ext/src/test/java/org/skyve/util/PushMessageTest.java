@@ -127,6 +127,13 @@ class PushMessageTest {
 	}
 
 	@Test
+	void testHasCockpitItemOnlyWithACockpitItem() {
+		assertFalse(new PushMessage().growl(MessageSeverity.info, "Hello").hasCockpitItem());
+		assertTrue(new PushMessage().growl(MessageSeverity.info, "Hello").cockpit("activity").hasCockpitItem());
+		assertTrue(new PushMessage().cockpit("messages", "thread-1").hasCockpitItem());
+	}
+
+	@Test
 	void testCockpitReturnsSelf() {
 		PushMessage msg = new PushMessage();
 		assertSame(msg, msg.cockpit("inbox"));

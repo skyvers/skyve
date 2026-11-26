@@ -100,13 +100,17 @@ class FacesThemeSensitiveEndpointPropagationTest {
 	/**
 	 * The cockpit servlet is a reviewed exclusion: it reads and writes only the signed-in user's own notifications and
 	 * reminders, so nothing it answers depends on the UX/UI, and it must not start to without joining the list above.
+	 * {@code CockpitServletH2Test.noCallConsultsTheUxUiSelection} checks the same by running every call.
 	 */
 	@Test
 	void theCockpitServletNeverConsultsTheUxUiSelection() throws Exception {
 		String source = Files.readString(Path.of("src/main/java/org/skyve/impl/web/service/CockpitServlet.java"));
 
 		assertTrue(source.contains("public class CockpitServlet extends HttpServlet"), source);
-		assertFalse(source.contains("UserAgent"), source);
+		// any way to the selection or the user agent it is chosen from; CockpitServletH2Test runs every call to check it
+		for (String selection : new String[] {"UserAgent", "UxUi", "getSelection", "User-Agent"}) {
+			assertFalse(source.contains(selection), selection);
+		}
 	}
 
 	@Test

@@ -38,7 +38,7 @@ public class PushMessage {
 	private static final String ITEM_ARGUMENT = "argument";
 	private static final String ITEM_WHAT = "what";
 	private static final String ITEM_THREAD = "thread";
-	/** The type of a cockpit item; {@link org.skyve.EXT#push(PushMessage)} checks for it by value. */
+	/** The type of a cockpit item. */
 	private static final String ITEM_TYPE_COCKPIT = "c";
 
 	/**
@@ -251,12 +251,25 @@ public class PushMessage {
 	 * @return	This message.
 	 */
 	public @Nonnull PushMessage cockpit(@Nonnull String what, @Nonnull String thread) {
-		Map<String, Object> item = new TreeMap<>();
-		item.put(ITEM_TYPE, ITEM_TYPE_COCKPIT);
-		item.put(ITEM_WHAT, what);
-		item.put(ITEM_THREAD, thread);
-		items.add(item);
+		cockpit(what);
+		items.get(items.size() - 1).put(ITEM_THREAD, thread);
 		return this;
+	}
+
+	/**
+	 * Tells whether this message has a cockpit item, which must be for named users.
+	 *
+	 * <p>Complexity: O(i) in the number of items.
+	 *
+	 * @return	{@code true} when {@link #cockpit(String)} or {@link #cockpit(String, String)} added an item.
+	 */
+	public boolean hasCockpitItem() {
+		for (Map<String, Object> item : items) {
+			if (ITEM_TYPE_COCKPIT.equals(item.get(ITEM_TYPE))) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	@Override

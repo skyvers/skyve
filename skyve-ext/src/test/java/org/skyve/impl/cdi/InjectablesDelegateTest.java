@@ -122,13 +122,9 @@ class InjectablesDelegateTest {
 		when(cockpit.getUnfiredReminders(user)).thenReturn(reminders);
 		when(cockpit.getReminder(user, "r1")).thenReturn(reminder);
 		when(cockpit.newReminder(user)).thenReturn(reminder);
-		when(cockpit.saveReminder(reminder)).thenReturn(reminder);
+		when(cockpit.saveReminder(user, reminder)).thenReturn(reminder);
 		when(cockpit.deleteReminder(user, "r1")).thenReturn(true);
 		when(cockpit.remindAgain(user, "n1", time)).thenReturn(reminder);
-		when(cockpit.getDueReminders()).thenReturn(reminders);
-		when(cockpit.fireReminder(reminder)).thenReturn(notification);
-		when(cockpit.purgeReadNotifications()).thenReturn(6);
-		when(cockpit.deleteFiredReminders()).thenReturn(7);
 		try {
 			CockpitStaticSingleton.set(cockpit);
 			CockpitInjectable injectable = new CockpitInjectable();
@@ -142,13 +138,9 @@ class InjectablesDelegateTest {
 			assertSame(reminders, injectable.getUnfiredReminders(user));
 			assertSame(reminder, injectable.getReminder(user, "r1"));
 			assertSame(reminder, injectable.newReminder(user));
-			assertSame(reminder, injectable.saveReminder(reminder));
+			assertSame(reminder, injectable.saveReminder(user, reminder));
 			assertTrue(injectable.deleteReminder(user, "r1"));
 			assertSame(reminder, injectable.remindAgain(user, "n1", time));
-			assertSame(reminders, injectable.getDueReminders());
-			assertSame(notification, injectable.fireReminder(reminder));
-			assertEquals(6, injectable.purgeReadNotifications());
-			assertEquals(7, injectable.deleteFiredReminders());
 		}
 		finally {
 			CockpitStaticSingleton.setDefault();

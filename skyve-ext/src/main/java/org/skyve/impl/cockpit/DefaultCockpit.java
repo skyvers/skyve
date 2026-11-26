@@ -1,6 +1,7 @@
 package org.skyve.impl.cockpit;
 
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -17,15 +18,21 @@ import org.skyve.domain.app.admin.Reminder;
 import org.skyve.domain.messages.Message;
 import org.skyve.domain.messages.ValidationException;
 import org.skyve.domain.types.Timestamp;
+import org.skyve.impl.metadata.model.document.field.LengthField;
 import org.skyve.impl.metadata.user.SuperUser;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.persistence.hibernate.AbstractHibernatePersistence;
 import org.skyve.impl.util.UtilImpl;
+import org.skyve.metadata.customer.Customer;
+import org.skyve.metadata.model.Attribute;
+import org.skyve.metadata.model.document.Document;
 import org.skyve.metadata.user.DocumentPermissionScope;
 import org.skyve.metadata.user.User;
 import org.skyve.persistence.BizQL;
 import org.skyve.persistence.Persistence;
 import org.skyve.util.PushMessage;
+import org.skyve.util.logging.SkyveLoggerFactory;
+import org.slf4j.Logger;
 
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
@@ -34,23 +41,29 @@ import jakarta.annotation.Nullable;
  * Skyve's {@link Cockpit}: notifications and reminders stored as {@code admin.Notification} and
  * {@code admin.Reminder} rows.
  *
- * <p>Every query is BizQL whose {@code where} clause names the user's id and customer (or, for the job's methods,
+ * <p>Every query is BizQL whose {@code where} clause names the user's id and customer (or, for the job's operations,
  * the customer), and runs with customer-wide document permission scopes, because no role has privileges on the
  * documents: with the user's own scopes a query would return nothing.
+ *
+ * <p>The job's operations ({@link #getDueReminders(int)}, {@link #fireReminder(Reminder)},
+ * {@link #purgeReadNotifications()} and {@link #deleteFiredReminders()}) are package-private, for
+ * {@link CockpitJob} alone, rather than part of the {@link Cockpit} interface that applications see.
  *
  * <p>Thread-safe: holds no state.
  */
 public class DefaultCockpit implements Cockpit {
-	/** The longest notification title, as {@code admin.Notification.title} holds. */
-	private static final int TITLE_LENGTH = 200;
-	/** The longest notification or reminder text, as {@code admin.Notification.text} and {@code admin.Reminder.text} hold. */
-	private static final int TEXT_LENGTH = 500;
-	/** The longest sender name, as {@code admin.Notification.fromName} holds. */
-	private static final int FROM_NAME_LENGTH = 200;
-	/** The longest module or document name, as the link and about name fields hold. */
-	private static final int NAME_LENGTH = 128;
-	/** The longest bizKey, as {@code admin.Reminder.aboutBizKey} holds. */
-	private static final int BIZ_KEY_LENGTH = 1024;
+	private static final Logger LOGGER = SkyveLoggerFactory.getLogger(DefaultCockpit.class);
+
+	// The text attributes shortened to the lengths their documents declare
+	private static final String TITLE = "title";
+	private static final String TEXT = "text";
+	private static final String FROM_NAME = "fromName";
+	private static final String LINK_MODULE_NAME = "linkModuleName";
+	private static final String LINK_DOCUMENT_NAME = "linkDocumentName";
+	private static final String ABOUT_MODULE_NAME = "aboutModuleName";
+	private static final String ABOUT_DOCUMENT_NAME = "aboutDocumentName";
+	private static final String ABOUT_BIZ_KEY = "aboutBizKey";
+
 	/** Ends text that was shortened to fit. */
 	private static final String ELLIPSIS = "…";
 
@@ -76,6 +89,8 @@ public class DefaultCockpit implements Cockpit {
 	private static final String MARK_ALL_READ = "update " + NOTIFICATIONS + " set bean.readTime = :" + NOW + RECIPIENT_IS_USER + " and bean.readTime is null";
 	private static final String SELECT_REMINDERS = SELECT + REMINDERS + OWNER_IS_USER;
 	private static final String UNFIRED_DUE_FIRST = " and bean.firedTime is null order by bean.dueTime, bean.bizId";
+	private static final String COUNT_OTHER_UNFIRED = "select count(bean) from " + REMINDERS + OWNER_IS_USER +
+															" and bean.firedTime is null and bean.bizId <> :" + BIZ_ID;
 	private static final String SELECT_DUE_REMINDERS = SELECT + REMINDERS + WHERE_CUSTOMER +
 															" and bean.firedTime is null and bean.dueTime <= :" + NOW +
 															" order by bean.dueTime, bean.bizId";
@@ -180,7 +195,10 @@ public class DefaultCockpit implements Cockpit {
 	 * {@inheritDoc}
 	 */
 	@Override
-	public @Nonnull Reminder saveReminder(@Nonnull Reminder reminder) {
+	public @Nonnull Reminder saveReminder(@Nonnull User owner, @Nonnull Reminder reminder) {
+		if ((! owner.getId().equals(reminder.getOwnerUserId())) || (! Objects.equals(owner.getCustomerName(), reminder.getBizCustomer()))) {
+			throw new IllegalArgumentException("The reminder is not this user's");
+		}
 		return elevated(p -> shortenAndSave(p, reminder));
 	}
 
@@ -233,21 +251,32 @@ public class DefaultCockpit implements Cockpit {
 	}
 
 	/**
-	 * {@inheritDoc}
+	 * Returns the reminders of the customer of the persistence's user that are due (at or before now) and have not
+	 * fired, due first, for {@link CockpitJob}, which runs as each customer's super user.
+	 *
+	 * @param maxResults	The most reminders to return, so that one run's work is bounded.
+	 * @return	A new mutable list; never {@code null}.
 	 */
-	@Override
-	public @Nonnull List<Reminder> getDueReminders() {
+	static @Nonnull List<Reminder> getDueReminders(int maxResults) {
 		return elevated(p -> p.newBizQL(SELECT_DUE_REMINDERS)
 								.putParameter(CUSTOMER, p.getUser().getCustomerName())
 								.putParameter(NOW, new Timestamp())
+								.setMaxResults(maxResults)
 								.beanResults());
 	}
 
 	/**
-	 * {@inheritDoc}
+	 * Fires a reminder, for {@link CockpitJob}: creates its {@link Kind#reminder} notification and sets its fired time.
+	 *
+	 * <p>The notification is for the reminder's owner, with the owner's {@code bizUserId} and
+	 * {@code bizDataGroupId}. Its title is the reminder's text, its text the bizKey of the record the reminder is
+	 * about, its link that record, and its created time the reminder's due time. The caller commits and then pushes
+	 * {@link #ACTIVITY} to the owner.
+	 *
+	 * @param reminder	The reminder to fire, from {@link #getDueReminders(int)}.
+	 * @return	The saved notification.
 	 */
-	@Override
-	public @Nonnull Notification fireReminder(@Nonnull Reminder reminder) {
+	static @Nonnull Notification fireReminder(@Nonnull Reminder reminder) {
 		return elevated(p -> {
 			// The notification is the owner's: take their id and data group from the reminder
 			Notification notification = Notification.newInstance(p.getUser());
@@ -273,18 +302,22 @@ public class DefaultCockpit implements Cockpit {
 	}
 
 	/**
-	 * {@inheritDoc}
+	 * Deletes the notifications of the customer of the persistence's user that were read more than
+	 * {@code cockpit.notificationRetentionDays} ago, for {@link CockpitJob}. Unread notifications are kept, however old.
+	 *
+	 * @return	The number of notifications deleted.
 	 */
-	@Override
-	public int purgeReadNotifications() {
+	static int purgeReadNotifications() {
 		return deleteBefore(PURGE_READ_NOTIFICATIONS);
 	}
 
 	/**
-	 * {@inheritDoc}
+	 * Deletes the reminders of the customer of the persistence's user that fired more than
+	 * {@code cockpit.notificationRetentionDays} ago, for {@link CockpitJob}. Their notifications do not need them.
+	 *
+	 * @return	The number of reminders deleted.
 	 */
-	@Override
-	public int deleteFiredReminders() {
+	static int deleteFiredReminders() {
 		return deleteBefore(DELETE_FIRED_REMINDERS);
 	}
 
@@ -365,34 +398,73 @@ public class DefaultCockpit implements Cockpit {
 	}
 
 	/**
-	 * Shortens a notification's text fields to fit and saves it.
+	 * Shortens a notification's text fields to the lengths its document declares and saves it.
 	 *
 	 * @param p	The persistence.
 	 * @param notification	The notification.
 	 * @return	The saved notification.
 	 */
 	private static @Nonnull Notification shortenAndSave(@Nonnull Persistence p, @Nonnull Notification notification) {
-		notification.setTitle(shorten(notification.getTitle(), TITLE_LENGTH));
-		notification.setText(shorten(notification.getText(), TEXT_LENGTH));
-		notification.setFromName(shorten(notification.getFromName(), FROM_NAME_LENGTH));
-		notification.setLinkModuleName(shorten(notification.getLinkModuleName(), NAME_LENGTH));
-		notification.setLinkDocumentName(shorten(notification.getLinkDocumentName(), NAME_LENGTH));
+		Document document = document(p, notification);
+		notification.setTitle(shorten(notification.getTitle(), length(document, TITLE)));
+		notification.setText(shorten(notification.getText(), length(document, TEXT)));
+		notification.setFromName(shorten(notification.getFromName(), length(document, FROM_NAME)));
+		notification.setLinkModuleName(shorten(notification.getLinkModuleName(), length(document, LINK_MODULE_NAME)));
+		notification.setLinkDocumentName(shorten(notification.getLinkDocumentName(), length(document, LINK_DOCUMENT_NAME)));
 		return p.save(notification);
 	}
 
 	/**
-	 * Shortens a reminder's text fields to fit and saves it.
+	 * Shortens a reminder's text fields to the lengths its document declares and saves it, refusing a reminder that
+	 * has not fired when its owner has {@link Cockpit#MAX_UNFIRED_REMINDERS} others that have not.
 	 *
 	 * @param p	The persistence.
 	 * @param reminder	The reminder.
 	 * @return	The saved reminder.
+	 * @throws ValidationException	when the owner has too many reminders that have not fired.
 	 */
 	private static @Nonnull Reminder shortenAndSave(@Nonnull Persistence p, @Nonnull Reminder reminder) {
-		reminder.setText(shorten(reminder.getText(), TEXT_LENGTH));
-		reminder.setAboutModuleName(shorten(reminder.getAboutModuleName(), NAME_LENGTH));
-		reminder.setAboutDocumentName(shorten(reminder.getAboutDocumentName(), NAME_LENGTH));
-		reminder.setAboutBizKey(shorten(reminder.getAboutBizKey(), BIZ_KEY_LENGTH));
+		if (reminder.getFiredTime() == null) {
+			Number others = p.newBizQL(COUNT_OTHER_UNFIRED)
+								.putParameter(USER_ID, reminder.getOwnerUserId())
+								.putParameter(CUSTOMER, reminder.getBizCustomer())
+								.putParameter(BIZ_ID, reminder.getBizId())
+								.scalarResult(Number.class);
+			if ((others != null) && (others.longValue() >= MAX_UNFIRED_REMINDERS)) {
+				throw new ValidationException(new Message("You have " + MAX_UNFIRED_REMINDERS +
+															" reminders already. Delete one before adding another."));
+			}
+		}
+		Document document = document(p, reminder);
+		reminder.setText(shorten(reminder.getText(), length(document, TEXT)));
+		reminder.setAboutModuleName(shorten(reminder.getAboutModuleName(), length(document, ABOUT_MODULE_NAME)));
+		reminder.setAboutDocumentName(shorten(reminder.getAboutDocumentName(), length(document, ABOUT_DOCUMENT_NAME)));
+		reminder.setAboutBizKey(shorten(reminder.getAboutBizKey(), length(document, ABOUT_BIZ_KEY)));
 		return p.save(reminder);
+	}
+
+	/**
+	 * Returns a bean's document, as the customer of the persistence's user has it.
+	 *
+	 * @param p	The persistence.
+	 * @param bean	The bean.
+	 * @return	The document.
+	 */
+	private static @Nonnull Document document(@Nonnull Persistence p, @Nonnull Bean bean) {
+		Customer customer = p.getUser().getCustomer();
+		return customer.getModule(bean.getBizModule()).getDocument(customer, bean.getBizDocument());
+	}
+
+	/**
+	 * Returns the length a document declares for a text attribute.
+	 *
+	 * @param document	The document.
+	 * @param attributeName	The attribute.
+	 * @return	Its length, or {@link Integer#MAX_VALUE} when it declares none.
+	 */
+	private static int length(@Nonnull Document document, @Nonnull String attributeName) {
+		Attribute attribute = document.getAttribute(attributeName);
+		return (attribute instanceof LengthField field) ? field.getLength() : Integer.MAX_VALUE;
 	}
 
 	/**
@@ -411,12 +483,21 @@ public class DefaultCockpit implements Cockpit {
 	 * then pushes {@link Cockpit#ACTIVITY} to that user.
 	 *
 	 * <p>The new persistence is not bound to the thread, and closing it leaves the caller's thread-bound persistence
-	 * in place. The push is made only once the commit has worked; a failure is rolled back and thrown.
+	 * in place. A failure of the save is rolled back and thrown, and nothing is pushed; saves flush, so a database
+	 * error surfaces there. A failure inside the commit itself is only logged by Skyve's persistence, and the push
+	 * still goes. A failure to roll back or close is logged, so that it does not hide the first failure.
 	 *
 	 * @param user	The user the notification or reminder is for.
 	 * @param save	Saves the notification or reminder with the persistence it is given.
+	 * @throws IllegalStateException	when the calling thread's persistence has no user, which saving needs.
 	 */
+	@SuppressWarnings({"null", "java:S2589"}) // getUser() is annotated non-null, but a persistence made for a thread with no Skyve user has none
 	private static void saveOnItsOwn(@Nonnull User user, @Nonnull Consumer<Persistence> save) {
+		// saving validates as the thread's user, so say so rather than fail inside the validation
+		if ((! AbstractPersistence.isPresent()) || (AbstractPersistence.get().getUser() == null)) {
+			throw new IllegalStateException("The cockpit needs the calling thread's persistence to have a user, " +
+												"as it has in a Skyve request, job or background task");
+		}
 		AbstractHibernatePersistence p = null;
 		try {
 			p = (AbstractHibernatePersistence) AbstractPersistence.newInstance();
@@ -426,17 +507,45 @@ public class DefaultCockpit implements Cockpit {
 			p.commit(false);
 		}
 		catch (RuntimeException e) {
-			if (p != null) {
-				p.rollback();
-			}
+			rollbackQuietly(p);
 			throw e;
 		}
 		finally {
-			if (p != null) {
-				p.close();
-			}
+			closeQuietly(p);
 		}
 		EXT.push(new PushMessage().cockpit(ACTIVITY).user(user));
+	}
+
+	/**
+	 * Rolls back a persistence, logging rather than throwing a failure.
+	 *
+	 * @param p	The persistence, or {@code null} when it was never made.
+	 */
+	private static void rollbackQuietly(@Nullable AbstractHibernatePersistence p) {
+		if (p != null) {
+			try {
+				p.rollback();
+			}
+			catch (Exception e) {
+				LOGGER.error("Failed to roll back the cockpit's transaction", e);
+			}
+		}
+	}
+
+	/**
+	 * Closes a persistence, logging rather than throwing a failure.
+	 *
+	 * @param p	The persistence, or {@code null} when it was never made.
+	 */
+	private static void closeQuietly(@Nullable AbstractHibernatePersistence p) {
+		if (p != null) {
+			try {
+				p.close();
+			}
+			catch (Exception e) {
+				LOGGER.error("Failed to close the cockpit's persistence", e);
+			}
+		}
 	}
 
 	/**
@@ -507,6 +616,9 @@ public class DefaultCockpit implements Cockpit {
 				notification.setCreatedTime(new Timestamp());
 				saveOnItsOwn(recipient, p -> shortenAndSave(p, notification));
 			}
+			else {
+				LOGGER.debug("Cockpit notification not sent: user {} cannot use the cockpit", recipient.getId());
+			}
 		}
 	}
 
@@ -564,6 +676,9 @@ public class DefaultCockpit implements Cockpit {
 		public void save() {
 			if (owner.canUseCockpit()) {
 				saveOnItsOwn(owner, p -> shortenAndSave(p, reminder));
+			}
+			else {
+				LOGGER.debug("Cockpit reminder not saved: user {} cannot use the cockpit", owner.getId());
 			}
 		}
 	}

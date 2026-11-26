@@ -6,11 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.times;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
 
+import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -55,7 +52,7 @@ import util.AbstractH2TestTruncate;
  * reminders and purges old notifications and fired reminders. Rows' times are written directly rather than through a
  * clock seam.
  */
-@SuppressWarnings({ "static-method", "java:S5960" }) // assertions are test-only
+@SuppressWarnings("java:S5960") // assertions are test-only
 class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 	private static final String COCKPIT_ROLE = "admin.BasicUser";
 	private static final String NOTIFICATIONS = "{admin.Notification} as bean";
@@ -305,22 +302,123 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 	}
 
 	@Test
-	void aFailureInOneCustomerIsRolledBackAndTheJobCarriesOnWithTheNext() {
-		List<String> customers = CockpitJob.getCockpitCustomerNames();
-		assertTrue(customers.size() > 1, customers.toString());
-		Cockpit failing = mock(Cockpit.class);
-		when(failing.getDueReminders()).thenThrow(new IllegalStateException("first customer fails")).thenReturn(List.of());
-		CockpitStaticSingleton.set(failing);
+	void aReminderThatFailsToFireIsSkippedAndTheOthersAndThePurgeStillRun() {
+		UtilImpl.COCKPIT_NOTIFICATION_RETENTION_DAYS = 30;
+		User owner = cockpitUser("alice", null);
+		Receiver receiver = receiver(owner);
+		Reminder failing = commit(reminder(owner, "Fails", minutesAgo(2), null));
+		Reminder fine = commit(reminder(owner, "Fires", minutesAgo(1), null));
+		Notification readLongAgo = commit(notification(owner, "read 31 days ago", daysAgo(40), daysAgo(31)));
+		// a reminder with no text cannot make a notification, which needs a title
+		Persistence p = CORE.getPersistence();
+		p.newSQL("update ADM_Reminder set text = null where bizId = :bizId").putParameter("bizId", failing.getBizId(), false).execute();
+		p.commit(false);
+		p.begin();
+
+		new CockpitJob().execute(null);
+
+		p = reopen();
+		assertNull(Objects.requireNonNull(p.<Reminder>retrieve(AppConstants.ADMIN_MODULE_NAME, AppConstants.REMINDER_DOCUMENT_NAME, failing.getBizId())).getFiredTime());
+		assertNotNull(Objects.requireNonNull(p.<Reminder>retrieve(AppConstants.ADMIN_MODULE_NAME, AppConstants.REMINDER_DOCUMENT_NAME, fine.getBizId())).getFiredTime());
+		assertEquals("Fires", onlyNotificationOf(owner).getTitle());
+		assertEquals(1, receiver.messages.size(), "only the reminder that fired pushed");
+		assertNull(p.retrieve(AppConstants.ADMIN_MODULE_NAME, AppConstants.NOTIFICATION_DOCUMENT_NAME, readLongAgo.getBizId()), "the purge still ran");
+	}
+
+	@Test
+	void oneRunFiresAtMostItsCapOfRemindersAndTheNextRunTheRest() {
+		User owner = cockpitUser("alice", null);
+		Persistence p = CORE.getPersistence();
+		Timestamp due = minutesAgo(1);
+		for (int i = 0; i <= CockpitJob.MAX_REMINDERS_PER_RUN; i++) {
+			p.save(reminder(owner, "Reminder " + i, due, null));
+		}
+		p.commit(false);
+		p.evictAllCached();
+		p.begin();
+
+		new CockpitJob().execute(null);
+		assertEquals(1L, unfired(reopen(), owner), "one more than the cap waits for the next run");
+
+		new CockpitJob().execute(null);
+		p = reopen();
+		assertEquals(0L, unfired(p, owner));
+		assertEquals(CockpitJob.MAX_REMINDERS_PER_RUN + 1L, count(p, NOTIFICATIONS, owner));
+	}
+
+	@Test
+	void aUserCanHaveOnlySoManyRemindersThatHaveNotFired() {
+		User owner = cockpitUser("alice", null);
+		Persistence p = CORE.getPersistence();
+		Timestamp due = minutesAgo(-60);
+		for (int i = 0; i < Cockpit.MAX_UNFIRED_REMINDERS; i++) {
+			p.save(reminder(owner, "Reminder " + i, due, null));
+		}
+		// a fired reminder does not count
+		p.save(reminder(owner, "Fired", minutesAgo(10), minutesAgo(9)));
+		p.commit(false);
+		p.evictAllCached();
+		p.begin();
+		var builder = EXT.getCockpit().remind(owner).at(due).text("One too many");
+
+		ValidationException e = assertThrows(ValidationException.class, builder::save);
+
+		assertEquals("You have 200 reminders already. Delete one before adding another.", e.getMessages().get(0).getText());
+		assertEquals(Cockpit.MAX_UNFIRED_REMINDERS, unfired(CORE.getPersistence(), owner));
+	}
+
+	@Test
+	void savingAnotherUsersReminderIsRefused() {
+		User alice = cockpitUser("alice", null);
+		User bob = cockpitUser("bob", null);
+		Reminder bobs = reminder(bob, "Bob's", minutesAgo(-60), null);
+		Cockpit cockpit = EXT.getCockpit();
+
+		assertThrows(IllegalArgumentException.class, () -> cockpit.saveReminder(alice, bobs));
+		assertEquals(0L, count(CORE.getPersistence(), REMINDERS, bob));
+	}
+
+	@Test
+	void fromIsTheUsersNameWhenTheyHaveNoContactName() {
+		User recipient = cockpitUser("alice", null);
+		UserImpl sender = cockpitUser("bob", null);
+		sender.setContactName(null);
+
+		EXT.getCockpit().notify(recipient).title("From a user with no contact").from(sender).send();
+
+		assertEquals("bob", onlyNotificationOf(recipient).getFromName());
+	}
+
+	@Test
+	void sendingOrSavingWithoutAPersistenceUserFailsClearly() throws Exception {
+		User recipient = cockpitUser("alice", null);
+		AbstractPersistence caller = AbstractPersistence.get();
+		var notify = EXT.getCockpit().notify(recipient).title("No user");
+		var remind = EXT.getCockpit().remind(recipient).at(new Timestamp()).text("No user");
+		Field threadLocal = AbstractPersistence.class.getDeclaredField("threadLocalPersistence");
+		threadLocal.setAccessible(true);
+		AbstractHibernatePersistence noUser = (AbstractHibernatePersistence) AbstractPersistence.newInstance();
 		try {
-			new CockpitJob().execute(null);
+			// no persistence on the thread
+			((ThreadLocal<?>) threadLocal.get(null)).remove();
+			assertThrows(IllegalStateException.class, notify::send);
+			// a persistence on the thread, with no user
+			noUser.setForThread();
+			assertThrows(IllegalStateException.class, remind::save);
 		}
 		finally {
-			CockpitStaticSingleton.setDefault();
+			caller.setForThread();
+			noUser.close();
 		}
+		assertEquals(0L, count(caller, NOTIFICATIONS, recipient));
+		assertEquals(0L, count(caller, REMINDERS, recipient));
+	}
 
-		verify(failing, times(customers.size())).getDueReminders();
-		verify(failing, times(customers.size() - 1)).purgeReadNotifications();
-		verify(failing, times(customers.size() - 1)).deleteFiredReminders();
+	private static long unfired(Persistence p, User owner) {
+		Number result = p.newBizQL("select count(bean) from " + REMINDERS + " where bean.ownerUserId = :userId and bean.firedTime is null")
+							.putParameter("userId", owner.getId())
+							.scalarResult(Number.class);
+		return (result == null) ? 0L : result.longValue();
 	}
 
 	/**

@@ -20,15 +20,16 @@ import jakarta.annotation.Nullable;
  * Every other method runs in the calling thread's persistence and transaction ({@link org.skyve.CORE#getPersistence()}):
  * the caller commits, and pushes {@link #ACTIVITY} to the user after its commit. Those methods read and write the
  * cockpit's documents with customer-wide document permission scopes, because no role has privileges on them, and
- * restrict every read and write to the given user's id and customer (or, for the job's methods, to the customer of
- * the persistence's user).
+ * restrict every read and write to the given user's id and customer. The cockpit's job (firing reminders and purging)
+ * is not part of this interface.
  *
  * <p>Notifications and reminders are written only for users who can use the cockpit
  * ({@link User#canUseCockpit()}); for any other user {@link NotificationBuilder#send()} and
  * {@link ReminderBuilder#save()} do nothing, as nobody could ever see what they wrote.
  *
- * <p>Text longer than a field holds is shortened to fit, ending in an ellipsis, rather than refused: a title to 200
- * characters, a notification's text, a reminder's text and a sender's name as their documents allow.
+ * <p>Text longer than a field holds is shortened to fit, ending in an ellipsis, rather than refused, to the lengths
+ * the {@code admin.Notification} and {@code admin.Reminder} documents declare (a title 200 characters, a text 500).
+ * A user has at most {@value #MAX_UNFIRED_REMINDERS} reminders that have not fired; saving another is refused.
  *
  * <p>Thread-safe: implementations hold no mutable state.
  */
@@ -38,6 +39,12 @@ public interface Cockpit {
 	 * notifications or reminders change. The panel fetches the counts when it arrives.
 	 */
 	public static final String ACTIVITY = "activity";
+
+	/**
+	 * The most reminders that have not fired that one user can have; saving another throws a
+	 * {@link ValidationException}.
+	 */
+	public static final int MAX_UNFIRED_REMINDERS = 200;
 
 	/**
 	 * Starts a notification for a user, to be sent with {@link NotificationBuilder#send()}.
@@ -119,7 +126,7 @@ public interface Cockpit {
 	@Nullable Reminder getReminder(@Nonnull User owner, @Nonnull String reminderId);
 
 	/**
-	 * Creates a new, unsaved reminder for a user, with its owner set; save it with {@link #saveReminder(Reminder)}.
+	 * Creates a new, unsaved reminder for a user, with its owner set; save it with {@link #saveReminder(User, Reminder)}.
 	 *
 	 * @param owner	The user to remind; the reminder takes this user's {@code bizUserId}, {@code bizDataGroupId}
 	 * 				and customer.
@@ -128,14 +135,17 @@ public interface Cockpit {
 	@Nonnull Reminder newReminder(@Nonnull User owner);
 
 	/**
-	 * Saves a reminder that came from {@link #newReminder(User)} or {@link #getReminder(User, String)}, shortening its
-	 * text to fit.
+	 * Saves one of the user's reminders, from {@link #newReminder(User)} or {@link #getReminder(User, String)},
+	 * shortening its text to fit.
 	 *
+	 * @param owner	The user the reminder must be for.
 	 * @param reminder	The reminder to save.
 	 * @return	The saved reminder, which may be another instance.
-	 * @throws ValidationException	when the reminder has no due time or text.
+	 * @throws IllegalArgumentException	when the reminder is not the owner's (another user's or another customer's).
+	 * @throws ValidationException	when the reminder has no due time or text, or it has not fired and the owner has
+	 * 									{@value #MAX_UNFIRED_REMINDERS} other reminders that have not fired.
 	 */
-	@Nonnull Reminder saveReminder(@Nonnull Reminder reminder);
+	@Nonnull Reminder saveReminder(@Nonnull User owner, @Nonnull Reminder reminder);
 
 	/**
 	 * Deletes one of the user's reminders.
@@ -158,49 +168,14 @@ public interface Cockpit {
 	 * @param notificationId	The notification's bizId.
 	 * @param due	When the new reminder is due; it must be in the future.
 	 * @return	The new, saved reminder, or {@code null} when there is no such notification for this user.
-	 * @throws ValidationException	when the notification is not a reminder's or {@code due} is not in the future.
+	 * @throws ValidationException	when the notification is not a reminder's, {@code due} is not in the future, or
+	 * 									the user has {@value #MAX_UNFIRED_REMINDERS} reminders that have not fired.
 	 */
 	@Nullable Reminder remindAgain(@Nonnull User user, @Nonnull String notificationId, @Nonnull Timestamp due);
 
 	/**
-	 * Returns the reminders of the customer of the persistence's user that are due (at or before now) and have not
-	 * fired, due first. Used by the cockpit's job, which runs as each customer's super user.
-	 *
-	 * @return	A new mutable list; never {@code null}.
-	 */
-	@Nonnull List<Reminder> getDueReminders();
-
-	/**
-	 * Fires a reminder: creates its {@link Notification.Kind#reminder} notification and sets its fired time.
-	 *
-	 * <p>The notification is for the reminder's owner, with the owner's {@code bizUserId} and
-	 * {@code bizDataGroupId}. Its title is the reminder's text, its text the bizKey of the record the reminder is
-	 * about, its link that record, and its created time the reminder's due time. The caller commits and then pushes
-	 * {@link #ACTIVITY} to the owner.
-	 *
-	 * @param reminder	The reminder to fire, from {@link #getDueReminders()}.
-	 * @return	The saved notification.
-	 */
-	@Nonnull Notification fireReminder(@Nonnull Reminder reminder);
-
-	/**
-	 * Deletes the notifications of the customer of the persistence's user that were read more than
-	 * {@code cockpit.notificationRetentionDays} ago. Unread notifications are kept, however old.
-	 *
-	 * @return	The number of notifications deleted.
-	 */
-	int purgeReadNotifications();
-
-	/**
-	 * Deletes the reminders of the customer of the persistence's user that fired more than
-	 * {@code cockpit.notificationRetentionDays} ago. Their notifications do not need them.
-	 *
-	 * @return	The number of reminders deleted.
-	 */
-	int deleteFiredReminders();
-
-	/**
-	 * Builds and sends one notification; from {@link Cockpit#notify(User)}. Not thread-safe.
+	 * Builds and sends one notification; from {@link Cockpit#notify(User)}. Single use: call {@link #send()} once.
+	 * Not thread-safe.
 	 */
 	public static interface NotificationBuilder {
 		/**
@@ -245,17 +220,24 @@ public interface Cockpit {
 		 * persistence stays bound to the thread and usable. The separate transaction cannot see the caller's
 		 * uncommitted rows, which is why a link is stored as names and an id, not a foreign key.
 		 *
-		 * <p>Precondition: the calling thread's persistence has a user, as it has in any Skyve request, job or
-		 * background task; saving validates the notification as that user's customer.
+		 * <p>Precondition: the calling thread's persistence has a user in the recipient's customer, as it has in any
+		 * Skyve request, job or background task: saving validates the notification against that user's customer's
+		 * metadata.
 		 *
+		 * <p>Cost: a second database connection and transaction for each call, so do not call it in a long loop.
+		 *
+		 * @throws IllegalStateException	when the calling thread's persistence has no user.
 		 * @throws ValidationException	when the notification has no title.
-		 * @throws RuntimeException	when it cannot be written; nothing is pushed.
+		 * @throws RuntimeException	when the save fails; saves flush, so a database error surfaces here, before the
+		 * 							commit, and nothing is pushed. A failure inside the commit itself is only logged by
+		 * 							Skyve's persistence, and the push still goes.
 		 */
 		void send();
 	}
 
 	/**
-	 * Builds and saves one reminder; from {@link Cockpit#remind(User)}. Not thread-safe.
+	 * Builds and saves one reminder; from {@link Cockpit#remind(User)}. Single use: call {@link #save()} once.
+	 * Not thread-safe.
 	 */
 	public static interface ReminderBuilder {
 		/**
@@ -289,11 +271,18 @@ public interface Cockpit {
 		 * <p>The reminder is saved when this method returns: it is not undone if the caller's transaction later rolls
 		 * back. The caller's own persistence stays bound to the thread and usable.
 		 *
-		 * <p>Precondition: the calling thread's persistence has a user, as it has in any Skyve request, job or
-		 * background task; saving validates the reminder as that user's customer.
+		 * <p>Precondition: the calling thread's persistence has a user in the owner's customer, as it has in any
+		 * Skyve request, job or background task: saving validates the reminder against that user's customer's
+		 * metadata.
 		 *
-		 * @throws ValidationException	when the reminder has no due time or text.
-		 * @throws RuntimeException	when it cannot be written; nothing is pushed.
+		 * <p>Cost: a second database connection and transaction for each call, so do not call it in a long loop.
+		 *
+		 * @throws IllegalStateException	when the calling thread's persistence has no user.
+		 * @throws ValidationException	when the reminder has no due time or text, or the owner has
+		 * 									{@value Cockpit#MAX_UNFIRED_REMINDERS} reminders that have not fired.
+		 * @throws RuntimeException	when the save fails; saves flush, so a database error surfaces here, before the
+		 * 							commit, and nothing is pushed. A failure inside the commit itself is only logged by
+		 * 							Skyve's persistence, and the push still goes.
 		 */
 		void save();
 	}

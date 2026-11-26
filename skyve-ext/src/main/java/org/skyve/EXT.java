@@ -7,7 +7,6 @@ import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.util.List;
-import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
 
@@ -487,13 +486,8 @@ public class EXT {
 
 		Set<String> userIds = message.getUserIds();
 		boolean broadcast = userIds.isEmpty();
-		if (broadcast) {
-			for (Map<String, Object> item : message.getItems()) {
-				// the type of a cockpit item; see PushMessage.cockpit()
-				if ("c".equals(item.get("type"))) {
-					throw new IllegalArgumentException("A cockpit push must name its users: " + message);
-				}
-			}
+		if (broadcast && message.hasCockpitItem()) {
+			throw new IllegalArgumentException("A cockpit push must name its users: " + message);
 		}
 
 		for (PushMessageReceiver msgReceiver : PushMessage.RECEIVERS) {

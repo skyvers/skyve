@@ -24,20 +24,27 @@ import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
 
 /**
- * The cockpit's job, which {@link org.skyve.impl.job.QuartzJobScheduler} runs every minute when any customer has
- * cockpit roles.
+ * The cockpit's job, which {@link org.skyve.impl.job.QuartzJobScheduler} runs every minute, but only on an instance
+ * that schedules jobs ({@code jobScheduler} is true, so that one node of a cluster fires each reminder) and only when
+ * some customer has cockpit roles. The customers are read at startup, so a customer given cockpit roles later needs a
+ * restart.
  *
- * <p>For each customer with cockpit roles, as that customer's super user, it fires the reminders that are due (each
- * in a transaction of its own, pushing {@link Cockpit#ACTIVITY} to the reminder's owner after its commit), then
- * deletes the notifications read, and the reminders fired, more than {@code cockpit.notificationRetentionDays} ago.
- * A failure for one customer is logged and rolled back, and the job carries on with the next; what it did not do is
- * done on the next run.
+ * <p>For each customer with cockpit roles, as that customer's super user, it fires at most
+ * {@value #MAX_REMINDERS_PER_RUN} of the reminders that are due, the earliest first, each in a transaction of its own
+ * that pushes {@link Cockpit#ACTIVITY} to the reminder's owner after its commit; the rest wait for the next run, so
+ * one customer's backlog cannot hold back the others. A reminder that fails to fire is rolled back, logged by its id
+ * and skipped. Then, in a transaction of its own, it deletes the notifications read, and the reminders fired, more
+ * than {@code cockpit.notificationRetentionDays} ago, whatever happened to the reminders. Anything else that fails,
+ * such as the database itself, ends the run, and the next run starts again.
  *
  * <p>Runs are never concurrent, so a reminder is not fired twice by overlapping runs.
  */
 @DisallowConcurrentExecution
 public class CockpitJob implements Job {
 	private static final Logger LOGGER = SkyveLoggerFactory.getLogger(CockpitJob.class);
+
+	/** The most reminders one run fires for one customer; the rest wait for the next run. */
+	static final int MAX_REMINDERS_PER_RUN = 1000;
 
 	/** The name and id of the super user the job runs as in each customer. */
 	private static final String JOB_USER_NAME = "cockpitJob";
@@ -50,23 +57,18 @@ public class CockpitJob implements Job {
 	@Override
 	public void execute(@Nullable JobExecutionContext context) {
 		for (String customerName : getCockpitCustomerNames()) {
-			try {
-				execute(customerName);
-			}
-			catch (Exception e) {
-				LOGGER.error("The cockpit job failed for customer {}", customerName, e);
-			}
+			execute(customerName);
 		}
 	}
 
 	/**
 	 * Fires due reminders and purges old notifications and reminders in one customer, with the thread's persistence,
-	 * which is closed and removed from the thread at the end.
+	 * which is closed and removed from the thread at the end. Each reminder and the purge commit on their own, so a
+	 * failure of one costs only that one.
 	 *
 	 * @param customerName	The customer.
 	 */
 	private static void execute(@Nonnull String customerName) {
-		Cockpit cockpit = EXT.getCockpit();
 		AbstractPersistence persistence = AbstractPersistence.get();
 		try {
 			SuperUser user = new SuperUser();
@@ -77,29 +79,49 @@ public class CockpitJob implements Job {
 			persistence.begin();
 
 			int fired = 0;
-			for (Reminder reminder : cockpit.getDueReminders()) {
+			for (Reminder reminder : DefaultCockpit.getDueReminders(MAX_REMINDERS_PER_RUN)) {
 				String ownerUserId = reminder.getOwnerUserId();
-				cockpit.fireReminder(reminder);
-				persistence.commit(false);
-				if (ownerUserId != null) {
-					EXT.push(new PushMessage().cockpit(Cockpit.ACTIVITY).user(ownerUserId));
+				if (commitOnItsOwn(persistence, () -> DefaultCockpit.fireReminder(reminder), "fire reminder " + reminder.getBizId())) {
+					fired++;
+					if (ownerUserId != null) {
+						EXT.push(new PushMessage().cockpit(Cockpit.ACTIVITY).user(ownerUserId));
+					}
 				}
-				persistence.begin();
-				fired++;
 			}
-
-			int purged = cockpit.purgeReadNotifications();
-			int deleted = cockpit.deleteFiredReminders();
-			persistence.commit(false);
-			LOGGER.debug("Cockpit job for customer {}: fired {} reminders, purged {} notifications, deleted {} fired reminders",
-							customerName, Integer.valueOf(fired), Integer.valueOf(purged), Integer.valueOf(deleted));
-		}
-		catch (RuntimeException e) {
-			persistence.rollback();
-			throw e;
+			commitOnItsOwn(persistence,
+							() -> {
+								DefaultCockpit.purgeReadNotifications();
+								DefaultCockpit.deleteFiredReminders();
+							},
+							"purge old notifications and reminders");
+			LOGGER.debug("Cockpit job for customer {}: fired {} reminders", customerName, Integer.valueOf(fired));
 		}
 		finally {
 			persistence.commit(true);
+		}
+	}
+
+	/**
+	 * Does some work and commits it, or rolls it back and logs the failure; either way a new transaction is begun.
+	 *
+	 * @param persistence	The thread's persistence.
+	 * @param work	The work.
+	 * @param what	What the work is, for the log; no personal data.
+	 * @return	Whether the work was committed.
+	 */
+	private static boolean commitOnItsOwn(@Nonnull AbstractPersistence persistence, @Nonnull Runnable work, @Nonnull String what) {
+		try {
+			work.run();
+			persistence.commit(false);
+			return true;
+		}
+		catch (RuntimeException e) {
+			persistence.rollback();
+			LOGGER.error("The cockpit job could not {}", what, e);
+			return false;
+		}
+		finally {
+			persistence.begin();
 		}
 	}
 

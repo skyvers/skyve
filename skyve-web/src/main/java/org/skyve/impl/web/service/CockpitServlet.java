@@ -7,11 +7,12 @@ import java.nio.charset.StandardCharsets;
 import java.security.Principal;
 import java.time.Instant;
 import java.time.OffsetDateTime;
-import java.time.format.DateTimeParseException;
+import java.time.DateTimeException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 import org.skyve.EXT;
 import org.skyve.cockpit.Cockpit;
@@ -26,6 +27,7 @@ import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.web.WebErrorUtil;
 import org.skyve.impl.web.WebUtil;
+import org.skyve.impl.web.service.smartclient.SmartClientListServlet;
 import org.skyve.metadata.user.User;
 import org.skyve.util.JSON;
 import org.skyve.util.PushMessage;
@@ -73,6 +75,13 @@ public class CockpitServlet extends HttpServlet {
 	private static final String NOTIFICATIONS = "notifications";
 	private static final String REMINDERS = "reminders";
 	private static final String READ = "read";
+	private static final String DUE = "due";
+	/** The longest {@code POST} body taken, in characters. */
+	private static final int MAX_BODY_LENGTH = 65536;
+	/** The deepest a {@code POST} body's objects and arrays may nest. */
+	private static final int MAX_DEPTH = 8;
+	/** The latest time taken, the end of the year 9999. */
+	private static final Instant LATEST = Instant.parse("9999-12-31T23:59:59.999Z");
 	private static final String MODULE = "module";
 	private static final String DOCUMENT = "document";
 	private static final String BIZ_ID = "bizId";
@@ -86,6 +95,7 @@ public class CockpitServlet extends HttpServlet {
 	private static final String REFUSED = "You cannot use the cockpit.";
 	private static final String NO_SUCH_CALL = "There is no such cockpit call.";
 	private static final String NOT_JSON = "The cockpit takes JSON.";
+	private static final String TOO_LARGE = "The request is too large.";
 	private static final String CSRF_REFUSED = "The page is out of date. Reload it and try again.";
 	private static final String NO_SUCH_NOTIFICATION = "That notification no longer exists.";
 	private static final String NO_SUCH_REMINDER = "That reminder no longer exists.";
@@ -142,7 +152,7 @@ public class CockpitServlet extends HttpServlet {
 	 * <p>A {@code POST} is refused (403) before anything else unless its {@code X-CSRF-TOKEN} header is the session's
 	 * per-session CSRF token ({@link StateUtil#checkSessionToken(HttpSession, String)}); the user is not signed out.
 	 * Every response to a request with a session carries that token in its {@code X-CSRF-TOKEN} header, issuing it
-	 * the first time, for the panel to send back.
+	 * the first time, for the panel to send back. No response may be cached.
 	 *
 	 * @param request	The request.
 	 * @param response	The response.
@@ -169,10 +179,9 @@ public class CockpitServlet extends HttpServlet {
 			answer = Answer.error(HttpServletResponse.SC_METHOD_NOT_ALLOWED, NO_SUCH_CALL);
 		}
 		// after the request, as signing in from the principal can make the session
-		HttpSession session = request.getSession(false);
-		if (session != null) {
-			response.setHeader(CSRF_TOKEN_HEADER, StateUtil.getSessionToken(session));
-		}
+		SmartClientListServlet.setCsrfTokenHeader(request, response);
+		// never cached: per-user data and the session's token
+		response.addHeader("Cache-control", "private,no-cache,no-store");
 		write(response, answer);
 	}
 
@@ -235,12 +244,24 @@ public class CockpitServlet extends HttpServlet {
 			return null;
 		}
 		User user = WebUtil.processUserPrincipalForRequest(request, principal.getName());
-		if ((user == null) ||
-				(! user.canUseCockpit()) ||
-				WebUtil.isPublicUser(user, ProvidedRepositoryFactory.getNullSafe())) {
+		if ((user == null) || (! user.canUseCockpit()) || isPublicUser(user)) {
 			return null;
 		}
 		return user;
+	}
+
+	/**
+	 * Tells whether a user is their customer's public user, by name.
+	 *
+	 * <p>Cost: one query of the customer's configuration on a connection of its own, so it is asked last.
+	 *
+	 * @param user	The user.
+	 * @return	{@code true} for the public user.
+	 */
+	private static boolean isPublicUser(@Nonnull User user) {
+		String customerName = user.getCustomerName();
+		return (customerName != null) &&
+				Objects.equals(ProvidedRepositoryFactory.getNullSafe().retrievePublicUserName(customerName), user.getName());
 	}
 
 	/**
@@ -263,7 +284,11 @@ public class CockpitServlet extends HttpServlet {
 		if (! isJson(request)) {
 			return Answer.error(HttpServletResponse.SC_UNSUPPORTED_MEDIA_TYPE, NOT_JSON);
 		}
-		return answerPost(request, cockpit, user, path);
+		String body = read(request);
+		if (body == null) {
+			return Answer.error(HttpServletResponse.SC_REQUEST_ENTITY_TOO_LARGE, TOO_LARGE);
+		}
+		return answerPost(body, cockpit, user, path);
 	}
 
 	/**
@@ -297,36 +322,34 @@ public class CockpitServlet extends HttpServlet {
 	/**
 	 * Answers a {@code POST}, whose JSON content type has been checked.
 	 *
-	 * @param request	The request.
+	 * @param body	The request's body, at most {@value #MAX_BODY_LENGTH} characters.
 	 * @param cockpit	The cockpit service.
 	 * @param user	The signed-in user.
 	 * @param path	The path after {@code /cockpit/}, split at each {@code /}.
 	 * @return	The answer.
-	 * @throws IOException	when the body cannot be read.
 	 */
-	private static @Nonnull Answer answerPost(@Nonnull HttpServletRequest request,
+	private static @Nonnull Answer answerPost(@Nonnull String body,
 												@Nonnull Cockpit cockpit,
 												@Nonnull User user,
-												@Nonnull String[] path)
-	throws IOException {
+												@Nonnull String[] path) {
 		if ((path.length == 2) && NOTIFICATIONS.equals(path[0]) && READ.equals(path[1])) {
 			cockpit.markAllNotificationsRead(user);
-			return Answer.changed(new LinkedHashMap<>(0));
+			return Answer.changed(Map.of());
 		}
 		if ((path.length == 3) && NOTIFICATIONS.equals(path[0]) && READ.equals(path[2])) {
 			return cockpit.markNotificationRead(user, path[1]) ?
-					Answer.changed(new LinkedHashMap<>(0)) :
+					Answer.changed(Map.of()) :
 					Answer.error(HttpServletResponse.SC_NOT_FOUND, NO_SUCH_NOTIFICATION);
 		}
 		if ((path.length == 3) && NOTIFICATIONS.equals(path[0]) && "remind".equals(path[2])) {
-			return remindAgain(request, cockpit, user, path[1]);
+			return remindAgain(body, cockpit, user, path[1]);
 		}
 		if ((path.length == 1) && REMINDERS.equals(path[0])) {
-			return saveReminder(request, cockpit, user);
+			return saveReminder(body, cockpit, user);
 		}
 		if ((path.length == 3) && REMINDERS.equals(path[0]) && "delete".equals(path[2])) {
 			return cockpit.deleteReminder(user, path[1]) ?
-					Answer.changed(new LinkedHashMap<>(0)) :
+					Answer.changed(Map.of()) :
 					Answer.error(HttpServletResponse.SC_NOT_FOUND, NO_SUCH_REMINDER);
 		}
 		return Answer.error(HttpServletResponse.SC_NOT_FOUND, NO_SUCH_CALL);
@@ -335,20 +358,18 @@ public class CockpitServlet extends HttpServlet {
 	/**
 	 * Answers {@code POST notifications/{id}/remind} ("Remind me again") from {@code {"due"}}.
 	 *
-	 * @param request	The request.
+	 * @param body	The request's body.
 	 * @param cockpit	The cockpit service.
 	 * @param user	The signed-in user.
 	 * @param notificationId	The notification's bizId, from the path.
 	 * @return	The new reminder, or 400 without a due time, or 404 when the user has no such notification.
-	 * @throws IOException	when the body cannot be read.
 	 */
-	private static @Nonnull Answer remindAgain(@Nonnull HttpServletRequest request,
+	private static @Nonnull Answer remindAgain(@Nonnull String body,
 												@Nonnull Cockpit cockpit,
 												@Nonnull User user,
-												@Nonnull String notificationId)
-	throws IOException {
-		Map<String, Object> body = body(request);
-		Timestamp due = (body == null) ? null : time(body.get("due"));
+												@Nonnull String notificationId) {
+		Map<String, Object> json = parse(body);
+		Timestamp due = (json == null) ? null : time(json.get(DUE));
 		if (due == null) {
 			return Answer.error(HttpServletResponse.SC_BAD_REQUEST, NO_DUE);
 		}
@@ -420,28 +441,27 @@ public class CockpitServlet extends HttpServlet {
 	 * from {@code {"id"?, "due", "text", "about": {"module", "document", "bizId", "bizKey"} | null}}. An update
 	 * re-arms a reminder that has fired meanwhile, so that it fires again at its new time.
 	 *
-	 * @param request	The request.
+	 * @param body	The request's body.
 	 * @param cockpit	The cockpit service.
 	 * @param user	The signed-in user.
-	 * @return	The saved reminder, or 400 when the body is not valid, or 404 when the user has no such reminder.
-	 * @throws IOException	when the body cannot be read.
+	 * @return	The saved reminder, or 400 when the body is not valid or the user has too many reminders, or 404 when the
+	 * 			user has no such reminder.
 	 */
-	private static @Nonnull Answer saveReminder(@Nonnull HttpServletRequest request, @Nonnull Cockpit cockpit, @Nonnull User user)
-	throws IOException {
-		Map<String, Object> body = body(request);
-		if (body == null) {
+	private static @Nonnull Answer saveReminder(@Nonnull String body, @Nonnull Cockpit cockpit, @Nonnull User user) {
+		Map<String, Object> json = parse(body);
+		if (json == null) {
 			return Answer.error(HttpServletResponse.SC_BAD_REQUEST, BAD_REQUEST);
 		}
-		Timestamp due = time(body.get("due"));
+		Timestamp due = time(json.get(DUE));
 		if (due == null) {
 			return Answer.error(HttpServletResponse.SC_BAD_REQUEST, NO_DUE);
 		}
-		String text = string(body.get("text"));
+		String text = string(json.get("text"));
 		if (text == null) {
 			return Answer.error(HttpServletResponse.SC_BAD_REQUEST, NO_TEXT);
 		}
-		Object id = body.get("id");
-		Object aboutValue = body.get("about");
+		Object id = json.get("id");
+		Object aboutValue = json.get("about");
 		About about = about(aboutValue);
 		if (((id != null) && (! (id instanceof String))) || ((aboutValue != null) && (about == null))) {
 			return Answer.error(HttpServletResponse.SC_BAD_REQUEST, BAD_REQUEST);
@@ -454,12 +474,20 @@ public class CockpitServlet extends HttpServlet {
 		}
 		reminder.setDueTime(due);
 		reminder.setText(text);
-		reminder.setAboutModuleName((about == null) ? null : about.moduleName());
-		reminder.setAboutDocumentName((about == null) ? null : about.documentName());
-		reminder.setAboutBizId((about == null) ? null : about.bizId());
-		reminder.setAboutBizKey((about == null) ? null : about.bizKey());
+		if (about == null) {
+			reminder.setAboutModuleName(null);
+			reminder.setAboutDocumentName(null);
+			reminder.setAboutBizId(null);
+			reminder.setAboutBizKey(null);
+		}
+		else {
+			reminder.setAboutModuleName(about.moduleName());
+			reminder.setAboutDocumentName(about.documentName());
+			reminder.setAboutBizId(about.bizId());
+			reminder.setAboutBizKey(about.bizKey());
+		}
 		reminder.setFiredTime(null);
-		return Answer.changed(reminder(cockpit.saveReminder(reminder)));
+		return Answer.changed(reminder(cockpit.saveReminder(user, reminder)));
 	}
 
 	/**
@@ -471,7 +499,6 @@ public class CockpitServlet extends HttpServlet {
 	 * @param bizKey	The record's bizKey as the panel had it, or {@code null}.
 	 */
 	private record About(@Nonnull String moduleName, @Nonnull String documentName, @Nonnull String bizId, @Nullable String bizKey) {
-		// a value
 	}
 
 	/**
@@ -509,28 +536,49 @@ public class CockpitServlet extends HttpServlet {
 	}
 
 	/**
-	 * Reads a {@code POST} body as a JSON object, read as UTF-8 when the request names no charset. Class names in the
-	 * body are not honoured.
+	 * Reads a {@code POST} body, as UTF-8 when the request names no charset, refusing one longer than
+	 * {@value #MAX_BODY_LENGTH} characters (a cockpit body is under 3 KB).
 	 *
 	 * @param request	The request.
-	 * @return	The object's properties, or {@code null} when the body is not a JSON object.
+	 * @return	The body, or {@code null} when it is too long.
 	 * @throws IOException	when the body cannot be read.
 	 */
-	private static @Nullable Map<String, Object> body(@Nonnull HttpServletRequest request) throws IOException {
+	private static @Nullable String read(@Nonnull HttpServletRequest request) throws IOException {
+		if (request.getContentLengthLong() > MAX_BODY_LENGTH) {
+			return null;
+		}
 		if (request.getCharacterEncoding() == null) {
 			request.setCharacterEncoding(StandardCharsets.UTF_8.name());
 		}
-		StringBuilder json = new StringBuilder(256);
+		StringBuilder result = new StringBuilder(256);
 		try (BufferedReader reader = request.getReader()) {
+			// the content length can be absent or wrong, so count what is read too
 			char[] buffer = new char[1024];
 			int read;
 			while ((read = reader.read(buffer)) >= 0) {
-				json.append(buffer, 0, read);
+				if ((result.length() + read) > MAX_BODY_LENGTH) {
+					return null;
+				}
+				result.append(buffer, 0, read);
 			}
 		}
+		return result.toString();
+	}
+
+	/**
+	 * Parses a {@code POST} body as a JSON object. Class names in it are not honoured, and objects and arrays nested
+	 * more than {@value #MAX_DEPTH} deep are refused before parsing, so a body cannot overflow the parser's stack.
+	 *
+	 * @param body	The body.
+	 * @return	The object's properties, or {@code null} when the body is not a JSON object or is nested too deep.
+	 */
+	private static @Nullable Map<String, Object> parse(@Nonnull String body) {
+		if (depth(body) > MAX_DEPTH) {
+			return null;
+		}
 		try {
-			// Typed reading ignores any "class" property, so a body cannot name a class to load
-			return JSON.unmarshall(json.toString(), Map.class);
+			// Typed reading ignores any "class" property, at any depth, so a body cannot name a class to load
+			return JSON.unmarshall(body, Map.class);
 		}
 		catch (Exception e) {
 			LOGGER.debug("Cockpit request body is not a JSON object", e);
@@ -539,17 +587,60 @@ public class CockpitServlet extends HttpServlet {
 	}
 
 	/**
-	 * Parses an ISO 8601 time with an offset, such as {@code 2026-11-27T09:00:00.000Z}.
+	 * Returns how deep a JSON text's objects and arrays nest, ignoring brackets inside strings.
+	 *
+	 * <p>Complexity: O(n) in the length of the text.
+	 *
+	 * @param json	The text.
+	 * @return	The deepest nesting, 0 for a bare value.
+	 */
+	private static int depth(@Nonnull String json) {
+		int result = 0;
+		int depth = 0;
+		boolean inString = false;
+		boolean escaped = false;
+		for (int i = 0, l = json.length(); i < l; i++) {
+			char c = json.charAt(i);
+			if (escaped) {
+				escaped = false;
+			}
+			else if (inString) {
+				if (c == '\\') {
+					escaped = true;
+				}
+				else if (c == '"') {
+					inString = false;
+				}
+			}
+			else if (c == '"') {
+				inString = true;
+			}
+			else if ((c == '{') || (c == '[')) {
+				result = Math.max(result, ++depth);
+			}
+			else if ((c == '}') || (c == ']')) {
+				depth--;
+			}
+		}
+		return result;
+	}
+
+	/**
+	 * Parses an ISO 8601 time with an offset, such as {@code 2026-11-27T09:00:00.000Z}, from 1970 to the end of 9999.
 	 *
 	 * @param value	The value, from a body or a parameter.
-	 * @return	The time, or {@code null} when the value is not such a time.
+	 * @return	The time, or {@code null} when the value is not such a time or is outside those years.
 	 */
 	private static @Nullable Timestamp time(@Nullable Object value) {
 		if (value instanceof String string) {
 			try {
-				return new Timestamp(OffsetDateTime.parse(string).toInstant().toEpochMilli());
+				Instant instant = OffsetDateTime.parse(string).toInstant();
+				if (instant.isBefore(Instant.EPOCH) || instant.isAfter(LATEST)) {
+					return null;
+				}
+				return new Timestamp(instant.toEpochMilli());
 			}
-			catch (@SuppressWarnings("unused") DateTimeParseException e) {
+			catch (@SuppressWarnings("unused") DateTimeException e) {
 				return null;
 			}
 		}
@@ -573,7 +664,7 @@ public class CockpitServlet extends HttpServlet {
 	 * @return	The formatted time, or {@code null} for {@code null}.
 	 */
 	private static @Nullable String iso(@Nullable Timestamp time) {
-		return (time == null) ? null : Instant.ofEpochMilli(time.getTime()).toString();
+		return (time == null) ? null : time.toInstant().toString();
 	}
 
 	/**

@@ -9,6 +9,8 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.io.BufferedReader;
@@ -49,6 +51,7 @@ import org.skyve.impl.metadata.customer.CustomerImpl;
 import org.skyve.impl.metadata.user.RoleImpl;
 import org.skyve.impl.metadata.user.UserImpl;
 import org.skyve.impl.persistence.AbstractPersistence;
+import org.skyve.impl.web.UserAgent;
 import org.skyve.metadata.user.User;
 import org.skyve.persistence.Persistence;
 import org.skyve.util.DataBuilder;
@@ -283,7 +286,145 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 		for (Answer answer : answers) {
 			assertNotNull(answer.sessionToken);
 			assertEquals(answer.sessionToken, answer.headers.get("X-CSRF-TOKEN"), answer.status + " " + answer.body);
+			assertEquals("private,no-cache,no-store", answer.headers.get("Cache-control"), answer.status + " " + answer.body);
 		}
+	}
+
+	@Test
+	void aRequestWithNoSessionGetsNoTokenAndIsRefused() throws Exception {
+		Answer get = new Request("GET", "/counts").noSession().send();
+		Answer post = new Request("POST", "/notifications/read").noSession().json("{}").send();
+
+		assertRefused(get, "a GET with no session");
+		assertEquals(403, post.status);
+		assertEquals("{\"error\":\"The page is out of date. Reload it and try again.\"}", post.body);
+		for (Answer answer : List.of(get, post)) {
+			assertNull(answer.headers.get("X-CSRF-TOKEN"));
+			assertEquals("private,no-cache,no-store", answer.headers.get("Cache-control"));
+		}
+	}
+
+	/**
+	 * The cockpit is a reviewed exclusion from UX/UI emulation (docs/theme-resolution.md): no call reads the request's
+	 * UX/UI selection or the user agent it would be chosen from.
+	 */
+	@Test
+	void noCallConsultsTheUxUiSelection() throws Exception {
+		Notification notification = commit(notification(alice, Kind.reminder, "Fired", minutesAgo(5), null));
+		Reminder reminder = commit(reminder(alice, "Kept", minutesAgo(-60)));
+		for (Call call : everyCall(notification.getBizId(), reminder.getBizId())) {
+			Answer answer = new Request(call.method, call.path).as(alice).body(call.body).send();
+			assertTrue(answer.status < 300, call + " " + answer.body);
+			verify(answer.request, never()).getHeader("User-Agent");
+			verify(answer.request, never()).getAttribute(UserAgent.class.getName() + ".selection");
+		}
+	}
+
+	@Test
+	void theSameUserIdInAnotherCustomerIsAnotherUser() throws Exception {
+		// a user of the demo customer that happens to have Alice's id
+		UserImpl elsewhere = user("alice", null, true);
+		elsewhere.setId(alice.getId());
+		elsewhere.setCustomerName("demo");
+		Notification notification = commit(notification(elsewhere, Kind.reminder, "Elsewhere", minutesAgo(5), null));
+		Reminder reminder = commit(reminder(elsewhere, "Elsewhere", minutesAgo(-60)));
+		assertEquals("demo", notification.getBizCustomer());
+		assertEquals("demo", reminder.getBizCustomer());
+
+		assertEquals("{\"activity\":0,\"messages\":0,\"inbox\":0}", new Request("GET", "/counts").as(alice).send().body);
+		assertEquals(List.of(), items(new Request("GET", "/notifications").as(alice).send()));
+		assertEquals(List.of(), items(new Request("GET", "/reminders").as(alice).send()));
+		assertNotFound(new Request("POST", "/notifications/" + notification.getBizId() + "/read").as(alice).json("{}").send());
+		assertNotFound(new Request("POST", "/notifications/" + notification.getBizId() + "/remind").as(alice)
+							.json("{\"due\":\"" + iso(minutesAgo(-60)) + "\"}").send());
+		assertNotFound(new Request("POST", "/reminders").as(alice)
+							.json("{\"id\":\"" + reminder.getBizId() + "\",\"due\":\"" + iso(minutesAgo(-30)) + "\",\"text\":\"Mine\",\"about\":null}").send());
+		assertNotFound(new Request("POST", "/reminders/" + reminder.getBizId() + "/delete").as(alice).json("{}").send());
+		new Request("POST", "/notifications/read").as(alice).json("{}").send();
+		Notification untouched = Objects.requireNonNull(CORE.getPersistence().retrieve(AppConstants.ADMIN_MODULE_NAME, AppConstants.NOTIFICATION_DOCUMENT_NAME, notification.getBizId()));
+		assertNull(untouched.getReadTime());
+	}
+
+	@Test
+	void aBodyThatIsTooLargeOrNestedTooDeepIsRefused() throws Exception {
+		String due = iso(minutesAgo(-60));
+		Answer declared = new Request("POST", "/reminders").as(alice).json("{}").contentLength(65537).send();
+		Answer large = new Request("POST", "/reminders").as(alice)
+							.json("{\"due\":\"" + due + "\",\"text\":\"" + "x".repeat(70_000) + "\"}").send();
+		Answer deep = new Request("POST", "/reminders").as(alice)
+							.json("{\"due\":\"" + due + "\",\"text\":\"Deep\",\"about\":" + "[".repeat(20_000) + "]".repeat(20_000) + "}").send();
+		Answer bracketsInText = new Request("POST", "/reminders").as(alice)
+							.json("{\"due\":\"" + due + "\",\"text\":\"[[[[[[[[[[ {{{{{{{{{{ \\\" [[[[[[\",\"about\":null}").send();
+
+		assertEquals(413, declared.status);
+		assertEquals("{\"error\":\"The request is too large.\"}", declared.body);
+		assertEquals(413, large.status);
+		assertBadRequest(deep, "The request is not valid.");
+		assertEquals(200, bracketsInText.status, bracketsInText.body);
+		assertEquals("[[[[[[[[[[ {{{{{{{{{{ \" [[[[[[", json(bracketsInText).get("text"));
+	}
+
+	@Test
+	void aTimeOutOfRangeIsRefused() throws Exception {
+		for (String time : new String[] {"+999999999-12-31T23:59:59Z", "10000-01-01T00:00:00Z", "1969-12-31T23:59:59Z"}) {
+			assertBadRequest(new Request("POST", "/reminders").as(alice).json("{\"due\":\"" + time + "\",\"text\":\"t\"}").send(),
+								"A reminder needs a due time.");
+			assertBadRequest(new Request("GET", "/notifications").as(alice).parameter("before", time).send(), "The page asked for is not valid.");
+		}
+	}
+
+	@Test
+	void aNestedClassInABodyIsNotLoadedEither() throws Exception {
+		Answer answer = new Request("POST", "/reminders").as(alice)
+				.json("{\"due\":\"" + iso(minutesAgo(-60)) + "\",\"text\":\"Plain\",\"about\":{\"class\":\"java.lang.Thread\"," +
+						"\"module\":\"admin\",\"document\":\"Contact\",\"bizId\":\"c1\",\"bizKey\":\"K\"}}").send();
+
+		assertEquals(200, answer.status, answer.body);
+		assertEquals(Map.of("module", "admin", "document", "Contact", "bizId", "c1", "bizKey", "K"), json(answer).get("about"));
+	}
+
+	@Test
+	void aUserCanHaveOnlySoManyRemindersThatHaveNotFired() throws Exception {
+		Persistence p = CORE.getPersistence();
+		Timestamp later = minutesAgo(-60);
+		Reminder first = null;
+		for (int i = 0; i < Cockpit.MAX_UNFIRED_REMINDERS; i++) {
+			Reminder reminder = p.save(reminder(alice, "Reminder " + i, later));
+			if (first == null) {
+				first = reminder;
+			}
+		}
+		Notification fired = p.save(notification(alice, Kind.reminder, "Fired", minutesAgo(5), null));
+		commit(fired);
+		String due = iso(minutesAgo(-30));
+		String tooMany = "You have 200 reminders already. Delete one before adding another.";
+
+		assertBadRequest(new Request("POST", "/reminders").as(alice).json("{\"due\":\"" + due + "\",\"text\":\"201st\"}").send(), tooMany);
+		assertBadRequest(new Request("POST", "/notifications/" + fired.getBizId() + "/remind").as(alice).json("{\"due\":\"" + due + "\"}").send(), tooMany);
+		Answer update = new Request("POST", "/reminders").as(alice)
+							.json("{\"id\":\"" + Objects.requireNonNull(first).getBizId() + "\",\"due\":\"" + due + "\",\"text\":\"Updated\"}").send();
+
+		assertEquals(200, update.status, update.body);
+		assertEquals(Cockpit.MAX_UNFIRED_REMINDERS, items(new Request("GET", "/reminders").as(alice).send()).size());
+	}
+
+	@Test
+	void aPageIs20ByDefaultAndAtMost100() throws Exception {
+		Persistence p = CORE.getPersistence();
+		for (int i = 0; i <= 100; i++) {
+			p.save(notification(alice, Kind.system, "Notification " + i, minutesAgo(i + 1L), null));
+		}
+		p.commit(false);
+		p.evictAllCached();
+		p.begin();
+
+		Answer byDefault = new Request("GET", "/notifications").as(alice).send();
+		Answer capped = new Request("GET", "/notifications").as(alice).parameter("limit", "1000").send();
+
+		assertEquals(20, items(byDefault).size());
+		assertEquals(Boolean.TRUE, json(byDefault).get("more"));
+		assertEquals(100, items(capped).size());
+		assertEquals(Boolean.TRUE, json(capped).get("more"));
 	}
 
 	// ======== the calls ========
@@ -787,8 +928,10 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 		private String contentType;
 		private final Map<String, String> headers = new HashMap<>();
 		private String body;
-		/** The session's CSRF token, which the response should carry. */
+		/** The session's CSRF token, which the response should carry; null when the request had no session. */
 		private String sessionToken;
+		/** The mocked request, to verify what the servlet asked of it. */
+		private HttpServletRequest request;
 	}
 
 	/**
@@ -801,6 +944,8 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 		private User user;
 		private boolean principal;
 		private boolean registered = true;
+		private boolean hasSession = true;
+		private long contentLength = -1L;
 		/** The X-CSRF-TOKEN header to send: the session's token unless told otherwise. */
 		private boolean sessionsToken = true;
 		private String token;
@@ -829,6 +974,18 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 		/** Leaves the session unregistered for the user, as after the user's password changed. */
 		private Request unregistered() {
 			registered = false;
+			return this;
+		}
+
+		/** Sends the request with no session at all. */
+		private Request noSession() {
+			hasSession = false;
+			return this;
+		}
+
+		/** Sends this Content-Length header. */
+		private Request contentLength(long length) {
+			contentLength = length;
 			return this;
 		}
 
@@ -873,7 +1030,7 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 			doAnswer(invocation -> attributes.put(invocation.getArgument(0), invocation.getArgument(1)))
 					.when(session).setAttribute(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any());
 			// the panel has the token from an earlier response
-			String sessionToken = StateUtil.getSessionToken(session);
+			String sessionToken = hasSession ? StateUtil.getSessionToken(session) : null;
 			if (registered && (user != null)) {
 				StateUtil.addSession(user.getId(), session);
 			}
@@ -881,8 +1038,9 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 			HttpServletRequest request = mock(HttpServletRequest.class);
 			when(request.getMethod()).thenReturn(method);
 			when(request.getPathInfo()).thenReturn(path);
-			when(request.getSession()).thenReturn(session);
-			when(request.getSession(false)).thenReturn(session);
+			when(request.getSession()).thenReturn(hasSession ? session : null);
+			when(request.getSession(false)).thenReturn(hasSession ? session : null);
+			when(Long.valueOf(request.getContentLengthLong())).thenReturn(Long.valueOf(contentLength));
 			when(request.getLocale()).thenReturn(java.util.Locale.ENGLISH);
 			String principalName = (principal && (user != null)) ? user.getCustomerName() + '/' + user.getName() : null;
 			when(request.getUserPrincipal()).thenReturn((principalName == null) ? null : (Principal) () -> principalName);
@@ -895,6 +1053,7 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 
 			Answer result = new Answer();
 			result.sessionToken = sessionToken;
+			result.request = request;
 			StringWriter sink = new StringWriter();
 			HttpServletResponse response = mock(HttpServletResponse.class);
 			when(response.getWriter()).thenReturn(new PrintWriter(sink, true));
@@ -910,6 +1069,10 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 				result.headers.put(invocation.getArgument(0), invocation.getArgument(1));
 				return null;
 			}).when(response).setHeader(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString());
+			doAnswer(invocation -> {
+				result.headers.put(invocation.getArgument(0), invocation.getArgument(1));
+				return null;
+			}).when(response).addHeader(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString());
 
 			try {
 				new CockpitServlet().service(request, response);
