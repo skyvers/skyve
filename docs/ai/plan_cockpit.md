@@ -238,6 +238,13 @@ scheduled. C3 and C4 are outlined.
     a new reminder from the notification (title as text, link and text as the record it is about), marks the
     notification read, and answers the new reminder. Other kinds of notification are refused.
 
+55. **The panel's small behaviours** (Mike, from S5's build): **Control+.** opens and closes the panel (Control on
+    macOS too, where Command+. is the system's); Escape closes only the full-screen sheet, not the docked panel; the
+    width is dragged with a labelled button (also moved with the arrow keys); deleting a reminder asks for no
+    confirmation; and on a narrow window the panel starts closed, so the sheet does not cover each page as it opens
+    (it still stays open across navigation on a wide window). "Remind me again" for "the same time next week" is seven
+    days from now at the current time of day.
+
 ### Decisions for C2, from the Q&A track (26 November 2026)
 
 These go into `docs/ai/plan_c2.md` when it is written.
