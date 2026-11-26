@@ -133,6 +133,8 @@ export default defineConfig({
     // Vitest (npm test, and build.xml before the build): the unit tests in test/, each file in the environment it
     // names (node by default; jsdom where a test needs a DOM)
     test: {
-        include: ['test/**/*.test.js']
+        // A process per test file: the date tests set process.env.TZ, which a worker thread's copy of the environment
+        // would not pass on to its time zone
+        pool: 'forks'
     }
 })

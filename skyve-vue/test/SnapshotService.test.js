@@ -8,9 +8,9 @@ let SnapshotService;
 let SnapshotError;
 let requests;
 
-/** A response from the stub server: a status, a body and the headers (X-CSRF-TOKEN). */
+/** A response from the stub server: a status, a body and the headers (X-CSRF-TOKEN; names in any case, as in HTTP). */
 function answer(status, body, headers = {}) {
-    return { ok: (status >= 200) && (status < 300), status, headers: { get: (name) => headers[name] ?? null }, text: async () => body };
+    return { ok: (status >= 200) && (status < 300), status, headers: new Headers(headers), text: async () => body };
 }
 
 /** The server answers each call in turn with the next of these (a response, or an Error for a network failure). */
@@ -148,7 +148,7 @@ describe("the session's CSRF token", () => {
     });
 
     it("is taken from a failure's response too, and kept when a response has none", async () => {
-        server(answer(200, '[]', { 'X-CSRF-TOKEN': 'token-1' }), answer(200, "isc.warn('Refused');", { 'X-CSRF-TOKEN': 'token-2' }),
+        server(answer(200, '[]', { 'X-CSRF-TOKEN': 'token-1' }), answer(200, "isc.warn('Refused');", { 'x-csrf-token': 'token-2' }),
                 answer(403, ''), answer(200, ''));
         await SnapshotService.getSnapshots(LIST);
         await failure(SnapshotService.updateSnapshot(UPDATE));

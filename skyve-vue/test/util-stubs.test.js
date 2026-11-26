@@ -38,7 +38,7 @@ describe('the stubs', () => {
     it('give SKYVE.cockpit the six methods of the contract, each queueing [method, arguments] in call order', () => {
         const { window } = page();
         const cockpit = window.SKYVE.cockpit;
-        expect(Object.keys(cockpit)).toEqual(['queue', 'mount', 'attachButton', 'context', 'changed', 'open', 'close']);
+        expect(Object.keys(cockpit).sort()).toEqual(['attachButton', 'changed', 'close', 'context', 'mount', 'open', 'queue']);
         cockpit.mount('element', { renderer: 'pf' });
         cockpit.attachButton('button');
         cockpit.context({ module: 'admin' });

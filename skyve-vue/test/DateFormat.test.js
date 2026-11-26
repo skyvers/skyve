@@ -1,5 +1,7 @@
-// DateFormat.js shows the server's dates and times as the Java converters do. Every expectation is written out by hand
-// (or, for the sweep across a daylight saving change, comes from Intl), never from the formatter's own arithmetic.
+// DateFormat.js shows the server's dates and times as the Java converters do. The expectations are written out by hand
+// (or, for the sweeps across a daylight saving change, come from Intl), not from the formatter's own arithmetic. One
+// pins a choice of the formatter's instead: a date before standard time zones moves by whole minutes (as Luxon did),
+// where Java would show the seconds of the local mean time offset too (see 'before standard time zones').
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { formatServerDate } from '../src/support/DateFormat';
@@ -29,6 +31,8 @@ describe('every date and time converter (Brisbane: UTC+10, no daylight saving)',
     const DATE = '2024-05-20';
     const DATE_TIME = '2024-05-20T14:47:00.000+10:00';
     const TIMESTAMP = '2024-05-20T16:07:25.000+10:00';
+    // the same instant written in UTC, so the table does not rest on the offset matching the zone
+    const TIMESTAMP_UTC = '2024-05-20T06:07:25.000Z';
     const TIME = '23:59:12';
     // converter: [value from the server, as the Java converter shows it]
     const EXPECTED = {
@@ -46,14 +50,14 @@ describe('every date and time converter (Brisbane: UTC+10, no daylight saving)',
         MM_DD_YYYY_HH_MI: [DATE_TIME, '05/20/2024 02:47 PM'],
         MM_DD_YYYY_HH24_MI: [DATE_TIME, '05/20/2024 14:47'],
         MM_DD_YYYY_DateTime: [DATE_TIME, '05/20/2024'],
-        MMM_DD_YYYY_HH_MI: [DATE_TIME, 'May-20-2024 02:47 PM'],
+        MMM_DD_YYYY_HH_MI: ['2024-05-19T23:17:00.000-05:30', 'May-20-2024 02:47 PM'],
         MMM_DD_YYYY_HH24_MI: [DATE_TIME, 'May-20-2024 14:47'],
         MMM_DD_YYYY_DateTime: [DATE_TIME, 'May-20-2024'],
         YYYY_MM_DD_HH_MI: [DATE_TIME, '2024/05/20 02:47 PM'],
         YYYY_MM_DD_HH24_MI: [DATE_TIME, '2024/05/20 14:47'],
         YYYY_MM_DD_DateTime: [DATE_TIME, '2024/05/20'],
         DD_MM_YYYY_HH_MI_SS: [TIMESTAMP, '20/05/2024 04:07:25 PM'],
-        DD_MM_YYYY_HH24_MI_SS: [TIMESTAMP, '20/05/2024 16:07:25'],
+        DD_MM_YYYY_HH24_MI_SS: [TIMESTAMP_UTC, '20/05/2024 16:07:25'],
         DD_MM_YYYY_Timestamp: [TIMESTAMP, '20/05/2024'],
         DD_MMM_YYYY_HH_MI_SS: [TIMESTAMP, '20-May-2024 04:07:25 PM'],
         DD_MMM_YYYY_HH24_MI_SS: [TIMESTAMP, '20-May-2024 16:07:25'],
@@ -116,8 +120,14 @@ describe("the server's values (Brisbane)", () => {
         expect(formatServerDate('2024-05-20T16:07:25,123456789+10:00', PATTERN)).toBe('20/05/2024 16:07:25');
     });
 
-    it('moves a date before standard time zones by whole minutes of the local mean time offset, keeping its seconds', () => {
-        // Brisbane's local mean time is +10:12:08: the minutes move, the seconds stay (as Luxon did)
+    it('drops a fraction of a second rather than rounding it, so .999999999 does not reach the next second', () => {
+        expect(formatServerDate('2024-05-20T16:07:25.999999999+10:00', PATTERN)).toBe('20/05/2024 16:07:25');
+        expect(formatServerDate('2024-05-20T23:59:59.9999', PATTERN)).toBe('20/05/2024 23:59:59');
+    });
+
+    it('moves a date before standard time zones by whole minutes only (a choice kept from Luxon, not Java parity)', () => {
+        // Brisbane's local mean time is +10:12:08: the browser's offset in whole minutes is +10:12, so the minutes move
+        // and the seconds stay; Java (and Intl) would show 22:12:08
         expect(formatServerDate('1850-06-01T12:00:00.000+00:00', PATTERN)).toBe('01/06/1850 22:12:00');
     });
 
@@ -155,7 +165,7 @@ describe('24:00 and the 12-hour clock (Brisbane)', () => {
 });
 
 /**
- * The fields Intl shows for an instant in a zone, as the patterns' letters.
+ * The fields Intl shows for an instant in a zone, as dd/MM/yyyy HH:mm:ss.
  */
 function intlFields(instant, zone) {
     const parts = new Intl.DateTimeFormat('en-GB', { timeZone: zone, hourCycle: 'h23', year: 'numeric', month: '2-digit',
@@ -163,6 +173,19 @@ function intlFields(instant, zone) {
                     .formatToParts(instant);
     const part = (type) => parts.find((p) => p.type === type).value;
     return `${part('day')}/${part('month')}/${part('year')} ${part('hour')}:${part('minute')}:${part('second')}`;
+}
+
+/**
+ * Each instant every 15 minutes from each start, for the hours given, written with +00:00, shows in the zone as Intl
+ * shows it.
+ */
+function agreesWithIntl(zone, starts, hours) {
+    for (const start of starts) {
+        for (let t = Date.parse(start); t < Date.parse(start) + hours * 3600000; t += 15 * 60000) {
+            const value = new Date(t).toISOString().replace('Z', '+00:00');
+            expect(formatServerDate(value, 'dd/MM/yyyy HH:mm:ss'), value).toBe(intlFields(new Date(t), zone));
+        }
+    }
 }
 
 describe('Sydney daylight saving: the gap on 6 October 2024 (02:00 to 03:00) and the overlap on 7 April 2024', () => {
@@ -191,12 +214,7 @@ describe('Sydney daylight saving: the gap on 6 October 2024 (02:00 to 03:00) and
     });
 
     it('agrees with Intl every 15 minutes across both changes, for instants with an offset', () => {
-        for (const day of ['2024-10-05T12:00:00Z', '2024-04-06T12:00:00Z']) {
-            for (let t = Date.parse(day); t < Date.parse(day) + 12 * 3600000; t += 15 * 60000) {
-                const value = new Date(t).toISOString().replace('Z', '+00:00');
-                expect(formatServerDate(value, PATTERN), value).toBe(intlFields(new Date(t), 'Australia/Sydney'));
-            }
-        }
+        agreesWithIntl('Australia/Sydney', ['2024-10-05T12:00:00Z', '2024-04-06T12:00:00Z'], 12);
     });
 });
 
@@ -223,11 +241,6 @@ describe('New York daylight saving: the gap on 10 March 2024 (02:00 to 03:00) an
     });
 
     it('agrees with Intl every 15 minutes across both changes, for instants with an offset', () => {
-        for (const day of ['2024-03-10T04:00:00Z', '2024-11-03T03:00:00Z']) {
-            for (let t = Date.parse(day); t < Date.parse(day) + 6 * 3600000; t += 15 * 60000) {
-                const value = new Date(t).toISOString().replace('Z', '+00:00');
-                expect(formatServerDate(value, 'dd/MM/yyyy HH:mm:ss'), value).toBe(intlFields(new Date(t), 'America/New_York'));
-            }
-        }
+        agreesWithIntl('America/New_York', ['2024-03-10T04:00:00Z', '2024-11-03T03:00:00Z'], 6);
     });
 });
