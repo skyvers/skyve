@@ -414,7 +414,7 @@ Read on 26 November 2026 at `21317dcb3e`.
   grid, the two calendar components, the image component and the snapshot picker, all in one file.
 - An IIFE build has one entry and cannot split into chunks; it was chosen so that minified top-level names stay private
   from other page scripts (`vite.config.js`). `build.xml` copies only `skyve.js` and `skyve.css` into skyve-web.
-- skyve-vue has no test runner configured.
+- skyve-vue had no test runner configured when this was read; it has Vitest from decision 56.
 - Sizes, measured on 26 November 2026 with a source-mapped build of the current source (Vue 3.5.43, PrimeVue 3.52.0).
   The files then committed in skyve-web were a little larger (744 KB and 563 KB), and those are the "before" figures in
   the trim results below:
