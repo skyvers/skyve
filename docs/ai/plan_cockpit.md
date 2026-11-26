@@ -522,12 +522,15 @@ It goes in skyve-war's `WEB-INF/undertow-handlers.conf`, which Undertow reads fr
 the two SameSite rules:
 
 ```
-path-suffix('.js', '.css', '.svg', '.json', '.map') or path-prefix('/jakarta.faces.resource/') -> { header(header=Vary, value=Accept-Encoding); compress }
+path-suffix('.js', '.css', '.svg', '.json', '.map') or (path-prefix('/jakarta.faces.resource/') and path-suffix('.js.xhtml', '.css.xhtml', '.svg.xhtml', '.json.xhtml', '.map.xhtml')) -> { header(header=Vary, value=Accept-Encoding); compress }
 ```
 
 (One line: the file takes one rule per line. This rule parses with WildFly 42's Undertow 2.4.4, checked 26 November
-2026.) The suffixes cover the static files, SmartClient's under `isomorphic130/` included; the prefix covers Faces
-resources, whose URLs end in `.xhtml` (`primefaces.js.xhtml?ln=primefaces`).
+2026.) The suffixes cover the static files, SmartClient's under `isomorphic130/` included; under the Faces resource
+prefix, whose URLs end in `.xhtml` (`components.js.xhtml?ln=primefaces`), the same five types are named with `.xhtml`.
+The prefix alone was narrowed to these after the C0 phase review: it also matched PrimeFaces' fonts, images and dynamic
+content (checked 27 November 2026: PrimeFaces' script, style and SVG still compressed; its `.woff2`, `.ttf` and `.png`
+not).
 
 - **Static script, style and SVG only, by path.** These are the bulk of every first load and the same for every user.
   Pages, Faces partial responses and the JSON from the list and snap servlets are left uncompressed for now: they carry
@@ -535,7 +538,7 @@ resources, whose URLs end in `.xhtml` (`primefaces.js.xhtml?ln=primefaces`).
   be added later, with that weighed.
 - **Never the SSE stream.** Compression buffers output, which would hold back pushes; `/sse` matches no rule, and C0
   step 8 checks it is sent uncompressed.
-- **Images, fonts in WOFF2 and zipped downloads** are already compressed and match no rule.
+- **Images, fonts and zipped downloads** are already compressed and match no rule, static or Faces resources.
 - **The `NeverExpiresFilter` and `PublicCacheControlFilter` headers are unchanged.** Undertow's `compress` adds
   `Content-Encoding` but not `Vary` (found in C0, WildFly 42), so the rule sets `Vary: Accept-Encoding` itself on every
   response it matches; without it a shared cache could hand a year-cached gzipped script to a client that did not ask

@@ -12,13 +12,20 @@ What is new in Skyve 12, and what an application has to do to take it.
   or action run. See [CSRF token](#csrf-token).
 - **Gzip.** Skyve compresses its script, style and SVG files for browsers that accept gzip,
   on WildFly. See [Gzip](#gzip).
-- **The Vue list grid loads as ES modules.** A PrimeFaces view loads a small entry module,
-  `skyve/vue/listgrid.js`, which imports the rest of the list grid from hashed chunks that the
-  browser caches until they change. The date and time filter calendars load when a filter
-  first opens. A default grid's first render downloads 159 KB of script gzipped, against
-  171 KB before; opening a date filter adds 18 KB, a little more than before in all. It
+- **The Vue list grid loads as ES modules, and downloads less.** A PrimeFaces view loads a
+  small entry module, `skyve/vue/listgrid.js`, which imports the rest of the list grid from
+  hashed chunks. The date and time filter calendars load when a filter first opens. It
   replaces `skyve/vue/skyve.js` and `skyve/vue/skyve.css`, which are gone. See
   [The Vue list grid's tags](#the-vue-list-grids-tags).
+  - A default grid's first render downloads 618 KB of script (159 KB gzipped) and 225 KB of
+    style (27 KB gzipped), against 744 KB (188 KB) and 563 KB (63 KB) for the last release's
+    `skyve.js` and `skyve.css`. Opening a date or time filter adds 18 KB gzipped.
+  - Pages with the Vue list grid no longer load PrimeFlex 3, the primeicons stylesheet
+    (PrimeFaces loads its own) or luxon. See item 7 below.
+- **The Vue list grid's snapshot picker shows its failures.** A failed list, create, update or
+  delete is shown in the grid's error dialog, in English like the rest of the grid's text. A
+  failed create keeps the name you typed, and while the list reloads the old one is shown
+  disabled.
 
 ## Upgrading: what breaks
 
@@ -40,6 +47,10 @@ Work through this list. Each item links to the detail.
    `view.xhtml` load `vue/skyve.js` and `vue/skyve.css`, so the Vue list grid does not load
    until they are updated. See [The Vue list grid's tags](#the-vue-list-grids-tags).
 6. **Take the new `undertow-handlers.conf`** to get gzip. See [Gzip](#gzip).
+7. **PrimeFlex 3 classes no longer come with the Vue list grid.** Its stylesheet keeps only
+   the classes the grid uses (`flex`, `flex-row`, `flex-column`, `gap-2`, `gap-3`, `gap-5`,
+   `justify-content-center` and `field`). A view of yours with the Vue list grid that relied
+   on another PrimeFlex 3 class (`grid`, `col-6`, `align-items-center`, ...) loses it.
 
 `skyve:assemble` does items 5 and 6, but it does not merge: it deletes and replaces the Skyve
 files in your project, among them everything under `WEB-INF/pages` (your own template
@@ -119,26 +130,33 @@ URL. Each template's `view.xhtml` loads it with plain tags, not `h:outputScript`
   - `vue.css` after `listgrid.css`. Faces moves an `h:outputStylesheet` above the view's
     plain tags, which is why the bridge is a plain `<link>`.
 
+<!-- TODO (waiting on Mike): how the fixed-name listgrid.js and listgrid.css are cached:
+     revalidated on every page view, or a WEB_RESOURCE_FILE_VERSION bump is required whenever
+     the Vue output changes. Write that paragraph here. -->
+
 ### Gzip
 
-Skyve compresses static script, style, SVG, JSON and source map files, and Faces resources,
-with gzip, for browsers that ask for it. The rule is in `WEB-INF/undertow-handlers.conf`,
-ahead of the two `samesite-cookie` rules:
+Skyve compresses script, style, SVG, JSON and source map files, static or served as Faces
+resources, with gzip, for browsers that ask for it. The rule is in
+`WEB-INF/undertow-handlers.conf`, ahead of the two `samesite-cookie` rules:
 
 ```
-path-suffix('.js', '.css', '.svg', '.json', '.map') or path-prefix('/jakarta.faces.resource/') -> { header(header=Vary, value=Accept-Encoding); compress }
+path-suffix('.js', '.css', '.svg', '.json', '.map') or (path-prefix('/jakarta.faces.resource/') and path-suffix('.js.xhtml', '.css.xhtml', '.svg.xhtml', '.json.xhtml', '.map.xhtml')) -> { header(header=Vary, value=Accept-Encoding); compress }
 ```
 
 - **Where it applies:** Undertow reads `undertow-handlers.conf`, so this works on WildFly with
   no server change. Other servlet containers ignore the file; there, compress at the
   container or the proxy.
-- **What is compressed:** the suffixes cover Skyve's and SmartClient's (`isomorphic130/`)
-  static files and the Vue list grid's chunks; the prefix covers PrimeFaces' resources.
+- **What is compressed:** the first suffixes cover Skyve's and SmartClient's (`isomorphic130/`)
+  static files and the Vue list grid's chunks. Under `jakarta.faces.resource/` a file's URL
+  ends in `.xhtml`, so the same five types are named again with it; they cover PrimeFaces'
+  script, style and SVG.
 - **What is not:** pages, Faces partial responses, servlet responses such as `smartlist`,
   and the push stream `/sse/stream`. Pages and servlet responses carry session data next to
-  the rotating CSRF token, which is what the BREACH attack on compressed HTTPS needs. The
-  push stream must not be buffered. Images, WOFF2 fonts and zip downloads are already
-  compressed.
+  the session's CSRF token, which is the same in every response of the session: a secret
+  repeated in compressed responses is what the BREACH attack on compressed HTTPS needs. The
+  push stream must not be buffered. Images, fonts and zip downloads, static or Faces
+  resources, are already compressed and match no rule.
 - **Caching:** each matching response says `Vary: Accept-Encoding`, so a shared cache keeps
   the compressed and uncompressed copies apart. Skyve's other caching headers are unchanged.
 - **Sizes:** for example SmartClient's `ISC_Core.js` goes from 1.6 MB to 415 KB, and
