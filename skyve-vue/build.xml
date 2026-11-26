@@ -33,7 +33,7 @@
 			</condition>
 		</fail>
 	</target>
-	<target name="build-vue">
+	<target name="build-vue" depends="test-vue">
 		<echo>Running npm/vite build [${os.name}]</echo>
 		<exec executable="cmd" osfamily="windows" failonerror="true">
 			<arg value="/c" />
@@ -44,6 +44,19 @@
 		<exec executable="/bin/sh" osfamily="unix" failonerror="true">
 			<arg value="-lc" />
 			<arg value="npm run build" />
+		</exec>
+	</target>
+	<!-- The unit tests (Vitest, test/): a failing test fails the build, before anything is built or replaced -->
+	<target name="test-vue">
+		<echo>Running npm test [${os.name}]</echo>
+		<exec executable="cmd" osfamily="windows" failonerror="true">
+			<arg value="/c" />
+			<arg value="npm.cmd" />
+			<arg value="test" />
+		</exec>
+		<exec executable="/bin/sh" osfamily="unix" failonerror="true">
+			<arg value="-lc" />
+			<arg value="npm test" />
 		</exec>
 	</target>
 </project>

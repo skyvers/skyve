@@ -129,5 +129,10 @@ export default defineConfig({
     },
     define: {
         __VUE_PROD_HYDRATION_MISMATCH_DETAILS__: false
+    },
+    // Vitest (npm test, and build.xml before the build): the unit tests in test/, each file in the environment it
+    // names (node by default; jsdom where a test needs a DOM)
+    test: {
+        include: ['test/**/*.test.js']
     }
 })
