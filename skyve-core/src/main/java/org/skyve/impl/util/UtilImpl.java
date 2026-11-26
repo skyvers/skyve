@@ -242,8 +242,8 @@ public class UtilImpl {
     public static ArchiveConfig ARCHIVE_CONFIG = ArchiveConfig.DISABLED;
 
 	/**
-	 * The {@code cockpit.notificationRetentionDays} setting: how many days a read cockpit notification
-	 * is kept before it is purged. Defaults to 30.
+	 * The {@code cockpit.notificationRetentionDays} setting: how many days after it was read a read cockpit
+	 * notification is kept before it is purged. Defaults to 30.
 	 */
 	public static int COCKPIT_NOTIFICATION_RETENTION_DAYS = 30;
 
