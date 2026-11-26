@@ -436,7 +436,8 @@ Read on 26 November 2026 at `21317dcb3e`.
 - `SmartClientSnapServlet` is a session-level servlet (not tied to one conversation) that takes an action per request,
   calls `persistence.begin()` and then `WebUtil.processUserPrincipalForRequest(...)`, which sets the persistence's
   user, and runs its own `commit`. It sends a new `X-CSRF-TOKEN` for mutating actions; the check
-  (`SmartClientListServlet.checkCsrfToken`) is commented out.
+  (`SmartClientListServlet.checkCsrfToken`) was commented out when this was read; since `90e6ac4226` (decision 46) it
+  checks the session's one token on every change.
 - `SpringSecurityConfig` (skyve-war) names every servlet path. After them, any other `GET` is permitted to anyone, any
   other `POST` needs a signed-in user, and every other method is denied. `SpringSecurityConfigAccessTest`,
   `FacesThemeSensitiveEndpointPropagationTest` and `docs/theme-resolution.md` list the servlets too.
@@ -471,7 +472,7 @@ Read on 26 November 2026 at `21317dcb3e`.
   - Later, the Forms and Flows designers and the form filler (decision 34), each loaded only where it is used.
 - **Shared chunks.** Vite puts what entries share (Vue, PrimeVue's base, Skyve's support code) into chunks that every
   entry imports, so one Vue runtime serves them all and the browser downloads it once. Inside an entry, rarely used
-  parts load with `import()` on first use: the column filter calendar, a dialog.
+  parts load with `import()` on first use: the column filter calendars.
 - **Privacy.** Module scope keeps minified names away from SmartClient and PrimeFaces scripts, which is what the IIFE
   was for. Entries still publish their functions on `window.SKYVE` (`SKYVE.listgrid`, `SKYVE.cockpit`), as now.
 - **Loading.** A plain `<script type="module" src="skyve/vue/<entry>.js?v=...">`, not `h:outputScript`. A module's
@@ -726,8 +727,9 @@ C2 adds threads, messages, members and the user directory.
   `firedTime`).
 - **How it is reached.** Not by injection. `Cockpit` is an interface in skyve-ext, and its implementation is held by
   `CockpitStaticSingleton`, set at startup in `SkyveContextListener`, as `MailServiceStaticSingleton` is.
-  `EXT.getCockpit()` returns it, alongside `EXT.getMailService()`. `CockpitServlet`, the reminder and digest job, and
-  application code all use `EXT.getCockpit()`, and tests can set a replacement on the singleton (decision 32).
+  `EXT.getCockpit()` returns it, alongside `EXT.getMailService()`. `CockpitServlet` and application code use
+  `EXT.getCockpit()`, and tests can set a replacement on the singleton (decision 32); the reminder job uses the
+  service's internal operations (see below).
 - **Reminders fire** from a job that Skyve schedules every minute when any customer has cockpit roles, from
   `QuartzJobScheduler` as `scheduleArchiveJob` is, rather than from a `JobSchedule` row. A job runs as one user of one
   customer, so this one loops over the customers that have cockpit roles and works on each as that customer's
@@ -735,8 +737,10 @@ C2 adds threads, messages, members and the user directory.
   The same job purges notifications read more than the configured number of days ago.
   It is scheduled only where `jobScheduler` is on (one node of a cluster fires reminders). Each run fires at most 1,000
   reminders per customer (the rest go at the next run), so one customer cannot hold the job, and each reminder fires on
-  its own; one that fails is logged once and marked fired without a notification, so it is never retried and
-  cannot fill a later run. The job reaches the service's own internal operations, not `EXT.getCockpit()`, which
+  its own, and only while it is still unfired and due (a reminder the user moves in the meantime is left alone); one
+  that fails is logged once and marked fired without a notification, so it is never retried and cannot fill a later
+  run. After 3 failures in a row the customer's run stops and its remaining reminders wait for the next run, so a
+  fault that is not one reminder's (a schema or database problem) cannot mark them all fired. The job reaches the service's own internal operations, not `EXT.getCockpit()`, which
   carries only what applications and the servlet need. A user has at most 200 unfired reminders; creating another is
   refused with a message.
 
@@ -1005,8 +1009,9 @@ entry exists for C1.
    release) makes the browser fetch them again (decision 45: the other three are not checked in the browser).
 6. (Done before C0.) The trim (decision 35) is on `skyve12` in `9ea2b1f516`; C0 keeps `src/primeflex.css` with the
    list grid's entry.
-7. Lazy parts with `import()`: parts a first render does not need, such as the column filter calendars and the error
-   dialog. The snapshot picker stays in the first render: it is on by default, so loading it lazily only added a
+7. Lazy parts with `import()`: parts a first render does not need: the column filter calendars. The dialog stays in the
+   first render, because it is the only way a failure reaches the user and a lazy chunk cannot load when the network is
+   down (S1 review). The snapshot picker stays in the first render: it is on by default, so loading it lazily only added a
    second round trip and a late toolbar shift (S1, 26 November 2026). Record the sizes before and after, per entry
    and chunk, raw and gzipped, for a default grid.
 8. Gzip (decision 37): add the `compress` rule to skyve-war's `undertow-handlers.conf`. With `curl -H 'Accept-Encoding:
@@ -1043,7 +1048,7 @@ reminders; Skyve and applications can notify and remind users from code.
    reminders](#notifications-and-reminders-c1)), their interfaces in skyve-core; generate the domain with
    `DomainGenerator` and commit `src/generated` and `src/generatedTest`.
 4. The `Cockpit` interface, its implementation, `CockpitStaticSingleton` (set in `SkyveContextListener`),
-   `EXT.getCockpit()` and `CockpitInjectable` with its `SkyveCDIProducer` entry (decision 53): notify, remind, counts, mark read, reminder firing and the purge. `send()` and `save()` write in
+   `EXT.getCockpit()` and `CockpitInjectable` with its `SkyveCDIProducer` entry (decision 53): notify, remind, counts, mark read, and (internal to the service, for the job) reminder firing and the purge. `send()` and `save()` write in
    their own transaction and push after committing it, as in [Notifications and
    reminders](#notifications-and-reminders-c1); their javadoc says a notification is not undone by a rollback of the
    caller's transaction.
