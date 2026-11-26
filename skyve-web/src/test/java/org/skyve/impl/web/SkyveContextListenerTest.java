@@ -658,6 +658,94 @@ class SkyveContextListenerTest {
 
 	@Test
 	@SuppressWarnings("static-method")
+	void testPopulateUtilImplReadsCockpitNotificationRetentionDays() throws Exception {
+		int originalRetentionDays = UtilImpl.COCKPIT_NOTIFICATION_RETENTION_DAYS;
+		String savedPropertiesFilePath = System.getProperty("PROPERTIES_FILE_PATH");
+		Class<? extends AbstractPersistence> originalPersistenceImplementation = AbstractPersistence.IMPLEMENTATION_CLASS;
+		Class<? extends DynamicPersistence> originalDynamicPersistenceImplementation = AbstractPersistence.DYNAMIC_IMPLEMENTATION_CLASS;
+		Path tempDir = Files.createTempDirectory("skyve-context-listener-cockpit");
+		try {
+			Path configFile = writeConfigurationWithExtra(tempDir, "\"cockpit\":{\"notificationRetentionDays\":7}");
+			System.setProperty("PROPERTIES_FILE_PATH", configFile.toString());
+			ProvidedRepository originalRepository = ProvidedRepositoryFactory.get();
+			ProvidedRepositoryFactory.set(mock(ProvidedRepository.class));
+			try {
+				invokePopulateUtilImpl(configFile, tempDir);
+			}
+			finally {
+				ProvidedRepositoryFactory.set(originalRepository);
+			}
+			assertEquals(7, UtilImpl.COCKPIT_NOTIFICATION_RETENTION_DAYS);
+		}
+		finally {
+			restoreProperty("PROPERTIES_FILE_PATH", savedPropertiesFilePath);
+			AbstractPersistence.IMPLEMENTATION_CLASS = originalPersistenceImplementation;
+			AbstractPersistence.DYNAMIC_IMPLEMENTATION_CLASS = originalDynamicPersistenceImplementation;
+			UtilImpl.COCKPIT_NOTIFICATION_RETENTION_DAYS = originalRetentionDays;
+			deleteTree(tempDir);
+		}
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void testConfigureCockpitSettingsKeeps30DaysWhenTheSettingIsMissing() throws Exception {
+		int originalRetentionDays = UtilImpl.COCKPIT_NOTIFICATION_RETENTION_DAYS;
+		try {
+			UtilImpl.COCKPIT_NOTIFICATION_RETENTION_DAYS = 30;
+			invokePrivateStatic("configureCockpitSettings", new Class<?>[] {Map.class}, new HashMap<>());
+			assertEquals(30, UtilImpl.COCKPIT_NOTIFICATION_RETENTION_DAYS, "no cockpit section");
+
+			Map<String, Object> properties = new HashMap<>();
+			properties.put("cockpit", new HashMap<>());
+			invokePrivateStatic("configureCockpitSettings", new Class<?>[] {Map.class}, properties);
+			assertEquals(30, UtilImpl.COCKPIT_NOTIFICATION_RETENTION_DAYS, "no notificationRetentionDays");
+		}
+		finally {
+			UtilImpl.COCKPIT_NOTIFICATION_RETENTION_DAYS = originalRetentionDays;
+		}
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void testConfigureCockpitSettingsAcceptsARetentionOfOneDay() throws Exception {
+		int originalRetentionDays = UtilImpl.COCKPIT_NOTIFICATION_RETENTION_DAYS;
+		try {
+			Map<String, Object> properties = new HashMap<>();
+			properties.put("cockpit", Map.of("notificationRetentionDays", Integer.valueOf(1)));
+
+			invokePrivateStatic("configureCockpitSettings", new Class<?>[] {Map.class}, properties);
+
+			assertEquals(1, UtilImpl.COCKPIT_NOTIFICATION_RETENTION_DAYS);
+		}
+		finally {
+			UtilImpl.COCKPIT_NOTIFICATION_RETENTION_DAYS = originalRetentionDays;
+		}
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void testConfigureCockpitSettingsRejectsARetentionOfLessThanOneDay() {
+		int originalRetentionDays = UtilImpl.COCKPIT_NOTIFICATION_RETENTION_DAYS;
+		try {
+			for (int days : new int[] {0, -5}) {
+				Map<String, Object> properties = new HashMap<>();
+				properties.put("cockpit", Map.of("notificationRetentionDays", Integer.valueOf(days)));
+
+				InvocationTargetException thrown = assertThrows(InvocationTargetException.class,
+						() -> invokePrivateStatic("configureCockpitSettings", new Class<?>[] {Map.class}, properties));
+
+				assertThat(thrown.getCause(), instanceOf(IllegalStateException.class));
+				assertEquals("cockpit.notificationRetentionDays must be greater than 0", thrown.getCause().getMessage(), String.valueOf(days));
+				assertEquals(originalRetentionDays, UtilImpl.COCKPIT_NOTIFICATION_RETENTION_DAYS, String.valueOf(days));
+			}
+		}
+		finally {
+			UtilImpl.COCKPIT_NOTIFICATION_RETENTION_DAYS = originalRetentionDays;
+		}
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
 	void testPopulateUtilImplReadsBackupRestoreLimits() throws Exception {
 		int originalMaxEntries = UtilImpl.BACKUP_RESTORE_MAX_EXTRACT_ENTRIES;
 		int originalMaxSizeMB = UtilImpl.BACKUP_RESTORE_MAX_EXTRACT_SIZE_MB;

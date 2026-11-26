@@ -54,6 +54,8 @@
 		<document ref="MailLogList" />
 		<document ref="MonitoringDashboard" />
 		<document ref="ModuleDocument" />
+		<document ref="Notification" />
+		<document ref="Reminder" />
 		<document ref="ReportDataset" />
 		<document ref="ReportParameter" />
 		<document ref="ReportManager" />

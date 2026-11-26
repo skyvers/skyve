@@ -303,6 +303,30 @@ class FluentCustomerTest {
                 assertThat(fc.findSwitchModeCustomerRole("SwitchGlobal"), nullValue());
         }
 
+	@Test
+	void cockpitRoleAddFindRemoveClear() {
+		FluentCustomer fc = new FluentCustomer();
+		FluentCustomerFeatureRole moduleRole = new FluentCustomerFeatureRole().moduleName("admin").name("Pilot");
+		FluentCustomerFeatureRole customerRole = new FluentCustomerFeatureRole().name("PilotGlobal");
+		fc.addCockpitRole(moduleRole).addCockpitRole(customerRole)
+				.addCockpitRole(new FluentCustomerFeatureRole().moduleName("admin").name("Other"))
+				.addCockpitRole(new FluentCustomerFeatureRole().name("OtherGlobal"));
+		assertEquals(4, fc.get().getCockpitRoles().size());
+		assertThat(fc.findCockpitModuleRole("admin", "Pilot"), notNullValue());
+		assertThat(fc.findCockpitCustomerRole("PilotGlobal"), notNullValue());
+		assertThat(fc.findCockpitModuleRole("admin", "Missing"), nullValue());
+		assertThat(fc.findCockpitCustomerRole("Missing"), nullValue());
+		fc.removeCockpitModuleRole("admin", "Pilot");
+		assertThat(fc.findCockpitModuleRole("admin", "Pilot"), nullValue());
+		assertThat(fc.findCockpitCustomerRole("PilotGlobal"), notNullValue());
+		fc.removeCockpitCustomerRole("PilotGlobal");
+		assertThat(fc.findCockpitCustomerRole("PilotGlobal"), nullValue());
+		assertThat(fc.findCockpitModuleRole("admin", "Other"), notNullValue());
+		assertThat(fc.findCockpitCustomerRole("OtherGlobal"), notNullValue());
+		fc.addCockpitRole(customerRole).clearCockpitRoles();
+		assertTrue(fc.get().getCockpitRoles().isEmpty());
+	}
+
         @Test
         void removeTextSearchCustomerRole() {
                 FluentCustomer fc = new FluentCustomer();

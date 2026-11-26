@@ -129,6 +129,20 @@ class CustomerImplTest {
 	}
 
 	@Test
+	void testGetCockpitRolesReturnsEmptySetByDefault() {
+		CustomerImpl customer = new CustomerImpl();
+		assertNotNull(customer.getCockpitRoles());
+		assertTrue(customer.getCockpitRoles().isEmpty());
+	}
+
+	@Test
+	void testGetCockpitRolesIsLive() {
+		CustomerImpl customer = new CustomerImpl();
+		customer.getCockpitRoles().add("admin.BasicUser");
+		assertTrue(customer.getCockpitRoles().contains("admin.BasicUser"));
+	}
+
+	@Test
 	void testToStringIncludesName() {
 		CustomerImpl customer = new CustomerImpl();
 		customer.setName("acme");

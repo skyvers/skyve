@@ -133,6 +133,7 @@ public class SkyveContextListener implements ServletContextListener {
 	private static final String DOES_NOT_EXIST = " does not exist.";
 	private static final String MAP_KEY = "map";
 	private static final String PUSH_KEY = "push";
+	private static final String COCKPIT_KEY = "cockpit";
 	private static final String SMTP_KEY = "smtp";
 	private static final String URL_KEY = "url";
 	private static final String WARNING_BANNER = "*******************************************************************************************************";
@@ -254,6 +255,7 @@ public class SkyveContextListener implements ServletContextListener {
 		configureBackupSettings(properties);
 		configureUploadsSettings(properties);
 		configurePushSettings(properties);
+		configureCockpitSettings(properties);
 		configureAddinsSettings(properties);
 		configureThumbnailSettings(properties);
 		configureUrlSettings(properties);
@@ -596,6 +598,29 @@ public class SkyveContextListener implements ServletContextListener {
 			if (UtilImpl.PUSH_STALE_RECEIVER_TIMEOUT_IN_SECONDS < 0) {
 				throw new IllegalStateException("push.staleReceiverTimeoutInSeconds must be greater than or equal to 0");
 			}
+		});
+	}
+
+	/**
+	 * Reads the optional {@code cockpit} section: {@code cockpit.notificationRetentionDays} is how many days a read
+	 * notification is kept before it is purged. A missing section or setting leaves the default of 30.
+	 *
+	 * <p>Side effects: sets {@link UtilImpl#COCKPIT_NOTIFICATION_RETENTION_DAYS}.
+	 *
+	 * @param properties	the configuration
+	 * @throws IllegalStateException	when the retention is less than 1 day
+	 */
+	private static void configureCockpitSettings(@Nonnull Map<String, Object> properties) {
+		Map<String, Object> cockpit = getOptionalObject(COCKPIT_KEY, properties);
+		if (cockpit == null) {
+			return;
+		}
+
+		applyOptionalInt(cockpit, COCKPIT_KEY, "notificationRetentionDays", value -> {
+			if (value < 1) {
+				throw new IllegalStateException(COCKPIT_KEY + ".notificationRetentionDays must be greater than 0");
+			}
+			UtilImpl.COCKPIT_NOTIFICATION_RETENTION_DAYS = value;
 		});
 	}
 

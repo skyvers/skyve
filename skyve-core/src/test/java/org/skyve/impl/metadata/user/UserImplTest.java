@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.when;
@@ -18,6 +19,7 @@ import java.util.Map;
 import java.util.Set;
 
 import org.junit.jupiter.api.Test;
+import org.skyve.impl.metadata.customer.CustomerImpl;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.metadata.MetaDataException;
@@ -404,6 +406,60 @@ class UserImplTest {
 		UserImpl user = new UserImpl();
 		user.addRole(role);
 		assertTrue(user.isInRole("admin", "BasicUser"));
+	}
+
+	/**
+	 * Answers {@link UserImpl#canUseCockpit()} for a user of a customer with the given cockpit roles
+	 * who holds the given admin module roles.
+	 */
+	private static boolean canUseCockpit(Set<String> cockpitRoles, String... userRoleNames) {
+		return canUseCockpit(new UserImpl(), cockpitRoles, userRoleNames);
+	}
+
+	/**
+	 * Answers {@link UserImpl#canUseCockpit()}, or its override, for the given user, made a user of a customer with the given
+	 * cockpit roles who holds the given admin module roles.
+	 */
+	static boolean canUseCockpit(UserImpl user, Set<String> cockpitRoles, String... userRoleNames) {
+		CustomerImpl customer = new CustomerImpl();
+		customer.getCockpitRoles().addAll(cockpitRoles);
+		// admin.BasicUser is also a text search role, so the cockpit is shown to follow only its own roles
+		customer.getTextSearchRoles().add("admin.BasicUser");
+		ProvidedRepository repository = mock(ProvidedRepository.class);
+		// lenient: SuperUserTest runs this under MockitoExtension's strict stubs, and SuperUser never reads its customer
+		lenient().when(repository.getCustomer("acme")).thenReturn(customer);
+		ProvidedRepository previousRepository = ProvidedRepositoryFactory.get();
+		ProvidedRepositoryFactory.set(repository);
+		try {
+			Module module = mock(Module.class);
+			when(module.getName()).thenReturn("admin");
+			user.setCustomerName("acme");
+			for (String userRoleName : userRoleNames) {
+				user.addRole(buildRole(module, userRoleName, "User", DocumentPermission._R__G));
+			}
+			return user.canUseCockpit();
+		}
+		finally {
+			ProvidedRepositoryFactory.set(previousRepository);
+		}
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void canUseCockpitIsFalseForACustomerWithNoCockpitRoles() {
+		assertFalse(canUseCockpit(Set.of(), "BasicUser"));
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void canUseCockpitIsTrueForAUserWithACockpitRole() {
+		assertTrue(canUseCockpit(Set.of("admin.Pilot", "admin.BasicUser"), "Clerk", "BasicUser"));
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void canUseCockpitIsFalseForAUserWithoutACockpitRole() {
+		assertFalse(canUseCockpit(Set.of("admin.Pilot"), "BasicUser"));
 	}
 
 	@Test
