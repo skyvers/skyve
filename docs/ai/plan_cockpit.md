@@ -770,7 +770,8 @@ C2 adds threads, messages, members and the user directory.
   `QuartzJobScheduler` as `scheduleArchiveJob` is, rather than from a `JobSchedule` row. A job runs as one user of one
   customer, so this one loops over the customers that have cockpit roles and works on each as that customer's
   super user. A fired reminder creates a `reminder` notification.
-  The same job purges notifications read more than the configured number of days ago.
+  The same job purges notifications read more than `cockpit.notificationRetentionDays` ago, and unread ones created more
+  than `cockpit.unreadNotificationRetentionDays` ago (decision 59).
   It is scheduled only where `jobScheduler` is on (one node of a cluster fires reminders). Each run fires at most 1,000
   reminders per customer (the rest go at the next run), so one customer cannot hold the job, and each reminder fires on
   its own, and only while it is still unfired and due (a reminder the user moves in the meantime is left alone); one
@@ -1080,8 +1081,9 @@ reminders; Skyve and applications can notify and remind users from code.
    - the renderers learn the flag: `DesktopView` writes `isc.BizUtil.canUseCockpit=` beside `canSwitchMode`, and
      `HarnessView` gets `isCanUseCockpit()` for the PrimeFaces templates;
    - the `demo` customer (which the kitchen-sink SAIL suite signs in to) given a cockpit role;
-   - the installation-wide setting `cockpit.notificationRetentionDays` (default 30), read into `UtilImpl` and
-     documented in the sample `skyve.json`.
+   - the installation-wide settings `cockpit.notificationRetentionDays` (default 30) and
+     `cockpit.unreadNotificationRetentionDays` (default 365, decision 59), read into `UtilImpl` and documented in the
+     sample `skyve.json`.
 2. (No step.) Decision 15 needs no change to persistence or bizlets: the code that commits pushes after its
    commit (steps 4 and 6).
 3. Admin documents `Notification` and `Reminder` in `admin.xml` (no role privileges, see [Notifications and
@@ -1182,7 +1184,8 @@ C1:
 - [ ] After the stream drops and reconnects, the badge shows the right count without any new event.
 - [ ] Marking a notification read in one tab updates the badge in the user's other tabs.
 - [ ] A reminder fires within a minute of its due time and appears in the Activity tab.
-- [ ] Notifications read more than the retention days ago are purged, and unread ones are not.
+- [ ] Notifications read more than the retention days ago are purged, unread ones once older than the unread retention
+  days (decision 59), and newer ones of either kind are kept.
 - [ ] One user cannot read or mark another user's notifications through `/cockpit`, and a public user gets nothing.
 - [ ] The panel docks on a wide screen and becomes a full-screen sheet on a narrow one, on the editorial template and in
       SmartClient.

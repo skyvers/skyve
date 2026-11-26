@@ -1112,8 +1112,8 @@ General:
 - **Hot counters.** Each post updates every other member's row (decision's own note). The 500-member cap is the guard.
 - **No composite index.** Thread paging uses `threadId` and `createdTime` separately; a hand-made composite index on
   `ADM_Message (threadId, createdTime)` would help a very busy thread inside the retention window.
-- **Unread notifications are never purged** (C1 purges read ones). A user who never signs in accumulates them. The digest
-  marks them digested but does not read them. A cap or an age purge for unread message notifications is a follow-up.
+- **Unread notifications are purged after a year** (C1, decision 59), so a user who never signs in keeps up to a year
+  of them. The digest marks them digested but does not read them.
 - **Archive files are not backed up** (decision 19), which matters more now that messages are "kept forever". Taking this
   up should cover audits, mail logs and messages together.
 - **Document names.** `Message` shares a short name with `org.skyve.domain.messages.Message` (see Open questions 6).
