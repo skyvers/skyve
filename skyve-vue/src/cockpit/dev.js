@@ -2,8 +2,8 @@
  * The dev page's host: the stand-in server, the queueing stub that skyve-web's common/util.js provides on real pages,
  * calls made before the entry loads (to show the queue replayed), and the page's controls. Dev page only.
  * ?nostub loads the entry with no stub; ?pre=open or ?pre=close calls that before mount(); ?theme=<name> and &dark
- * set editorial's variables. The browser checks that drive this page are kept outside the repository, in
- * ~/skyve-sail-work/cockpit/c1-panel-checks/checks.mjs (npm run dev -- --port 5182, then node checks.mjs).
+ * set editorial's variables; ?ties seeds equal created times (see standin.js). The browser checks that drive this page
+ * are kept by the cockpit build, outside this repository.
  */
 import './standin.js';
 import { ENGLISH } from './strings.js';

@@ -22,8 +22,16 @@ function isShortcut(event) {
 function onShortcut(event) {
 	if (isShortcut(event) && !event.repeat && !event.isComposing) {
 		event.preventDefault();
-		togglePanel(true);
+		togglePanel();
 	}
+}
+
+/**
+ * Toggles the panel on a click of a host button. One function for every button, so that attaching a button again
+ * (after it was forgotten for leaving the document) does not add a second listener.
+ */
+function onButtonClick() {
+	togglePanel();
 }
 
 /**
@@ -65,6 +73,7 @@ export function mountPanel(element, { strings = {} } = {}) {
 function buttonState() {
 	const total = state.counts.activity + state.counts.messages + state.counts.inbox;
 	return {
+		// a number format rather than text, so not from strings (the label carries the exact total)
 		badge: (total > 99) ? '99+' : String(total),
 		hidden: (total === 0),
 		label: total ? t('cockpit.button.unread', total) : t('cockpit.button'),
@@ -124,7 +133,7 @@ export function attachButton(button) {
 		return;
 	}
 	button.setAttribute('aria-keyshortcuts', 'Control+.');
-	button.addEventListener('click', () => togglePanel(true));
+	button.addEventListener('click', onButtonClick);
 	buttons.add(button);
 	updateButton(button, buttonState());
 }

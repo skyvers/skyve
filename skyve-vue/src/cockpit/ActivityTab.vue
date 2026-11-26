@@ -21,6 +21,7 @@ const now = ref(Date.now());
 const editing = ref(null);
 /** The element focused when the editor opened, to return to when it closes. */
 let editorOpener = null;
+/** The interval that updates now while the tab is shown. */
 let ticker = null;
 
 onMounted(() => {
@@ -38,7 +39,7 @@ function reminderWhen(reminder) {
 	if (reminder.fired) {
 		return t('cockpit.reminders.fired', dateTime(reminder.fired));
 	}
-	const key = (new Date(reminder.due) < now.value) ? 'cockpit.reminders.overdue' : 'cockpit.reminders.due';
+	const key = overdue(reminder) ? 'cockpit.reminders.overdue' : 'cockpit.reminders.due';
 	return t(key, dateTime(reminder.due));
 }
 
@@ -53,11 +54,11 @@ function overdue(reminder) {
  * A notification's second line: its text, and who it is from.
  */
 function detail(notification) {
-	return [notification.text, notification.from?.name].filter(Boolean).join(t('cockpit.separator'));
+	return [notification.text, notification.from?.name].filter(Boolean).join(` ${t('cockpit.separator')} `);
 }
 
 /**
- * Whether a notification links to a record.
+ * The record a notification links to, or null.
  */
 function recordLink(notification) {
 	return notification.link?.bizId ? notification.link : null;
@@ -210,7 +211,7 @@ function keyList(event) {
 						<span class="skyve-cockpit-row-detail">
 							<time :datetime="reminder.fired ?? reminder.due">{{ reminderWhen(reminder) }}</time>
 							<template v-if="reminder.about">
-								{{ t('cockpit.separator') }}<a class="skyve-cockpit-record" :href="recordUrl(reminder.about)" @click="openAbout($event, reminder.about)">{{ reminder.about.bizKey || t('cockpit.record') }}</a>
+								{{ ` ${t('cockpit.separator')} ` }}<a class="skyve-cockpit-record" :href="recordUrl(reminder.about)" @click="openAbout($event, reminder.about)">{{ reminder.about.bizKey || t('cockpit.record') }}</a>
 							</template>
 						</span>
 					</span>

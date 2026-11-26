@@ -2,7 +2,21 @@
  * A stand-in for Skyve's /cockpit server, for the dev page only (dev.html): it answers the panel's calls from memory,
  * in the plan's JSON shapes, by replacing window.fetch for paths under /cockpit/. Never imported by the entry.
  *
- * window.cockpitStandIn exposes its data and switches to the dev page and the browser checks.
+ * window.cockpitStandIn exposes its data and switches to the dev page and the browser checks. With ?ties in the page's
+ * URL, the 19th to 22nd newest notifications share one created time (across the first page's end).
+ *
+ * What it assumes of the real server, which CockpitServlet (S6) must match:
+ * - GET counts answers {activity, messages, inbox}, all numbers, never an empty body.
+ * - GET notifications?limit=n answers {items, more}: newest first, at most n, more a boolean. With before=<ISO time>,
+ *   only those created at or before it (inclusive), so equal created times across a page's end are not skipped; equal
+ *   times keep one order from call to call (here by id).
+ * - GET reminders answers {items}, due first, fired ones included.
+ * - A notification's link, from and read, and a reminder's about and fired, are null when absent (not missing);
+ *   an about's bizKey may be null. Times are ISO timestamps in UTC (ending Z).
+ * - POST bodies: {} to notifications/{id}/read, notifications/read and reminders/{id}/delete; {due, text, about} to
+ *   reminders, plus id to update, about being null or the {module, document, bizId, bizKey} the reminder came with.
+ * - Any 2xx answer to a POST is success, with an empty body (as here for notifications/read) or any JSON with no error.
+ * - A failure answers {"error": "a message for the user"} with a 4xx or 5xx status; the message is shown as it is.
  */
 const MINUTE = 60000;
 
@@ -19,7 +33,7 @@ const server = {
 	/** The unread counts of the tabs that come in later phases, for GET /cockpit/counts. */
 	messages: 0,
 	inbox: 0,
-	/** Every call made: {method, path, body}. */
+	/** Every call made: {method, path, body, keepalive}. */
 	requests: [],
 	/** The next id. */
 	nextId: 1
@@ -46,8 +60,10 @@ function notification(i, minutesAgo, read) {
  * Seeds 45 notifications (the newest 3 unread) and three reminders: one due, one overdue and one fired.
  */
 function seed() {
+	const ties = new URLSearchParams(window.location.search).has('ties');
 	for (let i = 1; i <= 45; i++) {
-		server.notifications.push(notification(46 - i, (i * 37) + 5, i > 3));
+		const tied = ties && (i >= 19) && (i <= 22);
+		server.notifications.push(notification(46 - i, ((tied ? 19 : i) * 37) + 5, i > 3));
 	}
 	const at = (minutes) => new Date(Date.now() + (minutes * MINUTE)).toISOString();
 	server.reminders.push(
@@ -89,7 +105,7 @@ function notifications(params) {
 	const limit = Math.min(Number.parseInt(params.get('limit'), 10) || 20, 100);
 	const older = server.notifications
 		.filter((n) => !before || (n.created <= before))
-		.sort((a, b) => b.created.localeCompare(a.created));
+		.sort((a, b) => b.created.localeCompare(a.created) || a.id.localeCompare(b.id));
 	return { items: older.slice(0, limit), more: older.length > limit };
 }
 
@@ -185,7 +201,7 @@ window.fetch = async (input, init = {}) => {
 	const method = init.method ?? 'GET';
 	const path = url.pathname.substring(at + '/cockpit/'.length);
 	const body = init.body ? JSON.parse(init.body) : undefined;
-	server.requests.push({ method, path: path + url.search, body });
+	server.requests.push({ method, path: path + url.search, body, keepalive: Boolean(init.keepalive) });
 	// answer on a later task, as a server would
 	await new Promise((resolve) => setTimeout(resolve, 0));
 	if (server.failNext) {

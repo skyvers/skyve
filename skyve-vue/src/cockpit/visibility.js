@@ -27,6 +27,9 @@ export function focusPanel() {
 export function openPanel(focus) {
 	if (!state.open) {
 		opener = focus ? document.activeElement : null;
+		// a message left by a background fetch while closed is stale by now; the Activity tab's own fetch on opening
+		// reports anything still wrong
+		state.error = null;
 		setOpen(true);
 	}
 	if (focus) {
@@ -51,13 +54,13 @@ export function closePanel() {
 }
 
 /**
- * Opens the panel when it is closed and closes it when it is open.
+ * Opens the panel when it is closed (as the user does, so focus moves into it) and closes it when it is open.
  */
-export function togglePanel(focus) {
+export function togglePanel() {
 	if (state.open) {
 		closePanel();
 	}
 	else {
-		openPanel(focus);
+		openPanel(true);
 	}
 }

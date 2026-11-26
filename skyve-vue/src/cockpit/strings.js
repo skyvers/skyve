@@ -4,6 +4,8 @@
  * This is the one list of the keys the panel reads from the `strings` map it is given by
  * `SKYVE.cockpit.mount(element, {strings})`. Skyve's i18n bundles hold the real text; the English here is used only by
  * the dev page (`dev.html`), and is never imported by the production entry. `{0}` is replaced with the first argument.
+ * No value may depend on leading or trailing spaces: Java's .properties loading drops leading whitespace, so the panel
+ * puts any spaces around a value itself (as around cockpit.separator).
  */
 export const ENGLISH = Object.freeze({
 	'cockpit.title': 'Cockpit',
@@ -16,6 +18,7 @@ export const ENGLISH = Object.freeze({
 	'cockpit.tab.messages': 'Messages',
 	'cockpit.tab.inbox': 'Inbox',
 	'cockpit.tab.activity': 'Activity',
+	// read only by screen readers, after the tab's name
 	'cockpit.tab.unread': '{0} unread',
 	'cockpit.coming': 'Coming in a later release.',
 	'cockpit.loading': 'Loading',
@@ -23,13 +26,14 @@ export const ENGLISH = Object.freeze({
 	'cockpit.error.server': 'The server could not do that (status {0}).',
 	'cockpit.error.unexpected': 'The server answered something the cockpit did not expect.',
 	'cockpit.error.dismiss': 'Dismiss',
-	'cockpit.separator': ' · ',
+	'cockpit.separator': '·',
 	'cockpit.record': 'The record',
 	'cockpit.notifications': 'Notifications',
 	'cockpit.notifications.none': 'No notifications',
 	'cockpit.notifications.more': 'Show more',
 	'cockpit.notifications.markAllRead': 'Mark all read',
 	'cockpit.notifications.markRead': 'Mark read',
+	// read only by screen readers, straight after an unread notification's title (so it starts with its own comma)
 	'cockpit.notifications.unread': ', unread',
 	'cockpit.reminders': 'Reminders',
 	'cockpit.reminders.new': 'New reminder',

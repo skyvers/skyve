@@ -25,13 +25,6 @@ export function recordUrl({ module, document, bizId }) {
 export class ServerError extends Error {}
 
 /**
- * The error for an answer the panel cannot use (a missing body, or a shape other than the plan's).
- */
-export function unexpected() {
-	return new ServerError(t('cockpit.error.unexpected'));
-}
-
-/**
  * Calls the cockpit server: a GET when there is no body, otherwise a POST of the body as JSON. Same origin, so the
  * session cookie goes with it. POSTs carry no CSRF token yet (the plan's open decision); this is where it will go.
  * keepalive lets a POST finish when the page unloads straight after it (a mark read as its record opens); only those
@@ -64,7 +57,7 @@ export async function call(path, body, keepalive = false) {
 		throw new ServerError(t('cockpit.error.server', response.status));
 	}
 	if (json?.error) {
-		throw (typeof json.error === 'string') ? new ServerError(json.error) : unexpected();
+		throw new ServerError((typeof json.error === 'string') ? json.error : t('cockpit.error.unexpected'));
 	}
 	if (!response.ok) {
 		throw new ServerError(t('cockpit.error.server', response.status));

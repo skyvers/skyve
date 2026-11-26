@@ -10,7 +10,8 @@
  * - attachButton(element): makes a host button the cockpit's toggle and badge (see attachButton in cockpit/panel.js).
  * - context({module, document, bizId, bizKey, webId} | null): records the open view (read from C2 on).
  * - changed(item): a push item {type: "c", what, thread} changed something, or with no item the push stream has just
- *   (re)opened: fetches the counts, and the Activity tab's lists when they are on screen.
+ *   (re)opened. Always fetches the counts. With no item or what "activity", also fetches the Activity tab's lists
+ *   when they are on screen; "messages" and "inbox" fetch the counts only (C2 adds an open thread's messages).
  * - open(), close(): open or close the panel, remembered in localStorage. Before mount() they set the state that the
  *   mounted panel shows, whatever order a replayed queue holds them in.
  *
@@ -24,7 +25,8 @@
  * What a host provides:
  * - A mount element it places (a fixed column in editorial, a canvas in SmartClient) with a height when docked. Below
  *   960 pixels the panel is a fixed full-screen sheet inside it, so the element must not be display: none when narrow
- *   (a zero width is fine), and no ancestor of it may have a transform (which would clip the sheet).
+ *   (a zero width is fine), and no ancestor of it may create a containing block for fixed elements (a transform,
+ *   filter, perspective, will-change: transform or contain: paint), which would clip the sheet to that ancestor.
  * - A button for attachButton that takes child elements and has position: relative (the badge sits on its top right
  *   corner). The cockpit sets its aria-label and aria-pressed; the pressed look is the host's ([aria-pressed="true"]).
  */
