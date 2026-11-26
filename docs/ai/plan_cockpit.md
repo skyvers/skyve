@@ -265,6 +265,17 @@ scheduled. C3 and C4 are outlined.
     (default 365, at least `cockpit.notificationRetentionDays`), read into `UtilImpl`, documented in the sample
     `skyve.json`, and applied by the reminder job's purge alongside the read-notification purge (decision 24).
 
+60. **The fixed-name entries keep the year-long cache** (Mike, 27 November 2026): `listgrid.js`, `cockpit.js` and their
+    stylesheets are cached under `?v=WEB_RESOURCE_FILE_VERSION` as the bundles are, so **every release that changes
+    skyve-vue's output must bump `WEB_RESOURCE_FILE_VERSION`**: the build deletes the old hashed chunks, and a browser
+    holding an old entry would ask for chunks that are gone. Mike bumps it at release; `docs/skyve-12-changes.md` says so.
+61. **SmartClient's view context carries the bizKey** (Mike): the edit response gains `_bizKey` from
+    `ViewJSONManipulator`, and `isc.BizUtil.cockpitContext()` passes it, as PrimeFaces' context already does (C2's
+    `@this` needs it).
+62. **An SSE stream evicted by the per-user cap is closed** (Mike): `SseClientHandler.evictExcessHandlers` ends the
+    evicted stream's response, so its tab sees the stream close and reconnects (fetching counts, decision 22) instead of
+    silently receiving nothing. SmartClient's growls and modal windows stay above the panel (Mike).
+
 ### Decisions for C2, from the Q&A track (26 November 2026)
 
 These go into `docs/ai/plan_c2.md` when it is written.
