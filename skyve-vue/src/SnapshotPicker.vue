@@ -1,7 +1,8 @@
 <script>
 import { PrimeIcons } from 'primevue/api';
-import { SnapshotService } from '@/service/SnapshotService';
+import { SnapshotError, SnapshotService } from '@/service/SnapshotService';
 import Button from 'primevue/button';
+import TieredMenu from 'primevue/tieredmenu';
 import { SNAP_KEY_PREFIX } from './support/Util';
 
 const LABEL_CUTOFF = 45;
@@ -15,6 +16,8 @@ function truncateLabel(label) {
 }
 
 export default {
+    // Button, Dialog and InputText are registered on the app (see listgrid.js)
+    components: { TieredMenu },
     props: {
         documentQuery: String,
         snapshotState: Object,
@@ -85,6 +88,8 @@ export default {
                     let result = {
                         label: truncateLabel(currSnap.name),
                         icon: PrimeIcons.CAMERA,
+                        // the menu opens as the list reloads (see beforeShow()): until it answers this is the old list
+                        disabled: this.loading,
                         items: [
                             optionalAction,
                             {
@@ -106,19 +111,43 @@ export default {
         toggle(event) {
             this.$refs.menu.toggle(event);
         },
+        /**
+         * Reload the snapshots as the menu opens. Until the list answers, the menu shows the previous list, disabled.
+         */
         beforeShow(event) {
-			this.snapshots = [];
 			this.reload();
         },
-        async reload() {
+        /**
+         * Load the snapshots. On a failure the list is left as it was and the failure is shown (see failed()).
+         *
+         * @param {String} [done] when reloading after a change, what the change did, said before the failure
+         * @returns {Promise<Boolean>} whether the snapshots were loaded
+         */
+        async reload(done) {
 			this.loading = true;
             try {
                 const queryObj = { documentQuery: this.documentQuery };
                 this.snapshots = await SnapshotService.getSnapshots(queryObj);
+                return true;
+            }
+            catch (err) {
+                this.failed(err, done);
+                return false;
             }
 			finally {
 				this.loading = false;
 			}
+        },
+        /**
+         * Show a failed snapshot call to the user, in the grid's error dialog (the failed event), as plain text.
+         *
+         * @param {Error} err the failure; a SnapshotError's message is for the user
+         * @param {String} [done] what succeeded before the failure, said first
+         */
+        failed(err, done) {
+            console.warn('Snapshot call failed', err);
+            const message = (err instanceof SnapshotError) ? err.message : 'The snapshot operation was unsuccessful.';
+            this.$emit('failed', done ? `${done}\n${message}` : message);
         },
         chooseSnapshot(snapshot) {
             this.selectedSnapshot = snapshot ?? null;
@@ -132,42 +161,59 @@ export default {
             const name = this.snapshotName;
             this.snapshotName = '';
 
+            let result;
             try {
-                const result = await SnapshotService.createSnapshot({
+                result = await SnapshotService.createSnapshot({
                     documentQuery: this.documentQuery,
                     name: name,
                     snapshot: this.snapshotState
                 });
-
-                await this.reload();
-
-                const newSnapshot = this.snapshots.find(snap => snap.bizId == result.bizId);
-                this.selectedSnapshot = newSnapshot;
-
-                return newSnapshot;
             } catch (err) {
-                console.warn('Failed to create snapshot', this.snapshotState);
+                // nothing is selected, and the name is kept for another try
+                this.snapshotName = name;
+                this.failed(err);
                 return null;
             }
+
+            if (!await this.reload('The snapshot was saved, but the list of snapshots could not be refreshed.')) {
+                return null;
+            }
+            const newSnapshot = this.snapshots.find(snap => snap.bizId == result.bizId);
+            this.selectedSnapshot = newSnapshot;
+
+            return newSnapshot;
         },
-        deleteSnapshot(currSnap) {
-            return SnapshotService.deleteSnapshot({ id: currSnap.bizId })
-                .then(() => this.reload())
-                .then(() => {
-                    if (this.selectedSnapshot?.bizId == currSnap?.bizId) {
-                        this.clearSnapshot();
-                    }
-                });
+        async deleteSnapshot(currSnap) {
+            try {
+                await SnapshotService.deleteSnapshot({ id: currSnap.bizId });
+            }
+            catch (err) {
+                // the snapshot stays listed and selected
+                this.failed(err);
+                return;
+            }
+            if (!await this.reload('The snapshot was deleted, but the list of snapshots could not be refreshed.')) {
+                this.snapshots = this.snapshots.filter(snap => snap.bizId != currSnap.bizId);
+            }
+            if (this.selectedSnapshot?.bizId == currSnap?.bizId) {
+                this.clearSnapshot();
+            }
         },
         async updateSnapshot(currSnap) {
-            await SnapshotService.updateSnapshot({
-                id: currSnap.bizId,
-                snapshot: this.snapshotState
-            })
+            try {
+                await SnapshotService.updateSnapshot({
+                    id: currSnap.bizId,
+                    snapshot: this.snapshotState
+                });
+            }
+            catch (err) {
+                this.failed(err);
+                return;
+            }
 
             // The snapshot we just updated will
             // need to be refreshed
-            await this.reload();
+            await this.reload('The snapshot was updated, but the list of snapshots could not be refreshed.');
         },
         clearSnapshot() {
             this.selectedSnapshot = null;
@@ -182,16 +228,16 @@ export default {
             this.$emit('snapshotChanged', newSnap);
         },
     },
-    emits: ['snapshotChanged'],
+    emits: ['snapshotChanged', 'failed'],
     mounted() {
         const storageLoc = this.stateStorage == 'session' ? sessionStorage : localStorage;
         const initialSelection = storageLoc.getItem(SNAP_KEY_PREFIX + this.stateKey);
         if (!! initialSelection) {
 	        this.reload()
-	            .then(() => {
-	                // If an initialSelection bizId was provided, try to find the 
-	                // matching snapshot during this initial mounting of the picker
-	                if (!! initialSelection) {
+	            .then((loaded) => {
+	                // Once the snapshots have loaded, try to find the initialSelection
+	                // bizId's snapshot during this initial mounting of the picker
+	                if (loaded) {
 	                    const selection = this.snapshots
 	                        .find(snap => snap.bizId == initialSelection);
                             this.chooseSnapshot(selection);

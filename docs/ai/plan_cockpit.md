@@ -740,7 +740,11 @@ C2 adds threads, messages, members and the user directory.
   its own, and only while it is still unfired and due (a reminder the user moves in the meantime is left alone); one
   that fails is logged once and marked fired without a notification, so it is never retried and cannot fill a later
   run. After 3 failures in a row the customer's run stops and its remaining reminders wait for the next run, so a
-  fault that is not one reminder's (a schema or database problem) cannot mark them all fired. The job reaches the service's own internal operations, not `EXT.getCockpit()`, which
+  fault that is not one reminder's (a schema or database problem) cannot mark them all fired (at most 3 per customer
+  per run are; the log line names them). If marking a failed reminder fails too, it stays unfired and is tried at the
+  next run, so three such reminders at the head of a customer's queue hold that customer's run until the cause is
+  fixed; that is accepted as rare. A failure outside one reminder (reading the due ids, a push) ends that customer's
+  run and the job carries on with the next customer. The job reaches the service's own internal operations, not `EXT.getCockpit()`, which
   carries only what applications and the servlet need. A user has at most 200 unfired reminders; creating another is
   refused with a message.
 

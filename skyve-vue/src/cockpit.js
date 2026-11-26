@@ -1,0 +1,85 @@
+/**
+ * The cockpit's entry module: the panel and window.SKYVE.cockpit.
+ *
+ * Pages load this as a module, so it runs after their inline scripts. Calls they make before then go to the stub that
+ * skyve-web's common/util.js defines, which queues them as [methodName, argumentsArray] in SKYVE.cockpit.queue; this
+ * module replaces the stub with the real API and replays the queue in order. It works with no stub too.
+ * Its styles go into cockpit.css (see the CSS rule and STYLED_ENTRIES in vite.config.js).
+ *
+ * SKYVE.cockpit:
+ * - mount(element, {strings, user, renderer}): puts the panel in the element (see mountPanel in cockpit/panel.js).
+ * - attachButton(element): makes a host button the cockpit's toggle and badge (see attachButton in cockpit/panel.js).
+ * - context({module, document, bizId, bizKey, webId} | null): records the open view (read from C2 on).
+ * - changed(item): a push item {type: "c", what, thread} changed something, or with no item the push stream has just
+ *   (re)opened. Always fetches the counts. With no item or what "activity", also fetches the Activity tab's lists
+ *   when they are on screen; "messages" and "inbox" fetch the counts only (C2 adds an open thread's messages).
+ * - open(), close(): open or close the panel, remembered in localStorage. The open state the last page stored is
+ *   restored on mount on a wide window only (a sheet over every page as it loads would hide it). Before mount() they
+ *   set the state that the mounted panel shows, whatever order a replayed queue holds them in.
+ *
+ * What hosts observe:
+ * - While the panel is open and docked (a window 960 pixels wide or more): the class skyve-cockpit-docked on body and
+ *   --skyve-cockpit-width (pixels) on the root element, to make room for it.
+ * - skyve-cockpit-layout on window, with detail {open, docked, width}, whenever one of those changes.
+ * - skyve-cockpit-open-record on window, cancellable, with detail {module, document, bizId}, when the user opens a
+ *   record from the panel. A host that cancels it opens the record itself; otherwise the page goes to its router URL.
+ *
+ * What a host provides:
+ * - A mount element it places (a fixed column in editorial, a canvas in SmartClient) with a height when docked. Below
+ *   960 pixels the panel is a fixed full-screen sheet inside it, so the element must not be display: none when narrow
+ *   (a zero width is fine), and no ancestor of it may create a containing block for fixed elements (a transform,
+ *   filter, perspective, will-change: transform or contain: paint), which would clip the sheet to that ancestor.
+ * - A button for attachButton that takes child elements and has position: relative (the badge sits on its top right
+ *   corner). The cockpit sets its aria-label and aria-pressed; the pressed look is the host's ([aria-pressed="true"]).
+ */
+import './cockpit/cockpit.css';
+import { state } from './cockpit/state.js';
+import { setContextRoot } from './cockpit/server.js';
+import { mountPanel, attachButton } from './cockpit/panel.js';
+import { openPanel, closePanel } from './cockpit/visibility.js';
+import { refreshCounts, refreshActivity } from './cockpit/activity.js';
+
+// This module is served at <context root>/skyve/vue/cockpit.js, so the context root is its path up to skyve/vue/.
+// (Not new URL('../../', import.meta.url): Vite would take that for an asset to bundle.) The dev page serves it
+// from /src/, which has no skyve/vue/, so the root is then /.
+const entryPath = new URL(import.meta.url).pathname;
+const skyveVue = entryPath.lastIndexOf('/skyve/vue/');
+setContextRoot((skyveVue < 0) ? '/' : entryPath.substring(0, skyveVue + 1));
+
+/**
+ * Whether the Activity tab is on screen, so that a change to it is shown at once.
+ */
+function activityShown() {
+	return state.mounted && state.open && (state.tab === 'activity');
+}
+
+/** window.SKYVE.cockpit (see the header) */
+const cockpit = {
+	mount: mountPanel,
+	attachButton,
+	context(context) {
+		state.context = context ?? null;
+	},
+	changed(item) {
+		refreshCounts();
+		if ((!item || (item.what === 'activity')) && activityShown()) {
+			refreshActivity();
+		}
+	},
+	open() {
+		openPanel(false);
+	},
+	close: closePanel
+};
+
+window.SKYVE ??= {};
+const queued = window.SKYVE.cockpit?.queue ?? [];
+window.SKYVE.cockpit = cockpit;
+for (const [name, args] of queued) {
+	try {
+		cockpit[name](...args);
+	}
+	catch (error) {
+		console.error(`SKYVE.cockpit.${name}: a queued call failed`, error);
+	}
+}

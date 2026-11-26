@@ -51,7 +51,8 @@ class ConverterRegistrationTest {
 														Path.of("../skyve-war/src/main/java/schemas/common.xsd"));
 	private static final Path FACES_CONFIG = Path.of("../skyve-web/src/main/resources/META-INF/faces-config.xml");
 	private static final Path VUE_CONVERTERS = Path.of("../skyve-vue/src/support/Converters.js");
-	private static final Path VUE_MAIN = Path.of("../skyve-vue/src/main.js");
+	/** The Vue list grid's entry module, which gives PrimeVue its locale. */
+	private static final Path VUE_LIST_GRID = Path.of("../skyve-vue/src/listgrid.js");
 	/** Between the properties of a Vue calendar entry. */
 	private static final Pattern PROPERTY_SEPARATOR = Pattern.compile(", ");
 	private static final Path WAR_RESOURCES = Path.of("../skyve-war/src/main/java/resources");
@@ -127,15 +128,15 @@ class ConverterRegistrationTest {
 	 */
 	@Test
 	void vueFilterCalendarTakesAndShowsEachDateAndTimeAsItsJavaConverterWritesIt() throws IOException {
-		String main = Files.readString(VUE_MAIN, StandardCharsets.UTF_8);
+		String listGrid = Files.readString(VUE_LIST_GRID, StandardCharsets.UTF_8);
 		Map<String, String> calendars = vueCalendarPatterns();
 		Set<String> names = new TreeSet<>();
 		for (ConverterName name : dateAndTimeConverterNames()) {
 			names.add(name.name());
 		}
 		List<Executable> checks = new ArrayList<>();
-		checks.add(() -> assertTrue(main.contains("am: 'AM', pm: 'PM'"),
-									VUE_MAIN + " gives PrimeVue's locale AM and PM, as the Java converters write a 12 hour time"));
+		checks.add(() -> assertTrue(listGrid.contains("am: 'AM', pm: 'PM'"),
+									VUE_LIST_GRID + " gives PrimeVue's locale AM and PM, as the Java converters write a 12 hour time"));
 		checks.add(() -> assertEquals(names, calendars.keySet(), "the converters with a filter calendar in " + VUE_CONVERTERS));
 		// The first hour after midnight and noon (12 AM and 12 PM), and a day and month that read as another date if swapped
 		Date[] samples = {sample(2026, 5, 6, 14, 47, 25), sample(2021, 9, 5, 0, 7, 9), sample(2024, 12, 31, 12, 30, 59)};
