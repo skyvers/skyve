@@ -97,7 +97,7 @@ scheduled. C3 and C4 are outlined.
     `DocumentConverter` interface. Audit and mail logs keep exporting every row at the next run.
 17. **Unread messages are emailed as a catch-up digest**, as Slack sends, to people who are not online. One email
     covers everything unread since the last one. See [Email digest](#email-digest).
-18. **CSRF for the cockpit's endpoints is left for now.** See [Open decisions](#open-decisions).
+18. *Replaced by decision 46.* **CSRF for the cockpit's endpoints is left for now.**
 19. **Backing up archive files is deferred.** See [Deferred](#deferred).
 
 ### Decisions confirmed by Mike (26 November 2026, third round)
@@ -218,20 +218,18 @@ scheduled. C3 and C4 are outlined.
     all four `view.xhtml` files, because it removes the files the old tags load; only editorial is tested in the
     browser, and `ThemeFaceletsStructureTest` covers the other three.
 
+### Decisions confirmed by Mike (26 November 2026, eleventh round)
+
+46. **CSRF uses one token per session, for the whole of Skyve.** PrimeFaces and SmartClient move to a per-session
+    token, built on `skyve12` as separate work; the cockpit uses the same token and the same check, not one of its
+    own. The panel sends it in a header on every `POST`, and `CockpitServlet` checks it on every `POST`. It does not
+    rotate, so concurrent posts and several tabs work. Until that work is merged into `cockpit`, C1's `POST`s go
+    unchecked in development only, and the cockpit's side is wired in when it lands. What the cockpit needs from it is
+    in [CSRF: what the cockpit needs](#csrf-what-the-cockpit-needs).
+
 ### Open decisions
 
-- **CSRF for the cockpit's endpoints (left for now, Mike, 26 November 2026).** Today:
-  - PrimeFaces checks CSRF. `CSRFForm` puts a hidden `csrfToken` in each form, and `FacesView.setCsrfToken` compares
-    it and issues a new one on every postback.
-  - SmartClient's servlets (`SmartClientSnapServlet`, `SmartClientListServlet`, the edit and tag servlets) send a new
-    `X-CSRF-TOKEN` on every mutating request, but `SmartClientListServlet.checkCsrfToken`'s body is commented out
-    ("async problems in SC"), so SmartClient checks nothing.
-
-  The cockpit's servlet is not a Faces postback, so neither covers it as it is. Chat makes quick concurrent posts
-  likely, and a token that rotates on each post rejects the second of two, which is the problem SmartClient hit. The
-  choice is between a per-session token for the cockpit, sent as a header and checked on every `POST`, and a rotating
-  one with posts queued client-side. It must be settled before C2's posting, and before the endpoints are used outside
-  development.
+None. CSRF was the last one; see decision 46.
 
 ### Out of scope
 
@@ -505,6 +503,23 @@ resources, whose URLs end in `.xhtml` (`primefaces.js.xhtml?ln=primefaces`).
   bizId, bizKey, webId})` on every render, and clear it on a list or the home page. C1 records it. C2 uses it for `@this`
   and record threads, and C4 for the Assistant.
 
+### CSRF: what the cockpit needs
+
+From the per-session token work on `skyve12` (decision 46), so the cockpit can use it without code of its own:
+
+- **A check a plain servlet can call**: a public static method that takes the request (or the session and the token)
+  and says whether the token is the session's, with no Faces or SmartClient context needed. `CockpitServlet` calls it
+  on every `POST` and answers 403 when it fails, without signing the user out.
+- **The header name** it reads (SmartClient's servlets already use `X-CSRF-TOKEN`).
+- **The token in the page for script**, on SmartClient's home page and on every editorial PrimeFaces page (not only
+  in forms), in one documented place such as a `SKYVE.Util` property or a `<meta>` element, so the panel reads it
+  once at mount. Or, if the work prefers, a response header on a `GET`.
+- **What happens when the session changes** (sign-in, sign-out, session fixation protection): a new token, and the
+  page's copy refreshed or a reload expected.
+
+The panel adds the header in one place (`call` in `skyve-vue/src/cockpit/server.js`), and the servlet checks in one
+place, so wiring it in is small.
+
 ### Server endpoints
 
 A servlet, `CockpitServlet`, declared in `web.xml` and mapped to `/cockpit/*`, like Skyve's other services
@@ -520,7 +535,8 @@ It follows `SmartClientSnapServlet`:
 - it begins and commits its own persistence per request, in a `try`/`finally`, and pushes on the line after the commit
   (decision 15), so a failed commit pushes nothing;
 - it answers JSON written with Skyve's `JSON` utility;
-- mutating calls are to be CSRF-checked once that is settled (see Open decisions);
+- every `POST` is CSRF-checked with Skyve's per-session token (decision 46), sent in a header, through the shared
+  check that SmartClient's and PrimeFaces' servlets use; a failed check answers 403 with the `error` shape;
 - it uses only `GET` and `POST`. `SpringSecurityConfig` gets `.requestMatchers("/cockpit/**").authenticated()` with
   the other servlets, before the catch-all `GET` rule, so no call is open to an anonymous request; any other method
   would be denied by the configuration's final rule.
@@ -1071,7 +1087,7 @@ C2 (refined in its own plan):
 
 - Build and test in an rsync'd mirror of the checkout, not in the shared checkout.
 - H2 tests through the real endpoints for `/cockpit`, following [test-patterns.md](test-patterns.md): security
-  (another user, a public user, an anonymous request; CSRF once decided), counts, read state, the push after commit, reminder firing and the purge.
+  (another user, a public user, an anonymous request, a `POST` with a missing or wrong CSRF token), counts, read state, the push after commit, reminder firing and the purge.
 - Tests that `send()` commits on its own transaction, pushes only after that commit, and leaves the caller's
   persistence bound and usable; unit tests for the push item in both push handlers.
 - SAIL in both renderers on the `kitchensink` suite: the badge updates on a push from the server, the panel opens, docks
