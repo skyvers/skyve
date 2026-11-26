@@ -384,6 +384,15 @@ public interface User extends NamedMetaData {
 	boolean canSwitchMode();
 	
 	/**
+	 * Returns {@code true} if this user may use the cockpit (the panel of notifications,
+	 * reminders, messages and inbox items). The cockpit is off unless the user's customer
+	 * lists one of the user's roles in its {@code <cockpitRoles>}.
+	 *
+	 * @return {@code true} if the cockpit is permitted
+	 */
+	boolean canUseCockpit();
+	
+	/**
 	 * Returns {@code true} if this user may update existing instances of the given document.
 	 *
 	 * @param document  the document to test; must not be {@code null}

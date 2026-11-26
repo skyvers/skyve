@@ -380,6 +380,16 @@ public class UserInjectable implements User {
 	}
 
 	/**
+	 * Indicates whether the user can use the cockpit.
+	 *
+	 * @return true if the cockpit is allowed; otherwise false.
+	 */
+	@Override
+	public boolean canUseCockpit() {
+		return CORE.getUser().canUseCockpit();
+	}
+
+	/**
 	 * Indicates whether the user can update instances of the supplied document.
 	 *
 	 * @param document the document metadata.

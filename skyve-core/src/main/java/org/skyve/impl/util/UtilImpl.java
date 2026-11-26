@@ -24,7 +24,6 @@ import org.hibernate.internal.util.SerializationHelper;
 import org.hibernate.proxy.HibernateProxy;
 import org.skyve.CORE;
 import org.skyve.cache.ArchivedDocumentCacheConfig;
-import org.skyve.cache.CSRFTokenCacheConfig;
 import org.skyve.cache.CacheConfig;
 import org.skyve.cache.ConversationCacheConfig;
 import org.skyve.cache.GeoIPCacheConfig;
@@ -242,6 +241,12 @@ public class UtilImpl {
     // Where to store/retrieve archive documents (Audits, etc)
     public static ArchiveConfig ARCHIVE_CONFIG = ArchiveConfig.DISABLED;
 
+	/**
+	 * The {@code cockpit.notificationRetentionDays} setting: how many days a read cockpit notification
+	 * is kept before it is purged. Unread notifications are never purged. Defaults to 30.
+	 */
+	public static int COCKPIT_NOTIFICATION_RETENTION_DAYS = 30;
+
 	// The number of thumb nails that can be made at once - 0 means half the processors.
 	// Either way it is no more than a quarter of the maximum heap allows, at up to 128MB per thumb nail for the default
 	// maximumDimension of 2048 (a photo taken on its side is turned upright in a copy), so making thumb nails uses at most
@@ -335,7 +340,6 @@ public class UtilImpl {
 	// Set in test classes to ensure EHCaches are never set to be persistent when testing
 	public static boolean FORCE_NON_PERSISTENT_CACHING = false; 
 	public static ConversationCacheConfig CONVERSATION_CACHE = null;
-	public static CSRFTokenCacheConfig CSRF_TOKEN_CACHE = null;
 	public static SessionCacheConfig SESSION_CACHE = null;
 	public static GeoIPCacheConfig GEO_IP_CACHE = null;
 	public static List<HibernateCacheConfig> HIBERNATE_CACHES = new ArrayList<>();
@@ -895,6 +899,7 @@ public class UtilImpl {
 
     	ADDINS_DIRECTORY = null;
         ARCHIVE_CONFIG = ArchiveConfig.DISABLED;
+    	COCKPIT_NOTIFICATION_RETENTION_DAYS = 30;
 
     	THUMBNAIL_CONCURRENT_THREADS = 0;
     	THUMBNAIL_SUBSAMPLING_MINIMUM_TARGET_SIZE = 512;
@@ -929,7 +934,6 @@ public class UtilImpl {
     	CACHE_MULTIPLE = false;
     	FORCE_NON_PERSISTENT_CACHING = false; 
     	CONVERSATION_CACHE = null;
-    	CSRF_TOKEN_CACHE = null;
     	SESSION_CACHE = null;
     	GEO_IP_CACHE = null;
     	HIBERNATE_CACHES = new ArrayList<>();

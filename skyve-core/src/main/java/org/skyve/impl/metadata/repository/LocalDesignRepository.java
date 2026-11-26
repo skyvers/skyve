@@ -378,6 +378,9 @@ public class LocalDesignRepository extends FileSystemRepository {
 		// Validate switch mode roles point to valid module roles
 		validateFeatureRoles(customer, customerImpl.getSwitchModeRoles());
 
+		// Validate cockpit roles point to valid module roles
+		validateFeatureRoles(customer, customerImpl.getCockpitRoles());
+
 		// TODO check the converter type corresponds to the type required.
 	}
 

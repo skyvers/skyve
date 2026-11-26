@@ -192,6 +192,7 @@ public class DesktopView extends HarnessView {
 						sb.append("isc.BizUtil.userContactImageUrl='").append(url).append("';");
 					}
 					sb.append("isc.BizUtil.canSwitchMode=").append(isCanSwitchMode()).append(";\n");
+					sb.append("isc.BizUtil.canUseCockpit=").append(isCanUseCockpit()).append(";\n");
 
 					constructMenu(bizModule, uxui.getName(), sb);
 					menuScript = sb.toString();

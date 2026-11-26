@@ -12,10 +12,12 @@ import static org.mockito.Mockito.when;
 import java.lang.reflect.Field;
 import java.util.Collections;
 import java.util.List;
+import java.util.Set;
 
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.skyve.impl.metadata.customer.CustomerImpl;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.metadata.ConverterName;
 import org.skyve.metadata.MetaDataException;
@@ -104,6 +106,13 @@ class CustomerMetaDataTest {
 		CustomerMetaData customer = new CustomerMetaData();
 		assertNotNull(customer.getSwitchModeRoles());
 		assertTrue(customer.getSwitchModeRoles().isEmpty());
+	}
+
+	@Test
+	void testGetCockpitRolesNotNull() {
+		CustomerMetaData customer = new CustomerMetaData();
+		assertNotNull(customer.getCockpitRoles());
+		assertTrue(customer.getCockpitRoles().isEmpty());
 	}
 
 	@Test
@@ -458,6 +467,61 @@ class CustomerMetaDataTest {
 		featureRole.setModuleName("admin");
 		customer.getSwitchModeRoles().add(featureRole);
 		assertNotNull(customer.convert("test"));
+	}
+
+	@Test
+	void convertPopulatesCockpitRolesByModuleName() {
+		CustomerMetaData customer = createMinimalCustomerMetaData();
+		CustomerFeatureRoleMetaData featureRole = new CustomerFeatureRoleMetaData();
+		featureRole.setName("BasicUser");
+		featureRole.setModuleName("admin");
+		customer.getCockpitRoles().add(featureRole);
+
+		CustomerImpl result = customer.convert("test");
+
+		assertEquals(Set.of("admin.BasicUser"), result.getCockpitRoles());
+		assertTrue(result.getTextSearchRoles().isEmpty());
+	}
+
+	@Test
+	void convertPopulatesCockpitRolesFromCustomerRole() {
+		CustomerMetaData customer = createMinimalCustomerMetaData();
+		CustomerRolesMetaData rolesMetaData = new CustomerRolesMetaData();
+		CustomerRoleMetaData role = new CustomerRoleMetaData();
+		role.setName("Pilot");
+		role.setDescription("Can use the cockpit");
+		CustomerModuleRoleMetaData moduleRole = new CustomerModuleRoleMetaData();
+		moduleRole.setName("BasicUser");
+		moduleRole.setModuleName("admin");
+		role.getRoles().add(moduleRole);
+		rolesMetaData.getRoles().add(role);
+		customer.setRoles(rolesMetaData);
+		CustomerFeatureRoleMetaData featureRole = new CustomerFeatureRoleMetaData();
+		featureRole.setName("Pilot");
+		customer.getCockpitRoles().add(featureRole);
+
+		CustomerImpl result = customer.convert("test");
+
+		assertEquals(Set.of("admin.BasicUser"), result.getCockpitRoles());
+	}
+
+	@Test
+	void convertLeavesCockpitRolesEmptyWithoutCockpitRoles() {
+		CustomerMetaData customer = createMinimalCustomerMetaData();
+
+		CustomerImpl result = customer.convert("test");
+
+		assertTrue(result.getCockpitRoles().isEmpty());
+	}
+
+	@Test
+	void convertThrowsWhenCockpitRoleModuleIsInvalid() {
+		CustomerMetaData customer = createMinimalCustomerMetaData();
+		CustomerFeatureRoleMetaData featureRole = new CustomerFeatureRoleMetaData();
+		featureRole.setName("BasicUser");
+		featureRole.setModuleName("nonExistentModule");
+		customer.getCockpitRoles().add(featureRole);
+		assertThrows(MetaDataException.class, () -> customer.convert("test"));
 	}
 
 	@Test

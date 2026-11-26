@@ -911,6 +911,17 @@ public class UserImpl implements User {
 	}
 
 	/**
+	 * Indicates whether the user may use the cockpit.
+	 *
+	 * @return {@code true} when the user has at least one configured cockpit role,
+	 * 			so always {@code false} for a customer with no cockpit roles.
+	 */
+	@Override
+	public boolean canUseCockpit() {
+		return ! Collections.disjoint(((CustomerImpl) getCustomer()).getCockpitRoles(), roleNames);
+	}
+
+	/**
 	 * Indicates whether the user has update permission on the supplied document.
 	 *
 	 * @param document the document metadata.

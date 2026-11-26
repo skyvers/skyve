@@ -97,13 +97,14 @@ scheduled. C3 and C4 are outlined.
     `DocumentConverter` interface. Audit and mail logs keep exporting every row at the next run.
 17. **Unread messages are emailed as a catch-up digest**, as Slack sends, to people who are not online. One email
     covers everything unread since the last one. See [Email digest](#email-digest).
-18. **CSRF for the cockpit's endpoints is left for now.** See [Open decisions](#open-decisions).
+18. *Replaced by decision 46.* **CSRF for the cockpit's endpoints is left for now.**
 19. **Backing up archive files is deferred.** See [Deferred](#deferred).
 
 ### Decisions confirmed by Mike (26 November 2026, third round)
 
-20. **The documents live in the admin module**, next to Communication and Audit, with read-only interfaces in
-    `org.skyve.domain.app.admin` in skyve-core, as `MailLog` has, so that skyve-ext can use them.
+20. **The documents live in the admin module**, next to Communication and Audit, with interfaces in
+    `org.skyve.domain.app.admin` in skyve-core, getters and setters as `MailLog` has, so that skyve-ext can create
+    and read them.
 21. **The cockpit has its own button in the top bar, just before the avatar, and the badge moves onto it.** One click
     opens or closes the panel, and the button shows as pressed while the panel is open. The avatar opens the user menu
     as now, with no badge. The existing placeholders (the commented-out badge in `header.js` and the hidden
@@ -217,20 +218,103 @@ scheduled. C3 and C4 are outlined.
     all four `view.xhtml` files, because it removes the files the old tags load; only editorial is tested in the
     browser, and `ThemeFaceletsStructureTest` covers the other three.
 
+### Decisions confirmed by Mike (26 November 2026, eleventh round)
+
+46. **CSRF uses one token per session, for the whole of Skyve.** PrimeFaces and SmartClient move to a per-session
+    token, built on `skyve12` as separate work; the cockpit uses the same token and the same check, not one of its
+    own. The panel sends it in a header on every `POST`, and `CockpitServlet` checks it on every `POST`. It does not
+    rotate, so concurrent posts and several tabs work. That work is merged into `cockpit` (`90e6ac4226`); how the cockpit uses it is in
+    [CSRF: how the cockpit uses Skyve's token](#csrf-how-the-cockpit-uses-skyves-token).
+
+### Decisions confirmed by Mike (26 November 2026, twelfth round, C1)
+
+54. **A fired reminder leaves the Reminders list, and its notification offers "Remind me again"** (Mike). When a
+    reminder fires, its notification carries everything it held: the reminder's text as the title, the record's bizKey
+    as the text, the record as the link, the due time as its time. `GET /cockpit/reminders` returns unfired reminders
+    only; the reminder job deletes a reminder whose firing is more than the retention days old (the notification does
+    not need it). A `reminder` notification has a "Remind me again" action (in an hour, tomorrow at 9:00, the same time
+    next week, or a chosen time), which calls `POST /cockpit/notifications/{id}/remind` with `{"due"}`: the server makes
+    a new reminder from the notification (title as text, link and text as the record it is about), marks the
+    notification read, and answers the new reminder (the `reminder` shape, which the panel needs). A `due` in the past,
+    an unknown notification or another user's, and other kinds of notification are refused; reminding again from a
+    read notification, or twice, is allowed.
+
+55. **The panel's small behaviours** (Mike, from S5's build): **Control+.** opens and closes the panel (Control on
+    macOS too, where Command+. is the system's); Escape closes only the full-screen sheet, not the docked panel; the
+    width is dragged with a labelled button (also moved with the arrow keys); deleting a reminder asks for no
+    confirmation; and on a narrow window the panel starts closed, so the sheet does not cover each page as it opens
+    (it still stays open across navigation on a wide window). "Remind me again" for "the same time next week" is seven
+    days from now at the current time of day.
+
+### Decisions for C2, from the Q&A track (26 November 2026)
+
+These go into `docs/ai/plan_c2.md` when it is written.
+
+47. **Anyone who can use the cockpit can create a channel** (Mike), and becomes its owner. Only the owner adds and
+    removes members (decision 26), choosing them from the user directory that `@` mentions use (decision 23). The
+    owner can hand ownership to another member; a member can leave, and the owner leaves only after handing it on.
+    Administrators list channels and members (decision 29) but cannot add themselves.
+
+48. **The `@` mention list** (Mike accepted 8 results and 20 mentions). `GET /cockpit/users?q=` answers `{id, name}`
+    only (no email, user name or roles) from the directory of decision 23: from the first character typed, a
+    case-insensitive match on the contact's name and the user name, the first 8 by name, leaving out the poster,
+    inactive users and users without a cockpit role (checked on the server against `<cockpitRoles>`). A message
+    mentions at most 20 distinct people, and a person mentioned twice is notified once. The server checks every mention
+    again when the post arrives and drops, with a warning, any that fail, whatever the client sent. In a channel only
+    members can be mentioned (the list shows others greyed out as not members); in a record thread a person who cannot
+    read the record is warned about before posting; in a direct message a mention adds no one.
+
+49. **The digest email is built in code** (Mike), as HTML (Skyve's `Mail` has one body, so no plain-text part), sent
+    with `EXT.getMailService().sendMail` (`EXT.sendMail` is deprecated), its
+    wording all i18n keys (installations change it through the bundles; no admin template document). Subject "7
+    unread messages in <application name>". Message text is cut at 300 characters, shown as typed (decision 27), and a
+    deleted message never appears; a record thread is named by the record's bizKey. A thread's link is
+    `<server URL>?t=<thread id>`, a plain parameter that the cockpit entry reads to open the panel on that thread
+    (`a=c` is already the calendar action, so no router action is added); a
+    record thread's link opens the record with the panel on its thread; both go through normal sign-in and security.
+    The footer says how to turn the digest off in the panel (no unauthenticated unsubscribe link). A new installation
+    setting, `cockpit.digestIncludesText` (default true), leaves message text out when false, so the email lists only
+    threads and counts.
+
+50. **The Messages tab is one column** (Mike), the thread list and an open thread taking turns, at any panel width.
+    The list: "This record" pinned at the top when an edit view is open (its thread, or "Start a discussion"), then
+    every thread most recent first (not grouped by kind), unread ones bold with a count, an icon for direct, channel or
+    record, a search box and a "New" button. An open thread: a header with back, name, member count and a menu (mute,
+    notify me of every message, members for the owner, leave); messages newest at the bottom, older ones loading on
+    scroll up, day separators, one author's messages within 5 minutes grouped, edit and delete only in the 15-minute
+    window, "message deleted" in place of removed text, and a "new messages" line where the user left off. The
+    composer: Enter sends and Shift+Enter is a new line, `@` opens the mention list and `@this` links the open record,
+    a count near the 8,000-character limit, and a draft kept per thread in `sessionStorage`.
+
+51. **The export rule is a query filter** (Mike): a default method on `DocumentConverter` that adds to the export
+    job's query (for example `restrictExport(DocumentFilter filter, Timestamp now)`, doing nothing by default), not a
+    per-row check, so every row a batch returns is exportable and young messages never fill a batch. The message
+    converter adds `created < now - 20 minutes`. Tested as H2 tests through the real job, writing each row's `createdTime` rather than adding a clock seam (the
+    project's test restraint rule): audit and
+    mail log export unchanged; a message at 19 minutes stays and one at 21 minutes goes; a batch fills with exportable
+    rows when young messages outnumber the batch size; an edit in the window is exported with its final text, a delete
+    in the window never reaches the archive, and a delete after export hides the message from both stores; a thread
+    reads across the database and the archive in order with no gaps or duplicates; and export covers every customer of
+    a two-customer installation (or the test shows it does not, and the job is fixed).
+
+### Decisions for C3, from the Q&A track (26 November 2026)
+
+52. **Inbox providers are registered per customer from an observer** (Mike), not found through CDI (decision 32):
+    `EXT.getCockpit().addInboxProvider(customer, provider)` in an `Observer`'s `startup(customer)`, cleared in its
+    `shutdown`; a provider registered again under the same `name()` replaces the earlier one. The cockpit asks only
+    the signed-in user's customer's providers, each call wrapped so that one that throws shows "could not load" in
+    its group and is logged. The badge's inbox count is the sum across providers, cached per user until a provider
+    calls `inboxChanged(user)`. The kitchen-sink stand-in provider is registered by an observer in the `demo` customer,
+    as an application would.
+
+53. **A `CockpitInjectable` in C1** (Mike): a stateless CDI proxy implementing `Cockpit` and delegating every call to
+    `EXT.getCockpit()`, produced by `SkyveCDIProducer`, as `MailServiceInjectable` is for `MailService`. The service
+    itself stays in `CockpitStaticSingleton` (decision 32); this only lets CDI beans write `@Inject Cockpit cockpit;`.
+    Built by S6 with the service, with a test as `MailServiceInjectable`'s.
+
 ### Open decisions
 
-- **CSRF for the cockpit's endpoints (left for now, Mike, 26 November 2026).** Today:
-  - PrimeFaces checks CSRF. `CSRFForm` puts a hidden `csrfToken` in each form, and `FacesView.setCsrfToken` compares
-    it and issues a new one on every postback.
-  - SmartClient's servlets (`SmartClientSnapServlet`, `SmartClientListServlet`, the edit and tag servlets) send a new
-    `X-CSRF-TOKEN` on every mutating request, but `SmartClientListServlet.checkCsrfToken`'s body is commented out
-    ("async problems in SC"), so SmartClient checks nothing.
-
-  The cockpit's servlet is not a Faces postback, so neither covers it as it is. Chat makes quick concurrent posts
-  likely, and a token that rotates on each post rejects the second of two, which is the problem SmartClient hit. The
-  choice is between a per-session token for the cockpit, sent as a header and checked on every `POST`, and a rotating
-  one with posts queued client-side. It must be settled before C2's posting, and before the endpoints are used outside
-  development.
+None. CSRF was the last one; see decision 46.
 
 ### Out of scope
 
@@ -387,7 +471,7 @@ Read on 26 November 2026 at `21317dcb3e`.
   - Later, the Forms and Flows designers and the form filler (decision 34), each loaded only where it is used.
 - **Shared chunks.** Vite puts what entries share (Vue, PrimeVue's base, Skyve's support code) into chunks that every
   entry imports, so one Vue runtime serves them all and the browser downloads it once. Inside an entry, rarely used
-  parts load with `import()` on first use: the snapshot picker, the column filter calendar, a dialog.
+  parts load with `import()` on first use: the column filter calendar, a dialog.
 - **Privacy.** Module scope keeps minified names away from SmartClient and PrimeFaces scripts, which is what the IIFE
   was for. Entries still publish their functions on `window.SKYVE` (`SKYVE.listgrid`, `SKYVE.cockpit`), as now.
 - **Loading.** A plain `<script type="module" src="skyve/vue/<entry>.js?v=...">`, not `h:outputScript`. A module's
@@ -437,7 +521,7 @@ It goes in skyve-war's `WEB-INF/undertow-handlers.conf`, which Undertow reads fr
 the two SameSite rules:
 
 ```
-path-suffix('.js', '.mjs', '.css', '.svg', '.json', '.map') or path-prefix('/jakarta.faces.resource/') -> compress
+path-suffix('.js', '.css', '.svg', '.json', '.map') or path-prefix('/jakarta.faces.resource/') -> { header(header=Vary, value=Accept-Encoding); compress }
 ```
 
 (One line: the file takes one rule per line. This rule parses with WildFly 42's Undertow 2.4.4, checked 26 November
@@ -446,13 +530,15 @@ resources, whose URLs end in `.xhtml` (`primefaces.js.xhtml?ln=primefaces`).
 
 - **Static script, style and SVG only, by path.** These are the bulk of every first load and the same for every user.
   Pages, Faces partial responses and the JSON from the list and snap servlets are left uncompressed for now: they carry
-  session data next to the rotating CSRF token, which is the case the BREACH attack on compressed HTTPS needs. They can
+  session data next to the session's CSRF token, which is the case the BREACH attack on compressed HTTPS needs. They can
   be added later, with that weighed.
 - **Never the SSE stream.** Compression buffers output, which would hold back pushes; `/sse` matches no rule, and C0
   step 8 checks it is sent uncompressed.
 - **Images, fonts in WOFF2 and zipped downloads** are already compressed and match no rule.
-- **The `NeverExpiresFilter` and `PublicCacheControlFilter` headers are unchanged**; Undertow adds `Content-Encoding`
-  and `Vary: Accept-Encoding`, so caches keep both versions apart.
+- **The `NeverExpiresFilter` and `PublicCacheControlFilter` headers are unchanged.** Undertow's `compress` adds
+  `Content-Encoding` but not `Vary` (found in C0, WildFly 42), so the rule sets `Vary: Accept-Encoding` itself on every
+  response it matches; without it a shared cache could hand a year-cached gzipped script to a client that did not ask
+  for gzip. `.mjs` was dropped: Vite writes `.js`.
 - The exact predicate and the paths that SmartClient and Faces resources are served from are checked against a running
   server in C0 step 8 before the rule is final.
 
@@ -460,7 +546,8 @@ resources, whose URLs end in `.xhtml` (`primefaces.js.xhtml?ln=primefaces`).
 
 - **Placement.** On screens 960 pixels wide and up, the panel docks on the right and the page content narrows to make
   room. Below that, it opens as a full-screen sheet over the page. Its width can be dragged, and the width and whether
-  it is open are kept in `localStorage`, so it stays open across navigation.
+  it is open are kept in `localStorage`, so it stays open across navigation on a wide window (on a narrow one it
+  starts closed, decision 55).
 - **SmartClient.** A canvas on the right of the desktop layout holds the element that Vue mounts into. `header.js`
   gains the cockpit button before the avatar, carrying the live badge (decision 21). `home.xhtml` loads the `cockpit.js`
   entry module and `cockpit.css`, not the list grid.
@@ -492,7 +579,7 @@ resources, whose URLs end in `.xhtml` (`primefaces.js.xhtml?ln=primefaces`).
   shadows and the panel's width are fixed values in the stylesheet, not taken from editorial.
 - **Font.** Montserrat is hosted in skyve-web (`skyve/editorial/assets/fonts/montserrat/montserrat.css`, a variable
   font split by character set, so a page with only English text loads the 35 KB Latin file). The editorial template
-  loads it already; the cockpit's entry loads the same stylesheet on the other templates and SmartClient's home page,
+  loads it already; SmartClient's `home.xhtml` loads the same stylesheet when the cockpit is on (C1 step 8),
   so the font is the same everywhere and the browser caches one copy.
 - **Dark mode.** Follows editorial's (system setting or forced) through the variables. On other templates and in
   SmartClient the cockpit is light, as they give it no dark values.
@@ -501,6 +588,21 @@ resources, whose URLs end in `.xhtml` (`primefaces.js.xhtml?ln=primefaces`).
 - **Context.** Both renderers tell the panel which view is open, through `SKYVE.cockpit.context({module, document,
   bizId, bizKey, webId})` on every render, and clear it on a list or the home page. C1 records it. C2 uses it for `@this`
   and record threads, and C4 for the Assistant.
+
+### CSRF: how the cockpit uses Skyve's token
+
+The per-session token (decision 46) is on `skyve12` in `90e6ac4226`, merged into `cockpit`. The cockpit uses it as
+the SmartClient servlets do:
+
+- **The token.** `StateUtil.getSessionToken(session)` issues the session's one token (it stays the same for the
+  session's life and is replaced when the session id changes at sign in); `StateUtil.checkSessionToken(session,
+  token)` compares in constant time and rejects every token when the session has none.
+- **`CockpitServlet`** sets `X-CSRF-TOKEN` from `getSessionToken` on every response, and checks the request's
+  `X-CSRF-TOKEN` header with `checkSessionToken` on every `POST`, before anything else. A failure answers 403 with
+  the `error` shape and does not sign the user out.
+- **The panel** keeps the token from the `X-CSRF-TOKEN` header of the last response (the first call it makes is
+  `GET /cockpit/counts`) and sends it as `X-CSRF-TOKEN` on every `POST`, in `call()` only. A `POST` waits for a token if
+  none has arrived yet.
 
 ### Server endpoints
 
@@ -517,7 +619,9 @@ It follows `SmartClientSnapServlet`:
 - it begins and commits its own persistence per request, in a `try`/`finally`, and pushes on the line after the commit
   (decision 15), so a failed commit pushes nothing;
 - it answers JSON written with Skyve's `JSON` utility;
-- mutating calls are to be CSRF-checked once that is settled (see Open decisions);
+- every `POST` is CSRF-checked with Skyve's per-session token (decision 46): `X-CSRF-TOKEN` set on every response
+  from `StateUtil.getSessionToken` and checked on every `POST` with `StateUtil.checkSessionToken`; a failed check
+  answers 403 with the `error` shape;
 - it uses only `GET` and `POST`. `SpringSecurityConfig` gets `.requestMatchers("/cockpit/**").authenticated()` with
   the other servlets, before the catch-all `GET` rule, so no call is open to an anonymous request; any other method
   would be denied by the configuration's final rule.
@@ -527,11 +631,12 @@ C1:
 | Call | Does |
 |---|---|
 | `GET /cockpit/counts` | `{activity, messages, inbox}` for the user |
-| `GET /cockpit/notifications?before=&limit=` | A page of notifications, newest first |
+| `GET /cockpit/notifications?before=&limit=` | A page of notifications, newest first. `before` is the `created` time of the oldest one the panel shows; the answer holds those created at or before it, and the panel drops ids it already has, so equal timestamps across a page boundary are not lost |
 | `POST /cockpit/notifications/{id}/read`, `POST /cockpit/notifications/read` | Mark one, or all, read |
-| `GET /cockpit/reminders` | The user's reminders, due first |
+| `GET /cockpit/reminders` | The user's reminders that have not fired, due first (decision 54) |
 | `POST /cockpit/reminders` | Create or update a reminder (with `id` to update) |
 | `POST /cockpit/reminders/{id}/delete` | Delete a reminder |
+| `POST /cockpit/notifications/{id}/remind` | "Remind me again" from a `reminder` notification: `{"due"}` makes a new reminder (decision 54) |
 
 The paths and methods are the servlet's own routing; no JAX-RS is involved.
 
@@ -546,7 +651,14 @@ reminder:      {"id", "due": ISO timestamp, "text", "about": {"module", "documen
                 "fired": ISO timestamp | null}
 reminders:     {"items": [reminder...]}
 error:         {"error": "message"} with a 4xx or 5xx status
+
+POST bodies (JSON): reminders {"id"?, "due": ISO timestamp, "text", "about": {"module", "document", "bizId", "bizKey"} | null};
+the read and delete calls {}. Any 2xx answer whose body is empty or has no "error" is success; "error" is a string
+shown to the user as written, so it never carries internals.
 ```
+
+Paging stalls if more than a page of one user's notifications share one `created` time; one transaction per
+notification makes that unlikely, so C1 accepts it.
 
 C2 adds threads, messages, members and the user directory.
 
@@ -605,7 +717,13 @@ C2 adds threads, messages, members and the user directory.
   privileges, so the super user can write them for anyone. A `Notification` or `Reminder` takes the *recipient's*
   `bizUserId` and `bizDataGroupId`, not the caller's (a new bean takes the current user's), so the recipient's
   data-group-scoped queries find it. No role gets privileges on either document: users reach them only through
-  `/cockpit`, which reads them by the user's id.
+  `/cockpit`. With no privileges, a user-bound query on them returns nothing, and a retrieve by id checks nothing, so
+  the cockpit service reads and writes them with its own elevated persistence and restricts every query and every
+  by-id read, update or delete to the signed-in user's id (`recipientUserId`, `ownerUserId`) and customer. Built in
+  C1 step 3: `Notification` (`recipientUserId`, `kind`, `title` 200, `text` 500, `linkModuleName`,
+  `linkDocumentName`, `linkBizId`, `linkThreadId`, `fromUserId`, `fromName`, `createdTime`, `readTime`) and `Reminder`
+  (`ownerUserId`, `dueTime`, `text` 500, `aboutModuleName`, `aboutDocumentName`, `aboutBizId`, `aboutBizKey`,
+  `firedTime`).
 - **How it is reached.** Not by injection. `Cockpit` is an interface in skyve-ext, and its implementation is held by
   `CockpitStaticSingleton`, set at startup in `SkyveContextListener`, as `MailServiceStaticSingleton` is.
   `EXT.getCockpit()` returns it, alongside `EXT.getMailService()`. `CockpitServlet`, the reminder and digest job, and
@@ -710,8 +828,8 @@ C2 sends a catch-up digest by email, not one email per message (decision 17).
 - **What it looks like.** "You have 7 unread messages in 3 conversations", then for each thread its name, how many
   unread, and the latest three messages with author, time and text (plain text, markdown left as typed), and a link
   that opens the thread in the panel (and the record, for a record thread). Sent with `EXT.sendMail`.
-- **Bookkeeping.** Sending a digest sets the digested time on the notifications it included, in the same transaction
-  as the `MailLog`. There is no per-user record of digests.
+- **Bookkeeping.** After a digest is sent, the notifications it included get their digested time (the `MailLog` is
+  written by the mail service in its own transaction, so it cannot share one). There is no per-user record of digests.
 - **Not sent** to users with no email address, or who have turned the digest off (the embedded `cockpit` preference on
   `admin.User`). Muted threads create no
   notifications, so they never appear.
@@ -720,7 +838,7 @@ C2 sends a catch-up digest by email, not one email per message (decision 17).
 
 ### Inbox (C3)
 
-- `InboxProvider`, found through CDI as `DocumentConverter` is: `count(user)` and `items(user, page)`, where an item has a
+- `InboxProvider`, registered per customer from an observer (decision 52): `name()`, `count(user)` and `items(user, page)`, where an item has a
   title, subtitle, due time, the provider's name and a link to the view where it is actioned.
 - The Inbox tab lists items from every provider, grouped by provider. Opening an item opens its view in the page, and
   the action is taken there as for any view.
@@ -780,8 +898,9 @@ and Mike settle the next phases (Q&A track below), so that C2 and C3 are ready t
 
 - Maven runs in the stream's own rsync'd mirror; SAIL and WildFly on the stream's own port offset.
 - Streams touch only the files they own (table below). A stream that needs a change elsewhere asks the orchestrator.
-- Built artefacts are not committed by streams: both `skyve-min.js` bundles, skyve-vue's output in skyve-web and
-  `WEB_RESOURCE_FILE_VERSION` are rebuilt and bumped by the orchestrator after merging, once per phase. The generated
+- Built artefacts are not committed by streams: both `skyve-min.js` bundles and skyve-vue's output in skyve-web are
+  rebuilt by the orchestrator after merging, once per phase. `WEB_RESOURCE_FILE_VERSION` is not changed by this work:
+  Mike bumps it when he releases (26 November 2026). The generated
   domain is the exception: S3 owns it and commits it.
 - Each stream's gate: its unit tests and the tests named in its steps, in its mirror; a review; the fixes; the gate
   run again after the fixes.
@@ -794,8 +913,10 @@ and Mike settle the next phases (Q&A track below), so that C2 and C3 are ready t
 - The call queue: `common/util.js` defines `SKYVE.listgrid(config)` and the `SKYVE.cockpit` methods below as stubs
   that queue, each only if it is not defined already. `SKYVE.listgrid` keeps each call's arguments in
   `SKYVE.listgrid.queue`, an array of argument arrays; `SKYVE.cockpit` is an object whose stub methods push
-  `[methodName, argumentsArray]` onto `SKYVE.cockpit.queue` in call order. Each entry takes the queue, replaces the
-  stub with the real function or object, and replays the queue in order. An entry still works when no stub exists
+  `[methodName, argumentsArray]` onto `SKYVE.cockpit.queue` in call order, except that a `changed` call equal to one
+  already queued is not queued again (pushes keep arriving if the entry never loads). Each entry takes the queue,
+  replaces the stub with the real function or object, and replays the queue in order, each call on its own so that
+  one that throws does not stop the rest. An entry still works when no stub exists
   (the dev page), creating `window.SKYVE` if need be.
 - `SKYVE.cockpit`: `mount(element, {strings, user: {id, name}, renderer: "sc" | "pf"})`; `attachButton(element)` (the
   cockpit keeps the badge inside it current and toggles the panel on click); `context({module, document, bizId,
@@ -810,6 +931,10 @@ and Mike settle the next phases (Q&A track below), so that C2 and C3 are ready t
     width}`, for SmartClient, which sizes its layout in script.
   - Opening a record link dispatches a cancellable `skyve-cockpit-open-record` on `window` with `{module, document,
     bizId}`; if no host handler cancels it, the cockpit goes to the router URL `?a=e&m=...&d=...&i=...`.
+  - Errors: a failed user action (mark read, mark all read, save, delete, show more, remind me again) shows its message until the user
+    dismisses it or takes their next action; nothing in the background (a push-driven fetch, opening the panel, a
+    later background failure) clears or replaces it. A background fetch's error clears on a successful
+    background fetch that began after the failure, or when the panel opens.
   - `strings` is a map of i18n key to text. The cockpit's keys are listed in one file in `src/cockpit/`, with English
     text used only on the dev page.
 - The renderers' flag: `isc.BizUtil.canUseCockpit` (SmartClient) and `HarnessView.isCanUseCockpit()` (PrimeFaces).
@@ -823,10 +948,10 @@ and Mike settle the next phases (Q&A track below), so that C2 and C3 are ready t
 |---|---|---|---|
 | S1 `c0-vue` | C0 steps 1 to 4, 6, 7 | `skyve-vue/` (except `src/cockpit/`), `skyve-web/src/js/common/util.js`, `ConverterRegistrationTest` | Nothing |
 | S2 `c0-web` | C0 steps 5, 8, 9 | The four `view.xhtml`, `ThemeFaceletsStructureTest`, `undertow-handlers.conf`, `docs/skyve-12-changes.md` | Nothing (the entry names are fixed above); its browser checks run once S1 is merged |
-| S3 `c1-switch` | C1 steps 1 and 3 | Customer XML and schemas, `CustomerMetaData`, `CustomerImpl`, `User` and its implementations, `UserTest`, `DesktopView`, `HarnessView`, `skyve.json`, the setting in `UtilImpl` and its read in `SkyveContextListener`, the admin documents and their i18n keys, generated domain | Nothing |
+| S3 `c1-switch` | C1 steps 1 and 3 | Customer XML and schemas, `CustomerMetaData`, `CustomerImpl`, `User` and its implementations, `UserTest`, `DesktopView`, `HarnessView`, `skyve.json`, the setting in `UtilImpl` and its read in `SkyveContextListener`, the two document constants in `AppConstants`, the admin documents and their i18n keys, generated domain | Nothing |
 | S5 `c1-panel` | C1 step 7, against the JSON shapes with a stand-in server on the dev page | `skyve-vue/src/cockpit/` and the `cockpit.js` entry's body | Nothing; merged after S1 |
-| S6 `c1-server` | C1 steps 4, 5 (the push item), 6, 10 | skyve-ext's cockpit package, `EXT`, `PushMessage`, `CockpitServlet`, `web.xml`, `SpringSecurityConfig` and the tests that list servlets, `QuartzJobScheduler`, `docs/theme-resolution.md`, `SkyveContextListener` (after S3) | S3 |
-| S7 `c1-wiring` | C1 steps 5 (the client side), 8, 9 | `sse/connect.xhtml`, `desktop/util.js`, `prime/pf.js`, `header.js`, `desktop/home.xhtml`, editorial's `template.xhtml` and `head-resources.xhtml`, the `<cockpit:panel/>` composite, the template structure tests | S1, S3 (flags), S5 (API); `view.xhtml` stays S2's |
+| S6 `c1-server` | C1 steps 4, 5 (the push item), 6, 10 | skyve-ext's cockpit package, `EXT`, `CockpitInjectable` and `SkyveCDIProducer`, `PushMessage`, `CockpitServlet`, `web.xml`, `SpringSecurityConfig` and the tests that list servlets, `QuartzJobScheduler`, `docs/theme-resolution.md`, `SkyveContextListener` (after S3) | S3 |
+| S7 `c1-wiring` | C1 steps 5 (the client side), 8, 9 | `sse/connect.xhtml`, `desktop/util.js`, `prime/pf.js`, `header.js`, `desktop/home.xhtml`, editorial's `template.xhtml` and `head-resources.xhtml`, the `<cockpit:panel/>` composite, the template structure tests, the panel's i18n keys (from `src/cockpit/strings.js`) in skyve-web's bundles | S1, S3 (flags), S5 (API); `view.xhtml` stays S2's |
 
 **Order.**
 
@@ -869,16 +994,19 @@ entry exists for C1.
 5. The four PrimeFaces `view.xhtml` templates: replace the `h:outputScript`/`h:outputStylesheet` pair with `<script
    type="module">` and `<link>` tags for `listgrid.js` and `listgrid.css` on the static `skyve/vue/` path, with
    `?v=#{bean.webResourceFileVersion}`, still only where the Vue list grid is on. Update `ThemeFaceletsStructureTest`
-   to the new tags (it covers all four). Bump `WEB_RESOURCE_FILE_VERSION` and check on editorial in the browser that the
-   new entry and its chunks are fetched (decision 45: the other three are not checked in the browser).
+   to the new tags (it covers all four). Check on editorial in the browser that the new entry and its chunks are
+   fetched, and that a changed `WEB_RESOURCE_FILE_VERSION` (in a deployed copy only; Mike bumps the real one at
+   release) makes the browser fetch them again (decision 45: the other three are not checked in the browser).
 6. (Done before C0.) The trim (decision 35) is on `skyve12` in `9ea2b1f516`; C0 keeps `src/primeflex.css` with the
    list grid's entry.
-7. Lazy parts with `import()`: the snapshot picker, and other parts a first render does not need. Record the sizes
-   before and after, per entry and chunk, raw and gzipped.
+7. Lazy parts with `import()`: parts a first render does not need, such as the column filter calendars and the error
+   dialog. The snapshot picker stays in the first render: it is on by default, so loading it lazily only added a
+   second round trip and a late toolbar shift (S1, 26 November 2026). Record the sizes before and after, per entry
+   and chunk, raw and gzipped, for a default grid.
 8. Gzip (decision 37): add the `compress` rule to skyve-war's `undertow-handlers.conf`. With `curl -H 'Accept-Encoding:
    gzip'`, check a Vue entry and chunk, a PrimeFaces resource, a SmartClient script and a stylesheet come back
    `Content-Encoding: gzip`; and that a page, a list servlet response and `/sse/stream` do not; with `curl -N` on
-   `/sse/stream`, a push (a growl from a kitchen-sink action) arrives at once. Drop `.mjs` from the rule if no output
+   `/sse/stream`, a push arrives at once (no kitchen-sink action pushes; Control Panel's Generate Test Data pushes a growl). Drop `.mjs` from the rule if no output
    uses it.
 9. `docs/skyve-12-changes.md` (new, in the form of `docs/skyve-10-changes.md`): re-copying the PrimeFaces templates for
    the Vue list grid, and gzip with how to comment it out.
@@ -908,8 +1036,8 @@ reminders; Skyve and applications can notify and remind users from code.
 3. Admin documents `Notification` and `Reminder` in `admin.xml` (no role privileges, see [Notifications and
    reminders](#notifications-and-reminders-c1)), their interfaces in skyve-core; generate the domain with
    `DomainGenerator` and commit `src/generated` and `src/generatedTest`.
-4. The `Cockpit` interface, its implementation, `CockpitStaticSingleton` (set in `SkyveContextListener`) and
-   `EXT.getCockpit()`: notify, remind, counts, mark read, reminder firing and the purge. `send()` and `save()` write in
+4. The `Cockpit` interface, its implementation, `CockpitStaticSingleton` (set in `SkyveContextListener`),
+   `EXT.getCockpit()` and `CockpitInjectable` with its `SkyveCDIProducer` entry (decision 53): notify, remind, counts, mark read, reminder firing and the purge. `send()` and `save()` write in
    their own transaction and push after committing it, as in [Notifications and
    reminders](#notifications-and-reminders-c1); their javadoc says a notification is not undone by a rollback of the
    caller's transaction.
@@ -917,8 +1045,8 @@ reminders; Skyve and applications can notify and remind users from code.
    handlers (`desktop/util.js`, `prime/pf.js`) passing it to `SKYVE.cockpit.changed`.
 6. `CockpitServlet` and its `web.xml` declaration at `/cockpit/*`, following `SmartClientSnapServlet` as described in
    [Server endpoints](#server-endpoints), with the JSON shapes there; its matcher in `SpringSecurityConfig`; add it to
-   `SpringSecurityConfigAccessTest`, `FacesThemeSensitiveEndpointPropagationTest` and `docs/theme-resolution.md`. CSRF
-   is left for now (decision 18).
+   `SpringSecurityConfigAccessTest`, `FacesThemeSensitiveEndpointPropagationTest` and `docs/theme-resolution.md`. Every
+   `POST` goes through one CSRF check, wired to the per-session token when that work merges (decision 46).
 7. The `cockpit.js` entry module (from C0), plain Vue with its own stylesheet (decision 43): panel, four tabs (Messages, Inbox and
    Assistant show "coming" until their phases), Activity tab, counts, `context()`, `changed()`.
 8. SmartClient: when `isc.BizUtil.canUseCockpit`, load the `cockpit.js` module, `cockpit.css` and Montserrat's
@@ -932,8 +1060,8 @@ reminders; Skyve and applications can notify and remind users from code.
    `ThemeRoutingStructureTest`, `PrimeFacesHeadSailRecorderTest` and `ThemeFaceletsStructureTest`.
 10. The reminder and purge job, scheduled from `QuartzJobScheduler` when any customer has cockpit roles, looping over
     those customers (see [Notifications and reminders](#notifications-and-reminders-c1)).
-11. Rebuild both `skyve-min.js` bundles and skyve-vue's output, bump `WEB_RESOURCE_FILE_VERSION` once for the phase,
-    and add the cockpit's switch to `docs/skyve-12-changes.md`.
+11. Rebuild both `skyve-min.js` bundles and skyve-vue's output once for the phase (not `WEB_RESOURCE_FILE_VERSION`,
+    which Mike bumps at release), and add the cockpit's switch to `docs/skyve-12-changes.md`.
 
 **Exit.** The acceptance checklist for C1 passes in both renderers on the `demo` customer's kitchen sink.
 
@@ -1008,7 +1136,7 @@ C1:
 - [ ] The panel docks on a wide screen and becomes a full-screen sheet on a narrow one, on the editorial template and in
       SmartClient.
 - [ ] Ecuador, diamond and ultima show no cockpit button or panel and look as before.
-- [ ] The panel stays open across navigation.
+- [ ] The panel stays open across navigation on a wide window, and starts closed on a narrow one.
 - [ ] A PrimeFaces view with a Vue list grid loads `cockpit.js` and `listgrid.js` and downloads Vue once.
 - [ ] `/cockpit` refuses an anonymous request for every call, and no call uses a method other than `GET` or `POST`.
 - [ ] A notification sent by a user in one data group to a user in another appears for the recipient.
@@ -1055,7 +1183,7 @@ C2 (refined in its own plan):
 
 - Build and test in an rsync'd mirror of the checkout, not in the shared checkout.
 - H2 tests through the real endpoints for `/cockpit`, following [test-patterns.md](test-patterns.md): security
-  (another user, a public user, an anonymous request; CSRF once decided), counts, read state, the push after commit, reminder firing and the purge.
+  (another user, a public user, an anonymous request, a `POST` with a missing or wrong CSRF token), counts, read state, the push after commit, reminder firing and the purge.
 - Tests that `send()` commits on its own transaction, pushes only after that commit, and leaves the caller's
   persistence bound and usable; unit tests for the push item in both push handlers.
 - SAIL in both renderers on the `kitchensink` suite: the badge updates on a push from the server, the panel opens, docks

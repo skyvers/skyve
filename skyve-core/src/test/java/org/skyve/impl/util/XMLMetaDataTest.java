@@ -1125,6 +1125,31 @@ class XMLMetaDataTest {
 	}
 
 	@Test
+	void testCustomerCockpitRolesRoundTripBetweenSwitchModeRolesAndInterceptors() {
+		String input = "<customer xmlns='http://www.skyve.org/xml/customer' name='test'>"
+				+ "<defaultDateConverter>DD_MMM_YYYY</defaultDateConverter>"
+				+ "<defaultTimeConverter>HH24_MI</defaultTimeConverter>"
+				+ "<defaultDateTimeConverter>DD_MMM_YYYY_HH24_MI</defaultDateTimeConverter>"
+				+ "<defaultTimestampConverter>DD_MMM_YYYY_HH24_MI_SS</defaultTimestampConverter>"
+				+ "<modules homeModule='test'><module name='test'/></modules>"
+				+ "<switchModeRoles><role module='test' name='Switcher'/></switchModeRoles>"
+				+ "<cockpitRoles><role module='test' name='Pilot'/></cockpitRoles>"
+				+ "<interceptors><interceptor className='test.Interceptor'/></interceptors>"
+				+ "</customer>";
+
+		CustomerMetaData customer = XMLMetaData.unmarshalCustomerString(input);
+
+		assertEquals(1, customer.getCockpitRoles().size());
+		assertEquals("test", customer.getCockpitRoles().get(0).getModuleName());
+		assertEquals("Pilot", customer.getCockpitRoles().get(0).getName());
+		String xml = XMLMetaData.marshalCustomer(customer);
+		assertTrue(xml.contains("<cockpitRoles>"), xml);
+		assertTrue(xml.indexOf("<switchModeRoles>") < xml.indexOf("<cockpitRoles>"), xml);
+		assertTrue(xml.indexOf("<cockpitRoles>") < xml.indexOf("<interceptors>"), xml);
+		assertEquals(xml, XMLMetaData.marshalCustomer(XMLMetaData.unmarshalCustomerString(xml)));
+	}
+
+	@Test
 	void testConstraintFieldReferencesRoundTripEmptyAndPopulated() {
 		for (boolean populated : new boolean[] { false, true }) {
 			String fields = populated ? "<fieldReferences><ref>name</ref></fieldReferences>" : "";
@@ -1223,6 +1248,7 @@ class XMLMetaDataTest {
 		assertFalse(result.contains("<textSearchRoles"), "XML should not contain 'textSearchRoles'");
 		assertFalse(result.contains("<flagRoles"), "XML should not contain 'flagRoles'");
 		assertFalse(result.contains("<switchModeRoles"), "XML should not contain 'switchModeRoles'");
+		assertFalse(result.contains("<cockpitRoles"), "XML should not contain 'cockpitRoles'");
 		assertFalse(result.contains("<interceptors"), "XML should not contain 'interceptors'");
 		assertFalse(result.contains("<observers"), "XML should not contain 'observers'");
 	}

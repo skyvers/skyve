@@ -393,6 +393,7 @@ class UtilImplTest {
 		UtilImpl.XML_TRACE = true;
 		UtilImpl.SQL_TRACE = true;
 		UtilImpl.ARCHIVE_NAME = "testArchive";
+		UtilImpl.COCKPIT_NOTIFICATION_RETENTION_DAYS = 7;
 
 		UtilImpl.clear();
 
@@ -400,6 +401,7 @@ class UtilImplTest {
 		assertFalse(UtilImpl.XML_TRACE);
 		assertFalse(UtilImpl.SQL_TRACE);
 		assertNull(UtilImpl.ARCHIVE_NAME);
+		assertEquals(30, UtilImpl.COCKPIT_NOTIFICATION_RETENTION_DAYS);
 	}
 
 	@Test

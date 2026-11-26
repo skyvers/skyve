@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<document name="Reminder"
+			xmlns="http://www.skyve.org/xml/document"
+			xsi:schemaLocation="http://www.skyve.org/xml/document ../../../schemas/document.xsd"
+			xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<documentation>
+		<![CDATA[
+			Text that a user is reminded of in the cockpit at a due time, optionally about a record.
+			No role has privileges on this document; users reach their own reminders only through the cockpit's servlet, which reads them by user id.
+			The record it is about is stored as strings, not a foreign key, with its bizKey as it was when the reminder was made.
+			When a reminder falls due, the cockpit's job creates a reminder notification and sets the fired time.
+		]]>
+	</documentation>
+	<persistent name="ADM_Reminder" />
+	<singularAlias>Reminder</singularAlias>
+	<pluralAlias>Reminders</pluralAlias>
+	<audited>false</audited>
+	<iconStyleClass>fa-solid fa-clock</iconStyleClass>
+	<bizKey expression="{text}" sensitivity="personal" />
+	<implements>
+		<interface>org.skyve.domain.app.admin.Reminder</interface>
+	</implements>
+	<attributes>
+		<id name="ownerUserId" required="true">
+			<documentation>The id of the user to remind, whose reminder it is. Indexed for a user's reminders.</documentation>
+			<displayName>admin.reminder.ownerUserId.displayName</displayName>
+			<index>database</index>
+		</id>
+		<timestamp name="dueTime" required="true">
+			<displayName>admin.reminder.dueTime.displayName</displayName>
+		</timestamp>
+		<text name="text" required="true" sensitivity="personal">
+			<displayName>admin.reminder.text.displayName</displayName>
+			<length>500</length>
+		</text>
+		<text name="aboutModuleName">
+			<displayName>admin.reminder.aboutModuleName.displayName</displayName>
+			<description>admin.reminder.aboutModuleName.description</description>
+			<length>128</length>
+		</text>
+		<text name="aboutDocumentName">
+			<displayName>admin.reminder.aboutDocumentName.displayName</displayName>
+			<length>128</length>
+		</text>
+		<id name="aboutBizId">
+			<displayName>admin.reminder.aboutBizId.displayName</displayName>
+		</id>
+		<text name="aboutBizKey" sensitivity="personal">
+			<displayName>admin.reminder.aboutBizKey.displayName</displayName>
+			<description>admin.reminder.aboutBizKey.description</description>
+			<length>1024</length>
+		</text>
+		<timestamp name="firedTime">
+			<documentation>When the reminder fired; null until then. Indexed for the job's search for reminders that are due and have not fired, the few rows among the many that have.</documentation>
+			<displayName>admin.reminder.firedTime.displayName</displayName>
+			<index>database</index>
+		</timestamp>
+	</attributes>
+</document>
