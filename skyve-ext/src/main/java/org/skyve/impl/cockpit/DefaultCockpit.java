@@ -46,8 +46,8 @@ import jakarta.annotation.Nullable;
  * documents: with the user's own scopes a query would return nothing.
  *
  * <p>The job's operations ({@link #getDueReminderIds(int)}, {@link #fireReminder(String)},
- * {@link #markFiredWithoutNotification(String)},
- * {@link #purgeReadNotifications()} and {@link #deleteFiredReminders()}) are package-private, for
+ * {@link #markFiredWithoutNotification(String)}, {@link #purgeReadNotifications()},
+ * {@link #purgeUnreadNotifications()} and {@link #deleteFiredReminders()}) are package-private, for
  * {@link CockpitJob} alone, rather than part of the {@link Cockpit} interface that applications see.
  *
  * <p>Thread-safe: holds no state.
@@ -100,6 +100,8 @@ public class DefaultCockpit implements Cockpit {
 	private static final String MARK_FIRED = "update " + REMINDERS + " set bean.firedTime = :" + NOW + WHERE_CUSTOMER + AND_ID + STILL_DUE;
 	private static final String PURGE_READ_NOTIFICATIONS = "delete from " + NOTIFICATIONS + WHERE_CUSTOMER +
 																" and bean.readTime < :" + CUTOFF;
+	private static final String PURGE_UNREAD_NOTIFICATIONS = "delete from " + NOTIFICATIONS + WHERE_CUSTOMER +
+																" and bean.readTime is null and bean.createdTime < :" + CUTOFF;
 	private static final String DELETE_FIRED_REMINDERS = "delete from " + REMINDERS + WHERE_CUSTOMER +
 															" and bean.firedTime < :" + CUTOFF;
 
@@ -338,12 +340,23 @@ public class DefaultCockpit implements Cockpit {
 
 	/**
 	 * Deletes the notifications of the customer of the persistence's user that were read more than
-	 * {@code cockpit.notificationRetentionDays} ago, for {@link CockpitJob}. Unread notifications are kept, however old.
+	 * {@code cockpit.notificationRetentionDays} ago, for {@link CockpitJob}.
 	 *
 	 * @return	The number of notifications deleted.
 	 */
 	static int purgeReadNotifications() {
-		return deleteBefore(PURGE_READ_NOTIFICATIONS);
+		return deleteBefore(PURGE_READ_NOTIFICATIONS, UtilImpl.COCKPIT_NOTIFICATION_RETENTION_DAYS);
+	}
+
+	/**
+	 * Deletes the unread notifications of the customer of the persistence's user that were created more than
+	 * {@code cockpit.unreadNotificationRetentionDays} ago, for {@link CockpitJob}, so that notifications nobody reads
+	 * cannot fill the table for ever.
+	 *
+	 * @return	The number of notifications deleted.
+	 */
+	static int purgeUnreadNotifications() {
+		return deleteBefore(PURGE_UNREAD_NOTIFICATIONS, UtilImpl.COCKPIT_UNREAD_NOTIFICATION_RETENTION_DAYS);
 	}
 
 	/**
@@ -353,19 +366,19 @@ public class DefaultCockpit implements Cockpit {
 	 * @return	The number of reminders deleted.
 	 */
 	static int deleteFiredReminders() {
-		return deleteBefore(DELETE_FIRED_REMINDERS);
+		return deleteBefore(DELETE_FIRED_REMINDERS, UtilImpl.COCKPIT_NOTIFICATION_RETENTION_DAYS);
 	}
 
 	/**
-	 * Runs a bulk delete for the customer of the persistence's user, with a cutoff of
-	 * {@link UtilImpl#COCKPIT_NOTIFICATION_RETENTION_DAYS} ago.
+	 * Runs a bulk delete for the customer of the persistence's user, with a cutoff some days ago.
 	 *
 	 * @param bizQL	The delete statement, with {@code :customer} and {@code :cutoff} parameters.
+	 * @param days	How many days ago the cutoff is.
 	 * @return	The number of rows deleted.
 	 */
-	private static int deleteBefore(@Nonnull String bizQL) {
+	private static int deleteBefore(@Nonnull String bizQL, int days) {
 		// TimeUnit converts in long arithmetic: int days * 86,400,000 would overflow at 25 days
-		Timestamp cutoff = new Timestamp(System.currentTimeMillis() - TimeUnit.DAYS.toMillis(UtilImpl.COCKPIT_NOTIFICATION_RETENTION_DAYS));
+		Timestamp cutoff = new Timestamp(System.currentTimeMillis() - TimeUnit.DAYS.toMillis(days));
 		return elevated(p -> Integer.valueOf(p.newBizQL(bizQL)
 												.putParameter(CUSTOMER, p.getUser().getCustomerName())
 												.putParameter(CUTOFF, cutoff)

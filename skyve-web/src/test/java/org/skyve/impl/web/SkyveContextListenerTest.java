@@ -663,12 +663,13 @@ class SkyveContextListenerTest {
 	@SuppressWarnings("static-method")
 	void testPopulateUtilImplReadsCockpitNotificationRetentionDays() throws Exception {
 		int originalRetentionDays = UtilImpl.COCKPIT_NOTIFICATION_RETENTION_DAYS;
+		int originalUnreadRetentionDays = UtilImpl.COCKPIT_UNREAD_NOTIFICATION_RETENTION_DAYS;
 		String savedPropertiesFilePath = System.getProperty("PROPERTIES_FILE_PATH");
 		Class<? extends AbstractPersistence> originalPersistenceImplementation = AbstractPersistence.IMPLEMENTATION_CLASS;
 		Class<? extends DynamicPersistence> originalDynamicPersistenceImplementation = AbstractPersistence.DYNAMIC_IMPLEMENTATION_CLASS;
 		Path tempDir = Files.createTempDirectory("skyve-context-listener-cockpit");
 		try {
-			Path configFile = writeConfigurationWithExtra(tempDir, "\"cockpit\":{\"notificationRetentionDays\":7}");
+			Path configFile = writeConfigurationWithExtra(tempDir, "\"cockpit\":{\"notificationRetentionDays\":7,\"unreadNotificationRetentionDays\":90}");
 			System.setProperty("PROPERTIES_FILE_PATH", configFile.toString());
 			ProvidedRepository originalRepository = ProvidedRepositoryFactory.get();
 			ProvidedRepositoryFactory.set(mock(ProvidedRepository.class));
@@ -679,12 +680,14 @@ class SkyveContextListenerTest {
 				ProvidedRepositoryFactory.set(originalRepository);
 			}
 			assertEquals(7, UtilImpl.COCKPIT_NOTIFICATION_RETENTION_DAYS);
+			assertEquals(90, UtilImpl.COCKPIT_UNREAD_NOTIFICATION_RETENTION_DAYS);
 		}
 		finally {
 			restoreProperty("PROPERTIES_FILE_PATH", savedPropertiesFilePath);
 			AbstractPersistence.IMPLEMENTATION_CLASS = originalPersistenceImplementation;
 			AbstractPersistence.DYNAMIC_IMPLEMENTATION_CLASS = originalDynamicPersistenceImplementation;
 			UtilImpl.COCKPIT_NOTIFICATION_RETENTION_DAYS = originalRetentionDays;
+			UtilImpl.COCKPIT_UNREAD_NOTIFICATION_RETENTION_DAYS = originalUnreadRetentionDays;
 			deleteTree(tempDir);
 		}
 	}
@@ -705,6 +708,108 @@ class SkyveContextListenerTest {
 		}
 		finally {
 			UtilImpl.COCKPIT_NOTIFICATION_RETENTION_DAYS = originalRetentionDays;
+		}
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void testConfigureCockpitSettingsKeeps365DaysForUnreadWhenTheSettingIsMissing() throws Exception {
+		int originalRetentionDays = UtilImpl.COCKPIT_NOTIFICATION_RETENTION_DAYS;
+		int originalUnreadRetentionDays = UtilImpl.COCKPIT_UNREAD_NOTIFICATION_RETENTION_DAYS;
+		try {
+			UtilImpl.COCKPIT_UNREAD_NOTIFICATION_RETENTION_DAYS = 365;
+			Map<String, Object> properties = new HashMap<>();
+			properties.put("cockpit", Map.of("notificationRetentionDays", Integer.valueOf(60)));
+
+			invokePrivateStatic("configureCockpitSettings", new Class<?>[] {Map.class}, properties);
+
+			assertEquals(60, UtilImpl.COCKPIT_NOTIFICATION_RETENTION_DAYS);
+			assertEquals(365, UtilImpl.COCKPIT_UNREAD_NOTIFICATION_RETENTION_DAYS);
+		}
+		finally {
+			UtilImpl.COCKPIT_NOTIFICATION_RETENTION_DAYS = originalRetentionDays;
+			UtilImpl.COCKPIT_UNREAD_NOTIFICATION_RETENTION_DAYS = originalUnreadRetentionDays;
+		}
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void testConfigureCockpitSettingsRejectsAnUnreadRetentionOfLessThanOneDay() {
+		int originalRetentionDays = UtilImpl.COCKPIT_NOTIFICATION_RETENTION_DAYS;
+		int originalUnreadRetentionDays = UtilImpl.COCKPIT_UNREAD_NOTIFICATION_RETENTION_DAYS;
+		try {
+			Map<String, Object> properties = new HashMap<>();
+			properties.put("cockpit", Map.of("unreadNotificationRetentionDays", Integer.valueOf(0)));
+
+			InvocationTargetException thrown = assertThrows(InvocationTargetException.class,
+					() -> invokePrivateStatic("configureCockpitSettings", new Class<?>[] {Map.class}, properties));
+
+			assertThat(thrown.getCause(), instanceOf(IllegalStateException.class));
+			assertEquals("cockpit.unreadNotificationRetentionDays must be greater than 0", thrown.getCause().getMessage());
+			assertEquals(originalUnreadRetentionDays, UtilImpl.COCKPIT_UNREAD_NOTIFICATION_RETENTION_DAYS);
+		}
+		finally {
+			UtilImpl.COCKPIT_NOTIFICATION_RETENTION_DAYS = originalRetentionDays;
+			UtilImpl.COCKPIT_UNREAD_NOTIFICATION_RETENTION_DAYS = originalUnreadRetentionDays;
+		}
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void testConfigureCockpitSettingsRejectsAnUnreadRetentionShorterThanTheReadOne() {
+		int originalRetentionDays = UtilImpl.COCKPIT_NOTIFICATION_RETENTION_DAYS;
+		int originalUnreadRetentionDays = UtilImpl.COCKPIT_UNREAD_NOTIFICATION_RETENTION_DAYS;
+		try {
+			// set shorter, and left at its default of 365 when the read retention is longer: the message names both values
+			Map<Map<String, Object>, String> refusals = Map.of(
+					Map.<String, Object>of("notificationRetentionDays", Integer.valueOf(30), "unreadNotificationRetentionDays", Integer.valueOf(10)),
+					"cockpit.unreadNotificationRetentionDays (10) must be at least cockpit.notificationRetentionDays (30)",
+					Map.<String, Object>of("notificationRetentionDays", Integer.valueOf(400)),
+					"cockpit.unreadNotificationRetentionDays (365) must be at least cockpit.notificationRetentionDays (400)");
+			for (Map.Entry<Map<String, Object>, String> refusal : refusals.entrySet()) {
+				Map<String, Object> cockpit = refusal.getKey();
+				UtilImpl.COCKPIT_NOTIFICATION_RETENTION_DAYS = 30;
+				UtilImpl.COCKPIT_UNREAD_NOTIFICATION_RETENTION_DAYS = 365;
+				Map<String, Object> properties = new HashMap<>();
+				properties.put("cockpit", cockpit);
+
+				InvocationTargetException thrown = assertThrows(InvocationTargetException.class,
+						() -> invokePrivateStatic("configureCockpitSettings", new Class<?>[] {Map.class}, properties));
+
+				assertThat(thrown.getCause(), instanceOf(IllegalStateException.class));
+				assertEquals(refusal.getValue(), thrown.getCause().getMessage(), cockpit.toString());
+			}
+		}
+		finally {
+			UtilImpl.COCKPIT_NOTIFICATION_RETENTION_DAYS = originalRetentionDays;
+			UtilImpl.COCKPIT_UNREAD_NOTIFICATION_RETENTION_DAYS = originalUnreadRetentionDays;
+		}
+	}
+
+	/**
+	 * The unread retention is "at least" the read one: equal is accepted, at 30 days and at the 1-day minimum of both.
+	 */
+	@Test
+	@SuppressWarnings("static-method")
+	void testConfigureCockpitSettingsAcceptsAnUnreadRetentionEqualToTheReadOne() throws Exception {
+		int originalRetentionDays = UtilImpl.COCKPIT_NOTIFICATION_RETENTION_DAYS;
+		int originalUnreadRetentionDays = UtilImpl.COCKPIT_UNREAD_NOTIFICATION_RETENTION_DAYS;
+		try {
+			for (Integer days : List.of(Integer.valueOf(30), Integer.valueOf(1))) {
+				UtilImpl.COCKPIT_NOTIFICATION_RETENTION_DAYS = 30;
+				UtilImpl.COCKPIT_UNREAD_NOTIFICATION_RETENTION_DAYS = 365;
+				Map<String, Object> properties = new HashMap<>();
+				properties.put("cockpit", Map.of("notificationRetentionDays", days, "unreadNotificationRetentionDays", days));
+
+				invokePrivateStatic("configureCockpitSettings", new Class<?>[] {Map.class}, properties);
+
+				assertEquals(days.intValue(), UtilImpl.COCKPIT_NOTIFICATION_RETENTION_DAYS, "read " + days);
+				assertEquals(days.intValue(), UtilImpl.COCKPIT_UNREAD_NOTIFICATION_RETENTION_DAYS, "unread " + days);
+			}
+		}
+		finally {
+			UtilImpl.COCKPIT_NOTIFICATION_RETENTION_DAYS = originalRetentionDays;
+			UtilImpl.COCKPIT_UNREAD_NOTIFICATION_RETENTION_DAYS = originalUnreadRetentionDays;
 		}
 	}
 

@@ -601,13 +601,17 @@ public class SkyveContextListener implements ServletContextListener {
 	}
 
 	/**
-	 * Reads the optional {@code cockpit} section: {@code cockpit.notificationRetentionDays} is how many days a read
-	 * notification is kept before it is purged. A missing section or setting leaves the default of 30.
+	 * Reads the optional {@code cockpit} section: {@code cockpit.notificationRetentionDays} is how many days after it
+	 * was read a read notification is kept before it is purged, and {@code cockpit.unreadNotificationRetentionDays} how
+	 * many days after it was created an unread one is. A missing section or setting leaves the default of 30 or 365, so
+	 * a read retention above 365 days needs the unread one set too. The refusal names both values.
 	 *
-	 * <p>Side effects: sets {@link UtilImpl#COCKPIT_NOTIFICATION_RETENTION_DAYS}.
+	 * <p>Side effects: sets {@link UtilImpl#COCKPIT_NOTIFICATION_RETENTION_DAYS} and
+	 * {@link UtilImpl#COCKPIT_UNREAD_NOTIFICATION_RETENTION_DAYS}.
 	 *
 	 * @param properties	the configuration
-	 * @throws IllegalStateException	when the retention is less than 1 day
+	 * @throws IllegalStateException	when either retention is less than 1 day, or the unread retention is less than the
+	 * 									read one
 	 */
 	private static void configureCockpitSettings(@Nonnull Map<String, Object> properties) {
 		Map<String, Object> cockpit = getOptionalObject(COCKPIT_KEY, properties);
@@ -621,6 +625,18 @@ public class SkyveContextListener implements ServletContextListener {
 			}
 			UtilImpl.COCKPIT_NOTIFICATION_RETENTION_DAYS = value;
 		});
+		applyOptionalInt(cockpit, COCKPIT_KEY, "unreadNotificationRetentionDays", value -> {
+			if (value < 1) {
+				throw new IllegalStateException(COCKPIT_KEY + ".unreadNotificationRetentionDays must be greater than 0");
+			}
+			UtilImpl.COCKPIT_UNREAD_NOTIFICATION_RETENTION_DAYS = value;
+		});
+		if (UtilImpl.COCKPIT_UNREAD_NOTIFICATION_RETENTION_DAYS < UtilImpl.COCKPIT_NOTIFICATION_RETENTION_DAYS) {
+			throw new IllegalStateException(COCKPIT_KEY + ".unreadNotificationRetentionDays (" +
+												UtilImpl.COCKPIT_UNREAD_NOTIFICATION_RETENTION_DAYS + ") must be at least " +
+												COCKPIT_KEY + ".notificationRetentionDays (" +
+												UtilImpl.COCKPIT_NOTIFICATION_RETENTION_DAYS + ")");
+		}
 	}
 
 	private static void configureAddinsSettings(@Nonnull Map<String, Object> properties) {

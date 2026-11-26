@@ -242,10 +242,16 @@ public class UtilImpl {
     public static ArchiveConfig ARCHIVE_CONFIG = ArchiveConfig.DISABLED;
 
 	/**
-	 * The {@code cockpit.notificationRetentionDays} setting: how many days a read cockpit notification
-	 * is kept before it is purged. Unread notifications are never purged. Defaults to 30.
+	 * The {@code cockpit.notificationRetentionDays} setting: how many days after it was read a read cockpit
+	 * notification is kept before it is purged. Defaults to 30.
 	 */
 	public static int COCKPIT_NOTIFICATION_RETENTION_DAYS = 30;
+
+	/**
+	 * The {@code cockpit.unreadNotificationRetentionDays} setting: how many days after it was created an unread cockpit
+	 * notification is kept before it is purged. At least {@link #COCKPIT_NOTIFICATION_RETENTION_DAYS}. Defaults to 365.
+	 */
+	public static int COCKPIT_UNREAD_NOTIFICATION_RETENTION_DAYS = 365;
 
 	// The number of thumb nails that can be made at once - 0 means half the processors.
 	// Either way it is no more than a quarter of the maximum heap allows, at up to 128MB per thumb nail for the default
@@ -900,6 +906,7 @@ public class UtilImpl {
     	ADDINS_DIRECTORY = null;
         ARCHIVE_CONFIG = ArchiveConfig.DISABLED;
     	COCKPIT_NOTIFICATION_RETENTION_DAYS = 30;
+    	COCKPIT_UNREAD_NOTIFICATION_RETENTION_DAYS = 365;
 
     	THUMBNAIL_CONCURRENT_THREADS = 0;
     	THUMBNAIL_SUBSAMPLING_MINIMUM_TARGET_SIZE = 512;

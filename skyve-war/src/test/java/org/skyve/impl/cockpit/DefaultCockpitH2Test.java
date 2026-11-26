@@ -65,6 +65,7 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 	private Set<String> cockpitRoles;
 	private boolean addedCockpitRole;
 	private int originalRetentionDays;
+	private int originalUnreadRetentionDays;
 
 	@BeforeEach
 	void switchTheCockpitOn() {
@@ -73,6 +74,7 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 		cockpitRoles = ((CustomerImpl) superUser.getCustomer()).getCockpitRoles();
 		addedCockpitRole = cockpitRoles.add(COCKPIT_ROLE);
 		originalRetentionDays = UtilImpl.COCKPIT_NOTIFICATION_RETENTION_DAYS;
+		originalUnreadRetentionDays = UtilImpl.COCKPIT_UNREAD_NOTIFICATION_RETENTION_DAYS;
 		PushMessage.RECEIVERS.clear();
 	}
 
@@ -82,6 +84,7 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 			cockpitRoles.remove(COCKPIT_ROLE);
 		}
 		UtilImpl.COCKPIT_NOTIFICATION_RETENTION_DAYS = originalRetentionDays;
+		UtilImpl.COCKPIT_UNREAD_NOTIFICATION_RETENTION_DAYS = originalUnreadRetentionDays;
 		PushMessage.RECEIVERS.clear();
 		// The job commits and removes the thread's persistence, so the truncate after each test needs another
 		AbstractPersistence persistence = AbstractPersistence.get();
@@ -259,13 +262,14 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 	}
 
 	@Test
-	void theJobPurgesNotificationsReadBeforeTheRetentionAndKeepsUnreadOnes() {
+	void theJobPurgesNotificationsReadBeforeTheRetentionAndKeepsYoungerUnreadOnes() {
 		// 30 days, so int days * 86,400,000 would overflow and purge every read notification
 		UtilImpl.COCKPIT_NOTIFICATION_RETENTION_DAYS = 30;
+		UtilImpl.COCKPIT_UNREAD_NOTIFICATION_RETENTION_DAYS = 365;
 		User owner = cockpitUser("alice", null);
 		Notification readLongAgo = commit(notification(owner, "read 31 days ago", daysAgo(40), daysAgo(31)));
 		Notification readRecently = commit(notification(owner, "read 29 days ago", daysAgo(40), daysAgo(29)));
-		Notification unreadLongAgo = commit(notification(owner, "unread for a year", daysAgo(365), null));
+		Notification unreadLongAgo = commit(notification(owner, "unread for most of a year", daysAgo(364), null));
 
 		new CockpitJob().execute(null);
 
@@ -273,6 +277,31 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 		assertNull(p.retrieve(AppConstants.ADMIN_MODULE_NAME, AppConstants.NOTIFICATION_DOCUMENT_NAME, readLongAgo.getBizId()));
 		assertNotNull(p.retrieve(AppConstants.ADMIN_MODULE_NAME, AppConstants.NOTIFICATION_DOCUMENT_NAME, readRecently.getBizId()));
 		assertNotNull(p.retrieve(AppConstants.ADMIN_MODULE_NAME, AppConstants.NOTIFICATION_DOCUMENT_NAME, unreadLongAgo.getBizId()));
+	}
+
+	@Test
+	void theJobPurgesUnreadNotificationsCreatedBeforeTheirRetention() {
+		UtilImpl.COCKPIT_NOTIFICATION_RETENTION_DAYS = 30;
+		UtilImpl.COCKPIT_UNREAD_NOTIFICATION_RETENTION_DAYS = 90;
+		User owner = cockpitUser("alice", null);
+		Notification unreadOld = commit(notification(owner, "unread for 91 days", daysAgo(91), null));
+		Notification unreadYounger = commit(notification(owner, "unread for 89 days", daysAgo(89), null));
+		// read recently, so the read rule keeps it, though created before the unread limit
+		Notification readRecently = commit(notification(owner, "created 100 days ago, read 29 days ago", daysAgo(100), daysAgo(29)));
+		Notification readLongAgo = commit(notification(owner, "created 40 days ago, read 31 days ago", daysAgo(40), daysAgo(31)));
+		UserImpl elsewhere = cockpitUser("alice", null);
+		elsewhere.setCustomerName("test");
+		Notification otherCustomers = commit(notification(elsewhere, "another customer's, unread for 91 days", daysAgo(91), null));
+
+		new CockpitJob().execute(null);
+
+		Persistence p = reopen();
+		assertNull(p.retrieve(AppConstants.ADMIN_MODULE_NAME, AppConstants.NOTIFICATION_DOCUMENT_NAME, unreadOld.getBizId()));
+		assertNotNull(p.retrieve(AppConstants.ADMIN_MODULE_NAME, AppConstants.NOTIFICATION_DOCUMENT_NAME, unreadYounger.getBizId()));
+		assertNotNull(p.retrieve(AppConstants.ADMIN_MODULE_NAME, AppConstants.NOTIFICATION_DOCUMENT_NAME, readRecently.getBizId()));
+		assertNull(p.retrieve(AppConstants.ADMIN_MODULE_NAME, AppConstants.NOTIFICATION_DOCUMENT_NAME, readLongAgo.getBizId()), "the read rule still purges");
+		assertNotNull(p.retrieve(AppConstants.ADMIN_MODULE_NAME, AppConstants.NOTIFICATION_DOCUMENT_NAME, otherCustomers.getBizId()),
+						"another customer's notification is kept: the purge deletes only in the customer it runs for");
 	}
 
 	@Test
@@ -353,11 +382,13 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 	@Test
 	void aPurgeThatFailsIsRolledBackWhole() {
 		UtilImpl.COCKPIT_NOTIFICATION_RETENTION_DAYS = 30;
+		UtilImpl.COCKPIT_UNREAD_NOTIFICATION_RETENTION_DAYS = 90;
 		User owner = cockpitUser("alice", null);
 		Reminder due = commit(reminder(owner, "Fires", minutesAgo(1), null));
 		Notification readLongAgo = commit(notification(owner, "read 31 days ago", daysAgo(40), daysAgo(31)));
+		Notification unreadLongAgo = commit(notification(owner, "unread for 91 days", daysAgo(91), null));
 		Reminder firedLongAgo = commit(reminder(owner, "fired 31 days ago", daysAgo(40), daysAgo(31)));
-		// a row that refers to the old fired reminder, so the database refuses the purge's second delete
+		// a row that refers to the old fired reminder, so the database refuses the purge's last delete
 		sql("create table cockpit_test_reference (reminder varchar(36) references ADM_Reminder(bizId))");
 		try {
 			sql("insert into cockpit_test_reference values ('" + firedLongAgo.getBizId() + "')");
@@ -372,7 +403,9 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 		assertNotNull(reminder(p, due).getFiredTime(), "the reminders fired before the purge stay fired");
 		assertNotNull(p.retrieve(AppConstants.ADMIN_MODULE_NAME, AppConstants.REMINDER_DOCUMENT_NAME, firedLongAgo.getBizId()));
 		assertNotNull(p.retrieve(AppConstants.ADMIN_MODULE_NAME, AppConstants.NOTIFICATION_DOCUMENT_NAME, readLongAgo.getBizId()),
-						"the first delete is rolled back with the second");
+						"the read delete is rolled back with the last");
+		assertNotNull(p.retrieve(AppConstants.ADMIN_MODULE_NAME, AppConstants.NOTIFICATION_DOCUMENT_NAME, unreadLongAgo.getBizId()),
+						"the unread delete is rolled back with the last");
 	}
 
 	@Test

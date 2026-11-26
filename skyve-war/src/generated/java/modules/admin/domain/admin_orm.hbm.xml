@@ -566,7 +566,7 @@
 		<property name="linkThreadId" length="36" />
 		<property name="fromUserId" length="36" />
 		<property name="fromName" length="200" />
-		<property name="createdTime" type="Timestamp" />
+		<property name="createdTime" type="Timestamp" index="IDX_createdTime" />
 		<property name="readTime" type="Timestamp" index="IDX_readTime" />
 		<filter name="adminNotificationNoneFilter" condition="1=0"/>
 		<filter name="adminNotificationCustomerFilter" condition="bizCustomer=:customerParam"/>

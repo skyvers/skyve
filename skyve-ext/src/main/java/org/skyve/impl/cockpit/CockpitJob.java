@@ -44,7 +44,8 @@ import jakarta.annotation.Nullable;
  * nor resets the count.
  *
  * <p>Then, unless the customer's run stopped, it deletes in a transaction of its own the notifications read, and the
- * reminders fired, more than {@code cockpit.notificationRetentionDays} ago, even when some reminders failed. A purge
+ * reminders fired, more than {@code cockpit.notificationRetentionDays} ago, and the unread notifications created more
+ * than {@code cockpit.unreadNotificationRetentionDays} ago, even when some reminders failed. A purge
  * that fails is rolled back and logged, and the run goes on. Anything else that fails in a customer's run, such as
  * reading its due reminders or pushing, ends that customer's run with a log line, and the job goes on to the next
  * customer; what was not done is done at the next run.
@@ -218,7 +219,7 @@ public class CockpitJob implements Job {
 	}
 
 	/**
-	 * Deletes the customer's old read notifications and fired reminders in a transaction of its own; a failure is
+	 * Deletes the customer's old read and unread notifications and fired reminders in a transaction of its own; a failure is
 	 * logged and rolled back, and the run goes on to the next customer.
 	 *
 	 * @param persistence	The thread's persistence, in a new transaction.
@@ -227,6 +228,7 @@ public class CockpitJob implements Job {
 	private static void purge(@Nonnull AbstractPersistence persistence, @Nonnull String customerName) {
 		try {
 			DefaultCockpit.purgeReadNotifications();
+			DefaultCockpit.purgeUnreadNotifications();
 			DefaultCockpit.deleteFiredReminders();
 			commit(persistence);
 		}

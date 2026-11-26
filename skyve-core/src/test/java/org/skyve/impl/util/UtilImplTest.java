@@ -394,6 +394,7 @@ class UtilImplTest {
 		UtilImpl.SQL_TRACE = true;
 		UtilImpl.ARCHIVE_NAME = "testArchive";
 		UtilImpl.COCKPIT_NOTIFICATION_RETENTION_DAYS = 7;
+		UtilImpl.COCKPIT_UNREAD_NOTIFICATION_RETENTION_DAYS = 8;
 
 		UtilImpl.clear();
 
@@ -402,6 +403,7 @@ class UtilImplTest {
 		assertFalse(UtilImpl.SQL_TRACE);
 		assertNull(UtilImpl.ARCHIVE_NAME);
 		assertEquals(30, UtilImpl.COCKPIT_NOTIFICATION_RETENTION_DAYS);
+		assertEquals(365, UtilImpl.COCKPIT_UNREAD_NOTIFICATION_RETENTION_DAYS);
 	}
 
 	@Test

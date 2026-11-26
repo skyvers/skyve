@@ -151,8 +151,12 @@
 	// Cockpit settings - uncomment to change the defaults.
 	// The cockpit is switched on per customer by <cockpitRoles> in the customer XML, not here.
 //	"cockpit": {
-//		// Days a read notification is kept before it is purged; unread notifications are kept. Defaults to 30.
-//		"notificationRetentionDays": 30
+//		// Days after it was read a read notification is kept before it is purged. Defaults to 30.
+//		"notificationRetentionDays": 30,
+//		// Days after it was created an unread notification is kept before it is purged.
+//		// At least notificationRetentionDays, or startup fails: a notificationRetentionDays
+//		// above 365 needs this set too. Defaults to 365.
+//		"unreadNotificationRetentionDays": 365
 //	},
 	// Thumbnail settings
 	"thumbnail": {
