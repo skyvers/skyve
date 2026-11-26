@@ -20,7 +20,7 @@ import org.skyve.util.ExpressionEvaluator;
  * One item in a user's cockpit Activity tab: a mention, a message, an inbox item, a reminder that fell due or a system notice.
 			No role has privileges on this document; users reach their own notifications only through the cockpit's servlet, which reads them by user id.
 			Links (to a record, or to a message thread) are stored as strings, not foreign keys, because a notification is written in a transaction of its own that cannot see the caller's uncommitted rows, and it outlives the record it points at.
-			Read notifications are purged after cockpit.notificationRetentionDays (default 30); they are not archived.
+			Notifications are purged, not archived: a read one cockpit.notificationRetentionDays (default 30) after it was read, and an unread one cockpit.unreadNotificationRetentionDays (default 365) after it was created.
  * 
  * @depend - - - Kind
  * @stereotype "persistent"
@@ -139,13 +139,15 @@ public class Notification extends AbstractPersistentBean implements org.skyve.do
 
 	/**
 	 * Created
+	 * <br/>
+	 * When the notification was created. Indexed for the purge of unread notifications created before a date.
 	 **/
 	private Timestamp createdTime = (Timestamp) ExpressionEvaluator.evaluate("{TIMESTAMP}", this);
 
 	/**
 	 * Read
 	 * <br/>
-	 * When the user read the notification; null while it is unread. Indexed for the purge of notifications read before a date.
+	 * When the user read the notification; null while it is unread. Indexed for the purge of read notifications, which deletes those read before a date.
 	 **/
 	private Timestamp readTime;
 

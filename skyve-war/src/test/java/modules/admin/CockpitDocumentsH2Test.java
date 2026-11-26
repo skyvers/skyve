@@ -73,7 +73,7 @@ class CockpitDocumentsH2Test extends AbstractH2Test {
 		expected.put("linkThreadId", "optional id null none");
 		expected.put("fromUserId", "optional id null none");
 		expected.put("fromName", "optional 200 null personal");
-		expected.put("createdTime", "required timestamp null none");
+		expected.put("createdTime", "required timestamp database none");
 		expected.put("readTime", "optional timestamp database none");
 		assertEquals(expected, shape(notification));
 	}
