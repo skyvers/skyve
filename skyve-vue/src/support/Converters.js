@@ -184,7 +184,7 @@ const Converters = {
  * user can type what a cell shows.
  * - dateFormat: the date, in PrimeVue's letters (dd day, mm month, M short month name, yy 4 digit year);
  *   none for a time.
- * - hourFormat: '24' (HH) or '12' (hh, then a space and AM or PM - see the locale in main.js); none for a
+ * - hourFormat: '24' (HH) or '12' (hh, then a space and AM or PM - see the locale in listgrid.js); none for a
  *   date without a time. PrimeVue writes a time after the date and a space.
  * - showSeconds: the time has seconds.
  * ConverterRegistrationTest (skyve-core) checks each one against its Java converter.

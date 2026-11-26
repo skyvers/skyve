@@ -141,6 +141,7 @@ public class CustomerImpl implements Customer {
 	private Set<String> textSearchRoles = new TreeSet<>();
 	private Set<String> flagRoles = new TreeSet<>();
 	private Set<String> switchModeRoles = new TreeSet<>();
+	private Set<String> cockpitRoles = new TreeSet<>();
 	private boolean allowModuleRoles = true;
 	private Map<String, InterceptorMetaData> interceptors = new LinkedHashMap<>();
 	private List<InterceptorMetaData> reversedInterceptors = new ArrayList<>();
@@ -1617,6 +1618,16 @@ public class CustomerImpl implements Customer {
 	 */
 	public @Nonnull Set<String> getSwitchModeRoles() {
 		return switchModeRoles;
+	}
+
+	/**
+	 * Returns the roles allowed to use the cockpit for this customer.
+	 * An empty set means the cockpit is off for every user of this customer.
+	 *
+	 * @return the live role-name set.
+	 */
+	public @Nonnull Set<String> getCockpitRoles() {
+		return cockpitRoles;
 	}
 
 	/**

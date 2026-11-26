@@ -543,6 +543,60 @@
 		<filter name="adminMonitoringDashboardUserIdFilter" condition="bizUserId=:userIdParam"/>
 	</class>
 
+	<class name="modules.admin.domain.Notification" table="ADM_Notification" entity-name="adminNotification">
+		<id name="bizId" length="36" />
+		<version name="bizVersion" unsaved-value="null" />
+		<property name="bizLock" type="OptimisticLock" length="271" not-null="true" />
+		<property name="bizKey" length="1024" not-null="true" />
+		<property name="bizCustomer" length="50" not-null="true" />
+		<property name="bizFlagComment" length="1024" />
+		<property name="bizDataGroupId" length="36" />
+		<property name="bizUserId" length="36" not-null="true" />
+		<property name="recipientUserId" length="36" index="IDX_recipientUserId" />
+		<property name="kind" length="8">
+			<type name="Enum">
+				<param name="enumClass">org.skyve.domain.app.admin.Notification$Kind</param>
+			</type>
+		</property>
+		<property name="title" length="200" />
+		<property name="text" length="500" />
+		<property name="linkModuleName" length="128" />
+		<property name="linkDocumentName" length="128" />
+		<property name="linkBizId" length="36" />
+		<property name="linkThreadId" length="36" />
+		<property name="fromUserId" length="36" />
+		<property name="fromName" length="200" />
+		<property name="createdTime" type="Timestamp" />
+		<property name="readTime" type="Timestamp" index="IDX_readTime" />
+		<filter name="adminNotificationNoneFilter" condition="1=0"/>
+		<filter name="adminNotificationCustomerFilter" condition="bizCustomer=:customerParam"/>
+		<filter name="adminNotificationDataGroupIdFilter" condition="bizDataGroupId=:dataGroupIdParam"/>
+		<filter name="adminNotificationUserIdFilter" condition="bizUserId=:userIdParam"/>
+	</class>
+
+	<class name="modules.admin.domain.Reminder" table="ADM_Reminder" entity-name="adminReminder">
+		<id name="bizId" length="36" />
+		<version name="bizVersion" unsaved-value="null" />
+		<property name="bizLock" type="OptimisticLock" length="271" not-null="true" />
+		<property name="bizKey" length="1024" not-null="true" />
+		<property name="bizCustomer" length="50" not-null="true" />
+		<property name="bizFlagComment" length="1024" />
+		<property name="bizDataGroupId" length="36" />
+		<property name="bizUserId" length="36" not-null="true" />
+		<property name="ownerUserId" length="36" index="IDX_ownerUserId" />
+		<property name="dueTime" type="Timestamp" />
+		<property name="text" length="500" />
+		<property name="aboutModuleName" length="128" />
+		<property name="aboutDocumentName" length="128" />
+		<property name="aboutBizId" length="36" />
+		<property name="aboutBizKey" length="1024" />
+		<property name="firedTime" type="Timestamp" index="IDX_firedTime" />
+		<filter name="adminReminderNoneFilter" condition="1=0"/>
+		<filter name="adminReminderCustomerFilter" condition="bizCustomer=:customerParam"/>
+		<filter name="adminReminderDataGroupIdFilter" condition="bizDataGroupId=:dataGroupIdParam"/>
+		<filter name="adminReminderUserIdFilter" condition="bizUserId=:userIdParam"/>
+	</class>
+
 	<class name="modules.admin.ReportDataset.ReportDatasetExtension" table="ADM_ReportDataset" entity-name="adminReportDataset">
 		<id name="bizId" length="36" />
 		<version name="bizVersion" unsaved-value="null" />
@@ -1109,6 +1163,26 @@
 		<filter-param name="dataGroupIdParam" type="string"/>
 	</filter-def>
 	<filter-def name="adminMonitoringDashboardUserIdFilter">
+		<filter-param name="userIdParam" type="string"/>
+	</filter-def>
+	<filter-def name="adminNotificationNoneFilter" />
+	<filter-def name="adminNotificationCustomerFilter">
+		<filter-param name="customerParam" type="string"/>
+	</filter-def>
+	<filter-def name="adminNotificationDataGroupIdFilter">
+		<filter-param name="dataGroupIdParam" type="string"/>
+	</filter-def>
+	<filter-def name="adminNotificationUserIdFilter">
+		<filter-param name="userIdParam" type="string"/>
+	</filter-def>
+	<filter-def name="adminReminderNoneFilter" />
+	<filter-def name="adminReminderCustomerFilter">
+		<filter-param name="customerParam" type="string"/>
+	</filter-def>
+	<filter-def name="adminReminderDataGroupIdFilter">
+		<filter-param name="dataGroupIdParam" type="string"/>
+	</filter-def>
+	<filter-def name="adminReminderUserIdFilter">
 		<filter-param name="userIdParam" type="string"/>
 	</filter-def>
 	<filter-def name="adminReportDatasetNoneFilter" />

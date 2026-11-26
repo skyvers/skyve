@@ -3,13 +3,35 @@
 <project name="build-vue" default="copy-artifacts" basedir=".">
 	<property name="skyvevueDir" value="../skyve-web/src/main/resources/META-INF/resources/skyve/vue" />
 	<target name="copy-artifacts" depends="build-vue">
-		<echo>Copying dist/assets directory to skyve-web</echo>
-		<copy  todir="${skyvevueDir}" verbose="true">
-			<fileset dir="./dist/assets" includes="skyve.js,skyve.css" />
+		<!-- The entries (listgrid.js and .css, cockpit.js and .css) keep their names and the chunks are named by
+			content hash, so the old files go first: the IIFE bundle (skyve.js and skyve.css) and chunks of older builds -->
+		<fail message="No dist/listgrid.js or dist/listgrid.css: the Vite build did not write the list grid entry, so the old files are kept">
+			<condition>
+				<not>
+					<and>
+						<available file="./dist/listgrid.js" />
+						<available file="./dist/listgrid.css" />
+					</and>
+				</not>
+			</condition>
+		</fail>
+		<echo>Replacing the skyve-web vue directory with the dist directory</echo>
+		<delete verbose="true">
+			<fileset dir="${skyvevueDir}" includes="**/*" />
+		</delete>
+		<!-- No fonts: the Lara theme's Inter font is dropped below, and there is no primeicons stylesheet, as PrimeFaces
+			adds its own primeicons.css to every page -->
+		<copy todir="${skyvevueDir}" verbose="true">
+			<fileset dir="./dist" excludes="**/*.woff,**/*.woff2" />
 		</copy>
-		<!-- No primeicons stylesheet or fonts: PrimeFaces adds its own primeicons.css to every page -->
-		<!-- Drop the Lara theme's Inter font - the templates use their own font (see alignFont() in main.js) -->
-		<replaceregexp file="${skyvevueDir}/skyve.css" match="@font-face\{font-family:Inter var;[^}]*\}" replace="" flags="g" />
+		<!-- Drop the Lara theme's Inter font - the templates use their own font (see alignFont() in listgrid.js) -->
+		<replaceregexp file="${skyvevueDir}/listgrid.css" match="@font-face\{font-family:Inter var;[^}]*\}" replace="" flags="g" />
+		<!-- The fonts are not copied, so a font URL left in the stylesheet (eg the minified rule changed shape) would 404 -->
+		<fail message="listgrid.css still refers to a font file: the Inter @font-face strip no longer matches">
+			<condition>
+				<resourcecontains resource="${skyvevueDir}/listgrid.css" substring=".woff" />
+			</condition>
+		</fail>
 	</target>
 	<target name="build-vue">
 		<echo>Running npm/vite build [${os.name}]</echo>

@@ -23,7 +23,6 @@ import java.util.regex.PatternSyntaxException;
 import org.skyve.CORE;
 import org.skyve.EXT;
 import org.skyve.cache.ArchivedDocumentCacheConfig;
-import org.skyve.cache.CSRFTokenCacheConfig;
 import org.skyve.cache.CacheExpiryPolicy;
 import org.skyve.cache.Caching;
 import org.skyve.cache.ConversationCacheConfig;
@@ -118,7 +117,6 @@ public class SkyveContextListener implements ServletContextListener {
 	private static final String DISK_SIZE_GB_KEY = "diskSizeGB";
 	private static final String EXPIRY_TIME_MINUTES_KEY = "expiryTimeMinutes";
 	private static final String STATE_CONVERSATIONS_KEY = "state.conversations";
-	private static final String STATE_CSRF_TOKENS_KEY = "state.csrfTokens";
 	private static final String STATE_SESSIONS_KEY = "state.sessions";
 	private static final String STATE_GEO_IPS_KEY = "state.geoIPs";
 	private static final String CACHES_KEY = "caches";
@@ -133,6 +131,7 @@ public class SkyveContextListener implements ServletContextListener {
 	private static final String DOES_NOT_EXIST = " does not exist.";
 	private static final String MAP_KEY = "map";
 	private static final String PUSH_KEY = "push";
+	private static final String COCKPIT_KEY = "cockpit";
 	private static final String SMTP_KEY = "smtp";
 	private static final String URL_KEY = "url";
 	private static final String WARNING_BANNER = "*******************************************************************************************************";
@@ -254,6 +253,7 @@ public class SkyveContextListener implements ServletContextListener {
 		configureBackupSettings(properties);
 		configureUploadsSettings(properties);
 		configurePushSettings(properties);
+		configureCockpitSettings(properties);
 		configureAddinsSettings(properties);
 		configureThumbnailSettings(properties);
 		configureUrlSettings(properties);
@@ -599,6 +599,29 @@ public class SkyveContextListener implements ServletContextListener {
 		});
 	}
 
+	/**
+	 * Reads the optional {@code cockpit} section: {@code cockpit.notificationRetentionDays} is how many days a read
+	 * notification is kept before it is purged. A missing section or setting leaves the default of 30.
+	 *
+	 * <p>Side effects: sets {@link UtilImpl#COCKPIT_NOTIFICATION_RETENTION_DAYS}.
+	 *
+	 * @param properties	the configuration
+	 * @throws IllegalStateException	when the retention is less than 1 day
+	 */
+	private static void configureCockpitSettings(@Nonnull Map<String, Object> properties) {
+		Map<String, Object> cockpit = getOptionalObject(COCKPIT_KEY, properties);
+		if (cockpit == null) {
+			return;
+		}
+
+		applyOptionalInt(cockpit, COCKPIT_KEY, "notificationRetentionDays", value -> {
+			if (value < 1) {
+				throw new IllegalStateException(COCKPIT_KEY + ".notificationRetentionDays must be greater than 0");
+			}
+			UtilImpl.COCKPIT_NOTIFICATION_RETENTION_DAYS = value;
+		});
+	}
+
 	private static void configureAddinsSettings(@Nonnull Map<String, Object> properties) {
 		Map<String, Object> addins = getOptionalObject("addins", properties);
 		if (addins == null) {
@@ -659,11 +682,6 @@ public class SkyveContextListener implements ServletContextListener {
 													getInt(STATE_CONVERSATIONS_KEY, OFF_HEAP_SIZE_MB_KEY, conversations),
 													toDiskSizeMb(STATE_CONVERSATIONS_KEY, conversations),
 													getInt(STATE_CONVERSATIONS_KEY, EXPIRY_TIME_MINUTES_KEY, conversations));
-		Map<String, Object> tokens = getRequiredObject(STATE_KEY, "csrfTokens", state);
-		UtilImpl.CSRF_TOKEN_CACHE = new CSRFTokenCacheConfig(getInt(STATE_CSRF_TOKENS_KEY, HEAP_SIZE_ENTRIES_KEY, tokens),
-											getInt(STATE_CSRF_TOKENS_KEY, OFF_HEAP_SIZE_MB_KEY, tokens),
-											toDiskSizeMb(STATE_CSRF_TOKENS_KEY, tokens),
-											getInt(STATE_CSRF_TOKENS_KEY, EXPIRY_TIME_MINUTES_KEY, tokens));
 		Map<String, Object> sessions = getRequiredObject(STATE_KEY, "sessions", state);
 		UtilImpl.SESSION_CACHE = new SessionCacheConfig(getInt(STATE_SESSIONS_KEY, HEAP_SIZE_ENTRIES_KEY, sessions),
 										getInt(STATE_SESSIONS_KEY, OFF_HEAP_SIZE_MB_KEY, sessions),

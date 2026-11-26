@@ -20,6 +20,9 @@
 	<switchModeRoles>
 		<role module="admin" name="BasicUser" />
 	</switchModeRoles>
+	<cockpitRoles>
+		<role module="admin" name="BasicUser" />
+	</cockpitRoles>
 	<interceptors>
 		<interceptor className="modules.admin.RDBMSAuditInterceptor" />
 	</interceptors>
