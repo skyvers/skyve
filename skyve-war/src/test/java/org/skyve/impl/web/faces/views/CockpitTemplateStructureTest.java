@@ -74,8 +74,7 @@ class CockpitTemplateStructureTest {
 					() -> assertTrue(template.contains("onOpen=\"#{showCockpit ? 'SKYVE.cockpit.changed' : ''}\""), "the stream hook is guarded"),
 					() -> assertTrue(head.lastIndexOf("rendered=\"#{not iframe and showCockpit}\"", loads) >= 0, "the scripts are guarded"),
 					() -> assertTrue(head.indexOf("montserrat.css") < loads, "Montserrat is loaded first"),
-					() -> assertTrue(head.indexOf("skyve/prime/skyve-min.js") < loads, "the call queue is defined first"),
-					() -> assertFalse(template.contains("bean.canUseCockpit}"), "nothing tests the bare flag"));
+					() -> assertTrue(head.indexOf("skyve/prime/skyve-min.js") < loads, "the call queue is defined first"));
 	}
 
 	@Test

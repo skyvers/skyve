@@ -427,8 +427,11 @@ public class ViewJSONManipulator extends ViewVisitor {
 		}
 		result.put("_title", title);
 
-		// the bean's business key, for the cockpit's context: escaped for HTML as every value of the response is
-		result.put("_bizKey", OWASP.escapeHtml(bean.getBizKey()));
+		// the bean's business key, for the cockpit's context, only for a user who can use the cockpit.
+		// It is text, not markup: JSON string escaping is its encoding, and the client must show it as text.
+		if (user.canUseCockpit()) {
+			result.put("_bizKey", bean.getBizKey());
+		}
 
 		// put the view changed/dirty flag in
 		Bean currentBean = webContextToReference.getNullableCurrentBean();

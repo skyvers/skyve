@@ -102,7 +102,8 @@ isc.BizHeader.addMethods({
                 display:flex;align-items:center;justify-content:center">${userInitials}</div>`;
 
 		// The cockpit's button, before the avatar (styled in home.xhtml): the cockpit keeps its badge, label and pressed
-		// state (aria-pressed). It is attached each time the flow draws it, as a redraw replaces the button.
+		// state (aria-pressed). It is attached each time the flow draws it, as a redraw replaces the button (draw does
+		// not call redraw, so both are hooked).
 		if (isc.BizUtil.canUseCockpit) {
 			const attach = (flow) => SKYVE.cockpit.attachButton(flow.getHandle().querySelector(".skyveCockpitButton"));
 			this.addMember(

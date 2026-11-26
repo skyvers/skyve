@@ -165,8 +165,8 @@ class HarnessViewTest {
 
 	/**
 	 * A name with HTML's special characters is escaped for a script string only, not for HTML: the pages write the
-	 * literal with h:outputScript, unescaped, so the panel gets the name as it is ({@code CockpitTemplateStructureTest}
-	 * checks the pages, the browser check that SmartClient's mount has the exact name).
+	 * literal with h:outputScript, unescaped, so the panel gets the name as it is. {@code CockpitTemplateStructureTest}
+	 * checks that the pages use h:outputScript.
 	 */
 	@Test
 	void cockpitMountEscapesANameForAScriptNotForHtml() {

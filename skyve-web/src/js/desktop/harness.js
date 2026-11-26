@@ -42,7 +42,7 @@ isc.BizUtil.addClassProperties({
 	 * Creates the column on the right of the body that holds the cockpit's panel (skyve/vue/cockpit.js), as wide as
 	 * the panel while it is open and docked, and otherwise 1 pixel (below 960 pixels the panel is a full-screen
 	 * sheet, fixed, inside it). The panel is mounted when the column is drawn, and mounted again if it is ever redrawn,
-	 * as a redraw replaces the column's content. It opens the records the cockpit links to in place.
+	 * as a redraw replaces the column's content; both are hooked, as SmartClient's draw does not call redraw. It opens the records the cockpit links to in place.
 	 * @returns {isc.Canvas} the column.
 	 */
 	createCockpitPanel: function () {
@@ -82,7 +82,7 @@ isc.BizUtil.addClassProperties({
 	 * Opens a record that the cockpit links to, in place of the harness's view, as the menu opens an edit view. The
 	 * link is not trusted: unless its module is one the menu or a loaded view knows and its document is a plain name
 	 * that is not an Object property, it is left to the cockpit, which goes to the router URL. The server checks access
-	 * to the view and the record as for any other edit.
+	 * to the view and the record as for any other edit, and the current view is hidden only once the view has come.
 	 * @param {Object} link - {module, document, bizId}.
 	 * @returns {boolean} whether the record is being opened here.
 	 */
@@ -95,9 +95,11 @@ isc.BizUtil.addClassProperties({
 		if (!knownModule || !plainDocument || typeof bizId !== "string" || !bizId) {
 			return false;
 		}
-		const details = isc.Canvas.getById("details");
-		this.hideCurrentView(details);
+		// the current view stays until the server has given the document's view: a failed one (no such document, or
+		// one the user may not open) answers with a warning and calls nothing back
 		isc.BizUtil.getEditView(module, documentName, (view) => {
+			const details = isc.Canvas.getById("details");
+			this.hideCurrentView(details);
 			details.addMember(view);
 			isc.BizUtil._currentView = view;
 			view.editInstance(bizId);

@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <!--
 	SmartClient SAIL script for the cockpit, a member of cockpit.suite.xml: a push from the server updates the badge with no
-	page load, the panel opens and docks, it stays open across a page load, and a notification is marked read.
+	page load, the panel opens and docks, it stays open across a page load, record links the desktop does not know are
+	refused, and a notification is marked read.
 	The push comes from the kitchen sink's Notify Me action, which notifies the signed-in user. Each wait is for
 	something asynchronous the step names; there are no pauses. It marks the user's notifications read first and closes
 	the panel last, so it can run again on the same server.
@@ -74,10 +75,6 @@
 			<waitFor timeoutMillis="20000"><![CDATA[
 				return isc.Canvas.getById('details').getPageRight() <= Math.round(document.getElementById('skyve-cockpit').getBoundingClientRect().left);
 			]]></waitFor>
-			<testScript message="The page made room for the panel"><![CDATA[
-				const panel = document.getElementById('skyve-cockpit').getBoundingClientRect();
-				return isc.Canvas.getById('details').getPageRight() <= Math.round(panel.left);
-			]]></testScript>
 		</method>
 	</interaction>
 	<interaction name="The panel stays open on the next page">
@@ -90,6 +87,22 @@
 			]]></waitFor>
 			<testScript message="The panel is open and docked after the page load"><![CDATA[
 				return (window.sailCockpitSamePage === undefined) && document.body.classList.contains('skyve-cockpit-docked');
+			]]></testScript>
+		</method>
+	</interaction>
+	<interaction name="Record links the desktop does not know are refused">
+		<description>Sends the desktop record links with a module it does not know or a document that is not a plain name, and checks each is left to the cockpit (not cancelled) and the view shown is unchanged.</description>
+		<method>
+			<testScript message="Each hostile record link is refused and the current view is unchanged"><![CDATA[
+				const before = isc.BizUtil.getCurrentView();
+				const links = [
+					{module: 'isc', document: 'ActionsFixture', bizId: 'x'},
+					{module: 'constructor', document: 'ActionsFixture', bizId: 'x'},
+					{module: 'kitchensink;alert(1)', document: 'ActionsFixture', bizId: 'x'},
+					{module: 'kitchensink', document: 'toString', bizId: 'x'},
+				];
+				const refused = links.every((detail) => window.dispatchEvent(new CustomEvent('skyve-cockpit-open-record', {cancelable: true, detail})));
+				return refused && (isc.BizUtil.getCurrentView() === before) && (before.isVisible()) && (typeof isc.Canvas.getById === 'function');
 			]]></testScript>
 		</method>
 	</interaction>

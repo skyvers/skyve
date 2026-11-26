@@ -2,6 +2,7 @@ package org.skyve.impl.web.service.smartclient;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
@@ -83,11 +84,11 @@ import org.skyve.impl.metadata.view.widget.bound.tabular.DataGridContainerColumn
 import org.skyve.impl.metadata.view.widget.bound.ParameterImpl;
 import org.skyve.impl.web.AbstractWebContext;
 import org.skyve.metadata.controller.ImplicitActionName;
+import org.skyve.metadata.user.User;
 import org.skyve.metadata.view.View;
 import org.skyve.metadata.view.View.ViewType;
 import org.skyve.report.ReportFormat;
 import org.skyve.util.JSON;
-import org.skyve.util.OWASP;
 import org.skyve.util.Util;
 
 import modules.test.AbstractSkyveTest;
@@ -96,6 +97,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.AdditionalAnswers.delegatesTo;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.mock;
 
 class ViewJSONManipulatorTest extends AbstractSkyveTest {
 	private static final String TEST_UXUI = "external";
@@ -341,26 +345,45 @@ class ViewJSONManipulatorTest extends AbstractSkyveTest {
 	}
 
 	/**
-	 * The edit response carries the bean's business key as _bizKey, for the cockpit's context, escaped for HTML as
-	 * the response's other values are, so a hostile key arrives inert.
+	 * For a user who can use the cockpit, the edit response carries the bean's business key as _bizKey, for the cockpit's
+	 * context: as it is, entities and markup included, since it is text in a JSON string.
 	 */
 	@Test
-	void theResponseCarriesTheBusinessKeyEscaped() throws Exception {
-		String hostile = "O'Brien \"</script><img src=x onerror=alert(1)> & \\";
+	void theResponseCarriesTheBusinessKeyAsItIsForACockpitUser() throws Exception {
+		String key = "  Tom &amp; Jerry <b>\"bold\"</b> &#34; O'Brien \\";
+		Map<String, Object> values = bizKeyResponse(key, true);
+
+		assertEquals(key, values.get("_bizKey"));
+	}
+
+	/**
+	 * For a user who cannot use the cockpit, the edit response has no _bizKey.
+	 */
+	@Test
+	void theResponseHasNoBusinessKeyForAUserWithoutTheCockpit() throws Exception {
+		Map<String, Object> values = bizKeyResponse("Tom &amp; Jerry", false);
+
+		assertFalse(values.containsKey("_bizKey"), values::toString);
+	}
+
+	/**
+	 * Answers the edit response for a bean whose business key is the given text, for the test user made one who can or
+	 * cannot use the cockpit.
+	 */
+	private Map<String, Object> bizKeyResponse(String key, boolean canUseCockpit) throws Exception {
+		User user = mock(User.class, delegatesTo(u));
+		doReturn(Boolean.valueOf(canUseCockpit)).when(user).canUseCockpit();
 		AllAttributesPersistent bean = Util.constructRandomInstance(u, m, aapd, 0);
-		bean.setText(hostile);
-		ViewJSONManipulator vjm = new ViewJSONManipulator(u, m, aapd, createView(), TEST_UXUI, bean, 0, 0, false);
+		bean.setText(key);
+		assertEquals(key, bean.getBizKey(), "the document's business key is its text");
+		ViewJSONManipulator vjm = new ViewJSONManipulator(user, m, aapd, createView(), TEST_UXUI, bean, 0, 0, false);
 		vjm.visit();
 		AbstractWebContext ctx = mockWebContext();
 		ctx.setCurrentBean(bean);
 
-		String json = vjm.toJSON(ctx, null);
 		@SuppressWarnings("unchecked")
-		Map<String, Object> values = (Map<String, Object>) java.util.Objects.requireNonNull(JSON.unmarshall(json));
-
-		assertEquals(OWASP.escapeHtml(hostile), values.get("_bizKey"));
-		assertFalse(json.contains("<img"), json);
-		assertFalse(json.contains("</script>"), json);
+		Map<String, Object> values = (Map<String, Object>) Objects.requireNonNull(JSON.unmarshall(vjm.toJSON(ctx, null)));
+		return values;
 	}
 
 	@Test

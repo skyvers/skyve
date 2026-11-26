@@ -758,7 +758,8 @@ isc.BizUtil.addClassMethods({
 	 * Gets an edit view for a module and document.
 	 * @param {string} moduleName - the module name.
 	 * @param {string} documentName - the document name.
-	 * @param {Function} onViewCreated - the callback when the view is created.
+	 * @param {Function} onViewCreated - the callback when the view is created; not called when the server could not
+	 * generate it.
 	 */
 	getEditView: function (moduleName, documentName, onViewCreated) {
 		if (!isc.BizUtil._modules[moduleName]) {
@@ -782,6 +783,9 @@ isc.BizUtil.addClassMethods({
 				httpMethod: "GET",
 				actionURL: `${SKYVE.Util.CONTEXT_URL}smartgen?_mod=${moduleName}&_doc=${documentName}`,
 				callback: function () {
+					// a view that could not be generated (no such document, or no access) is answered with a warning
+					// and no create function: record nothing, so a later request asks the server again
+					if (typeof window[moduleName][`create${documentName}`] !== "function") return;
 					isc.BizUtil._modules[moduleName][documentName] = {
 						_used: [],
 						_unused: [],
@@ -959,8 +963,8 @@ isc.BizUtil.addClassMethods({
 				module: view._mod,
 				document: view._doc,
 				bizId: values.bizId ?? null,
-				// the response escapes it for HTML; the cockpit takes text
-				bizKey: view._bizKey == null ? null : new DOMParser().parseFromString(view._bizKey, "text/html").documentElement.textContent,
+				// text, not markup: never put it into HTML unescaped
+				bizKey: view._bizKey ?? null,
 				webId: values._c ?? null,
 			});
 		} else {
