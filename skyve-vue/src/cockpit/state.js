@@ -131,7 +131,9 @@ export function saveWidth() {
  */
 export function t(key, ...args) {
 	const text = state.strings[key] ?? key;
-	return args.length ? text.replaceAll(/\{(\d+)\}/g, (match, i) => (Number(i) < args.length ? String(args[i]) : match)) : text;
+	// replace with a global pattern, not replaceAll: SmartClient's String.prototype.replaceAll, on its pages, takes the
+	// replacement as text, so a function would be written into the string
+	return args.length ? text.replace(/\{(\d+)\}/g, (match, i) => (Number(i) < args.length ? String(args[i]) : match)) : text;
 }
 
 /**
