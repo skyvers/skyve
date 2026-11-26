@@ -4,6 +4,7 @@
 // win over the open state the last page stored. fetch is stubbed with a server that answers the counts and lists.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ENGLISH } from '../src/cockpit/strings.js';
+import { answer } from './support/server.js';
 
 let requests;
 
@@ -40,12 +41,13 @@ beforeEach(() => {
     requests = [];
     vi.stubGlobal('fetch', vi.fn(async (url) => {
         requests.push(url);
-        const body = url.endsWith('/counts') ? { activity: 2, messages: 0, inbox: 1 } : { items: [], more: false };
-        return new Response(JSON.stringify(body), { status: 200, headers: { 'X-CSRF-TOKEN': 'token' } });
+        return answer(200, url.endsWith('/counts') ? { activity: 2, messages: 0, inbox: 1 } : { items: [], more: false }, 'token');
     }));
 });
 
 afterEach(() => {
+    // the panel's own app (and the Activity tab's minute ticker with it)
+    element()?.__vue_app__?.unmount();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
 });

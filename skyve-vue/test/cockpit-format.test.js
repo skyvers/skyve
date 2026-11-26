@@ -131,10 +131,29 @@ describe('the datetime-local values of the reminder forms, in Adelaide', () => {
         expect(format.nextHour()).toBe('2026-11-26T05:30:00.000Z');
     });
 
-    it('starts it at the next whole hour across a change: 23:30 ACST gives 00:00, still ACST', () => {
+    it('starts it at the next whole hour the evening before daylight saving starts: 23:30 ACST gives 00:00 ACST', () => {
         vi.useFakeTimers();
         vi.setSystemTime(Date.parse('2027-10-02T14:00:00Z'));
         expect(format.nextHour()).toBe('2027-10-02T14:30:00.000Z');
+    });
+
+    it('starts it at 03:00 ACDT from 01:30 ACST the night daylight saving starts, as 02:00 does not exist', () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(Date.parse('2027-10-02T16:00:00Z'));
+        expect(format.nextHour()).toBe('2027-10-02T16:30:00.000Z');
+        expect(format.toLocalInput(format.nextHour())).toBe('2027-10-03T03:00');
+    });
+
+    it('reads a time that does not exist (02:30 as daylight saving starts) as if the clocks had not moved: 03:30 ACDT', () => {
+        expect(format.fromLocalInput('2027-10-03T02:30')).toBe('2027-10-02T17:00:00.000Z');
+        expect(format.toLocalInput('2027-10-02T17:00:00.000Z')).toBe('2027-10-03T03:30');
+    });
+
+    it('reads a time that exists twice (02:30 as daylight saving ends) as the first, and writes both the same', () => {
+        // 02:30 ACDT (+10:30), then an hour later 02:30 ACST (+9:30)
+        expect(format.fromLocalInput('2027-04-04T02:30')).toBe('2027-04-03T16:00:00.000Z');
+        expect(format.toLocalInput('2027-04-03T16:00:00.000Z')).toBe('2027-04-04T02:30');
+        expect(format.toLocalInput('2027-04-03T17:00:00.000Z')).toBe('2027-04-04T02:30');
     });
 });
 

@@ -8,7 +8,8 @@ describe('unsanitiseBinding', () => {
     it.each([
         ['a plain binding', 'image', 'image'],
         ['a dotted one', 'contact_image', 'contact.image'],
-        ['an index', 'rows_1_image', 'rows[1]image'],
+        ['an index then a field (rows[1].image, as SmartClient writes it)', 'rows_1__image', 'rows[1].image'],
+        ['two indexes and fields', 'a_1__b_2__c', 'a[1].b[2].c'],
         ['an empty index', '__', '[]'],
         ['an index alone', '_1_', '[1]'],
         ['two indexes in a row', '_1__2_', '[1][2]'],

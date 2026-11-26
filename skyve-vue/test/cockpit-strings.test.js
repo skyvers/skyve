@@ -14,6 +14,7 @@ beforeEach(async () => {
         'cockpit.button.unread': 'Cockpit, {0} unread',
         two: '{1} before {0}, then {0} again',
         dollars: 'Pay {0}',
+        many: '{1}{10}{0}',
         plain: 'No places {0} here'
     };
 });
@@ -28,6 +29,15 @@ describe('t()', () => {
     it('puts the arguments in their places, each as often as it appears', () => {
         expect(t('cockpit.button.unread', 3)).toBe('Cockpit, 3 unread');
         expect(t('two', 'a', 'b')).toBe('b before a, then a again');
+    });
+
+    it('takes {10} as the eleventh argument, not as {1} and a 0', () => {
+        expect(t('many', 'x', 'y')).toBe('y{10}x');
+        expect(t('many', 'v0', 'v1', '2', '3', '4', '5', '6', '7', '8', '9', 'v10')).toBe('v1v10v0');
+    });
+
+    it('does not fill in a place that an argument brings with it', () => {
+        expect(t('two', '{1}', 'b')).toBe('b before {1}, then {1} again');
     });
 
     it('leaves a place with no argument as it is', () => {

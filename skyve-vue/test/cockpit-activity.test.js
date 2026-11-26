@@ -6,27 +6,13 @@
 // stubbed with a small server: each test says what it answers.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ENGLISH } from '../src/cockpit/strings.js';
+import { answer, held } from './support/server.js';
 
 let state;
 let activity;
 let visibility;
 let requests;
 let routes;
-
-/** A JSON answer, with the session's CSRF token, as CockpitServlet sends every answer. */
-function answer(status, body) {
-    const headers = new Headers({ 'Content-Type': 'application/json', 'X-CSRF-TOKEN': 'token' });
-    return new Response((body === undefined) ? null : JSON.stringify(body), { status, headers });
-}
-
-/** An answer held until release() is called. */
-function held(response) {
-    let release;
-    const promise = new Promise((resolve) => {
-        release = () => resolve(response);
-    });
-    return { promise, release };
-}
 
 /**
  * The server: routes maps "METHOD path" (the path with its query, or without it) to what it answers, a Response (the
@@ -53,7 +39,6 @@ function serve(given) {
     }));
 }
 
-/** The paths requested, in order. */
 const paths = () => requests.map((r) => `${r.method} ${r.path}`);
 
 /** A notification as the server sends it, created minutes before 26 Nov 2026 05:00 UTC. */
@@ -80,9 +65,9 @@ afterEach(() => {
     vi.restoreAllMocks();
 });
 
-/** Fetches the counts once, as mount does, so that the session's CSRF token has arrived for the POSTs. */
-async function signedIn(counts = { activity: 0, messages: 0, inbox: 0 }) {
-    routes['GET counts'] = answer(200, counts);
+/** Fetches the counts once, as mount does, so that the POSTs need not wait for a first answer. */
+async function signedIn() {
+    routes['GET counts'] = answer(200, { activity: 0, messages: 0, inbox: 0 });
     await activity.refreshCounts();
     requests = [];
 }
@@ -141,11 +126,44 @@ describe('the Activity tab\'s lists', () => {
             'GET notifications?before=2026-11-26T04%3A41%3A00.000Z&limit=20': answer(200, { items: [PAGE[19], tie, notification('n21', 20)], more: false })
         });
         await activity.refreshActivity();
+        expect(activity.activity.more).toBe(true);
         await activity.loadMore();
         expect(paths()).toContain('GET notifications?before=2026-11-26T04%3A41%3A00.000Z&limit=20');
         expect(activity.activity.notifications.map((n) => n.id).slice(18)).toEqual(['n19', 'n20', 'n20b', 'n21']);
         expect(activity.activity.more).toBe(false);
         expect(activity.activity.loadingMore).toBe(false);
+    });
+
+    it('page once for a double click: a second "Show more" while one is out sends nothing', async () => {
+        const older = held(answer(200, { items: [notification('n21', 20)], more: false }));
+        serve({
+            'GET notifications?limit=20': answer(200, { items: PAGE, more: true }),
+            'GET reminders': answer(200, { items: [] }),
+            'GET notifications?before=2026-11-26T04%3A41%3A00.000Z&limit=20': older
+        });
+        await activity.refreshActivity();
+        const first = activity.loadMore();
+        const second = activity.loadMore();
+        older.release();
+        await Promise.all([first, second]);
+        expect(paths().filter((p) => p.includes('before='))).toHaveLength(1);
+        expect(activity.activity.notifications.map((n) => n.id).slice(19)).toEqual(['n20', 'n21']);
+    });
+
+    it('keep what is shown when "Show more" fails, and can page again', async () => {
+        serve({
+            'GET notifications?limit=20': answer(200, { items: PAGE, more: true }),
+            'GET reminders': answer(200, { items: [] }),
+            'GET notifications?before=2026-11-26T04%3A41%3A00.000Z&limit=20': [answer(500), answer(200, { items: [notification('n21', 20)], more: false })]
+        });
+        await activity.refreshActivity();
+        await activity.loadMore();
+        expect(state.error).toBe('The server could not do that (status 500).');
+        expect(activity.activity.notifications).toHaveLength(20);
+        expect(activity.activity.more).toBe(true);
+        expect(activity.activity.loadingMore).toBe(false);
+        await activity.loadMore();
+        expect(activity.activity.notifications).toHaveLength(21);
     });
 
     it('do not page when nothing is shown', async () => {
@@ -222,6 +240,29 @@ describe('the Errors rule', () => {
         expect(state.error).toBe('The security token did not match.');
         visibility.openPanel(false);
         expect(state.error).toBe('The security token did not match.');
+    });
+
+    it.each([
+        ['mark read', 'POST notifications/n1/read', () => activity.markRead(notification('n1', 0))],
+        ['mark all read', 'POST notifications/read', () => activity.markAllRead()],
+        ['save', 'POST reminders', () => activity.saveReminder({ due: '2027-01-01T00:00:00.000Z', text: 'x', about: null })],
+        ['delete', 'POST reminders/r1/delete', () => activity.deleteReminder({ id: 'r1' })],
+        ['show more', 'GET notifications?before=2026-11-26T04%3A41%3A00.000Z&limit=20', () => activity.loadMore()],
+        ['remind me again', 'POST notifications/n1/remind', () => activity.remindAgain(notification('n1', 0, { kind: 'reminder' }), '2027-01-01T00:00:00.000Z')]
+    ])('a failed %s stays through the background fetches\' successes: counts and lists', async (label, route, act) => {
+        serve({});
+        await signedIn();
+        routes['GET notifications?limit=20'] = answer(200, { items: PAGE, more: true });
+        routes['GET reminders'] = answer(200, { items: [] });
+        activity.activity.notifications = [...PAGE];
+        routes[route] = answer(400, { error: `The ${label} failed.` });
+        await act();
+        expect(state.error).toBe(`The ${label} failed.`);
+        await activity.refreshCounts();
+        await activity.refreshActivity();
+        expect(paths().slice(-3)).toEqual(['GET counts', 'GET notifications?limit=20', 'GET reminders']);
+        expect(state.error).toBe(`The ${label} failed.`);
+        expect(state.errorByUser).toBe(true);
     });
 
     it('the user\'s next action clears the message as it starts', async () => {

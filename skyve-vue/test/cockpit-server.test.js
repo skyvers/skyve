@@ -5,28 +5,10 @@
 // each test says what the server answers.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ENGLISH } from '../src/cockpit/strings.js';
+import { answer, held } from './support/server.js';
 
 let server;
 let requests;
-
-/** An answer: a status, a body (an object is sent as JSON, a string as it is) and the CSRF token, if any. */
-function answer(status, body, token = null) {
-    const headers = new Headers({ 'Content-Type': 'application/json' });
-    if (token) {
-        headers.set('X-CSRF-TOKEN', token);
-    }
-    const text = (typeof body === 'string') ? body : JSON.stringify(body);
-    return new Response((body === undefined) ? null : text, { status, headers });
-}
-
-/** An answer held until release() is called. */
-function held(response) {
-    let release;
-    const promise = new Promise((resolve) => {
-        release = () => resolve(response);
-    });
-    return { promise, release };
-}
 
 /** The server answers each call in turn with the next of these: a Response, a held answer, or an Error (no network). */
 function respond(...answers) {
@@ -38,17 +20,6 @@ function respond(...answers) {
         }
         return next.promise ?? next;
     }));
-}
-
-/** The call's rejection, or a failure of the test if it resolved. */
-async function failure(promise) {
-    try {
-        await promise;
-    }
-    catch (e) {
-        return e;
-    }
-    throw new Error('the call succeeded');
 }
 
 beforeEach(async () => {
@@ -107,9 +78,9 @@ describe('the outcome of an answer', () => {
         ['no network', new TypeError('Failed to fetch'), 'The cockpit could not reach the server.']
     ])('rejects %s with a ServerError for the user', async (label, given, message) => {
         respond(given);
-        const error = await failure(server.call('counts'));
-        expect(error).toBeInstanceOf(server.ServerError);
-        expect(error.message).toBe(message);
+        const call = server.call('counts');
+        await expect(call).rejects.toBeInstanceOf(server.ServerError);
+        await expect(call).rejects.toThrow(message);
     });
 });
 
@@ -124,7 +95,7 @@ describe('the CSRF token', () => {
         );
         await server.call('counts');
         await server.call('notifications/read', {});
-        await failure(server.call('reminders/r1/delete', {}));
+        await expect(server.call('reminders/r1/delete', {})).rejects.toThrow('No.');
         // an answer without the header keeps the token
         await server.call('counts');
         await server.call('notifications/read', {});
@@ -157,15 +128,28 @@ describe('the CSRF token', () => {
     it('is not waited for again: when the first answer had none, a POST goes without one and its refusal shows', async () => {
         respond(answer(200, {}), answer(403, { error: 'The security token did not match.' }));
         await server.call('counts');
-        const error = await failure(server.call('notifications/read', {}));
-        expect(error.message).toBe('The security token did not match.');
+        await expect(server.call('notifications/read', {})).rejects.toThrow('The security token did not match.');
         expect(requests[1].headers).not.toHaveProperty('X-CSRF-TOKEN');
+    });
+
+    it('is not waited for after the first call got no answer at all: a POST waiting goes without one, and shows the refusal', async () => {
+        const offline = Promise.withResolvers();
+        respond({ promise: offline.promise }, answer(403, { error: 'The security token did not match.' }));
+        const counts = server.call('counts');
+        const marked = server.call('notifications/read', {});
+        offline.reject(new TypeError('Failed to fetch'));
+        await expect(counts).rejects.toThrow('The cockpit could not reach the server.');
+        await expect(marked).rejects.toThrow('The security token did not match.');
+        expect(requests.map((r) => [r.url, r.headers['X-CSRF-TOKEN']])).toEqual([
+            ['/cockpit/counts', undefined],
+            ['/cockpit/notifications/read', undefined]
+        ]);
     });
 
     it('is taken from a refusal too, so the next POST carries the new one (no retry of the refused one)', async () => {
         respond(answer(200, {}, 'old'), answer(403, { error: 'No.' }, 'new'), answer(204));
         await server.call('counts');
-        await failure(server.call('notifications/read', {}));
+        await expect(server.call('notifications/read', {})).rejects.toThrow('No.');
         await server.call('notifications/read', {});
         expect(requests.map((r) => r.headers['X-CSRF-TOKEN'])).toEqual([undefined, 'old', 'new']);
     });

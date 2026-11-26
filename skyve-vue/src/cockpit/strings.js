@@ -4,6 +4,7 @@
  * This is the one list of the keys the panel reads from the `strings` map it is given by
  * `SKYVE.cockpit.mount(element, {strings})`. Skyve's i18n bundles hold the real text; the English here is used only by
  * the dev page (`dev.html`), and is never imported by the production entry. `{0}` is replaced with the first argument.
+ * skyve-vue's unit tests (test/cockpit-*.test.js) assert some of these English texts: change them together.
  * No value may depend on leading or trailing spaces: Java's .properties loading drops leading whitespace, so the panel
  * puts any spaces around a value itself (as around cockpit.separator).
  */
