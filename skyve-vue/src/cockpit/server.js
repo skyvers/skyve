@@ -20,7 +20,7 @@ export function recordUrl({ module, document, bizId }) {
 
 /**
  * A failed call, with a message for the user. Errors of any other kind are the panel's own and are not shown as they
- * are (see attempt() in activity.js).
+ * are (see messageOf() in activity.js).
  */
 export class ServerError extends Error {}
 
@@ -34,7 +34,7 @@ export class ServerError extends Error {}
  * user: the server's {"error"} message, or a general one when the server could not be reached, answered something
  * other than JSON (such as a sign-in page after the session ended) or a non-text error.
  */
-export async function call(path, body, keepalive = false) {
+export async function call(path, body, { keepalive = false } = {}) {
 	const init = { headers: { Accept: 'application/json' } };
 	if (body !== undefined) {
 		init.method = 'POST';

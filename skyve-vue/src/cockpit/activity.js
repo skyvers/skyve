@@ -1,5 +1,5 @@
 import { reactive } from 'vue';
-import { state, t, wide } from './state.js';
+import { state, t, wide, userErrorShown } from './state.js';
 import { call, recordUrl, ServerError } from './server.js';
 import { closePanel } from './visibility.js';
 
@@ -26,7 +26,7 @@ export const activity = reactive({
 
 /** Counts the operations started and failed, so that a success clears only an error that came before it began. */
 let sequence = 0;
-/** The sequence number when the error shown was set. */
+/** The sequence number when the background error shown was set (a user action's needs none: nothing clears it). */
 let failedAt = 0;
 
 /**
@@ -41,11 +41,6 @@ function messageOf(error) {
 	return t('cockpit.error.unexpected');
 }
 
-/** Whether the message shown is a user action's, which nothing in the background may clear or replace. */
-function userErrorShown() {
-	return (state.error !== null) && state.errorByUser;
-}
-
 /**
  * Runs one of the user's actions against the server and shows its failure, by the rule at state.error: it clears the
  * message shown as it starts, and its own failure stays until the user dismisses it or acts again.
@@ -58,7 +53,6 @@ async function attemptByUser(operation) {
 		return true;
 	}
 	catch (error) {
-		failedAt = ++sequence;
 		state.error = messageOf(error);
 		state.errorByUser = true;
 		return false;
@@ -188,7 +182,7 @@ export function loadMore() {
  * marks the row read here, and fetches the counts. Resolves true when the server did.
  */
 export async function markRead(notification) {
-	const done = await attemptByUser(() => call(`notifications/${encodeURIComponent(notification.id)}/read`, {}, true));
+	const done = await attemptByUser(() => call(`notifications/${encodeURIComponent(notification.id)}/read`, {}, { keepalive: true }));
 	if (done) {
 		notification.read ??= new Date().toISOString();
 		refreshCounts();

@@ -66,9 +66,14 @@ export const state = reactive({
 	 *   background success that began after the failure, or when the panel opens.
 	 */
 	error: null,
-	/** Whether error came from a user action (see error). */
+	/** Whether error came from a user action (see error); meaningful only while error is set. */
 	errorByUser: false
 });
+
+/** Whether the message shown is a user action's, which nothing in the background may clear or replace. */
+export function userErrorShown() {
+	return (state.error !== null) && state.errorByUser;
+}
 
 /** Whether the panel docks beside the page (a wide window) rather than covering it as a sheet. */
 export const wide = computed(() => state.windowWidth >= DOCK_MIN_WINDOW);

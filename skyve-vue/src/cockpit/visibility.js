@@ -1,5 +1,5 @@
 import { nextTick } from 'vue';
-import { state, setOpen } from './state.js';
+import { state, setOpen, userErrorShown } from './state.js';
 
 /** The panel's root element's id. */
 export const PANEL_ID = 'skyve-cockpit';
@@ -29,7 +29,7 @@ export function openPanel(focus) {
 		opener = focus ? document.activeElement : null;
 		// a background fetch's message is stale by now (the next fetch reports anything still wrong); a user action's
 		// stays (the rule at state.error)
-		if (!state.errorByUser) {
+		if (!userErrorShown()) {
 			state.error = null;
 		}
 		setOpen(true);
