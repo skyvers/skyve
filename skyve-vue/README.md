@@ -27,3 +27,12 @@ npm run dev
 ```sh
 npm run build
 ```
+
+### Run the Unit Tests
+
+```sh
+npm test
+```
+
+Runs the Vitest tests (the `*.test.js` files, in `test/`) once. `ant` (build.xml) runs them before the build, so a failing test stops the build
+before anything is copied into skyve-web. Node ^22.22.2, ^24.15.0 or 26 and later (see `engines` in package.json).

@@ -16,7 +16,8 @@ import org.junit.jupiter.api.Test;
 class UndertowHandlersStructureTest {
 	/** The gzip rule, with the {@code Vary: Accept-Encoding} header that Undertow's {@code compress} does not add. */
 	private static final String GZIP_RULE = "path-suffix('.js', '.css', '.svg', '.json', '.map') "
-			+ "or path-prefix('/jakarta.faces.resource/') -> { header(header=Vary, value=Accept-Encoding); compress }";
+			+ "or (path-prefix('/jakarta.faces.resource/') and path-suffix('.js.xhtml', '.css.xhtml', '.svg.xhtml', '.json.xhtml', '.map.xhtml')) "
+			+ "-> { header(header=Vary, value=Accept-Encoding); compress }";
 
 	/** Asserts the handlers are exactly the gzip rule then the two SameSite rules, so the gzip rule cannot widen or lose Vary. */
 	@Test

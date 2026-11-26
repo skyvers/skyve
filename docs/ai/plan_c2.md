@@ -1209,19 +1209,11 @@ To be filled in during execution.
 Only where the plan and the decisions leave something unsaid, or where the code contradicts a decision. Each has a
 recommendation, and this plan is written on the recommendation.
 
-1. **The digest's plain-text alternative, and the `?t=` link's "router action" (decision 49).**
-   - *Plain text.* `Mail` has one body and one content type, and `SMTPMailService` builds a single-part message; there is
-     no multipart/alternative. Options: (a) HTML only, written to read acceptably as text; (b) add an alternative body to
-     `Mail` and to the SMTP, Postmark and Azure services (a core API change with provider work). **Recommend (a)**; the
-     digest lists short plain paragraphs and links, which read fine as HTML-only.
-   - *The link.* The decision names `?a=c&t=<thread id>` as "a new router action", but `WebAction.c` is already the calendar
-     action, and `home.jsp` does `WebAction.valueOf(a)`. Options: (a) a plain `t` parameter, with no `a`, read by the
-     cockpit entry (nothing changes in the router; the parameter survives sign-in); (b) a new `WebAction` constant, which
-     means both `router.xsd` copies, `home.jsp`, `RouteCriteria`, `DesktopView` and `HarnessView`. **Recommend (a)**, with
-     `?a=e&m=&d=&i=&t=` for a record thread.
-2. **The application name in the digest subject.** Skyve has no application-name setting. Options: (a) the home module's
-   localised title, which the header shows; (b) the customer name; (c) a new `cockpit.applicationName` setting.
-   **Recommend (a)**.
+1. **Settled (Mike, 27 November 2026):** the digest is HTML only, written to read acceptably as text (`Mail` has one
+   body); a thread's link is a plain `t` parameter (`?t=<thread id>`, or `?a=e&m=&d=&i=&t=` for a record thread) read by
+   the cockpit entry, with no new router action.
+2. **Settled (Mike, 27 November 2026):** the digest subject names the application by the home module's localised
+   title, as the header shows it.
 3. **Does a person added to a channel read the earlier messages?** The decisions are silent. Options: (a) the whole
    thread, as a record thread reader sees it; (b) only messages from the time they joined, which needs a `joinedTime` and
    an extra condition in the merged read. **Recommend (a)**: it is the simpler rule, and the owner chose to add them.

@@ -246,6 +246,37 @@ scheduled. C3 and C4 are outlined.
     (it still stays open across navigation on a wide window). "Remind me again" for "the same time next week" is seven
     days from now at the current time of day.
 
+56. **skyve-vue gets Vitest** (Mike, 27 November 2026) as a dev dependency, run by `npm test` and by `build.xml` before
+    the build, so a failing test fails the build. Its first tests are committed unit tests for the code that was guarded
+    only by browser flows outside the repo: `DateFormat.js` (the converters' patterns, offsets, daylight saving gaps and
+    overlaps, written-out expectations), `SnapshotService` (outcome rules, the `isc.warn` decoder, the CSRF token), the
+    `common/util.js` stubs (queue, `changed` coalescing, the load-time warning) and the entries' replay; then the
+    cockpit's pure modules, and in C2 the markdown renderer. The browser flows stay as gate evidence.
+
+57. **`CockpitServlet`'s error texts are i18n keys** (Mike, 27 November 2026), in the user's locale and in the same
+    bundles and languages as the panel's strings, since the panel shows `{"error"}` as it arrives.
+
+58. **Skyve's `JSONReader` gets a nesting limit** (Mike, 27 November 2026): a body nested deeper than the limit is
+    refused with a parse error instead of overflowing the stack, for every caller of `JSON.unmarshall`, not only the
+    cockpit. The limit is 128 (from review: class-tagged objects take four stack frames a level, so 256 sat near a
+    512 KB stack's edge), generous for every Skyve client's JSON (filter criteria take two levels a sub-clause).
+59. **Unread notifications are purged too, after a year by default** (Mike, 27 November 2026), so a user cannot fill the
+    table for ever with reminders that fire unread: the installation setting `cockpit.unreadNotificationRetentionDays`
+    (default 365, at least `cockpit.notificationRetentionDays`), read into `UtilImpl`, documented in the sample
+    `skyve.json`, and applied by the reminder job's purge alongside the read-notification purge (decision 24).
+
+60. **The fixed-name entries keep the year-long cache** (Mike, 27 November 2026): `listgrid.js` and `cockpit.js` are cached
+    for a year under `?v=WEB_RESOURCE_FILE_VERSION` as the bundles are (their stylesheets, under the same `?v=`, are
+    only `Cache-Control: public` and revalidated), so **every release that changes
+    skyve-vue's output must bump `WEB_RESOURCE_FILE_VERSION`**: the build deletes the old hashed chunks, and a browser
+    holding an old entry would ask for chunks that are gone. Mike bumps it at release; `docs/skyve-12-changes.md` says so.
+61. **SmartClient's view context carries the bizKey** (Mike): the edit response gains `_bizKey` from
+    `ViewJSONManipulator`, and `isc.BizUtil.cockpitContext()` passes it, as PrimeFaces' context already does (C2's
+    `@this` needs it).
+62. **An SSE stream evicted by the per-user cap is closed** (Mike): `SseClientHandler.evictExcessHandlers` ends the
+    evicted stream's response, so its tab sees the stream close and reconnects (fetching counts, decision 22) instead of
+    silently receiving nothing. SmartClient's growls and modal windows stay above the panel (Mike).
+
 ### Decisions for C2, from the Q&A track (26 November 2026)
 
 These go into `docs/ai/plan_c2.md` when it is written.
@@ -395,7 +426,7 @@ Read on 26 November 2026 at `21317dcb3e`.
   grid, the two calendar components, the image component and the snapshot picker, all in one file.
 - An IIFE build has one entry and cannot split into chunks; it was chosen so that minified top-level names stay private
   from other page scripts (`vite.config.js`). `build.xml` copies only `skyve.js` and `skyve.css` into skyve-web.
-- skyve-vue has no test runner configured.
+- skyve-vue had no test runner configured when this was read; it has Vitest from decision 56.
 - Sizes, measured on 26 November 2026 with a source-mapped build of the current source (Vue 3.5.43, PrimeVue 3.52.0).
   The files then committed in skyve-web were a little larger (744 KB and 563 KB), and those are the "before" figures in
   the trim results below:
@@ -522,20 +553,25 @@ It goes in skyve-war's `WEB-INF/undertow-handlers.conf`, which Undertow reads fr
 the two SameSite rules:
 
 ```
-path-suffix('.js', '.css', '.svg', '.json', '.map') or path-prefix('/jakarta.faces.resource/') -> { header(header=Vary, value=Accept-Encoding); compress }
+path-suffix('.js', '.css', '.svg', '.json', '.map') or (path-prefix('/jakarta.faces.resource/') and path-suffix('.js.xhtml', '.css.xhtml', '.svg.xhtml', '.json.xhtml', '.map.xhtml')) -> { header(header=Vary, value=Accept-Encoding); compress }
 ```
 
-(One line: the file takes one rule per line. This rule parses with WildFly 42's Undertow 2.4.4, checked 26 November
-2026.) The suffixes cover the static files, SmartClient's under `isomorphic130/` included; the prefix covers Faces
-resources, whose URLs end in `.xhtml` (`primefaces.js.xhtml?ln=primefaces`).
+(One line: the file takes one rule per line. This rule was last checked on a server on 27 November 2026, with WildFly
+42's Undertow 2.4.4.) The suffixes cover the static files, SmartClient's under `isomorphic130/` included; under the
+Faces resource prefix, whose URLs end in `.xhtml` (`components.js.xhtml?ln=primefaces`), the same five types are named
+with `.xhtml`. The Faces half does not take the whole prefix, which would also compress PrimeFaces' fonts and images:
+raster images and WOFF2 gain nothing, and the other font formats are fallbacks a browser fetches only without WOFF2.
+Checked on 27 November 2026: PrimeFaces' script, style and SVG are compressed; its `.woff2`, `.ttf` and `.png` are not.
 
 - **Static script, style and SVG only, by path.** These are the bulk of every first load and the same for every user.
-  Pages, Faces partial responses and the JSON from the list and snap servlets are left uncompressed for now: they carry
-  session data next to the session's CSRF token, which is the case the BREACH attack on compressed HTTPS needs. They can
-  be added later, with that weighed.
+  Pages, Faces partial responses and the JSON from the list and snap servlets are left uncompressed for now: they hold
+  session data, and they also carry the session's CSRF token (a page in its body, the SmartClient servlets in the
+  `X-CSRF-TOKEN` header). Session data compressed in responses that carry a secret is the case the BREACH attack on
+  compressed HTTPS needs. They can be added later, with that weighed.
 - **Never the SSE stream.** Compression buffers output, which would hold back pushes; `/sse` matches no rule, and C0
   step 8 checks it is sent uncompressed.
-- **Images, fonts in WOFF2 and zipped downloads** are already compressed and match no rule.
+- **Raster images, fonts and zipped downloads** match no rule, static or Faces resources. Raster images, WOFF2 and zips
+  are already compressed; TTF, OTF and EOT are not, but browsers fetch them only when they cannot use WOFF2.
 - **The `NeverExpiresFilter` and `PublicCacheControlFilter` headers are unchanged.** Undertow's `compress` adds
   `Content-Encoding` but not `Vary` (found in C0, WildFly 42), so the rule sets `Vary: Accept-Encoding` itself on every
   response it matches; without it a shared cache could hand a year-cached gzipped script to a client that did not ask
@@ -1183,12 +1219,15 @@ C2 (refined in its own plan):
 - **PrimeVue 3 is the older line.** Staying on it (decision 42) defers the move rather than avoiding it; when it is
   needed, the [appendix](#appendix-primevue-4-and-tailwind-deferred) has the plan. Keeping the cockpit off PrimeVue
   keeps that move to the list grid alone.
-- **skyve-vue has no JavaScript tests.** `DateFormat.js` was checked against luxon with a throwaway script. A small
-  test runner (Vitest) would let that comparison, and the converters' number formatting, become committed tests.
+- **skyve-vue's JavaScript tests** are Vitest from decision 56; before it, `DateFormat.js` was checked only with
+  throwaway scripts.
 - **The push queue drops when full** and the per-user stream cap closes the oldest tab's stream. Content-free pushes and
   fetching counts on every open make both harmless; do not put content in pushes later.
 - **The archive list model has no scoping.** Messages avoid it. Any future archived document readable by ordinary users
   needs the same care, or the model needs scoping added.
+- **`AbstractHibernatePersistence.commit()` logs and swallows a `RollbackException`** (found by S6's review, 27
+  November 2026), so a failure inside a commit looks like success to its caller; the cockpit's push-after-commit and
+  its job rely on saves flushing first. Mike is looking into it himself, outside this plan.
 - **The archive schedule runs as one customer's user.** Check, in C2, whether export covers every customer of a
   multi-customer installation.
 - **Hot counters.** The unread counter update touches every member row of a channel on each post. That is fine for
