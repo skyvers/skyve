@@ -13,10 +13,12 @@
  *   record" and @this use it). persisted is false for a record not saved yet, which has its bizId already and offers no
  *   discussion; a context without it counts as saved.
  * - changed(item): a push item {type: "c", what, thread} changed something, or with no item the push stream has just
- *   (re)opened. Always fetches the counts. With no item or what "activity", also fetches the Activity tab's lists
- *   when they are on screen. With no item or what "messages", also fetches what the Messages tab shows when it is on
- *   screen: the open thread's newest messages when the item is about that thread (or there is no item), or the thread
- *   list when no thread is open. "inbox" fetches the counts only.
+ *   (re)opened. Fetches the counts, except for "inbox" while the Inbox tab is on screen. With no item or what
+ *   "activity", also fetches the Activity tab's lists when they are on screen. With no item or what "messages", also
+ *   fetches what the Messages tab shows when it is on screen: the open thread's newest messages when the item is about
+ *   that thread (or there is no item), or the thread list when no thread is open. With no item or what "inbox", also
+ *   fetches the Inbox tab's groups and items when they are on screen; for "inbox" their sum is then the inbox count,
+ *   so the providers are asked once, not twice.
  * - open(), close(): open or close the panel, remembered in localStorage. The open state the last page stored is
  *   restored on mount on a wide window only (a sheet over every page as it loads would hide it). Before mount() they
  *   set the state that the mounted panel shows, whatever order a replayed queue holds them in.
@@ -32,6 +34,9 @@
  * - skyve-cockpit-layout on window, with detail {open, docked, width}, whenever one of those changes.
  * - skyve-cockpit-open-record on window, cancellable, with detail {module, document, bizId}, when the user opens a
  *   record from the panel. A host that cancels it opens the record itself; otherwise the page goes to its router URL.
+ * - skyve-cockpit-open-list on window, cancellable, with detail {module, document, query} (one of document and query,
+ *   the other null), when the user opens a list from the Inbox tab. A host that cancels it opens the list itself;
+ *   otherwise the page goes to the list's router URL.
  *
  * What a host provides:
  * - A mount element it places (a fixed column in editorial, a canvas in SmartClient) with a height when docked. Below
@@ -39,7 +44,8 @@
  *   (a zero width is fine), and no ancestor of it may create a containing block for fixed elements (a transform,
  *   filter, perspective, will-change: transform or contain: paint), which would clip the sheet to that ancestor.
  * - A button for attachButton that takes child elements and has position: relative (the badge sits on its top right
- *   corner). The cockpit sets its aria-label and aria-pressed; the pressed look is the host's ([aria-pressed="true"]).
+ *   corner). The cockpit sets its aria-label, its title (the tooltip, the same text) and aria-pressed; the pressed look
+ *   is the host's ([aria-pressed="true"]).
  */
 import './cockpit/cockpit.css';
 import { state } from './cockpit/state.js';
@@ -48,6 +54,7 @@ import { mountPanel, attachButton } from './cockpit/panel.js';
 import { openPanel, closePanel } from './cockpit/visibility.js';
 import { refreshCounts, refreshActivity } from './cockpit/activity.js';
 import { refreshMessages } from './cockpit/messages.js';
+import { refreshInbox } from './cockpit/inbox.js';
 
 // This module is served at <context root>/skyve/vue/cockpit.js, so the context root is its path up to skyve/vue/.
 // (Not new URL('../../', import.meta.url): Vite would take that for an asset to bundle.) The dev page serves it
@@ -68,6 +75,13 @@ function activityShown() {
  */
 function messagesShown() {
 	return state.mounted && state.open && (state.tab === 'messages');
+}
+
+/**
+ * Whether the Inbox tab is on screen, so that a change to it is shown at once.
+ */
+function inboxShown() {
+	return state.mounted && state.open && (state.tab === 'inbox');
 }
 
 /** The thread that the page's address names (t=<thread id>), until the panel has been mounted and opened on it. */
@@ -101,12 +115,19 @@ const cockpit = {
 		state.context = context ?? null;
 	},
 	changed(item) {
-		refreshCounts();
+		const inboxItem = item?.what === 'inbox';
+		// the Inbox tab's refresh sets the inbox count, and the other counts are unchanged by an inbox item
+		if (!inboxItem || !inboxShown()) {
+			refreshCounts();
+		}
 		if ((!item || (item.what === 'activity')) && activityShown()) {
 			refreshActivity();
 		}
 		if ((!item || (item.what === 'messages')) && messagesShown()) {
 			refreshMessages(item?.thread);
+		}
+		if ((!item || inboxItem) && inboxShown()) {
+			refreshInbox();
 		}
 	},
 	open() {

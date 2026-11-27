@@ -47,7 +47,7 @@ isc.BizUtil.addClassProperties({
 	 * Creates the column on the right of the body that holds the cockpit's panel (skyve/vue/cockpit.js), as wide as
 	 * the panel while it is open and docked, and otherwise 1 pixel (below 960 pixels the panel is a full-screen
 	 * sheet, fixed, inside it). The panel is mounted when the column is drawn, and mounted again if it is ever redrawn,
-	 * as a redraw replaces the column's content; both are hooked, as SmartClient's draw does not call redraw. It opens the records the cockpit links to in place.
+	 * as a redraw replaces the column's content; both are hooked, as SmartClient's draw does not call redraw. It opens the records and lists the cockpit links to in place.
 	 * @returns {isc.Canvas} the column.
 	 */
 	createCockpitPanel: function () {
@@ -80,7 +80,31 @@ isc.BizUtil.addClassProperties({
 				event.preventDefault();
 			}
 		});
+		window.addEventListener("skyve-cockpit-open-list", (event) => {
+			if (this.openCockpitList(event.detail)) {
+				event.preventDefault();
+			}
+		});
 		return panel;
+	},
+
+	/**
+	 * Whether a module named in a cockpit link is one the menu or a loaded view knows.
+	 * @param {*} module - the module name, not trusted.
+	 * @returns {boolean} whether it is known.
+	 */
+	isCockpitModule: function (module) {
+		return typeof module === "string" &&
+			(Object.hasOwn(isc.BizUtil._modules, module) || isc.Canvas.getById(`${module}Tree`)?.data?.root?.name === module);
+	},
+
+	/**
+	 * Whether a document or query name in a cockpit link is a plain name that is not an Object property.
+	 * @param {*} name - the name, not trusted.
+	 * @returns {boolean} whether it is plain.
+	 */
+	isPlainCockpitName: function (name) {
+		return typeof name === "string" && /^[A-Za-z_]\w*$/.test(name) && !(name in Object.prototype);
 	},
 
 	/**
@@ -93,11 +117,7 @@ isc.BizUtil.addClassProperties({
 	 */
 	openCockpitRecord: function (link) {
 		const { module, document: documentName, bizId } = link || {};
-		const knownModule = typeof module === "string" &&
-			(Object.hasOwn(isc.BizUtil._modules, module) || isc.Canvas.getById(`${module}Tree`)?.data?.root?.name === module);
-		const plainDocument = typeof documentName === "string" && /^[A-Za-z_]\w*$/.test(documentName) &&
-			!(documentName in Object.prototype);
-		if (!knownModule || !plainDocument || typeof bizId !== "string" || !bizId) {
+		if (!this.isCockpitModule(module) || !this.isPlainCockpitName(documentName) || typeof bizId !== "string" || !bizId) {
 			return false;
 		}
 		// the current view stays until the server has given the document's view: a failed one (no such document, or
@@ -110,6 +130,42 @@ isc.BizUtil.addClassProperties({
 			view.editInstance(bizId);
 		});
 		return true;
+	},
+
+	/**
+	 * Opens a list that the cockpit links to (a document's or a metadata query's), in place of the harness's view, as
+	 * the menu opens a list: in the grid, with the data source the menu or the home list defined for it. The link is not
+	 * trusted: unless its module is one the menu or a loaded view knows, its name is a plain name that is not an Object
+	 * property, and the desktop has a data source for it, it is left to the cockpit, which goes to the router URL (a
+	 * page load, where the server defines the list). The server checks access to the list's rows as for any other list.
+	 * @param {Object} link - {module, document, query}: the list of a document, or of a query (the other null).
+	 * @returns {boolean} whether the list is being opened here.
+	 */
+	openCockpitList: function (link) {
+		const { module, document: documentName, query } = link || {};
+		const name = query ?? documentName;
+		if (!this.isCockpitModule(module) || !this.isPlainCockpitName(name)) {
+			return false;
+		}
+		const dataSourceName = `${module}_${name}`;
+		if (!isc.isA.DataSource(isc.ListView._getDataSource(dataSourceName))) {
+			return false;
+		}
+		this.showListView(isc.Canvas.getById("details"));
+		isc.ListView.setGridDataSource(dataSourceName);
+		return true;
+	},
+
+	/**
+	 * Shows the list view in the details panel, hiding the current view, unless the list view is the current view.
+	 * @param {isc.VLayout} details - the details panel.
+	 */
+	showListView: function (details) {
+		if (isc.BizUtil._currentView !== isc.ListView.contents) {
+			this.hideCurrentView(details);
+			isc.BizUtil._currentView = isc.ListView.contents;
+			details.showMember(isc.ListView.contents);
+		}
 	},
 
 	/**
@@ -300,11 +356,7 @@ isc.BizUtil.addClassProperties({
 	 * @param {isc.VLayout} details - the details panel.
 	 */
 	handleListView: function (leaf, viewer, details) {
-		if (isc.BizUtil._currentView !== isc.ListView.contents) {
-			this.hideCurrentView(details);
-			isc.BizUtil._currentView = isc.ListView.contents;
-			details.showMember(isc.ListView.contents);
-		}
+		this.showListView(details);
 
 		const dataSourceName = `${viewer.data.root.name}_${leaf.name}`;
 		switch (leaf.ref) {
@@ -513,14 +565,7 @@ isc.BizUtil.addClassProperties({
 	 * Shows the portal view.
 	 */
 	showPortal: function () {
-		const details = isc.Canvas.getById("details");
-
-		if (isc.BizUtil._currentView !== isc.ListView.contents) {
-			this.hideCurrentView(details);
-			isc.BizUtil._currentView = isc.ListView.contents;
-			details.showMember(isc.ListView.contents);
-		}
-
+		this.showListView(isc.Canvas.getById("details"));
 		isc.ListView.showPortal();
 	},
 

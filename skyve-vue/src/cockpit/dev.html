@@ -121,8 +121,19 @@
 			<a id="dev-thread-link" href="?t=">Open the channel by its ?t= link</a>
 		</fieldset>
 		<fieldset>
+			<legend>Inbox</legend>
+			<button id="dev-inbox-arrives" type="button">A provider's items change (inbox push)</button>
+			<button id="dev-inbox-fail" type="button">Fail a provider</button>
+			<button id="dev-inbox-remove" type="button">Make a provider disappear</button>
+			<button id="dev-inbox-add" type="button">Add 30 items</button>
+			<button id="dev-inbox-blank" type="button">Blank two items (a short page)</button>
+			<button id="dev-inbox-empty" type="button">Empty the inbox</button>
+			<button id="dev-inbox-reseed" type="button">Seed the inbox again</button>
+		</fieldset>
+		<fieldset>
 			<legend>Host</legend>
 			<label><input id="dev-host-records" type="checkbox"> Host opens records</label>
+			<label><input id="dev-host-lists" type="checkbox"> Host opens lists</label>
 			<button id="dev-context" type="button">Set the context</button>
 			<button id="dev-context-unsaved" type="button">An unsaved record</button>
 			<button id="dev-context-none" type="button">No record</button>

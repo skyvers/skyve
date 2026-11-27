@@ -9,8 +9,9 @@ import { state, t, wide, width, maxWidth, clampWidth, saveWidth, MIN_WIDTH } fro
 import { closePanel, focusPanel, PANEL_ID } from './visibility.js';
 import ActivityTab from './ActivityTab.vue';
 import MessagesTab from './MessagesTab.vue';
+import InboxTab from './InboxTab.vue';
 
-/** The tabs, in order. Inbox and Assistant come in later phases. */
+/** The tabs, in order. Assistant comes in a later phase. */
 const TABS = ['assistant', 'messages', 'inbox', 'activity'];
 /** How far an arrow key moves the drag handle, in pixels. */
 const KEY_STEP = 16;
@@ -33,7 +34,7 @@ watch(() => state.open && !wide.value, (sheet) => {
 }, { immediate: true });
 
 /**
- * A tab's unread count: Assistant has none.
+ * A tab's count, unread or (Inbox) waiting: Assistant has none.
  */
 function count(tab) {
 	return state.counts[tab] ?? 0;
@@ -178,7 +179,7 @@ function keyResize(event) {
 				<span>{{ t(`cockpit.tab.${tab}`) }}</span>
 				<span v-if="count(tab)" class="skyve-cockpit-count">
 					<span aria-hidden="true">{{ count(tab) }}</span>
-					<span class="skyve-cockpit-sr">{{ t('cockpit.tab.unread', count(tab)) }}</span>
+					<span class="skyve-cockpit-sr">{{ t((tab === 'inbox') ? 'cockpit.tab.attention' : 'cockpit.tab.unread', count(tab)) }}</span>
 				</span>
 			</button>
 		</div>
@@ -191,10 +192,11 @@ function keyResize(event) {
 			class="skyve-cockpit-body"
 			role="tabpanel"
 			:aria-labelledby="`skyve-cockpit-tab-${state.tab}`"
-			:tabindex="((state.tab === 'activity') || (state.tab === 'messages')) ? null : 0"
+			:tabindex="(state.tab === 'assistant') ? 0 : null"
 		>
 			<ActivityTab v-if="state.tab === 'activity'" />
 			<MessagesTab v-else-if="state.tab === 'messages'" />
+			<InboxTab v-else-if="state.tab === 'inbox'" />
 			<p v-else class="skyve-cockpit-coming">{{ t('cockpit.coming') }}</p>
 		</div>
 	</aside>

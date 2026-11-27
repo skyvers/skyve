@@ -19,6 +19,14 @@ export function recordUrl({ module, document, bizId }) {
 }
 
 /**
+ * The router URL for an href the server built relative to the context root (an inbox item's link), or null when the
+ * href does not open a record's edit view (?a=e&) or a list (?a=l&): the panel follows no other href.
+ */
+export function routerUrl(href) {
+	return ((typeof href === 'string') && (href.startsWith('?a=e&') || href.startsWith('?a=l&'))) ? `${contextRoot}${href}` : null;
+}
+
+/**
  * A failed call, with a message for the user. Errors of any other kind are the panel's own and are not shown as they
  * are (see messageOf() in activity.js).
  */

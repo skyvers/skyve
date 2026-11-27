@@ -60,7 +60,8 @@ export function mountPanel(element, { strings = {}, user = null } = {}) {
 }
 
 /**
- * The host buttons' look: the unread total for the badge, the label that says it, and whether the panel is open.
+ * The host buttons' look: the total that needs the user's attention (unread activity and messages, and inbox items
+ * waiting) for the badge, the label that says it, and whether the panel is open.
  * Reads all of its state up front, so that an effect using it follows the state even while no button is attached.
  */
 function buttonState() {
@@ -89,14 +90,15 @@ function badgeOf(button) {
 }
 
 /**
- * Brings a host button up to date: its badge shows the unread total, its label says it, and it shows as pressed
- * while the panel is open.
+ * Brings a host button up to date: its badge shows the total, its label and its tooltip (title) say it, and it shows as
+ * pressed while the panel is open.
  */
 function updateButton(button, { badge, hidden, label, pressed }) {
 	const element = badgeOf(button);
 	element.textContent = badge;
 	element.hidden = hidden;
 	button.setAttribute('aria-label', label);
+	button.setAttribute('title', label);
 	button.setAttribute('aria-pressed', pressed);
 }
 
@@ -117,9 +119,9 @@ watchEffect(() => {
  * Makes a host button the cockpit's: a click toggles the panel, and the cockpit keeps the badge inside it current.
  * The button must already be in the document (one that leaves it is forgotten) and must take child elements: the
  * cockpit appends a span.skyve-cockpit-badge, positioned on its top right corner, so the host gives the button
- * position: relative. The cockpit sets the button's aria-label (with the unread total), aria-pressed (while the panel
- * is open) and aria-keyshortcuts; the pressed look is the host's ([aria-pressed="true"]). Attaching it again does
- * nothing.
+ * position: relative. The cockpit sets the button's aria-label and title (with the total that needs the user's
+ * attention), aria-pressed (while the panel is open) and aria-keyshortcuts; the pressed look is the host's
+ * ([aria-pressed="true"]). Attaching it again does nothing.
  */
 export function attachButton(button) {
 	if (!button || buttons.has(button)) {
