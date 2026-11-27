@@ -580,6 +580,7 @@
 		<property name="aboutBizId" length="36" index="IDX_aboutBizId" />
 		<property name="aboutBizKey" length="1024" />
 		<property name="aboutDeleted" />
+		<property name="createdTime" type="Timestamp" />
 		<property name="lastMessageTime" type="Timestamp" index="IDX_lastMessageTime" />
 		<filter name="adminMessageThreadNoneFilter" condition="1=0"/>
 		<filter name="adminMessageThreadCustomerFilter" condition="bizCustomer=:customerParam"/>

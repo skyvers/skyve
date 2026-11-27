@@ -167,7 +167,7 @@ public class Notification extends AbstractPersistentBean implements org.skyve.do
 	private Timestamp readTime;
 
 	/**
-	 * In Digest
+	 * Digest Sent
 	 * <br/>
 	 * When an email digest of unread messages included the notification.
 	 * <br/>

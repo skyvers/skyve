@@ -50,7 +50,7 @@ public class MessageChannelList extends AbstractTransientBean {
 	public static final String memberNamesPropertyName = "memberNames";
 
 	/** @hidden */
-	public static final String lastMessageTimePropertyName = "lastMessageTime";
+	public static final String createdTimePropertyName = "createdTime";
 
 	/**
 	 * Channel
@@ -81,11 +81,11 @@ public class MessageChannelList extends AbstractTransientBean {
 	private String memberNames;
 
 	/**
-	 * Last Message
+	 * Created
 	 * <br/>
-	 * The time of the channel's newest message, or its creation time while it has none (admin.MessageThread keeps no other creation time).
+	 * When the channel was made.
 	 **/
-	private Timestamp lastMessageTime;
+	private Timestamp createdTime;
 
 	@Override
 	@XmlTransient
@@ -195,22 +195,22 @@ public class MessageChannelList extends AbstractTransientBean {
 	}
 
 	/**
-	 * {@link #lastMessageTime} accessor.
+	 * {@link #createdTime} accessor.
 	 * @return	The value.
 	 **/
-	public Timestamp getLastMessageTime() {
-		return lastMessageTime;
+	public Timestamp getCreatedTime() {
+		return createdTime;
 	}
 
 	/**
-	 * {@link #lastMessageTime} mutator.
-	 * @param lastMessageTime	The new value.
+	 * {@link #createdTime} mutator.
+	 * @param createdTime	The new value.
 	 **/
 	@XmlElement
 	@XmlSchemaType(name = "dateTime")
 	@XmlJavaTypeAdapter(TimestampMapper.class)
-	public void setLastMessageTime(Timestamp lastMessageTime) {
-		preset(lastMessageTimePropertyName, lastMessageTime);
-		this.lastMessageTime = lastMessageTime;
+	public void setCreatedTime(Timestamp createdTime) {
+		preset(createdTimePropertyName, createdTime);
+		this.createdTime = createdTime;
 	}
 }

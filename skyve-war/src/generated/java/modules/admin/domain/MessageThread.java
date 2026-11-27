@@ -69,6 +69,9 @@ public class MessageThread extends AbstractPersistentBean implements org.skyve.d
 	public static final String aboutDeletedPropertyName = "aboutDeleted";
 
 	/** @hidden */
+	public static final String createdTimePropertyName = "createdTime";
+
+	/** @hidden */
 	public static final String lastMessageTimePropertyName = "lastMessageTime";
 
 	/**
@@ -88,7 +91,7 @@ public class MessageThread extends AbstractPersistentBean implements org.skyve.d
 	 * <br/>
 	 * The id of the user who owns the channel.
 	 * <br/>
-	 * The channel's owner. Not indexed: no query finds threads by owner, and the index name IDX_ownerUserId is Reminder.ownerUserId's (the generator does not prefix H2 index names with the table).
+	 * The channel's owner.
 	 **/
 	private String ownerUserId;
 
@@ -133,6 +136,15 @@ public class MessageThread extends AbstractPersistentBean implements org.skyve.d
 	 * Whether the record the conversation is about was found to be deleted.
 	 **/
 	private Boolean aboutDeleted = Boolean.valueOf(false);
+
+	/**
+	 * Created
+	 * <br/>
+	 * When the conversation was started.
+	 * <br/>
+	 * When the thread was made. The administrators' channel list shows it.
+	 **/
+	private Timestamp createdTime = (Timestamp) ExpressionEvaluator.evaluate("{TIMESTAMP}", this);
 
 	/**
 	 * Last Message
@@ -333,6 +345,26 @@ return (getTitle() != null) ? getTitle() : (getKind() + " " + getBizId());
 	public void setAboutDeleted(Boolean aboutDeleted) {
 		preset(aboutDeletedPropertyName, aboutDeleted);
 		this.aboutDeleted = aboutDeleted;
+	}
+
+	/**
+	 * {@link #createdTime} accessor.
+	 * @return	The value.
+	 **/
+	public Timestamp getCreatedTime() {
+		return createdTime;
+	}
+
+	/**
+	 * {@link #createdTime} mutator.
+	 * @param createdTime	The new value.
+	 **/
+	@XmlElement
+	@XmlSchemaType(name = "dateTime")
+	@XmlJavaTypeAdapter(TimestampMapper.class)
+	public void setCreatedTime(Timestamp createdTime) {
+		preset(createdTimePropertyName, createdTime);
+		this.createdTime = createdTime;
 	}
 
 	/**

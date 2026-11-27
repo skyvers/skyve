@@ -33,8 +33,10 @@
 			<description>admin.messageThread.title.description</description>
 			<length>100</length>
 		</text>
+		<!-- Not indexed for now: the generator names H2 indexes IDX_<column> without the table, so IDX_ownerUserId is
+			Reminder.ownerUserId's and H2 refuses a second one (FOR-MIKE item 13). No query finds threads by owner. -->
 		<id name="ownerUserId">
-			<documentation>The channel's owner. Not indexed: no query finds threads by owner, and the index name IDX_ownerUserId is Reminder.ownerUserId's (the generator does not prefix H2 index names with the table).</documentation>
+			<documentation>The channel's owner.</documentation>
 			<displayName>admin.messageThread.ownerUserId.displayName</displayName>
 			<description>admin.messageThread.ownerUserId.description</description>
 		</id>
@@ -69,6 +71,12 @@
 			<description>admin.messageThread.aboutDeleted.description</description>
 			<defaultValue>false</defaultValue>
 		</boolean>
+		<timestamp name="createdTime" required="true">
+			<documentation>When the thread was made. The administrators' channel list shows it.</documentation>
+			<displayName>admin.messageThread.createdTime.displayName</displayName>
+			<description>admin.messageThread.createdTime.description</description>
+			<defaultValue>{TIMESTAMP}</defaultValue>
+		</timestamp>
 		<timestamp name="lastMessageTime" required="true">
 			<documentation>The creation time when the thread is made, then the time of each new message; never null. Indexed for the thread list, which is ordered and paged by it with the bizId breaking ties.</documentation>
 			<displayName>admin.messageThread.lastMessageTime.displayName</displayName>

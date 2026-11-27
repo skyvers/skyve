@@ -143,7 +143,7 @@ public class Message extends AbstractPersistentBean implements org.skyve.domain.
 	/**
 	 * Posted
 	 * <br/>
-	 * Set by the server when the message is posted. The export rule and a thread's pages use it. Not indexed: the index name IDX_createdTime is Notification.createdTime's (the generator does not prefix H2 index names with the table, and H2 refuses a second index of the same name).
+	 * Set by the server when the message is posted. The export rule and a thread's pages use it.
 	 **/
 	private Timestamp createdTime = (Timestamp) ExpressionEvaluator.evaluate("{TIMESTAMP}", this);
 

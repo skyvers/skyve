@@ -59,8 +59,6 @@ public class MessageThreadMember extends AbstractPersistentBean implements org.s
 
 	/**
 	 * Thread Id
-	 * <br/>
-	 * Not indexed: the index name IDX_threadId is Message.threadId's (the generator does not prefix H2 index names with the table, and H2 refuses a second index of the same name).
 	 **/
 	private String threadId;
 
@@ -93,7 +91,7 @@ public class MessageThreadMember extends AbstractPersistentBean implements org.s
 	private Boolean muted = Boolean.valueOf(false);
 
 	/**
-	 * Notify Of Every Message
+	 * Notify of Every Message
 	 * <br/>
 	 * Notify the member of every message, not only of mentions.
 	 **/

@@ -21,8 +21,9 @@
 		<interface>org.skyve.domain.app.admin.MessageThreadMember</interface>
 	</implements>
 	<attributes>
+		<!-- Not indexed for now: the generator names H2 indexes IDX_<column> without the table, so IDX_threadId is
+			Message.threadId's and H2 refuses a second one (FOR-MIKE item 13). -->
 		<id name="threadId" required="true">
-			<documentation>Not indexed: the index name IDX_threadId is Message.threadId's (the generator does not prefix H2 index names with the table, and H2 refuses a second index of the same name).</documentation>
 			<displayName>admin.messageThreadMember.threadId.displayName</displayName>
 		</id>
 		<id name="userId" required="true">
@@ -34,7 +35,7 @@
 			<displayName>admin.messageThreadMember.lastReadTime.displayName</displayName>
 			<description>admin.messageThreadMember.lastReadTime.description</description>
 		</timestamp>
-		<integer name="unreadCount">
+		<integer name="unreadCount" required="true">
 			<displayName>admin.messageThreadMember.unreadCount.displayName</displayName>
 			<description>admin.messageThreadMember.unreadCount.description</description>
 			<defaultValue>0</defaultValue>

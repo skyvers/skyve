@@ -33,9 +33,9 @@
 			<displayName>admin.messageChannelList.memberNames.displayName</displayName>
 			<length>200</length>
 		</text>
-		<timestamp name="lastMessageTime">
-			<documentation>The time of the channel's newest message, or its creation time while it has none (admin.MessageThread keeps no other creation time).</documentation>
-			<displayName>admin.messageChannelList.lastMessageTime.displayName</displayName>
+		<timestamp name="createdTime">
+			<documentation>When the channel was made.</documentation>
+			<displayName>admin.messageChannelList.createdTime.displayName</displayName>
 		</timestamp>
 	</attributes>
 </document>

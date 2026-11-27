@@ -229,6 +229,13 @@ public interface MessageThread extends PersistentBean {
 	@Nullable Boolean getAboutDeleted();
 
 	/**
+	 * Returns when the thread was made.
+	 *
+	 * @return the creation time
+	 */
+	@Nullable Timestamp getCreatedTime();
+
+	/**
 	 * Returns the time of the thread's newest message, or its creation time while it has none. The thread list is
 	 * ordered and paged by it, with the bizId breaking ties.
 	 *
@@ -300,6 +307,13 @@ public interface MessageThread extends PersistentBean {
 	 * @param aboutDeleted {@code true} when the record was not found
 	 */
 	void setAboutDeleted(@Nullable Boolean aboutDeleted);
+
+	/**
+	 * Sets when the thread was made.
+	 *
+	 * @param createdTime the creation time; required (a new bean defaults it to now)
+	 */
+	void setCreatedTime(@Nullable Timestamp createdTime);
 
 	/**
 	 * Sets the time of the thread's newest message, or its creation time while it has none.

@@ -109,7 +109,7 @@ public interface MessageThreadMember extends PersistentBean {
 	/**
 	 * Sets how many of the thread's messages the member has not read.
 	 *
-	 * @param unreadCount the count (a new bean defaults it to 0)
+	 * @param unreadCount the count; required (a new bean defaults it to 0)
 	 */
 	void setUnreadCount(@Nullable Integer unreadCount);
 

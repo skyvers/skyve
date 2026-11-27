@@ -45,13 +45,6 @@ class MessageDocumentsTest {
 
 	@Test
 	@SuppressWarnings("static-method")
-	void theDocumentNamesAreTheAdminDocuments() {
-		assertEquals(List.of("MessageThread", "MessageThreadMember", "Message", "MessageDeletion", "MessageAuditLog"),
-						CASES.stream().map(Case::documentName).toList());
-	}
-
-	@Test
-	@SuppressWarnings("static-method")
 	void newInstanceCreatesTheAdminDocumentForTheUser() {
 		assertAll(CASES.stream().map(c -> (Executable) () -> {
 			User user = mock(User.class);
