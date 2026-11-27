@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.Serializable;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -19,6 +20,7 @@ import java.util.Date;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
@@ -26,10 +28,17 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.apache.lucene.search.Sort;
+import org.apache.lucene.search.SortField;
 import org.skyve.CORE;
+import org.skyve.EXT;
+import org.skyve.archive.support.DocumentConverter;
 import org.skyve.cache.ArchivedDocumentCacheConfig;
 import org.skyve.domain.Bean;
 import org.skyve.domain.types.Timestamp;
+import org.skyve.impl.archive.list.LuceneFilter;
+import org.skyve.impl.archive.support.ArchiveLuceneIndexerSingleton;
+import org.skyve.impl.archive.support.ArchiveRetriever;
 import org.skyve.impl.archive.support.ArchiveUtils;
 import org.skyve.impl.backup.Truncate;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
@@ -39,6 +48,7 @@ import org.skyve.impl.util.UtilImpl;
 import org.skyve.impl.util.UtilImpl.ArchiveConfig;
 import org.skyve.impl.util.UtilImpl.ArchiveConfig.ArchiveDocConfig;
 import org.skyve.impl.util.UtilImpl.ArchiveConfig.ArchiveSchedule;
+import org.skyve.metadata.MetaDataException;
 import org.skyve.metadata.user.User;
 import org.skyve.persistence.Persistence;
 import org.skyve.util.DataBuilder;
@@ -84,7 +94,7 @@ class ExportDocumentsToArchiveJobH2Test extends AbstractH2TestTruncate {
 
 	/**
 	 * Restores the archive configuration and the customer mode, removes the archive files written, and deletes the
-	 * second customer's rows, which the base class's truncate leaves as it is scoped to the harness customer.
+	 * other customers' rows, which the base class's truncate leaves as it is scoped to the harness customer.
 	 */
 	@AfterEach
 	void restoreArchive() throws Exception {
@@ -97,17 +107,21 @@ class ExportDocumentsToArchiveJobH2Test extends AbstractH2TestTruncate {
 
 		AbstractPersistence persistence = AbstractPersistence.get();
 		persistence.rollback();
-		runAs(SECOND_CUSTOMER, () -> {
-			persistence.begin();
-			try {
-				Truncate.truncate(SCHEMA, true, false);
+		for (String customerName : ProvidedRepositoryFactory.getNullSafe().getAllCustomerNames()) {
+			if (! CUSTOMER.equals(customerName)) {
+				runAs(customerName, () -> {
+					persistence.begin();
+					try {
+						Truncate.truncate(SCHEMA, true, false);
+					}
+					catch (Exception e) {
+						throw new IllegalStateException("Could not delete the " + customerName + " rows", e);
+					}
+					persistence.commit(false);
+					return null;
+				});
 			}
-			catch (Exception e) {
-				throw new IllegalStateException("Could not delete the " + SECOND_CUSTOMER + " rows", e);
-			}
-			persistence.commit(false);
-			return null;
-		});
+		}
 	}
 
 	@Test
@@ -150,18 +164,46 @@ class ExportDocumentsToArchiveJobH2Test extends AbstractH2TestTruncate {
 
 	@Test
 	void everyCustomerOfTheInstallationIsExported() throws Exception {
+		Timestamp longAgo = new Timestamp(Date.from(Instant.now().minus(Duration.ofDays(RETAIN_DAYS + 1L))));
+		Timestamp yesterday = new Timestamp(Date.from(Instant.now().minus(Duration.ofDays(1))));
 		String harnessId = mailLog(null).getBizId();
 		String secondId = runAs(SECOND_CUSTOMER, () -> mailLog(null).getBizId());
+		String secondExpiredId = runAs(SECOND_CUSTOMER, () -> mailLog(longAgo).getBizId());
+		String secondRetainedId = runAs(SECOND_CUSTOMER, () -> mailLog(yesterday).getBizId());
 		commit();
 
 		ExportDocumentsToArchiveJob job = runJob();
 
 		Path mailLogFile = onlyArchiveFile(MAIL_LOG_CONFIG, "maillog");
 		int customerCount = ProvidedRepositoryFactory.getNullSafe().getAllCustomerNames().size();
-		assertAll(() -> assertEquals(Set.of(CUSTOMER, SECOND_CUSTOMER), lineCustomers(mailLogFile, Set.of(harnessId, secondId))),
+		assertAll(() -> assertEquals(Map.of(harnessId, CUSTOMER, secondId, SECOND_CUSTOMER), lineCustomers(mailLogFile)),
+					() -> assertEquals(2, lines(mailLogFile).size()),
 					() -> assertMarked(MAIL_LOG_CONFIG, List.of(harnessId, secondId), mailLogFile),
+					// the second customer's pass deletes its own expired row and keeps the retained one
+					() -> assertEquals(0L, count(MAIL_LOG_CONFIG, secondExpiredId)),
+					() -> assertEquals("before.archive", archiveFilename(MAIL_LOG_CONFIG, secondRetainedId)),
 					// one pass for each customer, each archiving both documents
 					() -> assertEquals(customerCount * 2, archivedLines(job).size(), job.getLog().toString()));
+	}
+
+	@Test
+	void theTimeLimitPassingInOneCustomersPassStopsTheJobBeforeTheNextCustomer() throws Exception {
+		UtilImpl.ARCHIVE_CONFIG = archiveConfig(MAIL_LOG_CONFIG);
+		List<String> customerNames = ProvidedRepositoryFactory.getNullSafe().getAllCustomerNames();
+		String firstId = runAs(customerNames.get(0), () -> mailLog(null).getBizId());
+		String lastId = runAs(customerNames.get(customerNames.size() - 1), () -> mailLog(null).getBizId());
+		commit();
+		AbstractPersistence.get().setUser(UtilImpl.ARCHIVE_CONFIG.schedule().getUser());
+		ExportDocumentsToArchiveJob job = new OutOfTimeAfterAPassJob();
+		UtilImpl.inject(job);
+
+		job.execute();
+
+		assertAll(() -> assertEquals(1, lines(onlyArchiveFile(MAIL_LOG_CONFIG, "maillog")).size()),
+					() -> assertEquals(Set.of(firstId), lineIds(onlyArchiveFile(MAIL_LOG_CONFIG, "maillog"))),
+					() -> assertNull(archiveFilename(MAIL_LOG_CONFIG, lastId)),
+					() -> assertEquals(List.of("Archived 1 MailLog documents"), archivedLines(job)),
+					() -> assertTrue(job.getLog().contains("Time's up"), job.getLog().toString()));
 	}
 
 	@Test
@@ -219,6 +261,18 @@ class ExportDocumentsToArchiveJobH2Test extends AbstractH2TestTruncate {
 	}
 
 	@Test
+	void aSingleCustomerInstallationWithoutAConfiguredDocumentFailsAsBefore() throws Exception {
+		UtilImpl.CUSTOMER = CUSTOMER;
+		UtilImpl.ARCHIVE_CONFIG = archiveConfig(new ArchiveDocConfig("noSuchModule", "NoSuchDocument", "nothing", RETAIN_DAYS),
+													MAIL_LOG_CONFIG);
+		String id = mailLog(null).getBizId();
+		commit();
+
+		assertAll(() -> assertThrows(MetaDataException.class, ExportDocumentsToArchiveJobH2Test::runJob),
+					() -> assertNull(archiveFilename(MAIL_LOG_CONFIG, id)));
+	}
+
+	@Test
 	void aCancelledJobExportsNoCustomer() throws Exception {
 		String id = mailLog(null).getBizId();
 		commit();
@@ -247,6 +301,47 @@ class ExportDocumentsToArchiveJobH2Test extends AbstractH2TestTruncate {
 		assertAll(() -> assertNull(archiveFilename(MAIL_LOG_CONFIG, id)),
 					() -> assertEquals(List.of(), archivedLines(job)),
 					() -> assertTrue(job.getLog().contains("Time's up"), job.getLog().toString()));
+	}
+
+	@Test
+	void exportedRowsAreReadBackFromTheIndexedArchiveInTheOrderAskedUpToTheLimit() throws Exception {
+		UtilImpl.ARCHIVE_CONFIG = archiveConfig(MAIL_LOG_CONFIG);
+		Instant start = Instant.now().minus(Duration.ofDays(1));
+		String oldestId = mailLogAt(start).getBizId();
+		String newestId = mailLogAt(start.plus(Duration.ofHours(2))).getBizId();
+		String middleId = mailLogAt(start.plus(Duration.ofHours(1))).getBizId();
+		commit();
+		runJob();
+		ArchiveLuceneIndexerSingleton indexer = ArchiveLuceneIndexerSingleton.getInstance();
+		indexer.startup();
+		try {
+			IndexArchivesJob index = new IndexArchivesJob();
+			UtilImpl.inject(index);
+			index.execute();
+			LuceneFilter filter = new LuceneFilter();
+			filter.addIn(Bean.DOCUMENT_ID, oldestId, middleId, newestId);
+			Sort newestFirst = new Sort(new SortField(DocumentConverter.toSortBinding(MailLog.timestampPropertyName), SortField.Type.STRING, true));
+
+			List<MailLog> result = ArchiveRetriever.getInstance().retrieveAll(MAIL_LOG_CONFIG, filter, newestFirst, 2);
+
+			assertEquals(List.of(newestId, middleId), result.stream().map(Bean::getBizId).toList());
+		}
+		finally {
+			indexer.shutdown();
+			// the cache keys on file and offset, which the next test's files reuse
+			EXT.getCaching().getEHCache(ArchivedDocumentCacheConfig.CACHE_NAME, Serializable.class, Bean.class).clear();
+		}
+	}
+
+	/**
+	 * Shows the shared time limit passing while a customer's pass runs: it is out of time once a pass has
+	 * reported the rows it archived.
+	 */
+	public static class OutOfTimeAfterAPassJob extends ExportDocumentsToArchiveJob {
+		@Override
+		public boolean timesUp() {
+			return getLog().stream().anyMatch(l -> l.startsWith(ARCHIVED_PREFIX));
+		}
 	}
 
 	/**
@@ -296,6 +391,15 @@ class ExportDocumentsToArchiveJobH2Test extends AbstractH2TestTruncate {
 		result.setAttachments(null);
 		result.setArchiveTimestamp(archived);
 		result.setArchiveFilename((archived == null) ? null : "before.archive");
+		return CORE.getPersistence().save(result);
+	}
+
+	/**
+	 * Saves a mail log sent at the given time, not yet exported, in the persistence user's customer.
+	 */
+	private static MailLog mailLogAt(Instant sent) {
+		MailLog result = mailLog(null);
+		result.setTimestamp(new Timestamp(Date.from(sent)));
 		return CORE.getPersistence().save(result);
 	}
 
@@ -379,14 +483,12 @@ class ExportDocumentsToArchiveJobH2Test extends AbstractH2TestTruncate {
 	}
 
 	/**
-	 * The customers named on the lines of the given rows.
+	 * The customer named on each line, by the line's bizId.
 	 */
-	private static Set<String> lineCustomers(Path file, Set<String> ids) throws Exception {
-		Set<String> result = new TreeSet<>();
+	private static Map<String, Object> lineCustomers(Path file) throws Exception {
+		Map<String, Object> result = new TreeMap<>();
 		for (Map<String, Object> value : values(file)) {
-			if (ids.contains(value.get(Bean.DOCUMENT_ID))) {
-				result.add((String) value.get(Bean.CUSTOMER_NAME));
-			}
+			result.put((String) value.get(Bean.DOCUMENT_ID), value.get(Bean.CUSTOMER_NAME));
 		}
 		return result;
 	}

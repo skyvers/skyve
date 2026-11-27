@@ -12,6 +12,7 @@ import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
@@ -406,6 +407,20 @@ class ExportDocumentsToArchiveJobTest {
 	}
 
 	@Test
+	void aDocumentsConverterIsLookedUpOnceForAllTheCustomersPasses() throws Exception {
+		ExportDocumentsToArchiveJob job = newJob();
+		Instance<DocumentConverter> converters = converters(converterFor("sales", "Order"));
+		setField(job, "documentConverters", converters);
+		ArchiveDocConfig config = new ArchiveDocConfig("sales", "Order", "orders", 30);
+
+		// each customer's pass makes the document's job substance
+		newJobSubstance(job, persistentDocument("orders_table"), config);
+		newJobSubstance(job, persistentDocument("orders_table"), config);
+
+		verify(converters, times(1)).stream();
+	}
+
+	@Test
 	void jobSubstancePrepareForArchiveIsNoOpWhenNoConverterMatches() throws Exception {
 		ExportDocumentsToArchiveJob job = newJob();
 		Object substance = newJobSubstance(job, persistentDocument("orders_table"), new ArchiveDocConfig("sales", "Order", "orders", 30));
@@ -449,6 +464,7 @@ class ExportDocumentsToArchiveJobTest {
 		try {
 			setField(job, "logger", LogManager.getLogger(ExportDocumentsToArchiveJob.class));
 			setSuperclassField(job, "log", new ArrayList<>());
+			setField(job, "converters", new HashMap<>());
 			Instance<DocumentConverter> noConverters = mock(Instance.class);
 			when(noConverters.stream()).thenAnswer(invocation -> Stream.empty());
 			setField(job, "documentConverters", noConverters);

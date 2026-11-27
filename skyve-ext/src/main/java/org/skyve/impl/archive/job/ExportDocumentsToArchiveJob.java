@@ -15,7 +15,9 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.StringJoiner;
 import java.util.concurrent.TimeUnit;
@@ -74,6 +76,12 @@ public class ExportDocumentsToArchiveJob extends CancellableJob {
     private transient Instance<DocumentConverter> documentConverters;
 
     private transient FileLockRepo repo = FileLockRepo.getInstance();
+
+    /**
+     * The converter of each configured document type, looked up once for the run, so that each customer's
+     * pass uses it without looking it up (and warning of a missing one) again.
+     */
+    private final transient Map<ArchiveDocConfig, Optional<DocumentConverter>> converters = new HashMap<>();
 
     private final Logger logger = LogManager.getLogger();
     private final Instant targetEndTime;
@@ -165,8 +173,10 @@ public class ExportDocumentsToArchiveJob extends CancellableJob {
     }
 
     /**
-     * Exports the configured document types of the persistence user's customer, skipping those that the
-     * customer does not have, until cancellation or the runtime limit.
+     * Exports the configured document types of the persistence user's customer, until cancellation or the
+     * runtime limit. In a multi-tenant installation the document types that the customer does not have are
+     * skipped; a single customer that lacks one fails with a {@link org.skyve.metadata.MetaDataException}, as
+     * it always has.
      *
      * @return Number of rows exported.
      * @throws IOException If archive file writing fails.
@@ -186,9 +196,12 @@ public class ExportDocumentsToArchiveJob extends CancellableJob {
                 break;
             }
 
-            Document doc = findDocument(archiveDocConfig.module(), archiveDocConfig.document());
+            // a single customer that lacks a configured document is misconfigured, and fails as it always has
+            Document doc = (UtilImpl.CUSTOMER == null) ?
+                                findDocument(archiveDocConfig.module(), archiveDocConfig.document()) :
+                                getDocument(archiveDocConfig.module(), archiveDocConfig.document());
             if (doc == null) {
-                logger.info("Customer {} has no document {}.{}, so it is not exported", CORE.getUser().getCustomerName(),
+                logger.warn("Customer {} has no document {}.{}, so it is not exported", CORE.getUser().getCustomerName(),
                             archiveDocConfig.module(), archiveDocConfig.document());
                 getLog().add(String.format("Skipped %s.%s, which the customer does not have",
                                             archiveDocConfig.module(), archiveDocConfig.document()));
@@ -256,6 +269,23 @@ public class ExportDocumentsToArchiveJob extends CancellableJob {
     }
 
     /**
+     * Gets a configured document type in the persistence user's customer.
+     *
+     * @param module The configured module name.
+     * @param document The configured document name.
+     * @return The document.
+     * @throws org.skyve.metadata.MetaDataException When the customer does not have the module or the module
+     *         does not have the document.
+     */
+    private static @Nonnull Document getDocument(@Nonnull String module, @Nonnull String document) {
+        Customer customer = CORE.getUser()
+                                .getCustomer();
+
+        return customer.getModule(module)
+                       .getDocument(customer, document);
+    }
+
+    /**
      * Finds a configured document type in the persistence user's customer.
      *
      * @param module The configured module name.
@@ -293,7 +323,8 @@ public class ExportDocumentsToArchiveJob extends CancellableJob {
             this.document = doc;
             this.config = config;
             this.updateStatement = createUpdateStatement();
-            this.converter = DocumentConverterLookup.find(documentConverters, config.module(), config.document());
+            this.converter = converters.computeIfAbsent(config,
+                                                         c -> DocumentConverterLookup.find(documentConverters, c.module(), c.document()));
         }
 
         /**

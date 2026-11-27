@@ -314,7 +314,8 @@ class ArchiveRetrieverTest {
 	@Test
 	void sortedSearchWithAnInClauseOverManyThreadsFindsTheMessagesOfEach() throws Exception {
 		List<Object> threadIds = new ArrayList<>();
-		for (int i = 0; i < 300; i++) {
+		// more than Lucene's 1,024 boolean clauses, which a TermInSetQuery is not limited by
+		for (int i = 0; i < 1500; i++) {
 			threadIds.add(String.format("01a21cbb-1111-7000-8000-%012d", Integer.valueOf(i)));
 		}
 		threadIds.add(THREAD);
