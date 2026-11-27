@@ -602,7 +602,7 @@ its commit (see [Contracts fixed here](#contracts-fixed-here)).
 
 | Call | Does |
 |---|---|
-| `GET /cockpit/threads?q=&before=&beforeId=&limit=` | The user's threads, most recent message first. `before` and `beforeId` are the `last` time and id of the oldest thread shown; the answer holds those strictly older by `(last, id)`, as C1's notification paging does (decision 63). `last` is `lastMessageTime`, which is never null. `q` matches case-insensitively and is applied in the query, not in memory, so that `more` and every page stay right: a channel's title, the other person's contact name in a direct thread (a join) and `aboutBizKey` in a record thread. Threads with no message are left out, except channels (**Proposed**) |
+| `GET /cockpit/threads?q=&before=&beforeId=&limit=` | The user's threads, most recent message first. `before` and `beforeId` are the `last` time and id of the oldest thread shown; the answer holds those strictly older by `(last, id)`, as C1's notification paging does (decision 63). `last` is `lastMessageTime`, which is never null. `q` matches case-insensitively and is applied in the query, not in memory, so that `more` and every page stay right: a channel's title, the other person's contact name in a direct thread (a join) and `aboutBizKey` in a record thread. Threads with no message are left out, except channels and record threads (a record thread exists only once posted to; settled 28 November from the S10 review). A record thread whose record the user can no longer read is left out |
 | `GET /cockpit/threads/{id}` | One thread, in the thread shape of the list, for a member or a reader of a record thread; 404 otherwise, as for its messages. Used to open a `?t=` link or an Activity notification and to keep an open thread's header current (added 27 November from S12) |
 | `GET /cockpit/threads/record?module=&document=&bizId=` | The thread of a record, after the read check, or `{"thread": null}`. Used for "This record" |
 | `POST /cockpit/threads` | Create a thread; answers the bare thread shape. `{"kind":"direct","user":id}` answers the existing direct thread if there is one. `{"kind":"channel","title","members":[id...]}` makes a channel, owned by the caller. The target of a direct thread, and every member of a channel, must pass the eligibility check of [Eligible recipients](#eligible-recipients) and the caller's data group; a target that fails answers 400. Record threads are made by the first post, not here |
@@ -621,7 +621,7 @@ its commit (see [Contracts fixed here](#contracts-fixed-here)).
 | `GET /cockpit/preferences`, `POST /cockpit/preferences` | `{"digest": true|false}`; **Proposed**, the call decision 17 and "A user can turn the digest off for themselves in the panel" need |
 
 `GET /cockpit/counts` (C1) now returns the real `messages`: the sum of `unreadCount` over the user's memberships that
-are not muted. `activity` no longer counts the kinds `message` and `mention` (see Counting, under [The
+are not muted, leaving out record threads whose record the user can no longer read (S10 review). `activity` no longer counts the kinds `message` and `mention` (see Counting, under [The
 documents](#the-documents), and Open questions 10), so the panel's badge, which adds the two, counts a message once.
 
 The JSON shapes:
@@ -668,8 +668,8 @@ Notes on the shapes:
   non-members greyed out and a record-thread poster is warned before posting; neither reveals more than the caller can
   already know about their own thread or record. `thread` or `module`/`document`/`bizId` in the query says which
   context to judge.
-- `posted.dropped` is how the server's "drops, with a warning" (decision 48) reaches the user. The server also logs a
-  warning for each.
+- `posted.dropped` is how the server's "drops, with a warning" (decision 48) reaches the user. The server also logs one
+  summary warning per post, naming no user (S10 review).
 - `thread.last` is the thread's `lastMessageTime`; an empty channel's is its creation time.
 - Status codes: 400 for a bad body (blank or over-long text, more than one of `thread` and `about`, a bad channel title,
   a target that is not an eligible recipient), 403 for no access, a failed CSRF check, or an owner-only call by a member
@@ -912,8 +912,9 @@ answers up to 8 `{id, name, canMention, reason}`. The rules (decisions 23 and 48
   is an eligible recipient in the customer and the data group (`ineligible` otherwise; the check catches the
   `SecurityException` that `retrieveUser` throws for an inactive or role-less user, and the mention is dropped, not the
   post). A message
-  mentions at most 20 distinct people; a person mentioned twice is notified once; beyond 20 the rest are dropped
-  (`limit`). In a direct thread every mention is dropped (`direct`). The message still posts with its text as typed.
+  mentions at most 20 distinct people; a person mentioned twice is notified once; only the first 20 distinct ids are
+  judged, and the rest are dropped (`limit`, with a null name) without a lookup, so a 64 KB body cannot cost more than
+  20 user lookups (S10 review). In a direct thread every mention is dropped (`direct`). The message still posts with its text as typed.
 - In a channel, mentioning a non-member **drops** the mention and the message posts (**Proposed**: decision 48's "drops,
   with a warning" and the older line in plan_cockpit.md, "refused with a message saying so", differ; this plan follows
   the decision and the panel says in words that the person is not a member and was not notified). See
