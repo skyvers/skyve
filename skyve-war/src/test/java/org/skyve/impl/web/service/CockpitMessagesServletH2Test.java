@@ -130,7 +130,7 @@ class CockpitMessagesServletH2Test extends AbstractCockpitServletH2Test {
 	void aThreadAnotherUserOrCustomerOrANonReaderAsksForIsTheSame404AsNone() throws Exception {
 		String direct = threadId(post(alice, "/threads", "{\"kind\":\"direct\",\"user\":\"" + bobby.getId() + "\"}"));
 		Tag tag = tag(alice);
-		String record = threadId(post(alice, "/messages", "{\"thread\":null,\"about\":" + about(tag) + ",\"text\":\"Mine\",\"mentions\":[],\"link\":null}"));
+		String recordThreadId = threadId(post(alice, "/messages", "{\"thread\":null,\"about\":" + about(tag) + ",\"text\":\"Mine\",\"mentions\":[],\"link\":null}"));
 		String elsewhere = threadId(post(alice, "/threads", "{\"kind\":\"channel\",\"title\":\"Moved\",\"members\":[\"" + carol.getId() + "\"]}"));
 		sql("update ADM_MessageThread set bizCustomer = 'test2' where bizId = '" + elsewhere + "'");
 		sql("update ADM_MessageThreadMember set bizCustomer = 'test2' where threadId = '" + elsewhere + "'");
@@ -138,7 +138,7 @@ class CockpitMessagesServletH2Test extends AbstractCockpitServletH2Test {
 
 		try {
 			List<Answer> answers = new ArrayList<>();
-			for (String[] asked : new String[][] {{direct, "carol"}, {record, "bobby"}, {elsewhere, "carol"}, {unknown, "carol"}}) {
+			for (String[] asked : new String[][] {{direct, "carol"}, {recordThreadId, "bobby"}, {elsewhere, "carol"}, {unknown, "carol"}}) {
 				UserImpl user = "carol".equals(asked[1]) ? carol : bobby;
 				for (String path : new String[] {"/threads/" + asked[0], "/threads/" + asked[0] + "/messages", "/threads/" + asked[0] + "/members",
 													"/users?q=a&thread=" + asked[0]}) {

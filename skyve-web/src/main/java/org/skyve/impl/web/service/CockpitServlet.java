@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 import org.skyve.EXT;
 import org.skyve.cockpit.Cockpit;
@@ -105,6 +106,9 @@ public class CockpitServlet extends HttpServlet {
 	private static final String OWNER = "owner";
 	private static final String USER = "user";
 	private static final String TEXT = "text";
+	private static final String SETTINGS = "settings";
+	private static final String THREAD = "thread";
+	private static final String ABOUT = "about";
 	private static final String DUE = "due";
 	/** The longest {@code POST} body taken, in bytes. */
 	private static final int MAX_BODY_LENGTH = 65536;
@@ -180,9 +184,11 @@ public class CockpitServlet extends HttpServlet {
 		static @Nonnull Answer of(@Nonnull CockpitResult<?> result) {
 			Object answer = result.answer();
 			String refusal = result.error();
-			return ((answer == null) || (refusal != null)) ?
-					error(result.status(), (refusal == null) ? "" : refusal) :
-					new Answer(result.status(), answer, result.pushes());
+			if ((answer != null) && (refusal == null)) {
+				return new Answer(result.status(), answer, result.pushes());
+			}
+			// a refusal always has its text (CockpitResult's invariant)
+			return error(result.status(), Objects.requireNonNullElse(refusal, ""));
 		}
 
 		/**
@@ -503,8 +509,7 @@ public class CockpitServlet extends HttpServlet {
 				case MESSAGES:
 					return post(parse(body), messages, user);
 				case PREFERENCES:
-					Map<String, Object> json = parse(body);
-					Object digest = (json == null) ? null : json.get("digest");
+					Object digest = value(parse(body), "digest");
 					return (digest instanceof Boolean on) ? Answer.of(messages.changePreferences(user, on.booleanValue())) : badRequest();
 				default:
 					break;
@@ -514,18 +519,47 @@ public class CockpitServlet extends HttpServlet {
 			return isId(path[1]) ? answerPostThread(parse(body), messages, user, path[1], path[2]) : noSuchThread();
 		}
 		else if ((path.length == 3) && MESSAGES.equals(path[0])) {
-			if (! isId(path[1])) {
-				return Answer.error(HttpServletResponse.SC_NOT_FOUND, Util.nullSafeI18n(NO_SUCH_MESSAGE));
-			}
-			if ("edit".equals(path[2])) {
-				Map<String, Object> json = parse(body);
-				return Answer.of(messages.edit(user, path[1], text((json == null) ? null : json.get(TEXT))));
-			}
-			if (DELETE.equals(path[2])) {
-				return Answer.of(messages.delete(user, path[1]));
-			}
+			return answerPostMessage(body, messages, user, path[1], path[2]);
 		}
 		return Answer.error(HttpServletResponse.SC_NOT_FOUND, Util.nullSafeI18n(NO_SUCH_CALL));
+	}
+
+	/**
+	 * Answers a {@code POST} to one message, {@code messages/{id}/edit} or {@code messages/{id}/delete}.
+	 *
+	 * @param body	The request's body.
+	 * @param messages	The messaging service.
+	 * @param user	The signed-in user.
+	 * @param messageId	The message's id, from the path.
+	 * @param call	The last part of the path.
+	 * @return	The answer.
+	 */
+	private static @Nonnull Answer answerPostMessage(@Nonnull String body,
+														@Nonnull CockpitMessages messages,
+														@Nonnull User user,
+														@Nonnull String messageId,
+														@Nonnull String call) {
+		if (! isId(messageId)) {
+			return Answer.error(HttpServletResponse.SC_NOT_FOUND, Util.nullSafeI18n(NO_SUCH_MESSAGE));
+		}
+		if ("edit".equals(call)) {
+			return Answer.of(messages.edit(user, messageId, text(value(parse(body), TEXT))));
+		}
+		if (DELETE.equals(call)) {
+			return Answer.of(messages.delete(user, messageId));
+		}
+		return Answer.error(HttpServletResponse.SC_NOT_FOUND, Util.nullSafeI18n(NO_SUCH_CALL));
+	}
+
+	/**
+	 * Returns a property of a body.
+	 *
+	 * @param json	The body as an object, or {@code null} when it is not one.
+	 * @param name	The property's name.
+	 * @return	The property's value, or {@code null} when it has none or there is no object.
+	 */
+	private static @Nullable Object value(@Nullable Map<String, Object> json, @Nonnull String name) {
+		return (json == null) ? null : json.get(name);
 	}
 
 	/**
@@ -550,24 +584,43 @@ public class CockpitServlet extends HttpServlet {
 				return Answer.of(messages.join(user, threadId));
 			case "leave":
 				return Answer.of(messages.leave(user, threadId));
-			case "settings":
-				Object muted = (json == null) ? null : json.get("muted");
-				Object notifyAll = (json == null) ? null : json.get("notifyAll");
-				if ((json == null) || ((muted != null) && (! (muted instanceof Boolean))) ||
-						((notifyAll != null) && (! (notifyAll instanceof Boolean)))) {
-					return badRequest();
-				}
-				return Answer.of(messages.settings(user, threadId, (Boolean) muted, (Boolean) notifyAll));
-			case MEMBERS:
-				List<String> add = ids((json == null) ? null : json.get("add"));
-				List<String> remove = ids((json == null) ? null : json.get("remove"));
-				return ((json == null) || (add == null) || (remove == null)) ? badRequest() : Answer.of(messages.changeMembers(user, threadId, add, remove));
-			case OWNER:
-				Object owner = (json == null) ? null : json.get(USER);
-				return ((owner instanceof String ownerId) && isId(ownerId)) ? Answer.of(messages.handOver(user, threadId, ownerId)) : badRequest();
+			case SETTINGS, MEMBERS, OWNER:
+				return (json == null) ? badRequest() : changeThread(json, messages, user, threadId, call);
 			default:
 				return Answer.error(HttpServletResponse.SC_NOT_FOUND, Util.nullSafeI18n(NO_SUCH_CALL));
 		}
+	}
+
+	/**
+	 * Answers a {@code POST} that changes a thread's settings, members or owner, from its body.
+	 *
+	 * @param json	The request's body as an object.
+	 * @param messages	The messaging service.
+	 * @param user	The signed-in user.
+	 * @param threadId	The thread's id, from the path.
+	 * @param call	{@code settings}, {@code members} or {@code owner}.
+	 * @return	The answer, or 400 for a body that is not of the call's shape.
+	 */
+	private static @Nonnull Answer changeThread(@Nonnull Map<String, Object> json,
+												@Nonnull CockpitMessages messages,
+												@Nonnull User user,
+												@Nonnull String threadId,
+												@Nonnull String call) {
+		if (SETTINGS.equals(call)) {
+			Object muted = json.get("muted");
+			Object notifyAll = json.get("notifyAll");
+			if (((muted != null) && (! (muted instanceof Boolean))) || ((notifyAll != null) && (! (notifyAll instanceof Boolean)))) {
+				return badRequest();
+			}
+			return Answer.of(messages.settings(user, threadId, (Boolean) muted, (Boolean) notifyAll));
+		}
+		if (MEMBERS.equals(call)) {
+			List<String> add = ids(json.get("add"));
+			List<String> remove = ids(json.get("remove"));
+			return ((add == null) || (remove == null)) ? badRequest() : Answer.of(messages.changeMembers(user, threadId, add, remove));
+		}
+		Object owner = json.get(USER);
+		return ((owner instanceof String ownerId) && isId(ownerId)) ? Answer.of(messages.handOver(user, threadId, ownerId)) : badRequest();
 	}
 
 	/**
@@ -613,8 +666,8 @@ public class CockpitServlet extends HttpServlet {
 		if (json == null) {
 			return badRequest();
 		}
-		Object thread = json.get("thread");
-		Object aboutValue = json.get("about");
+		Object thread = json.get(THREAD);
+		Object aboutValue = json.get(ABOUT);
 		Object linkValue = json.get("link");
 		RecordReference about = reference(aboutValue);
 		RecordReference link = reference(linkValue);
@@ -747,7 +800,7 @@ public class CockpitServlet extends HttpServlet {
 	 * @return	The answer, or 400 for a record that is not named whole.
 	 */
 	private static @Nonnull Answer users(@Nonnull HttpServletRequest request, @Nonnull CockpitMessages messages, @Nonnull User user) {
-		String threadId = Util.processStringValue(request.getParameter("thread"));
+		String threadId = Util.processStringValue(request.getParameter(THREAD));
 		if ((threadId != null) && (! isId(threadId))) {
 			return noSuchThread();
 		}
@@ -897,7 +950,7 @@ public class CockpitServlet extends HttpServlet {
 			return Answer.error(HttpServletResponse.SC_BAD_REQUEST, Util.nullSafeI18n(NO_TEXT));
 		}
 		Object id = json.get("id");
-		Object aboutValue = json.get("about");
+		Object aboutValue = json.get(ABOUT);
 		About about = about(aboutValue);
 		if (((id != null) && (! isBizId(id))) ||
 				((aboutValue != null) && (about == null))) {
@@ -1126,7 +1179,7 @@ public class CockpitServlet extends HttpServlet {
 		String moduleName = notification.getLinkModuleName();
 		if (threadId != null) {
 			link = new LinkedHashMap<>(2);
-			link.put("thread", threadId);
+			link.put(THREAD, threadId);
 		}
 		else if (moduleName != null) {
 			link = new LinkedHashMap<>(4);
@@ -1178,7 +1231,7 @@ public class CockpitServlet extends HttpServlet {
 		result.put("id", reminder.getBizId());
 		result.put("due", iso(reminder.getDueTime()));
 		result.put("text", reminder.getText());
-		result.put("about", about);
+		result.put(ABOUT, about);
 		result.put("fired", iso(reminder.getFiredTime()));
 		return result;
 	}

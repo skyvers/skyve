@@ -134,12 +134,19 @@ class DefaultCockpitMessages implements CockpitMessages {
 	private static final String CREATED = "created";
 
 	private static final String ADMIN = "{" + AppConstants.ADMIN_MODULE_NAME + '.';
-	private static final String THREADS = ADMIN + AppConstants.MESSAGE_THREAD_DOCUMENT_NAME + "} as bean";
-	private static final String MEMBERS = ADMIN + AppConstants.MESSAGE_THREAD_MEMBER_DOCUMENT_NAME + "} as bean";
-	private static final String MESSAGES = ADMIN + AppConstants.MESSAGE_DOCUMENT_NAME + "} as bean";
-	private static final String DELETIONS = ADMIN + AppConstants.MESSAGE_DELETION_DOCUMENT_NAME + "} as bean";
-	private static final String NOTIFICATIONS = ADMIN + AppConstants.NOTIFICATION_DOCUMENT_NAME + "} as bean";
-	private static final String USERS = ADMIN + AppConstants.USER_DOCUMENT_NAME + "} as bean inner join bean." +
+	private static final String AS_BEAN = "} as bean";
+	private static final String SELECT_BEAN = "select bean from ";
+	private static final String FROM = " from ";
+	private static final String UPDATE = "update ";
+	private static final String DELETE = "delete from ";
+	private static final String LIKE_Q = ") like :" + Q;
+	private static final String AND_NOT_USER = " and bean.userId <> :";
+	private static final String THREADS = ADMIN + AppConstants.MESSAGE_THREAD_DOCUMENT_NAME + AS_BEAN;
+	private static final String MEMBERS = ADMIN + AppConstants.MESSAGE_THREAD_MEMBER_DOCUMENT_NAME + AS_BEAN;
+	private static final String MESSAGES = ADMIN + AppConstants.MESSAGE_DOCUMENT_NAME + AS_BEAN;
+	private static final String DELETIONS = ADMIN + AppConstants.MESSAGE_DELETION_DOCUMENT_NAME + AS_BEAN;
+	private static final String NOTIFICATIONS = ADMIN + AppConstants.NOTIFICATION_DOCUMENT_NAME + AS_BEAN;
+	private static final String USERS = ADMIN + AppConstants.USER_DOCUMENT_NAME + AS_BEAN + " inner join bean." +
 											AppConstants.CONTACT_ATTRIBUTE_NAME + " as contact";
 	private static final String WHERE_CUSTOMER = " where bean.bizCustomer = :" + CUSTOMER;
 	private static final String AND_ID = " and bean.bizId = :" + BIZ_ID;
@@ -147,31 +154,31 @@ class DefaultCockpitMessages implements CockpitMessages {
 	private static final String AND_USER = " and bean.userId = :" + USER_ID;
 	private static final String AND_THREADS = " and bean.threadId in (:" + IDS + ')';
 
-	private static final String SELECT_THREAD = "select bean from " + THREADS + WHERE_CUSTOMER + AND_ID;
-	private static final String SELECT_DIRECT_THREAD = "select bean from " + THREADS + WHERE_CUSTOMER + " and bean.directKey = :" + VALUE;
-	private static final String SELECT_RECORD_THREAD = "select bean from " + THREADS + WHERE_CUSTOMER + " and bean.kind = :" + RECORD +
+	private static final String SELECT_THREAD = SELECT_BEAN + THREADS + WHERE_CUSTOMER + AND_ID;
+	private static final String SELECT_DIRECT_THREAD = SELECT_BEAN + THREADS + WHERE_CUSTOMER + " and bean.directKey = :" + VALUE;
+	private static final String SELECT_RECORD_THREAD = SELECT_BEAN + THREADS + WHERE_CUSTOMER + " and bean.kind = :" + RECORD +
 														" and bean.aboutModuleName = :" + MODULE_NAME + " and bean.aboutDocumentName = :" +
 														DOCUMENT_NAME + " and bean.aboutBizId = :" + BIZ_ID;
 	// the user's threads, with a message, or a channel (plan "The /cockpit calls"): a message posted in the second the
 	// thread was made, and since exported and deleted from the database, no longer shows its direct thread
-	private static final String SELECT_THREADS = "select bean from " + THREADS + WHERE_CUSTOMER +
+	private static final String SELECT_THREADS = SELECT_BEAN + THREADS + WHERE_CUSTOMER +
 													" and exists (select m.bizId from " + ADMIN + AppConstants.MESSAGE_THREAD_MEMBER_DOCUMENT_NAME +
 													"} as m where m.bizCustomer = :" + CUSTOMER + " and m.threadId = bean.bizId and m.userId = :" +
 													USER_ID + ") and (bean.kind = :" + CHANNEL + " or bean.lastMessageTime > bean.createdTime" +
 													" or exists (select x.bizId from " + ADMIN + AppConstants.MESSAGE_DOCUMENT_NAME +
 													"} as x where x.bizCustomer = :" + CUSTOMER + " and x.threadId = bean.bizId))";
-	private static final String AND_NAME_CONTAINS = " and (lower(bean.title) like :" + Q + DefaultMessageStore.ESCAPE_CLAUSE +
-														" or lower(bean.aboutBizKey) like :" + Q + DefaultMessageStore.ESCAPE_CLAUSE +
+	private static final String AND_NAME_CONTAINS = " and (lower(bean.title" + LIKE_Q + DefaultMessageStore.ESCAPE_CLAUSE +
+														" or lower(bean.aboutBizKey" + LIKE_Q + DefaultMessageStore.ESCAPE_CLAUSE +
 														" or exists (select o.bizId from " + ADMIN + AppConstants.MESSAGE_THREAD_MEMBER_DOCUMENT_NAME +
 														"} as o, " + ADMIN + AppConstants.USER_DOCUMENT_NAME + "} as u inner join u." +
 														AppConstants.CONTACT_ATTRIBUTE_NAME + " as c where bean.directKey is not null" +
 														" and o.bizCustomer = :" + CUSTOMER + " and o.threadId = bean.bizId and o.userId <> :" +
 														USER_ID + " and u.bizCustomer = :" + CUSTOMER + " and u.bizId = o.userId and lower(c." +
-														AppConstants.NAME_ATTRIBUTE_NAME + ") like :" + Q + DefaultMessageStore.ESCAPE_CLAUSE + "))";
+														AppConstants.NAME_ATTRIBUTE_NAME + LIKE_Q + DefaultMessageStore.ESCAPE_CLAUSE + "))";
 	private static final String AND_LAST_AFTER = " and (bean.lastMessageTime < :" + BEFORE + " or (bean.lastMessageTime = :" + BEFORE +
 													" and bean.bizId < :" + BEFORE_ID + "))";
 	private static final String LAST_FIRST = " order by bean.lastMessageTime desc, bean.bizId desc";
-	private static final String UPDATE_THREADS = "update " + THREADS + " set bean.";
+	private static final String UPDATE_THREADS = UPDATE + THREADS + " set bean.";
 	private static final String SET_LAST_MESSAGE_TIME = UPDATE_THREADS + "lastMessageTime = :" + TIME + WHERE_CUSTOMER + AND_ID +
 														" and bean.lastMessageTime < :" + TIME;
 	private static final String SET_RECORD_STATE = UPDATE_THREADS + "aboutDeleted = :" + VALUE + ", bean.aboutBizKey = :" + BIZ_KEY +
@@ -186,45 +193,45 @@ class DefaultCockpitMessages implements CockpitMessages {
 	private static final String COUNT_MEMBERS = "select bean.threadId, count(bean) from " + MEMBERS + WHERE_CUSTOMER + AND_THREADS +
 													" group by bean.threadId";
 	private static final String SELECT_OTHER_MEMBERS = "select bean.threadId, bean.userId from " + MEMBERS + WHERE_CUSTOMER + AND_THREADS +
-														" and bean.userId <> :" + USER_ID;
+														AND_NOT_USER + USER_ID;
 	private static final String SUM_UNREAD = "select sum(bean.unreadCount) from " + MEMBERS + WHERE_CUSTOMER + AND_USER +
 												" and (bean.muted is null or bean.muted = false)";
-	private static final String UPDATE_MEMBERS = "update " + MEMBERS + " set bean.";
+	private static final String UPDATE_MEMBERS = UPDATE + MEMBERS + " set bean.";
 	private static final String MARK_MEMBER_READ = UPDATE_MEMBERS + "lastReadTime = :" + TIME + ", bean.unreadCount = 0" +
 													WHERE_CUSTOMER + AND_THREAD + AND_USER;
 	private static final String COUNT_UNREAD_FOR_OTHERS = UPDATE_MEMBERS + "unreadCount = bean.unreadCount + 1" + WHERE_CUSTOMER +
-															AND_THREAD + " and bean.userId <> :" + AUTHOR;
+															AND_THREAD + AND_NOT_USER + AUTHOR;
 	// a message that is gone was unread for the members who had not read past it, and counted in their counters; times
 	// have whole seconds, so a read in the message's own second may not have seen it, and the counter never goes below 0
 	private static final String UNCOUNT_UNREAD = UPDATE_MEMBERS + "unreadCount = bean.unreadCount - 1" + WHERE_CUSTOMER + AND_THREAD +
-													" and bean.userId <> :" + AUTHOR + " and bean.unreadCount > 0" +
+													AND_NOT_USER + AUTHOR + " and bean.unreadCount > 0" +
 													" and (bean.lastReadTime is null or bean.lastReadTime <= :" + CREATED + ')';
 	private static final String SET_MUTED = UPDATE_MEMBERS + "muted = :" + VALUE + WHERE_CUSTOMER + AND_THREAD + AND_USER;
 	private static final String SET_NOTIFY_ALL = UPDATE_MEMBERS + "notifyAll = :" + VALUE + WHERE_CUSTOMER + AND_THREAD + AND_USER;
-	private static final String DELETE_MEMBER = "delete from " + MEMBERS + WHERE_CUSTOMER + AND_THREAD + AND_USER;
+	private static final String DELETE_MEMBER = DELETE + MEMBERS + WHERE_CUSTOMER + AND_THREAD + AND_USER;
 
-	private static final String SELECT_MESSAGE = "select bean from " + MESSAGES + WHERE_CUSTOMER + AND_ID;
+	private static final String SELECT_MESSAGE = SELECT_BEAN + MESSAGES + WHERE_CUSTOMER + AND_ID;
 	private static final String SELECT_DELETED_IDS = "select bean.messageId from " + DELETIONS + WHERE_CUSTOMER + " and bean.messageId in (:" + IDS + ')';
 	private static final String COUNT_DELETIONS = "select count(bean) from " + DELETIONS + WHERE_CUSTOMER + " and bean.messageId = :" + BIZ_ID;
 
 	private static final String AND_MESSAGE_NOTIFICATIONS = " and bean.linkMessageId = :" + BIZ_ID;
 	private static final String SELECT_MESSAGE_RECIPIENTS = "select bean.recipientUserId from " + NOTIFICATIONS + WHERE_CUSTOMER + AND_MESSAGE_NOTIFICATIONS;
-	private static final String SET_EXCERPTS = "update " + NOTIFICATIONS + " set bean.text = :" + VALUE + WHERE_CUSTOMER + AND_MESSAGE_NOTIFICATIONS;
-	private static final String DELETE_MESSAGE_NOTIFICATIONS = "delete from " + NOTIFICATIONS + WHERE_CUSTOMER + AND_MESSAGE_NOTIFICATIONS;
+	private static final String SET_EXCERPTS = UPDATE + NOTIFICATIONS + " set bean.text = :" + VALUE + WHERE_CUSTOMER + AND_MESSAGE_NOTIFICATIONS;
+	private static final String DELETE_MESSAGE_NOTIFICATIONS = DELETE + NOTIFICATIONS + WHERE_CUSTOMER + AND_MESSAGE_NOTIFICATIONS;
 	private static final String AND_THREAD_NOTIFICATIONS_OF_USER = " and bean.recipientUserId = :" + USER_ID + " and bean.linkThreadId = :" + THREAD_ID;
-	private static final String MARK_THREAD_NOTIFICATIONS_READ = "update " + NOTIFICATIONS + " set bean.readTime = :" + TIME + WHERE_CUSTOMER +
+	private static final String MARK_THREAD_NOTIFICATIONS_READ = UPDATE + NOTIFICATIONS + " set bean.readTime = :" + TIME + WHERE_CUSTOMER +
 																	AND_THREAD_NOTIFICATIONS_OF_USER + " and bean.readTime is null";
-	private static final String DELETE_THREAD_NOTIFICATIONS = "delete from " + NOTIFICATIONS + WHERE_CUSTOMER + AND_THREAD_NOTIFICATIONS_OF_USER;
+	private static final String DELETE_THREAD_NOTIFICATIONS = DELETE + NOTIFICATIONS + WHERE_CUSTOMER + AND_THREAD_NOTIFICATIONS_OF_USER;
 
-	private static final String SELECT_NAMES = "select bean.bizId, contact." + AppConstants.NAME_ATTRIBUTE_NAME + " from " + USERS +
+	private static final String SELECT_NAMES = "select bean.bizId, contact." + AppConstants.NAME_ATTRIBUTE_NAME + FROM + USERS +
 												WHERE_CUSTOMER + " and bean.bizId in (:" + IDS + ')';
 	// the directory (plan "The user directory and mentions"): eligible recipients, the role tested in the query so
 	// that the limit counts only people who qualify
-	private static final String SELECT_DIRECTORY = "select bean.bizId, contact." + AppConstants.NAME_ATTRIBUTE_NAME + " from " + USERS +
+	private static final String SELECT_DIRECTORY = "select bean.bizId, contact." + AppConstants.NAME_ATTRIBUTE_NAME + FROM + USERS +
 													WHERE_CUSTOMER + " and (bean.inactive is null or bean.inactive = false)" +
 													" and bean.bizId <> :" + USER_ID +
-													" and (lower(contact." + AppConstants.NAME_ATTRIBUTE_NAME + ") like :" + Q + DefaultMessageStore.ESCAPE_CLAUSE +
-													" or lower(bean." + AppConstants.USER_NAME_ATTRIBUTE_NAME + ") like :" + Q + DefaultMessageStore.ESCAPE_CLAUSE + ')' +
+													" and (lower(contact." + AppConstants.NAME_ATTRIBUTE_NAME + LIKE_Q + DefaultMessageStore.ESCAPE_CLAUSE +
+													" or lower(bean." + AppConstants.USER_NAME_ATTRIBUTE_NAME + LIKE_Q + DefaultMessageStore.ESCAPE_CLAUSE + ')' +
 													" and (exists (select r.bizId from " + ADMIN + AppConstants.USER_ROLE_DOCUMENT_NAME +
 													"} as r where r.parent.bizId = bean.bizId and r." + AppConstants.ROLE_NAME_ATTRIBUTE_NAME + " in (:" + ROLES + "))" +
 													" or exists (select gr.bizId from " + ADMIN + AppConstants.USER_DOCUMENT_NAME + "} as u inner join u." +
@@ -254,9 +261,9 @@ class DefaultCockpitMessages implements CockpitMessages {
 	 *
 	 * @param thread	The thread, detached from the session, with its record's state as just found.
 	 * @param membership	The user's membership, or {@code null} for a reader of a record thread who has not joined.
-	 * @param record	The record of a record thread, or {@code null} for other threads and a record that is gone.
+	 * @param target	The record of a record thread, or {@code null} for other threads and a record that is gone.
 	 */
-	private record Access(@Nonnull MessageThread thread, @Nullable Membership membership, @Nullable Bean record) {
+	private record Access(@Nonnull MessageThread thread, @Nullable Membership membership, @Nullable Bean target) {
 		// the values only
 	}
 
@@ -327,18 +334,18 @@ class DefaultCockpitMessages implements CockpitMessages {
 	@Override
 	public @Nonnull CockpitResult<Map<String, Object>> recordThread(@Nonnull User user, @Nonnull RecordReference about) {
 		Persistence p = CORE.getPersistence();
-		Bean record = readableRecord(p, user, about.moduleName(), about.documentName(), about.bizId());
-		if (record == null) {
+		Bean target = readableRecord(p, user, about.moduleName(), about.documentName(), about.bizId());
+		if (target == null) {
 			return noSuchThread();
 		}
-		MessageThread thread = recordThreadOf(p, user, record);
+		MessageThread thread = recordThreadOf(p, user, target);
 		Map<String, Object> result = new LinkedHashMap<>(2);
 		if (thread == null) {
 			result.put(THREAD, null);
 		}
 		else {
-			noteRecord(p, thread, false, shorten(record.getBizKey(), ABOUT_BIZ_KEY_LENGTH));
-			result.put(THREAD, threadJson(p, user, new Access(thread, membership(p, user, thread.getBizId()), record)));
+			noteRecord(p, thread, false, shorten(target.getBizKey(), ABOUT_BIZ_KEY_LENGTH));
+			result.put(THREAD, threadJson(p, user, new Access(thread, membership(p, user, thread.getBizId()), target)));
 		}
 		return CockpitResult.answered(result);
 	}
@@ -861,7 +868,7 @@ class DefaultCockpitMessages implements CockpitMessages {
 			Membership mine = access.membership();
 			Map<String, Object> threadJson = threadJson(p, author, new Access(thread, new Membership(0, (mine != null) && mine.muted(),
 																											(mine != null) && mine.everyMessage(), created),
-																					access.record()));
+																					access.target()));
 			Map<String, Object> result = new LinkedHashMap<>(4);
 			result.put("message", messageJsons(p, author, List.of(rowOf(message))).get(0));
 			result.put(THREAD, threadJson);
@@ -916,12 +923,12 @@ class DefaultCockpitMessages implements CockpitMessages {
 		 */
 		private void setLink(@Nonnull Message message, @Nullable RecordReference link) {
 			if (link != null) {
-				Bean record = readableRecord(p, author, link.moduleName(), link.documentName(), link.bizId());
-				if (record != null) {
-					message.setAboutModuleName(record.getBizModule());
-					message.setAboutDocumentName(record.getBizDocument());
-					message.setAboutBizId(record.getBizId());
-					message.setAboutBizKey(shorten(record.getBizKey(), ABOUT_BIZ_KEY_LENGTH));
+				Bean target = readableRecord(p, author, link.moduleName(), link.documentName(), link.bizId());
+				if (target != null) {
+					message.setAboutModuleName(target.getBizModule());
+					message.setAboutDocumentName(target.getBizDocument());
+					message.setAboutBizId(target.getBizId());
+					message.setAboutBizKey(shorten(target.getBizKey(), ABOUT_BIZ_KEY_LENGTH));
 				}
 			}
 		}
@@ -957,22 +964,7 @@ class DefaultCockpitMessages implements CockpitMessages {
 		 * @return	The ids of the people notified.
 		 */
 		private @Nonnull List<String> notify(@Nonnull Message message, @Nonnull Map<String, Membership> members, @Nonnull List<String> mentioned) {
-			Map<String, Notification.Kind> kinds = new LinkedHashMap<>();
-			if (thread.getKind() == Kind.direct) {
-				for (String userId : members.keySet()) {
-					kinds.put(userId, Notification.Kind.message);
-				}
-			}
-			else {
-				for (String userId : mentioned) {
-					kinds.put(userId, Notification.Kind.mention);
-				}
-				for (Map.Entry<String, Membership> member : members.entrySet()) {
-					if (member.getValue().everyMessage()) {
-						kinds.putIfAbsent(member.getKey(), Notification.Kind.message);
-					}
-				}
-			}
+			Map<String, Notification.Kind> kinds = notificationKinds(members, mentioned);
 			String title = (thread.getKind() == Kind.direct) ? message.getAuthorName() : threadName(thread, null);
 			String excerpt = DefaultCockpit.shorten(message.getText(), MessageLimits.EXCERPT_LENGTH);
 			List<String> result = new ArrayList<>(kinds.size());
@@ -993,6 +985,46 @@ class DefaultCockpitMessages implements CockpitMessages {
 					notification.setCreatedTime(message.getCreatedTime());
 					elevated(x -> DefaultCockpit.shortenAndSave(x, notification));
 					result.add(userId);
+				}
+			}
+			return result;
+		}
+
+		/**
+		 * Makes the row of a message just saved.
+		 *
+		 * @param message	The message.
+		 * @return	The row, not archived.
+		 */
+		@SuppressWarnings("null") // the message was just saved with these set
+		private static @Nonnull MessageRow rowOf(@Nonnull Message message) {
+			return new MessageRow(message.getBizId(), message.getThreadId(), message.getAuthorUserId(), message.getAuthorName(),
+									message.getText(), message.getMentionedUserIds(), message.getAboutModuleName(),
+									message.getAboutDocumentName(), message.getAboutBizId(), message.getAboutBizKey(),
+									message.getCreatedTime(), message.getEditedTime(), false, null, null, null);
+		}
+
+		/**
+		 * Decides who a message notifies, and as what, before mutes and eligibility are applied.
+		 *
+		 * @param members	The thread's members but the author.
+		 * @param mentioned	The ids mentioned that stand.
+		 * @return	A new map of the kind of each person's notification, by user id, one per person.
+		 */
+		private @Nonnull Map<String, Notification.Kind> notificationKinds(@Nonnull Map<String, Membership> members, @Nonnull List<String> mentioned) {
+			Map<String, Notification.Kind> result = new LinkedHashMap<>();
+			if (thread.getKind() == Kind.direct) {
+				for (String userId : members.keySet()) {
+					result.put(userId, Notification.Kind.message);
+				}
+				return result;
+			}
+			for (String userId : mentioned) {
+				result.put(userId, Notification.Kind.mention);
+			}
+			for (Map.Entry<String, Membership> member : members.entrySet()) {
+				if (member.getValue().everyMessage()) {
+					result.putIfAbsent(member.getKey(), Notification.Kind.message);
 				}
 			}
 			return result;
@@ -1044,8 +1076,8 @@ class DefaultCockpitMessages implements CockpitMessages {
 				return NOT_MEMBER;
 			}
 			if (access.thread().getKind() == Kind.record) {
-				Bean record = access.record();
-				if ((record == null) || (! canRead(chosen, record))) {
+				Bean target = access.target();
+				if ((target == null) || (! canRead(chosen, target))) {
 					return CANNOT_READ;
 				}
 			}
@@ -1194,18 +1226,18 @@ class DefaultCockpitMessages implements CockpitMessages {
 		if (thread.getKind() != Kind.record) {
 			return (membership == null) ? null : new Access(thread, membership, null);
 		}
-		Bean record = record(p, user.getCustomer(), thread.getAboutModuleName(), thread.getAboutDocumentName(), thread.getAboutBizId());
-		if (record == null) {
-			// the record is gone: its members still read the thread, and a reader can no longer show they could
+		Bean target = retrieveRecord(p, user.getCustomer(), thread.getAboutModuleName(), thread.getAboutDocumentName(), thread.getAboutBizId());
+		if (target == null) {
+			// the target is gone: its members still read the thread, and a reader can no longer show they could
 			noteRecord(p, thread, true, thread.getAboutBizKey());
 			return (membership == null) ? null : new Access(thread, membership, null);
 		}
-		if (! canRead(user, record)) {
-			// also a member who can no longer read a record that still exists
+		if (! canRead(user, target)) {
+			// also a member who can no longer read a target that still exists
 			return null;
 		}
-		noteRecord(p, thread, false, shorten(record.getBizKey(), ABOUT_BIZ_KEY_LENGTH));
-		return new Access(thread, membership, record);
+		noteRecord(p, thread, false, shorten(target.getBizKey(), ABOUT_BIZ_KEY_LENGTH));
+		return new Access(thread, membership, target);
 	}
 
 	/**
@@ -1220,28 +1252,28 @@ class DefaultCockpitMessages implements CockpitMessages {
 	 * @return	The access, or {@code null} when the user cannot read the record or it is not found.
 	 */
 	private static @Nullable Access recordAccess(@Nonnull Persistence p, @Nonnull User user, @Nonnull RecordReference about, boolean create) {
-		Bean record = readableRecord(p, user, about.moduleName(), about.documentName(), about.bizId());
-		if (record == null) {
+		Bean target = readableRecord(p, user, about.moduleName(), about.documentName(), about.bizId());
+		if (target == null) {
 			return null;
 		}
-		MessageThread thread = recordThreadOf(p, user, record);
+		MessageThread thread = recordThreadOf(p, user, target);
 		if ((thread == null) && (! create)) {
 			MessageThread unsaved = MessageThread.newInstance(user);
 			unsaved.setKind(Kind.record);
-			return new Access(unsaved, null, record);
+			return new Access(unsaved, null, target);
 		}
 		if (thread == null) {
 			// made by the first post; a concurrent first post fails on the unique constraint
 			thread = newThread(p, user, Kind.record, t -> {
-				t.setAboutModuleName(record.getBizModule());
-				t.setAboutDocumentName(record.getBizDocument());
-				t.setAboutBizId(record.getBizId());
-				t.setAboutBizKey(shorten(record.getBizKey(), ABOUT_BIZ_KEY_LENGTH));
+				t.setAboutModuleName(target.getBizModule());
+				t.setAboutDocumentName(target.getBizDocument());
+				t.setAboutBizId(target.getBizId());
+				t.setAboutBizKey(shorten(target.getBizKey(), ABOUT_BIZ_KEY_LENGTH));
 			});
-			return new Access(thread, null, record);
+			return new Access(thread, null, target);
 		}
-		noteRecord(p, thread, false, shorten(record.getBizKey(), ABOUT_BIZ_KEY_LENGTH));
-		return new Access(thread, membership(p, user, thread.getBizId()), record);
+		noteRecord(p, thread, false, shorten(target.getBizKey(), ABOUT_BIZ_KEY_LENGTH));
+		return new Access(thread, membership(p, user, thread.getBizId()), target);
 	}
 
 	/**
@@ -1249,16 +1281,16 @@ class DefaultCockpitMessages implements CockpitMessages {
 	 *
 	 * @param p	The persistence, with elevated scopes.
 	 * @param user	The signed-in user.
-	 * @param record	The record, retrieved.
+	 * @param target	The record, retrieved.
 	 * @return	The thread, detached from the session, or {@code null} when it has none.
 	 */
-	private static @Nullable MessageThread recordThreadOf(@Nonnull Persistence p, @Nonnull User user, @Nonnull Bean record) {
+	private static @Nullable MessageThread recordThreadOf(@Nonnull Persistence p, @Nonnull User user, @Nonnull Bean target) {
 		MessageThread result = bean(p.newBizQL(SELECT_RECORD_THREAD)
 								.putParameter(CUSTOMER, customerName(user))
 								.putParameter(RECORD, Kind.record)
-								.putParameter(MODULE_NAME, record.getBizModule())
-								.putParameter(DOCUMENT_NAME, record.getBizDocument())
-								.putParameter(BIZ_ID, record.getBizId()));
+								.putParameter(MODULE_NAME, target.getBizModule())
+								.putParameter(DOCUMENT_NAME, target.getBizDocument())
+								.putParameter(BIZ_ID, target.getBizId()));
 		if (result != null) {
 			p.evictCached(result);
 		}
@@ -1300,7 +1332,7 @@ class DefaultCockpitMessages implements CockpitMessages {
 													@Nonnull String moduleName,
 													@Nonnull String documentName,
 													@Nonnull String bizId) {
-		Bean result = record(p, user.getCustomer(), moduleName, documentName, bizId);
+		Bean result = retrieveRecord(p, user.getCustomer(), moduleName, documentName, bizId);
 		return ((result != null) && canRead(user, result)) ? result : null;
 	}
 
@@ -1314,7 +1346,7 @@ class DefaultCockpitMessages implements CockpitMessages {
 	 * @param bizId	The record's bizId, or {@code null}.
 	 * @return	The record, or {@code null} when it is not found, its module or document is unknown or not persistent.
 	 */
-	private static @Nullable Bean record(@Nonnull Persistence p,
+	private static @Nullable Bean retrieveRecord(@Nonnull Persistence p,
 											@Nonnull Customer customer,
 											@Nullable String moduleName,
 											@Nullable String documentName,
@@ -1337,12 +1369,12 @@ class DefaultCockpitMessages implements CockpitMessages {
 	 * Asks whether a user can read a record, from the record's own module, document, customer, data group and user.
 	 *
 	 * @param user	The user.
-	 * @param record	The record.
+	 * @param target	The record.
 	 * @return	{@code true} when they can.
 	 */
-	private static boolean canRead(@Nonnull User user, @Nonnull Bean record) {
-		return user.canReadBean(record.getBizId(), record.getBizModule(), record.getBizDocument(), record.getBizCustomer(),
-								record.getBizDataGroupId(), record.getBizUserId());
+	private static boolean canRead(@Nonnull User user, @Nonnull Bean target) {
+		return user.canReadBean(target.getBizId(), target.getBizModule(), target.getBizDocument(), target.getBizCustomer(),
+								target.getBizDataGroupId(), target.getBizUserId());
 	}
 
 	/**
@@ -1572,32 +1604,49 @@ class DefaultCockpitMessages implements CockpitMessages {
 		List<Map<String, Object>> result = new ArrayList<>(threads.size());
 		for (MessageThread thread : threads) {
 			String threadId = thread.getBizId();
-			Kind kind = thread.getKind();
-			Membership membership = memberships.get(threadId);
 			Long count = counts.get(threadId);
-			Map<String, Object> json = new LinkedHashMap<>(16);
-			json.put(ID, threadId);
-			json.put("kind", (kind == null) ? null : kind.toCode());
-			json.put(NAME, threadName(thread, otherNames.get(threadId)));
-			json.put("members", Long.valueOf((count == null) ? 0L : count.longValue()));
-			json.put("member", Boolean.valueOf(membership != null));
-			json.put(OWNER, Boolean.valueOf(user.getId().equals(thread.getOwnerUserId())));
-			json.put("unread", Integer.valueOf((membership == null) ? 0 : membership.unread()));
-			json.put("muted", Boolean.valueOf((membership != null) && membership.muted()));
-			json.put("notifyAll", Boolean.valueOf((membership != null) && membership.everyMessage()));
-			json.put("last", iso(thread.getLastMessageTime()));
-			Map<String, Object> about = null;
-			if (kind == Kind.record) {
-				about = new LinkedHashMap<>(8);
-				about.put(MODULE, thread.getAboutModuleName());
-				about.put(DOCUMENT, thread.getAboutDocumentName());
-				about.put(BIZ_ID, thread.getAboutBizId());
-				about.put(BIZ_KEY, thread.getAboutBizKey());
-				about.put(DELETED, Boolean.valueOf(Boolean.TRUE.equals(thread.getAboutDeleted())));
-			}
-			json.put(ABOUT, about);
-			result.add(json);
+			result.add(threadJson(user, thread, memberships.get(threadId), (count == null) ? 0L : count.longValue(), otherNames.get(threadId)));
 		}
+		return result;
+	}
+
+	/**
+	 * Builds the {@code thread} shape of one thread.
+	 *
+	 * @param user	The signed-in user.
+	 * @param thread	The thread.
+	 * @param membership	The user's membership, or {@code null} for a reader who is not a member.
+	 * @param members	The number of its members.
+	 * @param otherName	The other person's name, for a direct thread, or {@code null}.
+	 * @return	The shape.
+	 */
+	private static @Nonnull Map<String, Object> threadJson(@Nonnull User user,
+															@Nonnull MessageThread thread,
+															@Nullable Membership membership,
+															long members,
+															@Nullable String otherName) {
+		Kind kind = thread.getKind();
+		Map<String, Object> result = new LinkedHashMap<>(16);
+		result.put(ID, thread.getBizId());
+		result.put("kind", (kind == null) ? null : kind.toCode());
+		result.put(NAME, threadName(thread, otherName));
+		result.put("members", Long.valueOf(members));
+		result.put("member", Boolean.valueOf(membership != null));
+		result.put(OWNER, Boolean.valueOf(user.getId().equals(thread.getOwnerUserId())));
+		result.put("unread", Integer.valueOf((membership == null) ? 0 : membership.unread()));
+		result.put("muted", Boolean.valueOf((membership != null) && membership.muted()));
+		result.put("notifyAll", Boolean.valueOf((membership != null) && membership.everyMessage()));
+		result.put("last", iso(thread.getLastMessageTime()));
+		Map<String, Object> about = null;
+		if (kind == Kind.record) {
+			about = new LinkedHashMap<>(8);
+			about.put(MODULE, thread.getAboutModuleName());
+			about.put(DOCUMENT, thread.getAboutDocumentName());
+			about.put(BIZ_ID, thread.getAboutBizId());
+			about.put(BIZ_KEY, thread.getAboutBizKey());
+			about.put(DELETED, Boolean.valueOf(Boolean.TRUE.equals(thread.getAboutDeleted())));
+		}
+		result.put(ABOUT, about);
 		return result;
 	}
 
@@ -1643,44 +1692,72 @@ class DefaultCockpitMessages implements CockpitMessages {
 
 		List<Map<String, Object>> result = new ArrayList<>(rows.size());
 		for (MessageRow row : rows) {
-			boolean isDeleted = deleted.contains(row.bizId());
-			String authorId = row.authorUserId();
-			Map<String, Object> author = new LinkedHashMap<>(4);
-			author.put(ID, authorId);
-			String authorName = names.get(authorId);
-			author.put(NAME, (authorName == null) ? row.authorName() : authorName);
-			List<Object> mentions = new ArrayList<>();
-			Map<String, Object> about = null;
-			if (! isDeleted) {
-				for (String mentionId : mentionIds(row)) {
-					Map<String, Object> mention = new LinkedHashMap<>(4);
-					mention.put(ID, mentionId);
-					mention.put(NAME, names.get(mentionId));
-					mentions.add(mention);
-				}
-				if (row.aboutModuleName() != null) {
-					about = new LinkedHashMap<>(8);
-					about.put(MODULE, row.aboutModuleName());
-					about.put(DOCUMENT, row.aboutDocumentName());
-					about.put(BIZ_ID, row.aboutBizId());
-					about.put(BIZ_KEY, row.aboutBizKey());
-				}
-			}
-			long until = row.createdTime().getTime() + MessageLimits.EDIT_WINDOW_MILLIS;
-			boolean editable = (! isDeleted) && user.getId().equals(authorId) && isInWindow(row);
-			Map<String, Object> json = new LinkedHashMap<>(16);
-			json.put(ID, row.bizId());
-			json.put(THREAD, row.threadId());
-			json.put("author", author);
-			json.put("text", isDeleted ? null : row.text());
-			json.put("mentions", mentions);
-			json.put(ABOUT, about);
-			json.put(CREATED, iso(row.createdTime()));
-			json.put("edited", iso(row.editedTime()));
-			json.put(DELETED, Boolean.valueOf(isDeleted));
-			json.put("editableUntil", editable ? iso(new Timestamp(until)) : null);
-			result.add(json);
+			result.add(messageJson(user, row, deleted.contains(row.bizId()), names));
 		}
+		return result;
+	}
+
+	/**
+	 * Builds the {@code message} shape of one message, as a member reads it.
+	 *
+	 * @param user	The signed-in user.
+	 * @param row	The message.
+	 * @param isDeleted	Whether it was deleted after its window: then neither its text, its mentions nor its link is
+	 * 					given.
+	 * @param names	The contact names of its author and the people it mentions, by id, as far as they resolve.
+	 * @return	The shape.
+	 */
+	private static @Nonnull Map<String, Object> messageJson(@Nonnull User user,
+															@Nonnull MessageRow row,
+															boolean isDeleted,
+															@Nonnull Map<String, String> names) {
+		String authorId = row.authorUserId();
+		Map<String, Object> author = new LinkedHashMap<>(4);
+		author.put(ID, authorId);
+		String authorName = names.get(authorId);
+		author.put(NAME, (authorName == null) ? row.authorName() : authorName);
+		List<Object> mentions = new ArrayList<>();
+		Map<String, Object> about = null;
+		if (! isDeleted) {
+			for (String mentionId : mentionIds(row)) {
+				Map<String, Object> mention = new LinkedHashMap<>(4);
+				mention.put(ID, mentionId);
+				mention.put(NAME, names.get(mentionId));
+				mentions.add(mention);
+			}
+			about = messageAbout(row);
+		}
+		long until = row.createdTime().getTime() + MessageLimits.EDIT_WINDOW_MILLIS;
+		boolean editable = (! isDeleted) && user.getId().equals(authorId) && isInWindow(row);
+		Map<String, Object> result = new LinkedHashMap<>(16);
+		result.put(ID, row.bizId());
+		result.put(THREAD, row.threadId());
+		result.put(AUTHOR, author);
+		result.put("text", isDeleted ? null : row.text());
+		result.put("mentions", mentions);
+		result.put(ABOUT, about);
+		result.put(CREATED, iso(row.createdTime()));
+		result.put("edited", iso(row.editedTime()));
+		result.put(DELETED, Boolean.valueOf(isDeleted));
+		result.put("editableUntil", editable ? iso(new Timestamp(until)) : null);
+		return result;
+	}
+
+	/**
+	 * Builds the {@code about} of a message: the record it links to.
+	 *
+	 * @param row	The message.
+	 * @return	{@code {"module", "document", "bizId", "bizKey"}}, or {@code null} when it links to no record.
+	 */
+	private static @Nullable Map<String, Object> messageAbout(@Nonnull MessageRow row) {
+		if (row.aboutModuleName() == null) {
+			return null;
+		}
+		Map<String, Object> result = new LinkedHashMap<>(8);
+		result.put(MODULE, row.aboutModuleName());
+		result.put(DOCUMENT, row.aboutDocumentName());
+		result.put(BIZ_ID, row.aboutBizId());
+		result.put(BIZ_KEY, row.aboutBizKey());
 		return result;
 	}
 
@@ -1693,20 +1770,6 @@ class DefaultCockpitMessages implements CockpitMessages {
 	private static @Nonnull List<String> mentionIds(@Nonnull MessageRow row) {
 		String ids = row.mentionedUserIds();
 		return ((ids == null) || ids.isEmpty()) ? List.of() : List.of(ids.split(String.valueOf(ID_SEPARATOR)));
-	}
-
-	/**
-	 * Makes the row of a message just saved.
-	 *
-	 * @param message	The message.
-	 * @return	The row, not archived.
-	 */
-	@SuppressWarnings("null") // the message was just saved with these set
-	private static @Nonnull MessageRow rowOf(@Nonnull Message message) {
-		return new MessageRow(message.getBizId(), message.getThreadId(), message.getAuthorUserId(), message.getAuthorName(),
-								message.getText(), message.getMentionedUserIds(), message.getAboutModuleName(),
-								message.getAboutDocumentName(), message.getAboutBizId(), message.getAboutBizKey(),
-								message.getCreatedTime(), message.getEditedTime(), false, null, null, null);
 	}
 
 	/**

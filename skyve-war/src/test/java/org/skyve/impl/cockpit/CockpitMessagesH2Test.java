@@ -292,10 +292,10 @@ class CockpitMessagesH2Test extends AbstractH2TestTruncate {
 		String direct = direct(alice, bob);
 		post(alice, direct, "Hi");
 		Contact contact = contact("Zebra Holdings");
-		String record = threadIdOf(answer(as(alice, m -> m.post(alice, null, reference(contact), "About it", List.of(), null))));
+		String recordThreadId = threadIdOf(answer(as(alice, m -> m.post(alice, null, reference(contact), "About it", List.of(), null))));
 
 		assertAll(() -> assertEquals(List.of(direct), ids(as(alice, m -> m.threads(alice, "BOBBY CON", null, null, 30)))),
-					() -> assertEquals(List.of(record), ids(as(alice, m -> m.threads(alice, "zebra", null, null, 30)))),
+					() -> assertEquals(List.of(recordThreadId), ids(as(alice, m -> m.threads(alice, "zebra", null, null, 30)))),
 					() -> assertEquals(List.of(), ids(as(alice, m -> m.threads(alice, "alice", null, null, 30))), "not the user's own name"));
 	}
 
@@ -314,7 +314,6 @@ class CockpitMessagesH2Test extends AbstractH2TestTruncate {
 		Map<String, Object> message = (Map<String, Object>) answer.get("message");
 		@SuppressWarnings("unchecked")
 		Map<String, Object> thread = (Map<String, Object>) answer.get("thread");
-		Notification notification = onlyNotification(grouped);
 		assertAll(() -> assertEquals("[message, thread, dropped]", answer.keySet().toString()),
 					() -> assertEquals("[id, thread, author, text, mentions, about, created, edited, deleted, editableUntil]", message.keySet().toString()),
 					() -> assertEquals("Hello **there**", message.get("text"), "stored as typed"),
@@ -327,16 +326,27 @@ class CockpitMessagesH2Test extends AbstractH2TestTruncate {
 					() -> assertEquals(1L, as(grouped, m -> Long.valueOf(m.countUnreadMessages(grouped))).longValue()),
 					() -> assertEquals(0L, as(alice, m -> Long.valueOf(m.countUnreadMessages(alice))).longValue()),
 					() -> assertEquals(0L, new DefaultCockpit().countUnreadNotifications(grouped), "counted once, in messages"),
-					() -> assertEquals(Notification.Kind.message, notification.getKind()),
+					() -> assertEquals(message.get("created"), answer(as(alice, m -> m.messages(alice, threadId, null, null, 30))).get("readUpTo"),
+										"the author has read up to their message"));
+	}
+
+	@Test
+	void aDirectMessagesNotificationIsTheRecipientsAndQuotesTheMessage() {
+		DataGroup group = dataGroup("Bob's");
+		User grouped = person("grouped", group, COCKPIT_ROLE);
+		String threadId = direct(alice, grouped);
+
+		String messageId = answerId(as(alice, m -> m.post(alice, threadId, null, "Hello **there**", List.of(), null)));
+
+		Notification notification = onlyNotification(grouped);
+		assertAll(() -> assertEquals(Notification.Kind.message, notification.getKind()),
 					() -> assertEquals("alice Contact", notification.getTitle(), "a direct thread's notification is titled by its author"),
 					() -> assertEquals("Hello **there**", notification.getText()),
 					() -> assertEquals(threadId, notification.getLinkThreadId()),
-					() -> assertEquals(message.get("id"), notification.getLinkMessageId()),
+					() -> assertEquals(messageId, notification.getLinkMessageId()),
 					() -> assertEquals(alice.getId(), notification.getFromUserId()),
 					() -> assertEquals(grouped.getId(), notification.getBizUserId(), "the recipient's"),
-					() -> assertEquals(group.getBizId(), notification.getBizDataGroupId(), "the recipient's"),
-					() -> assertEquals(message.get("created"), answer(as(alice, m -> m.messages(alice, threadId, null, null, 30))).get("readUpTo"),
-										"the author has read up to their message"));
+					() -> assertEquals(group.getBizId(), notification.getBizDataGroupId(), "the recipient's"));
 	}
 
 	@Test
@@ -484,8 +494,13 @@ class CockpitMessagesH2Test extends AbstractH2TestTruncate {
 					() -> assertEquals(1, ((List<?>) answer(as(bob, m -> m.messages(bob, threadId, null, null, 30))).get("items")).size()),
 					() -> assertNull(answer(as(bob, m -> m.messages(bob, threadId, null, null, 30))).get("readUpTo")),
 					() -> assertEquals(List.of(), as(bob, m -> m.markRead(bob, threadId)).pushes(), "read does nothing for a reader"));
+	}
 
-		// a reader's post makes them a member, and so does join
+	@Test
+	void aReadersPostOrJoinMakesThemAMember() {
+		RecordReference about = reference(contact("Acme"));
+		String threadId = threadIdOf(answer(as(alice, m -> m.post(alice, null, about, "Is Acme paying?", List.of(), null))));
+
 		Map<String, Object> reply = answer(as(bob, m -> m.post(bob, null, about, "Yes", List.of(), null)));
 		as(carol, m -> m.join(carol, threadId));
 		String directId = direct(alice, bob);
