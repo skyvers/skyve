@@ -1278,98 +1278,104 @@ Numbering continues from C1 (S1 to S7). S10 is in two parts, S10a and S10. Branc
 
 ## Acceptance checklist
 
+**C2 complete (28 November 2026), at `5578f5f60d`.** Every item met: 40 by the phase gate's checks (evidence per item in
+`~/skyve-sail-work/cockpit/gates/c2-phase/RESULTS.md`), and the unread counter under two concurrent posts and the
+Messages tab's grouping and day separator by tests added in the gate's fix round (`twoPostsAtOnceEachCountForEveryOtherMember`,
+the grouping and separator Vitest). Final tree: 24,835 unit tests, 0 failures; ECJ 0 new; SAIL KitchenSink 5/5,
+Converters 12/12, Cockpit 2/2, Messages 10/10 in each renderer.
+
 Refines the C2 list in plan_cockpit.md.
 
 Archive and export:
 
-- [ ] `DocumentConverter.restrictExport` is a default method that does nothing, and `ExportDocumentsToArchiveJob` applies
+- [x] `DocumentConverter.restrictExport` is a default method that does nothing, and `ExportDocumentsToArchiveJob` applies
       it to the batch query, not to rows after they are read.
-- [ ] Audit and mail log export is unchanged: the same rows, the same file lines, the same marks, the same retention delete.
-- [ ] A message created 19 minutes ago is not exported and one created 21 minutes ago is, by the real job.
-- [ ] A batch fills with exportable rows when young messages outnumber the batch size.
-- [ ] An edit inside the window is exported with its final text; a delete inside the window never reaches the archive; a
+- [x] Audit and mail log export is unchanged: the same rows, the same file lines, the same marks, the same retention delete.
+- [x] A message created 19 minutes ago is not exported and one created 21 minutes ago is, by the real job.
+- [x] A batch fills with exportable rows when young messages outnumber the batch size.
+- [x] An edit inside the window is exported with its final text; a delete inside the window never reaches the archive; a
       delete after export hides the message from both stores.
-- [ ] Export covers every customer of a two-customer installation, and a single-customer installation is unchanged.
-- [ ] Message archive files and index are written for configured `admin.Message`, and with no configuration messages
+- [x] Export covers every customer of a two-customer installation, and a single-customer installation is unchanged.
+- [x] Message archive files and index are written for configured `admin.Message`, and with no configuration messages
       stay in the database and every read still works.
 
 Reading and posting:
 
-- [ ] A thread with archived and unarchived messages reads in order across pages, with no gaps and no duplicates,
+- [x] A thread with archived and unarchived messages reads in order across pages, with no gaps and no duplicates,
       including when the database lacks rows in the middle (exported and already hard deleted) that the archive has.
-- [ ] A user who is not a member, or who cannot read the record, gets nothing from a thread, from the database or from the
+- [x] A user who is not a member, or who cannot read the record, gets nothing from a thread, from the database or from the
       archive; the answer for "no such thread" and "not yours" is the same.
-- [ ] Every archive query carries the thread and the customer; a thread id from another customer returns nothing.
-- [ ] A message is rolled back whole (message, counters, notifications) when anything in the post fails, and nothing is
+- [x] Every archive query carries the thread and the customer; a thread id from another customer returns nothing.
+- [x] A message is rolled back whole (message, counters, notifications) when anything in the post fails, and nothing is
       pushed.
-- [ ] The push is sent after the commit: a receiver that reads the database when it is called sees the message.
-- [ ] Only its author edits or deletes a message; an edit is refused after 15 minutes or once archived, and a delete then hides the message instead of removing it (decision 8).
-- [ ] A message deleted after archiving never appears again, from either store, in any member's answer (no `text`).
-- [ ] The unread counter is right after posting, reading, a delete, two concurrent posts, and a member's removal.
-- [ ] A message is counted once in the badge: after one direct message `activity` is unchanged and `messages` is 1;
+- [x] The push is sent after the commit: a receiver that reads the database when it is called sees the message.
+- [x] Only its author edits or deletes a message; an edit is refused after 15 minutes or once archived, and a delete then hides the message instead of removing it (decision 8).
+- [x] A message deleted after archiving never appears again, from either store, in any member's answer (no `text`).
+- [x] The unread counter is right after posting, reading, a delete, two concurrent posts, and a member's removal.
+- [x] A message is counted once in the badge: after one direct message `activity` is unchanged and `messages` is 1;
       "Mark all read" in the Activity tab leaves message and mention notifications and the thread counters as they are;
       the Activity list still shows those notifications and a click opens the thread.
-- [ ] The customer's public user, although it holds a cockpit role, is absent from `users`, is dropped from mentions
+- [x] The customer's public user, although it holds a cockpit role, is absent from `users`, is dropped from mentions
       (`ineligible`), is refused as a direct or channel target and gets no notification row; a failing public-user
       lookup fails closed (500, nothing changed).
-- [ ] Thread paging by `(last, id)` is right across a page of equal `lastMessageTime`s, an empty channel pages like any
+- [x] Thread paging by `(last, id)` is right across a page of equal `lastMessageTime`s, an empty channel pages like any
       thread, and `q` leaves `more` right.
-- [ ] A muted thread notifies nobody and is left out of the badge; `notifyAll` notifies for every message; a direct
+- [x] A muted thread notifies nobody and is left out of the badge; `notifyAll` notifies for every message; a direct
       message notifies the other member; a channel message notifies only the mentioned and `notifyAll` members.
-- [ ] A mention outside the rules (not a member, cannot read the record, inactive, no cockpit role, over 20, in a direct
+- [x] A mention outside the rules (not a member, cannot read the record, inactive, no cockpit role, over 20, in a direct
       thread) is dropped, reported in `dropped`, and notifies nobody.
-- [ ] The user directory returns at most 8 entries of `{id, name, canMention, reason}`, matches from one character on
+- [x] The user directory returns at most 8 entries of `{id, name, canMention, reason}`, matches from one character on
       name and user name, excludes the caller, inactive users and users without a cockpit role (also when the role comes
       through a group), and follows the caller's data group.
 
 Channels and record threads:
 
-- [ ] Any cockpit user creates a channel and owns it; only the owner adds, removes and hands over; the owner cannot leave
+- [x] Any cockpit user creates a channel and owns it; only the owner adds, removes and hands over; the owner cannot leave
       before handing over; a removed member loses access at once.
-- [ ] A direct thread between two users is one thread, also when both create it at once.
-- [ ] A record thread is created by the first post, found by the record's own module and document, readable by anyone
+- [x] A direct thread between two users is one thread, also when both create it at once.
+- [x] A record thread is created by the first post, found by the record's own module and document, readable by anyone
       who can read the record (document permission and data scope), and a reader who is not a member has no unread count.
-- [ ] A record thread survives the record's deletion, shows as belonging to a deleted record, and is readable only by its
+- [x] A record thread survives the record's deletion, shows as belonging to a deleted record, and is readable only by its
       members and message auditors.
 
 Auditing:
 
-- [ ] An administrator without `MessageAuditor` can list channels and members but cannot read a message by any route.
-- [ ] `MessageAuditor` can search by author, member, thread, date range and text over both stores, and open any thread of
+- [x] An administrator without `MessageAuditor` can list channels and members but cannot read a message by any route.
+- [x] `MessageAuditor` can search by author, member, thread, date range and text over both stores, and open any thread of
       the customer, with deleted messages shown as deleted with who and when.
-- [ ] Every auditor search and thread opened writes one `MessageAuditLog` row before any message is returned, and a
+- [x] Every auditor search and thread opened writes one `MessageAuditLog` row before any message is returned, and a
       failure to write it fails the read; the log cannot be edited or deleted through the UI.
-- [ ] A message that holds `<img src=x onerror=...>` is inert in the auditor's grid in both renderers.
+- [x] A message that holds `<img src=x onerror=...>` is inert in the auditor's grid in both renderers.
 
 Digest:
 
-- [ ] A digest goes to a user who has no open stream and has unread `message` or `mention` notifications at least 30
+- [x] A digest goes to a user who has no open stream and has unread `message` or `mention` notifications at least 30
       minutes old, includes each notification once only, and goes to nobody who is online, has read them in the app, has
       the digest off, has no email address or no longer holds a cockpit role.
-- [ ] The customer's public user gets no digest, even with a cockpit role and an email address; a failing public-user
+- [x] The customer's public user gets no digest, even with a cockpit role and an email address; a failing public-user
       lookup skips the customer's run.
-- [ ] The subject, counts, per-thread lines and links are right; message text is cut at 300 characters and encoded as
+- [x] The subject, counts, per-thread lines and links are right; message text is cut at 300 characters and encoded as
       typed (`&lt;script&gt;`, `<script>` and `&amp;` each show as typed, with no live tag); a
       deleted message never appears; a thread link opens the thread; `cockpit.digestIncludesText` false leaves the text out.
-- [ ] A failed send leaves the notifications for the next run; a successful one marks them.
+- [x] A failed send leaves the notifications for the next run; a successful one marks them.
 
 Panel:
 
-- [ ] The Messages tab shows "This record" first with an edit view open, then threads most recent first with unread ones
+- [x] The Messages tab shows "This record" first with an edit view open, then threads most recent first with unread ones
       bold; its composer, grouping, day separators, "new messages" line, paging, edit and delete window, deleted
       placeholder, mute, notify-all, members and leave behave as decision 50 describes, in both renderers.
-- [ ] A message renders its markdown subset as text and never as HTML; `<script>`, `javascript:` links and a bare HTML tag
+- [x] A message renders its markdown subset as text and never as HTML; `<script>`, `javascript:` links and a bare HTML tag
       in a message show as text.
-- [ ] A post made in one tab updates the author's other tab, and another user's open thread and badge, without a reload.
-- [ ] `?t=<thread id>` opens the panel on that thread after sign-in, and is removed from the address.
-- [ ] A `message` or `mention` notification in the Activity tab opens its thread in the Messages tab.
-- [ ] Escape in the mention list, a thread's menu or the edit box closes only that, not the panel.
-- [ ] A customer with no `<cockpitRoles>` is unchanged and its users are refused by every new call.
+- [x] A post made in one tab updates the author's other tab, and another user's open thread and badge, without a reload.
+- [x] `?t=<thread id>` opens the panel on that thread after sign-in, and is removed from the address.
+- [x] A `message` or `mention` notification in the Activity tab opens its thread in the Messages tab.
+- [x] Escape in the mention list, a thread's menu or the edit box closes only that, not the panel.
+- [x] A customer with no `<cockpitRoles>` is unchanged and its users are refused by every new call.
 
 General:
 
-- [ ] Every `POST` is refused without the session's CSRF token, and every call refuses an anonymous or public user.
-- [ ] Changed lines are covered as `testing-and-coverage.md` asks, and the existing tests of C0 and C1 still pass.
+- [x] Every `POST` is refused without the session's CSRF token, and every call refuses an anonymous or public user.
+- [x] Changed lines are covered as `testing-and-coverage.md` asks, and the existing tests of C0 and C1 still pass.
 
 ## Better engineering notes
 
