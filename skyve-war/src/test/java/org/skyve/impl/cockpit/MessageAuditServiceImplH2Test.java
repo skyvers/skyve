@@ -23,6 +23,7 @@ import org.skyve.domain.messages.SecurityException;
 import org.skyve.domain.types.Timestamp;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.user.RoleImpl;
+import org.skyve.impl.metadata.user.SuperUser;
 import org.skyve.impl.metadata.user.UserImpl;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.metadata.module.Module;
@@ -283,25 +284,35 @@ class MessageAuditServiceImplH2Test extends AbstractH2TestTruncate {
 		assertEquals(List.of(), logRows());
 	}
 
+	/**
+	 * The overlay takes the auditor's customer's deletion only: another customer's deletion of the same message id,
+	 * though earlier, and of another message, are not shown. Within one customer a message now has at most one
+	 * deletion ({@code UniqueMessageDeletion}), so "the earliest deletion is shown" matters only for rows written before
+	 * that constraint; one such row is written here by SQL, past the constraint.
+	 */
 	@Test
 	void aDeletedMessageKeepsItsTextAndShowsItsFirstDeletionInTheAuditorsCustomerOnly() {
+		// ids of this test's own: the other customer's deletions leave uniqueness entries that its truncate does not
+		String deletedHere = UUID.randomUUID().toString();
+		String deletedThere = UUID.randomUUID().toString();
 		Timestamp first = new Timestamp(1_700_000_000_000L);
-		deletion("m1", "Dee Leter", first, CUSTOMER);
-		deletion("m1", "Later Deleter", new Timestamp(1_700_000_600_000L), CUSTOMER);
-		deletion("m2", "Other Customer", first, OTHER_CUSTOMER);
+		deletion(deletedHere, "Dee Leter", first, CUSTOMER);
+		deletionWrittenBeforeTheConstraint(deletedHere, "Later Deleter", new Timestamp(1_700_000_600_000L));
+		deletion(deletedHere, "Other Customer", new Timestamp(1_600_000_000_000L), OTHER_CUSTOMER);
+		deletion(deletedThere, "Other Customer", first, OTHER_CUSTOMER);
 		RecordingStore store = new RecordingStore();
 		Timestamp edited = new Timestamp(1_699_000_000_000L);
-		store.answer = List.of(row("m1", edited), row("m2", null), row("m3", null));
+		store.answer = List.of(row(deletedHere, edited), row(deletedThere, null), row("m3", null));
 
 		List<MessageRow> rows = service(user("MessageAuditor"), store).openThread(THREAD_ID, null, null, 30);
 
 		assertEquals(3, rows.size());
 		MessageRow deleted = rows.get(0);
-		assertEquals("m1", deleted.bizId());
-		assertEquals("text of m1", deleted.text(), "an auditor sees a deleted message's text");
+		assertEquals(deletedHere, deleted.bizId());
+		assertEquals("text of " + deletedHere, deleted.text(), "an auditor sees a deleted message's text");
 		assertEquals(edited, deleted.editedTime());
 		assertEquals("deleter", deleted.deletedByUserId());
-		assertEquals("Dee Leter", deleted.deletedByName());
+		assertEquals("Dee Leter", deleted.deletedByName(), "this customer's earliest deletion, not the other customer's");
 		assertEquals(first, deleted.deletedTime());
 		assertNull(rows.get(1).deletedTime(), "a deletion of another customer is not this customer's");
 		assertNull(rows.get(2).deletedTime());
@@ -363,23 +374,46 @@ class MessageAuditServiceImplH2Test extends AbstractH2TestTruncate {
 	}
 
 	/**
-	 * Commits a deletion of a message in a customer.
+	 * Commits a deletion of a message, saved as a super user of the customer given.
 	 */
 	private static void deletion(String messageId, String deletedByName, Timestamp deletedTime, String customerName) {
-		MessageDeletion deletion = new DataBuilder().fixture(FixtureType.crud).build(AdminDocument.MESSAGE_DELETION);
-		deletion.setMessageId(messageId);
-		deletion.setThreadId(THREAD_ID);
-		deletion.setDeletedByUserId("deleter");
-		deletion.setDeletedByName(deletedByName);
-		deletion.setDeletedTime(deletedTime);
+		SuperUser user = new SuperUser();
+		user.setCustomerName(customerName);
+		user.setName(USER);
+		user.setId(USER);
+		asUser(user, () -> {
+			MessageDeletion deletion = new DataBuilder().fixture(FixtureType.crud).build(AdminDocument.MESSAGE_DELETION);
+			deletion.setMessageId(messageId);
+			deletion.setThreadId(THREAD_ID);
+			deletion.setDeletedByUserId("deleter");
+			deletion.setDeletedByName(deletedByName);
+			deletion.setDeletedTime(deletedTime);
+			return CORE.getPersistence().save(deletion);
+		});
+		commit();
+	}
+
+	/**
+	 * Commits a second deletion of a message in the test's customer by SQL, as one written before
+	 * {@code UniqueMessageDeletion} could be, copying the first deletion's other columns.
+	 */
+	private static void deletionWrittenBeforeTheConstraint(String messageId, String deletedByName, Timestamp deletedTime) {
+		CORE.getPersistence().newSQL("insert into ADM_MessageDeletion (bizId, bizVersion, bizLock, bizKey, bizCustomer, " +
+											"bizDataGroupId, bizUserId, messageId, threadId, deletedByUserId, deletedByName, deletedTime) " +
+										"select :id, bizVersion, bizLock, bizKey, bizCustomer, bizDataGroupId, bizUserId, messageId, " +
+											"threadId, deletedByUserId, :name, :time " +
+										"from ADM_MessageDeletion where messageId = :messageId and bizCustomer = :customer")
+							.putParameter("id", UUID.randomUUID().toString(), false)
+							.putParameter("name", deletedByName, false)
+							.putParameter("time", deletedTime)
+							.putParameter("messageId", messageId, false)
+							.putParameter("customer", CUSTOMER, false)
+							.execute();
+		commit();
+	}
+
+	private static void commit() {
 		Persistence p = CORE.getPersistence();
-		deletion = p.save(deletion);
-		if (! CUSTOMER.equals(customerName)) {
-			p.newSQL("update ADM_MessageDeletion set bizCustomer = :customer where bizId = :id")
-				.putParameter("customer", customerName, false)
-				.putParameter("id", deletion.getBizId(), false)
-				.execute();
-		}
 		p.commit(false);
 		p.evictAllCached();
 		p.begin();
