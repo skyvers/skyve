@@ -113,6 +113,30 @@ class MessageChannelListModelH2Test extends AbstractH2TestTruncate {
 		assertEquals(List.of(), rows(fetch(5, 10)), "past the last channel");
 	}
 
+	/**
+	 * A request with no end row (SmartClient sends the largest int) reads one page of at most
+	 * {@link MessageChannelListModel#MAX_PAGE_SIZE} channels, not every channel; the total still counts them all.
+	 */
+	@Test
+	void aPageAskedForWithNoEndReadsAtMostThePageSize() throws Exception {
+		MessageThread first = channel("Channel 0", user("Owner"), new Timestamp(1_700_000_000_000L));
+		commit();
+		int more = MessageChannelListModel.MAX_PAGE_SIZE;
+		CORE.getPersistence().newSQL("insert into ADM_MessageThread (bizId, bizVersion, bizLock, bizKey, bizCustomer, bizUserId, " +
+											"kind, title, createdTime, lastMessageTime, aboutDeleted) " +
+										"select concat('more-', x), 0, t.bizLock, t.bizKey, t.bizCustomer, t.bizUserId, " +
+											"t.kind, t.title, t.createdTime, t.lastMessageTime, false " +
+										"from ADM_MessageThread t, system_range(1, " + more + ") " +
+										"where t.bizId = '" + first.getBizId() + "'")
+							.execute();
+		commit();
+
+		Page page = fetch(0, Integer.MAX_VALUE);
+
+		assertEquals(MessageChannelListModel.MAX_PAGE_SIZE, rows(page).size());
+		assertEquals(MessageChannelListModel.MAX_PAGE_SIZE + 1L, page.getTotalRows());
+	}
+
 	@Test
 	void manyMembersNamesAreCutAt200Characters() throws Exception {
 		UserExtension owner = user("Owner");

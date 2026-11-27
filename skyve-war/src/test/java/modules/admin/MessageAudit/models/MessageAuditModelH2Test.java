@@ -16,6 +16,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -263,6 +264,79 @@ class MessageAuditModelH2Test extends AbstractH2TestTruncate {
 	}
 
 	/**
+	 * Pins what an auditor sees of text that looks like markup under the text column's sanitising,
+	 * {@link MessageAuditModel#TEXT_SANITISATION} (the plan's default, {@code relaxed}; changing it is Mike's decision):
+	 * SmartClient is sent the sanitised text and escapes it itself, and PrimeFaces is sent the sanitised text escaped,
+	 * so both show the same text, never markup. What is lost: a script's content (the cell is empty), an address in angle
+	 * brackets, and the attributes of a tag-like text, whose tag gains a closing tag.
+	 */
+	@Test
+	void whatAnAuditorSeesOfTextThatLooksLikeMarkupIsPinned() throws Exception {
+		assertEquals(MessageAuditModel.TEXT_SANITISATION, column(searchModel(), MessageAudit.textPropertyName).getSanitise());
+		List<String> typed = List.of("<script>x</script>", "email me <bob@x.com>", "a <b and c> d");
+		List<String> shownInSmartClient = Arrays.asList(null, "email me ", "a <b> d</b>");
+		List<String> sentToPrimeFaces = Arrays.asList(null, "email me ", "a &lt;b&gt; d&lt;/b&gt;");
+
+		List<Executable> assertions = new ArrayList<>();
+		for (int i = 0; i < typed.size(); i++) {
+			String text = typed.get(i);
+			String smartClient = textAsSent(text, false);
+			String primeFaces = textAsSent(text, true);
+			String expectedSmartClient = shownInSmartClient.get(i);
+			String expectedPrimeFaces = sentToPrimeFaces.get(i);
+			assertions.add(() -> assertEquals(expectedSmartClient, smartClient, text + " in SmartClient"));
+			assertions.add(() -> assertEquals(expectedPrimeFaces, primeFaces, text + " in PrimeFaces"));
+		}
+		assertAll(assertions);
+	}
+
+	@Test
+	void aReadThatReachesTheCapEndsWithANoticeThatThereMayBeMore() throws Exception {
+		MessageAudit criteria = MessageAudit.newInstance();
+		criteria.setContaining("x");
+		when(audit.search(any(), any(), any(), anyInt())).thenReturn(rows(MessageLimits.MAX_AUDIT_PAGE_SIZE, "t1"));
+
+		Page page = fetch(searchModel(), criteria, 975, 1050);
+
+		verify(audit).search(any(), isNull(), isNull(), eq(MessageLimits.MAX_AUDIT_PAGE_SIZE));
+		List<Bean> rows = rows(page);
+		assertEquals(26, rows.size(), "the last 25 messages and the notice");
+		assertEquals("m975", rows.get(0).getBizId());
+		Bean notice = rows.get(25);
+		assertEquals(MessageAuditModel.CAPPED_ROW_ID, notice.getBizId());
+		assertEquals("At most 1000 messages are shown, and there may be more. Narrow the search, for example by dates, to see the others.",
+						Binder.get(notice, MessageAudit.textPropertyName));
+		assertEquals(MessageLimits.MAX_AUDIT_PAGE_SIZE + 1L, page.getTotalRows(), "the notice is the last row");
+	}
+
+	@Test
+	void aPageOfACappedReadBeforeItsEndOrPastTheNoticeHasNoNotice() throws Exception {
+		MessageAudit criteria = MessageAudit.newInstance();
+		criteria.setThreadId("t1");
+		when(audit.openThread(any(), any(), any(), anyInt())).thenReturn(rows(MessageLimits.MAX_AUDIT_PAGE_SIZE, "t1"));
+
+		List<Bean> before = rows(fetch(threadModel(), criteria, 900, 975));
+		List<Bean> past = rows(fetch(threadModel(), criteria, 1001, 1075));
+
+		assertEquals(75, before.size());
+		assertTrue(before.stream().noneMatch(row -> MessageAuditModel.CAPPED_ROW_ID.equals(row.getBizId())));
+		assertEquals(List.of(), past);
+	}
+
+	@Test
+	void aReadUnderTheCapHasNoNotice() throws Exception {
+		MessageAudit criteria = MessageAudit.newInstance();
+		criteria.setContaining("x");
+		when(audit.search(any(), any(), any(), anyInt())).thenReturn(rows(MessageLimits.MAX_AUDIT_PAGE_SIZE - 1, "t1"));
+
+		Page page = fetch(searchModel(), criteria, 0, Integer.MAX_VALUE);
+
+		assertEquals(MessageLimits.MAX_AUDIT_PAGE_SIZE - 1, rows(page).size());
+		assertEquals(MessageLimits.MAX_AUDIT_PAGE_SIZE - 1L, page.getTotalRows());
+		assertTrue(rows(page).stream().noneMatch(row -> MessageAuditModel.CAPPED_ROW_ID.equals(row.getBizId())));
+	}
+
+	/**
 	 * SmartClient escapes a grid field whose definition says {@code escapeHTML:true}; the Vue grid takes its column's
 	 * {@code escape} from the same column definition and shows an escaped column as text.
 	 */
@@ -329,6 +403,22 @@ class MessageAuditModelH2Test extends AbstractH2TestTruncate {
 		model.setStartRow(startRow);
 		model.setEndRow(endRow);
 		return model.fetch();
+	}
+
+	/**
+	 * The message text of one row as the list servlets send it: SmartClient's ({@code escape} false), which the
+	 * client escapes, or PrimeFaces' ({@code escape} true).
+	 */
+	private String textAsSent(String text, boolean escape) throws Exception {
+		MessageAudit criteria = MessageAudit.newInstance();
+		criteria.setContaining("x");
+		ListModel<MessageAudit> model = searchModel();
+		when(audit.search(any(), any(), any(), anyInt()))
+			.thenReturn(List.of(new MessageRow("m1", "t1", "a", "Ann", text, null, null, null, null, null,
+												new Timestamp(), null, false, null, null, null)));
+		List<Bean> sent = rows(fetch(model, criteria, 0, 75));
+		OWASP.sanitiseAndEscapeListModelRows(sent, model.getColumns(), escape);
+		return (String) Binder.get(sent.get(0), MessageAudit.textPropertyName);
 	}
 
 	private static List<Bean> rows(Page page) {

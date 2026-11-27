@@ -17,6 +17,7 @@ import org.skyve.domain.Bean;
 import org.skyve.domain.DynamicBean;
 import org.skyve.domain.PersistentBean;
 import org.skyve.domain.app.admin.MessageThread.Kind;
+import org.skyve.impl.cockpit.MessageLimits;
 import org.skyve.impl.metadata.module.query.MetaDataQueryProjectedColumnImpl;
 import org.skyve.metadata.SortDirection;
 import org.skyve.metadata.customer.Customer;
@@ -57,6 +58,9 @@ import modules.admin.domain.MessageThread;
  * <p>Not thread-safe: an instance serves one request.
  */
 public class MessageChannelListModel extends ListModel<MessageChannelList> {
+	/** The most channels one fetch reads, however many rows the grid asks for. */
+	static final int MAX_PAGE_SIZE = MessageLimits.MAX_AUDIT_PAGE_SIZE;
+
 	/** The most characters of the members' names, the ellipsis included: the attribute's length. */
 	static final int MEMBER_NAMES_LENGTH = 200;
 
@@ -180,14 +184,16 @@ public class MessageChannelListModel extends ListModel<MessageChannelList> {
 	}
 
 	/**
-	 * Reads rows {@code startRow} to {@code endRow} (exclusive) of the customer's channels, newest first.
+	 * Reads rows {@code startRow} to {@code endRow} (exclusive) of the customer's channels, newest first, at most
+	 * {@link #MAX_PAGE_SIZE} of them.
 	 *
 	 * @return	The page, with the number of channels as its total.
 	 */
 	@Override
 	public @Nonnull Page fetch() {
 		int startRow = Math.max(0, getStartRow());
-		int endRow = getEndRow();
+		// a request with no end row asks for every channel; a page holds at most MAX_PAGE_SIZE of them
+		int endRow = (int) Math.min(getEndRow(), (long) startRow + MAX_PAGE_SIZE);
 		String customerName = CORE.getUser().getCustomer().getName();
 
 		Page result = CORE.getPersistence().withDocumentPermissionScopes(DocumentPermissionScope.customer, (Persistence p) -> {

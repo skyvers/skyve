@@ -96,6 +96,7 @@ class MessageAuditH2Test extends AbstractH2TestTruncate {
 		}
 		// the truncate is scoped to the harness customer
 		CORE.getPersistence().newSQL("delete from ADM_Message where bizCustomer = '" + OTHER_CUSTOMER + "'").execute();
+		CORE.getPersistence().newSQL("delete from ADM_MessageAuditLog where bizCustomer = '" + OTHER_CUSTOMER + "'").execute();
 		commit();
 	}
 
@@ -137,12 +138,10 @@ class MessageAuditH2Test extends AbstractH2TestTruncate {
 		String recent = message(threadId, ALICE, "New invoice", minutesAgo(1)).getBizId();
 		deletion(archivedAndKept, minutesAgo(40));
 		commit();
-		UserImpl auditor = user("MessageAuditor");
-		MessageAuditService audit = audit(auditor);
+		MessageAuditService audit = audit(user("MessageAuditor"));
 
-		// as in a request: the thread's user is the auditor, who has no privilege on the message documents
-		List<MessageRow> found = asUser(auditor, () -> audit.search(criteria(null, null, null, null, null, "invoice"), null, null, 10));
-		List<MessageRow> thread = asUser(auditor, () -> audit.openThread(threadId, null, null, 10));
+		List<MessageRow> found = audit.search(criteria(null, null, null, null, null, "invoice"), null, null, 10);
+		List<MessageRow> thread = audit.openThread(threadId, null, null, 10);
 
 		assertAll(() -> assertEquals(List.of(recent, archivedAndKept, archivedOnly), ids(found)),
 					() -> assertEquals(List.of(recent, archivedAndKept, archivedOnly), ids(thread)),
@@ -183,8 +182,13 @@ class MessageAuditH2Test extends AbstractH2TestTruncate {
 		String theirs = runAs(OTHER_CUSTOMER, () -> message(threadId, ALICE, "Their invoice", minutesAgo(40)).getBizId());
 		commit();
 		runExport();
+		assertTrue(CORE.getPersistence().newSQL("select archiveTimestamp from ADM_Message where bizId = '" + theirs + "'")
+										.scalarResult(Object.class) != null,
+					"their message was exported");
 		sql("delete from ADM_Message where bizId = '" + theirs + "'");
 		index();
+		assertEquals(List.of(theirs), ids(audit(user("MessageAuditor", OTHER_CUSTOMER)).openThread(threadId, null, null, 10)),
+						"their auditor reads it from the archive, so it was indexed");
 		MessageAuditService audit = audit(user("MessageAuditor"));
 
 		assertAll(() -> assertEquals(List.of(), audit.openThread(threadId, null, null, 10)),
@@ -203,7 +207,7 @@ class MessageAuditH2Test extends AbstractH2TestTruncate {
 
 		assertEquals(List.of(messageId), rows(page).stream().map(Bean::getBizId).toList());
 		assertEquals("<img src=x onerror=alert(1)>", Binder.get(rows(page).get(0), MessageAudit.textPropertyName),
-						"the grid's columns escape it on the way out");
+						"the model gives the text as stored; the servlets escape it on the way out (MessageAuditModelH2Test)");
 		assertEquals(1, logCount());
 	}
 
@@ -245,8 +249,23 @@ class MessageAuditH2Test extends AbstractH2TestTruncate {
 		return Objects.requireNonNull(page.getRows());
 	}
 
+	/**
+	 * The messaging service's audit service for a user, each call made as in a request: with the user as the thread's
+	 * user, who has no privilege on the message documents.
+	 */
 	private static MessageAuditService audit(User auditor) {
-		return CockpitStaticSingleton.get().messages().audit(auditor);
+		MessageAuditService result = CockpitStaticSingleton.get().messages().audit(auditor);
+		return new MessageAuditService() {
+			@Override
+			public List<MessageRow> search(Criteria criteria, Timestamp before, String beforeId, int limit) {
+				return asUser(auditor, () -> result.search(criteria, before, beforeId, limit));
+			}
+
+			@Override
+			public List<MessageRow> openThread(String threadId, Timestamp before, String beforeId, int limit) {
+				return asUser(auditor, () -> result.openThread(threadId, before, beforeId, limit));
+			}
+		};
 	}
 
 	private static MessageAuditService.Criteria criteria(String author, String member, String threadId, Timestamp from, Timestamp to, String containing) {
@@ -258,9 +277,13 @@ class MessageAuditH2Test extends AbstractH2TestTruncate {
 	}
 
 	private static UserImpl user(String roleName) {
+		return user(roleName, CUSTOMER);
+	}
+
+	private static UserImpl user(String roleName, String customerName) {
 		Module admin = CORE.getCustomer().getModule("admin");
 		UserImpl result = new UserImpl();
-		result.setCustomerName(CUSTOMER);
+		result.setCustomerName(customerName);
 		result.setName("role-" + roleName);
 		result.setId(UUID.randomUUID().toString());
 		result.setContactName("Ada " + roleName);

@@ -31,9 +31,15 @@ import jakarta.annotation.Nullable;
  * Skyve's {@link MessageAuditService}, for one auditor, which {@link DefaultCockpitMessages#audit(User)} returns.
  *
  * <p>Each read first refuses an auditor without {@code admin.MessageAuditor} ({@link #AUDITOR_ROLE_NAME}), then
- * writes its {@code admin.MessageAuditLog} row on a persistence of its own, reads through the {@link MessageStore} on
- * the calling thread's persistence, applies the auditor's deletion overlay, sets the row's result count, commits, and
- * only then returns the rows. Any failure on the way rolls the log row back and is thrown, so no row is returned.
+ * a bad page or search text, then writes its {@code admin.MessageAuditLog} row on a persistence of its own, reads
+ * through the {@link MessageStore} on the calling thread's persistence, applies the auditor's deletion overlay, sets
+ * the row's result count, commits, and only then returns the rows. Any failure on the way, an {@link Error} included,
+ * rolls the log row back and is thrown, so no row is returned.
+ *
+ * <p><b>Document permission scopes.</b> The store elevates its own queries, and the overlay runs with customer-wide
+ * scopes. When a read returns, the calling thread's persistence has the scopes of its user's own privileges, whatever
+ * scopes the caller had set before (Skyve's {@code withDocumentPermissionScopes} resets to the user's, not to the
+ * caller's), so a caller that elevated around a read must elevate again for what it does after.
  *
  * <p>Cost of a read: one insert and one update of the log row, the store's read, and one query over
  * {@code admin.MessageDeletion} for the ids read (none when nothing was read).
@@ -43,6 +49,12 @@ import jakarta.annotation.Nullable;
 class MessageAuditServiceImpl implements MessageAuditService {
 	/** The admin module's role whose holders may audit messages (plan decision 29). */
 	static final String AUDITOR_ROLE_NAME = "MessageAuditor";
+
+	/**
+	 * The most characters of text a search may look for: the length of {@code admin.MessageAudit.containing}. A longer
+	 * one is refused rather than cut, so that the log holds exactly what was searched for.
+	 */
+	static final int MAX_CONTAINING_LENGTH = 500;
 
 	private static final Logger LOGGER = SkyveLoggerFactory.getLogger(MessageAuditServiceImpl.class);
 
@@ -69,8 +81,18 @@ class MessageAuditServiceImpl implements MessageAuditService {
 	 * @param auditor	The signed-in user who audits.
 	 */
 	MessageAuditServiceImpl(@Nonnull User auditor) {
+		this(auditor, new DefaultMessageStore());
+	}
+
+	/**
+	 * Creates the service for an auditor, reading through a given store.
+	 *
+	 * @param auditor	The signed-in user who audits.
+	 * @param store	The merged read to read through.
+	 */
+	MessageAuditServiceImpl(@Nonnull User auditor, @Nonnull MessageStore store) {
 		this.auditor = auditor;
-		store = new DefaultMessageStore();
+		this.store = store;
 	}
 
 	/**
@@ -79,6 +101,9 @@ class MessageAuditServiceImpl implements MessageAuditService {
 	 * <p>The log row's criteria hold every criterion ({@code null} when not given) and the page asked for:
 	 * {@code {"author", "member", "thread", "from", "to", "containing", "before", "beforeId", "limit"}}, with times as
 	 * ISO 8601 strings in UTC and {@code limit} as reduced.
+	 *
+	 * @throws IllegalArgumentException	also when the text to look for has more than {@value #MAX_CONTAINING_LENGTH}
+	 * 			characters; nothing is read or logged.
 	 */
 	@Override
 	public @Nonnull List<MessageRow> search(@Nonnull Criteria criteria,
@@ -86,6 +111,10 @@ class MessageAuditServiceImpl implements MessageAuditService {
 											@Nullable String beforeId,
 											int limit) {
 		int pageSize = checkRead(before, beforeId, limit);
+		String containing = criteria.containing();
+		if ((containing != null) && (containing.length() > MAX_CONTAINING_LENGTH)) {
+			throw new IllegalArgumentException("containing has more than " + MAX_CONTAINING_LENGTH + " characters");
+		}
 
 		Map<String, Object> logged = new LinkedHashMap<>();
 		logged.put("author", criteria.authorUserId());
@@ -93,7 +122,7 @@ class MessageAuditServiceImpl implements MessageAuditService {
 		logged.put("thread", criteria.threadId());
 		logged.put("from", iso(criteria.from()));
 		logged.put("to", iso(criteria.to()));
-		logged.put("containing", criteria.containing());
+		logged.put("containing", containing);
 		putPage(logged, before, beforeId, pageSize);
 
 		return logged(Action.search,
@@ -171,23 +200,27 @@ class MessageAuditServiceImpl implements MessageAuditService {
 	 * transaction of its own; then returns the rows.
 	 *
 	 * <p>The log's persistence is not bound to the thread, so the read and the overlay run on the calling thread's
-	 * persistence, each with customer-wide document permission scopes because no role has privileges on the message
-	 * documents. Saving the row flushes it, so a row that cannot be written fails before anything is read.
+	 * persistence, with customer-wide document permission scopes because no role has privileges on the message
+	 * documents: the store elevates its own queries, and the overlay is elevated here, on its own, as scopes are reset to
+	 * the user's own when an elevation ends. Saving the row flushes it, so a row that cannot be written fails before
+	 * anything is read.
 	 *
 	 * @param action	What the auditor does.
 	 * @param threadId	The thread opened, or {@code null} for a search.
 	 * @param criteria	The criteria and page to log.
 	 * @param read	Reads the rows of the customer whose name it is given.
 	 * @return	The rows read, with the deletion overlay applied.
-	 * @throws RuntimeException	whatever the insert, the read or the commit throws; the log row is rolled back and no
-	 * 			row is returned.
+	 * @throws RuntimeException	whatever the insert, the read or the commit throws (as for an {@link Error}); the log row
+	 * 			is rolled back and no row is returned.
 	 */
+	@SuppressWarnings("java:S1854") // the saved log is not read again, but save()'s result is always taken (learnings.md)
 	private @Nonnull List<MessageRow> logged(@Nonnull Action action,
 												@Nullable String threadId,
 												@Nonnull Map<String, Object> criteria,
 												@Nonnull Function<String, List<MessageRow>> read) {
 		String customerName = auditor.getCustomer().getName();
 		AbstractHibernatePersistence p = null;
+		boolean committed = false;
 		try {
 			p = (AbstractHibernatePersistence) AbstractPersistence.newInstance();
 			SuperUser logUser = new SuperUser(auditor);
@@ -203,21 +236,20 @@ class MessageAuditServiceImpl implements MessageAuditService {
 			log.setThreadId(threadId);
 			log = p.save(log);
 
-			// Each in scopes of its own: the scopes are reset to the user's own when a call ends, so a store that
-			// elevates itself would otherwise leave the overlay's query in the auditor's scopes, which read nothing.
-			List<MessageRow> rows = elevated(q -> read.apply(customerName));
+			// the store elevates its own queries (MessageStore's contract); the overlay is elevated on its own
+			List<MessageRow> rows = read.apply(customerName);
 			List<MessageRow> result = elevated(q -> withDeletions(rows, customerName));
 
 			log.setResultCount(Integer.valueOf(result.size()));
-			p.save(log);
+			log = p.save(log);
 			p.commit(false);
+			committed = true;
 			return result;
 		}
-		catch (RuntimeException e) {
-			rollbackQuietly(p);
-			throw e;
-		}
 		finally {
+			if (! committed) {
+				rollbackQuietly(p);
+			}
 			closeQuietly(p);
 		}
 	}

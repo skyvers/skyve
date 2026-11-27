@@ -25,11 +25,13 @@ import org.skyve.metadata.customer.Customer;
 import org.skyve.metadata.model.document.Document;
 import org.skyve.metadata.module.query.MetaDataQueryColumn;
 import org.skyve.metadata.user.DocumentPermissionScope;
+import org.skyve.metadata.view.TextOutput.Sanitisation;
 import org.skyve.metadata.view.model.list.Filter;
 import org.skyve.metadata.view.model.list.ListModel;
 import org.skyve.metadata.view.model.list.Page;
 import org.skyve.persistence.AutoClosingIterable;
 import org.skyve.persistence.Persistence;
+import org.skyve.util.Util;
 
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
@@ -45,13 +47,15 @@ import modules.admin.domain.MessageAudit;
  * returns no rows and reads nothing, so opening the view logs nothing. The service pages by a row to start after, and
  * a grid by start and end row, so a fetch of rows {@code startRow} to {@code endRow} (exclusive) reads
  * {@code endRow + 1} rows from the start: the extra row tells the grid that there are more. A read returns at most
- * {@link MessageLimits#MAX_AUDIT_PAGE_SIZE} rows, so the grid shows at most that many; narrower criteria find the
- * rest.
+ * {@link MessageLimits#MAX_AUDIT_PAGE_SIZE} rows, so the grid shows at most that many messages. When a read reaches
+ * that cap the grid says so: a notice row ({@link #CAPPED_ROW_ID}) follows the last message, its text that of
+ * {@link #CAPPED_KEY}, as there may be more; narrower criteria find the rest.
  *
  * <p>Rows are newest first and cannot be sorted, filtered, edited, removed or exported. Each row is a
  * {@link DynamicBean} of {@code admin.MessageAudit} whose bizId is the message's; a deleted message keeps its text
- * and shows who deleted it and when. Every text column is escaped, with the default sanitising, so the message text,
- * author, thread name and the deleter's name show as typed and never as markup.
+ * and shows who deleted it and when. Every text column is escaped, so the message text, author, thread name and the
+ * deleter's name never show as markup. The message text is also sanitised with {@link #TEXT_SANITISATION}, the
+ * columns' default, which the plan keeps; the other columns take the default too.
  *
  * <p>When the grid shows the thread's name, the names are read once per fetch for the threads on the page: a
  * channel's title, a record thread's record, or the two people of a direct thread.
@@ -59,6 +63,19 @@ import modules.admin.domain.MessageAudit;
  * <p>Not thread-safe: an instance serves one request.
  */
 public abstract class MessageAuditModel extends ListModel<MessageAudit> {
+	/**
+	 * How the message text column is sanitised before it is escaped: the columns' default, {@code relaxed}, as the plan
+	 * says ("no {@code sanitise} override"). The one place to change it (an open question for Mike: {@code relaxed}
+	 * alters text that looks like markup, which {@code none} would show exactly as typed, still escaped).
+	 */
+	static final Sanitisation TEXT_SANITISATION = Sanitisation.relaxed;
+
+	/** The bizId of the notice row that follows the last message of a read that reached the cap. */
+	static final String CAPPED_ROW_ID = "capped";
+
+	/** The i18n key of the notice row's text; {@code {0}} is {@link MessageLimits#MAX_AUDIT_PAGE_SIZE}. */
+	static final String CAPPED_KEY = "admin.messageView.audit.capped";
+
 	private static final String CUSTOMER = "customer";
 	private static final String THREAD_IDS = "threadIds";
 	private static final String SELECT_THREADS = "select bean.bizId as bizId, bean.kind as kind, " +
@@ -120,6 +137,9 @@ public abstract class MessageAuditModel extends ListModel<MessageAudit> {
 			column.setSortable(false);
 			column.setFilterable(false);
 			column.setEditable(false);
+			if (MessageAudit.textPropertyName.equals(binding)) {
+				column.setSanitise(TEXT_SANITISATION);
+			}
 			columns.add(column);
 		}
 	}
@@ -189,7 +209,8 @@ public abstract class MessageAuditModel extends ListModel<MessageAudit> {
 	 * Reads rows {@code startRow} to {@code endRow} through the audit service, with their thread names.
 	 *
 	 * @return	The page: those rows, and as the total the number of rows read, which is one more than the page
-	 * 			reaches when there are more.
+	 * 			reaches when there are more; and, when the read reached the cap, the notice row after the last message,
+	 * 			counted in the total.
 	 * @throws org.skyve.domain.messages.SecurityException	when the user is not a message auditor.
 	 */
 	@Override
@@ -207,6 +228,7 @@ public abstract class MessageAuditModel extends ListModel<MessageAudit> {
 		}
 
 		int size = rows.size();
+		boolean capped = (limit == MessageLimits.MAX_AUDIT_PAGE_SIZE) && (size == limit);
 		int from = Math.min(startRow, size);
 		List<MessageRow> shown = rows.subList(from, Math.max(from, Math.min(endRow, size)));
 		Map<String, String> threadNames = getBindings().contains(MessageAudit.threadNamePropertyName) ?
@@ -216,10 +238,13 @@ public abstract class MessageAuditModel extends ListModel<MessageAudit> {
 		for (MessageRow row : shown) {
 			beans.add(toBean(row, threadNames.get(row.threadId())));
 		}
+		if (capped && (startRow <= size) && (endRow > size)) {
+			beans.add(cappedNotice());
+		}
 
 		Page result = new Page();
 		result.setRows(beans);
-		result.setTotalRows(size);
+		result.setTotalRows(capped ? (size + 1L) : size);
 		Map<String, Object> summary = new TreeMap<>();
 		summary.put(Bean.DOCUMENT_ID, UUID.randomUUID().toString());
 		result.setSummary(new DynamicBean(MessageAudit.MODULE_NAME, MessageAudit.DOCUMENT_NAME, summary));
@@ -259,6 +284,20 @@ public abstract class MessageAuditModel extends ListModel<MessageAudit> {
 	@Override
 	public void remove(@Nonnull String bizId) {
 		throw new UnsupportedOperationException("Messages cannot be removed by an auditor");
+	}
+
+	/**
+	 * Makes the notice row that says a read reached the cap, in the user's language.
+	 *
+	 * @return	A {@link DynamicBean} of {@code admin.MessageAudit} with {@link #CAPPED_ROW_ID} as its bizId and the
+	 * 			notice as its text.
+	 */
+	private static @Nonnull Bean cappedNotice() {
+		Map<String, Object> properties = new HashMap<>();
+		properties.put(Bean.DOCUMENT_ID, CAPPED_ROW_ID);
+		properties.put(PersistentBean.FLAG_COMMENT_NAME, null);
+		properties.put(MessageAudit.textPropertyName, Util.i18n(CAPPED_KEY, String.valueOf(MessageLimits.MAX_AUDIT_PAGE_SIZE)));
+		return new DynamicBean(MessageAudit.MODULE_NAME, MessageAudit.DOCUMENT_NAME, properties);
 	}
 
 	/**

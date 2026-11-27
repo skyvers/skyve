@@ -7,7 +7,6 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
-import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -16,6 +15,7 @@ import java.util.UUID;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.skyve.CORE;
 import org.skyve.domain.app.admin.MessageAuditLog.Action;
@@ -25,10 +25,10 @@ import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.user.RoleImpl;
 import org.skyve.impl.metadata.user.UserImpl;
 import org.skyve.impl.persistence.AbstractPersistence;
+import org.skyve.metadata.module.Module;
 import org.skyve.metadata.user.DocumentPermissionScope;
 import org.skyve.metadata.user.User;
 import org.skyve.persistence.DynamicPersistence;
-import org.skyve.metadata.module.Module;
 import org.skyve.persistence.Persistence;
 import org.skyve.util.DataBuilder;
 import org.skyve.util.JSON;
@@ -50,6 +50,18 @@ import util.AbstractH2TestTruncate;
 class MessageAuditServiceImplH2Test extends AbstractH2TestTruncate {
 	private static final String OTHER_CUSTOMER = "test2";
 	private static final String THREAD_ID = UUID.randomUUID().toString();
+
+	/**
+	 * Removes the other customer's deletions, which the harness's truncate (scoped to its own customer) leaves.
+	 */
+	@AfterEach
+	void removeTheOtherCustomersDeletions() {
+		Persistence p = CORE.getPersistence();
+		p.newSQL("delete from ADM_MessageDeletion where bizCustomer = '" + OTHER_CUSTOMER + "'").execute();
+		p.commit(false);
+		p.evictAllCached();
+		p.begin();
+	}
 
 	@Test
 	void aSecurityAdministratorIsRefusedBeforeAnythingIsReadOrLogged() {
@@ -208,6 +220,56 @@ class MessageAuditServiceImplH2Test extends AbstractH2TestTruncate {
 	}
 
 	@Test
+	void searchTextOfTheCriterionsLengthIsReadAndLoggedWhole() {
+		RecordingStore store = new RecordingStore();
+		String longest = "x".repeat(MessageAuditServiceImpl.MAX_CONTAINING_LENGTH);
+
+		service(user("MessageAuditor"), store).search(new MessageAuditService.Criteria(null, null, null, null, null, longest), null, null, 30);
+
+		assertEquals(1, store.calls.size());
+		assertEquals(longest, criteria(onlyLogRow()).get("containing"));
+	}
+
+	@Test
+	void searchTextLongerThanTheCriterionIsRefusedAndNothingIsReadOrLogged() {
+		RecordingStore store = new RecordingStore();
+		MessageAuditService audit = service(user("MessageAuditor"), store);
+		MessageAuditService.Criteria tooLong = new MessageAuditService.Criteria(null, null, null, null, null,
+																					"x".repeat(MessageAuditServiceImpl.MAX_CONTAINING_LENGTH + 1));
+
+		assertThrows(IllegalArgumentException.class, () -> audit.search(tooLong, null, null, 30));
+
+		assertEquals(List.of(), store.calls);
+		assertEquals(List.of(), logRows());
+	}
+
+	/**
+	 * An {@link Error} during the read rolls the log row back too, and the log's transaction is ended before its
+	 * persistence is closed. Uses the recording persistence of {@link DefaultCockpitH2Test}.
+	 */
+	@Test
+	void anErrorDuringTheReadLeavesNoLogRowAndNoOpenTransaction() {
+		RecordingStore store = new RecordingStore();
+		store.error = new StackOverflowError("test: the read overflows");
+		MessageAuditService audit = service(user("MessageAuditor"), store);
+		DefaultCockpitH2Test.RecordingPersistence.reset();
+		Class<? extends AbstractPersistence> originalClass = AbstractPersistence.IMPLEMENTATION_CLASS;
+		AbstractPersistence.IMPLEMENTATION_CLASS = DefaultCockpitH2Test.RecordingPersistence.class;
+		StackOverflowError thrown;
+		try {
+			thrown = assertThrows(StackOverflowError.class, () -> audit.openThread(THREAD_ID, null, null, 30));
+		}
+		finally {
+			AbstractPersistence.IMPLEMENTATION_CLASS = originalClass;
+		}
+
+		assertSame(store.error, thrown);
+		List<Boolean> activeAtClose = DefaultCockpitH2Test.RecordingPersistence.ACTIVE_AT_CLOSE;
+		assertEquals(List.of(Boolean.FALSE), activeAtClose, "the transaction was ended before the close");
+		assertEquals(List.of(), logRows());
+	}
+
+	@Test
 	void aBadPageIsRefusedAndNothingIsReadOrLogged() {
 		RecordingStore store = new RecordingStore();
 		MessageAuditService audit = service(user("MessageAuditor"), store);
@@ -231,10 +293,7 @@ class MessageAuditServiceImplH2Test extends AbstractH2TestTruncate {
 		Timestamp edited = new Timestamp(1_699_000_000_000L);
 		store.answer = List.of(row("m1", edited), row("m2", null), row("m3", null));
 
-		UserImpl auditor = user("MessageAuditor");
-
-		// as in a request: the thread's user is the auditor, who has no privilege on the message documents
-		List<MessageRow> rows = asUser(auditor, () -> service(auditor, store).openThread(THREAD_ID, null, null, 30));
+		List<MessageRow> rows = service(user("MessageAuditor"), store).openThread(THREAD_ID, null, null, 30);
 
 		assertEquals(3, rows.size());
 		MessageRow deleted = rows.get(0);
@@ -265,19 +324,22 @@ class MessageAuditServiceImplH2Test extends AbstractH2TestTruncate {
 	}
 
 	/**
-	 * The audit service for a user, reading through a store in place of the default one.
+	 * The audit service for a user, reading through a store in place of the default one, each call made as in a
+	 * request: with the user as the thread's user, who has no privilege on the message documents.
 	 */
 	private static MessageAuditService service(UserImpl auditor, MessageStore store) {
-		MessageAuditServiceImpl result = new MessageAuditServiceImpl(auditor);
-		try {
-			Field field = MessageAuditServiceImpl.class.getDeclaredField("store");
-			field.setAccessible(true);
-			field.set(result, store);
-		}
-		catch (ReflectiveOperationException e) {
-			throw new IllegalStateException(e);
-		}
-		return result;
+		MessageAuditServiceImpl result = new MessageAuditServiceImpl(auditor, store);
+		return new MessageAuditService() {
+			@Override
+			public List<MessageRow> search(Criteria criteria, Timestamp before, String beforeId, int limit) {
+				return asUser(auditor, () -> result.search(criteria, before, beforeId, limit));
+			}
+
+			@Override
+			public List<MessageRow> openThread(String threadId, Timestamp before, String beforeId, int limit) {
+				return asUser(auditor, () -> result.openThread(threadId, before, beforeId, limit));
+			}
+		};
 	}
 
 	/**
@@ -358,6 +420,7 @@ class MessageAuditServiceImplH2Test extends AbstractH2TestTruncate {
 		private final List<String> calls = new ArrayList<>();
 		private List<MessageRow> answer = List.of();
 		private RuntimeException failure;
+		private Error error;
 		private MessageAuditService.Criteria criteria;
 		private Integer committedLogRowsDuringTheRead;
 
@@ -386,6 +449,9 @@ class MessageAuditServiceImplH2Test extends AbstractH2TestTruncate {
 				committedLogRowsDuringTheRead = Integer.valueOf(logRows().size());
 				if (failure != null) {
 					throw failure;
+				}
+				if (error != null) {
+					throw error;
 				}
 				return new ArrayList<>(answer);
 			};
