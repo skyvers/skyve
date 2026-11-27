@@ -1,9 +1,12 @@
 package org.skyve.impl.cockpit;
 
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.quartz.DisallowConcurrentExecution;
@@ -55,6 +58,17 @@ import jakarta.annotation.Nullable;
  * reading its due reminders or pushing, ends that customer's run with a log line, and the job goes on to the next
  * customer; what was not done is done at the next run.
  *
+ * <p>Once every customer's reminders have fired and been purged, it runs the email digest of unread messages
+ * ({@link CockpitDigest}) of each customer whose run did not stop or fail, so that one customer's emails never delay
+ * another customer's reminders. A customer's digest runs when {@code cockpit.digestIntervalMinutes}, less
+ * {@link #DIGEST_GRACE} so that a run a few seconds early is not put off by a whole minute, have passed since it last
+ * ran on this node, or when it has not run since start-up. Each customer keeps its own time, so the first customer of
+ * a run does not use up the others' turn. The time is kept in memory rather than taken from the clock's minute, so
+ * that a run that Quartz missed does not skip a digest; a digest marks what it sends, so an extra run sends nothing
+ * twice. A digest tries to send at most {@value #MAX_DIGEST_RECIPIENTS_PER_RUN} emails, and the rest wait for the
+ * customer's next digest, so that a long run of emails cannot hold back the reminders of the next minute. A digest
+ * that fails is logged, and the job goes on to the next customer's digest.
+ *
  * <p>A reminder is never fired twice: each fires in a transaction of its own, only while it is still unfired and due,
  * and its owner is pushed after that commit returns. The job uses {@link DefaultCockpit}'s package-private
  * operations, not the {@link Cockpit} interface.
@@ -72,6 +86,25 @@ public class CockpitJob implements Job {
 	static final int MAX_FAILURES_IN_A_ROW = 3;
 
 	/**
+	 * The most emails one customer's digest tries to send in one run, whether or not each send works; the other
+	 * recipients wait for its next run.
+	 */
+	static final int MAX_DIGEST_RECIPIENTS_PER_RUN = 100;
+
+	/**
+	 * How much less than {@code cockpit.digestIntervalMinutes} may have passed when a customer's digest is due: the
+	 * job's runs are a minute apart, but each customer's digest starts some milliseconds later or earlier in its run.
+	 */
+	static final Duration DIGEST_GRACE = Duration.ofSeconds(30);
+
+	/**
+	 * When each customer's digest last ran on this node, by customer name; a customer with no entry has not run since
+	 * start-up, so its digest is due. Runs are never concurrent, but follow one another on Quartz's threads, so the map
+	 * is concurrent for its visibility between them.
+	 */
+	private static final Map<String, Instant> LAST_DIGEST_RUNS = new ConcurrentHashMap<>();
+
+	/**
 	 * The key, in the job's data, of the names of the customers with cockpit roles, as {@link #getCockpitCustomerNames()}
 	 * worked them out at startup: a {@code List<String>}.
 	 */
@@ -85,7 +118,7 @@ public class CockpitJob implements Job {
 
 	/**
 	 * Fires due reminders and purges old notifications and reminders in every customer that had cockpit roles at
-	 * startup.
+	 * startup, then runs the email digest of each of those customers whose run completed, where it is due.
 	 *
 	 * <p>When the job's data has no {@link #CUSTOMER_NAMES} (a job detail kept by a persistent job store from an older
 	 * build, or a job scheduled by hand), the customers are worked out from the metadata on each run, as before, and a
@@ -109,12 +142,25 @@ public class CockpitJob implements Job {
 			}
 			customerNames = getCockpitCustomerNames();
 		}
+		List<String> completed = new ArrayList<>(customerNames.size());
 		for (String customerName : customerNames) {
 			try {
-				execute(customerName);
+				if (remind(customerName)) {
+					completed.add(customerName);
+				}
 			}
 			catch (RuntimeException e) {
 				LOGGER.error("The cockpit job's run for customer {} failed and ends there; the job goes on to the next customer",
+								customerName, e);
+			}
+		}
+		// every customer's reminders first, so that one customer's emails never delay another's reminders
+		for (String customerName : completed) {
+			try {
+				digest(customerName);
+			}
+			catch (RuntimeException e) {
+				LOGGER.error("The cockpit job's email digest for customer {} failed and ends there; the job goes on to the next customer",
 								customerName, e);
 			}
 		}
@@ -127,27 +173,50 @@ public class CockpitJob implements Job {
 	 * back, so that an {@code Error} thrown part way through a reminder cannot have half its work committed.
 	 *
 	 * @param customerName	The customer.
+	 * @return	{@code false} when the customer's run stopped after too many reminders failed in a row, so that its
+	 * 			digest waits for a run that completes.
 	 */
-	private static void execute(@Nonnull String customerName) {
+	private static boolean remind(@Nonnull String customerName) {
 		AbstractPersistence persistence = AbstractPersistence.get();
 		try {
-			SuperUser user = new SuperUser();
-			user.setCustomerName(customerName);
-			user.setName(JOB_USER_NAME);
-			user.setId(JOB_USER_NAME);
-			persistence.setUser(user);
-			persistence.begin();
-
+			begin(persistence, customerName);
 			List<String> reminderIds = DefaultCockpit.getDueReminderIds(MAX_REMINDERS_PER_RUN);
 			commit(persistence);
 			if (fireAll(persistence, customerName, reminderIds)) {
 				purge(persistence, customerName);
+				return true;
 			}
+			return false;
 		}
 		finally {
-			persistence.setRollbackOnly();
-			persistence.commit(true);
+			end(persistence);
 		}
+	}
+
+	/**
+	 * Sets the customer's super user on the thread's persistence and begins a transaction.
+	 *
+	 * @param persistence	The thread's persistence.
+	 * @param customerName	The customer.
+	 */
+	private static void begin(@Nonnull AbstractPersistence persistence, @Nonnull String customerName) {
+		SuperUser user = new SuperUser();
+		user.setCustomerName(customerName);
+		user.setName(JOB_USER_NAME);
+		user.setId(JOB_USER_NAME);
+		persistence.setUser(user);
+		persistence.begin();
+	}
+
+	/**
+	 * Rolls back what the last transaction holds, which is nothing meant to be kept, and closes the thread's
+	 * persistence, removing it from the thread.
+	 *
+	 * @param persistence	The thread's persistence.
+	 */
+	private static void end(@Nonnull AbstractPersistence persistence) {
+		persistence.setRollbackOnly();
+		persistence.commit(true);
 	}
 
 	/**
@@ -289,14 +358,42 @@ public class CockpitJob implements Job {
 	}
 
 	/**
+	 * Runs the customer's email digest ({@link CockpitDigest#run(String, Instant)}) as the customer's super user, with
+	 * the thread's persistence, which is closed and removed from the thread at the end, when
+	 * {@code cockpit.digestIntervalMinutes} less {@link #DIGEST_GRACE} have passed since it last ran on this node, or it
+	 * has not run since start-up, and records that it ran. The time is recorded before the digest runs, so a digest
+	 * that fails is tried again after the interval rather than every minute.
+	 *
+	 * @param customerName	The customer.
+	 */
+	private static void digest(@Nonnull String customerName) {
+		Instant now = Instant.now();
+		Instant lastRun = LAST_DIGEST_RUNS.get(customerName);
+		if ((lastRun != null) &&
+				now.isBefore(lastRun.plus(Duration.ofMinutes(UtilImpl.COCKPIT_DIGEST_INTERVAL_MINUTES)).minus(DIGEST_GRACE))) {
+			return;
+		}
+		LAST_DIGEST_RUNS.put(customerName, now);
+		AbstractPersistence persistence = AbstractPersistence.get();
+		try {
+			begin(persistence, customerName);
+			CockpitDigest.run(customerName, now);
+		}
+		finally {
+			end(persistence);
+		}
+	}
+
+	/**
 	 * Commits the transaction, forgets the beans it loaded and begins the next, refusing one that is rollback-only:
-	 * Skyve's commit would roll it back and return as if it had committed.
+	 * Skyve's commit would roll it back and return as if it had committed. Package-private, for the digest's
+	 * transaction per recipient ({@link CockpitDigest}).
 	 *
 	 * @param persistence	The thread's persistence.
 	 * @throws IllegalStateException	when the transaction is rollback-only, which is then still to be abandoned.
 	 */
 	@SuppressWarnings("resource") // the persistence owns its entity manager
-	private static void commit(@Nonnull AbstractPersistence persistence) {
+	static void commit(@Nonnull AbstractPersistence persistence) {
 		if (persistence.getEntityManager().getTransaction().getRollbackOnly()) {
 			throw new IllegalStateException("The transaction is rollback-only");
 		}
@@ -308,10 +405,11 @@ public class CockpitJob implements Job {
 	/**
 	 * Ends a failed transaction, whatever its state (rolling back an active or rollback-only transaction alike),
 	 * forgets the beans it loaded, so the next transaction cannot flush their changes, and begins the next.
+	 * Package-private, for the digest's transaction per recipient ({@link CockpitDigest}).
 	 *
 	 * @param persistence	The thread's persistence.
 	 */
-	private static void abandon(@Nonnull AbstractPersistence persistence) {
+	static void abandon(@Nonnull AbstractPersistence persistence) {
 		persistence.setRollbackOnly();
 		persistence.commit(false);
 		persistence.evictAllCached();
