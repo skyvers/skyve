@@ -341,6 +341,27 @@ class CockpitInboxServletH2Test extends AbstractCockpitServletH2Test {
 		assertEquals(new InboxPage(0, 21), timesheets.lastPage, "the offset defaults to 0 and the limit to 20");
 	}
 
+	/**
+	 * The checks come in the panel's stand-in's order: the provider, the offset and the limit, each 400, and only then
+	 * an unknown provider's 404, so a request with several faults gets the first one's answer.
+	 */
+	@Test
+	void theProviderIsCheckedFirstAndTheNotFoundLast() throws Exception {
+		register(provider("Timesheets", u -> 1, (u, page) -> items(0, 1)));
+
+		for (String query : new String[] {"provider=%20&offset=x",
+											"provider=&offset=-1&limit=0",
+											"provider=Nothing&offset=x",
+											"provider=Nothing&limit=0"}) {
+			Answer answer = new Request("GET", "/inbox/items?" + query).as(alice).send();
+			assertEquals(400, answer.status, query);
+			assertEquals(BAD_PAGE, answer.body, query);
+		}
+		Answer unknown = new Request("GET", "/inbox/items?provider=Nothing&offset=0&limit=20").as(alice).send();
+		assertEquals(404, unknown.status);
+		assertEquals(NO_SUCH_INBOX, unknown.body);
+	}
+
 	@Test
 	void moreStopsWhereTheNextPageWouldStartPastTheLargestOffset() throws Exception {
 		register(provider("Endless", u -> 1_000_000, (u, page) -> items(page.offset(), page.offset() + page.limit())));
