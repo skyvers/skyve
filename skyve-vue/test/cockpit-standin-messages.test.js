@@ -207,7 +207,7 @@ describe('messages', () => {
         const channel = titled('Release planning');
         const inChannel = (await post('messages', { thread: channel.id, text: 'Hi', mentions: ['u3', 'u3', 'u6', 'nobody'] })).json;
         expect(inChannel.message.mentions).toEqual([{ id: 'u3', name: 'Tom Chen' }]);
-        expect(inChannel.dropped).toEqual([{ id: 'u6', name: 'Sam Taylor', reason: 'not_member' }, { id: 'nobody', name: 'nobody', reason: 'ineligible' }]);
+        expect(inChannel.dropped).toEqual([{ id: 'u6', name: 'Sam Taylor', reason: 'not_member' }, { id: 'nobody', name: null, reason: 'ineligible' }]);
         const inRecord = (await post('messages', { thread: record('ts1').id, text: 'Hi', mentions: ['u6', 'u7'] })).json;
         expect(inRecord.dropped.map((d) => d.reason)).toEqual(['cannot_read']);
         expect(mine(record('ts1'))).toBeDefined();
@@ -231,7 +231,7 @@ describe('messages', () => {
         expectError(await post('messages', { thread: 'nope', text: 'Hi' }), 404, 'That conversation was not found.');
     });
 
-    it('edits and deletes only the author\'s own, inside the window; a delete takes it off the counters of those who had not read it', async () => {
+    it('edits only the author\'s own inside the window, and deletes it at any time; a delete takes it off the counters of those who had not read it', async () => {
         const channel = titled('Release planning');
         const own = standIn.server.messages.find((m) => m.text === 'I will look this afternoon.');
         const result = await post(`messages/${own.id}/edit`, { text: 'Tomorrow, then.' });
@@ -241,7 +241,13 @@ describe('messages', () => {
         const others = standIn.server.messages.find((m) => m.author.id === 'u2');
         expectError(await post(`messages/${others.id}/edit`, { text: 'Mine now' }), 403, 'Only the author can change a message.');
         const old = written(channel, 16);
-        expectError(await post(`messages/${old.id}/delete`), 409, 'A message can be changed for 15 minutes only.');
+        expectError(await post(`messages/${old.id}/edit`, { text: 'Too late' }), 409, 'A message can be changed for 15 minutes only.');
+        expectError(await post(`messages/${others.id}/delete`), 403, 'Only the author can change a message.');
+        // after the window a delete is not refused (decision 8): the message stays, and reads as deleted
+        expect((await post(`messages/${old.id}/delete`)).json).toEqual({});
+        const shown = (await get(`threads/${channel.id}/messages?limit=100`)).json.items.find((m) => m.id === old.id);
+        expect(shown).toMatchObject({ deleted: true, text: null, editableUntil: null });
+        expectError(await post(`messages/${old.id}/delete`), 404, 'That message was not found.');
         expectError(await post('messages/nope/delete'), 404, 'That message was not found.');
         const tom = standIn.server.members.find((m) => (m.threadId === channel.id) && (m.userId === 'u3'));
         Object.assign(tom, { unread: 2, lastRead: own.created - 1000 });
@@ -272,8 +278,10 @@ describe('a thread\'s settings and members', () => {
         expectError(await post(`threads/${titled('Long thread').id}/join`), 400, 'The request is not valid.');
     });
 
-    it('lets a member leave, but not a channel\'s owner', async () => {
+    it('lets a member leave, but not a channel\'s owner, and no one a direct thread', async () => {
         expectError(await post(`threads/${titled('Release planning').id}/leave`), 409, 'Hand the channel to someone else before you leave it.');
+        expectError(await post(`threads/${direct().id}/leave`), 400, 'The request is not valid.');
+        expect(mine(direct())).toBeDefined();
         const long = titled('Long thread');
         expect((await post(`threads/${long.id}/leave`)).status).toBe(200);
         expect(mine(long)).toBeUndefined();
@@ -302,7 +310,10 @@ describe('the directory and the preferences', () => {
         expect(all.map((u) => u.name)).toEqual([...all.map((u) => u.name)].sort((a, b) => a.localeCompare(b)));
         expect(Object.keys(all[0]).sort()).toEqual(['canMention', 'id', 'name', 'reason']);
         expect((await get('users?q=mike')).json.items).toEqual([]);
+        // a blank q answers no one
         expect((await get('users?q=')).json.items).toEqual([]);
+        expect((await get('users?q=%20%20')).json.items).toEqual([]);
+        expect((await get('users')).json.items).toEqual([]);
         expect((await get('users?q=tom.')).json.items.map((u) => u.name)).toEqual(['Tom Chen']);
         const inChannel = (await get(`users?q=s&thread=${titled('Release planning').id}`)).json.items;
         expect(inChannel.find((u) => u.name === 'Priya Shah')).toEqual({ id: 'u2', name: 'Priya Shah', canMention: true, reason: null });

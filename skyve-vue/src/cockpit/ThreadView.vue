@@ -3,8 +3,8 @@
  * An open thread (plan decision 50): a header with back, the name, the member count and a menu (mute, notify me of
  * every message, members, leave; follow for a record thread the user has not joined); the messages, newest at the
  * bottom, older ones fetched on scrolling up with the scroll position kept, a separator when the local day changes,
- * one author's messages within 5 minutes grouped, edit and delete only while the message's window is open, "Message
- * deleted" in place of removed text, and a "new messages" line where the user had read up to; then the composer.
+ * one author's messages within 5 minutes grouped, edit only while the message's window is open and delete on the user's
+ * own messages at any time (decision 8), "Message deleted" in place of removed text, and a "new messages" line where the user had read up to; then the composer.
  * The members view lists the members, and lets a channel's owner add, remove and hand over. Escape in the menu and in
  * an edit box closes only that.
  */
@@ -109,9 +109,14 @@ const rows = computed(() => {
 	return result;
 });
 
-/** Whether a message can still be edited or deleted: its window (editableUntil) is open. */
+/** Whether a message can still be edited: its window (editableUntil) is open. */
 function editable(message) {
 	return Boolean(message.editableUntil) && (Date.parse(message.editableUntil) > now.value);
+}
+
+/** Whether a message can be deleted: the user's own, not deleted already, at any time (decision 8). */
+function deletable(message) {
+	return !message.deleted && Boolean(state.user?.id) && (message.author?.id === state.user.id);
 }
 
 /** The lines that say which mentions of a post were dropped, and why: {key, text}, keyed by the person dropped. */
@@ -119,7 +124,8 @@ function dropped(message) {
 	const keys = { not_member: 'notMember', cannot_read: 'cannotRead', direct: 'direct', limit: 'limit', ineligible: 'ineligible' };
 	return (open.value.notices[message.id] ?? []).map((drop) => ({
 		key: drop.id,
-		text: t(`cockpit.messages.dropped.${keys[drop.reason] ?? 'ineligible'}`, drop.name)
+		// the server names only people the user may choose
+		text: t(`cockpit.messages.dropped.${keys[drop.reason] ?? 'ineligible'}`, drop.name ?? t('cockpit.messages.someone'))
 	}));
 }
 
@@ -352,7 +358,7 @@ const owner = computed(() => (thread.value?.kind === 'channel') && thread.value.
 						{{ t('cockpit.messages.follow') }}
 					</button>
 					<button type="button" class="skyve-cockpit-menu-item" role="menuitem" @click="members">{{ t('cockpit.messages.members') }}</button>
-					<button v-if="thread.member && !owner" type="button" class="skyve-cockpit-menu-item" role="menuitem" @click="choose(leave)">
+					<button v-if="thread.member && !owner && (thread.kind !== 'direct')" type="button" class="skyve-cockpit-menu-item" role="menuitem" @click="choose(leave)">
 						{{ t('cockpit.messages.leave') }}
 					</button>
 				</div>
@@ -424,8 +430,9 @@ const owner = computed(() => (thread.value?.kind === 'channel') && thread.value.
 							<a v-if="row.message.about" class="skyve-cockpit-record skyve-cockpit-about" :href="recordUrl(row.message.about)" @click="openAbout($event, row.message.about)">{{ row.message.about.bizKey || t('cockpit.record') }}</a>
 							<span v-if="row.message.edited" class="skyve-cockpit-row-detail">{{ t('cockpit.messages.edited') }}</span>
 						</template>
-						<div v-if="editable(row.message) && (editing?.id !== row.message.id)" class="skyve-cockpit-message-actions">
+						<div v-if="(editable(row.message) || deletable(row.message)) && (editing?.id !== row.message.id)" class="skyve-cockpit-message-actions">
 							<button
+								v-if="editable(row.message)"
 								:id="`skyve-cockpit-edit-button-${row.message.id}`"
 								type="button"
 								class="skyve-cockpit-icon-button"
@@ -436,6 +443,7 @@ const owner = computed(() => (thread.value?.kind === 'channel') && thread.value.
 								<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z" /><path d="M13 7l4 4" /></svg>
 							</button>
 							<button
+								v-if="deletable(row.message)"
 								type="button"
 								class="skyve-cockpit-icon-button"
 								:aria-label="t('cockpit.messages.delete')"

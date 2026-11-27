@@ -215,13 +215,26 @@ describe('an open thread', () => {
         await vi.waitFor(() => expect(state.counts.messages).toBe(6));
     });
 
-    it('offers edit and delete only on the user\'s own messages still in their window', async () => {
+    it('offers Edit on the user\'s own messages still in their window, and Delete on their own at any time', async () => {
         await start();
         await messagesTab();
         await open('Release planning');
-        const editable = $$('.skyve-cockpit-message').filter((m) => m.querySelector('[aria-label="Edit message"]'));
-        expect(editable).toHaveLength(1);
-        expect(editable[0].textContent).toContain('I will look this afternoon.');
+        const withButton = (label) => $$('.skyve-cockpit-message').filter((m) => m.querySelector(`[aria-label="${label}"]`))
+            .map((m) => m.querySelector('.skyve-cockpit-message-text')?.textContent);
+        expect(withButton('Edit message')).toEqual(['I will look this afternoon.']);
+        expect(withButton('Delete message')).toEqual(['Shall we ship on Friday?', 'I will look this afternoon.']);
+    });
+
+    it('deletes the user\'s own message after its window, which then reads "Message deleted" (decision 8)', async () => {
+        await start();
+        await messagesTab();
+        await open('Release planning');
+        const old = $$('.skyve-cockpit-message').find((m) => m.textContent.includes('Shall we ship on Friday?'));
+        old.querySelector('[aria-label="Delete message"]').click();
+        await vi.waitFor(() => expect($('[role="log"]').textContent).not.toContain('Shall we ship on Friday?'));
+        expect($$('.skyve-cockpit-deleted')).toHaveLength(2);
+        expect(standIn.server.messages.find((m) => m.text === 'Shall we ship on Friday?').deleted).toBe(true);
+        expect(state.error).toBeNull();
     });
 
     it('shows a message pushed for it, and marks it read, while it is on screen', async () => {
@@ -418,6 +431,20 @@ describe('the composer', () => {
         await vi.waitFor(() => expect($('.skyve-cockpit-dropped')?.textContent).toBe('Tom Chen is not a member of this channel and was not notified.'));
     });
 
+    it('says "Someone" for a dropped mention the server does not name (a person the user may no longer choose)', async () => {
+        await start();
+        await messagesTab();
+        await open('Release planning');
+        type(composer(), '@to');
+        await vi.waitFor(() => expect($$('datalist option').map((o) => o.textContent)).toEqual(['Tom Chen']));
+        key(composer(), 'Enter');
+        await vi.waitFor(() => expect(composer().value).toBe('@Tom Chen '));
+        // Tom leaves the directory (made inactive, say) before the post arrives
+        standIn.server.users = standIn.server.users.filter((u) => u.id !== 'u3');
+        key(composer(), 'Enter');
+        await vi.waitFor(() => expect($('.skyve-cockpit-dropped')?.textContent).toBe('Someone cannot be notified.'));
+    });
+
     it('@this puts the record\'s bizKey in and links the post to it, and on an unsaved record warns and inserts nothing', async () => {
         await start();
         await messagesTab();
@@ -517,6 +544,14 @@ describe('the thread\'s menu', () => {
         $$('.skyve-cockpit-member')[1].querySelector('.skyve-cockpit-text-button').click();
         await vi.waitFor(() => expect(threadTitled('Release planning').ownerUserId).toBe('u2'));
         await vi.waitFor(() => expect($$('.skyve-cockpit-member .skyve-cockpit-text-button')).toHaveLength(0));
+    });
+
+    it('offers no Leave on a direct thread', async () => {
+        await start();
+        await messagesTab();
+        await open('Priya Shah');
+        $('[aria-label="Conversation options"]').click();
+        await vi.waitFor(() => expect($$('[role="menu"] button').map((b) => b.textContent.trim())).toEqual(['Mute', 'Members']));
     });
 
     it('lets a channel\'s owner add someone who is not a member yet, from the directory', async () => {

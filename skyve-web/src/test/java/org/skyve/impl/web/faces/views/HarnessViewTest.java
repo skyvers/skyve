@@ -207,7 +207,7 @@ class HarnessViewTest {
 
 		assertTrue(mount.startsWith("{strings:{'cockpit.title':'cockpit.title','cockpit.close':'cockpit.close',"), mount);
 		assertTrue(mount.contains(",'cockpit.remindAgain.past':'cockpit.remindAgain.past','cockpit.messages.threads':"), mount);
-		assertTrue(mount.contains(",'cockpit.messages.cannotMention':'cockpit.messages.cannotMention'},user:{"), mount);
+		assertTrue(mount.contains(",'cockpit.messages.someone':'cockpit.messages.someone'},user:{"), mount);
 		assertTrue(mount.endsWith("user:{id:'" + OWASP.escapeJsString("user'1") + "',name:'"
 									+ OWASP.escapeJsString("O'Brien </script><script>alert(1)</script>") + "'}}"), mount);
 		assertFalse(mount.contains("</script>"), mount);

@@ -367,19 +367,33 @@ describe('editing and deleting', () => {
         await vi.waitFor(() => expect(paths()).toContain('GET threads/t1/messages?limit=30'));
     });
 
-    it('takes a deleted message away here once the server has, and keeps it when the server refuses', async () => {
+    it('takes a message deleted inside its window away here once the server has, and keeps it when the server refuses', async () => {
         serve({
-            'POST messages/m1/delete': [answer(409, { error: 'A message can be changed for 15 minutes only.' }, 'token'), ok({})],
+            'POST messages/m1/delete': [answer(404, { error: 'That message was not found.' }, 'token'), ok({})],
             'GET threads/t1': ok(thread('t1')),
             'GET threads/t1/messages?limit=30': ok(page([]))
         });
         state.thread = { id: 't1' };
-        messages.messages.open = { ...messages.messages.open, items: [message('m1', 10)], loaded: true };
+        const inWindow = message('m1', 1, { editableUntil: new Date(Date.now() + 600000).toISOString() });
+        messages.messages.open = { ...messages.messages.open, items: [inWindow], loaded: true };
         expect(await messages.deleteMessage(messages.messages.open.items[0])).toBe(false);
         expect(ids()).toEqual(['m1']);
-        expect(state.error).toBe('A message can be changed for 15 minutes only.');
+        expect(state.error).toBe('That message was not found.');
         expect(await messages.deleteMessage(messages.messages.open.items[0])).toBe(true);
         expect(ids()).toEqual([]);
+    });
+
+    it('shows a message deleted after its window as deleted here, without its text (decision 8)', async () => {
+        serve({
+            'POST messages/m1/delete': ok({}),
+            'GET threads/t1': ok(thread('t1')),
+            'GET threads/t1/messages?limit=30': ok(page([message('m1', 60, { deleted: true, text: null })]))
+        });
+        state.thread = { id: 't1' };
+        messages.messages.open = { ...messages.messages.open, items: [message('m1', 60)], loaded: true };
+        expect(await messages.deleteMessage(messages.messages.open.items[0])).toBe(true);
+        expect(ids()).toEqual(['m1']);
+        expect(messages.messages.open.items[0]).toMatchObject({ deleted: true, text: null, editableUntil: null });
     });
 });
 

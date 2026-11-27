@@ -77,7 +77,8 @@ public abstract class HarnessView extends LocalisableView {
 		"cockpit.messages.dropped.notMember", "cockpit.messages.dropped.cannotRead", "cockpit.messages.dropped.direct",
 		"cockpit.messages.dropped.limit", "cockpit.messages.dropped.ineligible", "cockpit.messages.composer",
 		"cockpit.messages.send", "cockpit.messages.mentions", "cockpit.messages.thisMention",
-		"cockpit.messages.thisUnsaved", "cockpit.messages.left", "cockpit.messages.over", "cockpit.messages.cannotMention"
+		"cockpit.messages.thisUnsaved", "cockpit.messages.left", "cockpit.messages.over", "cockpit.messages.cannotMention",
+		"cockpit.messages.someone"
 	};
 
 	private String logoRelativeFileNameUrl;
