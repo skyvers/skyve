@@ -6,6 +6,7 @@ import java.util.List;
 import org.skyve.domain.types.OptimisticLock;
 import org.skyve.domain.types.Timestamp;
 import org.skyve.metadata.user.User;
+import org.skyve.util.OWASP;
 import org.skyve.util.Util;
 
 import jakarta.annotation.Nonnull;
@@ -45,7 +46,8 @@ public class OptimisticLockException extends DomainException implements MessageE
 	private List<Message> messages = null;
 	
 	/**
-	 * Creates a new OptimisticLockException instance.
+	 * Creates a new OptimisticLockException instance. Its message for the user has the other user's name HTML-escaped,
+	 * as data shown in markup.
 	 * @param user the user
 	 * @param operationType the operationType
 	 * @param persistentLock the persistentLock
@@ -65,11 +67,11 @@ public class OptimisticLockException extends DomainException implements MessageE
 		}
 
 		if (operationType == OperationType.update) {
-			String message = Util.nullSafeI18n(UPDATE_MESSAGE_KEY, persistentLock.getUsername(), timeStampDisplay);
+			String message = Util.nullSafeI18n(UPDATE_MESSAGE_KEY, OWASP.escapeHtml(persistentLock.getUsername()), timeStampDisplay);
 			messages = Collections.singletonList(new Message(message));
 		}
 		else if (operationType == OperationType.delete) {
-			String message = Util.nullSafeI18n(DELETE_MESSAGE_KEY, persistentLock.getUsername(), timeStampDisplay);
+			String message = Util.nullSafeI18n(DELETE_MESSAGE_KEY, OWASP.escapeHtml(persistentLock.getUsername()), timeStampDisplay);
 			messages = Collections.singletonList(new Message(message));
 		}
 	}

@@ -181,6 +181,19 @@ class DialogsFixtureSmartClientH2Test extends AbstractSkyveTest {
 		assertEquals(0, count());
 	}
 
+	/** A question's message is markup, so the text the user typed in it is escaped; the fallback is its plain text. */
+	@Test
+	void aRerenderQuestionEscapesTheTypedText() throws Exception {
+		SmartClient client = new SmartClient(u);
+		client.fetchNew();
+		client.set(DialogsFixture.textPropertyName, "<b>x</b>");
+
+		JsonNode asked = client.update(null, DialogsFixture.textPropertyName, null);
+		assertEquals("You changed the text to &lt;b&gt;x&lt;/b&gt;. Carry on?", asked.get("question").get("message").asText());
+		assertEquals("This action needs a confirmation that this app cannot show: You changed the text to <b>x</b>. Carry on?",
+						asked.get("data").asText());
+	}
+
 	@Test
 	void aRerenderAsksWithTheNewValueAndAStaleAnswerIsAskedAgain() throws Exception {
 		SmartClient client = new SmartClient(u);

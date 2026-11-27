@@ -11,6 +11,7 @@ import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Assertions;
+import org.skyve.domain.messages.ValidationException;
 import org.skyve.impl.sail.mock.MockWebContext;
 import org.skyve.metadata.controller.ImplicitActionName;
 import org.skyve.metadata.model.document.Bizlet.DomainValue;
@@ -142,5 +143,25 @@ class ImportExportColumnBizletH2Test extends AbstractH2Test {
 
 		ImportExportColumn result = bizlet.preExecute(ImplicitActionName.OK, columnBean, parentBean, webContext);
 		assertNotNull(result);
+	}
+
+	/** The messages are markup, so the binding or expression the administrator typed is escaped in them. */
+	@Test
+	void anInvalidBindingOrExpressionIsEscapedInItsMessage() {
+		parentBean.setMode(ImportExport.Mode.importData);
+		columnBean.setBindingName("<b>nope</b>");
+		String binding = Assertions.assertThrows(ValidationException.class,
+													() -> bizlet.preExecute(ImplicitActionName.OK, columnBean, parentBean, webContext))
+									.getMessages().get(0).getText();
+
+		parentBean.setMode(ImportExport.Mode.exportData);
+		columnBean.setBindingName(modules.admin.ImportExport.ImportExportUtil.EXPRESSION);
+		columnBean.setBindingExpression("<b>{nope</b>");
+		String expression = Assertions.assertThrows(ValidationException.class,
+													() -> bizlet.preExecute(ImplicitActionName.OK, columnBean, parentBean, webContext))
+									.getMessages().get(0).getText();
+
+		Assertions.assertEquals("The binding '&lt;b&gt;nope&lt;/b&gt;' is invalid or can't be processed", binding);
+		Assertions.assertEquals("The expression '&lt;b&gt;{nope&lt;/b&gt;' is invalid or can't be processed", expression);
 	}
 }

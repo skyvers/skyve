@@ -7,6 +7,7 @@ import java.util.TreeMap;
 
 import org.skyve.domain.messages.MessageSeverity;
 import org.skyve.impl.web.ViewWebContext;
+import org.skyve.util.OWASP;
 import org.skyve.util.Util;
 
 import jakarta.annotation.Nonnull;
@@ -40,10 +41,11 @@ public final class SmartClientWebContext extends ViewWebContext {
 	}
 	
 	/**
-	 * Adds a growl message for deferred SmartClient rendering.
+	 * Adds a growl message for deferred SmartClient rendering, as its sanitised markup (see
+	 * {@link OWASP#sanitiseMessage(String)}).
 	 *
 	 * @param severity message severity
-	 * @param message localized message text
+	 * @param message the message text or i18n key
 	 */
 	@Override
 	public void growl(@Nonnull MessageSeverity severity, @Nonnull String message) {
@@ -52,15 +54,16 @@ public final class SmartClientWebContext extends ViewWebContext {
 		}
 		Map<String, String> item = new TreeMap<>();
 		item.put("severity", severity.toString());
-		item.put("summary", Util.nullSafeI18n(message));
+		item.put("summary", OWASP.sanitiseMessage(Util.nullSafeI18n(message)));
 		growls.add(item);
 	}
 	
 	/**
-	 * Adds a standard message for deferred SmartClient rendering.
+	 * Adds a standard message for deferred SmartClient rendering, as its sanitised markup (see
+	 * {@link OWASP#sanitiseMessage(String)}).
 	 *
 	 * @param severity message severity
-	 * @param message localized message text
+	 * @param message the message text or i18n key
 	 */
 	@Override
 	public void message(@Nonnull MessageSeverity severity, @Nonnull String message) {
@@ -69,7 +72,7 @@ public final class SmartClientWebContext extends ViewWebContext {
 		}
 		Map<String, String> item = new TreeMap<>();
 		item.put("severity", severity.toString());
-		item.put("summary", Util.nullSafeI18n(message));
+		item.put("summary", OWASP.sanitiseMessage(Util.nullSafeI18n(message)));
 		messages.add(item);
 	}
 	

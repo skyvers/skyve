@@ -95,8 +95,9 @@ public final class DialogsProtocol {
 	 * <p>The object holds the question's {@code id}, {@code title} and {@code message}, and its
 	 * {@code buttons} in order, each with its {@code code}, its {@code label}, whether it {@code aborts}
 	 * and whether it is the {@code default}. Labels are translated with the {@code ui.dialog.*} keys for
-	 * the current user's locale. Strings are escaped for JSON only; the title and message are plain text,
-	 * and the client must escape them for its display.
+	 * the current user's locale. Strings are escaped for JSON only. The title is plain text, which the client
+	 * must escape for its display; the message is markup, sanitised here with {@link OWASP#sanitiseMessage(String)},
+	 * which the client shows as markup, as it shows error messages.
 	 *
 	 * @param question	The question thrown by {@link org.skyve.dialog.Dialogs#ask(Question)}.
 	 * @return	The JSON object text.
@@ -107,7 +108,7 @@ public final class DialogsProtocol {
 		StringBuilder result = new StringBuilder(256);
 		result.append("{\"id\":\"").append(OWASP.escapeJsonString(question.getId()));
 		result.append("\",\"title\":\"").append(OWASP.escapeJsonString(q.getTitle()));
-		result.append("\",\"message\":\"").append(OWASP.escapeJsonString(q.getMessage()));
+		result.append("\",\"message\":\"").append(OWASP.escapeJsonString(OWASP.sanitiseMessage(q.getMessage())));
 		result.append("\",\"buttons\":[");
 		List<Button> buttons = q.getButtons();
 		for (int i = 0, l = buttons.size(); i < l; i++) {

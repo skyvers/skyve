@@ -5,6 +5,7 @@ import org.skyve.domain.messages.DomainException;
 import org.skyve.domain.messages.MessageSeverity;
 import org.skyve.metadata.controller.ServerSideAction;
 import org.skyve.metadata.controller.ServerSideActionResult;
+import org.skyve.util.OWASP;
 import org.skyve.web.WebContext;
 
 import modules.admin.User.UserExtension;
@@ -35,7 +36,8 @@ public class ResendActivation implements ServerSideAction<UserExtension> {
 			bean.sendUserRegistrationEmail();
 
 			if (webContext != null) {
-				webContext.growl(MessageSeverity.info, "Activation email sent to " + bean.getContact().getEmail1() + ".");
+				// the email is the user's data, escaped in the growl's markup
+				webContext.growl(MessageSeverity.info, "Activation email sent to " + OWASP.escapeHtml(bean.getContact().getEmail1()) + ".");
 			}
 		}
 

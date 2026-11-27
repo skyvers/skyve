@@ -44,6 +44,7 @@ import org.skyve.metadata.module.Module;
 import org.skyve.metadata.user.User;
 import org.skyve.util.BeanValidator;
 import org.skyve.util.BeanVisitor;
+import org.skyve.util.OWASP;
 import org.skyve.util.Util;
 import org.skyve.util.logging.Category;
 import org.slf4j.Logger;
@@ -307,7 +308,7 @@ public class ValidationUtil {
 			catch (@SuppressWarnings("unused") Exception e1) {
 				e.getMessages().add(new Message(binding, 
 													Util.nullSafeI18n(BeanValidator.VALIDATION_FORMAT_KEY,
-																		localisedDisplayName, value.toString(),
+																		localisedDisplayName, OWASP.escapeHtml(value.toString()),
 																		format.getMask())));
 			}
 		}

@@ -12,6 +12,7 @@ import org.skyve.metadata.repository.Repository;
 import org.skyve.metadata.sail.execution.Executor;
 import org.skyve.metadata.sail.language.Automation;
 import org.skyve.metadata.user.User;
+import org.skyve.util.OWASP;
 import org.skyve.web.WebContext;
 
 import jakarta.annotation.Nonnull;
@@ -132,7 +133,7 @@ public class ExecuteSAIL implements ServerSideAction<ControlPanelExtension> {
 			catch (Exception e) {
 				LOGGER.error(e.getMessage(), e);
 				throw new ValidationException(new Message(ControlPanel.sailComponentBuilderPropertyName,
-															"Cannot create component builder: " + e.getMessage()));
+															"Cannot create component builder: " + OWASP.escapeHtml(e.getMessage())));
 			}
 			Object layoutBuilder = null;
 			try {
@@ -141,7 +142,7 @@ public class ExecuteSAIL implements ServerSideAction<ControlPanelExtension> {
 			catch (Exception e) {
 				LOGGER.error(e.getMessage(), e);
 				throw new ValidationException(new Message(ControlPanel.sailLayoutBuilderPropertyName,
-															"Cannot create layout builder: " + e.getMessage()));
+															"Cannot create layout builder: " + OWASP.escapeHtml(e.getMessage())));
 			}
 
 			AbstractPersistence p = (AbstractPersistence) CORE.getPersistence();
@@ -153,7 +154,7 @@ public class ExecuteSAIL implements ServerSideAction<ControlPanelExtension> {
 				@SuppressWarnings("null")
 				User u = r.retrieveUser(user.getBizCustomer() + '/' + user.getUserName());
 				if (u == null) {
-					throw new ValidationException("Cannot find the selected user " + user.getBizCustomer() + '/' + user.getUserName());
+					throw new ValidationException("Cannot find the selected user " + OWASP.escapeHtml(user.getBizCustomer() + '/' + user.getUserName()));
 				}
 				p.setUser(u);
 

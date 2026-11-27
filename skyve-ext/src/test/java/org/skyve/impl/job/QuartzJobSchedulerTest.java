@@ -583,12 +583,15 @@ class QuartzJobSchedulerTest {
 	@Test
 	void scheduleReportConvertsDuplicateTriggerToValidationException() throws Exception {
 		doThrow(new ObjectAlreadyExistsException("duplicate")).when(scheduler).scheduleJob(any(JobDetail.class), any(Trigger.class));
-		JobDetail detail = reportDetail("report-id", "customer", "Report Sales");
+		// the report's name, in the job's description, is an administrator's, shown escaped in the message's markup
+		JobDetail detail = reportDetail("report-id", "customer", "Report <b>Sales</b>");
 		User currentUser = user("customer");
 		Trigger trigger = reportTrigger(detail, "report-id", "customer");
 
-		assertThrows(ValidationException.class,
-				() -> invokeScheduleReport(detail, currentUser, trigger));
+		ValidationException e = assertThrows(ValidationException.class,
+												() -> invokeScheduleReport(detail, currentUser, trigger));
+		assertThat(e.getMessages().get(0).getText(),
+					is("You are already running job Report &lt;b&gt;Sales&lt;/b&gt;.  Look in the jobs list for more information."));
 	}
 
 	@Test

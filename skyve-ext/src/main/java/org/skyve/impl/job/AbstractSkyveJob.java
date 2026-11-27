@@ -24,6 +24,7 @@ import org.skyve.metadata.customer.Customer;
 import org.skyve.metadata.model.document.Document;
 import org.skyve.metadata.module.Module;
 import org.skyve.metadata.user.User;
+import org.skyve.util.OWASP;
 import org.skyve.util.logging.SkyveLoggerFactory;
 import org.slf4j.Logger;
 
@@ -234,7 +235,8 @@ public abstract class AbstractSkyveJob implements InterruptableJob, MetaData {
 			if (t instanceof MessageException messageException) {
 				getLog().add(JOB_FAILED_PREFIX);
 				for (Message em : messageException.getMessages()) {
-					getLog().add(em.getText());
+					// the log is plain text, and a message is markup
+					getLog().add(OWASP.messageText(em.getText()));
 				}
 			}
 			else if (t.getMessage() != null) {

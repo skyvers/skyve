@@ -11,6 +11,7 @@ import org.skyve.metadata.module.JobMetaData;
 import org.skyve.metadata.module.Module;
 import org.skyve.metadata.user.User;
 import org.skyve.persistence.Persistence;
+import org.skyve.util.OWASP;
 import org.skyve.util.Util;
 import org.skyve.web.WebContext;
 import org.slf4j.Logger;
@@ -55,7 +56,7 @@ public class RunJobNow implements ServerSideAction<JobSchedule> {
 		if (parts.length < 2) {
 			StringBuilder sb = new StringBuilder();
 			sb.append("The Job you've selected ");
-			sb.append(bean.getJobName());
+			sb.append(OWASP.escapeHtml(bean.getJobName()));
 			sb.append(" can't be identified.");
 
 			throw new ValidationException(new Message(JobSchedule.jobNamePropertyName, sb.toString()));

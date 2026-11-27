@@ -417,13 +417,13 @@ public class ContentUploadView extends AbstractUploadView {
 		ContentMediaKind mediaKind = ContentMediaClassifier.classify(file.getContentType(), file.getFileName());
 		if (isImageUpload() && (! ContentMediaKind.image.equals(mediaKind))) {
 			LOGGER.warn("FileUpload - Filename {} is not an image upload", file.getFileName());
-			FacesMessage msg = new FacesMessage("Failure", "Filename " + file.getFileName() + " is not an image");
+			FacesMessage msg = new FacesMessage("Failure", "Filename " + OWASP.escapeHtml(file.getFileName()) + " is not an image");
 			fc.addMessage(null, msg);
 			return false;
 		}
 		if (isVideoUpload() && (! ContentMediaKind.video.equals(mediaKind))) {
 			LOGGER.warn("FileUpload - Filename {} is not a video upload", file.getFileName());
-			FacesMessage msg = new FacesMessage("Failure", "Filename " + file.getFileName() + " is not a video");
+			FacesMessage msg = new FacesMessage("Failure", "Filename " + OWASP.escapeHtml(file.getFileName()) + " is not a video");
 			fc.addMessage(null, msg);
 			return false;
 		}
@@ -790,7 +790,7 @@ public class ContentUploadView extends AbstractUploadView {
 		catch (ActionUnavailableException e) {
 			// Logged as a warning when refused, so show the user the refusal's message rather than an error reference
 			persistence.rollback();
-			FacesMessage msg = new FacesMessage(FacesMessage.SEVERITY_ERROR, FAILURE_MESSAGE_SUMMARY, OWASP.escapeHtml(e.getMessages().get(0).getText()));
+			FacesMessage msg = new FacesMessage(FacesMessage.SEVERITY_ERROR, FAILURE_MESSAGE_SUMMARY, OWASP.sanitiseMessage(e.getMessages().get(0).getText()));
 			fc.addMessage(null, msg);
 		}
 		catch (Exception e) {
@@ -844,7 +844,8 @@ public class ContentUploadView extends AbstractUploadView {
 		UploadException result = new UploadException();
 		for (Message message : messageException.getMessages()) {
 			String where = String.join(", ", message.getBindings());
-			result.addError(new Problem(message.getText(), where.isEmpty() ? null : where));
+			// the page shows a problem as text, and a message is markup
+			result.addError(new Problem(OWASP.messageText(message.getText()), where.isEmpty() ? null : where));
 		}
 		return result;
 	}
@@ -872,14 +873,15 @@ public class ContentUploadView extends AbstractUploadView {
 	}
 
 	/**
-	 * Adds a message exception's messages as error messages.
+	 * Adds a message exception's messages as error messages, each its sanitised markup (see
+	 * {@link OWASP#sanitiseMessage(String)}), which the page's growl shows unescaped.
 	 *
 	 * @param messageException the refusal; must not be {@code null}
 	 * @param fc active Faces context used for messages; must not be {@code null}
 	 */
 	private static void addMessageExceptionMessages(@Nonnull MessageException messageException, @Nonnull FacesContext fc) {
 		for (Message message : messageException.getMessages()) {
-			fc.addMessage(null, new FacesMessage(FacesMessage.SEVERITY_ERROR, FAILURE_MESSAGE_SUMMARY, OWASP.escapeHtml(message.getText())));
+			fc.addMessage(null, new FacesMessage(FacesMessage.SEVERITY_ERROR, FAILURE_MESSAGE_SUMMARY, OWASP.sanitiseMessage(message.getText())));
 		}
 	}
 

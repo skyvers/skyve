@@ -28,6 +28,14 @@ What is new in Skyve 12, and what an application has to do to take it.
   Its Activity tab holds the user's notifications and reminders, and push keeps the badge
   current. Application code sends them with `EXT.getCockpit()`. A customer has it only when its
   customer XML lists `<cockpitRoles>`. See [The cockpit](#the-cockpit).
+- **Error messages are markup, the same in PrimeFaces, SmartClient and the Vue list grid.**
+  Validation, field, required-field and action errors, list and snapshot errors, growls and
+  messages, pushed ones included, and server-side questions show their bold, lists, line breaks
+  and links, where some
+  showed them as text before. Skyve sanitises this text on the server as it is sent, so
+  scripts and event handlers never reach the page. Escape what a user typed when you put it
+  in a message. See
+  [Error messages are markup](#error-messages-are-markup).
 - **The Vue list grid's snapshot picker shows its failures.** A failed list, create, update or
   delete is shown in the grid's error dialog, in English like the rest of the grid's text. A
   failed create keeps the name you typed, and while the list reloads the old one is shown
@@ -71,6 +79,10 @@ Work through this list. Each item links to the detail.
 13. **A change of public user can take up to 30 minutes to be seen, and a failed lookup no
     longer passes the public user off as an ordinary user.** Skyve keeps each customer's public
     user for 30 minutes on each server. See [The public user is cached](#the-public-user-is-cached).
+14. **Escape user-entered values in your messages.** A message's markup is now applied
+    everywhere, so a value a user typed that you put into an error, growl or message is shown
+    as markup unless you escape it: `{name|EscapedHTML}` in a document's `<message>`, or
+    `OWASP.escapeHtml(value)` in Java. See [Error messages are markup](#error-messages-are-markup).
 
 `skyve:assemble` does items 5 and 6 and most of 11, but it does not merge: it deletes and
 replaces the Skyve files in your project, among them everything under `WEB-INF/pages` (your own
@@ -143,6 +155,12 @@ unsaved changes on it are lost. Other clients see a failed request.
   that names no users, rather than broadcast it.
 - Changed: `JSON.unmarshall` refuses JSON whose objects and arrays nest more than 128 deep as
   malformed, instead of overflowing the stack.
+- Added: `OWASP.sanitiseMessage(String)`, which sanitises a message for the user as the markup
+  the clients show, and `OWASP.messageText(String)`, a message's plain text. See
+  [Error messages are markup](#error-messages-are-markup).
+- Changed: `PushMessage.growl` and `PushMessage.message` keep the message sanitised, as
+  `OWASP.sanitiseMessage` does, and so do the PrimeFaces and SmartClient web contexts'
+  `growl` and `message`. A `WebContext` of your own does not.
 - Changed: `StateUtil.createToken()` returns a 32-digit hex `String`, not an `Integer`.
   `FacesView.setCsrfToken(String)` keeps nothing: the token is checked when the view is
   restored.
@@ -335,3 +353,64 @@ database connection of its own. Now each server keeps each customer's answer, a 
   `resetPublicUserName(String)` and take the new one in `primePublicUserName(String, String)`.
   One that is not a `DefaultRepository`, and does not pass these on, keeps its answers for as
   long as it keeps them.
+
+### Error messages are markup
+
+An error message's markup is applied, not escaped, in PrimeFaces, SmartClient and the Vue
+list grid. Skyve sanitises the message on the server as it is sent, with
+`OWASP.sanitiseMessage`, on these paths: validation, field, required-field and action errors
+(SmartClient and PrimeFaces), SmartClient's list, snapshot, tag and view-generation errors,
+growls and messages (the PrimeFaces and SmartClient web contexts, and pushed ones), the
+messages of server-side questions (`EXT.getDialogs().ask(...)`; their titles and buttons stay
+text), the upload and import pages' refusals, and the download and export refusal pages. A message
+stays as it was written where it is logged or emailed.
+
+- **What is kept:** inline formatting (`<b>`, `<i>`, `<u>`, `<code>`, `<em>`, `<strong>`...),
+  `<br>`, paragraphs, headings, lists and block quotes (the `simple` sanitisation), and now
+  links too: `http`, `https`, `mailto` or relative, given `rel="nofollow"`. A line break in
+  the text becomes `<br />`.
+- **What is removed:** scripts, event handlers, styles, `<span>` and other elements outside
+  the list above (their text stays), images, and links with any other scheme, such as
+  `javascript:`. Text that looks like a tag, such as `Use <name> here`, is dropped as one.
+- **Escape what the user typed.** A value a user typed, or that came from their data, is
+  markup too unless the message escapes it. In metadata, use the `EscapedHTML` formatter,
+  as Skyve's own modules now do in their uniqueness messages:
+  `<message>The group {name|EscapedHTML} already exists.</message>`. In Java, use
+  `OWASP.escapeHtml(value)`. An escaped value stays text after sanitising. An unescaped one
+  can now show as a working link.
+- **Skyve's own messages** escape the values a user typed: format errors, an invalid request
+  value, a referential constraint's business key, the other user's name in an optimistic
+  lock, upload file names, and the admin module's messages, including those that show an
+  administrator's own values (report, template, parameter, backup, heap dump, job and cache
+  names, binding expressions, import column titles, SAIL builder classes and mail errors).
+  Escape what a user typed in a question's message too.
+- **Plain-text consumers.** Because escaped values are character references in the message
+  text, code that shows a message as plain text sees `&lt;`, `&amp;` and so on. Use
+  `OWASP.messageText(text)`, which removes the markup and decodes the references once. Skyve
+  does so for the cockpit panel's errors, a job's log, an upload's problems and the
+  password pages' alerts. A client of your own that shows `Message` text as plain text, such
+  as one reading the REST API, should do the same.
+
+What changed in each client:
+
+| Where | Before | Now |
+|---|---|---|
+| SmartClient action errors | Markup, unsanitised; an apostrophe made the response invalid JSON | Sanitised markup, valid JSON |
+| SmartClient field errors | Shown as text | Sanitised markup |
+| SmartClient unavailable action (-51) | Shown as text | Sanitised markup |
+| SmartClient snapshot, tag and view-generation errors | Markup, unsanitised | Sanitised markup |
+| SmartClient growls, messages and pushed ones | Markup, unsanitised | Sanitised markup |
+| PrimeFaces global messages and growls, pushed ones too | Markup, unsanitised | Sanitised markup |
+| PrimeFaces field messages | Their text in the icon's tooltip | The same (a tooltip cannot show markup) |
+| PrimeFaces required-field messages | Markup, unsanitised | Sanitised markup |
+| Server-side questions (SmartClient and PrimeFaces) | Shown as text | Sanitised markup (title and buttons stay text) |
+| Upload and import pages | Refusals shown as text, file names unescaped | Refusals as sanitised markup, file names escaped; problems as plain text |
+| Download and export refusal pages | Shown as text | Sanitised markup |
+| Change and reset password pages | Alert text unescaped (a quote broke the page) | Plain text, escaped for the script |
+| Vue list grid, list error | Not shown when the message had an apostrophe | Sanitised markup |
+| Vue list grid, snapshot error | Shown as plain text | Sanitised markup |
+
+The SmartClient servlets now write each message JSON-escaped in their JSON responses
+(`smartedit`, `smartlist`, `smartcomplete`), and JavaScript-escaped in their `isc.warn(...)`
+scripts (`smartsnap`, `smarttag`, `smartgen`). A client of your own that read the old
+escaping (`\'` inside a JSON string) should parse the response as JSON.

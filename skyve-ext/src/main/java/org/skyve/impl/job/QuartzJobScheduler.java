@@ -50,6 +50,7 @@ import org.skyve.metadata.module.JobMetaData;
 import org.skyve.metadata.module.Module;
 import org.skyve.metadata.repository.ProvidedRepository;
 import org.skyve.metadata.user.User;
+import org.skyve.util.OWASP;
 import org.skyve.util.Util;
 import org.skyve.web.BackgroundTask;
 import org.slf4j.Logger;
@@ -617,7 +618,8 @@ public class QuartzJobScheduler implements JobScheduler {
 				JOB_SCHEDULER.scheduleJob(job, mutableTrigger);
 			}
 			catch (@SuppressWarnings("unused") ObjectAlreadyExistsException e) {
-				throw new ValidationException(new Message("You are already running job " + job.getDescription() +
+				// a report job's description holds the report's name, which an administrator typed
+				throw new ValidationException(new Message("You are already running job " + OWASP.escapeHtml(job.getDescription()) +
 															".  Look in the jobs list for more information."));
 			}
 			catch (SchedulerException e) {

@@ -107,6 +107,12 @@ class PushMessageTest {
 	}
 
 	@Test
+	void testGrowlMessageIsSanitisedMarkup() {
+		PushMessage msg = new PushMessage().growl(MessageSeverity.error, "It's <b>done</b>\n<img src=x onerror=alert(1)>");
+		assertEquals("It&#39;s <b>done</b><br />", msg.getItems().get(0).get("message"));
+	}
+
+	@Test
 	void testGrowlReturnsSelf() {
 		PushMessage msg = new PushMessage();
 		assertSame(msg, msg.growl(MessageSeverity.info, "Test"));
@@ -154,6 +160,12 @@ class PushMessageTest {
 	void testMessageAddsItemWithSeverity() {
 		PushMessage msg = new PushMessage().message(MessageSeverity.error, "Error");
 		assertEquals("error", msg.getItems().get(0).get("severity"));
+	}
+
+	@Test
+	void testMessageMessageIsSanitisedMarkup() {
+		PushMessage msg = new PushMessage().message(MessageSeverity.error, "<ul><li>One</li></ul><script>alert(1)</script>");
+		assertEquals("<ul><li>One</li></ul>", msg.getItems().get(0).get("message"));
 	}
 
 	@Test

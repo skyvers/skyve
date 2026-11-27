@@ -11,6 +11,7 @@ import org.skyve.domain.messages.MessageSeverity;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.metadata.controller.ServerSideAction;
 import org.skyve.metadata.controller.ServerSideActionResult;
+import org.skyve.util.OWASP;
 import org.skyve.web.WebContext;
 
 import modules.admin.ControlPanel.ControlPanelExtension;
@@ -72,7 +73,7 @@ public class StopOrStartSelectedCache implements ServerSideAction<ControlPanelEx
 		}
 
 		if (! found) {
-			webContext.growl(MessageSeverity.error, "Cant stop/start cache " + cacheName);
+			webContext.growl(MessageSeverity.error, "Cant stop/start cache " + OWASP.escapeHtml(cacheName));
 		}
 
 		return new ServerSideActionResult<>(bean);

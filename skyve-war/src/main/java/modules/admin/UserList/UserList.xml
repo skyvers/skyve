@@ -21,7 +21,7 @@
 				<order by="name" sort="ascending" />
 			</ordering>
 			<unique name="UniqueGroupName">
-				<message>Membership of group {name} has already been assigned to this user.</message>
+				<message>Membership of group {name|EscapedHTML} has already been assigned to this user.</message>
 				<fieldReferences>
 					<ref>bizId</ref>
 				</fieldReferences>

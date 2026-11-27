@@ -8,6 +8,7 @@ import org.skyve.metadata.controller.Download;
 import org.skyve.metadata.controller.DownloadAction;
 import org.skyve.util.BeanValidator;
 import org.skyve.util.FileUtil;
+import org.skyve.util.OWASP;
 import org.skyve.web.WebContext;
 
 import jakarta.inject.Inject;
@@ -68,7 +69,7 @@ public class ExportReportSpecifications extends DownloadAction<ReportManagerExte
 			} catch (@SuppressWarnings("unused") ValidationException veT) {
 				e.getMessages()
 						.add(new Message(
-								"The report " + report.getName() + " is not valid - ensure the report is valid before exporting"));
+								"The report " + OWASP.escapeHtml(report.getName()) + " is not valid - ensure the report is valid before exporting"));
 			}
 		}
 

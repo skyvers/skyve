@@ -2614,6 +2614,18 @@ class BindUtilTest {
 
 	@Test
 	@SuppressWarnings("static-method")
+	void populatePropertiesEscapesTheInvalidValueInItsMessage() {
+		SortedMap<String, Object> properties = new TreeMap<>();
+		properties.put("name", "<img src=x onerror=alert(1)>");
+
+		ValidationException exception = assertThrows(ValidationException.class,
+				() -> BindUtil.populateProperties(mock(User.class), mock(Bean.class), properties, false));
+
+		assertEquals("&lt;img src=x onerror=alert(1)&gt; is invalid.", exception.getMessages().get(0).getText());
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
 	void populatePropertiesSetsValidPropertyAndSkipsNullKey() {
 		Customer customer = mock(Customer.class);
 		Module module = mock(Module.class);

@@ -187,7 +187,7 @@ public abstract class AbstractUploadView extends LocalisableView {
 				// Always disallow files starting with . or any path segment starting with .
 				name.startsWith(".") || name.contains("/.") || name.contains("\\."))) {
 			LOGGER.warn("FileUpload - Filename {} does not match {}", name, whitelistRegex);
-			FacesMessage msg = new FacesMessage("Failure", "Filename " + name + " is not allowed");
+			FacesMessage msg = new FacesMessage("Failure", "Filename " + OWASP.escapeHtml(name) + " is not allowed");
 			fc.addMessage(null, msg);
 			return false;
 		}

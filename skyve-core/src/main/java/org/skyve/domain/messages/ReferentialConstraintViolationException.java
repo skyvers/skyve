@@ -3,6 +3,9 @@ package org.skyve.domain.messages;
 import java.util.Collections;
 import java.util.List;
 
+import org.skyve.util.OWASP;
+import org.skyve.util.Util;
+
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
 
@@ -28,14 +31,19 @@ public class ReferentialConstraintViolationException extends DomainException imp
 	private List<Message> messages = null;
 	
 	/**
-	 * Creates a new ReferentialConstraintViolationException instance.
+	 * Creates a new ReferentialConstraintViolationException instance. Its message for the user has the biz key
+	 * HTML-escaped, as the user's data shown in markup; the exception's own message, which is logged, has it as it is.
 	 * @param documentAlias the documentAlias
 	 * @param bizKey the bizKey
 	 * @param referencingDocumentAlias the referencingDocumentAlias
 	 */
 	public ReferentialConstraintViolationException(@Nullable String documentAlias, @Nullable String bizKey, @Nullable String referencingDocumentAlias) {
 		super(MESSAGE_KEY, documentAlias, bizKey, referencingDocumentAlias);
-		messages = Collections.singletonList(new Message(getMessage()));
+		// the business key is made from the user's data, and messages are shown as markup (the logged message keeps it)
+		messages = Collections.singletonList(new Message(Util.nullSafeI18n(MESSAGE_KEY,
+																			documentAlias,
+																			OWASP.escapeHtml(bizKey),
+																			referencingDocumentAlias)));
 	}
 
 	/**

@@ -8,6 +8,7 @@ import java.io.StringWriter;
 
 import org.junit.jupiter.api.Test;
 import org.skyve.impl.web.WebErrorUtil;
+import org.skyve.util.OWASP;
 
 @SuppressWarnings("static-method")
 class SmartClientWarningResponseTest {
@@ -46,7 +47,8 @@ class SmartClientWarningResponseTest {
 	}
 
 	private static void assertContainsGenericReferenceOnly(String warning) {
-		assertTrue(warning.contains(WebErrorUtil.genericMessage(REFERENCE)));
+		// escaped for the script's string literal (a hyphen is \-)
+		assertTrue(warning.contains(OWASP.escapeJsString(WebErrorUtil.genericMessage(REFERENCE))), warning);
 		assertFalse(warning.contains("QueryException"));
 		assertFalse(warning.contains("select *"));
 		assertFalse(warning.contains("SECRET_TABLE"));

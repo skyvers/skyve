@@ -22,6 +22,7 @@ import org.skyve.metadata.model.document.Document;
 import org.skyve.metadata.module.Module;
 import org.skyve.persistence.Persistence;
 import org.skyve.util.Binder;
+import org.skyve.util.OWASP;
 import org.skyve.util.logging.SkyveLoggerFactory;
 import org.skyve.web.WebContext;
 import org.slf4j.Logger;
@@ -100,8 +101,8 @@ public class RunImport implements ServerSideAction<ImportExport> {
 
 						if (!columnName.equals(bean.getImportExportColumns().get(i).getColumnName())) {
 							StringBuilder sb = new StringBuilder();
-							sb.append("The column title ").append(bean.getImportExportColumns().get(i).getColumnName());
-							sb.append(" doesn't match the title of the column in the file (").append(columnName).append(")");
+							sb.append("The column title ").append(OWASP.escapeHtml(bean.getImportExportColumns().get(i).getColumnName()));
+							sb.append(" doesn't match the title of the column in the file (").append(OWASP.escapeHtml(columnName)).append(")");
 							throw new ValidationException(new Message(
 									Binder.createIndexedBinding(ImportExport.importExportColumnsPropertyName, i), sb.toString()));
 						}

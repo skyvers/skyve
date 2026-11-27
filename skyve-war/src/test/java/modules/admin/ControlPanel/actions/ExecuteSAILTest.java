@@ -220,6 +220,28 @@ class ExecuteSAILTest extends AbstractH2Test {
 					() -> assertEquals(Integer.valueOf(2), controlPanel.getTabIndex()));
 	}
 
+	/** The messages are markup, so the class names the administrator typed are escaped in them. */
+	@Test
+	void typedNamesAreEscapedInTheMessages() {
+		UserProxyExtension user = db.build(AdminDocument.USER_PROXY);
+		controlPanel.setSailUser(user);
+		controlPanel.setSailBaseUrl(BASE_URL);
+		controlPanel.setSailExecutor(SailExecutor.primeFacesInlineWebDriver);
+		controlPanel.setSailComponentBuilder("<b>No</b>Builder");
+		controlPanel.setSailLayoutBuilder(LAYOUT_BUILDER);
+		controlPanel.setSail(SAIL);
+		String component = assertThrows(ValidationException.class, () -> ExecuteSAIL.executeSAIL(controlPanel))
+								.getMessages().get(0).getText();
+
+		controlPanel.setSailComponentBuilder(COMPONENT_BUILDER);
+		controlPanel.setSailLayoutBuilder("<b>No</b>Layout");
+		String layout = assertThrows(ValidationException.class, () -> ExecuteSAIL.executeSAIL(controlPanel))
+							.getMessages().get(0).getText();
+
+		assertAll(() -> assertEquals("Cannot create component builder: &lt;b&gt;No&lt;/b&gt;Builder", component),
+					() -> assertEquals("Cannot create layout builder: &lt;b&gt;No&lt;/b&gt;Layout", layout));
+	}
+
 	/**
 	 * Helper method to check if any binding in the iterable contains the given property name.
 	 */

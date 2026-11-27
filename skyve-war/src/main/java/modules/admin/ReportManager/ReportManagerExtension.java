@@ -10,6 +10,7 @@ import org.skyve.content.MimeType;
 import org.skyve.domain.messages.ValidationException;
 import org.skyve.util.FileUtil;
 import org.skyve.util.JSON;
+import org.skyve.util.OWASP;
 
 import jakarta.inject.Inject;
 import modules.admin.domain.ReportManager;
@@ -51,7 +52,7 @@ public class ReportManagerExtension extends ReportManager {
 		} catch (Exception e) {
 			LOGGER.error(e.getMessage(), e);
 			reportManagerService.cleanUpTemporaryFiles();
-			throw new ValidationException(String.format("The report %s could not be written.", name));
+			throw new ValidationException(String.format("The report %s could not be written.", OWASP.escapeHtml(name)));
 		}
 	}
 }

@@ -16,6 +16,7 @@ import static org.mockito.Mockito.when;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Objects;
 
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
@@ -93,6 +94,71 @@ class OWASPTest {
 		String html = "<p>Hello World</p>";
 		String result = OWASP.sanitise(null, html);
 		assertThat("Null sanitisation should return original input", result, is(html));
+	}
+
+	/**
+	 * A message with every kind of content the clients must agree on: an apostrophe, a double quote, a line feed,
+	 * bold, a list, a link, and a hostile image and script.
+	 */
+	static final String MESSAGE = "It's \"quoted\"\n<b>bold</b><ul><li>one</li><li>two</li></ul>" +
+									"<a href=\"https://example.com/x?a=1&b=2\">link</a>" +
+									"<img src=x onerror=alert(1)><script>alert(2)</script>";
+
+	/**
+	 * {@link #MESSAGE} as {@link OWASP#sanitiseMessage(String)} returns it: the markup and link kept, the line feed a
+	 * break, the quotes character references, and the image and script gone.
+	 */
+	static final String MESSAGE_MARKUP = "It&#39;s &#34;quoted&#34;<br /><b>bold</b><ul><li>one</li><li>two</li></ul>" +
+											"<a href=\"https://example.com/x?a&#61;1&amp;b&#61;2\" rel=\"nofollow\">link</a>";
+
+	@Test
+	@SuppressWarnings("static-method")
+	void sanitiseMessageKeepsMarkupAndLinksAndRemovesHostileContent() {
+		assertEquals(MESSAGE_MARKUP, OWASP.sanitiseMessage(MESSAGE));
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void sanitiseMessageKeepsEscapedTextAsText() {
+		// what {value|EscapedHTML} gives for a hostile value: OWASP.sanitise() would unescape it into a live image
+		String escaped = "Value " + OWASP.escapeHtml("<img src=x onerror=alert(1)>") + " is invalid.";
+		assertEquals("Value &lt;img src&#61;x onerror&#61;alert(1)&gt; is invalid.", OWASP.sanitiseMessage(escaped));
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void sanitiseMessageRemovesScriptLinksStylesAndHandlers() {
+		assertEquals("<b>bold</b> js link",
+						OWASP.sanitiseMessage("<b onclick=\"x()\">bold</b> <a href=\"javascript:alert(1)\">js link</a>" +
+												"<style>b {color: red}</style>"));
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void sanitiseMessageIsIdempotent() {
+		assertEquals(MESSAGE_MARKUP, OWASP.sanitiseMessage(MESSAGE_MARKUP));
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void sanitiseMessagePreservesNull() {
+		assertNull(OWASP.sanitiseMessage(null));
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void messageTextIsTheTextTheMarkupShows() {
+		// an escaped user value reads as typed, once: &amp;lt; is the text &lt;, not <
+		assertEquals("It's \"quoted\"\nbold onetwo link typed <i>typed</i> &lt; & done",
+						OWASP.messageText("It's \"quoted\"<br /><b>bold</b> <ul><li>one</li><li>two</li></ul> " +
+											"<a href=\"https://example.com/\">link</a> typed " + OWASP.escapeHtml("<i>typed</i>") +
+											" &amp;lt; &amp; done<script>alert(1)</script><img src=x onerror=alert(2)>"));
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void messageTextOfASanitisedMessageIsItsOriginalText() {
+		assertEquals("It's \"quoted\"\nline 2", OWASP.messageText(Objects.requireNonNull(OWASP.sanitiseMessage("It's \"quoted\"\nline 2"))));
 	}
 
 	@Test

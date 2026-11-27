@@ -4,6 +4,8 @@ import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.CoreMatchers.notNullValue;
 import static org.hamcrest.CoreMatchers.nullValue;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 
 import java.io.Serializable;
 import java.util.ArrayList;
@@ -18,11 +20,13 @@ import org.skyve.cache.CacheExpiryPolicy;
 import org.skyve.cache.Caching;
 import org.skyve.cache.EHCacheConfig;
 import org.skyve.cache.JCacheConfig;
+import org.skyve.domain.messages.MessageSeverity;
 import org.skyve.impl.sail.mock.MockWebContext;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.metadata.controller.ServerSideActionResult;
 import org.skyve.util.DataBuilder;
 import org.skyve.util.test.SkyveFixture.FixtureType;
+import org.skyve.web.WebContext;
 
 import modules.admin.ControlPanel.ControlPanelExtension;
 import modules.admin.domain.AdminDocument;
@@ -130,6 +134,17 @@ class StopOrStartSelectedCacheH2Test extends AbstractH2Test {
 		// tabIndex should be set to null
 		assertThat(controlPanel.getTabIndex(), is(nullValue()));
 		// The action should show an error growl since cache was not found in APP_CACHES
+	}
+
+	/** The growl is markup, so the cache name, which the request sent, is escaped in it. */
+	@Test
+	void anUnknownCacheNameIsEscapedInTheGrowl() throws Exception {
+		controlPanel.setSelectedCache("<b>unknown</b>");
+		WebContext growls = mock(WebContext.class);
+
+		action.execute(controlPanel, growls);
+
+		verify(growls).growl(MessageSeverity.error, "Cant stop/start cache &lt;b&gt;unknown&lt;/b&gt;");
 	}
 
 	@Test

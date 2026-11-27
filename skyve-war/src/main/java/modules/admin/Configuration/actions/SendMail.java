@@ -5,6 +5,7 @@ import org.skyve.domain.messages.MessageSeverity;
 import org.skyve.metadata.controller.ServerSideAction;
 import org.skyve.metadata.controller.ServerSideActionResult;
 import org.skyve.util.Mail;
+import org.skyve.util.OWASP;
 import org.skyve.web.WebContext;
 
 import modules.admin.Configuration.ConfigurationExtension;
@@ -40,7 +41,7 @@ public class SendMail implements ServerSideAction<ConfigurationExtension> {
 			}
 		}
 		catch (Exception e) {
-			webContext.growl(MessageSeverity.error, String.format("There was an error sending the test email: %s", e.getMessage()));
+			webContext.growl(MessageSeverity.error, String.format("There was an error sending the test email: %s", OWASP.escapeHtml(e.getMessage())));
 		}
 		return new ServerSideActionResult<>(bean);
 	}
