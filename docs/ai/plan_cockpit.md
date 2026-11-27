@@ -1084,7 +1084,7 @@ reminders; Skyve and applications can notify and remind users from code.
    - `<cockpitRoles>` in both copies of `customer.xsd`, in the position that matches `CustomerMetaData`'s `propOrder`;
    - `CustomerMetaData`: the field, its `propOrder` entry, `populateFeatureRoles` in `convert`, and the
      `XMLMetaData.removeEmptyChildElements` list; `CustomerImpl`;
-   - `User.canUseCockpit()` (abstract, as `canTextSearch()` is), in `UserImpl`, `SuperUser` (false: the super user
+   - `User.canUseCockpit()` (a default method returning false, so other `User` implementations still compile; C1 phase gate), in `UserImpl`, `SuperUser` (false: the super user
      runs jobs and has no browser) and skyve-ext's `UserInjectable`, with `UserTest`;
    - the renderers learn the flag: `DesktopView` writes `isc.BizUtil.canUseCockpit=` beside `canSwitchMode`, and
      `HarnessView` gets `isCanUseCockpit()` for the PrimeFaces templates;
