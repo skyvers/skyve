@@ -1,10 +1,10 @@
 <script setup>
 /**
- * An open thread (plan decision 50): a header with back, the name, the member count and a menu (mute, notify me of
+ * An open thread: a header with back, the name, the member count and a menu (mute, notify me of
  * every message, members, leave; follow for a record thread the user has not joined); the messages, newest at the
  * bottom, older ones fetched on scrolling up with the scroll position kept, a separator when the local day changes,
  * one author's messages within 5 minutes grouped, edit only while the message's window is open and delete on the user's
- * own messages at any time (decision 8), "Message deleted" in place of removed text, and a "new messages" line where the user had read up to; then the composer.
+ * own messages at any time, "Message deleted" in place of removed text, and a "new messages" line where the user had read up to; then the composer.
  * The members view lists the members, and lets a channel's owner add, remove and hand over. Escape in the menu and in
  * an edit box closes only that.
  */
@@ -12,7 +12,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { state, t } from './state.js';
 import { messages, loadThread, loadOlder, editMessage, deleteMessage, changeSettings, join, leave, loadMembers, changeMembers, handOver } from './messages.js';
 import { openRecord, browserClick } from './activity.js';
-import { PANEL_ID } from './visibility.js';
+import { PANEL_ID, useMenu } from './visibility.js';
 import { recordUrl } from './server.js';
 import { dateTime, day, time } from './format.js';
 import MessageText from './MessageText.js';
@@ -32,7 +32,7 @@ const log = ref(null);
 const composer = ref(null);
 const menuButton = ref(null);
 const menu = ref(null);
-const expanded = ref(false);
+const { expanded, close: closeMenu, toggle: toggleMenu, keyMenu, focusOut: menuFocusOut } = useMenu(menuButton, menu);
 /** Whether the members view shows in place of the messages. */
 const showingMembers = ref(false);
 /** The message being edited: {id, text}, or null. */
@@ -114,7 +114,7 @@ function editable(message) {
 	return Boolean(message.editableUntil) && (Date.parse(message.editableUntil) > now.value);
 }
 
-/** Whether a message can be deleted: the user's own, not deleted already, at any time (decision 8). */
+/** Whether a message can be deleted: the user's own, not deleted already, at any time. */
 function deletable(message) {
 	return !message.deleted && Boolean(state.user?.id) && (message.author?.id === state.user.id);
 }
@@ -239,54 +239,6 @@ function keyEdit(event, message) {
 async function remove(message) {
 	if (await deleteMessage(message)) {
 		composer.value?.focus();
-	}
-}
-
-/** The menu's items. */
-function menuItems() {
-	return [...(menu.value?.querySelectorAll('[role^="menuitem"]') ?? [])];
-}
-
-/** Opens or closes the thread's menu; opened, focus goes to its first item. */
-async function toggleMenu() {
-	expanded.value = !expanded.value;
-	if (expanded.value) {
-		await nextTick();
-		menuItems()[0]?.focus();
-	}
-}
-
-/** Closes the menu, putting focus back on its button when asked. */
-function closeMenu(refocus) {
-	expanded.value = false;
-	if (refocus) {
-		menuButton.value?.focus();
-	}
-}
-
-/** In the menu the arrow keys move (and wrap), Home and End go to the ends, and Escape closes it and goes no further. */
-function keyMenu(event) {
-	const all = menuItems();
-	const i = all.indexOf(document.activeElement);
-	const to = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: all.length - 1 }[event.key];
-	if (to !== undefined) {
-		event.preventDefault();
-		all[(to + all.length) % all.length].focus();
-	}
-	else if (event.key === 'Escape') {
-		event.preventDefault();
-		event.stopPropagation();
-		closeMenu(true);
-	}
-	else if (event.key === 'Tab') {
-		closeMenu(true);
-	}
-}
-
-/** Focus leaving the button and the menu closes the menu. */
-function menuFocusOut(event) {
-	if (!event.currentTarget.contains(event.relatedTarget)) {
-		closeMenu(false);
 	}
 }
 

@@ -142,6 +142,13 @@ describe('drafts', () => {
     });
 });
 
+describe('why a person cannot be mentioned or chosen', () => {
+    it('says "not a member" for not_member and "cannot read this record" for any other reason', () => {
+        expect(messages.reasonText('not_member')).toBe('not a member');
+        expect(messages.reasonText('cannot_read')).toBe('cannot read this record');
+    });
+});
+
 describe('the directory', () => {
     it('sends the context, and the latest search wins over a slow earlier one', async () => {
         const slow = held(ok({ items: [{ id: 'u2', name: 'Priya', canMention: true, reason: null }] }));
