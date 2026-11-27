@@ -2,6 +2,7 @@ package org.skyve.impl.cockpit;
 
 import java.util.List;
 
+import org.skyve.domain.types.Timestamp;
 import org.skyve.util.PushMessage;
 
 import jakarta.annotation.Nonnull;
@@ -13,7 +14,7 @@ import jakarta.annotation.Nullable;
  * committed.
  *
  * <p>The call neither commits nor pushes. The servlet commits an answer and then sends its pushes, on the statement
- * after the commit, so a failed commit pushes nothing (plan decision 15); it rolls a refusal back and pushes nothing.
+ * after the commit, so a failed commit pushes nothing; it rolls a refusal back and pushes nothing.
  * The servlet skips a push that names no users, as {@link org.skyve.EXT#push(PushMessage)} refuses one.
  *
  * <p>Invariant: an answer has status 200, a non-null {@code answer} and a {@code null} {@code error}; a refusal has a
@@ -84,5 +85,15 @@ public record CockpitResult<T>(int status, @Nullable T answer, @Nullable String 
 	 */
 	public static @Nonnull <T> CockpitResult<T> refused(int status, @Nonnull String error) {
 		return new CockpitResult<>(status, null, error, List.of());
+	}
+
+	/**
+	 * Formats a time as the cockpit's answers carry it: ISO 8601 in UTC, as {@link java.time.Instant#toString()} does.
+	 *
+	 * @param time	The time.
+	 * @return	The formatted time, or {@code null} for {@code null}.
+	 */
+	public static @Nullable String iso(@Nullable Timestamp time) {
+		return (time == null) ? null : time.toInstant().toString();
 	}
 }

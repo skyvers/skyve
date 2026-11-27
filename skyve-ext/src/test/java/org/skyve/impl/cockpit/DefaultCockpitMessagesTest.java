@@ -6,6 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
 
+import java.lang.reflect.Field;
+
 import org.junit.jupiter.api.Test;
 import org.skyve.domain.types.Timestamp;
 import org.skyve.metadata.user.User;
@@ -26,14 +28,23 @@ class DefaultCockpitMessagesTest {
 	}
 
 	@Test
-	void auditGivesTheAuditServiceForItsAuditorWithTheDefaultStore() {
+	void auditGivesTheAuditServiceForItsAuditorWithTheDefaultStore() throws ReflectiveOperationException {
 		User auditor = mock(User.class);
 
 		MessageAuditService audit = new DefaultCockpit().messages().audit(auditor);
 
 		MessageAuditServiceImpl impl = assertInstanceOf(MessageAuditServiceImpl.class, audit);
-		assertSame(auditor, impl.auditor);
-		assertInstanceOf(DefaultMessageStore.class, impl.store, "it reads through the default store");
+		assertSame(auditor, field(impl, "auditor"));
+		assertInstanceOf(DefaultMessageStore.class, field(impl, "store"), "it reads through the default store");
+	}
+
+	/**
+	 * Reads a private field of the audit service, which keeps its auditor and store to itself.
+	 */
+	private static Object field(MessageAuditServiceImpl impl, String name) throws ReflectiveOperationException {
+		Field field = MessageAuditServiceImpl.class.getDeclaredField(name);
+		field.setAccessible(true);
+		return field.get(impl);
 	}
 
 	@Test

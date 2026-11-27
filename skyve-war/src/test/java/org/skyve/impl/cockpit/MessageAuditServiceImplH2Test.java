@@ -26,6 +26,7 @@ import org.skyve.impl.metadata.user.RoleImpl;
 import org.skyve.impl.metadata.user.SuperUser;
 import org.skyve.impl.metadata.user.UserImpl;
 import org.skyve.impl.persistence.AbstractPersistence;
+import org.skyve.impl.persistence.hibernate.HibernateContentPersistence;
 import org.skyve.metadata.module.Module;
 import org.skyve.metadata.user.DocumentPermissionScope;
 import org.skyve.metadata.user.User;
@@ -194,6 +195,31 @@ class MessageAuditServiceImplH2Test extends AbstractH2TestTruncate {
 		List<Boolean> activeAtClose = DefaultCockpitH2Test.RecordingPersistence.ACTIVE_AT_CLOSE;
 		assertEquals(List.of(Boolean.FALSE), activeAtClose, "the close was still made, and failed");
 		assertEquals(List.of(), store.calls);
+		assertEquals(List.of(), logRows());
+	}
+
+	/**
+	 * A log transaction left rollback-only on the way (a failure that something caught) is not taken for a commit: the
+	 * read returns nothing and throws, and leaves no row, as a read that is not logged does not happen.
+	 */
+	@Test
+	void aLogTransactionLeftRollbackOnlyReturnsNothingAndLeavesNoLogRow() {
+		RecordingStore store = new RecordingStore();
+		store.answer = List.of(row("m1", null));
+		// during the read, something leaves the log's transaction rollback-only without throwing
+		store.duringTheRead = () -> SelfRecordingPersistence.last.setRollbackOnly();
+		MessageAuditService audit = service(user("MessageAuditor"), store);
+		Class<? extends AbstractPersistence> originalClass = AbstractPersistence.IMPLEMENTATION_CLASS;
+		AbstractPersistence.IMPLEMENTATION_CLASS = SelfRecordingPersistence.class;
+		try {
+			assertThrows(IllegalStateException.class, () -> audit.openThread(THREAD_ID, null, null, 30));
+		}
+		finally {
+			AbstractPersistence.IMPLEMENTATION_CLASS = originalClass;
+			SelfRecordingPersistence.last = null;
+		}
+
+		assertEquals(List.of("page " + CUSTOMER + " " + THREAD_ID + " 30"), store.calls);
 		assertEquals(List.of(), logRows());
 	}
 
@@ -457,6 +483,8 @@ class MessageAuditServiceImplH2Test extends AbstractH2TestTruncate {
 		private Error error;
 		private MessageAuditService.Criteria criteria;
 		private Integer committedLogRowsDuringTheRead;
+		/** Runs inside the read, before it answers, when set. */
+		private Runnable duringTheRead;
 
 		@Override
 		public List<MessageRow> page(String customerName, String threadId, Timestamp before, String beforeId, int limit) {
@@ -481,6 +509,9 @@ class MessageAuditServiceImplH2Test extends AbstractH2TestTruncate {
 		private List<MessageRow> answer() {
 			Function<Persistence, List<MessageRow>> read = p -> {
 				committedLogRowsDuringTheRead = Integer.valueOf(logRows().size());
+				if (duringTheRead != null) {
+					duringTheRead.run();
+				}
 				if (failure != null) {
 					throw failure;
 				}
@@ -490,6 +521,23 @@ class MessageAuditServiceImplH2Test extends AbstractH2TestTruncate {
 				return new ArrayList<>(answer);
 			};
 			return CORE.getPersistence().withDocumentPermissionScopes(DocumentPermissionScope.customer, read);
+		}
+	}
+
+	/**
+	 * Skyve's persistence, keeping the last one given a user, so that a test can reach the audit log's own
+	 * persistence, which is not bound to the thread.
+	 */
+	public static class SelfRecordingPersistence extends HibernateContentPersistence {
+		private static final long serialVersionUID = 1L;
+
+		/** The last persistence given a user. */
+		static SelfRecordingPersistence last;
+
+		@Override
+		public void setUser(User user) {
+			super.setUser(user);
+			last = this;
 		}
 	}
 }
