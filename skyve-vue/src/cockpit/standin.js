@@ -862,7 +862,8 @@ function addMessage(thread, author, messageText, mentionIds, link) {
 	for (const userId of new Set(mentionIds)) {
 		const reason = (mentions.length >= MAX_MENTIONS) ? 'limit' : mentionRefusal(userId, thread);
 		if (reason) {
-			dropped.push({ id: userId, name: nameOf(userId), reason });
+			// the name only of a person the user may choose (one in the directory)
+			dropped.push({ id: userId, name: eligible(userId) ? nameOf(userId) : null, reason });
 		}
 		else {
 			mentions.push({ id: userId, name: nameOf(userId) });
@@ -892,28 +893,30 @@ function addMessage(thread, author, messageText, mentionIds, link) {
 }
 
 /**
- * The user's own message with the id that they may still change, or the refusal: 404 for none they can read, 403 for
- * another's, 409 once the window has closed.
+ * The user's own message with the id, or the refusal: 404 for none they can read (or one deleted already), 403 for
+ * another's.
  */
-function changeable(id) {
+function ownMessage(id) {
 	const message = server.messages.find((m) => m.id === id);
-	if (!message || !readable(message.threadId)) {
+	if (!message || message.deleted || !readable(message.threadId)) {
 		return { refused: refuse(404, TEXT.noSuchMessage) };
 	}
-	if (message.author.id !== ME.id) {
-		return { refused: refuse(403, TEXT.notAuthor) };
-	}
-	if (Date.now() >= (message.created + EDIT_WINDOW)) {
-		return { refused: refuse(409, TEXT.windowClosed) };
-	}
-	return { message };
+	return (message.author.id === ME.id) ? { message } : { refused: refuse(403, TEXT.notAuthor) };
 }
 
-/** POST messages/{id}/edit {text}: replaces the text. Answers the message. */
+/** Whether a message's window, inside which it can be edited and a delete removes it, is still open. */
+function inWindow(message) {
+	return Date.now() < (message.created + EDIT_WINDOW);
+}
+
+/** POST messages/{id}/edit {text}: replaces the text, inside the window only (409 after it). Answers the message. */
 function editMessage(id, body) {
-	const { message, refused } = changeable(id);
+	const { message, refused } = ownMessage(id);
 	if (refused) {
 		return refused;
+	}
+	if (!inWindow(message)) {
+		return refuse(409, TEXT.windowClosed);
 	}
 	const messageText = (typeof body?.text === 'string') ? body.text : '';
 	if (!messageText.trim()) {
@@ -928,13 +931,21 @@ function editMessage(id, body) {
 	return answer200(messageJson(message));
 }
 
-/** POST messages/{id}/delete: removes the message, and takes it off the counters of those who had not read it. */
+/**
+ * POST messages/{id}/delete, never refused for the window (decision 8): inside it the message is removed, after it it is
+ * kept and reads as deleted. Either way it leaves the counters of those who had not read it.
+ */
 function deleteMessage(id) {
-	const { message, refused } = changeable(id);
+	const { message, refused } = ownMessage(id);
 	if (refused) {
 		return refused;
 	}
-	server.messages = server.messages.filter((m) => m.id !== id);
+	if (inWindow(message)) {
+		server.messages = server.messages.filter((m) => m.id !== id);
+	}
+	else {
+		message.deleted = true;
+	}
 	server.members.filter((m) => (m.threadId === message.threadId) && (m.userId !== ME.id) && (m.unread > 0) && ((m.lastRead ?? 0) < message.created)).forEach((m) => {
 		m.unread--;
 	});
@@ -977,13 +988,17 @@ function joinThread(id) {
 	return answer200({});
 }
 
-/** POST threads/{id}/leave: refused for a channel's owner. */
+/** POST threads/{id}/leave: refused for a direct thread (400) and for a channel's owner (409). */
 function leaveThread(id) {
 	const { refused } = memberOf(id);
 	if (refused) {
 		return refused;
 	}
-	if (server.threads.find((t) => t.id === id).ownerUserId === ME.id) {
+	const thread = server.threads.find((t) => t.id === id);
+	if (thread.kind === 'direct') {
+		return refuse(400, TEXT.badRequest);
+	}
+	if (thread.ownerUserId === ME.id) {
 		return refuse(409, TEXT.ownerCannotLeave);
 	}
 	server.members = server.members.filter((m) => !((m.threadId === id) && (m.userId === ME.id)));

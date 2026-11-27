@@ -497,12 +497,19 @@ export async function editMessage(message, text) {
 }
 
 /**
- * Deletes a message (inside its window). Resolves true when the server did; the thread is then fetched again.
+ * Deletes one of the user's own messages, at any time (decision 8): inside its window it goes, after it it stays and
+ * reads as deleted. Resolves true when the server did; the thread is then fetched again.
  */
 export async function deleteMessage(message) {
+	const inWindow = Boolean(message.editableUntil) && (Date.parse(message.editableUntil) > Date.now());
 	const done = await attemptByUser(() => call(`messages/${q(message.id)}/delete`, {}));
 	if (done) {
-		messages.open.items = messages.open.items.filter((held) => held.id !== message.id);
+		if (inWindow) {
+			messages.open.items = messages.open.items.filter((held) => held.id !== message.id);
+		}
+		else {
+			Object.assign(message, { deleted: true, text: null, editableUntil: null });
+		}
 		refreshThread();
 	}
 	return done;
