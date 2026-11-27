@@ -25,8 +25,10 @@ import jakarta.annotation.Nullable;
  * calls behind {@code EXT.runAsync}, {@code EXT.callAsync} and asynchronous mail.
  *
  * <p>Each action runs as the user it was given, in a new persistence bound to the thread and a transaction of its own,
- * which commits when the action returns and is rolled back when it throws. A failure is logged at ERROR and does not
- * stop the actions after it. When the work has finished, the thread's persistence binding is what it was before.
+ * which commits when the action returns and is rolled back when it throws. A failure, an {@link Error} included, is
+ * logged at ERROR and does not stop the actions after it, nor reach the thread that handed the work over. When the
+ * work has finished, the action's persistence is closed and the thread's persistence binding is what it was before.
+ * A batch whose thread is interrupted (by {@link #stop(int)}) stops, and the actions it did not run are logged.
  *
  * <p>{@code SkyveContextListener} calls {@link #start(int, int)} at startup and {@link #stop(int)} at shutdown. When the
  * pool is not started (unit tests and tools that do not start Skyve's web application), after it has stopped, and
@@ -52,8 +54,7 @@ public final class AsyncExecutor {
 	 * @param action	The work.
 	 * @param user	The user of the persistence that added it.
 	 */
-	public static record PendingAction(@Nonnull ThrowingRunnable action, @Nonnull User user) {
-		// nothing more
+	public record PendingAction(@Nonnull ThrowingRunnable action, @Nonnull User user) {
 	}
 
 	/**
@@ -201,9 +202,9 @@ public final class AsyncExecutor {
 
 	/**
 	 * Calls the work as the user, in a new persistence bound to this thread, in a transaction of its own that commits
-	 * when the work returns and is rolled back when it throws. The persistence is closed, and this thread's binding is
-	 * what it was before, when this returns or throws. The actions the work adds with {@code addAfterCommit} are
-	 * handed over when its transaction commits.
+	 * when the work returns and is rolled back when it throws (an {@link Error} included). The persistence is closed,
+	 * and this thread's binding is what it was before, when this returns or throws. The actions the work adds with
+	 * {@code addAfterCommit} are handed over when its transaction commits.
 	 *
 	 * @param user	The user, or {@code null} to call the work with no persistence made or bound.
 	 * @param work	The work.
@@ -217,26 +218,63 @@ public final class AsyncExecutor {
 
 		AbstractPersistence saved = AbstractPersistence.isPresent() ? AbstractPersistence.get() : null;
 		AbstractPersistence p = AbstractPersistence.newInstance();
-		boolean ending = false;
+		// set when commit(true) is called, which closes p and unbinds it even when the commit fails
+		boolean ended = false;
 		try {
 			p.setForThread();
 			p.setUser(user);
 			p.begin();
 			T result = work.call();
-			// commit(true) closes p and unbinds it, even when the commit fails, so it is not rolled back below then
-			ending = true;
+			ended = true;
 			p.commit(true);
 			return result;
 		}
-		catch (Exception e) {
-			if (! ending) {
-				rollbackAndClose(p);
-			}
-			throw e;
-		}
 		finally {
-			if (saved != null) {
-				saved.setForThread();
+			try {
+				if (! ended) {
+					rollbackAndClose(p);
+				}
+			}
+			finally {
+				if (saved != null) {
+					saved.setForThread();
+				}
+			}
+		}
+	}
+
+	/**
+	 * Calls the work as the user ({@link #callAs(User, Callable)}) and completes the future, if there is one, with
+	 * its result. Any failure, an {@link Error} included, is logged, completes the future exceptionally and goes no
+	 * further, so the next action of a batch still runs and an inline run does not throw into the committing caller.
+	 * An interrupt is kept on the thread.
+	 *
+	 * @param user	The user, or {@code null}.
+	 * @param work	The action or callable, named in the log.
+	 * @param callable	The work to call.
+	 * @param future	The future to complete, or {@code null} for an after-commit action.
+	 */
+	@SuppressWarnings("java:S1181") // an action's Error must not leak its persistence, hang its future or stop the batch
+	private static <T> void run(@Nullable User user,
+									@Nonnull Object work,
+									@Nonnull Callable<T> callable,
+									@Nullable CompletableFuture<T> future) {
+		try {
+			T result = callAs(user, callable);
+			if (future != null) {
+				future.complete(result);
+			}
+		}
+		catch (Throwable t) {
+			if (t instanceof InterruptedException) {
+				Thread.currentThread().interrupt();
+			}
+			LOGGER.error("Async action {} failed for user {} - its own work was rolled back",
+							work.getClass().getName(),
+							(user == null) ? null : (user.getCustomerName() + '/' + user.getName()),
+							t);
+			if (future != null) {
+				future.completeExceptionally(t);
 			}
 		}
 	}
@@ -261,20 +299,6 @@ public final class AsyncExecutor {
 		catch (Exception e) {
 			LOGGER.error("Failed to roll back an async action's transaction", e);
 		}
-	}
-
-	/**
-	 * Logs an action's failure at ERROR, with its class and user.
-	 *
-	 * @param work	The action or callable.
-	 * @param user	Its user, or {@code null}.
-	 * @param e	The failure.
-	 */
-	private static void logFailure(@Nonnull Object work, @Nullable User user, @Nonnull Exception e) {
-		LOGGER.error("Async action {} failed for user {} - its own work was rolled back",
-						work.getClass().getName(),
-						(user == null) ? null : (user.getCustomerName() + '/' + user.getName()),
-						e);
 	}
 
 	/**
@@ -303,25 +327,24 @@ public final class AsyncExecutor {
 		}
 
 		/**
-		 * Runs each action in turn, logging a failure and carrying on.
+		 * Runs each action in turn, logging a failure and carrying on. Stops when the thread is interrupted (the
+		 * shutdown interrupt, or an action that was interrupted), logging the actions it did not run as lost.
 		 */
 		@Override
 		public void run() {
-			for (PendingAction pending : actions) {
+			for (int i = 0, size = actions.size(); i < size; i++) {
+				if (Thread.currentThread().isInterrupted()) {
+					LOGGER.warn("An async batch was interrupted: {} of its {} actions were not run and are lost",
+									Integer.valueOf(size - i),
+									Integer.valueOf(size));
+					return;
+				}
+				PendingAction pending = actions.get(i);
 				ThrowingRunnable action = pending.action();
-				User user = pending.user();
-				try {
-					callAs(user, () -> {
-						action.run();
-						return null;
-					});
-				}
-				catch (Exception e) {
-					if (e instanceof InterruptedException) {
-						Thread.currentThread().interrupt();
-					}
-					logFailure(action, user, e);
-				}
+				AsyncExecutor.<Void> run(pending.user(), action, () -> {
+					action.run();
+					return null;
+				}, null);
 			}
 		}
 
@@ -356,16 +379,7 @@ public final class AsyncExecutor {
 		 */
 		@Override
 		public void run() {
-			try {
-				future.complete(callAs(user, callable));
-			}
-			catch (Exception e) {
-				if (e instanceof InterruptedException) {
-					Thread.currentThread().interrupt();
-				}
-				logFailure(callable, user, e);
-				future.completeExceptionally(e);
-			}
+			AsyncExecutor.run(user, callable, callable, future);
 		}
 
 		/**

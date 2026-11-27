@@ -214,6 +214,25 @@ class MailAsyncH2Test extends AbstractSkyveTest {
 		}
 	}
 
+	/** After-commit mail on a thread with no persistence is refused, and no persistence is made and left bound. */
+	@Test
+	void testAfterCommitMailOnAThreadWithNoPersistenceIsRefusedAndMakesNoPersistence() throws InterruptedException {
+		List<String> messages = new java.util.concurrent.CopyOnWriteArrayList<>();
+		AtomicReference<Boolean> bound = new AtomicReference<>();
+		Thread sender = new Thread(() -> {
+			messages.add(assertThrows(IllegalStateException.class, () -> mailService.sendMailAfterCommit(mail("refused"))).getMessage());
+			messages.add(assertThrows(IllegalStateException.class, () -> mailService.sendBulkMailAfterCommit(List.of(mail("refused")))).getMessage());
+			bound.set(Boolean.valueOf(AbstractPersistence.isPresent()));
+		});
+		sender.start();
+		sender.join(TimeUnit.SECONDS.toMillis(WAIT_SECONDS));
+
+		assertEquals(List.of("sendMailAfterCommit needs the calling thread's persistence to have a user, as it has in a Skyve request, job or background task",
+								"sendBulkMailAfterCommit needs the calling thread's persistence to have a user, as it has in a Skyve request, job or background task"),
+						messages);
+		assertEquals(Boolean.FALSE, bound.get());
+	}
+
 	/** Queues a call that holds the pool's only thread until {@link #releasePool} is counted down. */
 	private void holdThePool() throws InterruptedException {
 		CountDownLatch held = new CountDownLatch(1);

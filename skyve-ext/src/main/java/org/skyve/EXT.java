@@ -58,8 +58,8 @@ import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.persistence.RDBMSDynamicPersistence;
 import org.skyve.impl.report.DefaultReporting;
 import org.skyve.impl.sms.SMSServiceStaticSingleton;
-import org.skyve.impl.util.AsyncExecutor;
 import org.skyve.impl.tag.DefaultTagManager;
+import org.skyve.impl.util.AsyncExecutor;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.impl.web.HttpServletRequestResponse;
 import org.skyve.impl.web.WebContainer;
@@ -532,8 +532,18 @@ public class EXT {
 	 * persistence is closed, where {@code CORE.getPersistence()} would make a persistence with no user that is never
 	 * closed. Put follow-on Skyve work in the action, or in another {@code runAsync}.
 	 *
+	 * <p>Do not wait on the future ({@code get}, {@code join}) from inside async or after-commit work: the work waited
+	 * for needs a thread of the same small pool, so the pool can end up waiting on itself. Do the work directly there
+	 * instead (for example {@code sendMail}, not {@code sendMailAsync(mail).join()}).
+	 *
+	 * <p>The action has no HTTP request: on a pool thread {@code EXT.getHttpServletRequest()} and anything that reads
+	 * the request find none. Take what it needs from the request (as values) before calling this.
+	 *
 	 * <p>When the pool is not running (unit tests and tools) or its queue is full, the action runs on this thread
 	 * before this returns, so the future is already complete, and this thread's persistence is bound again afterwards.
+	 * That run is a second transaction on this thread while this thread's transaction is still open, so it waits on
+	 * that transaction's row locks, which only this thread can release: do not have the action touch rows this
+	 * thread's transaction has changed and not committed (use {@code addAfterCommit} for work on them).
 	 *
 	 * <p>Pass ids and values into the action, not beans: a bean from this thread's persistence may be detached, or
 	 * changed by this thread, while the action runs. Give network calls in it a timeout, as the shutdown interrupt

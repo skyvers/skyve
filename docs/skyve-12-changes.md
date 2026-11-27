@@ -737,6 +737,7 @@ CORE.getPersistence().addAfterCommit(() -> slack.post("Order " + id + " confirme
   and a nested `addAfterCommit` work in it as usual. Its transaction commits when it returns and
   is rolled back when it throws.
 - Pass ids and values into it, not beans: a bean is detached by the time it runs. Reload by id.
+  There is no HTTP request in it on the pool, so take what it needs from the request first.
 - The actions of one commit run in the order added; a slow one delays the ones after it. Those
   of different commits may run at the same time.
 - A failure is logged at ERROR, with the action's class and user, its own work is rolled back,
@@ -760,6 +761,16 @@ actions also use. Use the future only to wait for or check the result: a stage c
 (`thenApply`, `thenRun`) may run on a pool thread with no persistence, so put follow-on Skyve
 work in the action itself. Both throw `IllegalStateException` on a thread whose persistence has
 no user.
+
+- Do not wait on a future (`get`, `join`) from inside async or after-commit work: the work waited
+  for needs a thread of the same pool, so the pool can end up waiting on itself. Do the work
+  directly there (`sendMail`, not `sendMailAsync(mail).join()`).
+- There is no HTTP request in the work on the pool (`EXT.getHttpServletRequest()` finds none), so
+  take what it needs from the request first, as values.
+- When the work runs on the calling thread (the pool not started, or its queue full), it is a
+  second transaction while the caller's is still open, so it waits on the caller's own row locks.
+  Do not have it touch rows the caller has changed and not committed; use `addAfterCommit` for
+  those.
 
 **Mail.** `MailService` gains `sendMailAsync(mail)` and `sendBulkMailAsync(mails)`, which send now,
 off the thread, and return a `CompletableFuture<MailDispatchOutcome>`, and

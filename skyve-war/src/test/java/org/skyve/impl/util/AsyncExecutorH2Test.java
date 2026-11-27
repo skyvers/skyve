@@ -15,6 +15,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -23,6 +24,7 @@ import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.util.AsyncExecutor.PendingAction;
 import org.skyve.util.ThrowingRunnable;
 
+import jakarta.persistence.EntityManager;
 import modules.test.AbstractSkyveTest;
 
 /**
@@ -112,7 +114,8 @@ class AsyncExecutorH2Test extends AbstractSkyveTest {
 		long start = System.nanoTime();
 		AsyncExecutor.stop((int) WAIT_SECONDS);
 
-		assertTrue(System.nanoTime() - start < TimeUnit.SECONDS.toNanos(WAIT_SECONDS / 2), "did not wait out the shutdown time");
+		// the pool's threads only have to see the shutdown and end; well under the 30 second setting
+		assertTrue(System.nanoTime() - start < TimeUnit.SECONDS.toNanos(2), "did not wait out the shutdown time");
 	}
 
 	@Test
@@ -206,6 +209,71 @@ class AsyncExecutorH2Test extends AbstractSkyveTest {
 		assertNotSame(callers, own);
 		own.getEntityManager().close();
 		throw failure;
+	}
+
+	/** The shutdown interrupt stops a batch: the actions after the interrupted one are not run. */
+	@Test
+	void testAnInterruptedBatchDoesNotRunItsRemainingActions() throws Exception {
+		AsyncExecutor.start(1, 10);
+		AtomicReference<Thread> poolThread = new AtomicReference<>();
+		AsyncExecutor.submit(List.of(pending(() -> {
+										poolThread.set(Thread.currentThread());
+										blocker();
+									}),
+									pending(() -> ran.add("second")),
+									pending(() -> ran.add("third"))));
+		assertTrue(blockerStarted.await(WAIT_SECONDS, TimeUnit.SECONDS));
+
+		AsyncExecutor.stop(0);
+		// the pool thread ends once the batch has seen the interrupt
+		poolThread.get().join(TimeUnit.SECONDS.toMillis(WAIT_SECONDS));
+
+		assertFalse(poolThread.get().isAlive());
+		assertEquals(List.of("blocker interrupted"), ran);
+	}
+
+	/**
+	 * An Error (here an AssertionError) in an action is handled like an exception: the action's persistence is
+	 * rolled back and closed, a call's future fails with it, the next action of a batch runs, nothing is left bound,
+	 * and an inline run does not throw.
+	 */
+	@Test
+	@SuppressWarnings("resource") // the action's persistence owns and closes the EntityManager; this only checks it did
+	void testAnErrorInAnActionIsRolledBackAndReportedOnThePoolAndInline() throws Exception {
+		AbstractPersistence callers = AbstractPersistence.get();
+		AssertionError error = new AssertionError("the action errs");
+		List<EntityManager> entityManagers = new CopyOnWriteArrayList<>();
+		ThrowingRunnable erring = () -> {
+			entityManagers.add(AbstractPersistence.get().getEntityManager());
+			throw error;
+		};
+
+		// inline
+		AsyncExecutor.submit(List.of(pending(erring), pending(() -> ran.add("inline next"))));
+		CompletableFuture<Object> inline = AsyncExecutor.call(u, () -> {
+			erring.run();
+			return null;
+		});
+		assertSame(error, assertThrows(ExecutionException.class, inline::get).getCause());
+		assertEquals(List.of("inline next"), ran);
+		assertSame(callers, AbstractPersistence.get());
+
+		// on the pool
+		AsyncExecutor.start(1, 10);
+		CountDownLatch next = new CountDownLatch(1);
+		AsyncExecutor.submit(List.of(pending(erring), pending(next::countDown)));
+		assertTrue(next.await(WAIT_SECONDS, TimeUnit.SECONDS));
+		CompletableFuture<Object> pooled = AsyncExecutor.call(u, () -> {
+			erring.run();
+			return null;
+		});
+		assertSame(error, assertThrows(ExecutionException.class, () -> pooled.get(WAIT_SECONDS, TimeUnit.SECONDS)).getCause());
+		assertEquals(Boolean.FALSE, AsyncExecutor.call(null, AbstractPersistence::isPresent).get(WAIT_SECONDS, TimeUnit.SECONDS));
+
+		assertEquals(4, entityManagers.size());
+		for (EntityManager em : entityManagers) {
+			assertFalse(em.isOpen(), "closed");
+		}
 	}
 
 	@Test

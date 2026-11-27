@@ -5,10 +5,10 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 
-import org.skyve.CORE;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.util.AsyncExecutor;
 import org.skyve.metadata.user.User;
+import org.skyve.persistence.Persistence;
 
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
@@ -91,6 +91,10 @@ public interface MailService {
 	 * queue is full, the mail is sent on this thread before this returns. Not durable: a mail still waiting is lost if
 	 * the server stops. {@link #sendMail(Mail)} stays synchronous, for callers that handle its failure.
 	 *
+	 * <p>Do not wait on the future ({@code get}, {@code join}) from inside async or after-commit work, where the send
+	 * would need a thread of the same small pool, so the pool can end up waiting on itself: call
+	 * {@link #sendMail(Mail)} there instead.
+	 *
 	 * @param mail	The email to send.
 	 * @return	The future of the dispatch outcome.
 	 */
@@ -101,7 +105,8 @@ public interface MailService {
 
 	/**
 	 * Sends bulk/broadcast email messages now, off this thread, with {@link #dispatchBulkMail(List)}, as
-	 * {@link #sendMailAsync(Mail)} sends one. The list and each mail are copied on this thread.
+	 * {@link #sendMailAsync(Mail)} sends one. The list and each mail are copied on this thread. As there, do not wait
+	 * on the future from inside async or after-commit work: call {@link #sendBulkMail(List)} there instead.
 	 *
 	 * @param mails	The emails to send.
 	 * @return	The future of the dispatch outcome.
@@ -121,11 +126,11 @@ public interface MailService {
 	 * service, recorded in the mail log; it does not reach the caller, whose data is already committed.
 	 *
 	 * @param mail	The email to send.
-	 * @throws IllegalStateException	when this thread's persistence has no user.
+	 * @throws IllegalStateException	when no persistence is bound to this thread (none is made), or it has no user.
 	 */
 	default void sendMailAfterCommit(@Nonnull Mail mail) {
 		Mail copy = copy(mail);
-		CORE.getPersistence().addAfterCommit(() -> dispatchMail(copy));
+		threadPersistence("sendMailAfterCommit").addAfterCommit(() -> dispatchMail(copy));
 	}
 
 	/**
@@ -134,11 +139,27 @@ public interface MailService {
 	 * copied on this thread.
 	 *
 	 * @param mails	The emails to send.
-	 * @throws IllegalStateException	when this thread's persistence has no user.
+	 * @throws IllegalStateException	when no persistence is bound to this thread (none is made), or it has no user.
 	 */
 	default void sendBulkMailAfterCommit(@Nonnull List<Mail> mails) {
 		List<Mail> copies = copy(mails);
-		CORE.getPersistence().addAfterCommit(() -> dispatchBulkMail(copies));
+		threadPersistence("sendBulkMailAfterCommit").addAfterCommit(() -> dispatchBulkMail(copies));
+	}
+
+	/**
+	 * Returns the persistence bound to this thread, without making one when there is none: a persistence made here
+	 * would have no user, so {@code addAfterCommit} would refuse it and it would be left bound and open.
+	 *
+	 * @param method	The method asking, for the message.
+	 * @return	The thread's persistence.
+	 * @throws IllegalStateException	when no persistence is bound to this thread.
+	 */
+	private static @Nonnull Persistence threadPersistence(@Nonnull String method) {
+		if (! AbstractPersistence.isPresent()) {
+			throw new IllegalStateException(method + " needs the calling thread's persistence to have a user, " +
+												"as it has in a Skyve request, job or background task");
+		}
+		return AbstractPersistence.get();
 	}
 
 	/**

@@ -15,12 +15,16 @@ import static org.mockito.Mockito.when;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
+import org.hibernate.Session;
 import org.junit.jupiter.api.Test;
 import org.skyve.CORE;
+import org.skyve.domain.messages.DomainException;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.metadata.user.User;
 import org.skyve.persistence.DocumentQuery;
+import org.skyve.persistence.DynamicPersistence;
 import org.skyve.persistence.Persistence;
 
 import jakarta.persistence.EntityManager;
@@ -104,6 +108,23 @@ class AfterCommitH2Test extends AbstractSkyveTest {
 
 		assertEquals(List.of("first", "second", "third sees []"), ran);
 		assertEquals(List.of(), committedTexts(ahp));
+	}
+
+	/** An Error in an action (here an AssertionError) is handled like an exception, and never reaches the commit. */
+	@Test
+	void testAnErrorInAnActionIsRolledBackAndDoesNotReachTheCommitOrStopTheRest() {
+		AbstractHibernatePersistence ahp = persistence();
+		ahp.addAfterCommit(() -> {
+			CORE.getPersistence().save(newBean("saved by the action that errs"));
+			throw new AssertionError("the action errs");
+		});
+		ahp.addAfterCommit(() -> ran.add("next sees " + committedTexts(CORE.getPersistence())));
+
+		ahp.commit(false);
+
+		assertEquals(List.of("next sees []"), ran);
+		assertSame(ahp, AbstractPersistence.get(), "the caller's persistence is bound again");
+		ahp.begin();
 	}
 
 	@Test
@@ -223,6 +244,75 @@ class AfterCommitH2Test extends AbstractSkyveTest {
 		assertEquals(List.of(), ran);
 
 		// the real transaction is still active, and committing it does not run them either
+		ahp.commit(false);
+		ahp.begin();
+		assertEquals(List.of(), ran);
+	}
+
+	/**
+	 * A failure to remove the transaction's unique hashes rolls it back and throws, and drops the actions.
+	 * The delete cannot be made to fail in H2 for real, so the session is swapped, for the call, for one that refuses
+	 * every statement, and a hash is put in the set for the commit to remove.
+	 */
+	@Test
+	@SuppressWarnings("unchecked")
+	void testAFailedRemovalOfTheUniqueHashesDropsTheActions() throws ReflectiveOperationException {
+		AbstractHibernatePersistence ahp = persistence();
+		ahp.addAfterCommit(() -> ran.add("ran"));
+		Field session = AbstractHibernatePersistence.class.getDeclaredField("session");
+		session.setAccessible(true);
+		Field uniqueHashes = AbstractHibernatePersistence.class.getDeclaredField("uniqueHashes");
+		uniqueHashes.setAccessible(true);
+		Object real = session.get(ahp);
+		((Set<String>) uniqueHashes.get(ahp)).add("hash added by the test");
+		IllegalStateException refusal = new IllegalStateException("refused by the test");
+		Session refusing = mock(Session.class, invocation -> {
+			throw refusal;
+		});
+		try {
+			session.set(ahp, refusing);
+			// the SQL wraps the session's refusal
+			Throwable thrown = assertThrows(DomainException.class, () -> ahp.commit(false));
+			while ((thrown != null) && (thrown != refusal)) {
+				thrown = thrown.getCause();
+			}
+			assertSame(refusal, thrown);
+		}
+		finally {
+			session.set(ahp, real);
+		}
+		assertNoActionsHeld(ahp);
+
+		ahp.begin();
+		ahp.commit(false);
+		ahp.begin();
+		assertEquals(List.of(), ran);
+	}
+
+	/**
+	 * A dynamic persistence commit that fails after the transaction has committed throws, and drops the actions:
+	 * they are taken only once the dynamic commit has returned. The dynamic persistence is swapped for the call.
+	 */
+	@Test
+	void testAFailedDynamicCommitDropsTheActions() throws ReflectiveOperationException {
+		AbstractHibernatePersistence ahp = persistence();
+		ahp.addAfterCommit(() -> ran.add("ran"));
+		Field dynamic = AbstractPersistence.class.getDeclaredField("dynamicPersistence");
+		dynamic.setAccessible(true);
+		Object real = dynamic.get(ahp);
+		DynamicPersistence failing = mock(DynamicPersistence.class);
+		IllegalStateException failure = new IllegalStateException("the dynamic commit fails");
+		doThrow(failure).when(failing).commit();
+		try {
+			dynamic.set(ahp, failing);
+			assertSame(failure, assertThrows(IllegalStateException.class, () -> ahp.commit(false)));
+		}
+		finally {
+			dynamic.set(ahp, real);
+		}
+		assertNoActionsHeld(ahp);
+
+		ahp.begin();
 		ahp.commit(false);
 		ahp.begin();
 		assertEquals(List.of(), ran);

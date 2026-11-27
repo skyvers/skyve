@@ -101,7 +101,8 @@ public interface Persistence extends Serializable {
 	 * afterwards.
 	 *
 	 * <p>Pass ids and values into the action, not beans: a bean from this persistence is detached by the time the
-	 * action runs, so reload what it needs by id.
+	 * action runs, so reload what it needs by id. The action has no HTTP request on the pool, so take what it needs
+	 * from the request first, as values.
 	 *
 	 * <p>Not durable: an action still waiting is lost if the server stops, and the number lost is logged. Work that
 	 * must happen should be a row written in the transaction and picked up by a job.
