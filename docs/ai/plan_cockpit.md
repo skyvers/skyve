@@ -288,7 +288,8 @@ scheduled. C3 and C4 are outlined.
     refuses a due time in the past, as "Remind me again" does, so saving a fired reminder cannot re-arm it to fire
     again at once; and the reminder notifications a user got in the last 24 hours count towards the 200, so one user
     gets at most about 200 reminder notifications a day (counted from the notifications, so deleting or re-arming a
-    fired reminder cannot free a place; a fired reminder cannot be updated, "Remind me again" makes a new one).
+    fired reminder cannot free a place; a fired reminder cannot be updated, "Remind me again" makes a new one). The
+    refusal applies to applications' `remind(...).save()` too (Mike): something due now is a notification.
 65. **The public user's name is cached** (Mike, 27 November 2026; a platform fix, like decision 58):
     `LocalDataStoreRepository.retrievePublicUserName` keeps each customer's answer (a name, or none) per node for 30
     minutes. Saving a change of public user in Skyve (`ConfigurationBizlet.postSave`) evicts it at once through a new
