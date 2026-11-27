@@ -302,7 +302,7 @@
 								<input type="text" class="tfa-code-input js-tfa-code" id="tfaCode6" inputmode="numeric" pattern="[0-9]*" autocomplete="off" maxlength="1" aria-label="Digit 6">
 							</div>
 							<input type="hidden" id="password" name="password"/>
-				                    <input type="password" id="tfaToken" name="tfaToken" hidden="true" value="<%=Encode.forHtmlAttribute(tfaToken)%>"/>
+				                    <input type="password" id="tfaToken" name="tfaToken" hidden="true" aria-label="Two-factor token" value="<%=Encode.forHtmlAttribute(tfaToken)%>"/>
 				                    <input type="hidden" id="tfaResend" name="tfaResend" value=""/>
 						<% } else { %>
 				                    <div class="ui left icon input">

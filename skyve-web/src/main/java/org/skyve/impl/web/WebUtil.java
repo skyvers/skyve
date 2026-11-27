@@ -941,11 +941,11 @@ public class WebUtil {
 	public static @Nullable String getRefererHeader(@Nonnull HttpServletRequest request) {
 		String result = Util.processStringValue(request.getHeader("referer"));
 		if ((result != null) && (! isApplicationUrl(result))) {
-			if (LOGGER.isWarnEnabled()) {
-				LOGGER.warn("referer header {} looks tampered with because it is not a URL within {}. This looks like a doctored request because Referrer-Policy should be same-origin!",
-								OWASP.sanitiseLog(result),
-								Util.getSkyveContextUrl());
-			}
+			String referer = OWASP.sanitiseLog(result);
+			String contextUrl = Util.getSkyveContextUrl();
+			LOGGER.warn("referer header {} looks tampered with because it is not a URL within {}. This looks like a doctored request because Referrer-Policy should be same-origin!",
+							referer,
+							contextUrl);
 			result = null;
 		}
 		return result;
