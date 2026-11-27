@@ -1,7 +1,10 @@
 package org.skyve.impl.archive.job;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -9,6 +12,7 @@ import static org.mockito.Mockito.when;
 import java.io.File;
 import java.lang.reflect.Field;
 import java.lang.reflect.Constructor;
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -161,6 +165,23 @@ class IndexArchivesJobTest {
 
 		assertEquals(Bean.DOCUMENT_ID, result.field());
 		assertEquals("order-123", result.text());
+	}
+
+	@Test
+	void indexDocumentsProcessRefusesALineThatNamesNoCustomer() throws Exception {
+		Object process = newIndexDocumentsProcess();
+		Method method = process.getClass()
+								.getDeclaredMethod("unmarshallBean", String.class);
+		method.setAccessible(true);
+
+		assertAll(Stream.of("{\"bizModule\":\"sales\",\"bizDocument\":\"Order\",\"bizId\":\"order-1\"}",
+							"{\"bizModule\":\"sales\",\"bizDocument\":\"Order\",\"bizId\":\"order-1\",\"bizCustomer\":\" \"}",
+							"[\"order-1\"]")
+						.map(line -> () -> {
+							InvocationTargetException thrown = assertThrows(InvocationTargetException.class,
+																			() -> method.invoke(process, line), line);
+							assertInstanceOf(IllegalArgumentException.class, thrown.getCause().getCause(), line);
+						}));
 	}
 
 	@Test
