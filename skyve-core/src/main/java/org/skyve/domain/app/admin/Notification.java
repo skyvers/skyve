@@ -233,6 +233,14 @@ public interface Notification extends PersistentBean {
 	@Nullable String getLinkThreadId();
 
 	/**
+	 * Returns the id of the message the notification is about, so that an edit of the message can refresh the
+	 * notification's text and a delete can remove the notification.
+	 *
+	 * @return the message id, or {@code null} when it is about no message
+	 */
+	@Nullable String getLinkMessageId();
+
+	/**
 	 * Returns the id of the user who caused the notification.
 	 *
 	 * @return the user id, or {@code null} when no user caused it
@@ -259,6 +267,14 @@ public interface Notification extends PersistentBean {
 	 * @return the read time, or {@code null} while it is unread
 	 */
 	@Nullable Timestamp getReadTime();
+
+	/**
+	 * Returns when the notification was included in an email digest of unread messages, so that no later digest
+	 * includes it again.
+	 *
+	 * @return the time, or {@code null} while no digest has included it
+	 */
+	@Nullable Timestamp getDigestedTime();
 
 	/**
 	 * Sets the id of the user the notification is for; it must equal the bean's {@code bizUserId}.
@@ -317,6 +333,13 @@ public interface Notification extends PersistentBean {
 	void setLinkThreadId(@Nullable String linkThreadId);
 
 	/**
+	 * Sets the id of the message the notification is about.
+	 *
+	 * @param linkMessageId the message id, a bizId (36 characters)
+	 */
+	void setLinkMessageId(@Nullable String linkMessageId);
+
+	/**
 	 * Sets the id of the user who caused the notification.
 	 *
 	 * @param fromUserId the user id, a bizId (36 characters)
@@ -343,4 +366,11 @@ public interface Notification extends PersistentBean {
 	 * @param readTime the read time, or {@code null} to mark it unread
 	 */
 	void setReadTime(@Nullable Timestamp readTime);
+
+	/**
+	 * Sets when the notification was included in an email digest of unread messages.
+	 *
+	 * @param digestedTime the time, or {@code null} while no digest has included it
+	 */
+	void setDigestedTime(@Nullable Timestamp digestedTime);
 }

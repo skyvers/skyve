@@ -38,6 +38,7 @@ import org.skyve.util.Util;
  * @navcomposed 1 roles 0..n UserRole
  * @navhas n groups 0..n Group
  * @navhas n newGroup 0..1 Group
+ * @navcomposed n cockpit 0..1 CockpitPreferences
  * @navcomposed 1 candidateContacts 0..n UserCandidateContact
  * @stereotype "persistent"
  */
@@ -106,6 +107,9 @@ public abstract class User extends UserProxyExtension implements org.skyve.domai
 
 	/** @hidden */
 	public static final String lastAuthenticationFailurePropertyName = "lastAuthenticationFailure";
+
+	/** @hidden */
+	public static final String cockpitPropertyName = "cockpit";
 
 	/** @hidden */
 	public static final String dataGroupPropertyName = "dataGroup";
@@ -440,6 +444,15 @@ public abstract class User extends UserProxyExtension implements org.skyve.domai
 	 * Time that last authentication failure occurred
 	 **/
 	private Timestamp lastAuthenticationFailure;
+
+	/**
+	 * Cockpit Preferences
+	 * <br/>
+	 * The user's own cockpit preferences, which they change in the cockpit.
+	 * <br/>
+	 * The user's own cockpit preferences, in this table's columns named cockpit_ and the attribute name (cockpit_digest). The cockpit reads and writes them by SQL, not by retrieving or saving the user.
+	 **/
+	private CockpitPreferences cockpit = null;
 
 	/**
 	 * Data Group
@@ -896,6 +909,26 @@ return ((UserExtension)this).bizKey();
 	public void setLastAuthenticationFailure(Timestamp lastAuthenticationFailure) {
 		preset(lastAuthenticationFailurePropertyName, lastAuthenticationFailure);
 		this.lastAuthenticationFailure = lastAuthenticationFailure;
+	}
+
+	/**
+	 * {@link #cockpit} accessor.
+	 * @return	The value.
+	 **/
+	public CockpitPreferences getCockpit() {
+		return cockpit;
+	}
+
+	/**
+	 * {@link #cockpit} mutator.
+	 * @param cockpit	The new value.
+	 **/
+	@XmlElement
+	public void setCockpit(CockpitPreferences cockpit) {
+		if (this.cockpit != cockpit) {
+			preset(cockpitPropertyName, cockpit);
+			this.cockpit = cockpit;
+		}
 	}
 
 	/**

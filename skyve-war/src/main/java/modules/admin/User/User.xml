@@ -110,6 +110,12 @@
 			<displayName>admin.user.lastAuthenticationFailure.displayName</displayName>
 			<description>admin.user.lastAuthenticationFailure.description</description>
 		</timestamp>
+		<association name="cockpit" type="embedded" embeddedColumnsPrefix="cockpit">
+			<documentation>The user's own cockpit preferences, in this table's columns named cockpit_ and the attribute name (cockpit_digest). The cockpit reads and writes them by SQL, not by retrieving or saving the user.</documentation>
+			<displayName>admin.user.association.cockpit.displayName</displayName>
+			<description>admin.user.association.cockpit.description</description>
+			<documentName>CockpitPreferences</documentName>
+		</association>
 		<association name="dataGroup" type="aggregation">
 			<displayName>admin.user.association.dataGroup.displayName</displayName>
 			<description>admin.user.association.dataGroup.description</description>

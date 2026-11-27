@@ -26,6 +26,16 @@ public final class AppConstants {
 	public static final String JOB_DOCUMENT_NAME = "Job";
 	public static final String JOB_SCHEDULE_DOCUMENT_NAME = "JobSchedule";
 	public static final String MAIL_LOG_DOCUMENT_NAME = "MailLog";
+	/** The admin document that logs each message auditor's search and thread opened. */
+	public static final String MESSAGE_AUDIT_LOG_DOCUMENT_NAME = "MessageAuditLog";
+	/** The admin document that hides a cockpit message deleted after its edit window. */
+	public static final String MESSAGE_DELETION_DOCUMENT_NAME = "MessageDeletion";
+	/** The admin document of one cockpit message in a thread. */
+	public static final String MESSAGE_DOCUMENT_NAME = "Message";
+	/** The admin document of a cockpit message thread: a direct thread, a channel or a record thread. */
+	public static final String MESSAGE_THREAD_DOCUMENT_NAME = "MessageThread";
+	/** The admin document of one user's membership of a cockpit message thread. */
+	public static final String MESSAGE_THREAD_MEMBER_DOCUMENT_NAME = "MessageThreadMember";
 	public static final String NOTIFICATION_DOCUMENT_NAME = "Notification";
 	public static final String REMINDER_DOCUMENT_NAME = "Reminder";
 	public static final String REPORT_DATASET_DOCUMENT_NAME = "ReportDataset";

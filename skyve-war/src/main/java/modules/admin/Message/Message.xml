@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<document name="Message"
+			xmlns="http://www.skyve.org/xml/document"
+			xsi:schemaLocation="http://www.skyve.org/xml/document ../../../schemas/document.xsd"
+			xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<documentation>
+		<![CDATA[
+			One cockpit message in a thread, as typed (plain text with a small markdown subset, at most 8,000 characters, checked by the messaging service).
+			No role has privileges on this document; members reach messages only through the cockpit's servlet, and message auditors through the audit views.
+			The thread, the author, the mentions and the linked record are referred to by id, so that the archive job can export and hard-delete a message with no foreign key in the way and an archived message is one flat line.
+			A message is exported to the archive (when admin.Message is configured in archive.documents) once its edit window has passed; until then it can be edited or deleted by its author.
+		]]>
+	</documentation>
+	<persistent name="ADM_Message" />
+	<singularAlias>Message</singularAlias>
+	<pluralAlias>Messages</pluralAlias>
+	<audited>false</audited>
+	<iconStyleClass>fa-solid fa-comment</iconStyleClass>
+	<bizKey expression="{authorName} at {createdTime}" sensitivity="personal" />
+	<implements>
+		<interface>org.skyve.domain.app.admin.Message</interface>
+		<interface>org.skyve.archive.support.ArchiveableBean</interface>
+	</implements>
+	<attributes>
+		<id name="threadId" required="true">
+			<documentation>Indexed for a thread's messages.</documentation>
+			<displayName>admin.message.threadId.displayName</displayName>
+			<index>database</index>
+		</id>
+		<id name="authorUserId" required="true">
+			<documentation>Indexed for an auditor's search by author.</documentation>
+			<displayName>admin.message.authorUserId.displayName</displayName>
+			<index>database</index>
+		</id>
+		<text name="authorName" sensitivity="personal">
+			<displayName>admin.message.authorName.displayName</displayName>
+			<description>admin.message.authorName.description</description>
+			<length>200</length>
+		</text>
+		<memo name="text" required="true" sensitivity="personal">
+			<documentation>A memo rather than a text of 8000, because some databases cap a varchar below that. The messaging service limits it to 8,000 characters.</documentation>
+			<displayName>admin.message.text.displayName</displayName>
+			<index>none</index>
+		</memo>
+		<text name="mentionedUserIds">
+			<documentation>Comma-separated user ids, at most 20 (20 x 36 + 19 = 739 characters).</documentation>
+			<displayName>admin.message.mentionedUserIds.displayName</displayName>
+			<description>admin.message.mentionedUserIds.description</description>
+			<length>800</length>
+		</text>
+		<text name="aboutModuleName">
+			<displayName>admin.message.aboutModuleName.displayName</displayName>
+			<description>admin.message.aboutModuleName.description</description>
+			<length>128</length>
+		</text>
+		<text name="aboutDocumentName">
+			<displayName>admin.message.aboutDocumentName.displayName</displayName>
+			<length>128</length>
+		</text>
+		<id name="aboutBizId">
+			<displayName>admin.message.aboutBizId.displayName</displayName>
+		</id>
+		<text name="aboutBizKey" sensitivity="personal">
+			<displayName>admin.message.aboutBizKey.displayName</displayName>
+			<description>admin.message.aboutBizKey.description</description>
+			<length>1024</length>
+		</text>
+		<!-- Not indexed for now: the generator names H2 indexes IDX_<column> without the table, so IDX_createdTime is
+			Notification.createdTime's and H2 refuses a second one (FOR-MIKE item 13). -->
+		<timestamp name="createdTime" required="true">
+			<documentation>Set by the server when the message is posted. The export rule and a thread's pages use it.</documentation>
+			<displayName>admin.message.createdTime.displayName</displayName>
+			<defaultValue>{TIMESTAMP}</defaultValue>
+		</timestamp>
+		<timestamp name="editedTime">
+			<displayName>admin.message.editedTime.displayName</displayName>
+		</timestamp>
+		<timestamp name="archiveTimestamp">
+			<displayName>admin.message.archiveTimestamp.displayName</displayName>
+		</timestamp>
+		<text name="archiveFilename">
+			<displayName>admin.message.archiveFilename.displayName</displayName>
+			<length>500</length>
+		</text>
+	</attributes>
+</document>

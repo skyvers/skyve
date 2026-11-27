@@ -53,6 +53,12 @@
 			<displayName>admin.notification.linkThreadId.displayName</displayName>
 			<description>admin.notification.linkThreadId.description</description>
 		</id>
+		<id name="linkMessageId">
+			<documentation>The message a message or mention notification is about. Indexed so that an edit of the message refreshes its notifications' text and a delete removes them.</documentation>
+			<displayName>admin.notification.linkMessageId.displayName</displayName>
+			<description>admin.notification.linkMessageId.description</description>
+			<index>database</index>
+		</id>
 		<id name="fromUserId">
 			<displayName>admin.notification.fromUserId.displayName</displayName>
 			<description>admin.notification.fromUserId.description</description>
@@ -72,6 +78,11 @@
 			<documentation>When the user read the notification; null while it is unread. Indexed for the purge of read notifications, which deletes those read before a date.</documentation>
 			<displayName>admin.notification.readTime.displayName</displayName>
 			<index>database</index>
+		</timestamp>
+		<timestamp name="digestedTime">
+			<documentation>When an email digest of unread messages included the notification; null until one does, so that no later digest includes it again.</documentation>
+			<displayName>admin.notification.digestedTime.displayName</displayName>
+			<description>admin.notification.digestedTime.description</description>
 		</timestamp>
 	</attributes>
 </document>

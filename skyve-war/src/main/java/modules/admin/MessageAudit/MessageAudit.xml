@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<document name="MessageAudit"
+			xmlns="http://www.skyve.org/xml/document"
+			xsi:schemaLocation="http://www.skyve.org/xml/document ../../../schemas/document.xsd"
+			xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<documentation>
+		<![CDATA[
+			This transient document holds a message auditor's search criteria, and describes the rows of the auditor's result grids: the messages a search found, and the messages of a thread opened.
+			The criteria are the author, a member of the threads, a thread id, a range of creation times and text the message contains; a row is one message with its thread and, when it was deleted after its edit window, who deleted it and when.
+			Every search and every thread opened is logged in admin.MessageAuditLog before any message is returned.
+		]]>
+	</documentation>
+	<singularAlias>Message Audit</singularAlias>
+	<pluralAlias>Message Audits</pluralAlias>
+	<iconStyleClass>fa-solid fa-user-shield</iconStyleClass>
+	<bizKey expression="Message Audit" />
+	<attributes>
+		<association name="author" type="aggregation">
+			<documentation>Criteria: messages written by this user. The picker lists the customer's whole user list, as an auditor needs former and inactive users.</documentation>
+			<displayName>admin.messageAudit.author.displayName</displayName>
+			<description>admin.messageAudit.author.description</description>
+			<documentName>UserProxy</documentName>
+		</association>
+		<association name="member" type="aggregation">
+			<documentation>Criteria: messages in the threads this user is a member of.</documentation>
+			<displayName>admin.messageAudit.member.displayName</displayName>
+			<description>admin.messageAudit.member.description</description>
+			<documentName>UserProxy</documentName>
+		</association>
+		<id name="threadId">
+			<documentation>Criteria: messages in this thread. In a result row, the thread of the message, which opening the row shows.</documentation>
+			<displayName>admin.messageAudit.threadId.displayName</displayName>
+			<description>admin.messageAudit.threadId.description</description>
+		</id>
+		<dateTime name="createdFrom">
+			<documentation>Criteria: messages created at or after this time.</documentation>
+			<displayName>admin.messageAudit.createdFrom.displayName</displayName>
+		</dateTime>
+		<dateTime name="createdTo">
+			<documentation>Criteria: messages created at or before this time.</documentation>
+			<displayName>admin.messageAudit.createdTo.displayName</displayName>
+		</dateTime>
+		<text name="containing" sensitivity="personal">
+			<documentation>Criteria: messages whose text contains this text.</documentation>
+			<displayName>admin.messageAudit.containing.displayName</displayName>
+			<description>admin.messageAudit.containing.description</description>
+			<length>500</length>
+		</text>
+		<text name="threadName" sensitivity="personal">
+			<documentation>Result: the thread's name - a channel's title, the two people of a direct thread, or a record thread's record.</documentation>
+			<displayName>admin.messageAudit.threadName.displayName</displayName>
+			<length>1024</length>
+		</text>
+		<text name="authorName" sensitivity="personal">
+			<documentation>Result: the author's name.</documentation>
+			<displayName>admin.messageAudit.authorName.displayName</displayName>
+			<length>200</length>
+		</text>
+		<memo name="text" sensitivity="personal">
+			<documentation>Result: the message's text, also when it was deleted after its edit window.</documentation>
+			<displayName>admin.messageAudit.text.displayName</displayName>
+			<index>none</index>
+		</memo>
+		<timestamp name="createdTime">
+			<documentation>Result: when the message was posted.</documentation>
+			<displayName>admin.messageAudit.createdTime.displayName</displayName>
+		</timestamp>
+		<timestamp name="editedTime">
+			<documentation>Result: when the message was last edited.</documentation>
+			<displayName>admin.messageAudit.editedTime.displayName</displayName>
+		</timestamp>
+		<boolean name="deleted">
+			<documentation>Result: whether the message was deleted after its edit window.</documentation>
+			<displayName>admin.messageAudit.deleted.displayName</displayName>
+		</boolean>
+		<text name="deletedByName" sensitivity="personal">
+			<documentation>Result: who deleted the message.</documentation>
+			<displayName>admin.messageAudit.deletedByName.displayName</displayName>
+			<length>200</length>
+		</text>
+		<timestamp name="deletedTime">
+			<documentation>Result: when the message was deleted.</documentation>
+			<displayName>admin.messageAudit.deletedTime.displayName</displayName>
+		</timestamp>
+		<boolean name="archived">
+			<documentation>Result: whether the message was read from the archive rather than the database.</documentation>
+			<displayName>admin.messageAudit.archived.displayName</displayName>
+		</boolean>
+	</attributes>
+</document>

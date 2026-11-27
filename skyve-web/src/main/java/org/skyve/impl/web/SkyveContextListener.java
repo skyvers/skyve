@@ -606,12 +606,19 @@ public class SkyveContextListener implements ServletContextListener {
 	 * many days after it was created an unread one is. A missing section or setting leaves the default of 30 or 365, so
 	 * a read retention above 365 days needs the unread one set too. The refusal names both values.
 	 *
-	 * <p>Side effects: sets {@link UtilImpl#COCKPIT_NOTIFICATION_RETENTION_DAYS} and
-	 * {@link UtilImpl#COCKPIT_UNREAD_NOTIFICATION_RETENTION_DAYS}.
+	 * <p>The email digest of unread messages takes {@code cockpit.digestIntervalMinutes}, the minutes between two runs
+	 * of a customer's digest (default 15), {@code cockpit.digestDelayMinutes}, the minutes a notification stays unread
+	 * before a digest includes it (default 30), and {@code cockpit.digestIncludesText}, whether the digest shows the
+	 * messages' text (default true). A missing setting leaves its default.
+	 *
+	 * <p>Side effects: sets {@link UtilImpl#COCKPIT_NOTIFICATION_RETENTION_DAYS},
+	 * {@link UtilImpl#COCKPIT_UNREAD_NOTIFICATION_RETENTION_DAYS}, {@link UtilImpl#COCKPIT_DIGEST_INTERVAL_MINUTES},
+	 * {@link UtilImpl#COCKPIT_DIGEST_DELAY_MINUTES} and {@link UtilImpl#COCKPIT_DIGEST_INCLUDES_TEXT}.
 	 *
 	 * @param properties	the configuration
-	 * @throws IllegalStateException	when either retention is less than 1 day, or the unread retention is less than the
-	 * 									read one
+	 * @throws IllegalStateException	when either retention is less than 1 day, the unread retention is less than the
+	 * 									read one, the digest interval is less than 1 minute or the digest delay is
+	 * 									negative
 	 */
 	private static void configureCockpitSettings(@Nonnull Map<String, Object> properties) {
 		Map<String, Object> cockpit = getOptionalObject(COCKPIT_KEY, properties);
@@ -631,6 +638,22 @@ public class SkyveContextListener implements ServletContextListener {
 			}
 			UtilImpl.COCKPIT_UNREAD_NOTIFICATION_RETENTION_DAYS = value;
 		});
+		applyOptionalInt(cockpit, COCKPIT_KEY, "digestIntervalMinutes", value -> {
+			if (value < 1) {
+				throw new IllegalStateException(COCKPIT_KEY + ".digestIntervalMinutes must be greater than 0");
+			}
+			UtilImpl.COCKPIT_DIGEST_INTERVAL_MINUTES = value;
+		});
+		applyOptionalInt(cockpit, COCKPIT_KEY, "digestDelayMinutes", value -> {
+			if (value < 0) {
+				throw new IllegalStateException(COCKPIT_KEY + ".digestDelayMinutes must be greater than or equal to 0");
+			}
+			UtilImpl.COCKPIT_DIGEST_DELAY_MINUTES = value;
+		});
+		Boolean digestIncludesText = (Boolean) getOptional("digestIncludesText", cockpit);
+		if (digestIncludesText != null) {
+			UtilImpl.COCKPIT_DIGEST_INCLUDES_TEXT = digestIncludesText.booleanValue();
+		}
 		if (UtilImpl.COCKPIT_UNREAD_NOTIFICATION_RETENTION_DAYS < UtilImpl.COCKPIT_NOTIFICATION_RETENTION_DAYS) {
 			throw new IllegalStateException(COCKPIT_KEY + ".unreadNotificationRetentionDays (" +
 												UtilImpl.COCKPIT_UNREAD_NOTIFICATION_RETENTION_DAYS + ") must be at least " +

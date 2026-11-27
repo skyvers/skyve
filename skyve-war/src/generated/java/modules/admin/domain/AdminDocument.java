@@ -16,6 +16,8 @@ public enum AdminDocument implements ModuleDocument {
 	AUDIT_LIST("AuditList"),
 	/** The "ChangePassword" document. */
 	CHANGE_PASSWORD("ChangePassword"),
+	/** The "CockpitPreferences" document. */
+	COCKPIT_PREFERENCES("CockpitPreferences"),
 	/** The "Communication" document. */
 	COMMUNICATION("Communication"),
 	/** The "CommunicationTemplate" document. */
@@ -68,6 +70,20 @@ public enum AdminDocument implements ModuleDocument {
 	MAIL_LOG("MailLog"),
 	/** The "MailLogList" document. */
 	MAIL_LOG_LIST("MailLogList"),
+	/** The "Message" document. */
+	MESSAGE("Message"),
+	/** The "MessageAudit" document. */
+	MESSAGE_AUDIT("MessageAudit"),
+	/** The "MessageAuditLog" document. */
+	MESSAGE_AUDIT_LOG("MessageAuditLog"),
+	/** The "MessageChannelList" document. */
+	MESSAGE_CHANNEL_LIST("MessageChannelList"),
+	/** The "MessageDeletion" document. */
+	MESSAGE_DELETION("MessageDeletion"),
+	/** The "MessageThread" document. */
+	MESSAGE_THREAD("MessageThread"),
+	/** The "MessageThreadMember" document. */
+	MESSAGE_THREAD_MEMBER("MessageThreadMember"),
 	/** The "ModuleDocument" document. */
 	MODULE_DOCUMENT("ModuleDocument"),
 	/** The "MonitoringDashboard" document. */
