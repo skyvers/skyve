@@ -589,6 +589,8 @@ class OWASPTest {
 		assertNull(OWASP.sanitiseToText(Sanitisation.text, null));
 		assertEquals("<b>kept</b>", OWASP.sanitiseToText(null, "<b>kept</b>"));
 		assertEquals("<b>kept</b>", OWASP.sanitiseToText(Sanitisation.none, "<b>kept</b>"));
+		assertEquals("Tom & Jerry", OWASP.sanitiseToText(null, "Tom &amp; Jerry"));
+		assertEquals("Tom & Jerry", OWASP.sanitiseToText(Sanitisation.none, "Tom &amp; Jerry"));
 	}
 
 	@Test

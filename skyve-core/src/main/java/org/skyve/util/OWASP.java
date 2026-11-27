@@ -119,10 +119,10 @@ public class OWASP {
 	 * safe to output as HTML, because text that was escaped in the input is decoded ({@code &lt;b&gt;} becomes
 	 * {@code <b>}).
 	 *
-	 * @param policy the sanitisation policy, or {@code null} to leave the input unchanged
+	 * @param policy the sanitisation policy; {@code null} or {@link Sanitisation#none} removes no markup, but character
+	 *        references in the input are still decoded
 	 * @param text the content to sanitise; may be {@code null}
-	 * @return the sanitised plain text, the unchanged content when no policy applies, or {@code null} when
-	 *         {@code text} is {@code null}
+	 * @return the sanitised, decoded text, or {@code null} when {@code text} is {@code null}
 	 */
 	public static @Nullable String sanitiseToText(@Nullable Sanitisation policy, @Nullable String text) {
 		return unescapeHtmlChars(sanitise(policy, text));
