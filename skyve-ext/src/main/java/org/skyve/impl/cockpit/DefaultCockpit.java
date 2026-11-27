@@ -16,6 +16,7 @@ import org.skyve.domain.app.AppConstants;
 import org.skyve.domain.app.admin.Notification;
 import org.skyve.domain.app.admin.Notification.Kind;
 import org.skyve.domain.app.admin.Reminder;
+import org.skyve.domain.messages.DomainException;
 import org.skyve.domain.messages.Message;
 import org.skyve.domain.messages.ValidationException;
 import org.skyve.domain.types.Timestamp;
@@ -317,7 +318,9 @@ public class DefaultCockpit implements InternalCockpit {
 	 *
 	 * <p>Cost: whether the owner can still use the cockpit is decided once per owner per run and kept in
 	 * {@code owners}: the first of an owner's reminders costs a query for their user name, one for their roles (on a
-	 * connection of the repository's own) and, for one who can, the public-user query; the rest cost nothing more.
+	 * connection of the repository's own) and, for one who can, the public-user check
+	 * ({@link org.skyve.metadata.repository.ProvidedRepository#retrievePublicUserName(String)}); the rest cost nothing
+	 * more.
 	 *
 	 * @param reminderId	The reminder's bizId, from {@link #getDueReminderIds(int)}.
 	 * @param owners	The run's answers so far, by owner id: whether the owner can still be given a notification.
@@ -325,6 +328,8 @@ public class DefaultCockpit implements InternalCockpit {
 	 * 			notification because its owner can no longer use the cockpit.
 	 * @throws org.skyve.domain.messages.OptimisticLockException	when the user saved the reminder while it was being
 	 * 			fired, so that the user's version stands.
+	 * @throws PublicUserUnknownException	when whether the owner is the public user cannot be found out, so that the
+	 * 			reminder is left unfired for the next run.
 	 */
 	static @Nullable Reminder fireReminder(@Nonnull String reminderId, @Nonnull Map<String, Boolean> owners) {
 		return elevated(p -> {
@@ -381,6 +386,7 @@ public class DefaultCockpit implements InternalCockpit {
 	 * @param reminder	The reminder.
 	 * @return	{@code false} when the owner is no longer a user of the reminder's customer, is inactive or has no roles,
 	 * 			cannot use the cockpit, or is the public user.
+	 * @throws PublicUserUnknownException	when whether the owner is the public user cannot be found out.
 	 */
 	private static boolean canOwnerBeGivenAnything(@Nonnull Persistence p, @Nonnull Reminder reminder) {
 		String userName = p.newBizQL(SELECT_USER_NAME)
@@ -391,7 +397,32 @@ public class DefaultCockpit implements InternalCockpit {
 			return false;
 		}
 		UserImpl owner = ProvidedRepositoryFactory.setCustomerAndUserFromPrincipal(reminder.getBizCustomer() + '/' + userName);
-		return (owner != null) && ProvidedRepositoryFactory.getNullSafe().populatePermissions(owner) && canBeGivenAnything(owner);
+		if ((owner == null) || (! ProvidedRepositoryFactory.getNullSafe().populatePermissions(owner))) {
+			return false;
+		}
+		try {
+			return canBeGivenAnything(owner);
+		}
+		catch (DomainException e) {
+			throw new PublicUserUnknownException(e);
+		}
+	}
+
+	/**
+	 * Thrown when firing a reminder cannot find out whether its owner is the customer's public user, which the next
+	 * run may well find out, so {@link CockpitJob} leaves the reminder unfired instead of marking it fired.
+	 */
+	static final class PublicUserUnknownException extends RuntimeException {
+		private static final long serialVersionUID = 6530118230791841347L;
+
+		/**
+		 * Creates one for the lookup's failure.
+		 *
+		 * @param cause	The lookup's failure.
+		 */
+		PublicUserUnknownException(@Nonnull DomainException cause) {
+			super(cause);
+		}
 	}
 
 	/**
@@ -624,11 +655,13 @@ public class DefaultCockpit implements InternalCockpit {
 	 * Tells whether a user can be given notifications and reminders: one who can use the cockpit and is not their
 	 * customer's public user, whom the cockpit's panel and endpoint refuse, so that nobody could ever see them.
 	 *
-	 * <p>Cost: the public-user check is a query on a connection of its own, asked only of a user who can use the
-	 * cockpit.
+	 * <p>Cost: for a user who can use the cockpit, one
+	 * {@link org.skyve.metadata.repository.ProvidedRepository#retrievePublicUserName(String)}.
 	 *
 	 * @param user	The recipient or owner.
 	 * @return	{@code true} when a notification or reminder may be written for the user.
+	 * @throws org.skyve.domain.messages.DomainException	when the customer's public user cannot be found out, so that
+	 * 			nothing is written.
 	 */
 	private static boolean canBeGivenAnything(@Nonnull User user) {
 		return user.canUseCockpit() && (! ProvidedRepositoryFactory.isPublicUser(user, ProvidedRepositoryFactory.getNullSafe()));

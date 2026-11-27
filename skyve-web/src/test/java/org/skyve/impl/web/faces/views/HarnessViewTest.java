@@ -18,6 +18,7 @@ import java.util.Objects;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.skyve.domain.messages.DomainException;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.web.AbstractWebContext;
 import org.skyve.metadata.repository.ProvidedRepository;
@@ -138,7 +139,40 @@ class HarnessViewTest {
 		finally {
 			ProvidedRepositoryFactory.set(originalRepository);
 		}
-		// a query on a connection of its own, so once per user for the view's life
+		// once per user for the view's life
+		verify(repository, times(2)).retrievePublicUserName("demo");
+	}
+
+	/**
+	 * A public-user check that fails hides the cockpit rather than fail the page, and is not remembered, so the next
+	 * evaluation asks again (plan decision 65).
+	 */
+	@Test
+	@SuppressWarnings("boxing")
+	void aPublicUserCheckThatFailsHidesTheCockpitAndIsAskedAgain() {
+		ProvidedRepository originalRepository = ProvidedRepositoryFactory.get();
+		ProvidedRepository repository = mock(ProvidedRepository.class);
+		when(repository.retrievePublicUserName("demo")).thenThrow(new DomainException("The public user query failed")).thenReturn("public");
+		Map<String, Object> sessionMap = new HashMap<>();
+		ExternalContext externalContext = installContext(sessionMap, new HashMap<>());
+		Principal principal = mock(Principal.class);
+		when(externalContext.getUserPrincipal()).thenReturn(principal);
+		User user = mock(User.class);
+		when(user.getCustomerName()).thenReturn("demo");
+		when(user.getName()).thenReturn("alice");
+		when(user.canUseCockpit()).thenReturn(true);
+		sessionMap.put(WebContext.USER_SESSION_ATTRIBUTE_NAME, user);
+		HarnessView view = new HarnessView() {
+			private static final long serialVersionUID = 1L;
+		};
+		ProvidedRepositoryFactory.set(repository);
+		try {
+			assertFalse(view.isCanUseCockpit(), "no cockpit while the check fails");
+			assertTrue(view.isCanUseCockpit(), "asked again once the check works");
+		}
+		finally {
+			ProvidedRepositoryFactory.set(originalRepository);
+		}
 		verify(repository, times(2)).retrievePublicUserName("demo");
 	}
 

@@ -11,6 +11,7 @@ import org.skyve.domain.Bean;
 import org.skyve.domain.messages.MessageSeverity;
 import org.skyve.domain.messages.ValidationException;
 import org.skyve.domain.types.DateTime;
+import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.security.HIBPPasswordValidator;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.metadata.SortDirection;
@@ -256,6 +257,11 @@ public class UserBizlet extends Bizlet<UserExtension> {
 
 	/**
 	 * Reset the assigned roles model.
+	 *
+	 * <p>A rename also makes the repository forget the customer's public user name
+	 * ({@link org.skyve.metadata.repository.ProvidedRepository#resetPublicUserName(String)}), as this user might be the
+	 * public user. That happens before the save commits, so a lookup on this node in between keeps the old name until
+	 * it expires.
 	 */
 	@Override
 	public void postSave(UserExtension bean) throws Exception {
@@ -286,6 +292,11 @@ public class UserBizlet extends Bizlet<UserExtension> {
 		Object previousUserName = CORE.getStash().remove(PREVIOUS_USER_NAME_STASH_KEY);
 		if (previousUserName instanceof String name) {
 			signOutEverywhere(bean, name);
+			// this user might be the public user, whose name the repository keeps
+			String customerName = bean.getBizCustomer();
+			if (customerName != null) {
+				ProvidedRepositoryFactory.getNullSafe().resetPublicUserName(customerName);
+			}
 		}
 
 		// A disabled user must not be signed in by an old cookie or session, nor have them come back if re-enabled.

@@ -137,6 +137,17 @@ class NoOpProvidedRepositoryTest {
 		assertNull(repo.retrievePublicUserName("test"));
 	}
 
+	/**
+	 * The interface's default reset and prime keep nothing, so the next lookup answers as before.
+	 */
+	@Test
+	void resetAndPrimePublicUserNameDoNothingByDefault() {
+		repo.resetPublicUserName("test");
+		repo.primePublicUserName("test", "public");
+
+		assertNull(repo.retrievePublicUserName("test"));
+	}
+
 	@Test
 	void getAllCustomerNamesReturnsEmptyList() {
 		assertEquals(List.of(), repo.getAllCustomerNames());

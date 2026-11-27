@@ -7,7 +7,11 @@ import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verify;
 
 import java.util.List;
 import java.util.Objects;
@@ -18,16 +22,20 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Assertions;
 import org.skyve.CORE;
 import org.skyve.impl.cache.StateUtil;
+import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.domain.types.Timestamp;
 import org.skyve.impl.sail.mock.MockWebContext;
 import org.skyve.metadata.controller.ImplicitActionName;
 import org.skyve.metadata.model.document.Bizlet.DomainValue;
+import org.skyve.metadata.repository.ProvidedRepository;
 import org.skyve.persistence.Persistence;
 import org.skyve.util.DataBuilder;
 import org.skyve.util.test.SkyveFixture.FixtureType;
 import org.springframework.mock.web.MockHttpSession;
 
+import modules.admin.Configuration.ConfigurationExtension;
 import modules.admin.Contact.ContactExtension;
+import modules.admin.Startup.StartupBizlet;
 import modules.admin.domain.AdminDocument;
 import modules.admin.domain.DataGroup;
 import modules.admin.domain.Group;
@@ -305,6 +313,61 @@ class UserBizletH2Test extends AbstractH2Test {
 		injected.postSave(saved);
 
 		assertEquals(0, tokenCount(p, oldPrincipal));
+	}
+
+	/**
+	 * Renaming the public user's account makes the repository load the public user's name again (plan decision 65).
+	 */
+	@Test
+	void renamingThePublicUserIsSeenByTheRepository() {
+		Persistence p = CORE.getPersistence();
+		bean.setInactive(Boolean.FALSE);
+		bean.setActivated(Boolean.TRUE);
+		UserExtension saved = p.save(bean);
+		ConfigurationExtension configuration = db.build(AdminDocument.CONFIGURATION);
+		configuration.getStartup().setMapLayer(StartupBizlet.MAP_LAYER_GMAP);
+		configuration.getStartup().setMailPort(Integer.valueOf(25));
+		// committed, so later tests in this JVM may read it: not DataBuilder's random password length
+		configuration.setPasswordMinLength(Integer.valueOf(ConfigurationExtension.PASSWORD_DEFAULT_MIN_LENGTH));
+		configuration.setPublicUser(saved);
+		p.save(configuration);
+		p.commit(false);
+		p.begin();
+		ProvidedRepository repository = ProvidedRepositoryFactory.getNullSafe();
+		assertEquals(saved.getUserName(), repository.retrievePublicUserName(CUSTOMER));
+
+		String newName = "renamed" + saved.getUserName();
+		saved.setUserName(newName);
+		p.save(saved);
+		p.commit(false);
+		p.begin();
+
+		assertEquals(newName, repository.retrievePublicUserName(CUSTOMER));
+	}
+
+	/**
+	 * Saving a user without renaming them leaves the repository's public user name alone.
+	 */
+	@Test
+	void savingAUserWithoutARenameLeavesThePublicUserNameAlone() throws Exception {
+		Persistence p = CORE.getPersistence();
+		bean.setInactive(Boolean.FALSE);
+		bean.setActivated(Boolean.TRUE);
+		UserExtension saved = p.save(bean);
+		saved.setInactive(Boolean.TRUE);
+		UserBizlet injected = injectedBizlet();
+		ProvidedRepository original = ProvidedRepositoryFactory.getNullSafe();
+		ProvidedRepository watched = spy(original);
+		ProvidedRepositoryFactory.set(watched);
+		try {
+			injected.preSave(saved);
+			injected.postSave(saved);
+		}
+		finally {
+			ProvidedRepositoryFactory.set(original);
+		}
+
+		verify(watched, never()).resetPublicUserName(anyString());
 	}
 
 	private static int tokenCount(Persistence p, String userName) {

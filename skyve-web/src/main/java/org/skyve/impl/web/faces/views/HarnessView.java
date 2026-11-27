@@ -5,6 +5,7 @@ import java.util.Locale;
 import java.util.Set;
 
 import org.skyve.CORE;
+import org.skyve.domain.messages.DomainException;
 import org.skyve.domain.messages.SecurityException;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.user.UserImpl;
@@ -64,8 +65,10 @@ public abstract class HarnessView extends LocalisableView {
 	private String logoRelativeFileNameUrl;
 
 	/**
-	 * The last answer to {@link #isCanUseCockpit()}'s public-user question, which costs a query: one immutable value
-	 * in one volatile field, so a request thread reads a user with that user's answer.
+	 * The last answer to {@link #isCanUseCockpit()}'s public-user question: one immutable value in one volatile
+	 * field, so a request thread reads a user with that user's answer. Remembered for the view's life so that the
+	 * render after a save that renamed a user, which comes before that save commits, does not ask the repository
+	 * again: asked then, the repository would load and keep the old name.
 	 */
 	@SuppressWarnings("java:S3077") // an immutable record replaced whole, so volatile publishes it safely
 	private transient volatile PublicUserAnswer publicUserAnswer;
@@ -535,8 +538,11 @@ public abstract class HarnessView extends LocalisableView {
 	 * with the public user's own credentials gets none either, as {@code /cockpit} refuses the public user
 	 * ({@link ProvidedRepositoryFactory#isPublicUser(User, ProvidedRepository)}, the same check).
 	 *
-	 * <p>Cost: the public-user check is a query on a connection of its own, asked once per user for this
-	 * view's life, so the templates can evaluate this as often as they like.
+	 * <p>When the public user cannot be found out, the answer is {@code false} and a warning is logged: the page shows
+	 * no cockpit rather than fail, and {@code /cockpit} checks again on its own. That answer is not remembered.
+	 *
+	 * <p>Cost: one {@link ProvidedRepository#retrievePublicUserName(String)} per user for this view's life, so the
+	 * templates can evaluate this as often as they like.
 	 *
 	 * @return {@code true} when the cockpit is available
 	 */
@@ -549,15 +555,22 @@ public abstract class HarnessView extends LocalisableView {
 	}
 
 	/**
-	 * Tells whether a user is the customer's public user, asking the repository once per user.
+	 * Tells whether a user is the customer's public user, asking the repository once per user. A lookup that fails
+	 * is logged and answers {@code true}, so the cockpit is not shown, and is asked again next time.
 	 *
 	 * @param u the session user
-	 * @return {@code true} for the public user
+	 * @return {@code true} for the public user, or when that cannot be found out
 	 */
 	private boolean isPublicUserRemembered(@Nonnull User u) {
 		PublicUserAnswer answer = publicUserAnswer;
 		if ((answer == null) || (answer.user() != u)) {
-			answer = new PublicUserAnswer(u, ProvidedRepositoryFactory.isPublicUser(u, ProvidedRepositoryFactory.getNullSafe()));
+			try {
+				answer = new PublicUserAnswer(u, ProvidedRepositoryFactory.isPublicUser(u, ProvidedRepositoryFactory.getNullSafe()));
+			}
+			catch (DomainException e) {
+				LOGGER.warn("The cockpit is not shown to user {} as the public user could not be found out", u.getName(), e);
+				return true;
+			}
 			publicUserAnswer = answer;
 		}
 		return answer.publicUser();
