@@ -6,8 +6,9 @@ import java.util.function.Function;
 
 import org.skyve.CORE;
 import org.skyve.domain.app.AppConstants;
-import org.skyve.domain.messages.SecurityException;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
+import org.skyve.impl.metadata.user.UserImpl;
+import org.skyve.metadata.MetaDataException;
 import org.skyve.metadata.repository.ProvidedRepository;
 import org.skyve.metadata.user.DocumentPermissionScope;
 import org.skyve.metadata.user.User;
@@ -27,11 +28,15 @@ import jakarta.annotation.Nullable;
  * up once, when it is made, and a failed lookup fails closed: the constructor throws, so the request fails (500) and
  * changes nothing, or the job skips the customer's run, rather than take the public user for an ordinary one.
  *
- * <p>A user is resolved from their id as they are now, not as a session holds them: their user name by a query on
- * the calling thread's persistence ({@link org.skyve.CORE#getPersistence()}), with customer-wide document permission
- * scopes and restricted to the customer, then the user and their roles by
- * {@link ProvidedRepository#retrieveUser(String)}. That throws a {@link SecurityException} for a user who is inactive
- * or has no roles, which this class catches and answers as not eligible.
+ * <p>A user is resolved from their id as they are now, not as a session holds them, as the cockpit's job resolves a
+ * reminder's owner: their user name by a query on the calling thread's persistence
+ * ({@link org.skyve.CORE#getPersistence()}), with customer-wide document permission scopes and restricted to the
+ * customer, then their roles and document permissions by {@link ProvidedRepository#populatePermissions(User)}, which
+ * answers {@code false} for a user who is inactive or has no roles. Not by
+ * {@link ProvidedRepository#retrieveUser(String)}, which also builds every module's menu for the user. A user who has no
+ * language takes the customer's. A {@link MetaDataException} while reading the roles (a role of a module the customer
+ * lacks, or no data store connection) makes the user not eligible, with a warning, so that one such person does not
+ * fail the call that asked about them; this fails closed.
  *
  * <p>Each answer is kept for the life of the instance, so asking about one user twice (a mention, then the
  * notification) costs nothing more.
@@ -83,12 +88,13 @@ final class CockpitEligibility {
 	 * the customer's public user.
 	 *
 	 * <p>Cost: for a user not asked about before, one query for their user name and, unless they are the public user
-	 * or not of this customer, {@link ProvidedRepository#retrieveUser(String)} (a query for their roles on a
-	 * connection of the repository's own, and their menus); nothing for one asked about before.
+	 * or not of this customer, {@link ProvidedRepository#populatePermissions(User)} (a query for their roles on a
+	 * connection of the repository's own); nothing for one asked about before.
 	 *
 	 * @param userId	The user's id.
-	 * @return	The user, with their roles and permissions as they are now, or {@code null} when they are not an eligible
-	 * 			recipient (including when there is no such user in this customer).
+	 * @return	The user, with their roles and permissions as they are now, their customer's language when they have none,
+	 * 			and no menus, or {@code null} when they are not an eligible recipient (including when there is no such
+	 * 			user in this customer).
 	 */
 	@Nullable User recipient(@Nonnull String userId) {
 		if (recipients.containsKey(userId)) {
@@ -135,15 +141,21 @@ final class CockpitEligibility {
 		if ((userName == null) || userName.equals(publicUserName)) {
 			return null;
 		}
-		User result;
+		UserImpl result = ProvidedRepositoryFactory.setCustomerAndUserFromPrincipal(customerName + '/' + userName);
 		try {
-			result = ProvidedRepositoryFactory.getNullSafe().retrieveUser(customerName + '/' + userName);
+			// false for one who is inactive or has no roles: not an error, just not a recipient
+			if ((result == null) || (! ProvidedRepositoryFactory.getNullSafe().populatePermissions(result))) {
+				return null;
+			}
 		}
-		catch (SecurityException e) {
-			// inactive, or no roles: not an error, just not a recipient
-			LOGGER.debug("User {} is not an eligible cockpit recipient: they are inactive or have no roles", userId, e);
+		catch (MetaDataException e) {
+			// a role of a module the customer lacks: this person cannot be judged, and the call goes on without them
+			LOGGER.warn("User {} is not an eligible cockpit recipient, as their roles could not be read", userId, e);
 			return null;
 		}
-		return ((result != null) && result.canUseCockpit()) ? result : null;
+		if (result.getLanguageTag() == null) {
+			result.setLanguageTag(result.getCustomer().getLanguageTag());
+		}
+		return result.canUseCockpit() ? result : null;
 	}
 }

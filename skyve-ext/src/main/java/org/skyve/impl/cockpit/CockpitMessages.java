@@ -43,10 +43,15 @@ import jakarta.annotation.Nullable;
  * cockpit ({@link User#canUseCockpit()}) and is not their customer's public user. Every person the user chooses or
  * notifies must be an eligible recipient (the one check, {@code CockpitEligibility}: of the user's customer, active,
  * holding a cockpit role, and not the customer's public user); a person the user chooses must also be in the user's
- * data group, when the user has one.
+ * data group, when the user has one. The email digest (plan_c2 stream S11) reads a recipient's threads as that
+ * recipient, through {@link #thread}, {@link #messages} and {@link #preferences}, with the user that
+ * {@code CockpitEligibility} resolved, on a persistence whose user is of the recipient's customer; those calls change
+ * nothing and push nothing.
  *
- * <p><b>Answers.</b> Answers are JSON bodies as maps, lists and values: maps with their keys in the order shown, times
- * as ISO 8601 strings in UTC ({@link java.time.Instant#toString()}), ids as strings and counts as numbers. The shapes:
+ * <p><b>Answers.</b> Answers are JSON bodies as maps, lists and values: each map a {@link java.util.LinkedHashMap}
+ * holding every key of its shape, in the order shown, with {@code null} for a value that is absent (never a missing
+ * key, so not {@code Map.of}, which refuses nulls and has no order); times as ISO 8601 strings in UTC
+ * ({@link java.time.Instant#toString()}), ids as strings and counts as numbers. The shapes:
  * <pre>
  * thread:    {"id", "kind": "direct" | "channel" | "record", "name",
  *             "members": 3, "member": true | false, "owner": true | false,
@@ -64,7 +69,8 @@ import jakarta.annotation.Nullable;
  * user:      {"id", "name", "canMention": true | false, "reason": null | "not_member" | "cannot_read"}
  * users:     {"items": [user...]}
  * posted:    {"message": message, "thread": thread,
- *             "dropped": [{"id", "name", "reason": "not_member" | "cannot_read" | "direct" | "limit" | "ineligible"}...]}
+ *             "dropped": [{"id", "name": string | null,
+ *                          "reason": "not_member" | "cannot_read" | "direct" | "limit" | "ineligible"}...]}
  * preferences: {"digest": true | false}
  * </pre>
  * <ul>
@@ -75,6 +81,9 @@ import jakarta.annotation.Nullable;
  * the text of a deleted message, whatever the stores hold. {@code editableUntil} is set only on the user's own
  * message while its edit window ({@link MessageLimits#EDIT_WINDOW_MINUTES}) is open and it is not archived.</li>
  * <li>A directory entry carries the person's id and name only (no email, user name or roles, plan decision 48).</li>
+ * <li>A dropped mention's {@code name} is given only for a person the user may choose (an eligible recipient in the
+ * user's data group, as the directory holds), and is {@code null} otherwise, so that ids cannot be probed for
+ * names.</li>
  * </ul>
  * The calls that change something and have no shape of their own answer {@code {}}.
  *
@@ -153,12 +162,13 @@ public interface CockpitMessages {
 	 *
 	 * @param user	The signed-in user.
 	 * @param kind	{@link MessageThread.Kind#direct} or {@link MessageThread.Kind#channel}.
-	 * @param title	A channel's title, 1 to 100 characters once trimmed; ignored for a direct thread.
+	 * @param title	A channel's title, 1 to {@link MessageLimits#MAX_CHANNEL_TITLE_LENGTH} characters once trimmed;
+	 * 				ignored for a direct thread.
 	 * @param userIds	For a direct thread, the other person's id alone; for a channel, the members besides the user.
-	 * @return	{@code thread}, with {@code messages} (the thread's id) pushed to every member, the user included; or 400 {@code badRequest} for a record
-	 * 			kind or a direct thread not naming exactly one other person, 400 {@code channelTitle}, 400
-	 * 			{@code cannotAdd} for a person who is not eligible (or is the user, for a direct thread), or 409
-	 * 			{@code channelFull} beyond {@link MessageLimits#MAX_CHANNEL_MEMBERS} members.
+	 * @return	{@code thread}, with {@code messages} (the thread's id) pushed to every member, the user included; or
+	 * 			400 {@code badRequest} for a record kind or a direct thread not naming exactly one other person, 400
+	 * 			{@code channelTitle}, 400 {@code cannotAdd} for a person who is not eligible (or is the user, for a
+	 * 			direct thread), or 409 {@code channelFull} beyond {@link MessageLimits#MAX_CHANNEL_MEMBERS} members.
 	 */
 	@Nonnull CockpitResult<Map<String, Object>> createThread(@Nonnull User user,
 																@Nonnull MessageThread.Kind kind,
@@ -230,13 +240,17 @@ public interface CockpitMessages {
 	 * @return	{@code message}, with {@code messages} (the thread's id) pushed to every member and {@code activity} to
 	 * 			each person whose notification changed; or 404 {@code noSuchMessage} for a message the user cannot
 	 * 			reach, 403 {@code notAuthor}, 409 {@code windowClosed} once the window has closed or the message is
-	 * 			archived, or the text refusals of {@link #post}.
+	 * 			archived (the only call refused for the window), or the text refusals of {@link #post}.
 	 */
 	@Nonnull CockpitResult<Map<String, Object>> edit(@Nonnull User user, @Nonnull String messageId, @Nonnull String text);
 
 	/**
-	 * Answers {@code POST /cockpit/messages/{id}/delete}: deletes the user's own message. Inside its edit window the
-	 * row is removed; after it, the message is hidden as deleted and its content kept (plan decision 8). Either way
+	 * Answers {@code POST /cockpit/messages/{id}/delete}: deletes the user's own message, at any time. A delete is
+	 * never refused for the edit window: inside it (less than {@link MessageLimits#EDIT_WINDOW_MINUTES} minutes after
+	 * posting, and not archived) the row is removed, so the message never reaches the archive; outside it, or once the
+	 * message is archived even inside those minutes, an {@code admin.MessageDeletion} is written and the row and any
+	 * archive line are kept, so the message is hidden as deleted from every member's read of either store, and its
+	 * content stays for auditors (plan decision 8). Deleting a message already hidden changes nothing more. Either way
 	 * its notifications are removed and the unread counters that counted it are lowered.
 	 *
 	 * @param user	The signed-in user, who must be the author.
@@ -279,7 +293,8 @@ public interface CockpitMessages {
 	 * @param user	The signed-in user, a member.
 	 * @param threadId	The thread's id.
 	 * @return	{@code {}}, with {@code messages} (the thread's id) pushed to the members, the user included; or 404
-	 * 			{@code noSuchThread}, or 409 {@code ownerCannotLeave} for a channel's owner.
+	 * 			{@code noSuchThread}, 400 {@code badRequest} for a direct thread, which nobody leaves, or 409
+	 * 			{@code ownerCannotLeave} for a channel's owner.
 	 */
 	@Nonnull CockpitResult<Map<String, Object>> leave(@Nonnull User user, @Nonnull String threadId);
 
@@ -338,7 +353,7 @@ public interface CockpitMessages {
 	 * the record ({@code cannot_read}).
 	 *
 	 * @param user	The signed-in user.
-	 * @param q	The text typed, or {@code null} or blank to match everyone.
+	 * @param q	The text typed; {@code null} or blank answers no one.
 	 * @param threadId	The thread to judge against, or {@code null}.
 	 * @param about	The record to judge against when it has no thread yet, or {@code null}; with neither, nobody is
 	 * 				judged and every entry can be mentioned.
@@ -372,8 +387,9 @@ public interface CockpitMessages {
 
 	/**
 	 * Returns the message audit service for an auditor (plan decision 29), for skyve-war's message audit list models.
+	 * The service refuses a user who does not hold {@code admin.MessageAuditor} (see {@link MessageAuditService}).
 	 *
-	 * @param auditor	The signed-in user who audits; whether they may is the caller's check.
+	 * @param auditor	The signed-in user who audits.
 	 * @return	A new service for this auditor.
 	 */
 	@Nonnull MessageAuditService audit(@Nonnull User auditor);

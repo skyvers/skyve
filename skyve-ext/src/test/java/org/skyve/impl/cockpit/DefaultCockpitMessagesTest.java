@@ -5,7 +5,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 
 import java.util.List;
@@ -17,10 +16,10 @@ import org.skyve.domain.types.Timestamp;
 import org.skyve.metadata.user.User;
 
 /**
- * Tests the stubs that stand for the messaging service and message auditing until they are built: the default
- * cockpit returns the messaging stub, every call of it throws {@link UnsupportedOperationException} except
- * {@code audit}, which returns the audit stub for its auditor, and every read of that throws too. Also the values of
- * the records the contract passes.
+ * Tests the stubs that stand for the messaging service, message auditing and the merged read until they are built:
+ * the default cockpit returns the messaging stub, every call of it throws {@link UnsupportedOperationException} except
+ * {@code audit}, which returns the audit stub for its auditor with the default store, and every read of those throws
+ * too. S10 owns this test once S10a has merged, and replaces it as it builds the service.
  */
 @SuppressWarnings("static-method")
 class DefaultCockpitMessagesTest {
@@ -72,36 +71,17 @@ class DefaultCockpitMessagesTest {
 
 		MessageAuditServiceImpl impl = assertInstanceOf(MessageAuditServiceImpl.class, audit);
 		assertSame(auditor, impl.auditor);
+		assertInstanceOf(DefaultMessageStore.class, impl.store, "it reads through the default store");
 		assertThrows(UnsupportedOperationException.class, () -> audit.search(criteria, null, null, 30));
 		assertThrows(UnsupportedOperationException.class, () -> audit.openThread(ID, null, null, 30));
 	}
 
 	@Test
-	void theContractsRecordsHoldWhatTheyAreGiven() {
-		Timestamp created = new Timestamp();
-		Timestamp deleted = new Timestamp();
-		CockpitMessages.RecordReference contact = new CockpitMessages.RecordReference("admin", "Contact", "c1");
-		MessageAuditService.Criteria criteria = new MessageAuditService.Criteria("u1", "u2", ID, created, deleted, "invoice");
+	void everyReadOfTheStoreStubThrows() {
+		MessageStore store = new DefaultMessageStore();
+		MessageAuditService.Criteria criteria = new MessageAuditService.Criteria(null, null, ID, null, null, null);
 
-		MessageRow row = new MessageRow("m1", ID, "u1", "Alice", "Hello", "u2,u3", "admin", "Contact", "c1", "Acme",
-											created, null, true, "u1", "Alice", deleted);
-
-		assertAll(() -> assertEquals("admin", contact.moduleName()),
-					() -> assertEquals("Contact", contact.documentName()),
-					() -> assertEquals("c1", contact.bizId()),
-					() -> assertEquals("u1", criteria.authorUserId()),
-					() -> assertEquals("u2", criteria.memberUserId()),
-					() -> assertEquals(ID, criteria.threadId()),
-					() -> assertSame(created, criteria.from()),
-					() -> assertSame(deleted, criteria.to()),
-					() -> assertEquals("invoice", criteria.containing()),
-					() -> assertEquals("m1", row.bizId()),
-					() -> assertEquals(ID, row.threadId()),
-					() -> assertEquals("Hello", row.text()),
-					() -> assertEquals("u2,u3", row.mentionedUserIds()),
-					() -> assertSame(created, row.createdTime()),
-					() -> assertTrue(row.archived()),
-					() -> assertEquals("Alice", row.deletedByName()),
-					() -> assertSame(deleted, row.deletedTime()));
+		assertThrows(UnsupportedOperationException.class, () -> store.page("demo", ID, null, null, 31));
+		assertThrows(UnsupportedOperationException.class, () -> store.search("demo", criteria, null, null, 31));
 	}
 }

@@ -13,8 +13,9 @@ import jakarta.annotation.Nullable;
  *
  * <p>Obtained for one auditor from {@link CockpitMessages#audit(org.skyve.metadata.user.User)}; skyve-war's message
  * audit list models reach it through
- * {@code CockpitStaticSingleton.get().messages().audit(user)}. Whether the user may audit messages is the caller's
- * check: this service does not check the auditor's roles.
+ * {@code CockpitStaticSingleton.get().messages().audit(user)}. It refuses an auditor who does not hold the
+ * {@code admin.MessageAuditor} role, whatever route reached it: each read then throws a
+ * {@link org.skyve.domain.messages.SecurityException} before it reads anything.
  *
  * <p><b>A read that is not logged does not happen.</b> Each call writes its {@code MessageAuditLog} row in a
  * transaction of the service's own, on a persistence it opens and closes itself, not the calling thread's: it
@@ -27,7 +28,10 @@ import jakarta.annotation.Nullable;
  *
  * <p>Rows are newest first, by created time and then bizId, both descending, and the next page starts after the
  * last row shown: pass its created time and bizId as {@code before} and {@code beforeId} (plan decision 63). Ask
- * for one row more than a page to find out whether there are more. Data groups do not limit auditing. A deleted
+ * for one row more than a page to find out whether there are more. A list model, which pages by start and end row,
+ * asks for {@code endRow + 1} rows from the start and shows rows {@code startRow} to {@code endRow}, the extra row
+ * telling it there are more; a {@code limit} above {@link MessageLimits#MAX_AUDIT_PAGE_SIZE} is reduced to it, so one
+ * read returns at most that many rows. Data groups do not limit auditing. A deleted
  * message keeps its text, and its row has the deletion fields set ({@link MessageRow#deletedTime()}).
  *
  * <p>Not thread-safe: an instance is for one auditor's request.
@@ -60,11 +64,12 @@ public interface MessageAuditService {
 	 * @param before	The created time of the last row shown, or {@code null} for the first page.
 	 * @param beforeId	The bizId of the last row shown, or {@code null} for the first page; given exactly when
 	 * 					{@code before} is.
-	 * @param limit	The most rows to return; at least 1.
+	 * @param limit	The most rows to return; at least 1, and reduced to {@link MessageLimits#MAX_AUDIT_PAGE_SIZE}.
 	 * @return	A new mutable list of at most {@code limit} rows strictly after {@code (before, beforeId)} in the order
 	 * 			above; never {@code null}.
 	 * @throws IllegalArgumentException	when only one of {@code before} and {@code beforeId} is given, or
 	 * 			{@code limit} is less than 1.
+	 * @throws org.skyve.domain.messages.SecurityException	when the auditor does not hold {@code admin.MessageAuditor}.
 	 */
 	@Nonnull List<MessageRow> search(@Nonnull Criteria criteria,
 										@Nullable Timestamp before,
@@ -79,11 +84,12 @@ public interface MessageAuditService {
 	 * @param before	The created time of the last row shown, or {@code null} for the first page.
 	 * @param beforeId	The bizId of the last row shown, or {@code null} for the first page; given exactly when
 	 * 					{@code before} is.
-	 * @param limit	The most rows to return; at least 1.
+	 * @param limit	The most rows to return; at least 1, and reduced to {@link MessageLimits#MAX_AUDIT_PAGE_SIZE}.
 	 * @return	A new mutable list of at most {@code limit} of the thread's messages strictly after
 	 * 			{@code (before, beforeId)} in the order above; never {@code null}.
 	 * @throws IllegalArgumentException	when only one of {@code before} and {@code beforeId} is given, or
 	 * 			{@code limit} is less than 1.
+	 * @throws org.skyve.domain.messages.SecurityException	when the auditor does not hold {@code admin.MessageAuditor}.
 	 */
 	@Nonnull List<MessageRow> openThread(@Nonnull String threadId,
 											@Nullable Timestamp before,

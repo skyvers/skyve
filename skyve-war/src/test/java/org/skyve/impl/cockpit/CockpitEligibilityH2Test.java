@@ -6,7 +6,9 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
@@ -46,8 +48,9 @@ import util.AbstractH2TestTruncate;
 /**
  * Tests {@link CockpitEligibility}, the one check of who may be picked, notified or mailed (plan decision 65), against
  * security users committed to H2 and resolved by the real repository: a cockpit role of a user's own or through a
- * group, no roles, no cockpit role, an inactive user, the public user (with a cockpit role), a failed public-user
- * lookup, an unknown id, another customer's user, and the data group rule for a person chosen.
+ * group, no roles, no cockpit role, an inactive user, a role of a module the customer lacks, the public user (with a
+ * cockpit role), a failed public-user lookup, an unknown id, another customer's user, the resolution by permissions
+ * alone with the customer's language, and the data group rule for a person chosen.
  */
 @SuppressWarnings({"java:S5960", "static-method"}) // assertions are test-only; tests are instance methods
 class CockpitEligibilityH2Test extends AbstractH2TestTruncate {
@@ -114,8 +117,8 @@ class CockpitEligibilityH2Test extends AbstractH2TestTruncate {
 
 	@Test
 	void aUserWithNoRolesIsNotEligible() {
-		// the repository throws a SecurityException for a user with no roles, which the check catches; saving one is
-		// refused, so its role is removed afterwards, as an edit of the data store would
+		// the repository finds no permissions for a user with no roles; saving one is refused, so its role is removed
+		// afterwards, as an edit of the data store would
 		UserExtension carol = commit(user("carol", COCKPIT_ROLE));
 		sql("delete from ADM_SecurityUserRole where parent_id = '" + carol.getBizId() + "'");
 
@@ -131,7 +134,7 @@ class CockpitEligibilityH2Test extends AbstractH2TestTruncate {
 
 	@Test
 	void anInactiveUserIsNotEligibleThoughTheyHaveACockpitRole() {
-		// the repository throws a SecurityException for an inactive user, which the check catches
+		// the repository finds no permissions for an inactive user
 		UserExtension erica = user("erica", COCKPIT_ROLE);
 		erica.setInactive(Boolean.TRUE);
 		erica = commit(erica);
@@ -176,8 +179,48 @@ class CockpitEligibilityH2Test extends AbstractH2TestTruncate {
 		assertSame(first, again, "the same answer, kept");
 		assertSame(first, chosen, "the same answer, kept");
 		verify(watched, times(1)).retrievePublicUserName(CUSTOMER);
-		verify(watched, times(1)).retrieveUser(CUSTOMER + "/alice");
-		verify(watched, times(1)).retrieveUser(CUSTOMER + "/danny");
+		verify(watched, times(1)).populatePermissions(argThat(user -> "alice".equals(user.getName())));
+		verify(watched, times(1)).populatePermissions(argThat(user -> "danny".equals(user.getName())));
+	}
+
+	/**
+	 * A person is resolved as the cockpit job resolves a reminder's owner, by their roles and permissions alone, not by
+	 * {@code retrieveUser}, which also builds every module's menu for them; they take the customer's language.
+	 */
+	@Test
+	void aPersonIsResolvedByTheirPermissionsAloneAndTakesTheCustomersLanguage() {
+		UserExtension alice = commit(user("alice", COCKPIT_ROLE));
+		CustomerImpl customer = (CustomerImpl) CORE.getPersistence().getUser().getCustomer();
+		String originalLanguageTag = customer.getLanguageTag();
+		ProvidedRepository watched = watch();
+		User result;
+		customer.setLanguageTag("de");
+		try {
+			result = new CockpitEligibility(CUSTOMER).recipient(alice.getBizId());
+		}
+		finally {
+			customer.setLanguageTag(originalLanguageTag);
+		}
+
+		assertNotNull(result);
+		assertEquals("de", result.getLanguageTag(), "the customer's language, for the digest");
+		verify(watched, never()).retrieveUser(anyString());
+		verify(watched, never()).resetMenus(any(User.class));
+	}
+
+	/**
+	 * A role naming a module the customer lacks makes the repository throw a {@code MetaDataException}; that person is
+	 * not eligible, and the call that asked about them carries on.
+	 */
+	@Test
+	void aUserWithARoleOfAModuleTheCustomerLacksIsNotEligible() {
+		UserExtension gemma = commit(user("gemma", COCKPIT_ROLE));
+		sql("update ADM_SecurityUserRole set roleName = 'noSuchModule.Role' where parent_id = '" + gemma.getBizId() + "'");
+		UserExtension alice = commit(user("alice", COCKPIT_ROLE));
+		CockpitEligibility eligibility = new CockpitEligibility(CUSTOMER);
+
+		assertNull(eligibility.recipient(gemma.getBizId()));
+		assertNotNull(eligibility.recipient(alice.getBizId()), "the next person is judged as usual");
 	}
 
 	@Test

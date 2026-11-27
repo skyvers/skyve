@@ -2,7 +2,7 @@ package org.skyve.impl.cockpit;
 
 /**
  * Holds the fixed limits of the cockpit's messages: the edit window, the export delay, the sizes of a message, a
- * mention list, an excerpt, a page and a channel. They are constants, not settings.
+ * mention list, an excerpt, a page, a channel and an audit read. They are constants, not settings.
  *
  * <p>Public, because skyve-war's message converter and list models use them as the cockpit's own code does.
  */
@@ -42,6 +42,14 @@ public final class MessageLimits {
 
 	/** The most members a channel can have, its owner included. */
 	public static final int MAX_CHANNEL_MEMBERS = 500;
+
+	/** The most characters a channel's title can have, once trimmed; the {@code admin.MessageThread} title's length. */
+	public static final int MAX_CHANNEL_TITLE_LENGTH = 100;
+
+	/**
+	 * The most messages one read of the message audit service returns; a larger page asked for is reduced to this.
+	 */
+	public static final int MAX_AUDIT_PAGE_SIZE = 1_000;
 
 	/**
 	 * Disallows instantiation.
