@@ -791,11 +791,32 @@ class FacesViewTest {
 		when(bean.getBizDocument()).thenReturn("ActionsFixture");
 		when(bean.getBizId()).thenReturn("id1");
 		when(bean.getBizKey()).thenReturn("O'Brien </script>");
+		when(Boolean.valueOf(bean.isPersisted())).thenReturn(Boolean.TRUE);
 		setPrivateField(view, "currentBean", new BeanMapAdapter(bean, webContext));
 
 		assertEquals("{module:'kitchensink',document:'ActionsFixture',bizId:'id1',bizKey:'"
-						+ OWASP.escapeJsString("O'Brien </script>") + "',webId:'web123'}",
+						+ OWASP.escapeJsString("O'Brien </script>") + "',webId:'web123',persisted:true}",
 						view.getCockpitContext());
+	}
+
+	/**
+	 * A new bean has its bizId before it has a row, so the context says whether it is saved: the cockpit offers no
+	 * discussion of a record that is not.
+	 */
+	@Test
+	void cockpitContextSaysAnUnsavedRecordIsNotPersisted() throws Exception {
+		FacesView view = new FacesView();
+		MockWebContext webContext = new MockWebContext();
+		webContext.setKey("web123");
+		view.setWebContext(webContext);
+		Bean bean = mock(Bean.class);
+		when(bean.getBizModule()).thenReturn("kitchensink");
+		when(bean.getBizDocument()).thenReturn("ActionsFixture");
+		when(bean.getBizId()).thenReturn("new1");
+		setPrivateField(view, "currentBean", new BeanMapAdapter(bean, webContext));
+
+		assertTrue(view.getCockpitContext().endsWith(",bizId:'new1',bizKey:null,webId:'web123',persisted:false}"),
+					view.getCockpitContext());
 	}
 
 	@Test
@@ -810,7 +831,7 @@ class FacesViewTest {
 		when(bean.getBizId()).thenReturn("id1");
 		setPrivateField(view, "currentBean", new BeanMapAdapter(bean, webContext));
 
-		assertTrue(view.getCockpitContext().contains(",bizKey:null,webId:'web123'}"));
+		assertTrue(view.getCockpitContext().contains(",bizKey:null,webId:'web123',"));
 	}
 
 	@SuppressWarnings({ "java:S112", "java:S3011" }) // Reflection configures private compatibility state without a JSF container.

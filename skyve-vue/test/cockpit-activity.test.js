@@ -331,6 +331,18 @@ describe('the Errors rule', () => {
 });
 
 describe('marking read', () => {
+    it('marks all read here but message and mention notifications, which reading their thread marks (Q10 a)', async () => {
+        serve({});
+        await signedIn();
+        routes['POST notifications/read'] = answer(200, {});
+        const rows = [notification('n1', 0, { kind: 'system' }), notification('n2', 1, { kind: 'message', link: { thread: 't1' } }),
+            notification('n3', 2, { kind: 'mention', link: { thread: 't2' } }), notification('n4', 3, { kind: 'reminder' })];
+        activity.activity.notifications = rows;
+        await activity.markAllRead();
+        expect(activity.activity.notifications.map((n) => Boolean(n.read))).toEqual([true, false, false, true]);
+        await vi.waitFor(() => expect(paths()).toEqual(['POST notifications/read', 'GET counts']));
+    });
+
     it('marks the row read here and fetches the counts once the server has', async () => {
         serve({});
         await signedIn();

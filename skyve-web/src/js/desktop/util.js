@@ -949,9 +949,9 @@ isc.BizUtil.addClassMethods({
 	/**
 	 * Tells the cockpit (when it is on) which record the user has open: that of the edit view in the window on top, or
 	 * of the harness's view when no window is open; none for a list, the dashboard or a window that holds no edit view.
-	 * It reads the view's values and business key (the edit response's _bizKey) as they were last scattered, so it can
-	 * be called whenever what is shown may have changed: after a scatter, when a window closes and when a list is
-	 * shown.
+	 * It reads the view's values (bizId, persisted, _c) and business key (the edit response's _bizKey) as they were last
+	 * scattered, so it can be called whenever what is shown may have changed: after a scatter, when a window closes and
+	 * when a list is shown.
 	 */
 	cockpitContext: function () {
 		if (!isc.BizUtil.canUseCockpit) return;
@@ -966,6 +966,8 @@ isc.BizUtil.addClassMethods({
 				// text, not markup: never put it into HTML unescaped
 				bizKey: view._bizKey ?? null,
 				webId: values._c ?? null,
+				// a new record has its bizId before it is saved; the cockpit offers no discussion until it is
+				persisted: values.persisted === true,
 			});
 		} else {
 			SKYVE.cockpit.context(null);

@@ -42,7 +42,7 @@ function stub() {
 function host() {
 	window.SKYVE.cockpit.mount($('dev-cockpit'), { strings: ENGLISH, user: { id: 'u1', name: 'Mike Sands' }, renderer: 'pf' });
 	window.SKYVE.cockpit.attachButton($('dev-cockpit-button'));
-	window.SKYVE.cockpit.context({ module: 'time', document: 'Timesheet', bizId: 'ts1', bizKey: 'Week ending 22 Nov', webId: 'w1' });
+	window.SKYVE.cockpit.context({ module: 'time', document: 'Timesheet', bizId: 'ts1', bizKey: 'Week ending 22 Nov', webId: 'w1', persisted: true });
 	window.SKYVE.cockpit.changed();
 }
 
@@ -87,11 +87,12 @@ $('dev-fail').addEventListener('click', () => {
 	window.cockpitStandIn.server.failNext = true;
 });
 $('dev-context').addEventListener('click', () => {
-	window.SKYVE.cockpit.context({ module: 'admin', document: 'Contact', bizId: 'c9', bizKey: 'Ada Lovelace', webId: 'w2' });
+	window.SKYVE.cockpit.context({ module: 'admin', document: 'Contact', bizId: 'c9', bizKey: 'Ada Lovelace', webId: 'w2', persisted: true });
 	showContext();
 });
 $('dev-context-unsaved').addEventListener('click', () => {
-	window.SKYVE.cockpit.context({ module: 'admin', document: 'Contact', bizId: null, bizKey: null, webId: 'w3' });
+	// as the hosts send a new record: it has its bizId already, and is not persisted
+	window.SKYVE.cockpit.context({ module: 'admin', document: 'Contact', bizId: 'new1', bizKey: null, webId: 'w3', persisted: false });
 	showContext();
 });
 $('dev-context-none').addEventListener('click', () => {

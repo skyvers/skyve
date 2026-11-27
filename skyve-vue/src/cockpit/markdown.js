@@ -48,14 +48,17 @@ function isWebAddress(destination) {
 }
 
 /**
- * A link node for a destination, or null when the destination is neither a web address nor a record link.
+ * Whether a link's destination is kept: a web address or a record link.
+ */
+function kept(destination) {
+	return Boolean(recordOf(destination)) || isWebAddress(destination);
+}
+
+/**
+ * A link node for a destination that is kept (see kept).
  */
 function linkTo(destination, children) {
-	const record = recordOf(destination);
-	if (record || isWebAddress(destination)) {
-		return { type: 'link', href: destination, record, children };
-	}
-	return null;
+	return { type: 'link', href: destination, record: recordOf(destination), children };
 }
 
 /** Whether a character is whitespace, or there is none (the start or end of the text). */
@@ -110,8 +113,11 @@ function skipAt(text, i) {
 	if (text[i] === '\\') {
 		return i + 2;
 	}
-	const code = (text[i] === '`') ? codeAt(text, i) : null;
-	return code ? code.end : -1;
+	if (text[i] !== '`') {
+		return -1;
+	}
+	// an unmatched run is skipped whole: none of its backticks opens a span (so a long run is not read again from each)
+	return codeAt(text, i)?.end ?? (i + runAt(text, i));
 }
 
 /**
@@ -164,18 +170,36 @@ function pairUp(text) {
 }
 
 /**
+ * The index of the first unescaped character c at or after from, or the text's length when there is none. The last
+ * answer for each character is kept in the reading's context: every bracket before a "]" finds that same "]", so each
+ * stretch of the text is searched once and a text of many brackets is read in linear time.
+ */
+function nextOf(context, c, from) {
+	const known = context.next[c];
+	if (known && (from >= known.from) && (from <= known.at)) {
+		return known.at;
+	}
+	const { text } = context;
+	let at = from;
+	while ((at < text.length) && (text[at] !== c)) {
+		at += (text[at] === '\\') ? 2 : 1;
+	}
+	at = Math.min(at, text.length);
+	context.next[c] = { from, at };
+	return at;
+}
+
+/**
  * A [text](destination) link starting at i: {label, destination, end}, or null when the text there is not one.
  */
-function bracketLinkAt(text, i) {
-	let j = i + 1;
-	while ((j < text.length) && (text[j] !== ']')) {
-		j += (text[j] === '\\') ? 2 : 1;
-	}
+function bracketLinkAt(context, i) {
+	const { text } = context;
+	const j = nextOf(context, ']', i + 1);
 	if ((j >= text.length) || (text[j + 1] !== '(')) {
 		return null;
 	}
-	const close = text.indexOf(')', j + 2);
-	if (close < 0) {
+	const close = nextOf(context, ')', j + 2);
+	if (close >= text.length) {
 		return null;
 	}
 	const destination = text.substring(j + 2, close);
@@ -205,14 +229,20 @@ function readCode({ text }, i) {
 	return { plain: text.substring(i, i + run), end: i + run };
 }
 
-/** A [text](destination) link to a destination kept (see linkTo), not inside a link and not too deep. */
-function readLink({ text, depth, inLink }, i) {
+/**
+ * A [text](destination) link to a destination kept (see kept), not inside a link and not too deep. The destination is
+ * judged before the text is read, so text that will not be a link is not read twice.
+ */
+function readLink(context, i) {
+	const { text, depth, inLink } = context;
 	if ((text[i] !== '[') || inLink || (depth >= MAX_DEPTH)) {
 		return null;
 	}
-	const found = bracketLinkAt(text, i);
-	const link = found && linkTo(found.destination, inline(found.label, depth + 1, true));
-	return link ? { node: link, end: found.end } : null;
+	const found = bracketLinkAt(context, i);
+	if (!found || !kept(found.destination)) {
+		return null;
+	}
+	return { node: linkTo(found.destination, inline(found.label, depth + 1, true)), end: found.end };
 }
 
 /** A bare http: or https: address, not inside a word or a link, less the punctuation that ends a sentence after it. */
@@ -225,8 +255,7 @@ function readBareLink({ text, inLink }, i) {
 	while (address && TRAILING.includes(address.at(-1))) {
 		address = address.slice(0, -1);
 	}
-	const link = address && linkTo(address, [address]);
-	return link ? { node: link, end: i + address.length } : null;
+	return (address && kept(address)) ? { node: linkTo(address, [address]), end: i + address.length } : null;
 }
 
 /** Emphasis, as paired by pairUp; or a run of delimiters that opens none, whole, as text. Not too deep. */
@@ -265,7 +294,7 @@ function readAt(context, i) {
  * Reads inline text into nodes. depth counts the emphasis and links around it; inLink stops a link inside a link.
  */
 function inline(text, depth, inLink) {
-	const context = { text, depth, inLink, pairs: pairUp(text) };
+	const context = { text, depth, inLink, pairs: pairUp(text), next: {} };
 	const nodes = [];
 	let plain = '';
 	let i = 0;

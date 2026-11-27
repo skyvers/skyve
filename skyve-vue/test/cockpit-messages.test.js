@@ -110,20 +110,24 @@ describe('merging the newest page by id', () => {
 });
 
 describe('drafts', () => {
-    it('are kept per thread, or per record before its discussion has a thread', () => {
-        expect(messages.draftKey({ id: 't1' })).toBe('skyve-cockpit-draft:t1');
-        expect(messages.draftKey({ about: { module: 'time', document: 'Timesheet', bizId: 'ts1', bizKey: 'Week' } }))
-            .toBe('skyve-cockpit-draft:record:time.Timesheet.ts1');
-        expect(messages.draftKey({ about: { module: 'time', document: 'Timesheet', bizId: 'ts1' }, id: 't9' })).toBe('skyve-cockpit-draft:t9');
+    it('are kept per user and thread, or per user and record before its discussion has a thread', () => {
+        expect(messages.draftKey('u1', { id: 't1' })).toBe('skyve-cockpit-draft:u1:t1');
+        expect(messages.draftKey('u2', { id: 't1' })).toBe('skyve-cockpit-draft:u2:t1');
+        expect(messages.draftKey('u1', { about: { module: 'time', document: 'Timesheet', bizId: 'ts1', bizKey: 'Week' } }))
+            .toBe('skyve-cockpit-draft:u1:record:time.Timesheet.ts1');
+        expect(messages.draftKey('u1', { about: { module: 'time', document: 'Timesheet', bizId: 'ts1' }, id: 't9' })).toBe('skyve-cockpit-draft:u1:t9');
     });
 
-    it('are kept in sessionStorage, and an empty one is forgotten', () => {
-        messages.saveDraft('skyve-cockpit-draft:t1', 'Half a thought');
-        expect(sessionStorage.getItem('skyve-cockpit-draft:t1')).toBe('Half a thought');
-        expect(messages.loadDraft('skyve-cockpit-draft:t1')).toBe('Half a thought');
-        messages.saveDraft('skyve-cockpit-draft:t1', '');
-        expect(sessionStorage.getItem('skyve-cockpit-draft:t1')).toBeNull();
-        expect(messages.loadDraft('skyve-cockpit-draft:t1')).toBe('');
+    it('are kept in sessionStorage with the people chosen and the record linked, and an empty one is forgotten', () => {
+        const draft = { text: 'Half a thought for @Tom', chosen: [{ id: 'u3', name: 'Tom' }], linked: { link: { module: 'm', document: 'd', bizId: 'b' }, text: 'B' } };
+        messages.saveDraft('skyve-cockpit-draft:u1:t1', draft);
+        expect(JSON.parse(sessionStorage.getItem('skyve-cockpit-draft:u1:t1'))).toEqual(draft);
+        expect(messages.loadDraft('skyve-cockpit-draft:u1:t1')).toEqual(draft);
+        expect(messages.loadDraft('skyve-cockpit-draft:u2:t1')).toEqual({ text: '', chosen: [], linked: null });
+        messages.saveDraft('skyve-cockpit-draft:u1:t1', { text: '' });
+        expect(sessionStorage.getItem('skyve-cockpit-draft:u1:t1')).toBeNull();
+        sessionStorage.setItem('skyve-cockpit-draft:u1:t2', 'not a draft');
+        expect(messages.loadDraft('skyve-cockpit-draft:u1:t2')).toEqual({ text: '', chosen: [], linked: null });
     });
 
     it('do without storage that throws (a private window, blocked site data)', () => {
@@ -133,8 +137,8 @@ describe('drafts', () => {
         vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
             throw new DOMException('full', 'QuotaExceededError');
         });
-        expect(messages.loadDraft('skyve-cockpit-draft:t1')).toBe('');
-        expect(() => messages.saveDraft('skyve-cockpit-draft:t1', 'x')).not.toThrow();
+        expect(messages.loadDraft('skyve-cockpit-draft:u1:t1').text).toBe('');
+        expect(() => messages.saveDraft('skyve-cockpit-draft:u1:t1', { text: 'x', chosen: [], linked: null })).not.toThrow();
     });
 });
 
@@ -474,6 +478,10 @@ describe('the thread list', () => {
         await messages.refreshRecordThread();
         expect(messages.messages.record).toBeNull();
         state.context = { module: 'admin', document: 'Contact', bizId: null, bizKey: null };
+        await messages.refreshRecordThread();
+        expect(messages.messages.record).toBeNull();
+        // the hosts send a new record's bizId, with persisted false: it offers no discussion, and nothing is asked
+        state.context = { module: 'admin', document: 'Contact', bizId: 'new1', bizKey: null, persisted: false };
         await messages.refreshRecordThread();
         expect(messages.messages.record).toBeNull();
         expect(requests).toHaveLength(2);

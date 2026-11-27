@@ -114,5 +114,6 @@ export const ENGLISH = Object.freeze({
 	'cockpit.messages.thisMention': 'This record: {0}',
 	'cockpit.messages.thisUnsaved': 'Save the record before you link to it.',
 	'cockpit.messages.left': '{0} characters left',
-	'cockpit.messages.over': '{0} characters over the limit'
+	'cockpit.messages.over': '{0} characters over the limit',
+	'cockpit.messages.cannotMention': '{0} cannot be mentioned here ({1}).'
 });

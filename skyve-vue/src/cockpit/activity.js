@@ -198,13 +198,22 @@ export async function markRead(notification) {
 }
 
 /**
- * Marks all the user's notifications read, here and on the server, and fetches the counts.
+ * The notification kinds that "Mark all read" leaves: a message or a mention is read by reading its thread, and counts
+ * in messages, not activity (plan_c2 Open questions 10, option a).
+ */
+const MESSAGE_KINDS = new Set(['message', 'mention']);
+
+/**
+ * Marks all the user's notifications read but message and mention ones, here and on the server, and fetches the
+ * counts.
  */
 export async function markAllRead() {
 	if (await attemptByUser(() => call('notifications/read', {}))) {
 		const now = new Date().toISOString();
 		for (const notification of activity.notifications) {
-			notification.read ??= now;
+			if (!MESSAGE_KINDS.has(notification.kind)) {
+				notification.read ??= now;
+			}
 		}
 		refreshCounts();
 	}

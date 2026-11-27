@@ -347,9 +347,10 @@ public class FacesView extends HarnessView {
 	/**
 	 * Returns the record this page shows, for the cockpit's {@code SKYVE.cockpit.context(...)}: the bean the view edits
 	 * (the one zoomed into, when the view is zoomed in), persisted or not, as a JavaScript object literal for a script
-	 * block, {@code {module, document, bizId, bizKey, webId}}, with every value escaped with
+	 * block, {@code {module, document, bizId, bizKey, webId, persisted}}, with every text value escaped with
 	 * {@link org.skyve.util.OWASP#escapeJsString(String)}; or {@code null} when the page shows no record, as a list
-	 * does.
+	 * does. {@code persisted} is whether the bean has a row yet: a new bean has its bizId already, and the cockpit offers
+	 * no discussion of a record that is not saved.
 	 *
 	 * <p>Complexity: the {@code cockpit:panel} composite renders it again with every ajax response, and each call
 	 * evaluates the bean's {@code getBizKey()}, whose expression can read the bean's associations.
@@ -372,6 +373,7 @@ public class FacesView extends HarnessView {
 		appendJsString(result, target.getBizKey());
 		result.append(",webId:");
 		appendJsString(result, webContext.getWebId());
+		result.append(",persisted:").append(target.isPersisted());
 		return result.append('}').toString();
 	}
 

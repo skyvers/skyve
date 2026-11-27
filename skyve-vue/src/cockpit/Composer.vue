@@ -2,15 +2,16 @@
 /**
  * The composer of the thread shown (plan decision 50): Enter sends and Shift+Enter is a new line; "@" opens the mention
  * list (the user directory, judged against the thread or the record; not in a direct thread, where a mention adds no
- * one), chosen with the arrow keys and Enter or Tab, closed by Escape, which goes no further; "@this" puts the open
+ * one), chosen with the arrow keys and Enter or Tab (a person who cannot be mentioned says why), closed by Escape,
+ * which then goes no further; keys typed while composing characters (an IME) are left to it. "@this" puts the open
  * record's bizKey in the text and links the message to the record, or on an unsaved record warns and inserts nothing.
- * Near the 8,000-character limit it shows how many are left. The draft is kept per thread in sessionStorage, cleared
- * when the post succeeds and kept when it fails; the button is disabled while a post is in flight, and focus comes
- * back here after a send.
+ * Near the 8,000-character limit it shows how many are left. The draft (text, people chosen and record linked) is kept
+ * per user and thread in sessionStorage, cleared when the post succeeds and kept when it fails; the button is disabled
+ * while a post is in flight, text typed meanwhile is kept, and focus comes back here after a send.
  */
 import { computed, nextTick, ref, useId, watch } from 'vue';
 import { state, t } from './state.js';
-import { messages, post, directory, draftKey, loadDraft, saveDraft, MAX_TEXT, COUNT_FROM } from './messages.js';
+import { messages, post, directory, draftKey, loadDraft, saveDraft, saved, MAX_TEXT, COUNT_FROM } from './messages.js';
 
 /** The "@" being typed before the caret: at the start or after a space, then up to 30 characters with no space. */
 const MENTION = /(?:^|\s)@([^\s@]{0,30})$/;
@@ -25,19 +26,27 @@ let chosen = [];
 let linked = null;
 /** The mention list: {start, query, options, active}, where start is the "@"'s index; or null when it is closed. */
 const mention = ref(null);
-/** A warning for the composer (@this on an unsaved record), or null. */
+/** A warning for the composer (@this on an unsaved record, a person who cannot be mentioned), or null. */
 const warning = ref(null);
 const search = directory();
 
-/** The draft's key for the thread shown. */
-const key = computed(() => draftKey(state.thread));
+/** The draft's key for the user and the thread shown (none while the thread view goes). */
+const key = computed(() => (state.thread ? draftKey(state.user?.id ?? '', state.thread) : null));
 
 watch(key, (now) => {
-	text.value = loadDraft(now);
-	chosen = [];
-	linked = null;
-	mention.value = null;
+	if (now) {
+		const draft = loadDraft(now);
+		text.value = draft.text;
+		chosen = draft.chosen;
+		linked = draft.linked;
+		mention.value = null;
+	}
 }, { immediate: true });
+
+/** Keeps the draft: the text, the people chosen and the record linked. */
+function keep() {
+	saveDraft(key.value, { text: text.value, chosen, linked });
+}
 
 /** What the directory judges mentions against: the thread, or the record for a discussion not started. */
 function context() {
@@ -63,7 +72,7 @@ const sendable = computed(() => (text.value.trim() !== '') && (length.value <= M
  * Keeps the draft and opens, updates or closes the mention list for the "@" being typed before the caret (MENTION).
  */
 function typed() {
-	saveDraft(key.value, text.value);
+	keep();
 	warning.value = null;
 	const caret = box.value.selectionStart;
 	const before = text.value.substring(0, caret);
@@ -96,7 +105,7 @@ function replaceQuery(replacement) {
 	const end = start + 1 + query.length;
 	text.value = `${text.value.substring(0, start)}${replacement}${text.value.substring(end)}`;
 	mention.value = null;
-	saveDraft(key.value, text.value);
+	keep();
 	const caret = start + replacement.length;
 	nextTick(() => {
 		box.value?.focus();
@@ -104,20 +113,24 @@ function replaceQuery(replacement) {
 	});
 }
 
-/** An option's text: the person's name, and why they cannot be mentioned when they cannot (option text is text only). */
-function optionText(option) {
-	if (option.canMention !== false) {
-		return option.name;
-	}
-	const reason = t((option.reason === 'not_member') ? 'cockpit.messages.reason.notMember' : 'cockpit.messages.reason.cannotRead');
-	return `${option.name} ${t('cockpit.separator')} ${reason}`;
+/** Why a person cannot be mentioned, as text. */
+function reasonOf(option) {
+	return t((option.reason === 'not_member') ? 'cockpit.messages.reason.notMember' : 'cockpit.messages.reason.cannotRead');
 }
 
-/** Chooses an option of the mention list: a person (not one ruled out), or @this. */
+/** An option's text: the person's name, and why they cannot be mentioned when they cannot (option text is text only). */
+function optionText(option) {
+	return (option.canMention === false) ? `${option.name} ${t('cockpit.separator')} ${reasonOf(option)}` : option.name;
+}
+
+/**
+ * Chooses an option of the mention list: @this (a warning on a record not saved), a person, or for a person who
+ * cannot be mentioned, a warning that says why (the list stays open to choose another).
+ */
 function choose(option) {
 	if (option.id === '@this') {
 		const record = thisRecord();
-		if (!record?.bizId) {
+		if (!saved(record)) {
 			warning.value = t('cockpit.messages.thisUnsaved');
 			mention.value = null;
 			return;
@@ -126,17 +139,24 @@ function choose(option) {
 		linked = { link: { module: record.module, document: record.document, bizId: record.bizId }, text: inserted };
 		replaceQuery(`${inserted} `);
 	}
-	else if (option.canMention !== false) {
+	else if (option.canMention === false) {
+		warning.value = t('cockpit.messages.cannotMention', option.name, reasonOf(option));
+	}
+	else {
 		chosen = [...chosen.filter((person) => person.id !== option.id), { id: option.id, name: option.name }];
 		replaceQuery(`@${option.name} `);
 	}
 }
 
 /**
- * The composer's keys: in the mention list, the arrow keys move, Enter and Tab choose, and Escape closes it and goes
- * no further; otherwise Enter (not while composing characters) sends, and Shift+Enter makes a new line.
+ * The composer's keys: in the mention list (when it shows), the arrow keys move, Enter and Tab choose, and Escape closes
+ * it and goes no further; otherwise Enter sends and Shift+Enter makes a new line. Keys typed while composing characters
+ * (an IME) are the IME's.
  */
 function keyBox(event) {
+	if (event.isComposing) {
+		return;
+	}
 	const list = mention.value;
 	if (list?.options.length) {
 		const moves = { ArrowDown: 1, ArrowUp: -1 };
@@ -150,35 +170,45 @@ function keyBox(event) {
 			choose(list.options[list.active]);
 			return;
 		}
+		if (event.key === 'Escape') {
+			event.preventDefault();
+			event.stopPropagation();
+			mention.value = null;
+			return;
+		}
 	}
-	if (list && (event.key === 'Escape')) {
-		event.preventDefault();
-		event.stopPropagation();
-		mention.value = null;
-		return;
-	}
-	if ((event.key === 'Enter') && !event.shiftKey && !event.isComposing) {
+	if ((event.key === 'Enter') && !event.shiftKey) {
 		event.preventDefault();
 		send();
 	}
 }
 
-/** Sends the text, with the mentions and the record link still in it. */
+/**
+ * Sends the text, with the mentions and the record link still in it. On success the draft it was kept under goes (its
+ * key is taken before the post: a record's first post gives the discussion its thread id, and the user may have gone
+ * back meanwhile), and the box empties unless more was typed while the post was in flight, which stays as the draft.
+ */
 async function send() {
 	if (!sendable.value) {
 		return;
 	}
 	const sent = text.value;
+	const draft = key.value;
 	const mentions = [...new Set(chosen.filter((person) => sent.includes(`@${person.name}`)).map((person) => person.id))];
 	const link = (linked && sent.includes(linked.text)) ? linked.link : null;
 	sending.value = true;
 	const posted = await post(sent, mentions, link);
 	sending.value = false;
 	if (posted) {
-		saveDraft(key.value, '');
-		text.value = '';
-		chosen = [];
-		linked = null;
+		saveDraft(draft, { text: '' });
+		if (text.value === sent) {
+			text.value = '';
+			chosen = [];
+			linked = null;
+		}
+		else if (key.value) {
+			keep();
+		}
 	}
 	box.value?.focus();
 }

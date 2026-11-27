@@ -114,10 +114,13 @@ function editable(message) {
 	return Boolean(message.editableUntil) && (Date.parse(message.editableUntil) > now.value);
 }
 
-/** The lines that say which mentions of a post were dropped, and why. */
+/** The lines that say which mentions of a post were dropped, and why: {key, text}, keyed by the person dropped. */
 function dropped(message) {
 	const keys = { not_member: 'notMember', cannot_read: 'cannotRead', direct: 'direct', limit: 'limit', ineligible: 'ineligible' };
-	return (open.value.notices[message.id] ?? []).map((drop) => t(`cockpit.messages.dropped.${keys[drop.reason] ?? 'ineligible'}`, drop.name));
+	return (open.value.notices[message.id] ?? []).map((drop) => ({
+		key: drop.id,
+		text: t(`cockpit.messages.dropped.${keys[drop.reason] ?? 'ineligible'}`, drop.name)
+	}));
 }
 
 /** Whether the log is scrolled to its bottom (or nearly). */
@@ -126,7 +129,10 @@ function atBottom() {
 	return !element || ((element.scrollHeight - element.scrollTop - element.clientHeight) < 40);
 }
 
-/** New messages at the bottom keep the log at its bottom when it was there; older ones added above keep the place. */
+/**
+ * New messages at the bottom keep the log at its bottom when it was there; older ones added above keep the place. A
+ * page that does not fill the log fetches older ones, as there is nothing to scroll.
+ */
 watch(() => open.value.items, () => {
 	if (keepingPosition) {
 		return;
@@ -136,21 +142,45 @@ watch(() => open.value.items, () => {
 		if (follow && log.value) {
 			log.value.scrollTop = log.value.scrollHeight;
 		}
+		fillIfShort();
 	});
 }, { flush: 'pre' });
 
-/** Scrolling near the top fetches older messages, keeping what is on screen where it was. */
-async function scrolled() {
+/**
+ * Fetches older messages, keeping what is on screen where it was, then again while they still do not fill the log.
+ */
+async function loadOlderKeepingPlace() {
 	const element = log.value;
-	if (!element || (element.scrollTop > NEAR_TOP) || !open.value.more || open.value.loadingOlder) {
+	if (!element || !open.value.more || open.value.loadingOlder) {
 		return;
 	}
 	const fromBottom = element.scrollHeight - element.scrollTop;
 	keepingPosition = true;
-	await loadOlder();
+	const fetched = await loadOlder();
 	await nextTick();
 	element.scrollTop = element.scrollHeight - fromBottom;
 	keepingPosition = false;
+	if (fetched) {
+		fillIfShort();
+	}
+}
+
+/**
+ * Fetches older messages when those shown do not fill the log (a tall panel, short messages), so that there is
+ * something to scroll. Not for a log with no height (not laid out, or hidden).
+ */
+function fillIfShort() {
+	const element = log.value;
+	if (element && open.value.loaded && (element.clientHeight > 0) && (element.scrollHeight <= element.clientHeight)) {
+		loadOlderKeepingPlace();
+	}
+}
+
+/** Scrolling near the top fetches older messages. */
+function scrolled() {
+	if (log.value && (log.value.scrollTop <= NEAR_TOP)) {
+		loadOlderKeepingPlace();
+	}
 }
 
 /** Back to the thread list, with focus on this thread's row there. */
@@ -355,7 +385,6 @@ const owner = computed(() => (thread.value?.kind === 'channel') && thread.value.
 			<div v-if="owner" class="skyve-cockpit-editor">
 				<PeoplePicker
 					:label="t('cockpit.messages.members.add')"
-					:context="{ thread: thread.id }"
 					:exclude="(messages.members ?? []).map((member) => member.id)"
 					@pick="(user) => changeMembers({ add: [user.id] })"
 				/>
@@ -416,7 +445,7 @@ const owner = computed(() => (thread.value?.kind === 'channel') && thread.value.
 								<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" /></svg>
 							</button>
 						</div>
-						<output v-for="notice in dropped(row.message)" :key="notice" class="skyve-cockpit-dropped">{{ notice }}</output>
+						<output v-for="notice in dropped(row.message)" :key="notice.key" class="skyve-cockpit-dropped">{{ notice.text }}</output>
 					</article>
 				</template>
 			</div>

@@ -39,7 +39,7 @@ function type(box, text) {
  * Loads the stand-in and the entry fresh, at an address (query) and window width, mounts the panel as the dev page does
  * and records a view of the stand-in's record, as a host would.
  */
-async function start({ width = 1280, query = '', context = { module: 'time', document: 'Timesheet', bizId: 'ts1', bizKey: 'Week ending 22 Nov', webId: 'w1' }, before } = {}) {
+async function start({ width = 1280, query = '', context = { module: 'time', document: 'Timesheet', bizId: 'ts1', bizKey: 'Week ending 22 Nov', webId: 'w1', persisted: true }, before } = {}) {
     window.innerWidth = width;
     await import('../src/cockpit/standin.js');
     standIn = window.cockpitStandIn;
@@ -68,6 +68,28 @@ async function open(title) {
 
 /** The composer's text box. */
 const composer = () => $('.skyve-cockpit-composer textarea');
+/** The draft's text kept in sessionStorage under a key's end (after skyve-cockpit-draft:u1:), or null for none. */
+const draftText = (end) => JSON.parse(sessionStorage.getItem(`skyve-cockpit-draft:u1:${end}`))?.text ?? null;
+
+/**
+ * Holds the panel's next POST to cockpit/messages until the returned function is called (the stand-in's answer then
+ * goes back as it was), or fails it with a 500 when fail is true.
+ */
+function interceptNextPost({ fail = false } = {}) {
+    const standInFetch = window.fetch;
+    const { promise, resolve } = Promise.withResolvers();
+    window.fetch = async (url, init) => {
+        if ((init?.method === 'POST') && url.endsWith('/cockpit/messages') && (window.fetch !== standInFetch)) {
+            window.fetch = standInFetch;
+            if (fail) {
+                return new Response(JSON.stringify({ error: 'Simulated failure.' }), { status: 500, headers: { 'Content-Type': 'application/json' } });
+            }
+            await promise;
+        }
+        return standInFetch(url, init);
+    };
+    return resolve;
+}
 
 beforeEach(() => {
     vi.resetModules();
@@ -116,6 +138,23 @@ describe('the thread list', () => {
         await vi.waitFor(() => expect(state.counts.messages).toBe(8));
     });
 
+    it('brings the pinned record\'s thread up to date on a push while the list is shown', async () => {
+        await start();
+        await messagesTab();
+        const pinned = () => $('[aria-labelledby="skyve-cockpit-this-record"] li');
+        expect(pinned().classList.contains('skyve-cockpit-unread')).toBe(false);
+        standIn.say(standIn.server.threads.find((t) => t.about?.bizId === 'ts1').id, 'About the hours');
+        await vi.waitFor(() => expect(pinned().querySelector('.skyve-cockpit-count')?.textContent).toContain('1 unread'));
+        expect(pinned().classList.contains('skyve-cockpit-unread')).toBe(true);
+    });
+
+    it('offers no discussion of a record that is not saved yet (the hosts send its bizId, with persisted false)', async () => {
+        await start({ context: { module: 'admin', document: 'Contact', bizId: 'new1', bizKey: null, webId: 'w3', persisted: false } });
+        await messagesTab();
+        expect($('[aria-labelledby="skyve-cockpit-this-record"]')).toBeNull();
+        expect(calls().filter((c) => c.startsWith('GET threads/record'))).toEqual([]);
+    });
+
     it('searches as the user types, and says when nothing matches', async () => {
         await start();
         await messagesTab();
@@ -127,14 +166,17 @@ describe('the thread list', () => {
     });
 
     it('offers "Start a discussion" for a record with no thread, whose first post makes it', async () => {
-        await start({ context: { module: 'admin', document: 'Contact', bizId: 'c9', bizKey: 'Ada Lovelace', webId: 'w2' } });
+        await start({ context: { module: 'admin', document: 'Contact', bizId: 'c9', bizKey: 'Ada Lovelace', webId: 'w2', persisted: true } });
         await messagesTab();
         await vi.waitFor(() => expect($('[aria-labelledby="skyve-cockpit-this-record"]')?.textContent).toContain('Start a discussion'));
         $('[aria-labelledby="skyve-cockpit-this-record"] button').click();
         await vi.waitFor(() => expect($('.skyve-cockpit-thread-name')?.textContent).toBe('Ada Lovelace'));
         type(composer(), 'Who owns this contact?');
+        expect(draftText('record:admin.Contact.c9')).toBe('Who owns this contact?');
         key(composer(), 'Enter');
         await vi.waitFor(() => expect($$('.skyve-cockpit-message')).toHaveLength(1));
+        // the draft kept under the record (taken before the post gave the discussion its thread) is gone, and none other
+        await vi.waitFor(() => expect(sessionStorage.length).toBe(0));
         const sent = standIn.server.requests.find((r) => r.path === 'messages');
         expect(sent.body).toEqual({ thread: null, about: { module: 'admin', document: 'Contact', bizId: 'c9' }, text: 'Who owns this contact?', mentions: [], link: null });
         expect(state.thread.id).toBe(standIn.server.threads.find((t) => t.about?.bizId === 'c9').id);
@@ -197,6 +239,17 @@ describe('an open thread', () => {
         expect(calls().slice(before).filter((c) => c.startsWith('GET threads'))).toEqual([]);
     });
 
+    it('fetches older messages when the first page does not fill the panel, as there is nothing to scroll', async () => {
+        // a log taller than its messages (jsdom lays nothing out: every element is given these heights)
+        vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(600);
+        vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(500);
+        await start();
+        await messagesTab();
+        await open('Long thread');
+        await vi.waitFor(() => expect($$('.skyve-cockpit-message')).toHaveLength(75));
+        expect(calls().filter((c) => c.includes('/messages?before='))).toHaveLength(2);
+    });
+
     it('goes back to the list with focus on the thread\'s row', async () => {
         await start();
         await messagesTab();
@@ -214,25 +267,66 @@ describe('the composer', () => {
         const id = threadTitled('Release planning').id;
         type(composer(), 'Line one');
         expect(key(composer(), 'Enter', { shiftKey: true }).defaultPrevented).toBe(false);
-        expect(sessionStorage.getItem(`skyve-cockpit-draft:${id}`)).toBe('Line one');
+        expect(draftText(id)).toBe('Line one');
         // the next post fails (only the post: pushes may still be fetching)
-        const standInFetch = window.fetch;
-        window.fetch = async (url, init) => {
-            if ((init?.method === 'POST') && url.endsWith('/cockpit/messages') && (window.fetch !== standInFetch)) {
-                window.fetch = standInFetch;
-                return new Response(JSON.stringify({ error: 'Simulated failure.' }), { status: 500, headers: { 'Content-Type': 'application/json' } });
-            }
-            return standInFetch(url, init);
-        };
+        interceptNextPost({ fail: true });
         key(composer(), 'Enter');
         await vi.waitFor(() => expect(state.error).toBe('Simulated failure.'));
         expect(composer().value).toBe('Line one');
-        expect(sessionStorage.getItem(`skyve-cockpit-draft:${id}`)).toBe('Line one');
+        expect(draftText(id)).toBe('Line one');
         key(composer(), 'Enter');
         await vi.waitFor(() => expect($('[role="log"]').textContent).toContain('Line one'));
         expect(composer().value).toBe('');
-        expect(sessionStorage.getItem(`skyve-cockpit-draft:${id}`)).toBeNull();
+        expect(draftText(id)).toBeNull();
         expect(document.activeElement).toBe(composer());
+    });
+
+    it('keeps text typed while a post is in flight, as the draft, and empties only what was sent', async () => {
+        await start();
+        await messagesTab();
+        await open('Release planning');
+        const id = threadTitled('Release planning').id;
+        type(composer(), 'First');
+        const release = interceptNextPost();
+        key(composer(), 'Enter');
+        await vi.waitFor(() => expect($('.skyve-cockpit-send').disabled).toBe(true));
+        type(composer(), 'First, and then more');
+        release();
+        await vi.waitFor(() => expect($('.skyve-cockpit-send').disabled).toBe(false));
+        expect(composer().value).toBe('First, and then more');
+        expect(draftText(id)).toBe('First, and then more');
+        expect(standIn.server.requests.find((r) => r.path === 'messages').body.text).toBe('First');
+    });
+
+    it('never shows one user\'s draft to the next user signed in in the same tab', async () => {
+        await start();
+        await messagesTab();
+        await open('Release planning');
+        type(composer(), 'Not for anyone else');
+        // another user signs in in this tab: the host mounts the panel again with them
+        window.SKYVE.cockpit.mount(element(), { strings: ENGLISH, user: { id: 'u9', name: 'Someone Else' }, renderer: 'pf' });
+        await vi.waitFor(() => expect($('.skyve-cockpit-thread-name')?.textContent).toBe('Release planning'));
+        expect(composer().value).toBe('');
+        expect(draftText(threadTitled('Release planning').id)).toBe('Not for anyone else');
+        type(composer(), 'Mine');
+        expect(JSON.parse(sessionStorage.getItem(`skyve-cockpit-draft:u9:${threadTitled('Release planning').id}`)).text).toBe('Mine');
+    });
+
+    it('keeps the people chosen with the draft, so a mention in a draft brought back is still sent', async () => {
+        await start();
+        await messagesTab();
+        await open('Release planning');
+        type(composer(), 'Ask @to');
+        await vi.waitFor(() => expect($$('datalist option').map((o) => o.textContent)).toEqual(['Tom Chen']));
+        key(composer(), 'Enter');
+        await vi.waitFor(() => expect(composer().value).toBe('Ask @Tom Chen '));
+        $('[aria-label="Back to the conversations"]').click();
+        await vi.waitFor(() => expect($('.skyve-cockpit-messages')).not.toBeNull());
+        await open('Release planning');
+        expect(composer().value).toBe('Ask @Tom Chen ');
+        key(composer(), 'Enter');
+        await vi.waitFor(() => expect(standIn.server.requests.find((r) => r.path === 'messages')).toBeDefined());
+        expect(standIn.server.requests.find((r) => r.path === 'messages').body.mentions).toEqual(['u3']);
     });
 
     it('brings back a thread\'s draft when the thread opens again', async () => {
@@ -260,9 +354,10 @@ describe('the composer', () => {
         expect($$('datalist option')[1].getAttribute('aria-disabled')).toBe('true');
         key(composer(), 'ArrowDown');
         await vi.waitFor(() => expect(composer().getAttribute('aria-activedescendant')).toBe($$('datalist option')[1].id));
-        // a person greyed out cannot be chosen
+        // a person greyed out cannot be chosen, and the composer says why
         key(composer(), 'Enter');
         expect(composer().value).toBe('Ask @t');
+        await vi.waitFor(() => expect($('.skyve-cockpit-composer [role="alert"]')?.textContent).toBe('Alan Turing cannot be mentioned here (not a member).'));
         key(composer(), 'ArrowUp');
         await vi.waitFor(() => expect(composer().getAttribute('aria-activedescendant')).toBe($$('datalist option')[0].id));
         key(composer(), 'ArrowUp');
@@ -274,6 +369,29 @@ describe('the composer', () => {
         key(composer(), 'Enter');
         await vi.waitFor(() => expect(standIn.server.requests.find((r) => r.path === 'messages')).toBeDefined());
         expect(standIn.server.requests.find((r) => r.path === 'messages').body.mentions).toEqual(['u3']);
+    });
+
+    it('leaves keys to an IME while it composes characters, even with the mention list open', async () => {
+        await start();
+        await messagesTab();
+        await open('Release planning');
+        type(composer(), '@to');
+        await vi.waitFor(() => expect($$('datalist option').map((o) => o.textContent)).toEqual(['Tom Chen']));
+        for (const name of ['Enter', 'Tab', 'ArrowDown', 'Escape']) {
+            expect(key(composer(), name, { isComposing: true }).defaultPrevented, name).toBe(false);
+        }
+        expect(composer().value).toBe('@to');
+        expect($('datalist')).not.toBeNull();
+    });
+
+    it('lets Escape through when no list shows (an "@" with nothing to offer yet), so a sheet closes on it', async () => {
+        await start({ width: 800, context: null });
+        await messagesTab();
+        await open('Release planning');
+        type(composer(), 'Hi @');
+        expect($('datalist')).toBeNull();
+        expect(key(composer(), 'Escape').defaultPrevented).toBe(true);
+        expect(state.open).toBe(false);
     });
 
     it('says which mentions the server dropped, under the message', async () => {
@@ -304,7 +422,8 @@ describe('the composer', () => {
         expect(standIn.server.requests.find((r) => r.path === 'messages').body.link).toEqual({ module: 'time', document: 'Timesheet', bizId: 'ts1' });
         await vi.waitFor(() => expect($$('.skyve-cockpit-about').map((a) => a.textContent)).toEqual(['Week ending 22 Nov']));
 
-        window.SKYVE.cockpit.context({ module: 'admin', document: 'Contact', bizId: null, bizKey: null, webId: 'w3' });
+        // as the hosts send a new record: its bizId, and persisted false
+        window.SKYVE.cockpit.context({ module: 'admin', document: 'Contact', bizId: 'new1', bizKey: null, webId: 'w3', persisted: false });
         type(composer(), 'See @this');
         await vi.waitFor(() => expect($$('datalist option')[0]?.textContent).toBe('This record: The record'));
         key(composer(), 'Enter');
@@ -389,6 +508,25 @@ describe('the thread\'s menu', () => {
         $$('.skyve-cockpit-member')[1].querySelector('.skyve-cockpit-text-button').click();
         await vi.waitFor(() => expect(threadTitled('Release planning').ownerUserId).toBe('u2'));
         await vi.waitFor(() => expect($$('.skyve-cockpit-member .skyve-cockpit-text-button')).toHaveLength(0));
+    });
+
+    it('lets a channel\'s owner add someone who is not a member yet, from the directory', async () => {
+        await start();
+        await messagesTab();
+        await open('Release planning');
+        $('[aria-label="Conversation options"]').click();
+        await vi.waitFor(() => expect($('[role="menu"]')).not.toBeNull());
+        $$('[role="menu"] button').find((b) => b.textContent.trim() === 'Members').click();
+        await vi.waitFor(() => expect($$('.skyve-cockpit-member')).toHaveLength(3));
+        type($('.skyve-cockpit-members .skyve-cockpit-people input'), 'grace');
+        await vi.waitFor(() => expect($$('.skyve-cockpit-people-found button').map((b) => b.textContent.trim())).toEqual(['Grace Hopper']));
+        const grace = $('.skyve-cockpit-people-found button');
+        expect(grace.getAttribute('aria-disabled')).toBe('false');
+        grace.click();
+        await vi.waitFor(() => expect($$('.skyve-cockpit-member .skyve-cockpit-row-title').map((m) => m.textContent)).toContain('Grace Hopper'));
+        const added = standIn.server.requests.find((r) => (r.method === 'POST') && r.path.endsWith('/members'));
+        expect(added.body).toEqual({ add: ['u7'], remove: [] });
+        expect($('.skyve-cockpit-thread .skyve-cockpit-row-detail').textContent).toBe('Members: 4');
     });
 
     it('offers Follow on a record thread the user has not joined', async () => {

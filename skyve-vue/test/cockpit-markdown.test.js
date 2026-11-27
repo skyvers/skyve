@@ -73,10 +73,38 @@ describe('emphasis', () => {
         expect(depth).toBe(4);
     });
 
-    it('reads a long run of delimiters with no closers in linear time', () => {
+});
+
+describe('adversarial text', () => {
+    // A message of 8,000 characters (the limit) built to make a reader search the rest of the text from every position:
+    // each reads in linear time (a few milliseconds each here), so all of them together stay far inside a bound that
+    // only quadratic reading (hundreds of milliseconds each, as before) would come near.
+    const inputs = {
+        brackets: '['.repeat(8000),
+        bracketsWithText: '[a'.repeat(4000),
+        bracketsWithNoDestination: '[a]('.repeat(2000),
+        backticks: '`'.repeat(8000),
+        // pairs into 2,000 code spans of a space each
+        backticksSpaced: '` '.repeat(4000),
+        backtickRunsOfEveryLength: Array.from({ length: 120 }, (_, i) => `${'`'.repeat(i + 1)}x`).join(''),
+        stars: '*a '.repeat(2666),
+        underscores: '_a '.repeat(2666),
+        refusedLinks: '[a](javascript:x)'.repeat(470)
+    };
+
+    it('reads each kind as the text typed (but the spaced backticks, which are code spans)', () => {
+        for (const [name, text] of Object.entries(inputs).filter(([key]) => key !== 'backticksSpaced')) {
+            expect(parse(text).flatMap((block) => block.children), name).toEqual([text]);
+        }
+        expect(parse(inputs.backticksSpaced)[0].children.filter((node) => node.type === 'code')).toHaveLength(2000);
+    });
+
+    it('reads all of them, at the 8,000-character limit, well inside a generous bound', () => {
         const started = performance.now();
-        expect(inline('*a '.repeat(2600))).toEqual(['*a '.repeat(2600)]);
-        expect(performance.now() - started).toBeLessThan(500);
+        for (const text of Object.values(inputs)) {
+            parse(text);
+        }
+        expect(performance.now() - started).toBeLessThan(3000);
     });
 });
 
@@ -106,6 +134,12 @@ describe('links', () => {
             expect(inline(text).every((node) => (typeof node === 'string') || (node.type !== 'link'))).toBe(true);
         }
         expect(inline('[x](javascript:alert(1))')).toEqual(['[x](javascript:alert(1))']);
+        // obfuscated schemes: a leading space or control character, a tab or newline inside, an entity, a no-break space
+        for (const text of ['[x]( javascript:alert(1))', '[x](\u0001javascript:alert(1))', '[x](java\tscript:alert(1))',
+            '[x](java\nscript:alert(1))', '[x](&#106;avascript:alert(1))', '[x](\u00A0javascript:alert(1))',
+            '[x](javascript&colon;alert(1))']) {
+            expect(parse(text).flatMap((block) => block.children).every((node) => typeof node === 'string'), JSON.stringify(text)).toBe(true);
+        }
         // a destination with a space is not one: its address is linked as a bare one
         expect(inline('[x](https://a.org b)')).toEqual(['[x](', { type: 'link', href: 'https://a.org', record: null, children: ['https://a.org'] }, ' b)']);
     });

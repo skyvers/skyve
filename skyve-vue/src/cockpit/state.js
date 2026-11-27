@@ -65,6 +65,8 @@ export const state = reactive({
 	thread: null,
 	/** i18n key to text, from mount(). */
 	strings: {},
+	/** The user signed in, {id, name}, from mount(); the Messages tab keys drafts by the id. */
+	user: null,
 	/**
 	 * The message of the last failed call, or null. The rule (the plan's contract), kept by attemptByUser and
 	 * attemptInBackground in activity.js and by openPanel:

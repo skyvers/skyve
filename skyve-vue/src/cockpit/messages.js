@@ -102,36 +102,48 @@ export function merge(held, page) {
 }
 
 /**
- * The sessionStorage key of the draft for a thread shown (state.thread): skyve-cockpit-draft:<thread id>, or
- * skyve-cockpit-draft:record:<module>.<document>.<bizId> for a record's discussion not started yet.
+ * The sessionStorage key of a user's draft for a thread shown (state.thread): skyve-cockpit-draft:<user id>:<thread
+ * id>, or skyve-cockpit-draft:<user id>:record:<module>.<document>.<bizId> for a record's discussion not started yet.
+ * The user is in the key because sessionStorage lasts as long as the browser tab, not the sign-in: the next user
+ * signed in in the same tab never sees another's draft.
  */
-export function draftKey(target) {
+export function draftKey(userId, target) {
 	if (target.id) {
-		return `${DRAFT_PREFIX}${target.id}`;
+		return `${DRAFT_PREFIX}${userId}:${target.id}`;
 	}
 	const { module, document, bizId } = target.about;
-	return `${DRAFT_PREFIX}record:${module}.${document}.${bizId}`;
+	return `${DRAFT_PREFIX}${userId}:record:${module}.${document}.${bizId}`;
 }
 
+/** A draft with nothing in it. */
+const NO_DRAFT = Object.freeze({ text: '', chosen: [], linked: null });
+
 /**
- * The draft kept under a key, or '' when there is none or storage is unavailable.
+ * The draft kept under a key, {text, chosen, linked} (the text, the people chosen from the mention list and the record
+ * @this linked; see Composer.vue), or an empty one when there is none, storage is unavailable or what is kept is not a
+ * draft.
  */
 export function loadDraft(key) {
 	try {
-		return window.sessionStorage.getItem(key) ?? '';
+		const draft = JSON.parse(window.sessionStorage.getItem(key));
+		if ((typeof draft?.text === 'string') && Array.isArray(draft.chosen)) {
+			return { text: draft.text, chosen: draft.chosen, linked: draft.linked ?? null };
+		}
 	}
 	catch {
-		return '';
+		// unavailable storage, or not a draft: none
 	}
+	return { ...NO_DRAFT, chosen: [] };
 }
 
 /**
- * Keeps a draft under a key, or forgets it when it is empty; storage that is unavailable or full is ignored.
+ * Keeps a draft ({text, chosen, linked}) under a key, or forgets it when its text is empty; storage that is
+ * unavailable or full is ignored.
  */
-export function saveDraft(key, text) {
+export function saveDraft(key, draft) {
 	try {
-		if (text) {
-			window.sessionStorage.setItem(key, text);
+		if (draft.text) {
+			window.sessionStorage.setItem(key, JSON.stringify(draft));
 		}
 		else {
 			window.sessionStorage.removeItem(key);
@@ -140,6 +152,14 @@ export function saveDraft(key, text) {
 	catch {
 		// a draft is only a convenience: the composer works without storage
 	}
+}
+
+/**
+ * Whether a record is one a discussion can be about: it has a bizId and is saved (the hosts send a new record's bizId
+ * with persisted false).
+ */
+export function saved(record) {
+	return Boolean(record?.bizId) && (record.persisted !== false);
 }
 
 /**
@@ -251,14 +271,14 @@ export function loadMoreThreads() {
 let recordAsked = 0;
 
 /**
- * Fetches "This record": the thread of the open edit view's record (state.context), or nothing when no record with a
- * bizId is open. The record shown is cleared at once when the open record changes, so a failure never leaves another
- * record's thread pinned.
+ * Fetches "This record": the thread of the open edit view's record (state.context), or nothing when no saved record
+ * is open (a record not saved yet offers no discussion). The record shown is cleared at once when the open record
+ * changes, so a failure never leaves another record's thread pinned.
  */
 export async function refreshRecordThread() {
 	const context = state.context;
 	const mine = ++recordAsked;
-	if (!context?.module || !context.document || !context.bizId) {
+	if (!context?.module || !context.document || !saved(context)) {
 		messages.record = null;
 		return;
 	}
@@ -412,8 +432,9 @@ export function loadOlder() {
 
 /**
  * The messages to show for a thread change pushed (a push item's thread id, or none when the stream reopened), while
- * the Messages tab is on screen: the open thread's newest messages when it is that thread, or the thread list when no
- * thread is open.
+ * the Messages tab is on screen: the open thread's newest messages when it is that thread, or, when no thread is open,
+ * the thread list and "This record" (pinned, so not in the list: its unread count, or a discussion someone has just
+ * started).
  */
 export function refreshMessages(threadId) {
 	if (state.thread) {
@@ -423,9 +444,7 @@ export function refreshMessages(threadId) {
 	}
 	else {
 		refreshThreads();
-		if (!threadId) {
-			refreshRecordThread();
-		}
+		refreshRecordThread();
 	}
 }
 
