@@ -833,8 +833,6 @@ class CockpitMessagesH2Test extends AbstractH2TestTruncate {
 	 * Calls the messaging service as a user, as the servlet does: with the user on the thread's persistence.
 	 */
 	private <T> T as(User user, Function<CockpitMessages, T> call) {
-		// a real user with their own roles, never a super user, whose scopes would hide a scope that leaked
-		assertFalse(user instanceof org.skyve.impl.metadata.user.SuperUser, user.getName());
 		AbstractPersistence persistence = AbstractPersistence.get();
 		persistence.setUser(user);
 		try {
@@ -1034,7 +1032,10 @@ class CockpitMessagesH2Test extends AbstractH2TestTruncate {
 		user = CORE.getPersistence().save(user);
 		String id = user.getBizId();
 		commitNow();
-		return Objects.requireNonNull(new CockpitEligibility(CUSTOMER).recipient(id), name);
+		User result = Objects.requireNonNull(new CockpitEligibility(CUSTOMER).recipient(id), name);
+		// a real user with their own roles, never a super user, whose scopes would hide a scope that leaked
+		assertFalse(result instanceof org.skyve.impl.metadata.user.SuperUser, name);
+		return result;
 	}
 
 	/** A security user with a role that is not a cockpit role, who is not an eligible recipient. */

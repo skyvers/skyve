@@ -192,8 +192,6 @@ class CockpitUserDirectoryH2Test extends AbstractH2TestTruncate {
 	}
 
 	private <T> T as(User user, Function<CockpitMessages, T> call) {
-		// a real user with their own roles, never a super user, whose scopes would hide a scope that leaked
-		assertFalse(user instanceof org.skyve.impl.metadata.user.SuperUser, user.getName());
 		AbstractPersistence persistence = AbstractPersistence.get();
 		persistence.setUser(user);
 		try {
@@ -276,7 +274,10 @@ class CockpitUserDirectoryH2Test extends AbstractH2TestTruncate {
 	}
 
 	private static User resolve(String userId) {
-		return Objects.requireNonNull(new CockpitEligibility(CUSTOMER).recipient(userId));
+		User result = Objects.requireNonNull(new CockpitEligibility(CUSTOMER).recipient(userId));
+		// a real user with their own roles, never a super user, whose scopes would hide a scope that leaked
+		assertFalse(result instanceof org.skyve.impl.metadata.user.SuperUser, userId);
+		return result;
 	}
 
 	/** Makes the user the customer's public user, committed so that the repository's own connection sees it. */
