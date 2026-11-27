@@ -2,13 +2,11 @@ package org.skyve.cockpit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertSame;
 
 import org.junit.jupiter.api.Test;
-import org.skyve.domain.types.Timestamp;
 
 /**
- * Tests the shapes of the inbox's public values: the three kinds of link, an item and a page.
+ * Tests the shapes of the three kinds of inbox link.
  */
 @SuppressWarnings("static-method")
 class InboxLinkTest {
@@ -37,21 +35,5 @@ class InboxLinkTest {
 		assertNull(link.document());
 		assertEquals("qTags", link.query());
 		assertNull(link.bizId());
-	}
-
-	@Test
-	void anItemAndAPageHoldTheirValues() {
-		Timestamp due = new Timestamp();
-		InboxLink link = InboxLink.list("admin", "Contact");
-		InboxItem item = new InboxItem("1", "Approve", null, due, link);
-		InboxPage page = new InboxPage(20, 21);
-
-		assertEquals("1", item.id());
-		assertEquals("Approve", item.title());
-		assertNull(item.subtitle());
-		assertSame(due, item.due());
-		assertSame(link, item.link());
-		assertEquals(20, page.offset());
-		assertEquals(21, page.limit());
 	}
 }

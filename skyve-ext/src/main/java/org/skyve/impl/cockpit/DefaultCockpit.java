@@ -63,9 +63,12 @@ import jakarta.persistence.EntityTransaction;
  * {@code cockpit.server.*} i18n keys, in the language of the thread persistence's user.
  *
  * <p>The inbox providers and the per-user count cache are in an {@link InboxRegistry}, one for each
- * {@code DefaultCockpit}, so a new one starts with no provider.
+ * {@code DefaultCockpit}, so a new one starts with no provider. The inbox's reading methods
+ * ({@link #countInbox(User)}, {@link #inboxGroups(User)} and {@link #inboxItems(User, String, int, int)}) are
+ * {@link DefaultCockpitInbox}'s, which calls the providers with the user's own document permission scopes.
  *
- * <p>Thread-safe: holds only the inbox registry, which is safe for concurrent use.
+ * <p>Thread-safe: holds only the inbox registry, which is safe for concurrent use, and the stateless
+ * {@code DefaultCockpitInbox} that reads it.
  */
 public class DefaultCockpit implements InternalCockpit {
 	private static final Logger LOGGER = SkyveLoggerFactory.getLogger(DefaultCockpit.class);
@@ -147,6 +150,9 @@ public class DefaultCockpit implements InternalCockpit {
 	/** This node's inbox providers and per-user count cache. */
 	private final InboxRegistry inboxRegistry = new InboxRegistry();
 
+	/** Calls the providers of {@link #inboxRegistry} for the inbox's reading methods. */
+	private final DefaultCockpitInbox inbox = new DefaultCockpitInbox(inboxRegistry);
+
 	/**
 	 * {@inheritDoc}
 	 */
@@ -195,6 +201,12 @@ public class DefaultCockpit implements InternalCockpit {
 		if (userIds.size() > MAX_USERS_PER_CHANGE) {
 			throw new IllegalArgumentException("One inboxChanged takes at most " + MAX_USERS_PER_CHANGE + " user ids, not " + userIds.size());
 		}
+		// every id is checked before any count is forgotten, so that a refusal changes nothing
+		for (String userId : userIds) {
+			if (StringUtils.isBlank(userId)) {
+				throw new IllegalArgumentException("An inboxChanged user id must not be null or blank");
+			}
+		}
 		if (! userIds.isEmpty()) {
 			PushMessage push = new PushMessage().cockpit(INBOX_CHANGED);
 			for (String userId : userIds) {
@@ -210,7 +222,7 @@ public class DefaultCockpit implements InternalCockpit {
 	 */
 	@Override
 	public long countInbox(@Nonnull User user) {
-		throw new UnsupportedOperationException("countInbox");
+		return inbox.countInbox(user);
 	}
 
 	/**
@@ -218,7 +230,7 @@ public class DefaultCockpit implements InternalCockpit {
 	 */
 	@Override
 	public @Nonnull List<InboxGroup> inboxGroups(@Nonnull User user) {
-		throw new UnsupportedOperationException("inboxGroups");
+		return inbox.inboxGroups(user);
 	}
 
 	/**
@@ -226,7 +238,7 @@ public class DefaultCockpit implements InternalCockpit {
 	 */
 	@Override
 	public @Nullable InboxItems inboxItems(@Nonnull User user, @Nonnull String provider, int offset, int limit) {
-		throw new UnsupportedOperationException("inboxItems");
+		return inbox.inboxItems(user, provider, offset, limit);
 	}
 
 	/**

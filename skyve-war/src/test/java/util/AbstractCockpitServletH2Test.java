@@ -9,6 +9,8 @@ import static org.mockito.Mockito.when;
 import java.io.IOException;
 import java.io.PrintWriter;
 import java.io.StringWriter;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.security.Principal;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -61,7 +63,8 @@ import modules.admin.domain.UserRole;
  * servlet answers and what it pushes. Commits, so each test ends by truncating.
  *
  * <p>{@link #everyCall(String, String)} lists the notification and reminder calls, {@link #everyMessageCall(String,
- * String)} the messages' calls, each with a body for a {@code POST}.
+ * String)} the messages' calls, each with a body for a {@code POST}, and {@link #everyInboxCall(String)} the calls that
+ * reach the inbox's providers.
  */
 @SuppressWarnings({"java:S5960", "java:S1192"}) // assertions and repeated JSON keys are test-only
 public abstract class AbstractCockpitServletH2Test extends AbstractH2TestTruncate {
@@ -144,6 +147,15 @@ public abstract class AbstractCockpitServletH2Test extends AbstractH2TestTruncat
 						new Call("POST", "/messages/" + messageId + "/edit", "{\"text\":\"Again\"}"),
 						new Call("POST", "/messages/" + messageId + "/delete", "{}"),
 						new Call("POST", "/preferences", "{\"digest\":false}"));
+	}
+
+	/**
+	 * Every call that reaches the inbox's providers: the counts, the groups and a provider's items.
+	 */
+	protected static List<Call> everyInboxCall(String provider) {
+		return List.of(new Call("GET", "/counts", null),
+						new Call("GET", "/inbox", null),
+						new Call("GET", "/inbox/items?provider=" + URLEncoder.encode(provider, StandardCharsets.UTF_8), null));
 	}
 
 	/**

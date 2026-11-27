@@ -2,6 +2,7 @@ package org.skyve.impl.web.service;
 
 import java.io.IOException;
 import java.io.PrintWriter;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.security.Principal;
 import java.time.Instant;
@@ -17,6 +18,8 @@ import java.util.regex.Pattern;
 
 import org.skyve.EXT;
 import org.skyve.cockpit.Cockpit;
+import org.skyve.cockpit.InboxItem;
+import org.skyve.cockpit.InboxLink;
 import org.skyve.domain.app.admin.MessageThread;
 import org.skyve.domain.app.admin.Notification;
 import org.skyve.domain.app.admin.Reminder;
@@ -34,12 +37,17 @@ import org.skyve.impl.cockpit.CockpitResult;
 import org.skyve.impl.cockpit.CockpitStaticSingleton;
 import org.skyve.impl.cockpit.DefaultCockpit;
 import org.skyve.impl.cockpit.InternalCockpit;
+import org.skyve.impl.cockpit.InternalCockpit.InboxGroup;
+import org.skyve.impl.cockpit.InternalCockpit.InboxItems;
 import org.skyve.impl.cockpit.MessageLimits;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.user.UserImpl;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.web.WebErrorUtil;
 import org.skyve.impl.web.WebUtil;
+import org.skyve.metadata.MetaDataException;
+import org.skyve.metadata.customer.Customer;
+import org.skyve.metadata.module.Module;
 import org.skyve.metadata.user.User;
 import org.skyve.util.JSON;
 import org.skyve.util.OWASP;
@@ -61,8 +69,9 @@ import jakarta.servlet.http.HttpSession;
  *
  * <p>Calls, chosen by the method and the path after {@code /cockpit/}:
  * {@code GET counts}, {@code GET notifications?before=&beforeId=&limit=}, {@code GET reminders},
- * {@code POST notifications/read}, {@code POST notifications/{id}/read}, {@code POST notifications/{id}/remind},
- * {@code POST reminders} and {@code POST reminders/{id}/delete}; and the messages' calls, which
+ * {@code GET inbox}, {@code GET inbox/items?provider=&offset=&limit=}, {@code POST notifications/read},
+ * {@code POST notifications/{id}/read}, {@code POST notifications/{id}/remind}, {@code POST reminders} and
+ * {@code POST reminders/{id}/delete}; and the messages' calls, which
  * {@link org.skyve.impl.cockpit.CockpitMessages} answers: {@code GET threads?q=&before=&beforeId=&limit=},
  * {@code GET threads/record?module=&document=&bizId=}, {@code GET threads/{id}},
  * {@code GET threads/{id}/messages?before=&beforeId=&limit=}, {@code GET threads/{id}/members},
@@ -84,8 +93,10 @@ import jakarta.servlet.http.HttpSession;
  * <p>Each request begins and commits its own transaction, and sends its answer's pushes after the commit returns: a
  * notification or reminder call that changed something pushes {@link Cockpit#ACTIVITY} to the user, so that the user's
  * other tabs refresh, and a message call pushes what its {@link org.skyve.impl.cockpit.CockpitResult} lists. A
- * request that fails or is refused is rolled back and pushes nothing. Declared in {@code web.xml}: commenting it out
- * there removes the endpoint.
+ * request that fails or is refused is rolled back and pushes nothing. The inbox's calls push nothing: they call the
+ * user's customer's {@link org.skyve.cockpit.InboxProvider}s with the user's own permissions, and a provider that
+ * fails is answered as a group that did not load, never as a failed request. A customer's {@code <cockpitRoles>} is
+ * the only switch: a customer that lists none has no cockpit, and its users are refused.
  */
 public class CockpitServlet extends HttpServlet {
 	private static final long serialVersionUID = 4373090052396101571L;
@@ -123,11 +134,18 @@ public class CockpitServlet extends HttpServlet {
 	private static final String MODULE = "module";
 	private static final String DOCUMENT = "document";
 	private static final String BIZ_ID = "bizId";
+	private static final String INBOX = "inbox";
+	private static final String PROVIDER = "provider";
+	private static final String TITLE = "title";
+	private static final String FAILED = "failed";
+	private static final String ITEMS = "items";
 
 	/** The page size when a {@code GET notifications} gives no limit. */
 	private static final int DEFAULT_LIMIT = 20;
-	/** The largest page a {@code GET notifications} can ask for. */
+	/** The largest page a {@code GET notifications} or {@code GET inbox/items} can ask for. */
 	private static final int MAX_LIMIT = 100;
+	/** The largest offset a {@code GET inbox/items} can ask for, which bounds how far a provider is paged. */
+	private static final int MAX_OFFSET = 1_000;
 
 	private static final String ERROR = "error";
 	// The i18n keys of the messages answered as {"error"}, which the panel shows as they are: in the user's language,
@@ -146,6 +164,7 @@ public class CockpitServlet extends HttpServlet {
 	private static final String TOO_FAR_AHEAD = "cockpit.server.tooFarAhead";
 	private static final String NO_TEXT = "cockpit.server.noText";
 	private static final String CHANGED = "cockpit.server.changed";
+	private static final String NO_SUCH_INBOX = "cockpit.server.noSuchInbox";
 
 	/**
 	 * An answer to a request.
@@ -400,7 +419,10 @@ public class CockpitServlet extends HttpServlet {
 		if (path.length == 1) {
 			switch (path[0]) {
 				case "counts":
-					return Answer.ok(counts(cockpit.countUnreadNotifications(user), messages.countUnreadMessages(user)));
+					// the inbox last, as it calls the applications' providers
+					return Answer.ok(counts(cockpit.countUnreadNotifications(user), messages.countUnreadMessages(user), cockpit.countInbox(user)));
+				case INBOX:
+					return inbox(cockpit, user);
 				case NOTIFICATIONS:
 					return notifications(request, cockpit, user);
 				case REMINDERS:
@@ -414,6 +436,9 @@ public class CockpitServlet extends HttpServlet {
 				default:
 					break;
 			}
+		}
+		else if ((path.length == 2) && INBOX.equals(path[0]) && ITEMS.equals(path[1])) {
+			return inboxItems(request, cockpit, user);
 		}
 		else if ((path.length == 2) && THREADS.equals(path[0])) {
 			if ("record".equals(path[1])) {
@@ -655,7 +680,7 @@ public class CockpitServlet extends HttpServlet {
 				return badRequest();
 			}
 		}
-		Object title = json.get("title");
+		Object title = json.get(TITLE);
 		return Answer.of(messages.createThread(user, kind, (title instanceof String string) ? string : null, userIds));
 	}
 
@@ -732,7 +757,7 @@ public class CockpitServlet extends HttpServlet {
 			items.add(notification(notifications.get(i)));
 		}
 		Map<String, Object> result = new LinkedHashMap<>(4);
-		result.put("items", items);
+		result.put(ITEMS, items);
 		result.put("more", Boolean.valueOf(notifications.size() > limit));
 		return Answer.ok(result);
 	}
@@ -761,16 +786,7 @@ public class CockpitServlet extends HttpServlet {
 		String beforeParameter = Util.processStringValue(request.getParameter("before"));
 		Timestamp before = (beforeParameter == null) ? null : time(beforeParameter);
 		String beforeId = Util.processStringValue(request.getParameter("beforeId"));
-		String limitParameter = Util.processStringValue(request.getParameter("limit"));
-		int limit = defaultLimit;
-		if (limitParameter != null) {
-			try {
-				limit = Math.min(Integer.parseInt(limitParameter), MAX_LIMIT);
-			}
-			catch (@SuppressWarnings("unused") NumberFormatException e) {
-				limit = 0;
-			}
-		}
+		int limit = limit(request, defaultLimit);
 		if (((beforeParameter != null) && (before == null)) ||
 				((beforeParameter == null) != (beforeId == null)) ||
 				((beforeId != null) && (! isBizId(beforeId))) ||
@@ -778,6 +794,234 @@ public class CockpitServlet extends HttpServlet {
 			return null;
 		}
 		return new Page(before, beforeId, limit);
+	}
+
+	/**
+	 * Reads the {@code limit} parameter of a {@code GET} that answers a page.
+	 *
+	 * @param request	The request.
+	 * @param defaultLimit	The limit when the request gives none.
+	 * @return	The limit, cut to {@value #MAX_LIMIT}; below 1 when it is not a whole number or is below 1.
+	 */
+	private static int limit(@Nonnull HttpServletRequest request, int defaultLimit) {
+		String limitParameter = Util.processStringValue(request.getParameter("limit"));
+		if (limitParameter == null) {
+			return defaultLimit;
+		}
+		try {
+			return Math.min(Integer.parseInt(limitParameter), MAX_LIMIT);
+		}
+		catch (@SuppressWarnings("unused") NumberFormatException e) {
+			return 0;
+		}
+	}
+
+	/**
+	 * Reads the {@code offset} parameter of a {@code GET inbox/items}.
+	 *
+	 * @param request	The request.
+	 * @return	The offset, 0 when the request gives none; below 0 when it is not a whole number from 0 to
+	 * 			{@value #MAX_OFFSET}.
+	 */
+	private static int offset(@Nonnull HttpServletRequest request) {
+		String offsetParameter = Util.processStringValue(request.getParameter("offset"));
+		if (offsetParameter == null) {
+			return 0;
+		}
+		try {
+			int offset = Integer.parseInt(offsetParameter);
+			return (offset > MAX_OFFSET) ? -1 : offset;
+		}
+		catch (@SuppressWarnings("unused") NumberFormatException e) {
+			return -1;
+		}
+	}
+
+	/**
+	 * Answers {@code GET inbox}: the user's Inbox groups, one for each provider of the user's customer, in registration
+	 * order. Every provider is counted, and the user's cached inbox count replaced; a provider that fails is a group
+	 * that failed, never a failed request.
+	 *
+	 * @param cockpit	The cockpit service.
+	 * @param user	The signed-in user.
+	 * @return	{@code {"groups": [{"provider", "title", "count", "failed"}...]}}.
+	 */
+	private static @Nonnull Answer inbox(@Nonnull InternalCockpit cockpit, @Nonnull User user) {
+		List<InboxGroup> groups = cockpit.inboxGroups(user);
+		List<Object> answer = new ArrayList<>(groups.size());
+		for (InboxGroup group : groups) {
+			Map<String, Object> shape = new LinkedHashMap<>(8);
+			shape.put(PROVIDER, group.provider());
+			shape.put(TITLE, group.title());
+			shape.put("count", Long.valueOf(group.count()));
+			shape.put(FAILED, Boolean.valueOf(group.failed()));
+			answer.add(shape);
+		}
+		Map<String, Object> result = new LinkedHashMap<>(2);
+		result.put("groups", answer);
+		return Answer.ok(result);
+	}
+
+	/**
+	 * Answers {@code GET inbox/items?provider=&offset=&limit=}: one page of a provider's items for the user, each link
+	 * checked against the user's customer's metadata (see {@link #inboxLink(String, InboxItem, Customer)}).
+	 *
+	 * <p>{@code more} is true when the provider had another item and the next page would start no later than
+	 * {@value #MAX_OFFSET}, so the panel never asks for an offset this refuses.
+	 *
+	 * @param request	The request.
+	 * @param cockpit	The cockpit service.
+	 * @param user	The signed-in user.
+	 * @return	{@code {"items": [...], "more", "failed"}}, failed when the provider failed; or 400 when the provider is
+	 * 			missing or blank or the offset or limit is not valid, or 404 when the user's customer has no provider of
+	 * 			that name.
+	 */
+	private static @Nonnull Answer inboxItems(@Nonnull HttpServletRequest request, @Nonnull InternalCockpit cockpit, @Nonnull User user) {
+		// the registered name, verbatim
+		String provider = request.getParameter(PROVIDER);
+		int offset = offset(request);
+		int limit = limit(request, DEFAULT_LIMIT);
+		if ((provider == null) || provider.isBlank() || (offset < 0) || (limit < 1)) {
+			return Answer.error(HttpServletResponse.SC_BAD_REQUEST, Util.nullSafeI18n(BAD_PAGE));
+		}
+		InboxItems page = cockpit.inboxItems(user, provider, offset, limit);
+		if (page == null) {
+			// the same for another customer's provider, so a name cannot be probed
+			return Answer.error(HttpServletResponse.SC_NOT_FOUND, Util.nullSafeI18n(NO_SUCH_INBOX));
+		}
+		Customer customer = user.getCustomer();
+		List<InboxItem> items = page.items();
+		List<Object> answer = new ArrayList<>(items.size());
+		for (InboxItem item : items) {
+			answer.add(inboxItem(provider, item, customer));
+		}
+		Map<String, Object> result = new LinkedHashMap<>(4);
+		result.put(ITEMS, answer);
+		result.put("more", Boolean.valueOf(page.more() && ((offset + limit) <= MAX_OFFSET)));
+		result.put(FAILED, Boolean.valueOf(page.failed()));
+		return Answer.ok(result);
+	}
+
+	/**
+	 * Builds the {@code inboxItem} shape.
+	 *
+	 * @param provider	The provider's name.
+	 * @param item	The item, as the cockpit service checked it.
+	 * @param customer	The user's customer.
+	 * @return	{@code {"id", "title", "subtitle", "due", "link"}}, where link is the {@code inboxLink} shape or
+	 * 			{@code null}.
+	 */
+	private static @Nonnull Map<String, Object> inboxItem(@Nonnull String provider, @Nonnull InboxItem item, @Nonnull Customer customer) {
+		Map<String, Object> result = new LinkedHashMap<>(8);
+		result.put("id", item.id());
+		result.put(TITLE, item.title());
+		result.put("subtitle", item.subtitle());
+		result.put(DUE, CockpitResult.iso(item.due()));
+		result.put("link", inboxLink(provider, item, customer));
+		return result;
+	}
+
+	/**
+	 * Builds the {@code inboxLink} shape of an item's link, if it checks out against the user's customer's metadata
+	 * (see {@link #href(Customer, String, String, String, String)}). A link that does not is not sent, and a warning
+	 * names the provider and the item.
+	 *
+	 * @param provider	The provider's name.
+	 * @param item	The item.
+	 * @param customer	The user's customer.
+	 * @return	{@code {"module", "document", "query", "bizId", "href"}}, or {@code null} when the link is not valid.
+	 */
+	private static @Nullable Map<String, Object> inboxLink(@Nonnull String provider, @Nonnull InboxItem item, @Nonnull Customer customer) {
+		Map<String, Object> result = inboxLink(item.link(), customer);
+		if (result == null) {
+			// the logger strips control characters from both, so neither can forge a log line
+			LOGGER.warn("Inbox provider {} gave item {} a link that is not to a record or a list of the user's customer; it is sent without one",
+							provider, item.id());
+		}
+		return result;
+	}
+
+	/**
+	 * Builds the {@code inboxLink} shape of a link, if it checks out against the customer's metadata.
+	 *
+	 * @param link	The link, which may be {@code null} whatever the item's contract says, as a provider is application
+	 * 				code.
+	 * @param customer	The user's customer.
+	 * @return	{@code {"module", "document", "query", "bizId", "href"}}, or {@code null} when there is no link or it is
+	 * 			not valid.
+	 */
+	private static @Nullable Map<String, Object> inboxLink(@Nullable InboxLink link, @Nonnull Customer customer) {
+		if (link == null) {
+			return null;
+		}
+		String moduleName = link.module();
+		String documentName = link.document();
+		String queryName = link.query();
+		String bizId = link.bizId();
+		String href = href(customer, moduleName, documentName, queryName, bizId);
+		if (href == null) {
+			return null;
+		}
+		Map<String, Object> result = new LinkedHashMap<>(8);
+		result.put(MODULE, moduleName);
+		result.put(DOCUMENT, documentName);
+		result.put("query", queryName);
+		result.put(BIZ_ID, bizId);
+		result.put("href", href);
+		return result;
+	}
+
+	/**
+	 * Checks a link's names against the customer's metadata, as the router checks a URL's, and builds its router URL,
+	 * relative to the context root, with each name URL-encoded. A link is exactly one of: a record, with a module, a
+	 * document the module has (its own or one it references) and a bizId that {@link #isId(Object)} takes, opened by
+	 * {@code ?a=e&m=&d=&i=}; a document's list, with a module and a document it has, {@code ?a=l&m=&q=}; or a query's
+	 * list, with a module and one of its metadata queries, {@code ?a=l&m=&q=}.
+	 *
+	 * @param customer	The user's customer.
+	 * @param moduleName	The link's module, which a provider can leave {@code null}.
+	 * @param documentName	The link's document, or {@code null}.
+	 * @param queryName	The link's query, or {@code null}.
+	 * @param bizId	The link's bizId, or {@code null}.
+	 * @return	The URL, or {@code null} when the link is not one of those shapes or names what the customer does not
+	 * 			have.
+	 */
+	private static @Nullable String href(@Nonnull Customer customer,
+											@Nullable String moduleName,
+											@Nullable String documentName,
+											@Nullable String queryName,
+											@Nullable String bizId) {
+		if (moduleName == null) {
+			return null;
+		}
+		try {
+			// each lookup throws for a name the customer does not have
+			Module module = customer.getModule(moduleName);
+			if ((documentName != null) && (queryName == null)) {
+				module.getDocument(customer, documentName);
+				if (bizId == null) {
+					return "?a=l&m=" + encode(moduleName) + "&q=" + encode(documentName);
+				}
+				return isId(bizId) ? "?a=e&m=" + encode(moduleName) + "&d=" + encode(documentName) + "&i=" + encode(bizId) : null;
+			}
+			if ((queryName != null) && (documentName == null) && (bizId == null) && (module.getMetaDataQuery(queryName) != null)) {
+				return "?a=l&m=" + encode(moduleName) + "&q=" + encode(queryName);
+			}
+			return null;
+		}
+		catch (@SuppressWarnings("unused") MetaDataException | DomainException e) {
+			return null;
+		}
+	}
+
+	/**
+	 * Encodes a name for a URL's query string.
+	 *
+	 * @param name	The name.
+	 * @return	The name, URL-encoded in UTF-8.
+	 */
+	private static @Nonnull String encode(@Nonnull String name) {
+		return URLEncoder.encode(name, StandardCharsets.UTF_8);
 	}
 
 	/**
@@ -931,7 +1175,7 @@ public class CockpitServlet extends HttpServlet {
 			items.add(reminder(reminder));
 		}
 		Map<String, Object> result = new LinkedHashMap<>(2);
-		result.put("items", items);
+		result.put(ITEMS, items);
 		return Answer.ok(result);
 	}
 
@@ -1149,17 +1393,19 @@ public class CockpitServlet extends HttpServlet {
 	}
 
 	/**
-	 * Builds the {@code counts} shape. The inbox comes in a later phase, so it is 0.
+	 * Builds the {@code counts} shape.
 	 *
 	 * @param activity	The number of unread notifications that are not about messages.
 	 * @param messages	The number of unread messages in the threads the user has not muted.
+	 * @param inbox	The number of items waiting in the user's inbox, cached for up to a minute
+	 * 				({@link InternalCockpit#countInbox(User)}).
 	 * @return	{@code {"activity", "messages", "inbox"}}.
 	 */
-	private static @Nonnull Map<String, Object> counts(long activity, long messages) {
+	private static @Nonnull Map<String, Object> counts(long activity, long messages, long inbox) {
 		Map<String, Object> result = new LinkedHashMap<>(4);
 		result.put("activity", Long.valueOf(activity));
 		result.put(MESSAGES, Long.valueOf(messages));
-		result.put("inbox", Integer.valueOf(0));
+		result.put(INBOX, Long.valueOf(inbox));
 		return result;
 	}
 
@@ -1198,7 +1444,7 @@ public class CockpitServlet extends HttpServlet {
 		Map<String, Object> result = new LinkedHashMap<>(16);
 		result.put("id", notification.getBizId());
 		result.put("kind", (kind == null) ? null : kind.toCode());
-		result.put("title", notification.getTitle());
+		result.put(TITLE, notification.getTitle());
 		result.put("text", notification.getText());
 		result.put("link", link);
 		result.put("from", from);

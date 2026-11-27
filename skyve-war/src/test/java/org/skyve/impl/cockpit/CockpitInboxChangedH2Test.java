@@ -5,9 +5,10 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.skyve.impl.cockpit.InstalledInboxRegistry.inboxRegistry;
 
-import java.lang.reflect.Field;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -140,6 +141,23 @@ class CockpitInboxChangedH2Test extends AbstractH2Test {
 	}
 
 	@Test
+	void inboxChangedRefusesANullOrBlankIdBeforeItForgetsOrPushesAnything() {
+		cache(alice, 3);
+		Receiver alices = receiver(alice);
+		Cockpit cockpit = EXT.getCockpit();
+
+		for (String bad : new String[] {null, "", "  "}) {
+			// the bad id last, so a check made as the ids are forgotten would have forgotten Alice's count first
+			List<String> ids = Arrays.asList(alice.getId(), bad);
+			IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> cockpit.inboxChanged(ids));
+			assertTrue(e.getMessage().contains("must not be null or blank"), e.getMessage());
+		}
+
+		assertEquals(0, alices.messages.size(), "nothing was pushed");
+		assertNotNull(registry.cachedCount(alice.getId()), "nothing was forgotten");
+	}
+
+	@Test
 	void inboxChangedForAUserWithNoReceiverReachesNobody() {
 		Receiver alices = receiver(alice);
 		cache(carol, 5);
@@ -177,16 +195,6 @@ class CockpitInboxChangedH2Test extends AbstractH2Test {
 	 */
 	private void cache(User user, long total) {
 		registry.cacheCount(user.getId(), new Cached(total, System.nanoTime()));
-	}
-
-	/**
-	 * Reads the inbox registry of the installed {@link DefaultCockpit}.
-	 */
-	@SuppressWarnings("java:S3011") // the registry is a private field, read here rather than through a test seam
-	private static InboxRegistry inboxRegistry() throws Exception {
-		Field field = DefaultCockpit.class.getDeclaredField("inboxRegistry");
-		field.setAccessible(true);
-		return (InboxRegistry) field.get(CockpitStaticSingleton.get());
 	}
 
 	/**

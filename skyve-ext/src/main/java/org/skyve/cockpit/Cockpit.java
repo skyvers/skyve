@@ -86,8 +86,7 @@ public interface Cockpit {
 	 * <p>Side effects: forgets every user's cached inbox count on this server, so that the badge does not count a
 	 * replaced provider's items.
 	 *
-	 * <p>Complexity: O(c + p) in the number of customers with providers and of this customer's providers, under a lock
-	 * that registrations and removals share; the calls that read the providers take no lock.
+	 * <p>Complexity: O(c + p) in the number of customers with providers and of this customer's providers.
 	 *
 	 * @param customer	The customer whose users see the provider.
 	 * @param provider	The provider; thread-safe (see {@link InboxProvider}).
@@ -132,8 +131,9 @@ public interface Cockpit {
 	 *
 	 * <p>Complexity: O(n) in the number of ids, at most 1,000.
 	 *
-	 * @param userIds	The ids of the users whose items changed (each a {@link User#getId()}); at most 1,000.
-	 * @throws IllegalArgumentException	when there are more than 1,000 ids; nothing is forgotten or pushed.
+	 * @param userIds	The ids of the users whose items changed (each a {@link User#getId()}, not blank); at most 1,000.
+	 * @throws IllegalArgumentException	when there are more than 1,000 ids, or one is {@code null} or blank; nothing is
+	 * 									forgotten or pushed.
 	 */
 	void inboxChanged(@Nonnull Collection<String> userIds);
 
