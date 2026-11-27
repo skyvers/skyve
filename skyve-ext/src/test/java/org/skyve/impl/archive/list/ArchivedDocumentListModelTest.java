@@ -26,6 +26,8 @@ import org.apache.lucene.document.TextField;
 import org.apache.lucene.index.IndexWriter;
 import org.apache.lucene.search.Sort;
 import org.apache.lucene.search.SortField;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.skyve.domain.Bean;
 import org.skyve.impl.archive.support.ArchiveLuceneIndexerSingleton;
@@ -42,6 +44,23 @@ import org.skyve.metadata.view.model.list.Page;
 import org.skyve.persistence.DocumentQuery.AggregateFunction;
 
 class ArchivedDocumentListModelTest {
+	private final String originalCustomer = UtilImpl.CUSTOMER;
+
+	/**
+	 * Lists as a single-customer installation, which these tests' indexes are (they have no customer field), so
+	 * that no search is restricted to a reading user's customer.
+	 */
+	@BeforeEach
+	@SuppressWarnings("static-method") // sets the installation's mode, which is static
+	void singleCustomer() {
+		UtilImpl.CUSTOMER = "test";
+	}
+
+	@AfterEach
+	void restoreCustomer() {
+		UtilImpl.CUSTOMER = originalCustomer;
+	}
+
 	@Test
 	@SuppressWarnings({"static-method", "null"}) // a null here fails the test
 	void fetchReturnsEmptyPageWhenNoArchiveConfigExists() throws Exception {

@@ -29,6 +29,7 @@ import org.apache.lucene.store.Directory;
 import org.skyve.domain.Bean;
 import org.skyve.domain.DynamicBean;
 import org.skyve.impl.archive.support.ArchiveLuceneIndexerSingleton;
+import org.skyve.impl.archive.support.ArchiveRetriever;
 import org.skyve.impl.util.UtilImpl.ArchiveConfig.ArchiveDocConfig;
 import org.skyve.metadata.SortDirection;
 import org.skyve.metadata.customer.Customer;
@@ -356,6 +357,8 @@ public abstract class ArchivedDocumentListModel<U extends Bean> extends ListMode
                 // Otherwise run the actual criteria supplied
                 query = filter.toQuery();
             }
+            // every customer's archived beans share the index
+            query = ArchiveRetriever.forTheReadersCustomer(query);
             luceneResultsLogger.debug("Executing filter {}; query '{}'", filter, query);
             topDocs = isearcher.search(query, endRow, getSort());
 
