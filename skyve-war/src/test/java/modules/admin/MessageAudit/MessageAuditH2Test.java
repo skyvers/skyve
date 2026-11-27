@@ -2,6 +2,7 @@ package modules.admin.MessageAudit;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -182,9 +183,9 @@ class MessageAuditH2Test extends AbstractH2TestTruncate {
 		String theirs = runAs(OTHER_CUSTOMER, () -> message(threadId, ALICE, "Their invoice", minutesAgo(40)).getBizId());
 		commit();
 		runExport();
-		assertTrue(CORE.getPersistence().newSQL("select archiveTimestamp from ADM_Message where bizId = '" + theirs + "'")
-										.scalarResult(Object.class) != null,
-					"their message was exported");
+		assertNotNull(CORE.getPersistence().newSQL("select archiveTimestamp from ADM_Message where bizId = '" + theirs + "'")
+											.scalarResult(Object.class),
+						"their message was exported");
 		sql("delete from ADM_Message where bizId = '" + theirs + "'");
 		index();
 		assertEquals(List.of(theirs), ids(audit(user("MessageAuditor", OTHER_CUSTOMER)).openThread(threadId, null, null, 10)),
