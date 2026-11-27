@@ -1,20 +1,25 @@
 package org.skyve.cockpit;
 
+import java.util.Collection;
+
 import org.skyve.domain.Bean;
 import org.skyve.domain.messages.ValidationException;
 import org.skyve.domain.types.Timestamp;
+import org.skyve.metadata.customer.Customer;
 import org.skyve.metadata.user.User;
 
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
 
 /**
- * The cockpit service: a user's notifications and reminders, shown in the cockpit panel's Activity tab.
+ * The cockpit service: a user's notifications and reminders, shown in the cockpit panel's Activity tab, and the
+ * inbox providers whose items the Inbox tab shows.
  *
  * <p>Obtained through {@link org.skyve.EXT#getCockpit()}, or injected as {@code @Inject Cockpit cockpit;}.
- * Application code uses {@link #notify(User)} and {@link #remind(User)}, which write in a transaction of their own.
- * What the cockpit's panel reads and changes through its servlet, and the cockpit's job (firing reminders and
- * purging), are not part of this interface.
+ * Application code uses {@link #notify(User)} and {@link #remind(User)}, which write in a transaction of their own,
+ * registers its {@link InboxProvider}s with {@link #addInboxProvider(Customer, InboxProvider)}, and tells the cockpit
+ * that a user's inbox items changed with {@link #inboxChanged(User)}. What the cockpit's panel reads and changes
+ * through its servlet, and the cockpit's job (firing reminders and purging), are not part of this interface.
  *
  * <p>Notifications and reminders are written only for users who can use the cockpit
  * ({@link User#canUseCockpit()}) and are not their customer's public user; for any other user
@@ -25,13 +30,13 @@ import jakarta.annotation.Nullable;
  * the {@code admin.Notification} and {@code admin.Reminder} documents declare (a title 200 characters, a text 500).
  * A user's unfired reminders and the reminder notifications they got in the last 24 hours may come to at most
  * {@value #MAX_UNFIRED_REMINDERS}, so a user gets at most about that many reminder notifications a day; saving another
- * reminder is refused, as is one that is not due in the future (plan decision 64): something due now is a
- * notification.
+ * reminder is refused, as is one that is not due in the future: something due now is a notification.
  *
  * <p>Reminders are fired by Skyve's cockpit job, which runs every minute only on an instance whose job scheduler runs
  * ({@code jobScheduler} is true) and only for customers with cockpit roles.
  *
- * <p>Thread-safe: implementations hold no mutable state.
+ * <p>Thread-safe: Skyve's implementation holds the inbox providers and a per-user cache of the inbox count, both safe
+ * for concurrent use, and no other state.
  */
 public interface Cockpit {
 	/**
@@ -67,6 +72,70 @@ public interface Cockpit {
 	 * @return	A new builder; not thread-safe.
 	 */
 	@Nonnull ReminderBuilder remind(@Nonnull User owner);
+
+	/**
+	 * Registers an inbox provider for a customer, whose users' Inbox tab then shows its items.
+	 *
+	 * <p>Call it from an {@link org.skyve.metadata.controller.Observer}'s {@code startup(customer)}, which runs once
+	 * for each customer, before metadata validation and with no persistence; registering touches no database. Register
+	 * once for each customer: a provider is never shown to another customer's users. The Inbox tab shows a customer's
+	 * groups in the order their providers were registered. A provider registered again under the same
+	 * {@link InboxProvider#name()} for the same customer replaces the earlier one and keeps its place in that order.
+	 * There is no limit on the number of providers.
+	 *
+	 * <p>Side effects: forgets every user's cached inbox count on this server, so that the badge does not count a
+	 * replaced provider's items.
+	 *
+	 * <p>Complexity: O(c + p) in the number of customers with providers and of this customer's providers, under a lock
+	 * that registrations and removals share; the calls that read the providers take no lock.
+	 *
+	 * @param customer	The customer whose users see the provider.
+	 * @param provider	The provider; thread-safe (see {@link InboxProvider}).
+	 * @throws IllegalArgumentException	when the provider's name is blank; thrown from {@code startup}, it stops the
+	 * 									application starting.
+	 */
+	void addInboxProvider(@Nonnull Customer customer, @Nonnull InboxProvider provider);
+
+	/**
+	 * Removes a customer's inbox provider; an unknown name does nothing. Call it from the
+	 * {@link org.skyve.metadata.controller.Observer}'s {@code shutdown(customer)}.
+	 *
+	 * <p>Side effects: when a provider was removed, forgets every user's cached inbox count on this server, so that
+	 * the badge does not count its items.
+	 *
+	 * @param customer	The customer the provider was registered for.
+	 * @param name	The provider's {@link InboxProvider#name()}.
+	 * @throws IllegalArgumentException	when the name is blank.
+	 */
+	void removeInboxProvider(@Nonnull Customer customer, @Nonnull String name);
+
+	/**
+	 * Tells the cockpit that a user's inbox items changed: forgets that user's cached inbox count on this server and
+	 * then pushes {@code inbox} to the user, so that the panel fetches again. The push carries no content.
+	 *
+	 * <p>Call it when a user's items change. Skyve commits after an action or a Bizlet returns, so a call made from
+	 * one runs before the commit, and the badge may then show the old count for up to 60 seconds. That is the longest
+	 * it can be wrong: the count is cached for 60 seconds, and opening the Inbox tab always reads fresh. A caller that
+	 * wants the badge exact calls it after its own commit, as a job does.
+	 *
+	 * <p>Like every push, it reaches only the user's panels connected to this server, and the cached count of another
+	 * server expires in 60 seconds.
+	 *
+	 * @param user	The user whose items changed.
+	 */
+	void inboxChanged(@Nonnull User user);
+
+	/**
+	 * Tells the cockpit that some users' inbox items changed: forgets each one's cached inbox count on this server and
+	 * then pushes {@code inbox} to them, in one push message, so that their panels fetch again. Does nothing for an
+	 * empty collection. See {@link #inboxChanged(User)} for when to call it.
+	 *
+	 * <p>Complexity: O(n) in the number of ids, at most 1,000.
+	 *
+	 * @param userIds	The ids of the users whose items changed (each a {@link User#getId()}); at most 1,000.
+	 * @throws IllegalArgumentException	when there are more than 1,000 ids; nothing is forgotten or pushed.
+	 */
+	void inboxChanged(@Nonnull Collection<String> userIds);
 
 	/**
 	 * Builds and sends one notification; from {@link Cockpit#notify(User)}. Single use: call {@link #send()} once.
