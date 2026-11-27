@@ -3,6 +3,7 @@ package org.skyve.impl.metadata.repository;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
@@ -19,6 +20,7 @@ import org.mockito.MockedStatic;
 import org.skyve.EXT;
 import org.skyve.dataaccess.sql.SQLDataAccess;
 import org.skyve.domain.Bean;
+import org.skyve.domain.messages.DomainException;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.persistence.SQL;
 
@@ -77,7 +79,7 @@ class LocalDataStoreRepositoryTest {
 	}
 
 	@Test
-	void retrievePublicUserNameReturnsNullForUnexpectedExceptions() {
+	void retrievePublicUserNameThrowsForUnexpectedExceptions() {
 		UtilImpl.CUSTOMER = null;
 		SQLDataAccess dataAccess = mock(SQLDataAccess.class);
 		SQL sql = mock(SQL.class);
@@ -87,8 +89,7 @@ class LocalDataStoreRepositoryTest {
 		mockedExt.when(EXT::newSQLDataAccess).thenReturn(dataAccess);
 
 		LocalDataStoreRepository repository = new LocalDataStoreRepository(repositoryPath.toString());
-		String result = repository.retrievePublicUserName("demo");
 
-		assertNull(result);
+		assertThrows(DomainException.class, () -> repository.retrievePublicUserName("demo"));
 	}
 }

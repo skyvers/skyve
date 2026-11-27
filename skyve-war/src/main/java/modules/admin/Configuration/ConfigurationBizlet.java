@@ -12,6 +12,7 @@ import org.skyve.domain.Bean;
 import org.skyve.domain.messages.Message;
 import org.skyve.domain.messages.ValidationException;
 import org.skyve.impl.bind.BindUtil;
+import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.util.TwoFactorAuthConfigurationSingleton;
 import org.skyve.impl.util.TwoFactorAuthCustomerConfiguration;
 import org.skyve.impl.util.UtilImpl;
@@ -29,6 +30,7 @@ import org.skyve.web.WebContext;
 
 import modules.admin.Startup.StartupBizlet;
 import modules.admin.Startup.StartupExtension;
+import modules.admin.UserProxy.UserProxyExtension;
 import modules.admin.domain.AdminDocument;
 import modules.admin.domain.Configuration;
 import modules.admin.domain.Configuration.TwoFactorType;
@@ -244,12 +246,23 @@ public class ConfigurationBizlet extends SingletonCachedBizlet<ConfigurationExte
 	}
 	
 	/**
-	 * Performs the postSave operation.
+	 * Updates the customer's two-factor settings when they changed, and when the public user changed tells the
+	 * repository its new name
+	 * ({@link org.skyve.metadata.repository.ProvidedRepository#primePublicUserName(String, String)}), so that this
+	 * node sees it at once, before the save commits. A save that then rolls back leaves the new name kept until it
+	 * expires.
+	 *
 	 * @param bean the bean value
 	 * @throws Exception if the operation fails
 	 */
 	@Override
 	public void postSave(ConfigurationExtension bean) throws Exception {
+		String customerName = bean.getBizCustomer();
+		if ((customerName != null) && bean.originalValues().containsKey(Configuration.publicUserPropertyName)) {
+			UserProxyExtension publicUser = bean.getPublicUser();
+			ProvidedRepositoryFactory.getNullSafe().primePublicUserName(customerName, (publicUser == null) ? null : publicUser.getUserName());
+		}
+
 		TwoFactorType type = bean.getTwoFactorType();
 		Integer timeout = bean.getTwofactorPushCodeTimeOutSeconds();
 		String subject = bean.getTwoFactorEmailSubject();
