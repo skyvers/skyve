@@ -1,0 +1,149 @@
+package org.skyve.impl.cockpit;
+
+import java.util.HashMap;
+import java.util.Map;
+import java.util.function.Function;
+
+import org.skyve.CORE;
+import org.skyve.domain.app.AppConstants;
+import org.skyve.domain.messages.SecurityException;
+import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
+import org.skyve.metadata.repository.ProvidedRepository;
+import org.skyve.metadata.user.DocumentPermissionScope;
+import org.skyve.metadata.user.User;
+import org.skyve.persistence.Persistence;
+import org.skyve.util.logging.SkyveLoggerFactory;
+import org.slf4j.Logger;
+
+import jakarta.annotation.Nonnull;
+import jakarta.annotation.Nullable;
+
+/**
+ * Decides who is an eligible recipient of the cockpit's messages, the one check that every call which picks,
+ * notifies or mails a person applies (plan decision 65): a user of the customer who is active, holds a cockpit role
+ * of their own or through a group ({@link User#canUseCockpit()}) and is not the customer's public user.
+ *
+ * <p>Make one for each request or job run, for the customer it works in. The customer's public user name is looked
+ * up once, when it is made, and a failed lookup fails closed: the constructor throws, so the request fails (500) and
+ * changes nothing, or the job skips the customer's run, rather than take the public user for an ordinary one.
+ *
+ * <p>A user is resolved from their id as they are now, not as a session holds them: their user name by a query on
+ * the calling thread's persistence ({@link org.skyve.CORE#getPersistence()}), with customer-wide document permission
+ * scopes and restricted to the customer, then the user and their roles by
+ * {@link ProvidedRepository#retrieveUser(String)}. That throws a {@link SecurityException} for a user who is inactive
+ * or has no roles, which this class catches and answers as not eligible.
+ *
+ * <p>Each answer is kept for the life of the instance, so asking about one user twice (a mention, then the
+ * notification) costs nothing more.
+ *
+ * <p>Not thread-safe: an instance belongs to one request or run, on one thread.
+ */
+final class CockpitEligibility {
+	private static final Logger LOGGER = SkyveLoggerFactory.getLogger(CockpitEligibility.class);
+
+	private static final String SELECT_USER_NAME = "select bean." + AppConstants.USER_NAME_ATTRIBUTE_NAME + " from {" +
+													AppConstants.ADMIN_MODULE_NAME + '.' + AppConstants.USER_DOCUMENT_NAME +
+													"} as bean where bean.bizCustomer = :customer and bean.bizId = :bizId";
+
+	/** The customer this instance judges users of. */
+	private final String customerName;
+	/** The customer's public user name, or {@code null} when it has none. */
+	private final @Nullable String publicUserName;
+	/** The answers so far, by user id: the resolved user, or {@code null} for one who is not eligible. */
+	private final Map<String, User> recipients = new HashMap<>();
+
+	/**
+	 * Creates one for a customer, looking up its public user name.
+	 *
+	 * <p>Cost: one {@link ProvidedRepository#retrievePublicUserName(String)}, which Skyve's repository keeps for a while,
+	 * so it is usually a map lookup and otherwise a query on a connection of its own.
+	 *
+	 * @param customerName	The customer whose users to judge: the signed-in user's, or the customer a job runs for. The
+	 * 						calling thread's persistence must have a user of this customer, as the user names are read
+	 * 						through it.
+	 * @throws org.skyve.domain.messages.DomainException	when the customer's public user cannot be found out.
+	 */
+	CockpitEligibility(@Nonnull String customerName) {
+		this.customerName = customerName;
+		publicUserName = ProvidedRepositoryFactory.getNullSafe().retrievePublicUserName(customerName);
+	}
+
+	/**
+	 * Returns the customer's public user name, as looked up when this was made, for a query that leaves the public
+	 * user out itself (the user directory's).
+	 *
+	 * @return	The public user's user name, without the customer, or {@code null} when the customer has none.
+	 */
+	@Nullable String getPublicUserName() {
+		return publicUserName;
+	}
+
+	/**
+	 * Resolves a user who is an eligible recipient: a user of this customer, active, holding a cockpit role, and not
+	 * the customer's public user.
+	 *
+	 * <p>Cost: for a user not asked about before, one query for their user name and, unless they are the public user
+	 * or not of this customer, {@link ProvidedRepository#retrieveUser(String)} (a query for their roles on a
+	 * connection of the repository's own, and their menus); nothing for one asked about before.
+	 *
+	 * @param userId	The user's id.
+	 * @return	The user, with their roles and permissions as they are now, or {@code null} when they are not an eligible
+	 * 			recipient (including when there is no such user in this customer).
+	 */
+	@Nullable User recipient(@Nonnull String userId) {
+		if (recipients.containsKey(userId)) {
+			return recipients.get(userId);
+		}
+		User result = resolve(userId);
+		recipients.put(userId, result);
+		return result;
+	}
+
+	/**
+	 * Resolves a user whom another user may choose (a mention, a direct thread's other person, a channel's member): an
+	 * eligible recipient ({@link #recipient(String)}) who is in the chooser's data group when the chooser has one.
+	 *
+	 * <p>Cost: as {@link #recipient(String)}.
+	 *
+	 * @param chooser	The user who chooses, of this customer.
+	 * @param userId	The id of the user chosen.
+	 * @return	The user chosen, or {@code null} when they are not an eligible recipient or not in the chooser's data
+	 * 			group.
+	 */
+	@Nullable User recipientChosenBy(@Nonnull User chooser, @Nonnull String userId) {
+		User result = recipient(userId);
+		String dataGroupId = chooser.getDataGroupId();
+		if ((result != null) && (dataGroupId != null) && (! dataGroupId.equals(result.getDataGroupId()))) {
+			return null;
+		}
+		return result;
+	}
+
+	/**
+	 * Resolves a user and decides whether they are an eligible recipient, without the answers kept.
+	 *
+	 * @param userId	The user's id.
+	 * @return	The user, or {@code null} when they are not an eligible recipient.
+	 */
+	private @Nullable User resolve(@Nonnull String userId) {
+		Function<Persistence, String> selectUserName = p -> p.newBizQL(SELECT_USER_NAME)
+																.putParameter("customer", customerName)
+																.putParameter("bizId", userId)
+																.scalarResult(String.class);
+		String userName = CORE.getPersistence().withDocumentPermissionScopes(DocumentPermissionScope.customer, selectUserName);
+		// the public user is left out by name, so it costs no lookup of its roles
+		if ((userName == null) || userName.equals(publicUserName)) {
+			return null;
+		}
+		User result;
+		try {
+			result = ProvidedRepositoryFactory.getNullSafe().retrieveUser(customerName + '/' + userName);
+		}
+		catch (SecurityException e) {
+			// inactive, or no roles: not an error, just not a recipient
+			LOGGER.debug("User {} is not an eligible cockpit recipient: they are inactive or have no roles", userId, e);
+			return null;
+		}
+		return ((result != null) && result.canUseCockpit()) ? result : null;
+	}
+}

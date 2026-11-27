@@ -6,7 +6,8 @@ import jakarta.annotation.Nonnull;
 
 /**
  * A singleton for the cockpit implementation: {@link org.skyve.EXT#getCockpit()} returns it as a {@link Cockpit}, and
- * Skyve's {@code CockpitServlet} uses it as an {@link InternalCockpit}.
+ * Skyve's {@code CockpitServlet} uses it as an {@link InternalCockpit}, as do the admin module's message audit list
+ * models, through {@link InternalCockpit#messages()}.
  * NB This doesn't need to be thread safe as it is set at startup only.
  *
  * <p>Tests can install a replacement with {@link #set(InternalCockpit)}, and must restore the default with

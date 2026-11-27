@@ -19,7 +19,9 @@ import jakarta.annotation.Nullable;
  * <p>Every method runs in the calling thread's persistence and transaction ({@link org.skyve.CORE#getPersistence()}):
  * the caller commits, and pushes {@link Cockpit#ACTIVITY} to the user after its commit. They read and write the
  * cockpit's documents with customer-wide document permission scopes, because no role has privileges on them, and
- * restrict every read and write to the given user's id and customer.
+ * restrict every read and write to the given user's id and customer. The messages ({@link #messages()}) follow the
+ * same contract, and return the pushes for the caller to send after its commit; message auditing alone commits its own
+ * log ({@link MessageAuditService}).
  *
  * <p>{@link CockpitStaticSingleton} holds the implementation, which {@link org.skyve.EXT#getCockpit()} gives
  * applications as a {@link Cockpit}.
@@ -27,6 +29,20 @@ import jakarta.annotation.Nullable;
  * <p>Thread-safe: implementations hold no mutable state.
  */
 public interface InternalCockpit extends Cockpit {
+	/**
+	 * The {@code what} of the cockpit push item ({@link org.skyve.util.PushMessage#cockpit(String, String)}, with the
+	 * thread's id) sent to a thread's members when its messages or membership change. The panel fetches the counts
+	 * when it arrives, and the thread's newest messages when that thread is open.
+	 */
+	public static final String MESSAGES_CHANGED = "messages";
+
+	/**
+	 * Returns the cockpit's messages: threads, posting, reading, the user directory and message auditing.
+	 *
+	 * @return	The messaging service; never {@code null}.
+	 */
+	@Nonnull CockpitMessages messages();
+
 	/**
 	 * Counts the user's unread notifications, which is the Activity tab's part of the cockpit's badge.
 	 *
