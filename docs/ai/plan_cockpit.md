@@ -300,6 +300,16 @@ scheduled. C3 and C4 are outlined.
     substitute user data do so. As a safety net the server sanitises each finished message with the `simple` policy
     (formatting, lists and links kept; scripts and event handlers removed). Messages sent as JSON are JSON-escaped, not
     JS-escaped, so the Vue grid can parse them.
+67. **C1 phase gate leftovers** (Mike, 27 November 2026, the orchestrator's recommendations):
+    - The job marks a reminder fired without a notification when its owner can no longer use the cockpit, as for a
+      reminder that fails.
+    - `<cockpitRoles>` is the only switch; commenting the servlet out of `web.xml` is not one, and the upgrade notes
+      say so.
+    - The methods only the servlet and the job use move off the public `Cockpit` interface to an internal one, before
+      C2 adds more.
+    - No `@since` tags on Skyve 12's new API; the SSE keep-alive stays 20 seconds.
+    - The job works out the customers with cockpit roles once, at startup (a new cockpit role needs a restart
+      anyway), instead of scanning every customer's metadata each minute.
 
 ### Decisions for C2, from the Q&A track (26 November 2026)
 
