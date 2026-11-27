@@ -9,8 +9,9 @@
  * SKYVE.cockpit:
  * - mount(element, {strings, user, renderer}): puts the panel in the element (see mountPanel in cockpit/panel.js).
  * - attachButton(element): makes a host button the cockpit's toggle and badge (see attachButton in cockpit/panel.js).
- * - context({module, document, bizId, bizKey, webId} | null): records the open view (the Messages tab's "This record"
- *   and @this use it).
+ * - context({module, document, bizId, bizKey, webId, persisted} | null): records the open view (the Messages tab's "This
+ *   record" and @this use it). persisted is false for a record not saved yet, which has its bizId already and offers no
+ *   discussion; a context without it counts as saved.
  * - changed(item): a push item {type: "c", what, thread} changed something, or with no item the push stream has just
  *   (re)opened. Always fetches the counts. With no item or what "activity", also fetches the Activity tab's lists
  *   when they are on screen. With no item or what "messages", also fetches what the Messages tab shows when it is on

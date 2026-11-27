@@ -155,6 +155,15 @@ describe('the thread list', () => {
         expect(calls().filter((c) => c.startsWith('GET threads/record'))).toEqual([]);
     });
 
+    it('brings "This record" in when the record is saved, which keeps its bizId', async () => {
+        await start({ context: { module: 'admin', document: 'Contact', bizId: 'c9', bizKey: null, webId: 'w3', persisted: false } });
+        await messagesTab();
+        expect($('[aria-labelledby="skyve-cockpit-this-record"]')).toBeNull();
+        window.SKYVE.cockpit.context({ module: 'admin', document: 'Contact', bizId: 'c9', bizKey: 'Ada Lovelace', webId: 'w3', persisted: true });
+        await vi.waitFor(() => expect($('[aria-labelledby="skyve-cockpit-this-record"]')?.textContent).toContain('Start a discussion'));
+        expect(calls().filter((c) => c.startsWith('GET threads/record'))).toEqual(['GET threads/record?module=admin&document=Contact&bizId=c9']);
+    });
+
     it('searches as the user types, and says when nothing matches', async () => {
         await start();
         await messagesTab();

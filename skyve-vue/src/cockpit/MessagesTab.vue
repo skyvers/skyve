@@ -8,7 +8,7 @@
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { state, t } from './state.js';
-import { messages, refreshThreads, loadMoreThreads, refreshRecordThread, recordKey, loadPreferences, setDigest } from './messages.js';
+import { messages, refreshThreads, loadMoreThreads, refreshRecordThread, recordKey, saved, loadPreferences, setDigest } from './messages.js';
 import { ago } from './format.js';
 import NewThread from './NewThread.vue';
 import ThreadView from './ThreadView.vue';
@@ -31,8 +31,11 @@ onMounted(() => {
 });
 onBeforeUnmount(() => clearInterval(ticker));
 
-/** "This record" follows the open record while the tab is shown (context() runs on every render: only a change counts). */
-watch(() => recordKey(state.context), refreshRecordThread, { immediate: true });
+/**
+ * "This record" follows the open record while the tab is shown (context() runs on every render: only a change counts),
+ * saving it included: a new record keeps its bizId when it is saved, and only then offers a discussion.
+ */
+watch(() => `${recordKey(state.context)}:${saved(state.context)}`, refreshRecordThread, { immediate: true });
 
 /** The pinned record's entry, when a record with a bizId is open and its thread has been fetched. */
 const record = computed(() => (messages.record && (recordKey(messages.record.about) === recordKey(state.context))) ? messages.record : null);

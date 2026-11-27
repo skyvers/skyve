@@ -53,8 +53,8 @@ export const state = reactive({
 	/** Unread counts per tab, from GET /cockpit/counts. */
 	counts: { activity: 0, messages: 0, inbox: 0 },
 	/**
-	 * The open view, from context(): {module, document, bizId, bizKey, webId} or null. The Messages tab's "This record"
-	 * and @this use it (C4's Assistant will too).
+	 * The open view, from context(): {module, document, bizId, bizKey, webId, persisted} or null (persisted false for a
+	 * record not saved yet). The Messages tab's "This record" and @this use it (C4's Assistant will too).
 	 */
 	context: null,
 	/**
