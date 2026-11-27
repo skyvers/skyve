@@ -34,6 +34,9 @@ What is new in Skyve 12, and what an application has to do to take it.
   `MessageAuditor`, which nobody has until a customer grants it, searches and reads messages, and
   every read it makes is logged. Messages can be archived as audits and mail logs are. See
   [Messages](#messages).
+- **The cockpit's Inbox.** Application code supplies the things that wait for a user, as an
+  `InboxProvider` registered for a customer. The panel's Inbox tab shows them grouped by provider,
+  and the badge counts them. See [The inbox](#the-inbox).
 - **Error messages are markup, the same in PrimeFaces, SmartClient and the Vue list grid.**
   Validation, field, required-field and action errors, list and snapshot errors, growls and
   messages, pushed ones included, and server-side questions show their bold, lists, line breaks
@@ -220,6 +223,12 @@ unsaved changes on it are lost. Other clients see a failed request.
   file of yours that imports both it and `org.skyve.domain.messages.Message` must name one in
   full. The messaging service is Skyve's own (`InternalCockpit.messages()`), not for
   applications: nothing is added to `Cockpit` for messages.
+- Added for the inbox: `org.skyve.cockpit.InboxProvider`, `InboxItem`, `InboxLink` and
+  `InboxPage`; `Cockpit.addInboxProvider(Customer, InboxProvider)`,
+  `removeInboxProvider(Customer, String)`, `inboxChanged(User)` and `inboxChanged(Collection<String>)`.
+  `Cockpit` has four more abstract methods, so an implementation of your own must add them. What
+  the panel reads is Skyve's own (`InternalCockpit`), not for applications. See
+  [The inbox](#the-inbox).
 
 ### Sanitised values
 
@@ -614,6 +623,141 @@ installation needs nothing.
 the index job adds the customer to every row itself, under a field of its own (`_customer`), and
 every read is restricted on that. Index `bizCustomer` only if your own filters use it; as a
 `TextField` it is lower-cased, as your other text fields are.
+
+### The inbox
+
+The cockpit's Inbox tab holds the things that wait for a user to act on, such as flow activities or
+timesheets to approve. Skyve does not know what those are: application code tells it, through an
+`InboxProvider`. The tab shows each provider's items in a group under its name, and the badge
+counts them. An item is actioned in the view it links to, as any other record or list; the panel
+has no buttons of its own for it. A customer with the cockpit and no provider sees "Nothing is
+waiting for you." in the tab.
+
+```java
+public class TimesheetsToApprove implements InboxProvider {
+	@Override
+	public String name() {
+		return "Timesheets to approve"; // or an i18n key
+	}
+
+	@Override
+	public long count(User user) {
+		DocumentQuery q = waiting(user);
+		q.addAggregateProjection(AggregateFunction.Count, Bean.DOCUMENT_ID, "count");
+		Number result = q.scalarResult(Number.class);
+		return (result == null) ? 0 : result.longValue();
+	}
+
+	@Override
+	public List<InboxItem> items(User user, InboxPage page) {
+		DocumentQuery q = waiting(user);
+		q.addBoundOrdering(Timesheet.weekEndingPropertyName);
+		q.setFirstResult(page.offset()).setMaxResults(page.limit());
+		List<InboxItem> result = new ArrayList<>();
+		for (Timesheet timesheet : q.<Timesheet>beanResults()) {
+			result.add(new InboxItem(timesheet.getBizId(),
+										"Timesheet for " + timesheet.getEmployeeName(),
+										"Week ending " + timesheet.getWeekEnding(),
+										null,
+										InboxLink.edit(Timesheet.MODULE_NAME, Timesheet.DOCUMENT_NAME, timesheet.getBizId())));
+		}
+		return result;
+	}
+
+	private static DocumentQuery waiting(User user) {
+		DocumentQuery q = CORE.getPersistence().newDocumentQuery(Timesheet.MODULE_NAME, Timesheet.DOCUMENT_NAME);
+		q.getFilter().addEquals(Timesheet.approverIdPropertyName, user.getId());
+		q.getFilter().addNull(Timesheet.approvedPropertyName);
+		return q;
+	}
+}
+```
+
+**Registering.** Register a provider from an `Observer`, declared in the customer XML after
+`<interceptors>`:
+
+```xml
+<observers>
+	<observer className="modules.timesheets.TimesheetsObserver" />
+</observers>
+```
+
+```java
+@Override
+public void startup(Customer customer) {
+	EXT.getCockpit().addInboxProvider(customer, new TimesheetsToApprove());
+}
+
+@Override
+public void shutdown(Customer customer) {
+	EXT.getCockpit().removeInboxProvider(customer, "Timesheets to approve");
+}
+```
+
+`startup` runs once for each customer that declares the observer, before metadata validation and
+with no persistence, so registering touches no database. Register for each customer: a provider is
+never shown to another customer's users. Groups are shown in the order their providers were
+registered. A provider registered again under the same `name()` replaces the earlier one and keeps
+its place. A blank name throws an `IllegalArgumentException`, which stops the application starting.
+`Observer` has nine methods and no adapter, so an observer of your own leaves the other seven empty.
+
+**The rules a provider follows** (the `InboxProvider` Javadoc has them in full):
+
+- **It runs as the signed-in user**, on a request thread, in that request's persistence and
+  transaction, with the user's own permissions: a document query sees what the user's roles let them
+  see, as a list does. The cockpit elevates nothing.
+- **It is thread-safe**: many requests call it at once. It keeps no `User` or persistence object
+  after a call.
+- **It is quick**: an indexed query and no remote call. There is no timeout, so a slow provider
+  holds a request thread until it returns; a call over 2 seconds is logged as a warning.
+- **It does not write**, as the cockpit's `GET` calls reach it, and **it does not catch a
+  persistence exception and carry on**: let it propagate.
+- **`count(user)` is never negative** (a negative count is a failure); a count above 1,000,000
+  counts as 1,000,000. **`items(user, page)`** returns at most `page.limit()` items from
+  `page.offset()`, in the order the user should see them.
+- **An item is plain text and one link.** The panel never reads a title or subtitle as markup, so
+  `<b>` shows as typed. A title is cut to 200 characters and a subtitle to 300; an item with a blank
+  id or title is dropped and logged. The link is `InboxLink.edit(module, document, bizId)`, a
+  record's edit view, `InboxLink.list(module, document)`, a document's list, or
+  `InboxLink.query(module, query)`, a query's list. The cockpit checks it against the customer's
+  metadata and builds the URL itself; a link that does not check out is not sent, the item is shown
+  without one, and a warning names the provider and the item. The cockpit does not check that the
+  user may open the target: the view does, as for any URL.
+
+**When a provider fails.** A provider that throws shows "This list could not be loaded." in its
+group, with Try again, and the other groups carry on; the error is logged with the provider's name
+and never shown to the user. The cockpit then begins its transaction again, so the request goes on;
+if the failed statement had left the transaction rollback-only, what the request wrote before it is
+lost.
+
+**The count.** The badge's inbox count is cached for each user for 60 seconds, on each server.
+Opening the Inbox tab always asks every provider and replaces the cached count, so the tab is
+always right.
+
+**When to call `inboxChanged`.** When a user's items change, call
+`EXT.getCockpit().inboxChanged(user)`, or `inboxChanged(userIds)` for up to 1,000 users. It forgets
+their cached counts on this server and pushes `inbox` to them, so their panels fetch again. Skyve
+commits after an action or a Bizlet returns, so a call made from one runs before the commit, and
+the badge can show the old count for up to 60 seconds; a call made after your own commit, as a
+job's is, is exact. Like all push, it reaches only this server's streams, and another server's
+cached count expires within 60 seconds.
+
+**An example.** The kitchen sink's `modules.kitchensink.KitchenSinkInbox`, registered for the
+`demo` customer by `KitchenSinkInboxObserver`, holds its items in memory; the Kitchen Sink's Fill
+My Inbox, Clear My Inbox and Break My Inbox actions change them for the signed-in user.
+
+**What changed for users.** The badge counts the items waiting as well as unread notifications and
+messages. Its accessible label and tooltip now say "Cockpit needs your attention: {0}", where they
+said "Cockpit, {0} unread"; the wording reads right for any count without plural forms. A test
+script of yours that checks the old label needs the new one. The Inbox tab no longer says it is
+coming in a later release.
+
+**What does not change.** No table, no setting and no `web.xml` change. A customer with no
+provider is unchanged on the server. `skyve:assemble` takes the bundles' new keys
+(`cockpit.inbox.*`, `cockpit.tab.attention` and `cockpit.server.noSuchInbox`) and the changed
+`cockpit.button.unread`. Skyve's vue output changes, so browsers fetch the new files once
+`WEB_RESOURCE_FILE_VERSION` is bumped (see
+[Caching the Vue list grid](#caching-the-vue-list-grid-and-bumping-the-version)).
 
 ### Push streams over the cap
 

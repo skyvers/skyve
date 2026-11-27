@@ -26,4 +26,7 @@
 	<interceptors>
 		<interceptor className="modules.admin.RDBMSAuditInterceptor" />
 	</interceptors>
+	<observers>
+		<observer className="modules.kitchensink.KitchenSinkInboxObserver" />
+	</observers>
 </customer>

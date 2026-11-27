@@ -2029,6 +2029,7 @@ ITs where you meant to run unit tests.
 | `PrimeFacesKitchenSinkSailIT` | the kitchen sink checks that need Java: a switch to SmartClient with PrimeFaces' user menu and `<switchMode/>` back (`switchModeFromSmartClient`), the find and option steps' failures (`unmatchedOptionsColumnsAndRowsFail`), and the window steps' and `listGridTool`'s failures (`windowAndToolFailures`) | PF, tablet | `sail` `smoke` |
 | `ConvertersSuiteSailIT` | `sail/kitchenSink/converters.suite.xml`: a member per group of converters and renderer (`pf/pf-converters-*.xml`, `sc/sc-converters-*.xml`): entry in fields and inline grid cells, then Vue list grid and data table filters (PF) or list grid filters (SC); see [Kitchen sink: converters](#kitchen-sink-converters) | both, PF tablet | `sail` |
 | `CockpitSuiteSailIT` | `sail/kitchenSink/cockpit.suite.xml`: the cockpit in each renderer (`pf/pf-cockpit.xml`, `sc/sc-cockpit.xml`): a push to the badge, docking, staying open across a page load, refused record links (SC), mark read; see [Kitchen sink: cockpit](#kitchen-sink-cockpit) | both, PF tablet | `sail` |
+| `InboxSuiteSailIT` | `sail/kitchenSink/inbox.suite.xml`: the cockpit's Inbox tab in each renderer (`pf/pf-inbox.xml`, `sc/sc-inbox.xml`), filled by the kitchen sink's stand-in provider: a push fills it, Show more, inert text, overdue items, the three kinds of link and a bad one, a change seen in a second tab, a failing provider and Try again; `99-clear.xml` clears the inbox last, whatever failed; see [Kitchen sink: inbox](#kitchen-sink-inbox) | both, PF tablet | `sail` |
 | `SmartClientKitchenSinkSailIT` | inline scripts that check the find steps' failures (`findFailures`) and the window steps' failures (`windowFailures`) | SC | `sail` `smoke` |
 | `KitchenSinkWorkflowSailIT` | `sail/kitchenSink/workflow/workflow-1..3`: a workflow of three files (PF tablet, SC, PF tablet); the one-file workflow is a member of the kitchen sink suite | both | `sail` `smoke` |
 | `PrimeFacesSailTestStrategyIT` | inline scripts, 3 tests, one per strategy; refuses a `sail.testStrategy` override | PF, tablet | `sail` `smoke` |
@@ -3143,6 +3144,47 @@ not a plain name and checks each is refused with the view unchanged; and marks t
 notification read and checks the badge clears. Each wait is a `waitFor` on what
 the step names (the module loading, the push, the counts fetch, SmartClient's
 reflow).
+
+### Kitchen sink: inbox
+
+The inbox suite, `sail/kitchenSink/inbox.suite.xml`, which `InboxSuiteSailIT`
+runs (tag `sail`), tests the cockpit's Inbox tab, with one script per renderer
+(`pf/pf-inbox.xml` on the editorial template, `sc/sc-inbox.xml`), each
+independent, and a restore member, `99-clear.xml`. It needs the `demo`
+customer, which has the cockpit roles and declares the kitchen sink's inbox
+observer (`modules.kitchensink.KitchenSinkInboxObserver`). The observer
+registers a stand-in provider, `modules.kitchensink.KitchenSinkInbox`, that
+holds each user's items in the server's memory and nothing until an action
+gives them some. Three Kitchen Sink actions change the signed-in user's items
+and push `inbox` to them: Fill My Inbox (25 tasks: tasks 1 to 4 overdue, task 2's
+title holding an image tag with an `onerror` handler and `**bold**`, task 3
+linking to the contacts list, task 4 to the tags query's list, task 5 to a module
+that does not exist, the others to the user's contact), Clear My Inbox (empties
+it and mends it) and Break My Inbox (the provider then throws for the user). As
+for Notify Me, the view's required Text is typed before an action.
+
+A script clears the inbox and marks the admin's notifications read; opens the
+Inbox tab and checks it says nothing is waiting; runs Fill My Inbox and waits for
+the push to fill the tab (its count of 25, the group and its first 20 rows) on
+the same page; presses Show more and checks the last 5 rows and the focus; checks
+task 2's markup shows as text and runs nothing, tasks 1 to 4 are marked overdue,
+and task 5 has no link; opens the contact and the contacts list from their rows
+(PrimeFaces by a page load with the panel still open, SmartClient in the desktop
+with no page load); opens a second tab (`util.sail.call.SwitchTab`) on the
+Inbox tab, clears the inbox from the first, and waits for the second tab to empty
+on the push with no reload; and runs Break My Inbox, checks the group says it
+could not be loaded with Try again and no banner, presses Try again (it waits for
+the browser to report the new answer of `GET cockpit/inbox`), and clears the
+inbox again. The scripts assert the Inbox tab's own count and its group's, never
+the whole badge, which unread notifications and messages left by other suites
+also count.
+
+`99-clear.xml` runs last, after failures too, and runs Clear My Inbox as admin,
+so a failed run leaves no items in the badge that the cockpit and Messages
+suites assert. The suite writes no row, so it is not `destructive` and needs no
+backup. A run killed before its last step leaves the items in the server's
+memory until a Clear My Inbox or a restart. Each wait is a `waitFor` on what the
+step names (the module loading, the server's answer, the push, a page load).
 
 ### Converters
 

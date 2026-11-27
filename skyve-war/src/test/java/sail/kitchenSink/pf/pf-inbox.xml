@@ -1,0 +1,282 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!--
+	PrimeFaces SAIL script for the cockpit's Inbox tab, a member of inbox.suite.xml, on the editorial template. The inbox
+	is the kitchen sink's stand-in provider (modules.kitchensink.KitchenSinkInbox), which the demo customer's observer
+	registers; it holds each user's items in the server's memory, and the Kitchen Sink's Fill My Inbox, Clear My Inbox and
+	Break My Inbox actions change them and push "inbox" to the user. The view's required Text is typed before an action,
+	as the server validates the bean first.
+	It clears the inbox first, and the suite's 99-clear.xml clears it last, whatever failed. It checks the Inbox tab's own
+	count and its group's, never the whole badge, which counts unread notifications and messages too. Each wait is for
+	something asynchronous the step names (the cockpit module loading, the server's answer, a push over the stream, a
+	page load); there are no pauses.
+-->
+<automation uxui="tablet" userAgentType="tablet"
+			xsi:schemaLocation="http://www.skyve.org/xml/sail ../../../../../main/java/schemas/sail.xsd"
+			xmlns="http://www.skyve.org/xml/sail"
+			xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<description>Signs in as admin in PrimeFaces (the editorial template) and checks the cockpit's Inbox tab: it is empty to start with; filling the inbox from the Kitchen Sink shows a group of 25 items without a page load; Show more brings the rest; a title holding markup shows as text; overdue items are marked; an item with a bad link has none, and the record and list links open; a change made in one tab reaches another; and a provider that fails shows in its group, with Try again.</description>
+	<interaction name="Start clean">
+		<description>Signs in as admin, with no unread notifications, the cockpit closed and nothing in the kitchen sink inbox.</description>
+		<method>
+			<login user="admin" password="admin" />
+			<comment>Start with no unread notifications and the panel closed</comment>
+			<executeAsync><![CDATA[
+				localStorage.removeItem('skyve.cockpit.open');
+				const counts = await fetch('cockpit/counts');
+				if (! counts.ok) throw new Error(`GET cockpit/counts answered ${counts.status}`);
+				const token = counts.headers.get('X-CSRF-TOKEN');
+				const read = await fetch('cockpit/notifications/read', {method: 'POST', headers: {'Content-Type': 'application/json', 'X-CSRF-TOKEN': token}, body: '{}'});
+				if (! read.ok) throw new Error(`POST cockpit/notifications/read answered ${read.status}`);
+			]]></executeAsync>
+			<navigateEdit module="kitchensink" document="KitchenSink" />
+			<comment>The cockpit module loads after the page, and fetches the counts when it mounts</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return (! ('queue' in SKYVE.cockpit)) && [...document.querySelectorAll('#cockpitButton')].some((b) => (b.offsetParent !== null) && /^Cockpit( needs your attention: \d+)?$/.test(b.getAttribute('aria-label')));
+			]]></waitFor>
+			<dataEnter binding="text" value="SAIL inbox {run}" />
+			<action name="ClearInbox" />
+		</method>
+	</interaction>
+	<interaction name="Nothing is waiting">
+		<description>Opens the cockpit on its Inbox tab and checks it says that nothing is waiting.</description>
+		<method>
+			<comment>A mark that a page load would clear</comment>
+			<execute><![CDATA[
+				window.sailInboxSamePage = true;
+				SKYVE.cockpit.open();
+			]]></execute>
+			<comment>The panel renders</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return document.getElementById('skyve-cockpit-tab-inbox') !== null;
+			]]></waitFor>
+			<execute><![CDATA[
+				document.getElementById('skyve-cockpit-tab-inbox').click();
+			]]></execute>
+			<comment>The Inbox tab fetches the groups</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return document.getElementById('skyve-cockpit-tabpanel').textContent.includes('Nothing is waiting for you.');
+			]]></waitFor>
+			<testScript message="The Inbox tab is open, docked, with no count and no group"><![CDATA[
+				const tab = document.getElementById('skyve-cockpit-tab-inbox');
+				return (tab.getAttribute('aria-selected') === 'true') && (tab.querySelector('.skyve-cockpit-count') === null) &&
+						(document.querySelector('#skyve-cockpit-tabpanel section') === null) && document.body.classList.contains('skyve-cockpit-docked');
+			]]></testScript>
+		</method>
+	</interaction>
+	<interaction name="A push fills the inbox">
+		<description>Runs Fill My Inbox on the Kitchen Sink and checks, on the same page, that the Inbox tab counts 25 and shows the Kitchen sink inbox group with its first 20 items.</description>
+		<method>
+			<action name="FillInbox" />
+			<comment>The push arrives over the stream, and the Inbox tab, on screen, fetches the groups and then the group's first page</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				const group = [...document.querySelectorAll('#skyve-cockpit-tabpanel section')].find((s) => s.querySelector('h3')?.textContent.trim() === 'Kitchen sink inbox');
+				return (document.querySelector('#skyve-cockpit-tab-inbox .skyve-cockpit-count [aria-hidden="true"]')?.textContent.trim() === '25') &&
+						(group !== undefined) && (group.querySelectorAll('li').length === 20);
+			]]></waitFor>
+			<testScript message="One group, of 25, holding tasks 1 to 20 in order, on the page the action ran on"><![CDATA[
+				const groups = [...document.querySelectorAll('#skyve-cockpit-tabpanel section')];
+				const rows = [...groups[0].querySelectorAll('li')];
+				return (window.sailInboxSamePage === true) && (groups.length === 1) && groups[0].textContent.includes('25 waiting') &&
+						rows.every((row, i) => row.textContent.includes(`Kitchen sink task ${i + 1}`) && row.textContent.includes('Waiting in the kitchen sink'));
+			]]></testScript>
+		</method>
+	</interaction>
+	<interaction name="Show more">
+		<description>Presses the group's Show more and checks the last 5 items are added, the button goes, and the focus is on the first new item.</description>
+		<method>
+			<execute><![CDATA[
+				[...document.querySelectorAll('#skyve-cockpit-tabpanel section button')].find((b) => b.textContent.trim() === 'Show more').click();
+			]]></execute>
+			<comment>The server answers the group's next page</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return document.querySelectorAll('#skyve-cockpit-tabpanel section li').length === 25;
+			]]></waitFor>
+			<testScript message="Tasks 21 to 25 follow, Show more has gone, and task 21 has the focus"><![CDATA[
+				const rows = [...document.querySelectorAll('#skyve-cockpit-tabpanel section li')];
+				return rows.every((row, i) => row.textContent.includes(`Kitchen sink task ${i + 1}`)) &&
+						(! [...document.querySelectorAll('#skyve-cockpit-tabpanel section button')].some((b) => b.textContent.trim() === 'Show more')) &&
+						rows[20].contains(document.activeElement);
+			]]></testScript>
+		</method>
+	</interaction>
+	<interaction name="A title is text">
+		<description>Checks that task 2's title, which holds an image tag with an onerror handler and markdown bold, shows as its characters.</description>
+		<method>
+			<testScript message="Task 2 shows its markup as text: no image, no handler run, no bold"><![CDATA[
+				const row = document.querySelectorAll('#skyve-cockpit-tabpanel section li')[1];
+				return row.textContent.includes('Kitchen sink task 2 <img src=x onerror="window.sailInboxXss = 1"> **bold**') &&
+						(document.querySelector('#skyve-cockpit-tabpanel img') === null) && (window.sailInboxXss === undefined) &&
+						(row.querySelector('b, strong') === null);
+			]]></testScript>
+		</method>
+	</interaction>
+	<interaction name="Overdue items">
+		<description>Checks that tasks 1 to 4, due before now, are marked overdue, and the others are not.</description>
+		<method>
+			<testScript message="Tasks 1 to 4 are overdue and 5 to 25 are due"><![CDATA[
+				const rows = [...document.querySelectorAll('#skyve-cockpit-tabpanel section li')];
+				return rows.slice(0, 4).every((row) => row.textContent.includes('Overdue, due')) &&
+						rows.slice(4).every((row) => row.textContent.includes('Due ') && (! row.textContent.includes('Overdue')));
+			]]></testScript>
+		</method>
+	</interaction>
+	<interaction name="Links">
+		<description>Checks that task 5, whose link names a module that does not exist, has no link, and that tasks 1, 3 and 4 link to the contact, the contacts list and the tags list. Opens task 1 (the contact, by a page load, with the cockpit still open), then task 3 (the contacts list, by a page load).</description>
+		<method>
+			<testScript message="Task 5 is plain text, and tasks 1, 3 and 4 link to the contact, the contacts list and the tags list"><![CDATA[
+				const rows = [...document.querySelectorAll('#skyve-cockpit-tabpanel section li')];
+				const href = (row) => row.querySelector('a')?.getAttribute('href') ?? '';
+				return (rows[4].querySelector('a') === null) &&
+						/\?a=e&m=admin&d=Contact&i=[0-9A-Za-z_-]+$/.test(href(rows[0])) &&
+						href(rows[2]).endsWith('?a=l&m=admin&q=Contact') &&
+						href(rows[3]).endsWith('?a=l&m=admin&q=qTags');
+			]]></testScript>
+			<execute><![CDATA[
+				document.querySelectorAll('#skyve-cockpit-tabpanel section li')[0].querySelector('a').click();
+			]]></execute>
+			<comment>The record opens by a page load; the cockpit module loads after it and restores the open panel when it mounts</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				const address = new URLSearchParams(location.search);
+				return (address.get('a') === 'e') && (address.get('m') === 'admin') && (address.get('d') === 'Contact') &&
+						(document.readyState === 'complete') && (window.SKYVE?.cockpit !== undefined) && (! ('queue' in SKYVE.cockpit)) &&
+						(document.getElementById('skyve-cockpit-tab-inbox') !== null);
+			]]></waitFor>
+			<testScript message="The contact opened by a page load, with the cockpit still open and docked"><![CDATA[
+				return (window.sailInboxSamePage === undefined) && document.body.classList.contains('skyve-cockpit-docked');
+			]]></testScript>
+			<execute><![CDATA[
+				document.getElementById('skyve-cockpit-tab-inbox').click();
+			]]></execute>
+			<comment>The Inbox tab fetches the groups and the group's first page</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return document.querySelectorAll('#skyve-cockpit-tabpanel section li').length === 20;
+			]]></waitFor>
+			<execute><![CDATA[
+				document.querySelectorAll('#skyve-cockpit-tabpanel section li')[2].querySelector('a').click();
+			]]></execute>
+			<comment>The list opens by a page load, and the cockpit module loads after it</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				const address = new URLSearchParams(location.search);
+				return (address.get('a') === 'l') && (address.get('m') === 'admin') && (address.get('q') === 'Contact') &&
+						(document.readyState === 'complete') && (window.SKYVE?.cockpit !== undefined) && (! ('queue' in SKYVE.cockpit));
+			]]></waitFor>
+			<pushListContext module="admin" document="Contact" />
+			<testGridRows module="admin" document="Contact" minRows="1" />
+			<popContext />
+		</method>
+	</interaction>
+	<interaction name="A change reaches another tab">
+		<description>Opens a second tab with the cockpit on its Inbox tab, clears the inbox from the Kitchen Sink in the first tab, and checks the second tab's Inbox tab empties without a reload; then closes the second tab.</description>
+		<method>
+			<navigateEdit module="kitchensink" document="KitchenSink" />
+			<comment>The cockpit module loads after the page</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return (! ('queue' in SKYVE.cockpit)) && (document.getElementById('skyve-cockpit-tab-inbox') !== null);
+			]]></waitFor>
+			<dataEnter binding="text" value="SAIL inbox {run}" />
+			<comment>A mark that a page load would clear</comment>
+			<execute><![CDATA[
+				window.sailInboxFirstTab = true;
+			]]></execute>
+			<call className="util.sail.call.SwitchTab">
+				<parameter name="action" value="open" />
+				<parameter name="url" value="?a=e&amp;m=admin&amp;d=ChangePassword" />
+			</call>
+			<comment>The second tab loads the page; its cockpit module loads after it and restores the open panel when it mounts</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return (document.readyState === 'complete') && (window.SKYVE?.cockpit !== undefined) && (! ('queue' in SKYVE.cockpit)) &&
+						(document.getElementById('skyve-cockpit-tab-inbox') !== null);
+			]]></waitFor>
+			<execute><![CDATA[
+				window.sailInboxSecondTab = true;
+				document.getElementById('skyve-cockpit-tab-inbox').click();
+			]]></execute>
+			<comment>The Inbox tab fetches the groups and the group's first page</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return document.querySelectorAll('#skyve-cockpit-tabpanel section li').length === 20;
+			]]></waitFor>
+			<call className="util.sail.call.SwitchTab">
+				<parameter name="action" value="switch" />
+				<parameter name="index" value="0" />
+			</call>
+			<testScript message="Back in the first tab"><![CDATA[
+				return (window.sailInboxFirstTab === true) && (window.sailInboxSecondTab === undefined);
+			]]></testScript>
+			<action name="ClearInbox" />
+			<call className="util.sail.call.SwitchTab">
+				<parameter name="action" value="switch" />
+				<parameter name="index" value="1" />
+			</call>
+			<comment>The clear is pushed to every page of the user: this tab's Inbox tab, on screen, fetches the groups again (a push is only seen by waiting for what it makes the page fetch)</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return document.getElementById('skyve-cockpit-tabpanel').textContent.includes('Nothing is waiting for you.');
+			]]></waitFor>
+			<testScript message="The second tab emptied without a reload, and its Inbox tab has no count"><![CDATA[
+				return (window.sailInboxSecondTab === true) && (document.querySelector('#skyve-cockpit-tabpanel section') === null) &&
+						(document.querySelector('#skyve-cockpit-tab-inbox .skyve-cockpit-count') === null);
+			]]></testScript>
+			<call className="util.sail.call.SwitchTab">
+				<parameter name="action" value="close" />
+			</call>
+			<testScript message="Back in the first tab, which was not reloaded either"><![CDATA[
+				return window.sailInboxFirstTab === true;
+			]]></testScript>
+		</method>
+	</interaction>
+	<interaction name="A provider that fails">
+		<description>Runs Break My Inbox and checks the group says it could not be loaded, with Try again and no banner; presses Try again, which asks the server again; then runs Clear My Inbox and checks the inbox is empty again.</description>
+		<method>
+			<comment>The Inbox tab is the one on screen in this tab</comment>
+			<execute><![CDATA[
+				document.getElementById('skyve-cockpit-tab-inbox').click();
+			]]></execute>
+			<comment>The Inbox tab fetches the groups</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return document.getElementById('skyve-cockpit-tabpanel').textContent.includes('Nothing is waiting for you.');
+			]]></waitFor>
+			<action name="BreakInbox" />
+			<comment>The push arrives over the stream, and the Inbox tab fetches the groups, which mark the kitchen sink's as failed</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				const group = [...document.querySelectorAll('#skyve-cockpit-tabpanel section')].find((s) => s.querySelector('h3')?.textContent.trim() === 'Kitchen sink inbox');
+				return (group !== undefined) && group.textContent.includes('This list could not be loaded.');
+			]]></waitFor>
+			<testScript message="The group failed in place: Try again, no items, and no banner"><![CDATA[
+				const group = document.querySelector('#skyve-cockpit-tabpanel section');
+				return [...group.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Try again') &&
+						(group.querySelector('li') === null) && (document.querySelector('#skyve-cockpit .skyve-cockpit-error') === null);
+			]]></testScript>
+			<comment>Records each answer of GET cockpit/inbox from now on, as the browser reports it</comment>
+			<execute><![CDATA[
+				window.sailInboxCalls = [];
+				new PerformanceObserver((list) => {
+					window.sailInboxCalls.push(...list.getEntries().filter((e) => new URL(e.name).pathname.endsWith('/cockpit/inbox')));
+				}).observe({type: 'resource'});
+				[...document.querySelectorAll('#skyve-cockpit-tabpanel section button')].find((b) => b.textContent.trim() === 'Try again').click();
+			]]></execute>
+			<comment>The server answers the groups again</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return window.sailInboxCalls.length > 0;
+			]]></waitFor>
+			<testScript message="Try again asked the server again, and the group still says it could not be loaded, with no banner"><![CDATA[
+				const group = document.querySelector('#skyve-cockpit-tabpanel section');
+				return group.textContent.includes('This list could not be loaded.') && (document.querySelector('#skyve-cockpit .skyve-cockpit-error') === null);
+			]]></testScript>
+			<action name="ClearInbox" />
+			<comment>The push arrives over the stream, and the Inbox tab fetches the groups</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return document.getElementById('skyve-cockpit-tabpanel').textContent.includes('Nothing is waiting for you.');
+			]]></waitFor>
+		</method>
+	</interaction>
+	<interaction name="Leave it closed">
+		<description>Closes the cockpit; the inbox was cleared by the step before.</description>
+		<method>
+			<execute><![CDATA[
+				SKYVE.cockpit.close();
+			]]></execute>
+			<testScript message="The panel is closed and the page has its room back"><![CDATA[
+				return (! document.body.classList.contains('skyve-cockpit-docked')) && (localStorage.getItem('skyve.cockpit.open') === 'false');
+			]]></testScript>
+		</method>
+	</interaction>
+</automation>
