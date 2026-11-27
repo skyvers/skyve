@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!--
+	The inbox suite's restore member (inbox.suite.xml), in PrimeFaces: it runs last, after failures too, and empties the
+	admin's kitchen sink inbox, which lives in the server's memory, so that a failed run leaves no items in the badge that
+	the cockpit and Messages suites assert. The view's required Text is typed first, as the server validates the bean
+	before an action.
+-->
+<automation uxui="tablet" userAgentType="tablet"
+			xsi:schemaLocation="http://www.skyve.org/xml/sail ../../../../main/java/schemas/sail.xsd"
+			xmlns="http://www.skyve.org/xml/sail"
+			xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<description>Signs in as admin in PrimeFaces and runs Clear My Inbox on the Kitchen Sink, so that the kitchen sink inbox is left empty.</description>
+	<interaction name="Clear the inbox">
+		<description>Signs in as admin and runs Clear My Inbox.</description>
+		<method>
+			<login user="admin" password="admin" />
+			<navigateEdit module="kitchensink" document="KitchenSink" />
+			<dataEnter binding="text" value="SAIL inbox clear {run}" />
+			<action name="ClearInbox" />
+			<testSuccess />
+		</method>
+	</interaction>
+</automation>

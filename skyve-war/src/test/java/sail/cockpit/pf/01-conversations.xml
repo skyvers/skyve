@@ -43,7 +43,7 @@
 			<navigateMenu module="admin" item="Password" />
 			<comment>The cockpit module loads after the page, and fetches the counts when it mounts</comment>
 			<waitFor timeoutMillis="20000"><![CDATA[
-				return (! ('queue' in SKYVE.cockpit)) && [...document.querySelectorAll('#cockpitButton')].some((b) => (b.offsetParent !== null) && /^Cockpit(, \d+ unread)?$/.test(b.getAttribute('aria-label')));
+				return (! ('queue' in SKYVE.cockpit)) && [...document.querySelectorAll('#cockpitButton')].some((b) => (b.offsetParent !== null) && /^Cockpit( needs your attention: \d+)?$/.test(b.getAttribute('aria-label')));
 			]]></waitFor>
 			<execute><![CDATA[
 				const button = [...document.querySelectorAll('#cockpitButton')].find((b) => b.offsetParent !== null);
@@ -236,7 +236,7 @@
 			<navigateMenu module="admin" item="Password" />
 			<comment>The cockpit module loads after the page, and fetches the counts when it mounts: one in the channel and two direct</comment>
 			<waitFor timeoutMillis="20000"><![CDATA[
-				return (! ('queue' in SKYVE.cockpit)) && [...document.querySelectorAll('#cockpitButton')].some((b) => (b.offsetParent !== null) && (b.getAttribute('aria-label') === 'Cockpit, 3 unread'));
+				return (! ('queue' in SKYVE.cockpit)) && [...document.querySelectorAll('#cockpitButton')].some((b) => (b.offsetParent !== null) && (b.getAttribute('aria-label') === 'Cockpit needs your attention: 3'));
 			]]></waitFor>
 			<execute><![CDATA[
 				const button = [...document.querySelectorAll('#cockpitButton')].find((b) => b.offsetParent !== null);
@@ -297,7 +297,7 @@
 			]]></testScript>
 			<comment>Opening the conversation marks it read, and the cockpit fetches the counts again</comment>
 			<waitFor timeoutMillis="20000"><![CDATA[
-				return [...document.querySelectorAll('#cockpitButton')].some((b) => (b.offsetParent !== null) && (b.getAttribute('aria-label') === 'Cockpit, 1 unread'));
+				return [...document.querySelectorAll('#cockpitButton')].some((b) => (b.offsetParent !== null) && (b.getAttribute('aria-label') === 'Cockpit needs your attention: 1'));
 			]]></waitFor>
 		</method>
 	</interaction>

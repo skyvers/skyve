@@ -41,6 +41,9 @@
 			<privileges>
 				<document name="KitchenSink" permission="_____">
 					<action name="NotifyMe" />
+					<action name="FillInbox" />
+					<action name="ClearInbox" />
+					<action name="BreakInbox" />
 					<contentPermission attribute="contentImage" />
 					<contentPermission attribute="contentLink" />
 					<contentPermission attribute="contentSignature" />

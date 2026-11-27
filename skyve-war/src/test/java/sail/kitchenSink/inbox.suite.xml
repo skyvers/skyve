@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!--
+	The cockpit's inbox suite: one script per renderer, each independent, on the demo customer's kitchen sink (the demo
+	customer has cockpit roles and registers the kitchen sink's stand-in inbox provider). InboxSuiteSailIT runs it.
+	The provider holds its items in the server's memory, so the suite writes no row and needs no backup. Each member clears
+	the admin's inbox first; 99-clear.xml, the restore member, runs last, after failures too, and clears it again, so that a
+	failed run leaves nothing in the badge for the cockpit and Messages suites. A run killed before its last step leaves
+	the items in memory until a Clear My Inbox or a restart.
+-->
+<suite evidence="failures"
+		xsi:schemaLocation="http://www.skyve.org/xml/sail ../../../../main/java/schemas/sail.xsd"
+		xmlns="http://www.skyve.org/xml/sail"
+		xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<description>Checks the cockpit's Inbox tab in PrimeFaces and in SmartClient, filled by the Kitchen Sink's stand-in inbox: it is empty to start with; items pushed from the server show in a group, without a page load, with Show more for the rest; text that holds markup shows as text; overdue items are marked; an item whose link does not check out has none, and record and list links open; a change made in one tab reaches another; and a provider that fails shows in its own group, with Try again and no banner.
+
+		Last, whatever failed, the inbox is cleared again.</description>
+	<member file="pf/pf-inbox.xml"/>
+	<member file="sc/sc-inbox.xml"/>
+	<restore file="99-clear.xml"/>
+</suite>

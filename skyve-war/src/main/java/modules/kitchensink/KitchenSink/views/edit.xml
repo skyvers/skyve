@@ -234,5 +234,8 @@
 	<actions>
 		<defaults />
 		<action className="NotifyMe" displayName="Notify Me" iconStyleClass="fa-solid fa-bell" />
+		<action className="FillInbox" displayName="Fill My Inbox" iconStyleClass="fa-solid fa-inbox" />
+		<action className="ClearInbox" displayName="Clear My Inbox" iconStyleClass="fa-solid fa-broom" />
+		<action className="BreakInbox" displayName="Break My Inbox" iconStyleClass="fa-solid fa-triangle-exclamation" />
 	</actions>
 </view>

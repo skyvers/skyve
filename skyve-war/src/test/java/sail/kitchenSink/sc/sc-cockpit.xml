@@ -44,7 +44,7 @@
 			<action name="NotifyMe" />
 			<comment>The push arrives over the stream and the cockpit fetches the counts</comment>
 			<waitFor timeoutMillis="20000"><![CDATA[
-				return [...document.querySelectorAll('.skyveCockpitButton')].some((b) => (b.offsetParent !== null) && (b.getAttribute('aria-label') === 'Cockpit, 1 unread'));
+				return [...document.querySelectorAll('.skyveCockpitButton')].some((b) => (b.offsetParent !== null) && (b.getAttribute('aria-label') === 'Cockpit needs your attention: 1'));
 			]]></waitFor>
 			<testScript message="The badge shows 1, on the page the action ran on"><![CDATA[
 				const button = [...document.querySelectorAll('.skyveCockpitButton')].find((b) => b.offsetParent !== null);
