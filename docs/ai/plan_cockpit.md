@@ -301,7 +301,9 @@ scheduled. C3 and C4 are outlined.
     escape substituted values with Skyve's formatter suffixes (`{name|EscapedHTML}`), and Skyve's own messages that
     substitute user data do so. As a safety net the server sanitises each finished message with the `simple` policy
     (formatting, lists and links kept; scripts and event handlers removed). Messages sent as JSON are JSON-escaped, not
-    JS-escaped, so the Vue grid can parse them.
+    JS-escaped, so the Vue grid can parse them. The policy is `simple` plus links (http, https, mailto or relative,
+    `rel=nofollow`); `QuestionException` dialogs are markup too, and values only administrators type are escaped as
+    well (Mike, 27 November 2026).
 67. **C1 phase gate leftovers** (Mike, 27 November 2026, the orchestrator's recommendations):
     - The job marks a reminder fired without a notification when its owner can no longer use the cockpit, as for a
       reminder that fails.
@@ -312,6 +314,11 @@ scheduled. C3 and C4 are outlined.
     - No `@since` tags on Skyve 12's new API; the SSE keep-alive stays 20 seconds.
     - The job works out the customers with cockpit roles once, at startup (a new cockpit role needs a restart
       anyway), instead of scanning every customer's metadata each minute.
+68. **`OWASP.sanitise` must not turn escaped text back into markup** (Mike, 27 November 2026; a platform security fix
+    found by the decision 66 review): it unescapes the sanitiser's output, so a stored `&lt;img onerror=…&gt;` comes back
+    live, reachable through list columns with `escape="false"` (SmartClient and the Vue grid) and through the referer
+    link on `expired.jsp` and `loggedOut.jsp`. Fix the method, encode the referer for its attribute, and test both,
+    taking SmartClient's own client-side escaping into account.
 
 ### Decisions for C2, from the Q&A track (26 November 2026)
 
