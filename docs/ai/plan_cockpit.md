@@ -284,6 +284,10 @@ scheduled. C3 and C4 are outlined.
     `Timestamp` drops milliseconds and reminders fall due on whole minutes, so more than a page of notifications can
     share one `created` time, and the inclusive `before` then returned the same page for ever. `notifications` takes
     `before` and `beforeId` and answers `createdTime < before or (createdTime = before and bizId < beforeId)`.
+64. **Reminder limits** (Mike, 27 November 2026, from the C1 phase rubric review): creating or updating a reminder
+    refuses a due time in the past, as "Remind me again" does, so saving a fired reminder cannot re-arm it to fire
+    again at once; and reminders that fired in the last 24 hours count towards the 200, so one user gets at most
+    about 200 reminder notifications a day.
 
 ### Decisions for C2, from the Q&A track (26 November 2026)
 
@@ -1238,7 +1242,9 @@ C2 (refined in its own plan):
   needs the same care, or the model needs scoping added.
 - **`AbstractHibernatePersistence.commit()` logs and swallows a `RollbackException`** (found by S6's review, 27
   November 2026), so a failure inside a commit looks like success to its caller; the cockpit's push-after-commit and
-  its job rely on saves flushing first. Mike is looking into it himself, outside this plan.
+  its job rely on saves flushing first. Mike looked into it outside this plan (PR #369, 27 November 2026): in Skyve's
+  native Hibernate bootstrap commit failures are not wrapped in a `RollbackException`, so that catch is dead code and a
+  failed commit does throw; `begin()` now also ends a rollback-only transaction on that branch.
 - **The archive schedule runs as one customer's user.** Check, in C2, whether export covers every customer of a
   multi-customer installation.
 - **Hot counters.** The unread counter update touches every member row of a channel on each post. That is fine for
