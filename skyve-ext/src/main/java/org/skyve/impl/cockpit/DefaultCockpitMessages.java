@@ -773,7 +773,7 @@ class DefaultCockpitMessages implements CockpitMessages {
 	@Override
 	public @Nonnull CockpitResult<Map<String, Object>> changePreferences(@Nonnull User user, boolean digest) {
 		Persistence p = CORE.getPersistence();
-		p.newSQL("update " + userTable(user) + " set " + DIGEST_COLUMN + " = :" + VALUE + ", bizVersion = bizVersion + 1" +
+		p.newSQL(UPDATE + userTable(user) + " set " + DIGEST_COLUMN + " = :" + VALUE + ", bizVersion = bizVersion + 1" +
 					" where bizId = :" + BIZ_ID + " and bizCustomer = :" + CUSTOMER)
 			.putParameter(VALUE, Boolean.valueOf(digest))
 			.putParameter(BIZ_ID, user.getId(), false)
@@ -1800,7 +1800,7 @@ class DefaultCockpitMessages implements CockpitMessages {
 	 * @return	{@code {"digest"}}, true unless the user turned the digest off.
 	 */
 	private static @Nonnull Map<String, Object> preferencesJson(@Nonnull Persistence p, @Nonnull User user) {
-		Object digest = p.newSQL("select " + DIGEST_COLUMN + " from " + userTable(user) + " where bizId = :" + BIZ_ID +
+		Object digest = p.newSQL("select " + DIGEST_COLUMN + FROM + userTable(user) + " where bizId = :" + BIZ_ID +
 									" and bizCustomer = :" + CUSTOMER)
 							.putParameter(BIZ_ID, user.getId(), false)
 							.putParameter(CUSTOMER, customerName(user), false)

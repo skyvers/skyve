@@ -2,6 +2,7 @@ package org.skyve.impl.cockpit;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 import java.util.ArrayList;
@@ -191,6 +192,8 @@ class CockpitUserDirectoryH2Test extends AbstractH2TestTruncate {
 	}
 
 	private <T> T as(User user, Function<CockpitMessages, T> call) {
+		// a real user with their own roles, never a super user, whose scopes would hide a scope that leaked
+		assertFalse(user instanceof org.skyve.impl.metadata.user.SuperUser, user.getName());
 		AbstractPersistence persistence = AbstractPersistence.get();
 		persistence.setUser(user);
 		try {
