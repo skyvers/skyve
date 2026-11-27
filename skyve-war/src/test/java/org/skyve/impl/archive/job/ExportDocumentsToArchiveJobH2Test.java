@@ -577,7 +577,7 @@ class ExportDocumentsToArchiveJobH2Test extends AbstractH2TestTruncate {
 			for (String id : ids) {
 				ScoreDoc[] hits = searcher.search(new TermQuery(new Term(Bean.DOCUMENT_ID, id)), 2).scoreDocs;
 				assertEquals(1, hits.length, id);
-				result.put(id, reader.storedFields().document(hits[0].doc).get(Bean.CUSTOMER_NAME));
+				result.put(id, reader.storedFields().document(hits[0].doc).get(IndexArchivesJob.CUSTOMER_FIELD));
 			}
 		}
 		return result;
