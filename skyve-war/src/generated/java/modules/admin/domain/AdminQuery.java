@@ -43,6 +43,8 @@ public enum AdminQuery implements ModuleQuery {
 	Q_TAGS("qTags"),
 	/** The "qAudits" metadata query. */
 	Q_AUDITS("qAudits"),
+	/** The "qMessageAuditLogs" metadata query. */
+	Q_MESSAGE_AUDIT_LOGS("qMessageAuditLogs"),
 	/** The "qCommunications" metadata query. */
 	Q_COMMUNICATIONS("qCommunications"),
 	/** The "qCommunicationsForTemplate" metadata query. */

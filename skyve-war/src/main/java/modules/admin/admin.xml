@@ -387,6 +387,29 @@
 				<document name="UserProxy" permission="_R__C" />
 			</privileges>
 		</role>
+		<role name="MessageAuditor">
+			<documentation>
+				Searches and reads the customer's cockpit messages, direct messages included, over the database and the archive,
+				to answer a complaint or a dispute (plan decision 29). Every search and every thread opened is logged in
+				MessageAuditLog before any message is returned. Read only: no privilege creates, changes or deletes a message.
+				Skyve gives this role to no other role or group, so a customer grants it on purpose.
+			</documentation>
+			<description>admin.messageRole.messageAuditor.description</description>
+			<privileges>
+				<document name="MessageAudit" permission="_R__C">
+					<action name="OpenThread" />
+					<action name="Search" />
+				</document>
+				<document name="MessageAuditLog" permission="_R__C" />
+				<document name="MessageChannelList" permission="_R__C" />
+				<document name="UserProxy" permission="_R__C" />
+			</privileges>
+			<accesses>
+				<modelAggregateAccess document="MessageAudit" model="MessageAuditSearchModel" />
+				<modelAggregateAccess document="MessageAudit" model="MessageAuditThreadModel" />
+				<modelAggregateAccess document="MessageChannelList" model="MessageChannelListModel" />
+			</accesses>
+		</role>
 		<role name="SAILRecorder">
 			<documentation>
 				Records SAIL scripts of what the user does in SmartClient, when the configuration allows recording (sail.recording).
@@ -446,6 +469,8 @@
 				<document name="Job" permission="_R__C" />
 				<document name="MailLog" permission="_R__C"/>
 				<document name="MailLogList" permission="_____"/>
+				<document name="MessageAuditLog" permission="_R__C" />
+				<document name="MessageChannelList" permission="_R__C" />
 				<document name="ReportTemplate" permission="_R__C">
 					<action name="AddUserToEmail" />
 					<action name="DownloadJasperReport" />
@@ -482,6 +507,7 @@
 			</privileges>
 			<accesses>
 				<singularAccess document="Startup" />
+				<modelAggregateAccess document="MessageChannelList" model="MessageChannelListModel" />
 			</accesses>
 		</role>
 		<role name="ViewUser">
@@ -580,6 +606,19 @@
 	            <uxui name="tablet"/>
 	            <role name="SecurityAdministrator"/>
 	        </edit>
+		</group>
+		<group name="admin.messageMenu.group.displayName">
+			<edit document="MessageAudit" name="admin.messageMenu.messageAudit.displayName">
+				<role name="MessageAuditor" />
+			</edit>
+			<edit document="MessageChannelList" name="admin.messageMenu.channels.displayName">
+				<role name="MessageAuditor" />
+				<role name="SecurityAdministrator" />
+			</edit>
+			<list query="qMessageAuditLogs" name="admin.messageMenu.messageAuditLog.displayName">
+				<role name="MessageAuditor" />
+				<role name="SecurityAdministrator" />
+			</list>
 		</group>
 		<group name="admin.adminMenu.devOps.group.displayName">
 			<edit document="ControlPanel" name="admin.adminMenu.controlPanel.document.displayName">
@@ -885,6 +924,17 @@
 				<column binding="millis" sortOrder="descending">
 					<projected>false</projected>
 				</column>
+			</columns>
+		</query>
+		<query name="qMessageAuditLogs" documentName="MessageAuditLog">
+			<description>admin.messageView.auditLog.title</description>
+			<columns>
+				<column binding="timestamp" sortOrder="descending" />
+				<column binding="auditorName" />
+				<column binding="action" />
+				<column binding="resultCount" />
+				<column binding="threadId" />
+				<column binding="criteria" />
 			</columns>
 		</query>
 		<query name="qCommunications" documentName="Communication">

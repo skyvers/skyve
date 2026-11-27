@@ -1,0 +1,395 @@
+package org.skyve.impl.cockpit;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+import java.lang.reflect.Field;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.UUID;
+import java.util.function.Function;
+import java.util.function.Supplier;
+
+import org.junit.jupiter.api.Test;
+import org.skyve.CORE;
+import org.skyve.domain.app.admin.MessageAuditLog.Action;
+import org.skyve.domain.messages.SecurityException;
+import org.skyve.domain.types.Timestamp;
+import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
+import org.skyve.impl.metadata.user.RoleImpl;
+import org.skyve.impl.metadata.user.UserImpl;
+import org.skyve.impl.persistence.AbstractPersistence;
+import org.skyve.metadata.user.DocumentPermissionScope;
+import org.skyve.metadata.user.User;
+import org.skyve.persistence.DynamicPersistence;
+import org.skyve.metadata.module.Module;
+import org.skyve.persistence.Persistence;
+import org.skyve.util.DataBuilder;
+import org.skyve.util.JSON;
+import org.skyve.util.test.SkyveFixture.FixtureType;
+
+import modules.admin.domain.AdminDocument;
+import modules.admin.domain.MessageAuditLog;
+import modules.admin.domain.MessageDeletion;
+import util.AbstractH2TestTruncate;
+
+/**
+ * Tests {@link MessageAuditServiceImpl} over H2 with a recording {@link MessageStore} in place of the merged read:
+ * who may read (only {@code admin.MessageAuditor}, refused before anything is read or logged), the log row written
+ * before the read and committed before the rows are returned, a log row that cannot be written or a read that fails
+ * returning nothing and leaving no row, the page cap, and the auditor's deletion overlay restricted to the auditor's
+ * customer. {@code MessageAuditH2Test} reads through the real store.
+ */
+@SuppressWarnings({"java:S5960", "static-method"}) // assertions are test-only; tests are instance methods
+class MessageAuditServiceImplH2Test extends AbstractH2TestTruncate {
+	private static final String OTHER_CUSTOMER = "test2";
+	private static final String THREAD_ID = UUID.randomUUID().toString();
+
+	@Test
+	void aSecurityAdministratorIsRefusedBeforeAnythingIsReadOrLogged() {
+		RecordingStore store = new RecordingStore();
+		MessageAuditService audit = service(user("SecurityAdministrator"), store);
+		MessageAuditService.Criteria everything = new MessageAuditService.Criteria(null, null, null, null, null, null);
+
+		assertThrows(SecurityException.class, () -> audit.search(everything, null, null, 30));
+		assertThrows(SecurityException.class, () -> audit.openThread(THREAD_ID, null, null, 30));
+
+		assertEquals(List.of(), store.calls, "nothing is read");
+		assertEquals(List.of(), logRows(), "nothing is logged");
+	}
+
+	@Test
+	void aUserWithNoAdminRoleIsRefusedToo() {
+		RecordingStore store = new RecordingStore();
+		MessageAuditService audit = service(user("BasicUser"), store);
+
+		assertThrows(SecurityException.class, () -> audit.openThread(THREAD_ID, null, null, 30));
+
+		assertEquals(List.of(), store.calls);
+		assertEquals(List.of(), logRows());
+	}
+
+	@Test
+	void aSearchIsLoggedBeforeTheReadAndCommittedBeforeItsRowsAreReturned() {
+		RecordingStore store = new RecordingStore();
+		store.answer = List.of(row("m1", null), row("m2", null));
+		UserImpl auditor = user("MessageAuditor");
+		Timestamp from = new Timestamp(1_700_000_000_000L);
+		MessageAuditService.Criteria criteria = new MessageAuditService.Criteria("u1", "u2", THREAD_ID, from, null, "<img src=x>");
+
+		List<MessageRow> rows = service(auditor, store).search(criteria, null, null, 31);
+
+		assertEquals(List.of("m1", "m2"), rows.stream().map(MessageRow::bizId).toList());
+		assertEquals(List.of("search " + CUSTOMER + " 31"), store.calls);
+		assertSame(criteria, store.criteria, "the criteria are passed on as they are");
+		assertEquals(Integer.valueOf(0), store.committedLogRowsDuringTheRead, "the row is committed after the read");
+		MessageAuditLog log = onlyLogRow();
+		assertEquals(Action.search, log.getAction());
+		assertEquals(auditor.getId(), log.getAuditorUserId());
+		assertEquals("Ada Auditor", log.getAuditorName());
+		assertNotNull(log.getTimestamp());
+		assertNull(log.getThreadId());
+		assertEquals(Integer.valueOf(2), log.getResultCount());
+		assertEquals(CUSTOMER, log.getBizCustomer());
+		Map<String, Object> logged = criteria(log);
+		assertEquals("u1", logged.get("author"));
+		assertEquals("u2", logged.get("member"));
+		assertEquals(THREAD_ID, logged.get("thread"));
+		assertEquals("2023-11-14T22:13:20Z", logged.get("from"));
+		assertNull(logged.get("to"));
+		assertEquals("<img src=x>", logged.get("containing"));
+		assertNull(logged.get("before"));
+		assertNull(logged.get("beforeId"));
+		assertEquals(31, ((Number) logged.get("limit")).intValue());
+	}
+
+	@Test
+	void openingAThreadIsLoggedWithTheThreadAndThePageAskedFor() {
+		RecordingStore store = new RecordingStore();
+		store.answer = List.of(row("m1", null));
+		Timestamp before = new Timestamp(1_700_000_000_000L);
+
+		List<MessageRow> rows = service(user("MessageAuditor"), store).openThread(THREAD_ID, before, "m9", 30);
+
+		assertEquals(1, rows.size());
+		assertEquals(List.of("page " + CUSTOMER + " " + THREAD_ID + " 30"), store.calls);
+		MessageAuditLog log = onlyLogRow();
+		assertEquals(Action.openThread, log.getAction());
+		assertEquals(THREAD_ID, log.getThreadId());
+		assertEquals(Integer.valueOf(1), log.getResultCount());
+		Map<String, Object> logged = criteria(log);
+		assertEquals(THREAD_ID, logged.get("thread"));
+		assertEquals("2023-11-14T22:13:20Z", logged.get("before"));
+		assertEquals("m9", logged.get("beforeId"));
+	}
+
+	@Test
+	void anEmptyReadIsLoggedToo() {
+		RecordingStore store = new RecordingStore();
+
+		assertEquals(List.of(), service(user("MessageAuditor"), store).openThread(THREAD_ID, null, null, 30));
+
+		assertEquals(Integer.valueOf(0), onlyLogRow().getResultCount());
+	}
+
+	@Test
+	void aLogRowThatCannotBeWrittenFailsTheReadBeforeAnythingIsRead() {
+		RecordingStore store = new RecordingStore();
+		String tooLongForAnId = "x".repeat(40);
+		MessageAuditService audit = service(user("MessageAuditor"), store);
+
+		assertThrows(RuntimeException.class, () -> audit.openThread(tooLongForAnId, null, null, 30));
+
+		assertEquals(List.of(), store.calls, "a read that is not logged does not happen");
+		assertEquals(List.of(), logRows());
+	}
+
+	/**
+	 * A failure to end the failed log transaction, or to close its persistence, is logged and not thrown over the
+	 * insert's failure, and the close is still made. Uses the failing persistences of {@link DefaultCockpitH2Test}.
+	 */
+	@Test
+	void aFailureToEndOrCloseAfterAFailedLogRowDoesNotHideTheFailure() {
+		RecordingStore store = new RecordingStore();
+		MessageAuditService audit = service(user("MessageAuditor"), store);
+		DefaultCockpitH2Test.RecordingPersistence.reset();
+		DefaultCockpitH2Test.RecordingPersistence.failClose = true;
+		DefaultCockpitH2Test.FailingRollbackDynamicPersistence.rollbacks.set(0);
+		Class<? extends AbstractPersistence> originalClass = AbstractPersistence.IMPLEMENTATION_CLASS;
+		Class<? extends DynamicPersistence> originalDynamicClass = AbstractPersistence.DYNAMIC_IMPLEMENTATION_CLASS;
+		AbstractPersistence.IMPLEMENTATION_CLASS = DefaultCockpitH2Test.RecordingPersistence.class;
+		AbstractPersistence.DYNAMIC_IMPLEMENTATION_CLASS = DefaultCockpitH2Test.FailingRollbackDynamicPersistence.class;
+		String tooLongForAnId = "x".repeat(40);
+		RuntimeException thrown;
+		try {
+			thrown = assertThrows(RuntimeException.class, () -> audit.openThread(tooLongForAnId, null, null, 30));
+		}
+		finally {
+			AbstractPersistence.IMPLEMENTATION_CLASS = originalClass;
+			AbstractPersistence.DYNAMIC_IMPLEMENTATION_CLASS = originalDynamicClass;
+			DefaultCockpitH2Test.RecordingPersistence.failClose = false;
+		}
+
+		assertFalse(String.valueOf(thrown.getMessage()).startsWith("test:"), "the insert's failure is thrown: " + thrown);
+		assertEquals(1, DefaultCockpitH2Test.FailingRollbackDynamicPersistence.rollbacks.get(), "ending the transaction failed");
+		List<Boolean> activeAtClose = DefaultCockpitH2Test.RecordingPersistence.ACTIVE_AT_CLOSE;
+		assertEquals(List.of(Boolean.FALSE), activeAtClose, "the close was still made, and failed");
+		assertEquals(List.of(), store.calls);
+		assertEquals(List.of(), logRows());
+	}
+
+	@Test
+	void aReadThatFailsReturnsNothingAndLeavesNoLogRow() {
+		RecordingStore store = new RecordingStore();
+		store.failure = new IllegalStateException("The archive could not be read");
+
+		MessageAuditService audit = service(user("MessageAuditor"), store);
+
+		IllegalStateException thrown = assertThrows(IllegalStateException.class, () -> audit.openThread(THREAD_ID, null, null, 30));
+
+		assertSame(store.failure, thrown);
+		assertEquals(List.of(), logRows());
+	}
+
+	@Test
+	void aPageLargerThanTheAuditPageSizeIsReduced() {
+		RecordingStore store = new RecordingStore();
+
+		service(user("MessageAuditor"), store).search(new MessageAuditService.Criteria(null, null, null, null, null, "x"), null, null, 5_000);
+
+		assertEquals(List.of("search " + CUSTOMER + " " + MessageLimits.MAX_AUDIT_PAGE_SIZE), store.calls);
+		assertEquals(MessageLimits.MAX_AUDIT_PAGE_SIZE, ((Number) criteria(onlyLogRow()).get("limit")).intValue());
+	}
+
+	@Test
+	void aBadPageIsRefusedAndNothingIsReadOrLogged() {
+		RecordingStore store = new RecordingStore();
+		MessageAuditService audit = service(user("MessageAuditor"), store);
+		Timestamp now = new Timestamp();
+
+		assertThrows(IllegalArgumentException.class, () -> audit.openThread(THREAD_ID, now, null, 30));
+		assertThrows(IllegalArgumentException.class, () -> audit.openThread(THREAD_ID, null, "m1", 30));
+		assertThrows(IllegalArgumentException.class, () -> audit.openThread(THREAD_ID, null, null, 0));
+
+		assertEquals(List.of(), store.calls);
+		assertEquals(List.of(), logRows());
+	}
+
+	@Test
+	void aDeletedMessageKeepsItsTextAndShowsItsFirstDeletionInTheAuditorsCustomerOnly() {
+		Timestamp first = new Timestamp(1_700_000_000_000L);
+		deletion("m1", "Dee Leter", first, CUSTOMER);
+		deletion("m1", "Later Deleter", new Timestamp(1_700_000_600_000L), CUSTOMER);
+		deletion("m2", "Other Customer", first, OTHER_CUSTOMER);
+		RecordingStore store = new RecordingStore();
+		Timestamp edited = new Timestamp(1_699_000_000_000L);
+		store.answer = List.of(row("m1", edited), row("m2", null), row("m3", null));
+
+		UserImpl auditor = user("MessageAuditor");
+
+		// as in a request: the thread's user is the auditor, who has no privilege on the message documents
+		List<MessageRow> rows = asUser(auditor, () -> service(auditor, store).openThread(THREAD_ID, null, null, 30));
+
+		assertEquals(3, rows.size());
+		MessageRow deleted = rows.get(0);
+		assertEquals("m1", deleted.bizId());
+		assertEquals("text of m1", deleted.text(), "an auditor sees a deleted message's text");
+		assertEquals(edited, deleted.editedTime());
+		assertEquals("deleter", deleted.deletedByUserId());
+		assertEquals("Dee Leter", deleted.deletedByName());
+		assertEquals(first, deleted.deletedTime());
+		assertNull(rows.get(1).deletedTime(), "a deletion of another customer is not this customer's");
+		assertNull(rows.get(2).deletedTime());
+		assertEquals("m3", rows.get(2).bizId());
+	}
+
+	/**
+	 * Does some work as another user of the thread's persistence, then goes back to the persistence's user.
+	 */
+	private static <T> T asUser(User user, Supplier<T> work) {
+		AbstractPersistence persistence = AbstractPersistence.get();
+		User original = persistence.getUser();
+		persistence.setUser(user);
+		try {
+			return work.get();
+		}
+		finally {
+			persistence.setUser(original);
+		}
+	}
+
+	/**
+	 * The audit service for a user, reading through a store in place of the default one.
+	 */
+	private static MessageAuditService service(UserImpl auditor, MessageStore store) {
+		MessageAuditServiceImpl result = new MessageAuditServiceImpl(auditor);
+		try {
+			Field field = MessageAuditServiceImpl.class.getDeclaredField("store");
+			field.setAccessible(true);
+			field.set(result, store);
+		}
+		catch (ReflectiveOperationException e) {
+			throw new IllegalStateException(e);
+		}
+		return result;
+	}
+
+	/**
+	 * A user of the test customer with one admin role and a contact name.
+	 */
+	private static UserImpl user(String roleName) {
+		Module admin = CORE.getCustomer().getModule("admin");
+		UserImpl result = new UserImpl();
+		result.setCustomerName(CUSTOMER);
+		result.setName("role-" + roleName);
+		result.setId(UUID.randomUUID().toString());
+		result.setContactName("Ada Auditor");
+		result.addRole((RoleImpl) Objects.requireNonNull(admin.getRole(roleName)));
+		Objects.requireNonNull(ProvidedRepositoryFactory.get()).resetMenus(result);
+		return result;
+	}
+
+	private static MessageRow row(String bizId, Timestamp editedTime) {
+		return new MessageRow(bizId, THREAD_ID, "author", "Author Name", "text of " + bizId, null, null, null, null, null,
+								new Timestamp(1_690_000_000_000L), editedTime, false, null, null, null);
+	}
+
+	/**
+	 * Commits a deletion of a message in a customer.
+	 */
+	private static void deletion(String messageId, String deletedByName, Timestamp deletedTime, String customerName) {
+		MessageDeletion deletion = new DataBuilder().fixture(FixtureType.crud).build(AdminDocument.MESSAGE_DELETION);
+		deletion.setMessageId(messageId);
+		deletion.setThreadId(THREAD_ID);
+		deletion.setDeletedByUserId("deleter");
+		deletion.setDeletedByName(deletedByName);
+		deletion.setDeletedTime(deletedTime);
+		Persistence p = CORE.getPersistence();
+		deletion = p.save(deletion);
+		if (! CUSTOMER.equals(customerName)) {
+			p.newSQL("update ADM_MessageDeletion set bizCustomer = :customer where bizId = :id")
+				.putParameter("customer", customerName, false)
+				.putParameter("id", deletion.getBizId(), false)
+				.execute();
+		}
+		p.commit(false);
+		p.evictAllCached();
+		p.begin();
+	}
+
+	/**
+	 * The committed log rows of every customer, as a later request sees them.
+	 */
+	private static List<MessageAuditLog> logRows() {
+		Persistence p = CORE.getPersistence();
+		p.evictAllCached();
+		return p.newSQL(AdminDocument.MESSAGE_AUDIT_LOG.moduleName(),
+							AdminDocument.MESSAGE_AUDIT_LOG.documentName(),
+							"select * from ADM_MessageAuditLog")
+					.beanResults();
+	}
+
+	private static MessageAuditLog onlyLogRow() {
+		List<MessageAuditLog> rows = logRows();
+		assertEquals(1, rows.size(), "one log row");
+		return rows.get(0);
+	}
+
+	@SuppressWarnings("unchecked")
+	private static Map<String, Object> criteria(MessageAuditLog log) {
+		try {
+			return (Map<String, Object>) JSON.unmarshall(Objects.requireNonNull(log.getCriteria()));
+		}
+		catch (Exception e) {
+			throw new IllegalStateException(e);
+		}
+	}
+
+	/**
+	 * Stands for the merged read: records each call and answers rows given in advance, or throws.
+	 */
+	private static final class RecordingStore implements MessageStore {
+		private final List<String> calls = new ArrayList<>();
+		private List<MessageRow> answer = List.of();
+		private RuntimeException failure;
+		private MessageAuditService.Criteria criteria;
+		private Integer committedLogRowsDuringTheRead;
+
+		@Override
+		public List<MessageRow> page(String customerName, String threadId, Timestamp before, String beforeId, int limit) {
+			calls.add("page " + customerName + " " + threadId + " " + limit);
+			return answer();
+		}
+
+		@Override
+		public List<MessageRow> search(String customerName,
+										MessageAuditService.Criteria searchCriteria,
+										Timestamp before,
+										String beforeId,
+										int limit) {
+			calls.add("search " + customerName + " " + limit);
+			criteria = searchCriteria;
+			return answer();
+		}
+
+		/**
+		 * Answers as the real store does: in customer-wide scopes of its own, which are reset when it returns.
+		 */
+		private List<MessageRow> answer() {
+			Function<Persistence, List<MessageRow>> read = p -> {
+				committedLogRowsDuringTheRead = Integer.valueOf(logRows().size());
+				if (failure != null) {
+					throw failure;
+				}
+				return new ArrayList<>(answer);
+			};
+			return CORE.getPersistence().withDocumentPermissionScopes(DocumentPermissionScope.customer, read);
+		}
+	}
+}
