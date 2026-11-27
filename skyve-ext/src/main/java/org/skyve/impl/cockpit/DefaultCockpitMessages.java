@@ -289,8 +289,8 @@ class DefaultCockpitMessages implements CockpitMessages {
 		for (Object[] row : tuples(forUser(p.newBizQL(SELECT_UNREAD), user))) {
 			int unread = ((Number) row[0]).intValue();
 			Object kind = row[1];
-			boolean record = (kind == Kind.record) || Kind.record.toCode().equals(kind);
-			if ((! record) || isReadable(p, user, (String) row[2], (String) row[3], (String) row[4])) {
+			boolean isRecord = (kind == Kind.record) || Kind.record.toCode().equals(kind);
+			if ((! isRecord) || isReadable(p, user, (String) row[2], (String) row[3], (String) row[4])) {
 				result += unread;
 			}
 		}

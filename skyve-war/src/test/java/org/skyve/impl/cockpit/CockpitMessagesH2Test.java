@@ -656,6 +656,24 @@ class CockpitMessagesH2Test extends AbstractH2TestTruncate {
 	}
 
 	/**
+	 * A record thread whose record's document the user cannot read, or whose module or document the customer no longer
+	 * has, is judged by retrieving: here no such record is found, so the thread reads as its record's being gone, and
+	 * its member still lists and counts it.
+	 */
+	@Test
+	void aRecordOfADocumentTheUserCannotReadOrThatIsGoneIsJudgedByRetrieving() {
+		String unreadable = threadIdOf(answer(as(alice, m -> m.post(alice, null, reference(contact("Acme")), "Hi", List.of(), null))));
+		String removed = threadIdOf(answer(as(alice, m -> m.post(alice, null, reference(contact("Beta")), "Hi", List.of(), null))));
+		// BasicUser has no privilege on admin.Audit
+		sql("update ADM_MessageThread set aboutDocumentName = 'Audit', aboutBizId = '" + UUID.randomUUID() + "' where bizId = '" + unreadable + "'");
+		sql("update ADM_MessageThread set aboutDocumentName = 'NoSuchDocument' where bizId = '" + removed + "'");
+		sql("update ADM_MessageThreadMember set unreadCount = 1 where userId = '" + alice.getId() + "'");
+
+		assertAll(() -> assertEquals(Set.of(unreadable, removed), new java.util.HashSet<>(ids(as(alice, m -> m.threads(alice, null, null, null, 30))))),
+					() -> assertEquals(2L, as(alice, m -> Long.valueOf(m.countUnreadMessages(alice))).longValue()));
+	}
+
+	/**
 	 * The badge sends no list of thread ids, so a user with more unread threads than a database's IN list takes
 	 * (1,000 on Oracle) is counted all the same.
 	 */
