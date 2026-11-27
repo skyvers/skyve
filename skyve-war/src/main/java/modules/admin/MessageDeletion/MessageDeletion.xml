@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<document name="MessageDeletion"
+			xmlns="http://www.skyve.org/xml/document"
+			xsi:schemaLocation="http://www.skyve.org/xml/document ../../../schemas/document.xsd"
+			xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<documentation>
+		<![CDATA[
+			The deletion of a cockpit message after its edit window: the message is kept, in the database or in the archive, and this row hides its text from the thread's members.
+			Message auditors still read the text, with who deleted it and when.
+			No role has privileges on this document. Deletions are kept in the database for ever and never archived, so that every read of a thread can apply them to the database and the archive alike.
+		]]>
+	</documentation>
+	<persistent name="ADM_MessageDeletion" />
+	<singularAlias>Message Deletion</singularAlias>
+	<pluralAlias>Message Deletions</pluralAlias>
+	<audited>false</audited>
+	<iconStyleClass>fa-solid fa-comment-slash</iconStyleClass>
+	<bizKey expression="{deletedByName} at {deletedTime}" sensitivity="personal" />
+	<implements>
+		<interface>org.skyve.domain.app.admin.MessageDeletion</interface>
+	</implements>
+	<attributes>
+		<id name="messageId" required="true">
+			<documentation>Indexed for the deletions of a page of messages.</documentation>
+			<displayName>admin.messageDeletion.messageId.displayName</displayName>
+			<index>database</index>
+		</id>
+		<id name="threadId" required="true">
+			<displayName>admin.messageDeletion.threadId.displayName</displayName>
+		</id>
+		<id name="deletedByUserId" required="true">
+			<displayName>admin.messageDeletion.deletedByUserId.displayName</displayName>
+		</id>
+		<text name="deletedByName" sensitivity="personal">
+			<displayName>admin.messageDeletion.deletedByName.displayName</displayName>
+			<description>admin.messageDeletion.deletedByName.description</description>
+			<length>200</length>
+		</text>
+		<timestamp name="deletedTime" required="true">
+			<displayName>admin.messageDeletion.deletedTime.displayName</displayName>
+			<defaultValue>{TIMESTAMP}</defaultValue>
+		</timestamp>
+	</attributes>
+</document>

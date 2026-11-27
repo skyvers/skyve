@@ -253,6 +253,24 @@ public class UtilImpl {
 	 */
 	public static int COCKPIT_UNREAD_NOTIFICATION_RETENTION_DAYS = 365;
 
+	/**
+	 * The {@code cockpit.digestIntervalMinutes} setting: how many minutes pass between two runs of a customer's email
+	 * digest of unread messages. At least 1. Defaults to 15.
+	 */
+	public static int COCKPIT_DIGEST_INTERVAL_MINUTES = 15;
+
+	/**
+	 * The {@code cockpit.digestDelayMinutes} setting: how many minutes a message or mention notification stays unread
+	 * before an email digest includes it. At least 0. Defaults to 30.
+	 */
+	public static int COCKPIT_DIGEST_DELAY_MINUTES = 30;
+
+	/**
+	 * The {@code cockpit.digestIncludesText} setting: whether the email digest shows the messages' text and authors;
+	 * when false it lists only the conversations and their counts. Defaults to true.
+	 */
+	public static boolean COCKPIT_DIGEST_INCLUDES_TEXT = true;
+
 	// The number of thumb nails that can be made at once - 0 means half the processors.
 	// Either way it is no more than a quarter of the maximum heap allows, at up to 128MB per thumb nail for the default
 	// maximumDimension of 2048 (a photo taken on its side is turned upright in a copy), so making thumb nails uses at most
@@ -907,6 +925,9 @@ public class UtilImpl {
         ARCHIVE_CONFIG = ArchiveConfig.DISABLED;
     	COCKPIT_NOTIFICATION_RETENTION_DAYS = 30;
     	COCKPIT_UNREAD_NOTIFICATION_RETENTION_DAYS = 365;
+    	COCKPIT_DIGEST_INTERVAL_MINUTES = 15;
+    	COCKPIT_DIGEST_DELAY_MINUTES = 30;
+    	COCKPIT_DIGEST_INCLUDES_TEXT = true;
 
     	THUMBNAIL_CONCURRENT_THREADS = 0;
     	THUMBNAIL_SUBSAMPLING_MINIMUM_TARGET_SIZE = 512;

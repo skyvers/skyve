@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<document name="MessageThread"
+			xmlns="http://www.skyve.org/xml/document"
+			xsi:schemaLocation="http://www.skyve.org/xml/document ../../../schemas/document.xsd"
+			xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<documentation>
+		<![CDATA[
+			A cockpit message thread: a direct thread between two users, a private channel, or the discussion about one record.
+			No role has privileges on this document; users reach their threads only through the cockpit's servlet, which reads them in the customer's scope by membership, or for a record thread by the user's read access to the record.
+			Users and records are referred to by id, not by association, so that no foreign key ties a thread to a user or a record and a record thread outlives its record.
+			The unique constraints keep one direct thread per pair of users and one record thread per record; each applies only to the kind whose fields are set, because a constraint with a null field is not checked.
+		]]>
+	</documentation>
+	<persistent name="ADM_MessageThread" />
+	<singularAlias>Message Thread</singularAlias>
+	<pluralAlias>Message Threads</pluralAlias>
+	<audited>false</audited>
+	<iconStyleClass>fa-solid fa-comments</iconStyleClass>
+	<bizKey>
+		<![CDATA[
+			return (getTitle() != null) ? getTitle() : (getKind() + " " + getBizId());
+		]]>
+	</bizKey>
+	<implements>
+		<interface>org.skyve.domain.app.admin.MessageThread</interface>
+	</implements>
+	<attributes>
+		<enum name="kind" required="true" implementingEnumClassName="org.skyve.domain.app.admin.MessageThread$Kind">
+			<displayName>admin.messageThread.kind.displayName</displayName>
+		</enum>
+		<text name="title">
+			<displayName>admin.messageThread.title.displayName</displayName>
+			<description>admin.messageThread.title.description</description>
+			<length>100</length>
+		</text>
+		<id name="ownerUserId">
+			<documentation>The channel's owner. Not indexed: no query finds threads by owner, and the index name IDX_ownerUserId is Reminder.ownerUserId's (the generator does not prefix H2 index names with the table).</documentation>
+			<displayName>admin.messageThread.ownerUserId.displayName</displayName>
+			<description>admin.messageThread.ownerUserId.description</description>
+		</id>
+		<text name="directKey">
+			<documentation>The two user ids of a direct thread, sorted and joined with a colon (36 + 1 + 36 characters). Indexed to find an existing direct thread.</documentation>
+			<displayName>admin.messageThread.directKey.displayName</displayName>
+			<description>admin.messageThread.directKey.description</description>
+			<index>database</index>
+			<length>73</length>
+		</text>
+		<text name="aboutModuleName">
+			<displayName>admin.messageThread.aboutModuleName.displayName</displayName>
+			<description>admin.messageThread.aboutModuleName.description</description>
+			<length>128</length>
+		</text>
+		<text name="aboutDocumentName">
+			<displayName>admin.messageThread.aboutDocumentName.displayName</displayName>
+			<length>128</length>
+		</text>
+		<id name="aboutBizId">
+			<documentation>The record a record thread is about. Indexed to find a record's thread.</documentation>
+			<displayName>admin.messageThread.aboutBizId.displayName</displayName>
+			<index>database</index>
+		</id>
+		<text name="aboutBizKey" sensitivity="personal">
+			<displayName>admin.messageThread.aboutBizKey.displayName</displayName>
+			<description>admin.messageThread.aboutBizKey.description</description>
+			<length>1024</length>
+		</text>
+		<boolean name="aboutDeleted">
+			<displayName>admin.messageThread.aboutDeleted.displayName</displayName>
+			<description>admin.messageThread.aboutDeleted.description</description>
+			<defaultValue>false</defaultValue>
+		</boolean>
+		<timestamp name="lastMessageTime" required="true">
+			<documentation>The creation time when the thread is made, then the time of each new message; never null. Indexed for the thread list, which is ordered and paged by it with the bizId breaking ties.</documentation>
+			<displayName>admin.messageThread.lastMessageTime.displayName</displayName>
+			<description>admin.messageThread.lastMessageTime.description</description>
+			<defaultValue>{TIMESTAMP}</defaultValue>
+			<index>database</index>
+		</timestamp>
+	</attributes>
+	<uniqueConstraints>
+		<constraint name="UniqueDirectThread" scope="customer">
+			<message>There is already a direct conversation between these two people.</message>
+			<fieldReferences>
+				<ref>directKey</ref>
+			</fieldReferences>
+		</constraint>
+		<constraint name="UniqueRecordThread" scope="customer">
+			<message>This record already has a conversation.</message>
+			<fieldReferences>
+				<ref>aboutModuleName</ref>
+				<ref>aboutDocumentName</ref>
+				<ref>aboutBizId</ref>
+			</fieldReferences>
+		</constraint>
+	</uniqueConstraints>
+</document>

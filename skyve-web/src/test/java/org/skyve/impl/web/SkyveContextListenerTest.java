@@ -854,6 +854,99 @@ class SkyveContextListenerTest {
 
 	@Test
 	@SuppressWarnings("static-method")
+	void testConfigureCockpitSettingsReadsTheDigestSettings() throws Exception {
+		int originalInterval = UtilImpl.COCKPIT_DIGEST_INTERVAL_MINUTES;
+		int originalDelay = UtilImpl.COCKPIT_DIGEST_DELAY_MINUTES;
+		boolean originalIncludesText = UtilImpl.COCKPIT_DIGEST_INCLUDES_TEXT;
+		try {
+			Map<String, Object> properties = new HashMap<>();
+			properties.put("cockpit", Map.of("digestIntervalMinutes", Integer.valueOf(1),
+												"digestDelayMinutes", Integer.valueOf(0),
+												"digestIncludesText", Boolean.FALSE));
+
+			invokePrivateStatic("configureCockpitSettings", new Class<?>[] {Map.class}, properties);
+
+			assertEquals(1, UtilImpl.COCKPIT_DIGEST_INTERVAL_MINUTES);
+			assertEquals(0, UtilImpl.COCKPIT_DIGEST_DELAY_MINUTES);
+			assertFalse(UtilImpl.COCKPIT_DIGEST_INCLUDES_TEXT);
+		}
+		finally {
+			UtilImpl.COCKPIT_DIGEST_INTERVAL_MINUTES = originalInterval;
+			UtilImpl.COCKPIT_DIGEST_DELAY_MINUTES = originalDelay;
+			UtilImpl.COCKPIT_DIGEST_INCLUDES_TEXT = originalIncludesText;
+		}
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void testConfigureCockpitSettingsKeepsTheDigestDefaultsWhenTheSettingsAreMissing() throws Exception {
+		int originalInterval = UtilImpl.COCKPIT_DIGEST_INTERVAL_MINUTES;
+		int originalDelay = UtilImpl.COCKPIT_DIGEST_DELAY_MINUTES;
+		boolean originalIncludesText = UtilImpl.COCKPIT_DIGEST_INCLUDES_TEXT;
+		try {
+			UtilImpl.COCKPIT_DIGEST_INTERVAL_MINUTES = 15;
+			UtilImpl.COCKPIT_DIGEST_DELAY_MINUTES = 30;
+			UtilImpl.COCKPIT_DIGEST_INCLUDES_TEXT = true;
+			Map<String, Object> properties = new HashMap<>();
+			properties.put("cockpit", Map.of("notificationRetentionDays", Integer.valueOf(30)));
+
+			invokePrivateStatic("configureCockpitSettings", new Class<?>[] {Map.class}, properties);
+
+			assertEquals(15, UtilImpl.COCKPIT_DIGEST_INTERVAL_MINUTES);
+			assertEquals(30, UtilImpl.COCKPIT_DIGEST_DELAY_MINUTES);
+			assertTrue(UtilImpl.COCKPIT_DIGEST_INCLUDES_TEXT);
+		}
+		finally {
+			UtilImpl.COCKPIT_DIGEST_INTERVAL_MINUTES = originalInterval;
+			UtilImpl.COCKPIT_DIGEST_DELAY_MINUTES = originalDelay;
+			UtilImpl.COCKPIT_DIGEST_INCLUDES_TEXT = originalIncludesText;
+		}
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void testConfigureCockpitSettingsRejectsADigestIntervalOfLessThanOneMinute() {
+		int originalInterval = UtilImpl.COCKPIT_DIGEST_INTERVAL_MINUTES;
+		try {
+			for (int minutes : new int[] {0, -5}) {
+				Map<String, Object> properties = new HashMap<>();
+				properties.put("cockpit", Map.of("digestIntervalMinutes", Integer.valueOf(minutes)));
+
+				InvocationTargetException thrown = assertThrows(InvocationTargetException.class,
+						() -> invokePrivateStatic("configureCockpitSettings", new Class<?>[] {Map.class}, properties));
+
+				assertThat(thrown.getCause(), instanceOf(IllegalStateException.class));
+				assertEquals("cockpit.digestIntervalMinutes must be greater than 0", thrown.getCause().getMessage(), String.valueOf(minutes));
+				assertEquals(originalInterval, UtilImpl.COCKPIT_DIGEST_INTERVAL_MINUTES, String.valueOf(minutes));
+			}
+		}
+		finally {
+			UtilImpl.COCKPIT_DIGEST_INTERVAL_MINUTES = originalInterval;
+		}
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void testConfigureCockpitSettingsRejectsANegativeDigestDelay() {
+		int originalDelay = UtilImpl.COCKPIT_DIGEST_DELAY_MINUTES;
+		try {
+			Map<String, Object> properties = new HashMap<>();
+			properties.put("cockpit", Map.of("digestDelayMinutes", Integer.valueOf(-1)));
+
+			InvocationTargetException thrown = assertThrows(InvocationTargetException.class,
+					() -> invokePrivateStatic("configureCockpitSettings", new Class<?>[] {Map.class}, properties));
+
+			assertThat(thrown.getCause(), instanceOf(IllegalStateException.class));
+			assertEquals("cockpit.digestDelayMinutes must be greater than or equal to 0", thrown.getCause().getMessage());
+			assertEquals(originalDelay, UtilImpl.COCKPIT_DIGEST_DELAY_MINUTES);
+		}
+		finally {
+			UtilImpl.COCKPIT_DIGEST_DELAY_MINUTES = originalDelay;
+		}
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
 	void testPopulateUtilImplReadsBackupRestoreLimits() throws Exception {
 		int originalMaxEntries = UtilImpl.BACKUP_RESTORE_MAX_EXTRACT_ENTRIES;
 		int originalMaxSizeMB = UtilImpl.BACKUP_RESTORE_MAX_EXTRACT_SIZE_MB;

@@ -66,6 +66,9 @@ public class Notification extends AbstractPersistentBean implements org.skyve.do
 	public static final String linkThreadIdPropertyName = "linkThreadId";
 
 	/** @hidden */
+	public static final String linkMessageIdPropertyName = "linkMessageId";
+
+	/** @hidden */
 	public static final String fromUserIdPropertyName = "fromUserId";
 
 	/** @hidden */
@@ -76,6 +79,9 @@ public class Notification extends AbstractPersistentBean implements org.skyve.do
 
 	/** @hidden */
 	public static final String readTimePropertyName = "readTime";
+
+	/** @hidden */
+	public static final String digestedTimePropertyName = "digestedTime";
 
 	/**
 	 * User Id
@@ -124,6 +130,15 @@ public class Notification extends AbstractPersistentBean implements org.skyve.do
 	private String linkThreadId;
 
 	/**
+	 * Link Message Id
+	 * <br/>
+	 * The id of the message the notification is about, if it is about one.
+	 * <br/>
+	 * The message a message or mention notification is about. Indexed so that an edit of the message refreshes its notifications' text and a delete removes them.
+	 **/
+	private String linkMessageId;
+
+	/**
 	 * From User Id
 	 * <br/>
 	 * The id of the user who caused the notification, if a user did.
@@ -150,6 +165,15 @@ public class Notification extends AbstractPersistentBean implements org.skyve.do
 	 * When the user read the notification; null while it is unread. Indexed for the purge of read notifications, which deletes those read before a date.
 	 **/
 	private Timestamp readTime;
+
+	/**
+	 * In Digest
+	 * <br/>
+	 * When an email digest of unread messages included the notification.
+	 * <br/>
+	 * When an email digest of unread messages included the notification; null until one does, so that no later digest includes it again.
+	 **/
+	private Timestamp digestedTime;
 
 	@Override
 	@XmlTransient
@@ -331,6 +355,24 @@ public class Notification extends AbstractPersistentBean implements org.skyve.do
 	}
 
 	/**
+	 * {@link #linkMessageId} accessor.
+	 * @return	The value.
+	 **/
+	public String getLinkMessageId() {
+		return linkMessageId;
+	}
+
+	/**
+	 * {@link #linkMessageId} mutator.
+	 * @param linkMessageId	The new value.
+	 **/
+	@XmlElement
+	public void setLinkMessageId(String linkMessageId) {
+		preset(linkMessageIdPropertyName, linkMessageId);
+		this.linkMessageId = linkMessageId;
+	}
+
+	/**
 	 * {@link #fromUserId} accessor.
 	 * @return	The value.
 	 **/
@@ -404,5 +446,25 @@ public class Notification extends AbstractPersistentBean implements org.skyve.do
 	public void setReadTime(Timestamp readTime) {
 		preset(readTimePropertyName, readTime);
 		this.readTime = readTime;
+	}
+
+	/**
+	 * {@link #digestedTime} accessor.
+	 * @return	The value.
+	 **/
+	public Timestamp getDigestedTime() {
+		return digestedTime;
+	}
+
+	/**
+	 * {@link #digestedTime} mutator.
+	 * @param digestedTime	The new value.
+	 **/
+	@XmlElement
+	@XmlSchemaType(name = "dateTime")
+	@XmlJavaTypeAdapter(TimestampMapper.class)
+	public void setDigestedTime(Timestamp digestedTime) {
+		preset(digestedTimePropertyName, digestedTime);
+		this.digestedTime = digestedTime;
 	}
 }

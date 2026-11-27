@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<document name="CockpitPreferences"
+			xmlns="http://www.skyve.org/xml/document"
+			xsi:schemaLocation="http://www.skyve.org/xml/document ../../../schemas/document.xsd"
+			xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<documentation>
+		<![CDATA[
+			A user's own cockpit preferences, embedded in admin.User (the "cockpit" association), so its columns are named cockpit_ and the attribute name in ADM_SecurityUser (cockpit_digest).
+			The cockpit reads and writes these columns by SQL, not by retrieving or saving the user, and a null value means the default.
+			An application that overrides admin.User in a customer must keep the embedded association in its override.
+		]]>
+	</documentation>
+	<persistent />
+	<singularAlias>Cockpit Preferences</singularAlias>
+	<pluralAlias>Cockpit Preferences</pluralAlias>
+	<iconStyleClass>fa-solid fa-sliders</iconStyleClass>
+	<bizKey expression="Cockpit Preferences" />
+	<attributes>
+		<boolean name="digest">
+			<documentation>Whether the user gets the email digest of unread messages. Null, as for every user who existed before the setting, means yes.</documentation>
+			<displayName>admin.cockpitPreferences.digest.displayName</displayName>
+			<description>admin.cockpitPreferences.digest.description</description>
+		</boolean>
+	</attributes>
+</document>

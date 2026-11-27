@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<document name="MessageThreadMember"
+			xmlns="http://www.skyve.org/xml/document"
+			xsi:schemaLocation="http://www.skyve.org/xml/document ../../../schemas/document.xsd"
+			xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<documentation>
+		<![CDATA[
+			One user's membership of a cockpit message thread, with their unread tracking and their notification settings for it.
+			No role has privileges on this document; users reach it only through the cockpit's servlet.
+			The thread and the user are referred to by id. The unique constraint keeps one membership per user and thread, also between concurrent transactions.
+			The unread count is changed by single SQL updates (an increment per message, a reset on read), so that no entity save can lose a concurrent increment.
+		]]>
+	</documentation>
+	<persistent name="ADM_MessageThreadMember" />
+	<singularAlias>Message Thread Member</singularAlias>
+	<pluralAlias>Message Thread Members</pluralAlias>
+	<audited>false</audited>
+	<iconStyleClass>fa-solid fa-user-group</iconStyleClass>
+	<bizKey expression="{threadId} {userId}" />
+	<implements>
+		<interface>org.skyve.domain.app.admin.MessageThreadMember</interface>
+	</implements>
+	<attributes>
+		<id name="threadId" required="true">
+			<documentation>Not indexed: the index name IDX_threadId is Message.threadId's (the generator does not prefix H2 index names with the table, and H2 refuses a second index of the same name).</documentation>
+			<displayName>admin.messageThreadMember.threadId.displayName</displayName>
+		</id>
+		<id name="userId" required="true">
+			<documentation>Indexed for a user's threads and unread count.</documentation>
+			<displayName>admin.messageThreadMember.userId.displayName</displayName>
+			<index>database</index>
+		</id>
+		<timestamp name="lastReadTime">
+			<displayName>admin.messageThreadMember.lastReadTime.displayName</displayName>
+			<description>admin.messageThreadMember.lastReadTime.description</description>
+		</timestamp>
+		<integer name="unreadCount">
+			<displayName>admin.messageThreadMember.unreadCount.displayName</displayName>
+			<description>admin.messageThreadMember.unreadCount.description</description>
+			<defaultValue>0</defaultValue>
+		</integer>
+		<boolean name="muted">
+			<displayName>admin.messageThreadMember.muted.displayName</displayName>
+			<description>admin.messageThreadMember.muted.description</description>
+			<defaultValue>false</defaultValue>
+		</boolean>
+		<boolean name="notifyAll">
+			<displayName>admin.messageThreadMember.notifyAll.displayName</displayName>
+			<description>admin.messageThreadMember.notifyAll.description</description>
+			<defaultValue>false</defaultValue>
+		</boolean>
+	</attributes>
+	<uniqueConstraints>
+		<constraint name="UniqueMember" scope="customer">
+			<message>This person is already a member of the conversation.</message>
+			<fieldReferences>
+				<ref>threadId</ref>
+				<ref>userId</ref>
+			</fieldReferences>
+		</constraint>
+	</uniqueConstraints>
+</document>

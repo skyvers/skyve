@@ -26,6 +26,7 @@
 		<document ref="Audit" defaultQueryName="qAudits" />
 		<document ref="AuditList" />
 		<document ref="ChangePassword" />
+		<document ref="CockpitPreferences" />
 		<document ref="Communication" defaultQueryName="qCommunications" />
 		<document ref="CommunicationTemplate" defaultQueryName="qCommunicationTemplate"/>
 		<document ref="Configuration" />
@@ -52,6 +53,13 @@
 		<document ref="JobSchedule" defaultQueryName="qAllSchedules" />
 		<document ref="MailLog" defaultQueryName="qMailLogs" />
 		<document ref="MailLogList" />
+		<document ref="Message" />
+		<document ref="MessageAudit" />
+		<document ref="MessageAuditLog" />
+		<document ref="MessageChannelList" />
+		<document ref="MessageDeletion" />
+		<document ref="MessageThread" />
+		<document ref="MessageThreadMember" />
 		<document ref="MonitoringDashboard" />
 		<document ref="ModuleDocument" />
 		<document ref="Notification" />

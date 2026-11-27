@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<document name="MessageAuditLog"
+			xmlns="http://www.skyve.org/xml/document"
+			xsi:schemaLocation="http://www.skyve.org/xml/document ../../../schemas/document.xsd"
+			xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<documentation>
+		<![CDATA[
+			One read by a message auditor: a search of the customer's messages, or a thread opened.
+			The row is written before the messages are read, in the same transaction, so a read that is not logged does not happen; it is not changed afterwards except for the count of messages returned.
+			Roles that list the log get read access only, so it cannot be edited or deleted through the UI.
+			The archive attributes and interface are here so that archiving the log later is a configuration change; nothing archives it yet.
+		]]>
+	</documentation>
+	<persistent name="ADM_MessageAuditLog" />
+	<singularAlias>Message Audit Log</singularAlias>
+	<pluralAlias>Message Audit Logs</pluralAlias>
+	<audited>false</audited>
+	<iconStyleClass>fa-solid fa-user-shield</iconStyleClass>
+	<bizKey expression="{action} by {auditorName} at {timestamp}" sensitivity="personal" />
+	<implements>
+		<interface>org.skyve.domain.app.admin.MessageAuditLog</interface>
+		<interface>org.skyve.archive.support.ArchiveableBean</interface>
+	</implements>
+	<attributes>
+		<id name="auditorUserId" required="true">
+			<documentation>Indexed for one auditor's reads.</documentation>
+			<displayName>admin.messageAuditLog.auditorUserId.displayName</displayName>
+			<index>database</index>
+		</id>
+		<text name="auditorName" sensitivity="personal">
+			<displayName>admin.messageAuditLog.auditorName.displayName</displayName>
+			<description>admin.messageAuditLog.auditorName.description</description>
+			<length>200</length>
+		</text>
+		<timestamp name="timestamp" required="true">
+			<documentation>Indexed for the log's list, newest first.</documentation>
+			<displayName>admin.messageAuditLog.timestamp.displayName</displayName>
+			<defaultValue>{TIMESTAMP}</defaultValue>
+			<index>database</index>
+		</timestamp>
+		<enum name="action" required="true" implementingEnumClassName="org.skyve.domain.app.admin.MessageAuditLog$Action">
+			<displayName>admin.messageAuditLog.action.displayName</displayName>
+		</enum>
+		<memo name="criteria" sensitivity="personal">
+			<displayName>admin.messageAuditLog.criteria.displayName</displayName>
+			<description>admin.messageAuditLog.criteria.description</description>
+			<index>none</index>
+		</memo>
+		<id name="threadId">
+			<displayName>admin.messageAuditLog.threadId.displayName</displayName>
+			<description>admin.messageAuditLog.threadId.description</description>
+		</id>
+		<integer name="resultCount">
+			<displayName>admin.messageAuditLog.resultCount.displayName</displayName>
+			<description>admin.messageAuditLog.resultCount.description</description>
+		</integer>
+		<timestamp name="archiveTimestamp">
+			<displayName>admin.messageAuditLog.archiveTimestamp.displayName</displayName>
+		</timestamp>
+		<text name="archiveFilename">
+			<displayName>admin.messageAuditLog.archiveFilename.displayName</displayName>
+			<length>500</length>
+		</text>
+	</attributes>
+</document>

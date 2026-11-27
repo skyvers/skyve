@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<document name="MessageChannelList"
+			xmlns="http://www.skyve.org/xml/document"
+			xsi:schemaLocation="http://www.skyve.org/xml/document ../../../schemas/document.xsd"
+			xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<documentation>
+		<![CDATA[
+			This transient document describes the rows of the administrators' read-only list of the customer's cockpit channels: one channel with its owner and members.
+			It holds no message text: administrators list channels and their members but read no message.
+		]]>
+	</documentation>
+	<singularAlias>Channel List</singularAlias>
+	<pluralAlias>Channel Lists</pluralAlias>
+	<iconStyleClass>fa-solid fa-comments</iconStyleClass>
+	<bizKey expression="Channel List" />
+	<attributes>
+		<text name="title">
+			<documentation>The channel's name.</documentation>
+			<displayName>admin.messageChannelList.title.displayName</displayName>
+			<length>100</length>
+		</text>
+		<text name="ownerName" sensitivity="personal">
+			<documentation>The owner's name.</documentation>
+			<displayName>admin.messageChannelList.ownerName.displayName</displayName>
+			<length>200</length>
+		</text>
+		<integer name="memberCount">
+			<documentation>How many members the channel has, the owner included.</documentation>
+			<displayName>admin.messageChannelList.memberCount.displayName</displayName>
+		</integer>
+		<text name="memberNames" sensitivity="personal">
+			<documentation>The members' names, joined and cut at 200 characters.</documentation>
+			<displayName>admin.messageChannelList.memberNames.displayName</displayName>
+			<length>200</length>
+		</text>
+		<timestamp name="lastMessageTime">
+			<documentation>The time of the channel's newest message, or its creation time while it has none (admin.MessageThread keeps no other creation time).</documentation>
+			<displayName>admin.messageChannelList.lastMessageTime.displayName</displayName>
+		</timestamp>
+	</attributes>
+</document>

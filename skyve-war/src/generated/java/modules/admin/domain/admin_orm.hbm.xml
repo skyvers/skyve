@@ -482,6 +482,132 @@
 		<filter name="adminMailLogUserIdFilter" condition="bizUserId=:userIdParam"/>
 	</class>
 
+	<class name="modules.admin.domain.Message" table="ADM_Message" entity-name="adminMessage">
+		<id name="bizId" length="36" />
+		<version name="bizVersion" unsaved-value="null" />
+		<property name="bizLock" type="OptimisticLock" length="271" not-null="true" />
+		<property name="bizKey" length="1024" not-null="true" />
+		<property name="bizCustomer" length="50" not-null="true" />
+		<property name="bizFlagComment" length="1024" />
+		<property name="bizDataGroupId" length="36" />
+		<property name="bizUserId" length="36" not-null="true" />
+		<property name="threadId" length="36" index="IDX_threadId" />
+		<property name="authorUserId" length="36" index="IDX_authorUserId" />
+		<property name="authorName" length="200" />
+		<property name="text" type="text" />
+		<property name="mentionedUserIds" length="800" />
+		<property name="aboutModuleName" length="128" />
+		<property name="aboutDocumentName" length="128" />
+		<property name="aboutBizId" length="36" />
+		<property name="aboutBizKey" length="1024" />
+		<property name="createdTime" type="Timestamp" />
+		<property name="editedTime" type="Timestamp" />
+		<property name="archiveTimestamp" type="Timestamp" />
+		<property name="archiveFilename" length="500" />
+		<filter name="adminMessageNoneFilter" condition="1=0"/>
+		<filter name="adminMessageCustomerFilter" condition="bizCustomer=:customerParam"/>
+		<filter name="adminMessageDataGroupIdFilter" condition="bizDataGroupId=:dataGroupIdParam"/>
+		<filter name="adminMessageUserIdFilter" condition="bizUserId=:userIdParam"/>
+	</class>
+
+	<class name="modules.admin.domain.MessageAuditLog" table="ADM_MessageAuditLog" entity-name="adminMessageAuditLog">
+		<id name="bizId" length="36" />
+		<version name="bizVersion" unsaved-value="null" />
+		<property name="bizLock" type="OptimisticLock" length="271" not-null="true" />
+		<property name="bizKey" length="1024" not-null="true" />
+		<property name="bizCustomer" length="50" not-null="true" />
+		<property name="bizFlagComment" length="1024" />
+		<property name="bizDataGroupId" length="36" />
+		<property name="bizUserId" length="36" not-null="true" />
+		<property name="auditorUserId" length="36" index="IDX_auditorUserId" />
+		<property name="auditorName" length="200" />
+		<property name="timestamp" type="Timestamp" index="IDX_timestamp" />
+		<property name="action" length="10">
+			<type name="Enum">
+				<param name="enumClass">org.skyve.domain.app.admin.MessageAuditLog$Action</param>
+			</type>
+		</property>
+		<property name="criteria" type="text" />
+		<property name="threadId" length="36" />
+		<property name="resultCount" />
+		<property name="archiveTimestamp" type="Timestamp" />
+		<property name="archiveFilename" length="500" />
+		<filter name="adminMessageAuditLogNoneFilter" condition="1=0"/>
+		<filter name="adminMessageAuditLogCustomerFilter" condition="bizCustomer=:customerParam"/>
+		<filter name="adminMessageAuditLogDataGroupIdFilter" condition="bizDataGroupId=:dataGroupIdParam"/>
+		<filter name="adminMessageAuditLogUserIdFilter" condition="bizUserId=:userIdParam"/>
+	</class>
+
+	<class name="modules.admin.domain.MessageDeletion" table="ADM_MessageDeletion" entity-name="adminMessageDeletion">
+		<id name="bizId" length="36" />
+		<version name="bizVersion" unsaved-value="null" />
+		<property name="bizLock" type="OptimisticLock" length="271" not-null="true" />
+		<property name="bizKey" length="1024" not-null="true" />
+		<property name="bizCustomer" length="50" not-null="true" />
+		<property name="bizFlagComment" length="1024" />
+		<property name="bizDataGroupId" length="36" />
+		<property name="bizUserId" length="36" not-null="true" />
+		<property name="messageId" length="36" index="IDX_messageId" />
+		<property name="threadId" length="36" />
+		<property name="deletedByUserId" length="36" />
+		<property name="deletedByName" length="200" />
+		<property name="deletedTime" type="Timestamp" />
+		<filter name="adminMessageDeletionNoneFilter" condition="1=0"/>
+		<filter name="adminMessageDeletionCustomerFilter" condition="bizCustomer=:customerParam"/>
+		<filter name="adminMessageDeletionDataGroupIdFilter" condition="bizDataGroupId=:dataGroupIdParam"/>
+		<filter name="adminMessageDeletionUserIdFilter" condition="bizUserId=:userIdParam"/>
+	</class>
+
+	<class name="modules.admin.domain.MessageThread" table="ADM_MessageThread" entity-name="adminMessageThread">
+		<id name="bizId" length="36" />
+		<version name="bizVersion" unsaved-value="null" />
+		<property name="bizLock" type="OptimisticLock" length="271" not-null="true" />
+		<property name="bizKey" length="1024" not-null="true" />
+		<property name="bizCustomer" length="50" not-null="true" />
+		<property name="bizFlagComment" length="1024" />
+		<property name="bizDataGroupId" length="36" />
+		<property name="bizUserId" length="36" not-null="true" />
+		<property name="kind" length="7">
+			<type name="Enum">
+				<param name="enumClass">org.skyve.domain.app.admin.MessageThread$Kind</param>
+			</type>
+		</property>
+		<property name="title" length="100" />
+		<property name="ownerUserId" length="36" />
+		<property name="directKey" length="73" index="IDX_directKey" />
+		<property name="aboutModuleName" length="128" />
+		<property name="aboutDocumentName" length="128" />
+		<property name="aboutBizId" length="36" index="IDX_aboutBizId" />
+		<property name="aboutBizKey" length="1024" />
+		<property name="aboutDeleted" />
+		<property name="lastMessageTime" type="Timestamp" index="IDX_lastMessageTime" />
+		<filter name="adminMessageThreadNoneFilter" condition="1=0"/>
+		<filter name="adminMessageThreadCustomerFilter" condition="bizCustomer=:customerParam"/>
+		<filter name="adminMessageThreadDataGroupIdFilter" condition="bizDataGroupId=:dataGroupIdParam"/>
+		<filter name="adminMessageThreadUserIdFilter" condition="bizUserId=:userIdParam"/>
+	</class>
+
+	<class name="modules.admin.domain.MessageThreadMember" table="ADM_MessageThreadMember" entity-name="adminMessageThreadMember">
+		<id name="bizId" length="36" />
+		<version name="bizVersion" unsaved-value="null" />
+		<property name="bizLock" type="OptimisticLock" length="271" not-null="true" />
+		<property name="bizKey" length="1024" not-null="true" />
+		<property name="bizCustomer" length="50" not-null="true" />
+		<property name="bizFlagComment" length="1024" />
+		<property name="bizDataGroupId" length="36" />
+		<property name="bizUserId" length="36" not-null="true" />
+		<property name="threadId" length="36" />
+		<property name="userId" length="36" index="IDX_userId" />
+		<property name="lastReadTime" type="Timestamp" />
+		<property name="unreadCount" />
+		<property name="muted" />
+		<property name="notifyAll" />
+		<filter name="adminMessageThreadMemberNoneFilter" condition="1=0"/>
+		<filter name="adminMessageThreadMemberCustomerFilter" condition="bizCustomer=:customerParam"/>
+		<filter name="adminMessageThreadMemberDataGroupIdFilter" condition="bizDataGroupId=:dataGroupIdParam"/>
+		<filter name="adminMessageThreadMemberUserIdFilter" condition="bizUserId=:userIdParam"/>
+	</class>
+
 	<class name="modules.admin.domain.MonitoringDashboard" table="ADM_MonitoringDashboard" entity-name="adminMonitoringDashboard">
 		<id name="bizId" length="36" />
 		<version name="bizVersion" unsaved-value="null" />
@@ -564,10 +690,12 @@
 		<property name="linkDocumentName" length="128" />
 		<property name="linkBizId" length="36" />
 		<property name="linkThreadId" length="36" />
+		<property name="linkMessageId" length="36" index="IDX_linkMessageId" />
 		<property name="fromUserId" length="36" />
 		<property name="fromName" length="200" />
 		<property name="createdTime" type="Timestamp" index="IDX_createdTime" />
 		<property name="readTime" type="Timestamp" index="IDX_readTime" />
+		<property name="digestedTime" type="Timestamp" />
 		<filter name="adminNotificationNoneFilter" condition="1=0"/>
 		<filter name="adminNotificationCustomerFilter" condition="bizCustomer=:customerParam"/>
 		<filter name="adminNotificationDataGroupIdFilter" condition="bizDataGroupId=:dataGroupIdParam"/>
@@ -918,6 +1046,9 @@
 		<property name="passwordHistory" type="text" />
 		<property name="authenticationFailures" />
 		<property name="lastAuthenticationFailure" type="Timestamp" />
+		<component name="cockpit">
+			<property name="digest" column="cockpit_digest" />
+		</component>
 		<many-to-one name="dataGroup" entity-name="adminDataGroup" column="dataGroup_id" cascade="persist,save-update,refresh,merge" foreign-key="FK_ADM_SecurityUser_dataGroup"/>
 		<bag name="groups" table="ADM_SecurityUser_groups" cascade="persist,save-update,refresh,merge">
 			<key column="owner_id" foreign-key="FK_ADM_SecurityUser_groups_owner_id" />
@@ -1153,6 +1284,56 @@
 		<filter-param name="dataGroupIdParam" type="string"/>
 	</filter-def>
 	<filter-def name="adminMailLogUserIdFilter">
+		<filter-param name="userIdParam" type="string"/>
+	</filter-def>
+	<filter-def name="adminMessageNoneFilter" />
+	<filter-def name="adminMessageCustomerFilter">
+		<filter-param name="customerParam" type="string"/>
+	</filter-def>
+	<filter-def name="adminMessageDataGroupIdFilter">
+		<filter-param name="dataGroupIdParam" type="string"/>
+	</filter-def>
+	<filter-def name="adminMessageUserIdFilter">
+		<filter-param name="userIdParam" type="string"/>
+	</filter-def>
+	<filter-def name="adminMessageAuditLogNoneFilter" />
+	<filter-def name="adminMessageAuditLogCustomerFilter">
+		<filter-param name="customerParam" type="string"/>
+	</filter-def>
+	<filter-def name="adminMessageAuditLogDataGroupIdFilter">
+		<filter-param name="dataGroupIdParam" type="string"/>
+	</filter-def>
+	<filter-def name="adminMessageAuditLogUserIdFilter">
+		<filter-param name="userIdParam" type="string"/>
+	</filter-def>
+	<filter-def name="adminMessageDeletionNoneFilter" />
+	<filter-def name="adminMessageDeletionCustomerFilter">
+		<filter-param name="customerParam" type="string"/>
+	</filter-def>
+	<filter-def name="adminMessageDeletionDataGroupIdFilter">
+		<filter-param name="dataGroupIdParam" type="string"/>
+	</filter-def>
+	<filter-def name="adminMessageDeletionUserIdFilter">
+		<filter-param name="userIdParam" type="string"/>
+	</filter-def>
+	<filter-def name="adminMessageThreadNoneFilter" />
+	<filter-def name="adminMessageThreadCustomerFilter">
+		<filter-param name="customerParam" type="string"/>
+	</filter-def>
+	<filter-def name="adminMessageThreadDataGroupIdFilter">
+		<filter-param name="dataGroupIdParam" type="string"/>
+	</filter-def>
+	<filter-def name="adminMessageThreadUserIdFilter">
+		<filter-param name="userIdParam" type="string"/>
+	</filter-def>
+	<filter-def name="adminMessageThreadMemberNoneFilter" />
+	<filter-def name="adminMessageThreadMemberCustomerFilter">
+		<filter-param name="customerParam" type="string"/>
+	</filter-def>
+	<filter-def name="adminMessageThreadMemberDataGroupIdFilter">
+		<filter-param name="dataGroupIdParam" type="string"/>
+	</filter-def>
+	<filter-def name="adminMessageThreadMemberUserIdFilter">
 		<filter-param name="userIdParam" type="string"/>
 	</filter-def>
 	<filter-def name="adminMonitoringDashboardNoneFilter" />

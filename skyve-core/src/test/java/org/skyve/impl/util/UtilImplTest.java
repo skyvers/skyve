@@ -395,6 +395,9 @@ class UtilImplTest {
 		UtilImpl.ARCHIVE_NAME = "testArchive";
 		UtilImpl.COCKPIT_NOTIFICATION_RETENTION_DAYS = 7;
 		UtilImpl.COCKPIT_UNREAD_NOTIFICATION_RETENTION_DAYS = 8;
+		UtilImpl.COCKPIT_DIGEST_INTERVAL_MINUTES = 1;
+		UtilImpl.COCKPIT_DIGEST_DELAY_MINUTES = 2;
+		UtilImpl.COCKPIT_DIGEST_INCLUDES_TEXT = false;
 
 		UtilImpl.clear();
 
@@ -404,6 +407,9 @@ class UtilImplTest {
 		assertNull(UtilImpl.ARCHIVE_NAME);
 		assertEquals(30, UtilImpl.COCKPIT_NOTIFICATION_RETENTION_DAYS);
 		assertEquals(365, UtilImpl.COCKPIT_UNREAD_NOTIFICATION_RETENTION_DAYS);
+		assertEquals(15, UtilImpl.COCKPIT_DIGEST_INTERVAL_MINUTES);
+		assertEquals(30, UtilImpl.COCKPIT_DIGEST_DELAY_MINUTES);
+		assertTrue(UtilImpl.COCKPIT_DIGEST_INCLUDES_TEXT);
 	}
 
 	@Test
