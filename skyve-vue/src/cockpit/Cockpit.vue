@@ -8,8 +8,9 @@ import { nextTick, watch } from 'vue';
 import { state, t, wide, width, maxWidth, clampWidth, saveWidth, MIN_WIDTH } from './state.js';
 import { closePanel, focusPanel, PANEL_ID } from './visibility.js';
 import ActivityTab from './ActivityTab.vue';
+import MessagesTab from './MessagesTab.vue';
 
-/** The tabs, in order. Messages, Inbox and Assistant come in later phases. */
+/** The tabs, in order. Inbox and Assistant come in later phases. */
 const TABS = ['assistant', 'messages', 'inbox', 'activity'];
 /** How far an arrow key moves the drag handle, in pixels. */
 const KEY_STEP = 16;
@@ -190,9 +191,10 @@ function keyResize(event) {
 			class="skyve-cockpit-body"
 			role="tabpanel"
 			:aria-labelledby="`skyve-cockpit-tab-${state.tab}`"
-			:tabindex="(state.tab === 'activity') ? null : 0"
+			:tabindex="((state.tab === 'activity') || (state.tab === 'messages')) ? null : 0"
 		>
 			<ActivityTab v-if="state.tab === 'activity'" />
+			<MessagesTab v-else-if="state.tab === 'messages'" />
 			<p v-else class="skyve-cockpit-coming">{{ t('cockpit.coming') }}</p>
 		</div>
 	</aside>

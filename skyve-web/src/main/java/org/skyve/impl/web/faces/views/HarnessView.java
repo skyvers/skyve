@@ -59,7 +59,25 @@ public abstract class HarnessView extends LocalisableView {
 		"cockpit.reminders.when", "cockpit.reminders.text", "cockpit.reminders.save", "cockpit.reminders.cancel",
 		"cockpit.reminders.required", "cockpit.reminders.savedUnlisted", "cockpit.remindAgain", "cockpit.remindAgain.hour",
 		"cockpit.remindAgain.tomorrow", "cockpit.remindAgain.nextWeek", "cockpit.remindAgain.choose",
-		"cockpit.remindAgain.when", "cockpit.remindAgain.required", "cockpit.remindAgain.past"
+		"cockpit.remindAgain.when", "cockpit.remindAgain.required", "cockpit.remindAgain.past",
+		"cockpit.messages.threads", "cockpit.messages.search", "cockpit.messages.new", "cockpit.messages.new.direct",
+		"cockpit.messages.new.channel", "cockpit.messages.new.person", "cockpit.messages.new.name",
+		"cockpit.messages.new.nameRequired", "cockpit.messages.new.members", "cockpit.messages.new.create",
+		"cockpit.messages.cancel", "cockpit.messages.people.none", "cockpit.messages.people.remove",
+		"cockpit.messages.reason.notMember", "cockpit.messages.reason.cannotRead", "cockpit.messages.thisRecord",
+		"cockpit.messages.startDiscussion", "cockpit.messages.none", "cockpit.messages.noMatch",
+		"cockpit.messages.more", "cockpit.messages.kind.direct", "cockpit.messages.kind.channel",
+		"cockpit.messages.kind.record", "cockpit.messages.deletedRecord", "cockpit.messages.muted",
+		"cockpit.messages.digest", "cockpit.messages.back", "cockpit.messages.memberCount", "cockpit.messages.menu",
+		"cockpit.messages.mute", "cockpit.messages.notifyAll", "cockpit.messages.follow", "cockpit.messages.members",
+		"cockpit.messages.leave", "cockpit.messages.recordDeleted", "cockpit.messages.owner",
+		"cockpit.messages.members.handOver", "cockpit.messages.members.add", "cockpit.messages.members.done",
+		"cockpit.messages.empty", "cockpit.messages.newLine", "cockpit.messages.deleted", "cockpit.messages.edited",
+		"cockpit.messages.edit", "cockpit.messages.delete", "cockpit.messages.save",
+		"cockpit.messages.dropped.notMember", "cockpit.messages.dropped.cannotRead", "cockpit.messages.dropped.direct",
+		"cockpit.messages.dropped.limit", "cockpit.messages.dropped.ineligible", "cockpit.messages.composer",
+		"cockpit.messages.send", "cockpit.messages.mentions", "cockpit.messages.thisMention",
+		"cockpit.messages.thisUnsaved", "cockpit.messages.left", "cockpit.messages.over", "cockpit.messages.cannotMention"
 	};
 
 	private String logoRelativeFileNameUrl;

@@ -63,7 +63,7 @@
 
 /* Host pages style these elements (editorial's buttons, lists and headings, for one): start them again from the
    browser's own styles, then style them below */
-.skyve-cockpit :is(a, button, form, h2, h3, input, label, li, output, p, textarea, time, ul) {
+.skyve-cockpit :is(a, article, button, code, datalist, em, fieldset, form, h2, h3, header, input, label, legend, li, ol, option, output, p, section, strong, textarea, time, ul) {
 	all: revert;
 	box-sizing: border-box;
 	margin: 0;
@@ -556,4 +556,302 @@
 .skyve-cockpit .skyve-cockpit-remind-form .skyve-cockpit-input {
 	flex: 1 1 180px;
 	width: auto;
+}
+
+/* The Messages tab: the thread list */
+.skyve-cockpit .skyve-cockpit-toolbar .skyve-cockpit-input {
+	flex: 1 1 auto;
+	width: auto;
+}
+
+.skyve-cockpit .skyve-cockpit-choice {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 16px;
+	padding: 8px 0 0;
+	border: 0;
+}
+
+.skyve-cockpit .skyve-cockpit-choice label {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+}
+
+.skyve-cockpit .skyve-cockpit-people {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+.skyve-cockpit .skyve-cockpit-people-found {
+	max-height: 200px;
+	overflow-y: auto;
+	padding: 4px;
+	border: 1px solid var(--skyve-cockpit-border);
+	border-radius: 8px;
+	background: var(--skyve-cockpit-bg);
+	list-style: none;
+}
+
+.skyve-cockpit .skyve-cockpit-people-none {
+	color: var(--skyve-cockpit-text-muted);
+	font-size: 12px;
+}
+
+.skyve-cockpit .skyve-cockpit-reason {
+	margin-left: 8px;
+	color: var(--skyve-cockpit-text-muted);
+	font-size: 12px;
+}
+
+.skyve-cockpit .skyve-cockpit-chips {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	list-style: none;
+}
+
+.skyve-cockpit .skyve-cockpit-chip {
+	display: inline-flex;
+	align-items: center;
+	padding-left: 10px;
+	border-radius: 14px;
+	background: var(--skyve-cockpit-accent-soft);
+}
+
+.skyve-cockpit .skyve-cockpit-chip .skyve-cockpit-icon-button {
+	width: 28px;
+	height: 28px;
+}
+
+.skyve-cockpit .skyve-cockpit-digest {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 8px 16px 16px;
+	color: var(--skyve-cockpit-text-muted);
+	font-size: 12px;
+}
+
+/* An open thread: its header, the messages and the composer, in a column that fills the tab */
+.skyve-cockpit .skyve-cockpit-thread {
+	display: flex;
+	flex-direction: column;
+	height: 100%;
+}
+
+.skyve-cockpit .skyve-cockpit-thread-header {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	padding: 8px 8px 8px 4px;
+	border-bottom: 1px solid var(--skyve-cockpit-border);
+}
+
+.skyve-cockpit .skyve-cockpit-thread-name {
+	font-size: 15px;
+	font-weight: 600;
+	overflow-wrap: anywhere;
+}
+
+.skyve-cockpit .skyve-cockpit-thread-notice {
+	padding: 8px 16px;
+	background: var(--skyve-cockpit-warning-soft);
+	font-size: 12px;
+}
+
+.skyve-cockpit .skyve-cockpit-log {
+	display: flex;
+	flex: 1 1 auto;
+	flex-direction: column;
+	gap: 2px;
+	min-height: 0;
+	padding: 8px 12px;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+}
+
+.skyve-cockpit .skyve-cockpit-day {
+	margin: 12px 0 4px;
+	color: var(--skyve-cockpit-text-muted);
+	font-size: 11px;
+	font-weight: 600;
+	text-align: center;
+}
+
+.skyve-cockpit .skyve-cockpit-new-line {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin: 4px 0;
+	color: var(--skyve-cockpit-danger);
+	font-size: 11px;
+	font-weight: 600;
+}
+
+.skyve-cockpit .skyve-cockpit-new-line::before,
+.skyve-cockpit .skyve-cockpit-new-line::after {
+	content: "";
+	flex: 1;
+	border-top: 1px solid var(--skyve-cockpit-danger);
+}
+
+.skyve-cockpit .skyve-cockpit-message {
+	position: relative;
+	padding: 6px 8px;
+	border-radius: 8px;
+	overflow-wrap: anywhere;
+}
+
+.skyve-cockpit .skyve-cockpit-message:hover {
+	background: var(--skyve-cockpit-page-bg);
+}
+
+.skyve-cockpit .skyve-cockpit-message.skyve-cockpit-grouped {
+	padding-top: 0;
+}
+
+.skyve-cockpit .skyve-cockpit-message-header {
+	display: flex;
+	align-items: baseline;
+	gap: 8px;
+}
+
+.skyve-cockpit .skyve-cockpit-author {
+	font-weight: 600;
+}
+
+.skyve-cockpit .skyve-cockpit-message-text p {
+	white-space: pre-wrap;
+}
+
+.skyve-cockpit .skyve-cockpit-message-text :is(ul, ol) {
+	margin: 2px 0;
+	padding-left: 20px;
+}
+
+.skyve-cockpit .skyve-cockpit-message-text strong {
+	font-weight: 700;
+}
+
+.skyve-cockpit .skyve-cockpit-message-text em {
+	font-style: italic;
+}
+
+.skyve-cockpit .skyve-cockpit-code {
+	padding: 0 4px;
+	border: 1px solid var(--skyve-cockpit-border);
+	border-radius: 4px;
+	background: var(--skyve-cockpit-page-bg);
+	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	font-size: 12px;
+}
+
+.skyve-cockpit .skyve-cockpit-deleted {
+	color: var(--skyve-cockpit-text-muted);
+	font-style: italic;
+}
+
+.skyve-cockpit .skyve-cockpit-about {
+	display: inline-block;
+	margin-top: 2px;
+	font-size: 12px;
+}
+
+.skyve-cockpit .skyve-cockpit-dropped {
+	display: block;
+	color: var(--skyve-cockpit-warning);
+	font-size: 12px;
+}
+
+/* A message's Edit and Delete: shown on hover or focus where there is a pointer that hovers, always otherwise */
+.skyve-cockpit .skyve-cockpit-message-actions {
+	position: absolute;
+	top: 0;
+	right: 0;
+	display: none;
+	border-radius: 8px;
+	background: var(--skyve-cockpit-bg);
+}
+
+.skyve-cockpit .skyve-cockpit-message:is(:hover, :focus-within) .skyve-cockpit-message-actions {
+	display: flex;
+}
+
+@media (hover: none) {
+	.skyve-cockpit .skyve-cockpit-message-actions {
+		position: static;
+		display: flex;
+	}
+}
+
+.skyve-cockpit .skyve-cockpit-message-actions .skyve-cockpit-icon-button {
+	width: 28px;
+	height: 28px;
+}
+
+.skyve-cockpit .skyve-cockpit-composer {
+	position: relative;
+	padding: 8px 12px 12px;
+	border-top: 1px solid var(--skyve-cockpit-border);
+	background: var(--skyve-cockpit-page-bg);
+}
+
+.skyve-cockpit .skyve-cockpit-composer-row {
+	display: flex;
+	align-items: flex-end;
+	gap: 6px;
+}
+
+.skyve-cockpit .skyve-cockpit-composer-row .skyve-cockpit-input {
+	flex: 1 1 auto;
+	max-height: 160px;
+}
+
+.skyve-cockpit .skyve-cockpit-send {
+	color: var(--skyve-cockpit-accent);
+}
+
+.skyve-cockpit .skyve-cockpit-send:disabled {
+	opacity: 0.4;
+	cursor: default;
+}
+
+.skyve-cockpit .skyve-cockpit-left {
+	display: block;
+	padding-top: 4px;
+	color: var(--skyve-cockpit-text-muted);
+	font-size: 11px;
+}
+
+.skyve-cockpit .skyve-cockpit-left.skyve-cockpit-over {
+	color: var(--skyve-cockpit-danger);
+}
+
+/* The mention list, above the composer: a datalist, which browsers hide unless told otherwise */
+.skyve-cockpit .skyve-cockpit-mentions {
+	display: block;
+	top: auto;
+	right: 12px;
+	bottom: 100%;
+	left: 12px;
+	max-height: 240px;
+	margin: 0 0 4px;
+	overflow-y: auto;
+	list-style: none;
+}
+
+.skyve-cockpit .skyve-cockpit-mentions .skyve-cockpit-menu-item {
+	display: flex;
+	align-items: center;
+}
+
+.skyve-cockpit .skyve-cockpit-mentions .skyve-cockpit-active {
+	background: var(--skyve-cockpit-accent-soft);
+}
+
+.skyve-cockpit .skyve-cockpit-member {
+	align-items: center;
+	padding: 6px 4px 6px 10px;
 }

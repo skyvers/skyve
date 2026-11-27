@@ -78,8 +78,9 @@ describe('every call', () => {
         expectError(await post('reminders', large), 413, 'The request is too large.');
     });
 
-    it('answers the counts with all three numbers', async () => {
-        expect((await get('counts')).json).toEqual({ activity: 3, messages: 0, inbox: 0 });
+    it('answers the counts with all three numbers: messages from the seeded threads\' counters, the muted one left out', async () => {
+        // the direct thread's 2, the channel's 1 and the long thread's 4; not the muted channel's 3
+        expect((await get('counts')).json).toEqual({ activity: 3, messages: 7, inbox: 0 });
     });
 });
 
@@ -308,14 +309,14 @@ describe('remind me again', () => {
 
     it('checks the due time first, then the notification, its kind and the future, and changes nothing', async () => {
         const notification = reminderNotification();
-        const mention = standIn.server.notifications.find((n) => n.kind === 'mention');
+        const other = standIn.server.notifications.find((n) => n.kind === 'system');
         expectError(await remind(notification.id, {}), 400, 'A reminder needs a due time.');
         expectError(await remind(notification.id, { due: 'soon' }), 400, 'A reminder needs a due time.');
         expectError(await remind(notification.id, 'null'), 400, 'A reminder needs a due time.');
         expectError(await remind('nope', {}), 400, 'A reminder needs a due time.');
         expectError(await remind(notification.id, { due: at(11 * 365 * 24 * HOUR) }), 400, 'A reminder can be due at most 10 years ahead.');
         expectError(await remind('nope', { due: at(HOUR) }), 404, 'That notification no longer exists.');
-        expectError(await remind(mention.id, { due: at(HOUR) }), 400, 'Only a reminder can remind you again.');
+        expectError(await remind(other.id, { due: at(HOUR) }), 400, 'Only a reminder can remind you again.');
         expectError(await remind(notification.id, { due: at(-1000) }), 400, 'A reminder must be due in the future.');
         expect(notification.read).toBeNull();
         expect((await get('reminders')).json.items).toHaveLength(2);

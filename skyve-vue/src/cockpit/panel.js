@@ -32,15 +32,16 @@ function onShortcut(event) {
  * window's width. A second mount unmounts the panel and mounts it again, into the element given, with the new strings.
  * @param {HTMLElement} element where the panel goes.
  * @param {{strings: Object<string, string>, user: {id: string, name: string}, renderer: string}} options
- *        strings is the i18n key to text map (keys in strings.js). user and renderer ("sc" or "pf") are accepted for
- *        the contract but not used until C2 and C4.
+ *        strings is the i18n key to text map (keys in strings.js). user is the user signed in (the Messages tab keys
+ *        drafts by its id). renderer ("sc" or "pf") is accepted for the contract but not used until C4.
  */
-export function mountPanel(element, { strings = {} } = {}) {
+export function mountPanel(element, { strings = {}, user = null } = {}) {
 	if (!element) {
 		console.error('SKYVE.cockpit.mount: no element to mount into');
 		return;
 	}
 	state.strings = strings;
+	state.user = user;
 	if (app) {
 		app.unmount();
 	}

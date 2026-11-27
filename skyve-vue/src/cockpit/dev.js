@@ -2,8 +2,9 @@
  * The dev page's host: the stand-in server, the queueing stub that skyve-web's common/util.js provides on real pages,
  * calls made before the entry loads (to show the queue replayed), and the page's controls. Dev page only.
  * ?nostub loads the entry with no stub; ?pre=open or ?pre=close calls that before mount(); ?theme=<name> and &dark
- * set editorial's variables; ?ties seeds equal created times (see standin.js). The browser checks that drive this page
- * are kept by the cockpit build, outside this repository.
+ * set editorial's variables; ?ties seeds equal created times (see standin.js); ?t=<thread id> opens the panel on a
+ * thread, as the digest's links do. The browser checks that drive this page are kept by the cockpit build, outside
+ * this repository.
  */
 import './standin.js';
 import { ENGLISH } from './strings.js';
@@ -41,7 +42,7 @@ function stub() {
 function host() {
 	window.SKYVE.cockpit.mount($('dev-cockpit'), { strings: ENGLISH, user: { id: 'u1', name: 'Mike Sands' }, renderer: 'pf' });
 	window.SKYVE.cockpit.attachButton($('dev-cockpit-button'));
-	window.SKYVE.cockpit.context({ module: 'time', document: 'Timesheet', bizId: 'ts1', bizKey: 'Week ending 22 Nov', webId: 'w1' });
+	window.SKYVE.cockpit.context({ module: 'time', document: 'Timesheet', bizId: 'ts1', bizKey: 'Week ending 22 Nov', webId: 'w1', persisted: true });
 	window.SKYVE.cockpit.changed();
 }
 
@@ -86,9 +87,27 @@ $('dev-fail').addEventListener('click', () => {
 	window.cockpitStandIn.server.failNext = true;
 });
 $('dev-context').addEventListener('click', () => {
-	window.SKYVE.cockpit.context({ module: 'admin', document: 'Contact', bizId: 'c9', bizKey: 'Ada Lovelace', webId: 'w2' });
+	window.SKYVE.cockpit.context({ module: 'admin', document: 'Contact', bizId: 'c9', bizKey: 'Ada Lovelace', webId: 'w2', persisted: true });
 	showContext();
 });
+$('dev-context-unsaved').addEventListener('click', () => {
+	// as the hosts send a new record: it has its bizId already, and is not persisted
+	window.SKYVE.cockpit.context({ module: 'admin', document: 'Contact', bizId: 'new1', bizKey: null, webId: 'w3', persisted: false });
+	showContext();
+});
+$('dev-context-none').addEventListener('click', () => {
+	window.SKYVE.cockpit.context(null);
+	showContext();
+});
+
+/** The thread the panel shows, or the channel when it shows none (the stand-in's "Release planning"). */
+const channel = window.cockpitStandIn.server.threads.find((thread) => thread.title === 'Release planning');
+const shownThread = () => state.thread?.id ?? channel.id;
+$('dev-say').addEventListener('click', () => window.cockpitStandIn.say(shownThread(), `A new message at ${new Date().toLocaleTimeString()}`));
+$('dev-edit').addEventListener('click', () => window.cockpitStandIn.editLast(shownThread(), 'Edited: thanks, found it.'));
+$('dev-delete').addEventListener('click', () => window.cockpitStandIn.deleteLast(shownThread()));
+$('dev-mention').addEventListener('click', () => window.cockpitStandIn.notifyMessage(channel.id));
+$('dev-thread-link').href = `?t=${encodeURIComponent(channel.id)}`;
 $('dev-open').addEventListener('click', () => window.SKYVE.cockpit.open());
 $('dev-close').addEventListener('click', () => window.SKYVE.cockpit.close());
 

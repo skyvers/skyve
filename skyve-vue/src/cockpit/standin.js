@@ -54,8 +54,23 @@
  * - The stand-in does not model the refusals the panel cannot provoke (403 for a user with no cockpit role, a body in
  *   another charset), and its one user is always signed in.
  * - The panel takes any 2xx answer to a POST as success, with an empty body or any JSON with no error.
+ *
+ * Messages (plan_c2 "The /cockpit calls", for the one user signed in; seeded by seedMessages below):
+ * - GET threads, threads/record, threads/{id}, threads/{id}/messages, threads/{id}/members, users and preferences;
+ *   POST threads, threads/{id}/read, settings, join, leave, members and owner, messages, messages/{id}/edit and delete,
+ *   and preferences, in the plan's JSON shapes, statuses and cockpit.server.* texts. GET threads/{id} (the thread
+ *   shape) is the call the panel needs to open a thread by its id (a ?t= link, an Activity notification), which the
+ *   plan's list lacks; POST threads answers the thread shape.
+ * - A thread the user is not a member of, and a record thread whose record they cannot read (or that has been
+ *   deleted, for a non-member), is 404 "That conversation was not found.", as for an unknown one.
+ * - Paging is by (time, id) after before and beforeId, as for notifications (plan decision 63), and times are whole
+ *   seconds. The counts' messages is the sum of the user's counters of threads not muted; activity leaves out message
+ *   and mention notifications, and "Mark all read" leaves them unread (plan_c2 Open questions 10, option a).
+ * - A change pushes {type: "c", what: "messages", thread} (reading also pushes activity).
  */
 const MINUTE = 60000;
+/** The user signed in (the dev page mounts the panel as this user). */
+const ME = { id: 'u1', name: 'Mike Sands' };
 
 /** The user-facing texts the server answers (cockpit.server.* in i18n.properties). */
 const TEXT = {
@@ -72,7 +87,19 @@ const TEXT = {
 	noText: 'A reminder needs text.',
 	notAReminder: 'Only a reminder can remind you again.',
 	dueInFuture: 'A reminder must be due in the future.',
-	tooManyReminders: 'You have 200 reminders, counting those that fired in the last 24 hours. Delete one, or wait, before adding another.'
+	tooManyReminders: 'You have 200 reminders, counting those that fired in the last 24 hours. Delete one, or wait, before adding another.',
+	noSuchThread: 'That conversation was not found.',
+	noSuchMessage: 'That message was not found.',
+	messageBlank: 'Write something before you send.',
+	messageTooLong: 'A message can have at most 8000 characters.',
+	oneTarget: 'A message goes to one conversation or to one record.',
+	channelTitle: 'A channel needs a name of 1 to 100 characters.',
+	cannotAdd: 'That person cannot be added.',
+	notAuthor: 'Only the author can change a message.',
+	notOwner: 'Only the owner of a channel can do that.',
+	windowClosed: 'A message can be changed for 15 minutes only.',
+	channelFull: 'A channel can have at most 500 members.',
+	ownerCannotLeave: 'Hand the channel to someone else before you leave it.'
 };
 /** The page size when GET notifications has no limit, and its cap. */
 const DEFAULT_LIMIT = 20;
@@ -118,9 +145,20 @@ const server = {
 	release: null,
 	/** When true, a change made through the panel pushes {type: "c", what: "activity"}, as CockpitServlet does. */
 	pushOnChange: true,
-	/** The unread counts of the tabs that come in later phases, for GET /cockpit/counts. */
-	messages: 0,
+	/** The unread count of the tab that comes in a later phase, for GET /cockpit/counts. */
 	inbox: 0,
+	/** The directory: every user but the one signed in ({id, name, userName, readsRecords}). */
+	users: [],
+	/** Threads: {id, kind, title, ownerUserId, about: {module, document, bizId, bizKey} or null, created, last} (times in ms). */
+	threads: [],
+	/** Memberships: {threadId, userId, lastRead (ms or null), unread, muted, notifyAll}. */
+	members: [],
+	/** Messages: {id, threadId, author: {id, name}, text, mentions, about, created, edited (ms or null), deleted}. */
+	messages: [],
+	/** The records that exist and the user can read: module.document.bizId to bizKey (a record thread's record not here is deleted). */
+	records: new Map([['time.Timesheet.ts1', 'Week ending 22 Nov'], ['admin.Contact.c9', 'Ada Lovelace'], ['time.Timesheet.ts7', 'Week ending 29 Nov']]),
+	/** Whether the user gets the email digest (GET and POST /cockpit/preferences). */
+	digest: true,
 	/** Every call made: {method, path, body, keepalive, csrf} (csrf: the X-CSRF-TOKEN sent, or null; body: the JSON, or the text when it is not JSON). */
 	requests: [],
 	/** The next id. */
@@ -128,18 +166,16 @@ const server = {
 };
 
 /**
- * The kind of the seeded notification numbered i: Notification 43 is a fired reminder's, every seventh a system notice,
- * the rest mentions.
+ * The kind of the seeded notification numbered i: Notification 43 is a fired reminder's, the rest an application's
+ * (system). Message and mention notifications link to a thread, not a record, and are not counted in activity (plan_c2
+ * Open questions 10, option a), so the seed has none: notifyMessage() adds one.
  */
 function kindOf(i) {
-	if (i === 43) {
-		return 'reminder';
-	}
-	return (i % 7 === 0) ? 'system' : 'mention';
+	return (i === 43) ? 'reminder' : 'system';
 }
 
 /**
- * A new notification. Every fifth links to nothing; system notices and reminders have no sender.
+ * A new notification. Every fifth links to nothing; every seventh and the reminder have no sender.
  */
 function notification(i, minutesAgo, read) {
 	const created = iso(Date.now() - (minutesAgo * MINUTE));
@@ -149,7 +185,8 @@ function notification(i, minutesAgo, read) {
 		title: `Notification ${i}`,
 		text: `Timesheet for week ${i}`,
 		link: (i % 5 === 0) ? null : { module: 'time', document: 'Timesheet', bizId: `ts${i}` },
-		from: (kindOf(i) === 'mention') ? { id: 'u2', name: 'Priya Shah' } : null,
+		// from someone, except every seventh and the fired reminder's
+		from: ((i % 7 !== 0) && (i !== 43)) ? { id: 'u2', name: 'Priya Shah' } : null,
 		created,
 		read: read ? created : null
 	};
@@ -298,9 +335,19 @@ function dueRefusal(ms) {
 	return (ms > latest()) ? TEXT.tooFarAhead : null;
 }
 
-/** The counts, as GET /cockpit/counts answers. */
+/** The notification kinds counted in messages, not activity (plan_c2 Open questions 10, option a). */
+const MESSAGE_KINDS = new Set(['message', 'mention']);
+
+/**
+ * The counts, as GET /cockpit/counts answers: activity leaves out message and mention notifications, and messages is
+ * the unread counters of the user's threads that are not muted.
+ */
 function counts() {
-	return { activity: server.notifications.filter((n) => !n.read).length, messages: server.messages, inbox: server.inbox };
+	return {
+		activity: server.notifications.filter((n) => !n.read && !MESSAGE_KINDS.has(n.kind)).length,
+		messages: server.members.filter((m) => (m.userId === ME.id) && !m.muted).reduce((sum, m) => sum + m.unread, 0),
+		inbox: server.inbox
+	};
 }
 
 /**
@@ -415,11 +462,12 @@ function saveReminder(body) {
 }
 
 /**
- * Marks every notification read.
+ * Marks every notification read but message and mention notifications, which reading their thread marks (plan_c2
+ * Open questions 10, option a).
  */
 function readAll() {
 	const now = iso(Date.now());
-	server.notifications.forEach((n) => {
+	server.notifications.filter((n) => !MESSAGE_KINDS.has(n.kind)).forEach((n) => {
 		n.read ??= now;
 	});
 }
@@ -503,6 +551,668 @@ const ROUTES = [
 	}]
 ];
 
+/*
+ * Messages (plan_c2 "The /cockpit calls"), for the one user signed in (ME). Threads the user is a member of, and record
+ * threads whose record they can read, are theirs; any other thread id is 404, the same answer as for none, as the
+ * server answers. Times are whole seconds, as Skyve's Timestamp keeps them.
+ */
+/** How long a message can be changed, the longest message, the most mentions, the directory's size and the channel cap. */
+const EDIT_WINDOW = 15 * MINUTE;
+const MAX_TEXT = 8000;
+const MAX_MENTIONS = 20;
+const DIRECTORY_SIZE = 8;
+const MAX_CHANNEL_MEMBERS = 500;
+const MAX_TITLE = 100;
+/** A page of messages by default, and at most. */
+const MESSAGE_PAGE = 30;
+
+/** A time on the whole second, as Skyve's Timestamp keeps it. */
+function second(ms) {
+	return Math.floor(ms / 1000) * 1000;
+}
+
+/** A record's identity, module.document.bizId. */
+function recordKeyOf(about) {
+	return `${about.module}.${about.document}.${about.bizId}`;
+}
+
+/** The membership of a user in a thread, or undefined. */
+function membership(threadId, userId = ME.id) {
+	return server.members.find((m) => (m.threadId === threadId) && (m.userId === userId));
+}
+
+/** A user's name: the signed-in user's, a directory entry's, or the id itself for one unknown. */
+function nameOf(userId) {
+	return (userId === ME.id) ? ME.name : (server.users.find((u) => u.id === userId)?.name ?? userId);
+}
+
+/** Whether a record thread's record is gone (it is not among the records that exist). */
+function recordDeleted(thread) {
+	return Boolean(thread.about) && !server.records.has(recordKeyOf(thread.about));
+}
+
+/**
+ * The thread with the id, when the user may read it: as a member (a deleted record's thread to its members only), or
+ * as a reader of a record thread whose record they can read; otherwise null.
+ */
+function readable(id) {
+	const thread = server.threads.find((t) => t.id === id);
+	if (!thread) {
+		return null;
+	}
+	if (membership(id)) {
+		return thread;
+	}
+	return ((thread.kind === 'record') && !recordDeleted(thread)) ? thread : null;
+}
+
+/** A thread in the answer's shape. */
+function threadJson(thread) {
+	const mine = membership(thread.id);
+	let name = thread.title;
+	if (thread.kind === 'direct') {
+		name = nameOf(server.members.find((m) => (m.threadId === thread.id) && (m.userId !== ME.id))?.userId);
+	}
+	else if (thread.kind === 'record') {
+		name = thread.about.bizKey;
+	}
+	return {
+		id: thread.id,
+		kind: thread.kind,
+		name,
+		members: server.members.filter((m) => m.threadId === thread.id).length,
+		member: Boolean(mine),
+		owner: thread.ownerUserId === ME.id,
+		unread: mine?.unread ?? 0,
+		muted: mine?.muted ?? false,
+		notifyAll: mine?.notifyAll ?? false,
+		last: iso(thread.last),
+		about: thread.about ? { ...thread.about, deleted: recordDeleted(thread) } : null
+	};
+}
+
+/** A message in the answer's shape: a deleted one has no text; the user's own has editableUntil while it may change. */
+function messageJson(message) {
+	const until = message.created + EDIT_WINDOW;
+	return {
+		id: message.id,
+		thread: message.threadId,
+		author: message.author,
+		text: message.deleted ? null : message.text,
+		mentions: message.mentions,
+		about: message.about,
+		created: iso(message.created),
+		edited: (message.edited === null) ? null : iso(message.edited),
+		deleted: message.deleted,
+		editableUntil: ((message.author.id === ME.id) && !message.deleted && (Date.now() < until)) ? iso(until) : null
+	};
+}
+
+/** Tells the panel that a thread changed, as the server's push would after its commit. */
+function pushThread(threadId) {
+	if (server.pushOnChange) {
+		setTimeout(() => window.SKYVE.cockpit.changed({ type: 'c', what: 'messages', thread: threadId }), 0);
+	}
+}
+
+/**
+ * A page's keyset (before, beforeId) and limit from the query, as GET notifications reads them, or null when they are
+ * not valid (400).
+ */
+function pageOf(params, defaultLimit) {
+	const beforeParameter = params.get('before')?.trim();
+	const beforeId = params.get('beforeId')?.trim();
+	const before = beforeParameter ? instant(beforeParameter) : null;
+	const limitParameter = params.get('limit')?.trim();
+	const limit = limitParameter ? limitOf(limitParameter) : defaultLimit;
+	if ((beforeParameter && ((before === null) || (before < 0) || (before > latest()))) || (Boolean(beforeParameter) !== Boolean(beforeId))
+		|| (beforeId && !isBizId(beforeId)) || (limit < 1)) {
+		return null;
+	}
+	return { before: beforeParameter ? before : null, beforeId, limit };
+}
+
+/** The rows after (before, beforeId) in (time, id) descending order, at most limit, and whether there are more. */
+function keyset(rows, time, page) {
+	const older = rows
+		.filter((row) => (page.before === null) || (time(row) < page.before) || ((time(row) === page.before) && (row.id < page.beforeId)))
+		.sort((a, b) => (time(b) - time(a)) || ((b.id < a.id) ? -1 : Number(b.id > a.id)));
+	return { items: older.slice(0, page.limit), more: older.length > page.limit };
+}
+
+/**
+ * GET threads?q=&before=&beforeId=&limit=: the user's threads, most recent message first; threads with no message are
+ * left out, except channels; q matches the name, case-insensitively.
+ */
+function threads(params) {
+	const page = pageOf(params, DEFAULT_LIMIT);
+	if (!page) {
+		return refuse(400, TEXT.badPage);
+	}
+	const search = params.get('q')?.trim().toLowerCase() ?? '';
+	const mine = server.threads
+		.filter((t) => membership(t.id) && ((t.kind === 'channel') || server.messages.some((m) => m.threadId === t.id)))
+		.map((t) => ({ thread: t, json: threadJson(t) }))
+		.filter(({ json }) => !search || json.name.toLowerCase().includes(search));
+	const answer = keyset(mine.map(({ thread, json }) => ({ id: thread.id, last: thread.last, json })), (row) => row.last, page);
+	return answer200({ items: answer.items.map((row) => row.json), more: answer.more });
+}
+
+/** A 200 answer. */
+function answer200(body) {
+	return answer(200, body);
+}
+
+/** GET threads/record?module=&document=&bizId=: the record's thread, or {thread: null}; 404 for a record not readable. */
+function recordThread(params) {
+	const about = aboutOf({ module: params.get('module'), document: params.get('document'), bizId: params.get('bizId') });
+	if (!about) {
+		return refuse(400, TEXT.badRequest);
+	}
+	if (!server.records.has(recordKeyOf(about))) {
+		return refuse(404, TEXT.noSuchThread);
+	}
+	const thread = server.threads.find((t) => t.about && (recordKeyOf(t.about) === recordKeyOf(about)));
+	return answer200({ thread: thread ? threadJson(thread) : null });
+}
+
+/** GET threads/{id}/messages?before=&beforeId=&limit=: a page of messages, newest first. Pure: it marks nothing read. */
+function threadMessages(id, params) {
+	const thread = readable(id);
+	if (!thread) {
+		return refuse(404, TEXT.noSuchThread);
+	}
+	const page = pageOf(params, MESSAGE_PAGE);
+	if (!page) {
+		return refuse(400, TEXT.badPage);
+	}
+	const answer = keyset(server.messages.filter((m) => m.threadId === id), (m) => m.created, page);
+	const lastRead = membership(id)?.lastRead;
+	return answer200({ items: answer.items.map(messageJson), more: answer.more, readUpTo: lastRead ? iso(lastRead) : null });
+}
+
+/** POST threads/{id}/read: the member's last read time is now, the counter 0, and the thread's notifications read. */
+function readThread(id) {
+	if (!readable(id)) {
+		return refuse(404, TEXT.noSuchThread);
+	}
+	const mine = membership(id);
+	if (mine) {
+		mine.lastRead = second(Date.now());
+		mine.unread = 0;
+		server.notifications.filter((n) => n.link?.thread === id).forEach((n) => {
+			n.read ??= iso(Date.now());
+		});
+		pushThread(id);
+		push();
+	}
+	return answer200({});
+}
+
+/** Whether a user is in the directory (an eligible recipient). */
+function eligible(userId) {
+	return server.users.some((u) => u.id === userId);
+}
+
+/** Adds a member to a thread, as read up to now. */
+function addMember(threadId, userId) {
+	if (!membership(threadId, userId)) {
+		server.members.push({ threadId, userId, lastRead: second(Date.now()), unread: 0, muted: false, notifyAll: false });
+	}
+}
+
+/** Makes a thread. */
+function newThread(fields) {
+	const now = second(Date.now());
+	const thread = { id: `t${server.nextId++}`, title: null, ownerUserId: null, about: null, created: now, last: now, ...fields };
+	server.threads.push(thread);
+	return thread;
+}
+
+/**
+ * POST threads: {kind: "direct", user} answers the direct thread with the user (made if there is none);
+ * {kind: "channel", title, members} makes a channel the user owns. Answers the thread.
+ */
+function createThread(body) {
+	if (body?.kind === 'direct') {
+		if (!eligible(body.user)) {
+			return refuse(400, TEXT.cannotAdd);
+		}
+		let thread = server.threads.find((t) => (t.kind === 'direct') && membership(t.id) && membership(t.id, body.user));
+		if (!thread) {
+			thread = newThread({ kind: 'direct' });
+			addMember(thread.id, ME.id);
+			addMember(thread.id, body.user);
+		}
+		return answer200(threadJson(thread));
+	}
+	if (body?.kind === 'channel') {
+		const title = text(body.title);
+		const ids = Array.isArray(body.members) ? [...new Set(body.members)] : null;
+		if (!title || (title.length > MAX_TITLE)) {
+			return refuse(400, TEXT.channelTitle);
+		}
+		if (!ids?.every(eligible)) {
+			return refuse(400, TEXT.cannotAdd);
+		}
+		if ((ids.length + 1) > MAX_CHANNEL_MEMBERS) {
+			return refuse(409, TEXT.channelFull);
+		}
+		const thread = newThread({ kind: 'channel', title, ownerUserId: ME.id });
+		[ME.id, ...ids].forEach((userId) => addMember(thread.id, userId));
+		return answer200(threadJson(thread));
+	}
+	return refuse(400, TEXT.badRequest);
+}
+
+/** Why a mention of a user in a thread (or of a record) is dropped, or null when it stands. */
+function mentionRefusal(userId, thread) {
+	const user = server.users.find((u) => u.id === userId);
+	if (!user) {
+		return 'ineligible';
+	}
+	if (thread.kind === 'direct') {
+		return 'direct';
+	}
+	if ((thread.kind === 'channel') && !membership(thread.id, userId)) {
+		return 'not_member';
+	}
+	return ((thread.kind === 'record') && !user.readsRecords) ? 'cannot_read' : null;
+}
+
+/**
+ * POST messages: {thread} or {about} (exactly one), text, mentions and link. Answers {message, thread, dropped}.
+ * The first post about a record makes its thread. The author's last read is the message's time; every other member's
+ * counter goes up by one.
+ */
+function postMessage(body) {
+	const hasThread = Boolean(body?.thread);
+	const about = body?.about ? aboutOf(body.about) : null;
+	if (!body || (hasThread === Boolean(body.about)) || (body.about && !about)) {
+		return refuse(400, TEXT.oneTarget);
+	}
+	const messageText = (typeof body.text === 'string') ? body.text : '';
+	if (!messageText.trim()) {
+		return refuse(400, TEXT.messageBlank);
+	}
+	if (messageText.length > MAX_TEXT) {
+		return refuse(400, TEXT.messageTooLong);
+	}
+	let thread;
+	if (hasThread) {
+		thread = readable(body.thread);
+	}
+	else if (server.records.has(recordKeyOf(about))) {
+		const bizKey = server.records.get(recordKeyOf(about));
+		thread = server.threads.find((t) => t.about && (recordKeyOf(t.about) === recordKeyOf(about)))
+			?? newThread({ kind: 'record', about: { module: about.module, document: about.document, bizId: about.bizId, bizKey } });
+	}
+	if (!thread) {
+		return refuse(404, TEXT.noSuchThread);
+	}
+	return answer200(addMessage(thread, ME, messageText, Array.isArray(body.mentions) ? body.mentions : [], body.link ? aboutOf(body.link) : null));
+}
+
+/**
+ * Adds a message by an author to a thread, judging its mentions, and answers {message, thread, dropped}.
+ */
+function addMessage(thread, author, messageText, mentionIds, link) {
+	const dropped = [];
+	const mentions = [];
+	for (const userId of new Set(mentionIds)) {
+		const reason = (mentions.length >= MAX_MENTIONS) ? 'limit' : mentionRefusal(userId, thread);
+		if (reason) {
+			dropped.push({ id: userId, name: nameOf(userId), reason });
+		}
+		else {
+			mentions.push({ id: userId, name: nameOf(userId) });
+		}
+	}
+	const created = second(Date.now());
+	const message = {
+		id: `m${server.nextId++}`, threadId: thread.id, author: { id: author.id, name: author.name }, text: messageText, mentions,
+		about: (link && server.records.has(recordKeyOf(link))) ? { module: link.module, document: link.document, bizId: link.bizId, bizKey: server.records.get(recordKeyOf(link)) } : null,
+		created, edited: null, deleted: false
+	};
+	server.messages.push(message);
+	thread.last = created;
+	if (thread.kind === 'record') {
+		[author.id, ...mentions.map((m) => m.id)].forEach((userId) => addMember(thread.id, userId));
+	}
+	server.members.filter((m) => (m.threadId === thread.id) && (m.userId !== author.id)).forEach((m) => {
+		m.unread++;
+	});
+	const own = membership(thread.id, author.id);
+	if (own) {
+		own.lastRead = created;
+		own.unread = 0;
+	}
+	pushThread(thread.id);
+	return { message: messageJson(message), thread: threadJson(thread), dropped };
+}
+
+/**
+ * The user's own message with the id that they may still change, or the refusal: 404 for none they can read, 403 for
+ * another's, 409 once the window has closed.
+ */
+function changeable(id) {
+	const message = server.messages.find((m) => m.id === id);
+	if (!message || !readable(message.threadId)) {
+		return { refused: refuse(404, TEXT.noSuchMessage) };
+	}
+	if (message.author.id !== ME.id) {
+		return { refused: refuse(403, TEXT.notAuthor) };
+	}
+	if (Date.now() >= (message.created + EDIT_WINDOW)) {
+		return { refused: refuse(409, TEXT.windowClosed) };
+	}
+	return { message };
+}
+
+/** POST messages/{id}/edit {text}: replaces the text. Answers the message. */
+function editMessage(id, body) {
+	const { message, refused } = changeable(id);
+	if (refused) {
+		return refused;
+	}
+	const messageText = (typeof body?.text === 'string') ? body.text : '';
+	if (!messageText.trim()) {
+		return refuse(400, TEXT.messageBlank);
+	}
+	if (messageText.length > MAX_TEXT) {
+		return refuse(400, TEXT.messageTooLong);
+	}
+	message.text = messageText;
+	message.edited = second(Date.now());
+	pushThread(message.threadId);
+	return answer200(messageJson(message));
+}
+
+/** POST messages/{id}/delete: removes the message, and takes it off the counters of those who had not read it. */
+function deleteMessage(id) {
+	const { message, refused } = changeable(id);
+	if (refused) {
+		return refused;
+	}
+	server.messages = server.messages.filter((m) => m.id !== id);
+	server.members.filter((m) => (m.threadId === message.threadId) && (m.userId !== ME.id) && (m.unread > 0) && ((m.lastRead ?? 0) < message.created)).forEach((m) => {
+		m.unread--;
+	});
+	pushThread(message.threadId);
+	return answer200({});
+}
+
+/** The user's membership of a thread they can read, or the refusal (404). */
+function memberOf(id) {
+	const mine = readable(id) ? membership(id) : null;
+	return mine ? { mine } : { refused: refuse(404, TEXT.noSuchThread) };
+}
+
+/** POST threads/{id}/settings {muted?, notifyAll?}: booleans only. */
+function settings(id, body) {
+	const { mine, refused } = memberOf(id);
+	if (refused) {
+		return refused;
+	}
+	const keys = Object.keys(body ?? {});
+	if (!body || !keys.length || keys.some((key) => !['muted', 'notifyAll'].includes(key) || (typeof body[key] !== 'boolean'))) {
+		return refuse(400, TEXT.badRequest);
+	}
+	Object.assign(mine, body);
+	pushThread(id);
+	return answer200({});
+}
+
+/** POST threads/{id}/join: follows a record thread the user can read. */
+function joinThread(id) {
+	const thread = readable(id);
+	if (!thread) {
+		return refuse(404, TEXT.noSuchThread);
+	}
+	if (thread.kind !== 'record') {
+		return refuse(400, TEXT.badRequest);
+	}
+	addMember(id, ME.id);
+	pushThread(id);
+	return answer200({});
+}
+
+/** POST threads/{id}/leave: refused for a channel's owner. */
+function leaveThread(id) {
+	const { refused } = memberOf(id);
+	if (refused) {
+		return refused;
+	}
+	if (server.threads.find((t) => t.id === id).ownerUserId === ME.id) {
+		return refuse(409, TEXT.ownerCannotLeave);
+	}
+	server.members = server.members.filter((m) => !((m.threadId === id) && (m.userId === ME.id)));
+	server.notifications = server.notifications.filter((n) => n.link?.thread !== id);
+	pushThread(id);
+	return answer200({});
+}
+
+/** GET threads/{id}/members: by name. */
+function members(id) {
+	const thread = readable(id);
+	if (!thread) {
+		return refuse(404, TEXT.noSuchThread);
+	}
+	const items = server.members.filter((m) => m.threadId === id)
+		.map((m) => ({ id: m.userId, name: nameOf(m.userId), owner: m.userId === thread.ownerUserId }))
+		.sort((a, b) => a.name.localeCompare(b.name));
+	return answer200({ items });
+}
+
+/** The channel the user owns with the id, or the refusal: 404 for no access, 403 for a member who is not its owner. */
+function owned(id) {
+	const { refused } = memberOf(id);
+	if (refused) {
+		return { refused };
+	}
+	const thread = server.threads.find((t) => t.id === id);
+	return ((thread.kind === 'channel') && (thread.ownerUserId === ME.id)) ? { thread } : { refused: refuse(403, TEXT.notOwner) };
+}
+
+/** POST threads/{id}/members {add, remove}: the owner of a channel only; the owner cannot remove themselves. */
+function changeMembers(id, body) {
+	const { refused } = owned(id);
+	if (refused) {
+		return refused;
+	}
+	const add = Array.isArray(body?.add) ? body.add : [];
+	const remove = Array.isArray(body?.remove) ? body.remove : [];
+	if (!add.every(eligible)) {
+		return refuse(400, TEXT.cannotAdd);
+	}
+	if (remove.includes(ME.id)) {
+		return refuse(409, TEXT.ownerCannotLeave);
+	}
+	const count = new Set([...server.members.filter((m) => m.threadId === id).map((m) => m.userId), ...add].filter((u) => !remove.includes(u))).size;
+	if (count > MAX_CHANNEL_MEMBERS) {
+		return refuse(409, TEXT.channelFull);
+	}
+	add.forEach((userId) => addMember(id, userId));
+	server.members = server.members.filter((m) => !((m.threadId === id) && remove.includes(m.userId)));
+	pushThread(id);
+	return answer200({});
+}
+
+/** POST threads/{id}/owner {user}: hands the channel to another member; the owner only. */
+function handOver(id, body) {
+	const { thread, refused } = owned(id);
+	if (refused) {
+		return refused;
+	}
+	if (!body?.user || !membership(id, body.user)) {
+		return refuse(400, TEXT.cannotAdd);
+	}
+	thread.ownerUserId = body.user;
+	pushThread(id);
+	return answer200({});
+}
+
+/**
+ * GET users?q=&thread= (or &module=&document=&bizId=): the first 8 of the directory by name whose name or user name
+ * holds q, judged against the context: in a channel a non-member cannot be mentioned (not_member), and in a record's
+ * thread, or a record with none, a person who cannot read records (cannot_read).
+ */
+function users(params) {
+	const search = params.get('q')?.trim().toLowerCase();
+	let kind = null;
+	let threadId = null;
+	if (params.get('thread')) {
+		const thread = readable(params.get('thread'));
+		if (!thread) {
+			return refuse(404, TEXT.noSuchThread);
+		}
+		kind = thread.kind;
+		threadId = thread.id;
+	}
+	else if (params.get('module')) {
+		kind = 'record';
+	}
+	const found = search ? server.users.filter((u) => u.name.toLowerCase().includes(search) || u.userName.includes(search)) : [];
+	const items = found.toSorted((a, b) => a.name.localeCompare(b.name)).slice(0, DIRECTORY_SIZE).map((u) => {
+		let reason = null;
+		if ((kind === 'channel') && !membership(threadId, u.id)) {
+			reason = 'not_member';
+		}
+		else if ((kind === 'record') && !u.readsRecords) {
+			reason = 'cannot_read';
+		}
+		return { id: u.id, name: u.name, canMention: reason === null, reason };
+	});
+	return answer200({ items });
+}
+
+/** POST preferences {digest}: a boolean. */
+function setPreferences(body) {
+	if (typeof body?.digest !== 'boolean') {
+		return refuse(400, TEXT.badRequest);
+	}
+	server.digest = body.digest;
+	return answer200({ digest: server.digest });
+}
+
+/** The messages calls, as [method, path pattern, handler(match, params, body text)]. */
+const MESSAGE_ROUTES = [
+	['GET', /^threads$/, (match, params) => threads(params)],
+	['GET', /^threads\/record$/, (match, params) => recordThread(params)],
+	['POST', /^threads$/, (match, params, body) => createThread(parse(body))],
+	['GET', /^threads\/([^/]+)$/, (match) => {
+		const thread = readable(decodeURIComponent(match[1]));
+		return thread ? answer200(threadJson(thread)) : refuse(404, TEXT.noSuchThread);
+	}],
+	['GET', /^threads\/([^/]+)\/messages$/, (match, params) => threadMessages(decodeURIComponent(match[1]), params)],
+	['POST', /^threads\/([^/]+)\/read$/, (match) => readThread(decodeURIComponent(match[1]))],
+	['POST', /^threads\/([^/]+)\/settings$/, (match, params, body) => settings(decodeURIComponent(match[1]), parse(body))],
+	['POST', /^threads\/([^/]+)\/join$/, (match) => joinThread(decodeURIComponent(match[1]))],
+	['POST', /^threads\/([^/]+)\/leave$/, (match) => leaveThread(decodeURIComponent(match[1]))],
+	['GET', /^threads\/([^/]+)\/members$/, (match) => members(decodeURIComponent(match[1]))],
+	['POST', /^threads\/([^/]+)\/members$/, (match, params, body) => changeMembers(decodeURIComponent(match[1]), parse(body))],
+	['POST', /^threads\/([^/]+)\/owner$/, (match, params, body) => handOver(decodeURIComponent(match[1]), parse(body))],
+	['POST', /^messages$/, (match, params, body) => postMessage(parse(body))],
+	['POST', /^messages\/([^/]+)\/edit$/, (match, params, body) => editMessage(decodeURIComponent(match[1]), parse(body))],
+	['POST', /^messages\/([^/]+)\/delete$/, (match) => deleteMessage(decodeURIComponent(match[1]))],
+	['GET', /^users$/, (match, params) => users(params)],
+	['GET', /^preferences$/, () => answer200({ digest: server.digest })],
+	['POST', /^preferences$/, (match, params, body) => setPreferences(parse(body))]
+];
+ROUTES.push(...MESSAGE_ROUTES);
+
+/** The renderer's fixtures (plan_c2 step 12): each must show as text, with only the subset's emphasis, code and links. */
+const FIXTURES = [
+	'**Bold**, *italic*, _also italic_, and **bold with *italic* inside**; snake_case_names stay as they are.',
+	'<script>alert("not run")</script> and a bare <b>tag</b> show as typed.',
+	'Links: [the docs](https://skyve.org), https://example.com/a?b=c, and [the timesheet](?a=e&m=time&d=Timesheet&i=ts1).',
+	'Refused: [click me](javascript:alert(1)), [data](data:text/html,<b>x</b>) and [vbscript](vbscript:msgbox) stay as text.',
+	'A list:\n- one with `code`\n- two with **bold**\n\n1. first\n2. second',
+	'&lt;b&gt; and &amp; show as typed, not as markup.'
+];
+
+/**
+ * Seeds the directory and the threads: a direct thread with two unread, a channel the user owns holding the
+ * renderer's fixtures and an editable message of theirs, the dev page's record thread, a deleted record's thread, a
+ * long channel over three days (for paging, with ties across a page's end), a muted channel, an empty channel, and
+ * enough other channels to page the list.
+ */
+function seedMessages() {
+	const people = [['u2', 'Priya Shah', true], ['u3', 'Tom Chen', true], ['u4', 'Ana Silva', true], ['u5', 'Lee Wong', true],
+		['u6', 'Sam Taylor', false], ['u7', 'Grace Hopper', true], ['u8', 'Alan Turing', true], ['u9', 'Ada Byron', true],
+		['u10', 'Linus Park', true], ['u11', 'Maria Gomez', true]];
+	server.users = people.map(([id, name, readsRecords]) => ({ id, name, userName: name.toLowerCase().replace(' ', '.'), readsRecords }));
+	// one clock for the whole seed, so that messages seeded at one time share it to the second
+	const base = Date.now();
+	const at = (minutesAgo) => second(base - (minutesAgo * MINUTE));
+	const say = (thread, author, minutesAgo, messageText, extra = {}) => {
+		const created = at(minutesAgo);
+		server.messages.push({ id: `m${server.nextId++}`, threadId: thread.id, author: { id: author, name: nameOf(author) }, text: messageText,
+			mentions: [], about: null, created, edited: null, deleted: false, ...extra });
+		thread.last = Math.max(thread.last, created);
+	};
+	const thread = (fields, memberIds, readMinutesAgo = 0) => {
+		const made = newThread({ created: at(10000), last: at(10000), ...fields });
+		memberIds.forEach((userId) => server.members.push({ threadId: made.id, userId, lastRead: at(readMinutesAgo), unread: 0, muted: false, notifyAll: false }));
+		return made;
+	};
+	const unread = (made, count) => {
+		membership(made.id).unread = count;
+	};
+
+	const direct = thread({ kind: 'direct' }, [ME.id, 'u2'], 30);
+	say(direct, 'u2', 50, 'Morning! Did the timesheets go through?');
+	say(direct, ME.id, 45, 'Yes, all but one.');
+	say(direct, 'u2', 20, 'Thanks. Which one is missing?');
+	say(direct, 'u2', 19, 'Never mind, found it.');
+	unread(direct, 2);
+
+	const channel = thread({ kind: 'channel', title: 'Release planning', ownerUserId: ME.id }, [ME.id, 'u2', 'u3'], 8);
+	FIXTURES.forEach((fixture, i) => say(channel, (i % 2) ? 'u3' : 'u2', 60 - (i * 2), fixture));
+	say(channel, ME.id, 20, 'Shall we ship on Friday?', { edited: at(19) });
+	say(channel, 'u2', 6, 'Friday works for me. @Mike Sands can you check the notes?', { mentions: [{ id: ME.id, name: ME.name }] });
+	say(channel, ME.id, 3, 'I will look this afternoon.');
+	say(channel, 'u3', 2, 'This one was deleted.', { deleted: true });
+	unread(channel, 1);
+
+	const record = thread({ kind: 'record', about: { module: 'time', document: 'Timesheet', bizId: 'ts1', bizKey: 'Week ending 22 Nov' } }, [ME.id, 'u3'], 120);
+	say(record, 'u3', 200, 'The Tuesday hours look high.');
+	say(record, ME.id, 190, 'Overtime for the release; approved.');
+
+	const gone = thread({ kind: 'record', about: { module: 'time', document: 'Timesheet', bizId: 'ts0', bizKey: 'Week ending 15 Nov' } }, [ME.id], 4000);
+	say(gone, ME.id, 4100, 'Archived after the audit.');
+
+	const long = thread({ kind: 'channel', title: 'Long thread', ownerUserId: 'u3' }, [ME.id, 'u3', 'u4'], 2000);
+	for (let i = 0; i < 75; i++) {
+		// three days back, and five messages at one second across the first page's end (the 29th to the 33rd newest)
+		const minutesAgo = ((i >= 28) && (i <= 32)) ? 28 * 40 : (i * 40) + 5;
+		say(long, ['u3', 'u4', ME.id][i % 3], minutesAgo, `Message ${75 - i} of the long thread`);
+	}
+	unread(long, 4);
+
+	const muted = thread({ kind: 'channel', title: 'Muted channel', ownerUserId: 'u4' }, [ME.id, 'u4'], 300);
+	say(muted, 'u4', 100, 'Lunch orders, anyone?');
+	unread(muted, 3);
+	membership(muted.id).muted = true;
+
+	thread({ kind: 'channel', title: 'Empty channel', ownerUserId: ME.id }, [ME.id, 'u5']);
+
+	for (let i = 1; i <= 16; i++) {
+		const team = thread({ kind: 'channel', title: `Team ${i}`, ownerUserId: 'u5' }, [ME.id, 'u5'], 9000);
+		say(team, 'u5', 6000 + (i * 60), `Weekly notes for team ${i}`);
+	}
+}
+
+/** A user of the directory, by id. */
+function user(id) {
+	return server.users.find((u) => u.id === id);
+}
+
+/** The last message a user wrote in a thread. */
+function lastBy(threadId, userId) {
+	return server.messages.filter((m) => (m.threadId === threadId) && (m.author.id === userId)).sort((a, b) => a.created - b.created).at(-1);
+}
+
 /**
  * Refuses a call as the server does before routing it: any method but GET or POST (405), and a POST whose content
  * type is not JSON (415) or whose body is too large (413). Null when the call goes on.
@@ -576,6 +1286,7 @@ window.fetch = async (input, init = {}) => {
 };
 
 seed();
+seedMessages();
 
 window.cockpitStandIn = {
 	/** Lets held GETs (?hold) be answered. */
@@ -597,5 +1308,34 @@ window.cockpitStandIn = {
 		return n;
 	},
 	/** Marks everything read, as another tab of the same user would. */
-	readElsewhere: readAll
+	readElsewhere: readAll,
+	/** Priya Shah posts text in a thread (by id), as another user would, and the thread is pushed. Answers the message. */
+	say(threadId, messageText) {
+		return addMessage(server.threads.find((t) => t.id === threadId), user('u2'), messageText, [], null).message;
+	},
+	/** Priya Shah edits her last message in a thread, and the thread is pushed. */
+	editLast(threadId, messageText) {
+		const message = lastBy(threadId, 'u2');
+		Object.assign(message, { text: messageText, edited: second(Date.now()) });
+		pushThread(threadId);
+	},
+	/** Priya Shah deletes her last message in a thread (inside its window), and the thread is pushed. */
+	deleteLast(threadId) {
+		const message = lastBy(threadId, 'u2');
+		server.messages = server.messages.filter((m) => m !== message);
+		pushThread(threadId);
+	},
+	/**
+	 * Adds an unread message or mention notification (kind) for a thread, from Priya Shah, as posting does for the
+	 * people it notifies, and pushes activity. Counted in messages, not activity.
+	 */
+	notifyMessage(threadId, kind = 'mention') {
+		const thread = server.threads.find((t) => t.id === threadId);
+		const n = notification(0, 0, false);
+		Object.assign(n, { kind, title: threadJson(thread).name, text: server.messages.findLast((m) => m.threadId === threadId)?.text?.slice(0, 300) ?? null,
+			link: { thread: threadId }, from: { id: 'u2', name: 'Priya Shah' } });
+		server.notifications.push(n);
+		push();
+		return n;
+	}
 };
