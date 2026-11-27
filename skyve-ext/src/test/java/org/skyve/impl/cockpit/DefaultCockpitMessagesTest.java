@@ -63,25 +63,13 @@ class DefaultCockpitMessagesTest {
 	}
 
 	@Test
-	void auditGivesTheAuditStubForItsAuditorAndEveryReadThrows() {
+	void auditGivesTheAuditServiceForItsAuditorWithTheDefaultStore() {
 		User auditor = mock(User.class);
-		MessageAuditService.Criteria criteria = new MessageAuditService.Criteria("u1", "u2", ID, null, new Timestamp(), "invoice");
 
 		MessageAuditService audit = new DefaultCockpit().messages().audit(auditor);
 
 		MessageAuditServiceImpl impl = assertInstanceOf(MessageAuditServiceImpl.class, audit);
 		assertSame(auditor, impl.auditor);
 		assertInstanceOf(DefaultMessageStore.class, impl.store, "it reads through the default store");
-		assertThrows(UnsupportedOperationException.class, () -> audit.search(criteria, null, null, 30));
-		assertThrows(UnsupportedOperationException.class, () -> audit.openThread(ID, null, null, 30));
-	}
-
-	@Test
-	void everyReadOfTheStoreStubThrows() {
-		MessageStore store = new DefaultMessageStore();
-		MessageAuditService.Criteria criteria = new MessageAuditService.Criteria(null, null, ID, null, null, null);
-
-		assertThrows(UnsupportedOperationException.class, () -> store.page("demo", ID, null, null, 31));
-		assertThrows(UnsupportedOperationException.class, () -> store.search("demo", criteria, null, null, 31));
 	}
 }
