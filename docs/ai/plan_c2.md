@@ -1532,7 +1532,7 @@ recommendation, and this plan is written on the recommendation.
    (c) (a) plus one public `post(...)` builder on `Cockpit` for applications that want to write to a thread.
    **Recommend (a)**, keeping decision 67's split; (c) when an application asks for it.
 
-10. **Which count do message and mention notifications belong to? Needs Mike's confirmation.** A message that notifies
+10. **Settled (Mike, 28 November 2026): (a), counted once, in `messages`.** Originally: **Which count do message and mention notifications belong to?** A message that notifies
     is a `Notification` row, which C1 counts in `activity`, and a rise in the thread's unread counter, which is
     counted in `messages`. The panel's badge adds the two, so one direct message shows 2, and "Mark all read" in the
     Activity tab clears the notification but leaves the thread's counter, so the Activity tab, the Messages tab and the
@@ -1541,3 +1541,16 @@ recommendation, and this plan is written on the recommendation.
     them in `activity` and have the badge take the larger of `activity` and `messages` in place of their sum, which
     undercounts when reminders and messages are both unread. **Recommend (a)**. This plan is written on it, and C1's
     `counts` tests (`DefaultCockpitH2Test`, `CockpitServletH2Test`) change with it.
+
+11. **Settled (Mike, 28 November 2026), from the C2 streams and gate:**
+    - **H2 index names:** `DialectOptions.H2` and `H2_NO_INDEXES` set `dataStoreIndexNamesInGlobalNamespace` to true
+      (H2 keeps index names per schema), the domain is regenerated, and the three indexes left off by S9
+      (`Message.createdTime`, `MessageThread.ownerUserId`, `MessageThreadMember.threadId`) are restored. Existing H2
+      databases get the new index names on their next DDL update; noted in `docs/skyve-12-changes.md`.
+    - **The auditor's text:** shown exactly as typed. The audit grid's message text, and the audit log's `criteria`,
+      use `sanitise="none"` with escaping kept, inert in SmartClient, PrimeFaces and Vue.
+    - **Audit policy:** a SecurityAdministrator can grant `MessageAuditor`, and administrators can read the audit log
+      including its search text; both stay, documented in the C2 entry of `docs/skyve-12-changes.md`.
+    - **SAIL:** the Messages suite keeps separate PrimeFaces and SmartClient members.
+    - **`commit` swallowing a `RollbackException`:** Mike takes it on skyve12; out of the cockpit work.
+
