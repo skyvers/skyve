@@ -1,0 +1,249 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!--
+	Messages suite (messages.suite.xml), PrimeFaces: live push (the plan's member 4), seen with one person in two tabs of
+	one browser (util.sail.call.SwitchTab), so no second browser is needed. Ben sends Ada a direct message; Ada, signed in
+	with two tabs, reads it in the first and the second tab's badge and list follow; then she posts in the first tab and
+	the conversation open in the second shows it, with no page load in either.
+	The executor's contexts stay with the first tab, so the second is worked with script steps and calls only, and each
+	interaction comes back to the first tab before it ends. Waiting is the only way to see a push in a browser: each wait
+	in the second tab is for what a push makes the panel fetch (the counts, the list or the conversation's messages), and
+	says so. Ada's conversations are marked read first, so the counts below are this run's.
+-->
+<automation uxui="tablet" userAgentType="tablet" testStrategy="Assert"
+			xsi:schemaLocation="http://www.skyve.org/xml/sail ../../../../../main/java/schemas/sail.xsd"
+			xmlns="http://www.skyve.org/xml/sail"
+			xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<description>In PrimeFaces (the editorial template), Ben sends Ada a direct message. Ada signs in with two tabs open: when she reads the message in the first tab, the second tab's badge and conversation list catch up without a reload, and when she posts in the first tab, the conversation open in the second tab shows her message without a reload.</description>
+	<interaction name="Ada starts with nothing unread">
+		<description>Signs in as Ada and marks her conversations read, so that the counts she sees later are this run's.</description>
+		<method>
+			<login user="sailada" password="SailMessages1" />
+			<testSuccess />
+			<comment>Every conversation with something unread is marked read, as opening it would</comment>
+			<executeAsync><![CDATA[
+				const counts = await fetch('cockpit/counts');
+				if (! counts.ok) throw new Error(`GET cockpit/counts answered ${counts.status}`);
+				const token = counts.headers.get('X-CSRF-TOKEN');
+				const threads = await fetch('cockpit/threads?limit=100');
+				if (! threads.ok) throw new Error(`GET cockpit/threads answered ${threads.status}`);
+				for (const thread of (await threads.json()).items.filter((t) => t.unread > 0)) {
+					const read = await fetch(`cockpit/threads/${thread.id}/read`, {method: 'POST', headers: {'Content-Type': 'application/json', 'X-CSRF-TOKEN': token}, body: '{}'});
+					if (! read.ok) throw new Error(`POST cockpit/threads/${thread.id}/read answered ${read.status}`);
+				}
+			]]></executeAsync>
+			<logout />
+		</method>
+	</interaction>
+	<interaction name="Ben sends Ada a direct message">
+		<description>Signs in as Ben, starts (or finds) his direct conversation with Ada from New, and sends her a message.</description>
+		<method>
+			<login user="sailben" password="SailMessages1" />
+			<testSuccess />
+			<navigateMenu module="admin" item="Password" />
+			<comment>The cockpit module loads after the page, and fetches the counts when it mounts</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return (! ('queue' in SKYVE.cockpit)) && [...document.querySelectorAll('#cockpitButton')].some((b) => (b.offsetParent !== null) && /^Cockpit(, \d+ unread)?$/.test(b.getAttribute('aria-label')));
+			]]></waitFor>
+			<execute><![CDATA[
+				const button = [...document.querySelectorAll('#cockpitButton')].find((b) => b.offsetParent !== null);
+				if (button.getAttribute('aria-pressed') !== 'true') {
+					button.click();
+				}
+			]]></execute>
+			<comment>The panel renders</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return document.getElementById('skyve-cockpit-tab-messages') !== null;
+			]]></waitFor>
+			<execute><![CDATA[
+				document.getElementById('skyve-cockpit-tab-messages').click();
+			]]></execute>
+			<comment>The Messages tab fetches the conversations</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return document.querySelector('#skyve-cockpit section[aria-labelledby="skyve-cockpit-threads"] :is(ul, p.skyve-cockpit-empty)') !== null;
+			]]></waitFor>
+			<execute><![CDATA[
+				document.getElementById('skyve-cockpit-new-thread').click();
+			]]></execute>
+			<call className="sail.cockpit.TypeText">
+				<parameter name="selector" value="#skyve-cockpit .skyve-cockpit-editor .skyve-cockpit-people input" />
+				<parameter name="text" value="Ada" />
+			</call>
+			<comment>The directory answers the search</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return [...document.querySelectorAll('#skyve-cockpit .skyve-cockpit-people-found button')].some((b) => b.textContent.trim() === 'Ada Sail');
+			]]></waitFor>
+			<execute><![CDATA[
+				[...document.querySelectorAll('#skyve-cockpit .skyve-cockpit-people-found button')].find((b) => b.textContent.trim() === 'Ada Sail').click();
+			]]></execute>
+			<comment>The server makes (or finds) the direct conversation, and the panel opens it and fetches its messages</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return (document.querySelector('#skyve-cockpit .skyve-cockpit-thread-name')?.textContent.trim() === 'Ada Sail') &&
+						(document.querySelector('#skyve-cockpit .skyve-cockpit-log') !== null) &&
+						(document.querySelector('#skyve-cockpit .skyve-cockpit-log > output') === null);
+			]]></waitFor>
+			<call className="sail.cockpit.TypeText">
+				<parameter name="selector" value="#skyve-cockpit .skyve-cockpit-composer textarea" />
+				<parameter name="text" value="Ping from Ben {run}" />
+			</call>
+			<call className="util.sail.call.PressKey">
+				<parameter name="key" value="ENTER" />
+			</call>
+			<comment>The server answers the post</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return [...document.querySelectorAll('#skyve-cockpit article.skyve-cockpit-message')].some((a) => a.textContent.includes(`Ping from Ben ${sail.run}`)) &&
+						(document.querySelector('#skyve-cockpit .skyve-cockpit-composer textarea').value === '');
+			]]></waitFor>
+			<execute><![CDATA[
+				SKYVE.cockpit.close();
+			]]></execute>
+			<logout />
+		</method>
+	</interaction>
+	<interaction name="Ada opens a second tab">
+		<description>Signs in as Ada, whose badge counts Ben's message, opens a second tab on the same page, and shows the Messages tab there, where Ben's conversation is unread. Comes back to the first tab.</description>
+		<method>
+			<login user="sailada" password="SailMessages1" />
+			<testSuccess />
+			<navigateMenu module="admin" item="Password" />
+			<comment>The cockpit module loads after the page, and fetches the counts when it mounts</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return (! ('queue' in SKYVE.cockpit)) && [...document.querySelectorAll('#cockpitButton')].some((b) => (b.offsetParent !== null) && (b.getAttribute('aria-label') === 'Cockpit, 1 unread'));
+			]]></waitFor>
+			<comment>A mark that a page load would clear</comment>
+			<execute><![CDATA[
+				window.sailFirstTab = true;
+				const button = [...document.querySelectorAll('#cockpitButton')].find((b) => b.offsetParent !== null);
+				if (button.getAttribute('aria-pressed') === 'true') {
+					SKYVE.cockpit.close();
+				}
+			]]></execute>
+			<call className="util.sail.call.SwitchTab">
+				<parameter name="action" value="open" />
+				<parameter name="url" value="?a=e&amp;m=admin&amp;d=ChangePassword" />
+			</call>
+			<comment>The second tab loads the page; its cockpit module loads after it, and fetches the counts when it mounts</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return (document.readyState === 'complete') && (window.SKYVE?.cockpit !== undefined) && (! ('queue' in SKYVE.cockpit)) &&
+						[...document.querySelectorAll('#cockpitButton')].some((b) => (b.offsetParent !== null) && (b.getAttribute('aria-label') === 'Cockpit, 1 unread'));
+			]]></waitFor>
+			<execute><![CDATA[
+				window.sailSecondTab = true;
+				SKYVE.cockpit.open();
+			]]></execute>
+			<comment>The panel renders</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return document.getElementById('skyve-cockpit-tab-messages') !== null;
+			]]></waitFor>
+			<execute><![CDATA[
+				document.getElementById('skyve-cockpit-tab-messages').click();
+			]]></execute>
+			<comment>The Messages tab fetches the conversations</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return [...document.querySelectorAll('#skyve-cockpit li.skyve-cockpit-row')].some((li) => li.querySelector('.skyve-cockpit-row-title')?.textContent.trim() === 'Ben Sail');
+			]]></waitFor>
+			<testScript message="In the second tab, Ben's conversation is unread"><![CDATA[
+				const row = [...document.querySelectorAll('#skyve-cockpit li.skyve-cockpit-row')].find((li) => li.querySelector('.skyve-cockpit-row-title')?.textContent.trim() === 'Ben Sail');
+				return row.classList.contains('skyve-cockpit-unread') && (window.sailFirstTab === undefined);
+			]]></testScript>
+			<call className="util.sail.call.SwitchTab">
+				<parameter name="action" value="switch" />
+				<parameter name="index" value="0" />
+			</call>
+			<testScript message="Back in the first tab"><![CDATA[
+				return (window.sailFirstTab === true) && (window.sailSecondTab === undefined);
+			]]></testScript>
+		</method>
+	</interaction>
+	<interaction name="Reading in one tab clears the other's badge">
+		<description>Opens Ben's conversation in the first tab, which marks it read, and checks that the second tab's badge clears and its list shows the conversation read, without a reload. Comes back to the first tab.</description>
+		<method>
+			<execute><![CDATA[
+				SKYVE.cockpit.open();
+			]]></execute>
+			<comment>The panel renders</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return document.getElementById('skyve-cockpit-tab-messages') !== null;
+			]]></waitFor>
+			<execute><![CDATA[
+				document.getElementById('skyve-cockpit-tab-messages').click();
+			]]></execute>
+			<comment>The Messages tab fetches the conversations</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return [...document.querySelectorAll('#skyve-cockpit [data-skyve-cockpit-thread] .skyve-cockpit-row-title')].some((t) => t.textContent.trim() === 'Ben Sail');
+			]]></waitFor>
+			<execute><![CDATA[
+				[...document.querySelectorAll('#skyve-cockpit [data-skyve-cockpit-thread]')].find((b) => b.querySelector('.skyve-cockpit-row-title')?.textContent.trim() === 'Ben Sail').click();
+			]]></execute>
+			<comment>The panel fetches the conversation's messages, then marks it read and fetches the counts</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return [...document.querySelectorAll('#skyve-cockpit article.skyve-cockpit-message')].some((a) => a.textContent.includes(`Ping from Ben ${sail.run}`)) &&
+						[...document.querySelectorAll('#cockpitButton')].some((b) => (b.offsetParent !== null) && (b.getAttribute('aria-label') === 'Cockpit'));
+			]]></waitFor>
+			<call className="util.sail.call.SwitchTab">
+				<parameter name="action" value="switch" />
+				<parameter name="index" value="1" />
+			</call>
+			<comment>The read is pushed to Ada's other tabs: this one fetches the counts and the conversations again (a push is only seen by waiting for what it makes the page fetch)</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				const row = [...document.querySelectorAll('#skyve-cockpit li.skyve-cockpit-row')].find((li) => li.querySelector('.skyve-cockpit-row-title')?.textContent.trim() === 'Ben Sail');
+				return [...document.querySelectorAll('#cockpitButton')].some((b) => (b.offsetParent !== null) && (b.getAttribute('aria-label') === 'Cockpit')) &&
+						(row !== undefined) && (! row.classList.contains('skyve-cockpit-unread'));
+			]]></waitFor>
+			<testScript message="The second tab caught up without a reload"><![CDATA[
+				return window.sailSecondTab === true;
+			]]></testScript>
+			<execute><![CDATA[
+				[...document.querySelectorAll('#skyve-cockpit [data-skyve-cockpit-thread]')].find((b) => b.querySelector('.skyve-cockpit-row-title')?.textContent.trim() === 'Ben Sail').click();
+			]]></execute>
+			<comment>The second tab fetches the conversation's messages</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return [...document.querySelectorAll('#skyve-cockpit article.skyve-cockpit-message')].some((a) => a.textContent.includes(`Ping from Ben ${sail.run}`));
+			]]></waitFor>
+			<call className="util.sail.call.SwitchTab">
+				<parameter name="action" value="switch" />
+				<parameter name="index" value="0" />
+			</call>
+		</method>
+	</interaction>
+	<interaction name="A post in one tab shows in the other">
+		<description>Posts in the first tab and checks the second tab, with the same conversation open, shows the message without a reload; then closes the second tab.</description>
+		<method>
+			<call className="sail.cockpit.TypeText">
+				<parameter name="selector" value="#skyve-cockpit .skyve-cockpit-composer textarea" />
+				<parameter name="text" value="Live from the first tab {run}" />
+			</call>
+			<call className="util.sail.call.PressKey">
+				<parameter name="key" value="ENTER" />
+			</call>
+			<comment>The server answers the post</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return [...document.querySelectorAll('#skyve-cockpit article.skyve-cockpit-message')].some((a) => a.textContent.includes(`Live from the first tab ${sail.run}`)) &&
+						(document.querySelector('#skyve-cockpit .skyve-cockpit-composer textarea').value === '');
+			]]></waitFor>
+			<call className="util.sail.call.SwitchTab">
+				<parameter name="action" value="switch" />
+				<parameter name="index" value="1" />
+			</call>
+			<comment>The post is pushed to every member, the author's other tabs included: this tab fetches the open conversation's newest messages and merges them (a push is only seen by waiting for what it makes the page fetch)</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return [...document.querySelectorAll('#skyve-cockpit article.skyve-cockpit-message')].some((a) => a.textContent.includes(`Live from the first tab ${sail.run}`));
+			]]></waitFor>
+			<testScript message="The second tab shows the message once, after Ben's, without a reload"><![CDATA[
+				const texts = [...document.querySelectorAll('#skyve-cockpit article.skyve-cockpit-message')].map((a) => a.textContent);
+				const live = texts.filter((t) => t.includes(`Live from the first tab ${sail.run}`));
+				return (window.sailSecondTab === true) && (live.length === 1) &&
+						(texts.findIndex((t) => t.includes(`Ping from Ben ${sail.run}`)) < texts.indexOf(live[0]));
+			]]></testScript>
+			<call className="util.sail.call.SwitchTab">
+				<parameter name="action" value="close" />
+			</call>
+			<testScript message="Back in the first tab, which was not reloaded either"><![CDATA[
+				return window.sailFirstTab === true;
+			]]></testScript>
+			<execute><![CDATA[
+				SKYVE.cockpit.close();
+			]]></execute>
+			<logout />
+		</method>
+	</interaction>
+</automation>

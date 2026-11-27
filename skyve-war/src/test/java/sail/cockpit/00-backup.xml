@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!--
+	Messages suite (messages.suite.xml), set-up after 00-precondition.xml: back up the data before the suite changes it.
+	99-restore.xml restores the first backup listed, the newest, which is this one, and deletes it, so that the suite
+	leaves the server as it found it (less the completed jobs list, see below) and can be run again.
+-->
+<automation uxui="tablet" userAgentType="tablet" testStrategy="Assert"
+			xsi:schemaLocation="http://www.skyve.org/xml/sail ../../../../main/java/schemas/sail.xsd"
+			xmlns="http://www.skyve.org/xml/sail"
+			xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<description>Signs in as admin in PrimeFaces (the editorial template), clears the completed jobs list and backs up the data, checking the backup appears in the list.</description>
+	<before>
+		<login user="admin" password="admin" />
+		<testSuccess />
+	</before>
+	<interaction name="Clear the completed jobs list">
+		<description>Deletes the completed jobs so that the backup's and the restore's rows can be told from earlier ones, and checks the list is empty.</description>
+		<method>
+			<comment>The suite waits for its jobs (the backup and the restore) by their rows in the completed jobs list. A restore leaves a RestoreJob row in the data it restores, so without this the restore's own row could not be told from an earlier one. The list is job history only.</comment>
+			<navigateMenu module="admin" item="Jobs" />
+			<action name="DeleteCompletedJobs" />
+			<action name="Refresh" />
+			<testGridRows module="admin" query="qCompletedJobs" maxRows="0" timeoutMillis="10000" />
+		</method>
+	</interaction>
+	<interaction name="Back up the data before the suite">
+		<description>Opens Data Maintenance, starts a full backup without redaction, waits for the Backup job to complete in the Jobs list, and checks the backup is listed.</description>
+		<method>
+			<navigateEdit module="admin" document="DataMaintenance" />
+			<tabSelect path="Backup/Restore" />
+			<dataEnter binding="includeContent" value="true" />
+			<dataEnter binding="includeAuditLog" value="true" />
+			<comment>No redaction, so a restore keeps admin's password</comment>
+			<dataEnter binding="dataSensitivity" value="1" />
+			<testValue binding="dataSensitivity" value="none" />
+			<action name="Backup" />
+			<testMessage contains="Backup Job has been started" type="info" />
+			<comment>The backup is a job: wait for it to finish</comment>
+			<navigateMenu module="admin" item="Jobs" />
+			<testGridRows module="admin" query="qCompletedJobs" rowContaining="Backup" minRows="1" timeoutMillis="60000" />
+			<navigateMenu module="admin" item="DevOps/Data Maintenance" />
+			<tabSelect path="Backup/Restore" />
+			<action name="RefreshBackupList" />
+			<testGridRows module="admin" query="BackupsModel" minRows="1" timeoutMillis="60000" />
+		</method>
+	</interaction>
+	<after>
+		<logout />
+	</after>
+</automation>

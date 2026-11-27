@@ -1,0 +1,133 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!--
+	Messages suite (messages.suite.xml), PrimeFaces: a message auditor (the plan's member 7). Ada sends Ben a direct
+	message holding an image tag with an onerror handler; Dev, a message auditor, finds it with Message Audit's search,
+	where the tag is inert, opens its conversation, and the Message Audit Log lists both of his reads.
+	PrimeFaces renders both of Message Audit's grids on each request, so its log can hold more rows than reads made: the
+	log is checked for the reads, never for a count (decisions-c2-admin.md).
+	Each wait is for something asynchronous the step names: the cockpit module loading, or the server's answer to a
+	fetch or a post.
+-->
+<automation uxui="tablet" userAgentType="tablet" testStrategy="Assert"
+			xsi:schemaLocation="http://www.skyve.org/xml/sail ../../../../../main/java/schemas/sail.xsd"
+			xmlns="http://www.skyve.org/xml/sail"
+			xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<description>In PrimeFaces (the editorial template), Ada sends Ben a direct message holding an image tag with a script in its onerror handler. Dev, a message auditor, searches for it in Message Audit and finds it, with the tag shown inert, opens the conversation it is in, and then finds both reads, with what he searched for, in the Message Audit Log.</description>
+	<interaction name="Ada sends Ben something to audit">
+		<description>Signs in as Ada, opens her direct conversation with Ben from New, posts a message, and keeps the conversation's id.</description>
+		<method>
+			<login user="sailada" password="SailMessages1" />
+			<testSuccess />
+			<navigateMenu module="admin" item="Password" />
+			<comment>The cockpit module loads after the page, and fetches the counts when it mounts</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return (! ('queue' in SKYVE.cockpit)) && [...document.querySelectorAll('#cockpitButton')].some((b) => (b.offsetParent !== null) && /^Cockpit(, \d+ unread)?$/.test(b.getAttribute('aria-label')));
+			]]></waitFor>
+			<execute><![CDATA[
+				SKYVE.cockpit.open();
+			]]></execute>
+			<comment>The panel renders</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return document.getElementById('skyve-cockpit-tab-messages') !== null;
+			]]></waitFor>
+			<execute><![CDATA[
+				document.getElementById('skyve-cockpit-tab-messages').click();
+			]]></execute>
+			<comment>The Messages tab fetches the conversations</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return document.querySelector('#skyve-cockpit section[aria-labelledby="skyve-cockpit-threads"] :is(ul, p.skyve-cockpit-empty)') !== null;
+			]]></waitFor>
+			<execute><![CDATA[
+				document.getElementById('skyve-cockpit-new-thread').click();
+			]]></execute>
+			<call className="sail.cockpit.TypeText">
+				<parameter name="selector" value="#skyve-cockpit .skyve-cockpit-editor .skyve-cockpit-people input" />
+				<parameter name="text" value="Ben" />
+			</call>
+			<comment>The directory answers the search</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return [...document.querySelectorAll('#skyve-cockpit .skyve-cockpit-people-found button')].some((b) => b.textContent.trim() === 'Ben Sail');
+			]]></waitFor>
+			<execute><![CDATA[
+				[...document.querySelectorAll('#skyve-cockpit .skyve-cockpit-people-found button')].find((b) => b.textContent.trim() === 'Ben Sail').click();
+			]]></execute>
+			<comment>The server makes (or finds) the direct conversation, and the panel opens it and fetches its messages</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return (document.querySelector('#skyve-cockpit .skyve-cockpit-thread-name')?.textContent.trim() === 'Ben Sail') &&
+						(document.querySelector('#skyve-cockpit .skyve-cockpit-log') !== null) &&
+						(document.querySelector('#skyve-cockpit .skyve-cockpit-log > output') === null);
+			]]></waitFor>
+			<call className="sail.cockpit.TypeText">
+				<parameter name="selector" value="#skyve-cockpit .skyve-cockpit-composer textarea" />
+				<parameter name="text" value="Audit me {run} &lt;img src=x onerror=&quot;window.sailInjected=true&quot;&gt;" />
+			</call>
+			<call className="util.sail.call.PressKey">
+				<parameter name="key" value="ENTER" />
+			</call>
+			<comment>The server answers the post</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return [...document.querySelectorAll('#skyve-cockpit article.skyve-cockpit-message')].some((a) => a.textContent.includes(`Audit me ${sail.run}`)) &&
+						(document.querySelector('#skyve-cockpit .skyve-cockpit-composer textarea').value === '');
+			]]></waitFor>
+			<comment>The conversation's id, from the conversations the server lists for Ada (a direct one is found by the other person's name)</comment>
+			<executeAsync variable="thread"><![CDATA[
+				const answer = await fetch(`cockpit/threads?q=${encodeURIComponent('Ben Sail')}`);
+				if (! answer.ok) throw new Error(`GET cockpit/threads answered ${answer.status}`);
+				const found = (await answer.json()).items.filter((t) => t.kind === 'direct');
+				if (found.length !== 1) throw new Error(`${found.length} direct conversations with Ben`);
+				return found[0].id;
+			]]></executeAsync>
+			<execute><![CDATA[
+				SKYVE.cockpit.close();
+			]]></execute>
+			<logout />
+		</method>
+	</interaction>
+	<interaction name="Dev searches the messages">
+		<description>Signs in as Dev, a message auditor, opens Message Audit and searches for the text of Ada's message, and checks it is found once, by Ada, with its image tag inert.</description>
+		<method>
+			<login user="saildev" password="SailMessages1" />
+			<testSuccess />
+			<testMenu module="admin" item="Messages/Message Audit" />
+			<navigateMenu module="admin" item="Messages/Message Audit" />
+			<tabSelect path="Search" />
+			<dataEnter binding="containing" value="Audit me {run}" />
+			<action name="Search" />
+			<testGridRows module="admin" document="MessageAudit" model="MessageAuditSearchModel" rowContaining="Audit me {run}" minRows="1" maxRows="1" />
+			<captureCell module="admin" document="MessageAudit" model="MessageAuditSearchModel" rowContaining="Audit me {run}" column="authorName" variable="author" />
+			<captureCell module="admin" document="MessageAudit" model="MessageAuditSearchModel" rowContaining="Audit me {run}" column="threadId" variable="found" />
+			<testScript message="Ada wrote it, in the conversation she posted it to: {var:author} in {var:found}"><![CDATA[
+				return (sail.vars.author === 'Ada Sail') && (sail.vars.found === sail.vars.thread);
+			]]></testScript>
+			<testScript message="The message's image tag is not an element of the page, and its handler did not run"><![CDATA[
+				return (document.querySelector('img[src="x"]') === null) && (window.sailInjected === undefined);
+			]]></testScript>
+		</method>
+	</interaction>
+	<interaction name="Dev opens the conversation">
+		<description>Opens the conversation by its id on Message Audit's Thread tab and checks Ada's message is in it.</description>
+		<method>
+			<tabSelect path="Thread" />
+			<dataEnter binding="threadId" value="{var:thread}" />
+			<action name="OpenThread" />
+			<testGridRows module="admin" document="MessageAudit" model="MessageAuditThreadModel" rowContaining="Audit me {run}" minRows="1" maxRows="1" />
+			<testScript message="The message's image tag is not an element of the page, and its handler did not run"><![CDATA[
+				return (document.querySelector('img[src="x"]') === null) && (window.sailInjected === undefined);
+			]]></testScript>
+		</method>
+	</interaction>
+	<interaction name="The log lists both reads">
+		<description>Opens the Message Audit Log and finds Dev's search, by what he searched for, and his opening of the conversation, by its id.</description>
+		<method>
+			<navigateMenu module="admin" item="Messages/Message Audit Log" />
+			<testGridRows module="admin" query="qMessageAuditLogs" rowContaining="Audit me {run}" minRows="1" />
+			<captureCell module="admin" query="qMessageAuditLogs" rowContaining="Audit me {run}" column="auditorName" variable="searcher" />
+			<testGridRows module="admin" query="qMessageAuditLogs" rowContaining="{var:thread}" minRows="1" />
+			<captureCell module="admin" query="qMessageAuditLogs" rowContaining="{var:thread}" column="auditorName" variable="opener" />
+			<testScript message="Both reads are Dev's: {var:searcher} searched and {var:opener} opened the conversation"><![CDATA[
+				return (sail.vars.searcher === 'Dev Sail') && (sail.vars.opener === 'Dev Sail');
+			]]></testScript>
+			<logout />
+		</method>
+	</interaction>
+</automation>

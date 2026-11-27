@@ -1,0 +1,134 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!--
+	Messages suite (messages.suite.xml), PrimeFaces: an administrator who is not a message auditor (the plan's member 6).
+	Ada makes a channel with Ben and posts in it; Cleo, a security administrator without admin.MessageAuditor, finds the
+	channel, its owner and its members in Messages/Channels, sees no message there, has no Message Audit in her menu, and
+	the cockpit answers her asking for the channel or its messages as for a channel that is not there.
+	Each wait is for something asynchronous the step names: the cockpit module loading, or the server's answer to a
+	fetch or a post.
+-->
+<automation uxui="tablet" userAgentType="tablet" testStrategy="Assert"
+			xsi:schemaLocation="http://www.skyve.org/xml/sail ../../../../../main/java/schemas/sail.xsd"
+			xmlns="http://www.skyve.org/xml/sail"
+			xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<description>In PrimeFaces (the editorial template), Ada makes a channel with Ben and posts a message in it. Cleo, a security administrator who is not a message auditor, then finds the channel with its owner and members in the administrators' list of channels, which shows no message, and checks she has no way to the message: no Message Audit in her menu, and the cockpit will not show her the channel or its messages.</description>
+	<interaction name="Ada makes a channel and posts in it">
+		<description>Signs in as Ada, makes a channel with Ben from New, posts a message in it, and keeps the channel's id.</description>
+		<method>
+			<login user="sailada" password="SailMessages1" />
+			<testSuccess />
+			<navigateMenu module="admin" item="Password" />
+			<comment>The cockpit module loads after the page, and fetches the counts when it mounts</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return (! ('queue' in SKYVE.cockpit)) && [...document.querySelectorAll('#cockpitButton')].some((b) => (b.offsetParent !== null) && /^Cockpit(, \d+ unread)?$/.test(b.getAttribute('aria-label')));
+			]]></waitFor>
+			<execute><![CDATA[
+				SKYVE.cockpit.open();
+			]]></execute>
+			<comment>The panel renders</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return document.getElementById('skyve-cockpit-tab-messages') !== null;
+			]]></waitFor>
+			<execute><![CDATA[
+				document.getElementById('skyve-cockpit-tab-messages').click();
+			]]></execute>
+			<comment>The Messages tab fetches the conversations</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return document.querySelector('#skyve-cockpit section[aria-labelledby="skyve-cockpit-threads"] :is(ul, p.skyve-cockpit-empty)') !== null;
+			]]></waitFor>
+			<execute><![CDATA[
+				document.getElementById('skyve-cockpit-new-thread').click();
+			]]></execute>
+			<execute><![CDATA[
+				document.querySelector('#skyve-cockpit .skyve-cockpit-choice input[value="channel"]').click();
+			]]></execute>
+			<call className="sail.cockpit.TypeText">
+				<parameter name="selector" value="#skyve-cockpit-channel-name" />
+				<parameter name="text" value="SAIL admins look {run}" />
+			</call>
+			<call className="sail.cockpit.TypeText">
+				<parameter name="selector" value="#skyve-cockpit .skyve-cockpit-editor .skyve-cockpit-people input" />
+				<parameter name="text" value="Ben" />
+			</call>
+			<comment>The directory answers the search</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return [...document.querySelectorAll('#skyve-cockpit .skyve-cockpit-people-found button')].some((b) => b.textContent.trim() === 'Ben Sail');
+			]]></waitFor>
+			<execute><![CDATA[
+				[...document.querySelectorAll('#skyve-cockpit .skyve-cockpit-people-found button')].find((b) => b.textContent.trim() === 'Ben Sail').click();
+			]]></execute>
+			<execute><![CDATA[
+				document.querySelector('#skyve-cockpit .skyve-cockpit-editor button[type="submit"]').click();
+			]]></execute>
+			<comment>The server makes the channel, and the panel opens it and fetches its messages</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return (document.querySelector('#skyve-cockpit .skyve-cockpit-thread-name')?.textContent.trim() === `SAIL admins look ${sail.run}`) &&
+						(document.querySelector('#skyve-cockpit .skyve-cockpit-log p.skyve-cockpit-empty') !== null);
+			]]></waitFor>
+			<call className="sail.cockpit.TypeText">
+				<parameter name="selector" value="#skyve-cockpit .skyve-cockpit-composer textarea" />
+				<parameter name="text" value="Secret plan {run}" />
+			</call>
+			<call className="util.sail.call.PressKey">
+				<parameter name="key" value="ENTER" />
+			</call>
+			<comment>The server answers the post</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return [...document.querySelectorAll('#skyve-cockpit article.skyve-cockpit-message')].some((a) => a.textContent.includes(`Secret plan ${sail.run}`)) &&
+						(document.querySelector('#skyve-cockpit .skyve-cockpit-composer textarea').value === '');
+			]]></waitFor>
+			<comment>The channel's id, from the conversations the server lists for Ada</comment>
+			<executeAsync variable="channel"><![CDATA[
+				const answer = await fetch(`cockpit/threads?q=${encodeURIComponent('SAIL admins look ' + sail.run)}`);
+				if (! answer.ok) throw new Error(`GET cockpit/threads answered ${answer.status}`);
+				const found = (await answer.json()).items;
+				if (found.length !== 1) throw new Error(`${found.length} channels found`);
+				return found[0].id;
+			]]></executeAsync>
+			<execute><![CDATA[
+				SKYVE.cockpit.close();
+			]]></execute>
+			<logout />
+		</method>
+	</interaction>
+	<interaction name="Cleo lists the channels">
+		<description>Signs in as Cleo and checks her menu has Channels and Message Audit Log but no Message Audit; the list of channels shows Ada's channel with its owner and members, and no message.</description>
+		<method>
+			<login user="sailcleo" password="SailMessages1" />
+			<testSuccess />
+			<testMenu module="admin" item="Messages/Channels" />
+			<testMenu module="admin" item="Messages/Message Audit Log" />
+			<testMenu module="admin" item="Messages/Message Audit" present="false" />
+			<navigateMenu module="admin" item="Messages/Channels" />
+			<testGridRows module="admin" document="MessageChannelList" model="MessageChannelListModel" rowContaining="SAIL admins look {run}" minRows="1" maxRows="1" />
+			<captureCell module="admin" document="MessageChannelList" model="MessageChannelListModel" rowContaining="SAIL admins look {run}" column="ownerName" variable="owner" />
+			<captureCell module="admin" document="MessageChannelList" model="MessageChannelListModel" rowContaining="SAIL admins look {run}" column="memberNames" variable="members" />
+			<captureCell module="admin" document="MessageChannelList" model="MessageChannelListModel" rowContaining="SAIL admins look {run}" column="memberCount" variable="memberCount" />
+			<testScript message="The channel is Ada's, and its members are Ada and Ben: owner {var:owner}, members {var:members} ({var:memberCount})"><![CDATA[
+				return (sail.vars.owner === 'Ada Sail') && (sail.vars.members === 'Ada Sail, Ben Sail') && (sail.vars.memberCount === '2');
+			]]></testScript>
+			<testGridRows module="admin" document="MessageChannelList" model="MessageChannelListModel" rowContaining="Secret plan {run}" maxRows="0" />
+			<testScript message="No message's text is on the page"><![CDATA[
+				return ! document.body.textContent.includes(`Secret plan ${sail.run}`);
+			]]></testScript>
+		</method>
+	</interaction>
+	<interaction name="Cleo has no way to the message">
+		<description>Asks the cockpit, as Cleo, for the channel, its messages and her conversations, and checks it answers the channel as not there and does not list it.</description>
+		<method>
+			<comment>The panel shows only the conversations a person is in: these are the calls it would make for the channel</comment>
+			<executeAsync variable="answers"><![CDATA[
+				const thread = await fetch(`cockpit/threads/${sail.vars.channel}`);
+				const messages = await fetch(`cockpit/threads/${sail.vars.channel}/messages`);
+				const listed = await fetch(`cockpit/threads?q=${encodeURIComponent('SAIL admins look ' + sail.run)}`);
+				const items = listed.ok ? (await listed.json()).items.length : -1;
+				const body = await messages.text();
+				return `${thread.status} ${messages.status} ${listed.status} ${items} ${body.includes('Secret plan')}`;
+			]]></executeAsync>
+			<testScript message="The channel and its messages answer 404, and Cleo's conversations do not include it: {var:answers}"><![CDATA[
+				return sail.vars.answers === '404 404 200 0 false';
+			]]></testScript>
+			<logout />
+		</method>
+	</interaction>
+</automation>

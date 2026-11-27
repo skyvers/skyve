@@ -28,6 +28,12 @@ What is new in Skyve 12, and what an application has to do to take it.
   Its Activity tab holds the user's notifications and reminders, and push keeps the badge
   current. Application code sends them with `EXT.getCockpit()`. A customer has it only when its
   customer XML lists `<cockpitRoles>`. See [The cockpit](#the-cockpit).
+- **Messages in the cockpit.** The panel's Messages tab has direct messages, private channels and
+  discussions about a record, with mentions, unread counts on the badge, and an email digest of
+  unread messages. Administrators list channels but read no message; a new role,
+  `MessageAuditor`, which nobody has until a customer grants it, searches and reads messages, and
+  every read it makes is logged. Messages can be archived as audits and mail logs are. See
+  [Messages](#messages).
 - **Error messages are markup, the same in PrimeFaces, SmartClient and the Vue list grid.**
   Validation, field, required-field and action errors, list and snapshot errors, growls and
   messages, pushed ones included, and server-side questions show their bold, lists, line breaks
@@ -94,6 +100,21 @@ Work through this list. Each item links to the detail.
     Output that writes it as HTML needs no change. Re-copy `pages/expired.jsp`, `loggedOut.jsp`, `login.jsp`, `resetPassword.jsp` and
     `htmlEdit/browseImages.jsp` if your project has its own copies. See
     [Sanitised values](#sanitised-values).
+16. **Five new tables for messages, and new columns.** `ADM_MessageThread`,
+    `ADM_MessageThreadMember`, `ADM_Message`, `ADM_MessageDeletion` and `ADM_MessageAuditLog`; two
+    nullable columns on `ADM_Notification` (`linkMessageId`, `digestedTime`) and one on
+    `ADM_SecurityUser` (`cockpit_digest`). With `ddlSync` on they are made at startup; otherwise
+    create them before you start. See [Messages](#messages).
+17. **A customer override of `admin.User` must add the `cockpit` association.** See
+    [Overriding admin.User](#overriding-adminuser).
+18. **A multi-tenant installation with an archive must rebuild its archive indexes once**, or
+    archived audits and mail logs indexed before the upgrade drop out of every list and read. See
+    [Archive indexes in a multi-tenant installation](#archive-indexes-in-a-multi-tenant-installation).
+19. **The archive job now exports every customer** of a multi-tenant installation, not only its
+    schedule's customer, so its first run after the upgrade takes on the other customers' backlog.
+    See [Export for every customer](#export-for-every-customer).
+20. **With `smtp.logBodyExcerpt` on, the start of each message digest is kept in the mail log**,
+    which administrators can read. See [The email digest](#the-email-digest).
 
 `skyve:assemble` does items 5 and 6 and most of 11, but it does not merge: it deletes and
 replaces the Skyve files in your project, among them everything under `WEB-INF/pages` (your own
@@ -184,6 +205,18 @@ unsaved changes on it are lost. Other clients see a failed request.
 - Changed: `StateUtil.createToken()` returns a 32-digit hex `String`, not an `Integer`.
   `FacesView.setCsrfToken(String)` keeps nothing: the token is checked when the view is
   restored.
+- Added: `DocumentConverter.restrictExport(DocumentFilter, Timestamp)`, a default method that adds
+  nothing, which a converter overrides to keep rows out of the archive job's export until they are
+  ready (the message converter keeps a message until it is 20 minutes old). It is called for each
+  batch, before the rows are read, and may only add conditions. A converter of your own needs no
+  change. Also `ArchiveRetriever.retrieveAll(ArchiveDocConfig, LuceneFilter, Sort, int)`, a sorted
+  search; the existing overload is unchanged.
+- Added for messages: the interfaces `org.skyve.domain.app.admin.MessageThread`,
+  `MessageThreadMember`, `Message`, `MessageDeletion` and `MessageAuditLog`, and their document
+  names in `AppConstants`. The generated admin domain gains `modules.admin.domain.Message`, so a
+  file of yours that imports both it and `org.skyve.domain.messages.Message` must name one in
+  full. The messaging service is Skyve's own (`InternalCockpit.messages()`), not for
+  applications: nothing is added to `Cockpit` for messages.
 
 ### Sanitised values
 
@@ -374,6 +407,174 @@ must be an `org.skyve.impl.cockpit.InternalCockpit`.
    first cockpit roles needs a restart before its reminders fire. A customer that loses all its roles
    is still worked until the restart: its notifications are purged, and its due reminders are marked
    fired without a notification, as its users can no longer use the cockpit.
+
+#### Changes to the cockpit with messages
+
+- **Message notifications are counted once, in Messages.** A direct message, or a mention or a
+  "notify me of every message" message in a channel, is a notification in the Activity tab and a
+  rise in the conversation's unread count. `GET /cockpit/counts` counts it in `messages` only:
+  `activity` leaves out the kinds `message` and `mention`, and Activity's "Mark all read" leaves
+  them unread. They still show in the Activity list, and clicking one opens the conversation.
+- **A cockpit call left rollback-only answers 500.** When something on the way caught a failure and
+  left the transaction rollback-only, a call answered 200 for a commit that never happened. It now
+  answers 500 and pushes nothing.
+
+### Messages
+
+The cockpit's Messages tab comes with the cockpit: a customer with `<cockpitRoles>` has it, and
+nothing else turns it on. People talk in three kinds of conversation:
+
+- **Direct messages**, between two people. Each message notifies the other.
+- **Channels**, private: anyone who can use the cockpit creates one and owns it, adds and removes
+  members (at most 500) and can hand it to another member; a member can leave, and the owner only
+  after handing it on. A channel message notifies the people it mentions and the members who chose
+  "Notify me of every message".
+- **Discussions about a record**, started from "This record" with an edit view open, readable by
+  anyone who can read the record. One is kept when its record is deleted, and its members (but no
+  longer other readers) can still read it.
+
+A message is plain text with a little markdown (emphasis, code, lists and `http`, `https` and
+record links), at most 8,000 characters, shown as typed: the panel never reads it as HTML. `@` in
+the composer offers the people who may be mentioned there, from the user directory: people of the
+same customer and data group who are active, can use the cockpit and are not the public user. Its
+author can edit a message for 15 minutes, and delete it at any time; deleted after those 15
+minutes, it is hidden as "Message deleted" and kept for auditors. Messages are kept forever. A
+muted conversation notifies nobody and is left out of the badge.
+
+A message, its unread counts and its notifications are written in one transaction, and pushed to
+the people concerned after it commits, so their badges and open conversations update without a
+reload. Push is on one server: on several servers, a person signed in to another one sees a new
+message at their next page or fetch.
+
+**Tables.** `admin.MessageThread`, `admin.MessageThreadMember`, `admin.Message`,
+`admin.MessageDeletion` and `admin.MessageAuditLog` are new documents in the admin module (and the
+embedded `admin.CockpitPreferences`, a column of `ADM_SecurityUser`). Generate the domain after
+assembling. No role has privileges on the first four: users reach them only through the panel.
+`admin.Notification` gains `linkMessageId` and `digestedTime`. `skyve:assemble` takes the bundles'
+new keys: `admin.message*`, `admin.cockpitPreferences.*`, `cockpit.messages.*`, `cockpit.digest.*`
+and the servlet's new `cockpit.server.*` texts.
+
+**Known limitation: three indexes are off.** Skyve names an H2 index after its column alone, and
+H2 keeps index names per schema, so a second table indexing a column of the same name clashes
+(`DDL.sync` and a backup's restore then fail). Until that is fixed, `Message.createdTime`,
+`MessageThread.ownerUserId` and `MessageThreadMember.threadId` have no index, on every database, so a
+busy conversation's reads and a post's unread counts cost more than they will once the indexes are
+back.
+
+#### Overriding admin.User
+
+`admin.User` gains an embedded association to `admin.CockpitPreferences`, which holds a user's
+choice of the email digest in the column `ADM_SecurityUser.cockpit_digest` (null means on). A
+customer of yours that overrides `admin.User` must add it to its override:
+
+```xml
+<association name="cockpit" type="embedded" embeddedColumnsPrefix="cockpit">
+	<displayName>admin.user.association.cockpit.displayName</displayName>
+	<description>admin.user.association.cockpit.description</description>
+	<documentName>CockpitPreferences</documentName>
+</association>
+```
+
+Without it the column may not be made for that customer, and turning the digest off fails for its
+users. The cockpit reads and writes the column by SQL, never by saving the user; the write bumps
+the user's `bizVersion`, so an administrator who has the user open when they change it gets an
+optimistic lock failure on Save rather than writing the old choice back.
+
+#### The email digest
+
+A person who has unread messages that notified them, and is not signed in with the panel's push
+stream open, gets an email digest: the conversations, most recently active first, with how many
+are unread, their newest three messages that notified the person, cut at 300 characters, and a link
+that opens the conversation after sign-in (`?t=<conversation id>`, or the record's edit view with
+its discussion). Every value a user typed is encoded, so it shows as typed. The email is HTML only,
+in the person's language, and its footer says how to turn it off: the "Email me a digest of unread
+messages" switch at the foot of the panel's conversation list. It goes through the mail service,
+which logs it in `MailLog`.
+
+It runs from the cockpit's reminder job (every minute, on the server whose `jobScheduler` is on),
+for each customer with cockpit roles, at most every `digestIntervalMinutes`, and tries at most 100
+emails per customer a run; the rest wait for the next run. Nobody is mailed who is online, has read
+the messages in the app, has turned the digest off, has no email address, no longer holds a cockpit
+role, or is the customer's public user. A notification is in one digest only, marked once the
+email is sent; a failed send leaves it for the next run.
+
+**Settings**, in the `cockpit` block of `skyve.json` (in Skyve's sample, commented out):
+
+- `digestIntervalMinutes` (default 15, at least 1): the minutes between two runs of a customer's
+  digest;
+- `digestDelayMinutes` (default 30, at least 0): how long a notification stays unread before a
+  digest includes it;
+- `digestIncludesText` (default true): `false` leaves the messages' text and authors out, and the
+  digest lists only the conversations and their counts.
+
+A value out of range fails startup, naming the setting.
+
+**The digest in the mail log.** With `smtp.logBodyExcerpt` off (the default), `MailLog` keeps
+`[REDACTED]` for a body. With it on, it keeps up to 500 characters of the body as plain text, which
+for a digest is its summary and the start of its first conversation: the author, time and text of
+its newest messages. Administrators who can read the mail log, and the mail log's archive, then
+hold those characters, so "administrators read no message" no longer holds for them. Leave it off,
+or set `digestIncludesText` to `false`, where that matters.
+
+#### Auditing messages
+
+`admin.MessageAuditor` is a new role, given to no role or group: a customer grants it on purpose
+(a security administrator can, through a group, as for any role). An auditor's menu has Messages:
+
+- **Message Audit**: search the customer's messages, across data groups and over the database and
+  the archive, by author, member, conversation, date range and text, and open any conversation.
+  Deleted messages show their text, marked deleted, with who deleted them and when. A search shows
+  at most 1,000 messages, with a notice when there may be more. Nothing can be posted, changed or
+  deleted from it.
+- **Message Audit Log**: every read an auditor makes, written before any message is returned (a
+  read that cannot be logged does not happen). Each page of results is a read of its own, so
+  scrolling a long result writes a row per page. The log cannot be changed or deleted through the
+  UI.
+
+**Administrators.** A `SecurityAdministrator` without `MessageAuditor` gets **Channels**, the
+customer's channels with their owner, members and when each was made, and the **Message Audit
+Log**. They can read no message, by any route. The log's criteria hold what was searched for,
+including the text an auditor searched for, which can quote words of a message.
+
+#### Archiving messages
+
+Messages stay in the database unless the archive is configured for them; every read works either
+way. To archive them, add `admin.Message` to `archive.documents` in `skyve.json` (Skyve's sample has
+it, commented out):
+
+```json
+{"module": "admin", "document": "Message", "directory": "message-archive", "retainDeletedDocumentsDays": 7}
+```
+
+The archive job exports a message once it is 20 minutes old, after its edit window, and a
+conversation then reads across the database and the archive, in order. At about 1 KB a message, 200
+people posting 100 messages a day make about 7 GB a year. Archive files are not backed up by
+Skyve's backup.
+
+#### Export for every customer
+
+`ArchiveJob` exported only the customer of its schedule's user, so in a multi-tenant installation
+the other customers' audits and mail logs were never archived or deleted. It now exports every
+customer, whoever runs it: a customer's administrator who runs the job by hand exports every
+customer too, and its `admin.Job` row shows the counts for the whole installation (its log lines
+repeat once per customer and name none). The customers are exported in a fixed order under the one
+`exportRuntimeSec` limit, so one customer's large backlog can hold back the customers after it
+until it is cleared; the first run after the upgrade takes on every customer's backlog, a limit at
+a time. A configured document that a customer does not have is skipped for that customer, with a
+warning. A single-customer installation (a `customer` in `skyve.json`) is unchanged, and still fails
+the job for a configured document its customer lacks.
+
+#### Archive indexes in a multi-tenant installation
+
+Every archived row is now indexed with its customer, and in a multi-tenant installation (no
+`customer` in `skyve.json`) every archive read is restricted to the reader's customer: the archived
+audit and mail log lists, audit history, archived mail log retrieval and archived messages. Rows
+indexed before the upgrade carry no customer, so they drop out of those lists and reads until the
+index is rebuilt. To rebuild a document's index, stop the server (or make sure the archive job is
+not running), delete `content/archive/<directory>/index` for each document in `archive.documents`,
+and start again: `IndexArchivesJob` finds no index progress and indexes every archive file of that
+document again at its next run. The archive files themselves are unchanged. A single-customer
+installation needs nothing.
 
 ### Push streams over the cap
 
