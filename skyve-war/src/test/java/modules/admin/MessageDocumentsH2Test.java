@@ -48,6 +48,7 @@ class MessageDocumentsH2Test extends AbstractH2Test {
 		expected.put("MessageThread.UniqueDirectThread", "customer [directKey]");
 		expected.put("MessageThread.UniqueRecordThread", "customer [aboutModuleName, aboutDocumentName, aboutBizId]");
 		expected.put("MessageThreadMember.UniqueMember", "customer [threadId, userId]");
+		expected.put("MessageDeletion.UniqueMessageDeletion", "customer [messageId]");
 
 		Map<String, String> actual = new TreeMap<>();
 		for (String name : List.of(AppConstants.MESSAGE_THREAD_DOCUMENT_NAME,

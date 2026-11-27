@@ -987,11 +987,10 @@ class DefaultCockpitMessages implements CockpitMessages {
 		 */
 		private void judge(@Nonnull List<String> mentionedUserIds, @Nonnull List<String> mentioned, @Nonnull List<Object> dropped) {
 			Judge judge = new Judge(p, author, access, eligibility);
+			Set<String> distinct = new LinkedHashSet<>(mentionedUserIds);
+			distinct.remove(author.getId());
 			int judged = 0;
-			for (String userId : new LinkedHashSet<>(mentionedUserIds)) {
-				if (userId.equals(author.getId())) {
-					continue;
-				}
+			for (String userId : distinct) {
 				if (judged >= MessageLimits.MAX_MENTIONS) {
 					dropped.add(drop(userId, null, LIMIT));
 					continue;
