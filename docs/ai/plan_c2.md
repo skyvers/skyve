@@ -1088,7 +1088,7 @@ the commit. With `SMTP_TEST_BOGUS_SEND` on, `sendMail` returns normally, so the 
 real send would.
 
 **The `MailLog` and the digest's text.** The mail service logs every mail. `MailLogUtil.bodyExcerpt` stores `[REDACTED]`
-unless `smtp.logBodyExcerpt` is on (default off), and then a plain excerpt of 255 characters. With the setting on, the
+unless `smtp.logBodyExcerpt` is on (default off), and then a masked plain-text excerpt of up to 500 characters (`MailLogUtil.BODY_EXCERPT_MAX_LENGTH`), which for a digest opens with the summary and the first message's author and text. With the setting on, the
 start of a digest reaches `MailLog`, which `admin.xml` lets an administrator role read and the archive keeps, so
 decision 29's "administrators cannot read messages" no longer holds for those characters. C2 adds no flag to `Mail`; the
 C2 entry in `docs/skyve-12-changes.md` (S14) documents this exposure beside the digest settings.
