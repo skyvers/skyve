@@ -28,8 +28,14 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.apache.lucene.index.DirectoryReader;
+import org.apache.lucene.index.Term;
+import org.apache.lucene.search.IndexSearcher;
+import org.apache.lucene.search.ScoreDoc;
 import org.apache.lucene.search.Sort;
 import org.apache.lucene.search.SortField;
+import org.apache.lucene.search.TermQuery;
+import org.apache.lucene.store.Directory;
 import org.skyve.CORE;
 import org.skyve.EXT;
 import org.skyve.archive.support.DocumentConverter;
@@ -333,6 +339,30 @@ class ExportDocumentsToArchiveJobH2Test extends AbstractH2TestTruncate {
 		}
 	}
 
+	@Test
+	void eachCustomersArchivedRowsAreIndexedUnderTheirOwnCustomer() throws Exception {
+		String harnessMailLogId = mailLog(null).getBizId();
+		String secondMailLogId = runAs(SECOND_CUSTOMER, () -> mailLog(null).getBizId());
+		String secondAuditId = runAs(SECOND_CUSTOMER, () -> audit().getBizId());
+		commit();
+		runJob();
+		ArchiveLuceneIndexerSingleton indexer = ArchiveLuceneIndexerSingleton.getInstance();
+		indexer.startup();
+		try {
+			// as the archive schedule's user, of the harness customer, as ArchiveJob runs it
+			IndexArchivesJob index = new IndexArchivesJob();
+			UtilImpl.inject(index);
+			index.execute();
+
+			assertAll(() -> assertEquals(Map.of(harnessMailLogId, CUSTOMER, secondMailLogId, SECOND_CUSTOMER),
+											indexedCustomers(MAIL_LOG_CONFIG, harnessMailLogId, secondMailLogId)),
+						() -> assertEquals(Map.of(secondAuditId, SECOND_CUSTOMER), indexedCustomers(AUDIT_CONFIG, secondAuditId)));
+		}
+		finally {
+			indexer.shutdown();
+		}
+	}
+
 	/**
 	 * Shows the shared time limit passing while a customer's pass runs: it is out of time once a pass has
 	 * reported the rows it archived.
@@ -429,6 +459,27 @@ class ExportDocumentsToArchiveJobH2Test extends AbstractH2TestTruncate {
 		finally {
 			persistence.setUser(user);
 		}
+	}
+
+	/**
+	 * The customer that each row's Lucene document in the index of the given document type is indexed under.
+	 */
+	@SuppressWarnings("resource") // the indexer owns the directory and closes it at shutdown
+	private static Map<String, String> indexedCustomers(ArchiveDocConfig config, String... ids) throws IOException {
+		Map<String, String> result = new TreeMap<>();
+		Directory directory = ArchiveLuceneIndexerSingleton.getInstance()
+															.getLuceneConfigs()
+															.get(config)
+															.indexDirectory();
+		try (DirectoryReader reader = DirectoryReader.open(directory)) {
+			IndexSearcher searcher = new IndexSearcher(reader);
+			for (String id : ids) {
+				ScoreDoc[] hits = searcher.search(new TermQuery(new Term(Bean.DOCUMENT_ID, id)), 2).scoreDocs;
+				assertEquals(1, hits.length, id);
+				result.put(id, reader.storedFields().document(hits[0].doc).get(Bean.CUSTOMER_NAME));
+			}
+		}
+		return result;
 	}
 
 	/**

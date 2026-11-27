@@ -9,7 +9,9 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantReadWriteLock.ReadLock;
@@ -26,6 +28,7 @@ import org.apache.lucene.document.Field.Store;
 import org.apache.lucene.document.LongField;
 import org.apache.lucene.document.StoredField;
 import org.apache.lucene.document.StringField;
+import org.apache.lucene.document.TextField;
 import org.apache.lucene.index.DirectoryReader;
 import org.apache.lucene.index.IndexNotFoundException;
 import org.apache.lucene.index.IndexWriter;
@@ -48,10 +51,12 @@ import org.skyve.impl.archive.support.ArchiveLuceneIndexerSingleton;
 import org.skyve.impl.archive.support.BufferedLineReader;
 import org.skyve.impl.archive.support.BufferedLineReader.Line;
 import org.skyve.impl.archive.support.FileLockRepo;
+import org.skyve.impl.metadata.user.SuperUser;
 import org.skyve.impl.util.UtilImpl.ArchiveConfig;
 import org.skyve.impl.util.UtilImpl.ArchiveConfig.ArchiveDocConfig;
 import org.skyve.job.CancellableJob;
 import org.skyve.metadata.customer.Customer;
+import org.skyve.metadata.user.User;
 import org.skyve.persistence.Persistence;
 import org.skyve.util.JSON;
 import org.skyve.util.Util;
@@ -199,6 +204,11 @@ public class IndexArchivesJob extends CancellableJob {
         private final ArchiveDocConfig docConfig;
 
         /**
+         * The super user of each customer whose lines have been read, by customer name
+         */
+        private final Map<String, User> customerUsers = new HashMap<>();
+
+        /**
          * Creates a document indexing process for a configured archive type.
          *
          * @param archiveDir Directory containing archive files.
@@ -311,6 +321,12 @@ public class IndexArchivesJob extends CancellableJob {
             // Convert the document and add to index
             Document doc = converter.convert(entryBean);
 
+            // Every customer's rows share the index, so each is indexed with its customer, as
+            // a converter that indexes the customer itself does
+            if (doc.getField(Bean.CUSTOMER_NAME) == null) {
+                doc.add(new TextField(Bean.CUSTOMER_NAME, entryBean.getBizCustomer(), Store.YES));
+            }
+
             // Standard entry metadata for all documents
             doc.add(new StringField(FILENAME_FIELD, fileName, Store.YES));
             doc.add(new StoredField(OFFSET_FIELD, offset));
@@ -328,16 +344,18 @@ public class IndexArchivesJob extends CancellableJob {
         }
 
         /**
-         * Unmarshall a bean from the provided string
+         * Unmarshall a bean from the provided line of an archive file, as a super user of the customer that
+         * the line names, so that the bean belongs to that customer (its bizCustomer, and the customer's
+         * overrides of its document), whichever customer's user runs the job. Every customer's rows share
+         * the archive files.
          * 
-         * @param fileName
-         * @param offset
-         * @param line
-         * @return
+         * @param line The line: one bean's JSON.
+         * @return The bean.
+         * @throws RuntimeException If the line is not a bean's JSON or names no customer.
          */
         public @Nonnull Bean unmarshallBean(@Nonnull String line) {
             try {
-                Bean bean = (Bean) JSON.unmarshall(CORE.getUser(), line);
+                Bean bean = (Bean) JSON.unmarshall(lineUser(line), line);
                 logger.trace("Unmarshalled {}", bean);
                 return bean;
             } catch (Exception e) {
@@ -346,6 +364,33 @@ public class IndexArchivesJob extends CancellableJob {
                       .log("Could not unmarshall archive entry: {}", line);
                 throw new RuntimeException("Could not unmarshall record", e);
             }
+        }
+
+        /**
+         * The super user, of the customer that a line of an archive file names, to unmarshall the line as.
+         * One is made for each customer, with the name and id of the job's user.
+         *
+         * @param line The line: one bean's JSON.
+         * @return The customer's super user.
+         * @throws Exception If the line is not JSON.
+         * @throws IllegalArgumentException If the line names no customer.
+         */
+        private @Nonnull User lineUser(@Nonnull String line) throws Exception {
+            // read without metadata, so the line's own values are seen
+            Object values = JSON.unmarshall(line);
+            Object customerName = (values instanceof Map<?, ?> map) ? map.get(Bean.CUSTOMER_NAME) : null;
+            if ((! (customerName instanceof String name)) || name.isBlank()) {
+                throw new IllegalArgumentException("The archive entry names no customer");
+            }
+
+            return customerUsers.computeIfAbsent(name, n -> {
+                User jobUser = CORE.getUser();
+                SuperUser result = new SuperUser();
+                result.setCustomerName(n);
+                result.setName(jobUser.getName());
+                result.setId(jobUser.getId());
+                return result;
+            });
         }
 
         private void updateProgress(@Nonnull String fileName, @Nonnull Long offset, @Nonnull IndexWriter iwriter) throws IOException {
