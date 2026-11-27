@@ -15,6 +15,7 @@ import org.skyve.persistence.BizQL;
 import org.skyve.persistence.DocumentQuery;
 import org.skyve.persistence.Persistence;
 import org.skyve.persistence.SQL;
+import org.skyve.util.ThrowingRunnable;
 
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
@@ -76,6 +77,15 @@ public class PersistenceInjectable implements Persistence {
 	@Override
 	public void commit(boolean close) {
 		CORE.getPersistence().commit(close);
+	}
+
+	/**
+	 * Adds the action to the thread's persistence, so it runs after that persistence's transaction commits.
+	 * {@inheritDoc}
+	 */
+	@Override
+	public void addAfterCommit(@Nonnull ThrowingRunnable action) {
+		CORE.getPersistence().addAfterCommit(action);
 	}
 
 	/**

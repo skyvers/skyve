@@ -99,6 +99,8 @@ import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.persistence.RDBMSDynamicPersistence;
 import org.skyve.impl.persistence.hibernate.dialect.DDLDelegate;
 import org.skyve.impl.persistence.hibernate.dialect.SkyveDialect;
+import org.skyve.impl.util.AsyncExecutor;
+import org.skyve.impl.util.AsyncExecutor.PendingAction;
 import org.skyve.impl.util.CascadeDeleteBeanVisitor;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.impl.util.ValidationUtil;
@@ -138,6 +140,7 @@ import org.skyve.persistence.SQL;
 import org.skyve.util.BeanVisitor;
 import org.skyve.util.Binder;
 import org.skyve.util.Binder.TargetMetaData;
+import org.skyve.util.ThrowingRunnable;
 import org.skyve.util.Util;
 import org.skyve.util.logging.Category;
 import org.skyve.util.logging.SkyveLoggerFactory;
@@ -244,6 +247,14 @@ public abstract class AbstractHibernatePersistence extends AbstractPersistence {
 	 */
 	@SuppressWarnings("resource") // closed by persistence lifecycle
 	private Session session = null;
+
+	/**
+	 * The actions added with {@link #addAfterCommit(ThrowingRunnable)} in the current transaction, in the order added,
+	 * or {@code null} when there are none. Handed to {@link AsyncExecutor} by a commit that commits, and dropped by
+	 * every other end of the transaction. Transient: a lambda cannot be serialised with a conversation, and a
+	 * conversation is cached between requests, after its transaction has ended.
+	 */
+	private transient List<PendingAction> afterCommitActions = null;
 	
 	/**
 	 * Create a new persistence instance with a manual-flush Hibernate session.
@@ -895,9 +906,11 @@ public abstract class AbstractHibernatePersistence extends AbstractPersistence {
 
 	/**
 	 * Roll back a transaction marked rollback-only, as {@link #commit(boolean, boolean)} does,
-	 * and forget the unique constraint checks made in it, since their hashes were rolled back too.
+	 * and forget the unique constraint checks made in it, since their hashes were rolled back too,
+	 * and the actions added to run after it commits.
 	 */
 	private void rollbackRollbackOnly(@Nonnull EntityTransaction et) {
+		afterCommitActions = null;
 		try {
 			et.rollback();
 		}
@@ -1133,14 +1146,37 @@ public abstract class AbstractHibernatePersistence extends AbstractPersistence {
 			}
 		}
 	}
+
+	/**
+	 * {@inheritDoc}
+	 * <p>
+	 * Side effects: holds the action and this persistence's user until the transaction ends. Complexity: O(1).
+	 */
+	@Override
+	public final void addAfterCommit(@Nonnull ThrowingRunnable action) {
+		User actionUser = user;
+		if (actionUser == null) {
+			throw new IllegalStateException("addAfterCommit needs the persistence to have a user, " +
+												"as it has in a Skyve request, job or background task");
+		}
+		List<PendingAction> actions = afterCommitActions;
+		if (actions == null) {
+			actions = new ArrayList<>();
+			afterCommitActions = actions;
+		}
+		actions.add(new PendingAction(action, actionUser));
+	}
 	
 	// This code is called in exception blocks all over the place.
 	// So we have to ensure its robust as all fuck
 	/**
 	 * Roll back the current transaction and clear unique-constraint tracking state.
+	 * Drops the actions added with {@link #addAfterCommit(ThrowingRunnable)}, also when a rollback-only transaction
+	 * is left open, as that one cannot commit.
 	 */
 	@Override
 	public final void rollback() {
+		afterCommitActions = null;
 		boolean rollbackOnly = false;
 		try {
 			if (em != null) {
@@ -1200,6 +1236,11 @@ public abstract class AbstractHibernatePersistence extends AbstractPersistence {
 	 * This is logged as a warning ("Commit discarded"), naming the user and customer, but the call still returns normally.
 	 * Enable DEBUG for this class's logger to log the stack of the commit call as well, to find the code that swallowed the exception.
 	 * A transaction that cannot be committed and is rolled back by the persistence provider is treated and logged the same way.
+	 * <p>
+	 * The actions added with {@link #addAfterCommit(ThrowingRunnable)} are handed to {@link AsyncExecutor} only when
+	 * the transaction and the dynamic persistence have committed, after the unique hashes are cleared and before
+	 * this persistence is closed. Otherwise (a rollback-only transaction, a failure, no active transaction) they are
+	 * dropped. When the executor runs them on this thread, this thread's persistence is bound again afterwards.
 	 *
 	 * @param close Whether to close this persistence instance after commit.
 	 * @param removeUniqueHashes Whether to remove temporary unique hashes before commit.
@@ -1207,6 +1248,9 @@ public abstract class AbstractHibernatePersistence extends AbstractPersistence {
 	@SuppressWarnings("java:S3776") // Complexity OK
 	public final void commit(boolean close, boolean removeUniqueHashes) {
 		boolean rollbackOnly = false;
+		// set only once et.commit() has returned, so the after-commit actions never run for work that was rolled back
+		boolean committed = false;
+		List<PendingAction> afterCommit = null;
 		try {
 			if (em != null) { // can be null after a relogin
 				EntityTransaction et = em.getTransaction();
@@ -1284,6 +1328,7 @@ public abstract class AbstractHibernatePersistence extends AbstractPersistence {
 						// Earlier versions of Hibernate required explicit disconnection and reconnection of a Session. 
 						// These methods are deprecated, as beginning and ending a transaction has the same effect.
 						et.commit();
+						committed = true;
 					}
 				}
 			}
@@ -1304,8 +1349,13 @@ public abstract class AbstractHibernatePersistence extends AbstractPersistence {
 						dynamicPersistence.commit();
 					}
 				}
+				if (committed) {
+					afterCommit = afterCommitActions;
+				}
 			}
 			finally {
+				// taken above, or dropped
+				afterCommitActions = null;
 				try {
 					closeContent();
 				}
@@ -1322,12 +1372,19 @@ public abstract class AbstractHibernatePersistence extends AbstractPersistence {
 						}
 					}
 					finally {
-						if (close) {
-							try {
-								close();
+						try {
+							if (afterCommit != null) {
+								AsyncExecutor.submit(afterCommit);
 							}
-							finally {
-								threadLocalPersistence.remove();
+						}
+						finally {
+							if (close) {
+								try {
+									close();
+								}
+								finally {
+									threadLocalPersistence.remove();
+								}
 							}
 						}
 					}
@@ -1338,8 +1395,18 @@ public abstract class AbstractHibernatePersistence extends AbstractPersistence {
 
 	/**
 	 * Close the underlying EntityManager, Session, and dynamic persistence resources.
+	 * Drops the actions added with {@link #addAfterCommit(ThrowingRunnable)} whose transaction has neither committed
+	 * nor rolled back, with a warning, as they would otherwise be lost without trace.
 	 */
 	public void close() {
+		List<PendingAction> dropped = afterCommitActions;
+		if (dropped != null) {
+			afterCommitActions = null;
+			LOGGER.warn("{} after-commit actions were dropped, as this persistence was closed before its transaction committed. User {}, customer {}.",
+							Integer.valueOf(dropped.size()),
+							(user == null) ? null : user.getName(),
+							(user == null) ? null : user.getCustomerName());
+		}
 		try {
 			if (em != null) { // can be null after a relogin
 				em.close();

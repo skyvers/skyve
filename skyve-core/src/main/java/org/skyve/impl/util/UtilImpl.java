@@ -235,6 +235,25 @@ public class UtilImpl {
 	// The reaper runs on this same interval. 0 means no reaper.
 	public static int PUSH_STALE_RECEIVER_TIMEOUT_IN_SECONDS = 60;
 
+	/**
+	 * The {@code async.threads} setting: how many threads run after-commit actions, {@code EXT.runAsync} and
+	 * {@code EXT.callAsync} work and asynchronous mail. At least 1. Defaults to 2.
+	 */
+	public static int ASYNC_THREADS = 2;
+
+	/**
+	 * The {@code async.queueSize} setting: how many batches of after-commit actions and async calls can wait for a
+	 * thread; when it is full, the work runs on the thread that handed it over. At least 1. Defaults to 1000.
+	 */
+	public static int ASYNC_QUEUE_SIZE = 1000;
+
+	/**
+	 * The {@code async.shutdownTimeInSeconds} setting: the longest an undeploy or server stop waits for queued and
+	 * running async work to finish before it interrupts the running work and drops the rest. The wait ends as soon as
+	 * the work has finished, so an idle executor adds nothing. 0 does not wait. At least 0. Defaults to 10.
+	 */
+	public static int ASYNC_SHUTDOWN_TIME_IN_SECONDS = 10;
+
 	// Where to look for add-ins - defaults to <content.directory>/addins/
 	public static String ADDINS_DIRECTORY = null;
 
@@ -920,6 +939,9 @@ public class UtilImpl {
     	PUSH_MAX_RECEIVERS_PER_USER = 5;
 		PUSH_MAX_RECEIVERS_TOTAL = 0;
     	PUSH_STALE_RECEIVER_TIMEOUT_IN_SECONDS = 60;
+    	ASYNC_THREADS = 2;
+    	ASYNC_QUEUE_SIZE = 1000;
+    	ASYNC_SHUTDOWN_TIME_IN_SECONDS = 10;
 
     	ADDINS_DIRECTORY = null;
         ARCHIVE_CONFIG = ArchiveConfig.DISABLED;

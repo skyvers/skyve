@@ -158,6 +158,20 @@
 		// Seconds after last successful send before a receiver is considered stale. 0 disables the reaper.
 		"staleReceiverTimeoutInSeconds": 60
 	},
+	// Async settings - uncomment to change the defaults.
+	// One executor runs after-commit actions (Persistence.addAfterCommit), EXT.runAsync() and EXT.callAsync() work,
+	// and asynchronous mail (MailService.sendMailAsync() and sendMailAfterCommit()) off the request thread.
+//	"async": {
+//		// Threads that run the work. At least 1. Defaults to 2.
+//		"threads": 2,
+//		// Batches of after-commit actions and async calls that can wait for a thread. When it is full,
+//		// the work runs on the thread that handed it over. At least 1. Defaults to 1000.
+//		"queueSize": 1000,
+//		// The longest an undeploy or server stop waits for queued and running work to finish, before it
+//		// interrupts the running work and drops the rest (counted in the log). It does not wait once the
+//		// work is done, so an idle executor adds nothing. 0 does not wait. Defaults to 10.
+//		"shutdownTimeInSeconds": 10
+//	},
 	// Cockpit settings - uncomment to change the defaults.
 	// The cockpit is switched on per customer by <cockpitRoles> in the customer XML, not here.
 //	"cockpit": {

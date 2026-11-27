@@ -52,6 +52,7 @@ import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.persistence.RDBMSDynamicPersistence;
 import org.skyve.impl.persistence.hibernate.HibernateContentPersistence;
 import org.skyve.impl.sms.SMSServiceStaticSingleton;
+import org.skyve.impl.util.AsyncExecutor;
 import org.skyve.impl.util.TwoFactorAuthConfigurationSingleton;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.impl.util.UtilImpl.ArchiveConfig;
@@ -132,6 +133,7 @@ public class SkyveContextListener implements ServletContextListener {
 	private static final String DOES_NOT_EXIST = " does not exist.";
 	private static final String MAP_KEY = "map";
 	private static final String PUSH_KEY = "push";
+	private static final String ASYNC_KEY = "async";
 	private static final String COCKPIT_KEY = "cockpit";
 	private static final String SMTP_KEY = "smtp";
 	private static final String URL_KEY = "url";
@@ -184,6 +186,9 @@ public class SkyveContextListener implements ServletContextListener {
 			if (UtilImpl.PUSH_STALE_RECEIVER_TIMEOUT_IN_SECONDS > 0) {
 				PushMessage.startReaper(UtilImpl.PUSH_STALE_RECEIVER_TIMEOUT_IN_SECONDS);
 			}
+
+			// Run after-commit actions, EXT.runAsync() and asynchronous mail off the committing thread from now on
+			AsyncExecutor.start(UtilImpl.ASYNC_THREADS, UtilImpl.ASYNC_QUEUE_SIZE);
 		}
 		// in case of error, close the caches to relinquish resources and file locks
 		catch (Exception t) {
@@ -254,6 +259,7 @@ public class SkyveContextListener implements ServletContextListener {
 		configureBackupSettings(properties);
 		configureUploadsSettings(properties);
 		configurePushSettings(properties);
+		configureAsyncSettings(properties);
 		configureCockpitSettings(properties);
 		configureAddinsSettings(properties);
 		configureThumbnailSettings(properties);
@@ -597,6 +603,44 @@ public class SkyveContextListener implements ServletContextListener {
 			if (UtilImpl.PUSH_STALE_RECEIVER_TIMEOUT_IN_SECONDS < 0) {
 				throw new IllegalStateException("push.staleReceiverTimeoutInSeconds must be greater than or equal to 0");
 			}
+		});
+	}
+
+	/**
+	 * Reads the optional {@code async} section, for the executor that runs after-commit actions, {@code EXT.runAsync}
+	 * and {@code EXT.callAsync} work and asynchronous mail: {@code async.threads} (default 2), {@code async.queueSize}
+	 * (default 1000) and {@code async.shutdownTimeInSeconds} (default 10), the longest a shutdown waits for that work
+	 * to finish. A missing section or setting leaves its default.
+	 *
+	 * <p>Side effects: sets {@link UtilImpl#ASYNC_THREADS}, {@link UtilImpl#ASYNC_QUEUE_SIZE} and
+	 * {@link UtilImpl#ASYNC_SHUTDOWN_TIME_IN_SECONDS}.
+	 *
+	 * @param properties	the configuration
+	 * @throws IllegalStateException	when the threads or queue size is less than 1, or the shutdown time is negative
+	 */
+	private static void configureAsyncSettings(@Nonnull Map<String, Object> properties) {
+		Map<String, Object> async = getOptionalObject(ASYNC_KEY, properties);
+		if (async == null) {
+			return;
+		}
+
+		applyOptionalInt(async, ASYNC_KEY, "threads", value -> {
+			if (value < 1) {
+				throw new IllegalStateException(ASYNC_KEY + ".threads must be greater than 0");
+			}
+			UtilImpl.ASYNC_THREADS = value;
+		});
+		applyOptionalInt(async, ASYNC_KEY, "queueSize", value -> {
+			if (value < 1) {
+				throw new IllegalStateException(ASYNC_KEY + ".queueSize must be greater than 0");
+			}
+			UtilImpl.ASYNC_QUEUE_SIZE = value;
+		});
+		applyOptionalInt(async, ASYNC_KEY, "shutdownTimeInSeconds", value -> {
+			if (value < 0) {
+				throw new IllegalStateException(ASYNC_KEY + ".shutdownTimeInSeconds must be greater than or equal to 0");
+			}
+			UtilImpl.ASYNC_SHUTDOWN_TIME_IN_SECONDS = value;
 		});
 	}
 
@@ -1475,8 +1519,15 @@ public class SkyveContextListener implements ServletContextListener {
 								try {
 									try {
 										try {
-											// Notify any observers of the shutdown.
-											ProvidedRepository.notifyAllCustomersObservers(c -> ((CustomerImpl) c).notifyShutdown());
+											try {
+												// Let queued after-commit actions and async work finish first, while
+												// the observers, jobs, caches, content and add-ins they use are still up.
+												AsyncExecutor.stop(UtilImpl.ASYNC_SHUTDOWN_TIME_IN_SECONDS);
+											}
+											finally {
+												// Notify any observers of the shutdown.
+												ProvidedRepository.notifyAllCustomersObservers(c -> ((CustomerImpl) c).notifyShutdown());
+											}
 										}
 										finally {
 											PushMessage.stopReaper();

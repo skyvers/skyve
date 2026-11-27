@@ -398,6 +398,9 @@ class UtilImplTest {
 		UtilImpl.COCKPIT_DIGEST_INTERVAL_MINUTES = 1;
 		UtilImpl.COCKPIT_DIGEST_DELAY_MINUTES = 2;
 		UtilImpl.COCKPIT_DIGEST_INCLUDES_TEXT = false;
+		UtilImpl.ASYNC_THREADS = 7;
+		UtilImpl.ASYNC_QUEUE_SIZE = 8;
+		UtilImpl.ASYNC_SHUTDOWN_TIME_IN_SECONDS = 9;
 
 		UtilImpl.clear();
 
@@ -410,6 +413,9 @@ class UtilImplTest {
 		assertEquals(15, UtilImpl.COCKPIT_DIGEST_INTERVAL_MINUTES);
 		assertEquals(30, UtilImpl.COCKPIT_DIGEST_DELAY_MINUTES);
 		assertTrue(UtilImpl.COCKPIT_DIGEST_INCLUDES_TEXT);
+		assertEquals(2, UtilImpl.ASYNC_THREADS);
+		assertEquals(1000, UtilImpl.ASYNC_QUEUE_SIZE);
+		assertEquals(10, UtilImpl.ASYNC_SHUTDOWN_TIME_IN_SECONDS);
 	}
 
 	@Test

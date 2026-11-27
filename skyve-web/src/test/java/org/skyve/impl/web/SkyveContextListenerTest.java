@@ -2036,6 +2036,84 @@ class SkyveContextListenerTest {
 
 	@Test
 	@SuppressWarnings("static-method")
+	void testConfigureAsyncSettingsKeepsTheDefaultsWhenTheSectionOrASettingIsMissing() throws Exception {
+		int originalThreads = UtilImpl.ASYNC_THREADS;
+		int originalQueueSize = UtilImpl.ASYNC_QUEUE_SIZE;
+		int originalShutdownTime = UtilImpl.ASYNC_SHUTDOWN_TIME_IN_SECONDS;
+		try {
+			UtilImpl.ASYNC_THREADS = 2;
+			UtilImpl.ASYNC_QUEUE_SIZE = 1000;
+			UtilImpl.ASYNC_SHUTDOWN_TIME_IN_SECONDS = 10;
+			invokePrivateStatic("configureAsyncSettings", new Class<?>[] {Map.class}, new HashMap<>());
+			assertEquals(2, UtilImpl.ASYNC_THREADS, "no async section");
+			assertEquals(1000, UtilImpl.ASYNC_QUEUE_SIZE, "no async section");
+			assertEquals(10, UtilImpl.ASYNC_SHUTDOWN_TIME_IN_SECONDS, "no async section");
+
+			invokePrivateStatic("configureAsyncSettings", new Class<?>[] {Map.class}, Map.of("async", Map.of("queueSize", Integer.valueOf(5))));
+			assertEquals(2, UtilImpl.ASYNC_THREADS, "no threads");
+			assertEquals(5, UtilImpl.ASYNC_QUEUE_SIZE);
+			assertEquals(10, UtilImpl.ASYNC_SHUTDOWN_TIME_IN_SECONDS, "no shutdownTimeInSeconds");
+		}
+		finally {
+			UtilImpl.ASYNC_THREADS = originalThreads;
+			UtilImpl.ASYNC_QUEUE_SIZE = originalQueueSize;
+			UtilImpl.ASYNC_SHUTDOWN_TIME_IN_SECONDS = originalShutdownTime;
+		}
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void testConfigureAsyncSettingsReadsEachSetting() throws Exception {
+		int originalThreads = UtilImpl.ASYNC_THREADS;
+		int originalQueueSize = UtilImpl.ASYNC_QUEUE_SIZE;
+		int originalShutdownTime = UtilImpl.ASYNC_SHUTDOWN_TIME_IN_SECONDS;
+		try {
+			invokePrivateStatic("configureAsyncSettings",
+									new Class<?>[] {Map.class},
+									Map.of("async", Map.of("threads", Integer.valueOf(4),
+															"queueSize", Integer.valueOf(50),
+															"shutdownTimeInSeconds", Integer.valueOf(0))));
+
+			assertEquals(4, UtilImpl.ASYNC_THREADS);
+			assertEquals(50, UtilImpl.ASYNC_QUEUE_SIZE);
+			assertEquals(0, UtilImpl.ASYNC_SHUTDOWN_TIME_IN_SECONDS);
+		}
+		finally {
+			UtilImpl.ASYNC_THREADS = originalThreads;
+			UtilImpl.ASYNC_QUEUE_SIZE = originalQueueSize;
+			UtilImpl.ASYNC_SHUTDOWN_TIME_IN_SECONDS = originalShutdownTime;
+		}
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void testConfigureAsyncSettingsRejectsInvalidValues() {
+		int originalThreads = UtilImpl.ASYNC_THREADS;
+		int originalQueueSize = UtilImpl.ASYNC_QUEUE_SIZE;
+		int originalShutdownTime = UtilImpl.ASYNC_SHUTDOWN_TIME_IN_SECONDS;
+		try {
+			assertInvalidPrivateConfiguration("configureAsyncSettings",
+					Map.of("async", Map.of("threads", Integer.valueOf(0))),
+					"async.threads must be greater than 0");
+			assertInvalidPrivateConfiguration("configureAsyncSettings",
+					Map.of("async", Map.of("queueSize", Integer.valueOf(0))),
+					"async.queueSize must be greater than 0");
+			assertInvalidPrivateConfiguration("configureAsyncSettings",
+					Map.of("async", Map.of("shutdownTimeInSeconds", Integer.valueOf(-1))),
+					"async.shutdownTimeInSeconds must be greater than or equal to 0");
+			assertEquals(originalThreads, UtilImpl.ASYNC_THREADS, "a refused value is not kept");
+			assertEquals(originalQueueSize, UtilImpl.ASYNC_QUEUE_SIZE, "a refused value is not kept");
+			assertEquals(originalShutdownTime, UtilImpl.ASYNC_SHUTDOWN_TIME_IN_SECONDS, "a refused value is not kept");
+		}
+		finally {
+			UtilImpl.ASYNC_THREADS = originalThreads;
+			UtilImpl.ASYNC_QUEUE_SIZE = originalQueueSize;
+			UtilImpl.ASYNC_SHUTDOWN_TIME_IN_SECONDS = originalShutdownTime;
+		}
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
 	void testConfigureAccountSettingsReadsOptionalPolicyAndTfaCustomers() throws Exception {
 		java.util.Set<String> originalCustomers = UtilImpl.TWO_FACTOR_AUTH_CUSTOMERS;
 		int originalResendCooldown = UtilImpl.TWO_FACTOR_AUTH_RESEND_COOLDOWN_SECONDS;

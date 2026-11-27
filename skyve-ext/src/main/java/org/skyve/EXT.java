@@ -9,6 +9,8 @@ import java.sql.SQLException;
 import java.util.List;
 import java.util.Properties;
 import java.util.Set;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
 
 import javax.naming.InitialContext;
 import javax.naming.NamingException;
@@ -56,6 +58,7 @@ import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.persistence.RDBMSDynamicPersistence;
 import org.skyve.impl.report.DefaultReporting;
 import org.skyve.impl.sms.SMSServiceStaticSingleton;
+import org.skyve.impl.util.AsyncExecutor;
 import org.skyve.impl.tag.DefaultTagManager;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.impl.web.HttpServletRequestResponse;
@@ -87,6 +90,7 @@ import org.skyve.util.PushMessage;
 import org.skyve.util.PushMessage.PushMessageReceiver;
 import org.skyve.util.SMSService;
 import org.skyve.util.SecurityUtil;
+import org.skyve.util.ThrowingRunnable;
 import org.skyve.util.logging.SkyveLoggerFactory;
 import org.slf4j.Logger;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -506,6 +510,74 @@ public class EXT {
 				}
 			}
 		}
+	}
+
+	/**
+	 * Runs an action now, off this thread, as this thread's user, in a persistence and transaction of its own,
+	 * without waiting for this thread's transaction. It runs on the small pool that after-commit actions and
+	 * asynchronous mail also use, exactly as an action added with
+	 * {@link Persistence#addAfterCommit(ThrowingRunnable)} runs: its transaction commits when it returns and is
+	 * rolled back when it throws, and {@link org.skyve.CORE#getPersistence()}, saves, pushes and
+	 * {@code addAfterCommit} work in it as usual. To run only once this thread's transaction commits, use
+	 * {@code addAfterCommit} instead.
+	 *
+	 * <p>For short work, seconds at most. Long work belongs in a job ({@code JobScheduler.runOneShotJob}, which
+	 * administrators see in Jobs with its progress and log) or in a background task tied to a view: long work here
+	 * holds the threads that mail and after-commit actions also use (raise {@code async.threads} if the application
+	 * needs more).
+	 *
+	 * <p>The future completes once the action's transaction has ended and its persistence is closed: normally, or
+	 * exceptionally with the failure, which is also logged at ERROR. Use it to wait for or check the outcome only.
+	 * A stage chained on it ({@code thenRun}, {@code thenApply} and so on) may run on a pool thread after the action's
+	 * persistence is closed, where {@code CORE.getPersistence()} would make a persistence with no user that is never
+	 * closed. Put follow-on Skyve work in the action, or in another {@code runAsync}.
+	 *
+	 * <p>When the pool is not running (unit tests and tools) or its queue is full, the action runs on this thread
+	 * before this returns, so the future is already complete, and this thread's persistence is bound again afterwards.
+	 *
+	 * <p>Pass ids and values into the action, not beans: a bean from this thread's persistence may be detached, or
+	 * changed by this thread, while the action runs. Give network calls in it a timeout, as the shutdown interrupt
+	 * does not stop a call blocked on a socket. Not durable: an action still waiting is lost if the server stops.
+	 *
+	 * @param action	The work.
+	 * @return	The future of the action's outcome.
+	 * @throws IllegalStateException	when this thread's persistence has no user, which the action runs as.
+	 */
+	public static @Nonnull CompletableFuture<Void> runAsync(@Nonnull ThrowingRunnable action) {
+		return AsyncExecutor.call(callingUser("runAsync"), () -> {
+			action.run();
+			return null;
+		});
+	}
+
+	/**
+	 * Calls {@code callable} now, off this thread, as {@link #runAsync(ThrowingRunnable)} runs an action, and completes
+	 * the future with its result. Everything said for {@code runAsync} holds here.
+	 *
+	 * <p>A bean returned is detached from a closed persistence: return ids or values.
+	 *
+	 * @param callable	The work.
+	 * @return	The future of the callable's result.
+	 * @throws IllegalStateException	when this thread's persistence has no user, which the callable runs as.
+	 */
+	public static @Nonnull <T> CompletableFuture<T> callAsync(@Nonnull Callable<T> callable) {
+		return AsyncExecutor.call(callingUser("callAsync"), callable);
+	}
+
+	/**
+	 * Returns the user of this thread's persistence, for work run off the thread as that user.
+	 *
+	 * @param method	The method asking, for the message.
+	 * @return	The user.
+	 * @throws IllegalStateException	when no persistence is bound to this thread, or it has no user.
+	 */
+	private static @Nonnull User callingUser(@Nonnull String method) {
+		User result = AbstractPersistence.isPresent() ? AbstractPersistence.get().getUser() : null;
+		if (result == null) {
+			throw new IllegalStateException(method + " needs the calling thread's persistence to have a user, " +
+												"as it has in a Skyve request, job or background task");
+		}
+		return result;
 	}
 
 	/**

@@ -16,6 +16,7 @@ import org.skyve.metadata.module.query.ModuleQuery;
 import org.skyve.metadata.module.query.ModuleSQL;
 import org.skyve.metadata.user.DocumentPermissionScope;
 import org.skyve.metadata.user.User;
+import org.skyve.util.ThrowingRunnable;
 
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
@@ -70,7 +71,8 @@ public interface Persistence extends Serializable {
 	 *
 	 * <p>Side effects: commits or rolls back the active unit of work, flushes and clears
 	 * persistence-scoped cleanup state, and delegates cleanup to any dynamic persistence
-	 * or content-store collaborators.
+	 * or content-store collaborators. Once the transaction has committed, hands the actions added with
+	 * {@link #addAfterCommit(ThrowingRunnable)} over to run; when it has not, drops them.
 	 *
 	 * <p>Idempotency: implementations must tolerate {@code commit(false)} followed by
 	 * {@code commit(true)} on the same instance without a new {@link #begin()} between
@@ -81,7 +83,44 @@ public interface Persistence extends Serializable {
 	 * @param close if {@code true}, close persistence resources after commit processing
 	 */
 	void commit(boolean close);
-	
+
+	/**
+	 * Adds an action to run once the current transaction has committed. Call it once per action. It is for code that
+	 * does not own the commit, such as a Bizlet, an action or a job step, so that a mail, a message or a call to
+	 * another system goes out only for work that was saved. Code that owns its commit can do the work after
+	 * {@code commit()} returns.
+	 *
+	 * <p>The action runs only if the transaction commits: {@link #rollback()}, a {@link #commit(boolean)} that finds
+	 * the transaction rollback-only or fails, a {@link #begin()} that rolls back a rollback-only transaction, and
+	 * closing this persistence without a commit all drop it. It runs after {@code commit()} has committed, off this
+	 * thread, on a small pool shared with {@code EXT.runAsync} and asynchronous mail, as the user of this persistence
+	 * when it was added, in a persistence and transaction of its own. So {@link org.skyve.CORE#getPersistence()},
+	 * saves, pushes and a nested {@code addAfterCommit} work in it as usual. Its transaction commits when it returns,
+	 * and is rolled back when it throws. When the pool is not running (unit tests and tools) or its queue is full, the
+	 * actions run on the committing thread before {@code commit()} returns, and the thread's persistence is put back
+	 * afterwards.
+	 *
+	 * <p>Pass ids and values into the action, not beans: a bean from this persistence is detached by the time the
+	 * action runs, so reload what it needs by id.
+	 *
+	 * <p>Not durable: an action still waiting is lost if the server stops, and the number lost is logged. Work that
+	 * must happen should be a row written in the transaction and picked up by a job.
+	 *
+	 * <p>The actions of one commit run one after another, in the order added, so a slow action delays the ones after
+	 * it. The actions of different commits may run at the same time.
+	 *
+	 * <p>A failure is logged with the action's class and user, the action's own work is rolled back, and the next
+	 * action still runs. It is not reported to the caller, whose data is already committed, and it is not retried.
+	 *
+	 * <p>Give network calls in an action a timeout: an action blocked on a socket is not stopped by the shutdown
+	 * interrupt, so it keeps running after the shutdown wait ({@code async.shutdownTimeInSeconds}), and on an
+	 * undeploy its thread keeps the old deployment loaded.
+	 *
+	 * @param action	The work to do after the commit.
+	 * @throws IllegalStateException	when this persistence has no user, which the action runs as.
+	 */
+	void addAfterCommit(@Nonnull ThrowingRunnable action);
+
 	/**
 	 * Evicts all beans from the first-level (session) cache.
 	 */
