@@ -617,6 +617,23 @@ database connection of its own. Now each server keeps each customer's answer, a 
   One that is not a `DefaultRepository`, and does not pass these on, keeps its answers for as
   long as it keeps them.
 
+### A discarded commit is logged
+
+A transaction becomes rollback-only when a statement fails in the database, for example a
+constraint violation or bad SQL. Normally the exception carries on to the web layer or the job
+runner, which rolls back and reports it. But code that catches the exception and carries on
+("try to save, catch, continue") leaves a rollback-only transaction, and the `commit()` at the
+end of the request rolls it back and returns as if it had succeeded. All of the transaction's
+work is lost, including work that ran fine before the failure, and the user sees success.
+
+Nothing behaves differently: `commit()` still rolls back and returns normally. But Skyve now
+logs a warning, `Commit discarded: the transaction was rollback-only, so all of its work was
+rolled back...`, with the user and customer. To find the code that swallowed the exception,
+enable DEBUG for the logger `org.skyve.impl.persistence.hibernate.AbstractHibernatePersistence`:
+each warning is then followed by the stack of the `commit()` call. The fix is in the code that
+caught the exception: rethrow it, or roll back and begin again, rather than carrying on in the
+same transaction.
+
 ### Error messages are markup
 
 An error message's markup is applied, not escaped, in PrimeFaces, SmartClient and the Vue
