@@ -107,15 +107,19 @@ class CockpitUserDirectoryH2Test extends AbstractH2TestTruncate {
 	void aCockpitRoleThroughACustomerRoleCounts() throws ReflectiveOperationException {
 		CustomerImpl customer = (CustomerImpl) superUser.getCustomer();
 		String customerRoleName = "Messenger" + System.nanoTime();
+		String viewerRoleName = "Viewer" + System.nanoTime();
 		customer.putRole(CockpitDigestH2Test.customerRole(customerRoleName, COCKPIT_ROLE));
+		customer.putRole(CockpitDigestH2Test.customerRole(viewerRoleName, OTHER_ROLE));
 		try {
 			String messenger = user("messe", "Mo Messenger", customerRoleName, null);
 			user("other", "Mo Other", OTHER_ROLE, null);
+			user("viewe", "Mo Viewer", viewerRoleName, null);
 
-			assertEquals(List.of(messenger), ids(users("mo")));
+			assertEquals(List.of(messenger), ids(users("mo")), "a customer role without a cockpit role does not count");
 		}
 		finally {
 			CockpitDigestH2Test.removeCustomerRole(customer, customerRoleName);
+			CockpitDigestH2Test.removeCustomerRole(customer, viewerRoleName);
 		}
 	}
 

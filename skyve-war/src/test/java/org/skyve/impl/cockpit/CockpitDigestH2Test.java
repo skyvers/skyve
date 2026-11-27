@@ -641,6 +641,29 @@ class CockpitDigestH2Test extends AbstractH2TestTruncate {
 	}
 
 	/**
+	 * A customer that has lost its cockpit roles since start-up (the job still runs for it until a restart) mails
+	 * nobody, and its notifications are left as they are.
+	 */
+	@Test
+	void aCustomerThatLostItsCockpitRolesMailsNobody() {
+		UserImpl alice = user("alice", "alice@skyve.test", COCKPIT_ROLE);
+		String direct = messages.thread("direct", "bobby Contact", null, minutesAgo(40), alice);
+		post(direct, alice, Kind.message, "bobby Contact", "Hello", minutesAgo(40));
+		Set<String> before = new HashSet<>(cockpitRoles);
+		cockpitRoles.clear();
+		try {
+			runJob(List.of(CUSTOMER));
+		}
+		finally {
+			cockpitRoles.addAll(before);
+		}
+
+		assertTrue(capture.getSent().isEmpty());
+		assertEquals(1L, undigested(alice));
+		assertEquals(List.of(), messages.calls, "nobody is looked at");
+	}
+
+	/**
 	 * A recipient's transaction left rollback-only while their digest was written (a failure that something caught)
 	 * sends nothing: the commit before the send refuses it, and the notifications wait for the next run.
 	 */
