@@ -670,8 +670,8 @@ class MailLogUtilTest {
 	@Test
 	void testCloseQuietlyIgnoresNullPersistence() {
 		assertDoesNotThrow(() -> invokePrivate("closeQuietly",
-				new Class<?>[] { AbstractHibernatePersistence.class },
-				new Object[] { null }));
+				new Class<?>[] { AbstractHibernatePersistence.class, boolean.class },
+				null, Boolean.FALSE));
 	}
 
 	private static byte[] bytes(String value) {

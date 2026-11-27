@@ -547,11 +547,13 @@ public class WebUtil {
 	 *
 	 * <p>Side effects: writes reset-token state to matching security-user records, may record GeoIP security
 	 * events for blocked submissions, and sends a single outbound email when at least one eligible user exists.
+	 * The email is sent after the tokens are committed, off this thread, so a mail failure is logged and recorded
+	 * in the mail log but does not roll back the tokens or reach the caller (the user asks again).
 	 * The method is intentionally silent when no user matches the email address.
 	 *
 	 * @param customer customer name
 	 * @param email target email address
-	 * @throws Exception when token generation, persistence, or mail delivery fails unexpectedly
+	 * @throws Exception when token generation or persistence fails unexpectedly
 	 */
 	@SuppressWarnings("java:S3776") // complexity OK
 	public static void requestPasswordReset(@Nonnull String customer, @Nonnull String email)
@@ -630,7 +632,8 @@ public class WebUtil {
 				
 				body = Binder.formatMessage(body, firstUser);
 				String fromEmail = (String) Binder.get(configuration, AppConstants.FROM_EMAIL_ATTRIBUTE_NAME);
-				EXT.getMailService().sendMail(new Mail().addTo(email).from(fromEmail).subject(subject).body(body));
+				// only once the token is committed, so the mail never carries a token that was not saved
+				EXT.getMailService().sendMailAfterCommit(new Mail().addTo(email).from(fromEmail).subject(subject).body(body));
 			}
 		}
 		catch (Exception t) {

@@ -17,6 +17,10 @@ import jakarta.annotation.Nonnull;
  * Configure this in `skyve.json` when you want mail calls to be ignored but still
  * flow through Skyve's mail service abstraction:
  * </p>
+ * <p>
+ * Its dispatch outcome is {@link MailDispatchOutcome#skipped(String, String) skipped}, so the futures of
+ * {@code sendMailAsync} and {@code sendBulkMailAsync} complete with a skipped outcome.
+ * </p>
  * <pre>
  * "factories": {
  *   "mailServiceClass": "org.skyve.impl.mail.NoOpMailService"

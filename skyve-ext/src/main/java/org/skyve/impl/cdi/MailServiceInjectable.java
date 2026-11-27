@@ -3,6 +3,7 @@ package org.skyve.impl.cdi;
 import java.io.OutputStream;
 import java.io.Serializable;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 
 import org.skyve.EXT;
 import org.skyve.util.Mail;
@@ -77,5 +78,51 @@ public class MailServiceInjectable implements MailService, Serializable {
 	@Override
 	public @Nonnull MailDispatchOutcome dispatchBulkMail(@Nonnull List<Mail> mails) {
 		return EXT.getMailService().dispatchBulkMail(mails);
+	}
+
+	/**
+	 * Sends a single message off the calling thread through the configured mail service.
+	 * See {@link MailService#sendMailAsync(Mail)}.
+	 *
+	 * @param mail the mail definition to send; copied before this returns.
+	 * @return the future of the dispatch outcome.
+	 */
+	@Override
+	public @Nonnull CompletableFuture<MailDispatchOutcome> sendMailAsync(@Nonnull Mail mail) {
+		return EXT.getMailService().sendMailAsync(mail);
+	}
+
+	/**
+	 * Sends multiple messages off the calling thread through the configured mail service.
+	 * See {@link MailService#sendBulkMailAsync(List)}.
+	 *
+	 * @param mails the mail definitions to send; copied before this returns.
+	 * @return the future of the dispatch outcome.
+	 */
+	@Override
+	public @Nonnull CompletableFuture<MailDispatchOutcome> sendBulkMailAsync(@Nonnull List<Mail> mails) {
+		return EXT.getMailService().sendBulkMailAsync(mails);
+	}
+
+	/**
+	 * Sends a single message through the configured mail service once the calling thread's transaction commits.
+	 * See {@link MailService#sendMailAfterCommit(Mail)}.
+	 *
+	 * @param mail the mail definition to send; copied before this returns.
+	 */
+	@Override
+	public void sendMailAfterCommit(@Nonnull Mail mail) {
+		EXT.getMailService().sendMailAfterCommit(mail);
+	}
+
+	/**
+	 * Sends multiple messages through the configured mail service once the calling thread's transaction commits.
+	 * See {@link MailService#sendBulkMailAfterCommit(List)}.
+	 *
+	 * @param mails the mail definitions to send; copied before this returns.
+	 */
+	@Override
+	public void sendBulkMailAfterCommit(@Nonnull List<Mail> mails) {
+		EXT.getMailService().sendBulkMailAfterCommit(mails);
 	}
 }

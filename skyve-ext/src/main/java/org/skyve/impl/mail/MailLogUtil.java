@@ -15,7 +15,6 @@ import java.util.stream.Collectors;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
-import org.skyve.CORE;
 import org.skyve.EXT;
 import org.skyve.content.AttachmentContent;
 import org.skyve.content.ContentManager;
@@ -605,6 +604,10 @@ public class MailLogUtil {
 	 * or when the caller's persistence context is in an error/rollback-only state after a dispatch failure.
 	 * Using a fresh persistence instance keeps mail logging best-effort: failures here do not poison the
 	 * caller's unit of work, and the dispatch audit record can still commit independently of caller rollback.
+	 * <p>
+	 * On a thread with no persistence bound (asynchronous mail on a pool thread, or before sign-in), the fresh
+	 * persistence is bound for the save, which looks the thread's persistence up, and unbound again afterwards,
+	 * so no persistence is made and left bound to the thread.
 	 */
 	private static void persist(@Nonnull MailLogEntry entry) {
 		Recorder r = recorder.get();
@@ -614,6 +617,7 @@ public class MailLogUtil {
 		}
 
 		AbstractHibernatePersistence tempP = null;
+		boolean bound = false;
 		try {
 			// Mail logging is best-effort and must not fail the caller's mail flow.
 			org.skyve.metadata.user.User currentUser = resolveCurrentUser();
@@ -624,6 +628,10 @@ public class MailLogUtil {
 			}
 
 			tempP = (AbstractHibernatePersistence) AbstractPersistence.newInstance();
+			if (! AbstractPersistence.isPresent()) {
+				tempP.setForThread();
+				bound = true;
+			}
 			tempP.setUser(superUser);
 			tempP.begin();
 
@@ -659,7 +667,7 @@ public class MailLogUtil {
 			rollbackQuietly(tempP);
 		}
 		finally {
-			closeQuietly(tempP);
+			closeQuietly(tempP, bound);
 		}
 	}
 
@@ -688,9 +696,19 @@ public class MailLogUtil {
 		}
 	}
 
+	/**
+	 * Returns the user of the persistence bound to this thread, or {@code null} when none is bound or it has no user.
+	 * Never makes a persistence: mail sent on a pool thread with no user (asynchronous mail before sign-in) must not
+	 * leave one bound there.
+	 *
+	 * @return	The user, or {@code null}.
+	 */
 	private static @Nullable org.skyve.metadata.user.User resolveCurrentUser() {
+		if (! AbstractPersistence.isPresent()) {
+			return null;
+		}
 		try {
-			return CORE.getPersistence().getUser();
+			return AbstractPersistence.get().getUser();
 		}
 		catch (Exception e) {
 			LOGGER.debug("Unable to access current persistence user for MailLog", e);
@@ -710,12 +728,25 @@ public class MailLogUtil {
 		}
 	}
 
-	private static void closeQuietly(@Nullable AbstractHibernatePersistence persistence) {
+	/**
+	 * Closes the persistence, and unbinds it from this thread when it was bound here, logging rather than throwing a
+	 * failure.
+	 *
+	 * @param persistence	The persistence, or {@code null} when it was never made.
+	 * @param bound	Whether it was bound to this thread for the save; {@code commit(true)} then closes and unbinds it,
+	 * 				its transaction having already been committed or rolled back.
+	 */
+	private static void closeQuietly(@Nullable AbstractHibernatePersistence persistence, boolean bound) {
 		if (persistence == null) {
 			return;
 		}
 		try {
-			persistence.close();
+			if (bound) {
+				persistence.commit(true);
+			}
+			else {
+				persistence.close();
+			}
 		}
 		catch (Exception closeException) {
 			LOGGER.error("Failed to close MailLog persistence context", closeException);

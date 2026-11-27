@@ -51,6 +51,12 @@ What is new in Skyve 12, and what an application has to do to take it.
   delete is shown in the grid's error dialog, in English like the rest of the grid's text. A
   failed create keeps the name you typed, and while the list reloads the old one is shown
   disabled.
+- **Work after the commit, and off the request thread.** `Persistence.addAfterCommit(action)`
+  runs an action only once the transaction commits, so a Bizlet or action can send a mail or
+  call another system only for work that was saved. `EXT.runAsync` and `EXT.callAsync` run
+  short work off the thread now. Mail gains `sendMailAsync` and `sendMailAfterCommit`, and
+  Skyve's password reset, two-factor code and security log mails no longer wait for the mail
+  server. See [After-commit actions, async work and async mail](#after-commit-actions-async-work-and-async-mail).
 
 ## Upgrading: what breaks
 
@@ -115,6 +121,14 @@ Work through this list. Each item links to the detail.
     See [Export for every customer](#export-for-every-customer).
 20. **With `smtp.logBodyExcerpt` on, the start of each message digest is kept in the mail log**,
     which administrators can read. See [The email digest](#the-email-digest).
+21. **A class of yours that implements `Persistence` directly must add `addAfterCommit`.** One
+    that extends Skyve's persistence needs nothing. A custom `MailService` needs nothing: its new
+    methods have defaults.
+22. **Password reset, two-factor code and security log mails are sent off the request thread.**
+    A failure to send one is in the mail log and the server log, not on the page. The password
+    reset mail is sent once the reset token is committed, so a failed send no longer rolls the
+    token back: the user asks again. See
+    [After-commit actions, async work and async mail](#after-commit-actions-async-work-and-async-mail).
 
 `skyve:assemble` does items 5 and 6 and most of 11, but it does not merge: it deletes and
 replaces the Skyve files in your project, among them everything under `WEB-INF/pages` (your own
@@ -211,6 +225,11 @@ unsaved changes on it are lost. Other clients see a failed request.
   batch, before the rows are read, and may only add conditions. A converter of your own needs no
   change. Also `ArchiveRetriever.retrieveAll(ArchiveDocConfig, LuceneFilter, Sort, int)`, a sorted
   search; the existing overload is unchanged.
+- Added: `Persistence.addAfterCommit(ThrowingRunnable)`, `EXT.runAsync(ThrowingRunnable)` and
+  `EXT.callAsync(Callable)`, the functional interface `org.skyve.util.ThrowingRunnable` (a
+  `Runnable` whose `run()` may throw), and the `MailService` default methods `sendMailAsync`,
+  `sendBulkMailAsync`, `sendMailAfterCommit` and `sendBulkMailAfterCommit`. See
+  [After-commit actions, async work and async mail](#after-commit-actions-async-work-and-async-mail).
 - Added for messages: the interfaces `org.skyve.domain.app.admin.MessageThread`,
   `MessageThreadMember`, `Message`, `MessageDeletion` and `MessageAuditLog`, and their document
   names in `AppConstants`. The generated admin domain gains `modules.admin.domain.Message`, so a
@@ -694,3 +713,89 @@ The SmartClient servlets now write each message JSON-escaped in their JSON respo
 (`smartedit`, `smartlist`, `smartcomplete`), and JavaScript-escaped in their `isc.warn(...)`
 scripts (`smartsnap`, `smarttag`, `smartgen`). A client of your own that read the old
 escaping (`\'` inside a JSON string) should parse the response as JSON.
+
+### After-commit actions, async work and async mail
+
+Code that does not own its transaction, such as a Bizlet, an action or a job step, could not do
+anything "after the commit": the commit happens later, in whatever servlet, filter or job started
+the transaction. So a mail went out at once, on the request thread, before the commit. A slow mail
+server held up the request, and a mail could go out for work that was then rolled back.
+
+**`Persistence.addAfterCommit(action)`** adds an action to run once the current transaction has
+committed. Call it once per action:
+
+```java
+String id = order.getBizId();
+CORE.getPersistence().addAfterCommit(() -> slack.post("Order " + id + " confirmed"));
+```
+
+- It runs only if the transaction commits. A rollback, a commit that finds the transaction
+  rollback-only, a `begin()` that rolls back a rollback-only transaction and closing the
+  persistence without a commit all drop it.
+- It runs after `commit()` returns, off the thread, on a small shared pool, as the user who added
+  it, in a persistence and transaction of its own. So `CORE.getPersistence()`, saves, `EXT.push`
+  and a nested `addAfterCommit` work in it as usual. Its transaction commits when it returns and
+  is rolled back when it throws.
+- Pass ids and values into it, not beans: a bean is detached by the time it runs. Reload by id.
+- The actions of one commit run in the order added; a slow one delays the ones after it. Those
+  of different commits may run at the same time.
+- A failure is logged at ERROR, with the action's class and user, its own work is rolled back,
+  and the next action still runs. It is not reported to the caller, whose data is committed, and
+  it is not retried.
+- Not durable: an action still waiting is lost if the server stops (the number lost is logged).
+  Work that must happen should be a row written in the transaction and picked up by a job.
+- Give network calls in an action a timeout. An action blocked on a socket is not stopped by the
+  shutdown interrupt, so it keeps running after the shutdown wait, and on an undeploy its thread
+  keeps the old deployment loaded.
+- Code that owns its commit (a job that calls `commit()` itself, for example) can simply do the
+  work after `commit()` returns.
+
+**`EXT.runAsync(action)` and `EXT.callAsync(callable)`** run work now, off the thread, on the
+same pool and in the same way, without waiting for a commit. They return a `CompletableFuture`
+that completes with the result (`null` for `runAsync`), or exceptionally with the failure, once
+the work's transaction has ended. Use them for short work, seconds at most. Long work belongs in
+a job (`JobScheduler.runOneShotJob`, which administrators see in Jobs with its progress and log)
+or a background task tied to a view: long work here holds the threads that mail and after-commit
+actions also use. Use the future only to wait for or check the result: a stage chained on it
+(`thenApply`, `thenRun`) may run on a pool thread with no persistence, so put follow-on Skyve
+work in the action itself. Both throw `IllegalStateException` on a thread whose persistence has
+no user.
+
+**Mail.** `MailService` gains `sendMailAsync(mail)` and `sendBulkMailAsync(mails)`, which send now,
+off the thread, and return a `CompletableFuture<MailDispatchOutcome>`, and
+`sendMailAfterCommit(mail)` and `sendBulkMailAfterCommit(mails)`, which send once the transaction
+commits and return nothing (a rollback means the mail is never sent). The mail is copied when you
+call them, so changing it afterwards does not change what is sent; the attachments' bytes are
+shared, so do not change those. A send's outcome is in the mail log as before. `sendMail` stays
+synchronous, for code that handles its failure. Skyve now sends these mails asynchronously:
+
+| Mail | Was | Now |
+|---|---|---|
+| Password reset | Sent before the reset token was committed | `sendMailAfterCommit`: sent once the token is committed |
+| Two-factor code | Sent during sign-in | `sendMailAsync` |
+| Security log notification | Sent during the request that logged the event | `sendMailAsync` |
+
+Communications, the Configuration "send test mail" action, the backup job and the cockpit's email
+digest still send synchronously.
+
+**When the pool is not running** (unit tests and tools that do not start the web application) and
+when its queue is full, the work runs on the thread that handed it over, before `commit()`,
+`runAsync` or `sendMailAsync` returns, so a test sees it done (and `CaptureMailService` records
+the mail) by then. A full queue is logged at WARN.
+
+**Settings.** A new optional `async` section of the application JSON, beside `push`; leave it out
+for the defaults:
+
+```json
+"async": {
+	"threads": 2,
+	"queueSize": 1000,
+	"shutdownTimeInSeconds": 10
+}
+```
+
+`threads` and `queueSize` must be at least 1, and `shutdownTimeInSeconds` at least 0, or startup
+fails naming the key. `shutdownTimeInSeconds` is the longest an undeploy or server stop waits for
+queued and running work to finish; it does not wait once the work is done, so an idle pool adds
+nothing. After the wait, running work is interrupted and the rest is dropped, and the number lost
+is logged at WARN. 0 does not wait.

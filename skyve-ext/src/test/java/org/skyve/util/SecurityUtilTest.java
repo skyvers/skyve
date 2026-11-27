@@ -12,6 +12,8 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import java.lang.reflect.Method;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.AfterEach;
@@ -23,6 +25,8 @@ import org.skyve.domain.messages.DomainException;
 import org.skyve.domain.types.Timestamp;
 import org.skyve.impl.mail.CaptureMailService;
 import org.skyve.impl.mail.MailServiceStaticSingleton;
+import org.skyve.impl.persistence.AbstractPersistence;
+import org.skyve.impl.util.AsyncExecutor;
 import org.skyve.impl.util.UtilImpl;
 
 @SuppressWarnings({"static-method", "java:S4144"})
@@ -155,6 +159,41 @@ class SecurityUtilTest {
 		method.setAccessible(true);
 
 		org.junit.jupiter.api.Assertions.assertNull(method.invoke(null, new Object[] { null }));
+	}
+
+	/**
+	 * With the started pool's only thread held, the mail is not sent until the pool is released,
+	 * so it is sent off the calling thread (sendMailAsync), with no persistence, as no user is bound here.
+	 */
+	@Test
+	void testEmailIsSentOffTheCallingThread() throws Exception {
+		assertFalse(AbstractPersistence.isPresent());
+		SecurityLog securityLog = mock(SecurityLog.class);
+		when(securityLog.getEventType()).thenReturn("Login Failure");
+		AsyncExecutor.start(1, 10);
+		CountDownLatch held = new CountDownLatch(1);
+		CountDownLatch release = new CountDownLatch(1);
+		try {
+			AsyncExecutor.call(null, () -> {
+				held.countDown();
+				return Boolean.valueOf(release.await(30, TimeUnit.SECONDS));
+			});
+			assertTrue(held.await(30, TimeUnit.SECONDS));
+
+			invokeEmail(securityLog);
+			assertEquals(0, capture.getSent().size(), "queued, not sent on this thread");
+
+			release.countDown();
+			// the pool's only thread runs this after the mail
+			AsyncExecutor.call(null, () -> null).get(30, TimeUnit.SECONDS);
+			assertEquals(1, capture.getSent().size());
+			assertThat(capture.getLastSent().getSubject(), is("[SkyveTest - TEST] Security Log Entry - Login Failure"));
+		}
+		finally {
+			release.countDown();
+			AsyncExecutor.stop(30);
+		}
+		assertFalse(AbstractPersistence.isPresent());
 	}
 
 	private static void invokeEmail(SecurityLog securityLog) throws Exception {
