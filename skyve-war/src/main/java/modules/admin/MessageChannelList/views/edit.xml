@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+	The administrators' read-only list of the customer's cockpit channels and their members (plan decisions 29 and 47).
+	It shows no message, adds no member and has no Save.
+-->
+<view name="edit" title="admin.messageView.channels.title"
+		xmlns="http://www.skyve.org/xml/view"
+		xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+		xsi:schemaLocation="http://www.skyve.org/xml/view ../../../../schemas/view.xsd">
+	<listGrid model="MessageChannelListModel"
+				continueConversation="false"
+				showAdd="false"
+				showZoom="false"
+				showEdit="false"
+				showRemove="false"
+				showDeselect="false"
+				showFilter="false"
+				showSummary="false"
+				showExport="false"
+				showChart="false"
+				showSnap="false"
+				showTag="false"
+				showFlag="false" />
+	<actions />
+</view>

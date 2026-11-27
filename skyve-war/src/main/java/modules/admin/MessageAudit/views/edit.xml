@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+	A message auditor's view (plan decision 29). It has no Save: auditors read only.
+	Each grid reads in its own fetch, through the cockpit's message audit service, which logs the read before any row
+	is returned; a grid with nothing to read (no criterion, or no thread id) reads and logs nothing. A grid in a tab
+	that is not on show is not refreshed by an action, so Search reads the messages found and Open Thread reads the
+	thread. Every text column is escaped with the default sanitising (the list models' columns).
+-->
+<view name="edit" title="admin.messageView.audit.title"
+		xmlns="http://www.skyve.org/xml/view"
+		xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+		xsi:schemaLocation="http://www.skyve.org/xml/view ../../../../schemas/view.xsd">
+	<tabPane>
+		<tab title="admin.messageView.audit.searchTab.title">
+			<form border="true" borderTitle="admin.messageView.audit.criteria.borderTitle" percentageWidth="100" responsiveWidth="12">
+				<column percentageWidth="15" responsiveWidth="2" />
+				<column />
+				<column percentageWidth="15" responsiveWidth="2" />
+				<column />
+				<row>
+					<item>
+						<lookupDescription binding="author" descriptionBinding="bizKey" />
+					</item>
+					<item>
+						<lookupDescription binding="member" descriptionBinding="bizKey" />
+					</item>
+				</row>
+				<row>
+					<item>
+						<default binding="createdFrom" />
+					</item>
+					<item>
+						<default binding="createdTo" />
+					</item>
+				</row>
+				<row>
+					<item>
+						<textField binding="containing" />
+					</item>
+					<item>
+						<textField binding="threadId" />
+					</item>
+				</row>
+				<row>
+					<item>
+						<button action="Search" />
+					</item>
+				</row>
+			</form>
+			<listGrid model="MessageAuditSearchModel"
+						continueConversation="false"
+						showAdd="false"
+						showZoom="false"
+						showEdit="false"
+						showRemove="false"
+						showDeselect="false"
+						showFilter="false"
+						showSummary="false"
+						showExport="false"
+						showChart="false"
+						showSnap="false"
+						showTag="false"
+						showFlag="false" />
+		</tab>
+		<tab title="admin.messageView.audit.threadTab.title">
+			<form border="true" borderTitle="admin.messageView.audit.thread.borderTitle" percentageWidth="100" responsiveWidth="12">
+				<column percentageWidth="15" responsiveWidth="2" />
+				<column />
+				<row>
+					<item>
+						<textField binding="threadId" />
+					</item>
+				</row>
+				<row>
+					<item>
+						<button action="OpenThread" />
+					</item>
+				</row>
+			</form>
+			<listGrid model="MessageAuditThreadModel"
+						continueConversation="false"
+						showAdd="false"
+						showZoom="false"
+						showEdit="false"
+						showRemove="false"
+						showDeselect="false"
+						showFilter="false"
+						showSummary="false"
+						showExport="false"
+						showChart="false"
+						showSnap="false"
+						showTag="false"
+						showFlag="false" />
+		</tab>
+	</tabPane>
+	<actions>
+		<action className="Search" displayName="admin.messageView.audit.search.displayName" inActionPanel="false"
+			iconStyleClass="fa-solid fa-magnifying-glass" />
+		<action className="OpenThread" displayName="admin.messageView.audit.openThread.displayName" inActionPanel="false"
+			iconStyleClass="fa-solid fa-comments" />
+	</actions>
+</view>
