@@ -355,11 +355,22 @@ and resets them where `UtilImpl` resets C1's cockpit settings, and reads them in
 **The `/cockpit` calls and their JSON**: [The `/cockpit` calls](#the-cockpit-calls). S10 builds the servlet side and S12
 the client side against that section, with a stand-in server on the dev page.
 
+**Settled from the S10a review (28 November):** `CockpitEligibility` resolves a person with
+`setCustomerAndUserFromPrincipal` and `populatePermissions` (C1's job path, not `retrieveUser`, which clones every
+menu), takes the customer's language when the user has none, and treats a `MetaDataException` from a bad role as not
+eligible, with a warning; `DefaultMessageStore` has a package-private no-argument constructor, the seam S13 uses (S10a
+writes it as a stub, S10 fills it); `MessageAuditServiceImpl` refuses a user without `MessageAuditor` with a
+`SecurityException`; a blank directory `q` answers no one; `dropped[].name` is given only for people the caller may
+choose, otherwise null; `leave` on a direct thread is refused with 400; the audit service caps `limit` at
+`MessageLimits.MAX_AUDIT_PAGE_SIZE` (1,000) so list models can page by `endRow + 1`; answers are `LinkedHashMap`s with
+every key present; S11 reads a recipient's threads through `thread`, `messages` and `preferences` as that recipient.
+`DefaultCockpitMessagesTest` belongs to S10 from S10a's merge, and the package Javadoc of `org.skyve.impl.cockpit` to S10.
+
 **The Java contract between S10a, S10, S11 and S13** (**Proposed** names). S10a writes the interfaces and records; S10,
 S11 and S13 fill them in.
 
 - `InternalCockpit` (C1, decision 67 of plan_cockpit.md) gains an abstract `CockpitMessages messages()` and a constant
-  `MESSAGES = "messages"`, the `what` of the thread push. Its only implementors in tests are Mockito mocks
+  `MESSAGES_CHANGED = "messages"`, the `what` of the thread push. Its only implementors in tests are Mockito mocks
   (`CockpitStaticSingletonTest`, `InjectablesDelegateTest`), so an abstract method compiles. S10a makes
   `DefaultCockpit.messages()` return a stub `DefaultCockpitMessages` whose methods throw
   `UnsupportedOperationException`; **S10 owns that class from then on**. Nothing is added to the public `Cockpit` or to
@@ -390,7 +401,7 @@ S11 and S13 fill them in.
 - The digest (S11) is called by the C1 reminder job as `CockpitDigest.run(customerName, now)`, with the customer's name
   because the job takes names (decision 67). S11 owns the class and the whole change to `CockpitJob`.
 
-**The push items** are C1's: `new PushMessage().cockpit(InternalCockpit.MESSAGES, threadId).user(id)` for each member,
+**The push items** are C1's: `new PushMessage().cockpit(InternalCockpit.MESSAGES_CHANGED, threadId).user(id)` for each member,
 and `new PushMessage().cockpit(Cockpit.ACTIVITY).user(id)` for each notified user. A cockpit push always names its
 users, and `EXT.push` refuses one with none, so a push with no users is skipped.
 
@@ -418,7 +429,7 @@ users, and `EXT.push` refuses one with none, so a push with no users is skipped.
 |---|---|---|
 | `Notification` document and interface | Add `linkMessageId` and `digestedTime` | S9 |
 | `DefaultCockpit.shortenAndSave(Persistence, Notification)`, which `send()` already goes through | Make it package-private, so that posting creates its notifications inside the servlet's transaction. `send()` is unchanged. The recipient's eligibility stays outside it, and the caller sets the recipient's data group (see Posting, step 7) | S10 |
-| `InternalCockpit`, `DefaultCockpit`, `CockpitStaticSingleton` | `messages()` accessor (Q9) and the `MESSAGES` constant, with the stub | S10a |
+| `InternalCockpit`, `DefaultCockpit`, `CockpitStaticSingleton` | `messages()` accessor (Q9) and the `MESSAGES_CHANGED` constant, with the stub | S10a |
 | `DefaultCockpit`'s `COUNT_UNREAD` and `markAllNotificationsRead` | Leave out the kinds `message` and `mention` (**Proposed**, Open questions 10). C1's `counts` tests in `DefaultCockpitH2Test` and `CockpitServletH2Test` change with it | S10 |
 | `CockpitServlet` routing and `Answer` | New paths under `/cockpit/threads`, `/cockpit/messages`, `/cockpit/users`; `Answer` carries the list of pushes and the release; counts' `messages` filled | S10 |
 | `CockpitStringsTest` | Add the file(s) of the messaging service that hold `cockpit.server.*` literals to `SERVER_SOURCES` | S10 |
@@ -663,8 +674,8 @@ Notes on the shapes:
 - Status codes: 400 for a bad body (blank or over-long text, more than one of `thread` and `about`, a bad channel title,
   a target that is not an eligible recipient), 403 for no access, a failed CSRF check, or an owner-only call by a member
   who is not the owner, 404 for an unknown or inaccessible thread, including a record thread whose record the caller can
-  no longer read (the same answer for all, so ids cannot be probed), 409 for an edit or delete outside the window, a
-  full channel or an owner who tries to leave, 200 otherwise. The 409 for the window is its own `Answer.error(409, ...)`
+  no longer read (the same answer for all, so ids cannot be probed), 409 for an edit outside the window (a delete after the window is allowed and hides the
+  message, decision 8), a full channel, an owner who tries to leave, 200 otherwise. The 409 for the window is its own `Answer.error(409, ...)`
   with its own text; it is not C1's "changed while you were working" for an `OptimisticLockException`.
 - The error texts are i18n keys in the five bundles (decision 57), owned by S10 and translated into de, fa, hi and vi.
   `{0}` is only ever a number: decision 66 keeps user data out of the servlet's texts. The existing keys `notJson`,
@@ -793,9 +804,12 @@ applied after the merge, not before, so that cannot leak text.
 Both are `POST`s. They run in the servlet's transaction, as Posting does, and return a `messages` push for the servlet
 to send after its commit.
 
-- **Rule.** Only the author may edit or delete, and only while `now < createdTime + 15 minutes` **and**
+- **Rule.** Only the author may edit or delete. The *window* is `now < createdTime + 15 minutes` **and**
   `archiveTimestamp` is null (**Proposed**: the second test is a belt and braces for a mis-configured archive, where
-  the converter is missing and rows export at once; see [Current state observed](#current-state-observed)). Otherwise 409.
+  the converter is missing and rows export at once; see [Current state observed](#current-state-observed)). An edit
+  outside the window is refused with 409. A delete is never refused for the window: inside it the row is removed,
+  outside it (or once archived) the message is hidden (decision 8). The panel offers Delete on the author's own
+  messages at any time and Edit only inside the window (settled 28 November from the S10a review).
 - **Edit.** Replace `text` (same validation), set `editedTime`. The mentions and the notified people do not change: **Proposed**,
   an edit sends no new notification, and an `@name` typed in an edit is ordinary text. Update the `text` excerpt of every
   `Notification` with this `linkMessageId`, so the digest and the Activity tab never show the pre-edit text.
@@ -1161,7 +1175,7 @@ Numbering continues from C1 (S1 to S7). S10 is in two parts, S10a and S10. Branc
 |---|---|---|---|
 | S8 `c2-archive` | Steps 1 to 3 | `DocumentConverter`, `ExportDocumentsToArchiveJob`, `ArchiveRetriever` and their tests in skyve-ext; the new H2 tests `ExportDocumentsToArchiveJobH2Test` in skyve-war | Nothing |
 | S9 `c2-docs` | Steps 4 to 6 | The five documents, `CockpitPreferences`, the two transient documents (metadata only, with their criteria and result attributes; no views or Java), `Notification.xml` and its interface, `User.xml`, `admin.xml` (the `<document ref>` entries, and any privilege or query that the documents themselves need; no role, menu item or log query), the interfaces in skyve-core, the five names in `AppConstants`, the digest settings in `UtilImpl` (declared and reset) and their read in `SkyveContextListener`, the sample `skyve.json`, the `admin.message*` block in the five bundles (translated), generated domain (committed) | C1 merged |
-| S10a `c2-api` | Step 6a | In `org.skyve.impl.cockpit`: the interfaces and records `CockpitMessages`, `CockpitResult`, `MessageAuditService`, `MessageStore`, `MessageRow` and `MessageLimits`, `CockpitEligibility` (implemented, with its tests), the stubs `DefaultCockpitMessages` and `MessageAuditServiceImpl`, `InternalCockpit.messages()` and `MESSAGES`, `DefaultCockpit.messages()` | S9; merged as soon as it compiles and its gate passes |
+| S10a `c2-api` | Step 6a | In `org.skyve.impl.cockpit`: the interfaces and records `CockpitMessages`, `CockpitResult`, `MessageAuditService`, `MessageStore`, `MessageRow` and `MessageLimits`, `CockpitEligibility` (implemented, with its tests), the stubs `DefaultCockpitMessages` and `MessageAuditServiceImpl`, `InternalCockpit.messages()` and `MESSAGES_CHANGED`, `DefaultCockpit.messages()` | S9; merged as soon as it compiles and its gate passes |
 | S10 `c2-messages` | Steps 7 to 10 | `DefaultCockpitMessages`, `DefaultMessageStore` and the rest of the messaging service; `DefaultCockpit` (the package-private notification helper, `counts`) and C1's `counts` tests; `CockpitServlet`'s message and directory routes, the widened `Answer` and `counts`; `CockpitStringsTest`'s `SERVER_SOURCES`; the `cockpit.server.*` keys in the five bundles (translated); `MessageDocumentConverter` and its test; the shared servlet-test harness and the extended documents tests (see the AI validation plan); H2 tests | S8, S10a |
 | S11 `c2-digest` | Step 11 | `CockpitDigest` and the mail builder in skyve-ext, **the whole change to `CockpitJob`** (package-private `commit` and `abandon`, the cadence per customer, the cap per run), the `cockpit.digest.*` block in the five bundles (translated), tests | S10a |
 | S12 `c2-panel` | Step 12 | `skyve-vue/src/cockpit/` Messages tab files (and `format.js`, `cockpit.css`, `dev.html`, `dev.js` there), the context's `persisted` in `FacesView.getCockpitContext()` and SmartClient's `cockpitContext` (`util.js`) with their tests, `src/cockpit.js`, `Cockpit.vue`, `state.js`, `panel.js`, `ActivityTab.vue`, `activity.js` and `strings.js`, and their Vitest tests (`test/cockpit-replay.test.js`, `cockpit-activity*.test.js`, `cockpit-standin.test.js`, and new ones); the dev page's stand-in server; `HarnessView.COCKPIT_STRING_KEYS` and `HarnessViewTest`; the `cockpit.messages.*` rows in all five `i18n*.properties` bundles, translated into de, fa, hi and vi | Nothing (the JSON shapes are fixed); merged after S10 or before, as it only reads the contract |
@@ -1209,7 +1223,7 @@ Numbering continues from C1 (S1 to S7). S10 is in two parts, S10a and S10. Branc
    bundles, translated into de, fa, hi and vi.
 6a. **The interfaces** (S10a). `CockpitMessages`, `CockpitResult`, `MessageAuditService`, `MessageStore`, `MessageRow`,
     `MessageLimits`, the stubs `DefaultCockpitMessages` and `MessageAuditServiceImpl`, `InternalCockpit.messages()` and
-    `MESSAGES`, and `CockpitEligibility` implemented, with `CockpitEligibilityH2Test` (the public user, a failed lookup,
+    `MESSAGES_CHANGED`, and `CockpitEligibility` implemented, with `CockpitEligibilityH2Test` (the public user, a failed lookup,
     a user whose cockpit role comes through a group, an inactive user, one with no roles). Merge at once.
 7. **Service core** (S10). `DefaultCockpitMessages`, thread and member operations (create direct and channel, list,
    settings, join, leave, members, hand over), the user directory and its role query, the unique constraints' 409,
