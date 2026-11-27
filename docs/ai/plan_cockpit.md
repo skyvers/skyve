@@ -1219,29 +1219,34 @@ C0:
 
 C1:
 
-- [ ] A customer with no `<cockpitRoles>` gets no panel, badge or push item, its users are refused by `/cockpit`, and
+- [x] A customer with no `<cockpitRoles>` gets no panel, badge or push item, its users are refused by `/cockpit`, and
       the existing tests pass unchanged.
-- [ ] On the editorial template the panel takes each theme's accent and goes dark in dark mode (system and forced);
+- [x] On the editorial template the panel takes each theme's accent and goes dark in dark mode (system and forced);
       in SmartClient it shows editorial's default colours; Montserrat is the font in both; no cockpit rule changes
       anything outside the panel.
-- [ ] In a customer with cockpit roles, a user without one gets no panel and is refused by `/cockpit`.
-- [ ] `EXT.getCockpit().notify(...).send()` commits the notification in its own transaction and then pushes; it is
+- [x] In a customer with cockpit roles, a user without one gets no panel and is refused by `/cockpit`.
+- [x] `EXT.getCockpit().notify(...).send()` commits the notification in its own transaction and then pushes; it is
       still there if the caller's transaction rolls back afterwards, and the caller's own persistence is unaffected.
-- [ ] A failure to save a notification throws to the caller and sends no push.
-- [ ] A notification sent to a signed-in user updates the badge in SmartClient and in PrimeFaces without a page load.
-- [ ] After the stream drops and reconnects, the badge shows the right count without any new event.
-- [ ] Marking a notification read in one tab updates the badge in the user's other tabs.
-- [ ] A reminder fires within a minute of its due time and appears in the Activity tab.
-- [ ] Notifications read more than the retention days ago are purged, unread ones once older than the unread retention
+- [x] A failure to save a notification throws to the caller and sends no push.
+- [x] A notification sent to a signed-in user updates the badge in SmartClient and in PrimeFaces without a page load.
+- [x] After the stream drops and reconnects, the badge shows the right count without any new event.
+- [x] Marking a notification read in one tab updates the badge in the user's other tabs.
+- [x] A reminder fires within a minute of its due time and appears in the Activity tab.
+- [x] Notifications read more than the retention days ago are purged, unread ones once older than the unread retention
   days (decision 59), and newer ones of either kind are kept.
-- [ ] One user cannot read or mark another user's notifications through `/cockpit`, and a public user gets nothing.
-- [ ] The panel docks on a wide screen and becomes a full-screen sheet on a narrow one, on the editorial template and in
+- [x] One user cannot read or mark another user's notifications through `/cockpit`, and a public user gets nothing.
+- [x] The panel docks on a wide screen and becomes a full-screen sheet on a narrow one, on the editorial template and in
       SmartClient.
-- [ ] Ecuador, diamond and ultima show no cockpit button or panel and look as before.
-- [ ] The panel stays open across navigation on a wide window, and starts closed on a narrow one.
-- [ ] A PrimeFaces view with a Vue list grid loads `cockpit.js` and `listgrid.js` and downloads Vue once.
-- [ ] `/cockpit` refuses an anonymous request for every call, and no call uses a method other than `GET` or `POST`.
-- [ ] A notification sent by a user in one data group to a user in another appears for the recipient.
+- [x] Ecuador, diamond and ultima show no cockpit button or panel and look as before.
+- [x] The panel stays open across navigation on a wide window, and starts closed on a narrow one.
+- [x] A PrimeFaces view with a Vue list grid loads `cockpit.js` and `listgrid.js` and downloads Vue once.
+- [x] `/cockpit` refuses an anonymous request for every call, and no call uses a method other than `GET` or `POST`.
+- [x] A notification sent by a user in one data group to a user in another appears for the recipient.
+
+  All shown on `17958d0995` by the C1 phase gate's second deployed run in SmartClient and editorial (CockpitSuiteSailIT
+  2/2, KitchenSinkSuiteSailIT 5/5, ConvertersSuiteSailIT 12/12; per-item evidence in
+  `~/skyve-sail-work/cockpit/gates/c1-phase/deployed-r2.md`), with the transaction, rollback and purge items also by
+  `DefaultCockpitH2Test` and the `/cockpit` refusals by `CockpitServletH2Test`.
 
 C2 (refined in its own plan):
 
