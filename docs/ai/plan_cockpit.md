@@ -288,6 +288,18 @@ scheduled. C3 and C4 are outlined.
     refuses a due time in the past, as "Remind me again" does, so saving a fired reminder cannot re-arm it to fire
     again at once; and reminders that fired in the last 24 hours count towards the 200, so one user gets at most
     about 200 reminder notifications a day.
+65. **The public user's name is cached** (Mike, 27 November 2026; a platform fix, like decision 58):
+    `LocalDataStoreRepository.retrievePublicUserName` keeps each customer's answer (a name, or none) per node for 30
+    minutes. Saving a change of public user in Skyve (`ConfigurationBizlet.postSave`) evicts it at once through a new
+    `ProvidedRepository.resetPublicUserName(customerName)` (a default no-op, passed on by the delegating repositories);
+    other nodes, a restore or direct SQL see it at expiry. A failed lookup throws and caches nothing, so callers fail
+    closed instead of taking the public user for an ordinary one.
+66. **Error messages are markup, the same in PrimeFaces, SmartClient and Vue** (Mike, 27 November 2026; a platform
+    fix): every renderer applies an error message's markup instead of escaping it, field-bound ones included. Authors
+    escape substituted values with Skyve's formatter suffixes (`{name|EscapedHTML}`), and Skyve's own messages that
+    substitute user data do so. As a safety net the server sanitises each finished message with the `simple` policy
+    (formatting, lists and links kept; scripts and event handlers removed). Messages sent as JSON are JSON-escaped, not
+    JS-escaped, so the Vue grid can parse them.
 
 ### Decisions for C2, from the Q&A track (26 November 2026)
 
