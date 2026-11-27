@@ -76,6 +76,7 @@ class SendMailTest {
 
 	/** The growl is markup, so the failure's text, which can hold the typed addresses, is escaped in it. */
 	@Test
+	@SuppressWarnings("static-method")
 	void aFailureIsGrowledWithItsTextEscaped() throws Exception {
 		MailService failing = mock(MailService.class);
 		// the effective service dispatches through the configured one
