@@ -2,6 +2,7 @@ package org.skyve.impl.archive.job;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -22,20 +23,27 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
-import java.util.function.Supplier;
+import java.util.concurrent.Callable;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.apache.lucene.index.DirectoryReader;
+import org.apache.lucene.index.Term;
+import org.apache.lucene.search.IndexSearcher;
+import org.apache.lucene.search.ScoreDoc;
 import org.apache.lucene.search.Sort;
 import org.apache.lucene.search.SortField;
+import org.apache.lucene.search.TermQuery;
+import org.apache.lucene.store.Directory;
 import org.skyve.CORE;
 import org.skyve.EXT;
 import org.skyve.archive.support.DocumentConverter;
 import org.skyve.cache.ArchivedDocumentCacheConfig;
 import org.skyve.domain.Bean;
 import org.skyve.domain.types.Timestamp;
+import org.skyve.impl.archive.list.ArchivedDocumentListModel;
 import org.skyve.impl.archive.list.LuceneFilter;
 import org.skyve.impl.archive.support.ArchiveLuceneIndexerSingleton;
 import org.skyve.impl.archive.support.ArchiveRetriever;
@@ -56,6 +64,10 @@ import org.skyve.util.FileUtil;
 import org.skyve.util.JSON;
 import org.skyve.util.test.SkyveFixture.FixtureType;
 
+import modules.admin.Audit.AuditService;
+import modules.admin.Audit.models.ArchivedAuditListModel;
+import modules.admin.MailLog.MailLogService;
+import modules.admin.MailLog.models.ArchivedMailLogListModel;
 import modules.admin.domain.AdminDocument;
 import modules.admin.domain.Audit;
 import modules.admin.domain.MailLog;
@@ -333,6 +345,125 @@ class ExportDocumentsToArchiveJobH2Test extends AbstractH2TestTruncate {
 		}
 	}
 
+	@Test
+	void eachCustomersArchivedRowsAreIndexedUnderTheirOwnCustomer() throws Exception {
+		String harnessMailLogId = mailLog(null).getBizId();
+		String secondMailLogId = runAs(SECOND_CUSTOMER, () -> mailLog(null).getBizId());
+		String secondAuditId = runAs(SECOND_CUSTOMER, () -> audit().getBizId());
+		commit();
+		runJob();
+		ArchiveLuceneIndexerSingleton indexer = ArchiveLuceneIndexerSingleton.getInstance();
+		indexer.startup();
+		try {
+			// as the archive schedule's user, of the harness customer, as ArchiveJob runs it
+			IndexArchivesJob index = new IndexArchivesJob();
+			UtilImpl.inject(index);
+			index.execute();
+
+			assertAll(() -> assertEquals(Map.of(harnessMailLogId, CUSTOMER, secondMailLogId, SECOND_CUSTOMER),
+											indexedCustomers(MAIL_LOG_CONFIG, harnessMailLogId, secondMailLogId)),
+						() -> assertEquals(Map.of(secondAuditId, SECOND_CUSTOMER), indexedCustomers(AUDIT_CONFIG, secondAuditId)));
+		}
+		finally {
+			indexer.shutdown();
+		}
+	}
+
+	@Test
+	void eachCustomerReadsOnlyItsOwnArchivedRows() throws Exception {
+		String harnessAuditId = audit().getBizId();
+		String harnessMailLogId = mailLog(null).getBizId();
+		String secondAuditId = runAs(SECOND_CUSTOMER, () -> audit().getBizId());
+		String secondMailLogId = runAs(SECOND_CUSTOMER, () -> mailLog(null).getBizId());
+		commit();
+		runJob();
+		ArchiveLuceneIndexerSingleton indexer = ArchiveLuceneIndexerSingleton.getInstance();
+		indexer.startup();
+		try {
+			index();
+
+			assertAll(() -> assertEquals(Set.of(harnessAuditId), listed(CUSTOMER, new ArchivedAuditListModel<>())),
+						() -> assertEquals(Set.of(harnessMailLogId), listed(CUSTOMER, new ArchivedMailLogListModel<>())),
+						() -> assertTrue(listed(SECOND_CUSTOMER, new ArchivedAuditListModel<>()).contains(secondAuditId)),
+						() -> assertFalse(listed(SECOND_CUSTOMER, new ArchivedAuditListModel<>()).contains(harnessAuditId)),
+						() -> assertEquals(Set.of(secondMailLogId), listed(SECOND_CUSTOMER, new ArchivedMailLogListModel<>())),
+						() -> assertNotNull(runAs(CUSTOMER, () -> new AuditService().retrieveFromArchives(harnessAuditId))),
+						() -> assertNull(runAs(CUSTOMER, () -> new AuditService().retrieveFromArchives(secondAuditId))),
+						() -> assertNull(runAs(SECOND_CUSTOMER, () -> new AuditService().retrieveFromArchives(harnessAuditId))),
+						() -> assertNull(runAs(CUSTOMER, () -> new MailLogService().retrieveFromArchives(secondMailLogId))),
+						() -> assertEquals(SECOND_CUSTOMER,
+											runAs(SECOND_CUSTOMER, () -> new MailLogService().retrieveFromArchives(secondMailLogId)).getBizCustomer()));
+		}
+		finally {
+			closeIndex(indexer);
+		}
+	}
+
+	@Test
+	void aSingleCustomerInstallationsReadsAreNotRestrictedAndKeepEachLinesCustomer() throws Exception {
+		String harnessMailLogId = mailLog(null).getBizId();
+		String secondMailLogId = runAs(SECOND_CUSTOMER, () -> mailLog(null).getBizId());
+		commit();
+		runJob();
+		ArchiveLuceneIndexerSingleton indexer = ArchiveLuceneIndexerSingleton.getInstance();
+		indexer.startup();
+		try {
+			index();
+			UtilImpl.CUSTOMER = CUSTOMER;
+			AbstractPersistence.get().setUser(UtilImpl.ARCHIVE_CONFIG.schedule().getUser());
+
+			MailLog second = new MailLogService().retrieveFromArchives(secondMailLogId);
+
+			assertAll(() -> assertEquals(Set.of(harnessMailLogId, secondMailLogId), listed(CUSTOMER, new ArchivedMailLogListModel<>())),
+						() -> assertNotNull(second),
+						() -> assertEquals(SECOND_CUSTOMER, second.getBizCustomer()));
+		}
+		finally {
+			closeIndex(indexer);
+		}
+	}
+
+	@Test
+	void aLineThatIsNotABeanIsRefused() {
+		assertThrows(IllegalArgumentException.class, () -> ArchiveRetriever.unmarshallLine("{\"bizCustomer\":\"" + CUSTOMER + "\"}"));
+	}
+
+	/**
+	 * Indexes the archive files with the real job, as the persistence's user.
+	 */
+	private static void index() throws Exception {
+		IndexArchivesJob index = new IndexArchivesJob();
+		UtilImpl.inject(index);
+		index.execute();
+	}
+
+	/**
+	 * Closes the index, and empties the archived bean cache, which keys on file and offset, which the next test's
+	 * files reuse.
+	 */
+	private static void closeIndex(ArchiveLuceneIndexerSingleton indexer) {
+		indexer.shutdown();
+		EXT.getCaching().getEHCache(ArchivedDocumentCacheConfig.CACHE_NAME, Serializable.class, Bean.class).clear();
+	}
+
+	/**
+	 * The bizIds that an archived list model lists for a super user of the given customer.
+	 */
+	private static Set<String> listed(String customerName, ArchivedDocumentListModel<Bean> model) throws Exception {
+		return runAs(customerName, () -> {
+			model.postConstruct(CORE.getCustomer(), true);
+			model.setStartRow(0);
+			model.setEndRow(100);
+			List<Bean> rows = model.fetch().getRows();
+			assertNotNull(rows);
+			Set<String> result = new TreeSet<>();
+			for (Bean row : rows) {
+				result.add(row.getBizId());
+			}
+			return result;
+		});
+	}
+
 	/**
 	 * Shows the shared time limit passing while a customer's pass runs: it is out of time once a pass has
 	 * reported the rows it archived.
@@ -415,7 +546,7 @@ class ExportDocumentsToArchiveJobH2Test extends AbstractH2TestTruncate {
 	/**
 	 * Does some work as a super user of another customer, then goes back to the persistence's user.
 	 */
-	private static <T> T runAs(String customerName, Supplier<T> work) {
+	private static <T> T runAs(String customerName, Callable<T> work) throws Exception {
 		AbstractPersistence persistence = AbstractPersistence.get();
 		User user = persistence.getUser();
 		SuperUser other = new SuperUser();
@@ -424,11 +555,32 @@ class ExportDocumentsToArchiveJobH2Test extends AbstractH2TestTruncate {
 		other.setId(USER);
 		persistence.setUser(other);
 		try {
-			return work.get();
+			return work.call();
 		}
 		finally {
 			persistence.setUser(user);
 		}
+	}
+
+	/**
+	 * The customer that each row's Lucene document in the index of the given document type is indexed under.
+	 */
+	@SuppressWarnings("resource") // the indexer owns the directory and closes it at shutdown
+	private static Map<String, String> indexedCustomers(ArchiveDocConfig config, String... ids) throws IOException {
+		Map<String, String> result = new TreeMap<>();
+		Directory directory = ArchiveLuceneIndexerSingleton.getInstance()
+															.getLuceneConfigs()
+															.get(config)
+															.indexDirectory();
+		try (DirectoryReader reader = DirectoryReader.open(directory)) {
+			IndexSearcher searcher = new IndexSearcher(reader);
+			for (String id : ids) {
+				ScoreDoc[] hits = searcher.search(new TermQuery(new Term(Bean.DOCUMENT_ID, id)), 2).scoreDocs;
+				assertEquals(1, hits.length, id);
+				result.put(id, reader.storedFields().document(hits[0].doc).get(Bean.CUSTOMER_NAME));
+			}
+		}
+		return result;
 	}
 
 	/**

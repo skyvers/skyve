@@ -3,6 +3,7 @@ package org.skyve.impl.archive.support;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -14,6 +15,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
+import java.util.stream.Stream;
 
 import org.apache.lucene.analysis.Analyzer;
 import org.apache.lucene.analysis.core.KeywordTokenizerFactory;
@@ -28,12 +30,16 @@ import org.apache.lucene.document.StringField;
 import org.apache.lucene.document.TextField;
 import org.apache.lucene.index.IndexWriter;
 import org.apache.lucene.index.IndexWriterConfig;
+import org.apache.lucene.index.Term;
+import org.apache.lucene.search.Query;
 import org.apache.lucene.search.Sort;
 import org.apache.lucene.search.SortField;
+import org.apache.lucene.search.TermQuery;
 import org.apache.lucene.store.ByteBuffersDirectory;
 import org.apache.lucene.store.Directory;
 import org.apache.lucene.util.BytesRef;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.skyve.archive.support.DocumentConverter;
@@ -72,9 +78,36 @@ class ArchiveRetrieverTest {
 	@TempDir
 	Path tempDir;
 
+	private static final String ORIGINAL_CUSTOMER = UtilImpl.CUSTOMER;
+
+	/**
+	 * Searches as a single-customer installation, which these tests' indexes are (they have no customer field),
+	 * so that no search is restricted to a reading user's customer.
+	 */
+	@BeforeEach
+	void singleCustomer() {
+		UtilImpl.CUSTOMER = CUSTOMER;
+	}
+
 	@AfterEach
 	void restoreContentDirectory() {
 		UtilImpl.CONTENT_DIRECTORY = ORIGINAL_CONTENT_DIRECTORY;
+		UtilImpl.CUSTOMER = ORIGINAL_CUSTOMER;
+	}
+
+	@Test
+	void aSingleCustomerInstallationsSearchIsNotRestricted() {
+		Query query = new TermQuery(new Term(THREAD_ID, THREAD));
+
+		assertSame(query, ArchiveRetriever.forTheReadersCustomer(query));
+	}
+
+	@Test
+	void aLineThatNamesNoCustomerIsRefused() {
+		assertAll(Stream.of("{\"bizModule\":\"admin\",\"bizDocument\":\"Audit\",\"bizId\":\"a-1\"}",
+							"{\"bizModule\":\"admin\",\"bizDocument\":\"Audit\",\"bizId\":\"a-1\",\"bizCustomer\":\"\"}",
+							"[\"a-1\"]")
+						.map(line -> () -> assertThrows(IllegalArgumentException.class, () -> ArchiveRetriever.unmarshallLine(line), line)));
 	}
 
 	@Test
