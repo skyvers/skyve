@@ -581,8 +581,8 @@ class CockpitMessagesH2Test extends AbstractH2TestTruncate {
 
 	/**
 	 * A member who can no longer read a record that still exists is not notified of its thread's messages (not even
-	 * with "notify me of every message"), not counted, and does not see the thread in their list; the next post clears
-	 * their counter, and the thread is theirs again once they can read the record.
+	 * with "notify me of every message"), is not counted in the badge, and does not see the thread in their list; once
+	 * they can read the record again, the thread is theirs again with the messages they missed counted.
 	 */
 	@Test
 	void aMemberWhoLostAccessToTheRecordIsNeitherNotifiedNorCountedNorListedUntilAccessReturns() {
@@ -599,7 +599,8 @@ class CockpitMessagesH2Test extends AbstractH2TestTruncate {
 
 		assertAll(() -> assertEquals(0L, countWithoutAccess, "left out of the badge at once"),
 					() -> assertEquals(0L, notificationCount(alice), "not even for every message"),
-					() -> assertEquals(0, unreadCount(threadId, alice), "the post clears the counter"),
+					() -> assertEquals(4, unreadCount(threadId, alice), "the stored counter rises; the badge leaves it out"),
+					() -> assertEquals(0L, as(alice, m -> Long.valueOf(m.countUnreadMessages(alice))).longValue()),
 					() -> assertEquals(List.of(dropped(alice, "alice Contact", "cannot_read")), answer(posted).get("dropped")),
 					() -> assertFalse(ids(as(alice, m -> m.threads(alice, null, null, null, 30))).contains(threadId)),
 					() -> assertRefused(404, NO_SUCH_THREAD, as(alice, m -> m.thread(alice, threadId))));
@@ -608,7 +609,67 @@ class CockpitMessagesH2Test extends AbstractH2TestTruncate {
 
 		assertAll(() -> assertEquals(List.of(threadId), ids(as(alice, m -> m.threads(alice, null, null, null, 30)))),
 					() -> assertEquals(200, as(alice, m -> m.thread(alice, threadId)).status()),
-					() -> assertEquals(0L, as(alice, m -> Long.valueOf(m.countUnreadMessages(alice))).longValue()));
+					() -> assertEquals(4L, as(alice, m -> Long.valueOf(m.countUnreadMessages(alice))).longValue(), "counted again"));
+	}
+
+	/**
+	 * The list and the badge retrieve a record thread's record only when the user's permission on its document leaves
+	 * it open: a contact (read in customer scope) is not retrieved, a tag (read in user scope) is.
+	 */
+	@Test
+	@SuppressWarnings("resource") // the persistence owns its session and the session factory
+	void theListAndTheBadgeRetrieveARecordOnlyWhenItsDocumentsScopeLeavesItOpen() {
+		Contact contact = contact("Acme");
+		Tag tag = tag(alice, "Mine");
+		String contactThread = threadIdOf(answer(as(bob, m -> m.post(bob, null, reference(contact), "Hi", List.of(alice.getId()), null))));
+		String tagThread = threadIdOf(answer(as(alice, m -> m.post(alice, null, reference(tag), "Mine", List.of(), null))));
+		sql("update ADM_MessageThreadMember set unreadCount = 1 where userId = '" + alice.getId() + "'");
+		org.hibernate.stat.Statistics statistics = ((org.skyve.impl.persistence.hibernate.AbstractHibernatePersistence) AbstractPersistence.get())
+														.getSession().getSessionFactory().getStatistics();
+		boolean enabled = statistics.isStatisticsEnabled();
+		statistics.setStatisticsEnabled(true);
+		long contacts;
+		long tags;
+		long count;
+		List<Object> listed;
+		try {
+			CORE.getPersistence().evictAllCached();
+			CORE.getPersistence().evictAllSharedCache();
+			long contactsBefore = statistics.getEntityStatistics("adminContact").getLoadCount();
+			long tagsBefore = statistics.getEntityStatistics("adminTag").getLoadCount();
+			count = as(alice, m -> Long.valueOf(m.countUnreadMessages(alice))).longValue();
+			listed = ids(as(alice, m -> m.threads(alice, null, null, null, 30)));
+			contacts = statistics.getEntityStatistics("adminContact").getLoadCount() - contactsBefore;
+			tags = statistics.getEntityStatistics("adminTag").getLoadCount() - tagsBefore;
+		}
+		finally {
+			statistics.setStatisticsEnabled(enabled);
+		}
+
+		long contactLoads = contacts;
+		long tagLoads = tags;
+		long badge = count;
+		assertAll(() -> assertEquals(0L, contactLoads, "a contact is read in customer scope: no retrieve"),
+					() -> assertTrue(tagLoads > 0L, "a tag is read in user scope: retrieved"),
+					() -> assertEquals(2L, badge),
+					() -> assertEquals(Set.of(contactThread, tagThread), new java.util.HashSet<>(listed)));
+	}
+
+	/**
+	 * The badge sends no list of thread ids, so a user with more unread threads than a database's IN list takes
+	 * (1,000 on Oracle) is counted all the same.
+	 */
+	@Test
+	void theBadgeCountsMoreUnreadThreadsThanAnInListTakes() {
+		String lock = lock();
+		sql("insert into ADM_MessageThread (bizId, bizVersion, bizLock, bizKey, bizCustomer, bizUserId, kind, title, aboutDeleted, createdTime, " +
+				"lastMessageTime) select 'bulk-thread-' || x, 0, '" + lock + "', 'thread', '" + CUSTOMER + "', 'u', 'channel', 'Bulk', false, " +
+				"current_timestamp, current_timestamp from system_range(1, 1201)");
+		sql("insert into ADM_MessageThreadMember (bizId, bizVersion, bizLock, bizKey, bizCustomer, bizUserId, threadId, userId, unreadCount, muted, " +
+				"notifyAll) select 'bulk-member-' || x, 0, '" + lock + "', 'member', '" + CUSTOMER + "', 'u', 'bulk-thread-' || x, '" + alice.getId() +
+				"', 2, false, false from system_range(1, 1201)");
+
+		assertEquals(2_402L, as(alice, m -> Long.valueOf(m.countUnreadMessages(alice))).longValue());
 	}
 
 	/**

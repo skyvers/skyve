@@ -50,6 +50,7 @@ import org.slf4j.Logger;
 
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
+import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityTransaction;
 import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
@@ -329,10 +330,13 @@ public class CockpitServlet extends HttpServlet {
 	 * @param persistence	The thread's persistence.
 	 * @return	{@code true} when its transaction is active and rollback-only.
 	 */
-	@SuppressWarnings("resource") // the persistence owns its entity manager
+	// the persistence owns its entity manager; getEntityManager() is annotated non-null, but Skyve's commit notes it
+	// can be null after a relogin, and checks, as this does
+	@SuppressWarnings({"resource", "null", "java:S2583"})
 	private static boolean isRollbackOnly(@Nonnull AbstractPersistence persistence) {
-		EntityTransaction transaction = persistence.getEntityManager().getTransaction();
-		return transaction.isActive() && transaction.getRollbackOnly();
+		EntityManager em = persistence.getEntityManager();
+		EntityTransaction transaction = (em == null) ? null : em.getTransaction();
+		return (transaction != null) && transaction.isActive() && transaction.getRollbackOnly();
 	}
 
 	/**
@@ -891,8 +895,9 @@ public class CockpitServlet extends HttpServlet {
 	}
 
 	/**
-	 * Tells whether a value can be the id of a thread, a message or a user: 1 to {@value #BIZ_ID_LENGTH} letters,
-	 * digits, {@code _} or {@code -}, so that an id is never more than a bizId and cannot forge a log line.
+	 * Tells whether a value can be the id of a thread, a message, a user or a record: 1 to {@value #BIZ_ID_LENGTH}
+	 * letters, digits, {@code _} or {@code -}, so that an id is never more than a bizId and cannot forge a log line.
+	 * Record bizIds follow the same rule on purpose: Skyve's bizIds are generated ids of 36 such characters.
 	 *
 	 * @param value	The value.
 	 * @return	{@code true} when it can.

@@ -239,7 +239,9 @@ public interface CockpitMessages {
 	 * @param text	The new text, validated as for {@link #post}.
 	 * @return	{@code message}, with {@code messages} (the thread's id) pushed to every member and {@code activity} to
 	 * 			each person whose notification changed; or 404 {@code noSuchMessage} for a message the user cannot
-	 * 			reach, 403 {@code notAuthor}, 409 {@code windowClosed} once the window has closed or the message is
+	 * 			reach (also another author's message that is only in the archive, and the user's own archive-only message
+	 * 			in a thread they have left, as the archive is searched only for the user's own messages in their
+	 * 			threads), 403 {@code notAuthor} for another author's message in the database, 409 {@code windowClosed} once the window has closed or the message is
 	 * 			archived (the only call refused for the window), or the text refusals of {@link #post}.
 	 */
 	@Nonnull CockpitResult<Map<String, Object>> edit(@Nonnull User user, @Nonnull String messageId, @Nonnull String text);
@@ -256,7 +258,9 @@ public interface CockpitMessages {
 	 * @param user	The signed-in user, who must be the author.
 	 * @param messageId	The message's id.
 	 * @return	{@code {}}, with {@code messages} (the thread's id) pushed to every member and {@code activity} to each
-	 * 			person whose notification was removed; or 404 {@code noSuchMessage} or 403 {@code notAuthor}.
+	 * 			person whose notification was removed; or 404 {@code noSuchMessage} (also another author's message that
+	 * 			is only in the archive, and the user's own archive-only message in a thread they have left, as for
+	 * 			{@link #edit}), or 403 {@code notAuthor} for another author's message in the database.
 	 */
 	@Nonnull CockpitResult<Map<String, Object>> delete(@Nonnull User user, @Nonnull String messageId);
 
@@ -337,7 +341,8 @@ public interface CockpitMessages {
 	 * @param newOwnerUserId	The id of the member who becomes its owner.
 	 * @return	{@code {}}, with {@code messages} (the thread's id) pushed to the members; or 404 {@code noSuchThread}
 	 * 			for a thread the user is not a member of, 403 {@code notOwner} for a member who is not the owner of a
-	 * 			channel, or 400 {@code cannotAdd} for a new owner who is not another member.
+	 * 			channel, or 400 {@code cannotAdd} for a new owner who is not another member, or is a member who is no
+	 * 			longer an eligible recipient in the owner's data group.
 	 */
 	@Nonnull CockpitResult<Map<String, Object>> handOver(@Nonnull User user,
 															@Nonnull String threadId,

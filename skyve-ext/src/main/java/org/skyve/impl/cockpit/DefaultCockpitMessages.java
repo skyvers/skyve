@@ -197,10 +197,11 @@ class DefaultCockpitMessages implements CockpitMessages {
 													" group by bean.threadId";
 	private static final String SELECT_OTHER_MEMBERS = "select bean.threadId, bean.userId from " + MEMBERS + WHERE_CUSTOMER + AND_THREADS +
 														AND_NOT_USER + USER_ID;
-	private static final String SELECT_UNREAD = "select bean.threadId, bean.unreadCount from " + MEMBERS + WHERE_CUSTOMER + AND_USER +
-												" and (bean.muted is null or bean.muted = false) and bean.unreadCount > 0";
-	private static final String SELECT_RECORD_THREADS = SELECT_BEAN + THREADS + WHERE_CUSTOMER + " and bean.kind = :" + RECORD +
-															" and bean.bizId in (:" + IDS + ')';
+	// the user's unread counters with their threads' kind and record, joined, so that no list of ids is sent
+	private static final String SELECT_UNREAD = "select bean.unreadCount, t.kind, t.aboutModuleName, t.aboutDocumentName, t.aboutBizId from " +
+												MEMBERS + ", " + ADMIN + AppConstants.MESSAGE_THREAD_DOCUMENT_NAME + "} as t" + WHERE_CUSTOMER + AND_USER +
+												" and (bean.muted is null or bean.muted = false) and bean.unreadCount > 0" +
+												" and t.bizCustomer = :" + CUSTOMER + " and t.bizId = bean.threadId";
 	private static final String UPDATE_MEMBERS = UPDATE + MEMBERS + " set bean.";
 	private static final String MARK_MEMBER_READ = UPDATE_MEMBERS + "lastReadTime = :" + TIME + ", bean.unreadCount = 0" +
 													WHERE_CUSTOMER + AND_THREAD + AND_USER;
@@ -211,7 +212,6 @@ class DefaultCockpitMessages implements CockpitMessages {
 	private static final String UNCOUNT_UNREAD = UPDATE_MEMBERS + "unreadCount = bean.unreadCount - 1" + WHERE_CUSTOMER + AND_THREAD +
 													AND_NOT_USER + AUTHOR + " and bean.unreadCount > 0" +
 													" and (bean.lastReadTime is null or bean.lastReadTime <= :" + CREATED + ')';
-	private static final String CLEAR_UNREAD = UPDATE_MEMBERS + "unreadCount = 0" + WHERE_CUSTOMER + AND_THREAD + AND_USER;
 	private static final String SET_MUTED = UPDATE_MEMBERS + "muted = :" + VALUE + WHERE_CUSTOMER + AND_THREAD + AND_USER;
 	private static final String SET_NOTIFY_ALL = UPDATE_MEMBERS + "notifyAll = :" + VALUE + WHERE_CUSTOMER + AND_THREAD + AND_USER;
 	private static final String DELETE_MEMBER = DELETE + MEMBERS + WHERE_CUSTOMER + AND_THREAD + AND_USER;
@@ -279,30 +279,20 @@ class DefaultCockpitMessages implements CockpitMessages {
 	 * <p>A record thread whose record the user can no longer read is left out, as the thread is (its next post also
 	 * zeroes the counter); one whose record is gone is counted, as its members still read it.
 	 *
-	 * <p>Cost: one query of the user's unread memberships; when any is of a record thread, one more query and a
-	 * retrieve of each such thread's record.
+	 * <p>Cost: one query of the user's unread memberships, joined to their threads; a retrieve of the record of each
+	 * unread record thread whose document the user reads only in data group or user scope, or cannot read.
 	 */
 	@Override
 	public long countUnreadMessages(@Nonnull User user) {
 		Persistence p = CORE.getPersistence();
-		Map<String, Integer> unread = new HashMap<>();
-		for (Object[] row : tuples(forUser(p.newBizQL(SELECT_UNREAD), user))) {
-			unread.put((String) row[0], Integer.valueOf(((Number) row[1]).intValue()));
-		}
-		if (! unread.isEmpty()) {
-			List<MessageThread> recordThreads = beans(p.newBizQL(SELECT_RECORD_THREADS)
-														.putParameter(CUSTOMER, customerName(user))
-														.putParameter(RECORD, Kind.record)
-														.putParameter(IDS, new ArrayList<>(unread.keySet())));
-			for (MessageThread thread : recordThreads) {
-				if (! isListed(p, user, thread)) {
-					unread.remove(thread.getBizId());
-				}
-			}
-		}
 		long result = 0L;
-		for (Integer count : unread.values()) {
-			result += count.intValue();
+		for (Object[] row : tuples(forUser(p.newBizQL(SELECT_UNREAD), user))) {
+			int unread = ((Number) row[0]).intValue();
+			Object kind = row[1];
+			boolean record = (kind == Kind.record) || Kind.record.toCode().equals(kind);
+			if ((! record) || isReadable(p, user, (String) row[2], (String) row[3], (String) row[4])) {
+				result += unread;
+			}
 		}
 		return result;
 	}
@@ -398,11 +388,57 @@ class DefaultCockpitMessages implements CockpitMessages {
 	 * @return	{@code false} only for a record thread whose record exists and the user cannot read.
 	 */
 	private static boolean isListed(@Nonnull Persistence p, @Nonnull User user, @Nonnull MessageThread thread) {
-		if (thread.getKind() != Kind.record) {
+		return (thread.getKind() != Kind.record) ||
+				isReadable(p, user, thread.getAboutModuleName(), thread.getAboutDocumentName(), thread.getAboutBizId());
+	}
+
+	/**
+	 * Tells whether a user may read a record thread's record, or the record is gone (which its members still read),
+	 * retrieving the record only when the user's permission on its document leaves it open: a user who reads the
+	 * document in global or customer scope reads every record of it that their customer has, so nothing is retrieved.
+	 *
+	 * <p>Cost: nothing more for a document read in global or customer scope; otherwise a retrieve of the record.
+	 *
+	 * @param p	The persistence.
+	 * @param user	The signed-in user.
+	 * @param moduleName	The record's module, as the thread stores it, or {@code null}.
+	 * @param documentName	The record's document, or {@code null}.
+	 * @param bizId	The record's bizId, or {@code null}.
+	 * @return	{@code false} only when the record exists and the user cannot read it.
+	 */
+	private static boolean isReadable(@Nonnull Persistence p,
+										@Nonnull User user,
+										@Nullable String moduleName,
+										@Nullable String documentName,
+										@Nullable String bizId) {
+		if ((moduleName != null) && (documentName != null) && isReadInWholeCustomer(user, moduleName, documentName)) {
 			return true;
 		}
-		Bean target = retrieveRecord(p, user.getCustomer(), thread.getAboutModuleName(), thread.getAboutDocumentName(), thread.getAboutBizId());
+		Bean target = retrieveRecord(p, user.getCustomer(), moduleName, documentName, bizId);
 		return (target == null) || canRead(user, target);
+	}
+
+	/**
+	 * Tells whether a user reads a document in global or customer scope, so every record of it in their customer.
+	 *
+	 * @param user	The user.
+	 * @param moduleName	The document's module.
+	 * @param documentName	The document's name.
+	 * @return	{@code false} for a narrower scope, no read permission, or a module or document the customer lacks.
+	 */
+	private static boolean isReadInWholeCustomer(@Nonnull User user, @Nonnull String moduleName, @Nonnull String documentName) {
+		Customer customer = user.getCustomer();
+		try {
+			if (! user.canReadDocument(customer.getModule(moduleName).getDocument(customer, documentName))) {
+				return false;
+			}
+		}
+		catch (@SuppressWarnings("unused") MetaDataException e) {
+			// a module or document since removed: the record cannot be found, which retrieving shows
+			return false;
+		}
+		DocumentPermissionScope scope = user.getScope(moduleName, documentName);
+		return (scope == DocumentPermissionScope.global) || (scope == DocumentPermissionScope.customer);
 	}
 
 	/**
@@ -958,9 +994,8 @@ class DefaultCockpitMessages implements CockpitMessages {
 			}
 			execute(p.newBizQL(COUNT_UNREAD_FOR_OTHERS).putParameter(CUSTOMER, customerName(author)).putParameter(THREAD_ID, threadId)
 				.putParameter(AUTHOR, author.getId()));
-			Set<String> nonReaders = clearNonReaders(members.keySet());
 			execute(forUser(p.newBizQL(MARK_MEMBER_READ), author).putParameter(THREAD_ID, threadId).putParameter(TIME, created));
-			List<String> notified = notify(message, members, mentioned, nonReaders);
+			List<String> notified = notify(message, members, mentioned);
 
 			Set<String> memberIds = new LinkedHashSet<>(members.keySet());
 			memberIds.add(author.getId());
@@ -1028,36 +1063,6 @@ class DefaultCockpitMessages implements CockpitMessages {
 		}
 
 		/**
-		 * In a record thread whose record exists, zeroes the counter of each member who can no longer read the record,
-		 * whom the thread answers 404 until they can again: the message is neither counted nor notified to them. A
-		 * member who is not an eligible recipient any more cannot be judged, and is treated alike.
-		 *
-		 * <p>Cost: for each member, the eligibility check (kept for the request) and the record check; one update for
-		 * each member who cannot read the record.
-		 *
-		 * @param memberIds	The thread's members but the author.
-		 * @return	The members who can no longer read the record; none in another kind of thread or a deleted record's.
-		 */
-		private @Nonnull Set<String> clearNonReaders(@Nonnull Set<String> memberIds) {
-			Bean target = access.target();
-			if ((thread.getKind() != Kind.record) || (target == null)) {
-				return Set.of();
-			}
-			Set<String> result = new HashSet<>();
-			for (String userId : memberIds) {
-				User member = eligibility.recipient(userId);
-				if ((member == null) || (! canRead(member, target))) {
-					result.add(userId);
-					execute(p.newBizQL(CLEAR_UNREAD)
-								.putParameter(CUSTOMER, customerName(author))
-								.putParameter(THREAD_ID, thread.getBizId())
-								.putParameter(USER_ID, userId));
-				}
-			}
-			return result;
-		}
-
-		/**
 		 * Sets the message's record link, when the author can read the record.
 		 *
 		 * @param message	The message.
@@ -1099,17 +1104,19 @@ class DefaultCockpitMessages implements CockpitMessages {
 		 * as {@code message}; otherwise each member mentioned, as {@code mention}, and each other member who asked for
 		 * every message, as {@code message}; never a member who muted the thread or can no longer read a record thread's
 		 * record, and only an eligible recipient, with the recipient's own {@code bizUserId} and {@code bizDataGroupId}.
+		 * Their counters are not changed: the list and the badge leave out a record thread its member cannot read.
+		 *
+		 * <p>Cost: for each person due a notification, the eligibility check and, in a record thread, the read check of
+		 * the record already retrieved.
 		 *
 		 * @param message	The saved message.
 		 * @param members	The thread's members but the author.
 		 * @param mentioned	The ids mentioned that stand.
-		 * @param nonReaders	The members who can no longer read the record of a record thread.
 		 * @return	The ids of the people notified.
 		 */
 		private @Nonnull List<String> notify(@Nonnull Message message,
 												@Nonnull Map<String, Membership> members,
-												@Nonnull List<String> mentioned,
-												@Nonnull Set<String> nonReaders) {
+												@Nonnull List<String> mentioned) {
 			Map<String, Notification.Kind> kinds = notificationKinds(members, mentioned);
 			String title = (thread.getKind() == Kind.direct) ? message.getAuthorName() : threadName(thread, null);
 			String excerpt = DefaultCockpit.shorten(message.getText(), MessageLimits.EXCERPT_LENGTH);
@@ -1117,8 +1124,9 @@ class DefaultCockpitMessages implements CockpitMessages {
 			for (Map.Entry<String, Notification.Kind> entry : kinds.entrySet()) {
 				String userId = entry.getKey();
 				Membership membership = members.get(userId);
-				User recipient = ((membership == null) || membership.muted() || nonReaders.contains(userId)) ? null : eligibility.recipient(userId);
-				if (recipient != null) {
+				User recipient = ((membership == null) || membership.muted()) ? null : eligibility.recipient(userId);
+				Bean target = access.target();
+				if ((recipient != null) && ((target == null) || canRead(recipient, target))) {
 					Notification notification = Notification.newInstance(recipient);
 					notification.setRecipientUserId(userId);
 					notification.setKind(entry.getValue());
