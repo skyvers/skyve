@@ -18,11 +18,14 @@
  *   the texts are the server's English ones (cockpit.server.* in i18n.properties). A refused call changes nothing and
  *   pushes nothing.
  * - GET counts answers 200 {activity, messages, inbox}, all numbers, never an empty body.
- * - GET notifications?before=&limit= answers 200 {items, more}: newest first, then by id descending for equal created
- *   times (so one order from call to call), at most limit, more a boolean. limit defaults to 20 and is capped at 100;
- *   one that is not a whole number or is under 1 is 400. before is an ISO 8601 time with an offset, from 1970 to ten
- *   years ahead, else 400; only those created at or before it (inclusive) are answered, so equal created times across a
- *   page's end are not skipped. An empty before or limit is as if absent.
+ * - GET notifications?before=&beforeId=&limit= answers 200 {items, more}: newest first, then by id descending for equal
+ *   created times (so one order from call to call), at most limit, more a boolean. before and beforeId are the created
+ *   time and id of the last notification the panel shows (plan decision 63): only those after it in that order are
+ *   answered, created before before, or created at before with an id below beforeId, so equal created times across a
+ *   page's end are neither skipped nor repeated. Either alone is 400, and so is a beforeId of more than 36 characters.
+ *   before is an ISO 8601 time with an offset, from 1970 to ten years ahead, else 400. limit defaults to 20 and is
+ *   capped at 100; one that is not a whole number or is under 1 is 400. An empty before, beforeId or limit is as if
+ *   absent. Without before and beforeId, the first page is answered.
  * - GET reminders answers 200 {items}: the reminders not fired yet, due first, then by id (plan decision 54).
  * - A notification's link, from and read, and a reminder's about and fired, are null when absent (not missing); an
  *   about's bizKey may be null. Times are ISO timestamps in UTC (ending Z, with no fraction when it is .000), whatever
@@ -317,18 +320,21 @@ function limitOf(parameter) {
 }
 
 /**
- * GET /cockpit/notifications?before=&limit=: newest first, created at or before before, at most limit.
+ * GET /cockpit/notifications?before=&beforeId=&limit=: newest first (then by id descending), after the notification
+ * created at before with the id beforeId, at most limit.
  */
 function notifications(params) {
 	const beforeParameter = params.get('before')?.trim();
+	const beforeId = params.get('beforeId')?.trim();
 	const before = beforeParameter ? instant(beforeParameter) : null;
 	const limit = limitOf(params.get('limit'));
-	if ((beforeParameter && ((before === null) || (before < 0) || (before > latest()))) || (limit < 1)) {
+	if ((beforeParameter && ((before === null) || (before < 0) || (before > latest()))) || (Boolean(beforeParameter) !== Boolean(beforeId))
+		|| (beforeId && !isBizId(beforeId)) || (limit < 1)) {
 		return refuse(400, TEXT.badPage);
 	}
 	const time = (n) => Date.parse(n.created);
 	const older = server.notifications
-		.filter((n) => !beforeParameter || (time(n) <= before))
+		.filter((n) => !beforeParameter || (time(n) < before) || ((time(n) === before) && (n.id.localeCompare(beforeId) < 0)))
 		.sort((a, b) => (time(b) - time(a)) || b.id.localeCompare(a.id));
 	return answer(200, { items: older.slice(0, limit), more: older.length > limit });
 }

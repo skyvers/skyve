@@ -5,6 +5,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const HOUR = 3600000;
+const BAD_PAGE = 'The page asked for is not valid.';
 let standIn;
 let changed;
 
@@ -92,34 +93,62 @@ describe('notifications', () => {
         expect((await get('notifications?limit=+5')).json.items).toHaveLength(5);
     });
 
-    it('refuses a limit that is not a whole number or is under 1, and a before that is not a time in range', async () => {
-        const badPage = 'The page asked for is not valid.';
-        for (const query of ['limit=many', 'limit=0', 'limit=-1', 'limit=1.5', 'limit=10abc', 'limit=99999999999',
-            'before=yesterday', 'before=2026-11-27', 'before=2026-11-27T09:00:00', 'before=2026-02-30T09:00:00Z',
-            'before=2026-11-27T24:00:00Z', 'before=1969-12-31T23:59:59Z', 'before=9999-12-31T23:59:59Z',
-            'before=+999999999-12-31T23:59:59Z', 'before=12026-01-01T00:00:00Z', 'before=2026-11-27T09:00:00+0100', `before=${new Date(Date.now() + (11 * 365 * 24 * HOUR)).toISOString()}`]) {
-            expectError(await get(`notifications?${query.replace('+', '%2B')}`), 400, badPage);
+    it('refuses a limit that is not a whole number or is under 1', async () => {
+        for (const limit of ['many', '0', '-1', '1.5', '10abc', '99999999999']) {
+            expectError(await get(`notifications?limit=${limit}`), 400, BAD_PAGE);
         }
     });
 
-    it('takes a before with any offset, inclusive, newest first', async () => {
+    it('refuses a before that is not a time in range, a before or beforeId without the other, and a long beforeId', async () => {
+        const tooFar = new Date(Date.now() + (11 * 365 * 24 * HOUR)).toISOString();
+        for (const before of ['yesterday', '2026-11-27', '2026-11-27T09:00:00', '2026-02-30T09:00:00Z', '2026-11-27T24:00:00Z',
+            '1969-12-31T23:59:59Z', '9999-12-31T23:59:59Z', '+999999999-12-31T23:59:59Z', '12026-01-01T00:00:00Z',
+            '2026-11-27T09:00:00+0100', tooFar]) {
+            expectError(await get(`notifications?before=${encodeURIComponent(before)}&beforeId=n1`), 400, BAD_PAGE);
+        }
+        const created = encodeURIComponent(at(-HOUR));
+        expectError(await get(`notifications?before=${created}`), 400, BAD_PAGE);
+        expectError(await get('notifications?beforeId=n1'), 400, BAD_PAGE);
+        expectError(await get(`notifications?before=${created}&beforeId=`), 400, BAD_PAGE);
+        expectError(await get('notifications?before=&beforeId=n1'), 400, BAD_PAGE);
+        expectError(await get(`notifications?before=${created}&beforeId=${'x'.repeat(37)}`), 400, BAD_PAGE);
+        expect((await get(`notifications?before=${created}&beforeId=${'x'.repeat(36)}`)).status).toBe(200);
+        expect((await get('notifications?before=&beforeId=')).status).toBe(200);
+    });
+
+    it('answers those after the last shown, with any offset, newest first', async () => {
         const second = (await get('notifications?limit=2')).json.items[1];
         // the same instant, written with an offset
         const offset = `${new Date(Date.parse(second.created) + (10 * HOUR)).toISOString().slice(0, 23)}+10:00`;
-        const page = (await get(`notifications?before=${encodeURIComponent(offset)}&limit=100`)).json.items;
-        expect(page[0].id).toBe(second.id);
-        expect(page).toHaveLength(44);
+        const page = (await get(`notifications?before=${encodeURIComponent(offset)}&beforeId=${second.id}&limit=100`)).json.items;
+        expect(page).toHaveLength(43);
+        expect(page.map((n) => n.id)).not.toContain(second.id);
         expect(page.map((n) => n.created)).toEqual([...page.map((n) => n.created)].sort().reverse());
+        expect(page[0].created < second.created).toBe(true);
     });
 
-    it('orders equal created times by id, descending, so every call agrees', async () => {
+    it('orders equal created times by id, descending, and pages across them without a skip or a repeat', async () => {
         const created = at(-HOUR);
-        const ids = ['n900', 'n901', 'n902'];
-        for (const id of ids) {
+        for (const id of ['n900', 'n901', 'n902', 'n903', 'n904']) {
             standIn.server.notifications.push({ id, kind: 'system', title: id, text: null, link: null, from: null, created, read: null });
         }
-        const page = (await get(`notifications?before=${encodeURIComponent(created)}&limit=3`)).json.items;
-        expect(page.map((n) => n.id)).toEqual(['n902', 'n901', 'n900']);
+        const shown = [];
+        let last = null;
+        let more = true;
+        while (more) {
+            const query = last ? `before=${encodeURIComponent(last.created)}&beforeId=${last.id}&limit=2` : 'limit=2';
+            const page = (await get(`notifications?${query}`)).json;
+            shown.push(...page.items.map((n) => n.id));
+            last = page.items.at(-1);
+            more = page.more;
+        }
+        expect(shown).toHaveLength(50);
+        expect(new Set(shown).size).toBe(50);
+        const tied = shown.filter((id) => id >= 'n900');
+        expect(tied).toEqual(['n904', 'n903', 'n902', 'n901', 'n900']);
+        // a page that ends inside the tie goes on with the lower ids only
+        const rest = (await get(`notifications?before=${encodeURIComponent(created)}&beforeId=n902&limit=3`)).json.items;
+        expect(rest.slice(0, 2).map((n) => n.id)).toEqual(['n901', 'n900']);
     });
 
     it('marks all read with 200 {} and pushes, even when none is unread', async () => {
