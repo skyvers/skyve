@@ -4,8 +4,11 @@ import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.when;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -18,6 +21,8 @@ import org.junit.jupiter.api.Test;
 import org.skyve.CORE;
 import org.skyve.domain.messages.DomainException;
 import org.skyve.domain.types.OptimisticLock;
+import org.skyve.impl.cockpit.CockpitStaticSingleton;
+import org.skyve.impl.cockpit.InternalCockpit;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.user.UserImpl;
 import org.skyve.metadata.repository.ProvidedRepository;
@@ -27,6 +32,7 @@ import org.skyve.util.test.SkyveFixture.FixtureType;
 
 import modules.admin.User.UserExtension;
 import modules.admin.domain.AdminDocument;
+import modules.admin.domain.Contact;
 import modules.admin.domain.Tag;
 import modules.admin.domain.UserRole;
 import util.AbstractCockpitServletH2Test;
@@ -106,6 +112,11 @@ class CockpitMessagesServletH2Test extends AbstractCockpitServletH2Test {
 					() -> assertTrue(receiver.messages.isEmpty()));
 	}
 
+	/**
+	 * No {@code GET} changes anything a user sees or did: rows, read marks, counters and preferences. The one exception
+	 * is a record thread's derived record state, which the plan re-evaluates at every open: see
+	 * {@link #aGetOfARecordThreadRefreshesOnlyItsRecordsState()}.
+	 */
 	@Test
 	void noGetChangesAnything() throws Exception {
 		String threadId = threadId(post(alice, "/threads", "{\"kind\":\"channel\",\"title\":\"Team\",\"members\":[\"" + bobby.getId() + "\"]}"));
@@ -122,6 +133,31 @@ class CockpitMessagesServletH2Test extends AbstractCockpitServletH2Test {
 
 		assertEquals(state, state(), "the same rows, read marks and counters");
 		assertTrue(receiver.messages.isEmpty());
+	}
+
+	/**
+	 * A {@code GET} of a record thread refreshes the thread's stored record state, {@code aboutBizKey} and
+	 * {@code aboutDeleted} (plan "Record threads": re-evaluated at every open), and nothing else.
+	 */
+	@Test
+	void aGetOfARecordThreadRefreshesOnlyItsRecordsState() throws Exception {
+		Contact contact = contact("Acme");
+		String threadId = threadId(post(alice, "/messages", "{\"thread\":null,\"about\":" + about(contact) + ",\"text\":\"Hi\",\"mentions\":[],\"link\":null}"));
+		Contact renamed = Objects.requireNonNull(CORE.getPersistence().retrieve(AdminDocument.CONTACT, contact.getBizId()));
+		renamed.setName("Acme Renamed");
+		commit(renamed);
+		String before = state();
+		String keyBefore = aboutBizKey(threadId);
+
+		for (String path : new String[] {"/threads/" + threadId, "/threads/" + threadId + "/messages", "/threads/" + threadId + "/members",
+											"/users?q=a&thread=" + threadId, "/threads"}) {
+			assertEquals(200, new Request("GET", path).as(alice).send().status, path);
+		}
+
+		String keyAfter = aboutBizKey(threadId);
+		assertAll(() -> assertTrue(keyAfter.contains("Acme Renamed"), keyAfter),
+					() -> assertFalse(keyBefore.contains("Acme Renamed"), keyBefore),
+					() -> assertEquals(before.replace(keyBefore, keyAfter), state(), "only the derived record state changed"));
 	}
 
 	// ======== the same 404 for everyone who may not see a thread ========
@@ -219,6 +255,38 @@ class CockpitMessagesServletH2Test extends AbstractCockpitServletH2Test {
 					() -> assertEquals(NO_SUCH_THREAD, new Request("GET", "/threads/" + longId + "/messages").as(alice).send().body),
 					() -> assertEquals(NO_SUCH_THREAD, new Request("GET", "/users?q=a&thread=" + longId).as(alice).send().body),
 					() -> assertEquals("{\"error\":\"There is no such cockpit call.\"}", post(alice, "/users", "{}").body));
+	}
+
+	@Test
+	void anIdOfOtherCharactersIsRefused() throws Exception {
+		String threadId = threadId(post(alice, "/threads", "{\"kind\":\"channel\",\"title\":\"Team\",\"members\":[]}"));
+
+		assertAll(() -> assertEquals(NO_SUCH_THREAD, new Request("GET", "/threads/a\nb").as(alice).send().body),
+					() -> assertEquals(NO_SUCH_THREAD, new Request("GET", "/threads/a.b/messages").as(alice).send().body),
+					() -> assertEquals(BAD_REQUEST, post(alice, "/messages", "{\"thread\":\"" + threadId + "\",\"text\":\"Hi\",\"mentions\":[\"a\\nb\"]}").body),
+					() -> assertEquals(BAD_REQUEST, post(alice, "/threads/" + threadId + "/owner", "{\"user\":\"a b\"}").body),
+					() -> assertEquals(200, post(alice, "/messages", "{\"thread\":\"" + threadId + "\",\"text\":\"Hi\",\"mentions\":[\"Ab-9_z\"]}").status));
+	}
+
+	/**
+	 * A call that answers while its transaction has become rollback-only (a failure caught on the way) answers 500
+	 * and pushes nothing, as Skyve's commit would roll it back and return as if it had committed.
+	 */
+	@Test
+	void aRollbackOnlyTransactionAnswers500AndPushesNothing() throws Exception {
+		InternalCockpit failing = mock(InternalCockpit.class);
+		when(Integer.valueOf(failing.markAllNotificationsRead(any()))).thenAnswer(invocation -> {
+			CORE.getPersistence().setRollbackOnly();
+			return Integer.valueOf(0);
+		});
+		CockpitStaticSingleton.set(failing);
+		Receiver receiver = receiver(alice);
+
+		Answer answer = post(alice, "/notifications/read", "{}");
+
+		assertEquals(500, answer.status, answer.body);
+		assertTrue(answer.body.startsWith("{\"error\":\"An error occurred while processing your request. Reference: "), answer.body);
+		assertTrue(receiver.messages.isEmpty());
 	}
 
 	// ======== shapes, counts and pushes ========
@@ -470,6 +538,19 @@ class CockpitMessagesServletH2Test extends AbstractCockpitServletH2Test {
 		p.begin();
 	}
 
+	private static String aboutBizKey(String threadId) {
+		return Objects.requireNonNull(CORE.getPersistence().newSQL("select aboutBizKey from ADM_MessageThread where bizId = :id")
+																.putParameter("id", threadId, false)
+																.scalarResult(String.class));
+	}
+
+	/** A record everyone with BasicUser reads. */
+	private static Contact contact(String name) {
+		Contact result = new DataBuilder().fixture(FixtureType.crud).build(AdminDocument.CONTACT);
+		result.setName(name);
+		return commit(result);
+	}
+
 	/** A tag, which only its owner reads (BasicUser has Tag in user scope). */
 	private static Tag tag(UserImpl owner) {
 		Tag result = new DataBuilder().fixture(FixtureType.crud).build(AdminDocument.TAG);
@@ -499,13 +580,12 @@ class CockpitMessagesServletH2Test extends AbstractCockpitServletH2Test {
 		return result;
 	}
 
-	/** Makes the user the customer's public user, and forgets the cached answer of earlier requests. */
+	/** Makes the user the customer's public user; saving the new configuration tells the repository its name. */
 	private static void makeThePublicUser(UserImpl user) {
 		modules.admin.Configuration.ConfigurationExtension configuration = new DataBuilder().fixture(FixtureType.crud).build(AdminDocument.CONFIGURATION);
 		configuration.getStartup().setMapLayer(modules.admin.Startup.StartupBizlet.MAP_LAYER_GMAP);
 		configuration.getStartup().setMailPort(Integer.valueOf(25));
 		configuration.setPublicUser(CORE.getPersistence().retrieve(AdminDocument.USER, user.getId()));
 		commit(configuration);
-		ProvidedRepositoryFactory.getNullSafe().resetPublicUserName(CUSTOMER);
 	}
 }

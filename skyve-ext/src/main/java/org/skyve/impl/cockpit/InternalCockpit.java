@@ -47,7 +47,8 @@ public interface InternalCockpit extends Cockpit {
 	 * Counts the user's unread notifications, which is the Activity tab's part of the cockpit's badge.
 	 *
 	 * @param user	The user whose notifications to count.
-	 * @return	The number of the user's notifications that have no read time.
+	 * @return	The number of the user's notifications that have no read time, but those about messages
+	 * 			({@link Notification.Kind#message} and {@link Notification.Kind#mention}), which their thread counts.
 	 */
 	long countUnreadNotifications(@Nonnull User user);
 
@@ -84,7 +85,8 @@ public interface InternalCockpit extends Cockpit {
 	boolean markNotificationRead(@Nonnull User user, @Nonnull String notificationId);
 
 	/**
-	 * Marks every one of the user's unread notifications read, with one update statement.
+	 * Marks every one of the user's unread notifications read, with one update statement, but those about messages
+	 * ({@link Notification.Kind#message} and {@link Notification.Kind#mention}), which reading their thread marks.
 	 *
 	 * @param user	The user whose notifications to mark.
 	 * @return	The number of notifications marked.

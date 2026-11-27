@@ -7,6 +7,10 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.atMost;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verify;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -27,7 +31,9 @@ import org.skyve.domain.messages.UniqueConstraintViolationException;
 import org.skyve.domain.types.Timestamp;
 import org.skyve.impl.cockpit.CockpitMessages.RecordReference;
 import org.skyve.impl.metadata.customer.CustomerImpl;
+import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.persistence.AbstractPersistence;
+import org.skyve.metadata.repository.ProvidedRepository;
 import org.skyve.metadata.user.User;
 import org.skyve.persistence.Persistence;
 import org.skyve.util.DataBuilder;
@@ -422,7 +428,7 @@ class CockpitMessagesH2Test extends AbstractH2TestTruncate {
 
 		User last = people.get(MessageLimits.MAX_MENTIONS);
 		assertAll(() -> assertEquals(MessageLimits.MAX_MENTIONS, ((List<?>) ((Map<?, ?>) posted.get("message")).get("mentions")).size()),
-					() -> assertEquals(List.of(Map.of("id", last.getId(), "name", "people20 Contact", "reason", "limit")), posted.get("dropped")),
+					() -> assertEquals(List.of(dropped(last, null, "limit")), posted.get("dropped"), "beyond the 20th, no name: nobody is looked up"),
 					() -> assertEquals(0L, notificationCount(last)));
 	}
 
@@ -533,6 +539,206 @@ class CockpitMessagesH2Test extends AbstractH2TestTruncate {
 					() -> assertEquals(1L, messageCount(threadId), "nothing was posted"));
 	}
 
+	/**
+	 * Only the first 20 distinct people are judged, so a post of about 1,600 ids makes at most 20 lookups: here the 20
+	 * judged are members of the channel, and the 10 members named after the random ids are dropped as {@code limit}
+	 * without being looked up.
+	 */
+	@Test
+	void aPostLooksUpAtMost20MentionsWhateverItSends() {
+		List<User> people = new ArrayList<>();
+		for (int i = 0; i < 30; i++) {
+			people.add(person("crowd" + i));
+		}
+		String threadId = channel(alice, "Crowd", people.toArray(new User[0]));
+		List<String> ids = new ArrayList<>();
+		for (int i = 0; i < 20; i++) {
+			ids.add(people.get(i).getId());
+		}
+		for (int i = 0; i < 1_570; i++) {
+			ids.add(UUID.randomUUID().toString());
+		}
+		for (int i = 20; i < 30; i++) {
+			ids.add(people.get(i).getId());
+		}
+		ProvidedRepository original = ProvidedRepositoryFactory.getNullSafe();
+		ProvidedRepository watched = spy(original);
+		ProvidedRepositoryFactory.set(watched);
+		Map<String, Object> posted;
+		try {
+			posted = answer(as(alice, m -> m.post(alice, threadId, null, "Everyone", ids, null)));
+		}
+		finally {
+			ProvidedRepositoryFactory.set(original);
+		}
+
+		List<?> dropped = (List<?>) posted.get("dropped");
+		assertAll(() -> verify(watched, atMost(MessageLimits.MAX_MENTIONS)).populatePermissions(any(User.class)),
+					() -> assertEquals(MessageLimits.MAX_MENTIONS, ((List<?>) ((Map<?, ?>) posted.get("message")).get("mentions")).size()),
+					() -> assertEquals(1_580, dropped.size()),
+					() -> assertEquals(dropped(people.get(29), null, "limit"), dropped.get(dropped.size() - 1)));
+	}
+
+	/**
+	 * A member who can no longer read a record that still exists is not notified of its thread's messages (not even
+	 * with "notify me of every message"), not counted, and does not see the thread in their list; the next post clears
+	 * their counter, and the thread is theirs again once they can read the record.
+	 */
+	@Test
+	void aMemberWhoLostAccessToTheRecordIsNeitherNotifiedNorCountedNorListedUntilAccessReturns() {
+		Tag tag = tag(alice, "Moving");
+		RecordReference about = reference(tag);
+		String threadId = threadIdOf(answer(as(alice, m -> m.post(alice, null, about, "Mine", List.of(), null))));
+		as(alice, m -> m.settings(alice, threadId, null, Boolean.TRUE));
+		sql("update ADM_MessageThreadMember set unreadCount = 3 where userId = '" + alice.getId() + "'");
+		assertEquals(3L, as(alice, m -> Long.valueOf(m.countUnreadMessages(alice))).longValue());
+
+		sql("update ADM_Tag set bizUserId = '" + bob.getId() + "' where bizId = '" + tag.getBizId() + "'");
+		long countWithoutAccess = as(alice, m -> Long.valueOf(m.countUnreadMessages(alice))).longValue();
+		CockpitResult<Map<String, Object>> posted = as(bob, m -> m.post(bob, null, about, "Alice cannot see this", List.of(alice.getId()), null));
+
+		assertAll(() -> assertEquals(0L, countWithoutAccess, "left out of the badge at once"),
+					() -> assertEquals(0L, notificationCount(alice), "not even for every message"),
+					() -> assertEquals(0, unreadCount(threadId, alice), "the post clears the counter"),
+					() -> assertEquals(List.of(dropped(alice, "alice Contact", "cannot_read")), answer(posted).get("dropped")),
+					() -> assertFalse(ids(as(alice, m -> m.threads(alice, null, null, null, 30))).contains(threadId)),
+					() -> assertRefused(404, NO_SUCH_THREAD, as(alice, m -> m.thread(alice, threadId))));
+
+		sql("update ADM_Tag set bizUserId = '" + alice.getId() + "' where bizId = '" + tag.getBizId() + "'");
+
+		assertAll(() -> assertEquals(List.of(threadId), ids(as(alice, m -> m.threads(alice, null, null, null, 30)))),
+					() -> assertEquals(200, as(alice, m -> m.thread(alice, threadId)).status()),
+					() -> assertEquals(0L, as(alice, m -> Long.valueOf(m.countUnreadMessages(alice))).longValue()));
+	}
+
+	/**
+	 * Threads left out of a list for a member who cannot read their records do not cut the page short: it is filled
+	 * from the threads after them, and {@code more} stays right.
+	 */
+	@Test
+	void aPageOfThreadsIsFilledPastThreadsTheUserCannotRead() {
+		List<String> readable = new ArrayList<>();
+		for (int i = 0; i < 3; i++) {
+			readable.add(channel(alice, "Readable " + i));
+		}
+		for (int i = 0; i < 4; i++) {
+			Tag tag = tag(alice, "Hidden " + i);
+			as(alice, m -> m.post(alice, null, reference(tag), "Mine", List.of(), null));
+			sql("update ADM_Tag set bizUserId = '" + bob.getId() + "' where bizId = '" + tag.getBizId() + "'");
+		}
+		// the unreadable record threads are the most recent; whole seconds, as the service writes times
+		CORE.getPersistence().newSQL("update ADM_MessageThread set lastMessageTime = :t where kind = 'channel'").putParameter("t", minutesAgo(5)).execute();
+		CORE.getPersistence().evictAllCached();
+
+		Map<String, Object> first = answer(as(alice, m -> m.threads(alice, null, null, null, 2)));
+		List<Object> firstIds = itemIds(first);
+		Object lastId = firstIds.get(1);
+		Map<String, Object> second = answer(as(alice, m -> m.threads(alice, null, timeOf(first), (String) lastId, 2)));
+
+		List<Object> listed = new ArrayList<>(firstIds);
+		listed.addAll(itemIds(second));
+		assertAll(() -> assertEquals(Boolean.TRUE, first.get("more")),
+					() -> assertEquals(Boolean.FALSE, second.get("more")),
+					() -> assertEquals(new java.util.HashSet<>(readable), new java.util.HashSet<>(listed)),
+					() -> assertEquals(3, listed.size()));
+	}
+
+	/**
+	 * A person mentioned into a record thread has read up to just before the message, so it is unread for them and the
+	 * "new messages" line falls at it.
+	 */
+	@Test
+	void aPersonMentionedIntoARecordThreadHasReadUpToJustBeforeTheMention() {
+		Contact contact = contact("Acme");
+		Map<String, Object> posted = answer(as(alice, m -> m.post(alice, null, reference(contact), "Hi @bobby", List.of(bob.getId()), null)));
+		String threadId = threadIdOf(posted);
+		String created = (String) ((Map<?, ?>) posted.get("message")).get("created");
+
+		Object readUpTo = answer(as(bob, m -> m.messages(bob, threadId, null, null, 30))).get("readUpTo");
+
+		assertEquals(java.time.Instant.parse(created).minusSeconds(1).toString(), readUpTo);
+		assertEquals(1, unreadCount(threadId, bob));
+	}
+
+	@Test
+	void aChannelIsNotHandedToAMemberWhoCanNoLongerBeChosen() {
+		String threadId = channel(alice, "Team", bob);
+		sql("update ADM_SecurityUserRole set roleName = '" + OTHER_ROLE + "' where parent_id = '" + bob.getId() + "'");
+		// the eligibility check reads roles on a connection of its own
+		commitNow();
+
+		assertRefused(400, "That person cannot be added.", as(alice, m -> m.handOver(alice, threadId, bob.getId())));
+	}
+
+	@Test
+	void aTextIsMeasuredInCharactersNotUtf16Units() {
+		String threadId = direct(alice, bob);
+		String emoji = new String(Character.toChars(0x1F600));
+
+		assertAll(() -> assertEquals(200, as(alice, m -> m.post(alice, threadId, null, emoji.repeat(MessageLimits.MAX_TEXT_LENGTH), List.of(), null)).status()),
+					() -> assertRefused(400, "A message can have at most 8000 characters.",
+										as(alice, m -> m.post(alice, threadId, null, emoji.repeat(MessageLimits.MAX_TEXT_LENGTH + 1), List.of(), null))));
+	}
+
+	@Test
+	void settingsThatChangeNothingPushNothing() {
+		String threadId = channel(alice, "Team");
+
+		assertEquals(List.of(), as(alice, m -> m.settings(alice, threadId, null, null)).pushes());
+	}
+
+	/**
+	 * Another tab's delete of the same message, after its window, commits between this request's check and its insert:
+	 * the unique constraint on the deletion makes this request answer as a second delete does, and the counters are
+	 * lowered once.
+	 */
+	@Test
+	void aConcurrentSecondDeleteChangesNothingMore() {
+		String threadId = direct(alice, bob);
+		String messageId = post(alice, threadId, "Twice");
+		sql("update ADM_Message set createdTime = dateadd(minute, -16, current_timestamp) where bizId = '" + messageId + "'");
+		sql("update ADM_MessageThreadMember set lastReadTime = dateadd(minute, -20, current_timestamp) where threadId = '" + threadId + "'");
+		commitNow();
+		ConcurrentInsert.arm("insert into ADM_MessageDeletion (bizId, bizVersion, bizLock, bizKey, bizCustomer, bizUserId, messageId, threadId, " +
+								"deletedByUserId, deletedTime) values ('" + UUID.randomUUID() + "', 0, '" + lock() + "', 'deletion', '" + CUSTOMER +
+								"', 'u', '" + messageId + "', '" + threadId + "', '" + alice.getId() + "', current_timestamp)");
+		sql("create trigger cockpit_test_concurrent_insert before insert on ADM_Uniqueness for each row call \"" + ConcurrentInsert.class.getName() + "\"");
+		CockpitResult<Map<String, Object>> deleted;
+		try {
+			deleted = as(alice, m -> m.delete(alice, messageId));
+		}
+		finally {
+			ConcurrentInsert.disarm();
+			sql("drop trigger cockpit_test_concurrent_insert");
+		}
+
+		assertAll(() -> assertEquals(Map.of(), answer(deleted)),
+					() -> assertEquals(List.of(), deleted.pushes()),
+					() -> assertEquals(1L, deletionCount(messageId), "the other tab's"),
+					() -> assertEquals(1, unreadCount(threadId, bob), "this request lowered nothing"));
+	}
+
+	@Test
+	void aMemberJoinedAtTheSameMomentByAnotherRequestFailsTheUniqueConstraint() {
+		Contact contact = contact("Acme");
+		String threadId = threadIdOf(answer(as(alice, m -> m.post(alice, null, reference(contact), "Hi", List.of(), null))));
+		commitNow();
+		ConcurrentInsert.arm("insert into ADM_MessageThreadMember (bizId, bizVersion, bizLock, bizKey, bizCustomer, bizUserId, threadId, userId, " +
+								"unreadCount, muted, notifyAll) values ('" + UUID.randomUUID() + "', 0, '" + lock() + "', 'member', '" + CUSTOMER +
+								"', 'u', '" + threadId + "', '" + bob.getId() + "', 0, false, false)");
+		sql("create trigger cockpit_test_concurrent_insert before insert on ADM_Uniqueness for each row call \"" + ConcurrentInsert.class.getName() + "\"");
+		try {
+			assertThrows(UniqueConstraintViolationException.class, () -> as(bob, m -> m.join(bob, threadId)));
+		}
+		finally {
+			ConcurrentInsert.disarm();
+			CORE.getPersistence().rollback();
+			CORE.getPersistence().begin();
+			sql("drop trigger cockpit_test_concurrent_insert");
+		}
+		assertEquals(Boolean.TRUE, answer(as(bob, m -> m.thread(bob, threadId))).get("member"), "the other request's join stands");
+	}
+
 	@Test
 	void aMemberWhoLosesReadAccessToARecordThatStillExistsGetsNothing() {
 		Tag tag = tag(alice, "Shared");
@@ -613,7 +819,7 @@ class CockpitMessagesH2Test extends AbstractH2TestTruncate {
 					() -> assertRefused(400, "Write something before you send.", as(alice, m -> m.edit(alice, young, " "))),
 					() -> assertRefused(404, "That message was not found.", as(carol, m -> m.edit(carol, young, "Not mine"))),
 					() -> assertRefused(404, "That message was not found.", as(alice, m -> m.edit(alice, UUID.randomUUID().toString(), "None"))),
-					() -> assertEquals("Young", Objects.requireNonNull(DefaultMessageStore.find(CUSTOMER, young)).text()));
+					() -> assertEquals("Young", Objects.requireNonNull(DefaultMessageStore.find(CUSTOMER, young, alice.getId())).text()));
 	}
 
 	@Test
@@ -827,6 +1033,35 @@ class CockpitMessagesH2Test extends AbstractH2TestTruncate {
 		}
 	}
 
+	/**
+	 * An H2 trigger that, at this request's first uniqueness insert, runs one statement given to {@link #arm(String)}
+	 * on a connection of its own and commits it, as a concurrent request would.
+	 */
+	public static final class ConcurrentInsert implements org.h2.api.Trigger {
+		private static volatile String statement;
+
+		/** Makes the next uniqueness insert run and commit this statement. */
+		static void arm(String sql) {
+			statement = sql;
+		}
+
+		static void disarm() {
+			statement = null;
+		}
+
+		@Override
+		public void fire(java.sql.Connection connection, Object[] oldRow, Object[] newRow) throws java.sql.SQLException {
+			String sql = statement;
+			if (sql != null) {
+				statement = null;
+				try (java.sql.Connection other = java.sql.DriverManager.getConnection("jdbc:h2:mem:test", "user", "password");
+						java.sql.Statement insert = other.createStatement()) {
+					insert.executeUpdate(sql);
+				}
+			}
+		}
+	}
+
 	// ======== support ========
 
 	/**
@@ -883,6 +1118,12 @@ class CockpitMessagesH2Test extends AbstractH2TestTruncate {
 			result.add(((Map<?, ?>) item).get("id"));
 		}
 		return result;
+	}
+
+	/** The last time of a page of threads' last item. */
+	private static Timestamp timeOf(Map<String, Object> page) {
+		List<?> items = (List<?>) page.get("items");
+		return new Timestamp(java.time.Instant.parse((String) ((Map<?, ?>) items.get(items.size() - 1)).get("last")).toEpochMilli());
 	}
 
 	/** The created time of a page's last item. */

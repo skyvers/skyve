@@ -13,6 +13,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.regex.Pattern;
 
 import org.skyve.EXT;
 import org.skyve.cockpit.Cockpit;
@@ -49,6 +50,7 @@ import org.slf4j.Logger;
 
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
+import jakarta.persistence.EntityTransaction;
 import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -116,6 +118,8 @@ public class CockpitServlet extends HttpServlet {
 	private static final int MAX_YEARS_AHEAD = 10;
 	/** The length of a bizId, a UUID, the longest id a body can carry. */
 	private static final int BIZ_ID_LENGTH = 36;
+	/** What an id in a message call's path or body may be. */
+	private static final Pattern ID = Pattern.compile("[0-9A-Za-z_-]{1," + BIZ_ID_LENGTH + "}");
 	private static final String MODULE = "module";
 	private static final String DOCUMENT = "document";
 	private static final String BIZ_ID = "bizId";
@@ -281,6 +285,10 @@ public class CockpitServlet extends HttpServlet {
 				// a refused call changes nothing, even a reminder retrieved before the refusal
 				persistence.rollback();
 			}
+			else if (isRollbackOnly(persistence)) {
+				// Skyve's commit would roll it back and return as if it had committed: answer the failure, push nothing
+				result = unexpected(new IllegalStateException("The cockpit request's transaction is rollback-only"));
+			}
 			completed = true;
 		}
 		catch (ValidationException e) {
@@ -313,6 +321,18 @@ public class CockpitServlet extends HttpServlet {
 			}
 		}
 		return result;
+	}
+
+	/**
+	 * Tells whether the request's transaction can only roll back, as after a failure that something caught.
+	 *
+	 * @param persistence	The thread's persistence.
+	 * @return	{@code true} when its transaction is active and rollback-only.
+	 */
+	@SuppressWarnings("resource") // the persistence owns its entity manager
+	private static boolean isRollbackOnly(@Nonnull AbstractPersistence persistence) {
+		EntityTransaction transaction = persistence.getEntityManager().getTransaction();
+		return transaction.isActive() && transaction.getRollbackOnly();
 	}
 
 	/**
@@ -871,14 +891,14 @@ public class CockpitServlet extends HttpServlet {
 	}
 
 	/**
-	 * Tells whether a value can be the id of a thread, a message or a user: text of 1 to {@value #BIZ_ID_LENGTH}
-	 * characters.
+	 * Tells whether a value can be the id of a thread, a message or a user: 1 to {@value #BIZ_ID_LENGTH} letters,
+	 * digits, {@code _} or {@code -}, so that an id is never more than a bizId and cannot forge a log line.
 	 *
 	 * @param value	The value.
 	 * @return	{@code true} when it can.
 	 */
 	private static boolean isId(@Nullable Object value) {
-		return (value instanceof String string) && (! string.isEmpty()) && (string.length() <= BIZ_ID_LENGTH);
+		return (value instanceof String string) && ID.matcher(string).matches();
 	}
 
 	/**

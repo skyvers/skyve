@@ -71,6 +71,28 @@ class MessageStoreH2Test extends AbstractH2Test {
 		assertEquals(expected, paged, "every message once, in (created, bizId) order, descending");
 	}
 
+	/**
+	 * A page continues after the last row shown whatever the case of the id the client sends, as the archive's terms
+	 * are lower case.
+	 */
+	@Test
+	void aPageContinuesAfterTheSameRowWhateverTheCaseOfItsId() {
+		String threadId = id();
+		Timestamp tied = minutesAgo(10);
+		List<String> ids = new ArrayList<>();
+		for (int i = 0; i < 3; i++) {
+			ids.add(message(threadId, "author", "tied " + i, tied).getBizId());
+		}
+		ids.sort((a, b) -> b.compareTo(a));
+		String first = ids.get(0);
+
+		List<String> lower = store.page(CUSTOMER, threadId, tied, first, 10).stream().map(MessageRow::bizId).toList();
+		List<String> upper = store.page(CUSTOMER, threadId, tied, first.toUpperCase(java.util.Locale.ROOT), 10).stream().map(MessageRow::bizId).toList();
+
+		assertEquals(ids.subList(1, 3), lower);
+		assertEquals(lower, upper);
+	}
+
 	@Test
 	void aRowHoldsTheMessagesFieldsAndWhetherItWasExported() {
 		String threadId = id();
@@ -113,21 +135,21 @@ class MessageStoreH2Test extends AbstractH2Test {
 
 		assertEquals(List.of(), store.page(CUSTOMER, threadId, null, null, 10));
 		assertEquals(List.of(), store.search(CUSTOMER, new MessageAuditService.Criteria(null, null, threadId, null, null, null), null, null, 10));
-		assertNull(DefaultMessageStore.find(CUSTOMER, theirs.getBizId()));
+		assertNull(DefaultMessageStore.find(CUSTOMER, theirs.getBizId(), "author"));
 		// as the store reads on the persistence, whose user is of the customer it reads
 		assertEquals(1, runAs(OTHER_CUSTOMER, () -> store.page(OTHER_CUSTOMER, threadId, null, null, 10)).size(), "its own customer reads it");
 	}
 
 	@Test
-	void findReadsOneMessageOfTheCustomer() {
+	void findReadsOneDatabaseMessageOfTheCustomerWhoeverAsks() {
 		Message message = message(id(), "author", "Found", minutesAgo(1));
 
-		MessageRow row = DefaultMessageStore.find(CUSTOMER, message.getBizId());
+		MessageRow row = DefaultMessageStore.find(CUSTOMER, message.getBizId(), "someone else");
 
 		assertNotNull(row);
 		assertEquals("Found", row.text());
 		assertFalse(row.archived());
-		assertNull(DefaultMessageStore.find(CUSTOMER, id()));
+		assertNull(DefaultMessageStore.find(CUSTOMER, id(), "author"));
 	}
 
 	@Test

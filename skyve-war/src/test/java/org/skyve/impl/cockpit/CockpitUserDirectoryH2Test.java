@@ -21,7 +21,6 @@ import org.skyve.CORE;
 import org.skyve.domain.app.admin.MessageThread.Kind;
 import org.skyve.impl.cockpit.CockpitMessages.RecordReference;
 import org.skyve.impl.metadata.customer.CustomerImpl;
-import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.metadata.user.User;
 import org.skyve.persistence.Persistence;
@@ -287,9 +286,9 @@ class CockpitUserDirectoryH2Test extends AbstractH2TestTruncate {
 		configuration.getStartup().setMapLayer(StartupBizlet.MAP_LAYER_GMAP);
 		configuration.getStartup().setMailPort(Integer.valueOf(25));
 		configuration.setPublicUser(publicUser);
+		// saving the new configuration tells the repository its public user's name, though an earlier lookup (the
+		// set-up's) cached that there was none
 		commit(configuration);
-		// the set-up's eligibility check cached "no public user"; saving a new configuration does not replace it
-		ProvidedRepositoryFactory.getNullSafe().resetPublicUserName(CUSTOMER);
 	}
 
 	private static DataGroup dataGroup(String name) {

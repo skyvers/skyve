@@ -52,6 +52,7 @@ import org.skyve.util.test.SkyveFixture.FixtureType;
 import modules.admin.User.UserExtension;
 import modules.admin.domain.AdminDocument;
 import modules.admin.domain.Message;
+import modules.admin.domain.MessageThreadMember;
 import modules.admin.domain.UserRole;
 import util.AbstractH2TestTruncate;
 
@@ -203,12 +204,17 @@ class MessageArchiveH2Test extends AbstractH2TestTruncate {
 		sql("delete from ADM_Message where bizId = '" + messageId + "'");
 		index();
 
-		MessageRow found = DefaultMessageStore.find(CUSTOMER, messageId);
+		MessageRow notAMember = DefaultMessageStore.find(CUSTOMER, messageId, "author");
+		member(threadId, "author");
+		MessageRow found = DefaultMessageStore.find(CUSTOMER, messageId, "author");
+		MessageRow byAnother = DefaultMessageStore.find(CUSTOMER, messageId, "another");
 		MessageAuditService.Criteria byText = new MessageAuditService.Criteria("author", null, threadId, minutesAgo(50), minutesAgo(30), "invoice");
 		List<MessageRow> searched = store.search(CUSTOMER, byText, null, null, 10);
 
 		assertNotNull(found);
-		assertAll(() -> assertTrue(found.archived()),
+		assertAll(() -> assertNull(notAMember, "the archive is searched only in the asker's threads"),
+					() -> assertNull(byAnother, "and only for the asker's own messages, as nobody else may change them"),
+					() -> assertTrue(found.archived()),
 					() -> assertEquals("The Invoice is late", found.text()),
 					() -> assertEquals("Alice", found.authorName()),
 					() -> assertEquals(List.of(messageId), searched.stream().map(MessageRow::bizId).toList()),
@@ -272,6 +278,68 @@ class MessageArchiveH2Test extends AbstractH2TestTruncate {
 		}
 	}
 
+	/**
+	 * A record thread of one message, made in the second of its post, stays in its members' lists once the message is
+	 * exported and its row deleted, and reads from the archive.
+	 */
+	@Test
+	void aOneMessageRecordThreadStaysListedOnceItsMessageIsOnlyInTheArchive() throws Exception {
+		Set<String> cockpitRoles = ((CustomerImpl) CORE.getPersistence().getUser().getCustomer()).getCockpitRoles();
+		boolean added = cockpitRoles.add("admin.BasicUser");
+		User superUser = CORE.getPersistence().getUser();
+		try {
+			User alice = person("alice");
+			CockpitMessages messages = new DefaultCockpit().messages();
+			modules.admin.domain.Contact contact = new DataBuilder().fixture(FixtureType.crud).build(AdminDocument.CONTACT);
+			contact = CORE.getPersistence().save(contact);
+			CockpitMessages.RecordReference about = new CockpitMessages.RecordReference(contact.getBizModule(), contact.getBizDocument(), contact.getBizId());
+			AbstractPersistence.get().setUser(alice);
+			Map<?, ?> posted = Objects.requireNonNull(messages.post(alice, null, about, "Paid?", List.of(), null).answer());
+			AbstractPersistence.get().setUser(superUser);
+			String threadId = (String) ((Map<?, ?>) posted.get("thread")).get("id");
+			String messageId = (String) ((Map<?, ?>) posted.get("message")).get("id");
+			sql("update ADM_Message set createdTime = dateadd(minute, -25, current_timestamp) where bizId = '" + messageId + "'");
+			sql("update ADM_MessageThread set createdTime = lastMessageTime where bizId = '" + threadId + "'");
+			runExport();
+			sql("delete from ADM_Message where bizId = '" + messageId + "'");
+			index();
+
+			AbstractPersistence.get().setUser(alice);
+			List<?> listed = (List<?>) Objects.requireNonNull(messages.threads(alice, null, null, null, 30).answer()).get("items");
+			List<?> read = (List<?>) Objects.requireNonNull(messages.messages(alice, threadId, null, null, 30).answer()).get("items");
+			AbstractPersistence.get().setUser(superUser);
+
+			assertAll(() -> assertEquals(1, listed.size()),
+						() -> assertEquals(threadId, ((Map<?, ?>) listed.get(0)).get("id")),
+						() -> assertEquals("Paid?", ((Map<?, ?>) read.get(0)).get("text"), "read from the archive"));
+		}
+		finally {
+			AbstractPersistence.get().setUser(superUser);
+			if (added) {
+				cockpitRoles.remove("admin.BasicUser");
+			}
+		}
+	}
+
+	/**
+	 * Within one customer, a thread's archived page holds only its own messages, as the archive's filter names the
+	 * thread.
+	 */
+	@Test
+	void anArchivedPageHoldsOnlyItsThreadsMessages() throws Exception {
+		String ours = id();
+		String other = id();
+		String ourMessage = message(ours, "Ours", minutesAgo(30)).getBizId();
+		String otherMessage = message(other, "Another thread's", minutesAgo(31)).getBizId();
+		commit();
+		runExport();
+		sql("delete from ADM_Message where bizId in ('" + ourMessage + "', '" + otherMessage + "')");
+		index();
+
+		assertEquals(List.of(ourMessage), store.page(CUSTOMER, ours, null, null, 10).stream().map(MessageRow::bizId).toList());
+		assertEquals(List.of(otherMessage), store.page(CUSTOMER, other, null, null, 10).stream().map(MessageRow::bizId).toList());
+	}
+
 	private static String postedId(CockpitResult<Map<String, Object>> posted) {
 		return (String) ((Map<?, ?>) Objects.requireNonNull(posted.answer()).get("message")).get("id");
 	}
@@ -325,6 +393,8 @@ class MessageArchiveH2Test extends AbstractH2TestTruncate {
 		String threadId = id();
 		String ours = message(threadId, "Our invoice", minutesAgo(40)).getBizId();
 		String theirs = runAs(OTHER_CUSTOMER, () -> message(threadId, "Their invoice", minutesAgo(40)).getBizId());
+		// the author is a member here, so only the customer keeps their line out of find
+		member(threadId, "author");
 		commit();
 		runExport();
 		assertTrue(lineIds().contains(theirs), "the other customer's line is in the shared file");
@@ -332,7 +402,7 @@ class MessageArchiveH2Test extends AbstractH2TestTruncate {
 		index();
 
 		assertAll(() -> assertEquals(List.of(ours), store.page(CUSTOMER, threadId, null, null, 10).stream().map(MessageRow::bizId).toList()),
-					() -> assertNull(DefaultMessageStore.find(CUSTOMER, theirs)),
+					() -> assertNull(DefaultMessageStore.find(CUSTOMER, theirs, "author")),
 					() -> assertEquals(List.of(ours),
 										store.search(CUSTOMER, new MessageAuditService.Criteria(null, null, null, null, null, "invoice"), null, null, 10)
 												.stream().map(MessageRow::bizId).toList()));
@@ -379,6 +449,16 @@ class MessageArchiveH2Test extends AbstractH2TestTruncate {
 		result.setArchiveTimestamp(null);
 		result.setArchiveFilename(null);
 		return CORE.getPersistence().save(result);
+	}
+
+	/**
+	 * Saves a membership of a thread.
+	 */
+	private static void member(String threadId, String userId) {
+		MessageThreadMember result = new DataBuilder().fixture(FixtureType.crud).build(AdminDocument.MESSAGE_THREAD_MEMBER);
+		result.setThreadId(threadId);
+		result.setUserId(userId);
+		CORE.getPersistence().save(result);
 	}
 
 	/**

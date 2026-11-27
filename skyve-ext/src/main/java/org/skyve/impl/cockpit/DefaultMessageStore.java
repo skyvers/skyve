@@ -201,16 +201,20 @@ class DefaultMessageStore implements MessageStore {
 	}
 
 	/**
-	 * Finds one message of a customer by its id, in the database or, failing that, in the archive, for an edit or a
-	 * delete. It checks no access: the caller then checks that the user may reach the message's thread.
+	 * Finds one of a customer's messages by its id, for an edit or a delete: in the database, or failing that in the
+	 * archive, where only the author's own messages in threads they are a member of are looked for, as nobody else may
+	 * change a message, so that the archive is never searched for a message the user could not act on. The caller then
+	 * checks that the user may reach the message's thread and is its author.
 	 *
-	 * <p>Cost: one query and, when the row is not in the database and there is an archive, a Lucene search of one hit.
+	 * <p>Cost: one query and, when the row is not in the database and there is an archive, one query of the author's
+	 * memberships and a Lucene search of one hit.
 	 *
 	 * @param customerName	The customer whose message to find.
 	 * @param messageId	The message's bizId.
-	 * @return	The message, with no deletion overlay, or {@code null} when the customer has no such message.
+	 * @param authorUserId	The user who asks, whose own messages alone are looked for in the archive.
+	 * @return	The message, with no deletion overlay, or {@code null} when there is no such message to act on.
 	 */
-	static @Nullable MessageRow find(@Nonnull String customerName, @Nonnull String messageId) {
+	static @Nullable MessageRow find(@Nonnull String customerName, @Nonnull String messageId, @Nonnull String authorUserId) {
 		Message stored = elevated(p -> p.newBizQL(MESSAGES + AND_ID)
 											.putParameter(CUSTOMER, customerName)
 											.putParameter(BIZ_ID, messageId)
@@ -218,9 +222,21 @@ class DefaultMessageStore implements MessageStore {
 		if (stored != null) {
 			return row(stored, stored.getArchiveTimestamp() != null);
 		}
+		if (Util.getArchiveConfig().findArchiveDocConfig(AppConstants.ADMIN_MODULE_NAME, AppConstants.MESSAGE_DOCUMENT_NAME).isEmpty()) {
+			return null;
+		}
+		List<String> threadIds = elevated(p -> p.newBizQL(MEMBER_THREAD_IDS)
+												.putParameter(CUSTOMER, customerName)
+												.putParameter(MEMBER, authorUserId)
+												.scalarResults(String.class));
+		if (threadIds.isEmpty()) {
+			return null;
+		}
 		LuceneFilter filter = new LuceneFilter();
 		filter.addEquals(Bean.CUSTOMER_NAME, customerName);
 		filter.addEquals(Bean.DOCUMENT_ID, messageId);
+		filter.addEquals(AUTHOR_USER_ID, authorUserId);
+		filter.addIn(THREAD_ID, threadIds.toArray());
 		List<MessageRow> archived = archived(filter, 1);
 		return archived.isEmpty() ? null : archived.get(0);
 	}
@@ -316,8 +332,9 @@ class DefaultMessageStore implements MessageStore {
 	 * @return	The query.
 	 */
 	private static @Nonnull BizQL after(@Nonnull BizQL query, @Nullable Timestamp before, @Nullable String beforeId) {
-		if (before != null) {
-			query.putParameter(BEFORE, before).putParameter(BEFORE_ID, beforeId);
+		if ((before != null) && (beforeId != null)) {
+			// lower case, as the archive's terms are, so both stores continue after the same row
+			query.putParameter(BEFORE, before).putParameter(BEFORE_ID, beforeId.toLowerCase(Locale.ROOT));
 		}
 		return query;
 	}
