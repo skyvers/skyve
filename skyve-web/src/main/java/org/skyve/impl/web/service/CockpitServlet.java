@@ -12,7 +12,6 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 
 import org.skyve.EXT;
 import org.skyve.cockpit.Cockpit;
@@ -204,11 +203,9 @@ public class CockpitServlet extends HttpServlet {
 	 * reminder job fired or purged what the request changed, answers 409; anything else 500 with a support reference.
 	 * A throwable that none of those catch (an {@link Error}) rolls back too, before it propagates.
 	 *
-	 * <p>A request without a principal, or from the customer's public user, is refused before the transaction
-	 * begins: the public-user check queries on a connection of its own, and the transaction holds one, so asking
-	 * inside it would hold one connection while waiting for another, for every request. A session user who is the
-	 * principal's and cannot use the cockpit is refused before that query, so it runs only for a request that could
-	 * reach the cockpit (or whose user is not yet in the session).
+	 * <p>A request without a principal, or whose principal has no name, is refused before the transaction begins.
+	 * When the customer's public user cannot be found out, the request fails (500) rather than take its user for an
+	 * ordinary one.
 	 *
 	 * @param request	The request.
 	 * @param post	Whether it is a {@code POST}.
@@ -216,7 +213,8 @@ public class CockpitServlet extends HttpServlet {
 	 */
 	private static @Nonnull Answer process(@Nonnull HttpServletRequest request, boolean post) {
 		Principal principal = request.getUserPrincipal();
-		if ((principal == null) || mayNotUseCockpit(request, principal)) {
+		String principalName = (principal == null) ? null : principal.getName();
+		if (principalName == null) {
 			return Answer.error(HttpServletResponse.SC_FORBIDDEN, sessionText(request, REFUSED));
 		}
 		AbstractPersistence persistence = AbstractPersistence.get();
@@ -225,7 +223,7 @@ public class CockpitServlet extends HttpServlet {
 		boolean completed = false;
 		try {
 			persistence.begin();
-			user = cockpitUser(request, principal);
+			user = cockpitUser(request, principalName);
 			result = (user == null) ? Answer.error(HttpServletResponse.SC_FORBIDDEN, sessionText(request, REFUSED)) : answer(request, user, post);
 			if (result.status() >= HttpServletResponse.SC_BAD_REQUEST) {
 				// a refused call changes nothing, even a reminder retrieved before the refusal
@@ -264,51 +262,33 @@ public class CockpitServlet extends HttpServlet {
 	}
 
 	/**
-	 * Returns the signed-in user, if they may use the cockpit.
+	 * Returns the signed-in user, if they are not the customer's public user (whom anyone can sign in as with its
+	 * credentials, {@link ProvidedRepositoryFactory#isPublicUser}) and may use the cockpit.
+	 *
+	 * <p>The public user is refused from the principal's name alone, before the request's user is established, so a
+	 * refused public user gets no session user and no login is recorded. On a miss in the repository's cache, that
+	 * check takes a second connection while the request's transaction is open (see
+	 * {@link org.skyve.metadata.repository.ProvidedRepository#retrievePublicUserName(String)}).
 	 *
 	 * <p>The principal is required (checked by the caller): without one, {@link WebUtil#processUserPrincipalForRequest}
 	 * answers the session's user, which is the public user after any public page, and the security configuration lets
 	 * any {@code GET} through.
 	 *
 	 * @param request	The request.
-	 * @param principal	The request's principal.
+	 * @param principalName	The name of the request's principal.
 	 * @return	The user, set on the thread's persistence, or {@code null} when the request is refused.
+	 * @throws org.skyve.domain.messages.DomainException	when the customer's public user cannot be found out.
 	 */
-	private static @Nullable User cockpitUser(@Nonnull HttpServletRequest request, @Nonnull Principal principal) {
-		User user = WebUtil.processUserPrincipalForRequest(request, principal.getName());
+	private static @Nullable User cockpitUser(@Nonnull HttpServletRequest request, @Nonnull String principalName) {
+		UserImpl named = ProvidedRepositoryFactory.setCustomerAndUserFromPrincipal(principalName);
+		if ((named == null) || ProvidedRepositoryFactory.isPublicUser(named, ProvidedRepositoryFactory.getNullSafe())) {
+			return null;
+		}
+		User user = WebUtil.processUserPrincipalForRequest(request, principalName);
 		if ((user == null) || (! user.canUseCockpit())) {
 			return null;
 		}
 		return user;
-	}
-
-	/**
-	 * Tells, before the request's transaction begins, whether a principal's user may not use the cockpit: the session
-	 * already holds that user and they cannot, or the principal names its customer's public user (whom anyone can sign
-	 * in as with its credentials). The principal's customer and user names are those
-	 * {@link WebUtil#processUserPrincipalForRequest} establishes the request's user by.
-	 *
-	 * <p>Cost: the public-user check is a query on a connection of its own, made only when the session's user does not
-	 * already settle it.
-	 *
-	 * @param request	The request.
-	 * @param principal	The request's principal.
-	 * @return	{@code true} when the request is to be refused.
-	 */
-	private static boolean mayNotUseCockpit(@Nonnull HttpServletRequest request, @Nonnull Principal principal) {
-		UserImpl named = ProvidedRepositoryFactory.setCustomerAndUserFromPrincipal(principal.getName());
-		if (named == null) {
-			return true;
-		}
-		HttpSession session = request.getSession(false);
-		Object sessionUser = (session == null) ? null : session.getAttribute(WebContext.USER_SESSION_ATTRIBUTE_NAME);
-		if ((sessionUser instanceof User known) &&
-				Objects.equals(known.getCustomerName(), named.getCustomerName()) &&
-				Objects.equals(known.getName(), named.getName()) &&
-				(! known.canUseCockpit())) {
-			return true;
-		}
-		return ProvidedRepositoryFactory.isPublicUser(named, ProvidedRepositoryFactory.getNullSafe());
 	}
 
 	/**

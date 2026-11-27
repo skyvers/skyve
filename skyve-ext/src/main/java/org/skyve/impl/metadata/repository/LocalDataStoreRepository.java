@@ -10,6 +10,9 @@ import java.util.Date;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
 import org.skyve.EXT;
 import org.skyve.dataaccess.sql.SQLDataAccess;
@@ -33,7 +36,6 @@ import org.skyve.persistence.AutoClosingIterable;
 import org.skyve.persistence.SQL;
 import org.skyve.util.logging.Category;
 import org.slf4j.Logger;
-import org.skyve.util.logging.SkyveLoggerFactory;
 
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
@@ -45,9 +47,43 @@ import jakarta.annotation.Nullable;
  */
 public class LocalDataStoreRepository extends LocalDesignRepository {
     private static final Logger QUERY_LOGGER = Category.QUERY.logger();
-    private static final Logger LOGGER = SkyveLoggerFactory.getLogger(LocalDataStoreRepository.class);
 
     private static final String INNER_JOIN = "inner join ";
+
+	/** How long a customer's public user name is kept, in nanoseconds: 30 minutes. */
+	static final long PUBLIC_USER_NAME_LIFETIME_NANOS = TimeUnit.MINUTES.toNanos(30);
+
+	/**
+	 * Each customer's public user name as this node last loaded it or was told it, by customer name, for
+	 * {@link #retrievePublicUserName(String)}. A customer with none is kept too.
+	 *
+	 * <p>Threading: a lookup that hits reads the map without a lock. Every change to the map is made while holding it
+	 * as a lock, with {@link #publicUserNameChanges}, so that a load that a reset or a prime overtook does not put back
+	 * the answer it read before them.
+	 */
+	private final ConcurrentHashMap<String, PublicUserName> publicUserNames = new ConcurrentHashMap<>();
+
+	/** Counts resets and primes: a load keeps its answer only when none came after it began. */
+	private final AtomicLong publicUserNameChanges = new AtomicLong();
+
+	/**
+	 * A customer's public user name as loaded or told: immutable, and replaced whole.
+	 *
+	 * @param userName	The public user's name, or {@code null} when the customer has none.
+	 * @param loadedNanos	When it was loaded or told, by {@link System#nanoTime()}.
+	 */
+	record PublicUserName(@Nullable String userName, long loadedNanos) {
+		/**
+		 * Tells whether this answer may still be given, which it may for
+		 * {@link LocalDataStoreRepository#PUBLIC_USER_NAME_LIFETIME_NANOS} after it was loaded.
+		 *
+		 * @param nowNanos	Now, by {@link System#nanoTime()}.
+		 * @return	{@code true} until it expires.
+		 */
+		boolean isFresh(long nowNanos) {
+			return (nowNanos - loadedNanos) < PUBLIC_USER_NAME_LIFETIME_NANOS;
+		}
+	}
 
 	public LocalDataStoreRepository() {
 		super();
@@ -367,7 +403,7 @@ public class LocalDataStoreRepository extends LocalDesignRepository {
 				jobSchedule.setUuid((String) row[0]);
 				jobSchedule.setJobName((String) row[2]);
 				jobSchedule.setStartTime((Date) row[3]);
-				jobSchedule.setStartTime((Date) row[4]);
+				jobSchedule.setEndTime((Date) row[4]);
 				jobSchedule.setCronExpression((String) row[5]);
 
 				if (user == null) {
@@ -386,10 +422,61 @@ public class LocalDataStoreRepository extends LocalDesignRepository {
 		return result;
 	}
 
+	/**
+	 * Answers from what this node keeps, for {@link #PUBLIC_USER_NAME_LIFETIME_NANOS} after it was loaded or told;
+	 * otherwise loads and keeps the answer, unless a reset or a prime came while it loaded.
+	 *
+	 * @param customerName	The customer.
+	 * @return	The public user's name (without the customer name), or {@code null} when the customer has none.
+	 * @throws DomainException	when the query fails; nothing is kept.
+	 */
 	@Override
 	public @Nullable String retrievePublicUserName(@Nonnull String customerName) {
-		String result = null;
-		
+		long now = System.nanoTime();
+		PublicUserName kept = publicUserNames.get(customerName);
+		if ((kept != null) && kept.isFresh(now)) {
+			return kept.userName();
+		}
+		long changes = publicUserNameChanges.get();
+		String result = loadPublicUserName(customerName);
+		synchronized (publicUserNames) {
+			if (publicUserNameChanges.get() == changes) {
+				publicUserNames.put(customerName, new PublicUserName(result, now));
+			}
+		}
+		return result;
+	}
+
+	/**
+	 * {@inheritDoc}
+	 */
+	@Override
+	public void resetPublicUserName(@Nonnull String customerName) {
+		synchronized (publicUserNames) {
+			publicUserNameChanges.incrementAndGet();
+			publicUserNames.remove(customerName);
+		}
+	}
+
+	/**
+	 * {@inheritDoc}
+	 */
+	@Override
+	public void primePublicUserName(@Nonnull String customerName, @Nullable String publicUserName) {
+		synchronized (publicUserNames) {
+			publicUserNameChanges.incrementAndGet();
+			publicUserNames.put(customerName, new PublicUserName(publicUserName, System.nanoTime()));
+		}
+	}
+
+	/**
+	 * Queries the customer's public user name, on a database connection of its own.
+	 *
+	 * @param customerName	The customer, used in the query when Skyve is multi-tenant.
+	 * @return	The public user's name, or {@code null} when the customer has none.
+	 * @throws DomainException	when the query fails.
+	 */
+	private static @Nullable String loadPublicUserName(@Nonnull String customerName) {
 		String sql = "select u.userName from ADM_Configuration c " +
 						"inner join ADM_SecurityUser u on u.bizId = c.publicUser_id ";
 		if (UtilImpl.CUSTOMER == null) { // multi-tenant
@@ -400,12 +487,10 @@ public class LocalDataStoreRepository extends LocalDesignRepository {
 			if (UtilImpl.CUSTOMER == null) { // multi-tenant
 				s.putParameter(Bean.CUSTOMER_NAME, customerName, false);
 			}
-			result = s.scalarResult(String.class);
+			return s.scalarResult(String.class);
 		}
 		catch (Exception e) {
-			LOGGER.warn("Could not retrieve public user for customer {}", customerName, e);
+			throw new DomainException("Could not retrieve the public user for customer " + customerName, e);
 		}
-		
-		return result;
 	}
 }

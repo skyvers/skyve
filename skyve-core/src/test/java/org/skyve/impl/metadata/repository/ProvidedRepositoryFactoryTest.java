@@ -13,6 +13,7 @@ import static org.mockito.Mockito.when;
 
 import org.junit.jupiter.api.Test;
 import org.skyve.CORE;
+import org.skyve.domain.messages.DomainException;
 import org.skyve.impl.metadata.user.UserImpl;
 import org.skyve.metadata.repository.ProvidedRepository;
 
@@ -90,6 +91,21 @@ class ProvidedRepositoryFactoryTest {
 		assertFalse(ProvidedRepositoryFactory.isPublicUser(user("demo", "admin"), repository));
 		assertFalse(ProvidedRepositoryFactory.isPublicUser(user("acme", "public"), repository));
 		assertFalse(ProvidedRepositoryFactory.isPublicUser(user(null, "public"), repository));
+	}
+
+	/**
+	 * A repository that cannot find out the public user fails the check rather than have the user taken for an
+	 * ordinary one (plan decision 65).
+	 */
+	@Test
+	@SuppressWarnings("static-method")
+	void aRepositoryThatCannotFindOutFailsTheCheck() {
+		ProvidedRepository repository = mock(ProvidedRepository.class);
+		DomainException failure = new DomainException("The public user query failed");
+		when(repository.retrievePublicUserName("demo")).thenThrow(failure);
+
+		UserImpl user = user("demo", "public");
+		assertSame(failure, assertThrows(DomainException.class, () -> ProvidedRepositoryFactory.isPublicUser(user, repository)));
 	}
 
 	/**

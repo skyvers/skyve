@@ -73,7 +73,10 @@ Work through this list. Each item links to the detail.
     `<cockpitRoles>` nothing changes. See [Switching it on](#switching-it-on).
 12. **Building skyve-vue needs Node ^22.22.2, ^24.15.0 or 26 and later** (it was ^20.19.0 or
     22.12.0 and later), for its tests (Vitest), which its build runs first.
-13. **`OWASP.sanitise` returns HTML, not text.** Code of yours that sanitises a value to store it,
+13. **A change of public user can take up to 30 minutes to be seen, and a failed lookup no
+    longer passes the public user off as an ordinary user.** Skyve keeps each customer's public
+    user for 30 minutes on each server. See [The public user is cached](#the-public-user-is-cached).
+14. **`OWASP.sanitise` returns HTML, not text.** Code of yours that sanitises a value to store it,
     compare it or show it escaped gets `Tom &amp; Jerry` where it got `Tom & Jerry`: decode it
     with `OWASP.unescapeHtmlChars`. Output that writes it as HTML needs no change. See
     [Sanitised values](#sanitised-values).
@@ -138,6 +141,13 @@ unsaved changes on it are lost. Other clients see a failed request.
   `PushMessage.cockpit(String)`; `User.canUseCockpit()`, a default method answering `false`, so
   a `User` implementation of your own still compiles and its users get no cockpit until it says
   otherwise.
+- Added: `ProvidedRepository.resetPublicUserName(String)` and
+  `primePublicUserName(String, String)`, default methods that do nothing, so a repository of your
+  own still compiles. A repository of yours that delegates to others should pass them on, as
+  Skyve's delegating repositories do. See [The public user is cached](#the-public-user-is-cached).
+- Changed: `ProvidedRepository.retrievePublicUserName(String)` throws when it cannot find out the
+  public user, rather than answering `null` (Skyve's repository throws a `DomainException`), and
+  so does `ProvidedRepositoryFactory.isPublicUser`.
 - Changed: `EXT.push` throws an `IllegalArgumentException` for a message with a cockpit item
   that names no users, rather than broadcast it.
 - Changed: `JSON.unmarshall` refuses JSON whose objects and arrays nest more than 128 deep as
@@ -329,3 +339,35 @@ and its tab connects again after 20 seconds, which closes the next oldest. So a 
 tab open has the tabs take turns: each is without pushes for 20 seconds in each round. Raise the
 cap if your users keep more tabs open. The last event of a closed stream is an empty array, `[]`:
 an `onPushMessage` handler of your own must ignore it.
+
+### The public user is cached
+
+Skyve asks for a customer's public user (the user its configuration names for public pages) for
+public pages, the cockpit and concurrent-session warnings. Before, each ask was a query on a
+database connection of its own. Now each server keeps each customer's answer, a user or none, for
+30 minutes, so most asks take no connection.
+
+- **Seen at once, on the server that saved it:** saving the configuration with another public
+  user, or none, and renaming a user account. A configuration save tells the server the new name
+  before it commits; a rename makes it forget the name it kept, so it loads the new one once the
+  rename commits.
+- **Seen within 30 minutes, or at a restart:**
+  - on other servers;
+  - after a database restore, or a change made directly in the database;
+  - after a configuration save that then rolls back: the server keeps the name it was told;
+  - after a rename of the public user's account, when the server looked the public user up
+    between the save and its commit (for example another user's request), as that lookup read the
+    old name.
+- **A failed lookup** throws a `DomainException`, and nothing is kept, so the next ask tries
+  again. Before, Skyve logged it and carried on as if the customer had no public user, so the
+  public user was taken for an ordinary user. Now:
+  - a public page fails with an error, instead of going to the "no public user" page;
+  - a page with the cockpit shows no cockpit button (and logs a warning);
+  - a cockpit call answers 500;
+  - `notify(user)...send()` and `remind(user)...save()` throw and write nothing;
+  - the reminder job leaves the reminder unfired for its next run, counting it as a failure;
+  - a sign-in goes on without its concurrent-session warning, and the failure is logged.
+- **A repository of your own** that keeps public user names should forget a customer's in
+  `resetPublicUserName(String)` and take the new one in `primePublicUserName(String, String)`.
+  One that is not a `DefaultRepository`, and does not pass these on, keeps its answers for as
+  long as it keeps them.

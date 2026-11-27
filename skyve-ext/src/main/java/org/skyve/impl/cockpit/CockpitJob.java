@@ -161,7 +161,10 @@ public class CockpitJob implements Job {
 		DONE,
 		/** It was changed or deleted while it fired, so it was left as it is: the count of failures is unchanged. */
 		CHANGED,
-		/** It failed, and was to be marked fired without a notification. */
+		/**
+		 * It failed and is left unfired, to be tried at the next run: marking it fired without a notification failed
+		 * too, or whether its owner is the public user could not be found out.
+		 */
 		FAILED,
 		/** It failed, and was marked fired without a notification. */
 		FAILED_AND_MARKED
@@ -224,6 +227,13 @@ public class CockpitJob implements Job {
 			LOGGER.info("The cockpit job left reminder {} as it was changed or deleted while it fired: {}", reminderId, e.getMessage());
 			abandon(persistence);
 			return Outcome.CHANGED;
+		}
+		catch (DefaultCockpit.PublicUserUnknownException e) {
+			// the lookup may well work at the next run, so the reminder is not given up on
+			LOGGER.warn("The cockpit job left reminder {} unfired as it could not find out whether its owner is the public user",
+							reminderId, e.getCause());
+			abandon(persistence);
+			return Outcome.FAILED;
 		}
 		catch (RuntimeException e) {
 			LOGGER.error("The cockpit job could not fire reminder {}, which is to be marked fired without a notification", reminderId, e);
