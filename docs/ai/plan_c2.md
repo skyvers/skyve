@@ -91,7 +91,7 @@ Size: Large. Seven streams in three stages, then the orchestrator's gate.
 | Module | Changes |
 |---|---|
 | `skyve-core` | Interfaces for the five documents in `org.skyve.domain.app.admin` (getters, setters, `newInstance` as `MailLog` has); their document-name constants in `AppConstants`; the digest settings in `UtilImpl` |
-| `skyve-ext` | `DocumentConverter.restrictExport` and its use in `ExportDocumentsToArchiveJob`; export for every customer; a sorted search on `ArchiveRetriever`; the messaging service (`CockpitMessages`, reached from `Cockpit`), the merged read, the digest, the audit facade; `CockpitInjectable`'s delegation; the digest call in the C1 reminder job |
+| `skyve-ext` | `DocumentConverter.restrictExport` and its use in `ExportDocumentsToArchiveJob`; export for every customer; a sorted search on `ArchiveRetriever`; the messaging service (`CockpitMessages`, reached from `InternalCockpit`), the merged read, the digest, the audit facade; the digest call in the C1 reminder job |
 | `skyve-web` | `CockpitServlet`'s message routes and the user directory; the Messages tab's strings in the bundles |
 | `skyve-vue` | The Messages tab in `src/cockpit/` |
 | `skyve-war` | The documents' metadata, the generated domain, `admin.xml` (documents, role, privileges, menu, queries), `MessageDocumentConverter`, the admin views and list models, i18n keys, the sample `skyve.json`, H2 and SAIL tests |
@@ -132,8 +132,8 @@ No change to `skyve-maven-plugin`, `skyve-content` or `skyve-tools`. No new serv
   means the digest is on. An application that overrides `admin.User` in a customer must add the association to its
   override; without it the column may not be mapped for that customer, and turning the digest off would fail for its
   users. The note goes in `docs/skyve-12-changes.md`.
-- **A new public API in skyve-ext** (`CockpitMessages`) is reachable from `Cockpit`. Applications are not expected to
-  call it; its Javadoc says so.
+- **No new API for applications.** `CockpitMessages` is reached from `InternalCockpit`, which only the servlet uses
+  (Q9, decision 67 of plan_cockpit.md).
 - The generated domain gains classes; the new document names (`Message`, `MessageThread`, ...) can shadow an
   application's own class of the same name only where one file imports both. See [Open questions](#open-questions) 6.
 
@@ -314,7 +314,8 @@ the client side against that section, with a stand-in server on the dev page.
 
 **The Java contract between S10, S11 and S13** (**Proposed** names):
 
-- `Cockpit` (C1) gains `CockpitMessages messages()`. `CockpitInjectable` delegates it.
+- `InternalCockpit` (C1, decision 67 of plan_cockpit.md) gains `CockpitMessages messages()`. Nothing is added to the
+  public `Cockpit` or to `CockpitInjectable` in C2 (Q9).
 - `CockpitMessages` has one method per call below, named as the call (`threads`, `recordThread`, `createThread`,
   `messages`, `markRead`, `post`, `edit`, `delete`, `settings`, `join`, `leave`, `members`, `changeMembers`, `handOver`,
   `users`), each taking the signed-in `User` first; and `MessageAudit audit(User auditor)`.
@@ -346,7 +347,7 @@ them into the skyve-web bundles).
 |---|---|---|
 | `Notification` document and interface | Add `linkMessageId` and `digestedTime` | S9 |
 | The code that creates a notification (`notify(...).send()`) | Factor out a method that fills a `Notification` row for a given persistence without committing or pushing, so that posting creates its notifications inside its own transaction. `send()` calls it. | S10 |
-| `Cockpit`, `CockpitStaticSingleton`, `CockpitInjectable` | `messages()` accessor and its delegation | S10 |
+| `InternalCockpit`, `DefaultCockpit`, `CockpitStaticSingleton` | `messages()` accessor (Q9) | S10 |
 | `CockpitServlet` routing | New paths under `/cockpit/threads`, `/cockpit/messages`, `/cockpit/users`; counts' `messages` filled | S10 |
 | The reminder job | One call to `CockpitDigest.run` per customer, on the digest cadence | S11 |
 | `UtilImpl` cockpit settings, sample `skyve.json` | Three digest settings; an `admin.Message` archive example | S9 |
@@ -948,7 +949,7 @@ Numbering continues from C1 (S1 to S7). Branches `cockpit-<stream>` off `cockpit
 |---|---|---|---|
 | S8 `c2-archive` | Steps 1 to 3 | `DocumentConverter`, `ExportDocumentsToArchiveJob`, `ArchiveRetriever` and their tests in skyve-ext; the new H2 tests `ExportDocumentsToArchiveJobH2Test` in skyve-war | Nothing |
 | S9 `c2-docs` | Steps 4 to 6 | The five documents, `CockpitPreferences`, the two transient documents (metadata only, no views or Java), `Notification.xml` and its interface, `User.xml`, `admin.xml`, the interfaces in skyve-core, `AppConstants`, the digest settings in `UtilImpl` and their read in `SkyveContextListener`, the sample `skyve.json`, `i18n.properties` block `admin.message*`, generated domain (committed) | C1 merged |
-| S10 `c2-messages` | Steps 7 to 10 | skyve-ext's messaging package (`CockpitMessages`, `MessageStore`, `MessageLimits`, the stub `MessageAuditImpl`), `Cockpit.messages()` and `CockpitInjectable`, C1's notification-creation method (factored), `CockpitServlet`'s message and directory routes and `counts`, `MessageDocumentConverter` and its test, H2 tests | S8, S9 |
+| S10 `c2-messages` | Steps 7 to 10 | skyve-ext's messaging package (`CockpitMessages`, `MessageStore`, `MessageLimits`, the stub `MessageAuditImpl`), `InternalCockpit.messages()` (Q9), C1's notification-creation method (factored), `CockpitServlet`'s message and directory routes and `counts`, `MessageDocumentConverter` and its test, H2 tests | S8, S9 |
 | S11 `c2-digest` | Step 11 | `CockpitDigest` and the mail builder in skyve-ext, the one call in the reminder job, `i18n.properties` block `cockpit.digest.*`, tests | S9; the reminder job from C1 |
 | S12 `c2-panel` | Step 12 | `skyve-vue/src/cockpit/` Messages tab files and `strings.js` additions; the dev page's stand-in server for the calls | Nothing (the JSON shapes are fixed); merged after S10 or before, as it only reads the contract |
 | S13 `c2-admin` | Steps 13 and 14 | `MessageAuditImpl` and the audit code in skyve-ext, the views and Java under `modules/admin/MessageAudit/` and `modules/admin/MessageChannelList/`, `i18n.properties` blocks `admin.messageAudit*` and `admin.messageChannel*`, the list of the log, their tests | S9; S10 for `MessageStore` |
@@ -1218,20 +1219,20 @@ recommendation, and this plan is written on the recommendation.
    the cockpit entry, with no new router action.
 2. **Settled (Mike, 27 November 2026):** the digest subject names the application by the home module's localised
    title, as the header shows it.
-3. **Does a person added to a channel read the earlier messages?** The decisions are silent. Options: (a) the whole
+3. **Settled (Mike, 27 November 2026, as recommended):** a person added to a channel reads the whole thread, option (a). Originally: **Does a person added to a channel read the earlier messages?** The decisions are silent. Options: (a) the whole
    thread, as a record thread reader sees it; (b) only messages from the time they joined, which needs a `joinedTime` and
    an extra condition in the merged read. **Recommend (a)**: it is the simpler rule, and the owner chose to add them.
-4. **Does a mention override a mute?** Decision 30 says "muted threads notify nobody", so no. Slack does the opposite.
+4. **Settled (Mike, 27 November 2026, as recommended):** a mention does not override a mute (decision 30). Originally: **Does a mention override a mute?** Decision 30 says "muted threads notify nobody", so no. Slack does the opposite.
    **Recommend following decision 30 as written**; revisit if users miss mentions.
-5. **A cap on channel members.** The governing plan notes the counter update is fine for hundreds of members. A cap of 500
+5. **Settled (Mike, 27 November 2026, as recommended):** 500 members per channel, a constant. Originally: **A cap on channel members.** The governing plan notes the counter update is fine for hundreds of members. A cap of 500
    (refused with a message) protects it. **Recommend 500**, a constant, not a setting.
-6. **The document name `Message`.** Decision 13 renamed `Thread` and `Conversation` to avoid shadowing. `Message` collides
+6. **Settled (Mike, 27 November 2026, as recommended):** keep `Message`. Originally: **The document name `Message`.** Decision 13 renamed `Thread` and `Conversation` to avoid shadowing. `Message` collides
    with `org.skyve.domain.messages.Message`, which several hand-written admin classes import (for example `ModulesUtil`
    and the `ControlPanel` actions), though only a file importing both would break, and no admin file uses a wildcard
    import of `modules.admin.domain`. **Recommend keeping `Message`**, as the governing plan, decision 51 and the archive
    configuration all say `admin.Message`; S9 compiles the whole of skyve-war and, if anything clashes, the stream raises
    it rather than renaming.
-7. **A mention of a non-member in a channel: refuse or drop.** plan_cockpit.md "Mentions" says "refused with a message
+7. **Settled (Mike, 27 November 2026, as recommended):** post the message, drop the mention and say so in the panel (decision 48). Originally: **A mention of a non-member in a channel: refuse or drop.** plan_cockpit.md "Mentions" says "refused with a message
    saying so"; decision 48 says the server "drops, with a warning, any that fail". **Recommend the decision**: post the
    message, drop the mention, and say so in the panel.
 8. **Settled (Mike, 27 November 2026, decision 56 of plan_cockpit.md):** skyve-vue has Vitest; the markdown renderer is
@@ -1240,7 +1241,7 @@ recommendation, and this plan is written on the recommendation.
    comparison; (b) test it only on the dev page and in SAIL. **Recommend (a)** as a small separate change inside S12,
    with Mike's approval of the new dependency (docs/ai/project-agent-guide.md asks for it).
 
-9. **Where `CockpitMessages` is reached** (raised 27 November 2026 by decision 67 of plan_cockpit.md, which moved the
+9. **Settled (Mike, 27 November 2026, as recommended):** option (a), `messages()` on `InternalCockpit`; nothing new for applications in C2. Originally: **Where `CockpitMessages` is reached** (raised 27 November 2026 by decision 67 of plan_cockpit.md, which moved the
    methods only the servlet uses off the public `Cockpit` onto `InternalCockpit`). This plan puts `messages()` on
    `Cockpit`, but its calls (threads, mark read, membership changes) are the servlet's. Options: (a) `messages()` on
    `InternalCockpit`, nothing new for applications in C2; (b) as written, public with a "not for applications" Javadoc;

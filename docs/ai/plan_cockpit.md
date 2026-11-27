@@ -322,6 +322,10 @@ scheduled. C3 and C4 are outlined.
     live, reachable through list columns with `escape="false"` (SmartClient and the Vue grid) and through the referer
     link on `expired.jsp` and `loggedOut.jsp`. Fix the method, encode the referer for its attribute, and test both,
     taking SmartClient's own client-side escaping into account.
+    **Accepted (Mike, 27 November 2026):** `sanitise` no longer decodes, a breaking change for applications that used it
+    to get text (upgrade item 15 of `docs/skyve-12-changes.md`); they use the new `OWASP.sanitiseToText`. List columns
+    with no `sanitise` attribute stay relaxed, and the unescape of incoming entity text (`ViewJSONManipulator`,
+    `SmartClientListServlet`, `BeanMapAdapter.set`) is left as it is, to look at separately.
 
 ### Decisions for C2, from the Q&A track (26 November 2026)
 
