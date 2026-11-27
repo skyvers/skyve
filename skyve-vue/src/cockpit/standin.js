@@ -631,7 +631,10 @@ function threadJson(thread) {
 	};
 }
 
-/** A message in the answer's shape: a deleted one has no text; the user's own has editableUntil while it may change. */
+/**
+ * A message in the answer's shape: a deleted one has no text, mentions or link; the user's own has editableUntil while it
+ * may change.
+ */
 function messageJson(message) {
 	const until = message.created + EDIT_WINDOW;
 	return {
@@ -639,8 +642,8 @@ function messageJson(message) {
 		thread: message.threadId,
 		author: message.author,
 		text: message.deleted ? null : message.text,
-		mentions: message.mentions,
-		about: message.about,
+		mentions: message.deleted ? [] : message.mentions,
+		about: message.deleted ? null : message.about,
 		created: iso(message.created),
 		edited: (message.edited === null) ? null : iso(message.edited),
 		deleted: message.deleted,
@@ -754,10 +757,10 @@ function eligible(userId) {
 	return server.users.some((u) => u.id === userId);
 }
 
-/** Adds a member to a thread, as read up to now. */
-function addMember(threadId, userId) {
+/** Adds a member to a thread, as read up to now, or as having read nothing when lastRead is null. */
+function addMember(threadId, userId, lastRead = second(Date.now())) {
 	if (!membership(threadId, userId)) {
-		server.members.push({ threadId, userId, lastRead: second(Date.now()), unread: 0, muted: false, notifyAll: false });
+		server.members.push({ threadId, userId, lastRead, unread: 0, muted: false, notifyAll: false });
 	}
 }
 
@@ -859,7 +862,8 @@ function postMessage(body) {
 function addMessage(thread, author, messageText, mentionIds, link) {
 	const dropped = [];
 	const mentions = [];
-	for (const userId of new Set(mentionIds)) {
+	// a mention of the author is ignored: neither kept nor dropped
+	for (const userId of new Set(mentionIds.filter((userId) => userId !== author.id))) {
 		const reason = (mentions.length >= MAX_MENTIONS) ? 'limit' : mentionRefusal(userId, thread);
 		if (reason) {
 			// the name only of a person the user may choose (one in the directory)
@@ -878,7 +882,9 @@ function addMessage(thread, author, messageText, mentionIds, link) {
 	server.messages.push(message);
 	thread.last = created;
 	if (thread.kind === 'record') {
-		[author.id, ...mentions.map((m) => m.id)].forEach((userId) => addMember(thread.id, userId));
+		// the author has read up to the message; a person mentioned in has read nothing (it is unread for them)
+		addMember(thread.id, author.id);
+		mentions.forEach((m) => addMember(thread.id, m.id, null));
 	}
 	server.members.filter((m) => (m.threadId === thread.id) && (m.userId !== author.id)).forEach((m) => {
 		m.unread++;
@@ -893,12 +899,11 @@ function addMessage(thread, author, messageText, mentionIds, link) {
 }
 
 /**
- * The user's own message with the id, or the refusal: 404 for none they can read (or one deleted already), 403 for
- * another's.
+ * The user's own message with the id, or the refusal: 404 for none they can read, 403 for another's.
  */
 function ownMessage(id) {
 	const message = server.messages.find((m) => m.id === id);
-	if (!message || message.deleted || !readable(message.threadId)) {
+	if (!message || !readable(message.threadId)) {
 		return { refused: refuse(404, TEXT.noSuchMessage) };
 	}
 	return (message.author.id === ME.id) ? { message } : { refused: refuse(403, TEXT.notAuthor) };
@@ -909,11 +914,17 @@ function inWindow(message) {
 	return Date.now() < (message.created + EDIT_WINDOW);
 }
 
-/** POST messages/{id}/edit {text}: replaces the text, inside the window only (409 after it). Answers the message. */
+/**
+ * POST messages/{id}/edit {text}: replaces the text, inside the window only (409 after it); a hidden message is 404.
+ * Answers the message.
+ */
 function editMessage(id, body) {
 	const { message, refused } = ownMessage(id);
 	if (refused) {
 		return refused;
+	}
+	if (message.deleted) {
+		return refuse(404, TEXT.noSuchMessage);
 	}
 	if (!inWindow(message)) {
 		return refuse(409, TEXT.windowClosed);
@@ -933,12 +944,16 @@ function editMessage(id, body) {
 
 /**
  * POST messages/{id}/delete, never refused for the window (decision 8): inside it the message is removed, after it it is
- * kept and reads as deleted. Either way it leaves the counters of those who had not read it.
+ * kept and reads as deleted. Either way it leaves the counters of those who had not read it (read at or before its
+ * time: times are whole seconds). A message hidden already changes nothing more: {} and no push.
  */
 function deleteMessage(id) {
 	const { message, refused } = ownMessage(id);
 	if (refused) {
 		return refused;
+	}
+	if (message.deleted) {
+		return answer200({});
 	}
 	if (inWindow(message)) {
 		server.messages = server.messages.filter((m) => m.id !== id);
@@ -946,7 +961,7 @@ function deleteMessage(id) {
 	else {
 		message.deleted = true;
 	}
-	server.members.filter((m) => (m.threadId === message.threadId) && (m.userId !== ME.id) && (m.unread > 0) && ((m.lastRead ?? 0) < message.created)).forEach((m) => {
+	server.members.filter((m) => (m.threadId === message.threadId) && (m.userId !== ME.id) && (m.unread > 0) && ((m.lastRead ?? 0) <= message.created)).forEach((m) => {
 		m.unread--;
 	});
 	pushThread(message.threadId);
@@ -959,17 +974,25 @@ function memberOf(id) {
 	return mine ? { mine } : { refused: refuse(404, TEXT.noSuchThread) };
 }
 
-/** POST threads/{id}/settings {muted?, notifyAll?}: booleans only. */
+/**
+ * POST threads/{id}/settings {muted?, notifyAll?}: a body that is not an object, or a muted or notifyAll that is not a
+ * boolean, is 400; other keys are ignored; neither value changes nothing ({} and no push).
+ */
 function settings(id, body) {
 	const { mine, refused } = memberOf(id);
 	if (refused) {
 		return refused;
 	}
-	const keys = Object.keys(body ?? {});
-	if (!body || !keys.length || keys.some((key) => !['muted', 'notifyAll'].includes(key) || (typeof body[key] !== 'boolean'))) {
+	const given = body ? ['muted', 'notifyAll'].filter((key) => body[key] !== undefined) : [];
+	if (!body || given.some((key) => typeof body[key] !== 'boolean')) {
 		return refuse(400, TEXT.badRequest);
 	}
-	Object.assign(mine, body);
+	if (!given.length) {
+		return answer200({});
+	}
+	given.forEach((key) => {
+		mine[key] = body[key];
+	});
 	pushThread(id);
 	return answer200({});
 }
@@ -1069,8 +1092,9 @@ function handOver(id, body) {
 
 /**
  * GET users?q=&thread= (or &module=&document=&bizId=): the first 8 of the directory by name whose name or user name
- * holds q, judged against the context: in a channel a non-member cannot be mentioned (not_member), and in a record's
- * thread, or a record with none, a person who cannot read records (cannot_read).
+ * holds q, judged against the context: in a channel a non-member cannot be mentioned (not_member), in a record's
+ * thread, or a record with none, a person who cannot read records (cannot_read), and in a direct thread no one (a
+ * mention adds no one there: canMention false, reason null).
  */
 function users(params) {
 	const search = params.get('q')?.trim().toLowerCase();
@@ -1090,6 +1114,9 @@ function users(params) {
 	const found = search ? server.users.filter((u) => u.name.toLowerCase().includes(search) || u.userName.includes(search)) : [];
 	const items = found.toSorted((a, b) => a.name.localeCompare(b.name)).slice(0, DIRECTORY_SIZE).map((u) => {
 		let reason = null;
+		if (kind === 'direct') {
+			return { id: u.id, name: u.name, canMention: false, reason: null };
+		}
 		if ((kind === 'channel') && !membership(threadId, u.id)) {
 			reason = 'not_member';
 		}
