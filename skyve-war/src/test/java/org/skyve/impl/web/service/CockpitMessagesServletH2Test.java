@@ -209,6 +209,18 @@ class CockpitMessagesServletH2Test extends AbstractCockpitServletH2Test {
 					() -> assertEquals(405, new Request("DELETE", "/threads/" + threadId).as(alice).send().status));
 	}
 
+	@Test
+	void theRemainingRoutesAnswer() throws Exception {
+		String channelId = threadId(post(alice, "/threads", "{\"kind\":\"channel\",\"title\":\"Team\",\"members\":[\"" + bobby.getId() + "\"]}"));
+		String longId = "x".repeat(37);
+
+		assertAll(() -> assertEquals("{}", post(bobby, "/threads/" + channelId + "/leave", "{}").body),
+					() -> assertEquals(NO_SUCH_THREAD, new Request("GET", "/threads/" + channelId).as(bobby).send().body, "left"),
+					() -> assertEquals(NO_SUCH_THREAD, new Request("GET", "/threads/" + longId + "/messages").as(alice).send().body),
+					() -> assertEquals(NO_SUCH_THREAD, new Request("GET", "/users?q=a&thread=" + longId).as(alice).send().body),
+					() -> assertEquals("{\"error\":\"There is no such cockpit call.\"}", post(alice, "/users", "{}").body));
+	}
+
 	// ======== shapes, counts and pushes ========
 
 	@Test

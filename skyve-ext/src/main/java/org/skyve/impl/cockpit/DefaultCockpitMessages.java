@@ -1103,14 +1103,15 @@ class DefaultCockpitMessages implements CockpitMessages {
 		}
 		Set<String> others = new LinkedHashSet<>(userIds);
 		others.remove(user.getId());
+		// the cap first, as it costs nothing and each person's check costs a lookup
+		if ((others.size() + 1) > MessageLimits.MAX_CHANNEL_MEMBERS) {
+			return refused(409, CHANNEL_FULL, String.valueOf(MessageLimits.MAX_CHANNEL_MEMBERS));
+		}
 		CockpitEligibility eligibility = new CockpitEligibility(customerName(user));
 		for (String otherId : others) {
 			if (eligibility.recipientChosenBy(user, otherId) == null) {
 				return refused(400, CANNOT_ADD);
 			}
-		}
-		if ((others.size() + 1) > MessageLimits.MAX_CHANNEL_MEMBERS) {
-			return refused(409, CHANNEL_FULL, String.valueOf(MessageLimits.MAX_CHANNEL_MEMBERS));
 		}
 		MessageThread thread = newThread(p, user, Kind.channel, t -> {
 			t.setTitle(trimmed);

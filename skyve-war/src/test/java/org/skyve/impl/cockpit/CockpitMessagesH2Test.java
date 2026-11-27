@@ -206,6 +206,36 @@ class CockpitMessagesH2Test extends AbstractH2TestTruncate {
 	}
 
 	@Test
+	void aChannelOfMoreThan500IsNotMade() {
+		List<String> crowd = new ArrayList<>(MessageLimits.MAX_CHANNEL_MEMBERS);
+		for (int i = 0; i < MessageLimits.MAX_CHANNEL_MEMBERS; i++) {
+			crowd.add(UUID.randomUUID().toString());
+		}
+
+		assertRefused(409, "A channel can have at most 500 members.", as(alice, m -> m.createThread(alice, Kind.channel, "Crowd", crowd)));
+	}
+
+	@Test
+	void settingsAndDeletesOfAThreadOrMessageTheUserCannotReachAreNotFound() {
+		String threadId = direct(alice, bob);
+		String messageId = post(alice, threadId, "Ours");
+
+		assertAll(() -> assertRefused(404, NO_SUCH_THREAD, as(carol, m -> m.settings(carol, threadId, Boolean.TRUE, null))),
+					() -> assertRefused(404, "That message was not found.", as(carol, m -> m.delete(carol, messageId))),
+					() -> assertRefused(404, "That message was not found.", as(alice, m -> m.delete(alice, UUID.randomUUID().toString()))),
+					() -> assertEquals(1L, messageCount(threadId)));
+	}
+
+	@Test
+	void aRecordThreadWhoseRecordIsNoLongerNamedReadsAsDeleted() {
+		Contact contact = contact("Acme");
+		String threadId = threadIdOf(answer(as(alice, m -> m.post(alice, null, reference(contact), "Hi", List.of(), null))));
+		sql("update ADM_MessageThread set aboutBizId = null where bizId = '" + threadId + "'");
+
+		assertEquals(Boolean.TRUE, ((Map<?, ?>) answer(as(alice, m -> m.thread(alice, threadId))).get("about")).get("deleted"));
+	}
+
+	@Test
 	void aMemberLeavesAChannelButNobodyLeavesADirectThread() {
 		String channelId = channel(alice, "Team", bob);
 		String directId = direct(alice, bob);

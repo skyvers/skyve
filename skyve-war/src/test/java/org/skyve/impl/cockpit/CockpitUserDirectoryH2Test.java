@@ -125,6 +125,18 @@ class CockpitUserDirectoryH2Test extends AbstractH2TestTruncate {
 	}
 
 	@Test
+	void aCustomerWithNoCockpitRolesHasNobodyInTheDirectory() {
+		user("rolel", "Ray Roleless", COCKPIT_ROLE, null);
+		cockpitRoles.remove(COCKPIT_ROLE);
+		try {
+			assertEquals(List.of(), users("ray"));
+		}
+		finally {
+			cockpitRoles.add(COCKPIT_ROLE);
+		}
+	}
+
+	@Test
 	void aLikeWildcardIsMatchedAsTyped() {
 		String percent = user("perc1", "Ned 100%", COCKPIT_ROLE, null);
 		user("perc2", "Ned 1000", COCKPIT_ROLE, null);
