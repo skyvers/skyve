@@ -120,11 +120,11 @@ class SmartClientSnapServletH2Test extends AbstractSkyveTest {
 	/**
 	 * Names with an apostrophe, a quotation mark or a reverse solidus come back unchanged in valid JSON, for SmartClient
 	 * (which evaluates the list) and for Vue (which parses it as JSON). Before, an apostrophe was sent as {@code \'},
-	 * which broke Vue's list, and a quotation mark as {@code &quot;}.
+	 * which broke Vue's list, and a quotation mark as {@code &quot;}. They are stored as the text, not the sanitiser's HTML.
 	 */
 	@Test
 	void snapshotNamesAreListedAsJsonForBothClients() throws Exception {
-		List<String> names = List.of("Mike's view", "Say \"hi\"", "back\\slash");
+		List<String> names = List.of("Mike's view", "Say \"hi\"", "back\\slash", "Tom & Jerry <3");
 		for (String name : names) {
 			service(newRequest(u)
 					.withCsrfToken()

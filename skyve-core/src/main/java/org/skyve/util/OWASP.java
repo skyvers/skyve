@@ -63,11 +63,17 @@ public class OWASP {
 	 * <p>{@link Sanitisation#text} removes all markup, {@link Sanitisation#basic} permits inline formatting,
 	 * {@link Sanitisation#simple} additionally permits block elements, and {@link Sanitisation#relaxed} additionally
 	 * permits tables, images, links, and styles. A {@code null} policy or {@link Sanitisation#none} returns the input
-	 * unchanged. This method sanitises content but does not escape it for an output context.
+	 * unchanged.
+	 *
+	 * <p>The result is the sanitiser's HTML, character references included: text keeps its {@code &lt;},
+	 * {@code &amp;}, {@code &#34;} and so on. It is safe to output as HTML content or as a quoted attribute value,
+	 * and text that was escaped in the input never comes back as markup. A caller that wants the result as plain text
+	 * (to store it, compare it, or hand it to something that escapes it again) decodes it with
+	 * {@link #unescapeHtmlChars(String)}.
 	 *
 	 * @param sanitise the sanitisation policy, or {@code null} to leave the input unchanged
 	 * @param html the content to sanitise; may be {@code null}
-	 * @return the sanitised content, the unchanged content when no policy applies, or {@code null} when {@code html} is
+	 * @return the sanitised HTML, the unchanged content when no policy applies, or {@code null} when {@code html} is
 	 *         {@code null}
 	 */
 	@SuppressWarnings("javasecurity:S5131") // false positive: result is not left assigned unless Sanitise is null
@@ -77,16 +83,16 @@ public class OWASP {
 		if ((html != null) && (sanitise != null)) {
 			switch (sanitise) {
 			case text:
-				result = unescapeHtmlChars(TEXT_SANITIZER.sanitize(html));
+				result = TEXT_SANITIZER.sanitize(html);
 				break;
 			case basic:
-				result = unescapeHtmlChars(BASIC_SANITIZER.sanitize(html));
+				result = BASIC_SANITIZER.sanitize(html);
 				break;
 			case simple:
-				result = unescapeHtmlChars(SIMPLE_SANITIZER.sanitize(html));
+				result = SIMPLE_SANITIZER.sanitize(html);
 				break;
 			case relaxed:
-				result = unescapeHtmlChars(RELAXED_SANITIZER.sanitize(html));
+				result = RELAXED_SANITIZER.sanitize(html);
 				break;
 			default:
 			}
@@ -99,7 +105,8 @@ public class OWASP {
 	 * Replaces the HTML entities emitted by the configured sanitisation policies with their corresponding characters.
 	 *
 	 * <p>This is a targeted reversal for the entities in the internal replacement table, not a general-purpose HTML
-	 * entity decoder.
+	 * entity decoder. It reads the content once from left to right, so a decoded {@code &} never starts another
+	 * entity: {@code &amp;lt;} becomes {@code &lt;}, not {@code <}. The result is plain text, not HTML.
 	 *
 	 * @param html the content containing supported HTML entities; may be {@code null}
 	 * @return the content with supported entities replaced, or {@code null} when {@code html} is {@code null}
@@ -109,11 +116,30 @@ public class OWASP {
 			return null;
 		}
 
-		String result = html;
-		for (String entity : UNESCAPE_REPLACEMENTS.keySet()) {
-			result = result.replace(entity, UNESCAPE_REPLACEMENTS.get(entity));
+		StringBuilder result = new StringBuilder(html.length());
+		int i = 0;
+		int length = html.length();
+		while (i < length) {
+			int entityLength = 0;
+			if (html.charAt(i) == '&') {
+				for (Map.Entry<String, String> replacement : UNESCAPE_REPLACEMENTS.entrySet()) {
+					String entity = replacement.getKey();
+					if (html.startsWith(entity, i)) {
+						result.append(replacement.getValue());
+						entityLength = entity.length();
+						break;
+					}
+				}
+			}
+			if (entityLength == 0) {
+				result.append(html.charAt(i));
+				i++;
+			}
+			else {
+				i += entityLength;
+			}
 		}
-		return result;
+		return result.toString();
 	}
 
 	/**
@@ -265,7 +291,8 @@ public class OWASP {
 	/**
 	 * Sanitises content according to the requested policy and escapes it for an HTML text context.
 	 *
-	 * <p>The sanitiser output is encoded directly without first decoding supported entities.
+	 * <p>When a policy applies, the sanitiser's character references are decoded once before encoding, so the output
+	 * shows each original character once. Without a policy the content is encoded as it is.
 	 *
 	 * @param sanitise the sanitisation policy, or {@code null} to skip sanitisation
 	 * @param html the content to sanitise and escape; may be {@code null}
@@ -273,7 +300,7 @@ public class OWASP {
 	 */
 	public static @Nullable String sanitiseAndEscapeHtml(@Nullable Sanitisation sanitise, @Nullable String html) {
 		String result = sanitise(sanitise, html);
-		return escapeHtml(result, false);
+		return escapeHtml(result, (sanitise != null) && (! Sanitisation.none.equals(sanitise)));
 	}
 
 	/**
@@ -281,7 +308,9 @@ public class OWASP {
 	 *
 	 * <p>Side effects: mutates each matching string binding in {@code rows}. Non-projected projected columns are skipped.
 	 * A column is HTML-escaped only when both {@code escape} and the column's escape flag are set; its sanitisation policy
-	 * is applied independently when configured.
+	 * is applied independently when configured. A column without its escape flag is shown as markup, so it gets the
+	 * sanitiser's HTML. A column with it is shown as text, so it gets the sanitised text, which the client escapes when
+	 * {@code escape} is not set.
 	 *
 	 * <p>Complexity: O(r * c) binding inspections where r is the number of rows and c is the number of columns.
 	 *
@@ -317,6 +346,9 @@ public class OWASP {
 						string = OWASP.sanitise(sanitiseColumn, string);
 						if (escapeColumn) {
 							string = OWASP.escapeHtml(string);
+						}
+						else if (column.isEscape()) { // the client escapes it, so it needs the text
+							string = OWASP.unescapeHtmlChars(string);
 						}
 						BindUtil.set(row, key, string);
 					}

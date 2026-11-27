@@ -304,6 +304,11 @@ class AbstractFacesBuilderTest {
 	}
 
 	@Test
+	void sanitiseFacesTextIsPlainTextForTheComponentToEscape() {
+		assertEquals("Tom & Jerry's <b>", AbstractFacesBuilder.sanitiseFacesText("Tom &amp; Jerry's &lt;b&gt;"));
+	}
+
+	@Test
 	void sanitiseFacesTextStripsMarkupAndKeepsText() {
 		assertEquals("Name required", AbstractFacesBuilder.sanitiseFacesText("<b>Name required</b>"));
 	}

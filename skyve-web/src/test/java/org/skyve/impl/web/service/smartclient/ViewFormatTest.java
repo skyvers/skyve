@@ -10,7 +10,7 @@ import org.skyve.metadata.view.TextOutput.Sanitisation;
 class ViewFormatTest {
 	@Test
 	void constructorPropertiesAreExposedByGetters() {
-		ViewFormat format = new ViewFormat("#,##0.00", false, Sanitisation.none);
+		ViewFormat format = new ViewFormat("#,##0.00", false, Sanitisation.none, true);
 
 		assertEquals("#,##0.00", format.getFormat());
 		assertFalse(format.isEscape());

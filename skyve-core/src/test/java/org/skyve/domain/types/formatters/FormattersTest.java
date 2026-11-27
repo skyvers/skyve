@@ -194,6 +194,23 @@ class FormattersTest {
 	}
 
 	@Test
+	void htmlFormattersKeepAnEncodedTagAsText() {
+		String encodedImg = "&lt;img src&#61;x onerror&#61;alert(1)&gt;";
+		for (FormatterName name : new FormatterName[] {FormatterName.RelaxedHTML, FormatterName.SimpleHTML, FormatterName.BasicHTML, FormatterName.TextHTML}) {
+			Formatter<String> formatter = name.getFormatter();
+			String result = formatter.toDisplayValue(encodedImg);
+			assertThat(name.toString(), result, is(encodedImg));
+		}
+	}
+
+	@Test
+	void escapedHtmlFormattersShowTheTextOnce() {
+		Formatter<String> formatter = FormatterName.TextEscapedHTML.getFormatter();
+		assertThat(formatter.toDisplayValue("Tom & Jerry's \"5 < 6\""), is("Tom &amp; Jerry&#39;s &#34;5 &lt; 6&#34;"));
+		assertThat(formatter.toDisplayValue("&amp;lt;b&amp;gt;"), is("&amp;lt;b&amp;gt;"));
+	}
+
+	@Test
 	void stringFormatterEscapeHtmlWithSanitisationCombined() {
 		StringFormatter f = new StringFormatter(true, false, false, Sanitisation.basic);
 		String result = f.toDisplayValue("<script>xss</script>");

@@ -28,6 +28,11 @@ What is new in Skyve 12, and what an application has to do to take it.
   Its Activity tab holds the user's notifications and reminders, and push keeps the badge
   current. Application code sends them with `EXT.getCockpit()`. A customer has it only when its
   customer XML lists `<cockpitRoles>`. See [The cockpit](#the-cockpit).
+- **Security: `OWASP.sanitise` no longer turns escaped text back into markup.** It decoded the
+  sanitiser's output, so a stored value such as `&lt;img src=x onerror=...&gt;` ran as script in
+  a list column with `escape="false"` (SmartClient and the Vue grid), an unescaped label, a rich
+  text or HTML widget, an HTML formatter or a dashboard tile, and a crafted reset-password link
+  ran script on `resetPassword.jsp`. See [Sanitised values](#sanitised-values).
 - **The Vue list grid's snapshot picker shows its failures.** A failed list, create, update or
   delete is shown in the grid's error dialog, in English like the rest of the grid's text. A
   failed create keeps the name you typed, and while the list reloads the old one is shown
@@ -68,6 +73,10 @@ Work through this list. Each item links to the detail.
     `<cockpitRoles>` nothing changes. See [Switching it on](#switching-it-on).
 12. **Building skyve-vue needs Node ^22.22.2, ^24.15.0 or 26 and later** (it was ^20.19.0 or
     22.12.0 and later), for its tests (Vitest), which its build runs first.
+13. **`OWASP.sanitise` returns HTML, not text.** Code of yours that sanitises a value to store it,
+    compare it or show it escaped gets `Tom &amp; Jerry` where it got `Tom & Jerry`: decode it
+    with `OWASP.unescapeHtmlChars`. Output that writes it as HTML needs no change. See
+    [Sanitised values](#sanitised-values).
 
 `skyve:assemble` does items 5 and 6 and most of 11, but it does not merge: it deletes and
 replaces the Skyve files in your project, among them everything under `WEB-INF/pages` (your own
@@ -133,9 +142,36 @@ unsaved changes on it are lost. Other clients see a failed request.
   that names no users, rather than broadcast it.
 - Changed: `JSON.unmarshall` refuses JSON whose objects and arrays nest more than 128 deep as
   malformed, instead of overflowing the stack.
+- Changed: `OWASP.sanitise` returns the sanitiser's HTML, and `OWASP.unescapeHtmlChars` decodes in
+  one pass (`&amp;lt;` becomes `&lt;`, not `<`). See [Sanitised values](#sanitised-values).
 - Changed: `StateUtil.createToken()` returns a 32-digit hex `String`, not an `Integer`.
   `FacesView.setCsrfToken(String)` keeps nothing: the token is checked when the view is
   restored.
+
+### Sanitised values
+
+`OWASP.sanitise(policy, value)` returns what the OWASP sanitiser writes: the allowed markup, with
+the text's `&`, `<`, `>`, quotes, `=`, `+`, `@` and backquote as character references. It used to
+decode them, so text that was escaped in the value came back as live markup, and a quote could end
+the attribute the value was written into. Now the result is always safe to write as HTML content
+or as a quoted attribute value.
+
+- **Who is affected:** code that uses the result as text. To store it, compare it, or hand it to
+  something that escapes it again, decode it: `OWASP.unescapeHtmlChars(OWASP.sanitise(policy, value))`.
+  Otherwise a value such as `Tom & Jerry` shows as `Tom &amp; Jerry`. Code that writes the result
+  as HTML needs no change, and is now safe. A value that is only letters, digits, `-`, `_`, `.`
+  or `/` (an id, a module or binding name) is the same either way.
+- **What Skyve does with it:** a value the browser shows as markup gets the HTML (a list or data
+  grid column with `escape="false"`, an unescaped label or blurb, a rich text or HTML widget, the
+  HTML formatters, PrimeFaces output); a value shown as text gets the decoded text (an escaped
+  column, which SmartClient and the Vue grid escape themselves, lookups and other form values,
+  snapshot and tag names, report parameters, titles). `OWASP.sanitiseAndEscapeHtml` decodes once
+  before it escapes, so each character shows once.
+- `OWASP.unescapeHtmlChars` reads its input once: `&amp;lt;` becomes `&lt;`, not `<`.
+- `WebUtil.getRefererHeader` no longer sanitises the referer. It returns the URL as sent when it
+  is an http or https URL in the application (its context URL, host, port and scheme, no user
+  information), and `null` otherwise. `expired.jsp` and `loggedOut.jsp` encode it for the link's
+  `href`; a page of yours that writes it out must encode it too.
 
 ### The Vue list grid's tags
 

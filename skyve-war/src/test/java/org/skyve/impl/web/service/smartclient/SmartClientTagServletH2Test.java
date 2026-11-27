@@ -2,6 +2,7 @@ package org.skyve.impl.web.service.smartclient;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -140,6 +141,21 @@ class SmartClientTagServletH2Test extends AbstractSkyveTest {
 		assertTrue(body.contains("tagButton.setTag('" + OWASP.escapeJsString(apostropheId) + "','Mike\\'s tag')"), body);
 		assertTrue(body.contains("{title:'Say \\\"R\\x26amp;D\\\"'.asHTML(),"), body);
 		assertTrue(body.contains("tagButton.setTag('" + OWASP.escapeJsString(entityId) + "','Say \\\"R\\x26amp;D\\\"')"), body);
+	}
+
+	/**
+	 * A new tag's name is stored as the text the user typed, not as the sanitiser's HTML.
+	 */
+	@Test
+	void aNewTagIsNamedWithThePlainText() throws Exception {
+		String name = "Tom & Jerry's \"R&D\" " + System.nanoTime();
+		service(newRequest(u)
+				.withCsrfToken()
+				.param("a", "N")
+				.param("n", name)).doPost();
+
+		AbstractPersistence.get().setUser(u);
+		assertNotNull(EXT.getTagManager().getTagId(name));
 	}
 
 	@Test

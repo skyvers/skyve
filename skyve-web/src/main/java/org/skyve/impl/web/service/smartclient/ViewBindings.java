@@ -18,7 +18,7 @@ import jakarta.annotation.Nullable;
  * building and applying SmartClient view JSON.
  */
 public class ViewBindings {
-	private static final ViewBinding MUTABLE_UNESCAPED_TEXT = new ViewBinding(true, false, Sanitisation.text, false);
+	private static final ViewBinding MUTABLE_UNESCAPED_TEXT = new ViewBinding(true, false, Sanitisation.text, false, false);
 	
 	private String bindingPrefix;
 
@@ -80,18 +80,20 @@ public class ViewBindings {
 	 * @param escape whether the binding should be escaped
 	 * @param sanitise sanitisation strategy to apply
 	 * @param instantiate whether missing nested values should be instantiated
+	 * @param markup whether the client shows the value as markup rather than as text
 	 */
 	public void putBinding(@Nonnull String binding,
 							boolean mutable,
 							boolean escape,
 							@Nullable Sanitisation sanitise,
-							boolean instantiate) {
+							boolean instantiate,
+							boolean markup) {
 	    ViewBinding current = bindings.get(binding);
 	    if (current == null) {
-	        bindings.put(binding, new ViewBinding(mutable, escape, sanitise, instantiate));
+	        bindings.put(binding, new ViewBinding(mutable, escape, sanitise, instantiate, markup));
 	    }
 	    else {
-	    	current.merge(mutable, escape, sanitise, instantiate);
+	    	current.merge(mutable, escape, sanitise, instantiate, markup);
 	    }
 	}
 

@@ -1,5 +1,6 @@
 <%@page session="false" isErrorPage="true" language="java" contentType="text/html; charset=UTF-8" pageEncoding="UTF-8"%>
 <%@page import="java.util.Locale"%>
+<%@page import="org.owasp.encoder.Encode"%>
 <%@page import="org.skyve.CORE"%>
 <%@page import="org.skyve.impl.util.UtilImpl"%>
 <%@page import="org.skyve.metadata.customer.Customer"%>
@@ -78,7 +79,7 @@
 						<% if ((referer == null) || referer.contains("/login") || referer.contains("/pages/")) { // no referer or came from the login or other jsp page %>
 							<a href="<%=Util.getBaseUrl()%>" onclick="return window.SKYVE ? SKYVE.Util.retryFromErrorPage(this.href) : true;" class="ui fluid large blue submit button"><%=Util.i18n("page.loginError.retry", locale)%></a>
 						<% } else { %>
-							<a href="<%=referer%>" onclick="return window.SKYVE ? SKYVE.Util.retryFromErrorPage(this.href) : true;" class="ui fluid large blue submit button"><%=Util.i18n("page.loginError.retry", locale)%></a>
+							<a href="<%=Encode.forHtmlAttribute(referer)%>" onclick="return window.SKYVE ? SKYVE.Util.retryFromErrorPage(this.href) : true;" class="ui fluid large blue submit button"><%=Util.i18n("page.loginError.retry", locale)%></a>
 						<% } %>
 		            </div>
 		        </div>

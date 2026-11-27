@@ -178,6 +178,14 @@ class MailLogUtilTest {
 
 	@Test
 	@SuppressWarnings("static-method")
+	void testBodyExcerptIsPlainText() {
+		UtilImpl.SMTP_LOG_BODY_EXCERPT = true;
+
+		assertThat(MailLogUtil.bodyExcerpt("<p>Tom &amp; Jerry's &quot;5 &lt; 6&quot;</p>"), is("Tom & Jerry's \"5 < 6\""));
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
 	void testBodyExcerptKeepsBodyAtMaxLengthWhenEnabled() {
 		UtilImpl.SMTP_LOG_BODY_EXCERPT = true;
 		String body = "b".repeat(500);

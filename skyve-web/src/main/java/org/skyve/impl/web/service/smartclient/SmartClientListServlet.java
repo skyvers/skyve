@@ -387,7 +387,7 @@ public class SmartClientListServlet extends HttpServlet {
 								untag(user, customer, module, model, tagId, parameters, pw);
 							}
 							else if (bizFlagComment != null) {
-								bizFlagComment = OWASP.sanitise(Sanitisation.basic, Util.processStringValue(bizFlagComment));
+								bizFlagComment = OWASP.unescapeHtmlChars(OWASP.sanitise(Sanitisation.basic, Util.processStringValue(bizFlagComment)));
 	
 								if (! user.canUpdateDocument(drivingDocument)) {
 									throw new SecurityException("update this data", user.getName());

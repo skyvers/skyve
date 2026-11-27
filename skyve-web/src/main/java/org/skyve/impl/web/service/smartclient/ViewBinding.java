@@ -12,6 +12,7 @@ public class ViewBinding {
 	private boolean escape = false;
 	private Sanitisation sanitise;
 	private boolean instantiate; // Call BindUtil.instantiateAndGet()
+	private boolean markup; // The client shows the value as markup, not as text
 	
 	/**
 	 * Creates a view binding state used while collecting widget binding behaviour.
@@ -20,12 +21,14 @@ public class ViewBinding {
 	 * @param escape Whether the value should be escaped before rendering.
 	 * @param sanitise The sanitisation level to apply, if any.
 	 * @param instantiate Whether missing binding paths should be instantiated.
+	 * @param markup Whether the client shows the value as markup rather than as text.
 	 */
-	ViewBinding(boolean mutable, boolean escape, @Nullable Sanitisation sanitise, boolean instantiate) {
+	ViewBinding(boolean mutable, boolean escape, @Nullable Sanitisation sanitise, boolean instantiate, boolean markup) {
 		this.mutable = mutable;
 		this.escape = escape;
 		this.sanitise = sanitise;
 		this.instantiate = instantiate;
+		this.markup = markup;
 	}
 	
 	/**
@@ -38,11 +41,13 @@ public class ViewBinding {
 	 * @param escape Incoming escape flag.
 	 * @param sanitise Incoming sanitisation level.
 	 * @param instantiate Incoming instantiate flag.
+	 * @param markup Incoming markup flag.
 	 */
 	void merge(@SuppressWarnings("hiding") boolean mutable,
 				@SuppressWarnings("hiding") boolean escape,
 				@SuppressWarnings("hiding") @Nullable Sanitisation sanitise,
-				@SuppressWarnings("hiding") boolean instantiate) {
+				@SuppressWarnings("hiding") boolean instantiate,
+				@SuppressWarnings("hiding") boolean markup) {
 		// Set mutable - true trumps false
 		if (mutable && (! this.mutable)) {
 			this.mutable = mutable;
@@ -66,6 +71,11 @@ public class ViewBinding {
 		// Set instantiate - true trumps false
 		if (instantiate && (! this.instantiate)) {
 			this.instantiate = instantiate;
+		}
+
+		// Set markup - true trumps false, so a value shown as markup anywhere stays sanitised HTML
+		if (markup && (! this.markup)) {
+			this.markup = markup;
 		}
 	}
 	
@@ -95,5 +105,12 @@ public class ViewBinding {
 	 */
 	public boolean isInstantiate() {
 		return instantiate;
+	}
+
+	/**
+	 * Indicates whether the client shows the value as markup rather than as text.
+	 */
+	public boolean isMarkup() {
+		return markup;
 	}
 }

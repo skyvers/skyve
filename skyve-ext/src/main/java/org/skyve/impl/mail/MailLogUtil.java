@@ -135,7 +135,7 @@ public class MailLogUtil {
 		cleaned = cleaned.replace("\r\n", "\n").replace('\r', '\n');
 		cleaned = normaliseHtmlLineBreaks(cleaned);
 
-		cleaned = Util.processStringValue(OWASP.sanitise(Sanitisation.text, cleaned));
+		cleaned = Util.processStringValue(OWASP.unescapeHtmlChars(OWASP.sanitise(Sanitisation.text, cleaned)));
 		if (cleaned == null) {
 			return null;
 		}

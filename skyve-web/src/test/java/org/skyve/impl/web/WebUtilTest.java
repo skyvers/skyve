@@ -612,6 +612,47 @@ class WebUtilTest {
 		assertTrue(result.startsWith("http://localhost:8080/app"));
 	}
 
+	@SuppressWarnings("static-method")
+	@Test
+	void getRefererHeaderReturnsTheUrlAsSentWithoutDecodingIt() {
+		UtilImpl.SERVER_URL = "http://localhost:8080";
+		UtilImpl.SKYVE_CONTEXT = "/app";
+		String referer = "http://localhost:8080/app/?q=%22&lt;b&gt;&a=b";
+		HttpServletRequest request = mock(HttpServletRequest.class);
+		when(request.getHeader("referer")).thenReturn(referer);
+		assertEquals(referer, WebUtil.getRefererHeader(request));
+	}
+
+	@SuppressWarnings("static-method")
+	@Test
+	void getRefererHeaderRejectsUrlsOutsideTheApplicationThatStartWithItsUrl() {
+		UtilImpl.SERVER_URL = "https://app.example.com";
+		UtilImpl.SKYVE_CONTEXT = "";
+		for (String referer : new String[] {"https://app.example.com.evil.org/x",
+												"https://app.example.com@evil.org/x",
+												"https://app.example.com:8443/x",
+												"https://app.example.com/x y"}) {
+			HttpServletRequest request = mock(HttpServletRequest.class);
+			when(request.getHeader("referer")).thenReturn(referer);
+			assertNull(WebUtil.getRefererHeader(request), referer);
+		}
+		HttpServletRequest request = mock(HttpServletRequest.class);
+		when(request.getHeader("referer")).thenReturn("https://APP.example.com/x");
+		assertNull(WebUtil.getRefererHeader(request), "the context URL's case is part of the prefix");
+		when(request.getHeader("referer")).thenReturn("https://app.example.com/x");
+		assertEquals("https://app.example.com/x", WebUtil.getRefererHeader(request));
+	}
+
+	@SuppressWarnings("static-method")
+	@Test
+	void getRefererHeaderRejectsSchemesOtherThanHttpAndHttps() {
+		UtilImpl.SERVER_URL = "ftp://files.example.com";
+		UtilImpl.SKYVE_CONTEXT = "/app";
+		HttpServletRequest request = mock(HttpServletRequest.class);
+		when(request.getHeader("referer")).thenReturn("ftp://files.example.com/app/x");
+		assertNull(WebUtil.getRefererHeader(request));
+	}
+
 	// ===== logout =====
 
 	@SuppressWarnings("static-method")

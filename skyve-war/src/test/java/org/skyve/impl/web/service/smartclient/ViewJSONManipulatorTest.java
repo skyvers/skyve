@@ -83,6 +83,7 @@ import org.skyve.impl.metadata.view.widget.Button;
 import org.skyve.impl.metadata.view.widget.bound.tabular.DataGridContainerColumn;
 import org.skyve.impl.metadata.view.widget.bound.ParameterImpl;
 import org.skyve.impl.web.AbstractWebContext;
+import org.skyve.metadata.FormatterName;
 import org.skyve.metadata.controller.ImplicitActionName;
 import org.skyve.metadata.user.User;
 import org.skyve.metadata.view.View;
@@ -579,6 +580,65 @@ class ViewJSONManipulatorTest extends AbstractSkyveTest {
 		ctx.setCurrentBean(bean);
 		String json = vjm.toJSON(ctx, null);
 		assertNotNull(json);
+	}
+
+	/**
+	 * Verifies the instance data gives a value the client shows as markup the sanitiser's HTML, so a stored
+	 * entity-encoded tag stays text, and gives a value the client shows as text (an escaped data grid column, which
+	 * SmartClient escapes, and its formatted display value) the plain text.
+	 */
+	@Test
+	void valuesShownAsMarkupKeepEncodedTagsAsTextAndValuesShownAsTextArePlainText() throws Exception {
+		String hostile = "&lt;img src=x onerror=alert(1)&gt; Tom & Jerry's";
+		String html = "&lt;img src&#61;x onerror&#61;alert(1)&gt; Tom &amp; Jerry&#39;s";
+		String text = "<img src=x onerror=alert(1)> Tom & Jerry's";
+
+		ViewImpl view = new ViewImpl();
+		view.setTitle("TEST");
+		DataGrid grid = new DataGrid();
+		grid.setBinding(AllAttributesPersistent.aggregatedCollectionPropertyName);
+		DataGridBoundColumn escapedColumn = new DataGridBoundColumn();
+		escapedColumn.setBinding(AllAttributesPersistent.textPropertyName);
+		escapedColumn.setFormatterName(FormatterName.RelaxedHTML);
+		grid.getColumns().add(escapedColumn);
+		DataGridBoundColumn markupColumn = new DataGridBoundColumn();
+		markupColumn.setBinding(AllAttributesPersistent.memoPropertyName);
+		markupColumn.setEscape(Boolean.FALSE);
+		grid.getColumns().add(markupColumn);
+		view.getContained().add(grid);
+		Form form = new Form();
+		form.getColumns().add(new FormColumn());
+		FormRow row = new FormRow();
+		FormItem item = new FormItem();
+		RichText richText = new RichText();
+		richText.setBinding(AllAttributesPersistent.markupPropertyName);
+		item.setWidget(richText);
+		row.getItems().add(item);
+		form.getRows().add(row);
+		view.getContained().add(form);
+
+		AllAttributesPersistent bean = Util.constructRandomInstance(u, m, aapd, 0);
+		bean.setMarkup(hostile);
+		AllAttributesPersistent element = Util.constructRandomInstance(u, m, aapd, 0);
+		element.setText(hostile);
+		element.setMemo(hostile);
+		bean.getAggregatedCollection().clear();
+		bean.getAggregatedCollection().add(element);
+
+		ViewJSONManipulator vjm = new ViewJSONManipulator(u, m, aapd, view, TEST_UXUI, bean, 0, 0, false);
+		vjm.visit();
+		AbstractWebContext ctx = mockWebContext();
+		ctx.setCurrentBean(bean);
+		@SuppressWarnings("unchecked")
+		Map<String, Object> values = (Map<String, Object>) JSON.unmarshall(u, vjm.toJSON(ctx, null));
+		assertNotNull(values);
+		assertEquals(html, values.get(AllAttributesPersistent.markupPropertyName));
+		@SuppressWarnings("unchecked")
+		List<Map<String, Object>> rows = (List<Map<String, Object>>) values.get(AllAttributesPersistent.aggregatedCollectionPropertyName);
+		Map<String, Object> gridRow = rows.get(0);
+		assertEquals(text, gridRow.get(AllAttributesPersistent.textPropertyName));
+		assertEquals(text, gridRow.get("_display_" + AllAttributesPersistent.textPropertyName));
+		assertEquals(html, gridRow.get(AllAttributesPersistent.memoPropertyName));
 	}
 
 	@Test

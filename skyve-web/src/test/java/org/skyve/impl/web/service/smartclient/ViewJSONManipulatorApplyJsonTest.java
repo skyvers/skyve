@@ -45,8 +45,8 @@ class ViewJSONManipulatorApplyJsonTest {
 	void applyJSONPropertiesInvokesOnlyMutableBindings() throws Exception {
 		RecordingViewJSONManipulator manipulator = newManipulator();
 		ViewBindings bindings = newBindings();
-		bindings.putBinding("mutableBinding", true, false, Sanitisation.text, false);
-		bindings.putBinding("immutableBinding", false, false, Sanitisation.text, false);
+		bindings.putBinding("mutableBinding", true, false, Sanitisation.text, false, false);
+		bindings.putBinding("immutableBinding", false, false, Sanitisation.text, false, false);
 
 		manipulator.applyJSONProperties(bindings,
 				new DocumentImpl(),
@@ -504,7 +504,7 @@ class ViewJSONManipulatorApplyJsonTest {
 					false);
 
 			rootBindings = new ViewBindings(sourceDocument);
-			rootBindings.putBinding("text", true, false, Sanitisation.text, false);
+			rootBindings.putBinding("text", true, false, Sanitisation.text, false, false);
 			rootBindings.putOrGetChild("association", relatedDocument);
 			rootBindings.putOrGetChild("children", relatedDocument);
 		}

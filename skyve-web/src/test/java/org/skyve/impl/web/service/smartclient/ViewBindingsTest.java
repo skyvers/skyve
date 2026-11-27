@@ -20,26 +20,31 @@ import org.skyve.metadata.view.TextOutput.Sanitisation;
 class ViewBindingsTest {
 	@Test
 	void viewBindingMergePromotesFlagsAndSanitisation() {
-		ViewBinding binding = new ViewBinding(false, false, Sanitisation.relaxed, false);
+		ViewBinding binding = new ViewBinding(false, false, Sanitisation.relaxed, false, false);
 
-		binding.merge(false, false, Sanitisation.basic, false);
-		binding.merge(true, false, Sanitisation.none, true);
-		binding.merge(false, true, null, false);
+		binding.merge(false, false, Sanitisation.basic, false, false);
+		binding.merge(true, false, Sanitisation.none, true, false);
+		binding.merge(false, true, null, false, false);
 
 		assertTrue(binding.isMutable());
 		assertTrue(binding.isEscape());
 		assertEquals(Sanitisation.basic, binding.getSanitise());
 		assertTrue(binding.isInstantiate());
+		assertFalse(binding.isMarkup());
+
+		binding.merge(false, false, null, false, true);
+		binding.merge(false, false, null, false, false);
+		assertTrue(binding.isMarkup(), "shown as markup anywhere, the value stays sanitised HTML");
 	}
 
 	@Test
 	void viewBindingMergeSetsSanitiseWhenCurrentIsNullAndIgnoresDowngrade() {
-		ViewBinding binding = new ViewBinding(true, true, null, true);
+		ViewBinding binding = new ViewBinding(true, true, null, true, false);
 
-		binding.merge(false, false, Sanitisation.simple, false);
+		binding.merge(false, false, Sanitisation.simple, false, false);
 		assertEquals(Sanitisation.simple, binding.getSanitise());
 
-		binding.merge(false, false, Sanitisation.none, false);
+		binding.merge(false, false, Sanitisation.none, false, false);
 		assertEquals(Sanitisation.simple, binding.getSanitise());
 		assertTrue(binding.isMutable());
 		assertTrue(binding.isEscape());
@@ -55,8 +60,8 @@ class ViewBindingsTest {
 		assertNotNull(bindings.getBinding(Bean.DOCUMENT_ID));
 		assertNull(bindings.getBinding(PersistentBean.LOCK_NAME));
 
-		bindings.putBinding("status", false, true, Sanitisation.none, false);
-		bindings.putBinding("status", true, false, Sanitisation.text, true);
+		bindings.putBinding("status", false, true, Sanitisation.none, false, false);
+		bindings.putBinding("status", true, false, Sanitisation.text, true, false);
 
 		ViewBinding merged = bindings.getBinding("status");
 		assertNotNull(merged);

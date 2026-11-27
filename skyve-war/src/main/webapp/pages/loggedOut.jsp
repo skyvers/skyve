@@ -1,6 +1,7 @@
 <%@page session="false" language="java" contentType="text/html; charset=UTF-8" pageEncoding="UTF-8"%>
 <%@page import="java.security.Principal"%>
 <%@page import="java.util.Locale"%>
+<%@page import="org.owasp.encoder.Encode"%>
 <%@page import="org.skyve.domain.messages.SkyveException"%>
 <%@page import="org.skyve.impl.util.UtilImpl"%>						
 <%@page import="org.skyve.impl.web.UserAgent"%>
@@ -69,7 +70,7 @@
 								<a href="<%=Util.getBaseUrl()%>" class="ui fluid large blue submit button"><%=Util.i18n("page.login.submit.label", locale)%></a>
 							<% } %>
 						<% } else { %>
-							<a href="<%=referer%>" class="ui fluid large blue submit button"><%=Util.i18n("page.login.banner", locale)%></a>
+							<a href="<%=Encode.forHtmlAttribute(referer)%>" class="ui fluid large blue submit button"><%=Util.i18n("page.login.banner", locale)%></a>
 						<% } %>
 		            </div>
 		        </div>

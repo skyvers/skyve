@@ -85,7 +85,8 @@ class UserDashboardExtensionTest extends AbstractH2Test {
 		Tile tile = createTile(Operation.update, AdminDocument.CONTENT, content, "Recent content");
 
 		assertNotNull(tile);
-		assertThat(tile.getTitle(), containsString("View  Content - modules.admin.domain.Content@"));
+		// the title is HTML, so the business key's @ is the character reference &#64;, which the truncation keeps whole
+		assertThat(tile.getTitle(), is("View  Content - modules.admin.domain.Content..."));
 	}
 
 	@Test

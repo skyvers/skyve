@@ -529,6 +529,9 @@ public class ViewJSONManipulator extends ViewVisitor {
 				if (escape) {
 					string = OWASP.escapeHtml(string);
 				}
+				else if (! viewBinding.isMarkup()) { // the client shows it as text, so it needs the text
+					string = OWASP.unescapeHtmlChars(string);
+				}
 				value = string;
 			}
 			else if (value instanceof Bean b) {
@@ -578,9 +581,14 @@ public class ViewJSONManipulator extends ViewVisitor {
 											(UnaryOperator<String>) displayValue -> OWASP.sanitiseAndEscapeHtml(sanitisation, displayValue),
 											aBean);
 				}
-				else {
+				else if (viewFormat.isMarkup()) {
 					format = BindUtil.formatMessage(format,
 											(UnaryOperator<String>) displayValue -> OWASP.sanitise(sanitisation, displayValue),
+											aBean);
+				}
+				else { // the client shows it as text, so it needs the text
+					format = BindUtil.formatMessage(format,
+											(UnaryOperator<String>) displayValue -> OWASP.unescapeHtmlChars(OWASP.sanitise(sanitisation, displayValue)),
 											aBean);
 				}
 				// change any null valued image urls to point to blank
@@ -1004,19 +1012,31 @@ public class ViewJSONManipulator extends ViewVisitor {
 	}
 	
 	protected void addBinding(@Nullable String binding, boolean mutable, boolean escape, @Nullable Sanitisation sanitise) {
-		addBinding(binding, mutable, escape, sanitise, false, false);
+		addBinding(binding, mutable, escape, sanitise, false, false, false);
 	}
 
-	
+	/**
+	 * Registers a binding whose value the view includes in its instance data.
+	 *
+	 * @param binding the binding, or {@code null} for none
+	 * @param mutable whether the client can write the value
+	 * @param escape whether the server escapes the value for HTML
+	 * @param sanitise the sanitisation policy, or {@code null} for relaxed
+	 * @param instantiate whether a missing value is instantiated
+	 * @param noPrefix whether the binding is registered at the top level rather than under the current prefix
+	 * @param markup whether the client shows the value as markup rather than as text
+	 */
+	@SuppressWarnings("java:S107") // one flag per binding property, as ViewBindings.putBinding takes them
 	private void addBinding(@Nullable String binding,
 								boolean mutable,
 								boolean escape,
 								@Nullable Sanitisation sanitise,
 								boolean instantiate,
-								boolean noPrefix) {
+								boolean noPrefix,
+								boolean markup) {
 		if (binding != null) {
 		    ViewBindings bindings = (noPrefix ? bindingTree : currentBindings);
-			bindings.putBinding(binding, mutable, escape, (sanitise == null) ? Sanitisation.relaxed : sanitise, instantiate);
+			bindings.putBinding(binding, mutable, escape, (sanitise == null) ? Sanitisation.relaxed : sanitise, instantiate, markup);
 			if (mutable) {
 				widgetWriters.add(binding);
 			}
@@ -1024,10 +1044,23 @@ public class ViewJSONManipulator extends ViewVisitor {
 	}
 
 	protected void addAnonymousFormat(@Nullable String valueTemplate, boolean escape, @Nullable Sanitisation sanitise) {
-		addNamedFormat("_" + formatCounter++, valueTemplate, escape, sanitise);
+		addNamedFormat("_" + formatCounter++, valueTemplate, escape, sanitise, true);
 	}
 	
-	protected void addNamedFormat(@Nonnull String name, @Nullable String valueTemplate, boolean escape, @Nullable Sanitisation sanitise) {
+	/**
+	 * Registers a named value template whose formatted value the view includes in its instance data.
+	 *
+	 * @param name the name of the formatted value
+	 * @param valueTemplate the value template, or {@code null} for none
+	 * @param escape whether the server escapes the substituted values for HTML
+	 * @param sanitise the sanitisation policy for the substituted values, if any
+	 * @param markup whether the client shows the formatted value as markup rather than as text
+	 */
+	protected void addNamedFormat(@Nonnull String name,
+									@Nullable String valueTemplate,
+									boolean escape,
+									@Nullable Sanitisation sanitise,
+									boolean markup) {
 		if (valueTemplate != null) {
 			String currentBindingPrefix = currentBindings.getBindingPrefix();
 			String formatKey = (currentBindingPrefix == null) ? "" : currentBindingPrefix;
@@ -1036,7 +1069,7 @@ public class ViewJSONManipulator extends ViewVisitor {
 				formatMap = new TreeMap<>();
 				formats.put(formatKey, formatMap);
 			}
-			formatMap.put(name, new ViewFormat(valueTemplate, escape, sanitise));
+			formatMap.put(name, new ViewFormat(valueTemplate, escape, sanitise, markup));
 		}
 	}
 
@@ -1060,7 +1093,7 @@ public class ViewJSONManipulator extends ViewVisitor {
 				senses[negatedExpression ? 1 : 0] = condition;
 			}
 			else {
-				addBinding(condition, false, false, Sanitisation.none, false, true);
+				addBinding(condition, false, false, Sanitisation.none, false, true, false);
 			}
 		}
 	}
@@ -1203,7 +1236,7 @@ public class ViewJSONManipulator extends ViewVisitor {
 				// not an attribute
 			}
 			// not through addBinding(), which notes the writers of other widgets
-			currentBindings.putBinding(selectedTabIndexBinding, attribute, false, Sanitisation.text, false);
+			currentBindings.putBinding(selectedTabIndexBinding, attribute, false, Sanitisation.text, false, false);
 			if (attribute) {
 				tabCounts.merge(selectedTabIndexBinding, Integer.valueOf(tabPane.getTabs().size()), (a, b) -> (a.intValue() >= b.intValue()) ? a : b);
 			}
@@ -1321,7 +1354,7 @@ public class ViewJSONManipulator extends ViewVisitor {
 			if ((! forApply) || 
 					(forApply && parentEnabled)) {
 				String binding = zoomIn.getBinding();
-				addBinding(binding, false, false, Sanitisation.text, true, false);
+				addBinding(binding, false, false, Sanitisation.text, true, false, false);
 				// Add polymorphic data for opening the view
 				addBinding(Binder.createCompoundBinding(binding, Bean.MODULE_KEY), false, false, Sanitisation.none);
 				addBinding(Binder.createCompoundBinding(binding, Bean.DOCUMENT_KEY), false, false, Sanitisation.none);
@@ -1581,7 +1614,8 @@ public class ViewJSONManipulator extends ViewVisitor {
 				if (parentVisible && visible(label)) {
 					if ((! forApply) || 
 							(forApply && parentEnabled)) {
-						addBinding(label.getBinding(), false, ! Boolean.FALSE.equals(label.getEscape()), label.getSanitise());
+						boolean escape = ! Boolean.FALSE.equals(label.getEscape());
+						addBinding(label.getBinding(), false, escape, label.getSanitise(), false, false, ! escape);
 					}
 				}
 			}
@@ -1885,7 +1919,7 @@ public class ViewJSONManipulator extends ViewVisitor {
 				addCondition(disableZoomCondition);
 				addCondition(disableEditCondition);
 				addCondition(disableRemoveCondition);
-				addBinding(selectedIdBinding, true, false, Sanitisation.text, false, true);
+				addBinding(selectedIdBinding, true, false, Sanitisation.text, false, true, false);
 				
 				String gridBinding = widget.getBinding();
 				if (gridBinding == null) { // a data grid/repeater binding is required
@@ -2018,11 +2052,13 @@ public class ViewJSONManipulator extends ViewVisitor {
 					formatter = column.getCustomFormatterName();
 				}
 				Sanitisation sanitise = column.getSanitise();
+				// the client escapes the column unless it is escape="false", when it shows the value as markup
+				boolean markup = Boolean.FALSE.equals(column.getEscape());
 				if (formatter != null) {
 					StringBuilder expression = new StringBuilder(64).append('{').append(binding).append('|').append(formatter).append('}');
-					addNamedFormat("_display_" + BindUtil.sanitiseBinding(binding), expression.toString(), false, sanitise);
+					addNamedFormat("_display_" + BindUtil.sanitiseBinding(binding), expression.toString(), false, sanitise, markup);
 				}
-				addBinding(binding, true, false, sanitise);
+				addBinding(binding, true, false, sanitise, false, false, markup);
 			}
 		}
 	}
@@ -2190,7 +2226,7 @@ public class ViewJSONManipulator extends ViewVisitor {
 		if (parentVisible && visible(text)) {
 			if ((! forApply) || 
 					(forApply && parentEnabled && enabled(text))) {
-				addBinding(text.getBinding(), true, false, text.getSanitise());
+				addBinding(text.getBinding(), true, false, text.getSanitise(), false, false, true);
 			}
 		}
 		addCondition(text.getDisabledCondition());
@@ -2214,7 +2250,7 @@ public class ViewJSONManipulator extends ViewVisitor {
 		if (parentVisible && visible(html)) {
 			if ((! forApply) || 
 					(forApply && parentEnabled && enabled(html))) {
-				addBinding(html.getBinding(), true, false, html.getSanitise());
+				addBinding(html.getBinding(), true, false, html.getSanitise(), false, false, true);
 			}
 		}
 		addCondition(html.getDisabledCondition());
@@ -2322,7 +2358,7 @@ public class ViewJSONManipulator extends ViewVisitor {
         	// A property without a name is not a real property, so there is nothing to bind (see ComparisonJSONManipulator)
         	String propertyName = property.getName();
         	if (propertyName != null) {
-        		currentBindings.putBinding(propertyName, true, true, Sanitisation.none, false);
+        		currentBindings.putBinding(propertyName, true, true, Sanitisation.none, false, false);
         	}
         }
         
