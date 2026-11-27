@@ -462,6 +462,7 @@ Skyve metadata is per attribute; there is no composite index.
 | `aboutBizId` | id, index `database` | `record` only |
 | `aboutBizKey` | text 1024, `personal` | The record's bizKey when last seen |
 | `aboutDeleted` | boolean, default false | Set when a read finds the record gone (decision 28); cleared if it is found again |
+| `createdTime` | timestamp, required, default now, no index | When the thread was made; the administrators' channel list shows it as "created" (added 27 November from the S9 review) |
 | `lastMessageTime` | timestamp, required, index `database` | The creation time when the thread is made, then the time of each new message. Never null, so paging by `(lastMessageTime, bizId)` is defined for every thread; orders the thread list |
 
 `bizKey` expression: the title, or the kind and the id for the others (not the record's bizKey, which is personal).
@@ -477,7 +478,7 @@ own kind. See Concurrency under [Posting](#posting).
 | `threadId` | id, required, index `database` | |
 | `userId` | id, required, index `database` | |
 | `lastReadTime` | timestamp | Messages created after it are unread |
-| `unreadCount` | integer, default 0 | The badge sums it; the counter always increments, muted or not |
+| `unreadCount` | integer, required, default 0 | The badge sums it; the counter always increments, muted or not |
 | `muted` | boolean, default false | Muted threads notify nobody (decision 30) and are left out of the badge (**Proposed**) |
 | `notifyAll` | boolean, default false | "Notify me of every message" (decision 30) |
 
