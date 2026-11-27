@@ -12,6 +12,7 @@ import java.util.Map;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
 import org.skyve.EXT;
 import org.skyve.dataaccess.sql.SQLDataAccess;
@@ -53,16 +54,23 @@ public class LocalDataStoreRepository extends LocalDesignRepository {
 	static final long PUBLIC_USER_NAME_LIFETIME_NANOS = TimeUnit.MINUTES.toNanos(30);
 
 	/**
-	 * Each customer's public user name as this node last loaded it, by customer name, for
+	 * Each customer's public user name as this node last loaded it or was told it, by customer name, for
 	 * {@link #retrievePublicUserName(String)}. A customer with none is kept too.
+	 *
+	 * <p>Threading: a lookup that hits reads the map without a lock. Every change to the map is made while holding it
+	 * as a lock, with {@link #publicUserNameChanges}, so that a load that a reset or a prime overtook does not put back
+	 * the answer it read before them.
 	 */
 	private final ConcurrentHashMap<String, PublicUserName> publicUserNames = new ConcurrentHashMap<>();
 
+	/** Counts resets and primes: a load keeps its answer only when none came after it began. */
+	private final AtomicLong publicUserNameChanges = new AtomicLong();
+
 	/**
-	 * A customer's public user name as loaded: immutable, and replaced whole.
+	 * A customer's public user name as loaded or told: immutable, and replaced whole.
 	 *
 	 * @param userName	The public user's name, or {@code null} when the customer has none.
-	 * @param loadedNanos	When it was loaded, by {@link System#nanoTime()}.
+	 * @param loadedNanos	When it was loaded or told, by {@link System#nanoTime()}.
 	 */
 	record PublicUserName(@Nullable String userName, long loadedNanos) {
 		/**
@@ -395,7 +403,7 @@ public class LocalDataStoreRepository extends LocalDesignRepository {
 				jobSchedule.setUuid((String) row[0]);
 				jobSchedule.setJobName((String) row[2]);
 				jobSchedule.setStartTime((Date) row[3]);
-				jobSchedule.setStartTime((Date) row[4]);
+				jobSchedule.setEndTime((Date) row[4]);
 				jobSchedule.setCronExpression((String) row[5]);
 
 				if (user == null) {
@@ -415,16 +423,12 @@ public class LocalDataStoreRepository extends LocalDesignRepository {
 	}
 
 	/**
-	 * Returns the customer's public user name, kept for 30 minutes on this node: an answer kept and not expired, a
-	 * name or none, takes no connection. Otherwise it is loaded with a query on a database connection of its own,
-	 * then kept.
-	 *
-	 * <p>{@link #resetPublicUserName(String)} forgets a customer's answer when Skyve saves a change of public user.
-	 * Another node, a database restore or a change made directly in the database is seen when the answer expires.
+	 * Answers from what this node keeps, for {@link #PUBLIC_USER_NAME_LIFETIME_NANOS} after it was loaded or told;
+	 * otherwise loads and keeps the answer, unless a reset or a prime came while it loaded.
 	 *
 	 * @param customerName	The customer.
 	 * @return	The public user's name (without the customer name), or {@code null} when the customer has none.
-	 * @throws DomainException	when the query fails; nothing is kept, so the next call queries again.
+	 * @throws DomainException	when the query fails; nothing is kept.
 	 */
 	@Override
 	public @Nullable String retrievePublicUserName(@Nonnull String customerName) {
@@ -433,19 +437,36 @@ public class LocalDataStoreRepository extends LocalDesignRepository {
 		if ((kept != null) && kept.isFresh(now)) {
 			return kept.userName();
 		}
+		long changes = publicUserNameChanges.get();
 		String result = loadPublicUserName(customerName);
-		publicUserNames.put(customerName, new PublicUserName(result, now));
+		synchronized (publicUserNames) {
+			if (publicUserNameChanges.get() == changes) {
+				publicUserNames.put(customerName, new PublicUserName(result, now));
+			}
+		}
 		return result;
 	}
 
 	/**
-	 * Forgets the customer's public user name, so that the next {@link #retrievePublicUserName(String)} loads it.
-	 *
-	 * @param customerName	The customer whose public user changed.
+	 * {@inheritDoc}
 	 */
 	@Override
 	public void resetPublicUserName(@Nonnull String customerName) {
-		publicUserNames.remove(customerName);
+		synchronized (publicUserNames) {
+			publicUserNameChanges.incrementAndGet();
+			publicUserNames.remove(customerName);
+		}
+	}
+
+	/**
+	 * {@inheritDoc}
+	 */
+	@Override
+	public void primePublicUserName(@Nonnull String customerName, @Nullable String publicUserName) {
+		synchronized (publicUserNames) {
+			publicUserNameChanges.incrementAndGet();
+			publicUserNames.put(customerName, new PublicUserName(publicUserName, System.nanoTime()));
+		}
 	}
 
 	/**

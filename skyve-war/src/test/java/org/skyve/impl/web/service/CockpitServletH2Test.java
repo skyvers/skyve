@@ -179,25 +179,22 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 	}
 
 	/**
-	 * A user the session already holds, who cannot use the cockpit, is refused without the public-user check, which
-	 * runs only for a request that could reach the cockpit.
+	 * The public user is refused from its principal alone: a request with no session gets none, and one whose session
+	 * holds no user is given none, so no login is recorded for it either.
 	 */
 	@Test
-	void aSessionUserWithoutACockpitRoleIsRefusedWithoutThePublicUserQuery() throws Exception {
-		UserImpl carol = user("carol", null, false);
-		ProvidedRepository original = ProvidedRepositoryFactory.getNullSafe();
-		ProvidedRepository watched = spy(original);
-		ProvidedRepositoryFactory.set(watched);
-		try {
-			assertRefused(new Request("GET", "/counts").as(carol).send(), "a session user without a cockpit role");
-			verify(watched, never()).retrievePublicUserName(org.mockito.ArgumentMatchers.anyString());
+	void thePublicUserIsRefusedBeforeItsUserIsEstablished() throws Exception {
+		UserImpl publicUser = user("public." + System.nanoTime(), null, true);
+		makePublicUser(publicUser.getName());
 
-			assertEquals(200, new Request("GET", "/counts").as(alice).send().status);
-			verify(watched).retrievePublicUserName(CUSTOMER);
-		}
-		finally {
-			ProvidedRepositoryFactory.set(original);
-		}
+		Answer noSession = new Request("GET", "/counts").as(publicUser).noSession().send();
+		Answer noSessionUser = new Request("GET", "/counts").as(publicUser).sessionUser(null).send();
+
+		assertRefused(noSession, "the public user, with no session");
+		verify(noSession.request, never()).getSession(true);
+		assertRefused(noSessionUser, "the public user, with a session that holds no user");
+		HttpSession session = Objects.requireNonNull(noSessionUser.request.getSession(false));
+		assertNull(session.getAttribute(WebContext.USER_SESSION_ATTRIBUTE_NAME), "no session user was established");
 	}
 
 	@Test

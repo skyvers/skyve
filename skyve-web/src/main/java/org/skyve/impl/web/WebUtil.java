@@ -293,6 +293,10 @@ public class WebUtil {
 	 * Registers the current session for the user and logs a concurrent-session warning when policy allows.
 	 * This method is invoked only at session establishment points.
 	 *
+	 * <p>The warning is not for the customer's public user, so deciding it can need the public user
+	 * ({@link ProvidedRepositoryFactory#isPublicUser}). When that cannot be found out, the failure is logged as a warning
+	 * and no concurrent-session warning is audited; the sign-in goes on, as nothing is granted on the answer.
+	 *
 	 * @param user The authenticated or asserted user for the session.
 	 * @param request The active HTTP request.
 	 * @param session The HTTP session being registered.

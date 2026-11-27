@@ -28,6 +28,7 @@ import org.skyve.web.WebContext;
 
 import modules.admin.Startup.StartupBizlet;
 import modules.admin.Startup.StartupExtension;
+import modules.admin.UserProxy.UserProxyExtension;
 import modules.admin.domain.AdminDocument;
 import modules.admin.domain.Configuration;
 import modules.admin.domain.Configuration.TwoFactorType;
@@ -243,9 +244,11 @@ public class ConfigurationBizlet extends SingletonCachedBizlet<ConfigurationExte
 	}
 	
 	/**
-	 * Updates the customer's two-factor settings when they changed, and makes the repository forget the customer's
-	 * public user name ({@link org.skyve.metadata.repository.ProvidedRepository#resetPublicUserName(String)}) when
-	 * the public user changed, so that this node sees the new one at once.
+	 * Updates the customer's two-factor settings when they changed, and when the public user changed tells the
+	 * repository its new name
+	 * ({@link org.skyve.metadata.repository.ProvidedRepository#primePublicUserName(String, String)}), so that this
+	 * node sees it at once, before the save commits. A save that then rolls back leaves the new name kept until it
+	 * expires.
 	 *
 	 * @param bean the bean value
 	 * @throws Exception if the operation fails
@@ -254,7 +257,8 @@ public class ConfigurationBizlet extends SingletonCachedBizlet<ConfigurationExte
 	public void postSave(ConfigurationExtension bean) throws Exception {
 		String customerName = bean.getBizCustomer();
 		if ((customerName != null) && bean.originalValues().containsKey(Configuration.publicUserPropertyName)) {
-			ProvidedRepositoryFactory.getNullSafe().resetPublicUserName(customerName);
+			UserProxyExtension publicUser = bean.getPublicUser();
+			ProvidedRepositoryFactory.getNullSafe().primePublicUserName(customerName, (publicUser == null) ? null : publicUser.getUserName());
 		}
 
 		TwoFactorType type = bean.getTwoFactorType();

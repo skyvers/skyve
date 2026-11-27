@@ -4,7 +4,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
@@ -145,16 +144,15 @@ class HarnessViewTest {
 	}
 
 	/**
-	 * A public-user check that fails fails the page rather than give the user the cockpit, and is not remembered, so
-	 * the next evaluation asks again (plan decision 65).
+	 * A public-user check that fails hides the cockpit rather than fail the page, and is not remembered, so the next
+	 * evaluation asks again (plan decision 65).
 	 */
 	@Test
 	@SuppressWarnings("boxing")
-	void aPublicUserCheckThatFailsFailsThePageAndIsAskedAgain() {
+	void aPublicUserCheckThatFailsHidesTheCockpitAndIsAskedAgain() {
 		ProvidedRepository originalRepository = ProvidedRepositoryFactory.get();
 		ProvidedRepository repository = mock(ProvidedRepository.class);
-		DomainException failure = new DomainException("The public user query failed");
-		when(repository.retrievePublicUserName("demo")).thenThrow(failure).thenReturn("public");
+		when(repository.retrievePublicUserName("demo")).thenThrow(new DomainException("The public user query failed")).thenReturn("public");
 		Map<String, Object> sessionMap = new HashMap<>();
 		ExternalContext externalContext = installContext(sessionMap, new HashMap<>());
 		Principal principal = mock(Principal.class);
@@ -169,7 +167,7 @@ class HarnessViewTest {
 		};
 		ProvidedRepositoryFactory.set(repository);
 		try {
-			assertSame(failure, assertThrows(DomainException.class, view::isCanUseCockpit));
+			assertFalse(view.isCanUseCockpit(), "no cockpit while the check fails");
 			assertTrue(view.isCanUseCockpit(), "asked again once the check works");
 		}
 		finally {

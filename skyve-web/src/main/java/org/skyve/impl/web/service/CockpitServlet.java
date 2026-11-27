@@ -26,6 +26,7 @@ import org.skyve.impl.cache.StateUtil;
 import org.skyve.impl.cockpit.CockpitStaticSingleton;
 import org.skyve.impl.cockpit.InternalCockpit;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
+import org.skyve.impl.metadata.user.UserImpl;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.web.WebErrorUtil;
 import org.skyve.impl.web.WebUtil;
@@ -261,15 +262,17 @@ public class CockpitServlet extends HttpServlet {
 	}
 
 	/**
-	 * Returns the signed-in user, if they may use the cockpit and are not the customer's public user (whom anyone can
-	 * sign in as with its credentials, {@link ProvidedRepositoryFactory#isPublicUser}).
+	 * Returns the signed-in user, if they are not the customer's public user (whom anyone can sign in as with its
+	 * credentials, {@link ProvidedRepositoryFactory#isPublicUser}) and may use the cockpit.
+	 *
+	 * <p>The public user is refused from the principal's name alone, before the request's user is established, so a
+	 * refused public user gets no session user and no login is recorded. On a miss in the repository's cache, that
+	 * check takes a second connection while the request's transaction is open (see
+	 * {@link org.skyve.metadata.repository.ProvidedRepository#retrievePublicUserName(String)}).
 	 *
 	 * <p>The principal is required (checked by the caller): without one, {@link WebUtil#processUserPrincipalForRequest}
 	 * answers the session's user, which is the public user after any public page, and the security configuration lets
 	 * any {@code GET} through.
-	 *
-	 * <p>Cost: the public-user check, made only for a user who can use the cockpit, is a lookup in the repository's
-	 * cache; a miss queries on a connection of its own.
 	 *
 	 * @param request	The request.
 	 * @param principalName	The name of the request's principal.
@@ -277,10 +280,12 @@ public class CockpitServlet extends HttpServlet {
 	 * @throws org.skyve.domain.messages.DomainException	when the customer's public user cannot be found out.
 	 */
 	private static @Nullable User cockpitUser(@Nonnull HttpServletRequest request, @Nonnull String principalName) {
+		UserImpl named = ProvidedRepositoryFactory.setCustomerAndUserFromPrincipal(principalName);
+		if ((named == null) || ProvidedRepositoryFactory.isPublicUser(named, ProvidedRepositoryFactory.getNullSafe())) {
+			return null;
+		}
 		User user = WebUtil.processUserPrincipalForRequest(request, principalName);
-		if ((user == null) ||
-				(! user.canUseCockpit()) ||
-				ProvidedRepositoryFactory.isPublicUser(user, ProvidedRepositoryFactory.getNullSafe())) {
+		if ((user == null) || (! user.canUseCockpit())) {
 			return null;
 		}
 		return user;

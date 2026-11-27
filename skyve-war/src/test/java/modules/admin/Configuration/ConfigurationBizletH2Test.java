@@ -2,10 +2,13 @@ package modules.admin.Configuration;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
+
+import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -19,6 +22,7 @@ import org.skyve.util.test.SkyveFixture.FixtureType;
 
 import util.AbstractH2Test;
 
+import modules.admin.Group.GroupExtension;
 import modules.admin.Startup.StartupBizlet;
 import modules.admin.User.UserExtension;
 import modules.admin.domain.AdminDocument;
@@ -62,10 +66,10 @@ class ConfigurationBizletH2Test extends AbstractH2Test {
 	}
 
 	/**
-	 * Saving forgets the customer's kept public user name only when the public user changed.
+	 * Saving tells the repository the new public user's name, or none, only when the public user changed.
 	 */
 	@Test
-	void postSaveResetsThePublicUserNameOnlyWhenThePublicUserChanged() throws Exception {
+	void postSavePrimesThePublicUserNameOnlyWhenThePublicUserChanged() throws Exception {
 		ProvidedRepository original = ProvidedRepositoryFactory.getNullSafe();
 		ProvidedRepository watched = spy(original);
 		ProvidedRepositoryFactory.set(watched);
@@ -74,11 +78,17 @@ class ConfigurationBizletH2Test extends AbstractH2Test {
 			bean.originalValues().clear();
 			bean.setTwoFactorEmailSubject("Another subject");
 			bizlet.postSave(bean);
-			verify(watched, never()).resetPublicUserName(anyString());
+			verify(watched, never()).primePublicUserName(anyString(), any());
 
-			bean.setPublicUser(new DataBuilder().fixture(FixtureType.crud).build(AdminDocument.USER));
+			UserExtension publicUser = new DataBuilder().fixture(FixtureType.crud).build(AdminDocument.USER);
+			bean.setPublicUser(publicUser);
 			bizlet.postSave(bean);
-			verify(watched).resetPublicUserName(CUSTOMER);
+			verify(watched).primePublicUserName(CUSTOMER, publicUser.getUserName());
+
+			bean.originalValues().clear();
+			bean.setPublicUser(null);
+			bizlet.postSave(bean);
+			verify(watched).primePublicUserName(CUSTOMER, null);
 		}
 		finally {
 			ProvidedRepositoryFactory.set(original);
@@ -86,11 +96,12 @@ class ConfigurationBizletH2Test extends AbstractH2Test {
 	}
 
 	/**
-	 * Skyve's repository sees a saved change of public user at once, though it keeps the name it loaded before.
+	 * Skyve's repository sees a saved change of public user at once, before the save commits, though it kept the name
+	 * it loaded before.
 	 */
 	@Test
 	@SuppressWarnings("static-method")
-	void aSavedChangeOfPublicUserIsSeenAtOnce() {
+	void aSavedChangeOfPublicUserIsSeenBeforeItCommits() {
 		UserExtension oldPublicUser = publicUser("public.old." + System.nanoTime());
 		UserExtension newPublicUser = publicUser("public.new." + System.nanoTime());
 		ConfigurationExtension configuration = new DataBuilder().fixture(FixtureType.crud).build(AdminDocument.CONFIGURATION);
@@ -99,12 +110,16 @@ class ConfigurationBizletH2Test extends AbstractH2Test {
 		configuration.setPublicUser(oldPublicUser);
 		configuration = saveAndCommit(configuration);
 		ProvidedRepository repository = ProvidedRepositoryFactory.getNullSafe();
-		assertEquals(oldPublicUser.getUserName(), repository.retrievePublicUserName(CUSTOMER));
+		repository.resetPublicUserName(CUSTOMER);
+		assertEquals(oldPublicUser.getUserName(), repository.retrievePublicUserName(CUSTOMER), "loaded");
 
 		configuration.setPublicUser(newPublicUser);
-		saveAndCommit(configuration);
+		CORE.getPersistence().save(configuration);
 
-		assertEquals(newPublicUser.getUserName(), repository.retrievePublicUserName(CUSTOMER));
+		assertEquals(newPublicUser.getUserName(), repository.retrievePublicUserName(CUSTOMER), "before the commit");
+		CORE.getPersistence().commit(false);
+		CORE.getPersistence().begin();
+		assertEquals(newPublicUser.getUserName(), repository.retrievePublicUserName(CUSTOMER), "after the commit");
 	}
 
 	@Test
@@ -124,6 +139,10 @@ class ConfigurationBizletH2Test extends AbstractH2Test {
 	private static UserExtension publicUser(String userName) {
 		UserExtension result = new DataBuilder().fixture(FixtureType.crud).build(AdminDocument.USER);
 		result.setUserName(userName);
+		// DataBuilder names groups with random lorem text, and group names are unique
+		for (GroupExtension group : result.getGroups()) {
+			group.setName("Group " + UUID.randomUUID().toString().substring(0, 20));
+		}
 		return CORE.getPersistence().save(result);
 	}
 

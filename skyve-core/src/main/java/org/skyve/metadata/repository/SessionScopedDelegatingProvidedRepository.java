@@ -483,6 +483,20 @@ public class SessionScopedDelegatingProvidedRepository extends ProvidedRepositor
 			delegate.resetPublicUserName(customerName);
 		}
 	}
+	
+	/**
+	 * Passes the name on to the session's delegate, if there is one.
+	 *
+	 * @param customerName the customer whose public user changed
+	 * @param publicUserName the new public user's name, or {@code null} for none
+	 */
+	@Override
+	public void primePublicUserName(@Nonnull String customerName, @Nullable String publicUserName) {
+		ProvidedRepository delegate = getSessionDelegate();
+		if (delegate != null) {
+			delegate.primePublicUserName(customerName, publicUserName);
+		}
+	}
 
 	/**
 	 * Executes resetMenus.

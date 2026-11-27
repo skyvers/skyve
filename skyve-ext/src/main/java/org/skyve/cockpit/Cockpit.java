@@ -120,8 +120,8 @@ public interface Cockpit {
 		 * metadata.
 		 *
 		 * <p>Cost: for each call, a second database connection and transaction, and before them a check for the
-		 * customer's public user (kept for 30 minutes; otherwise a query on a connection of its own); so do not call it
-		 * in a long loop.
+		 * customer's public user ({@link org.skyve.metadata.repository.ProvidedRepository#retrievePublicUserName(String)});
+		 * so do not call it in a long loop.
 		 *
 		 * @throws IllegalStateException	when the calling thread's persistence has no user.
 		 * @throws ValidationException	when the notification has no title.
@@ -176,8 +176,8 @@ public interface Cockpit {
 		 * metadata.
 		 *
 		 * <p>Cost: for each call, a second database connection and transaction, and before them a check for the
-		 * customer's public user (kept for 30 minutes; otherwise a query on a connection of its own); so do not call it
-		 * in a long loop.
+		 * customer's public user ({@link org.skyve.metadata.repository.ProvidedRepository#retrievePublicUserName(String)});
+		 * so do not call it in a long loop.
 		 *
 		 * @throws IllegalStateException	when the calling thread's persistence has no user.
 		 * @throws ValidationException	when the reminder has no due time or text, is not due in the future (send a

@@ -422,8 +422,17 @@ public interface ProvidedRepository extends CachedRepository {
 	 * <p>A repository that cannot find out throws rather than answering {@code null}: {@code null} means the
 	 * customer has no public user, so callers would take the user they ask about for an ordinary one.
 	 *
-	 * <p>Cost: Skyve's repository keeps each customer's answer, a name or none, for 30 minutes on each node; a miss
-	 * is a query on a database connection of its own.
+	 * <p>Cost: Skyve's repository keeps each customer's answer, a name or none, on each node for a while (see
+	 * {@code LocalDataStoreRepository}), so most calls are a map lookup; a miss is a query on a database connection of
+	 * its own. A kept answer can be stale:
+	 * <ul>
+	 * <li>on other nodes, and after a database restore or a change made directly in the data store, until it expires;</li>
+	 * <li>after a Configuration save that sets the public user and then rolls back, until it expires, as the save
+	 * 		keeps the new name at once ({@link #primePublicUserName(String, String)});</li>
+	 * <li>after a rename of the public user's account, until it expires, when a lookup on this node comes between the
+	 * 		save and its commit: the rename only forgets the answer ({@link #resetPublicUserName(String)}), so such a
+	 * 		lookup reads the old name.</li>
+	 * </ul>
 	 *
 	 * @param customerName customer to get the public user for
 	 * @return public user name (without the customer name), or {@code null} if not configured
@@ -433,15 +442,26 @@ public interface ProvidedRepository extends CachedRepository {
 	public @Nullable String retrievePublicUserName(@Nonnull String customerName);
 
 	/**
-	 * Forgets what {@link #retrievePublicUserName(String)} keeps for a customer, so that the next call asks the data
-	 * store again. Skyve calls it when a save of the customer's configuration changes its public user.
+	 * Forgets what {@link #retrievePublicUserName(String)} keeps for a customer, on this node, so that the next call asks
+	 * the data store again. Skyve calls it when a save renames a user, who might be the public user. Does nothing by
+	 * default, for a repository that keeps nothing.
 	 *
-	 * <p>Only this node forgets: another node, a database restore or a change made directly in the data store is
-	 * seen when the kept answer expires. Does nothing by default, for a repository that keeps nothing.
-	 *
-	 * @param customerName customer whose public user changed
+	 * @param customerName customer whose public user may have changed
 	 */
 	default void resetPublicUserName(@Nonnull String customerName) {
+		// nothing kept by default
+	}
+
+	/**
+	 * Keeps a customer's public user name, on this node, as {@link #retrievePublicUserName(String)} answers from then
+	 * on, as though it had just been loaded. Skyve calls it when a save of the customer's configuration changes its
+	 * public user, before that save commits, so that lookups made before the commit see the new name too. Does nothing
+	 * by default, for a repository that keeps nothing.
+	 *
+	 * @param customerName customer whose public user changed
+	 * @param publicUserName the new public user's name, or {@code null} for none
+	 */
+	default void primePublicUserName(@Nonnull String customerName, @Nullable String publicUserName) {
 		// nothing kept by default
 	}
 

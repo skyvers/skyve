@@ -138,11 +138,12 @@ class NoOpProvidedRepositoryTest {
 	}
 
 	/**
-	 * The interface's default reset keeps nothing to forget, so the next lookup answers as before.
+	 * The interface's default reset and prime keep nothing, so the next lookup answers as before.
 	 */
 	@Test
-	void resetPublicUserNameDoesNothingByDefault() {
+	void resetAndPrimePublicUserNameDoNothingByDefault() {
 		repo.resetPublicUserName("test");
+		repo.primePublicUserName("test", "public");
 
 		assertNull(repo.retrievePublicUserName("test"));
 	}

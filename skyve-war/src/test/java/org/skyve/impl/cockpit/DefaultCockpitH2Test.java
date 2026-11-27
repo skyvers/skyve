@@ -357,6 +357,32 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 	}
 
 	/**
+	 * A reminder whose owner's public-user check fails stays unfired for the next run, with no notification or push,
+	 * rather than be marked fired without one (plan decision 65).
+	 */
+	@Test
+	void aReminderWhoseOwnersPublicUserCheckFailsStaysUnfired() {
+		UserImpl alice = cockpitUser("alice", null);
+		Receiver receiver = receiver(alice);
+		Reminder due = commit(reminder(alice, "Due", minutesAgo(1), null));
+		ProvidedRepository original = ProvidedRepositoryFactory.getNullSafe();
+		ProvidedRepository failing = spy(original);
+		doThrow(new DomainException("The public user query failed")).when(failing).retrievePublicUserName(CUSTOMER);
+		ProvidedRepositoryFactory.set(failing);
+		try {
+			runJob();
+		}
+		finally {
+			ProvidedRepositoryFactory.set(original);
+		}
+
+		Persistence p = reopen();
+		assertNull(reminder(p, due).getFiredTime(), "left for the next run");
+		assertEquals(0L, count(p, NOTIFICATIONS, alice));
+		assertTrue(receiver.messages.isEmpty());
+	}
+
+	/**
 	 * A reminder due longer ago than unread notifications are kept (made with a past due time, or imported) fires, and
 	 * its notification, created when it fires, outlives the purge of the same run.
 	 */

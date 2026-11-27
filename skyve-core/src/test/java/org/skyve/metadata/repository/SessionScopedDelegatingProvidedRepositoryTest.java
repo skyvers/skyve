@@ -185,6 +185,7 @@ class SessionScopedDelegatingProvidedRepositoryTest {
 		repo.evictCachedMetaData(customer);
 		repo.resetMenus(user);
 		repo.resetPublicUserName("c");
+		repo.primePublicUserName("c", "public");
 		repo.resetUserPermissions(user);
 		repo.validateCustomerForGenerateDomain(customer);
 		repo.validateModuleForGenerateDomain(customer, module);
@@ -295,6 +296,7 @@ class SessionScopedDelegatingProvidedRepositoryTest {
 
 		repo.resetMenus(user);
 		repo.resetPublicUserName("c");
+		repo.primePublicUserName("c", "public");
 		repo.resetUserPermissions(user);
 		repo.validateCustomerForGenerateDomain(customer);
 		repo.validateModuleForGenerateDomain(customer, module);
@@ -304,6 +306,7 @@ class SessionScopedDelegatingProvidedRepositoryTest {
 
 		verify(delegate).resetMenus(user);
 		verify(delegate).resetPublicUserName("c");
+		verify(delegate).primePublicUserName("c", "public");
 		verify(delegate).resetUserPermissions(user);
 		verify(delegate).validateCustomerForGenerateDomain(customer);
 		verify(delegate).validateModuleForGenerateDomain(customer, module);

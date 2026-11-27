@@ -135,9 +135,8 @@ public abstract class ProvidedRepositoryFactory implements ProvidedRepository {
 	 * user name. Skyve's renderers and the cockpit refuse that user things a signed-in user gets, as anyone can sign
 	 * in with its credentials.
 	 *
-	 * <p>Cost: Skyve's repository keeps each customer's answer to
-	 * {@link ProvidedRepository#retrievePublicUserName(String)} for 30 minutes, so this usually costs a map lookup; a
-	 * miss is a query on a database connection of its own.
+	 * <p>Cost: one {@link ProvidedRepository#retrievePublicUserName(String)}, which says what it costs and when its
+	 * answer can be stale.
 	 *
 	 * <p>Fails closed: when the repository cannot find out, this throws, so that the caller fails rather than takes
 	 * the user for an ordinary one.
