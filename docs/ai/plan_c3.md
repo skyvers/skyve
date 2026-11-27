@@ -291,7 +291,7 @@ public record InboxItem(@Nonnull String id, @Nonnull String title, @Nullable Str
 						@Nonnull InboxLink link) { }
 
 public record InboxLink(@Nonnull String module, @Nullable String document, @Nullable String query, @Nullable String bizId) {
-	public static @Nonnull InboxLink record(@Nonnull String module, @Nonnull String document, @Nonnull String bizId)
+	public static @Nonnull InboxLink edit(@Nonnull String module, @Nonnull String document, @Nonnull String bizId)
 	public static @Nonnull InboxLink list(@Nonnull String module, @Nonnull String document)
 	public static @Nonnull InboxLink query(@Nonnull String module, @Nonnull String query)
 }
@@ -409,7 +409,7 @@ references. The rest of this section is for the plan.
 > are plain text: the panel never reads them as markup, so a title with `<b>` shows the characters. They are cut with an
 > ellipsis at 200 and 300 characters. `due` is optional.
 >
-> **A link** says where the item is actioned, and is required. It is one of: `InboxLink.record(module, document,
+> **A link** says where the item is actioned, and is required. It is one of: `InboxLink.edit(module, document,
 > bizId)`, the edit view of a record; `InboxLink.list(module, document)`, the document's list; or
 > `InboxLink.query(module, query)`, a metadata query's list. The cockpit checks the link against the customer's metadata
 > and builds the URL itself. A link that does not check out is not sent: the item is shown without a link, and a warning
@@ -1125,6 +1125,10 @@ To be filled in during execution.
 - Drop the network for a minute and bring it back with the tab open.
 
 ## Open questions
+
+**Contract change from S15 (28 November 2026):** the record link's factory is `InboxLink.edit(module, document, bizId)`,
+not `record(...)`, because `record` is a restricted identifier (Sonar java:S6213); it names the view it opens (`?a=e`).
+
 
 Mike settled these on 28 November 2026, except where the line says otherwise. The plan is written on each answer.
 
