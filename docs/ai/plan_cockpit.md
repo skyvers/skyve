@@ -279,6 +279,10 @@ scheduled. C3 and C4 are outlined.
     event `retry: 20000` and `data: []` (no id): the tab waits 20 seconds before reconnecting, and every
     `onPushMessage` handler, the cockpit's included, must ignore an empty array. SmartClient's growls and modal windows
     stay above the panel (Mike).
+63. **Notifications page by `(created, id)`** (orchestrator, 27 November 2026, from the C1 phase correctness review):
+    `Timestamp` drops milliseconds and reminders fall due on whole minutes, so more than a page of notifications can
+    share one `created` time, and the inclusive `before` then returned the same page for ever. `notifications` takes
+    `before` and `beforeId` and answers `createdTime < before or (createdTime = before and bizId < beforeId)`.
 
 ### Decisions for C2, from the Q&A track (26 November 2026)
 
@@ -671,7 +675,7 @@ C1:
 | Call | Does |
 |---|---|
 | `GET /cockpit/counts` | `{activity, messages, inbox}` for the user |
-| `GET /cockpit/notifications?before=&limit=` | A page of notifications, newest first. `before` is the `created` time of the oldest one the panel shows; the answer holds those created at or before it, and the panel drops ids it already has, so equal timestamps across a page boundary are not lost |
+| `GET /cockpit/notifications?before=&beforeId=&limit=` | A page of notifications, newest first (by `created`, then `id`, both descending). `before` and `beforeId` are the `created` time and `id` of the oldest one the panel shows; the answer holds those strictly older in that order, so equal timestamps never stall or repeat a page (decision 63) |
 | `POST /cockpit/notifications/{id}/read`, `POST /cockpit/notifications/read` | Mark one, or all, read |
 | `GET /cockpit/reminders` | The user's reminders that have not fired, due first (decision 54) |
 | `POST /cockpit/reminders` | Create or update a reminder (with `id` to update) |
@@ -697,8 +701,8 @@ the read and delete calls {}. Any 2xx answer whose body is empty or has no "erro
 shown to the user as written, so it never carries internals.
 ```
 
-Paging stalls if more than a page of one user's notifications share one `created` time; one transaction per
-notification makes that unlikely, so C1 accepts it.
+Skyve's `Timestamp` has whole seconds, and reminders fall due on whole minutes, so many notifications can share one
+`created` time: paging is by `(created, id)` (decision 63).
 
 C2 adds threads, messages, members and the user directory.
 
