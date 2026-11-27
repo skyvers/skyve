@@ -37,6 +37,16 @@ onBeforeUnmount(() => clearInterval(ticker));
  */
 watch(() => `${recordKey(state.context)}:${saved(state.context)}`, refreshRecordThread, { immediate: true });
 
+/**
+ * The New form closes when a thread opens, the one it made included: making it unmounts the form, whose own "done" is
+ * then dropped (an unmounted component's emit does nothing), so Back would find the form still open.
+ */
+watch(() => state.thread, (thread) => {
+	if (thread) {
+		creating.value = false;
+	}
+});
+
 /** The pinned record's entry, when a record with a bizId is open and its thread has been fetched. */
 const record = computed(() => (messages.record && (recordKey(messages.record.about) === recordKey(state.context))) ? messages.record : null);
 
@@ -58,13 +68,27 @@ function showRecord() {
 	state.thread = record.value.thread ? { id: record.value.thread.id } : { about: { ...record.value.about } };
 }
 
-/** Back from a thread to the list, which is fetched again, with focus on that thread's row (or the search box). */
-async function back(id) {
-	state.thread = null;
-	refreshThreads();
-	await nextTick();
+/** Focuses a thread's row, or the search box when it is not listed. */
+function focusRow(id) {
 	const row = [...document.querySelectorAll('#skyve-cockpit [data-skyve-cockpit-thread]')].find((button) => button.dataset.skyveCockpitThread === id);
 	(row ?? document.getElementById('skyve-cockpit-thread-search'))?.focus();
+}
+
+/**
+ * Back from a thread to the list, which is fetched again, with focus on that thread's row (or the search box). The
+ * row shown may leave with the fetch (a thread just made with no message is not listed), taking focus with it, so
+ * focus is put back once the list has arrived when it has gone.
+ */
+async function back(id) {
+	state.thread = null;
+	const fetched = refreshThreads();
+	await nextTick();
+	focusRow(id);
+	await fetched;
+	await nextTick();
+	if (!document.activeElement || (document.activeElement === document.body)) {
+		focusRow(id);
+	}
 }
 
 /** Closes the New form, with focus back on its button. */
