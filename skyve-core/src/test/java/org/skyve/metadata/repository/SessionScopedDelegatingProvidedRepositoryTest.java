@@ -184,6 +184,7 @@ class SessionScopedDelegatingProvidedRepositoryTest {
 		assertNull(repo.findResourceFile("r", "c", "m"));
 		repo.evictCachedMetaData(customer);
 		repo.resetMenus(user);
+		repo.resetPublicUserName("c");
 		repo.resetUserPermissions(user);
 		repo.validateCustomerForGenerateDomain(customer);
 		repo.validateModuleForGenerateDomain(customer, module);
@@ -293,6 +294,7 @@ class SessionScopedDelegatingProvidedRepositoryTest {
 				bizletMetaData);
 
 		repo.resetMenus(user);
+		repo.resetPublicUserName("c");
 		repo.resetUserPermissions(user);
 		repo.validateCustomerForGenerateDomain(customer);
 		repo.validateModuleForGenerateDomain(customer, module);
@@ -301,6 +303,7 @@ class SessionScopedDelegatingProvidedRepositoryTest {
 		repo.evictCachedMetaData(customer);
 
 		verify(delegate).resetMenus(user);
+		verify(delegate).resetPublicUserName("c");
 		verify(delegate).resetUserPermissions(user);
 		verify(delegate).validateCustomerForGenerateDomain(customer);
 		verify(delegate).validateModuleForGenerateDomain(customer, module);

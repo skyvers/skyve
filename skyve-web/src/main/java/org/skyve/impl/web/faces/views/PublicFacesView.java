@@ -48,6 +48,10 @@ public class PublicFacesView extends FacesView {
 	
 	/**
 	 * Ensures a public user is asserted for non-postback requests before delegating to standard view pre-render logic.
+	 * A customer without a public user is redirected to {@code pages/noPublicUser.jsp}.
+	 *
+	 * @throws org.skyve.domain.messages.DomainException when the customer's public user cannot be found out, so the
+	 * 			page fails visibly
 	 */
 	@Override
 	@SuppressWarnings({"javasecurity:S5146", "java:S3776"}) // false positive: see below; Complexity OK

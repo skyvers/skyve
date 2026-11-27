@@ -64,8 +64,10 @@ public abstract class HarnessView extends LocalisableView {
 	private String logoRelativeFileNameUrl;
 
 	/**
-	 * The last answer to {@link #isCanUseCockpit()}'s public-user question, which costs a query: one immutable value
-	 * in one volatile field, so a request thread reads a user with that user's answer.
+	 * The last answer to {@link #isCanUseCockpit()}'s public-user question: one immutable value in one volatile
+	 * field, so a request thread reads a user with that user's answer. Remembered for the view's life so that the
+	 * render after a save that changed the public user, which comes before that save commits, does not ask the
+	 * repository again: asked then, the repository would load and keep the old public user.
 	 */
 	@SuppressWarnings("java:S3077") // an immutable record replaced whole, so volatile publishes it safely
 	private transient volatile PublicUserAnswer publicUserAnswer;
@@ -535,10 +537,13 @@ public abstract class HarnessView extends LocalisableView {
 	 * with the public user's own credentials gets none either, as {@code /cockpit} refuses the public user
 	 * ({@link ProvidedRepositoryFactory#isPublicUser(User, ProvidedRepository)}, the same check).
 	 *
-	 * <p>Cost: the public-user check is a query on a connection of its own, asked once per user for this
-	 * view's life, so the templates can evaluate this as often as they like.
+	 * <p>Cost: the public-user check is asked once per user for this view's life, so the templates can evaluate
+	 * this as often as they like; it is a lookup in the repository's cache, and a miss is a query on a connection of
+	 * its own.
 	 *
 	 * @return {@code true} when the cockpit is available
+	 * @throws org.skyve.domain.messages.DomainException when the customer's public user cannot be found out, so the
+	 * 			page fails rather than give the public user the cockpit
 	 */
 	public boolean isCanUseCockpit() {
 		if (FacesContext.getCurrentInstance().getExternalContext().getUserPrincipal() == null) {

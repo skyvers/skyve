@@ -317,7 +317,9 @@ public class DefaultCockpit implements InternalCockpit {
 	 *
 	 * <p>Cost: whether the owner can still use the cockpit is decided once per owner per run and kept in
 	 * {@code owners}: the first of an owner's reminders costs a query for their user name, one for their roles (on a
-	 * connection of the repository's own) and, for one who can, the public-user query; the rest cost nothing more.
+	 * connection of the repository's own) and, for one who can, the public-user check (a lookup in the repository's
+	 * cache, a query on a connection of its own on a miss); the rest cost nothing more. When the public user cannot be
+	 * found out, this throws, so the job treats the reminder as one that fails.
 	 *
 	 * @param reminderId	The reminder's bizId, from {@link #getDueReminderIds(int)}.
 	 * @param owners	The run's answers so far, by owner id: whether the owner can still be given a notification.
@@ -624,11 +626,13 @@ public class DefaultCockpit implements InternalCockpit {
 	 * Tells whether a user can be given notifications and reminders: one who can use the cockpit and is not their
 	 * customer's public user, whom the cockpit's panel and endpoint refuse, so that nobody could ever see them.
 	 *
-	 * <p>Cost: the public-user check is a query on a connection of its own, asked only of a user who can use the
-	 * cockpit.
+	 * <p>Cost: the public-user check, asked only of a user who can use the cockpit, is a lookup in the repository's
+	 * cache; a miss is a query on a connection of its own.
 	 *
 	 * @param user	The recipient or owner.
 	 * @return	{@code true} when a notification or reminder may be written for the user.
+	 * @throws org.skyve.domain.messages.DomainException	when the customer's public user cannot be found out, so that
+	 * 			nothing is written.
 	 */
 	private static boolean canBeGivenAnything(@Nonnull User user) {
 		return user.canUseCockpit() && (! ProvidedRepositoryFactory.isPublicUser(user, ProvidedRepositoryFactory.getNullSafe()));

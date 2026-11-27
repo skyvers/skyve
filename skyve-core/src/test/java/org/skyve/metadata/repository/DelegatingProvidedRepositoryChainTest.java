@@ -58,6 +58,7 @@ class DelegatingProvidedRepositoryChainTest {
 
 		chain.evictCachedMetaData(customer);
 		chain.resetMenus(user);
+		chain.resetPublicUserName("c");
 		chain.resetUserPermissions(user);
 		chain.validateCustomerForGenerateDomain(customer);
 		chain.validateModuleForGenerateDomain(customer, module);
@@ -68,6 +69,8 @@ class DelegatingProvidedRepositoryChainTest {
 		verify(d2).evictCachedMetaData(customer);
 		verify(d1).resetMenus(user);
 		verify(d2).resetMenus(user);
+		verify(d1).resetPublicUserName("c");
+		verify(d2).resetPublicUserName("c");
 		verify(d1).resetUserPermissions(user);
 		verify(d2).resetUserPermissions(user);
 		verify(d1).validateCustomerForGenerateDomain(customer);

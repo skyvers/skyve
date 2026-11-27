@@ -458,7 +458,20 @@ public class DelegatingProvidedRepositoryChain extends ProvidedRepositoryFactory
 		}
 		return null;
 	}
-	
+
+	/**
+	 * Passes the reset on to every delegate, as any of them may keep an answer to
+	 * {@link #retrievePublicUserName(String)}.
+	 *
+	 * @param customerName the customer whose public user changed
+	 */
+	@Override
+	public void resetPublicUserName(@Nonnull String customerName) {
+		for (ProvidedRepository delegate : delegates) {
+			delegate.resetPublicUserName(customerName);
+		}
+	}
+
 	/**
 	 * Executes resetMenus.
 	 * @param user the user

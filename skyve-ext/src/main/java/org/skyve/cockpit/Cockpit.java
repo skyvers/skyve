@@ -119,11 +119,14 @@ public interface Cockpit {
 		 * Skyve request, job or background task: saving validates the notification against that user's customer's
 		 * metadata.
 		 *
-		 * <p>Cost: for each call, a second database connection and transaction, and before them a query for the
-		 * customer's public user on a connection of its own; so do not call it in a long loop.
+		 * <p>Cost: for each call, a second database connection and transaction, and before them a check for the
+		 * customer's public user (kept for 30 minutes; otherwise a query on a connection of its own); so do not call it
+		 * in a long loop.
 		 *
 		 * @throws IllegalStateException	when the calling thread's persistence has no user.
 		 * @throws ValidationException	when the notification has no title.
+		 * @throws org.skyve.domain.messages.DomainException	when the customer's public user cannot be found out;
+		 * 							nothing is written.
 		 * @throws RuntimeException	when the save fails; saves flush, so a database error surfaces here, and nothing
 		 * 							is pushed. The push is sent after the commit returns.
 		 */
@@ -172,14 +175,17 @@ public interface Cockpit {
 		 * Skyve request, job or background task: saving validates the reminder against that user's customer's
 		 * metadata.
 		 *
-		 * <p>Cost: for each call, a second database connection and transaction, and before them a query for the
-		 * customer's public user on a connection of its own; so do not call it in a long loop.
+		 * <p>Cost: for each call, a second database connection and transaction, and before them a check for the
+		 * customer's public user (kept for 30 minutes; otherwise a query on a connection of its own); so do not call it
+		 * in a long loop.
 		 *
 		 * @throws IllegalStateException	when the calling thread's persistence has no user.
 		 * @throws ValidationException	when the reminder has no due time or text, is not due in the future (send a
 		 * 									notification for something due now), or the owner's unfired reminders and the
 		 * 									reminder notifications they got in the last 24 hours come to
 		 * 									{@value Cockpit#MAX_UNFIRED_REMINDERS} already.
+		 * @throws org.skyve.domain.messages.DomainException	when the customer's public user cannot be found out;
+		 * 							nothing is written.
 		 * @throws RuntimeException	when the save fails; saves flush, so a database error surfaces here, and nothing
 		 * 							is pushed. The push is sent after the commit returns.
 		 */

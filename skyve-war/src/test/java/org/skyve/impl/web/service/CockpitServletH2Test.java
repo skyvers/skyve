@@ -4,7 +4,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -45,6 +44,7 @@ import org.skyve.domain.app.AppConstants;
 import org.skyve.domain.app.admin.Notification;
 import org.skyve.domain.app.admin.Notification.Kind;
 import org.skyve.domain.app.admin.Reminder;
+import org.skyve.domain.messages.DomainException;
 import org.skyve.domain.messages.Message;
 import org.skyve.domain.messages.OptimisticLockException;
 import org.skyve.domain.messages.TimeoutException;
@@ -139,21 +139,34 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 	}
 
 	/**
-	 * The public-user check queries on a connection of its own, so it is made before the request's transaction (which
-	 * holds one) begins: a refused public user leaves the thread's persistence and its transaction untouched.
+	 * A public-user check that fails fails the request, with a 500 and a rollback, rather than take the user for an
+	 * ordinary one (plan decision 65).
 	 */
 	@Test
-	void thePublicUserIsRefusedBeforeTheRequestsTransactionBegins() throws Exception {
-		UserImpl publicUser = user("public." + System.nanoTime(), null, true);
-		makePublicUser(publicUser.getName());
-		AbstractPersistence before = AbstractPersistence.get();
-		Notification uncommitted = CORE.getPersistence().save(notification(alice, Kind.system, "Not committed", minutesAgo(1), null));
+	void aPublicUserCheckThatFailsAnswers500AndChangesNothing() throws Exception {
+		Notification unread = commit(notification(alice, Kind.system, "Unread", minutesAgo(1), null));
+		ProvidedRepository original = ProvidedRepositoryFactory.getNullSafe();
+		ProvidedRepository failing = spy(original);
+		doThrow(new DomainException("The public user query failed")).when(failing).retrievePublicUserName(CUSTOMER);
+		ProvidedRepositoryFactory.set(failing);
+		Answer counts;
+		Answer markAllRead;
+		try {
+			counts = new Request("GET", "/counts").as(alice).send();
+			markAllRead = new Request("POST", "/notifications/read").as(alice).json("{}").send();
+		}
+		finally {
+			ProvidedRepositoryFactory.set(original);
+		}
 
-		assertRefused(new Request("GET", "/counts").as(publicUser).send(), "the public user");
-
-		assertSame(before, AbstractPersistence.get(), "the thread's persistence was neither committed nor closed");
-		assertNotNull(CORE.getPersistence().retrieve(AppConstants.ADMIN_MODULE_NAME, AppConstants.NOTIFICATION_DOCUMENT_NAME, uncommitted.getBizId()),
-						"nor rolled back");
+		for (Answer answer : List.of(counts, markAllRead)) {
+			assertEquals(500, answer.status, answer.body);
+			assertTrue(answer.body.startsWith("{\"error\":\"An error occurred while processing your request. Reference: "), answer.body);
+		}
+		Notification after = Objects.requireNonNull(CORE.getPersistence().retrieve(AppConstants.ADMIN_MODULE_NAME,
+																					AppConstants.NOTIFICATION_DOCUMENT_NAME,
+																					unread.getBizId()));
+		assertNull(after.getReadTime(), "nothing was marked read");
 	}
 
 	@Test
@@ -166,8 +179,8 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 	}
 
 	/**
-	 * A user the session already holds, who cannot use the cockpit, is refused without the public-user query (a
-	 * connection of its own), which runs only for a request that could reach the cockpit.
+	 * A user the session already holds, who cannot use the cockpit, is refused without the public-user check, which
+	 * runs only for a request that could reach the cockpit.
 	 */
 	@Test
 	void aSessionUserWithoutACockpitRoleIsRefusedWithoutThePublicUserQuery() throws Exception {
@@ -193,9 +206,8 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 	}
 
 	/**
-	 * The session settles the request early only when it holds the principal's user: a session user who is someone
-	 * else (here without a cockpit role), a session with no user, and no session at all, all go on to establish the
-	 * principal's user, as they did before, who can use the cockpit.
+	 * A session user who is someone else (here without a cockpit role), a session with no user, and no session at all,
+	 * all go on to establish the principal's user, who can use the cockpit.
 	 */
 	@Test
 	void aSessionUserWhoIsNotThePrincipalsOrNoneDoesNotSettleTheRequest() throws Exception {

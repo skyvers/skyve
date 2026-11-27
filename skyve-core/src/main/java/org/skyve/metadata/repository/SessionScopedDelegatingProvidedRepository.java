@@ -470,7 +470,20 @@ public class SessionScopedDelegatingProvidedRepository extends ProvidedRepositor
 		}
 		return result;
 	}
-	
+
+	/**
+	 * Passes the reset on to the session's delegate, if there is one.
+	 *
+	 * @param customerName the customer whose public user changed
+	 */
+	@Override
+	public void resetPublicUserName(@Nonnull String customerName) {
+		ProvidedRepository delegate = getSessionDelegate();
+		if (delegate != null) {
+			delegate.resetPublicUserName(customerName);
+		}
+	}
+
 	/**
 	 * Executes resetMenus.
 	 * @param user the user

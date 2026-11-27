@@ -419,11 +419,32 @@ public interface ProvidedRepository extends CachedRepository {
 	/**
 	 * Return the name of the public user for a customer set on the Configuration document.
 	 *
+	 * <p>A repository that cannot find out throws rather than answering {@code null}: {@code null} means the
+	 * customer has no public user, so callers would take the user they ask about for an ordinary one.
+	 *
+	 * <p>Cost: Skyve's repository keeps each customer's answer, a name or none, for 30 minutes on each node; a miss
+	 * is a query on a database connection of its own.
+	 *
 	 * @param customerName customer to get the public user for
 	 * @return public user name (without the customer name), or {@code null} if not configured
+	 * @throws org.skyve.domain.messages.DomainException when the public user cannot be found out (in Skyve's
+	 * 			repository, when the query fails); nothing is kept, so the next call asks again
 	 */
 	public @Nullable String retrievePublicUserName(@Nonnull String customerName);
-	
+
+	/**
+	 * Forgets what {@link #retrievePublicUserName(String)} keeps for a customer, so that the next call asks the data
+	 * store again. Skyve calls it when a save of the customer's configuration changes its public user.
+	 *
+	 * <p>Only this node forgets: another node, a database restore or a change made directly in the data store is
+	 * seen when the kept answer expires. Does nothing by default, for a repository that keeps nothing.
+	 *
+	 * @param customerName customer whose public user changed
+	 */
+	default void resetPublicUserName(@Nonnull String customerName) {
+		// nothing kept by default
+	}
+
 	/**
 	 * Find the nearest persistent single or joined super-document in the inheritance hierarchy for a document.
 	 *

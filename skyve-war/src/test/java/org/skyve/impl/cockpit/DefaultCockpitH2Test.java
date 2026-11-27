@@ -6,7 +6,9 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.when;
 
 import java.lang.reflect.Field;
@@ -27,15 +29,19 @@ import org.quartz.JobExecutionContext;
 import org.skyve.CORE;
 import org.skyve.EXT;
 import org.skyve.cockpit.Cockpit;
+import org.skyve.cockpit.Cockpit.NotificationBuilder;
+import org.skyve.cockpit.Cockpit.ReminderBuilder;
 import org.skyve.domain.Bean;
 import org.skyve.domain.PersistentBean;
 import org.skyve.domain.app.AppConstants;
 import org.skyve.domain.app.admin.Notification;
 import org.skyve.domain.app.admin.Notification.Kind;
 import org.skyve.domain.app.admin.Reminder;
+import org.skyve.domain.messages.DomainException;
 import org.skyve.domain.messages.ValidationException;
 import org.skyve.domain.types.Timestamp;
 import org.skyve.impl.metadata.customer.CustomerImpl;
+import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.repository.customer.InterceptorMetaDataImpl;
 import org.skyve.impl.metadata.user.RoleImpl;
 import org.skyve.impl.metadata.user.UserImpl;
@@ -46,6 +52,7 @@ import org.skyve.impl.persistence.hibernate.AbstractHibernatePersistence;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.metadata.controller.Interceptor;
 import org.skyve.metadata.model.document.Document;
+import org.skyve.metadata.repository.ProvidedRepository;
 import org.skyve.metadata.user.User;
 import org.skyve.persistence.DynamicPersistence;
 import org.skyve.persistence.Persistence;
@@ -320,6 +327,33 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 		assertEquals(0L, count(CORE.getPersistence(), NOTIFICATIONS, publicUser));
 		assertEquals(0L, count(CORE.getPersistence(), REMINDERS, publicUser));
 		assertEquals("Seen", onlyNotificationOf(other).getTitle());
+	}
+
+	/**
+	 * When the public user cannot be found out, sending and saving throw and write and push nothing, rather than take
+	 * the user for an ordinary one (plan decision 65).
+	 */
+	@Test
+	void aPublicUserCheckThatFailsWritesNothing() {
+		UserImpl alice = cockpitUser("alice", null);
+		Receiver receiver = receiver(alice);
+		ProvidedRepository original = ProvidedRepositoryFactory.getNullSafe();
+		ProvidedRepository failing = spy(original);
+		doThrow(new DomainException("The public user query failed")).when(failing).retrievePublicUserName(CUSTOMER);
+		ProvidedRepositoryFactory.set(failing);
+		try {
+			NotificationBuilder notification = EXT.getCockpit().notify(alice).title("Unsent");
+			assertThrows(DomainException.class, notification::send);
+			ReminderBuilder reminder = EXT.getCockpit().remind(alice).at(minutesAgo(-60)).text("Unsaved");
+			assertThrows(DomainException.class, reminder::save);
+		}
+		finally {
+			ProvidedRepositoryFactory.set(original);
+		}
+
+		assertTrue(receiver.messages.isEmpty());
+		assertEquals(0L, count(CORE.getPersistence(), NOTIFICATIONS, alice));
+		assertEquals(0L, count(CORE.getPersistence(), REMINDERS, alice));
 	}
 
 	/**

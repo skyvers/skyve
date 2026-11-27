@@ -135,14 +135,17 @@ public abstract class ProvidedRepositoryFactory implements ProvidedRepository {
 	 * user name. Skyve's renderers and the cockpit refuse that user things a signed-in user gets, as anyone can sign
 	 * in with its credentials.
 	 *
-	 * <p>Cost: {@link ProvidedRepository#retrievePublicUserName(String)} is not cached, and Skyve's repository answers
-	 * it with a query on a database connection of its own, so call this where no other connection is held, or as
-	 * rarely as possible. A repository that fails to answer gives {@code null}, so the user is then taken not to be the
-	 * public user.
+	 * <p>Cost: Skyve's repository keeps each customer's answer to
+	 * {@link ProvidedRepository#retrievePublicUserName(String)} for 30 minutes, so this usually costs a map lookup; a
+	 * miss is a query on a database connection of its own.
+	 *
+	 * <p>Fails closed: when the repository cannot find out, this throws, so that the caller fails rather than takes
+	 * the user for an ordinary one.
 	 *
 	 * @param user the user
 	 * @param publicUserRepository the repository that knows the customer's public user name
 	 * @return {@code true} when the user is the customer's public user; {@code false} for a user with no customer
+	 * @throws org.skyve.domain.messages.DomainException when the repository cannot find out the customer's public user
 	 */
 	public static boolean isPublicUser(@Nonnull User user, @Nonnull ProvidedRepository publicUserRepository) {
 		String customerName = user.getCustomerName();

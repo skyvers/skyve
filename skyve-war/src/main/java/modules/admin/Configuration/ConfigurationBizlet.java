@@ -11,6 +11,7 @@ import org.skyve.domain.Bean;
 import org.skyve.domain.messages.Message;
 import org.skyve.domain.messages.ValidationException;
 import org.skyve.impl.bind.BindUtil;
+import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.util.TwoFactorAuthConfigurationSingleton;
 import org.skyve.impl.util.TwoFactorAuthCustomerConfiguration;
 import org.skyve.impl.util.UtilImpl;
@@ -242,12 +243,20 @@ public class ConfigurationBizlet extends SingletonCachedBizlet<ConfigurationExte
 	}
 	
 	/**
-	 * Performs the postSave operation.
+	 * Updates the customer's two-factor settings when they changed, and makes the repository forget the customer's
+	 * public user name ({@link org.skyve.metadata.repository.ProvidedRepository#resetPublicUserName(String)}) when
+	 * the public user changed, so that this node sees the new one at once.
+	 *
 	 * @param bean the bean value
 	 * @throws Exception if the operation fails
 	 */
 	@Override
 	public void postSave(ConfigurationExtension bean) throws Exception {
+		String customerName = bean.getBizCustomer();
+		if ((customerName != null) && bean.originalValues().containsKey(Configuration.publicUserPropertyName)) {
+			ProvidedRepositoryFactory.getNullSafe().resetPublicUserName(customerName);
+		}
+
 		TwoFactorType type = bean.getTwoFactorType();
 		Integer timeout = bean.getTwofactorPushCodeTimeOutSeconds();
 		String subject = bean.getTwoFactorEmailSubject();
