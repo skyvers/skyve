@@ -26,6 +26,7 @@ import org.apache.lucene.document.Field.Store;
 import org.apache.lucene.document.LongField;
 import org.apache.lucene.document.StoredField;
 import org.apache.lucene.document.StringField;
+import org.apache.lucene.document.TextField;
 import org.apache.lucene.index.DirectoryReader;
 import org.apache.lucene.index.IndexNotFoundException;
 import org.apache.lucene.index.IndexWriter;
@@ -45,6 +46,7 @@ import org.skyve.archive.support.DocumentConverter;
 import org.skyve.domain.Bean;
 import org.skyve.domain.types.Timestamp;
 import org.skyve.impl.archive.support.ArchiveLuceneIndexerSingleton;
+import org.skyve.impl.archive.support.ArchiveRetriever;
 import org.skyve.impl.archive.support.BufferedLineReader;
 import org.skyve.impl.archive.support.BufferedLineReader.Line;
 import org.skyve.impl.archive.support.FileLockRepo;
@@ -53,7 +55,6 @@ import org.skyve.impl.util.UtilImpl.ArchiveConfig.ArchiveDocConfig;
 import org.skyve.job.CancellableJob;
 import org.skyve.metadata.customer.Customer;
 import org.skyve.persistence.Persistence;
-import org.skyve.util.JSON;
 import org.skyve.util.Util;
 
 import jakarta.annotation.Nonnull;
@@ -311,6 +312,12 @@ public class IndexArchivesJob extends CancellableJob {
             // Convert the document and add to index
             Document doc = converter.convert(entryBean);
 
+            // Every customer's rows share the index, so each is indexed with its customer, as
+            // a converter that indexes the customer itself does
+            if (doc.getField(Bean.CUSTOMER_NAME) == null) {
+                doc.add(new TextField(Bean.CUSTOMER_NAME, entryBean.getBizCustomer(), Store.YES));
+            }
+
             // Standard entry metadata for all documents
             doc.add(new StringField(FILENAME_FIELD, fileName, Store.YES));
             doc.add(new StoredField(OFFSET_FIELD, offset));
@@ -328,16 +335,17 @@ public class IndexArchivesJob extends CancellableJob {
         }
 
         /**
-         * Unmarshall a bean from the provided string
+         * Unmarshall a bean from the provided line of an archive file, as a super user of the customer that
+         * the line names (see {@link ArchiveRetriever#unmarshallLine(String)}), so that the bean belongs to
+         * that customer whichever customer's user runs the job.
          * 
-         * @param fileName
-         * @param offset
-         * @param line
-         * @return
+         * @param line The line: one bean's JSON.
+         * @return The bean.
+         * @throws RuntimeException If the line is not a bean's JSON or names no customer.
          */
         public @Nonnull Bean unmarshallBean(@Nonnull String line) {
             try {
-                Bean bean = (Bean) JSON.unmarshall(CORE.getUser(), line);
+                Bean bean = ArchiveRetriever.unmarshallLine(line);
                 logger.trace("Unmarshalled {}", bean);
                 return bean;
             } catch (Exception e) {

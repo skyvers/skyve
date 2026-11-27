@@ -1,6 +1,7 @@
 package org.skyve.impl.archive.support;
 
 import static java.util.Collections.emptyList;
+import static org.apache.commons.lang3.StringUtils.toRootLowerCase;
 import static java.util.stream.Collectors.joining;
 import static org.skyve.impl.archive.support.ArchiveUtils.ARCHIVE_CHARSET;
 
@@ -11,6 +12,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.stream.Stream;
 
@@ -19,9 +21,14 @@ import org.apache.logging.log4j.Logger;
 import org.apache.lucene.document.Document;
 import org.apache.lucene.index.DirectoryReader;
 import org.apache.lucene.index.IndexNotFoundException;
+import org.apache.lucene.index.Term;
+import org.apache.lucene.search.BooleanClause.Occur;
+import org.apache.lucene.search.BooleanQuery;
 import org.apache.lucene.search.IndexSearcher;
+import org.apache.lucene.search.Query;
 import org.apache.lucene.search.ScoreDoc;
 import org.apache.lucene.search.Sort;
+import org.apache.lucene.search.TermQuery;
 import org.apache.lucene.search.TopDocs;
 import org.apache.lucene.store.Directory;
 import org.ehcache.Cache;
@@ -32,7 +39,10 @@ import org.skyve.cache.Caching;
 import org.skyve.domain.Bean;
 import org.skyve.impl.archive.job.IndexArchivesJob;
 import org.skyve.impl.archive.list.LuceneFilter;
+import org.skyve.impl.metadata.user.SuperUser;
+import org.skyve.impl.util.UtilImpl;
 import org.skyve.impl.util.UtilImpl.ArchiveConfig.ArchiveDocConfig;
+import org.skyve.metadata.user.User;
 import org.skyve.util.JSON;
 import org.skyve.util.Util;
 
@@ -68,6 +78,57 @@ public class ArchiveRetriever {
 
     public static @Nonnull ArchiveRetriever getInstance() {
         return SingletonHolder.INSTANCE;
+    }
+
+    /**
+     * Restricts an archive search to the reading user's customer, in a multi-tenant installation
+     * ({@link UtilImpl#CUSTOMER} not set), where every customer's archived beans share one index; each is
+     * indexed with its customer under {@link Bean#CUSTOMER_NAME}. A single-customer installation's
+     * searches are not changed.
+     *
+     * @param query The search.
+     * @return The search, restricted to the customer of the thread persistence's user when the installation
+     *         is multi-tenant.
+     */
+    public static @Nonnull Query forTheReadersCustomer(@Nonnull Query query) {
+        if (UtilImpl.CUSTOMER != null) {
+            return query;
+        }
+
+        Term customer = new Term(Bean.CUSTOMER_NAME, toRootLowerCase(CORE.getUser().getCustomerName()));
+        return new BooleanQuery.Builder().add(query, Occur.MUST)
+                                         .add(new TermQuery(customer), Occur.FILTER)
+                                         .build();
+    }
+
+    /**
+     * Unmarshalls a line of an archive file as a super user of the customer that the line names, so that the
+     * bean belongs to that customer (its bizCustomer, and the customer's overrides of its document), whoever
+     * reads it. Every customer's rows share the archive files. The super user has the name and id of the
+     * thread persistence's user.
+     *
+     * @param line The line: one bean's JSON.
+     * @return The bean.
+     * @throws IllegalArgumentException If the line names no customer, or is not a bean.
+     * @throws Exception If the line is not a bean's JSON.
+     */
+    public static @Nonnull Bean unmarshallLine(@Nonnull String line) throws Exception {
+        // read without metadata, so the line's own values are seen
+        Object values = JSON.unmarshall(line);
+        Object customerName = (values instanceof Map<?, ?> map) ? map.get(Bean.CUSTOMER_NAME) : null;
+        if ((! (customerName instanceof String name)) || name.isBlank()) {
+            throw new IllegalArgumentException("The archive entry names no customer");
+        }
+
+        User reader = CORE.getUser();
+        SuperUser lineUser = new SuperUser();
+        lineUser.setCustomerName(name);
+        lineUser.setName(reader.getName());
+        lineUser.setId(reader.getId());
+        if (! (JSON.unmarshall(lineUser, line) instanceof Bean bean)) {
+            throw new IllegalArgumentException("The archive entry is not a bean");
+        }
+        return bean;
     }
 
     /**
@@ -175,9 +236,10 @@ public class ArchiveRetriever {
         try (DirectoryReader ireader = DirectoryReader.open(directory)) {
 
             IndexSearcher isearcher = new IndexSearcher(ireader);
+            Query query = forTheReadersCustomer(filter.toQuery());
             TopDocs td = (sort == null) ?
-                            isearcher.search(filter.toQuery(), maxResults) :
-                            isearcher.search(filter.toQuery(), maxResults, sort);
+                            isearcher.search(query, maxResults) :
+                            isearcher.search(query, maxResults, sort);
 
             if (td.scoreDocs.length < 1) {
                 logger.debug("No index entries found for {}", filter);
@@ -243,7 +305,7 @@ public class ArchiveRetriever {
         try {
             Path archiveFilePath = getArchiveFilePath(entry);
             String line = readLine(archiveFilePath, entry.offset(), entry.length());
-            T bean = (T) JSON.unmarshall(CORE.getUser(), line);
+            T bean = (T) unmarshallLine(line);
             bean.originalValues()
                 .clear();
             return bean;
