@@ -220,9 +220,6 @@ class ExecuteSAILTest extends AbstractH2Test {
 					() -> assertEquals(Integer.valueOf(2), controlPanel.getTabIndex()));
 	}
 
-	/**
-	 * Helper method to check if any binding in the iterable contains the given property name.
-	 */
 	/** The messages are markup, so the class names the administrator typed are escaped in them. */
 	@Test
 	void typedNamesAreEscapedInTheMessages() {
@@ -245,6 +242,9 @@ class ExecuteSAILTest extends AbstractH2Test {
 					() -> assertEquals("Cannot create layout builder: &lt;b&gt;No&lt;/b&gt;Layout", layout));
 	}
 
+	/**
+	 * Helper method to check if any binding in the iterable contains the given property name.
+	 */
 	private static boolean hasBinding(Iterable<String> bindings, String propertyName) {
 		for (String binding : bindings) {
 			if (binding.contains(propertyName)) {

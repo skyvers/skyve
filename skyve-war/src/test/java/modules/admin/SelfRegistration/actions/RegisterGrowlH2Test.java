@@ -25,6 +25,7 @@ import util.AbstractH2Test;
 /**
  * Tests the growl of a successful self-registration, which is markup: the email address in it is escaped.
  */
+@SuppressWarnings("java:S5786") // Weld injects only into a public test class
 public class RegisterGrowlH2Test extends AbstractH2Test {
 	private static final String REGISTRATION_PASSWORD = "Correct-Horse-Battery-9";
 

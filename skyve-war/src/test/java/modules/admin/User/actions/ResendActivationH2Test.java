@@ -18,6 +18,7 @@ import util.AbstractH2Test;
  * Tests the growl of the User ResendActivation action. The action needs the thread's persistence; the user and its
  * contact are mocks, as saving the activation and sending the email are not what is tested.
  */
+@SuppressWarnings("java:S5786") // Weld injects only into a public test class
 public class ResendActivationH2Test extends AbstractH2Test {
 	@Inject
 	private ResendActivation action;

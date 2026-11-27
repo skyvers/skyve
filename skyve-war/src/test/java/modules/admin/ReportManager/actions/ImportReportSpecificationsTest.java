@@ -134,8 +134,9 @@ class ImportReportSpecificationsTest extends AbstractH2Test {
 		// too long a name makes the save fail
 		ReportTemplateExtension template = validTemplate("<b>xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx</b>");
 
-		ValidationException e = assertThrows(ValidationException.class,
-												() -> invokeLoadReport(action, new ReportManagerExtension(), template));
+		ReportManagerExtension bean = new ReportManagerExtension();
+
+		ValidationException e = assertThrows(ValidationException.class, () -> invokeLoadReport(action, bean, template));
 
 		assertEquals("The report template &lt;b&gt;xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx&lt;/b&gt; could not be saved.", e.getMessages().get(0).getText());
 	}
