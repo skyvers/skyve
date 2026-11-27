@@ -1,5 +1,6 @@
 package org.skyve.impl.cockpit;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -11,6 +12,7 @@ import org.apache.commons.lang3.StringUtils;
 import org.skyve.CORE;
 import org.skyve.EXT;
 import org.skyve.cockpit.Cockpit;
+import org.skyve.cockpit.InboxProvider;
 import org.skyve.domain.Bean;
 import org.skyve.domain.app.AppConstants;
 import org.skyve.domain.app.admin.Notification;
@@ -58,10 +60,16 @@ import jakarta.annotation.Nullable;
  * <p>The messages of the {@link ValidationException}s it throws, which the cockpit's panel shows as they are, are
  * {@code cockpit.server.*} i18n keys, in the language of the thread persistence's user.
  *
- * <p>Thread-safe: holds no state.
+ * <p>The inbox providers and the per-user count cache are in an {@link InboxRegistry}, one for each
+ * {@code DefaultCockpit}, so a new one starts with no provider.
+ *
+ * <p>Thread-safe: holds only the inbox registry, which is safe for concurrent use.
  */
 public class DefaultCockpit implements InternalCockpit {
 	private static final Logger LOGGER = SkyveLoggerFactory.getLogger(DefaultCockpit.class);
+
+	/** The most user ids one {@link #inboxChanged(Collection)} takes. */
+	private static final int MAX_USERS_PER_CHANGE = 1_000;
 
 	// The text attributes shortened to the lengths their documents declare
 	private static final String TITLE = "title";
@@ -134,6 +142,9 @@ public class DefaultCockpit implements InternalCockpit {
 	private static final String DELETE_FIRED_REMINDERS = DELETE + REMINDERS + WHERE_CUSTOMER +
 															" and bean.firedTime < :" + CUTOFF;
 
+	/** This node's inbox providers and per-user count cache. */
+	private final InboxRegistry inboxRegistry = new InboxRegistry();
+
 	/**
 	 * {@inheritDoc}
 	 */
@@ -148,6 +159,72 @@ public class DefaultCockpit implements InternalCockpit {
 	@Override
 	public @Nonnull ReminderBuilder remind(@Nonnull User owner) {
 		return new DefaultReminderBuilder(owner);
+	}
+
+	/**
+	 * {@inheritDoc}
+	 */
+	@Override
+	public void addInboxProvider(@Nonnull Customer customer, @Nonnull InboxProvider provider) {
+		inboxRegistry.add(customer.getName(), provider);
+	}
+
+	/**
+	 * {@inheritDoc}
+	 */
+	@Override
+	public void removeInboxProvider(@Nonnull Customer customer, @Nonnull String name) {
+		inboxRegistry.remove(customer.getName(), name);
+	}
+
+	/**
+	 * {@inheritDoc}
+	 */
+	@Override
+	public void inboxChanged(@Nonnull User user) {
+		inboxChanged(List.of(user.getId()));
+	}
+
+	/**
+	 * {@inheritDoc}
+	 */
+	@Override
+	public void inboxChanged(@Nonnull Collection<String> userIds) {
+		if (userIds.size() > MAX_USERS_PER_CHANGE) {
+			throw new IllegalArgumentException("One inboxChanged takes at most " + MAX_USERS_PER_CHANGE + " user ids, not " + userIds.size());
+		}
+		if (! userIds.isEmpty()) {
+			PushMessage push = new PushMessage().cockpit(INBOX_CHANGED);
+			for (String userId : userIds) {
+				inboxRegistry.forgetCount(userId);
+				push.user(userId);
+			}
+			EXT.push(push);
+		}
+	}
+
+	/**
+	 * {@inheritDoc}
+	 */
+	@Override
+	public long countInbox(@Nonnull User user) {
+		throw new UnsupportedOperationException("countInbox");
+	}
+
+	/**
+	 * {@inheritDoc}
+	 */
+	@Override
+	public @Nonnull List<InboxGroup> inboxGroups(@Nonnull User user) {
+		throw new UnsupportedOperationException("inboxGroups");
+	}
+
+	/**
+	 * {@inheritDoc}
+	 */
+	@Override
+	public @Nullable InboxItems inboxItems(@Nonnull User user, @Nonnull String provider, int offset, int limit) {
+		throw new UnsupportedOperationException("inboxItems");
 	}
 
 	/**

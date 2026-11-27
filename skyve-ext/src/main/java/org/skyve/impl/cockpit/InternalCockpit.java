@@ -3,6 +3,8 @@ package org.skyve.impl.cockpit;
 import java.util.List;
 
 import org.skyve.cockpit.Cockpit;
+import org.skyve.cockpit.InboxItem;
+import org.skyve.cockpit.InboxProvider;
 import org.skyve.domain.app.admin.Notification;
 import org.skyve.domain.app.admin.Reminder;
 import org.skyve.domain.messages.ValidationException;
@@ -23,10 +25,17 @@ import jakarta.annotation.Nullable;
  * same contract, and return the pushes for the caller to send after its commit; message auditing alone commits its own
  * log ({@link MessageAuditService}).
  *
+ * <p>The inbox's reading methods ({@link #countInbox(User)}, {@link #inboxGroups(User)} and
+ * {@link #inboxItems(User, String, int, int)}) are the exception to the elevated scopes: they read no cockpit document
+ * and call the user's customer's {@link InboxProvider}s with the user's own document permission scopes, in the calling
+ * thread's persistence and transaction. They write nothing but the per-user count cache, push nothing, and after each
+ * provider call begin the transaction again, so that a provider whose statement failed leaves the request usable.
+ *
  * <p>{@link CockpitStaticSingleton} holds the implementation, which {@link org.skyve.EXT#getCockpit()} gives
  * applications as a {@link Cockpit}.
  *
- * <p>Thread-safe: implementations hold no mutable state.
+ * <p>Thread-safe: Skyve's implementation holds the inbox providers and a per-user cache of the inbox count, both safe
+ * for concurrent use, and no other state.
  */
 public interface InternalCockpit extends Cockpit {
 	/**
@@ -35,6 +44,41 @@ public interface InternalCockpit extends Cockpit {
 	 * when it arrives, and the thread's newest messages when that thread is open.
 	 */
 	public static final String MESSAGES_CHANGED = "messages";
+
+	/**
+	 * The {@code what} of the cockpit push item ({@link org.skyve.util.PushMessage#cockpit(String)}) sent by
+	 * {@link Cockpit#inboxChanged(User)} when a user's inbox items change. The panel fetches the Inbox tab when it is
+	 * on screen, and the counts otherwise.
+	 */
+	public static final String INBOX_CHANGED = "inbox";
+
+	/**
+	 * Holds one group of the Inbox tab: one provider of the user's customer, with its count for the user.
+	 *
+	 * @param provider	The provider's {@link InboxProvider#name()}, verbatim, which the panel sends back to fetch the
+	 * 					group's items.
+	 * @param title	The group's heading: the name through the i18n lookup in the user's language, cut to 100
+	 * 				characters.
+	 * @param count	How many items wait for the user, from 0 to 1,000,000; 0 when the provider failed.
+	 * @param failed	Whether the provider's count failed (it threw or gave a negative count).
+	 */
+	record InboxGroup(@Nonnull String provider, @Nonnull String title, long count, boolean failed) {
+		// the values only
+	}
+
+	/**
+	 * Holds one page of a provider's items for the user.
+	 *
+	 * @param items	The items, in the provider's order, at most the page's limit: an item whose id or title was blank
+	 * 				is dropped, and each title and subtitle is cut with an ellipsis to 200 and 300 characters. Empty
+	 * 				when the provider failed. The links are as the provider gave them, for the servlet to check.
+	 * @param more	Whether the provider had at least one item after this page; {@code false} when it failed. The
+	 * 				servlet also stops offering more once the next page would start past its largest offset.
+	 * @param failed	Whether the provider's call failed (it threw or returned {@code null}).
+	 */
+	record InboxItems(@Nonnull List<InboxItem> items, boolean more, boolean failed) {
+		// the values only
+	}
 
 	/**
 	 * Returns the cockpit's messages: threads, posting, reading, the user directory and message auditing.
@@ -51,6 +95,49 @@ public interface InternalCockpit extends Cockpit {
 	 * 			({@link Notification.Kind#message} and {@link Notification.Kind#mention}), which their thread counts.
 	 */
 	long countUnreadNotifications(@Nonnull User user);
+
+	/**
+	 * Counts the items waiting in the user's inbox, which is the Inbox tab's part of the cockpit's badge.
+	 *
+	 * <p>A count the cache holds for the user that is less than 60 seconds old is returned with no provider call.
+	 * Otherwise every provider of the user's customer is counted, a provider that fails adding nothing, and the total
+	 * is cached when no provider failed. {@link Cockpit#inboxChanged(User)} forgets the cached count, and
+	 * {@link #inboxGroups(User)} replaces it. A customer with no provider makes no call and leaves the transaction
+	 * alone.
+	 *
+	 * @param user	The signed-in user.
+	 * @return	The sum of the providers' counts, each at most 1,000,000; at least 0.
+	 */
+	long countInbox(@Nonnull User user);
+
+	/**
+	 * Returns the groups of the user's Inbox tab: one for each provider of the user's customer, in registration
+	 * order.
+	 *
+	 * <p>Always calls every provider's count, whatever the cache holds, and then replaces the user's cached count:
+	 * with the total of the counts when no provider failed, so that the badge agrees with the tab, and by forgetting
+	 * it when one did, so that the next count calls the providers again. A provider that fails gives a failed group
+	 * and does not stop the others.
+	 *
+	 * @param user	The signed-in user.
+	 * @return	A new list of the groups; empty for a customer with no provider. Never {@code null}.
+	 */
+	@Nonnull List<InboxGroup> inboxGroups(@Nonnull User user);
+
+	/**
+	 * Returns one page of a provider's items for the user. Never reads or changes the count cache.
+	 *
+	 * <p>Asks the provider for {@code limit + 1} items from {@code offset}, to learn whether there are more, and keeps
+	 * at most {@code limit} of them.
+	 *
+	 * @param user	The signed-in user.
+	 * @param provider	The name of one of the user's customer's providers.
+	 * @param offset	The index of the first item, from 0.
+	 * @param limit	The most items to return, at least 1.
+	 * @return	The page, failed when the provider failed; {@code null} when the user's customer has no provider of
+	 * 			that name.
+	 */
+	@Nullable InboxItems inboxItems(@Nonnull User user, @Nonnull String provider, int offset, int limit);
 
 	/**
 	 * Returns a page of the user's notifications, newest first.

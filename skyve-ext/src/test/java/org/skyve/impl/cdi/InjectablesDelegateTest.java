@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 import java.io.ByteArrayOutputStream;
@@ -19,6 +20,7 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.pf4j.PluginManager;
 import org.skyve.cockpit.Cockpit;
+import org.skyve.cockpit.InboxProvider;
 import org.skyve.domain.Bean;
 import org.skyve.domain.number.NumberGenerator;
 import org.skyve.impl.addin.PF4JAddInManager;
@@ -112,6 +114,33 @@ class InjectablesDelegateTest {
 
 			assertSame(notificationBuilder, injectable.notify(user));
 			assertSame(reminderBuilder, injectable.remind(user));
+		}
+		finally {
+			CockpitStaticSingleton.setDefault();
+		}
+	}
+
+	@Test
+	void cockpitInjectableDelegatesTheInboxCallsToTheInstalledCockpit() {
+		InternalCockpit cockpit = mock(InternalCockpit.class);
+		Customer customer = mock(Customer.class);
+		InboxProvider provider = mock(InboxProvider.class);
+		User user = mock(User.class);
+		List<String> userIds = List.of("alice", "bob");
+		try {
+			CockpitStaticSingleton.set(cockpit);
+			CockpitInjectable injectable = new CockpitInjectable();
+
+			injectable.addInboxProvider(customer, provider);
+			injectable.removeInboxProvider(customer, "Timesheets");
+			injectable.inboxChanged(user);
+			injectable.inboxChanged(userIds);
+
+			verify(cockpit).addInboxProvider(customer, provider);
+			verify(cockpit).removeInboxProvider(customer, "Timesheets");
+			verify(cockpit).inboxChanged(user);
+			verify(cockpit).inboxChanged(userIds);
+			verifyNoMoreInteractions(cockpit);
 		}
 		finally {
 			CockpitStaticSingleton.setDefault();

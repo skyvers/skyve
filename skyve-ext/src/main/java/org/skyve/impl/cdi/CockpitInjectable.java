@@ -1,9 +1,12 @@
 package org.skyve.impl.cdi;
 
 import java.io.Serializable;
+import java.util.Collection;
 
 import org.skyve.EXT;
 import org.skyve.cockpit.Cockpit;
+import org.skyve.cockpit.InboxProvider;
+import org.skyve.metadata.customer.Customer;
 import org.skyve.metadata.user.User;
 
 import jakarta.annotation.Nonnull;
@@ -33,5 +36,37 @@ public class CockpitInjectable implements Cockpit, Serializable {
 	@Override
 	public @Nonnull ReminderBuilder remind(@Nonnull User owner) {
 		return EXT.getCockpit().remind(owner);
+	}
+
+	/**
+	 * {@inheritDoc}
+	 */
+	@Override
+	public void addInboxProvider(@Nonnull Customer customer, @Nonnull InboxProvider provider) {
+		EXT.getCockpit().addInboxProvider(customer, provider);
+	}
+
+	/**
+	 * {@inheritDoc}
+	 */
+	@Override
+	public void removeInboxProvider(@Nonnull Customer customer, @Nonnull String name) {
+		EXT.getCockpit().removeInboxProvider(customer, name);
+	}
+
+	/**
+	 * {@inheritDoc}
+	 */
+	@Override
+	public void inboxChanged(@Nonnull User user) {
+		EXT.getCockpit().inboxChanged(user);
+	}
+
+	/**
+	 * {@inheritDoc}
+	 */
+	@Override
+	public void inboxChanged(@Nonnull Collection<String> userIds) {
+		EXT.getCockpit().inboxChanged(userIds);
 	}
 }
