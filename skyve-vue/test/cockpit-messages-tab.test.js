@@ -293,12 +293,67 @@ describe('an open thread', () => {
         expect(calls().filter((c) => c.includes('/messages?before='))).toHaveLength(2);
     });
 
+    it('shows the server\'s name for a direct thread whose other person is gone, "Direct message", in the list and the thread', async () => {
+        await start({ before: () => {
+            standIn.server.users = standIn.server.users.filter((u) => u.id !== 'u2');
+        } });
+        await messagesTab();
+        const id = standIn.server.threads.find((t) => t.kind === 'direct').id;
+        const row = $(`.skyve-cockpit-messages section:last-of-type [data-skyve-cockpit-thread="${id}"]`);
+        expect(row.querySelector('.skyve-cockpit-row-title').textContent).toBe('Direct message');
+        row.click();
+        await vi.waitFor(() => expect($('.skyve-cockpit-thread-name')?.textContent).toBe('Direct message'));
+    });
+
     it('goes back to the list with focus on the thread\'s row', async () => {
         await start();
         await messagesTab();
         await open('Long thread');
         $('[aria-label="Back to the conversations"]').click();
         await vi.waitFor(() => expect(document.activeElement?.textContent).toContain('Long thread'));
+    });
+});
+
+describe('grouping and day separators', () => {
+    /**
+     * Seeds the stand-in's empty channel with one author's messages at local times, read up to now (so no "new
+     * messages" line breaks a group): a day starts at noon, the second message is exactly 5 minutes after the first,
+     * the third 5 minutes and 1 second after the second, and the fourth is the next day.
+     */
+    function seedTimes() {
+        const thread = standIn.server.threads.find((t) => t.title === 'Empty channel');
+        const noon = new Date(2026, 10, 20, 12, 0, 0).getTime();
+        const times = [noon, noon + (5 * 60000), noon + (10 * 60000) + 1000, new Date(2026, 10, 21, 12, 0, 0).getTime()];
+        times.forEach((created, i) => {
+            standIn.server.messages.push({ id: `mg${i}`, threadId: thread.id, author: { id: 'u5', name: 'Lee Wong' }, text: `Grouped ${i}`,
+                mentions: [], about: null, created, edited: null, deleted: false });
+        });
+        thread.last = times.at(-1);
+        return thread.id;
+    }
+
+    it('groups one author\'s messages up to 5 minutes apart, not 5 minutes and 1 second, and starts a day when the day changes', async () => {
+        // opened by its link: its days are in the past, so it is not on the list's first page
+        await start({ query: () => `?t=${seedTimes()}` });
+        await vi.waitFor(() => expect($('.skyve-cockpit-thread-name')?.textContent).toBe('Empty channel'));
+        await vi.waitFor(() => expect($$('.skyve-cockpit-message')).toHaveLength(4));
+
+        // the log's rows in order: d for a day separator, g for a grouped message, s for one that starts a group
+        const rows = $$('.skyve-cockpit-log > .skyve-cockpit-day, .skyve-cockpit-log > .skyve-cockpit-message')
+            .map((row) => {
+                if (row.classList.contains('skyve-cockpit-day')) {
+                    return 'd';
+                }
+                return row.classList.contains('skyve-cockpit-grouped') ? 'g' : 's';
+            });
+        // 12:00 starts, 12:05:00 (exactly 5 minutes) is grouped, 12:10:01 (5:01 later) starts, the next day separates and starts
+        expect(rows).toEqual(['d', 's', 'g', 's', 'd', 's']);
+        const days = $$('.skyve-cockpit-day').map((day) => day.textContent);
+        expect(days).toHaveLength(2);
+        expect(days[0]).not.toBe(days[1]);
+        // a grouped message shows no author line of its own
+        expect($$('.skyve-cockpit-message')[1].querySelector('.skyve-cockpit-message-header')).toBeNull();
+        expect($$('.skyve-cockpit-message')[2].querySelector('.skyve-cockpit-author').textContent).toBe('Lee Wong');
     });
 });
 
@@ -565,6 +620,33 @@ describe('the thread\'s menu', () => {
         $$('.skyve-cockpit-member')[1].querySelector('.skyve-cockpit-text-button').click();
         await vi.waitFor(() => expect(threadTitled('Release planning').ownerUserId).toBe('u2'));
         await vi.waitFor(() => expect($$('.skyve-cockpit-member .skyve-cockpit-text-button')).toHaveLength(0));
+    });
+
+    it('moves with the arrow keys (wrapping), Home and End, which go no further, and closes on Tab with focus on its button', async () => {
+        await start();
+        await messagesTab();
+        await open('Release planning');
+        const button = $('[aria-label="Conversation options"]');
+        button.click();
+        await vi.waitFor(() => expect(document.activeElement?.textContent.trim()).toBe('Mute'));
+        const heard = [];
+        panel().addEventListener('keydown', (event) => heard.push(event.key));
+        const focused = () => document.activeElement.textContent.trim();
+        key(document.activeElement, 'ArrowUp');
+        expect(focused()).toBe('Members');
+        key(document.activeElement, 'ArrowDown');
+        expect(focused()).toBe('Mute');
+        key(document.activeElement, 'ArrowDown');
+        expect(focused()).toBe('Notify me of every message');
+        key(document.activeElement, 'End');
+        expect(focused()).toBe('Members');
+        key(document.activeElement, 'Home');
+        expect(focused()).toBe('Mute');
+        expect(heard).toEqual([]);
+        key(document.activeElement, 'Tab');
+        await vi.waitFor(() => expect($('[role="menu"]')).toBeNull());
+        expect(document.activeElement).toBe(button);
+        expect(heard).toEqual(['Tab']);
     });
 
     it('offers no Leave on a direct thread', async () => {

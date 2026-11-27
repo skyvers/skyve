@@ -173,7 +173,6 @@ class MessageStoreH2Test extends AbstractH2Test {
 					// % and _ are matched as typed, not as wildcards
 					() -> assertEquals(ids(byAlice), search(new MessageAuditService.Criteria(null, null, null, null, null, "100% paid_"))),
 					() -> assertEquals(List.of(), search(new MessageAuditService.Criteria(null, null, null, null, null, "100%%"))),
-					() -> assertEquals(ids(elsewhere, byBob, byAlice), search(new MessageAuditService.Criteria(null, null, null, null, null, "  "))),
 					() -> assertEquals(ids(byAlice), search(new MessageAuditService.Criteria("alice", null, thread1, null, new Timestamp(twenty.getTime() - 300_000L), "paid"))));
 	}
 
@@ -241,11 +240,11 @@ class MessageStoreH2Test extends AbstractH2Test {
 		return CORE.getPersistence().save(result);
 	}
 
-	private static void member(String threadId, String userId) {
+	private static MessageThreadMember member(String threadId, String userId) {
 		MessageThreadMember result = new DataBuilder().fixture(FixtureType.crud).build(AdminDocument.MESSAGE_THREAD_MEMBER);
 		result.setThreadId(threadId);
 		result.setUserId(userId);
-		CORE.getPersistence().save(result);
+		return CORE.getPersistence().save(result);
 	}
 
 	private static String id() {

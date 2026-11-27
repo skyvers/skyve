@@ -16,7 +16,6 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -56,6 +55,7 @@ import org.skyve.metadata.module.query.MetaDataQueryProjectedColumn;
 import org.skyve.metadata.user.User;
 import org.skyve.metadata.view.View.ViewType;
 import org.skyve.metadata.view.View;
+import org.skyve.metadata.view.TextOutput.Sanitisation;
 import org.skyve.metadata.view.model.list.ListModel;
 import org.skyve.metadata.view.model.list.Page;
 import org.skyve.persistence.Persistence;
@@ -252,39 +252,45 @@ class MessageAuditModelH2Test extends AbstractH2TestTruncate {
 		for (String binding : TEXT_BINDINGS) {
 			MetaDataQueryProjectedColumn column = column(model, binding);
 			assertions.add(() -> assertTrue(column.isEscape(), binding + " is escaped"));
-			assertions.add(() -> assertEquals(new MetaDataQueryProjectedColumnImpl().getSanitise(), column.getSanitise(),
-												binding + " has the default sanitising"));
 			String sc = (String) Objects.requireNonNull(Binder.get(smartClient.get(0), binding));
-			assertions.add(() -> assertFalse(sc.contains("onerror"), binding + " in SmartClient: " + sc));
 			String pf = (String) Objects.requireNonNull(Binder.get(primeFaces.get(0), binding));
 			assertions.add(() -> assertFalse(pf.contains("<"), binding + " in PrimeFaces: " + pf));
 			assertions.add(() -> assertTrue(pf.contains("&lt;img"), binding + " in PrimeFaces shows as text: " + pf));
+			if (MessageAudit.textPropertyName.equals(binding)) {
+				// exactly as typed: SmartClient's grid field escapes it (theSmartClientGridsEscapeEveryTextColumn)
+				assertions.add(() -> assertEquals(Sanitisation.none, column.getSanitise(), binding + " is not sanitised"));
+				assertions.add(() -> assertEquals(SCRIPT, sc, binding + " in SmartClient"));
+			}
+			else {
+				assertions.add(() -> assertEquals(new MetaDataQueryProjectedColumnImpl().getSanitise(), column.getSanitise(),
+													binding + " has the default sanitising"));
+				assertions.add(() -> assertFalse(sc.contains("onerror"), binding + " in SmartClient: " + sc));
+			}
 		}
 		assertAll(assertions);
 	}
 
 	/**
-	 * Pins what an auditor sees of text that looks like markup under the text column's sanitising,
-	 * {@link MessageAuditModel#TEXT_SANITISATION} (the plan's default, {@code relaxed}; changing it is Mike's decision):
-	 * SmartClient is sent the sanitised text and escapes it itself, and PrimeFaces is sent the sanitised text escaped,
-	 * so both show the same text, never markup. What is lost: a script's content (the cell is empty), an address in angle
-	 * brackets, and the attributes of a tag-like text, whose tag gains a closing tag.
+	 * Pins what an auditor sees of text that looks like markup: exactly what was typed. The text column is not
+	 * sanitised ({@link MessageAuditModel#TEXT_SANITISATION}) and is escaped: SmartClient is sent the text as typed and
+	 * its grid field escapes it, and PrimeFaces is sent it escaped, so neither shows markup and nothing is lost.
 	 */
 	@Test
-	void whatAnAuditorSeesOfTextThatLooksLikeMarkupIsPinned() throws Exception {
-		assertEquals(MessageAuditModel.TEXT_SANITISATION, column(searchModel(), MessageAudit.textPropertyName).getSanitise());
-		List<String> typed = List.of("<script>x</script>", "email me <bob@x.com>", "a <b and c> d");
-		List<String> shownInSmartClient = Arrays.asList(null, "email me ", "a <b> d</b>");
-		List<String> sentToPrimeFaces = Arrays.asList(null, "email me ", "a &lt;b&gt; d&lt;/b&gt;");
+	void whatAnAuditorSeesOfTextThatLooksLikeMarkupIsExactlyWhatWasTyped() throws Exception {
+		assertEquals(Sanitisation.none, column(searchModel(), MessageAudit.textPropertyName).getSanitise());
+		List<String> typed = List.of("<script>x</script>", "email me <bob@x.com>", "a <b and c> d", SCRIPT);
+		List<String> sentToPrimeFaces = List.of("&lt;script&gt;x&lt;/script&gt;",
+												"email me &lt;bob@x.com&gt;",
+												"a &lt;b and c&gt; d",
+												"&lt;img src=x onerror=alert(1)&gt;");
 
 		List<Executable> assertions = new ArrayList<>();
 		for (int i = 0; i < typed.size(); i++) {
 			String text = typed.get(i);
 			String smartClient = textAsSent(text, false);
 			String primeFaces = textAsSent(text, true);
-			String expectedSmartClient = shownInSmartClient.get(i);
 			String expectedPrimeFaces = sentToPrimeFaces.get(i);
-			assertions.add(() -> assertEquals(expectedSmartClient, smartClient, text + " in SmartClient"));
+			assertions.add(() -> assertEquals(text, smartClient, text + " in SmartClient"));
 			assertions.add(() -> assertEquals(expectedPrimeFaces, primeFaces, text + " in PrimeFaces"));
 		}
 		assertAll(assertions);
@@ -463,11 +469,11 @@ class MessageAuditModelH2Test extends AbstractH2TestTruncate {
 		return CORE.getPersistence().save(result);
 	}
 
-	private static void member(MessageThread thread, UserExtension user) {
+	private static MessageThreadMember member(MessageThread thread, UserExtension user) {
 		MessageThreadMember result = new DataBuilder().fixture(FixtureType.crud).build(AdminDocument.MESSAGE_THREAD_MEMBER);
 		result.setThreadId(thread.getBizId());
 		result.setUserId(user.getBizId());
-		CORE.getPersistence().save(result);
+		return CORE.getPersistence().save(result);
 	}
 
 	static UserExtension user(String contactName) {

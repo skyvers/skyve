@@ -1,7 +1,15 @@
 import { reactive } from 'vue';
-import { state } from './state.js';
+import { state, t } from './state.js';
 import { call } from './server.js';
 import { attemptByUser, attemptInBackground, items, refresh, refreshCounts, serial } from './activity.js';
+
+/**
+ * Why a person cannot be mentioned or chosen, as text: the directory's reason, "not_member" (not a member of the
+ * channel) or any other (they cannot read the record).
+ */
+export function reasonText(reason) {
+	return t((reason === 'not_member') ? 'cockpit.messages.reason.notMember' : 'cockpit.messages.reason.cannotRead');
+}
 
 /** How many threads a page of the list holds. */
 const THREAD_PAGE = 20;
@@ -9,7 +17,7 @@ const THREAD_PAGE = 20;
 const MESSAGE_PAGE = 30;
 /** The most the server answers at once (its cap on limit). */
 const MAX_LIMIT = 100;
-/** The longest message the server takes, in characters (plan decision 27). */
+/** The longest message the server takes, in characters. */
 export const MAX_TEXT = 8000;
 /** From this length the composer shows how many characters are left. */
 export const COUNT_FROM = 7000;
@@ -244,8 +252,8 @@ export const refreshThreads = refresh(listQueue, async () => {
 });
 
 /**
- * Fetches the page of threads after those shown: before and beforeId are the last time and id of the last one shown
- * (plan decision 63), so threads that share a time are neither skipped nor repeated.
+ * Fetches the page of threads after those shown: before and beforeId are the last time and id of the last one shown,
+ * so threads that share a time are neither skipped nor repeated.
  */
 export function loadMoreThreads() {
 	if (messages.loadingMore) {
@@ -320,7 +328,7 @@ async function fetchThread(id, gen) {
 }
 
 /**
- * Marks the open thread read on the server (plan "Reading") and here, and fetches the counts. Only for a member: a
+ * Marks the open thread read on the server and here, and fetches the counts. Only for a member: a
  * reader of a record thread who has not joined has nothing to mark.
  */
 async function markThreadRead(id) {
@@ -497,7 +505,7 @@ export async function editMessage(message, text) {
 }
 
 /**
- * Deletes one of the user's own messages, at any time (decision 8): inside its window it goes, after it it stays and
+ * Deletes one of the user's own messages, at any time: inside its window it goes, after it it stays and
  * reads as deleted. Resolves true when the server did; the thread is then fetched again.
  */
 export async function deleteMessage(message) {

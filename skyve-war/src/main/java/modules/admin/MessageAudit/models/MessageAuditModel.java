@@ -6,10 +6,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.SortedMap;
 import java.util.StringJoiner;
-import java.util.TreeMap;
-import java.util.UUID;
 
 import org.skyve.CORE;
 import org.skyve.domain.Bean;
@@ -21,15 +18,9 @@ import org.skyve.impl.cockpit.MessageAuditService;
 import org.skyve.impl.cockpit.MessageLimits;
 import org.skyve.impl.cockpit.MessageRow;
 import org.skyve.impl.metadata.module.query.MetaDataQueryProjectedColumnImpl;
-import org.skyve.metadata.customer.Customer;
-import org.skyve.metadata.model.document.Document;
-import org.skyve.metadata.module.query.MetaDataQueryColumn;
 import org.skyve.metadata.user.DocumentPermissionScope;
 import org.skyve.metadata.view.TextOutput.Sanitisation;
-import org.skyve.metadata.view.model.list.Filter;
-import org.skyve.metadata.view.model.list.ListModel;
 import org.skyve.metadata.view.model.list.Page;
-import org.skyve.persistence.AutoClosingIterable;
 import org.skyve.persistence.Persistence;
 import org.skyve.util.Util;
 
@@ -54,21 +45,21 @@ import modules.admin.domain.MessageAudit;
  * <p>Rows are newest first and cannot be sorted, filtered, edited, removed or exported. Each row is a
  * {@link DynamicBean} of {@code admin.MessageAudit} whose bizId is the message's; a deleted message keeps its text
  * and shows who deleted it and when. Every text column is escaped, so the message text, author, thread name and the
- * deleter's name never show as markup. The message text is also sanitised with {@link #TEXT_SANITISATION}, the
- * columns' default, which the plan keeps; the other columns take the default too.
+ * deleter's name never show as markup. The message text is not sanitised ({@link #TEXT_SANITISATION}), so that it
+ * shows exactly as typed; the other columns take the default sanitising.
  *
  * <p>When the grid shows the thread's name, the names are read once per fetch for the threads on the page: a
  * channel's title, a record thread's record, or the two people of a direct thread.
  *
  * <p>Not thread-safe: an instance serves one request.
  */
-public abstract class MessageAuditModel extends ListModel<MessageAudit> {
+public abstract class MessageAuditModel extends ReadOnlyListModel<MessageAudit> {
 	/**
-	 * How the message text column is sanitised before it is escaped: the columns' default, {@code relaxed}, as the plan
-	 * says ("no {@code sanitise} override"). The one place to change it (an open question for Mike: {@code relaxed}
-	 * alters text that looks like markup, which {@code none} would show exactly as typed, still escaped).
+	 * How the message text column is sanitised before it is escaped: not at all, so that an auditor sees a message
+	 * exactly as it was typed. The column is escaped, so text that looks like markup shows as text: PrimeFaces is sent
+	 * it escaped, and SmartClient's grid field escapes it.
 	 */
-	static final Sanitisation TEXT_SANITISATION = Sanitisation.relaxed;
+	static final Sanitisation TEXT_SANITISATION = Sanitisation.none;
 
 	/** The bizId of the notice row that follows the last message of a read that reached the cap. */
 	static final String CAPPED_ROW_ID = "capped";
@@ -76,8 +67,6 @@ public abstract class MessageAuditModel extends ListModel<MessageAudit> {
 	/** The i18n key of the notice row's text; {@code {0}} is {@link MessageLimits#MAX_AUDIT_PAGE_SIZE}. */
 	static final String CAPPED_KEY = "admin.messageView.audit.capped";
 
-	private static final String CUSTOMER = "customer";
-	private static final String THREAD_IDS = "threadIds";
 	private static final String SELECT_THREADS = "select bean.bizId as bizId, bean.kind as kind, " +
 														"bean.title as title, bean.aboutBizKey as aboutBizKey " +
 													"from {admin.MessageThread} as bean " +
@@ -92,16 +81,12 @@ public abstract class MessageAuditModel extends ListModel<MessageAudit> {
 															"and m.threadId in (:" + THREAD_IDS + ") " +
 														"order by c.name";
 
-	private Document drivingDocument;
-	private final List<MetaDataQueryColumn> columns = new ArrayList<>();
-	private final Set<String> projections = new LinkedHashSet<>();
-
 	/**
-	 * Returns the bindings of {@code admin.MessageAudit} this grid shows, in order.
-	 *
-	 * @return	The bindings.
+	 * Creates the model, driven by {@code admin.MessageAudit}.
 	 */
-	protected abstract @Nonnull List<String> getBindings();
+	protected MessageAuditModel() {
+		super(AdminDocument.MESSAGE_AUDIT);
+	}
 
 	/**
 	 * Reads the rows the criteria ask for, through the audit service, or nothing when they name nothing to read.
@@ -116,93 +101,18 @@ public abstract class MessageAuditModel extends ListModel<MessageAudit> {
 														int limit);
 
 	/**
-	 * Resolves the driving document and sets up the columns and projections of {@link #getBindings()}.
+	 * Makes a column as the base does, the message text's sanitised with {@link #TEXT_SANITISATION}.
 	 *
-	 * @param customer	The customer.
-	 * @param runtime	Whether this is at run time.
+	 * @param binding	The binding.
+	 * @return	A new column.
 	 */
 	@Override
-	public void postConstruct(@Nonnull Customer customer, boolean runtime) {
-		drivingDocument = AdminDocument.MESSAGE_AUDIT.toDocument(customer);
-
-		projections.add(Bean.DOCUMENT_ID);
-		projections.add(PersistentBean.LOCK_NAME);
-		projections.add(PersistentBean.TAGGED_NAME);
-		projections.add(PersistentBean.FLAG_COMMENT_NAME);
-		projections.add(Bean.BIZ_KEY);
-		for (String binding : getBindings()) {
-			projections.add(binding);
-			MetaDataQueryProjectedColumnImpl column = new MetaDataQueryProjectedColumnImpl();
-			column.setBinding(binding);
-			column.setSortable(false);
-			column.setFilterable(false);
-			column.setEditable(false);
-			if (MessageAudit.textPropertyName.equals(binding)) {
-				column.setSanitise(TEXT_SANITISATION);
-			}
-			columns.add(column);
+	protected @Nonnull MetaDataQueryProjectedColumnImpl newColumn(@Nonnull String binding) {
+		MetaDataQueryProjectedColumnImpl result = super.newColumn(binding);
+		if (MessageAudit.textPropertyName.equals(binding)) {
+			result.setSanitise(TEXT_SANITISATION);
 		}
-	}
-
-	/**
-	 * Returns the driving document, {@code admin.MessageAudit}.
-	 *
-	 * @return	The document.
-	 */
-	@Override
-	public @Nullable Document getDrivingDocument() {
-		return drivingDocument;
-	}
-
-	/**
-	 * Returns the columns, in the order of {@link #getBindings()}.
-	 *
-	 * @return	The columns.
-	 */
-	@Override
-	public @Nonnull List<MetaDataQueryColumn> getColumns() {
-		return columns;
-	}
-
-	/**
-	 * Returns the projections: the bean's identity and the columns' bindings.
-	 *
-	 * @return	The projections.
-	 */
-	@Override
-	public @Nonnull Set<String> getProjections() {
-		return projections;
-	}
-
-	/**
-	 * Returns no filter: the criteria are the view's fields, and the grid offers no filtering.
-	 *
-	 * @return	{@code null}.
-	 */
-	@Override
-	public @Nullable Filter getFilter() {
-		return null;
-	}
-
-	/**
-	 * Returns no filter: the grid offers no filtering.
-	 *
-	 * @return	{@code null}.
-	 */
-	@Override
-	public @Nullable Filter newFilter() {
-		return null;
-	}
-
-	/**
-	 * Ignores a parameter: the criteria are the view's fields.
-	 *
-	 * @param name	The parameter's name.
-	 * @param value	Its value.
-	 */
-	@Override
-	public void putParameter(@Nonnull String name, @Nullable Object value) {
-		// the criteria are the view's fields
+		return result;
 	}
 
 	/**
@@ -245,45 +155,8 @@ public abstract class MessageAuditModel extends ListModel<MessageAudit> {
 		Page result = new Page();
 		result.setRows(beans);
 		result.setTotalRows(capped ? (size + 1L) : size);
-		Map<String, Object> summary = new TreeMap<>();
-		summary.put(Bean.DOCUMENT_ID, UUID.randomUUID().toString());
-		result.setSummary(new DynamicBean(MessageAudit.MODULE_NAME, MessageAudit.DOCUMENT_NAME, summary));
+		summarise(result);
 		return result;
-	}
-
-	/**
-	 * Refuses: the grid cannot be exported.
-	 *
-	 * @return	Never.
-	 * @throws UnsupportedOperationException	always.
-	 */
-	@Override
-	public @Nonnull AutoClosingIterable<Bean> iterate() {
-		throw new UnsupportedOperationException("Messages read by an auditor cannot be exported");
-	}
-
-	/**
-	 * Refuses: messages cannot be edited here.
-	 *
-	 * @param bizId	The row's id.
-	 * @param properties	The values.
-	 * @return	Never.
-	 * @throws UnsupportedOperationException	always.
-	 */
-	@Override
-	public @Nullable Bean update(@Nonnull String bizId, @Nonnull SortedMap<String, Object> properties) {
-		throw new UnsupportedOperationException("Messages cannot be changed by an auditor");
-	}
-
-	/**
-	 * Refuses: messages cannot be removed here.
-	 *
-	 * @param bizId	The row's id.
-	 * @throws UnsupportedOperationException	always.
-	 */
-	@Override
-	public void remove(@Nonnull String bizId) {
-		throw new UnsupportedOperationException("Messages cannot be removed by an auditor");
 	}
 
 	/**

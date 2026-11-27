@@ -24,7 +24,7 @@ export function recordUrl({ module, document, bizId }) {
  */
 export class ServerError extends Error {}
 
-/** The header that carries Skyve's per-session CSRF token both ways (plan decision 46). */
+/** The header that carries Skyve's per-session CSRF token both ways. */
 const CSRF_HEADER = 'X-CSRF-TOKEN';
 /** The CSRF token from the last answer that carried one, or null before any has. */
 let csrfToken = null;
@@ -40,7 +40,7 @@ const firstAnswer = new Promise((resolve) => {
 /**
  * Calls the cockpit server: a GET when there is no body, otherwise a POST of the body as JSON. Same origin, so the
  * session cookie goes with it. Every request the panel makes goes through here, and so does Skyve's per-session CSRF
- * token (plan "CSRF: how the cockpit uses Skyve's token"): it is kept from the X-CSRF-TOKEN header of every answer
+ * token: it is kept from the X-CSRF-TOKEN header of every answer
  * that has one (the last wins, error answers included) and sent in that header on every POST. A POST made before any
  * answer has arrived waits for the first (the counts, fetched on mount); if that brought no token, or the first call
  * got no answer at all (no network), the POST goes without one, and the server's refusal (403 with {"error"}) is

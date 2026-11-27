@@ -1,6 +1,6 @@
 /**
  * A stand-in for Skyve's /cockpit server, for the dev page only (dev.html): it answers the panel's calls from memory,
- * in the plan's JSON shapes, by replacing window.fetch for paths under /cockpit/. Never imported by the entry.
+ * in the server's JSON shapes, by replacing window.fetch for paths under /cockpit/. Never imported by the entry.
  *
  * window.cockpitStandIn exposes its data and switches to the dev page and the browser checks. With ?ties in the page's
  * URL, the 19th to 22nd newest notifications share one created time (across the first page's end); with ?hold, GETs
@@ -9,7 +9,7 @@
  * What it does, as the real server does (CockpitServlet and DefaultCockpit, merged), so the panel meets the same answers:
  * - Only GET and POST are answered; any other method is 405 {"error"} with an Allow: GET, POST header. An unknown call
  *   (GET or POST) is 404 {"error"}. Every answer, errors included, has Cache-control: private,no-cache,no-store and
- *   carries the session's CSRF token in an X-CSRF-TOKEN header (plan "CSRF: how the cockpit uses Skyve's token").
+ *   carries the session's CSRF token in an X-CSRF-TOKEN header.
  * - A POST whose X-CSRF-TOKEN header is missing or not the session's token is refused with 403 {"error"}, before
  *   anything else (an unknown call, a body that is not JSON), and the user stays signed in.
  * - Then a POST whose Content-Type is not application/json is 415, and one whose body is over 65,536 bytes is 413,
@@ -20,13 +20,13 @@
  * - GET counts answers 200 {activity, messages, inbox}, all numbers, never an empty body.
  * - GET notifications?before=&beforeId=&limit= answers 200 {items, more}: newest first, then by id descending for equal
  *   created times (so one order from call to call), at most limit, more a boolean. before and beforeId are the created
- *   time and id of the last notification the panel shows (plan decision 63): only those after it in that order are
+ *   time and id of the last notification the panel shows: only those after it in that order are
  *   answered, created before before, or created at before with an id below beforeId, so equal created times across a
  *   page's end are neither skipped nor repeated. Either alone is 400, and so is a beforeId of more than 36 characters.
  *   before is an ISO 8601 time with an offset, from 1970 to ten years ahead, else 400. limit defaults to 20 and is
  *   capped at 100; one that is not a whole number or is under 1 is 400. An empty before, beforeId or limit is as if
  *   absent. Without before and beforeId, the first page is answered.
- * - GET reminders answers 200 {items}: the reminders not fired yet, due first, then by id (plan decision 54).
+ * - GET reminders answers 200 {items}: the reminders not fired yet, due first, then by id.
  * - A notification's link, from and read, and a reminder's about and fired, are null when absent (not missing); an
  *   about's bizKey may be null. Times are ISO timestamps in UTC (ending Z, with no fraction when it is .000), whatever
  *   offset the panel sent them in.
@@ -39,12 +39,12 @@
  *   characters) and an optional bizKey; the id must be one of the user's reminders that has not fired (404, as for an
  *   unknown one: a fired reminder has left the list, and "Remind me again" makes a new one); due must be in the future;
  *   and the user's other unfired reminders plus the reminder notifications they got in the last 24 hours may not come to
- *   200 already (plan decision 64: counting notifications, deleting a fired reminder frees no place). Text values are
+ *   200 already (counting notifications: deleting a fired reminder frees no place). Text values are
  *   trimmed and a text, module, document or bizKey over 500, 128, 128 or 1024 characters is cut to that length, ending
  *   in an ellipsis. An update replaces due, text and about.
  * - POST reminders/{id}/delete answers 200 {} and pushes; an unknown reminder is 404 (a fired one is deleted).
  * - POST notifications/{id}/remind with {due} (an ISO time) answers 200 with the new reminder {id, due, text, about,
- *   fired} (plan decision 54): made from the notification, its title as the text and its link plus its text (as bizKey)
+ *   fired}: made from the notification, its title as the text and its link plus its text (as bizKey)
  *   as the about, or null for a notification with no record link; the notification is marked read, and activity is
  *   pushed. It may be done again from the same notification, read or not. Checked in this order, each 400 unless said:
  *   due as for a reminder (so a missing or bad due is 400 even for an unknown notification); an unknown notification or
@@ -55,17 +55,16 @@
  *   another charset), and its one user is always signed in.
  * - The panel takes any 2xx answer to a POST as success, with an empty body or any JSON with no error.
  *
- * Messages (plan_c2 "The /cockpit calls", for the one user signed in; seeded by seedMessages below):
+ * Messages (for the one user signed in; seeded by seedMessages below):
  * - GET threads, threads/record, threads/{id}, threads/{id}/messages, threads/{id}/members, users and preferences;
  *   POST threads, threads/{id}/read, settings, join, leave, members and owner, messages, messages/{id}/edit and delete,
- *   and preferences, in the plan's JSON shapes, statuses and cockpit.server.* texts. GET threads/{id} (the thread
- *   shape) is the call the panel needs to open a thread by its id (a ?t= link, an Activity notification), which the
- *   plan's list lacks; POST threads answers the thread shape.
+ *   and preferences, in the server's JSON shapes, statuses and cockpit.server.* texts. GET threads/{id} (the thread
+ *   shape) opens a thread by its id (a ?t= link, an Activity notification); POST threads answers the thread shape.
  * - A thread the user is not a member of, and a record thread whose record they cannot read (or that has been
  *   deleted, for a non-member), is 404 "That conversation was not found.", as for an unknown one.
- * - Paging is by (time, id) after before and beforeId, as for notifications (plan decision 63), and times are whole
+ * - Paging is by (time, id) after before and beforeId, as for notifications, and times are whole
  *   seconds. The counts' messages is the sum of the user's counters of threads not muted; activity leaves out message
- *   and mention notifications, and "Mark all read" leaves them unread (plan_c2 Open questions 10, option a).
+ *   and mention notifications, and "Mark all read" leaves them unread, so that they are counted once.
  * - A change pushes {type: "c", what: "messages", thread} (reading also pushes activity).
  */
 const MINUTE = 60000;
@@ -101,6 +100,11 @@ const TEXT = {
 	channelFull: 'A channel can have at most 500 members.',
 	ownerCannotLeave: 'Hand the channel to someone else before you leave it.'
 };
+/**
+ * A direct thread's name when its other person no longer exists: the English of cockpit.messages.kind.direct, as the
+ * server answers it.
+ */
+const DIRECT_FALLBACK_NAME = 'Direct message';
 /** The page size when GET notifications has no limit, and its cap. */
 const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 100;
@@ -109,7 +113,7 @@ const MAX_LIMIT = 100;
  * (Cockpit.MAX_UNFIRED_REMINDERS), and the longest body taken, in bytes.
  */
 const MAX_UNFIRED_REMINDERS = 200;
-/** How long a reminder notification counts towards MAX_UNFIRED_REMINDERS, in milliseconds (plan decision 64). */
+/** How long a reminder notification counts towards MAX_UNFIRED_REMINDERS, in milliseconds. */
 const CAP_WINDOW = 24 * 60 * MINUTE;
 const MAX_BODY_LENGTH = 65536;
 /** How many years ahead a time can be. */
@@ -167,8 +171,8 @@ const server = {
 
 /**
  * The kind of the seeded notification numbered i: Notification 43 is a fired reminder's, the rest an application's
- * (system). Message and mention notifications link to a thread, not a record, and are not counted in activity (plan_c2
- * Open questions 10, option a), so the seed has none: notifyMessage() adds one.
+ * (system). Message and mention notifications link to a thread, not a record, and are not counted in activity, so
+ * the seed has none: notifyMessage() adds one.
  */
 function kindOf(i) {
 	return (i === 43) ? 'reminder' : 'system';
@@ -335,7 +339,7 @@ function dueRefusal(ms) {
 	return (ms > latest()) ? TEXT.tooFarAhead : null;
 }
 
-/** The notification kinds counted in messages, not activity (plan_c2 Open questions 10, option a). */
+/** The notification kinds counted in messages, not activity, so that each is counted once. */
 const MESSAGE_KINDS = new Set(['message', 'mention']);
 
 /**
@@ -410,7 +414,7 @@ function aboutOf(value) {
 
 /**
  * Tells whether a user's unfired reminders apart from the one given (by id), plus the reminder notifications they got
- * in the last 24 hours, already come to the most allowed (plan decision 64).
+ * in the last 24 hours, already come to the most allowed.
  */
 function tooManyReminders(exceptId) {
 	const since = Date.now() - CAP_WINDOW;
@@ -462,8 +466,7 @@ function saveReminder(body) {
 }
 
 /**
- * Marks every notification read but message and mention notifications, which reading their thread marks (plan_c2
- * Open questions 10, option a).
+ * Marks every notification read but message and mention notifications, which reading their thread marks.
  */
 function readAll() {
 	const now = iso(Date.now());
@@ -552,7 +555,7 @@ const ROUTES = [
 ];
 
 /*
- * Messages (plan_c2 "The /cockpit calls"), for the one user signed in (ME). Threads the user is a member of, and record
+ * Messages, for the one user signed in (ME). Threads the user is a member of, and record
  * threads whose record they can read, are theirs; any other thread id is 404, the same answer as for none, as the
  * server answers. Times are whole seconds, as Skyve's Timestamp keeps them.
  */
@@ -611,7 +614,8 @@ function threadJson(thread) {
 	const mine = membership(thread.id);
 	let name = thread.title;
 	if (thread.kind === 'direct') {
-		name = nameOf(server.members.find((m) => (m.threadId === thread.id) && (m.userId !== ME.id))?.userId);
+		const otherId = server.members.find((m) => (m.threadId === thread.id) && (m.userId !== ME.id))?.userId;
+		name = server.users.some((u) => u.id === otherId) ? nameOf(otherId) : DIRECT_FALLBACK_NAME;
 	}
 	else if (thread.kind === 'record') {
 		name = thread.about.bizKey;
@@ -943,7 +947,7 @@ function editMessage(id, body) {
 }
 
 /**
- * POST messages/{id}/delete, never refused for the window (decision 8): inside it the message is removed, after it it is
+ * POST messages/{id}/delete, never refused for the window: inside it the message is removed, after it it is
  * kept and reads as deleted. Either way it leaves the counters of those who had not read it (read at or before its
  * time: times are whole seconds). A message hidden already changes nothing more: {} and no push.
  */
@@ -1163,7 +1167,7 @@ const MESSAGE_ROUTES = [
 ];
 ROUTES.push(...MESSAGE_ROUTES);
 
-/** The renderer's fixtures (plan_c2 step 12): each must show as text, with only the subset's emphasis, code and links. */
+/** The renderer's fixtures: each must show as text, with only the subset's emphasis, code and links. */
 const FIXTURES = [
 	'**Bold**, *italic*, _also italic_, and **bold with *italic* inside**; snake_case_names stay as they are.',
 	'<script>alert("not run")</script> and a bare <b>tag</b> show as typed.',

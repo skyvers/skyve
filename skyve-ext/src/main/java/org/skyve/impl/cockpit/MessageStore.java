@@ -21,8 +21,8 @@ import jakarta.annotation.Nullable;
  * it. Without an archive configured for {@code admin.Message}, or without an index yet, rows come from the database
  * alone.
  *
- * <p>Rows are newest first, by created time and then bizId, both descending (plan decision 63: times have whole
- * seconds, so many messages can share one). The page after the last row shown starts strictly after it: pass its
+ * <p>Rows are newest first, by created time and then bizId, both descending (times have whole seconds, so many
+ * messages can share one). The page after the last row shown starts strictly after it: pass its
  * created time and bizId as {@code before} and {@code beforeId}. Each read asks both stores for {@code limit} rows
  * strictly after that point, takes the union without duplicates (a row in both stores is taken from the database) and
  * keeps the first {@code limit}, so a page has no gaps even where the database lacks rows that the archive holds. To

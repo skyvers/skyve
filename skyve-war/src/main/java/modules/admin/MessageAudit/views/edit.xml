@@ -1,10 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-	A message auditor's view (plan decision 29). It has no Save: auditors read only.
+	A message auditor's view. It has no Save: auditors read only.
 	Each grid reads in its own fetch, through the cockpit's message audit service, which logs the read before any row
 	is returned; a grid with nothing to read (no criterion, or no thread id) reads and logs nothing. A grid in a tab
 	that is not on show is not refreshed by an action, so Search reads the messages found and Open Thread reads the
-	thread. Every text column is escaped with the default sanitising (the list models' columns).
+	thread. Every text column is escaped (the list models' columns): the message text is not sanitised, so it shows
+	exactly as typed, and the other columns take the default sanitising.
 -->
 <view name="edit" title="admin.messageView.audit.title"
 		xmlns="http://www.skyve.org/xml/view"

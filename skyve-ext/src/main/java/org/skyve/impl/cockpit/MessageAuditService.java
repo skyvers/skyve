@@ -8,7 +8,7 @@ import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
 
 /**
- * Reads messages for a message auditor (plan decision 29): searches across the auditor's whole customer and opens
+ * Reads messages for a message auditor: searches across the auditor's whole customer and opens
  * any of its threads, over the database and the archive, and logs every read in {@code admin.MessageAuditLog}.
  *
  * <p>Obtained for one auditor from {@link CockpitMessages#audit(org.skyve.metadata.user.User)}; skyve-war's message
@@ -27,7 +27,7 @@ import jakarta.annotation.Nullable;
  * a result writes a row per page.
  *
  * <p>Rows are newest first, by created time and then bizId, both descending, and the next page starts after the
- * last row shown: pass its created time and bizId as {@code before} and {@code beforeId} (plan decision 63). Ask
+ * last row shown: pass its created time and bizId as {@code before} and {@code beforeId}. Ask
  * for one row more than a page to find out whether there are more. A list model, which pages by start and end row,
  * asks for {@code endRow + 1} rows from the start and shows rows {@code startRow} to {@code endRow}, the extra row
  * telling it there are more; a {@code limit} above {@link MessageLimits#MAX_AUDIT_PAGE_SIZE} is reduced to it, so one
@@ -46,7 +46,8 @@ public interface MessageAuditService {
 	 * @param threadId	Only messages in this thread.
 	 * @param from	Only messages created at or after this time.
 	 * @param to	Only messages created at or before this time.
-	 * @param containing	Only messages whose text contains this, ignoring case; blank counts as not given.
+	 * @param containing	Only messages whose text contains this, ignoring case, normalised by the caller as
+	 * 						{@link org.skyve.util.Util#processStringValue(String)} does ({@code null} when not given).
 	 */
 	record Criteria(@Nullable String authorUserId,
 						@Nullable String memberUserId,

@@ -13,6 +13,7 @@ import java.io.Serializable;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -28,11 +29,16 @@ import org.junit.jupiter.api.Test;
 import org.skyve.CORE;
 import org.skyve.EXT;
 import org.skyve.cache.ArchivedDocumentCacheConfig;
+import org.skyve.archive.support.DocumentConverter;
 import org.skyve.domain.Bean;
+import org.skyve.domain.DynamicBean;
 import org.skyve.domain.app.admin.MessageThread.Kind;
 import org.skyve.domain.types.Timestamp;
 import org.skyve.impl.archive.job.ExportDocumentsToArchiveJob;
 import org.skyve.impl.archive.job.IndexArchivesJob;
+import org.skyve.impl.archive.list.ArchivedDocumentListModel;
+import org.skyve.impl.archive.list.LuceneFilter;
+import org.skyve.impl.archive.support.ArchiveRetriever;
 import org.skyve.impl.archive.support.ArchiveLuceneIndexerSingleton;
 import org.skyve.impl.archive.support.ArchiveUtils;
 import org.skyve.impl.metadata.customer.CustomerImpl;
@@ -42,6 +48,7 @@ import org.skyve.impl.util.UtilImpl;
 import org.skyve.impl.util.UtilImpl.ArchiveConfig;
 import org.skyve.impl.util.UtilImpl.ArchiveConfig.ArchiveDocConfig;
 import org.skyve.impl.util.UtilImpl.ArchiveConfig.ArchiveSchedule;
+import org.skyve.metadata.module.query.MetaDataQueryColumn;
 import org.skyve.metadata.user.User;
 import org.skyve.persistence.Persistence;
 import org.skyve.util.DataBuilder;
@@ -386,7 +393,7 @@ class MessageArchiveH2Test extends AbstractH2TestTruncate {
 
 	/**
 	 * Another customer's message of the same thread id shares the archive file and the index, and no read gives it:
-	 * the index job indexes each line as its own customer, and the converter indexes that {@code bizCustomer}.
+	 * the index job indexes each line under its own customer ({@link IndexArchivesJob#CUSTOMER_FIELD}), which every read matches.
 	 */
 	@Test
 	void anotherCustomersArchivedMessageIsNeverRead() throws Exception {
@@ -406,6 +413,91 @@ class MessageArchiveH2Test extends AbstractH2TestTruncate {
 					() -> assertEquals(List.of(ours),
 										store.search(CUSTOMER, new MessageAuditService.Criteria(null, null, null, null, null, "invoice"), null, null, 10)
 												.stream().map(MessageRow::bizId).toList()));
+	}
+
+	/**
+	 * Customer names differ by case only when the file system tells them apart, and each customer's archived rows are
+	 * read by its own users only: a reader whose customer name differs from the line's only by case finds none of them,
+	 * through the retriever's reads by id and by filter (which the message store's archive reads go through) and the
+	 * archived list model, while a reader of the line's own customer finds them.
+	 */
+	@Test
+	void aCustomerWhoseNameDiffersOnlyByCaseNeverReadsTheArchive() throws Exception {
+		String threadId = id();
+		String ours = message(threadId, "Our invoice", minutesAgo(40)).getBizId();
+		commit();
+		runExport();
+		sql("delete from ADM_Message where bizId = '" + ours + "'");
+		index();
+
+		List<String> sameCase = archiveReads(threadId, ours);
+		assertEquals(List.of(ours, ours, ours), sameCase, "the line's own customer reads it");
+		for (String otherCase : List.of(CUSTOMER.toUpperCase(), Character.toUpperCase(CUSTOMER.charAt(0)) + CUSTOMER.substring(1))) {
+			assertEquals(List.of(), readAs(otherCase, () -> archiveReads(threadId, ours)), otherCase);
+		}
+	}
+
+	/**
+	 * Reads a thread's archived message by id, by a filter on its thread, and through an archived list of messages,
+	 * as the persistence's user.
+	 *
+	 * @return	The bizIds found, in that order.
+	 */
+	private static List<String> archiveReads(String threadId, String messageId) {
+		List<String> result = new ArrayList<>();
+		ArchiveRetriever.getInstance().retrieveByBizId(MESSAGE_CONFIG, messageId).ifPresent(bean -> result.add(bean.getBizId()));
+		LuceneFilter filter = new LuceneFilter();
+		filter.addEquals(Message.threadIdPropertyName, threadId);
+		for (Object bean : ArchiveRetriever.getInstance().retrieveAll(MESSAGE_CONFIG, filter, 10)) {
+			result.add(((Bean) bean).getBizId());
+		}
+		ArchivedDocumentListModel<Bean> list = new ArchivedDocumentListModel<>() {
+			@Override
+			public String getDescription() {
+				return "Archived messages";
+			}
+
+			@Override
+			public List<MetaDataQueryColumn> getColumns() {
+				return List.of();
+			}
+
+			@Override
+			public Set<String> getProjections() {
+				return Set.of(Bean.DOCUMENT_ID);
+			}
+
+			@Override
+			protected String toSortBinding(String binding) {
+				return DocumentConverter.toSortBinding(binding);
+			}
+
+			@Override
+			protected Bean convertToBean(org.apache.lucene.document.Document luceneDoc) {
+				return new DynamicBean(Message.MODULE_NAME, Message.DOCUMENT_NAME, new HashMap<>(Map.of(Bean.DOCUMENT_ID, luceneDoc.get(Bean.DOCUMENT_ID))));
+			}
+
+			@Override
+			protected String getModule() {
+				return Message.MODULE_NAME;
+			}
+
+			@Override
+			protected String getDocument() {
+				return Message.DOCUMENT_NAME;
+			}
+		};
+		list.setStartRow(0);
+		list.setEndRow(10);
+		try {
+			for (Bean row : Objects.requireNonNull(list.fetch().getRows())) {
+				result.add(row.getBizId());
+			}
+		}
+		catch (Exception e) {
+			throw new IllegalStateException(e);
+		}
+		return result;
 	}
 
 	/**
@@ -454,11 +546,11 @@ class MessageArchiveH2Test extends AbstractH2TestTruncate {
 	/**
 	 * Saves a membership of a thread.
 	 */
-	private static void member(String threadId, String userId) {
+	private static MessageThreadMember member(String threadId, String userId) {
 		MessageThreadMember result = new DataBuilder().fixture(FixtureType.crud).build(AdminDocument.MESSAGE_THREAD_MEMBER);
 		result.setThreadId(threadId);
 		result.setUserId(userId);
-		CORE.getPersistence().save(result);
+		return CORE.getPersistence().save(result);
 	}
 
 	/**
@@ -509,6 +601,28 @@ class MessageArchiveH2Test extends AbstractH2TestTruncate {
 
 	private static Timestamp minutesAgo(long minutes) {
 		return new Timestamp(System.currentTimeMillis() - (minutes * 60_000L));
+	}
+
+	/**
+	 * Reads as a super user whose customer is named as given, then goes back to the persistence's user. The harness has
+	 * metadata for its own customer only, so the user is set as one of the harness customer and then renamed: it reads
+	 * nothing but the archive, whose reads take only its customer's name.
+	 */
+	private static <T> T readAs(String customerName, Supplier<T> work) {
+		AbstractPersistence persistence = AbstractPersistence.get();
+		User user = persistence.getUser();
+		SuperUser reader = new SuperUser();
+		reader.setCustomerName(CUSTOMER);
+		reader.setName(USER);
+		reader.setId(USER);
+		persistence.setUser(reader);
+		reader.setCustomerName(customerName);
+		try {
+			return work.get();
+		}
+		finally {
+			persistence.setUser(user);
+		}
 	}
 
 	/**

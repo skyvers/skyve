@@ -75,7 +75,7 @@ class DefaultMessageStore implements MessageStore {
 	private static final String AND_TO = " and bean.createdTime <= :" + TO;
 	private static final String AND_CONTAINING = " and lower(bean.text) like :" + CONTAINING + ESCAPE_CLAUSE;
 	private static final String AND_ID = " and bean.bizId = :" + BIZ_ID;
-	// after the last one shown in the order NEWEST_FIRST gives (plan decision 63)
+	// after the last one shown in the order NEWEST_FIRST gives
 	private static final String AND_AFTER_IN_NEWEST_FIRST = " and (bean.createdTime < :" + BEFORE +
 																" or (bean.createdTime = :" + BEFORE + " and bean.bizId < :" + BEFORE_ID + "))";
 	private static final String NEWEST_FIRST = " order by bean.createdTime desc, bean.bizId desc";
@@ -114,7 +114,7 @@ class DefaultMessageStore implements MessageStore {
 											@Nullable Timestamp before,
 											@Nullable String beforeId,
 											int limit) {
-		checkPage(before, beforeId, limit);
+		checkPage(before, beforeId, limit, Integer.MAX_VALUE);
 		List<MessageRow> stored = elevated(p -> {
 			BizQL query = p.newBizQL(MESSAGES + AND_THREAD + after(before) + NEWEST_FIRST)
 							.putParameter(CUSTOMER, customerName)
@@ -142,8 +142,8 @@ class DefaultMessageStore implements MessageStore {
 											@Nullable Timestamp before,
 											@Nullable String beforeId,
 											int limit) {
-		checkPage(before, beforeId, limit);
-		String containing = Util.processStringValue(criteria.containing());
+		checkPage(before, beforeId, limit, Integer.MAX_VALUE);
+		String containing = criteria.containing();
 		String memberUserId = criteria.memberUserId();
 		List<String> memberThreadIds = null;
 		if (memberUserId != null) {
@@ -276,20 +276,25 @@ class DefaultMessageStore implements MessageStore {
 	}
 
 	/**
-	 * Checks the arguments of a page.
+	 * Checks the arguments of a page, for the store's reads and the cockpit's calls. Package-private, for
+	 * {@link DefaultCockpitMessages}.
 	 *
-	 * @param before	The created time of the last row shown, or {@code null}.
-	 * @param beforeId	The bizId of the last row shown, or {@code null}.
-	 * @param limit	The most rows to return.
+	 * @param before	The time of the last item shown, or {@code null}.
+	 * @param beforeId	The id of the last item shown, or {@code null}.
+	 * @param limit	The most items to return.
+	 * @param maxLimit	The most items a page may hold.
 	 * @throws IllegalArgumentException	when only one of {@code before} and {@code beforeId} is given, or {@code limit}
-	 * 			is less than 1.
+	 * 			is not 1 to {@code maxLimit}.
 	 */
-	private static void checkPage(@Nullable Timestamp before, @Nullable String beforeId, int limit) {
+	static void checkPage(@Nullable Timestamp before, @Nullable String beforeId, int limit, int maxLimit) {
 		if ((before == null) != (beforeId == null)) {
-			throw new IllegalArgumentException("A page continues from both the created time and the bizId of the last one shown");
+			throw new IllegalArgumentException("A page continues from both the time and the id of the last item shown");
 		}
 		if (limit < 1) {
-			throw new IllegalArgumentException("A page holds at least one message, not " + limit);
+			throw new IllegalArgumentException("A page holds at least one item, not " + limit);
+		}
+		if (limit > maxLimit) {
+			throw new IllegalArgumentException("A page holds at most " + maxLimit + " items, not " + limit);
 		}
 	}
 

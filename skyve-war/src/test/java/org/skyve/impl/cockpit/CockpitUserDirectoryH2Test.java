@@ -99,6 +99,30 @@ class CockpitUserDirectoryH2Test extends AbstractH2TestTruncate {
 						"the first 8 who qualify: the one without a cockpit role is not counted");
 	}
 
+	/**
+	 * A cockpit role that a person holds through one of the customer's own roles counts: the customer role is stored
+	 * by its name alone, and the directory's query knows which customer roles include a cockpit role.
+	 */
+	@Test
+	void aCockpitRoleThroughACustomerRoleCounts() throws ReflectiveOperationException {
+		CustomerImpl customer = (CustomerImpl) superUser.getCustomer();
+		String customerRoleName = "Messenger" + System.nanoTime();
+		String viewerRoleName = "Viewer" + System.nanoTime();
+		customer.putRole(CockpitDigestH2Test.customerRole(customerRoleName, COCKPIT_ROLE));
+		customer.putRole(CockpitDigestH2Test.customerRole(viewerRoleName, OTHER_ROLE));
+		try {
+			String messenger = user("messe", "Mo Messenger", customerRoleName, null);
+			user("other", "Mo Other", OTHER_ROLE, null);
+			user("viewe", "Mo Viewer", viewerRoleName, null);
+
+			assertEquals(List.of(messenger), ids(users("mo")), "a customer role without a cockpit role does not count");
+		}
+		finally {
+			CockpitDigestH2Test.removeCustomerRole(customer, customerRoleName);
+			CockpitDigestH2Test.removeCustomerRole(customer, viewerRoleName);
+		}
+	}
+
 	@Test
 	void inactiveUsersAndThePublicUserAreNotInTheDirectory() {
 		String active = user("activ", "Pat Active", COCKPIT_ROLE, null);

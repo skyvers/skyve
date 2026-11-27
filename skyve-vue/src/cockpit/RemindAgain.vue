@@ -1,6 +1,6 @@
 <script setup>
 /**
- * "Remind me again" on a fired reminder's notification (plan decision 54): a menu button whose menu sets the
+ * "Remind me again" on a fired reminder's notification: a menu button whose menu sets the
  * reminder again in an hour, tomorrow at 9:00, at this time next week, or at a time chosen in a small form below the
  * row. Keyboard use follows the menu button pattern: Enter, Space or the arrow keys open the menu; the arrow keys,
  * Home and End move in it; Escape in the menu closes the menu, and Escape in the form closes the form, each putting
@@ -11,6 +11,7 @@ import { nextTick, ref } from 'vue';
 import { t } from './state.js';
 import { remindAgain } from './activity.js';
 import { toLocalInput, fromLocalInput, nextHour } from './format.js';
+import { useMenu } from './visibility.js';
 
 const props = defineProps({
 	/** The notification of a fired reminder (kind "reminder"). */
@@ -43,7 +44,6 @@ const NOW_CHOICES = [
 ];
 
 const menuId = `skyve-cockpit-remind-${props.notification.id}`;
-const expanded = ref(false);
 const choosing = ref(false);
 const due = ref('');
 /** The form's message key, when what was entered cannot be sent (nothing, or a time in the past), or null. */
@@ -53,35 +53,7 @@ const button = ref(null);
 const menu = ref(null);
 const input = ref(null);
 
-/** The menu's items. */
-function items() {
-	return [...(menu.value?.querySelectorAll('[role="menuitem"]') ?? [])];
-}
-
-/** Opens the menu and focuses its first item, or its last. */
-async function openMenu(last) {
-	expanded.value = true;
-	await nextTick();
-	items().at(last ? -1 : 0)?.focus();
-}
-
-/** Closes the menu, putting focus back on the button when asked. */
-function closeMenu(refocus) {
-	expanded.value = false;
-	if (refocus) {
-		button.value.focus();
-	}
-}
-
-/** A click on the button toggles the menu (Enter and Space click it too). */
-function toggle() {
-	if (expanded.value) {
-		closeMenu(true);
-	}
-	else {
-		openMenu(false);
-	}
-}
+const { expanded, open: openMenu, close: closeMenu, toggle, keyMenu, focusOut } = useMenu(button, menu);
 
 /**
  * The arrow keys on the button open the menu at its first or last item. Keys handled here and in the menu go no
@@ -92,37 +64,6 @@ function keyButton(event) {
 		event.preventDefault();
 		event.stopPropagation();
 		openMenu(event.key === 'ArrowUp');
-	}
-}
-
-/**
- * Inside the menu: the arrow keys move (and wrap), Home and End go to the ends, Escape closes it. Tab closes it and
- * puts focus on the button first, so that Tab moves on from there (and a sheet's Tab trap, which knows the button and
- * not the items, keeps it inside).
- */
-function keyMenu(event) {
-	const all = items();
-	const i = all.indexOf(document.activeElement);
-	const to = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: all.length - 1 }[event.key];
-	if (to !== undefined) {
-		event.preventDefault();
-		event.stopPropagation();
-		all[(to + all.length) % all.length].focus();
-	}
-	else if (event.key === 'Escape') {
-		event.preventDefault();
-		event.stopPropagation();
-		closeMenu(true);
-	}
-	else if (event.key === 'Tab') {
-		closeMenu(true);
-	}
-}
-
-/** Focus leaving the button and the menu (a click elsewhere, or Tab) closes the menu. */
-function focusOut(event) {
-	if (!event.currentTarget.contains(event.relatedTarget)) {
-		closeMenu(false);
 	}
 }
 

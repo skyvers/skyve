@@ -11,7 +11,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.TreeSet;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
@@ -68,10 +67,10 @@ import jakarta.annotation.Nullable;
 class DefaultCockpitMessages implements CockpitMessages {
 	private static final Logger LOGGER = SkyveLoggerFactory.getLogger(DefaultCockpitMessages.class);
 
-	// The i18n keys of the refusals (plan_c2 "The /cockpit calls")
-	private static final String NO_SUCH_THREAD = "cockpit.server.noSuchThread";
-	private static final String NO_SUCH_MESSAGE = "cockpit.server.noSuchMessage";
+	// The i18n keys of the refusals
 	private static final String MESSAGE_BLANK = "cockpit.server.messageBlank";
+	/** The i18n key of the name of a direct thread whose other person is not found. */
+	private static final String DIRECT_THREAD_NAME = "cockpit.messages.kind.direct";
 	private static final String MESSAGE_TOO_LONG = "cockpit.server.messageTooLong";
 	private static final String ONE_TARGET = "cockpit.server.oneTarget";
 	private static final String CHANNEL_TITLE = "cockpit.server.channelTitle";
@@ -126,7 +125,6 @@ class DefaultCockpitMessages implements CockpitMessages {
 	private static final String Q = "q";
 	private static final String CHANNEL = "channel";
 	private static final String RECORD = "record";
-	private static final String ROLES = "roles";
 	private static final String PUBLIC_USER_NAME = "publicUserName";
 	private static final String DATA_GROUP_ID = "dataGroupId";
 	private static final String MODULE_NAME = "moduleName";
@@ -160,7 +158,7 @@ class DefaultCockpitMessages implements CockpitMessages {
 	private static final String SELECT_RECORD_THREAD = SELECT_BEAN + THREADS + WHERE_CUSTOMER + " and bean.kind = :" + RECORD +
 														" and bean.aboutModuleName = :" + MODULE_NAME + " and bean.aboutDocumentName = :" +
 														DOCUMENT_NAME + " and bean.aboutBizId = :" + BIZ_ID;
-	// the user's threads, with a message, or a channel (plan "The /cockpit calls"): a record thread always, as only a
+	// the user's threads, with a message, or a channel: a record thread always, as only a
 	// post makes one; a direct thread whose only messages were posted in the second it was made, and since exported and
 	// deleted from the database, no longer shows
 	private static final String SELECT_THREADS = SELECT_BEAN + THREADS + WHERE_CUSTOMER +
@@ -209,7 +207,10 @@ class DefaultCockpitMessages implements CockpitMessages {
 															AND_THREAD + AND_NOT_USER + AUTHOR;
 	// a message that is gone was unread, and counted, for the members who had not read up to it: one created after
 	// their last read time, the one rule of unread (members start a second before they were made, so a message of
-	// that second is unread for them); the counter never goes below 0
+	// that second is unread for them); the counter never goes below 0. Times have whole seconds, and a post counts
+	// every other member, so a member who read in the very second of a post, before it, is counted by the post but
+	// not uncounted by its delete in the window: a 1 that stays until they next read the thread. Counting by the same
+	// rule at the post would instead leave out messages posted in the second of a read, after it, which are unread
 	private static final String UNCOUNT_UNREAD = UPDATE_MEMBERS + "unreadCount = bean.unreadCount - 1" + WHERE_CUSTOMER + AND_THREAD +
 													AND_NOT_USER + AUTHOR + " and bean.unreadCount > 0" +
 													" and (bean.lastReadTime is null or bean.lastReadTime < :" + CREATED + ')';
@@ -232,18 +233,14 @@ class DefaultCockpitMessages implements CockpitMessages {
 
 	private static final String SELECT_NAMES = "select bean.bizId, contact." + AppConstants.NAME_ATTRIBUTE_NAME + FROM + USERS +
 												WHERE_CUSTOMER + " and bean.bizId in (:" + IDS + ')';
-	// the directory (plan "The user directory and mentions"): eligible recipients, the role tested in the query so
+	// the directory: eligible recipients, the role tested in the query so
 	// that the limit counts only people who qualify
 	private static final String SELECT_DIRECTORY = "select bean.bizId, contact." + AppConstants.NAME_ATTRIBUTE_NAME + FROM + USERS +
 													WHERE_CUSTOMER + " and (bean.inactive is null or bean.inactive = false)" +
 													" and bean.bizId <> :" + USER_ID +
 													" and (lower(contact." + AppConstants.NAME_ATTRIBUTE_NAME + LIKE_Q + DefaultMessageStore.ESCAPE_CLAUSE +
 													" or lower(bean." + AppConstants.USER_NAME_ATTRIBUTE_NAME + LIKE_Q + DefaultMessageStore.ESCAPE_CLAUSE + ')' +
-													" and (exists (select r.bizId from " + ADMIN + AppConstants.USER_ROLE_DOCUMENT_NAME +
-													"} as r where r.parent.bizId = bean.bizId and r." + AppConstants.ROLE_NAME_ATTRIBUTE_NAME + " in (:" + ROLES + "))" +
-													" or exists (select gr.bizId from " + ADMIN + AppConstants.USER_DOCUMENT_NAME + "} as u inner join u." +
-													AppConstants.GROUPS_ATTRIBUTE_NAME + " as g inner join g." + AppConstants.ROLES_ATTRIBUTE_NAME +
-													" as gr where u.bizId = bean.bizId and gr." + AppConstants.ROLE_NAME_ATTRIBUTE_NAME + " in (:" + ROLES + ")))";
+													" and " + CockpitEligibility.holdsACockpitRole("bean");
 	private static final String AND_NOT_PUBLIC_USER = " and bean." + AppConstants.USER_NAME_ATTRIBUTE_NAME + " <> :" + PUBLIC_USER_NAME;
 	private static final String AND_DATA_GROUP = " and bean.dataGroup.bizId = :" + DATA_GROUP_ID;
 	private static final String BY_NAME = " order by contact." + AppConstants.NAME_ATTRIBUTE_NAME + ", bean.bizId";
@@ -313,7 +310,7 @@ class DefaultCockpitMessages implements CockpitMessages {
 																@Nullable Timestamp before,
 																@Nullable String beforeId,
 																int limit) {
-		checkPage(before, beforeId, limit);
+		DefaultMessageStore.checkPage(before, beforeId, limit, MessageLimits.MAX_PAGE_SIZE);
 		String search = Util.processStringValue(q);
 		Persistence p = CORE.getPersistence();
 		// one more than the page tells whether there are more
@@ -468,7 +465,7 @@ class DefaultCockpitMessages implements CockpitMessages {
 			result.put(THREAD, null);
 		}
 		else {
-			noteRecord(p, thread, false, shorten(target.getBizKey(), ABOUT_BIZ_KEY_LENGTH));
+			noteRecord(p, thread, false, DefaultCockpit.shorten(target.getBizKey(), ABOUT_BIZ_KEY_LENGTH));
 			result.put(THREAD, threadJson(p, user, new Access(thread, membership(p, user, thread.getBizId()), target)));
 		}
 		return CockpitResult.answered(result);
@@ -507,7 +504,7 @@ class DefaultCockpitMessages implements CockpitMessages {
 																@Nullable Timestamp before,
 																@Nullable String beforeId,
 																int limit) {
-		checkPage(before, beforeId, limit);
+		DefaultMessageStore.checkPage(before, beforeId, limit, MessageLimits.MAX_PAGE_SIZE);
 		Persistence p = CORE.getPersistence();
 		// access first: neither store is read for a thread the user cannot reach
 		Access access = access(p, user, threadId);
@@ -523,7 +520,7 @@ class DefaultCockpitMessages implements CockpitMessages {
 		Map<String, Object> result = new LinkedHashMap<>(4);
 		result.put(ITEMS, messageJsons(p, user, rows));
 		result.put(MORE, Boolean.valueOf(more));
-		result.put("readUpTo", (membership == null) ? null : iso(membership.lastReadTime()));
+		result.put("readUpTo", (membership == null) ? null : CockpitResult.iso(membership.lastReadTime()));
 		return CockpitResult.answered(result);
 	}
 
@@ -552,7 +549,7 @@ class DefaultCockpitMessages implements CockpitMessages {
 	 *
 	 * <p>Side effects: inserts the message (and, for a first post about a record, its thread), makes the author and
 	 * each mentioned person a member of a record thread, raises every other member's unread counter, sets the thread's
-	 * last message time and the author's last read time, and inserts the notifications of plan decision 30: for a
+	 * last message time and the author's last read time, and inserts the notifications: for a
 	 * direct thread the other member, otherwise each mentioned member and each member who asked for every message,
 	 * never the author nor a member who muted the thread, and only an eligible recipient.
 	 *
@@ -575,7 +572,14 @@ class DefaultCockpitMessages implements CockpitMessages {
 			return badText;
 		}
 		Persistence p = CORE.getPersistence();
-		Access access = (threadId == null) ? recordAccess(p, user, Objects.requireNonNull(about), true) : access(p, user, threadId);
+		// one of the two is given, as checked above
+		Access access = null;
+		if (threadId != null) {
+			access = access(p, user, threadId);
+		}
+		else if (about != null) {
+			access = recordAccess(p, user, about, true);
+		}
 		if (access == null) {
 			return noSuchThread();
 		}
@@ -605,9 +609,7 @@ class DefaultCockpitMessages implements CockpitMessages {
 		if (badText != null) {
 			return badText;
 		}
-		Message message = Objects.requireNonNull(bean(p.newBizQL(SELECT_MESSAGE)
-													.putParameter(CUSTOMER, customerName(user))
-													.putParameter(BIZ_ID, messageId)));
+		Message message = storedMessage(p, user, messageId);
 		message.setText(text);
 		message.setEditedTime(new Timestamp());
 		message = save(message);
@@ -647,18 +649,15 @@ class DefaultCockpitMessages implements CockpitMessages {
 		}
 		if (isInWindow(row)) {
 			// never exported, so it never reaches the archive
-			Message message = bean(p.newBizQL(SELECT_MESSAGE)
-								.putParameter(CUSTOMER, customerName(user))
-								.putParameter(BIZ_ID, messageId));
-			delete(Objects.requireNonNull(message));
+			delete(storedMessage(p, user, messageId));
 		}
 		else {
-			// plan decision 8: hidden from every member's read of either store, the content kept for auditors
+			// hidden from every member's read of either store, the content kept for auditors
 			MessageDeletion deletion = MessageDeletion.newInstance(user);
 			deletion.setMessageId(messageId);
 			deletion.setThreadId(row.threadId());
 			deletion.setDeletedByUserId(user.getId());
-			deletion.setDeletedByName(shorten(nameOf(user), NAME_LENGTH));
+			deletion.setDeletedByName(DefaultCockpit.shorten(nameOf(user), NAME_LENGTH));
 			deletion.setDeletedTime(new Timestamp());
 			try {
 				p.evictCached(save(deletion));
@@ -775,8 +774,8 @@ class DefaultCockpitMessages implements CockpitMessages {
 	/**
 	 * {@inheritDoc}
 	 *
-	 * <p>Cost: the eligibility check of each person added; an insert per member added and a delete per member removed,
-	 * with their notifications of the channel.
+	 * <p>Cost: the eligibility check of each person added who is not a member yet; an insert per member added and a
+	 * delete per member removed, with their notifications of the channel.
 	 */
 	@Override
 	public @Nonnull CockpitResult<Map<String, Object>> changeMembers(@Nonnull User user,
@@ -788,16 +787,18 @@ class DefaultCockpitMessages implements CockpitMessages {
 		if (refusal != null) {
 			return refusal;
 		}
+		List<String> before = memberIds(p, user, threadId);
+		Set<String> current = new HashSet<>(before);
+		// only the people added are judged: a member who has since become ineligible does not block the change
 		CockpitEligibility eligibility = new CockpitEligibility(customerName(user));
 		for (String userId : add) {
-			if (eligibility.recipientChosenBy(user, userId) == null) {
+			if ((! current.contains(userId)) && (eligibility.recipientChosenBy(user, userId) == null)) {
 				return refused(400, CANNOT_ADD);
 			}
 		}
 		if (remove.contains(user.getId())) {
 			return refused(409, OWNER_CANNOT_LEAVE);
 		}
-		List<String> before = memberIds(p, user, threadId);
 		Set<String> after = new LinkedHashSet<>(before);
 		after.addAll(add);
 		after.removeAll(remove);
@@ -805,7 +806,6 @@ class DefaultCockpitMessages implements CockpitMessages {
 			return refused(409, CHANNEL_FULL, String.valueOf(MessageLimits.MAX_CHANNEL_MEMBERS));
 		}
 		Timestamp justBefore = justBefore(new Timestamp());
-		Set<String> current = new HashSet<>(before);
 		for (String userId : new LinkedHashSet<>(add)) {
 			if (! current.contains(userId)) {
 				addMember(p, user, threadId, userId, justBefore);
@@ -924,7 +924,7 @@ class DefaultCockpitMessages implements CockpitMessages {
 	}
 
 	/**
-	 * Posts one message, in the steps of plan_c2's "Posting", for {@link #post}.
+	 * Posts one message, for {@link #post}.
 	 *
 	 * <p>Not thread-safe: one instance is one request's post.
 	 */
@@ -969,7 +969,7 @@ class DefaultCockpitMessages implements CockpitMessages {
 			Message message = Message.newInstance(author);
 			message.setThreadId(threadId);
 			message.setAuthorUserId(author.getId());
-			message.setAuthorName(shorten(nameOf(author), NAME_LENGTH));
+			message.setAuthorName(DefaultCockpit.shorten(nameOf(author), NAME_LENGTH));
 			message.setText(text);
 			message.setMentionedUserIds(mentioned.isEmpty() ? null : String.join(String.valueOf(ID_SEPARATOR), mentioned));
 			message.setCreatedTime(created);
@@ -980,7 +980,7 @@ class DefaultCockpitMessages implements CockpitMessages {
 			thread.setLastMessageTime(created);
 			Map<String, Membership> members = members();
 			if (kind == Kind.record) {
-				// the author and each person mentioned become members (plan "Record threads"); a person mentioned has read
+				// the author and each person mentioned become members; a person mentioned has read
 				// up to just before the message, so it is unread for them
 				if (access.membership() == null) {
 					addMember(p, author, threadId, author.getId(), created);
@@ -1012,7 +1012,7 @@ class DefaultCockpitMessages implements CockpitMessages {
 		}
 
 		/**
-		 * Judges each person mentioned again, whatever the client sent (plan decision 48). Only the first
+		 * Judges each person mentioned again, whatever the client sent. Only the first
 		 * {@link MessageLimits#MAX_MENTIONS} distinct people are judged: the rest are dropped as {@code limit}, with no
 		 * name, and cost no lookup, so that a post's cost does not grow with the ids a client sends. The drops are logged
 		 * as one warning, which names no user.
@@ -1076,7 +1076,7 @@ class DefaultCockpitMessages implements CockpitMessages {
 					message.setAboutModuleName(target.getBizModule());
 					message.setAboutDocumentName(target.getBizDocument());
 					message.setAboutBizId(target.getBizId());
-					message.setAboutBizKey(shorten(target.getBizKey(), ABOUT_BIZ_KEY_LENGTH));
+					message.setAboutBizKey(DefaultCockpit.shorten(target.getBizKey(), ABOUT_BIZ_KEY_LENGTH));
 				}
 			}
 		}
@@ -1101,7 +1101,7 @@ class DefaultCockpitMessages implements CockpitMessages {
 		}
 
 		/**
-		 * Inserts the message's notifications (plan decision 30), one per person: for a direct thread the other member,
+		 * Inserts the message's notifications, one per person: for a direct thread the other member,
 		 * as {@code message}; otherwise each member mentioned, as {@code mention}, and each other member who asked for
 		 * every message, as {@code message}; never a member who muted the thread or can no longer read a record thread's
 		 * record, and only an eligible recipient, with the recipient's own {@code bizUserId} and {@code bizDataGroupId}.
@@ -1119,7 +1119,7 @@ class DefaultCockpitMessages implements CockpitMessages {
 												@Nonnull Map<String, Membership> members,
 												@Nonnull List<String> mentioned) {
 			Map<String, Notification.Kind> kinds = notificationKinds(members, mentioned);
-			String title = (thread.getKind() == Kind.direct) ? message.getAuthorName() : threadName(thread, null);
+			String title = (thread.getKind() == Kind.direct) ? message.getAuthorName() : threadName(author, thread, null);
 			String excerpt = DefaultCockpit.shorten(message.getText(), MessageLimits.EXCERPT_LENGTH);
 			List<String> result = new ArrayList<>(kinds.size());
 			for (Map.Entry<String, Notification.Kind> entry : kinds.entrySet()) {
@@ -1211,7 +1211,7 @@ class DefaultCockpitMessages implements CockpitMessages {
 			this.access = access;
 			this.eligibility = eligibility;
 			Kind kind = access.thread().getKind();
-			channelMembers = (kind == Kind.channel) ? new HashSet<>(memberIds(p, chooser, Objects.requireNonNull(access.thread().getBizId()))) : null;
+			channelMembers = (kind == Kind.channel) ? new HashSet<>(memberIds(p, chooser, access.thread().getBizId())) : null;
 		}
 
 		/**
@@ -1263,9 +1263,9 @@ class DefaultCockpitMessages implements CockpitMessages {
 			p.evictCached(existing);
 			return CockpitResult.answered(threadJson(p, user, new Access(existing, membership(p, user, existing.getBizId()), null)));
 		}
-		MessageThread thread = newThread(p, user, Kind.direct, t -> t.setDirectKey(directKey));
-		// newThread set the created time
-		Timestamp justBefore = justBefore(Objects.requireNonNull(thread.getCreatedTime()));
+		Timestamp now = new Timestamp();
+		MessageThread thread = newThread(p, user, Kind.direct, now, t -> t.setDirectKey(directKey));
+		Timestamp justBefore = justBefore(now);
 		addMember(p, user, thread.getBizId(), userId, justBefore);
 		addMember(p, user, thread.getBizId(), otherId, justBefore);
 		return CockpitResult.answered(threadJson(p, user, new Access(thread, new Membership(0, false, false, justBefore), null)),
@@ -1301,12 +1301,12 @@ class DefaultCockpitMessages implements CockpitMessages {
 				return refused(400, CANNOT_ADD);
 			}
 		}
-		MessageThread thread = newThread(p, user, Kind.channel, t -> {
+		Timestamp now = new Timestamp();
+		MessageThread thread = newThread(p, user, Kind.channel, now, t -> {
 			t.setTitle(trimmed);
 			t.setOwnerUserId(user.getId());
 		});
-		// newThread set the created time
-		Timestamp justBefore = justBefore(Objects.requireNonNull(thread.getCreatedTime()));
+		Timestamp justBefore = justBefore(now);
 		Set<String> members = new LinkedHashSet<>();
 		members.add(user.getId());
 		members.addAll(others);
@@ -1318,19 +1318,20 @@ class DefaultCockpitMessages implements CockpitMessages {
 	}
 
 	/**
-	 * Inserts a new thread, made now, and detaches it.
+	 * Inserts a new thread and detaches it.
 	 *
 	 * @param p	The persistence.
 	 * @param user	The signed-in user.
 	 * @param kind	The kind.
+	 * @param now	When it is made: its created and last message time.
 	 * @param fields	Sets the kind's own fields.
 	 * @return	The saved thread, detached from the session.
 	 */
 	private static @Nonnull MessageThread newThread(@Nonnull Persistence p,
 													@Nonnull User user,
 													@Nonnull Kind kind,
+													@Nonnull Timestamp now,
 													@Nonnull Consumer<MessageThread> fields) {
-		Timestamp now = new Timestamp();
 		MessageThread result = MessageThread.newInstance(user);
 		result.setKind(kind);
 		result.setAboutDeleted(Boolean.FALSE);
@@ -1366,7 +1367,7 @@ class DefaultCockpitMessages implements CockpitMessages {
 	/**
 	 * Finds what the user may do with a thread: a member may use any thread they are a member of (a record thread whose
 	 * record is gone included), and anyone who can read the record of a record thread may read it. A record thread's
-	 * record is retrieved and its state noted on the thread (decision 28).
+	 * record is retrieved and its state noted on the thread.
 	 *
 	 * @param p	The persistence, with elevated scopes.
 	 * @param user	The signed-in user.
@@ -1393,7 +1394,7 @@ class DefaultCockpitMessages implements CockpitMessages {
 			// also a member who can no longer read a target that still exists
 			return null;
 		}
-		noteRecord(p, thread, false, shorten(target.getBizKey(), ABOUT_BIZ_KEY_LENGTH));
+		noteRecord(p, thread, false, DefaultCockpit.shorten(target.getBizKey(), ABOUT_BIZ_KEY_LENGTH));
 		return new Access(thread, membership, target);
 	}
 
@@ -1421,15 +1422,15 @@ class DefaultCockpitMessages implements CockpitMessages {
 		}
 		if (thread == null) {
 			// made by the first post; a concurrent first post fails on the unique constraint
-			thread = newThread(p, user, Kind.record, t -> {
+			thread = newThread(p, user, Kind.record, new Timestamp(), t -> {
 				t.setAboutModuleName(target.getBizModule());
 				t.setAboutDocumentName(target.getBizDocument());
 				t.setAboutBizId(target.getBizId());
-				t.setAboutBizKey(shorten(target.getBizKey(), ABOUT_BIZ_KEY_LENGTH));
+				t.setAboutBizKey(DefaultCockpit.shorten(target.getBizKey(), ABOUT_BIZ_KEY_LENGTH));
 			});
 			return new Access(thread, null, target);
 		}
-		noteRecord(p, thread, false, shorten(target.getBizKey(), ABOUT_BIZ_KEY_LENGTH));
+		noteRecord(p, thread, false, DefaultCockpit.shorten(target.getBizKey(), ABOUT_BIZ_KEY_LENGTH));
 		return new Access(thread, membership(p, user, thread.getBizId()), target);
 	}
 
@@ -1662,7 +1663,7 @@ class DefaultCockpitMessages implements CockpitMessages {
 
 	/**
 	 * Tells whether a message is inside its edit window: less than {@link MessageLimits#EDIT_WINDOW_MINUTES} minutes
-	 * old, and not exported to the archive (plan "Editing and deleting").
+	 * old, and not exported to the archive.
 	 *
 	 * @param row	The message.
 	 * @return	{@code true} when it can still be edited, and a delete removes it.
@@ -1696,8 +1697,8 @@ class DefaultCockpitMessages implements CockpitMessages {
 														@Nonnull User user,
 														@Nonnull CockpitEligibility eligibility,
 														@Nonnull String search) {
-		Set<String> roles = ((CustomerImpl) user.getCustomer()).getCockpitRoles();
-		if (roles.isEmpty()) {
+		CustomerImpl customer = (CustomerImpl) user.getCustomer();
+		if (customer.getCockpitRoles().isEmpty()) {
 			return new ArrayList<>(0);
 		}
 		String publicUserName = eligibility.getPublicUserName();
@@ -1711,7 +1712,7 @@ class DefaultCockpitMessages implements CockpitMessages {
 		}
 		BizQL query = forUser(p.newBizQL(bizQL.append(BY_NAME).toString()), user)
 						.putParameter(Q, DefaultMessageStore.likeContaining(search))
-						.putParameter(ROLES, new TreeSet<>(roles));
+						.putParameter(CockpitEligibility.COCKPIT_ROLE_NAMES, CockpitEligibility.cockpitRoleNames(customer));
 		if (publicUserName != null) {
 			query.putParameter(PUBLIC_USER_NAME, publicUserName);
 		}
@@ -1759,13 +1760,22 @@ class DefaultCockpitMessages implements CockpitMessages {
 			for (Object[] row : tuples(p.newBizQL(COUNT_MEMBERS).putParameter(CUSTOMER, customerName(user)).putParameter(IDS, threadIds))) {
 				counts.put((String) row[0], Long.valueOf(((Number) row[1]).longValue()));
 			}
-			Map<String, String> others = new HashMap<>(threadIds.size() * 4 / 3 + 1);
-			for (Object[] row : tuples(forUser(p.newBizQL(SELECT_OTHER_MEMBERS), user).putParameter(IDS, threadIds))) {
-				others.put((String) row[0], (String) row[1]);
+			// only a direct thread is named after the other person, so only their members are read
+			List<String> directIds = new ArrayList<>(threads.size());
+			for (MessageThread thread : threads) {
+				if (thread.getKind() == Kind.direct) {
+					directIds.add(thread.getBizId());
+				}
 			}
-			Map<String, String> names = names(p, user, others.values());
-			for (Map.Entry<String, String> other : others.entrySet()) {
-				otherNames.put(other.getKey(), names.get(other.getValue()));
+			if (! directIds.isEmpty()) {
+				Map<String, String> others = new HashMap<>(directIds.size() * 4 / 3 + 1);
+				for (Object[] row : tuples(forUser(p.newBizQL(SELECT_OTHER_MEMBERS), user).putParameter(IDS, directIds))) {
+					others.put((String) row[0], (String) row[1]);
+				}
+				Map<String, String> names = names(p, user, others.values());
+				for (Map.Entry<String, String> other : others.entrySet()) {
+					otherNames.put(other.getKey(), names.get(other.getValue()));
+				}
 			}
 		}
 
@@ -1797,14 +1807,14 @@ class DefaultCockpitMessages implements CockpitMessages {
 		Map<String, Object> result = new LinkedHashMap<>(16);
 		result.put(ID, thread.getBizId());
 		result.put("kind", (kind == null) ? null : kind.toCode());
-		result.put(NAME, threadName(thread, otherName));
+		result.put(NAME, threadName(user, thread, otherName));
 		result.put("members", Long.valueOf(members));
 		result.put("member", Boolean.valueOf(membership != null));
 		result.put(OWNER, Boolean.valueOf(user.getId().equals(thread.getOwnerUserId())));
 		result.put("unread", Integer.valueOf((membership == null) ? 0 : membership.unread()));
 		result.put("muted", Boolean.valueOf((membership != null) && membership.muted()));
 		result.put("notifyAll", Boolean.valueOf((membership != null) && membership.everyMessage()));
-		result.put("last", iso(thread.getLastMessageTime()));
+		result.put("last", CockpitResult.iso(thread.getLastMessageTime()));
 		Map<String, Object> about = null;
 		if (kind == Kind.record) {
 			about = new LinkedHashMap<>(8);
@@ -1820,15 +1830,19 @@ class DefaultCockpitMessages implements CockpitMessages {
 
 	/**
 	 * Returns a thread's name: a channel's title, the other person's name in a direct thread, or the record's bizKey.
+	 * A direct thread whose other person no longer exists is named after its kind, in the reading user's language
+	 * (not the thread persistence's user's, which is the job's for the digest), as the digest names a thread with no
+	 * name ({@code cockpit.messages.kind.direct}).
 	 *
+	 * @param user	The user who reads the name.
 	 * @param thread	The thread.
-	 * @param otherName	The other person's name, for a direct thread, or {@code null}.
+	 * @param otherName	The other person's name, for a direct thread, or {@code null} when they are not found.
 	 * @return	The name, or {@code null} when it is not known.
 	 */
-	private static @Nullable String threadName(@Nonnull MessageThread thread, @Nullable String otherName) {
+	private static @Nullable String threadName(@Nonnull User user, @Nonnull MessageThread thread, @Nullable String otherName) {
 		Kind kind = thread.getKind();
 		if (kind == Kind.direct) {
-			return otherName;
+			return (otherName == null) ? Util.nullSafeI18n(DIRECT_THREAD_NAME, user.getLocale()) : otherName;
 		}
 		return (kind == Kind.record) ? thread.getAboutBizKey() : thread.getTitle();
 	}
@@ -1904,10 +1918,10 @@ class DefaultCockpitMessages implements CockpitMessages {
 		result.put("text", isDeleted ? null : row.text());
 		result.put("mentions", mentions);
 		result.put(ABOUT, about);
-		result.put(CREATED, iso(row.createdTime()));
-		result.put("edited", iso(row.editedTime()));
+		result.put(CREATED, CockpitResult.iso(row.createdTime()));
+		result.put("edited", CockpitResult.iso(row.editedTime()));
 		result.put(DELETED, Boolean.valueOf(isDeleted));
-		result.put("editableUntil", editable ? iso(new Timestamp(until)) : null);
+		result.put("editableUntil", editable ? CockpitResult.iso(new Timestamp(until)) : null);
 		return result;
 	}
 
@@ -1973,11 +1987,24 @@ class DefaultCockpitMessages implements CockpitMessages {
 							.putParameter(BIZ_ID, user.getId(), false)
 							.putParameter(CUSTOMER, customerName(user), false)
 							.scalarResult(Object.class);
-		// null is on (plan decision 17); a database without a boolean type answers a number
+		// null is on; a database without a boolean type answers a number
 		boolean off = Boolean.FALSE.equals(digest) || ((digest instanceof Number number) && (number.intValue() == 0));
 		Map<String, Object> result = new LinkedHashMap<>(2);
 		result.put("digest", Boolean.valueOf(! off));
 		return result;
+	}
+
+	/**
+	 * Reads a message that the caller found in the database, as a bean to change.
+	 *
+	 * @param p	The persistence, with elevated scopes.
+	 * @param user	The signed-in user.
+	 * @param messageId	The message's id.
+	 * @return	The message.
+	 */
+	@SuppressWarnings("null") // the caller found the row in the database, in this transaction
+	private static @Nonnull Message storedMessage(@Nonnull Persistence p, @Nonnull User user, @Nonnull String messageId) {
+		return bean(p.newBizQL(SELECT_MESSAGE).putParameter(CUSTOMER, customerName(user)).putParameter(BIZ_ID, messageId));
 	}
 
 	/**
@@ -1986,14 +2013,15 @@ class DefaultCockpitMessages implements CockpitMessages {
 	 * @param user	The signed-in user.
 	 * @return	The table's name.
 	 */
+	@SuppressWarnings("null") // admin.User is persistent, with a table, in every customer
 	private static @Nonnull String userTable(@Nonnull User user) {
 		Customer customer = user.getCustomer();
 		Document document = customer.getModule(AppConstants.ADMIN_MODULE_NAME).getDocument(customer, AppConstants.USER_DOCUMENT_NAME);
-		return Objects.requireNonNull(Objects.requireNonNull(document.getPersistent()).getPersistentIdentifier());
+		return document.getPersistent().getPersistentIdentifier();
 	}
 
 	/**
-	 * Checks a message's text (plan "Posting", step 2).
+	 * Checks a message's text.
 	 *
 	 * @param text	The text as typed.
 	 * @return	The refusal, or {@code null} when the text can be posted.
@@ -2009,24 +2037,6 @@ class DefaultCockpitMessages implements CockpitMessages {
 			return refused(400, BAD_REQUEST);
 		}
 		return null;
-	}
-
-	/**
-	 * Checks the arguments of a page.
-	 *
-	 * @param before	The time of the last item shown, or {@code null}.
-	 * @param beforeId	The id of the last item shown, or {@code null}.
-	 * @param limit	The page's size.
-	 * @throws IllegalArgumentException	when only one of {@code before} and {@code beforeId} is given, or {@code limit}
-	 * 			is not 1 to {@link MessageLimits#MAX_PAGE_SIZE}.
-	 */
-	private static void checkPage(@Nullable Timestamp before, @Nullable String beforeId, int limit) {
-		if ((before == null) != (beforeId == null)) {
-			throw new IllegalArgumentException("A page continues from both the time and the id of the last one shown");
-		}
-		if ((limit < 1) || (limit > MessageLimits.MAX_PAGE_SIZE)) {
-			throw new IllegalArgumentException("A page holds 1 to " + MessageLimits.MAX_PAGE_SIZE + " items, not " + limit);
-		}
 	}
 
 	/**
@@ -2088,7 +2098,7 @@ class DefaultCockpitMessages implements CockpitMessages {
 	 *
 	 * @param status	The status, 400 to 499.
 	 * @param key	The text's {@code cockpit.server.*} i18n key.
-	 * @param numbers	The text's arguments, numbers only (plan decision 57).
+	 * @param numbers	The text's arguments, numbers only.
 	 * @return	The refusal.
 	 */
 	private static @Nonnull CockpitResult<Map<String, Object>> refused(int status, @Nonnull String key, @Nonnull String... numbers) {
@@ -2266,17 +2276,6 @@ class DefaultCockpitMessages implements CockpitMessages {
 	}
 
 	/**
-	 * Shortens text to a length, as {@link DefaultCockpit#shorten(String, int)} does.
-	 *
-	 * @param value	The text, or {@code null}.
-	 * @param maxLength	The most characters to keep.
-	 * @return	The text, shortened to fit; {@code null} for {@code null}.
-	 */
-	private static @Nullable String shorten(@Nullable String value, int maxLength) {
-		return DefaultCockpit.shorten(value, maxLength);
-	}
-
-	/**
 	 * Returns a time a query gave as a timestamp.
 	 *
 	 * @param value	The value, a date or {@code null}.
@@ -2287,15 +2286,5 @@ class DefaultCockpitMessages implements CockpitMessages {
 			return timestamp;
 		}
 		return (value instanceof java.util.Date date) ? new Timestamp(date) : null;
-	}
-
-	/**
-	 * Formats a time as ISO 8601 in UTC, as {@link java.time.Instant#toString()} does.
-	 *
-	 * @param time	The time.
-	 * @return	The formatted time, or {@code null} for {@code null}.
-	 */
-	private static @Nullable String iso(@Nullable Timestamp time) {
-		return (time == null) ? null : time.toInstant().toString();
 	}
 }

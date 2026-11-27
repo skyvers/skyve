@@ -169,7 +169,8 @@
 //		"unreadNotificationRetentionDays": 365,
 //		// Minutes between two runs of a customer's email digest of unread messages. At least 1. Defaults to 15.
 //		"digestIntervalMinutes": 15,
-//		// Minutes a message or mention stays unread before a digest includes it. At least 0. Defaults to 30.
+//		// Minutes a message or mention stays unread before a digest includes it. At least 15, the minutes
+//		// a message can be edited. Defaults to 30.
 //		"digestDelayMinutes": 30,
 //		// false leaves the messages' text and authors out of the digest, which then lists only the
 //		// conversations and their counts. Defaults to true.

@@ -224,11 +224,11 @@ class MessageChannelListModelH2Test extends AbstractH2TestTruncate {
 	/**
 	 * Makes a member of a thread; a {@code null} user stands for one whose user no longer exists.
 	 */
-	private static void member(MessageThread thread, UserExtension user) {
+	private static MessageThreadMember member(MessageThread thread, UserExtension user) {
 		MessageThreadMember result = new DataBuilder().fixture(FixtureType.crud).build(AdminDocument.MESSAGE_THREAD_MEMBER);
 		result.setThreadId(thread.getBizId());
 		result.setUserId((user == null) ? UUID.randomUUID().toString() : user.getBizId());
-		CORE.getPersistence().save(result);
+		return CORE.getPersistence().save(result);
 	}
 
 	private static UserExtension user(String contactName) {

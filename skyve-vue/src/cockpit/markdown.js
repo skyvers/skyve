@@ -1,5 +1,5 @@
 /**
- * The small markdown subset of a message (plan decision 27): emphasis (*one* or _one_), strong emphasis (**two** or
+ * The small markdown subset of a message: emphasis (*one* or _one_), strong emphasis (**two** or
  * __two__), code (`backticks`), lists (lines starting "- ", "* ", "+ " or "1. ") and links ([text](destination) and bare
  * http: or https: addresses). The server stores what was typed; this reads it into a tree of nodes, and MessageText
  * renders the tree as Vue nodes, so every character typed ends up in a text node and nothing is ever parsed as HTML.

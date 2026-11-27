@@ -164,7 +164,7 @@ export const refreshActivity = refresh(activityQueue, async () => {
 /**
  * Fetches the page of notifications after those shown. before and beforeId are the created time and id of the last
  * one shown; the server answers those after it in its order (created, then id, both descending), so notifications
- * that share a time are neither skipped nor repeated (plan decision 63).
+ * that share a time are neither skipped nor repeated.
  */
 export function loadMore() {
 	if (activity.loadingMore) {
@@ -199,7 +199,7 @@ export async function markRead(notification) {
 
 /**
  * The notification kinds that "Mark all read" leaves: a message or a mention is read by reading its thread, and counts
- * in messages, not activity (plan_c2 Open questions 10, option a).
+ * in messages, not activity, so that they are counted once.
  */
 const MESSAGE_KINDS = new Set(['message', 'mention']);
 
@@ -248,7 +248,7 @@ async function refetchReminders() {
 }
 
 /**
- * "Remind me again" from a fired reminder's notification (plan decision 54): the server makes a new reminder from it,
+ * "Remind me again" from a fired reminder's notification: the server makes a new reminder from it,
  * due at due (an ISO timestamp), marks the notification read and answers the new reminder. A user action under the
  * rule at state.error.
  * On success it changes, here: the notification given (its read time is set, or kept if it was read already), the

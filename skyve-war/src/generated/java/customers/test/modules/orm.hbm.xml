@@ -26,7 +26,7 @@
 			<key column="owner_id" foreign-key="FK_TEST_Reachability_persistentAggregatedCollection_owner_id" />
 			<many-to-many entity-name="testtestAllAttributesPersistent" foreign-key="FK_TEST_Reachability_persistentAggregatedCollection_element_id" column="element_id" />
 		</bag>
-		<many-to-one name="persistentComposedAssociation" entity-name="testtestAllAttributesPersistent" column="persistentComposedAssociation_id" unique="true" cascade="persist,save-update,refresh,delete-orphan,merge" unique-key="UK_persistentComposedAssociation" foreign-key="FK_TEST_Reachability_persistentComposedAssociation"/>
+		<many-to-one name="persistentComposedAssociation" entity-name="testtestAllAttributesPersistent" column="persistentComposedAssociation_id" unique="true" cascade="persist,save-update,refresh,delete-orphan,merge" unique-key="UK_TEST_Reachability_persistentComposedAssociation" foreign-key="FK_TEST_Reachability_persistentComposedAssociation"/>
 		<bag name="persistentComposedCollection" table="TEST_Reachability_persistentComposedCollection" cascade="all-delete-orphan">
 			<key column="owner_id" foreign-key="FK_TEST_Reachability_persistentComposedCollection_owner_id" />
 			<many-to-many entity-name="testtestAllAttributesPersistent" foreign-key="FK_TEST_Reachability_persistentComposedCollection_element_id" column="element_id" />
@@ -47,7 +47,7 @@
 		<property name="bizDataGroupId" length="36" />
 		<property name="bizUserId" length="36" not-null="true" />
 		<many-to-one name="aggregatedAssociation" entity-name="testtestAllAttributesPersistent" column="aggregatedAssociation_id" cascade="persist,save-update,refresh,merge" foreign-key="FK_TEST_AllAttributesPersistent_aggregatedAssociation"/>
-		<many-to-one name="composedAssociation" entity-name="testtestAllAttributesPersistent" column="composedAssociation_id" unique="true" cascade="persist,save-update,refresh,delete-orphan,merge" unique-key="UK_composedAssociation" foreign-key="FK_TEST_AllAttributesPersistent_composedAssociation"/>
+		<many-to-one name="composedAssociation" entity-name="testtestAllAttributesPersistent" column="composedAssociation_id" unique="true" cascade="persist,save-update,refresh,delete-orphan,merge" unique-key="UK_TEST_AllAttributesPersistent_composedAssociation" foreign-key="FK_TEST_AllAttributesPersistent_composedAssociation"/>
 		<component name="embeddedAssociation">
 			<parent name="parent" />
 			<property name="booleanFlag" column="embedded_booleanFlag" />

@@ -1,5 +1,5 @@
 /*
-	The cockpit's own stylesheet (decisions 43 and 44).
+	The cockpit's own stylesheet.
 
 	Every rule is scoped to the panel's root, .skyve-cockpit, or to the badge the cockpit puts in the host's button,
 	.skyve-cockpit-badge, and every class is prefixed skyve-cockpit-, so nothing here touches SmartClient or PrimeFaces.

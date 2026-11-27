@@ -1,6 +1,6 @@
 <script setup>
 /**
- * The Messages tab (plan decision 50): one column, the thread list and an open thread (ThreadView) taking turns.
+ * The Messages tab: one column, the thread list and an open thread (ThreadView) taking turns.
  * The list: "This record" pinned first while an edit view with a bizId is open (its thread, or "Start a discussion"),
  * fetched as the tab opens and whenever the open record changes; then every thread, most recent message first, unread
  * ones bold with their count, an icon for direct, channel or record, a deleted record's thread said to be one; a

@@ -7,30 +7,30 @@ package org.skyve.impl.cockpit;
  * <p>Public, because skyve-war's message converter and list models use them as the cockpit's own code does.
  */
 public final class MessageLimits {
-	/** How many minutes after it was posted the author can still edit or delete a message (plan decision 6). */
+	/** How many minutes after it was posted the author can still edit or delete a message. */
 	public static final int EDIT_WINDOW_MINUTES = 15;
 
 	/** {@link #EDIT_WINDOW_MINUTES} in milliseconds. */
 	public static final long EDIT_WINDOW_MILLIS = EDIT_WINDOW_MINUTES * 60_000L;
 
 	/**
-	 * How many milliseconds after it was posted a message may be exported to the archive, 20 minutes (plan decision
-	 * 51): longer than {@link #EDIT_WINDOW_MINUTES}, so a message is exported only once it can no longer change.
+	 * How many milliseconds after it was posted a message may be exported to the archive, 20 minutes:
+	 * longer than {@link #EDIT_WINDOW_MINUTES}, so a message is exported only once it can no longer change.
 	 */
 	public static final long EXPORT_DELAY_MILLIS = 20 * 60_000L;
 
-	/** The most characters a message's text can have (plan decision 27). */
+	/** The most characters a message's text can have. */
 	public static final int MAX_TEXT_LENGTH = 8_000;
 
-	/** The most distinct people one message can mention; the server drops the rest (plan decision 48). */
+	/** The most distinct people one message can mention; the server drops the rest. */
 	public static final int MAX_MENTIONS = 20;
 
-	/** The most people the user directory answers for one search, for the mention list (plan decision 48). */
+	/** The most people the user directory answers for one search, for the mention list. */
 	public static final int MENTION_LIST_SIZE = 8;
 
 	/**
 	 * The most characters of a message's text that a notification and the email digest quote, the ellipsis
-	 * included (plan decision 49).
+	 * included.
 	 */
 	public static final int EXCERPT_LENGTH = 300;
 
