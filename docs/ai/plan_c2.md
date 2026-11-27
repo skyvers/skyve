@@ -1234,7 +1234,10 @@ Numbering continues from C1 (S1 to S7). S10 is in two parts, S10a and S10. Branc
     merged: the role's `modelAggregateAccess` is validated by loading the model class).
 15. **The SAIL suite** (S14). [AI validation plan](#ai-validation-plan).
 16. **Notes** (S14). The C2 entry in `docs/skyve-12-changes.md`: archive configuration for `admin.Message`; export for
-    every customer; overriding `admin.User`; the digest's text in `MailLog` when `smtp.logBodyExcerpt` is on; and
+    every customer (whoever runs the job, a hand-run `ArchiveJob` exports every customer and its `admin.Job` row
+    shows the installation's counts; customers run in a fixed order under one time limit, so one large backlog can
+    hold back the rest until it is cleared; a configured document a customer lacks is skipped there with a warning);
+    overriding `admin.User`; the digest's text in `MailLog` when `smtp.logBodyExcerpt` is on; and
     message notifications no longer counted in `activity`. No bundle work: each stream did its own.
 17. **Gate** (orchestrator). Rebuild both `skyve-min.js` bundles and skyve-vue's output once for the phase (not
     `WEB_RESOURCE_FILE_VERSION`); run the whole AI validation plan and the acceptance checklist.
