@@ -70,7 +70,7 @@ public class MessageDocumentConverter implements DocumentConverter {
 
 	/**
 	 * Exports only messages created more than {@link MessageLimits#EXPORT_DELAY_MILLIS} before the batch started
-	 * (plan decision 51): longer than the edit window, so a message is exported once it can no longer change, and a
+	 *: longer than the edit window, so a message is exported once it can no longer change, and a
 	 * message deleted inside its window never reaches the archive.
 	 *
 	 * @param filter	The filter of the batch's query.

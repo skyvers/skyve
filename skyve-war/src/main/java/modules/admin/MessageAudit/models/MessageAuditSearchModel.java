@@ -14,7 +14,7 @@ import modules.admin.domain.MessageAudit;
 import modules.admin.domain.UserProxy;
 
 /**
- * The messages a message auditor's search finds (plan decision 29): by author, by member, by thread, by a range of
+ * The messages a message auditor's search finds: by author, by member, by thread, by a range of
  * creation times and by text, across the auditor's whole customer, over the database and the archive. Each fetch is
  * logged as a {@code search}; a search with no criterion reads and logs nothing.
  *

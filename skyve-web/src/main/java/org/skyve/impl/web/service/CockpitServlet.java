@@ -32,6 +32,7 @@ import org.skyve.impl.cockpit.CockpitMessages;
 import org.skyve.impl.cockpit.CockpitMessages.RecordReference;
 import org.skyve.impl.cockpit.CockpitResult;
 import org.skyve.impl.cockpit.CockpitStaticSingleton;
+import org.skyve.impl.cockpit.DefaultCockpit;
 import org.skyve.impl.cockpit.InternalCockpit;
 import org.skyve.impl.cockpit.MessageLimits;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
@@ -50,8 +51,6 @@ import org.slf4j.Logger;
 
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
-import jakarta.persistence.EntityManager;
-import jakarta.persistence.EntityTransaction;
 import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -147,8 +146,6 @@ public class CockpitServlet extends HttpServlet {
 	private static final String TOO_FAR_AHEAD = "cockpit.server.tooFarAhead";
 	private static final String NO_TEXT = "cockpit.server.noText";
 	private static final String CHANGED = "cockpit.server.changed";
-	private static final String NO_SUCH_THREAD = "cockpit.server.noSuchThread";
-	private static final String NO_SUCH_MESSAGE = "cockpit.server.noSuchMessage";
 
 	/**
 	 * An answer to a request.
@@ -286,7 +283,7 @@ public class CockpitServlet extends HttpServlet {
 				// a refused call changes nothing, even a reminder retrieved before the refusal
 				persistence.rollback();
 			}
-			else if (isRollbackOnly(persistence)) {
+			else if (DefaultCockpit.isRollbackOnly(persistence)) {
 				// Skyve's commit would roll it back and return as if it had committed: answer the failure, push nothing
 				result = unexpected(new IllegalStateException("The cockpit request's transaction is rollback-only"));
 			}
@@ -322,21 +319,6 @@ public class CockpitServlet extends HttpServlet {
 			}
 		}
 		return result;
-	}
-
-	/**
-	 * Tells whether the request's transaction can only roll back, as after a failure that something caught.
-	 *
-	 * @param persistence	The thread's persistence.
-	 * @return	{@code true} when its transaction is active and rollback-only.
-	 */
-	// the persistence owns its entity manager; getEntityManager() is annotated non-null, but Skyve's commit notes it
-	// can be null after a relogin, and checks, as this does
-	@SuppressWarnings({"resource", "null", "java:S2583"})
-	private static boolean isRollbackOnly(@Nonnull AbstractPersistence persistence) {
-		EntityManager em = persistence.getEntityManager();
-		EntityTransaction transaction = (em == null) ? null : em.getTransaction();
-		return (transaction != null) && transaction.isActive() && transaction.getRollbackOnly();
 	}
 
 	/**
@@ -564,7 +546,7 @@ public class CockpitServlet extends HttpServlet {
 														@Nonnull String messageId,
 														@Nonnull String call) {
 		if (! isId(messageId)) {
-			return Answer.error(HttpServletResponse.SC_NOT_FOUND, Util.nullSafeI18n(NO_SUCH_MESSAGE));
+			return Answer.error(HttpServletResponse.SC_NOT_FOUND, Util.nullSafeI18n(CockpitMessages.NO_SUCH_MESSAGE));
 		}
 		if ("edit".equals(call)) {
 			return Answer.of(messages.edit(user, messageId, text(value(parse(body), TEXT))));
@@ -811,7 +793,8 @@ public class CockpitServlet extends HttpServlet {
 		if (page == null) {
 			return Answer.error(HttpServletResponse.SC_BAD_REQUEST, Util.nullSafeI18n(BAD_PAGE));
 		}
-		return Answer.of(messages.threads(user, Util.processStringValue(request.getParameter("q")), page.before(), page.beforeId(), page.limit()));
+		// the service takes the text as typed: blank is no search
+		return Answer.of(messages.threads(user, request.getParameter("q"), page.before(), page.beforeId(), page.limit()));
 	}
 
 	/**
@@ -931,7 +914,7 @@ public class CockpitServlet extends HttpServlet {
 	 * @return	404 {@code noSuchThread}.
 	 */
 	private static @Nonnull Answer noSuchThread() {
-		return Answer.error(HttpServletResponse.SC_NOT_FOUND, Util.nullSafeI18n(NO_SUCH_THREAD));
+		return Answer.error(HttpServletResponse.SC_NOT_FOUND, Util.nullSafeI18n(CockpitMessages.NO_SUCH_THREAD));
 	}
 
 	/**
@@ -956,7 +939,7 @@ public class CockpitServlet extends HttpServlet {
 	 * Answers {@code POST reminders}: creates a reminder, or updates the user's reminder with the {@code id} given,
 	 * from {@code {"id"?, "due", "text", "about": {"module", "document", "bizId", "bizKey"} | null}}. A reminder that
 	 * has fired has left the list and cannot be updated, so it answers 404 as an unknown one does; "Remind me again"
-	 * makes a new reminder from its notification (plan decision 64).
+	 * makes a new reminder from its notification.
 	 *
 	 * @param body	The request's body.
 	 * @param cockpit	The cockpit service.
@@ -1166,16 +1149,6 @@ public class CockpitServlet extends HttpServlet {
 	}
 
 	/**
-	 * Formats a time as ISO 8601 in UTC, as {@link Instant#toString()} does.
-	 *
-	 * @param time	The time.
-	 * @return	The formatted time, or {@code null} for {@code null}.
-	 */
-	private static @Nullable String iso(@Nullable Timestamp time) {
-		return (time == null) ? null : time.toInstant().toString();
-	}
-
-	/**
 	 * Builds the {@code counts} shape. The inbox comes in a later phase, so it is 0.
 	 *
 	 * @param activity	The number of unread notifications that are not about messages.
@@ -1229,8 +1202,8 @@ public class CockpitServlet extends HttpServlet {
 		result.put("text", notification.getText());
 		result.put("link", link);
 		result.put("from", from);
-		result.put("created", iso(notification.getCreatedTime()));
-		result.put("read", iso(notification.getReadTime()));
+		result.put("created", CockpitResult.iso(notification.getCreatedTime()));
+		result.put("read", CockpitResult.iso(notification.getReadTime()));
 		return result;
 	}
 
@@ -1254,10 +1227,10 @@ public class CockpitServlet extends HttpServlet {
 
 		Map<String, Object> result = new LinkedHashMap<>(8);
 		result.put("id", reminder.getBizId());
-		result.put("due", iso(reminder.getDueTime()));
+		result.put("due", CockpitResult.iso(reminder.getDueTime()));
 		result.put("text", reminder.getText());
 		result.put(ABOUT, about);
-		result.put("fired", iso(reminder.getFiredTime()));
+		result.put("fired", CockpitResult.iso(reminder.getFiredTime()));
 		return result;
 	}
 

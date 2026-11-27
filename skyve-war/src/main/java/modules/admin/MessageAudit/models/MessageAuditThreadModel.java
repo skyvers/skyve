@@ -11,7 +11,7 @@ import jakarta.annotation.Nullable;
 import modules.admin.domain.MessageAudit;
 
 /**
- * The messages of the thread a message auditor opens by its id (plan decision 29): any thread of the auditor's
+ * The messages of the thread a message auditor opens by its id: any thread of the auditor's
  * customer, over the database and the archive, deleted messages included with who deleted them and when. Each fetch is
  * logged as an {@code openThread}; with no thread id it reads and logs nothing.
  *

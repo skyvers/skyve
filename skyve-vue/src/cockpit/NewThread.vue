@@ -1,8 +1,8 @@
 <script setup>
 /**
  * The Messages tab's "New" form: a direct message (choose the person; the server answers the existing thread if there
- * is one) or a channel (a name of 1 to 100 characters and members from the directory; the creator owns it, plan
- * decision 47). On success the new thread is shown; on failure the form stays, with the message.
+ * is one) or a channel (a name of 1 to 100 characters and members from the directory; the creator owns it).
+ * On success the new thread is shown; on failure the form stays, with the message.
  */
 import { nextTick, onMounted, ref } from 'vue';
 import { t } from './state.js';

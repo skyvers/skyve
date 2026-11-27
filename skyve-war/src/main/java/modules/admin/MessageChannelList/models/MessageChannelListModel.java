@@ -2,14 +2,9 @@ package modules.admin.MessageChannelList.models;
 
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
-import java.util.SortedMap;
 import java.util.StringJoiner;
-import java.util.TreeMap;
-import java.util.UUID;
 
 import org.apache.commons.lang3.StringUtils;
 import org.skyve.CORE;
@@ -18,30 +13,23 @@ import org.skyve.domain.DynamicBean;
 import org.skyve.domain.PersistentBean;
 import org.skyve.domain.app.admin.MessageThread.Kind;
 import org.skyve.impl.cockpit.MessageLimits;
-import org.skyve.impl.metadata.module.query.MetaDataQueryProjectedColumnImpl;
 import org.skyve.metadata.SortDirection;
-import org.skyve.metadata.customer.Customer;
-import org.skyve.metadata.model.document.Document;
-import org.skyve.metadata.module.query.MetaDataQueryColumn;
 import org.skyve.metadata.user.DocumentPermissionScope;
-import org.skyve.metadata.view.model.list.Filter;
-import org.skyve.metadata.view.model.list.ListModel;
 import org.skyve.metadata.view.model.list.Page;
-import org.skyve.persistence.AutoClosingIterable;
 import org.skyve.persistence.DocumentQuery;
 import org.skyve.persistence.DocumentQuery.AggregateFunction;
 import org.skyve.persistence.Persistence;
 import org.skyve.util.Binder;
 
 import jakarta.annotation.Nonnull;
-import jakarta.annotation.Nullable;
+import modules.admin.MessageAudit.models.ReadOnlyListModel;
 import modules.admin.domain.AdminDocument;
 import modules.admin.domain.MessageChannelList;
 import modules.admin.domain.MessageThread;
 
 /**
- * The administrators' read-only list of the customer's cockpit channels (plan decisions 29 and 47): each channel's
- * title, owner, member count, members' names and when it was made, newest first. It shows no message: administrators
+ * The administrators' read-only list of the customer's cockpit channels: each channel's title, owner, member count,
+ * members' names and when it was made, newest first. It shows no message: administrators
  * list channels and their members but read no message, and nothing here adds a member.
  *
  * <p>The channels are read with customer-wide document permission scopes, because no role has privileges on the
@@ -57,7 +45,7 @@ import modules.admin.domain.MessageThread;
  *
  * <p>Not thread-safe: an instance serves one request.
  */
-public class MessageChannelListModel extends ListModel<MessageChannelList> {
+public class MessageChannelListModel extends ReadOnlyListModel<MessageChannelList> {
 	/** The most channels one fetch reads, however many rows the grid asks for. */
 	static final int MAX_PAGE_SIZE = MessageLimits.MAX_AUDIT_PAGE_SIZE;
 
@@ -70,8 +58,6 @@ public class MessageChannelListModel extends ListModel<MessageChannelList> {
 															MessageChannelList.memberNamesPropertyName,
 															MessageChannelList.createdTimePropertyName);
 
-	private static final String CUSTOMER = "customer";
-	private static final String THREAD_IDS = "threadIds";
 	/** The members of some threads, with their contact names where their users still exist, by name. */
 	private static final String SELECT_MEMBERS = "select m.threadId as threadId, m.userId as userId, c.name as name " +
 													"from {admin.MessageThreadMember} as m " +
@@ -82,34 +68,21 @@ public class MessageChannelListModel extends ListModel<MessageChannelList> {
 														"and m.threadId in (:" + THREAD_IDS + ") " +
 													"order by c.name, m.userId";
 
-	private Document drivingDocument;
-	private final List<MetaDataQueryColumn> columns = new ArrayList<>();
-	private final Set<String> projections = new LinkedHashSet<>();
+	/**
+	 * Creates the model, driven by {@code admin.MessageChannelList}.
+	 */
+	public MessageChannelListModel() {
+		super(AdminDocument.MESSAGE_CHANNEL_LIST);
+	}
 
 	/**
-	 * Resolves the driving document and sets up the columns and projections.
+	 * Returns the columns: title, owner, member count, members' names and when the channel was made.
 	 *
-	 * @param customer	The customer.
-	 * @param runtime	Whether this is at run time.
+	 * @return	The bindings.
 	 */
 	@Override
-	public void postConstruct(@Nonnull Customer customer, boolean runtime) {
-		drivingDocument = AdminDocument.MESSAGE_CHANNEL_LIST.toDocument(customer);
-
-		projections.add(Bean.DOCUMENT_ID);
-		projections.add(PersistentBean.LOCK_NAME);
-		projections.add(PersistentBean.TAGGED_NAME);
-		projections.add(PersistentBean.FLAG_COMMENT_NAME);
-		projections.add(Bean.BIZ_KEY);
-		for (String binding : BINDINGS) {
-			projections.add(binding);
-			MetaDataQueryProjectedColumnImpl column = new MetaDataQueryProjectedColumnImpl();
-			column.setBinding(binding);
-			column.setSortable(false);
-			column.setFilterable(false);
-			column.setEditable(false);
-			columns.add(column);
-		}
+	protected @Nonnull List<String> getBindings() {
+		return BINDINGS;
 	}
 
 	/**
@@ -120,67 +93,6 @@ public class MessageChannelListModel extends ListModel<MessageChannelList> {
 	@Override
 	public @Nonnull String getDescription() {
 		return "The customer's cockpit channels and their members.";
-	}
-
-	/**
-	 * Returns the driving document, {@code admin.MessageChannelList}.
-	 *
-	 * @return	The document.
-	 */
-	@Override
-	public @Nullable Document getDrivingDocument() {
-		return drivingDocument;
-	}
-
-	/**
-	 * Returns the columns: title, owner, member count, members' names and when the channel was made.
-	 *
-	 * @return	The columns.
-	 */
-	@Override
-	public @Nonnull List<MetaDataQueryColumn> getColumns() {
-		return columns;
-	}
-
-	/**
-	 * Returns the projections: the bean's identity and the columns' bindings.
-	 *
-	 * @return	The projections.
-	 */
-	@Override
-	public @Nonnull Set<String> getProjections() {
-		return projections;
-	}
-
-	/**
-	 * Returns no filter: the grid offers no filtering.
-	 *
-	 * @return	{@code null}.
-	 */
-	@Override
-	public @Nullable Filter getFilter() {
-		return null;
-	}
-
-	/**
-	 * Returns no filter: the grid offers no filtering.
-	 *
-	 * @return	{@code null}.
-	 */
-	@Override
-	public @Nullable Filter newFilter() {
-		return null;
-	}
-
-	/**
-	 * Ignores a parameter: the list takes none.
-	 *
-	 * @param name	The parameter's name.
-	 * @param value	Its value.
-	 */
-	@Override
-	public void putParameter(@Nonnull String name, @Nullable Object value) {
-		// the list takes no parameters
 	}
 
 	/**
@@ -221,45 +133,8 @@ public class MessageChannelListModel extends ListModel<MessageChannelList> {
 			return answer;
 		});
 
-		Map<String, Object> summary = new TreeMap<>();
-		summary.put(Bean.DOCUMENT_ID, UUID.randomUUID().toString());
-		result.setSummary(new DynamicBean(MessageChannelList.MODULE_NAME, MessageChannelList.DOCUMENT_NAME, summary));
+		summarise(result);
 		return result;
-	}
-
-	/**
-	 * Refuses: the list cannot be exported.
-	 *
-	 * @return	Never.
-	 * @throws UnsupportedOperationException	always.
-	 */
-	@Override
-	public @Nonnull AutoClosingIterable<Bean> iterate() {
-		throw new UnsupportedOperationException("The channel list cannot be exported");
-	}
-
-	/**
-	 * Refuses: channels cannot be changed here.
-	 *
-	 * @param bizId	The row's id.
-	 * @param properties	The values.
-	 * @return	Never.
-	 * @throws UnsupportedOperationException	always.
-	 */
-	@Override
-	public @Nullable Bean update(@Nonnull String bizId, @Nonnull SortedMap<String, Object> properties) {
-		throw new UnsupportedOperationException("Channels cannot be changed by an administrator");
-	}
-
-	/**
-	 * Refuses: channels cannot be removed here.
-	 *
-	 * @param bizId	The row's id.
-	 * @throws UnsupportedOperationException	always.
-	 */
-	@Override
-	public void remove(@Nonnull String bizId) {
-		throw new UnsupportedOperationException("Channels cannot be removed by an administrator");
 	}
 
 	/**

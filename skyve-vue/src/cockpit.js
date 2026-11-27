@@ -21,7 +21,7 @@
  *   restored on mount on a wide window only (a sheet over every page as it loads would hide it). Before mount() they
  *   set the state that the mounted panel shows, whatever order a replayed queue holds them in.
  *
- * A page whose address has t=<thread id> (the digest's links, plan decision 49) opens the panel on the Messages tab
+ * A page whose address has t=<thread id> (the digest's links) opens the panel on the Messages tab
  * with that thread when the panel is first mounted (only a user who may use the cockpit gets one), on a narrow window
  * too, and then takes t out of the address with history.replaceState, so a reload does not open it again. A thread
  * the user cannot have shows the thread list with the server's message.

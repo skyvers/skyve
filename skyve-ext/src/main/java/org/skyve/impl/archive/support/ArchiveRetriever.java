@@ -1,7 +1,6 @@
 package org.skyve.impl.archive.support;
 
 import static java.util.Collections.emptyList;
-import static org.apache.commons.lang3.StringUtils.toRootLowerCase;
 import static java.util.stream.Collectors.joining;
 import static org.skyve.impl.archive.support.ArchiveUtils.ARCHIVE_CHARSET;
 
@@ -83,8 +82,8 @@ public class ArchiveRetriever {
     /**
      * Restricts an archive search to the reading user's customer, in a multi-tenant installation
      * ({@link UtilImpl#CUSTOMER} not set), where every customer's archived beans share one index; each is
-     * indexed with its customer under {@link Bean#CUSTOMER_NAME}. A single-customer installation's
-     * searches are not changed.
+     * indexed with its customer under {@link IndexArchivesJob#CUSTOMER_FIELD}, which matches the customer's
+     * name exactly, case included. A single-customer installation's searches are not changed.
      *
      * @param query The search.
      * @return The search, restricted to the customer of the thread persistence's user when the installation
@@ -95,7 +94,7 @@ public class ArchiveRetriever {
             return query;
         }
 
-        Term customer = new Term(Bean.CUSTOMER_NAME, toRootLowerCase(CORE.getUser().getCustomerName()));
+        Term customer = new Term(IndexArchivesJob.CUSTOMER_FIELD, CORE.getUser().getCustomerName());
         return new BooleanQuery.Builder().add(query, Occur.MUST)
                                          .add(new TermQuery(customer), Occur.FILTER)
                                          .build();

@@ -96,6 +96,32 @@ class ConfigurationBizletH2Test extends AbstractH2Test {
 	}
 
 	/**
+	 * Saving a new configuration tells the repository its first public user's name, though a new bean has no original
+	 * values: it is new (its bizVersion is 0 when postSave runs). A repository that had kept "no public user" for the
+	 * customer then sees the public user at once.
+	 */
+	@Test
+	@SuppressWarnings({"static-method", "java:S1854"}) // save()'s result is always taken (learnings.md)
+	void savingANewConfigurationPrimesItsFirstPublicUserName() {
+		UserExtension publicUser = publicUser("public.first." + System.nanoTime());
+		ConfigurationExtension configuration = new DataBuilder().fixture(FixtureType.crud).build(AdminDocument.CONFIGURATION);
+		configuration.getStartup().setMapLayer(StartupBizlet.MAP_LAYER_GMAP);
+		configuration.getStartup().setMailPort(Integer.valueOf(25));
+		configuration.setPublicUser(publicUser);
+		ProvidedRepository original = ProvidedRepositoryFactory.getNullSafe();
+		ProvidedRepository watched = spy(original);
+		ProvidedRepositoryFactory.set(watched);
+		try {
+			configuration = CORE.getPersistence().save(configuration);
+		}
+		finally {
+			ProvidedRepositoryFactory.set(original);
+		}
+
+		verify(watched).primePublicUserName(CUSTOMER, publicUser.getUserName());
+	}
+
+	/**
 	 * Skyve's repository sees a saved change of public user at once, before the save commits, though it kept the name
 	 * it loaded before.
 	 */

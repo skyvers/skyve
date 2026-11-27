@@ -305,21 +305,21 @@ class MessageAuditH2Test extends AbstractH2TestTruncate {
 		return CORE.getPersistence().save(result);
 	}
 
-	private static void member(String threadId, String userId) {
+	private static MessageThreadMember member(String threadId, String userId) {
 		MessageThreadMember result = new DataBuilder().fixture(FixtureType.crud).build(AdminDocument.MESSAGE_THREAD_MEMBER);
 		result.setThreadId(threadId);
 		result.setUserId(userId);
-		CORE.getPersistence().save(result);
+		return CORE.getPersistence().save(result);
 	}
 
-	private static void deletion(String messageId, Timestamp deletedTime) {
+	private static MessageDeletion deletion(String messageId, Timestamp deletedTime) {
 		MessageDeletion result = new DataBuilder().fixture(FixtureType.crud).build(AdminDocument.MESSAGE_DELETION);
 		result.setMessageId(messageId);
 		result.setThreadId(id());
 		result.setDeletedByUserId(BOB);
 		result.setDeletedByName("Dee Leter");
 		result.setDeletedTime(deletedTime);
-		CORE.getPersistence().save(result);
+		return CORE.getPersistence().save(result);
 	}
 
 	private static int logCount() {

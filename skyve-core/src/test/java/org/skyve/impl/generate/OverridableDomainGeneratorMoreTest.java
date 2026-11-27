@@ -194,7 +194,7 @@ class OverridableDomainGeneratorMoreTest {
 	@Test
 	void generateDataStoreNameForFkIncludesTableNameInH2() throws Exception {
 		OverridableDomainGenerator gen = generator(DialectOptions.H2_NO_INDEXES);
-		// H2_NO_INDEXES: isDataStoreIndexNamesInGlobalNamespace = false; FK always includes table
+		// a foreign key's name always includes the table, whatever isDataStoreIndexNamesInGlobalNamespace says
 		Object fk = dataStoreType("FK");
 		Method m = declaredMethod("generateDataStoreName", dataStoreTypeClass(), String.class, String.class);
 		String result = (String) m.invoke(gen, fk, "MY_TABLE", "col_id");
@@ -202,13 +202,15 @@ class OverridableDomainGeneratorMoreTest {
 	}
 
 	@Test
-	void generateDataStoreNameForIdxExcludesTableNameInH2() throws Exception {
-		OverridableDomainGenerator gen = generator(DialectOptions.H2_NO_INDEXES);
-		// H2_NO_INDEXES: isDataStoreIndexNamesInGlobalNamespace = false; IDX does not include table
-		Object idx = dataStoreType("IDX");
-		Method m = declaredMethod("generateDataStoreName", dataStoreTypeClass(), String.class, String.class);
-		String result = (String) m.invoke(gen, idx, "MY_TABLE", "col");
-		assertEquals("IDX_col", result);
+	void generateDataStoreNameForIdxIncludesTableNameInH2() throws Exception {
+		// H2 keeps index names per schema, so two tables' indexes of one column name must not share a name
+		for (DialectOptions dialect : new DialectOptions[] {DialectOptions.H2, DialectOptions.H2_NO_INDEXES}) {
+			OverridableDomainGenerator gen = generator(dialect);
+			Object idx = dataStoreType("IDX");
+			Method m = declaredMethod("generateDataStoreName", dataStoreTypeClass(), String.class, String.class);
+			assertEquals("IDX_MY_TABLE_col", m.invoke(gen, idx, "MY_TABLE", "col"), dialect.name());
+			assertEquals("IDX_OTHER_TABLE_col", m.invoke(gen, idx, "OTHER_TABLE", "col"), dialect.name());
+		}
 	}
 
 	@Test

@@ -112,7 +112,7 @@ class CockpitDocumentsH2Test extends AbstractH2Test {
 		Map<String, String> expected = new TreeMap<>();
 		expected.put("kind", "required enumeration null none");
 		expected.put("title", "optional 100 null none");
-		expected.put("ownerUserId", "optional id null none");
+		expected.put("ownerUserId", "optional id database none");
 		expected.put("directKey", "optional 73 database none");
 		expected.put("aboutModuleName", "optional 128 null none");
 		expected.put("aboutDocumentName", "optional 128 null none");
@@ -131,7 +131,7 @@ class CockpitDocumentsH2Test extends AbstractH2Test {
 		assertFalse(member.isAudited());
 
 		Map<String, String> expected = new TreeMap<>();
-		expected.put("threadId", "required id null none");
+		expected.put("threadId", "required id database none");
 		expected.put("userId", "required id database none");
 		expected.put("lastReadTime", "optional timestamp null none");
 		expected.put("unreadCount", "required integer null none");
@@ -157,7 +157,7 @@ class CockpitDocumentsH2Test extends AbstractH2Test {
 		expected.put("aboutDocumentName", "optional 128 null none");
 		expected.put("aboutBizId", "optional id null none");
 		expected.put("aboutBizKey", "optional 1024 null personal");
-		expected.put("createdTime", "required timestamp null none");
+		expected.put("createdTime", "required timestamp database none");
 		expected.put("editedTime", "optional timestamp null none");
 		expected.put("archiveTimestamp", "optional timestamp null none");
 		expected.put("archiveFilename", "optional 500 null none");

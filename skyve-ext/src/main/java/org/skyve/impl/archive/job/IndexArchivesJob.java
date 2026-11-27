@@ -26,7 +26,6 @@ import org.apache.lucene.document.Field.Store;
 import org.apache.lucene.document.LongField;
 import org.apache.lucene.document.StoredField;
 import org.apache.lucene.document.StringField;
-import org.apache.lucene.document.TextField;
 import org.apache.lucene.index.DirectoryReader;
 import org.apache.lucene.index.IndexNotFoundException;
 import org.apache.lucene.index.IndexWriter;
@@ -76,6 +75,13 @@ public class IndexArchivesJob extends CancellableJob {
     public static String OFFSET_FIELD = "_offset";
     public static String LENGTH_FIELD = "_length";
     public static String DOC_TYPE_FIELD = "_doctype";
+    /**
+     * The field that holds each archived bean's customer exactly as its {@code bizCustomer} is spelled: not
+     * analysed, so not lower cased, and stored. Every archive read of a multi-tenant installation is
+     * restricted on it ({@link ArchiveRetriever#forTheReadersCustomer(org.apache.lucene.search.Query)}), so
+     * customers whose names differ only by case never read each other's rows, whatever a converter indexes.
+     */
+    public static final String CUSTOMER_FIELD = "_customer";
 
     // Fields used to record indexing progress of each file
     protected static String PROGRESS_FILENAME_FIELD = "_progress_filename";
@@ -312,11 +318,8 @@ public class IndexArchivesJob extends CancellableJob {
             // Convert the document and add to index
             Document doc = converter.convert(entryBean);
 
-            // Every customer's rows share the index, so each is indexed with its customer, as
-            // a converter that indexes the customer itself does
-            if (doc.getField(Bean.CUSTOMER_NAME) == null) {
-                doc.add(new TextField(Bean.CUSTOMER_NAME, entryBean.getBizCustomer(), Store.YES));
-            }
+            // Every customer's rows share the index, so each is indexed with its customer, exactly
+            doc.add(new StringField(CUSTOMER_FIELD, entryBean.getBizCustomer(), Store.YES));
 
             // Standard entry metadata for all documents
             doc.add(new StringField(FILENAME_FIELD, fileName, Store.YES));

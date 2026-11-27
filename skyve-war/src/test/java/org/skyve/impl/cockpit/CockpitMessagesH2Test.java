@@ -19,6 +19,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 
 import org.junit.jupiter.api.AfterEach;
@@ -807,6 +808,76 @@ class CockpitMessagesH2Test extends AbstractH2TestTruncate {
 		assertRefused(400, "That person cannot be added.", as(alice, m -> m.handOver(alice, threadId, bob.getId())));
 	}
 
+	/**
+	 * A change of members judges only the people added: a member who has since become ineligible, named again in
+	 * {@code add}, does not refuse the change, and is not added twice.
+	 */
+	@Test
+	void aChangeOfMembersJudgesOnlyThePeopleAdded() {
+		String threadId = channel(alice, "Team", bob);
+		sql("update ADM_SecurityUserRole set roleName = '" + OTHER_ROLE + "' where parent_id = '" + bob.getId() + "'");
+		// the eligibility check reads roles on a connection of its own
+		commitNow();
+
+		CockpitResult<Map<String, Object>> changed = as(alice, m -> m.changeMembers(alice, threadId, List.of(bob.getId(), carol.getId()), List.of()));
+
+		assertAll(() -> assertEquals(Map.of(), answer(changed)),
+					() -> assertEquals(Long.valueOf(3), answer(as(alice, m -> m.thread(alice, threadId))).get("members")));
+	}
+
+	/**
+	 * A direct thread whose other person no longer exists is named after its kind, in the reader's language, in the
+	 * list and in the thread, as the digest names it, rather than given no name.
+	 */
+	@Test
+	void aDirectThreadWhoseOtherPersonIsGoneIsNamedAfterItsKind() {
+		String threadId = direct(alice, bob);
+		post(alice, threadId, "Are you there?");
+		sql("delete from ADM_SecurityUserRole where parent_id = '" + bob.getId() + "'");
+		sql("delete from ADM_SecurityUser where bizId = '" + bob.getId() + "'");
+
+		Map<?, ?> listed = (Map<?, ?>) ((List<?>) answer(as(alice, m -> m.threads(alice, null, null, null, 30))).get("items")).get(0);
+
+		assertAll(() -> assertEquals(threadId, listed.get("id")),
+					() -> assertEquals("Direct message", listed.get("name")),
+					() -> assertEquals("Direct message", answer(as(alice, m -> m.thread(alice, threadId))).get("name")));
+	}
+
+	/**
+	 * The list reads the other member only of its direct threads, which are named after them, and not every member of
+	 * every channel listed.
+	 */
+	@Test
+	@SuppressWarnings("resource") // the persistence owns its session and the session factory
+	void theListReadsTheOtherMemberOfDirectThreadsOnly() {
+		String team = channel(alice, "Team", bob, carol);
+		post(alice, team, "To the team");
+		String talked = direct(alice, bob);
+		post(alice, talked, "Hello");
+		org.hibernate.stat.Statistics statistics = ((org.skyve.impl.persistence.hibernate.AbstractHibernatePersistence) AbstractPersistence.get())
+														.getSession().getSessionFactory().getStatistics();
+		boolean enabled = statistics.isStatisticsEnabled();
+		statistics.setStatisticsEnabled(true);
+		statistics.clear();
+		long otherMembersRead = 0L;
+		List<Object> listed;
+		try {
+			listed = ids(as(alice, m -> m.threads(alice, null, null, null, 30)));
+			for (String query : statistics.getQueries()) {
+				if (query.startsWith("select bean.threadId, bean.userId from")) {
+					otherMembersRead += statistics.getQueryStatistics(query).getExecutionRowCount();
+				}
+			}
+		}
+		finally {
+			statistics.setStatisticsEnabled(enabled);
+		}
+
+		long rows = otherMembersRead;
+		assertAll(() -> assertEquals(Set.of(team, talked), new java.util.HashSet<>(listed)),
+					() -> assertEquals(1L, rows, "bob, of the direct thread; not bob and carol of the channel"));
+	}
+
 	@Test
 	void aTextIsMeasuredInCharactersNotUtf16Units() {
 		String threadId = direct(alice, bob);
@@ -1128,6 +1199,94 @@ class CockpitMessagesH2Test extends AbstractH2TestTruncate {
 			sql("drop trigger cockpit_test_concurrent_thread");
 		}
 		assertEquals(ConcurrentThread.id, threadIdOf(answer(as(alice, m -> m.post(alice, null, reference(contact), "Second", List.of(), null)))));
+	}
+
+	// ======== two posts at once ========
+
+	/**
+	 * Two posts to one channel at once, from two connections: the second post runs and commits on a thread and
+	 * persistence of its own while the first is between its message's insert and its counting. Each other member's
+	 * counter ends exactly 2 higher, because a post counts by an update that adds 1 to the row as it is then, never by a
+	 * value read before.
+	 */
+	@Test
+	void twoPostsAtOnceEachCountForEveryOtherMember() {
+		User dave = person("davey");
+		String threadId = channel(alice, "Busy", bob, carol, dave);
+		commitNow();
+		ConcurrentPost.arm(carol, threadId);
+		sql("create trigger cockpit_test_concurrent_post before insert on ADM_Message for each row call \"" + ConcurrentPost.class.getName() + "\"");
+		try {
+			post(alice, threadId, "First, but slower");
+		}
+		finally {
+			ConcurrentPost.disarm();
+			sql("drop trigger cockpit_test_concurrent_post");
+		}
+
+		assertAll(() -> assertNull(ConcurrentPost.failure, String.valueOf(ConcurrentPost.failure)),
+					() -> assertEquals(2L, messageCount(threadId), "both posts made it"),
+					() -> assertEquals(2, unreadCount(threadId, bob)),
+					() -> assertEquals(2, unreadCount(threadId, dave)),
+					() -> assertEquals(0, unreadCount(threadId, alice), "alice posted last, which marks her read"));
+	}
+
+	/**
+	 * An H2 trigger that, at this request's message insert, makes another post to a thread and commits it, on a thread
+	 * and persistence of its own, as a concurrent request would, and waits for it.
+	 */
+	public static final class ConcurrentPost implements org.h2.api.Trigger {
+		private static volatile User author;
+		private static volatile String threadId;
+		/** What the other post threw, if anything. */
+		static volatile Throwable failure;
+
+		/** Makes the next message insert post as this author to this thread first. */
+		static void arm(User user, String thread) {
+			author = user;
+			threadId = thread;
+			failure = null;
+		}
+
+		static void disarm() {
+			author = null;
+		}
+
+		@Override
+		public void fire(java.sql.Connection connection, Object[] oldRow, Object[] newRow) throws java.sql.SQLException {
+			User user = author;
+			if (user == null) {
+				return;
+			}
+			author = null;
+			Thread other = new Thread(() -> {
+				AbstractPersistence persistence = AbstractPersistence.get();
+				try {
+					persistence.setUser(user);
+					persistence.begin();
+					new DefaultCockpit().messages().post(user, threadId, null, "Second, but quicker", List.of(), null);
+				}
+				catch (Throwable t) {
+					failure = t;
+					persistence.setRollbackOnly();
+				}
+				finally {
+					persistence.commit(true);
+				}
+			});
+			other.start();
+			try {
+				// the other post's commit, which must not wait on this transaction
+				other.join(TimeUnit.SECONDS.toMillis(30));
+			}
+			catch (InterruptedException e) {
+				Thread.currentThread().interrupt();
+				throw new java.sql.SQLException(e);
+			}
+			if (other.isAlive()) {
+				failure = new IllegalStateException("The other post waited on this one");
+			}
+		}
 	}
 
 	/**

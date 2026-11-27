@@ -1,6 +1,6 @@
 <script setup>
 /**
- * The composer of the thread shown (plan decision 50): Enter sends and Shift+Enter is a new line; "@" opens the mention
+ * The composer of the thread shown: Enter sends and Shift+Enter is a new line; "@" opens the mention
  * list (the user directory, judged against the thread or the record; not in a direct thread, where a mention adds no
  * one), chosen with the arrow keys and Enter or Tab (a person who cannot be mentioned says why), closed by Escape,
  * which then goes no further; keys typed while composing characters (an IME) are left to it. "@this" puts the open
@@ -11,7 +11,7 @@
  */
 import { computed, nextTick, ref, useId, watch } from 'vue';
 import { state, t } from './state.js';
-import { messages, post, directory, draftKey, loadDraft, saveDraft, saved, MAX_TEXT, COUNT_FROM } from './messages.js';
+import { messages, post, directory, draftKey, loadDraft, saveDraft, saved, reasonText, MAX_TEXT, COUNT_FROM } from './messages.js';
 
 /** The "@" being typed before the caret: at the start or after a space, then up to 30 characters with no space. */
 const MENTION = /(?:^|\s)@([^\s@]{0,30})$/;
@@ -113,14 +113,9 @@ function replaceQuery(replacement) {
 	});
 }
 
-/** Why a person cannot be mentioned, as text. */
-function reasonOf(option) {
-	return t((option.reason === 'not_member') ? 'cockpit.messages.reason.notMember' : 'cockpit.messages.reason.cannotRead');
-}
-
 /** An option's text: the person's name, and why they cannot be mentioned when they cannot (option text is text only). */
 function optionText(option) {
-	return (option.canMention === false) ? `${option.name} ${t('cockpit.separator')} ${reasonOf(option)}` : option.name;
+	return (option.canMention === false) ? `${option.name} ${t('cockpit.separator')} ${reasonText(option.reason)}` : option.name;
 }
 
 /**
@@ -140,7 +135,7 @@ function choose(option) {
 		replaceQuery(`${inserted} `);
 	}
 	else if (option.canMention === false) {
-		warning.value = t('cockpit.messages.cannotMention', option.name, reasonOf(option));
+		warning.value = t('cockpit.messages.cannotMention', option.name, reasonText(option.reason));
 	}
 	else {
 		chosen = [...chosen.filter((person) => person.id !== option.id), { id: option.id, name: option.name }];

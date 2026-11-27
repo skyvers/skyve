@@ -1,6 +1,5 @@
 package org.skyve.impl.cockpit;
 
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -21,8 +20,6 @@ import org.skyve.metadata.user.DocumentPermissionScope;
 import org.skyve.metadata.user.User;
 import org.skyve.persistence.Persistence;
 import org.skyve.util.JSON;
-import org.skyve.util.logging.SkyveLoggerFactory;
-import org.slf4j.Logger;
 
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
@@ -47,7 +44,7 @@ import jakarta.annotation.Nullable;
  * <p>Not thread-safe: an instance is for one auditor's request.
  */
 class MessageAuditServiceImpl implements MessageAuditService {
-	/** The admin module's role whose holders may audit messages (plan decision 29). */
+	/** The admin module's role whose holders may audit messages. */
 	static final String AUDITOR_ROLE_NAME = "MessageAuditor";
 
 	/**
@@ -55,8 +52,6 @@ class MessageAuditServiceImpl implements MessageAuditService {
 	 * one is refused rather than cut, so that the log holds exactly what was searched for.
 	 */
 	static final int MAX_CONTAINING_LENGTH = 500;
-
-	private static final Logger LOGGER = SkyveLoggerFactory.getLogger(MessageAuditServiceImpl.class);
 
 	private static final String CUSTOMER = "customer";
 	private static final String MESSAGE_IDS = "messageIds";
@@ -71,9 +66,9 @@ class MessageAuditServiceImpl implements MessageAuditService {
 													"order by bean.deletedTime, bean.bizId";
 
 	/** The auditor whose reads this service makes and logs. */
-	final User auditor;
+	private final User auditor;
 	/** The merged read the service reads through. */
-	final MessageStore store;
+	private final MessageStore store;
 
 	/**
 	 * Creates the service for an auditor, with a {@link DefaultMessageStore} to read through.
@@ -85,7 +80,8 @@ class MessageAuditServiceImpl implements MessageAuditService {
 	}
 
 	/**
-	 * Creates the service for an auditor, reading through a given store.
+	 * Creates the service for an auditor, reading through a given store: the {@link MessageStore} seam, so that a test
+	 * can see what is read, and when, against the log row.
 	 *
 	 * @param auditor	The signed-in user who audits.
 	 * @param store	The merged read to read through.
@@ -120,8 +116,8 @@ class MessageAuditServiceImpl implements MessageAuditService {
 		logged.put("author", criteria.authorUserId());
 		logged.put("member", criteria.memberUserId());
 		logged.put("thread", criteria.threadId());
-		logged.put("from", iso(criteria.from()));
-		logged.put("to", iso(criteria.to()));
+		logged.put("from", CockpitResult.iso(criteria.from()));
+		logged.put("to", CockpitResult.iso(criteria.to()));
 		logged.put("containing", containing);
 		putPage(logged, before, beforeId, pageSize);
 
@@ -190,7 +186,7 @@ class MessageAuditServiceImpl implements MessageAuditService {
 									@Nullable Timestamp before,
 									@Nullable String beforeId,
 									int pageSize) {
-		logged.put("before", iso(before));
+		logged.put("before", CockpitResult.iso(before));
 		logged.put("beforeId", beforeId);
 		logged.put("limit", Integer.valueOf(pageSize));
 	}
@@ -210,8 +206,9 @@ class MessageAuditServiceImpl implements MessageAuditService {
 	 * @param criteria	The criteria and page to log.
 	 * @param read	Reads the rows of the customer whose name it is given.
 	 * @return	The rows read, with the deletion overlay applied.
-	 * @throws RuntimeException	whatever the insert, the read or the commit throws (as for an {@link Error}); the log row
-	 * 			is rolled back and no row is returned.
+	 * @throws RuntimeException	whatever the insert, the read or the commit throws (as for an {@link Error}), or an
+	 * 			{@link IllegalStateException} when the log's transaction was left rollback-only on the way; the log row is
+	 * 			rolled back and no row is returned.
 	 */
 	@SuppressWarnings("java:S1854") // the saved log is not read again, but save()'s result is always taken (learnings.md)
 	private @Nonnull List<MessageRow> logged(@Nonnull Action action,
@@ -242,15 +239,19 @@ class MessageAuditServiceImpl implements MessageAuditService {
 
 			log.setResultCount(Integer.valueOf(result.size()));
 			log = p.save(log);
+			// Skyve's commit would roll a rollback-only transaction back and return as if it had committed
+			if (DefaultCockpit.isRollbackOnly(p)) {
+				throw new IllegalStateException("The message audit log's transaction is rollback-only, so the read cannot be logged");
+			}
 			p.commit(false);
 			committed = true;
 			return result;
 		}
 		finally {
 			if (! committed) {
-				rollbackQuietly(p);
+				DefaultCockpit.rollbackQuietly(p);
 			}
-			closeQuietly(p);
+			DefaultCockpit.closeQuietly(p);
 		}
 	}
 
@@ -314,54 +315,5 @@ class MessageAuditServiceImpl implements MessageAuditService {
 											(Timestamp) deletion[3]));
 		}
 		return result;
-	}
-
-	/**
-	 * Formats a time for the log's criteria.
-	 *
-	 * @param time	The time, or {@code null}.
-	 * @return	The time as an ISO 8601 string in UTC, or {@code null} for {@code null}.
-	 */
-	private static @Nullable String iso(@Nullable Timestamp time) {
-		return (time == null) ? null : Instant.ofEpochMilli(time.getTime()).toString();
-	}
-
-	/**
-	 * Ends the log's transaction with a rollback, whatever its state, logging rather than throwing a failure, so that
-	 * it does not hide the failure that caused it.
-	 *
-	 * <p>Not {@code rollback()}: a failed flush leaves Hibernate's transaction rollback-only, which Skyve's
-	 * {@code rollback()} leaves active, so closing would hand the connection back mid-transaction. Committing a
-	 * rollback-only transaction rolls it back and ends it, and {@code commit(false)} leaves the calling thread's
-	 * persistence alone.
-	 *
-	 * @param p	The persistence, or {@code null} when it was never made.
-	 */
-	private static void rollbackQuietly(@Nullable AbstractHibernatePersistence p) {
-		if (p != null) {
-			try {
-				p.setRollbackOnly();
-				p.commit(false);
-			}
-			catch (Exception e) {
-				LOGGER.error("Failed to roll back the message audit log's transaction", e);
-			}
-		}
-	}
-
-	/**
-	 * Closes the log's persistence, logging rather than throwing a failure.
-	 *
-	 * @param p	The persistence, or {@code null} when it was never made.
-	 */
-	private static void closeQuietly(@Nullable AbstractHibernatePersistence p) {
-		if (p != null) {
-			try {
-				p.close();
-			}
-			catch (Exception e) {
-				LOGGER.error("Failed to close the message audit log's persistence", e);
-			}
-		}
 	}
 }

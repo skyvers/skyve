@@ -43,6 +43,8 @@ import org.slf4j.Logger;
 
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.EntityTransaction;
 
 /**
  * Skyve's {@link Cockpit}, and the {@link InternalCockpit} operations its servlet uses: notifications and reminders
@@ -108,7 +110,7 @@ public class DefaultCockpit implements InternalCockpit {
 
 	private static final String MESSAGE_KIND = "message";
 	private static final String MENTION_KIND = "mention";
-	// message and mention notifications are counted, and marked read, with their thread (plan_c2 Open questions 10, (a))
+	// message and mention notifications are counted, and marked read, with their thread
 	private static final String NOT_A_MESSAGE = " and bean.kind <> :" + MESSAGE_KIND + " and bean.kind <> :" + MENTION_KIND;
 	private static final String COUNT_UNREAD = SELECT_COUNT + NOTIFICATIONS + RECIPIENT_IS_USER + " and bean.readTime is null" + NOT_A_MESSAGE;
 	private static final String SELECT_NOTIFICATIONS = SELECT + NOTIFICATIONS + RECIPIENT_IS_USER;
@@ -120,7 +122,7 @@ public class DefaultCockpit implements InternalCockpit {
 													NOT_A_MESSAGE;
 	private static final String SELECT_REMINDERS = SELECT + REMINDERS + OWNER_IS_USER;
 	private static final String UNFIRED_DUE_FIRST = " and bean.firedTime is null order by bean.dueTime, bean.bizId";
-	// what counts towards the cap (plan decision 64): a user's other unfired reminders, and the reminder
+	// what counts towards the cap: a user's other unfired reminders, and the reminder
 	// notifications they got since the window began, which they cannot delete or re-arm
 	private static final String COUNT_OTHER_UNFIRED = SELECT_COUNT + REMINDERS + OWNER_IS_USER +
 															" and bean.firedTime is null and bean.bizId <> :" + BIZ_ID;
@@ -241,7 +243,7 @@ public class DefaultCockpit implements InternalCockpit {
 	 * {@inheritDoc}
 	 *
 	 * <p>The {@link Kind#message} and {@link Kind#mention} notifications are left out: each such message is counted
-	 * once, in its thread's unread counter, the Messages tab's part of the badge (plan_c2 Open questions 10, option (a)).
+	 * once, in its thread's unread counter, the Messages tab's part of the badge.
 	 */
 	@Override
 	public long countUnreadNotifications(@Nonnull User user) {
@@ -293,7 +295,7 @@ public class DefaultCockpit implements InternalCockpit {
 	 * {@inheritDoc}
 	 *
 	 * <p>The {@link Kind#message} and {@link Kind#mention} notifications are left as they are: reading their thread
-	 * marks them read (plan_c2 Open questions 10, option (a)).
+	 * marks them read.
 	 */
 	@Override
 	public int markAllNotificationsRead(@Nonnull User user) {
@@ -412,7 +414,7 @@ public class DefaultCockpit implements InternalCockpit {
 	 * <p>It fires only while the reminder is still unfired and due: one the user moved into the future, fired
 	 * elsewhere or deleted since its id was read is left alone. When its owner can no longer use the cockpit (they
 	 * lost their cockpit role, are the customer's public user, or are gone or inactive), it is marked fired without a
-	 * notification, as a reminder that fails is, since nobody could see one (plan decision 67).
+	 * notification, as a reminder that fails is, since nobody could see one.
 	 *
 	 * <p>Cost: whether the owner can still use the cockpit is decided once per owner per run and kept in
 	 * {@code owners}: the first of an owner's reminders costs a query for their user name, one for their roles (on a
@@ -679,7 +681,7 @@ public class DefaultCockpit implements InternalCockpit {
 	 * Shortens a reminder's text fields to the lengths its document declares and saves it. A reminder that has not
 	 * fired (one being created or updated) is refused unless it is due in the future, and when its owner's other
 	 * unfired reminders and the reminder notifications they got in the last {@value #CAP_WINDOW_HOURS} hours come to
-	 * {@link Cockpit#MAX_UNFIRED_REMINDERS} (plan decision 64), so a user gets at most about that many reminder
+	 * {@link Cockpit#MAX_UNFIRED_REMINDERS}, so a user gets at most about that many reminder
 	 * notifications a day. The notifications are counted, not fired reminders, so deleting a fired reminder frees no
 	 * place; and a notification created in the window outlives it, as users cannot delete one and neither purge reaches
 	 * it (both retentions are at least a day).
@@ -816,7 +818,27 @@ public class DefaultCockpit implements InternalCockpit {
 	}
 
 	/**
-	 * Ends a persistence's transaction with a rollback, whatever its state, logging rather than throwing a failure.
+	 * Tells whether a persistence's transaction can only roll back, as after a failure that something caught. Skyve's
+	 * {@code commit} would then roll it back and return as if it had committed, so a caller that must know checks this
+	 * first: the cockpit's servlet, job and message audit log.
+	 *
+	 * <p>The entity manager is annotated non-null, but Skyve's {@code commit} notes that it can be null after a relogin,
+	 * and checks, as this does.
+	 *
+	 * @param p	The persistence.
+	 * @return	{@code true} when its transaction is active and rollback-only.
+	 */
+	@SuppressWarnings({"resource", "null", "java:S2583"}) // the persistence owns its entity manager, which can be null
+	public static boolean isRollbackOnly(@Nonnull AbstractPersistence p) {
+		EntityManager em = p.getEntityManager();
+		EntityTransaction transaction = (em == null) ? null : em.getTransaction();
+		return (transaction != null) && transaction.isActive() && transaction.getRollbackOnly();
+	}
+
+	/**
+	 * Ends a persistence's transaction with a rollback, whatever its state, logging rather than throwing a failure, so
+	 * that it does not hide the failure that caused it. Package-private, for the cockpit's own persistences
+	 * ({@link MessageAuditServiceImpl}'s too).
 	 *
 	 * <p>Not {@code rollback()}: a failed flush leaves Hibernate's transaction rollback-only, which Skyve's
 	 * {@code rollback()} leaves active, so closing would hand the connection back mid-transaction. Committing a
@@ -825,30 +847,31 @@ public class DefaultCockpit implements InternalCockpit {
 	 *
 	 * @param p	The persistence, or {@code null} when it was never made.
 	 */
-	private static void rollbackQuietly(@Nullable AbstractHibernatePersistence p) {
+	static void rollbackQuietly(@Nullable AbstractHibernatePersistence p) {
 		if (p != null) {
 			try {
 				p.setRollbackOnly();
 				p.commit(false);
 			}
 			catch (Exception e) {
-				LOGGER.error("Failed to roll back the cockpit's transaction", e);
+				LOGGER.error("Failed to roll back a cockpit transaction", e);
 			}
 		}
 	}
 
 	/**
-	 * Closes a persistence, logging rather than throwing a failure.
+	 * Closes a persistence, logging rather than throwing a failure. Package-private, for the cockpit's own
+	 * persistences ({@link MessageAuditServiceImpl}'s too).
 	 *
 	 * @param p	The persistence, or {@code null} when it was never made.
 	 */
-	private static void closeQuietly(@Nullable AbstractHibernatePersistence p) {
+	static void closeQuietly(@Nullable AbstractHibernatePersistence p) {
 		if (p != null) {
 			try {
 				p.close();
 			}
 			catch (Exception e) {
-				LOGGER.error("Failed to close the cockpit's persistence", e);
+				LOGGER.error("Failed to close a cockpit persistence", e);
 			}
 		}
 	}

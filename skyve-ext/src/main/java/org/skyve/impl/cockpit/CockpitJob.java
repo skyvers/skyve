@@ -49,7 +49,7 @@ import jakarta.annotation.Nullable;
  * is not one reminder's (a schema or database problem) marks at most {@value #MAX_FAILURES_IN_A_ROW} per customer per
  * run; the run goes on to the next customer. A skipped reminder (moved or saved meanwhile) neither counts as a failure
  * nor resets the count. A reminder whose owner can no longer use the cockpit (no cockpit role any more, the public
- * user, or gone) is marked fired without a notification and pushes nothing (plan decision 67); that is not a failure.
+ * user, or gone) is marked fired without a notification and pushes nothing; that is not a failure.
  *
  * <p>Then, unless the customer's run stopped, it deletes in a transaction of its own the notifications read, and the
  * reminders fired, more than {@code cockpit.notificationRetentionDays} ago, and the unread notifications created more
@@ -392,9 +392,8 @@ public class CockpitJob implements Job {
 	 * @param persistence	The thread's persistence.
 	 * @throws IllegalStateException	when the transaction is rollback-only, which is then still to be abandoned.
 	 */
-	@SuppressWarnings("resource") // the persistence owns its entity manager
 	static void commit(@Nonnull AbstractPersistence persistence) {
-		if (persistence.getEntityManager().getTransaction().getRollbackOnly()) {
+		if (DefaultCockpit.isRollbackOnly(persistence)) {
 			throw new IllegalStateException("The transaction is rollback-only");
 		}
 		persistence.commit(false);

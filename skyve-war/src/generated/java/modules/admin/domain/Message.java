@@ -143,7 +143,7 @@ public class Message extends AbstractPersistentBean implements org.skyve.domain.
 	/**
 	 * Posted
 	 * <br/>
-	 * Set by the server when the message is posted. The export rule and a thread's pages use it.
+	 * Set by the server when the message is posted. Indexed for the export rule and a thread's pages.
 	 **/
 	private Timestamp createdTime = (Timestamp) ExpressionEvaluator.evaluate("{TIMESTAMP}", this);
 

@@ -12,9 +12,8 @@ import jakarta.annotation.Nullable;
 
 /**
  * The cockpit's messages, for Skyve's {@code CockpitServlet}: direct messages, private channels and record threads,
- * with mentions, unread counters and the user directory. One method per {@code /cockpit} call of plan_c2's "The
- * {@code /cockpit} calls", named after the call. Not for applications, which get nothing new for messages in C2
- * (plan Q9); reached through {@link InternalCockpit#messages()}.
+ * with mentions, unread counters and the user directory. One method per {@code /cockpit} call, named after the call.
+ * Not for applications, which get nothing new for messages yet; reached through {@link InternalCockpit#messages()}.
  *
  * <p><b>Transactions and pushes.</b> Each method follows {@link InternalCockpit}'s contract: it runs in the calling
  * thread's persistence and transaction ({@link org.skyve.CORE#getPersistence()}), with customer-wide document
@@ -22,8 +21,8 @@ import jakarta.annotation.Nullable;
  * user's customer and to what the user may see. A read by id is a query with the customer and the user's membership in
  * its {@code where}, except the read check of a record thread, which retrieves the record and asks
  * {@link User#canReadBean(String, String, String, String, String, String)}. No method commits or pushes: each returns a
- * {@link CockpitResult} holding the answer and the pushes, and the servlet commits and then sends them (plan decision
- * 15). The pushes say only what changed, never content (plan decision 14):
+ * {@link CockpitResult} holding the answer and the pushes, and the servlet commits and then sends them, so that a
+ * failed commit pushes nothing. The pushes say only what changed, never content:
  * {@code new PushMessage().cockpit(InternalCockpit.MESSAGES_CHANGED, threadId).user(id)} to the members of a thread
  * that changed, and {@code new PushMessage().cockpit(Cockpit.ACTIVITY).user(id)} to each user whose notifications
  * changed.
@@ -32,7 +31,7 @@ import jakarta.annotation.Nullable;
  * ({@link CockpitResult#refused(int, String)}), which the servlet rolls back: 400 for a bad value, 403 for a call the
  * user may not make, 404 for a thread or message the user cannot reach, 409 for a change the rules no longer allow. The
  * text is that of a {@code cockpit.server.*} i18n key in the user's language, whose only argument is ever a number
- * (plan decision 57). An unknown thread and one the user may not read are the same 404 ({@code noSuchThread}), so ids
+ *. An unknown thread and one the user may not read are the same 404 ({@code noSuchThread}), so ids
  * cannot be probed; a record thread whose record the user can no longer read is too. Anything that throws fails the
  * request, which the servlet rolls back whole. In particular, two concurrent first posts to the same pair of users or
  * the same record, or two concurrent adds of the same member, are kept single by the documents' unique constraints: the
@@ -43,7 +42,7 @@ import jakarta.annotation.Nullable;
  * cockpit ({@link User#canUseCockpit()}) and is not their customer's public user. Every person the user chooses or
  * notifies must be an eligible recipient (the one check, {@code CockpitEligibility}: of the user's customer, active,
  * holding a cockpit role, and not the customer's public user); a person the user chooses must also be in the user's
- * data group, when the user has one. The email digest (plan_c2 stream S11) reads a recipient's threads as that
+ * data group, when the user has one. The email digest reads a recipient's threads as that
  * recipient, through {@link #thread}, {@link #messages} and {@link #preferences}, with the user that
  * {@code CockpitEligibility} resolved, on a persistence whose user is of the recipient's customer; those calls change
  * nothing and push nothing.
@@ -80,14 +79,14 @@ import jakarta.annotation.Nullable;
  * <li>A message's {@code text} is {@code null} exactly when {@code deleted} is {@code true}: a member never receives
  * the text of a deleted message, whatever the stores hold. {@code editableUntil} is set only on the user's own
  * message while its edit window ({@link MessageLimits#EDIT_WINDOW_MINUTES}) is open and it is not archived.</li>
- * <li>A directory entry carries the person's id and name only (no email, user name or roles, plan decision 48).</li>
+ * <li>A directory entry carries the person's id and name only (no email, user name or roles).</li>
  * <li>A dropped mention's {@code name} is given only for a person the user may choose (an eligible recipient in the
  * user's data group, as the directory holds), and is {@code null} otherwise, so that ids cannot be probed for
  * names.</li>
  * </ul>
  * The calls that change something and have no shape of their own answer {@code {}}.
  *
- * <p><b>Paging.</b> Lists page newest first by a time and then bizId, both descending (plan decision 63), and the next
+ * <p><b>Paging.</b> Lists page newest first by a time and then bizId, both descending, and the next
  * page starts strictly after the last item shown: pass its time and bizId as {@code before} and {@code beforeId}. The
  * servlet refuses a bad page itself ({@code badPage}), so these methods throw {@link IllegalArgumentException} when
  * only one of {@code before} and {@code beforeId} is given, or {@code limit} is not 1 to
@@ -96,6 +95,18 @@ import jakarta.annotation.Nullable;
  * <p>Thread-safe: implementations hold no mutable state.
  */
 public interface CockpitMessages {
+	/**
+	 * The i18n key of the 404 refusal of a thread the user cannot reach, which the servlet also answers for an id that
+	 * cannot be one, so that the two cannot be told apart.
+	 */
+	public static final String NO_SUCH_THREAD = "cockpit.server.noSuchThread";
+
+	/**
+	 * The i18n key of the 404 refusal of a message the user cannot reach, which the servlet also answers for an id that
+	 * cannot be one.
+	 */
+	public static final String NO_SUCH_MESSAGE = "cockpit.server.noSuchMessage";
+
 	/**
 	 * Holds a record that a message or a request names: its module, document and bizId, as the client sent them. A
 	 * record thread is found by the retrieved bean's own module and document, not by these names.
@@ -252,7 +263,7 @@ public interface CockpitMessages {
 	 * posting, and not archived) the row is removed, so the message never reaches the archive; outside it, or once the
 	 * message is archived even inside those minutes, an {@code admin.MessageDeletion} is written and the row and any
 	 * archive line are kept, so the message is hidden as deleted from every member's read of either store, and its
-	 * content stays for auditors (plan decision 8). Deleting a message already hidden changes nothing more. Either way
+	 * content stays for auditors. Deleting a message already hidden changes nothing more. Either way
 	 * its notifications are removed and the unread counters that counted it are lowered.
 	 *
 	 * @param user	The signed-in user, who must be the author.
@@ -318,7 +329,8 @@ public interface CockpitMessages {
 	 * with their last read time a second before now (times have whole seconds, so a message of this second is unread
 	 * for them) and their counter 0, and reads the channel's earlier messages. A person removed
 	 * loses access at once, and their notifications that link to the channel are deleted. Adding a member or removing
-	 * a person who is not one changes nothing.
+	 * a person who is not one changes nothing, and a member named in {@code add} is not judged again, so a member who
+	 * has since become ineligible does not refuse the change.
 	 *
 	 * @param user	The signed-in user, the channel's owner.
 	 * @param threadId	The channel's id.
@@ -392,7 +404,7 @@ public interface CockpitMessages {
 	@Nonnull CockpitResult<Map<String, Object>> changePreferences(@Nonnull User user, boolean digest);
 
 	/**
-	 * Returns the message audit service for an auditor (plan decision 29), for skyve-war's message audit list models.
+	 * Returns the message audit service for an auditor, for skyve-war's message audit list models.
 	 * The service refuses a user who does not hold {@code admin.MessageAuditor} (see {@link MessageAuditService}).
 	 *
 	 * @param auditor	The signed-in user who audits.

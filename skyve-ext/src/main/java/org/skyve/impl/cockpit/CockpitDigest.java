@@ -20,6 +20,7 @@ import org.skyve.domain.types.Timestamp;
 import org.skyve.impl.cockpit.CockpitDigestMail.Conversation;
 import org.skyve.impl.cockpit.CockpitDigestMail.Excerpt;
 import org.skyve.impl.cockpit.CockpitMessages.RecordReference;
+import org.skyve.impl.metadata.customer.CustomerImpl;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.metadata.user.DocumentPermissionScope;
@@ -35,14 +36,14 @@ import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
 
 /**
- * Sends a customer's email digest of unread messages (plan decisions 17, 30 and 49), for {@link CockpitJob}, which
+ * Sends a customer's email digest of unread messages, for {@link CockpitJob}, which
  * runs it as the customer's super user on the customer's digest cadence.
  *
  * <p><b>What it sends.</b> A digest covers a recipient's {@code message} and {@code mention} notifications that are
  * unread, have not been in a digest, and were created at least {@code cockpit.digestDelayMinutes} ago. These are the
- * messages that notify the recipient (plan decision 30): a muted thread creates none, reading a thread marks its
- * notifications read, an edit replaces their excerpt and a delete removes them, so a digest never tells anyone about a
- * message they have seen or that is gone. Recipients are taken in the order of their oldest such notification. A run
+ * messages that notify the recipient: a muted thread creates none, reading a thread marks its notifications read, an
+ * edit replaces their excerpt and a delete removes them, so a digest never tells anyone about a message they have seen
+ * or that is gone. Recipients are taken in the order of their oldest such notification. A run
  * tries to send at most {@link CockpitJob#MAX_DIGEST_RECIPIENTS_PER_RUN} emails, counting the sends that fail, and
  * stops after {@link CockpitJob#MAX_FAILURES_IN_A_ROW} failed sends in a row, as a mail server that is down would fail
  * them all; the rest wait for the next run.
@@ -51,26 +52,32 @@ import jakarta.annotation.Nullable;
  * have a push stream open on this node (a receiver in {@link PushMessage#RECEIVERS} that is not stale), when they are
  * not an eligible recipient ({@link CockpitEligibility}: inactive, without a cockpit role, or the customer's public
  * user, whose address is never mailed), when their contact has no email address, or when they have turned the digest
- * off. The query that finds the recipients already leaves out users who turned the digest off or have no email
- * address, so that they cost nothing at each run; {@link CockpitMessages#preferences} is still asked, as the
- * authority. When the customer's public user cannot be found out, the whole run is skipped, with a warning, rather
+ * off. The query that finds the recipients already leaves out users who turned the digest off, have no email
+ * address, are inactive or hold no cockpit role ({@link CockpitEligibility#holdsACockpitRole(String)}), so that they
+ * cost nothing at each run; {@link CockpitEligibility} and {@link CockpitMessages#preferences} are still asked, as the
+ * authorities. When the customer's public user cannot be found out, the whole run is skipped, with a warning, rather
  * than take the public user for an ordinary one.
  *
  * <p><b>As the recipient.</b> The digest reads each recipient's preference and threads through
  * {@link CockpitMessages#preferences}, {@link CockpitMessages#thread} and {@link CockpitMessages#messages}, as the
  * recipient that {@link CockpitEligibility} resolved, so it shows only what the recipient could read in the panel. A
- * thread the recipient can no longer reach (they left it, or can no longer read its record) is left out, with its
- * notifications, which are neither mailed nor marked, and so is a thread whose read fails, with a warning. A
- * thread's count is of the distinct messages its notifications are about. Each thread shows the newest three of the
- * messages it notified
- * the recipient of, read as the panel reads them (current text, and never a deleted message), from the page of
- * {@link MessageLimits#MAX_PAGE_SIZE} messages that ends at the newest of them; with
+ * thread the recipient can no longer reach (they left it, or can no longer read its record) or has muted is left out,
+ * and its notifications, those from before a mute included, are marked with the digest time unmailed, so that they
+ * stop coming back. A thread whose read fails is left out with a warning, and its notifications are left for the next
+ * run. A thread's count is of the distinct messages its notifications are about. Each thread shows the newest three
+ * of the messages it notified the recipient of, read as the panel reads them (current text, and never a deleted
+ * message), from the page of {@link MessageLimits#MAX_PAGE_SIZE} messages that ends at the newest of them; with
  * {@code cockpit.digestIncludesText} false it shows no message at all. {@link CockpitDigestMail} writes the email, in
  * the recipient's language.
  *
  * <p><b>Transactions.</b> Each recipient's digest has a transaction of its own, committed or abandoned through
  * {@link CockpitJob#commit(AbstractPersistence)} and {@link CockpitJob#abandon(AbstractPersistence)}, so one
- * recipient's failure is logged and does not stop the others. The email is sent through
+ * recipient's failure is logged and does not stop the others. What writing the digest changed (a record thread's
+ * name, the notifications that are never mailed) is committed before the send, so that no row stays locked while the
+ * mail server answers (the send runs in the new, empty transaction the commit begins, which holds a pooled connection
+ * but no locks), and a transaction left rollback-only by then sends nothing. A thread whose failed read left the
+ * transaction rollback-only is left out, the transaction abandoned and the digest written again without that
+ * thread, so the recipient's other conversations still go. The email is sent through
  * {@link EXT#getMailService()}, which logs it in a transaction of its own, and only when the send returns are the
  * notifications it covered marked with their digest time, and committed. A send that throws leaves them for the next
  * run; only a failure between the send and the commit (marking or committing) can send them twice, and is logged as
@@ -95,15 +102,17 @@ final class CockpitDigest {
 										" and (bean.kind = :" + MESSAGE + " or bean.kind = :" + MENTION + ")" +
 										" and bean.readTime is null and bean.digestedTime is null and bean.createdTime <= :" + CUTOFF +
 										" and bean.linkThreadId is not null";
-	// leaves out, in the query, users who turned the digest off (admin.User's embedded cockpit preference) or have no
-	// email address, so that skipping them costs nothing
+	// leaves out, in the query, users who turned the digest off (admin.User's embedded cockpit preference), have no
+	// email address, are inactive or hold no cockpit role, so that skipping them costs nothing
 	private static final String SELECT_RECIPIENT_IDS = "select bean.recipientUserId from " + NOTIFICATIONS + DUE +
 														" and exists (select recipient.bizId from {" + AppConstants.ADMIN_MODULE_NAME + '.' +
 														AppConstants.USER_DOCUMENT_NAME + "} as recipient" +
 														" where recipient.bizId = bean.recipientUserId and recipient.bizCustomer = :" + CUSTOMER +
 														" and (recipient.cockpit.digest is null or recipient.cockpit.digest = true)" +
 														" and recipient." + AppConstants.CONTACT_ATTRIBUTE_NAME + '.' +
-														AppConstants.EMAIL1_ATTRIBUTE_NAME + " is not null)" +
+														AppConstants.EMAIL1_ATTRIBUTE_NAME + " is not null" +
+														" and (recipient.inactive is null or recipient.inactive = false)" +
+														" and " + CockpitEligibility.holdsACockpitRole("recipient") + ')' +
 														" group by bean.recipientUserId order by min(bean.createdTime), bean.recipientUserId";
 	private static final String SELECT_DUE_NOTIFICATIONS = "select bean.bizId, bean.linkThreadId, bean.linkMessageId, bean.createdTime from " +
 															NOTIFICATIONS + DUE + " and bean.recipientUserId = :" + USER_ID +
@@ -132,10 +141,12 @@ final class CockpitDigest {
 	/**
 	 * One recipient's digest, written and ready to send.
 	 *
-	 * @param mail	The email.
+	 * @param mail	The email, or {@code null} when nothing the recipient can be mailed about is due.
 	 * @param notificationIds	The notifications it covers, to mark once it is sent.
+	 * @param neverMailedIds	The due notifications that no digest will mail, in threads the recipient can no longer
+	 * 							reach or has muted, to mark before the send so that they stop coming back.
 	 */
-	private record Digest(@Nonnull Mail mail, @Nonnull List<String> notificationIds) {
+	private record Digest(@Nullable Mail mail, @Nonnull List<String> notificationIds, @Nonnull List<String> neverMailedIds) {
 		// the values only
 	}
 
@@ -147,6 +158,21 @@ final class CockpitDigest {
 		SENT,
 		/** The send failed. */
 		FAILED
+	}
+
+	/**
+	 * Thrown by {@link #prepare} when a thread's failed read left the recipient's transaction rollback-only, so that
+	 * {@link #attempt} abandons it and writes the digest again without that thread.
+	 */
+	private static final class SpoiledByAThread extends RuntimeException {
+		private static final long serialVersionUID = 1L;
+
+		/**
+		 * Creates it, with no message or stack trace: it is caught at once, and the read's failure is logged already.
+		 */
+		SpoiledByAThread() {
+			super(null, null, false, false);
+		}
 	}
 
 	private CockpitDigest() {
@@ -177,11 +203,17 @@ final class CockpitDigest {
 	static void run(@Nonnull String customerName, @Nonnull Instant now) {
 		Timestamp runTime = new Timestamp(now.toEpochMilli());
 		Timestamp cutoff = new Timestamp(now.toEpochMilli() - TimeUnit.MINUTES.toMillis(UtilImpl.COCKPIT_DIGEST_DELAY_MINUTES));
+		Set<String> cockpitRoleNames = CockpitEligibility.cockpitRoleNames((CustomerImpl) CORE.getCustomer());
+		if (cockpitRoleNames.isEmpty()) {
+			// the customer lost its cockpit roles since start-up: nobody can be mailed
+			return;
+		}
 		Function<Persistence, List<String>> selectRecipientIds = p -> p.newBizQL(SELECT_RECIPIENT_IDS)
 																		.putParameter(CUSTOMER, customerName)
 																		.putParameter(MESSAGE, Kind.message)
 																		.putParameter(MENTION, Kind.mention)
 																		.putParameter(CUTOFF, cutoff)
+																		.putParameter(CockpitEligibility.COCKPIT_ROLE_NAMES, cockpitRoleNames)
 																		.scalarResults(String.class);
 		List<String> recipientIds = CORE.getPersistence().withDocumentPermissionScopes(DocumentPermissionScope.customer, selectRecipientIds);
 		if (recipientIds.isEmpty()) {
@@ -260,9 +292,13 @@ final class CockpitDigest {
 	}
 
 	/**
-	 * Writes one recipient's digest, unless they are skipped, sends it, and marks the notifications it covered, in a
-	 * transaction of its own. Each failure is logged: writing it (nothing is sent, and it is tried at the next run),
-	 * sending it (the same), or marking it after the send (the email went, and the next run may send it again).
+	 * Writes one recipient's digest, unless they are skipped, commits what writing it changed, sends it, and then marks
+	 * the notifications it covered and commits again. The send runs in the new, empty transaction the commit begins,
+	 * which holds a pooled connection but no locks while the mail server answers, and the notifications are marked
+	 * only once the send has returned. A thread whose read fails and leaves the transaction rollback-only is left out,
+	 * and the digest is written again without it. Each failure is
+	 * logged: writing it or committing before the send (nothing is sent, and it is tried at the next run), sending it
+	 * (the same), or marking it after the send (the email went, and the next run may send it again).
 	 *
 	 * @param persistence	The thread's persistence, in a new transaction, and in a new one on return.
 	 * @param messages	The cockpit's messages, read as the recipient.
@@ -280,22 +316,41 @@ final class CockpitDigest {
 												@Nonnull String recipientId,
 												@Nonnull Timestamp now,
 												@Nonnull Timestamp cutoff) {
-		Digest digest;
-		try {
-			digest = prepare(messages, eligibility, customerName, recipientId, cutoff);
-		}
-		catch (RuntimeException e) {
-			LOGGER.error("The cockpit job could not write user {}'s email digest, which is tried again at the next digest run", recipientId, e);
-			CockpitJob.abandon(persistence);
-			return Outcome.SKIPPED;
+		Set<String> failedThreadIds = new HashSet<>();
+		Digest digest = null;
+		boolean written = false;
+		while (! written) {
+			try {
+				digest = prepare(messages, eligibility, customerName, recipientId, cutoff, failedThreadIds);
+				if (digest != null) {
+					// what can never be mailed stops coming back, whether or not there is an email to send
+					mark(customerName, digest.neverMailedIds(), now);
+					CockpitJob.commit(persistence);
+				}
+				written = true;
+			}
+			catch (@SuppressWarnings("unused") SpoiledByAThread e) {
+				// one thread's failed read left the transaction rollback-only: write the digest again without it, at
+				// most once more for each thread
+				CockpitJob.abandon(persistence);
+			}
+			catch (RuntimeException e) {
+				LOGGER.error("The cockpit job could not write user {}'s email digest, which is tried again at the next digest run", recipientId, e);
+				CockpitJob.abandon(persistence);
+				return Outcome.SKIPPED;
+			}
 		}
 		if (digest == null) {
 			// nothing was written that is meant to be kept
 			CockpitJob.abandon(persistence);
 			return Outcome.SKIPPED;
 		}
+		Mail mail = digest.mail();
+		if (mail == null) {
+			return Outcome.SKIPPED;
+		}
 		try {
-			EXT.getMailService().sendMail(digest.mail());
+			EXT.getMailService().sendMail(mail);
 		}
 		catch (RuntimeException e) {
 			LOGGER.error("The cockpit job could not send user {} their email digest, which is tried again at the next digest run", recipientId, e);
@@ -322,13 +377,19 @@ final class CockpitDigest {
 	 * @param customerName	The customer.
 	 * @param recipientId	The recipient's user id.
 	 * @param cutoff	The newest creation time a due notification can have.
-	 * @return	The digest, or {@code null} when the recipient is skipped or nothing they can reach is due.
+	 * @param failedThreadIds	The threads whose read has failed in this run, which are left out, their notifications
+	 * 							unmarked; a thread whose read fails now is added.
+	 * @return	The digest, or {@code null} when the recipient is skipped; its mail is {@code null} when nothing they can be
+	 * 			mailed about is due.
+	 * @throws SpoiledByAThread	when a thread's failed read left the transaction rollback-only, so that nothing written
+	 * 			so far can be committed.
 	 */
 	private static @Nullable Digest prepare(@Nonnull CockpitMessages messages,
 												@Nonnull CockpitEligibility eligibility,
 												@Nonnull String customerName,
 												@Nonnull String recipientId,
-												@Nonnull Timestamp cutoff) {
+												@Nonnull Timestamp cutoff,
+												@Nonnull Set<String> failedThreadIds) {
 		User recipient = eligibility.recipient(recipientId);
 		if (recipient == null) {
 			return null;
@@ -348,29 +409,40 @@ final class CockpitDigest {
 
 		List<Conversation> conversations = new ArrayList<>();
 		List<String> included = new ArrayList<>();
+		List<String> neverMailed = new ArrayList<>();
 		for (Map.Entry<String, List<Due>> entry : dueByThread(customerName, recipientId, cutoff).entrySet()) {
 			String threadId = entry.getKey();
-			Conversation conversation;
+			if (failedThreadIds.contains(threadId)) {
+				continue;
+			}
+			List<Due> due = entry.getValue();
 			try {
-				conversation = conversation(messages, recipient, threadId, entry.getValue());
+				Map<String, Object> thread = messages.thread(recipient, threadId).answer();
+				// a thread the recipient can no longer reach, or has muted, is never mailed about: not even what it
+				// notified them of before the mute
+				List<String> marked = neverMailed;
+				if ((thread != null) && (! Boolean.TRUE.equals(thread.get("muted")))) {
+					conversations.add(conversation(messages, recipient, threadId, thread, due));
+					marked = included;
+				}
+				for (Due notification : due) {
+					marked.add(notification.notificationId());
+				}
 			}
 			catch (RuntimeException e) {
 				LOGGER.warn("The cockpit job leaves thread {} out of user {}'s email digest, as it could not be read; its notifications wait for the next digest run",
 								threadId, recipientId, e);
-				conversation = null;
-			}
-			if (conversation != null) {
-				conversations.add(conversation);
-				for (Due due : entry.getValue()) {
-					included.add(due.notificationId());
+				failedThreadIds.add(threadId);
+				if (DefaultCockpit.isRollbackOnly(AbstractPersistence.get())) {
+					throw new SpoiledByAThread();
 				}
 			}
 		}
 		if (conversations.isEmpty()) {
-			return null;
+			return new Digest(null, included, neverMailed);
 		}
 		conversations.sort(Comparator.comparing(Conversation::last).reversed());
-		return new Digest(CockpitDigestMail.build(email, recipient, conversations), included);
+		return new Digest(CockpitDigestMail.build(email, recipient, conversations), included, neverMailed);
 	}
 
 	/**
@@ -430,17 +502,15 @@ final class CockpitDigest {
 	 * @param messages	The cockpit's messages.
 	 * @param recipient	The recipient.
 	 * @param threadId	The thread's id.
+	 * @param thread	The thread, in the {@code thread} shape of {@link CockpitMessages}, as the recipient reads it.
 	 * @param due	The thread's due notifications, newest first; never empty.
-	 * @return	The thread as the email shows it, or {@code null} when the recipient can no longer reach it.
+	 * @return	The thread as the email shows it.
 	 */
-	private static @Nullable Conversation conversation(@Nonnull CockpitMessages messages,
+	private static @Nonnull Conversation conversation(@Nonnull CockpitMessages messages,
 														@Nonnull User recipient,
 														@Nonnull String threadId,
+														@Nonnull Map<String, Object> thread,
 														@Nonnull List<Due> due) {
-		Map<String, Object> thread = messages.thread(recipient, threadId).answer();
-		if (thread == null) {
-			return null;
-		}
 		RecordReference about = null;
 		boolean recordDeleted = false;
 		if (thread.get("about") instanceof Map<?, ?> shape) {

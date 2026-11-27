@@ -67,6 +67,13 @@ describe('threads', () => {
         expect((await get('threads?limit=100')).json.items.map((t) => t.id)).not.toContain('tq');
     });
 
+    it('names a direct thread whose other person no longer exists "Direct message", as the server does', async () => {
+        const thread = direct();
+        expect((await get(`threads/${thread.id}`)).json.name).toBe('Priya Shah');
+        standIn.server.users = standIn.server.users.filter((u) => u.id !== 'u2');
+        expect((await get(`threads/${thread.id}`)).json.name).toBe('Direct message');
+    });
+
     it('pages by (last, id) without a skip or a repeat across equal times, and matches q in the name', async () => {
         for (const t of standIn.server.threads.filter((thread) => thread.title?.startsWith('Team'))) {
             t.last = 1700000000000;

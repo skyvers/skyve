@@ -17,7 +17,7 @@ const emit = defineEmits(['done']);
 const due = ref(toLocalInput(props.reminder?.due ?? nextHour()));
 const text = ref(props.reminder?.text ?? '');
 const missing = ref(false);
-/** Whether the time entered is not in the future, which the server refuses (plan decision 64). */
+/** Whether the time entered is not in the future, which the server refuses. */
 const past = ref(false);
 const saving = ref(false);
 const first = ref(null);

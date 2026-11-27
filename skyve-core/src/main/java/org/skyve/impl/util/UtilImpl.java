@@ -261,7 +261,7 @@ public class UtilImpl {
 
 	/**
 	 * The {@code cockpit.digestDelayMinutes} setting: how many minutes a message or mention notification stays unread
-	 * before an email digest includes it. At least 0. Defaults to 30.
+	 * before an email digest includes it. At least the 15 minutes a message can be edited. Defaults to 30.
 	 */
 	public static int COCKPIT_DIGEST_DELAY_MINUTES = 30;
 

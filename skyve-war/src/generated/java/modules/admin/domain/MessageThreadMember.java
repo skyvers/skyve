@@ -59,6 +59,8 @@ public class MessageThreadMember extends AbstractPersistentBean implements org.s
 
 	/**
 	 * Thread Id
+	 * <br/>
+	 * Indexed for a thread's members.
 	 **/
 	private String threadId;
 
