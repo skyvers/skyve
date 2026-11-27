@@ -44,7 +44,7 @@ import jakarta.annotation.Nullable;
 
 /**
  * Skyve's {@link Cockpit}, and the {@link InternalCockpit} operations its servlet uses: notifications and reminders
- * stored as {@code admin.Notification} and {@code admin.Reminder} rows.
+ * stored as {@code admin.Notification} and {@code admin.Reminder} rows, and the messages ({@link #messages()}).
  *
  * <p>Every query is BizQL whose {@code where} clause names the user's id and customer (or, for the job's operations,
  * the customer), and runs with customer-wide document permission scopes, because no role has privileges on the
@@ -143,6 +143,16 @@ public class DefaultCockpit implements InternalCockpit {
 	@Override
 	public @Nonnull ReminderBuilder remind(@Nonnull User owner) {
 		return new DefaultReminderBuilder(owner);
+	}
+
+	/**
+	 * {@inheritDoc}
+	 *
+	 * <p>Cost: a new {@code DefaultCockpitMessages}, which holds no state.
+	 */
+	@Override
+	public @Nonnull CockpitMessages messages() {
+		return new DefaultCockpitMessages();
 	}
 
 	/**
