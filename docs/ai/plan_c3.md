@@ -256,6 +256,9 @@ Mike made on 27 November (lighter gates):
 
 #### Contracts fixed here
 
+**Contract change from S15 (28 November 2026):** the record link's factory is `InboxLink.edit(module, document, bizId)`,
+not `record(...)`, because `record` is a restricted identifier (Sonar java:S6213); it names the view it opens (`?a=e`).
+
 So that streams need not wait for each other. All names are final unless the orchestrator changes them for every stream
 at once. Names marked **Proposed** are this plan's.
 
@@ -1126,8 +1129,6 @@ To be filled in during execution.
 
 ## Open questions
 
-**Contract change from S15 (28 November 2026):** the record link's factory is `InboxLink.edit(module, document, bizId)`,
-not `record(...)`, because `record` is a restricted identifier (Sonar java:S6213); it names the view it opens (`?a=e`).
 
 
 Mike settled these on 28 November 2026, except where the line says otherwise. The plan is written on each answer.
