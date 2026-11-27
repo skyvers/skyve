@@ -1238,7 +1238,9 @@ C2 (refined in its own plan):
   needs the same care, or the model needs scoping added.
 - **`AbstractHibernatePersistence.commit()` logs and swallows a `RollbackException`** (found by S6's review, 27
   November 2026), so a failure inside a commit looks like success to its caller; the cockpit's push-after-commit and
-  its job rely on saves flushing first. Mike is looking into it himself, outside this plan.
+  its job rely on saves flushing first. Mike looked into it outside this plan (PR #369, 27 November 2026): in Skyve's
+  native Hibernate bootstrap commit failures are not wrapped in a `RollbackException`, so that catch is dead code and a
+  failed commit does throw; `begin()` now also ends a rollback-only transaction on that branch.
 - **The archive schedule runs as one customer's user.** Check, in C2, whether export covers every customer of a
   multi-customer installation.
 - **Hot counters.** The unread counter update touches every member row of a channel on each post. That is fine for
