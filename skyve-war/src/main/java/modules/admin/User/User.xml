@@ -126,7 +126,7 @@
 				<order by="name" sort="ascending" />
 			</ordering>
 			<unique name="UniqueGroupName">
-				<message>Membership of group {name} has already been assigned to this user.</message>
+				<message>Membership of group {name|EscapedHTML} has already been assigned to this user.</message>
 				<fieldReferences>
 					<ref>bizId</ref>
 				</fieldReferences>
@@ -141,7 +141,7 @@
 				<order by="roleName" sort="ascending" />
 			</ordering>
 			<unique name="UniqueUserRole">
-				<message>The role {roleName} already exists for this user.</message>
+				<message>The role {roleName|EscapedHTML} already exists for this user.</message>
 				<fieldReferences>
 					<ref>roleName</ref>
 				</fieldReferences>
@@ -353,13 +353,13 @@
 	</conditions>
 	<uniqueConstraints>
 		<constraint name="UniqueUserName" scope="customer">
-			<message>The user {userName} already exists.</message>
+			<message>The user {userName|EscapedHTML} already exists.</message>
 			<fieldReferences>
 				<ref>userName</ref>
 			</fieldReferences>
 		</constraint>
 		<constraint name="UniqueUserContact" scope="customer">
-			<message>The contact {contact.bizKey} is already assigned to another user.</message>
+			<message>The contact {contact.bizKey|EscapedHTML} is already assigned to another user.</message>
 			<fieldReferences>
 				<ref>contact.bizId</ref>
 			</fieldReferences>

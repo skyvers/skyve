@@ -281,7 +281,7 @@ public class BizportImportView extends AbstractUploadView {
 		catch (ActionUnavailableException e) {
 			// Logged as a warning when refused, so show the user the refusal's message rather than an error reference
 			persistence.rollback();
-			FacesMessage msg = new FacesMessage(FacesMessage.SEVERITY_ERROR, "Failure", OWASP.escapeHtml(e.getMessages().get(0).getText()));
+			FacesMessage msg = new FacesMessage(FacesMessage.SEVERITY_ERROR, "Failure", OWASP.sanitiseMessage(e.getMessages().get(0).getText()));
 			fc.addMessage(null, msg);
 		}
 		catch (Throwable t) {

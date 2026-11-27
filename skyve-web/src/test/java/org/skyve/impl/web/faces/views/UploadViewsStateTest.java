@@ -30,6 +30,7 @@ import java.util.stream.Stream;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.primefaces.event.FileUploadEvent;
 import org.primefaces.model.file.UploadedFile;
 import org.skyve.cache.ConversationCacheConfig;
@@ -37,7 +38,10 @@ import org.skyve.cache.SessionCacheConfig;
 import org.skyve.content.AttachmentContent;
 import org.skyve.domain.Bean;
 import org.skyve.domain.DynamicBean;
+import org.skyve.domain.messages.Message;
+import org.skyve.domain.messages.MessageException;
 import org.skyve.domain.messages.UploadException;
+import org.skyve.domain.messages.ValidationException;
 import org.skyve.impl.cache.DefaultCaching;
 import org.skyve.impl.cache.StateUtil;
 import org.skyve.impl.metadata.view.widget.bound.input.ContentCapture;
@@ -642,6 +646,49 @@ class UploadViewsStateTest {
 	}
 
 	@Test
+	void imageAndVideoRefusalsEscapeTheFileNameInTheirMarkup() throws Exception {
+		String originalImageRegex = UtilImpl.UPLOADS_IMAGE_WHITELIST_REGEX;
+		String originalVideoRegex = UtilImpl.UPLOADS_VIDEO_WHITELIST_REGEX;
+		try {
+			UtilImpl.UPLOADS_IMAGE_WHITELIST_REGEX = "^.+\\.(MP4)$";
+			UtilImpl.UPLOADS_VIDEO_WHITELIST_REGEX = "^.+\\.(PNG)$";
+			assertEquals("Filename &lt;b&gt;clip&lt;/b&gt;.mp4 is not an image",
+							refusedMediaUpload("image", "<b>clip</b>.mp4", "video/mp4"));
+			assertEquals("Filename &lt;b&gt;still&lt;/b&gt;.png is not a video",
+							refusedMediaUpload("video", "<b>still</b>.png", "image/png"));
+		}
+		finally {
+			UtilImpl.UPLOADS_IMAGE_WHITELIST_REGEX = originalImageRegex;
+			UtilImpl.UPLOADS_VIDEO_WHITELIST_REGEX = originalVideoRegex;
+		}
+	}
+
+	/**
+	 * Validates an upload of the wrong kind of media for a content binding's display, and returns the refusal's detail.
+	 */
+	private static String refusedMediaUpload(String display, String fileName, String contentType) throws Exception {
+		FacesContext context = mock(FacesContext.class);
+		ExternalContext externalContext = mock(ExternalContext.class);
+		when(context.getExternalContext()).thenReturn(externalContext);
+		FacesContextBridge.setCurrent(context);
+		TestContentUploadView view = new TestContentUploadView();
+		UploadedFile file = mock(UploadedFile.class);
+		setField(AbstractUploadView.class, view, "context", "ctx");
+		setField(ContentUploadView.class, view, "contentBinding", "media");
+		setField(ContentUploadView.class, view, "uploadKind", "boundContent");
+		setField(ContentUploadView.class, view, "display", display);
+		doReturn(Long.valueOf(1024L)).when(file).getSize();
+		when(file.getFileName()).thenReturn(fileName);
+		when(file.getContentType()).thenReturn(contentType);
+		view.postConstruct();
+
+		assertFalse(view.isValidFile(file, context));
+		ArgumentCaptor<FacesMessage> message = ArgumentCaptor.forClass(FacesMessage.class);
+		verify(context).addMessage(isNull(), message.capture());
+		return message.getValue().getDetail();
+	}
+
+	@Test
 	void videoModeAcceptsVideoUploadsAndBypassesImageCropperValidation() throws Exception {
 		FacesContext context = mock(FacesContext.class);
 		ExternalContext externalContext = mock(ExternalContext.class);
@@ -933,6 +980,34 @@ class UploadViewsStateTest {
 
 		assertFalse(view.isValidFile(file, context));
 		verify(context).addMessage(isNull(), any());
+	}
+
+	@Test
+	void baseUploadValidationEscapesTheRefusedFileNameInItsMarkup() {
+		FacesContext context = mock(FacesContext.class);
+		TestUploadView view = new TestUploadView(".*\\.txt", 1);
+		UploadedFile file = mock(UploadedFile.class);
+		doReturn(Long.valueOf(1024L)).when(file).getSize();
+		when(file.getFileName()).thenReturn("<img src=x onerror=alert(1)>.exe");
+
+		assertFalse(view.isValidFile(file, context));
+		ArgumentCaptor<FacesMessage> message = ArgumentCaptor.forClass(FacesMessage.class);
+		verify(context).addMessage(isNull(), message.capture());
+		assertEquals("Filename &lt;img src=x onerror=alert(1)&gt;.exe is not allowed", message.getValue().getDetail());
+	}
+
+	@Test
+	void aContentUploadRefusalIsShownAsItsSanitisedMarkup() throws Exception {
+		FacesContext context = mock(FacesContext.class);
+		Method method = ContentUploadView.class.getDeclaredMethod("addMessageExceptionMessages", MessageException.class, FacesContext.class);
+		method.setAccessible(true);
+
+		method.invoke(null, new ValidationException(new Message("It's <b>refused</b><img src=x onerror=alert(1)>")), context);
+
+		ArgumentCaptor<FacesMessage> message = ArgumentCaptor.forClass(FacesMessage.class);
+		verify(context).addMessage(isNull(), message.capture());
+		assertEquals("Failure", message.getValue().getSummary());
+		assertEquals("It&#39;s <b>refused</b>", message.getValue().getDetail());
 	}
 
 	@Test

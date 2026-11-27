@@ -6,6 +6,7 @@ import org.skyve.domain.messages.ValidationException;
 import org.skyve.domain.types.DateOnly;
 import org.skyve.domain.types.converters.Converter;
 import org.skyve.util.Binder;
+import org.skyve.util.OWASP;
 
 import modules.admin.domain.ReportParameter;
 import modules.admin.domain.ReportTemplate;
@@ -91,7 +92,7 @@ public class ReportParameterExtension extends ReportParameter {
 			e.getMessages().add(new Message(
 					Binder.createCompoundBinding(Binder.createIndexedBinding(ReportTemplate.parametersPropertyName, index),
 							ReportParameter.reportInputValuePropertyName),
-					String.format("Value for parameter '%s' is required.", this.getName())));
+					String.format("Value for parameter '%s' is required.", OWASP.escapeHtml(this.getName()))));
 		} else if (Type.date == this.getType() && this.getReportInputValue() != null) {
 			Converter<DateOnly> dateConverter = CORE.getCustomer().getDefaultDateConverter();
 			try {
@@ -102,7 +103,7 @@ public class ReportParameterExtension extends ReportParameter {
 						Binder.createCompoundBinding(Binder.createIndexedBinding(ReportTemplate.parametersPropertyName, index),
 														ReportParameter.reportInputValuePropertyName),
 						String.format("Could not parse date value '%s'. Expected a date in the format '%s'.",
-										getReportInputValue(),
+										OWASP.escapeHtml(getReportInputValue()),
 										expectedDateFormat)));
 			}
 		} else if (Type.integer == this.getType() && this.getReportInputValue() != null) {
@@ -113,7 +114,7 @@ public class ReportParameterExtension extends ReportParameter {
 						Binder.createCompoundBinding(Binder.createIndexedBinding(ReportTemplate.parametersPropertyName, index),
 								ReportParameter.reportInputValuePropertyName),
 						String.format("Could not parse numerical value '%s'. Expected a whole number.",
-								this.getReportInputValue())));
+								OWASP.escapeHtml(this.getReportInputValue()))));
 			}
 		} else if (Type.longInteger == this.getType() && this.getReportInputValue() != null) {
 			try {
@@ -123,7 +124,7 @@ public class ReportParameterExtension extends ReportParameter {
 						Binder.createCompoundBinding(Binder.createIndexedBinding(ReportTemplate.parametersPropertyName, index),
 								ReportParameter.reportInputValuePropertyName),
 						String.format("Could not parse numerical value '%s'. Expected a whole number.",
-								this.getReportInputValue())));
+								OWASP.escapeHtml(this.getReportInputValue()))));
 			}
 		}
 	}
@@ -136,7 +137,7 @@ public class ReportParameterExtension extends ReportParameter {
 	 */
 	public void validateTest(ValidationException e) {
 		if (Boolean.TRUE.equals(this.getRequired()) && this.getTestValueString() == null) {
-			e.getMessages().add(new Message(String.format("A test value for parameter '%s' is required.", this.getName())));
+			e.getMessages().add(new Message(String.format("A test value for parameter '%s' is required.", OWASP.escapeHtml(this.getName()))));
 		}
 	}
 }

@@ -64,6 +64,18 @@ class SmartClientWebContextTest {
 		assertEquals("stop", secondMessage.get("summary"));
 	}
 
+	@SuppressWarnings("null") // a null here fails the test
+	@Test
+	void growlsAndMessagesAreKeptAsSanitisedMarkup() {
+		SmartClientWebContext context = context();
+
+		context.growl(MessageSeverity.error, SmartClientEditServletErrorResponseTest.MESSAGE);
+		context.message(MessageSeverity.error, SmartClientEditServletErrorResponseTest.MESSAGE);
+
+		assertEquals(SmartClientEditServletErrorResponseTest.MESSAGE_MARKUP, context.getGrowls().get(0).get("summary"));
+		assertEquals(SmartClientEditServletErrorResponseTest.MESSAGE_MARKUP, context.getMessages().get(0).get("summary"));
+	}
+
 	@Test
 	void constructorThrowsWhenSessionMissing() {
 		HttpServletRequest request = mock(HttpServletRequest.class);

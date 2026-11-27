@@ -15,6 +15,7 @@ import org.skyve.persistence.Persistence;
 import org.skyve.util.BeanValidator;
 import org.skyve.util.GeoIPService;
 import org.skyve.util.IPGeolocation;
+import org.skyve.util.OWASP;
 import org.skyve.util.SecurityUtil;
 import org.skyve.util.Util;
 import org.skyve.web.WebContext;
@@ -158,7 +159,8 @@ public class Register implements ServerSideAction<SelfRegistrationExtension> {
 
 				webContext.growl(MessageSeverity.info, String.format(
 						"An activation email has been sent to %s. Please use the link in the email to activate your account prior to signing in.",
-						bean.getUser().getContact().getEmail1()));
+						// the user name is the contact's email (set above), the user's own data: escaped in the markup
+						OWASP.escapeHtml(bean.getUser().getUserName())));
 
 			} catch (Exception e) {
 				// reset the recaptcha on an error

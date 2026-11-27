@@ -48,11 +48,29 @@ import org.skyve.metadata.view.View;
 import org.skyve.util.JSON;
 import org.skyve.util.OWASP;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
 import jakarta.servlet.http.HttpServletRequest;
 
 @SuppressWarnings({"java:S5778", "java:S1130"})
 class SmartClientEditServletErrorResponseTest {
 	private static final String REFERENCE = "2f8f0e2c-3b93-4cc2-9d9d-5f24ec777a3d";
+
+	/** A strict JSON parser, as a browser's {@code JSON.parse} is: it refuses a JavaScript escape such as {@code \'}. */
+	private static final ObjectMapper STRICT_JSON = new ObjectMapper();
+
+	/**
+	 * A message with an apostrophe, a double quote, a line feed, bold, a list, a link, and a hostile image and script
+	 * (the tag, snapshot and generator servlet tests use it too).
+	 */
+	static final String MESSAGE = "It's \"quoted\"\n<b>bold</b><ul><li>one</li><li>two</li></ul>" +
+									"<a href=\"https://example.com/x?a=1&b=2\">link</a>" +
+									"<img src=x onerror=alert(1)><script>alert(2)</script>";
+
+	/** {@link #MESSAGE} sanitised: the markup and link kept, the line feed a break, the image and script gone. */
+	static final String MESSAGE_MARKUP = "It&#39;s &#34;quoted&#34;<br /><b>bold</b><ul><li>one</li><li>two</li></ul>" +
+											"<a href=\"https://example.com/x?a&#61;1&amp;b&#61;2\" rel=\"nofollow\">link</a>";
 
 	@Test
 	@SuppressWarnings("static-method")
@@ -194,45 +212,52 @@ class SmartClientEditServletErrorResponseTest {
 
 	@Test
 	@SuppressWarnings("static-method")
-	void appendErrorTextWritesSynopsisAndBulletList() {
-		StringWriter writer = new StringWriter();
-		try (PrintWriter printWriter = new PrintWriter(writer)) {
-			SmartClientEditServlet.appendErrorText("Problem:", List.of(new Message("First"), new Message("Second")), printWriter);
-		}
-
-		String text = writer.toString();
-		assertTrue(text.contains("Problem:"));
-		assertTrue(text.contains("<ul>"));
-		assertTrue(text.contains("<li>First</li>"));
-		assertTrue(text.contains("<li>Second</li>"));
+	void errorMarkupWritesSynopsisAndBulletList() {
+		assertEquals("Problem:<br/><ul><li>First</li><li>Second</li></ul>",
+						SmartClientEditServlet.errorMarkup("Problem:", List.of(new Message("First"), new Message("Second"))));
 	}
 
 	@Test
 	@SuppressWarnings("static-method")
-	void appendErrorTextEscapesJavascriptSensitiveCharacters() {
-		String raw = "\"quoted\" <script>";
-		String expected = OWASP.escapeJsStringWithHtmlFormatting(raw);
-
-		StringWriter writer = new StringWriter();
-		try (PrintWriter printWriter = new PrintWriter(writer)) {
-			SmartClientEditServlet.appendErrorText("Problem:", List.of(new Message(raw)), printWriter);
-		}
-
-		String text = writer.toString();
-		assertTrue(text.contains("<li>" + expected + "</li>"));
-		assertFalse(text.contains(raw));
+	void errorMarkupKeepsEachMessagesMarkupAndRemovesHostileContent() {
+		assertEquals("Problem:<br/><ul><li>" + MESSAGE_MARKUP + "</li></ul>",
+						SmartClientEditServlet.errorMarkup("Problem:", List.of(new Message(MESSAGE))));
 	}
 
 	@Test
 	@SuppressWarnings("static-method")
-	void appendErrorTextHandlesEmptyMessageList() {
-		StringWriter writer = new StringWriter();
-		try (PrintWriter printWriter = new PrintWriter(writer)) {
-			SmartClientEditServlet.appendErrorText("Problem:", List.of(), printWriter);
-		}
+	void errorMarkupHandlesEmptyMessageList() {
+		assertEquals("Problem:<br/><ul></ul>", SmartClientEditServlet.errorMarkup("Problem:", List.of()));
+	}
 
-		String text = writer.toString();
-		assertTrue(text.contains("Problem:<br/><ul></ul>"));
+	@Test
+	@SuppressWarnings("static-method")
+	void actionErrorIsStrictJsonHoldingTheSanitisedMarkup() throws Exception {
+		String response = produce(new TestMessageException(new Message(MESSAGE)), Operation.update, true, REFERENCE);
+
+		JsonNode data = STRICT_JSON.readTree(response).get("response").get("data");
+		assertEquals("The action you requested cannot be performed because: <br/><ul><li>" + MESSAGE_MARKUP + "</li></ul>",
+						data.asText());
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void listErrorIsStrictJsonHoldingTheSanitisedMarkup() throws Exception {
+		// the list servlet's answer, which the Vue list grid parses with response.json()
+		String response = produce(new TestMessageException(new Message(MESSAGE)), Operation.fetch, false, REFERENCE);
+
+		JsonNode root = STRICT_JSON.readTree(response).get("response");
+		assertEquals(-1, root.get("status").asInt());
+		assertTrue(root.get("data").asText().contains("<li>" + MESSAGE_MARKUP + "</li>"));
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void fieldErrorIsStrictJsonHoldingTheSanitisedMarkup() throws Exception {
+		String response = produce(new TestMessageException(new Message("customer.name", MESSAGE)), Operation.update, true, REFERENCE);
+
+		JsonNode errors = STRICT_JSON.readTree(response).get("response").get("errors");
+		assertEquals(MESSAGE_MARKUP, errors.get("customer_name").asText());
 	}
 
 	@Test
@@ -265,21 +290,17 @@ class SmartClientEditServletErrorResponseTest {
 
 	@Test
 	@SuppressWarnings("static-method")
-	void pumpOutValidationErrorsEscapesMessageText() throws Exception {
+	void pumpOutValidationErrorsWritesSanitisedMarkupAsJsonStrings() throws Exception {
 		StringBuilder builder = new StringBuilder();
 		Method method = SmartClientEditServlet.class.getDeclaredMethod("pumpOutValidationErrors", List.class, StringBuilder.class);
 		method.setAccessible(true);
-		String raw = "\"quoted\" <script>";
-		String escaped = OWASP.escapeJsStringWithHtmlFormatting(OWASP.escapeHtml(raw));
 
 		boolean hasBindings = ((Boolean) method.invoke(null,
-				List.of(new Message(new String[] {"customer.name"}, raw)),
+				List.of(new Message(new String[] {"customer.name"}, MESSAGE)),
 				builder)).booleanValue();
 
 		assertTrue(hasBindings);
-		assertTrue(builder.toString().contains(escaped));
-		assertTrue(builder.toString().contains("customer_name"));
-		assertFalse(builder.toString().contains(raw));
+		assertEquals("\"customer_name\":\"" + OWASP.escapeJsonString(MESSAGE_MARKUP) + "\",", builder.toString());
 	}
 
 	@Test

@@ -173,6 +173,32 @@ class FacesActionTest {
 	}
 
 	@Test
+	void processFacesMessagesAddsTheMessagesSanitisedMarkup() {
+		UIViewRoot root = mock(UIViewRoot.class);
+		doReturn(Boolean.TRUE).when(root).isRendered();
+		when(root.getFacetsAndChildren()).thenAnswer(i -> iterator());
+		FacesContext context = mock(FacesContext.class);
+		when(context.getViewRoot()).thenReturn(root);
+		FacesContextBridge.setCurrent(context);
+		List<FacesMessage> added = new ArrayList<>();
+		doAnswer(invocation -> {
+			added.add(invocation.getArgument(1));
+			return null;
+		}).when(context).addMessage(any(), any(FacesMessage.class));
+		Set<String> globalSet = new java.util.TreeSet<>();
+
+		FacesAction.processFacesMessages(context,
+											FacesMessage.SEVERITY_ERROR,
+											new org.skyve.domain.messages.Message("It's <b>bold</b>\n<ul><li>one</li></ul><script>alert(1)</script>"),
+											globalSet);
+
+		assertEquals(1, added.size());
+		assertEquals("It&#39;s <b>bold</b><br /><ul><li>one</li></ul>", added.get(0).getSummary());
+		assertEquals("It&#39;s <b>bold</b><br /><ul><li>one</li></ul>", added.get(0).getDetail());
+		assertEquals(Set.of("It&#39;s <b>bold</b><br /><ul><li>one</li></ul>"), globalSet);
+	}
+
+	@Test
 	void validateRequiredFieldsReturnsFalseAndPopulatesRenderIds() {
 		UIViewRoot root = mock(UIViewRoot.class);
 		doReturn(Boolean.TRUE).when(root).isRendered();

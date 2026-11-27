@@ -35,6 +35,8 @@ public class OWASP {
 	private static final PolicyFactory BASIC_SANITIZER = Sanitizers.FORMATTING;
 	private static final PolicyFactory SIMPLE_SANITIZER = BASIC_SANITIZER.and(Sanitizers.BLOCKS);
 	private static final PolicyFactory RELAXED_SANITIZER = SIMPLE_SANITIZER.and(Sanitizers.TABLES).and(Sanitizers.IMAGES).and(Sanitizers.LINKS).and(Sanitizers.STYLES);
+	// The simple policy and links, for messages shown to the user (see sanitiseMessage())
+	private static final PolicyFactory MESSAGE_SANITIZER = SIMPLE_SANITIZER.and(Sanitizers.LINKS);
 
 	// from https://github.com/OWASP/java-html-sanitizer/blob/main/src/main/java/org/owasp/html/Encoding.java
 	private static final Map<String, String> UNESCAPE_REPLACEMENTS = new TreeMap<>();
@@ -93,6 +95,27 @@ public class OWASP {
 		}
 
 		return result;
+	}
+
+	/**
+	 * Returns a message for the user as the markup that every client renders: the error, growl and message text that
+	 * PrimeFaces, SmartClient and the Vue list grid show applied, not escaped.
+	 *
+	 * <p>Line feeds become {@code <br/>}, then the text is sanitised with the {@link Sanitisation#simple} elements
+	 * (inline formatting, paragraphs, headings, lists and block quotes) and links ({@code http}, {@code https},
+	 * {@code mailto} or relative, given {@code rel="nofollow"}). Everything else is removed: scripts, event handlers,
+	 * styles, images and other URL schemes. Unlike {@link #sanitise(Sanitisation, String)}, the sanitiser's own
+	 * character references are kept, so text that the message's author escaped (for example with a
+	 * {@code {binding|EscapedHTML}} expression) stays text. The result is markup: an output boundary that is not HTML
+	 * must still escape it for its own context (JSON or JavaScript).
+	 *
+	 * <p>Sanitising a result again gives the same result.
+	 *
+	 * @param message the message text; may be {@code null}
+	 * @return the sanitised markup, or {@code null} when {@code message} is {@code null}
+	 */
+	public static @Nullable String sanitiseMessage(@Nullable String message) {
+		return (message == null) ? null : MESSAGE_SANITIZER.sanitize(message.replace("\n", "<br/>"));
 	}
 
 	/**

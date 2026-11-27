@@ -24,6 +24,7 @@ import org.skyve.domain.messages.SessionEndedException;
 import org.skyve.impl.dialog.DialogsProtocol;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.web.WebErrorUtil;
+import org.skyve.util.OWASP;
 import org.skyve.util.Util;
 import org.slf4j.Logger;
 import org.skyve.util.logging.SkyveLoggerFactory;
@@ -192,9 +193,12 @@ public abstract class FacesAction<T> {
 	 * <p:message for="<binding>" on each input widget.
 	 * Adding messages manually for each type of message display mechanism affords the most flexibility.
 	 * 
-	 * @param context
-	 * @param severity
-	 * @param message	
+	 * <p>The Faces message holds the message's sanitised markup (see {@link OWASP#sanitiseMessage(String)}): the
+	 * templates' global messages and growl show it unescaped, and a field's message icon shows its text as a tooltip.
+	 * 
+	 * @param context	The current Faces context.
+	 * @param severity	The Faces message severity.
+	 * @param message	The Skyve message, with the bindings it is for.
 	 * @param globalMessageSet	Used to add only unique/distinct messages across calls
 	 */
 	@SuppressWarnings("java:S3776") // Complexity OK
@@ -202,7 +206,7 @@ public abstract class FacesAction<T> {
 												@Nonnull Severity severity,
 												@Nonnull Message message,
 												@Nonnull Set<String> globalMessageSet) {
-		String text = message.getText();
+		String text = OWASP.sanitiseMessage(message.getText());
 		FacesMessage msg = new FacesMessage(severity, text, text);
 		for (String binding : message.getBindings()) {
 			List<UIComponent> components = findComponentsByBinding(context.getViewRoot(), binding);

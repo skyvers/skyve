@@ -218,9 +218,8 @@ public class SmartClientTagServlet extends HttpServlet {
 	
 		    	pw.append("isc.warn('");
 		    	if (t instanceof MessageException messageException) {
-		    		SmartClientEditServlet.appendErrorText("The tag operation was unsuccessful",
-		    												messageException.getMessages(),
-		    												pw);
+		    		pw.append(OWASP.escapeJsString(SmartClientEditServlet.errorMarkup("The tag operation was unsuccessful",
+		    																			messageException.getMessages())));
 		    	}
 				else {
 					String reference = WebErrorUtil.logUnexpectedAndGetReference(LOGGER, "SmartClient tag operation failed for action " + action, t);

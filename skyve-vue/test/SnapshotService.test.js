@@ -73,33 +73,43 @@ describe('a call succeeds with a 2xx and the body its action returns', () => {
     });
 });
 
-describe("a failure script from the server fails with the server's message, as plain text", () => {
-    it('decodes the escaped apostrophe and backslash, and turns the HTML into lines of text', async () => {
-        server(answer(200, "isc.warn('The Snapshot operation was unsuccessful<br/><ul><li>Mine &quot;x&quot; isn\\'t <b>allowed</b> \\\\ here</li></ul>');"));
+describe("a failure script from the server fails with the server's markup, and its text as the message", () => {
+    it('decodes the literal as JavaScript does (OWASP.escapeJsString), keeping the markup for the user', async () => {
+        // what the servlet writes for "It's \"quoted\"" and a list, a link and an ampersand, already sanitised
+        server(answer(200, "isc.warn('The Snapshot operation was unsuccessful<br\\/><ul><li>It&#39;s &#34;quoted&#34;" +
+                            "<br \\/><b>bold<\\/b> \\x26amp; <a href=\\\"https:\\/\\/example.com\\\" rel=\\\"nofollow\\\">link<\\/a>" +
+                            " \\'\\\\ \\u2028<\\/li><\\/ul>');"));
         const e = await failure(SnapshotService.updateSnapshot(UPDATE));
         expect(e).toBeInstanceOf(SnapshotError);
-        expect(e.message).toBe('The Snapshot operation was unsuccessful\nMine "x" isn\'t allowed \\ here');
+        expect(e.html).toBe('The Snapshot operation was unsuccessful<br/><ul><li>It&#39;s &#34;quoted&#34;<br /><b>bold</b> ' +
+                            '&amp; <a href="https://example.com" rel="nofollow">link</a> \'\\ \u2028</li></ul>');
+        expect(e.message).toBe('The Snapshot operation was unsuccessful\nIt\'s "quoted"\nbold & link \'\\');
+    });
+
+    it('decodes the generic message written by OWASP.escapeJsStringWithHtmlFormatting', async () => {
+        server(answer(200, "isc.warn('The Snapshot operation was unsuccessful. isn\\'t \\\\ here');"));
+        const e = await failure(SnapshotService.updateSnapshot(UPDATE));
+        expect(e.html).toBe("The Snapshot operation was unsuccessful. isn't \\ here");
+        expect(e.message).toBe("The Snapshot operation was unsuccessful. isn't \\ here");
     });
 
     it('fails with it whatever the status', async () => {
         server(answer(500, "isc.warn('Refused');"));
-        expect((await failure(SnapshotService.deleteSnapshot(DELETE))).message).toBe('Refused');
-    });
-
-    it('gives the text of the markup and drops its elements, so nothing in it can run where the message is shown', async () => {
-        server(answer(200, "isc.warn('Bad <img src=\"x\" onerror=\"alert(1)\"><script>alert(2)</script> name');"));
-        expect((await failure(SnapshotService.createSnapshot(CREATE))).message).toBe('Bad alert(2) name');
+        const e = await failure(SnapshotService.deleteSnapshot(DELETE));
+        expect(e.message).toBe('Refused');
+        expect(e.html).toBe('Refused');
     });
 
     it.each([
-        ['an escape the servlet does not write (\\n)', "isc.warn('a\\nb');"],
-        ['a unicode escape', "isc.warn('a\\u003Cb');"],
         ['a script that is not a single string literal', "isc.warn('a' + 'b');"],
         ['a double-quoted string', 'isc.warn("Refused");'],
         ['an empty message', "isc.warn('');"],
-    ])('gives the generic message, not wrongly decoded text, for %s', async (_why, body) => {
+        ['a message with no text', "isc.warn('<ul><\\/ul>');"],
+    ])('gives the generic message, and no markup, for %s', async (_why, body) => {
         server(answer(200, body));
-        expect((await failure(SnapshotService.updateSnapshot(UPDATE))).message).toBe('The snapshot could not be updated.');
+        const e = await failure(SnapshotService.updateSnapshot(UPDATE));
+        expect(e.message).toBe('The snapshot could not be updated.');
+        expect(e.html).toBeNull();
     });
 });
 
@@ -110,11 +120,12 @@ describe('anything else fails with a generic message for the action', () => {
         ['the sign in page, with a 200, after the session has ended', answer(200, '<html><form action="login"></form></html>')],
         ['a network failure', new TypeError('Failed to fetch')],
     ])('%s', async (_why, response) => {
-        server(response, response, response, response);
+        server(response, response, response, response, response);
         expect((await failure(SnapshotService.getSnapshots(LIST))).message).toBe('The snapshots could not be loaded.');
         expect((await failure(SnapshotService.createSnapshot(CREATE))).message).toBe('The snapshot could not be saved.');
         expect((await failure(SnapshotService.updateSnapshot(UPDATE))).message).toBe('The snapshot could not be updated.');
         expect((await failure(SnapshotService.deleteSnapshot(DELETE))).message).toBe('The snapshot could not be deleted.');
+        expect((await failure(SnapshotService.deleteSnapshot(DELETE))).html).toBeNull();
     });
 
     it('a list that is not a JSON array, and a create answer with no bizId', async () => {

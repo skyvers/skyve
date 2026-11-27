@@ -6,6 +6,7 @@ import java.util.UUID;
 
 import org.skyve.domain.messages.MessageSeverity;
 import org.skyve.impl.web.ViewWebContext;
+import org.skyve.util.OWASP;
 import org.skyve.util.Util;
 
 import jakarta.annotation.Nonnull;
@@ -41,15 +42,16 @@ public class FacesWebContext extends ViewWebContext {
 	}
 
 	/**
-	 * Adds a standard faces message translated from Skyve severity.
+	 * Adds a standard faces message translated from Skyve severity, as its sanitised markup (see
+	 * {@link OWASP#sanitiseMessage(String)}), which the templates' growl and messages show unescaped.
 	 *
 	 * @param severity the message severity
 	 * @param message the message text key or literal
 	 */
 	@Override
 	public void message(@Nonnull MessageSeverity severity, @Nonnull String message) {
-		String i18n = Util.nullSafeI18n(message);
-		FacesContext.getCurrentInstance().addMessage(null, new FacesMessage(determineFacesSeverity(severity), i18n, i18n));
+		String markup = OWASP.sanitiseMessage(Util.nullSafeI18n(message));
+		FacesContext.getCurrentInstance().addMessage(null, new FacesMessage(determineFacesSeverity(severity), markup, markup));
 	}
 	
 	/**

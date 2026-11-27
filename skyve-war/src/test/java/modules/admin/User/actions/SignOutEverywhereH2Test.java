@@ -3,6 +3,8 @@ package modules.admin.User.actions;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
@@ -15,6 +17,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.skyve.CORE;
 import org.skyve.domain.messages.AccessException;
+import org.skyve.domain.messages.MessageSeverity;
 import org.skyve.impl.cache.StateUtil;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.sail.mock.MockWebContext;
@@ -22,6 +25,7 @@ import org.skyve.impl.web.WebContainer;
 import org.skyve.persistence.Persistence;
 import org.skyve.util.DataBuilder;
 import org.skyve.util.test.SkyveFixture.FixtureType;
+import org.skyve.web.WebContext;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.mock.web.MockHttpSession;
@@ -100,6 +104,19 @@ class SignOutEverywhereH2Test extends AbstractH2Test {
 
 		assertEquals(List.of("pc"), RememberMeTokens.series(p, adminPrincipal));
 		assertEquals(Set.of(thisSession.getId()), StateUtil.getSessions(admin.getId()));
+	}
+
+	/** The growl is markup, so the user name in it is escaped. */
+	@Test
+	void theGrowlEscapesTheUserName() throws Exception {
+		UserExtension marked = db.build(AdminDocument.USER);
+		marked.setUserName("sign<b>Out</b>");
+		marked = p.save(marked);
+		WebContext webContext = mock(WebContext.class);
+
+		new SignOutEverywhere().execute(marked, webContext);
+
+		verify(webContext).growl(MessageSeverity.info, "sign&lt;b&gt;Out&lt;/b&gt; has been signed out everywhere.");
 	}
 
 	@Test

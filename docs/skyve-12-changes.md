@@ -23,6 +23,12 @@ What is new in Skyve 12, and what an application has to do to take it.
     gzipped.
   - Pages with the Vue list grid no longer load PrimeFlex 3, the primeicons stylesheet
     (PrimeFaces loads its own) or luxon. See item 7 below.
+- **Error messages are markup, the same in PrimeFaces, SmartClient and the Vue list grid.**
+  Validation, field and action errors, list and snapshot errors, growls and messages, pushed
+  ones included, show their bold, lists, line breaks and links, where some showed them as
+  text before. Skyve sanitises every message on the server first, so scripts and event
+  handlers never reach the page. Escape what a user typed when you put it in a message. See
+  [Error messages are markup](#error-messages-are-markup).
 - **The Vue list grid's snapshot picker shows its failures.** A failed list, create, update or
   delete is shown in the grid's error dialog, in English like the rest of the grid's text. A
   failed create keeps the name you typed, and while the list reloads the old one is shown
@@ -55,6 +61,10 @@ Work through this list. Each item links to the detail.
    on another PrimeFlex 3 class (`grid`, `col-6`, `align-items-center`, ...) loses it.
 8. **If you rebuild skyve-vue yourself, bump `WEB_RESOURCE_FILE_VERSION`.** See
    [Caching the Vue list grid](#caching-the-vue-list-grid-and-bumping-the-version).
+9. **Escape user-entered values in your messages.** A message's markup is now applied
+   everywhere, so a value a user typed that you put into an error, growl or message is shown
+   as markup unless you escape it: `{name|EscapedHTML}` in a document's `<message>`, or
+   `OWASP.escapeHtml(value)` in Java. See [Error messages are markup](#error-messages-are-markup).
 
 `skyve:assemble` does items 5 and 6, but it does not merge: it deletes and replaces the Skyve
 files in your project, among them everything under `WEB-INF/pages` (your own template
@@ -111,6 +121,10 @@ unsaved changes on it are lost. Other clients see a failed request.
   `FacesUtil.getCsrfToken()`; `LocalisableView.getCsrfToken()`.
 - Changed: `JSON.unmarshall` refuses JSON whose objects and arrays nest more than 128 deep as
   malformed, instead of overflowing the stack.
+- Added: `OWASP.sanitiseMessage(String)`, which sanitises a message for the user as the markup
+  the clients show. See [Error messages are markup](#error-messages-are-markup).
+- Changed: `PushMessage.growl` and `PushMessage.message` keep the message sanitised, as
+  `OWASP.sanitiseMessage` does, and so do `WebContext.growl` and `WebContext.message`.
 - Changed: `StateUtil.createToken()` returns a 32-digit hex `String`, not an `Integer`.
   `FacesView.setCsrfToken(String)` keeps nothing: the token is checked when the view is
   restored.
@@ -192,3 +206,45 @@ path-suffix('.js', '.css', '.svg', '.json', '.map') or (path-prefix('/jakarta.fa
 - **Behind a proxy:** a proxy that compresses too should pass through a response that already
   has a `Content-Encoding`, as nginx and Apache do by default. If yours compresses everything
   itself, you can turn Skyve's gzip off.
+
+### Error messages are markup
+
+An error message's markup is applied, not escaped, in every client. Skyve sanitises each
+message once on the server, as it is sent to the client, with `OWASP.sanitiseMessage`. A
+message stays as it was written where it is logged or emailed.
+
+- **What is kept:** inline formatting (`<b>`, `<i>`, `<u>`, `<code>`, `<span>`...), `<br>`,
+  paragraphs, headings, lists and block quotes (the `simple` sanitisation), and links
+  (`http`, `https`, `mailto` or relative, given `rel="nofollow"`). A line break in the text
+  becomes `<br/>`.
+- **What is removed:** scripts, event handlers, styles, images, and links with any other
+  scheme, such as `javascript:`. Their text stays.
+- **Escape what the user typed.** A value a user typed, or that came from their data, is
+  markup too unless the message escapes it. In metadata, use the `EscapedHTML` formatter,
+  as Skyve's own modules now do in their uniqueness messages:
+  `<message>The group {name|EscapedHTML} already exists.</message>`. In Java, use
+  `OWASP.escapeHtml(value)`. An escaped value stays text after sanitising.
+- **Skyve's own messages** escape the values a user typed: format errors, an invalid request
+  value, a referential constraint's business key, the other user's name in an optimistic
+  lock, upload file names, and the admin module's uniqueness, report parameter and
+  activation messages.
+
+What changed in each client:
+
+| Where | Before | Now |
+|---|---|---|
+| SmartClient action errors | Markup, unsanitised; an apostrophe made the response invalid JSON | Sanitised markup, valid JSON |
+| SmartClient field errors | Shown as text | Sanitised markup |
+| SmartClient unavailable action (-51) | Shown as text | Sanitised markup |
+| SmartClient snapshot, tag and view-generation errors | Markup, unsanitised | Sanitised markup |
+| SmartClient growls, messages and pushed ones | Markup, unsanitised | Sanitised markup |
+| PrimeFaces global messages and growls, pushed ones too | Markup, unsanitised | Sanitised markup |
+| PrimeFaces field messages | Their text in the icon's tooltip | The same (a tooltip cannot show markup) |
+| Upload and import pages | Refusals shown as text, file names unescaped | Refusals as sanitised markup, file names escaped |
+| Vue list grid, list error | Not shown when the message had an apostrophe | Sanitised markup |
+| Vue list grid, snapshot error | Shown as plain text | Sanitised markup |
+
+The SmartClient servlets now write each message JSON-escaped in their JSON responses
+(`smartedit`, `smartlist`, `smartcomplete`), and JavaScript-escaped in their `isc.warn(...)`
+scripts (`smartsnap`, `smarttag`, `smartgen`). A client of your own that read the old
+escaping (`\'` inside a JSON string) should parse the response as JSON.

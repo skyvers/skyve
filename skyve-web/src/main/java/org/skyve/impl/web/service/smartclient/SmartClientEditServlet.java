@@ -563,8 +563,8 @@ public class SmartClientEditServlet extends HttpServlet {
 	 * Writes the response that refuses an action the view offered no reachable trigger for.
 	 *
 	 * <p>The response has status {@value #UNAVAILABLE_RESPONSE_STATUS}, which every client treats as a failure because
-	 * it is negative and which is outside SmartClient's own error codes. {@code data} holds the refusal's localised message, escaped
-	 * as HTML for the client to show.
+	 * it is negative and which is outside SmartClient's own error codes. {@code data} holds the refusal's localised message, as
+	 * sanitised markup (see {@link OWASP#sanitiseMessage(String)}) for the client to show.
 	 *
 	 * @param unavailable	The refusal thrown by the request.
 	 * @param pw	The response writer.
@@ -572,7 +572,7 @@ public class SmartClientEditServlet extends HttpServlet {
 	private static void produceUnavailableResponse(@Nonnull ActionUnavailableException unavailable, @Nonnull PrintWriter pw) {
 		String message = unavailable.getMessages().get(0).getText();
 		pw.append("{\"response\":{\"status\":").append(String.valueOf(UNAVAILABLE_RESPONSE_STATUS));
-		pw.append(",\"data\":\"").append(OWASP.escapeJsonString(OWASP.escapeHtml(message))).append("\"}}");
+		pw.append(",\"data\":\"").append(OWASP.escapeJsonString(OWASP.sanitiseMessage(message))).append("\"}}");
 	}
 
 	/**
@@ -649,7 +649,7 @@ public class SmartClientEditServlet extends HttpServlet {
                     pw.append("\"startRow\":0,\"endRow\":0,\"totalRows\":0,");
                 }
                 pw.append("\"data\":\"");
-                appendErrorText("The action you requested cannot be performed because: ", ms, pw);
+                pw.append(OWASP.escapeJsonString(errorMarkup("The action you requested cannot be performed because: ", ms)));
                 pw.append('"');
 	    	}
     	}
@@ -663,7 +663,7 @@ public class SmartClientEditServlet extends HttpServlet {
             String errorReference = (reference == null) ?
             							WebErrorUtil.logUnexpectedAndGetReference(LOGGER, "SmartClient error response generated without a reference", t) :
             							reference;
-            pw.append(WebErrorUtil.escapeJsStringWithHtmlFormatting(WebErrorUtil.genericMessage(errorReference))).append('"');
+            pw.append(OWASP.escapeJsonString(WebErrorUtil.genericMessage(errorReference))).append('"');
     	}
 
     	if ((webContext != null) &&
@@ -693,24 +693,28 @@ public class SmartClientEditServlet extends HttpServlet {
 	}
 	
 	/**
-	 * Appends a formatted HTML list of messages to the response payload.
+	 * Returns the markup that shows a synopsis and a list of messages, each sanitised with
+	 * {@link OWASP#sanitiseMessage(String)}.
 	 *
-	 * @param synopsis leading summary text
+	 * <p>The result is markup, not yet escaped for its output: the caller escapes it for a JSON string
+	 * ({@link OWASP#escapeJsonString(String)}) or for a JavaScript string ({@link OWASP#escapeJsString(String)}).
+	 *
+	 * @param synopsis leading summary text, written as it is (it must be markup that needs no sanitising)
 	 * @param ms messages to render
-	 * @param pw response writer
+	 * @return the markup
 	 */
-	static void appendErrorText(@Nonnull String synopsis, @Nonnull List<Message> ms, @Nonnull PrintWriter pw) {
-    	pw.append(synopsis).append("<br/><ul>");
-    	for (Message m : ms) {
-	    	pw.append("<li>");
-	        pw.append(OWASP.escapeJsStringWithHtmlFormatting(m.getText()));
-	        pw.append("</li>");
-    	}
-    	pw.append("</ul>");
+	static @Nonnull String errorMarkup(@Nonnull String synopsis, @Nonnull List<Message> ms) {
+		StringBuilder result = new StringBuilder(128);
+		result.append(synopsis).append("<br/><ul>");
+		for (Message m : ms) {
+			result.append("<li>").append(OWASP.sanitiseMessage(m.getText())).append("</li>");
+		}
+		return result.append("</ul>").toString();
 	}
 
     /**
-	 * Appends validation errors keyed by sanitised bindings.
+	 * Appends validation errors keyed by sanitised bindings, each the message's sanitised markup (see
+	 * {@link OWASP#sanitiseMessage(String)}) as a JSON string.
 	 *
 	 * @param ms validation messages to inspect
 	 * @param sb JSON fragment builder receiving errors
@@ -724,7 +728,7 @@ public class SmartClientEditServlet extends HttpServlet {
 	    		result = true;
 	    		// no '.' or '[' or ']' allowed in JSON identifiers
 	    		sb.append('"').append(BindUtil.sanitiseBinding(binding)).append("\":\"");
-			sb.append(OWASP.escapeJsStringWithHtmlFormatting(OWASP.escapeHtml(m.getText()))).append("\",");
+			sb.append(OWASP.escapeJsonString(OWASP.sanitiseMessage(m.getText()))).append("\",");
 	    	}
     	}
     	

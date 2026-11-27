@@ -77,6 +77,7 @@ import org.skyve.metadata.module.Module;
 import org.skyve.metadata.user.User;
 import org.skyve.util.Binder.TargetMetaData;
 import org.skyve.util.ExpressionEvaluator;
+import org.skyve.util.OWASP;
 import org.skyve.util.logging.SkyveLoggerFactory;
 import org.slf4j.Logger;
 
@@ -2481,7 +2482,8 @@ public final class BindUtil {
 			}
 			catch (Exception ex) {
 				LOGGER.error("Exception thrown when populating from the request.", ex);
-				e.getMessages().add(new Message(name, value + " is invalid."));
+				// the value is the user's, and messages are shown as markup
+				e.getMessages().add(new Message(name, OWASP.escapeHtml(String.valueOf(value)) + " is invalid."));
 			}
 		}
 

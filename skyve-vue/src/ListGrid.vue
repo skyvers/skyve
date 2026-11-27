@@ -228,7 +228,8 @@ export default {
             firstRow: 0,
             pageSize: 50,
             errorText: '',
-            // A failed snapshot call's message, plain text (errorText is the list servlet's HTML)
+            // Plain text for the error dialog, from a failed snapshot call; errorText is the server's sanitised markup
+            // (the list servlet's error, or the snapshot servlet's)
             errorMessage: '',
 
             multiSortMeta: [],
@@ -1113,12 +1114,14 @@ export default {
             this.toolbarStacked = (required > (available + 1));
         },
         /**
-         * Show a message in the error dialog as plain text (a failed snapshot call - see SnapshotPicker).
+         * Show a failed snapshot call in the error dialog (see SnapshotPicker): plain text, then the server's markup.
          *
-         * @param {String} message the message
+         * @param {String} message the plain text, or '' for none
+         * @param {String} [html] the server's sanitised markup, or '' for none
          */
-        showErrorMessage(message) {
+        showErrorMessage(message, html = '') {
             this.errorMessage = message;
+            this.errorText = html;
         },
         /**
          * Close the error dialog.

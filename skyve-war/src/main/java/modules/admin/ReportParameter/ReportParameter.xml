@@ -116,7 +116,7 @@
 	</conditions>
 	<uniqueConstraints>
 		<constraint name="UniqueParameter" scope="customer">
-			<message>The parameter {name} already exists for this template.</message>
+			<message>The parameter {name|EscapedHTML} already exists for this template.</message>
 			<fieldReferences>
 				<ref>parent</ref>
 				<ref>name</ref>
