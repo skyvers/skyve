@@ -353,6 +353,16 @@ describe('"Show more"', () => {
         orders.more = false;
         await vi.waitFor(() => expect(section('Orders').querySelector('.skyve-cockpit-inbox-note')?.textContent)
             .toBe('Showing the first 1020 of 1500. Open the list to see the rest.'));
+        // each negative case starts from the note shown, so that the wait sees the note go, not a page not yet redrawn
+        const note = () => section('Orders').querySelector('.skyve-cockpit-inbox-note');
+        for (const [field, without, back] of [['more', true, false], ['count', 1020, 1500], ['next', 1000, 1020]]) {
+            // not while the server has more to give, nor when the group holds all it has, nor before the pages reach the
+            // server's last offset
+            orders[field] = without;
+            await vi.waitFor(() => expect(note(), field).toBeNull());
+            orders[field] = back;
+            await vi.waitFor(() => expect(note(), field).not.toBeNull());
+        }
     });
 });
 
@@ -384,6 +394,53 @@ describe('a failed group', () => {
         section('Timesheets').querySelector('.skyve-cockpit-inbox-failed button').click();
         await vi.waitFor(() => expect(rows('Timesheets')).toHaveLength(20));
         expect(requests).toEqual(['inbox/items?provider=Timesheets&offset=0&limit=20']);
+    });
+});
+
+describe('focus after an action whose button goes', () => {
+    it('goes to "Try again" when "Show more" fails, and to the first row when "Try again" brings the items back', async () => {
+        await openInbox();
+        const timesheets = providers.get('Timesheets');
+        providers.delete('Timesheets');
+        const more = section('Timesheets').querySelector('.skyve-cockpit-more');
+        more.focus();
+        more.click();
+        await vi.waitFor(() => expect(document.activeElement).toBe(section('Timesheets').querySelector('.skyve-cockpit-inbox-failed button')));
+        providers.set('Timesheets', timesheets);
+        document.activeElement.click();
+        await vi.waitFor(() => expect(document.activeElement).toBe(row('Timesheets', 0)));
+    });
+
+    it('goes to the heading when "Try again" brings a group back whose items are still coming', async () => {
+        await openInbox();
+        providers.get('Flow').fails = false;
+        overrides['inbox/items?provider=Flow&offset=0&limit=20'] = held(answer(200, { items: [item('f1', 1)], more: false, failed: false }, 'token'));
+        const retry = section('Flow').querySelector('.skyve-cockpit-inbox-failed button');
+        retry.focus();
+        retry.click();
+        const heading = section('Flow').querySelector('h3 [tabindex="-1"]');
+        await vi.waitFor(() => expect(document.activeElement).toBe(heading));
+        expect(heading.textContent).toBe('Flow to do');
+    });
+
+    it('stays on "Try again" when the group fails again', async () => {
+        await openInbox();
+        const retry = section('Flow').querySelector('.skyve-cockpit-inbox-failed button');
+        retry.focus();
+        requests = [];
+        retry.click();
+        await vi.waitFor(() => expect(requests).toContain('inbox'));
+        await vi.waitFor(() => expect(document.activeElement).toBe(section('Flow').querySelector('.skyve-cockpit-inbox-failed button')));
+    });
+
+    it('goes to the Inbox tab when "Try again" finds the group has nothing waiting any more', async () => {
+        await openInbox();
+        providers.set('Flow', { items: [] });
+        const retry = section('Flow').querySelector('.skyve-cockpit-inbox-failed button');
+        retry.focus();
+        retry.click();
+        await vi.waitFor(() => expect(section('Flow')).toBeUndefined());
+        await vi.waitFor(() => expect(document.activeElement).toBe(document.getElementById('skyve-cockpit-tab-inbox')));
     });
 });
 

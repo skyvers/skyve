@@ -3,10 +3,10 @@ import { state, t, wide, userErrorShown } from './state.js';
 import { call, recordUrl, ServerError } from './server.js';
 import { closePanel } from './visibility.js';
 
-/** How many notifications a page holds. */
-const PAGE = 20;
-/** The most notifications the server answers at once (CockpitServlet's cap on limit). */
-const MAX_LIMIT = 100;
+/** How many notifications a page holds, and how many inbox items. */
+export const PAGE = 20;
+/** The most notifications or inbox items the server answers at once (CockpitServlet's cap on limit). */
+export const MAX_LIMIT = 100;
 
 /**
  * The Activity tab's data: notifications newest first, paged, and the user's reminders, due first.

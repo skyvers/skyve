@@ -308,6 +308,22 @@ describe('"Show more"', () => {
 });
 
 describe('a group\'s failure', () => {
+    it('is a first page that holds nothing and has no more, when the group has items waiting (the server dropped them)', async () => {
+        overrides['inbox/items?provider=Orders&offset=0&limit=20'] = answer(200, { items: [], more: false, failed: false });
+        await loaded();
+        expect(group('Orders')).toMatchObject({ itemsFailed: true, count: 3 });
+        expect(state.error).toBeNull();
+    });
+
+    it('is not a first page that holds nothing but has more: "Show more" goes on', async () => {
+        overrides['inbox/items?provider=Timesheets&offset=0&limit=20'] = answer(200, { items: [], more: true, failed: false });
+        await loaded();
+        expect(group('Timesheets')).toMatchObject({ itemsFailed: false, loaded: true, more: true, items: [] });
+        await inbox.loadMoreItems(group('Timesheets'));
+        expect(ids('Timesheets')).toEqual(['t21', 't22', 't23', 't24', 't25']);
+    });
+
+
     it.each([
         ['the provider failed', answer(200, { items: [], more: false, failed: true })],
         ['the provider has gone (404)', answer(404, { error: 'That list was not found.' })],
@@ -380,13 +396,28 @@ describe('links', () => {
         expect(inbox.linkOf({ link: query })).toEqual({ url: '/skyve/?a=l&m=admin&q=qTags', record: false });
     });
 
+    it('take fields that say what an href encodes says', () => {
+        const encoded = { module: 'time', document: 'Timesheet', query: null, bizId: 'a&b=c', href: '?a=e&m=time&d=Timesheet&i=a%26b%3Dc' };
+        expect(inbox.linkOf({ link: encoded })).toEqual({ url: '/skyve/?a=e&m=time&d=Timesheet&i=a%26b%3Dc', record: true });
+    });
+
     it.each([
         ['no link', null],
         ['a script href', { ...list, href: 'javascript:alert(1)' }],
         ['another site', { ...list, href: 'https://example.com/?a=l&m=admin' }],
         ['another router action', { ...list, href: '?a=p&m=admin&q=Contact' }],
         ['no href', { ...list, href: null }],
-        ['a record href with no bizId', { ...record, bizId: null }]
+        ['a record href with no bizId', { ...record, bizId: null }],
+        ['a record whose bizId is not the href\'s', { ...record, bizId: 'c2' }],
+        ['a record whose document is not the href\'s', { ...record, document: 'User' }],
+        ['a record that also names a query', { ...record, query: 'qContacts' }],
+        ['a module that is not the href\'s', { ...list, module: 'time' }],
+        ['a query that is not the href\'s', { ...query, query: 'qContacts' }],
+        ['a document list that is not the href\'s', { ...list, document: 'User' }],
+        ['a list with both a document and a query', { ...query, document: 'Contact' }],
+        ['a list with neither a document nor a query', { ...list, document: null }],
+        ['a list that also names a bizId', { ...list, bizId: 'c1' }],
+        ['a list href of a record', { ...record, href: '?a=l&m=admin&q=Contact' }]
     ])('are not followed for %s: the item is plain text and opening it does nothing', (what, link) => {
         const events = vi.fn();
         window.addEventListener('skyve-cockpit-open-list', events);

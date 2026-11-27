@@ -54,7 +54,20 @@ describe('GET inbox', () => {
 });
 
 describe('the counts\' inbox', () => {
-    it('is the sum of the providers that do not fail, cached until GET inbox or inboxChanged', async () => {
+    it('is the sum of the providers that do not fail, and is not cached while one fails', async () => {
+        expect((await get('counts')).json.inbox).toBe(28);
+        standIn.server.providers[1].items.pop();
+        expect((await get('counts')).json.inbox).toBe(27);
+        await get('inbox');
+        expect(standIn.server.inboxCount).toBeNull();
+        standIn.server.providers[1].items.pop();
+        expect((await get('counts')).json.inbox).toBe(26);
+    });
+
+    it('is cached, when no provider fails, until GET inbox or inboxChanged', async () => {
+        standIn.server.providers[2].fails = false;
+        standIn.server.inboxCount = null;
+        standIn.server.providers[2].items = [];
         expect((await get('counts')).json.inbox).toBe(28);
         // a change with no inboxChanged: the cached count stays, as the server's does
         standIn.server.providers[1].items.pop();
@@ -127,6 +140,13 @@ describe('GET inbox/items', () => {
         expect(next.more).toBe(false);
         // the count is the provider's, blank items included, as the server's is
         expect((await get('inbox')).json.groups[0].count).toBe(25);
+    });
+
+    it('drops an item whose id is longer than a bizId (36 characters)', async () => {
+        const orders = standIn.server.providers[1].items;
+        orders[0].id = 'x'.repeat(37);
+        orders[1].id = 'y'.repeat(36);
+        expect((await items('Purchase orders')).json.items.map((i) => i.id)).toEqual(['y'.repeat(36), 'po3']);
     });
 
     it('answers a failing provider as failed, with no items, and still 200', async () => {

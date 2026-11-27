@@ -69,12 +69,14 @@
  *
  * Inbox (seeded by seedInbox below; the providers registered for the user's customer, in registration order):
  * - GET inbox answers 200 {groups}: one {provider, title, count, failed} for each provider, in order; a provider that
- *   fails has failed true and count 0. It asks every provider and replaces the cached inbox count with their sum.
- * - GET counts' inbox is that cached sum (the providers that do not fail), worked out again when there is none: after
- *   inboxChanged(), as the server's cache is cleared by EXT.getCockpit().inboxChanged(user).
+ *   fails has failed true and count 0. It asks every provider and replaces the cached inbox count with their sum, or
+ *   forgets it when a provider failed.
+ * - GET counts' inbox is that cached sum (the providers that do not fail), worked out again when there is none (after
+ *   inboxChanged(), as the server's cache is cleared by EXT.getCockpit().inboxChanged(user)), and cached only when no
+ *   provider failed.
  * - GET inbox/items?provider=&offset=&limit= answers 200 {items, more, failed}: the provider's items from offset, at
- *   most limit, more when it has another item and offset + limit is not past 1,000. An item with a blank id or title is
- *   dropped from its page, which then holds fewer than limit though more may be true. A provider that fails answers
+ *   most limit, more when it has another item and offset + limit is not past 1,000. An item with a blank id or title,
+ *   or an id over 36 characters, is dropped from its page, which then holds fewer than limit though more may be true. A provider that fails answers
  *   failed true and no items. Checked in this order: a missing or blank provider, then an offset that is not a whole
  *   number, is negative or is over 1,000 (it defaults to 0), then a limit as for notifications, each 400; then a
  *   provider not registered, 404 "That list was not found.".
@@ -370,11 +372,10 @@ const MESSAGE_KINDS = new Set(['message', 'mention']);
  * when there is none).
  */
 function counts() {
-	server.inboxCount ??= inboxTotal();
 	return {
 		activity: server.notifications.filter((n) => !n.read && !MESSAGE_KINDS.has(n.kind)).length,
 		messages: server.members.filter((m) => (m.userId === ME.id) && !m.muted).reduce((sum, m) => sum + m.unread, 0),
-		inbox: server.inboxCount
+		inbox: server.inboxCount ?? cacheInboxCount()
 	};
 }
 
@@ -1286,6 +1287,16 @@ function inboxTotal() {
 }
 
 /**
+ * Works out the inbox count, and caches it only when no provider failed (so a recovered provider is counted at the
+ * next call), as the server does: answers the count.
+ */
+function cacheInboxCount() {
+	const total = inboxTotal();
+	server.inboxCount = server.providers.some((p) => p.fails) ? null : total;
+	return total;
+}
+
+/**
  * A link as the server answers it, with its href built from the parts given: a record's edit view (document and
  * bizId), a document's list (document) or a query's list (query).
  */
@@ -1370,14 +1381,14 @@ function inboxItems(params) {
 		return answer(200, { items: [], more: false, failed: true });
 	}
 	const asked = provider.items.slice(offset, offset + limit + 1);
-	const shown = asked.slice(0, limit).filter((item) => item.id.trim() && item.title.trim());
+	const shown = asked.slice(0, limit).filter((item) => item.id.trim() && (item.id.length <= BIZ_ID_LENGTH) && item.title.trim());
 	return answer(200, { items: shown, more: (asked.length > limit) && (offset + limit <= MAX_INBOX_OFFSET), failed: false });
 }
 
 /** The inbox calls, as [method, path pattern, handler(match, params, body text)]. */
 const INBOX_ROUTES = [
 	['GET', /^inbox$/, () => {
-		server.inboxCount = inboxTotal();
+		cacheInboxCount();
 		return answer(200, { groups: server.providers.map((p) => ({ provider: p.name, title: p.title, count: p.fails ? 0 : p.items.length, failed: p.fails })) });
 	}],
 	['GET', /^inbox\/items$/, (match, params) => inboxItems(params)]

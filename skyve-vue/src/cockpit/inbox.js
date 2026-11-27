@@ -1,13 +1,8 @@
 import { reactive } from 'vue';
 import { state, wide } from './state.js';
 import { call, routerUrl, ServerError } from './server.js';
-import { attemptByUser, attemptInBackground, items, openRecord, refresh, serial } from './activity.js';
+import { attemptByUser, attemptInBackground, items, openRecord, refresh, serial, PAGE, MAX_LIMIT } from './activity.js';
 import { closePanel } from './visibility.js';
-
-/** How many items a page of a group holds. */
-const PAGE = 20;
-/** The most items the server answers at once (CockpitServlet's cap on limit). */
-const MAX_LIMIT = 100;
 /** The furthest offset the server pages to: a group that has more says it shows only the first ones. */
 export const MAX_OFFSET = 1000;
 
@@ -100,7 +95,10 @@ async function reload(group) {
 	try {
 		const limit = Math.min(MAX_LIMIT, Math.max(PAGE, group.next));
 		const { list, more } = await page(group, 0, limit);
-		Object.assign(group, { items: distinct(list), next: limit, more, loaded: true, itemsFailed: false });
+		// a group is fetched only when it has items waiting: when the server dropped every one it could send (they did not
+		// check out) and has no more, the group could not be loaded, rather than showing a count over an empty list
+		const shown = distinct(list);
+		Object.assign(group, { items: shown, next: limit, more, loaded: true, itemsFailed: !shown.length && !more });
 	}
 	catch (error) {
 		failed(group, error);
@@ -181,16 +179,28 @@ export function loadMoreItems(group) {
 
 /**
  * Where an item's link goes: {url, record}, the router URL the server's href makes and whether it opens a record's
- * edit view (which has a bizId); or null when the item has no link or an href the panel does not follow, which then
- * shows as plain text.
+ * edit view (which has a bizId); or null when the item has no link, an href the panel does not follow, or fields that
+ * do not say what the href says. Such an item shows as plain text.
  */
 export function linkOf(item) {
 	const url = routerUrl(item.link?.href);
-	if (!url) {
-		return null;
+	return (url && agrees(item.link)) ? { url, record: item.link.href.startsWith('?a=e&') } : null;
+}
+
+/**
+ * Whether a link's fields say what its href says, so that a click (which opens by the fields) and the browser (which
+ * follows the href) go to the same place: a record's a=e, m, d and i, or a list's a=l, m and q (its query, or else its
+ * document), with no other kind's field.
+ */
+function agrees({ href, module, document, query, bizId }) {
+	const params = new URLSearchParams(href.substring(1));
+	if (params.get('m') !== module) {
+		return false;
 	}
-	const record = item.link.href.startsWith('?a=e&');
-	return (record && !item.link.bizId) ? null : { url, record };
+	if (params.get('a') === 'e') {
+		return Boolean(bizId) && !query && (params.get('d') === document) && (params.get('i') === bizId);
+	}
+	return !bizId && (!document !== !query) && (params.get('q') === (query ?? document));
 }
 
 /**
@@ -205,6 +215,7 @@ export function openItem(item) {
 	if (!link) {
 		return;
 	}
+	// the fields, which linkOf has checked against the href
 	const { module, document, query, bizId } = item.link;
 	if (link.record) {
 		openRecord({ module, document, bizId });

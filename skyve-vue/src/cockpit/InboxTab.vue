@@ -75,21 +75,38 @@ function open(event, item) {
 }
 
 /**
- * "Try again": the groups again when the server could not count this one, otherwise this group's items again.
+ * Puts focus back in a group after an action whose button may have gone with what it replaced: on its row numbered
+ * row when there is one, otherwise on its "Try again" when it could not be loaded, otherwise on its heading; on the
+ * Inbox tab when the group itself has gone (it has nothing waiting any more).
  */
-function retry(group) {
-	return group.failed ? refreshInbox() : retryItems(group);
+async function refocus(section, row) {
+	await nextTick();
+	if (!section.isConnected) {
+		document.getElementById('skyve-cockpit-tab-inbox')?.focus();
+		return;
+	}
+	const target = section.querySelectorAll(ROW)[row] ?? section.querySelector('.skyve-cockpit-inbox-failed button') ?? section.querySelector('h3 [tabindex]');
+	target?.focus();
 }
 
 /**
- * Fetches the next page of a group, then moves focus to the first new row.
+ * "Try again": the groups again when the server could not count this one, otherwise this group's items again. Focus
+ * then goes to the group's first row (or stays on "Try again" if it failed again).
+ */
+async function retry(event, group) {
+	const section = event.currentTarget.closest('section');
+	await (group.failed ? refreshInbox() : retryItems(group));
+	await refocus(section, 0);
+}
+
+/**
+ * Fetches the next page of a group, then moves focus to the first new row (or to "Try again" if the page failed).
  */
 async function showMore(event, group) {
-	const list = event.currentTarget.closest('section').querySelector('ul');
+	const section = event.currentTarget.closest('section');
 	const held = group.items.length;
 	await loadMoreItems(group);
-	await nextTick();
-	list?.querySelectorAll(ROW)[held]?.focus();
+	await refocus(section, held);
 }
 
 /**
@@ -117,7 +134,7 @@ function keyList(event) {
 			:aria-labelledby="`skyve-cockpit-inbox-${g}`"
 		>
 			<h3 class="skyve-cockpit-heading skyve-cockpit-inbox-heading">
-				<span :id="`skyve-cockpit-inbox-${g}`">{{ group.title }}</span>
+				<span :id="`skyve-cockpit-inbox-${g}`" tabindex="-1">{{ group.title }}</span>
 				<span v-if="!group.failed" class="skyve-cockpit-inbox-count">
 					<span aria-hidden="true">{{ group.count }}</span>
 					<span class="skyve-cockpit-sr">{{ t('cockpit.inbox.count', group.count) }}</span>
@@ -125,7 +142,7 @@ function keyList(event) {
 			</h3>
 			<div v-if="group.failed || group.itemsFailed" class="skyve-cockpit-inbox-failed">
 				<span>{{ t('cockpit.inbox.failed') }}</span>
-				<button type="button" class="skyve-cockpit-text-button" @click="retry(group)">{{ t('cockpit.inbox.retry') }}</button>
+				<button type="button" class="skyve-cockpit-text-button" @click="retry($event, group)">{{ t('cockpit.inbox.retry') }}</button>
 			</div>
 			<template v-else>
 				<output v-if="!group.loaded" class="skyve-cockpit-empty">{{ t('cockpit.loading') }}</output>
