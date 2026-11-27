@@ -1,10 +1,18 @@
 package org.skyve.impl.persistence.hibernate;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
+import java.lang.reflect.Field;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -19,7 +27,9 @@ import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.job.IteratingJob;
 import org.skyve.persistence.DocumentQuery;
 
+import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityTransaction;
+import jakarta.persistence.RollbackException;
 import modules.test.AbstractSkyveTest;
 import modules.test.domain.AllAttributesPersistent;
 import modules.test.domain.UniqueConstraintNonNullable;
@@ -87,6 +97,80 @@ class RollbackOnlyTransactionH2Test extends AbstractSkyveTest {
 		ahp.begin();
 
 		assertEquals(List.of("association", "child", "parent"), committedTexts());
+	}
+
+	/**
+	 * Code that catches the exception of a failed save and carries on: the commit at the end of the request rolls
+	 * the whole transaction back, including the save that ran before the failure, and returns as if it had succeeded.
+	 * (It also logs a warning, which the tests' no-op logger does not show.)
+	 */
+	@Test
+	void testCommitOfARollbackOnlyTransactionRollsBackAndReturnsNormally() {
+		AbstractHibernatePersistence ahp = persistence();
+		ahp.save(newBean("saved before the failure"));
+		failASave(ahp);
+
+		assertDoesNotThrow(() -> ahp.commit(false));
+
+		assertFalse(transaction(ahp).isActive());
+		ahp.begin();
+		assertTrue(transaction(ahp).isActive());
+		assertFalse(transaction(ahp).getRollbackOnly());
+		assertEquals(List.of(), committedTexts());
+		// the persistence is usable after the discarded commit
+		ahp.save(newBean("saved after the discarded commit"));
+		ahp.commit(false);
+		ahp.begin();
+		assertEquals(List.of("saved after the discarded commit"), committedTexts());
+	}
+
+	/** A transaction made rollback-only without a failed statement is discarded in the same way. */
+	@Test
+	void testCommitAfterSetRollbackOnlyDiscardsTheWork() {
+		AbstractHibernatePersistence ahp = persistence();
+		ahp.save(newBean("saved before setRollbackOnly"));
+		ahp.setRollbackOnly();
+		assertTrue(transaction(ahp).getRollbackOnly());
+
+		assertDoesNotThrow(() -> ahp.commit(false));
+		ahp.begin();
+
+		assertEquals(List.of(), committedTexts());
+	}
+
+	/**
+	 * A commit that the provider rolls back and refuses with RollbackException is reported by commit() and not rethrown.
+	 * There is no reliable way to make H2 refuse a commit (Skyve flushes at save, and H2 has no deferred constraints),
+	 * so the entity manager is swapped, for the call, for one whose transaction refuses.
+	 */
+	@Test
+	void testCommitThatTheProviderRollsBackReturnsNormally() throws ReflectiveOperationException {
+		AbstractHibernatePersistence ahp = persistence();
+		EntityManager real = ahp.getEntityManager();
+		EntityTransaction refusing = mock(EntityTransaction.class);
+		doReturn(Boolean.TRUE).when(refusing).isActive();
+		doThrow(new RollbackException("refused by the test")).when(refusing).commit();
+		EntityManager refusingManager = mock(EntityManager.class);
+		when(refusingManager.getTransaction()).thenReturn(refusing);
+
+		Field em = AbstractHibernatePersistence.class.getDeclaredField("em");
+		em.setAccessible(true);
+		try {
+			em.set(ahp, refusingManager);
+			assertDoesNotThrow(() -> ahp.commit(false));
+		}
+		finally {
+			em.set(ahp, real);
+		}
+
+		verify(refusing).commit();
+		verify(refusing, never()).rollback();
+		// the real transaction was not touched, and the persistence carries on
+		assertTrue(transaction(ahp).isActive());
+		ahp.save(newBean("saved after the refused commit"));
+		ahp.commit(false);
+		ahp.begin();
+		assertEquals(List.of("saved after the refused commit"), committedTexts());
 	}
 
 	@Test

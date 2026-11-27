@@ -1173,10 +1173,14 @@ public abstract class AbstractHibernatePersistence extends AbstractPersistence {
 		}
 	}
 
-	// This code is called in finally blocks all over the place.
-	// So we have to ensure its robust as all fuck
+	// This code is called in finally blocks all over the place, so it has to be robust.
+	// See the comment at the rollback-only branch of commit(boolean, boolean) for why a rollback-only commit does not throw.
 	/**
 	 * Commit the current transaction and close resources if requested.
+	 * A transaction that is rollback-only, because a statement failed and the code that caught the exception carried on,
+	 * is rolled back and not committed, and all of its work is lost.
+	 * That is logged as a warning, but the call still returns normally.
+	 * See {@link #commit(boolean, boolean)}.
 	 *
 	 * @param close Whether to close this persistence instance after commit.
 	 */
@@ -1189,6 +1193,13 @@ public abstract class AbstractHibernatePersistence extends AbstractPersistence {
 	// may not exist after a script - eg drop script
 	/**
 	 * Commit the current transaction, optionally removing temporary unique hashes.
+	 * <p>
+	 * A transaction that is rollback-only, because a statement failed in the database (or {@link #setRollbackOnly()}
+	 * was called) and the code that caught the exception carried on, is rolled back and not committed.
+	 * All of its work is lost, including work that ran before the failure.
+	 * This is logged as a warning ("Commit discarded"), naming the user and customer, but the call still returns normally.
+	 * Enable DEBUG for this class's logger to log the stack of the commit call as well, to find the code that swallowed the exception.
+	 * A transaction that cannot be committed and is rolled back by the persistence provider is treated and logged the same way.
 	 *
 	 * @param close Whether to close this persistence instance after commit.
 	 * @param removeUniqueHashes Whether to remove temporary unique hashes before commit.
@@ -1202,6 +1213,37 @@ public abstract class AbstractHibernatePersistence extends AbstractPersistence {
 				if ((et != null) && et.isActive()) {
 					rollbackOnly = et.getRollbackOnly();
 					if (rollbackOnly) {
+						// =====================================================================================
+						// A ROLLBACK-ONLY COMMIT IS DISCARDED WITH A WARNING, NOT AN EXCEPTION. THIS IS DELIBERATE.
+						// Decided by Mike Sands, November 2026. It is a decision, not an outstanding task, and does not need raising again.
+						//
+						// When: a transaction becomes rollback-only only after a statement fails in the database
+						// (a constraint violation, bad SQL and so on). Hibernate marks the transaction then.
+						//
+						// The normal path: the exception carries on to the web layer or the job runner, which
+						// rolls back and reports it. Nothing is hidden there.
+						//
+						// The silent case: code that catches the exception and carries on ("try to save, catch,
+						// continue"). Then this commit rolls back and returns normally. All of the transaction's
+						// work is lost, including work done before the failure, and the caller sees success.
+						//
+						// Why commit() does not throw here: it is called from finally blocks all over Skyve, and
+						// from code that has already handled its error. Throwing would turn each of those
+						// cleanups into a new failure, and would change behaviour for every application.
+						// So commit() keeps returning normally and logs a warning.
+						//
+						// The warning: search the logs for "Commit discarded". Turn on DEBUG for this class's
+						// logger to get the stack of the code that swallowed the exception.
+						//
+						// The rule for application and framework code: do not catch a persistence exception and
+						// carry on in the same transaction. Rethrow it, or roll back and begin again.
+						// =====================================================================================
+						LOGGER.warn("Commit discarded: the transaction was rollback-only, so all of its work was rolled back. Code that catches a persistence exception and carries on loses the whole transaction. User {}, customer {}.",
+										(user == null) ? null : user.getName(),
+										(user == null) ? null : user.getCustomerName());
+						if (LOGGER.isDebugEnabled()) {
+							LOGGER.debug("Commit discarded here", new Throwable());
+						}
 		                // FROM THE HIBERNATE_REFERENCE DOCS Page 190
 		                // Earlier versions of Hibernate required explicit disconnection and reconnection of a Session. 
 		                // These methods are deprecated, as beginning and ending a transaction has the same effect.
@@ -1246,8 +1288,11 @@ public abstract class AbstractHibernatePersistence extends AbstractPersistence {
 				}
 			}
 		}
-		catch (@SuppressWarnings("unused") RollbackException e) {
-			LOGGER.warn("Cannot commit as transaction was rolled back earlier....");
+		catch (RollbackException e) {
+			LOGGER.warn("Commit discarded: the transaction was rolled back instead of committed, so all of its work was lost - {}", e.getLocalizedMessage());
+			if (LOGGER.isDebugEnabled()) {
+				LOGGER.debug("Commit discarded here", e);
+			}
 		}
 		finally {
 			try {
