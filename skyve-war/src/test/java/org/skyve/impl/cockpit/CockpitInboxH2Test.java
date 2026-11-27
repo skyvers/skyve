@@ -234,6 +234,11 @@ class CockpitInboxH2Test extends AbstractCockpitServletH2Test {
 		assertEquals(1, tags(), "and the request's next statement runs too");
 	}
 
+	/**
+	 * Runs the slow-call log's branch, which a call over 2 seconds takes, and shows the call is still answered. It
+	 * cannot assert the warning itself: the test classpath has no SLF4J binding to capture it, and the cockpit has no
+	 * logger seam.
+	 */
 	@Test
 	void aSlowProviderIsStillAnswered() {
 		register(provider("Slow", u -> {
@@ -399,7 +404,7 @@ class CockpitInboxH2Test extends AbstractCockpitServletH2Test {
 
 	@Test
 	@SuppressWarnings("null") // a provider is application code: an item can break its contract with a null id, title or link
-	void anItemWithABlankIdOrTitleIsDroppedAndLongTextIsShortened() {
+	void anItemWithABlankOrOverlongIdOrABlankTitleIsDroppedAndLongTextIsShortened() {
 		InboxLink link = InboxLink.edit("admin", "Contact", "abc");
 		Timestamp due = new Timestamp();
 		List<InboxItem> answered = Arrays.asList(new InboxItem("1", "T".repeat(250), "S".repeat(400), due, link),
@@ -408,13 +413,16 @@ class CockpitInboxH2Test extends AbstractCockpitServletH2Test {
 													new InboxItem("4", "  ", null, null, link),
 													new InboxItem("5", null, null, null, link),
 													null,
-													new InboxItem("7", "Kept", null, null, null));
+													new InboxItem("7", "Kept", null, null, null),
+													new InboxItem("a".repeat(37), "Id too long", null, null, link),
+													new InboxItem("b".repeat(36), "Id as long as a bizId", null, null, link));
 		register(provider("Messy", u -> 7, (u, page) -> answered));
 
 		InboxItems page = as(alice, () -> cockpit.inboxItems(alice, "Messy", 0, 20));
 
 		assertEquals(List.of(new InboxItem("1", "T".repeat(199) + "…", "S".repeat(299) + "…", due, link),
-								new InboxItem("7", "Kept", null, null, null)),
+								new InboxItem("7", "Kept", null, null, null),
+								new InboxItem("b".repeat(36), "Id as long as a bizId", null, null, link)),
 						page.items(), "the links are left for the servlet to check");
 		assertFalse(page.more());
 	}
@@ -447,16 +455,6 @@ class CockpitInboxH2Test extends AbstractCockpitServletH2Test {
 
 		assertTrue(page.failed());
 		assertFalse(DefaultCockpit.isRollbackOnly(AbstractPersistence.get()));
-	}
-
-	@Test
-	void aSlowItemsCallIsStillAnswered() {
-		register(provider("Slow", u -> 1, (u, page) -> {
-			sleepPastTheSlowCallLog();
-			return items(0, 1);
-		}));
-
-		assertEquals(items(0, 1), as(alice, () -> cockpit.inboxItems(alice, "Slow", 0, 20)).items());
 	}
 
 	@Test
@@ -608,7 +606,7 @@ class CockpitInboxH2Test extends AbstractCockpitServletH2Test {
 	@SuppressWarnings("java:S2925") // the call must take that long for the slow-call log to run
 	private static void sleepPastTheSlowCallLog() {
 		try {
-			Thread.sleep(2_100L);
+			Thread.sleep(2_001L);
 		}
 		catch (InterruptedException e) {
 			Thread.currentThread().interrupt();

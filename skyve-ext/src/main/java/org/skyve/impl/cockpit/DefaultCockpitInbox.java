@@ -3,6 +3,7 @@ package org.skyve.impl.cockpit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 
 import org.apache.commons.lang3.StringUtils;
@@ -59,6 +60,9 @@ final class DefaultCockpitInbox {
 
 	/** The longest group heading, in characters. */
 	private static final int HEADING_LENGTH = 100;
+
+	/** The longest item id, in characters: a bizId's length. */
+	private static final int ID_LENGTH = 36;
 
 	/** The longest item title, in characters. */
 	private static final int TITLE_LENGTH = 200;
@@ -164,8 +168,8 @@ final class DefaultCockpitInbox {
 
 	/**
 	 * Returns one page of a provider's items for the user (see {@link InternalCockpit#inboxItems(User, String, int,
-	 * int)}). Asks for {@code limit + 1} items, keeps at most {@code limit}, drops an item with a blank id or title, and
-	 * shortens each title and subtitle. Never reads or changes the count cache.
+	 * int)}). Asks for {@code limit + 1} items, keeps at most {@code limit}, drops an item with a blank id or title or an
+	 * id longer than {@value #ID_LENGTH} characters, and shortens each title and subtitle. Never reads or changes the count cache.
 	 *
 	 * <p>Complexity: one items call, then O(limit).
 	 *
@@ -197,7 +201,7 @@ final class DefaultCockpitInbox {
 
 	/**
 	 * Checks the items a provider answered: keeps at most {@code limit} of them, in order, drops one with a blank id or
-	 * title, shortens each title and subtitle, and logs once for the items dropped and once for more than were asked
+	 * title or an id longer than {@value #ID_LENGTH} characters, shortens each title and subtitle, and logs once for the items dropped and once for more than were asked
 	 * for.
 	 *
 	 * @param name	The provider's name.
@@ -221,7 +225,7 @@ final class DefaultCockpitInbox {
 		int dropped = 0;
 		for (int i = 0; i < kept; i++) {
 			InboxItem item = answered.get(i);
-			if ((item == null) || StringUtils.isBlank(item.id()) || StringUtils.isBlank(item.title())) {
+			if ((item == null) || StringUtils.isBlank(item.id()) || (item.id().length() > ID_LENGTH) || StringUtils.isBlank(item.title())) {
 				dropped++;
 			}
 			else {
@@ -233,8 +237,8 @@ final class DefaultCockpitInbox {
 			}
 		}
 		if (dropped > 0) {
-			LOGGER.warn("Inbox provider {} answered {} items with a blank id or title; they were dropped",
-							name, Integer.valueOf(dropped));
+			LOGGER.warn("Inbox provider {} answered {} items with a blank id or title, or an id longer than {} characters; they were dropped",
+							name, Integer.valueOf(dropped), Integer.valueOf(ID_LENGTH));
 		}
 		return new InboxItems(items, size > limit, false);
 	}
@@ -291,7 +295,7 @@ final class DefaultCockpitInbox {
 	 * @return	The text, ending with an ellipsis when it was cut.
 	 */
 	private static @Nonnull String shortened(@Nonnull String text, int maxLength) {
-		String result = DefaultCockpit.shorten(text, maxLength);
-		return (result == null) ? text : result;
+		// shorten answers null only for null, so this keeps the non-null type and checks nothing
+		return Objects.requireNonNull(DefaultCockpit.shorten(text, maxLength));
 	}
 }

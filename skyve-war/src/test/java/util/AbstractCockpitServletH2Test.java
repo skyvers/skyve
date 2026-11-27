@@ -9,6 +9,8 @@ import static org.mockito.Mockito.when;
 import java.io.IOException;
 import java.io.PrintWriter;
 import java.io.StringWriter;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.security.Principal;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -153,7 +155,7 @@ public abstract class AbstractCockpitServletH2Test extends AbstractH2TestTruncat
 	protected static List<Call> everyInboxCall(String provider) {
 		return List.of(new Call("GET", "/counts", null),
 						new Call("GET", "/inbox", null),
-						new Call("GET", "/inbox/items?provider=" + java.net.URLEncoder.encode(provider, java.nio.charset.StandardCharsets.UTF_8), null));
+						new Call("GET", "/inbox/items?provider=" + URLEncoder.encode(provider, StandardCharsets.UTF_8), null));
 	}
 
 	/**

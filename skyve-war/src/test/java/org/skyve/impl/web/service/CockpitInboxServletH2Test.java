@@ -9,6 +9,8 @@ import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -281,6 +283,24 @@ class CockpitInboxServletH2Test extends AbstractCockpitServletH2Test {
 			assertTrue(item.containsKey("link"), item.toString());
 			assertNull(item.get("link"), item.get("id") + " has no link");
 		}
+	}
+
+	/**
+	 * A provider's name is sent back verbatim, URL-encoded as the panel sends it, so a name with an {@code &}, a space
+	 * and a letter outside ASCII finds its provider.
+	 */
+	@Test
+	void aProviderNameThatNeedsEncodingIsFoundByItsEncodedName() throws Exception {
+		String name = "Caf\u00E9 & Co";
+		register(provider(name, u -> 1, (u, page) -> items(0, 1)));
+
+		List<Map<String, Object>> groups = groups(new Request("GET", "/inbox").as(alice).send());
+		String encoded = URLEncoder.encode(name, StandardCharsets.UTF_8);
+		Answer page = new Request("GET", "/inbox/items?provider=" + encoded).as(alice).send();
+
+		assertEquals("Caf%C3%A9+%26+Co", encoded);
+		assertEquals(name, groups.get(0).get("provider"));
+		assertEquals(List.of("item0"), ids(items(page)));
 	}
 
 	@Test
