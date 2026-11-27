@@ -588,7 +588,7 @@ public class ViewJSONManipulator extends ViewVisitor {
 				}
 				else { // the client shows it as text, so it needs the text
 					format = BindUtil.formatMessage(format,
-											(UnaryOperator<String>) displayValue -> OWASP.unescapeHtmlChars(OWASP.sanitise(sanitisation, displayValue)),
+											(UnaryOperator<String>) displayValue -> OWASP.sanitiseToText(sanitisation, displayValue),
 											aBean);
 				}
 				// change any null valued image urls to point to blank

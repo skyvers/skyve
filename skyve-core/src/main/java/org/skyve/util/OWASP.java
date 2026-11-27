@@ -110,6 +110,25 @@ public class OWASP {
 	}
 
 	/**
+	 * Sanitises content according to the requested policy and returns it as plain text.
+	 *
+	 * <p>This is {@link #sanitise(Sanitisation, String)} followed by {@link #unescapeHtmlChars(String)}: markup the
+	 * policy does not allow is removed, and the sanitiser's character references are decoded once, so
+	 * {@code Tom & Jerry} stays {@code Tom & Jerry}. Use it to store, compare or log a value, or to hand it to
+	 * something that escapes it for its own context. The result is text, safe only for a text context: it is never
+	 * safe to output as HTML, because text that was escaped in the input is decoded ({@code &lt;b&gt;} becomes
+	 * {@code <b>}).
+	 *
+	 * @param policy the sanitisation policy, or {@code null} to leave the input unchanged
+	 * @param text the content to sanitise; may be {@code null}
+	 * @return the sanitised plain text, the unchanged content when no policy applies, or {@code null} when
+	 *         {@code text} is {@code null}
+	 */
+	public static @Nullable String sanitiseToText(@Nullable Sanitisation policy, @Nullable String text) {
+		return unescapeHtmlChars(sanitise(policy, text));
+	}
+
+	/**
 	 * Returns a message for the user as the markup that every client renders: the error, growl and message text that
 	 * PrimeFaces, SmartClient and the Vue list grid show applied, not escaped.
 	 *

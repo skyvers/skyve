@@ -90,8 +90,8 @@ Work through this list. Each item links to the detail.
     `OWASP.escapeHtml(value)` in Java. See [Error messages are markup](#error-messages-are-markup).
 15. **`OWASP.sanitise` returns HTML, not text.** Code of yours that sanitises a value to store it,
     compare it, put it in a URL or script, or show it escaped gets `Tom &amp; Jerry` where it got
-    `Tom & Jerry`: decode it with `OWASP.unescapeHtmlChars`. Output that writes it as HTML needs no
-    change. Re-copy `pages/expired.jsp`, `loggedOut.jsp`, `login.jsp`, `resetPassword.jsp` and
+    `Tom & Jerry`: call `OWASP.sanitiseToText(policy, value)` instead, which returns the text.
+    Output that writes it as HTML needs no change. Re-copy `pages/expired.jsp`, `loggedOut.jsp`, `login.jsp`, `resetPassword.jsp` and
     `htmlEdit/browseImages.jsp` if your project has its own copies. See
     [Sanitised values](#sanitised-values).
 
@@ -172,6 +172,8 @@ unsaved changes on it are lost. Other clients see a failed request.
 - Changed: `PushMessage.growl` and `PushMessage.message` keep the message sanitised, as
   `OWASP.sanitiseMessage` does, and so do the PrimeFaces and SmartClient web contexts'
   `growl` and `message`. A `WebContext` of your own does not.
+- Added: `OWASP.sanitiseToText(Sanitisation, String)`, a sanitised value as plain text, for code
+  that used `OWASP.sanitise` to get text. See [Sanitised values](#sanitised-values).
 - Changed: `OWASP.sanitise` returns the sanitiser's HTML, and `OWASP.unescapeHtmlChars` decodes in
   one pass (`&amp;lt;` becomes `&lt;`, not `<`) and also decodes the sanitiser's references to
   characters outside the Basic Multilingual Plane (`&#x1f600;`). See [Sanitised values](#sanitised-values).
@@ -195,8 +197,10 @@ attribute, decode it and encode it for the attribute. It is not encoded for a UR
 JSON: decode it and encode it for that context.
 
 - **Who is affected:** code that uses the result as text. To store it, compare it, put it in a URL,
-  JavaScript or JSON, or hand it to something that escapes it again, decode it:
-  `OWASP.unescapeHtmlChars(OWASP.sanitise(policy, value))`.
+  JavaScript or JSON, or hand it to something that escapes it again, use
+  `OWASP.sanitiseToText(policy, value)`, which sanitises and then decodes once
+  (`OWASP.unescapeHtmlChars(OWASP.sanitise(policy, value))`). Its result is text: never write it
+  out as HTML.
   Otherwise a value such as `Tom & Jerry` shows as `Tom &amp; Jerry`. Code that writes the result
   as HTML needs no change, and is now safe. A value that is only letters, digits, `-`, `_`, `.`
   or `/` (an id, a module or binding name) is the same either way.
@@ -208,7 +212,7 @@ JSON: decode it and encode it for that context.
   before it escapes, so each character shows once.
 - `OWASP.unescapeHtmlChars` reads its input once: `&amp;lt;` becomes `&lt;`, not `<`. It also
   decodes the `&#x1f600;` form the sanitiser writes for an emoji and other characters outside the
-  Basic Multilingual Plane, so `unescapeHtmlChars(sanitise(text, value))` gives the value's text back.
+  Basic Multilingual Plane, so `sanitiseToText(text, value)` gives the value's text back.
 - A list flag comment is stored as the sanitiser's HTML (the basic policy), as the grid shows it as
   markup; an escaped tag in it stays text.
 - A SmartClient blurb or label that is not escaped and has no `sanitise` attribute is now sanitised

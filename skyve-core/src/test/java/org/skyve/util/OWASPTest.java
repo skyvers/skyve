@@ -585,6 +585,29 @@ class OWASPTest {
 
 	@Test
 	@SuppressWarnings("static-method")
+	void sanitiseToTextPassesNullThrough() {
+		assertNull(OWASP.sanitiseToText(Sanitisation.text, null));
+		assertEquals("<b>kept</b>", OWASP.sanitiseToText(null, "<b>kept</b>"));
+		assertEquals("<b>kept</b>", OWASP.sanitiseToText(Sanitisation.none, "<b>kept</b>"));
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void sanitiseToTextGivesTheOriginalCharactersOnce() {
+		assertEquals(SPECIAL_TEXT, OWASP.sanitiseToText(Sanitisation.text, SPECIAL_TEXT));
+		assertEquals("&lt;b&gt;", OWASP.sanitiseToText(Sanitisation.text, "&amp;lt;b&amp;gt;"));
+		assertEquals("a\uD83D\uDE00b", OWASP.sanitiseToText(Sanitisation.relaxed, "a\uD83D\uDE00b"));
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void sanitiseToTextStripsScripts() {
+		assertEquals("Hello  World", OWASP.sanitiseToText(Sanitisation.text, "<p>Hello <script>alert('x')</script> World</p>"));
+		assertEquals("<b>Tom & Jerry</b>", OWASP.sanitiseToText(Sanitisation.basic, "<b>Tom &amp; Jerry</b><script>alert(1)</script>"));
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
 	void sanitiseAndEscapeHtmlShowsEachOriginalCharacterOnce() {
 		assertEquals("Tom &amp; Jerry&#39;s &#34;5 &lt; 6&#34; a@b.com x=y+z `q` &gt; 4",
 						OWASP.sanitiseAndEscapeHtml(Sanitisation.text, SPECIAL_TEXT));

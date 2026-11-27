@@ -108,7 +108,7 @@ public class SmartClientSnapServlet extends HttpServlet {
 					}
 
 					String snapId = OWASP.sanitise(Sanitisation.text, Util.processStringValue(request.getParameter("i")));
-					String snapName = OWASP.unescapeHtmlChars(OWASP.sanitise(Sanitisation.text, Util.processStringValue(request.getParameter("n"))));
+					String snapName = OWASP.sanitiseToText(Sanitisation.text, Util.processStringValue(request.getParameter("n")));
 					// Don't sanitise this one as it is JSON - TODO should use a JSON sanitiser on it.
 					String snapshot = Util.processStringValue(request.getParameter("s"));
 					String dataSource = OWASP.sanitise(Sanitisation.text, Util.processStringValue(request.getParameter("d")));

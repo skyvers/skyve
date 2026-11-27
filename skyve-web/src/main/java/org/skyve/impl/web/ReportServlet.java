@@ -314,7 +314,7 @@ public class ReportServlet extends HttpServlet {
 					AbstractWebContext.MODULE_NAME.equals(paramName) ||
 					AbstractWebContext.DOCUMENT_NAME.equals(paramName) ||
 					AbstractWebContext.REPORT_NAME.equals(paramName))) {
-				params.put(paramName, OWASP.unescapeHtmlChars(OWASP.sanitise(Sanitisation.text, Util.processStringValue(paramValue))));
+				params.put(paramName, OWASP.sanitiseToText(Sanitisation.text, Util.processStringValue(paramValue)));
 				if (UtilImpl.HTTP_TRACE) HTTP_LOGGER.info("ReportServlet: Report Parameter {} = {}", paramName, paramValue);
 			}
 		}

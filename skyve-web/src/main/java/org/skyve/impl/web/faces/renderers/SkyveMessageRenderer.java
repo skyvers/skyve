@@ -26,6 +26,6 @@ public class SkyveMessageRenderer extends MessageRenderer {
 								@Nullable String title,
 								boolean iconOnly) throws IOException {
 		// the title is plain text: PrimeFaces escapes it as an attribute
-		super.encodeIcon(writer, severity, iconOnly ? OWASP.unescapeHtmlChars(OWASP.sanitise(Sanitisation.text, title)) : title, iconOnly);
+		super.encodeIcon(writer, severity, iconOnly ? OWASP.sanitiseToText(Sanitisation.text, title) : title, iconOnly);
 	}
 }
