@@ -6,7 +6,6 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -15,31 +14,23 @@ import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import java.io.IOException;
-import java.io.PrintWriter;
-import java.io.StringWriter;
-import java.security.Principal;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.TimeUnit;
 
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.skyve.CORE;
 import org.skyve.EXT;
 import org.skyve.cockpit.Cockpit;
 import org.skyve.dataaccess.sql.SQLDataAccess;
-import org.skyve.domain.PersistentBean;
 import org.skyve.domain.app.AppConstants;
 import org.skyve.domain.app.admin.Notification;
 import org.skyve.domain.app.admin.Notification.Kind;
@@ -51,35 +42,20 @@ import org.skyve.domain.messages.TimeoutException;
 import org.skyve.domain.messages.ValidationException;
 import org.skyve.domain.types.OptimisticLock;
 import org.skyve.domain.types.Timestamp;
-import org.skyve.impl.cache.StateUtil;
 import org.skyve.impl.cockpit.CockpitStaticSingleton;
 import org.skyve.impl.cockpit.InternalCockpit;
-import org.skyve.impl.metadata.customer.CustomerImpl;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
-import org.skyve.impl.metadata.user.RoleImpl;
 import org.skyve.impl.metadata.user.UserImpl;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.web.UserAgent;
 import org.skyve.metadata.repository.ProvidedRepository;
 import org.skyve.metadata.user.User;
 import org.skyve.persistence.Persistence;
-import org.skyve.util.DataBuilder;
-import org.skyve.util.JSON;
 import org.skyve.util.OWASP;
-import org.skyve.util.PushMessage;
-import org.skyve.util.PushMessage.PushMessageReceiver;
-import org.skyve.util.test.SkyveFixture.FixtureType;
 import org.skyve.web.WebContext;
 
-import jakarta.servlet.http.HttpServletRequest;
-import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
-import modules.admin.domain.AdminDocument;
-import modules.admin.User.UserExtension;
-import modules.admin.domain.UserRole;
-import modules.admin.Configuration.ConfigurationExtension;
-import modules.admin.Startup.StartupBizlet;
-import util.AbstractH2TestTruncate;
+import util.AbstractCockpitServletH2Test;
 
 /**
  * Tests {@link CockpitServlet} through the real servlet and the real cockpit service: who is refused, that one user
@@ -87,36 +63,17 @@ import util.AbstractH2TestTruncate;
  * "Remind me again" and its refusals, and the push after each change's commit.
  */
 @SuppressWarnings({ "java:S5960", "java:S1192" }) // assertions and repeated JSON keys are test-only
-class CockpitServletH2Test extends AbstractH2TestTruncate {
-	private static final String COCKPIT_ROLE = "admin.BasicUser";
-	private static final String JSON_TYPE = "application/json";
+class CockpitServletH2Test extends AbstractCockpitServletH2Test {
 	private static final String NOTIFICATION_KEYS = "[id, kind, title, text, link, from, created, read]";
 	private static final String REMINDER_KEYS = "[id, due, text, about, fired]";
 
-	private User superUser;
-	private Set<String> cockpitRoles;
-	private boolean addedCockpitRole;
 	private UserImpl alice;
 	private UserImpl bob;
 
 	@BeforeEach
-	void switchTheCockpitOn() {
-		superUser = CORE.getPersistence().getUser();
-		cockpitRoles = ((CustomerImpl) superUser.getCustomer()).getCockpitRoles();
-		addedCockpitRole = cockpitRoles.add(COCKPIT_ROLE);
-		PushMessage.RECEIVERS.clear();
+	void makeAliceAndBob() {
 		alice = user("alice", "groupA", true);
 		bob = user("bob", "groupB", true);
-	}
-
-	@AfterEach
-	void switchTheCockpitOff() {
-		if (addedCockpitRole) {
-			cockpitRoles.remove(COCKPIT_ROLE);
-		}
-		CockpitStaticSingleton.setDefault();
-		PushMessage.RECEIVERS.clear();
-		reopen();
 	}
 
 	// ======== who is refused ========
@@ -124,7 +81,7 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 	@Test
 	void aRequestWithNoPrincipalIsRefusedForEveryCall() throws Exception {
 		for (Call call : everyCall("n1", "r1")) {
-			Answer answer = new Request(call.method, call.path).session(alice).body(call.body).send();
+			Answer answer = new Request(call.method(), call.path()).session(alice).body(call.body()).send();
 			assertRefused(answer, call.toString());
 		}
 	}
@@ -135,7 +92,7 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 		makePublicUser(publicUser.getName());
 
 		for (Call call : everyCall("n1", "r1")) {
-			assertRefused(new Request(call.method, call.path).as(publicUser).body(call.body).send(), call.toString());
+			assertRefused(new Request(call.method(), call.path()).as(publicUser).body(call.body()).send(), call.toString());
 		}
 	}
 
@@ -175,7 +132,7 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 		UserImpl carol = user("carol", null, false);
 
 		for (Call call : everyCall("n1", "r1")) {
-			assertRefused(new Request(call.method, call.path).as(carol).body(call.body).send(), call.toString());
+			assertRefused(new Request(call.method(), call.path()).as(carol).body(call.body()).send(), call.toString());
 		}
 	}
 
@@ -227,7 +184,7 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 		cockpitRoles.remove(COCKPIT_ROLE);
 
 		for (Call call : everyCall("n1", "r1")) {
-			assertRefused(new Request(call.method, call.path).as(alice).body(call.body).send(), call.toString());
+			assertRefused(new Request(call.method(), call.path()).as(alice).body(call.body()).send(), call.toString());
 		}
 	}
 
@@ -431,9 +388,9 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 		Receiver receiver = receiver(alice);
 
 		for (Call call : everyCall(notification.getBizId(), reminder.getBizId())) {
-			if ("POST".equals(call.method)) {
+			if ("POST".equals(call.method())) {
 				for (String header : new String[] {null, "wrong", ""}) {
-					Answer answer = new Request(call.method, call.path).as(alice).json(call.body).token(header).send();
+					Answer answer = new Request(call.method(), call.path()).as(alice).json(call.body()).token(header).send();
 					assertEquals(403, answer.status, call + " with " + header);
 					assertEquals("{\"error\":\"The page is out of date. Reload it and try again.\"}", answer.body, call.toString());
 					assertEquals(answer.sessionToken, answer.headers.get("X-CSRF-TOKEN"), call.toString());
@@ -460,8 +417,8 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 	@Test
 	void aGetNeedsNoCsrfToken() throws Exception {
 		for (Call call : everyCall("n1", "r1")) {
-			if ("GET".equals(call.method)) {
-				Answer answer = new Request(call.method, call.path).as(alice).token(null).send();
+			if ("GET".equals(call.method())) {
+				Answer answer = new Request(call.method(), call.path()).as(alice).token(null).send();
 				assertEquals(200, answer.status, call.toString());
 			}
 		}
@@ -471,8 +428,8 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 	void everyResponseCarriesTheSessionsCsrfToken() throws Exception {
 		List<Answer> answers = new ArrayList<>();
 		for (Call call : everyCall("n1", "r1")) {
-			answers.add(new Request(call.method, call.path).as(alice).body(call.body).send());
-			answers.add(new Request(call.method, call.path).session(alice).body(call.body).send());
+			answers.add(new Request(call.method(), call.path()).as(alice).body(call.body()).send());
+			answers.add(new Request(call.method(), call.path()).session(alice).body(call.body()).send());
 		}
 		answers.add(new Request("PUT", "/counts").as(alice).send());
 		answers.add(new Request("GET", "/nothing").as(alice).send());
@@ -508,7 +465,7 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 		Notification notification = commit(notification(alice, Kind.reminder, "Fired", minutesAgo(5), null));
 		Reminder reminder = commit(reminder(alice, "Kept", minutesAgo(-60)));
 		for (Call call : everyCall(notification.getBizId(), reminder.getBizId())) {
-			Answer answer = new Request(call.method, call.path).as(alice).body(call.body).send();
+			Answer answer = new Request(call.method(), call.path()).as(alice).body(call.body()).send();
 			assertTrue(answer.status < 300, call + " " + answer.body);
 			verify(answer.request, never()).getHeader("User-Agent");
 			verify(answer.request, never()).getAttribute(UserAgent.class.getName() + ".selection");
@@ -815,7 +772,7 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 		assertEquals("{}", answer.body);
 		assertEquals(1, receiver.messages.size());
 		assertEquals(List.of(Map.of("type", "c", "what", "activity")), receiver.messages.get(0).getItems());
-		assertEquals(List.of(Long.valueOf(1)), receiver.unreadSeenByAnotherTransaction, "the push came after the commit");
+		assertEquals(List.of(Long.valueOf(1)), receiver.seenByAnotherTransaction, "the push came after the commit");
 		assertEquals("{\"activity\":1,\"messages\":0,\"inbox\":0}", new Request("GET", "/counts").as(alice).send().body);
 		Notification read = Objects.requireNonNull(CORE.getPersistence().retrieve(AppConstants.ADMIN_MODULE_NAME, AppConstants.NOTIFICATION_DOCUMENT_NAME, first.getBizId()));
 		assertNotNull(read.getReadTime());
@@ -831,7 +788,7 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 		Answer answer = new Request("POST", "/notifications/read").as(alice).json("{}").send();
 
 		assertEquals(200, answer.status);
-		assertEquals(List.of(Long.valueOf(0)), receiver.unreadSeenByAnotherTransaction, "the push came after the commit");
+		assertEquals(List.of(Long.valueOf(0)), receiver.seenByAnotherTransaction, "the push came after the commit");
 		assertEquals("{\"activity\":0,\"messages\":0,\"inbox\":0}", new Request("GET", "/counts").as(alice).send().body);
 		assertEquals("{\"activity\":1,\"messages\":0,\"inbox\":0}", new Request("GET", "/counts").as(bob).send().body);
 	}
@@ -1017,7 +974,7 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 		assertEquals(Map.of("module", "admin", "document", "Contact", "bizId", "c1", "bizKey", "INV-2291"), reminder.get("about"));
 		assertNull(reminder.get("fired"));
 		assertEquals(1, receiver.messages.size());
-		assertEquals(List.of(Long.valueOf(0)), receiver.unreadSeenByAnotherTransaction, "the push came after the commit");
+		assertEquals(List.of(Long.valueOf(0)), receiver.seenByAnotherTransaction, "the push came after the commit");
 		assertEquals(List.of(reminder.get("id")), ids(items(new Request("GET", "/reminders").as(alice).send())));
 
 		// from a read notification, and a second time, is allowed
@@ -1058,7 +1015,8 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 
 		assertTrue(receiver.messages.isEmpty());
 		assertEquals(List.of(), items(new Request("GET", "/reminders").as(alice).send()));
-		assertEquals("{\"activity\":2,\"messages\":0,\"inbox\":0}", new Request("GET", "/counts").as(alice).send().body);
+		// the fired reminder: a mention is counted with its thread, not in activity (plan_c2 Open questions 10, (a))
+		assertEquals("{\"activity\":1,\"messages\":0,\"inbox\":0}", new Request("GET", "/counts").as(alice).send().body);
 	}
 
 	@Test
@@ -1079,29 +1037,6 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 
 	// ======== support ========
 
-	/** A call, with the body a POST sends. */
-	private record Call(String method, String path, String body) {
-		// a value
-	}
-
-	/** Every call the servlet answers, with ids in the paths. */
-	private static List<Call> everyCall(String notificationId, String reminderId) {
-		String due = "{\"due\":\"" + iso(minutesAgo(-60)) + "\",\"text\":\"t\",\"about\":null}";
-		return List.of(new Call("GET", "/counts", null),
-						new Call("GET", "/notifications", null),
-						new Call("GET", "/reminders", null),
-						new Call("POST", "/notifications/read", "{}"),
-						new Call("POST", "/notifications/" + notificationId + "/read", "{}"),
-						new Call("POST", "/notifications/" + notificationId + "/remind", due),
-						new Call("POST", "/reminders", due),
-						new Call("POST", "/reminders/" + reminderId + "/delete", "{}"));
-	}
-
-	private static void assertRefused(Answer answer, String message) {
-		assertEquals(403, answer.status, message);
-		assertEquals("{\"error\":\"You cannot use the cockpit.\"}", answer.body, message);
-	}
-
 	private static void assertNotFound(Answer answer) {
 		assertEquals(404, answer.status, answer.body);
 		assertTrue(Set.of("{\"error\":\"That notification no longer exists.\"}", "{\"error\":\"That reminder no longer exists.\"}")
@@ -1111,32 +1046,6 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 	private static void assertBadRequest(Answer answer, String error) {
 		assertEquals(400, answer.status, answer.body);
 		assertEquals("{\"error\":\"" + error + "\"}", answer.body);
-	}
-
-	private static Map<String, Object> json(Answer answer) throws Exception {
-		return JSON.unmarshall(answer.body, Map.class);
-	}
-
-	@SuppressWarnings("unchecked")
-	private static List<Map<String, Object>> items(Answer answer) throws Exception {
-		assertEquals(200, answer.status, answer.body);
-		return (List<Map<String, Object>>) json(answer).get("items");
-	}
-
-	private static List<Object> ids(List<Map<String, Object>> items) {
-		List<Object> result = new ArrayList<>(items.size());
-		for (Map<String, Object> item : items) {
-			result.add(item.get("id"));
-		}
-		return result;
-	}
-
-	private static String iso(Timestamp time) {
-		return Instant.ofEpochMilli(time.getTime()).toString();
-	}
-
-	private static Timestamp minutesAgo(long minutes) {
-		return new Timestamp(System.currentTimeMillis() - TimeUnit.MINUTES.toMillis(minutes));
 	}
 
 	private static Notification notification(User recipient, Kind kind, String title, Timestamp created, Timestamp read) {
@@ -1156,346 +1065,10 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 		return result;
 	}
 
-	/**
-	 * Saves and commits a bean in the thread's persistence, so that the servlet's requests see it as committed.
-	 */
-	private static <T extends PersistentBean> T commit(T bean) {
-		Persistence p = CORE.getPersistence();
-		T result = p.save(bean);
-		p.commit(false);
-		p.evictAllCached();
-		p.begin();
-		return result;
-	}
-
 	private static long count(String from, String userBinding, User user) {
 		Number result = CORE.getPersistence().newBizQL("select count(bean) from " + from + " as bean where bean." + userBinding + " = :userId")
 										.putParameter("userId", user.getId())
 										.scalarResult(Number.class);
 		return (result == null) ? 0L : result.longValue();
-	}
-
-	/**
-	 * Makes a user of this name the customer's public user, committed so that the repository's own connection sees it.
-	 */
-	private static void makePublicUser(String userName) {
-		UserExtension publicUser = new DataBuilder().fixture(FixtureType.crud).build(AdminDocument.USER);
-		publicUser.setUserName(userName);
-		publicUser = CORE.getPersistence().save(publicUser);
-		ConfigurationExtension configuration = new DataBuilder().fixture(FixtureType.crud).build(AdminDocument.CONFIGURATION);
-		configuration.getStartup().setMapLayer(StartupBizlet.MAP_LAYER_GMAP);
-		configuration.getStartup().setMailPort(Integer.valueOf(25));
-		configuration.setPublicUser(publicUser);
-		commit(configuration);
-	}
-
-	/**
-	 * Saves and commits a security user with the user's id and name and a cockpit role, so that the servlet can
-	 * establish them from their principal.
-	 */
-	private static void persist(UserImpl user) {
-		UserExtension result = new DataBuilder().fixture(FixtureType.crud).build(AdminDocument.USER);
-		result.setBizId(user.getId());
-		result.setUserName(user.getName());
-		result.setInactive(Boolean.FALSE);
-		result.setDataGroup(null);
-		result.getGroups().clear();
-		result.getRoles().clear();
-		UserRole role = UserRole.newInstance();
-		role.setRoleName(COCKPIT_ROLE);
-		result.addRolesElement(role);
-		commit(result);
-	}
-
-	/**
-	 * Re-establishes the thread's persistence as the super user, after a request committed and removed it.
-	 */
-	private void reopen() {
-		AbstractPersistence persistence = AbstractPersistence.get();
-		persistence.setUser(superUser);
-		persistence.begin();
-	}
-
-	private UserImpl user(String name, String dataGroupId, boolean cockpitRole) {
-		UserImpl result = new UserImpl();
-		result.setCustomerName(CUSTOMER);
-		result.setName(name);
-		result.setId(UUID.randomUUID().toString());
-		result.setContactName(name + " Contact");
-		result.setDataGroupId(dataGroupId);
-		if (cockpitRole) {
-			result.addRole((RoleImpl) Objects.requireNonNull(superUser.getCustomer().getModule(AppConstants.ADMIN_MODULE_NAME).getRole("BasicUser")));
-		}
-		return result;
-	}
-
-	private Receiver receiver(User user) {
-		Receiver result = new Receiver(user.getId());
-		PushMessage.RECEIVERS.add(result);
-		return result;
-	}
-
-	/**
-	 * A push receiver that records each message and, when it arrives, how many of its user's notifications are
-	 * unread as another transaction sees them, which shows whether the push came after the commit.
-	 */
-	private final class Receiver implements PushMessageReceiver {
-		private final String userId;
-		private final List<PushMessage> messages = new ArrayList<>();
-		private final List<Long> unreadSeenByAnotherTransaction = new ArrayList<>();
-
-		private Receiver(String userId) {
-			this.userId = userId;
-		}
-
-		@Override
-		public String forUserId() {
-			return userId;
-		}
-
-		@Override
-		public void sendMessage(PushMessage message) {
-			messages.add(message);
-			// a connection of its own sees only what was committed
-			try (SQLDataAccess sql = EXT.newSQLDataAccess()) {
-				Number unread = sql.newSQL("select count(*) from ADM_Notification where recipientUserId = :userId and readTime is null")
-										.putParameter("userId", userId, false)
-										.scalarResult(Number.class);
-				unreadSeenByAnotherTransaction.add(Long.valueOf((unread == null) ? 0L : unread.longValue()));
-			}
-			catch (Exception e) {
-				throw new IllegalStateException(e);
-			}
-		}
-	}
-
-	/** A request body, as the container would give it: the bytes of its text in UTF-8. */
-	private static final class Body extends jakarta.servlet.ServletInputStream {
-		private final java.io.ByteArrayInputStream bytes;
-
-		private Body(String text) {
-			bytes = new java.io.ByteArrayInputStream(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-		}
-
-		@Override
-		public int read() {
-			return bytes.read();
-		}
-
-		@Override
-		public int read(byte[] buffer, int offset, int length) {
-			return bytes.read(buffer, offset, length);
-		}
-
-		@Override
-		public boolean isFinished() {
-			return bytes.available() == 0;
-		}
-
-		@Override
-		public boolean isReady() {
-			return true;
-		}
-
-		@Override
-		public void setReadListener(jakarta.servlet.ReadListener listener) {
-			// reads never block
-		}
-	}
-
-	/** What the servlet answered. */
-	private static final class Answer {
-		private int status = 200;
-		private String contentType;
-		private final Map<String, String> headers = new HashMap<>();
-		private String body;
-		/** The session's CSRF token, which the response should carry; null when the request had no session. */
-		private String sessionToken;
-		/** The mocked request, to verify what the servlet asked of it. */
-		private HttpServletRequest request;
-	}
-
-	/**
-	 * A request to the real servlet, from a mocked request whose session holds the user.
-	 */
-	private final class Request {
-		private final String method;
-		private final String path;
-		private final Map<String, String> parameters = new HashMap<>();
-		private User user;
-		private boolean principal;
-		/** Whether the principal has no name. */
-		private boolean principalWithoutName;
-		/** Whether the session holds otherUser rather than the request's user. */
-		private boolean otherSessionUser;
-		private User otherUser;
-		private boolean registered = true;
-		private boolean hasSession = true;
-		private long contentLength = -1L;
-		private String charset;
-		/** The X-CSRF-TOKEN header to send: the session's token unless told otherwise. */
-		private boolean sessionsToken = true;
-		private String token;
-		private String contentType;
-		private String body;
-
-		private Request(String method, String path) {
-			this.method = method;
-			this.path = path;
-		}
-
-		/** Signs the request in as the user, with a principal. */
-		private Request as(User signedIn) {
-			user = signedIn;
-			principal = true;
-			return this;
-		}
-
-		/** Signs the request in with a principal that has no name, the user in the session. */
-		private Request asNoName(User sessionUser) {
-			user = sessionUser;
-			principal = true;
-			principalWithoutName = true;
-			return this;
-		}
-
-		/** Puts this user in the session, or none, whatever the principal is. */
-		private Request sessionUser(User inSession) {
-			otherSessionUser = true;
-			otherUser = inSession;
-			return this;
-		}
-
-		/** Puts the user in the session but sends no principal, as after a public page. */
-		private Request session(User sessionUser) {
-			user = sessionUser;
-			principal = false;
-			return this;
-		}
-
-		/** Leaves the session unregistered for the user, as after the user's password changed. */
-		private Request unregistered() {
-			registered = false;
-			return this;
-		}
-
-		/** Sends the request with no session at all. */
-		private Request noSession() {
-			hasSession = false;
-			return this;
-		}
-
-		/** Names this charset in the Content-Type. */
-		private Request charset(String name) {
-			charset = name;
-			return this;
-		}
-
-		/** Sends this Content-Length header. */
-		private Request contentLength(long length) {
-			contentLength = length;
-			return this;
-		}
-
-		/** Sends this X-CSRF-TOKEN header (null for none) instead of the session's token. */
-		private Request token(String header) {
-			sessionsToken = false;
-			token = header;
-			return this;
-		}
-
-		private Request parameter(String name, String value) {
-			parameters.put(name, value);
-			return this;
-		}
-
-		private Request json(String json) {
-			contentType = JSON_TYPE;
-			body = json;
-			return this;
-		}
-
-		private Request body(String content) {
-			body = content;
-			if ((content != null) && (contentType == null)) {
-				contentType = JSON_TYPE;
-			}
-			return this;
-		}
-
-		private Request contentType(String type) {
-			contentType = type;
-			return this;
-		}
-
-		@SuppressWarnings("resource") // the mocked request and response own their reader and writer
-		Answer send() throws IOException {
-			HttpSession session = mock(HttpSession.class);
-			when(session.getId()).thenReturn("cockpit-session-" + UUID.randomUUID());
-			Map<String, Object> attributes = new HashMap<>();
-			User inSession = otherSessionUser ? otherUser : user;
-			if (inSession != null) {
-				attributes.put(WebContext.USER_SESSION_ATTRIBUTE_NAME, inSession);
-			}
-			when(session.getAttribute(org.mockito.ArgumentMatchers.anyString())).thenAnswer(invocation -> attributes.get(invocation.getArgument(0)));
-			doAnswer(invocation -> attributes.put(invocation.getArgument(0), invocation.getArgument(1)))
-					.when(session).setAttribute(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any());
-			// the panel has the token from an earlier response
-			String sessionToken = hasSession ? StateUtil.getSessionToken(session) : null;
-			if (registered && (inSession != null)) {
-				StateUtil.addSession(inSession.getId(), session);
-			}
-
-			HttpServletRequest request = mock(HttpServletRequest.class);
-			when(request.getMethod()).thenReturn(method);
-			when(request.getPathInfo()).thenReturn(path);
-			when(request.getSession()).thenReturn(hasSession ? session : null);
-			when(request.getSession(false)).thenReturn(hasSession ? session : null);
-			// a request with none gets one when the servlet establishes the user from the principal
-			when(request.getSession(true)).thenReturn(session);
-			when(Long.valueOf(request.getContentLengthLong())).thenReturn(Long.valueOf(contentLength));
-			when(request.getLocale()).thenReturn(java.util.Locale.ENGLISH);
-			String principalName = (principal && (user != null)) ? user.getCustomerName() + '/' + user.getName() : null;
-			when(request.getUserPrincipal()).thenReturn((principalName == null) ? null : (Principal) () -> (principalWithoutName ? null : principalName));
-			when(request.getContentType()).thenReturn((charset == null) ? contentType : (contentType + "; charset=" + charset));
-			when(request.getCharacterEncoding()).thenReturn(charset);
-			when(request.getHeader("X-CSRF-TOKEN")).thenReturn(sessionsToken ? sessionToken : token);
-			when(request.getInputStream()).thenReturn(new Body((body == null) ? "" : body));
-			for (Map.Entry<String, String> parameter : parameters.entrySet()) {
-				when(request.getParameter(parameter.getKey())).thenReturn(parameter.getValue());
-			}
-
-			Answer result = new Answer();
-			result.sessionToken = sessionToken;
-			result.request = request;
-			StringWriter sink = new StringWriter();
-			HttpServletResponse response = mock(HttpServletResponse.class);
-			when(response.getWriter()).thenReturn(new PrintWriter(sink, true));
-			doAnswer(invocation -> {
-				result.status = invocation.<Integer>getArgument(0).intValue();
-				return null;
-			}).when(response).setStatus(anyInt());
-			doAnswer(invocation -> {
-				result.contentType = invocation.getArgument(0);
-				return null;
-			}).when(response).setContentType(org.mockito.ArgumentMatchers.anyString());
-			doAnswer(invocation -> {
-				result.headers.put(invocation.getArgument(0), invocation.getArgument(1));
-				return null;
-			}).when(response).setHeader(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString());
-			doAnswer(invocation -> {
-				result.headers.put(invocation.getArgument(0), invocation.getArgument(1));
-				return null;
-			}).when(response).addHeader(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString());
-
-			try {
-				new CockpitServlet().service(request, response);
-			}
-			finally {
-				reopen();
-			}
-			result.body = sink.toString();
-			return result;
-		}
 	}
 }

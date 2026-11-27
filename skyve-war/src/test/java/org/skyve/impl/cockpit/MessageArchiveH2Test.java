@@ -2,6 +2,7 @@ package org.skyve.impl.cockpit;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -13,6 +14,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
@@ -28,11 +30,13 @@ import org.skyve.CORE;
 import org.skyve.EXT;
 import org.skyve.cache.ArchivedDocumentCacheConfig;
 import org.skyve.domain.Bean;
+import org.skyve.domain.app.admin.MessageThread.Kind;
 import org.skyve.domain.types.Timestamp;
 import org.skyve.impl.archive.job.ExportDocumentsToArchiveJob;
 import org.skyve.impl.archive.job.IndexArchivesJob;
 import org.skyve.impl.archive.support.ArchiveLuceneIndexerSingleton;
 import org.skyve.impl.archive.support.ArchiveUtils;
+import org.skyve.impl.metadata.customer.CustomerImpl;
 import org.skyve.impl.metadata.user.SuperUser;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.util.UtilImpl;
@@ -46,8 +50,10 @@ import org.skyve.util.FileUtil;
 import org.skyve.util.JSON;
 import org.skyve.util.test.SkyveFixture.FixtureType;
 
+import modules.admin.User.UserExtension;
 import modules.admin.domain.AdminDocument;
 import modules.admin.domain.Message;
+import modules.admin.domain.UserRole;
 import util.AbstractH2TestTruncate;
 
 /**
@@ -56,7 +62,7 @@ import util.AbstractH2TestTruncate;
  * one at 21 goes) and a batch fills with exportable rows however many young ones there are; then the real
  * {@link IndexArchivesJob} indexes the files, and {@link DefaultMessageStore} reads a thread across the database and
  * the archive newest first, with no gaps and no duplicates, also when the database lacks rows in the middle that the
- * archive has.
+ * archive has. Through the messaging service, edits and deletes reach the archive as their window says.
  */
 @SuppressWarnings({"java:S5960", "static-method"}) // assertions are test-only; tests are instance methods
 class MessageArchiveH2Test extends AbstractH2TestTruncate {
@@ -211,6 +217,107 @@ class MessageArchiveH2Test extends AbstractH2TestTruncate {
 	}
 
 	/**
+	 * Through the messaging service: an edit inside the window is exported with its final text, a delete inside the
+	 * window never reaches the archive, and a delete after the export hides the message from a member's read of both
+	 * stores, its line keeping the content.
+	 */
+	@Test
+	void editsAndDeletesReachTheArchiveAsTheirWindowSays() throws Exception {
+		Set<String> cockpitRoles = ((CustomerImpl) CORE.getPersistence().getUser().getCustomer()).getCockpitRoles();
+		boolean added = cockpitRoles.add("admin.BasicUser");
+		User superUser = CORE.getPersistence().getUser();
+		try {
+			User alice = person("alice");
+			User bobby = person("bobby");
+			CockpitMessages messages = new DefaultCockpit().messages();
+			AbstractPersistence.get().setUser(alice);
+			String threadId = (String) Objects.requireNonNull(messages.createThread(alice, Kind.direct, null, List.of(bobby.getId())).answer()).get("id");
+			String edited = postedId(messages.post(alice, threadId, null, "Draft", List.of(), null));
+			assertEquals(200, messages.edit(alice, edited, "Final").status());
+			String removed = postedId(messages.post(alice, threadId, null, "Gone", List.of(), null));
+			assertEquals(200, messages.delete(alice, removed).status());
+			String hidden = postedId(messages.post(alice, threadId, null, "Hidden", List.of(), null));
+			AbstractPersistence.get().setUser(superUser);
+			sql("update ADM_Message set createdTime = dateadd(minute, -25, current_timestamp) where threadId = '" + threadId + "'");
+
+			runExport();
+			Map<String, Object> lines = lineTexts();
+			assertAll(() -> assertEquals("Final", lines.get(edited), "exported with its final text"),
+						() -> assertFalse(lines.containsKey(removed), "a delete in the window never reaches the archive"),
+						() -> assertEquals("Hidden", lines.get(hidden)));
+
+			AbstractPersistence.get().setUser(alice);
+			assertEquals(200, messages.delete(alice, hidden).status(), "after the export, a delete hides it");
+			AbstractPersistence.get().setUser(superUser);
+			commit();
+			// the retention delete: the row is now only in the archive
+			sql("delete from ADM_Message where bizId = '" + hidden + "'");
+			index();
+			AbstractPersistence.get().setUser(bobby);
+			List<?> items = (List<?>) Objects.requireNonNull(messages.messages(bobby, threadId, null, null, 30).answer()).get("items");
+			AbstractPersistence.get().setUser(superUser);
+
+			Map<?, ?> newest = (Map<?, ?>) items.get(0);
+			assertAll(() -> assertEquals(2, items.size()),
+						() -> assertEquals(hidden, newest.get("id")),
+						() -> assertEquals(Boolean.TRUE, newest.get("deleted")),
+						() -> assertNull(newest.get("text"), "hidden in the archive's copy too"),
+						() -> assertEquals("Final", ((Map<?, ?>) items.get(1)).get("text")),
+						() -> assertEquals("Hidden", lineTexts().get(hidden), "the line keeps the content for auditors"));
+		}
+		finally {
+			AbstractPersistence.get().setUser(superUser);
+			if (added) {
+				cockpitRoles.remove("admin.BasicUser");
+			}
+		}
+	}
+
+	private static String postedId(CockpitResult<Map<String, Object>> posted) {
+		return (String) ((Map<?, ?>) Objects.requireNonNull(posted.answer()).get("message")).get("id");
+	}
+
+	/**
+	 * Commits a security user with a cockpit role, resolved as the eligibility check resolves them.
+	 */
+	private static User person(String userName) {
+		UserExtension user = new DataBuilder().fixture(FixtureType.crud).build(AdminDocument.USER);
+		user.setUserName(userName);
+		user.setInactive(Boolean.FALSE);
+		user.setDataGroup(null);
+		user.getGroups().clear();
+		user.getRoles().clear();
+		UserRole role = UserRole.newInstance();
+		role.setRoleName("admin.BasicUser");
+		user.addRolesElement(role);
+		user = CORE.getPersistence().save(user);
+		String id = user.getBizId();
+		commit();
+		return Objects.requireNonNull(new CockpitEligibility(CUSTOMER).recipient(id));
+	}
+
+	/**
+	 * The text of each line of the message archive's files, by bizId.
+	 */
+	private static Map<String, Object> lineTexts() throws IOException {
+		Map<String, Object> result = new java.util.TreeMap<>();
+		Path dir = MESSAGE_CONFIG.getArchiveDirectory();
+		try (Stream<Path> files = Files.list(dir)) {
+			for (Path file : files.filter(f -> f.getFileName().toString().endsWith(ArchiveUtils.ARCHIVE_FILE_SUFFIX)).toList()) {
+				for (String line : Files.readAllLines(file, ArchiveUtils.ARCHIVE_CHARSET)) {
+					@SuppressWarnings("unchecked")
+					Map<String, Object> value = (Map<String, Object>) JSON.unmarshall(line);
+					result.put((String) Objects.requireNonNull(value).get(Bean.DOCUMENT_ID), value.get(Message.textPropertyName));
+				}
+			}
+		}
+		catch (Exception e) {
+			throw new IOException(e);
+		}
+		return result;
+	}
+
+	/**
 	 * Another customer's message of the same thread id shares the archive file and the index, and no read gives it.
 	 *
 	 * <p>Disabled: {@code IndexArchivesJob.unmarshallBean} reads every line as the archive schedule's user, and
@@ -293,7 +400,7 @@ class MessageArchiveH2Test extends AbstractH2TestTruncate {
 			for (Path file : files.filter(f -> f.getFileName().toString().endsWith(ArchiveUtils.ARCHIVE_FILE_SUFFIX)).toList()) {
 				for (String line : Files.readAllLines(file, ArchiveUtils.ARCHIVE_CHARSET)) {
 					@SuppressWarnings("unchecked")
-					java.util.Map<String, Object> value = (java.util.Map<String, Object>) JSON.unmarshall(line);
+					Map<String, Object> value = (Map<String, Object>) JSON.unmarshall(line);
 					result.add((String) Objects.requireNonNull(value).get(Bean.DOCUMENT_ID));
 				}
 			}

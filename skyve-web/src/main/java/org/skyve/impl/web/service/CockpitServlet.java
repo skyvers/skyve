@@ -15,16 +15,23 @@ import java.util.Map;
 
 import org.skyve.EXT;
 import org.skyve.cockpit.Cockpit;
+import org.skyve.domain.app.admin.MessageThread;
 import org.skyve.domain.app.admin.Notification;
 import org.skyve.domain.app.admin.Reminder;
+import org.skyve.domain.messages.DomainException;
 import org.skyve.domain.messages.Message;
 import org.skyve.domain.messages.OptimisticLockException;
 import org.skyve.domain.messages.SessionEndedException;
+import org.skyve.domain.messages.UniqueConstraintViolationException;
 import org.skyve.domain.messages.ValidationException;
 import org.skyve.domain.types.Timestamp;
 import org.skyve.impl.cache.StateUtil;
+import org.skyve.impl.cockpit.CockpitMessages;
+import org.skyve.impl.cockpit.CockpitMessages.RecordReference;
+import org.skyve.impl.cockpit.CockpitResult;
 import org.skyve.impl.cockpit.CockpitStaticSingleton;
 import org.skyve.impl.cockpit.InternalCockpit;
+import org.skyve.impl.cockpit.MessageLimits;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.user.UserImpl;
 import org.skyve.impl.persistence.AbstractPersistence;
@@ -47,12 +54,20 @@ import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
 
 /**
- * The cockpit panel's server: counts, notifications and reminders as JSON, at {@code /cockpit/*}.
+ * The cockpit panel's server: counts, notifications, reminders and messages as JSON, at {@code /cockpit/*}.
  *
  * <p>Calls, chosen by the method and the path after {@code /cockpit/}:
  * {@code GET counts}, {@code GET notifications?before=&beforeId=&limit=}, {@code GET reminders},
  * {@code POST notifications/read}, {@code POST notifications/{id}/read}, {@code POST notifications/{id}/remind},
- * {@code POST reminders} and {@code POST reminders/{id}/delete}. Every answer is JSON; a failure is
+ * {@code POST reminders} and {@code POST reminders/{id}/delete}; and the messages' calls, which
+ * {@link org.skyve.impl.cockpit.CockpitMessages} answers: {@code GET threads?q=&before=&beforeId=&limit=},
+ * {@code GET threads/record?module=&document=&bizId=}, {@code GET threads/{id}},
+ * {@code GET threads/{id}/messages?before=&beforeId=&limit=}, {@code GET threads/{id}/members},
+ * {@code GET users?q=&thread=} (or {@code &module=&document=&bizId=}), {@code GET preferences}, {@code POST threads},
+ * {@code POST threads/{id}/read}, {@code POST threads/{id}/settings}, {@code POST threads/{id}/join},
+ * {@code POST threads/{id}/leave}, {@code POST threads/{id}/members}, {@code POST threads/{id}/owner},
+ * {@code POST messages}, {@code POST messages/{id}/edit}, {@code POST messages/{id}/delete} and
+ * {@code POST preferences}. Every answer is JSON; a failure is
  * {@code {"error": "..."}} with a 4xx or 5xx status, and its text is for the user, never an exception's message.
  * Only {@code GET} and {@code POST} are answered, and a {@code POST} must send the session's CSRF token in its
  * {@code X-CSRF-TOKEN} header and {@code application/json}.
@@ -63,10 +78,11 @@ import jakarta.servlet.http.HttpSession;
  * The {@link InternalCockpit} restricts every read and write to the signed-in user's id and customer, so another user's
  * notification or reminder answers 404, as an unknown one does.
  *
- * <p>Each request begins and commits its own transaction, and a request that changed something pushes
- * {@link Cockpit#ACTIVITY} to the user after the commit returns, so that the user's other tabs refresh; a request
- * that fails or is refused is rolled back and pushes nothing. Declared in {@code web.xml}: commenting it out there
- * removes the endpoint.
+ * <p>Each request begins and commits its own transaction, and sends its answer's pushes after the commit returns: a
+ * notification or reminder call that changed something pushes {@link Cockpit#ACTIVITY} to the user, so that the user's
+ * other tabs refresh, and a message call pushes what its {@link org.skyve.impl.cockpit.CockpitResult} lists. A
+ * request that fails or is refused is rolled back and pushes nothing. Declared in {@code web.xml}: commenting it out
+ * there removes the endpoint.
  */
 public class CockpitServlet extends HttpServlet {
 	private static final long serialVersionUID = 4373090052396101571L;
@@ -80,7 +96,15 @@ public class CockpitServlet extends HttpServlet {
 	private static final String CSRF_TOKEN_HEADER = "X-CSRF-TOKEN";
 	private static final String NOTIFICATIONS = "notifications";
 	private static final String REMINDERS = "reminders";
+	private static final String THREADS = "threads";
+	private static final String MESSAGES = "messages";
+	private static final String MEMBERS = "members";
 	private static final String READ = "read";
+	private static final String DELETE = "delete";
+	private static final String PREFERENCES = "preferences";
+	private static final String OWNER = "owner";
+	private static final String USER = "user";
+	private static final String TEXT = "text";
 	private static final String DUE = "due";
 	/** The longest {@code POST} body taken, in bytes. */
 	private static final int MAX_BODY_LENGTH = 65536;
@@ -114,15 +138,17 @@ public class CockpitServlet extends HttpServlet {
 	private static final String TOO_FAR_AHEAD = "cockpit.server.tooFarAhead";
 	private static final String NO_TEXT = "cockpit.server.noText";
 	private static final String CHANGED = "cockpit.server.changed";
+	private static final String NO_SUCH_THREAD = "cockpit.server.noSuchThread";
+	private static final String NO_SUCH_MESSAGE = "cockpit.server.noSuchMessage";
 
 	/**
 	 * An answer to a request.
 	 *
 	 * @param status	The HTTP status.
 	 * @param body	The JSON body, as maps, lists and values.
-	 * @param push	Whether the request changed something, so {@link Cockpit#ACTIVITY} is pushed after its commit.
+	 * @param pushes	The pushes to send after the request's commit, in order; none for a failure.
 	 */
-	private record Answer(int status, @Nonnull Object body, boolean push) {
+	private record Answer(int status, @Nonnull Object body, @Nonnull List<PushMessage> pushes) {
 		/**
 		 * Creates a 200 answer that pushes nothing.
 		 *
@@ -130,17 +156,33 @@ public class CockpitServlet extends HttpServlet {
 		 * @return	The answer.
 		 */
 		static @Nonnull Answer ok(@Nonnull Object body) {
-			return new Answer(HttpServletResponse.SC_OK, body, false);
+			return new Answer(HttpServletResponse.SC_OK, body, List.of());
 		}
 
 		/**
-		 * Creates a 200 answer to a request that changed something.
+		 * Creates a 200 answer to a request that changed the user's notifications or reminders, which pushes
+		 * {@link Cockpit#ACTIVITY} to the user.
 		 *
 		 * @param body	The JSON body.
+		 * @param user	The signed-in user.
 		 * @return	The answer.
 		 */
-		static @Nonnull Answer changed(@Nonnull Object body) {
-			return new Answer(HttpServletResponse.SC_OK, body, true);
+		static @Nonnull Answer changed(@Nonnull Object body, @Nonnull User user) {
+			return new Answer(HttpServletResponse.SC_OK, body, List.of(new PushMessage().cockpit(Cockpit.ACTIVITY).user(user)));
+		}
+
+		/**
+		 * Creates the answer of a message call: its answer and pushes, or its refusal.
+		 *
+		 * @param result	The call's result.
+		 * @return	The answer.
+		 */
+		static @Nonnull Answer of(@Nonnull CockpitResult<?> result) {
+			Object answer = result.answer();
+			String refusal = result.error();
+			return ((answer == null) || (refusal != null)) ?
+					error(result.status(), (refusal == null) ? "" : refusal) :
+					new Answer(result.status(), answer, result.pushes());
 		}
 
 		/**
@@ -153,7 +195,7 @@ public class CockpitServlet extends HttpServlet {
 		static @Nonnull Answer error(int status, @Nonnull String message) {
 			Map<String, Object> body = new LinkedHashMap<>(2);
 			body.put(ERROR, message);
-			return new Answer(status, body, false);
+			return new Answer(status, body, List.of());
 		}
 	}
 
@@ -197,11 +239,14 @@ public class CockpitServlet extends HttpServlet {
 	}
 
 	/**
-	 * Answers a request in a transaction of its own, pushing {@link Cockpit#ACTIVITY} to the user on the line after
-	 * the commit when the request changed something. A refused or failed request is rolled back and pushes nothing.
+	 * Answers a request in a transaction of its own, sending the answer's pushes on the line after the commit, each
+	 * that names users (as {@link EXT#push(PushMessage)} refuses a cockpit push that names none). A refused or failed
+	 * request is rolled back and pushes nothing.
 	 *
 	 * <p>A {@link ValidationException} answers 400 with its messages; an {@link OptimisticLockException}, when the
-	 * reminder job fired or purged what the request changed, answers 409; anything else 500 with a support reference.
+	 * reminder job fired or purged what the request changed, answers 409; so does a
+	 * {@link UniqueConstraintViolationException}, when another request made the same direct thread, record thread or
+	 * membership at the same moment, so that trying again finds it; anything else 500 with a support reference.
 	 * A throwable that none of those catch (an {@link Error}) rolls back too, before it propagates.
 	 *
 	 * <p>A request without a principal, or whose principal has no name, is refused before the transaction begins.
@@ -241,7 +286,7 @@ public class CockpitServlet extends HttpServlet {
 			LOGGER.debug("Cockpit request refused as the session ended", e);
 			result = Answer.error(HttpServletResponse.SC_FORBIDDEN, sessionText(request, REFUSED));
 		}
-		catch (OptimisticLockException e) {
+		catch (OptimisticLockException | UniqueConstraintViolationException e) {
 			persistence.rollback();
 			result = changedMeanwhile(e);
 		}
@@ -256,8 +301,10 @@ public class CockpitServlet extends HttpServlet {
 			}
 			persistence.commit(true);
 		}
-		if (result.push() && (user != null)) {
-			EXT.push(new PushMessage().cockpit(Cockpit.ACTIVITY).user(user));
+		for (PushMessage push : result.pushes()) {
+			if (! push.getUserIds().isEmpty()) {
+				EXT.push(push);
+			}
 		}
 		return result;
 	}
@@ -337,17 +384,65 @@ public class CockpitServlet extends HttpServlet {
 												@Nonnull InternalCockpit cockpit,
 												@Nonnull User user,
 												@Nonnull String[] path) {
+		CockpitMessages messages = cockpit.messages();
 		if (path.length == 1) {
 			switch (path[0]) {
 				case "counts":
-					return Answer.ok(counts(cockpit.countUnreadNotifications(user)));
+					return Answer.ok(counts(cockpit.countUnreadNotifications(user), messages.countUnreadMessages(user)));
 				case NOTIFICATIONS:
 					return notifications(request, cockpit, user);
 				case REMINDERS:
 					return reminders(cockpit, user);
+				case THREADS:
+					return threads(request, messages, user);
+				case "users":
+					return users(request, messages, user);
+				case PREFERENCES:
+					return Answer.of(messages.preferences(user));
 				default:
 					break;
 			}
+		}
+		else if ((path.length == 2) && THREADS.equals(path[0])) {
+			if ("record".equals(path[1])) {
+				RecordReference about = reference(request);
+				return (about == null) ? badRequest() : Answer.of(messages.recordThread(user, about));
+			}
+			return isId(path[1]) ? Answer.of(messages.thread(user, path[1])) : noSuchThread();
+		}
+		else if ((path.length == 3) && THREADS.equals(path[0])) {
+			return answerGetThread(request, messages, user, path[1], path[2]);
+		}
+		return Answer.error(HttpServletResponse.SC_NOT_FOUND, Util.nullSafeI18n(NO_SUCH_CALL));
+	}
+
+	/**
+	 * Answers a {@code GET} of one thread's messages or members, {@code threads/{id}/messages} or
+	 * {@code threads/{id}/members}.
+	 *
+	 * @param request	The request.
+	 * @param messages	The messaging service.
+	 * @param user	The signed-in user.
+	 * @param threadId	The thread's id, from the path.
+	 * @param call	The last part of the path.
+	 * @return	The answer.
+	 */
+	private static @Nonnull Answer answerGetThread(@Nonnull HttpServletRequest request,
+													@Nonnull CockpitMessages messages,
+													@Nonnull User user,
+													@Nonnull String threadId,
+													@Nonnull String call) {
+		if (MESSAGES.equals(call)) {
+			if (! isId(threadId)) {
+				return noSuchThread();
+			}
+			Page page = page(request, MessageLimits.DEFAULT_PAGE_SIZE);
+			return (page == null) ?
+					Answer.error(HttpServletResponse.SC_BAD_REQUEST, Util.nullSafeI18n(BAD_PAGE)) :
+					Answer.of(messages.messages(user, threadId, page.before(), page.beforeId(), page.limit()));
+		}
+		if (MEMBERS.equals(call)) {
+			return isId(threadId) ? Answer.of(messages.members(user, threadId)) : noSuchThread();
 		}
 		return Answer.error(HttpServletResponse.SC_NOT_FOUND, Util.nullSafeI18n(NO_SUCH_CALL));
 	}
@@ -367,11 +462,11 @@ public class CockpitServlet extends HttpServlet {
 												@Nonnull String[] path) {
 		if ((path.length == 2) && NOTIFICATIONS.equals(path[0]) && READ.equals(path[1])) {
 			cockpit.markAllNotificationsRead(user);
-			return Answer.changed(Map.of());
+			return Answer.changed(Map.of(), user);
 		}
 		if ((path.length == 3) && NOTIFICATIONS.equals(path[0]) && READ.equals(path[2])) {
 			return cockpit.markNotificationRead(user, path[1]) ?
-					Answer.changed(Map.of()) :
+					Answer.changed(Map.of(), user) :
 					Answer.error(HttpServletResponse.SC_NOT_FOUND, Util.nullSafeI18n(NO_SUCH_NOTIFICATION));
 		}
 		if ((path.length == 3) && NOTIFICATIONS.equals(path[0]) && "remind".equals(path[2])) {
@@ -380,12 +475,155 @@ public class CockpitServlet extends HttpServlet {
 		if ((path.length == 1) && REMINDERS.equals(path[0])) {
 			return saveReminder(body, cockpit, user);
 		}
-		if ((path.length == 3) && REMINDERS.equals(path[0]) && "delete".equals(path[2])) {
+		if ((path.length == 3) && REMINDERS.equals(path[0]) && DELETE.equals(path[2])) {
 			return cockpit.deleteReminder(user, path[1]) ?
-					Answer.changed(Map.of()) :
+					Answer.changed(Map.of(), user) :
 					Answer.error(HttpServletResponse.SC_NOT_FOUND, Util.nullSafeI18n(NO_SUCH_REMINDER));
 		}
+		return answerPostMessages(body, cockpit.messages(), user, path);
+	}
+
+	/**
+	 * Answers a {@code POST} of the messages' calls.
+	 *
+	 * @param body	The request's body.
+	 * @param messages	The messaging service.
+	 * @param user	The signed-in user.
+	 * @param path	The path after {@code /cockpit/}, split at each {@code /}.
+	 * @return	The answer.
+	 */
+	private static @Nonnull Answer answerPostMessages(@Nonnull String body,
+														@Nonnull CockpitMessages messages,
+														@Nonnull User user,
+														@Nonnull String[] path) {
+		if (path.length == 1) {
+			switch (path[0]) {
+				case THREADS:
+					return createThread(parse(body), messages, user);
+				case MESSAGES:
+					return post(parse(body), messages, user);
+				case PREFERENCES:
+					Map<String, Object> json = parse(body);
+					Object digest = (json == null) ? null : json.get("digest");
+					return (digest instanceof Boolean on) ? Answer.of(messages.changePreferences(user, on.booleanValue())) : badRequest();
+				default:
+					break;
+			}
+		}
+		else if ((path.length == 3) && THREADS.equals(path[0])) {
+			return isId(path[1]) ? answerPostThread(parse(body), messages, user, path[1], path[2]) : noSuchThread();
+		}
+		else if ((path.length == 3) && MESSAGES.equals(path[0])) {
+			if (! isId(path[1])) {
+				return Answer.error(HttpServletResponse.SC_NOT_FOUND, Util.nullSafeI18n(NO_SUCH_MESSAGE));
+			}
+			if ("edit".equals(path[2])) {
+				Map<String, Object> json = parse(body);
+				return Answer.of(messages.edit(user, path[1], text((json == null) ? null : json.get(TEXT))));
+			}
+			if (DELETE.equals(path[2])) {
+				return Answer.of(messages.delete(user, path[1]));
+			}
+		}
 		return Answer.error(HttpServletResponse.SC_NOT_FOUND, Util.nullSafeI18n(NO_SUCH_CALL));
+	}
+
+	/**
+	 * Answers a {@code POST} to one thread, {@code threads/{id}/...}.
+	 *
+	 * @param json	The request's body as an object, or {@code null} when it is not one.
+	 * @param messages	The messaging service.
+	 * @param user	The signed-in user.
+	 * @param threadId	The thread's id, from the path.
+	 * @param call	The last part of the path.
+	 * @return	The answer.
+	 */
+	private static @Nonnull Answer answerPostThread(@Nullable Map<String, Object> json,
+													@Nonnull CockpitMessages messages,
+													@Nonnull User user,
+													@Nonnull String threadId,
+													@Nonnull String call) {
+		switch (call) {
+			case READ:
+				return Answer.of(messages.markRead(user, threadId));
+			case "join":
+				return Answer.of(messages.join(user, threadId));
+			case "leave":
+				return Answer.of(messages.leave(user, threadId));
+			case "settings":
+				Object muted = (json == null) ? null : json.get("muted");
+				Object notifyAll = (json == null) ? null : json.get("notifyAll");
+				if ((json == null) || ((muted != null) && (! (muted instanceof Boolean))) ||
+						((notifyAll != null) && (! (notifyAll instanceof Boolean)))) {
+					return badRequest();
+				}
+				return Answer.of(messages.settings(user, threadId, (Boolean) muted, (Boolean) notifyAll));
+			case MEMBERS:
+				List<String> add = ids((json == null) ? null : json.get("add"));
+				List<String> remove = ids((json == null) ? null : json.get("remove"));
+				return ((json == null) || (add == null) || (remove == null)) ? badRequest() : Answer.of(messages.changeMembers(user, threadId, add, remove));
+			case OWNER:
+				Object owner = (json == null) ? null : json.get(USER);
+				return ((owner instanceof String ownerId) && isId(ownerId)) ? Answer.of(messages.handOver(user, threadId, ownerId)) : badRequest();
+			default:
+				return Answer.error(HttpServletResponse.SC_NOT_FOUND, Util.nullSafeI18n(NO_SUCH_CALL));
+		}
+	}
+
+	/**
+	 * Answers {@code POST threads} from {@code {"kind": "direct", "user"}} or
+	 * {@code {"kind": "channel", "title", "members": [id...]}}.
+	 *
+	 * @param json	The request's body as an object, or {@code null} when it is not one.
+	 * @param messages	The messaging service.
+	 * @param user	The signed-in user.
+	 * @return	The answer, or 400 for a body that is not such an object.
+	 */
+	private static @Nonnull Answer createThread(@Nullable Map<String, Object> json, @Nonnull CockpitMessages messages, @Nonnull User user) {
+		Object kindValue = (json == null) ? null : json.get("kind");
+		MessageThread.Kind kind = (kindValue instanceof String code) ? MessageThread.Kind.fromCode(code) : null;
+		if ((json == null) || (kind == null)) {
+			return badRequest();
+		}
+		List<String> userIds;
+		if (kind == MessageThread.Kind.direct) {
+			Object other = json.get(USER);
+			userIds = isId(other) ? List.of((String) other) : List.of();
+		}
+		else {
+			userIds = ids(json.get(MEMBERS));
+			if (userIds == null) {
+				return badRequest();
+			}
+		}
+		Object title = json.get("title");
+		return Answer.of(messages.createThread(user, kind, (title instanceof String string) ? string : null, userIds));
+	}
+
+	/**
+	 * Answers {@code POST messages} from {@code {"thread": id | null, "about": {"module", "document", "bizId"} | null,
+	 * "text", "mentions": [id...], "link": {"module", "document", "bizId"} | null}}. The text is taken as typed.
+	 *
+	 * @param json	The request's body as an object, or {@code null} when it is not one.
+	 * @param messages	The messaging service.
+	 * @param user	The signed-in user.
+	 * @return	The answer, or 400 for a body that is not such an object.
+	 */
+	private static @Nonnull Answer post(@Nullable Map<String, Object> json, @Nonnull CockpitMessages messages, @Nonnull User user) {
+		if (json == null) {
+			return badRequest();
+		}
+		Object thread = json.get("thread");
+		Object aboutValue = json.get("about");
+		Object linkValue = json.get("link");
+		RecordReference about = reference(aboutValue);
+		RecordReference link = reference(linkValue);
+		List<String> mentions = ids(json.get("mentions"));
+		if (((thread != null) && (! isId(thread))) || ((aboutValue != null) && (about == null)) ||
+				((linkValue != null) && (link == null)) || (mentions == null)) {
+			return badRequest();
+		}
+		return Answer.of(messages.post(user, (String) thread, about, text(json.get(TEXT)), mentions, link));
 	}
 
 	/**
@@ -406,7 +644,7 @@ public class CockpitServlet extends HttpServlet {
 		Reminder reminder = cockpit.remindAgain(user, notificationId, due);
 		return (reminder == null) ?
 				Answer.error(HttpServletResponse.SC_NOT_FOUND, Util.nullSafeI18n(NO_SUCH_NOTIFICATION)) :
-				Answer.changed(reminder(reminder));
+				Answer.changed(reminder(reminder), user);
 	}
 
 	/**
@@ -421,11 +659,51 @@ public class CockpitServlet extends HttpServlet {
 	 * 			{@code before} and {@code beforeId} is given.
 	 */
 	private static @Nonnull Answer notifications(@Nonnull HttpServletRequest request, @Nonnull InternalCockpit cockpit, @Nonnull User user) {
+		Page page = page(request, DEFAULT_LIMIT);
+		if (page == null) {
+			return Answer.error(HttpServletResponse.SC_BAD_REQUEST, Util.nullSafeI18n(BAD_PAGE));
+		}
+		int limit = page.limit();
+
+		// one more than the page tells whether there are more
+		List<Notification> notifications = cockpit.getNotifications(user, page.before(), page.beforeId(), limit + 1);
+		int size = Math.min(notifications.size(), limit);
+		List<Object> items = new ArrayList<>(size);
+		for (int i = 0; i < size; i++) {
+			items.add(notification(notifications.get(i)));
+		}
+		Map<String, Object> result = new LinkedHashMap<>(4);
+		result.put("items", items);
+		result.put("more", Boolean.valueOf(notifications.size() > limit));
+		return Answer.ok(result);
+	}
+
+	/**
+	 * A page asked for: after the item at {@code before} with the id {@code beforeId} (the last one the panel shows),
+	 * or the first page when both are {@code null}.
+	 *
+	 * @param before	The time of the last item shown, or {@code null}.
+	 * @param beforeId	The id of the last item shown, or {@code null}.
+	 * @param limit	The most items to answer, 1 to {@value CockpitServlet#MAX_LIMIT}.
+	 */
+	private record Page(@Nullable Timestamp before, @Nullable String beforeId, int limit) {
+		// the values only
+	}
+
+	/**
+	 * Reads the page a {@code GET} asks for from its {@code before}, {@code beforeId} and {@code limit} parameters.
+	 *
+	 * @param request	The request.
+	 * @param defaultLimit	The limit when the request gives none.
+	 * @return	The page, its limit at most {@value #MAX_LIMIT}, or {@code null} when {@code before}, {@code beforeId} or
+	 * 			{@code limit} is not valid, or only one of {@code before} and {@code beforeId} is given.
+	 */
+	private static @Nullable Page page(@Nonnull HttpServletRequest request, int defaultLimit) {
 		String beforeParameter = Util.processStringValue(request.getParameter("before"));
 		Timestamp before = (beforeParameter == null) ? null : time(beforeParameter);
 		String beforeId = Util.processStringValue(request.getParameter("beforeId"));
 		String limitParameter = Util.processStringValue(request.getParameter("limit"));
-		int limit = DEFAULT_LIMIT;
+		int limit = defaultLimit;
 		if (limitParameter != null) {
 			try {
 				limit = Math.min(Integer.parseInt(limitParameter), MAX_LIMIT);
@@ -438,20 +716,144 @@ public class CockpitServlet extends HttpServlet {
 				((beforeParameter == null) != (beforeId == null)) ||
 				((beforeId != null) && (! isBizId(beforeId))) ||
 				(limit < 1)) {
+			return null;
+		}
+		return new Page(before, beforeId, limit);
+	}
+
+	/**
+	 * Answers {@code GET threads?q=&before=&beforeId=&limit=}: a page of the user's threads, most recent message first.
+	 *
+	 * @param request	The request.
+	 * @param messages	The messaging service.
+	 * @param user	The signed-in user.
+	 * @return	The answer, or 400 when the page is not valid.
+	 */
+	private static @Nonnull Answer threads(@Nonnull HttpServletRequest request, @Nonnull CockpitMessages messages, @Nonnull User user) {
+		Page page = page(request, MessageLimits.DEFAULT_PAGE_SIZE);
+		if (page == null) {
 			return Answer.error(HttpServletResponse.SC_BAD_REQUEST, Util.nullSafeI18n(BAD_PAGE));
 		}
+		return Answer.of(messages.threads(user, Util.processStringValue(request.getParameter("q")), page.before(), page.beforeId(), page.limit()));
+	}
 
-		// one more than the page tells whether there are more
-		List<Notification> notifications = cockpit.getNotifications(user, before, beforeId, limit + 1);
-		int size = Math.min(notifications.size(), limit);
-		List<Object> items = new ArrayList<>(size);
-		for (int i = 0; i < size; i++) {
-			items.add(notification(notifications.get(i)));
+	/**
+	 * Answers {@code GET users?q=&thread=} or {@code GET users?q=&module=&document=&bizId=}: the user directory, judged
+	 * against the thread or the record.
+	 *
+	 * @param request	The request.
+	 * @param messages	The messaging service.
+	 * @param user	The signed-in user.
+	 * @return	The answer, or 400 for a record that is not named whole.
+	 */
+	private static @Nonnull Answer users(@Nonnull HttpServletRequest request, @Nonnull CockpitMessages messages, @Nonnull User user) {
+		String threadId = Util.processStringValue(request.getParameter("thread"));
+		if ((threadId != null) && (! isId(threadId))) {
+			return noSuchThread();
 		}
-		Map<String, Object> result = new LinkedHashMap<>(4);
-		result.put("items", items);
-		result.put("more", Boolean.valueOf(notifications.size() > limit));
-		return Answer.ok(result);
+		RecordReference about = null;
+		if ((request.getParameter(MODULE) != null) || (request.getParameter(DOCUMENT) != null) || (request.getParameter(BIZ_ID) != null)) {
+			about = reference(request);
+			if (about == null) {
+				return badRequest();
+			}
+		}
+		return Answer.of(messages.users(user, request.getParameter("q"), threadId, about));
+	}
+
+	/**
+	 * Reads the record a {@code GET} names in its {@code module}, {@code document} and {@code bizId} parameters.
+	 *
+	 * @param request	The request.
+	 * @return	The record, or {@code null} when any of the three is missing or the bizId is longer than a bizId.
+	 */
+	private static @Nullable RecordReference reference(@Nonnull HttpServletRequest request) {
+		Map<String, Object> parameters = new LinkedHashMap<>(4);
+		parameters.put(MODULE, request.getParameter(MODULE));
+		parameters.put(DOCUMENT, request.getParameter(DOCUMENT));
+		parameters.put(BIZ_ID, request.getParameter(BIZ_ID));
+		return reference(parameters);
+	}
+
+	/**
+	 * Reads a record named in a body as {@code {"module", "document", "bizId"}}.
+	 *
+	 * @param value	The value, or {@code null}.
+	 * @return	The record, or {@code null} when the value is {@code null} or is not such an object (a bizId longer than
+	 * 			a bizId is refused).
+	 */
+	private static @Nullable RecordReference reference(@Nullable Object value) {
+		if (value instanceof Map<?, ?> about) {
+			String moduleName = string(about.get(MODULE));
+			String documentName = string(about.get(DOCUMENT));
+			String bizId = string(about.get(BIZ_ID));
+			if ((moduleName != null) && (documentName != null) && (bizId != null) && isId(bizId)) {
+				return new RecordReference(moduleName, documentName, bizId);
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * Reads a list of ids from a body.
+	 *
+	 * @param value	The value, or {@code null} for none.
+	 * @return	The ids, in order; empty for {@code null}; or {@code null} when the value is not a list of ids.
+	 */
+	private static @Nullable List<String> ids(@Nullable Object value) {
+		if (value == null) {
+			return List.of();
+		}
+		if (! (value instanceof List<?> list)) {
+			return null;
+		}
+		List<String> result = new ArrayList<>(list.size());
+		for (Object id : list) {
+			if (! isId(id)) {
+				return null;
+			}
+			result.add((String) id);
+		}
+		return result;
+	}
+
+	/**
+	 * Tells whether a value can be the id of a thread, a message or a user: text of 1 to {@value #BIZ_ID_LENGTH}
+	 * characters.
+	 *
+	 * @param value	The value.
+	 * @return	{@code true} when it can.
+	 */
+	private static boolean isId(@Nullable Object value) {
+		return (value instanceof String string) && (! string.isEmpty()) && (string.length() <= BIZ_ID_LENGTH);
+	}
+
+	/**
+	 * Reads a message's text from a body, as typed: not trimmed, as the server stores what was typed.
+	 *
+	 * @param value	The value.
+	 * @return	The text, or nothing when the value is not text (which the messaging service refuses as blank).
+	 */
+	private static @Nonnull String text(@Nullable Object value) {
+		return (value instanceof String string) ? string : "";
+	}
+
+	/**
+	 * Makes the answer to a request that is not valid.
+	 *
+	 * @return	400 {@code badRequest}.
+	 */
+	private static @Nonnull Answer badRequest() {
+		return Answer.error(HttpServletResponse.SC_BAD_REQUEST, Util.nullSafeI18n(BAD_REQUEST));
+	}
+
+	/**
+	 * Makes the answer for a thread id that cannot be one, the same as for a thread the user cannot reach.
+	 *
+	 * @return	404 {@code noSuchThread}.
+	 */
+	private static @Nonnull Answer noSuchThread() {
+		return Answer.error(HttpServletResponse.SC_NOT_FOUND, Util.nullSafeI18n(NO_SUCH_THREAD));
 	}
 
 	/**
@@ -521,7 +923,7 @@ public class CockpitServlet extends HttpServlet {
 			reminder.setAboutBizId(about.bizId());
 			reminder.setAboutBizKey(about.bizKey());
 		}
-		return Answer.changed(reminder(cockpit.saveReminder(user, reminder)));
+		return Answer.changed(reminder(cockpit.saveReminder(user, reminder)), user);
 	}
 
 	/**
@@ -696,15 +1098,16 @@ public class CockpitServlet extends HttpServlet {
 	}
 
 	/**
-	 * Builds the {@code counts} shape. Messages and inbox come in later phases, so they are 0.
+	 * Builds the {@code counts} shape. The inbox comes in a later phase, so it is 0.
 	 *
-	 * @param activity	The number of unread notifications.
+	 * @param activity	The number of unread notifications that are not about messages.
+	 * @param messages	The number of unread messages in the threads the user has not muted.
 	 * @return	{@code {"activity", "messages", "inbox"}}.
 	 */
-	private static @Nonnull Map<String, Object> counts(long activity) {
+	private static @Nonnull Map<String, Object> counts(long activity, long messages) {
 		Map<String, Object> result = new LinkedHashMap<>(4);
 		result.put("activity", Long.valueOf(activity));
-		result.put("messages", Integer.valueOf(0));
+		result.put(MESSAGES, Long.valueOf(messages));
 		result.put("inbox", Integer.valueOf(0));
 		return result;
 	}
@@ -814,13 +1217,14 @@ public class CockpitServlet extends HttpServlet {
 	}
 
 	/**
-	 * Answers 409 for an optimistic lock failure: what the request changed was changed meanwhile, by the reminder job
-	 * (which fires and purges) or another tab. The answer is the cockpit's own message, as the panel shows it as it is.
+	 * Answers 409 for an optimistic lock failure or a unique constraint violation: what the request changed was changed
+	 * meanwhile, by the reminder job (which fires and purges), another tab, or another user's request that made the
+	 * same thread or membership. The answer is the cockpit's own message, as the panel shows it as it is.
 	 *
 	 * @param e	The failure.
 	 * @return	The answer.
 	 */
-	private static @Nonnull Answer changedMeanwhile(@Nonnull OptimisticLockException e) {
+	private static @Nonnull Answer changedMeanwhile(@Nonnull DomainException e) {
 		LOGGER.debug("Cockpit request refused as what it changed was changed meanwhile", e);
 		return Answer.error(HttpServletResponse.SC_CONFLICT, Util.nullSafeI18n(CHANGED));
 	}
