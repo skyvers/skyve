@@ -45,6 +45,7 @@ import org.skyve.impl.util.UtilImpl;
 import org.skyve.metadata.controller.Interceptor;
 import org.skyve.metadata.model.document.Document;
 import org.skyve.metadata.user.User;
+import org.skyve.persistence.DynamicPersistence;
 import org.skyve.persistence.Persistence;
 import org.skyve.util.DataBuilder;
 import org.skyve.util.PushMessage;
@@ -246,12 +247,13 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 		RecordingPersistence.reset();
 		// the database refuses the notification at the flush, after Skyve's validation has passed it
 		sql("alter table ADM_Notification add constraint cockpit_test_notification check (title <> 'Fails at the database')");
+		Class<? extends AbstractPersistence> originalClass = AbstractPersistence.IMPLEMENTATION_CLASS;
 		AbstractPersistence.IMPLEMENTATION_CLASS = RecordingPersistence.class;
 		try {
 			assertThrows(RuntimeException.class, builder::send);
 		}
 		finally {
-			AbstractPersistence.IMPLEMENTATION_CLASS = HibernateContentPersistence.class;
+			AbstractPersistence.IMPLEMENTATION_CLASS = originalClass;
 			sql("alter table ADM_Notification drop constraint cockpit_test_notification");
 		}
 
@@ -273,6 +275,8 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 		RecordingPersistence.reset();
 		RecordingPersistence.failClose = true;
 		FailingRollbackDynamicPersistence.rollbacks.set(0);
+		Class<? extends AbstractPersistence> originalClass = AbstractPersistence.IMPLEMENTATION_CLASS;
+		Class<? extends DynamicPersistence> originalDynamicClass = AbstractPersistence.DYNAMIC_IMPLEMENTATION_CLASS;
 		AbstractPersistence.IMPLEMENTATION_CLASS = RecordingPersistence.class;
 		AbstractPersistence.DYNAMIC_IMPLEMENTATION_CLASS = FailingRollbackDynamicPersistence.class;
 		try {
@@ -280,8 +284,8 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 			assertThrows(ValidationException.class, builder::save);
 		}
 		finally {
-			AbstractPersistence.IMPLEMENTATION_CLASS = HibernateContentPersistence.class;
-			AbstractPersistence.DYNAMIC_IMPLEMENTATION_CLASS = RDBMSDynamicPersistence.class;
+			AbstractPersistence.IMPLEMENTATION_CLASS = originalClass;
+			AbstractPersistence.DYNAMIC_IMPLEMENTATION_CLASS = originalDynamicClass;
 			RecordingPersistence.failClose = false;
 		}
 
@@ -333,11 +337,11 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 	}
 
 	/**
-	 * A transaction made rollback-only without a throw (here by an interceptor) is not taken for a commit: the reminder
-	 * is marked fired without a notification, and nothing is pushed.
+	 * A transaction made rollback-only without a throw (here by an interceptor) is not taken for a commit: the fire is
+	 * a failure, so the reminder is marked fired without a notification, and nothing is pushed.
 	 */
 	@Test
-	void aFireWhoseTransactionWasMadeRollbackOnlyIsNotCountedAsFired() throws Exception {
+	void aFireWhoseTransactionWasMadeRollbackOnlyMarksTheReminderFiredWithoutANotification() throws Exception {
 		User owner = cockpitUser("alice", null);
 		Receiver receiver = receiver(owner);
 		Reminder dueReminder = commit(reminder(owner, "Rolled back", minutesAgo(1), null));

@@ -238,9 +238,14 @@ the tables `ADM_Notification` and `ADM_Reminder`. Generate the domain after asse
 start. No role has privileges on them: users reach them only through the panel.
 
 **Settings.** `skyve.json` can have a `cockpit` block (it is in Skyve's sample, commented out):
-`notificationRetentionDays`, how long a read notification is kept (default 30), and
-`unreadNotificationRetentionDays`, how long an unread one is kept (default 365). The second must
-be at least the first, or startup fails.
+`notificationRetentionDays` (default 30), how long a read notification, and a reminder after it
+fired, is kept; and `unreadNotificationRetentionDays` (default 365), how long an unread
+notification is kept. The second must be at least the first, or startup fails.
+
+**Tests.** `EXT.getCockpit()` throws until a cockpit is installed. Skyve's H2 test base
+(`InternalBaseH2Test`, which `skyve:assemble` copies) installs the default one; a test base of your
+own that does not build on it must call `CockpitStaticSingleton.setDefault()` before code under test
+sends a notification or a reminder.
 
 #### Switching it on
 

@@ -531,7 +531,7 @@ public class DefaultCockpit implements Cockpit {
 	 * @throws IllegalStateException	when the document has no such text attribute, so that a renamed attribute fails
 	 * 									loudly rather than turning shortening off.
 	 */
-	static int length(@Nonnull Document document, @Nonnull String attributeName) {
+	private static int length(@Nonnull Document document, @Nonnull String attributeName) {
 		Attribute attribute = document.getAttribute(attributeName);
 		if (attribute instanceof LengthField field) {
 			return field.getLength();
@@ -555,18 +555,13 @@ public class DefaultCockpit implements Cockpit {
 	 * customer's public user, whom the cockpit's panel and endpoint refuse, so that nobody could ever see them.
 	 *
 	 * <p>Cost: the public-user check is a query on a connection of its own, asked only of a user who can use the
-	 * cockpit. It is {@code WebUtil.isPublicUser}'s rule, which skyve-ext cannot call.
+	 * cockpit.
 	 *
 	 * @param user	The recipient or owner.
 	 * @return	{@code true} when a notification or reminder may be written for the user.
 	 */
 	private static boolean canBeGivenAnything(@Nonnull User user) {
-		if (! user.canUseCockpit()) {
-			return false;
-		}
-		String customerName = user.getCustomerName();
-		String publicUserName = (customerName == null) ? null : ProvidedRepositoryFactory.getNullSafe().retrievePublicUserName(customerName);
-		return (publicUserName == null) || (! publicUserName.equals(user.getName()));
+		return user.canUseCockpit() && (! ProvidedRepositoryFactory.isPublicUser(user, ProvidedRepositoryFactory.getNullSafe()));
 	}
 
 	/**

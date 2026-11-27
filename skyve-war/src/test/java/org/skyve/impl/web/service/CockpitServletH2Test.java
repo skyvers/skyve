@@ -12,6 +12,7 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -46,16 +47,19 @@ import org.skyve.domain.app.admin.Notification.Kind;
 import org.skyve.domain.app.admin.Reminder;
 import org.skyve.domain.messages.Message;
 import org.skyve.domain.messages.OptimisticLockException;
+import org.skyve.domain.messages.TimeoutException;
 import org.skyve.domain.messages.ValidationException;
 import org.skyve.domain.types.OptimisticLock;
 import org.skyve.domain.types.Timestamp;
 import org.skyve.impl.cache.StateUtil;
 import org.skyve.impl.cockpit.CockpitStaticSingleton;
 import org.skyve.impl.metadata.customer.CustomerImpl;
+import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.user.RoleImpl;
 import org.skyve.impl.metadata.user.UserImpl;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.web.UserAgent;
+import org.skyve.metadata.repository.ProvidedRepository;
 import org.skyve.metadata.user.User;
 import org.skyve.persistence.Persistence;
 import org.skyve.util.DataBuilder;
@@ -157,6 +161,33 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 		for (Call call : everyCall("n1", "r1")) {
 			assertRefused(new Request(call.method, call.path).as(carol).body(call.body).send(), call.toString());
 		}
+	}
+
+	/**
+	 * A user the session already holds, who cannot use the cockpit, is refused without the public-user query (a
+	 * connection of its own), which runs only for a request that could reach the cockpit.
+	 */
+	@Test
+	void aSessionUserWithoutACockpitRoleIsRefusedWithoutThePublicUserQuery() throws Exception {
+		UserImpl carol = user("carol", null, false);
+		ProvidedRepository original = ProvidedRepositoryFactory.getNullSafe();
+		ProvidedRepository watched = spy(original);
+		ProvidedRepositoryFactory.set(watched);
+		try {
+			assertRefused(new Request("GET", "/counts").as(carol).send(), "a session user without a cockpit role");
+			verify(watched, never()).retrievePublicUserName(org.mockito.ArgumentMatchers.anyString());
+
+			assertEquals(200, new Request("GET", "/counts").as(alice).send().status);
+			verify(watched).retrievePublicUserName(CUSTOMER);
+		}
+		finally {
+			ProvidedRepositoryFactory.set(original);
+		}
+	}
+
+	@Test
+	void aPrincipalWithNoNameIsRefused() throws Exception {
+		assertRefused(new Request("GET", "/counts").asNoName(alice).send(), "a principal with no name");
 	}
 
 	@Test
@@ -297,6 +328,22 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 		assertEquals(409, answer.status, answer.body);
 		assertEquals("{\"error\":\"That changed while you were working on it. Look again and try again.\"}", answer.body);
 		assertTrue(receiver.messages.isEmpty());
+	}
+
+	/**
+	 * Only an optimistic lock failure answers 409: another failure Skyve explains (here a database timeout) is the
+	 * server's, so it answers 500 with a support reference, as any unexpected failure does.
+	 */
+	@Test
+	void aFailureThatIsNotAnOptimisticLockAnswers500() throws Exception {
+		Cockpit timingOut = mock(Cockpit.class);
+		doThrow(new TimeoutException()).when(timingOut).countUnreadNotifications(org.mockito.ArgumentMatchers.any());
+		CockpitStaticSingleton.set(timingOut);
+
+		Answer answer = new Request("GET", "/counts").as(alice).send();
+
+		assertEquals(500, answer.status, answer.body);
+		assertTrue(answer.body.startsWith("{\"error\":\"An error occurred while processing your request. Reference: "), answer.body);
 	}
 
 	/**
@@ -649,15 +696,19 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 		List<String> expected = new ArrayList<>();
 		expected.add(commit(notification(alice, Kind.system, "newest", minutesAgo(1), null)).getBizId());
 		Persistence p = CORE.getPersistence();
-		List<String> tied = new ArrayList<>();
 		for (int i = 0; i < 30; i++) {
-			tied.add(p.save(notification(alice, Kind.reminder, "Chase invoice " + i, nine, null)).getBizId());
+			p.save(notification(alice, Kind.reminder, "Chase invoice " + i, nine, null));
 		}
 		p.commit(false);
 		p.evictAllCached();
 		p.begin();
-		// equal times are in bizId order, descending
-		tied.sort(java.util.Comparator.reverseOrder());
+		// equal times are in bizId order, descending, as the database collates bizIds
+		List<String> tied = p.newBizQL("select bean.bizId from {admin.Notification} as bean " +
+										"where bean.recipientUserId = :userId and bean.createdTime = :nine order by bean.bizId desc")
+								.putParameter("userId", alice.getId())
+								.putParameter("nine", nine)
+								.scalarResults(String.class);
+		assertEquals(30, tied.size());
 		expected.addAll(tied);
 		expected.add(commit(notification(alice, Kind.system, "oldest", new Timestamp(nine.getTime() - 1000L), null)).getBizId());
 
@@ -1149,6 +1200,8 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 		private final Map<String, String> parameters = new HashMap<>();
 		private User user;
 		private boolean principal;
+		/** Whether the principal has no name. */
+		private boolean principalWithoutName;
 		private boolean registered = true;
 		private boolean hasSession = true;
 		private long contentLength = -1L;
@@ -1168,6 +1221,14 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 		private Request as(User signedIn) {
 			user = signedIn;
 			principal = true;
+			return this;
+		}
+
+		/** Signs the request in with a principal that has no name, the user in the session. */
+		private Request asNoName(User sessionUser) {
+			user = sessionUser;
+			principal = true;
+			principalWithoutName = true;
 			return this;
 		}
 
@@ -1256,7 +1317,7 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 			when(Long.valueOf(request.getContentLengthLong())).thenReturn(Long.valueOf(contentLength));
 			when(request.getLocale()).thenReturn(java.util.Locale.ENGLISH);
 			String principalName = (principal && (user != null)) ? user.getCustomerName() + '/' + user.getName() : null;
-			when(request.getUserPrincipal()).thenReturn((principalName == null) ? null : (Principal) () -> principalName);
+			when(request.getUserPrincipal()).thenReturn((principalName == null) ? null : (Principal) () -> (principalWithoutName ? null : principalName));
 			when(request.getContentType()).thenReturn((charset == null) ? contentType : (contentType + "; charset=" + charset));
 			when(request.getCharacterEncoding()).thenReturn(charset);
 			when(request.getHeader("X-CSRF-TOKEN")).thenReturn(sessionsToken ? sessionToken : token);
