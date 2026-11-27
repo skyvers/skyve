@@ -1,0 +1,297 @@
+package org.skyve.impl.cockpit;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.TimeUnit;
+
+import org.apache.commons.lang3.StringUtils;
+import org.skyve.CORE;
+import org.skyve.cockpit.InboxItem;
+import org.skyve.cockpit.InboxPage;
+import org.skyve.cockpit.InboxProvider;
+import org.skyve.impl.cockpit.InboxRegistry.Cached;
+import org.skyve.impl.cockpit.InboxRegistry.Registered;
+import org.skyve.impl.cockpit.InternalCockpit.InboxGroup;
+import org.skyve.impl.cockpit.InternalCockpit.InboxItems;
+import org.skyve.metadata.user.User;
+import org.skyve.util.Util;
+import org.skyve.util.logging.SkyveLoggerFactory;
+import org.slf4j.Logger;
+
+import jakarta.annotation.Nonnull;
+import jakarta.annotation.Nullable;
+
+/**
+ * The inbox's reading methods for {@link DefaultCockpit}: calls the signed-in user's customer's
+ * {@link InboxProvider}s, guards each call, checks what it answers, and keeps the per-user count cache of an
+ * {@link InboxRegistry}.
+ *
+ * <p>Every provider call is made the same way: in the calling thread's persistence and transaction, with the user's own
+ * document permission scopes (nothing here elevates them), and timed. A call that throws a {@link RuntimeException},
+ * or answers a negative count or no list, is a failure: it is logged with the provider's name and its group is shown as
+ * not loaded; an {@link Error} is not caught. A call over {@value #SLOW_CALL_MILLIS} ms is logged. After every call,
+ * whatever it did, the transaction is begun again ({@link org.skyve.persistence.Persistence#begin()}), which joins a
+ * healthy one and replaces one a failed statement left rollback-only, so the request can go on; what the request had
+ * written before such a statement is lost. There is no timeout, permit or back-off: a failed provider is called again by
+ * the next request.
+ *
+ * <p>The log names the provider; the Skyve logger strips control characters from it, as {@code OWASP.sanitiseLog}
+ * does, so a name cannot forge a log line. No item's text is logged.
+ *
+ * <p>A customer with no provider makes no call and leaves the transaction alone. Only the count cache is written; no
+ * persistence write and no push is made here.
+ *
+ * <p>Thread-safe: holds only the registry, which is safe for concurrent use, and no state of its own. Many threads call
+ * one provider at once, which is why a provider must be thread-safe.
+ */
+final class DefaultCockpitInbox {
+	private static final Logger LOGGER = SkyveLoggerFactory.getLogger(DefaultCockpitInbox.class);
+
+	/** The largest count taken from a provider; a larger one is clamped to it, so a sum stays exact in the panel. */
+	private static final long MAX_COUNT = 1_000_000L;
+
+	/** A provider call that takes longer than this, in milliseconds, is logged. */
+	private static final long SLOW_CALL_MILLIS = 2_000L;
+
+	/** What {@link #count(Registered, User)} answers for a provider that failed. */
+	private static final long FAILED = -1L;
+
+	/** The longest group heading, in characters. */
+	private static final int HEADING_LENGTH = 100;
+
+	/** The longest item title, in characters. */
+	private static final int TITLE_LENGTH = 200;
+
+	/** The longest item subtitle, in characters. */
+	private static final int SUBTITLE_LENGTH = 300;
+
+	/** The page of a provider that failed. */
+	private static final InboxItems FAILED_ITEMS = new InboxItems(List.of(), false, true);
+
+	/** The providers and the count cache, which {@link DefaultCockpit} holds. */
+	private final InboxRegistry registry;
+
+	/**
+	 * Creates the inbox's reading methods over a registry.
+	 *
+	 * @param registry	The providers and count cache of the {@link DefaultCockpit} that makes this.
+	 */
+	DefaultCockpitInbox(@Nonnull InboxRegistry registry) {
+		this.registry = registry;
+	}
+
+	/**
+	 * Counts the items waiting in the user's inbox (see {@link InternalCockpit#countInbox(User)}).
+	 *
+	 * <p>A fresh cached count is answered with no provider call. Otherwise every provider is counted, and the total is
+	 * cached when none failed.
+	 *
+	 * <p>Complexity: O(1) from the cache, otherwise one count call for each of the customer's providers.
+	 *
+	 * @param user	The signed-in user.
+	 * @return	The sum of the providers' counts, a provider that failed adding nothing.
+	 */
+	long countInbox(@Nonnull User user) {
+		List<Registered> providers = registry.providers(user.getCustomer().getName());
+		if (providers.isEmpty()) {
+			return 0L;
+		}
+		String userId = user.getId();
+		long now = System.nanoTime();
+		Cached cached = registry.cachedCount(userId);
+		if ((cached != null) && cached.isFresh(now)) {
+			return cached.total();
+		}
+		long total = 0L;
+		boolean failed = false;
+		for (Registered provider : providers) {
+			long count = count(provider, user);
+			if (count == FAILED) {
+				failed = true;
+			}
+			else {
+				total += count;
+			}
+		}
+		if (! failed) {
+			registry.cacheCount(userId, new Cached(total, now));
+		}
+		return total;
+	}
+
+	/**
+	 * Returns the groups of the user's Inbox tab (see {@link InternalCockpit#inboxGroups(User)}): calls every
+	 * provider whatever the cache holds, then caches the total when no provider failed, and forgets the user's cached
+	 * count when one did.
+	 *
+	 * <p>Complexity: one count call and one i18n lookup for each of the customer's providers.
+	 *
+	 * @param user	The signed-in user.
+	 * @return	A new list of the groups, in registration order; empty for a customer with no provider.
+	 */
+	@Nonnull List<InboxGroup> inboxGroups(@Nonnull User user) {
+		List<Registered> providers = registry.providers(user.getCustomer().getName());
+		List<InboxGroup> result = new ArrayList<>(providers.size());
+		if (providers.isEmpty()) {
+			return result;
+		}
+		String userId = user.getId();
+		long now = System.nanoTime();
+		Locale locale = user.getLocale();
+		long total = 0L;
+		boolean anyFailed = false;
+		for (Registered provider : providers) {
+			long count = count(provider, user);
+			boolean failed = (count == FAILED);
+			String name = provider.name();
+			result.add(new InboxGroup(name, shortened(Util.nullSafeI18n(name, locale), HEADING_LENGTH), failed ? 0L : count, failed));
+			if (failed) {
+				anyFailed = true;
+			}
+			else {
+				total += count;
+			}
+		}
+		if (anyFailed) {
+			registry.forgetCount(userId);
+		}
+		else {
+			registry.cacheCount(userId, new Cached(total, now));
+		}
+		return result;
+	}
+
+	/**
+	 * Returns one page of a provider's items for the user (see {@link InternalCockpit#inboxItems(User, String, int,
+	 * int)}). Asks for {@code limit + 1} items, keeps at most {@code limit}, drops an item with a blank id or title, and
+	 * shortens each title and subtitle. Never reads or changes the count cache.
+	 *
+	 * <p>Complexity: one items call, then O(limit).
+	 *
+	 * @param user	The signed-in user.
+	 * @param name	The provider's registered name.
+	 * @param offset	The index of the first item, from 0.
+	 * @param limit	The most items to return, at least 1.
+	 * @return	The page, or {@code null} when the user's customer has no provider of that name.
+	 */
+	@Nullable InboxItems inboxItems(@Nonnull User user, @Nonnull String name, int offset, int limit) {
+		InboxProvider provider = registry.provider(user.getCustomer().getName(), name);
+		if (provider == null) {
+			return null;
+		}
+		List<InboxItem> answered;
+		long start = System.nanoTime();
+		try {
+			answered = provider.items(user, new InboxPage(offset, limit + 1));
+		}
+		catch (RuntimeException e) {
+			LOGGER.warn("Inbox provider {} failed to list its items, so its group is shown as not loaded", name, e);
+			return FAILED_ITEMS;
+		}
+		finally {
+			called(name, "list its items", start);
+		}
+		return checked(name, answered, limit);
+	}
+
+	/**
+	 * Checks the items a provider answered: keeps at most {@code limit} of them, in order, drops one with a blank id or
+	 * title, shortens each title and subtitle, and logs once for the items dropped and once for more than were asked
+	 * for.
+	 *
+	 * @param name	The provider's name.
+	 * @param answered	What the provider answered, which may be {@code null} whatever its contract says, as it is
+	 * 					application code.
+	 * @param limit	The most items to keep; the provider was asked for one more.
+	 * @return	The page, failed when the provider answered no list.
+	 */
+	private static @Nonnull InboxItems checked(@Nonnull String name, @Nullable List<InboxItem> answered, int limit) {
+		if (answered == null) {
+			LOGGER.warn("Inbox provider {} answered no list of items, so its group is shown as not loaded", name);
+			return FAILED_ITEMS;
+		}
+		int size = answered.size();
+		if (size > (limit + 1)) {
+			LOGGER.warn("Inbox provider {} answered {} items when asked for at most {}; the rest were dropped",
+							name, Integer.valueOf(size), Integer.valueOf(limit + 1));
+		}
+		int kept = Math.min(size, limit);
+		List<InboxItem> items = new ArrayList<>(kept);
+		int dropped = 0;
+		for (int i = 0; i < kept; i++) {
+			InboxItem item = answered.get(i);
+			if ((item == null) || StringUtils.isBlank(item.id()) || StringUtils.isBlank(item.title())) {
+				dropped++;
+			}
+			else {
+				items.add(new InboxItem(item.id(),
+										shortened(item.title(), TITLE_LENGTH),
+										DefaultCockpit.shorten(item.subtitle(), SUBTITLE_LENGTH),
+										item.due(),
+										item.link()));
+			}
+		}
+		if (dropped > 0) {
+			LOGGER.warn("Inbox provider {} answered {} items with a blank id or title; they were dropped",
+							name, Integer.valueOf(dropped));
+		}
+		return new InboxItems(items, size > limit, false);
+	}
+
+	/**
+	 * Calls a provider's count, guarded and timed.
+	 *
+	 * @param provider	The provider, with its name.
+	 * @param user	The signed-in user.
+	 * @return	The count, at most {@value #MAX_COUNT}, or {@value #FAILED} when the call threw or answered a negative
+	 * 			count.
+	 */
+	private static long count(@Nonnull Registered provider, @Nonnull User user) {
+		String name = provider.name();
+		long start = System.nanoTime();
+		try {
+			long count = provider.provider().count(user);
+			if (count < 0L) {
+				LOGGER.warn("Inbox provider {} answered a negative count, so its group is shown as not loaded", name);
+				return FAILED;
+			}
+			return Math.min(count, MAX_COUNT);
+		}
+		catch (RuntimeException e) {
+			LOGGER.warn("Inbox provider {} failed to count, so its group is shown as not loaded", name, e);
+			return FAILED;
+		}
+		finally {
+			called(name, "count", start);
+		}
+	}
+
+	/**
+	 * Ends a provider call, however it ended: logs it when it was slow, and begins the transaction again, which joins
+	 * a healthy one and replaces one that a failed statement left rollback-only.
+	 *
+	 * @param name	The provider's name.
+	 * @param call	What was called, for the log.
+	 * @param startNanos	When the call started, by {@link System#nanoTime()}.
+	 */
+	private static void called(@Nonnull String name, @Nonnull String call, long startNanos) {
+		long millis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
+		if (millis > SLOW_CALL_MILLIS) {
+			LOGGER.warn("Inbox provider {} took {} ms to {}", name, Long.valueOf(millis), call);
+		}
+		CORE.getPersistence().begin();
+	}
+
+	/**
+	 * Shortens text that is not {@code null} with {@link DefaultCockpit#shorten(String, int)}.
+	 *
+	 * @param text	The text.
+	 * @param maxLength	The longest it may be.
+	 * @return	The text, ending with an ellipsis when it was cut.
+	 */
+	private static @Nonnull String shortened(@Nonnull String text, int maxLength) {
+		String result = DefaultCockpit.shorten(text, maxLength);
+		return (result == null) ? text : result;
+	}
+}

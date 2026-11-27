@@ -19,19 +19,25 @@ import jakarta.annotation.Nullable;
  * count, for this node. {@link DefaultCockpit} holds one for its life, so a new {@code DefaultCockpit} starts empty.
  *
  * <p>Providers are kept by customer name, never with the {@code Customer}, and found by the signed-in user's customer
- * name, so a provider is never offered to another customer's users.
+ * name, so a provider is never offered to another customer's users. Each is kept with the name it gave when it was
+ * registered, so a provider's {@link InboxProvider#name()} is read once, and a name that changed later neither hides
+ * the provider nor makes it be found under another name.
  *
  * <p>Thread-safe. The providers are an immutable snapshot in an {@link AtomicReference}: reads take no lock, and
  * the rare writers ({@link #add(String, InboxProvider)} and {@link #remove(String, String)}, at startup and shutdown)
  * build a new snapshot while holding {@code lock}. The count cache is a {@link ConcurrentHashMap} of immutable
  * {@link Cached} records, with no lock. A count computed with the providers of before a change can be stored after
- * the change cleared the cache; it is used for at most {@value #COUNT_LIFETIME_SECONDS} seconds.
+ * the change cleared the cache; it is used for at most {@value #COUNT_LIFETIME_SECONDS} seconds. Two stores that find
+ * the cache full at once can both prune it, which costs time and loses nothing that is fresh.
  */
 final class InboxRegistry {
 	/** How long a cached count is used. */
 	private static final int COUNT_LIFETIME_SECONDS = 60;
 
-	/** The most users whose count is cached; the cache is cleared before a store would pass it. */
+	/**
+	 * The most users whose count is cached: before a store would pass it, the expired counts are dropped, and then
+	 * every count if it is still full.
+	 */
 	private static final int MAX_CACHED_USERS = 10_000;
 
 	/** Guards the replacing of {@link #providers}. */
@@ -41,10 +47,21 @@ final class InboxRegistry {
 	 * Each customer's providers in registration order, by customer name: an immutable map of immutable lists,
 	 * replaced whole while holding {@link #lock}. A customer with no provider has no entry.
 	 */
-	private final AtomicReference<Map<String, List<InboxProvider>>> providers = new AtomicReference<>(Map.of());
+	private final AtomicReference<Map<String, List<Registered>>> providers = new AtomicReference<>(Map.of());
 
 	/** Each user's cached inbox count, by user id. */
 	private final ConcurrentHashMap<String, Cached> counts = new ConcurrentHashMap<>();
+
+	/**
+	 * Holds a registered provider with the name it gave when it was registered, which the registry keys it by and
+	 * the inbox shows: immutable.
+	 *
+	 * @param name	The provider's {@link InboxProvider#name()}, read once, when it was registered; not blank.
+	 * @param provider	The provider.
+	 */
+	record Registered(@Nonnull String name, @Nonnull InboxProvider provider) {
+		// the values only
+	}
 
 	/**
 	 * Holds a user's inbox count as it was computed: immutable, and replaced whole.
@@ -69,8 +86,8 @@ final class InboxRegistry {
 	 * Registers a provider for a customer, replacing in place one registered under the same name, or adding it after
 	 * the others. Then forgets every cached count, so that a replaced provider's count is not served.
 	 *
-	 * <p>Complexity: O(c + p) in the number of customers with providers and of this customer's providers; each of
-	 * the customer's providers is asked its name.
+	 * <p>Complexity: O(c + p) in the number of customers with providers and of this customer's providers; only the
+	 * new provider is asked its name.
 	 *
 	 * @param customerName	The customer's name.
 	 * @param provider	The provider.
@@ -81,13 +98,14 @@ final class InboxRegistry {
 		if (StringUtils.isBlank(name)) {
 			throw new IllegalArgumentException("An inbox provider's name must not be blank: " + provider.getClass().getName());
 		}
+		Registered added = new Registered(name, provider);
 		synchronized (lock) {
-			List<InboxProvider> registered = providers(customerName);
-			List<InboxProvider> changed = new ArrayList<>(registered.size() + 1);
+			List<Registered> registered = providers(customerName);
+			List<Registered> changed = new ArrayList<>(registered.size() + 1);
 			boolean replaced = false;
-			for (InboxProvider existing : registered) {
+			for (Registered existing : registered) {
 				if ((! replaced) && name.equals(existing.name())) {
-					changed.add(provider);
+					changed.add(added);
 					replaced = true;
 				}
 				else {
@@ -95,7 +113,7 @@ final class InboxRegistry {
 				}
 			}
 			if (! replaced) {
-				changed.add(provider);
+				changed.add(added);
 			}
 			publish(customerName, changed);
 		}
@@ -116,10 +134,10 @@ final class InboxRegistry {
 			throw new IllegalArgumentException("An inbox provider's name must not be blank");
 		}
 		synchronized (lock) {
-			List<InboxProvider> registered = providers.get().get(customerName);
+			List<Registered> registered = providers.get().get(customerName);
 			if (registered != null) {
-				List<InboxProvider> changed = new ArrayList<>(registered.size());
-				for (InboxProvider existing : registered) {
+				List<Registered> changed = new ArrayList<>(registered.size());
+				for (Registered existing : registered) {
 					if (! name.equals(existing.name())) {
 						changed.add(existing);
 					}
@@ -137,26 +155,26 @@ final class InboxRegistry {
 	 * <p>Complexity: O(1); takes no lock.
 	 *
 	 * @param customerName	The customer's name: the signed-in user's {@code getCustomer().getName()}.
-	 * @return	The providers in registration order, as of the last change; immutable, and empty when the customer has
-	 * 			none.
+	 * @return	The providers with their names, in registration order, as of the last change; immutable, and empty when
+	 * 			the customer has none.
 	 */
-	@Nonnull List<InboxProvider> providers(@Nonnull String customerName) {
+	@Nonnull List<Registered> providers(@Nonnull String customerName) {
 		return providers.get().getOrDefault(customerName, List.of());
 	}
 
 	/**
 	 * Finds one of a customer's providers by name.
 	 *
-	 * <p>Complexity: O(p) in the number of the customer's providers, each asked its name; takes no lock.
+	 * <p>Complexity: O(p) in the number of the customer's providers; takes no lock and asks no provider its name.
 	 *
 	 * @param customerName	The customer's name: the signed-in user's {@code getCustomer().getName()}.
-	 * @param name	The provider's name.
+	 * @param name	The provider's name, as it was registered.
 	 * @return	The provider, or {@code null} when the customer has none of that name.
 	 */
 	@Nullable InboxProvider provider(@Nonnull String customerName, @Nonnull String name) {
-		for (InboxProvider provider : providers(customerName)) {
-			if (name.equals(provider.name())) {
-				return provider;
+		for (Registered registered : providers(customerName)) {
+			if (name.equals(registered.name())) {
+				return registered.provider();
 			}
 		}
 		return null;
@@ -174,14 +192,21 @@ final class InboxRegistry {
 
 	/**
 	 * Caches a user's count, replacing any the cache held. When the cache already holds
-	 * {@value #MAX_CACHED_USERS} other users' counts, it is cleared first.
+	 * {@value #MAX_CACHED_USERS} other users' counts, the expired ones are dropped first, and then every count if
+	 * that left it full.
+	 *
+	 * <p>Complexity: O(1), but O(n) in the {@value #MAX_CACHED_USERS} counts held when it is full.
 	 *
 	 * @param userId	The user's id.
 	 * @param count	The count, made with {@link System#nanoTime()}.
 	 */
 	void cacheCount(@Nonnull String userId, @Nonnull Cached count) {
 		if ((counts.size() >= MAX_CACHED_USERS) && (! counts.containsKey(userId))) {
-			counts.clear();
+			long now = System.nanoTime();
+			counts.values().removeIf(cached -> ! cached.isFresh(now));
+			if (counts.size() >= MAX_CACHED_USERS) {
+				counts.clear();
+			}
 		}
 		counts.put(userId, count);
 	}
@@ -204,8 +229,8 @@ final class InboxRegistry {
 	 * @param customerName	The customer's name.
 	 * @param changed	The customer's providers now, in order; when empty, the customer's entry is removed.
 	 */
-	private void publish(@Nonnull String customerName, @Nonnull List<InboxProvider> changed) {
-		Map<String, List<InboxProvider>> snapshot = new HashMap<>(providers.get());
+	private void publish(@Nonnull String customerName, @Nonnull List<Registered> changed) {
+		Map<String, List<Registered>> snapshot = new HashMap<>(providers.get());
 		if (changed.isEmpty()) {
 			snapshot.remove(customerName);
 		}

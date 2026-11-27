@@ -8,9 +8,12 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.skyve.impl.cockpit.InboxRegistryReader.inboxRegistry;
+import static org.skyve.impl.cockpit.InboxRegistryReader.providers;
 
-import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -26,6 +29,7 @@ import org.skyve.cockpit.InboxItem;
 import org.skyve.cockpit.InboxPage;
 import org.skyve.cockpit.InboxProvider;
 import org.skyve.impl.cockpit.InboxRegistry.Cached;
+import org.skyve.impl.cockpit.InboxRegistry.Registered;
 import org.skyve.metadata.customer.Customer;
 import org.skyve.metadata.user.User;
 
@@ -50,7 +54,7 @@ class InboxRegistryTest {
 		registry.add(DEMO, orders);
 		registry.add(DEMO, tasks);
 
-		assertEquals(List.of(timesheets, orders, tasks), registry.providers(DEMO));
+		assertEquals(List.of(timesheets, orders, tasks), providers(registry, DEMO));
 		assertSame(orders, registry.provider(DEMO, "Purchase orders"));
 	}
 
@@ -66,7 +70,7 @@ class InboxRegistryTest {
 		InboxProvider newOrders = provider("Purchase orders");
 		registry.add(DEMO, newOrders);
 
-		assertEquals(List.of(timesheets, newOrders, tasks), registry.providers(DEMO));
+		assertEquals(List.of(timesheets, newOrders, tasks), providers(registry, DEMO));
 		assertSame(newOrders, registry.provider(DEMO, "Purchase orders"));
 	}
 
@@ -81,7 +85,7 @@ class InboxRegistryTest {
 
 		registry.remove(DEMO, "Purchase orders");
 
-		assertEquals(List.of(timesheets, tasks), registry.providers(DEMO));
+		assertEquals(List.of(timesheets, tasks), providers(registry, DEMO));
 		assertNull(registry.provider(DEMO, "Purchase orders"));
 	}
 
@@ -91,7 +95,7 @@ class InboxRegistryTest {
 
 		registry.remove(DEMO, "Timesheets");
 
-		assertEquals(List.of(), registry.providers(DEMO));
+		assertEquals(List.of(), providers(registry, DEMO));
 		assertNull(registry.provider(DEMO, "Timesheets"));
 	}
 
@@ -103,24 +107,24 @@ class InboxRegistryTest {
 		registry.remove(DEMO, "Purchase orders");
 		registry.remove(OTHER, "Timesheets");
 
-		assertEquals(List.of(timesheets), registry.providers(DEMO));
-		assertEquals(List.of(), registry.providers(OTHER));
+		assertEquals(List.of(timesheets), providers(registry, DEMO));
+		assertEquals(List.of(), providers(registry, OTHER));
 	}
 
 	@Test
 	void aCustomerWithNoProviderHasAnEmptyList() {
-		assertEquals(List.of(), registry.providers(DEMO));
+		assertEquals(List.of(), providers(registry, DEMO));
 		assertNull(registry.provider(DEMO, "Timesheets"));
 	}
 
 	@Test
 	void theProvidersListCannotBeChanged() {
 		registry.add(DEMO, provider("Timesheets"));
-		List<InboxProvider> providers = registry.providers(DEMO);
-		InboxProvider another = provider("Purchase orders");
+		List<Registered> providers = registry.providers(DEMO);
+		Registered another = new Registered("Purchase orders", provider("Purchase orders"));
 
 		assertThrows(UnsupportedOperationException.class, () -> providers.add(another));
-		assertEquals(1, registry.providers(DEMO).size());
+		assertEquals(1, providers(registry, DEMO).size());
 	}
 
 	@Test
@@ -139,7 +143,7 @@ class InboxRegistryTest {
 		IllegalArgumentException removeEmpty = assertThrows(IllegalArgumentException.class, () -> registry.remove(DEMO, ""));
 		assertTrue(removeEmpty.getMessage().contains("must not be blank"), removeEmpty.getMessage());
 
-		assertEquals(List.of(timesheets), registry.providers(DEMO));
+		assertEquals(List.of(timesheets), providers(registry, DEMO));
 		assertNotNull(registry.cachedCount("alice"), "a refused change forgets no count");
 	}
 
@@ -152,16 +156,16 @@ class InboxRegistryTest {
 		registry.add(OTHER, otherTimesheets);
 		registry.add(OTHER, otherOrders);
 
-		assertEquals(List.of(demoTimesheets), registry.providers(DEMO));
-		assertEquals(List.of(otherTimesheets, otherOrders), registry.providers(OTHER));
+		assertEquals(List.of(demoTimesheets), providers(registry, DEMO));
+		assertEquals(List.of(otherTimesheets, otherOrders), providers(registry, OTHER));
 		assertSame(demoTimesheets, registry.provider(DEMO, "Timesheets"));
 		assertSame(otherTimesheets, registry.provider(OTHER, "Timesheets"));
 		assertNull(registry.provider(DEMO, "Purchase orders"), "another customer's provider is not found by name");
 
 		registry.remove(OTHER, "Timesheets");
 
-		assertEquals(List.of(demoTimesheets), registry.providers(DEMO));
-		assertEquals(List.of(otherOrders), registry.providers(OTHER));
+		assertEquals(List.of(demoTimesheets), providers(registry, DEMO));
+		assertEquals(List.of(otherOrders), providers(registry, OTHER));
 	}
 
 	@Test
@@ -191,9 +195,9 @@ class InboxRegistryTest {
 					start.await();
 					// every snapshot a reader sees holds each name once
 					for (int i = 0; i < 2_000; i++) {
-						List<InboxProvider> seen = registry.providers(DEMO);
+						List<Registered> seen = registry.providers(DEMO);
 						Set<String> names = new HashSet<>();
-						for (InboxProvider provider : seen) {
+						for (Registered provider : seen) {
 							assertTrue(names.add(provider.name()), "a name seen twice in one snapshot");
 						}
 					}
@@ -209,12 +213,12 @@ class InboxRegistryTest {
 			threads.shutdownNow();
 		}
 
-		List<InboxProvider> providers = registry.providers(DEMO);
+		List<Registered> providers = registry.providers(DEMO);
 		assertEquals(writers * perWriter / 2, providers.size());
 		for (int w = 0; w < writers; w++) {
 			// each writer's even names remain, in the order it added them
 			List<String> names = new ArrayList<>();
-			for (InboxProvider provider : providers) {
+			for (Registered provider : providers) {
 				if (provider.name().startsWith(w + "-")) {
 					names.add(provider.name());
 				}
@@ -241,7 +245,7 @@ class InboxRegistryTest {
 	void freshnessSurvivesTheNanoClockWrappingRound() {
 		Cached count = new Cached(5, Long.MAX_VALUE - 10);
 
-		assertTrue(count.isFresh(Long.MIN_VALUE + 10), "20 nanoseconds later, past the wrap");
+		assertTrue(count.isFresh(Long.MIN_VALUE + 10), "21 nanoseconds later, past the wrap");
 		assertFalse(count.isFresh(Long.MAX_VALUE - 10 + SIXTY_SECONDS));
 	}
 
@@ -266,21 +270,56 @@ class InboxRegistryTest {
 	}
 
 	@Test
-	void theCacheIsClearedBeforeAStoreWouldPassTenThousandUsers() {
+	void theCacheIsClearedBeforeAStoreWouldPassTenThousandFreshUsers() {
+		long now = System.nanoTime();
 		for (int i = 0; i < 10_000; i++) {
-			registry.cacheCount("user" + i, new Cached(i, 1L));
+			registry.cacheCount("user" + i, new Cached(i, now));
 		}
-		Cached replaced = new Cached(42, 2L);
+		Cached replaced = new Cached(42, now);
 		registry.cacheCount("user0", replaced);
 		assertSame(replaced, registry.cachedCount("user0"), "replacing a held user's count when full clears nothing");
 		assertNotNull(registry.cachedCount("user9999"));
 
-		Cached newcomer = new Cached(1, 3L);
+		Cached newcomer = new Cached(1, now);
 		registry.cacheCount("newcomer", newcomer);
 
 		assertSame(newcomer, registry.cachedCount("newcomer"));
 		assertNull(registry.cachedCount("user0"));
 		assertNull(registry.cachedCount("user9999"));
+	}
+
+	@Test
+	void aFullCacheDropsItsExpiredCountsAndKeepsTheFreshOnes() {
+		long now = System.nanoTime();
+		long expired = now - SIXTY_SECONDS - 1;
+		for (int i = 0; i < 10_000; i++) {
+			// every tenth user's count is fresh
+			registry.cacheCount("user" + i, new Cached(i, ((i % 10) == 0) ? now : expired));
+		}
+
+		Cached newcomer = new Cached(1, now);
+		registry.cacheCount("newcomer", newcomer);
+
+		assertSame(newcomer, registry.cachedCount("newcomer"));
+		assertNotNull(registry.cachedCount("user0"), "a fresh count is kept");
+		assertNotNull(registry.cachedCount("user9990"), "a fresh count is kept");
+		assertNull(registry.cachedCount("user1"), "an expired count is dropped");
+		assertNull(registry.cachedCount("user9999"), "an expired count is dropped");
+	}
+
+	@Test
+	void aProviderIsKeptWithTheNameItGaveWhenItWasRegistered() {
+		InboxProvider drifting = mock(InboxProvider.class);
+		when(drifting.name()).thenReturn("Timesheets", "Something else");
+
+		registry.add(DEMO, drifting);
+
+		assertEquals("Timesheets", registry.providers(DEMO).get(0).name());
+		assertSame(drifting, registry.provider(DEMO, "Timesheets"));
+		assertNull(registry.provider(DEMO, "Something else"));
+		registry.remove(DEMO, "Timesheets");
+		assertEquals(List.of(), registry.providers(DEMO));
+		verify(drifting, times(1)).name();
 	}
 
 	@Test
@@ -320,23 +359,23 @@ class InboxRegistryTest {
 	@Test
 	void theCockpitRegistersAndRemovesByTheCustomersName() throws Exception {
 		DefaultCockpit cockpit = new DefaultCockpit();
-		InboxRegistry cockpits = inboxRegistry(cockpit);
+		InboxRegistry cockpitRegistry = inboxRegistry(cockpit);
 		Customer demo = customer(DEMO);
 		Customer other = customer(OTHER);
 		InboxProvider timesheets = provider("Timesheets");
 
 		cockpit.addInboxProvider(demo, timesheets);
-		assertEquals(List.of(timesheets), cockpits.providers(DEMO));
-		assertEquals(List.of(), cockpits.providers(OTHER));
+		assertEquals(List.of(timesheets), providers(cockpitRegistry, DEMO));
+		assertEquals(List.of(), providers(cockpitRegistry, OTHER));
 
-		cockpits.cacheCount("alice", new Cached(3, 1L));
+		cockpitRegistry.cacheCount("alice", new Cached(3, 1L));
 		cockpit.removeInboxProvider(other, "Timesheets");
-		assertEquals(List.of(timesheets), cockpits.providers(DEMO), "another customer's removal leaves it");
-		assertNotNull(cockpits.cachedCount("alice"));
+		assertEquals(List.of(timesheets), providers(cockpitRegistry, DEMO), "another customer's removal leaves it");
+		assertNotNull(cockpitRegistry.cachedCount("alice"));
 
 		cockpit.removeInboxProvider(demo, "Timesheets");
-		assertEquals(List.of(), cockpits.providers(DEMO));
-		assertNull(cockpits.cachedCount("alice"));
+		assertEquals(List.of(), providers(cockpitRegistry, DEMO));
+		assertNull(cockpitRegistry.cachedCount("alice"));
 	}
 
 	/**
@@ -346,16 +385,6 @@ class InboxRegistryTest {
 		Customer result = mock(Customer.class);
 		when(result.getName()).thenReturn(name);
 		return result;
-	}
-
-	/**
-	 * Reads the inbox registry a {@link DefaultCockpit} holds.
-	 */
-	@SuppressWarnings("java:S3011") // the registry is a private field, read here rather than through a test seam
-	private static InboxRegistry inboxRegistry(DefaultCockpit cockpit) throws Exception {
-		Field field = DefaultCockpit.class.getDeclaredField("inboxRegistry");
-		field.setAccessible(true);
-		return (InboxRegistry) field.get(cockpit);
 	}
 
 	/**
