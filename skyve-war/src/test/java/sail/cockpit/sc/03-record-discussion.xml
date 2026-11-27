@@ -1,0 +1,171 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!--
+	Messages suite (messages.suite.xml), SmartClient: a discussion about a record (the plan's member 5). Ada makes a tag
+	(admin.Tag, which a BasicUser can create, so the member needs no data), and while it is not saved the Messages tab
+	offers no discussion of it; once saved it offers "Start a discussion". She posts, opens the tag again and finds the
+	discussion as "This record", then follows the two links the digest sends: ?t=<thread> opens the panel on the
+	discussion, and the record's link opens the tag with its discussion; each link's t leaves the address.
+	Each wait is for something asynchronous the step names: the cockpit module loading, the page telling the cockpit
+	about the open record, or the server's answer to a fetch or a post.
+-->
+<automation uxui="desktop" userAgentType="desktop" testStrategy="Assert"
+			xsi:schemaLocation="http://www.skyve.org/xml/sail ../../../../../main/java/schemas/sail.xsd"
+			xmlns="http://www.skyve.org/xml/sail"
+			xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<description>In SmartClient, Ada makes a tag and checks that the cockpit offers to discuss it only once it is saved. She starts a discussion about it, opens the tag again and finds the discussion pinned as "This record", and follows a link to the discussion and a link to the tag with its discussion, as the email digest sends them.</description>
+	<interaction name="An unsaved record offers no discussion">
+		<description>Signs in as Ada, opens a new tag and names it, and checks the Messages tab shows no "This record" for it; saved, it offers "Start a discussion".</description>
+		<method>
+			<login user="sailada" password="SailMessages1" />
+			<testSuccess />
+			<switchMode />
+			<navigateEdit module="admin" document="Tag" />
+			<dataEnter binding="name" value="SAIL tag {run}" />
+			<comment>The cockpit module loads after the page, and fetches the counts when it mounts</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return (! ('queue' in SKYVE.cockpit)) && [...document.querySelectorAll('.skyveCockpitButton')].some((b) => (b.offsetParent !== null) && /^Cockpit(, \d+ unread)?$/.test(b.getAttribute('aria-label')));
+			]]></waitFor>
+			<execute><![CDATA[
+				SKYVE.cockpit.open();
+			]]></execute>
+			<comment>The panel renders</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return document.getElementById('skyve-cockpit-tab-messages') !== null;
+			]]></waitFor>
+			<execute><![CDATA[
+				document.getElementById('skyve-cockpit-tab-messages').click();
+			]]></execute>
+			<comment>The Messages tab fetches the conversations</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return document.querySelector('#skyve-cockpit section[aria-labelledby="skyve-cockpit-threads"] :is(ul, p.skyve-cockpit-empty)') !== null;
+			]]></waitFor>
+			<testScript message="A record that is not saved yet offers no discussion"><![CDATA[
+				return document.getElementById('skyve-cockpit-this-record') === null;
+			]]></testScript>
+			<save />
+			<testSuccess />
+			<comment>The saved page tells the cockpit the record is saved, and the Messages tab asks the server for its discussion (there is none yet)</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				const row = document.querySelector('#skyve-cockpit section[aria-labelledby="skyve-cockpit-this-record"] li');
+				return (row?.querySelector('.skyve-cockpit-row-title')?.textContent.trim() === 'Start a discussion') &&
+						(row.querySelector('.skyve-cockpit-row-detail')?.textContent.trim() === `Tag SAIL tag ${sail.run}`);
+			]]></waitFor>
+		</method>
+	</interaction>
+	<interaction name="Ada starts a discussion about the tag">
+		<description>Opens "Start a discussion", posts the first message, which makes the discussion, and keeps its id and the tag's.</description>
+		<method>
+			<execute><![CDATA[
+				document.querySelector('#skyve-cockpit section[aria-labelledby="skyve-cockpit-this-record"] button').click();
+			]]></execute>
+			<testScript message="The discussion is named by the record, and has no messages yet"><![CDATA[
+				return (document.querySelector('#skyve-cockpit .skyve-cockpit-thread-name')?.textContent.trim() === `Tag SAIL tag ${sail.run}`) &&
+						(document.querySelector('#skyve-cockpit .skyve-cockpit-log p.skyve-cockpit-empty')?.textContent.trim() === 'No messages yet');
+			]]></testScript>
+			<call className="sail.cockpit.TypeText">
+				<parameter name="selector" value="#skyve-cockpit .skyve-cockpit-composer textarea" />
+				<parameter name="text" value="Notes about this tag {run}" />
+			</call>
+			<call className="util.sail.call.PressKey">
+				<parameter name="key" value="ENTER" />
+			</call>
+			<comment>The server answers the post, which makes the record's discussion</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return [...document.querySelectorAll('#skyve-cockpit article.skyve-cockpit-message')].some((a) => a.textContent.includes(`Notes about this tag ${sail.run}`)) &&
+						(document.querySelector('#skyve-cockpit .skyve-cockpit-composer textarea').value === '');
+			]]></waitFor>
+			<comment>The discussion's id and the tag's, for the links below, from the conversations the server lists for Ada</comment>
+			<executeAsync variable="thread"><![CDATA[
+				const answer = await fetch(`cockpit/threads?q=${encodeURIComponent('SAIL tag ' + sail.run)}`);
+				if (! answer.ok) throw new Error(`GET cockpit/threads answered ${answer.status}`);
+				const found = (await answer.json()).items.filter((t) => t.kind === 'record');
+				if (found.length !== 1) throw new Error(`${found.length} discussions of the tag`);
+				return found[0].id;
+			]]></executeAsync>
+			<executeAsync variable="tag"><![CDATA[
+				const answer = await fetch(`cockpit/threads/${sail.vars.thread}`);
+				if (! answer.ok) throw new Error(`GET cockpit/threads/{id} answered ${answer.status}`);
+				const about = (await answer.json()).about;
+				if ((about?.module !== 'admin') || (about.document !== 'Tag')) throw new Error(`about ${JSON.stringify(about)}`);
+				return about.bizId;
+			]]></executeAsync>
+			<execute><![CDATA[
+				SKYVE.cockpit.close();
+			]]></execute>
+		</method>
+	</interaction>
+	<interaction name="The discussion is found again on the record">
+		<description>Opens the tag again in a new page and checks the Messages tab pins its discussion as "This record", with the message in it.</description>
+		<method>
+			<navigateEdit module="admin" document="Tag" bizId="{var:tag}" />
+			<testValue binding="name" value="SAIL tag {run}" />
+			<comment>The cockpit module loads after the page, and fetches the counts when it mounts</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return (! ('queue' in SKYVE.cockpit)) && [...document.querySelectorAll('.skyveCockpitButton')].some((b) => (b.offsetParent !== null) && /^Cockpit(, \d+ unread)?$/.test(b.getAttribute('aria-label')));
+			]]></waitFor>
+			<execute><![CDATA[
+				SKYVE.cockpit.open();
+			]]></execute>
+			<comment>The panel renders</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return document.getElementById('skyve-cockpit-tab-messages') !== null;
+			]]></waitFor>
+			<execute><![CDATA[
+				document.getElementById('skyve-cockpit-tab-messages').click();
+			]]></execute>
+			<comment>The Messages tab asks the server for the record's discussion</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				const row = document.querySelector('#skyve-cockpit section[aria-labelledby="skyve-cockpit-this-record"] [data-skyve-cockpit-thread]');
+				return (row?.dataset.skyveCockpitThread === sail.vars.thread) && (row.querySelector('.skyve-cockpit-row-title')?.textContent.trim() === `Tag SAIL tag ${sail.run}`);
+			]]></waitFor>
+			<execute><![CDATA[
+				document.querySelector('#skyve-cockpit section[aria-labelledby="skyve-cockpit-this-record"] button').click();
+			]]></execute>
+			<comment>The panel fetches the discussion's messages</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return [...document.querySelectorAll('#skyve-cockpit article.skyve-cockpit-message')].some((a) => a.textContent.includes(`Notes about this tag ${sail.run}`));
+			]]></waitFor>
+			<testScript message="It is a member's discussion of one: Ada"><![CDATA[
+				return document.querySelector('#skyve-cockpit .skyve-cockpit-thread-header .skyve-cockpit-row-detail').textContent.trim() === 'Members: 1';
+			]]></testScript>
+			<execute><![CDATA[
+				SKYVE.cockpit.close();
+			]]></execute>
+		</method>
+	</interaction>
+	<interaction name="Links open the discussion">
+		<description>Follows a link to the discussion, which opens the panel on it, and a link to the tag with its discussion, which opens the tag and the panel on the discussion; each time the address loses its t.</description>
+		<method>
+			<navigateLink href="?t={var:thread}" />
+			<comment>The cockpit module loads after the page, mounts the panel, opens it on the linked discussion and fetches its messages</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return (document.querySelector('#skyve-cockpit .skyve-cockpit-thread-name')?.textContent.trim() === `Tag SAIL tag ${sail.run}`) &&
+						[...document.querySelectorAll('#skyve-cockpit article.skyve-cockpit-message')].some((a) => a.textContent.includes(`Notes about this tag ${sail.run}`));
+			]]></waitFor>
+			<testScript message="The panel is open on the Messages tab, and t has left the address"><![CDATA[
+				return (document.getElementById('skyve-cockpit-tab-messages').getAttribute('aria-selected') === 'true') &&
+						(! new URLSearchParams(location.search).has('t'));
+			]]></testScript>
+			<execute><![CDATA[
+				SKYVE.cockpit.close();
+			]]></execute>
+			<navigateLink href="?a=e&amp;m=admin&amp;d=Tag&amp;i={var:tag}&amp;t={var:thread}" />
+			<pushEditContext module="admin" document="Tag" />
+			<testValue binding="name" value="SAIL tag {run}" />
+			<comment>The cockpit module loads after the page, mounts the panel, opens it on the linked discussion and fetches its messages</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return (document.querySelector('#skyve-cockpit .skyve-cockpit-thread-name')?.textContent.trim() === `Tag SAIL tag ${sail.run}`) &&
+						[...document.querySelectorAll('#skyve-cockpit article.skyve-cockpit-message')].some((a) => a.textContent.includes(`Notes about this tag ${sail.run}`));
+			]]></waitFor>
+			<testScript message="The tag is open with the panel on its discussion, and t has left the address"><![CDATA[
+				const address = new URLSearchParams(location.search);
+				return (! address.has('t')) && (address.get('i') === sail.vars.tag);
+			]]></testScript>
+			<execute><![CDATA[
+				SKYVE.cockpit.close();
+			]]></execute>
+			<popContext />
+			<logout />
+		</method>
+	</interaction>
+</automation>

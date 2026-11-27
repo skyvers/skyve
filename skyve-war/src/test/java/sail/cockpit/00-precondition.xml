@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!--
+	Messages suite (messages.suite.xml), first set-up: check that no SAIL restore marker is left over. A marker left over
+	means an earlier run did not restore its backup, so the people and conversations it made may still be there. The
+	suite restores only when this file and 00-backup.xml have passed (the restore's requires); when this fails, nothing
+	else runs (every member requires the set-ups).
+-->
+<automation uxui="tablet" userAgentType="tablet" testStrategy="Assert"
+			xsi:schemaLocation="http://www.skyve.org/xml/sail ../../../../main/java/schemas/sail.xsd"
+			xmlns="http://www.skyve.org/xml/sail"
+			xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<description>Signs in as admin in PrimeFaces (the editorial template) and checks that no restore marker is left from an earlier run, so the suite starts from data it can trust.</description>
+	<before>
+		<login user="admin" password="admin" />
+		<testSuccess />
+	</before>
+	<interaction name="Precondition: no restore marker left over">
+		<description>Opens Data Groups and checks that no group named SAIL messages restore marker exists, which proves the last run restored its backup.</description>
+		<method>
+			<comment>A marker is left over when a run was interrupted or its restore failed. If this fails, check the data (or restore that run's backup), delete the SAIL messages restore marker data group, and run again. The suite then runs nothing else and does not restore.</comment>
+			<navigateMenu module="admin" item="Security Admin/Data Groups" />
+			<testGridRows module="admin" document="DataGroup" rowContaining="SAIL messages restore marker" maxRows="0" />
+		</method>
+	</interaction>
+	<after>
+		<logout />
+	</after>
+</automation>

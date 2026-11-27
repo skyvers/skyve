@@ -421,7 +421,7 @@ driver, downloading it over the network if the agent has none.
 | `sail` | Every SAIL IT |
 | `smoke` | Non-destructive: the kitchen sink suite and ITs, the test strategy IT, the workflow IT |
 | `admin` | The admin module: the admin suite, and the SmartClient admin ITs |
-| `destructive` | Backs up, truncates and restores the data: the admin suite (`AdminSuiteSailIT`) |
+| `destructive` | Backs up, changes and restores the data: the admin suite (`AdminSuiteSailIT`, which also truncates) and the cockpit's Messages suite (`MessagesSuiteSailIT`) |
 | `recording` | Needs `"recording": true` in the server's `sail` section: the recorder round trips and `SmartClientServerRolesSailIT` |
 | `performance` | Load tests ([Load Testing](#load-testing)): `KitchenSinkLoadSailIT`. Never in the default selection. |
 
@@ -2036,6 +2036,7 @@ ITs where you meant to run unit tests.
 | `PrimeFacesRequiredMessagesSailIT` | when required-field messages show: not when a view first renders, after a rerender without client validation or for an action with `clientValidation="false"`; only for an action with client validation. One inline script per UX/UI | PF, tablet, phone and external | `sail` |
 | `PrimeFacesSelectMenuSailIT` | a select menu step ends only when its drop down has closed, even when the item was clicked while the drop down was still opening (its transitions are slowed); the focus PrimeFaces gives the menu at the end of the closing does not scroll the page under the next step | PF, tablet | `sail` |
 | `PrimeFacesActionUploadSailIT` | a successful action upload closes its upload page, refreshes the view and shows the page's messages in the view's growl, the upload's and the action's own, with the close icons hidden so that the upload step cannot close the page itself; a growl pushed just before the messages and one pushed after them all stay showing. One inline script per UX/UI | PF, tablet, phone and external | `sail` |
+| `MessagesSuiteSailIT` (`sail/cockpit`) | `sail/cockpit/messages.suite.xml`: the cockpit's Messages tab, the administrators' channel list and message auditing, in each renderer, in a backup and restore bracket; see [Cockpit: messages](#cockpit-messages) | both, PF tablet | `sail` `destructive` |
 | `AdminSuiteSailIT` | `sail/admin/admin.suite.xml`: the admin module in both renderers, PF tablet and phone and SC, in a backup and restore bracket; see [Admin: application suite](#admin-application-suite) | both | `sail` `admin` `destructive` |
 | `SmartClientDataGridSortSailIT` | an inline script, then a column header sort of a data grid and a Save through `SmartClientSelenide` (no SAIL step sorts a data grid) | SC | `sail` |
 | `SmartClientListGridSelectedEventSailIT` | selects a List Grid Fixture list grid row whose selected event rerenders: one request and one selection event, and the selection kept | SC | `sail` |
@@ -3327,6 +3328,80 @@ password was reset.
 
 With 99-restore deleting the suite's two backups, the suite can run again
 against the same server, once the run before it has finished.
+
+### Cockpit: messages
+
+The Messages suite, `sail/cockpit/messages.suite.xml`, which
+`MessagesSuiteSailIT` runs (tags `sail` `destructive`), tests the cockpit's
+Messages tab as its users meet it, and the admin screens around it, in
+PrimeFaces (`pf/`, the editorial template) and SmartClient (`sc/`). It needs
+the `demo` customer's cockpit role (`admin.BasicUser`). Run it only against a
+disposable server: it backs up, changes and restores the data.
+
+```bash
+mvn -o -B -pl skyve-war -am verify -Psail -Dsail.baseUrl=http://localhost:8180/skyve/ \
+	-Dit.test=MessagesSuiteSailIT -Dfailsafe.failIfNoSpecifiedTests=false
+```
+
+| Member | Role | Covers |
+|---|---|---|
+| `00-precondition.xml` | set-up, PF | No "SAIL messages restore marker" data group is left over from an earlier run |
+| `00-backup.xml` | set-up, PF | Clears the completed jobs list, backs up with no redaction, and waits for the backup job |
+| `00-marker.xml` | set-up, PF | Leaves the restore marker data group, after the backup, for the restore to remove |
+| `01-users.xml` | set-up, a workflow of two PF legs | admin makes two groups and, with the user wizard, Ada, Ben and Cleo; then Cleo, a security administrator, grants `admin.MessageAuditor` by making a group that holds it, and Dev in that group |
+| `pf/01-conversations.xml`, `sc/01-…` | member | Ada makes a channel with Ben, mentions him (chosen from the mention list with Enter) and sends him direct messages, one holding a script tag, strong emphasis, a `javascript:` link and an image with an `onerror` handler, which show as text and emphasis only. Ben's badge and Messages tab count what is unread, both conversations are bold with their counts, the direct one shows the "New messages" line before the first new message, and he replies and edits his reply inside its window. It checks last that the New form closed after making the channel, and where the line was, so that the rest of the member runs either way |
+| `pf/02-live-push.xml`, `sc/02-…` | member | Ben sends Ada a direct message. Ada, with two tabs open (`util.sail.call.SwitchTab`), reads it in the first, and the second tab's badge and list catch up; she posts in the first, and the conversation open in the second shows it; neither tab reloads |
+| `pf/03-record-discussion.xml`, `sc/03-…` | member | A new tag offers no discussion until it is saved, then "Start a discussion"; Ada posts, opens the tag again and finds the discussion as "This record"; `?t=<thread>` and the tag's link with `t` open the panel on the discussion, and `t` leaves the address |
+| `pf/04-channel-list.xml`, `sc/04-…` | member | Ada makes a channel and posts in it; Cleo, who is not a message auditor, finds it in Messages/Channels with its owner, members and count and no message, has no Message Audit in her menu, and the cockpit answers 404 for the channel and its messages |
+| `pf/05-message-audit.xml`, `sc/05-…` | member | Ada sends Ben a message holding an image with an `onerror` handler; Dev finds it with Message Audit's search, with the tag inert, opens its conversation on the Thread tab, and finds both reads, by what he searched for and by the conversation's id, in the Message Audit Log |
+| `99-restore.xml` | restore, PF | Restores the newest backup (declined, then confirmed), waits for the restore job, signs in again, checks that the marker and the suite's people have gone, and deletes the backup |
+
+**Its people have fixed names.** A member's `{run}` cannot be found by the
+next member, so the set-up makes the people every member signs in as, with
+fixed user names and one password, `SailMessages1`, used only on the suite's
+disposable server:
+
+| User | Contact | Group | Roles |
+|---|---|---|---|
+| `sailada` | Ada Sail | SAIL Messages Users | `admin.BasicUser` |
+| `sailben` | Ben Sail | SAIL Messages Users | `admin.BasicUser` |
+| `sailcleo` | Cleo Sail | SAIL Messages Administrators | `admin.BasicUser`, `admin.SecurityAdministrator` |
+| `saildev` | Dev Sail | SAIL Messages Auditors | `admin.BasicUser`, `admin.MessageAuditor` |
+
+The suite's `<viewRoles>` register each one's roles. Users, conversations and
+messages cannot be deleted through the UI, so the restore is what takes them
+away and lets the suite run again on the same server. When a run stops before
+its restore, the precondition fails the next run: restore that run's backup,
+or start the server on a fresh database.
+
+**The bracket.** As the admin suite's, but in PrimeFaces only, with one
+backup: the marker is made after the backup, every member requires the
+set-ups, and `99-restore.xml` requires `00-precondition.xml` and
+`00-backup.xml`, so it runs last, after failures too, and never restores a
+backup that is not this run's. Run it with the job scheduler off, as the
+admin suite.
+
+**Independent members.** Each member signs in as the people it needs, makes
+its own conversations with names that hold its run token, and, where it
+counts unread messages, first marks its people's conversations read through
+`/cockpit`, as a user opening them would. Members can run in any order.
+
+**Working the panel.** The panel is not a Skyve view, so the members work it
+as the kitchen sink's cockpit scripts do: clicks are `execute` steps and
+checks are `testScript` steps. Typing is real keys, so the mention list and
+Enter to send behave as they do for a user: `sail.cockpit.TypeText` types
+into the element a CSS selector finds (an element that has the focus keeps
+its caret and selection), and `util.sail.call.PressKey` presses Enter. Each
+`waitFor` names the asynchronous event it waits for: the cockpit module
+loading, the server's answer to a fetch or a post, or, in the second tab, what
+a push makes the panel fetch. There are no pauses. The PrimeFaces Message
+Audit renders both its grids on each request, so its log can hold more rows
+than reads made: the members check the log for the reads, never for a count.
+
+**Running part of it.** `-Dsail.suite.only=pf/` or `sc/` chooses one
+renderer's members; the set-ups and the restore always run. The `sc/` members
+are the `pf/` ones, step for step, in the SmartClient desktop (a
+`<switchMode/>` after each sign in, and the desktop's cockpit button).
 
 ## Load Testing
 

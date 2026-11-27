@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!--
+	The cockpit's Messages suite, across both renderers, on the demo customer (whose cockpit role is admin.BasicUser).
+	MessagesSuiteSailIT runs it; so can SailRunIT (-Dsail.run=sail/cockpit/messages.suite.xml). Run it only against a
+	disposable server: it backs up, changes and restores the data.
+
+	The bracket, in PrimeFaces: 00-precondition.xml checks that no earlier run left its restore marker; 00-backup.xml
+	clears the completed jobs list and backs up; 00-marker.xml leaves the marker that the restore must remove; then
+	01-users.xml makes the suite's people through the admin UI: three groups and four users, each with the cockpit role
+	(Ada and Ben, users; Cleo, a security administrator; Dev, a message auditor). Every member requires the set-ups, so when
+	one fails nothing else runs. 99-restore.xml restores the backup, checks the marker has gone and deletes the backup; it
+	runs last, after failures too, but only when the precondition and the backup passed. Messages, threads and users
+	cannot be deleted through the UI, so the restore is what lets the suite run again on the same server.
+
+	The people have fixed names, because a member's {run} cannot be found by the next member; the restore takes them away
+	again. Members are independent: each signs in as the people it needs, makes its own conversations with names unique to
+	its run, and starts from counts it sets (it marks its people's conversations read first). Where they wait, they wait
+	for something asynchronous the step names (the cockpit loading, an answer of the server, a push over the stream); there
+	are no pauses. Live push is seen in a second tab of the same browser (util.sail.call.SwitchTab).
+
+	-Dsail.suite.only=pf/ or sc/ chooses one renderer's members; the set-ups and the restore always run. The gate runs each
+	renderer on a fresh database.
+-->
+<suite evidence="failures"
+		xsi:schemaLocation="http://www.skyve.org/xml/sail ../../../../main/java/schemas/sail.xsd"
+		xmlns="http://www.skyve.org/xml/sail"
+		xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<description>Exercises the cockpit's Messages tab as its users meet it, in both the PrimeFaces UX/UI (the editorial template) and the SmartClient desktop UX/UI: a channel, a mention and a direct message, how unread conversations show to the person they are for, replying and editing, text that must show as text, a post in one tab reaching another tab without a reload, a discussion about a record and the link that opens it, the administrators' list of channels, which shows no message, and a message auditor's search, thread and log.
+
+		The suite protects the data it changes. Set-ups check that no earlier run left its restore marker, back up the data, leave a marker that only a restore can remove, and make the suite's four people through the admin screens. Last, a restore puts the backup back and checks that the marker has gone.
+
+		A pass means each person sees what was sent to them, and only that, in both UIs; an administrator who is not an auditor can list channels but reach no message; and every read an auditor makes is in the audit log.</description>
+	<viewRoles user="sailada">
+		<role>admin.BasicUser</role>
+	</viewRoles>
+	<viewRoles user="sailben">
+		<role>admin.BasicUser</role>
+	</viewRoles>
+	<viewRoles user="sailcleo">
+		<role>admin.BasicUser</role>
+		<role>admin.SecurityAdministrator</role>
+	</viewRoles>
+	<viewRoles user="saildev">
+		<role>admin.BasicUser</role>
+		<role>admin.MessageAuditor</role>
+	</viewRoles>
+	<setUp file="00-precondition.xml"/>
+	<setUp file="00-backup.xml"/>
+	<setUp file="00-marker.xml"/>
+	<setUp file="01-users.xml"/>
+	<member file="pf/01-conversations.xml"/>
+	<member file="pf/02-live-push.xml"/>
+	<member file="pf/03-record-discussion.xml"/>
+	<member file="pf/04-channel-list.xml"/>
+	<member file="pf/05-message-audit.xml"/>
+	<member file="sc/01-conversations.xml"/>
+	<member file="sc/02-live-push.xml"/>
+	<member file="sc/03-record-discussion.xml"/>
+	<member file="sc/04-channel-list.xml"/>
+	<member file="sc/05-message-audit.xml"/>
+	<restore file="99-restore.xml" requires="00-precondition.xml 00-backup.xml"/>
+</suite>

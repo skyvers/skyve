@@ -1,0 +1,362 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!--
+	Messages suite (messages.suite.xml), SmartClient: conversations (the plan's members 2 and 3). Ada starts a channel with
+	Ben and mentions him in it, sends him a direct message, and sends one with markup, emphasis and a javascript: link,
+	which must show as text and emphasis only. Ben then signs in: the badge counts what is unread for him, the unread
+	conversations are bold, the direct one shows the "New messages" line, and he replies and edits his reply inside its
+	window.
+	The panel is not a Skyve view, so it is worked with script steps (clicks) and with sail.cockpit.TypeText and
+	util.sail.call.PressKey (keys, as a user types them, so that the mention list and Enter work as they do for a user).
+	Each wait is for something asynchronous the step names: the cockpit module loading, the server's answer to a fetch or
+	a post, or a push. Ben's conversations are marked read first, so the counts below are this run's.
+-->
+<automation uxui="desktop" userAgentType="desktop" testStrategy="Assert"
+			xsi:schemaLocation="http://www.skyve.org/xml/sail ../../../../../main/java/schemas/sail.xsd"
+			xmlns="http://www.skyve.org/xml/sail"
+			xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<description>In SmartClient, Ada starts a channel with Ben, mentions him there, sends him a direct message and a message holding markup, and checks that it shows as text with only its emphasis rendered. Ben then signs in and checks his badge counts the three unread messages, that both conversations show as unread, and that the direct one shows where his new messages start; he replies, and edits his reply.</description>
+	<interaction name="Ben starts with nothing unread">
+		<description>Signs in as Ben and marks his conversations read, so that the counts he sees later are this run's.</description>
+		<method>
+			<login user="sailben" password="SailMessages1" />
+			<testSuccess />
+			<switchMode />
+			<comment>Every conversation with something unread is marked read, as opening it would</comment>
+			<executeAsync><![CDATA[
+				const counts = await fetch('cockpit/counts');
+				if (! counts.ok) throw new Error(`GET cockpit/counts answered ${counts.status}`);
+				const token = counts.headers.get('X-CSRF-TOKEN');
+				const threads = await fetch('cockpit/threads?limit=100');
+				if (! threads.ok) throw new Error(`GET cockpit/threads answered ${threads.status}`);
+				for (const thread of (await threads.json()).items.filter((t) => t.unread > 0)) {
+					const read = await fetch(`cockpit/threads/${thread.id}/read`, {method: 'POST', headers: {'Content-Type': 'application/json', 'X-CSRF-TOKEN': token}, body: '{}'});
+					if (! read.ok) throw new Error(`POST cockpit/threads/${thread.id}/read answered ${read.status}`);
+				}
+			]]></executeAsync>
+			<logout />
+		</method>
+	</interaction>
+	<interaction name="Ada starts a channel with Ben">
+		<description>Signs in as Ada, opens the cockpit's Messages tab, and makes a channel with Ben in it, choosing him from the people the directory finds; the channel opens, with two members.</description>
+		<method>
+			<login user="sailada" password="SailMessages1" />
+			<testSuccess />
+			<switchMode />
+			<navigateMenu module="admin" item="Password" />
+			<comment>The cockpit module loads after the page, and fetches the counts when it mounts</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return (! ('queue' in SKYVE.cockpit)) && [...document.querySelectorAll('.skyveCockpitButton')].some((b) => (b.offsetParent !== null) && /^Cockpit(, \d+ unread)?$/.test(b.getAttribute('aria-label')));
+			]]></waitFor>
+			<execute><![CDATA[
+				const button = [...document.querySelectorAll('.skyveCockpitButton')].find((b) => b.offsetParent !== null);
+				if (button.getAttribute('aria-pressed') !== 'true') {
+					button.click();
+				}
+			]]></execute>
+			<comment>The panel renders</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return document.getElementById('skyve-cockpit-tab-messages') !== null;
+			]]></waitFor>
+			<execute><![CDATA[
+				document.getElementById('skyve-cockpit-tab-messages').click();
+			]]></execute>
+			<comment>The Messages tab fetches the conversations</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return document.querySelector('#skyve-cockpit section[aria-labelledby="skyve-cockpit-threads"] :is(ul, p.skyve-cockpit-empty)') !== null;
+			]]></waitFor>
+			<execute><![CDATA[
+				document.getElementById('skyve-cockpit-new-thread').click();
+			]]></execute>
+			<comment>The New form shows at once (no fetch)</comment>
+			<testScript message="The New form offers a direct message or a channel"><![CDATA[
+				return document.querySelectorAll('#skyve-cockpit .skyve-cockpit-choice input[type="radio"]').length === 2;
+			]]></testScript>
+			<execute><![CDATA[
+				document.querySelector('#skyve-cockpit .skyve-cockpit-choice input[value="channel"]').click();
+			]]></execute>
+			<call className="sail.cockpit.TypeText">
+				<parameter name="selector" value="#skyve-cockpit-channel-name" />
+				<parameter name="text" value="SAIL channel {run}" />
+			</call>
+			<call className="sail.cockpit.TypeText">
+				<parameter name="selector" value="#skyve-cockpit .skyve-cockpit-editor .skyve-cockpit-people input" />
+				<parameter name="text" value="Ben" />
+			</call>
+			<comment>The directory answers the search</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return [...document.querySelectorAll('#skyve-cockpit .skyve-cockpit-people-found button')].some((b) => b.textContent.trim() === 'Ben Sail');
+			]]></waitFor>
+			<execute><![CDATA[
+				[...document.querySelectorAll('#skyve-cockpit .skyve-cockpit-people-found button')].find((b) => b.textContent.trim() === 'Ben Sail').click();
+			]]></execute>
+			<testScript message="Ben is chosen as a member"><![CDATA[
+				return [...document.querySelectorAll('#skyve-cockpit .skyve-cockpit-chips .skyve-cockpit-chip')].map((c) => c.textContent.trim()).join('|') === 'Ben Sail';
+			]]></testScript>
+			<execute><![CDATA[
+				document.querySelector('#skyve-cockpit .skyve-cockpit-editor button[type="submit"]').click();
+			]]></execute>
+			<comment>The server makes the channel, and the panel opens it and fetches its messages</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return (document.querySelector('#skyve-cockpit .skyve-cockpit-thread-name')?.textContent.trim() === `SAIL channel ${sail.run}`) &&
+						(document.querySelector('#skyve-cockpit .skyve-cockpit-log p.skyve-cockpit-empty') !== null);
+			]]></waitFor>
+			<testScript message="The new channel is open, empty, with Ada and Ben as its members"><![CDATA[
+				return document.querySelector('#skyve-cockpit .skyve-cockpit-thread-header .skyve-cockpit-row-detail').textContent.trim() === 'Members: 2';
+			]]></testScript>
+		</method>
+	</interaction>
+	<interaction name="Ada mentions Ben in the channel">
+		<description>Types a message with "@Ben", chooses Ben from the mention list with Enter, and sends the message with Enter; it shows in the channel and no mention was dropped.</description>
+		<method>
+			<call className="sail.cockpit.TypeText">
+				<parameter name="selector" value="#skyve-cockpit .skyve-cockpit-composer textarea" />
+				<parameter name="text" value="Can you check the totals, @Ben" />
+			</call>
+			<comment>The directory answers the mention list's search</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return [...document.querySelectorAll('#skyve-cockpit .skyve-cockpit-mentions option')].some((o) => o.textContent.trim() === 'Ben Sail');
+			]]></waitFor>
+			<call className="util.sail.call.PressKey">
+				<parameter name="key" value="ENTER" />
+			</call>
+			<testScript message="Enter chose Ben from the mention list, and the list closed"><![CDATA[
+				return (document.querySelector('#skyve-cockpit .skyve-cockpit-composer textarea').value === 'Can you check the totals, @Ben Sail ') &&
+						(document.querySelector('#skyve-cockpit .skyve-cockpit-mentions') === null);
+			]]></testScript>
+			<call className="sail.cockpit.TypeText">
+				<parameter name="selector" value="#skyve-cockpit .skyve-cockpit-composer textarea" />
+				<parameter name="text" value="please? {run}" />
+			</call>
+			<call className="util.sail.call.PressKey">
+				<parameter name="key" value="ENTER" />
+			</call>
+			<comment>The server answers the post, and the panel shows the message and empties the composer</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return [...document.querySelectorAll('#skyve-cockpit article.skyve-cockpit-message')].some((a) => a.textContent.includes(`please? ${sail.run}`)) &&
+						(document.querySelector('#skyve-cockpit .skyve-cockpit-composer textarea').value === '');
+			]]></waitFor>
+			<testScript message="The message mentions Ben Sail and no mention was dropped"><![CDATA[
+				const message = [...document.querySelectorAll('#skyve-cockpit article.skyve-cockpit-message')].find((a) => a.textContent.includes(`please? ${sail.run}`));
+				return message.querySelector('.skyve-cockpit-message-text').textContent.trim() === `Can you check the totals, @Ben Sail please? ${sail.run}` &&
+						(document.querySelector('#skyve-cockpit .skyve-cockpit-dropped') === null);
+			]]></testScript>
+		</method>
+	</interaction>
+	<interaction name="Ada sends Ben a direct message">
+		<description>Goes back to the conversations, starts a direct message to Ben from New, and sends him a message.</description>
+		<method>
+			<execute><![CDATA[
+				document.querySelector('#skyve-cockpit button[aria-label="Back to the conversations"]').click();
+			]]></execute>
+			<comment>The list is fetched again</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return [...document.querySelectorAll('#skyve-cockpit [data-skyve-cockpit-thread] .skyve-cockpit-row-title')].some((t) => t.textContent.trim() === `SAIL channel ${sail.run}`);
+			]]></waitFor>
+			<comment>Making the channel should have closed the New form. What it shows is kept, and checked in the last interaction, so that the rest of the member runs either way</comment>
+			<execute variable="newFormAfterChannel"><![CDATA[
+				return document.getElementById('skyve-cockpit-new-thread').getAttribute('aria-expanded');
+			]]></execute>
+			<comment>New opens the form, unless it shows already</comment>
+			<execute><![CDATA[
+				const button = document.getElementById('skyve-cockpit-new-thread');
+				if (button.getAttribute('aria-expanded') !== 'true') {
+					button.click();
+				}
+			]]></execute>
+			<testScript message="The New form offers a direct message first"><![CDATA[
+				return document.querySelector('#skyve-cockpit .skyve-cockpit-choice input[value="direct"]').checked;
+			]]></testScript>
+			<call className="sail.cockpit.TypeText">
+				<parameter name="selector" value="#skyve-cockpit .skyve-cockpit-editor .skyve-cockpit-people input" />
+				<parameter name="text" value="Ben" />
+			</call>
+			<comment>The directory answers the search</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return [...document.querySelectorAll('#skyve-cockpit .skyve-cockpit-people-found button')].some((b) => b.textContent.trim() === 'Ben Sail');
+			]]></waitFor>
+			<execute><![CDATA[
+				[...document.querySelectorAll('#skyve-cockpit .skyve-cockpit-people-found button')].find((b) => b.textContent.trim() === 'Ben Sail').click();
+			]]></execute>
+			<comment>The server makes (or finds) the direct conversation, and the panel opens it and fetches its messages</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return (document.querySelector('#skyve-cockpit .skyve-cockpit-thread-name')?.textContent.trim() === 'Ben Sail') &&
+						(document.querySelector('#skyve-cockpit .skyve-cockpit-log') !== null) &&
+						(document.querySelector('#skyve-cockpit .skyve-cockpit-log > output') === null);
+			]]></waitFor>
+			<call className="sail.cockpit.TypeText">
+				<parameter name="selector" value="#skyve-cockpit .skyve-cockpit-composer textarea" />
+				<parameter name="text" value="A direct word for you {run}" />
+			</call>
+			<call className="util.sail.call.PressKey">
+				<parameter name="key" value="ENTER" />
+			</call>
+			<comment>The server answers the post</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return [...document.querySelectorAll('#skyve-cockpit article.skyve-cockpit-message')].some((a) => a.textContent.includes(`A direct word for you ${sail.run}`)) &&
+						(document.querySelector('#skyve-cockpit .skyve-cockpit-composer textarea').value === '');
+			]]></waitFor>
+		</method>
+	</interaction>
+	<interaction name="Markup shows as text, and emphasis as emphasis">
+		<description>Sends Ben a message holding a script tag, strong emphasis and a javascript: link, and checks the tag shows as text, the emphasis is the only markup rendered, the link is not a link, and nothing ran.</description>
+		<method>
+			<call className="sail.cockpit.TypeText">
+				<parameter name="selector" value="#skyve-cockpit .skyve-cockpit-composer textarea" />
+				<parameter name="text" value="&lt;script&gt;window.sailInjected = true&lt;/script&gt; **bold {run}** [a link](javascript:window.sailInjected=true) &lt;img src=x onerror=&quot;window.sailInjected=true&quot;&gt;" />
+			</call>
+			<call className="util.sail.call.PressKey">
+				<parameter name="key" value="ENTER" />
+			</call>
+			<comment>The server answers the post</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return [...document.querySelectorAll('#skyve-cockpit article.skyve-cockpit-message')].some((a) => a.textContent.includes(`bold ${sail.run}`)) &&
+						(document.querySelector('#skyve-cockpit .skyve-cockpit-composer textarea').value === '');
+			]]></waitFor>
+			<testScript message="The tags are text, the strong emphasis is the only element, the javascript: link is not a link, and nothing ran"><![CDATA[
+				const message = [...document.querySelectorAll('#skyve-cockpit article.skyve-cockpit-message')].find((a) => a.textContent.includes(`bold ${sail.run}`));
+				const text = message.querySelector('.skyve-cockpit-message-text');
+				const elements = [...text.querySelectorAll('*')].map((e) => e.tagName.toLowerCase());
+				return (elements.join('|') === 'p|strong') &&
+						(text.querySelector('strong').textContent === `bold ${sail.run}`) &&
+						text.textContent.includes('<script>window.sailInjected = true</script>') &&
+						text.textContent.includes('<img src=x onerror="window.sailInjected=true">') &&
+						text.textContent.includes('a link') &&
+						(document.querySelector('#skyve-cockpit a[href^="javascript"]') === null) &&
+						(window.sailInjected === undefined);
+			]]></testScript>
+			<execute><![CDATA[
+				SKYVE.cockpit.close();
+			]]></execute>
+			<logout />
+		</method>
+	</interaction>
+	<interaction name="Ben sees what is unread">
+		<description>Signs in as Ben and checks the cockpit's badge and its Messages tab count his three unread messages, and that both conversations show as unread with their counts.</description>
+		<method>
+			<login user="sailben" password="SailMessages1" />
+			<testSuccess />
+			<switchMode />
+			<navigateMenu module="admin" item="Password" />
+			<comment>The cockpit module loads after the page, and fetches the counts when it mounts: one in the channel and two direct</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return (! ('queue' in SKYVE.cockpit)) && [...document.querySelectorAll('.skyveCockpitButton')].some((b) => (b.offsetParent !== null) && (b.getAttribute('aria-label') === 'Cockpit, 3 unread'));
+			]]></waitFor>
+			<execute><![CDATA[
+				const button = [...document.querySelectorAll('.skyveCockpitButton')].find((b) => b.offsetParent !== null);
+				if (button.getAttribute('aria-pressed') !== 'true') {
+					button.click();
+				}
+			]]></execute>
+			<comment>The panel renders</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return document.getElementById('skyve-cockpit-tab-messages') !== null;
+			]]></waitFor>
+			<execute><![CDATA[
+				document.getElementById('skyve-cockpit-tab-messages').click();
+			]]></execute>
+			<comment>The Messages tab fetches the conversations</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return [...document.querySelectorAll('#skyve-cockpit [data-skyve-cockpit-thread] .skyve-cockpit-row-title')].some((t) => t.textContent.trim() === `SAIL channel ${sail.run}`);
+			]]></waitFor>
+			<testScript message="The Messages tab counts 3, and the channel (1) and Ada's direct conversation (2) show as unread"><![CDATA[
+				const row = (name) => [...document.querySelectorAll('#skyve-cockpit li.skyve-cockpit-row')].find((li) => li.querySelector('.skyve-cockpit-row-title')?.textContent.trim() === name);
+				const count = (li) => li?.querySelector('.skyve-cockpit-count > span[aria-hidden="true"]')?.textContent.trim();
+				const channel = row(`SAIL channel ${sail.run}`);
+				const direct = row('Ada Sail');
+				const tab = document.querySelector('#skyve-cockpit-tab-messages .skyve-cockpit-count > span[aria-hidden="true"]');
+				return (tab?.textContent.trim() === '3') &&
+						channel.classList.contains('skyve-cockpit-unread') && (count(channel) === '1') &&
+						direct.classList.contains('skyve-cockpit-unread') && (count(direct) === '2');
+			]]></testScript>
+			<testScript message="Unread conversations are bold"><![CDATA[
+				const title = [...document.querySelectorAll('#skyve-cockpit li.skyve-cockpit-unread .skyve-cockpit-row-title')].find((t) => t.textContent.trim() === 'Ada Sail');
+				return Number.parseInt(getComputedStyle(title).fontWeight, 10) >= 600;
+			]]></testScript>
+		</method>
+	</interaction>
+	<interaction name="Ben opens the direct conversation">
+		<description>Opens Ada's direct conversation and checks it shows where Ben's new messages start, that reading it leaves only the channel's message unread on the badge, and that the markup message shows as text for him too.</description>
+		<method>
+			<execute><![CDATA[
+				[...document.querySelectorAll('#skyve-cockpit [data-skyve-cockpit-thread]')].find((b) => b.querySelector('.skyve-cockpit-row-title')?.textContent.trim() === 'Ada Sail').click();
+			]]></execute>
+			<comment>The panel fetches the conversation's messages</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return [...document.querySelectorAll('#skyve-cockpit article.skyve-cockpit-message')].some((a) => a.textContent.includes(`bold ${sail.run}`));
+			]]></waitFor>
+			<comment>The New messages line should come just before Ada's first new message. What shows is kept, and checked in the last interaction, so that the rest of the member runs either way</comment>
+			<execute variable="newLine"><![CDATA[
+				const line = document.querySelector('#skyve-cockpit .skyve-cockpit-new-line');
+				const next = line?.nextElementSibling;
+				if (! line) {
+					return 'no line';
+				}
+				return ((next?.tagName === 'ARTICLE') && next.textContent.includes(`A direct word for you ${sail.run}`)) ? 'before the first new message' : 'elsewhere';
+			]]></execute>
+			<testScript message="The markup message shows as text, with nothing run"><![CDATA[
+				const message = [...document.querySelectorAll('#skyve-cockpit article.skyve-cockpit-message')].find((a) => a.textContent.includes(`bold ${sail.run}`));
+				return (message.querySelector('.skyve-cockpit-message-text strong')?.textContent === `bold ${sail.run}`) &&
+						message.textContent.includes('<script>') && (message.querySelector('script, img, a') === null) && (window.sailInjected === undefined);
+			]]></testScript>
+			<comment>Opening the conversation marks it read, and the cockpit fetches the counts again</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return [...document.querySelectorAll('.skyveCockpitButton')].some((b) => (b.offsetParent !== null) && (b.getAttribute('aria-label') === 'Cockpit, 1 unread'));
+			]]></waitFor>
+		</method>
+	</interaction>
+	<interaction name="Ben replies, and edits his reply">
+		<description>Sends a reply, then edits it inside its window, and checks the edited text shows, marked as edited.</description>
+		<method>
+			<call className="sail.cockpit.TypeText">
+				<parameter name="selector" value="#skyve-cockpit .skyve-cockpit-composer textarea" />
+				<parameter name="text" value="Thanks Ada, on it {run}" />
+			</call>
+			<call className="util.sail.call.PressKey">
+				<parameter name="key" value="ENTER" />
+			</call>
+			<comment>The server answers the post</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return [...document.querySelectorAll('#skyve-cockpit article.skyve-cockpit-message')].some((a) => a.textContent.includes(`Thanks Ada, on it ${sail.run}`)) &&
+						(document.querySelector('#skyve-cockpit .skyve-cockpit-composer textarea').value === '');
+			]]></waitFor>
+			<testScript message="Only Ben's own message can be edited"><![CDATA[
+				const editable = [...document.querySelectorAll('#skyve-cockpit article.skyve-cockpit-message')].filter((a) => a.querySelector('button[aria-label="Edit message"]'));
+				return (editable.length === 1) && editable[0].textContent.includes(`Thanks Ada, on it ${sail.run}`);
+			]]></testScript>
+			<execute><![CDATA[
+				document.querySelector('#skyve-cockpit article.skyve-cockpit-message button[aria-label="Edit message"]').click();
+			]]></execute>
+			<comment>The edit box shows at once, focused, holding the text; selected, the typing replaces it</comment>
+			<execute><![CDATA[
+				document.querySelector('#skyve-cockpit textarea[id^="skyve-cockpit-edit-"]').select();
+			]]></execute>
+			<call className="sail.cockpit.TypeText">
+				<parameter name="selector" value="#skyve-cockpit textarea[id^=&quot;skyve-cockpit-edit-&quot;]" />
+				<parameter name="text" value="Thanks Ada, all done {run}" />
+			</call>
+			<call className="util.sail.call.PressKey">
+				<parameter name="key" value="ENTER" />
+			</call>
+			<comment>The server answers the edit, and the panel fetches the conversation again</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				return [...document.querySelectorAll('#skyve-cockpit article.skyve-cockpit-message')].some((a) => a.textContent.includes(`Thanks Ada, all done ${sail.run}`) && a.textContent.includes('(edited)'));
+			]]></waitFor>
+			<testScript message="The reply shows its edited text, marked edited, and its old text has gone"><![CDATA[
+				return (document.querySelector('#skyve-cockpit textarea[id^="skyve-cockpit-edit-"]') === null) &&
+						! [...document.querySelectorAll('#skyve-cockpit article.skyve-cockpit-message')].some((a) => a.textContent.includes(`Thanks Ada, on it ${sail.run}`));
+			]]></testScript>
+			<execute><![CDATA[
+				SKYVE.cockpit.close();
+			]]></execute>
+			<logout />
+		</method>
+	</interaction>
+	<interaction name="What the member kept for last">
+		<description>Checks what Ada saw when she came back to the conversations after New made the channel (the New form had closed), and where Ben's direct conversation drew its New messages line (just before Ada's first message).</description>
+		<method>
+			<testScript message="After New made the channel the New form should be closed (aria-expanded false): it was {var:newFormAfterChannel}. Ben's New messages line should be before the first new message: it was {var:newLine}."><![CDATA[
+				return (sail.vars.newFormAfterChannel === 'false') && (sail.vars.newLine === 'before the first new message');
+			]]></testScript>
+		</method>
+	</interaction>
+</automation>
