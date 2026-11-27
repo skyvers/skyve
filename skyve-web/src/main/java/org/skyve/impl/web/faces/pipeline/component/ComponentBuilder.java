@@ -1129,11 +1129,13 @@ public abstract class ComponentBuilder extends AbstractFacesBuilder {
 												@Nullable String invisible,
 												@Nullable ReferenceTarget target) {
 		HtmlOutputLink result = (HtmlOutputLink) a.createComponent(HtmlOutputLink.COMPONENT_TYPE);
+		// The href is a URL, not HTML: HTML sanitising would put character references into it (= as &#61;).
+		// The link writes it as a URI attribute, and its values are not URL-encoded, so it may only substitute ids.
 		if (dataWidgetVar != null) {
-			result.setValueExpression("value", createValueExpressionFromFragment(dataWidgetVar, true, href, true, null, String.class, false, Sanitisation.relaxed));
+			result.setValueExpression("value", createValueExpressionFromFragment(dataWidgetVar, true, href, true, null, String.class, false, Sanitisation.none));
 		}
 		else {
-			result.setValueExpression("value", createValueExpressionFromFragment(href, true, null, String.class, false, Sanitisation.relaxed));
+			result.setValueExpression("value", createValueExpressionFromFragment(href, true, null, String.class, false, Sanitisation.none));
 		}
 		if ((value != null) && (value.getValue() != null)) {
 			HtmlOutputText outputText = outputText(value);

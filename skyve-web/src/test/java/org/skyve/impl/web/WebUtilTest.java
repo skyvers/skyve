@@ -630,6 +630,9 @@ class WebUtilTest {
 		UtilImpl.SKYVE_CONTEXT = "";
 		for (String referer : new String[] {"https://app.example.com.evil.org/x",
 												"https://app.example.com@evil.org/x",
+												"https://app.example.com\\@evil.org/x",
+												"https://app.example.com\\\\evil.org/x",
+												"//app.example.com/x",
 												"https://app.example.com:8443/x",
 												"https://app.example.com/x y"}) {
 			HttpServletRequest request = mock(HttpServletRequest.class);
@@ -641,6 +644,9 @@ class WebUtilTest {
 		assertNull(WebUtil.getRefererHeader(request), "the context URL's case is part of the prefix");
 		when(request.getHeader("referer")).thenReturn("https://app.example.com/x");
 		assertEquals("https://app.example.com/x", WebUtil.getRefererHeader(request));
+		// a doubled slash after the host is a path on the same host, not a protocol-relative URL
+		when(request.getHeader("referer")).thenReturn("https://app.example.com//evil.org/x");
+		assertEquals("https://app.example.com//evil.org/x", WebUtil.getRefererHeader(request));
 	}
 
 	@SuppressWarnings("static-method")

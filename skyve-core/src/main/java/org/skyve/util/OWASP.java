@@ -72,10 +72,12 @@ public class OWASP {
 	 * unchanged.
 	 *
 	 * <p>The result is the sanitiser's HTML, character references included: text keeps its {@code &lt;},
-	 * {@code &amp;}, {@code &#34;} and so on. It is safe to output as HTML content or as a quoted attribute value,
-	 * and text that was escaped in the input never comes back as markup. A caller that wants the result as plain text
-	 * (to store it, compare it, or hand it to something that escapes it again) decodes it with
-	 * {@link #unescapeHtmlChars(String)}.
+	 * {@code &amp;}, {@code &#34;} and so on, so text that was escaped in the input never comes back as markup. It is
+	 * safe to output as HTML content. Only the {@link Sanitisation#text} result (which has no tags) is also safe inside
+	 * a quoted attribute value; the other policies keep their tags' quoted attributes, so for an attribute, decode the
+	 * result and encode it for the attribute. It is not encoded for a URL, JavaScript or JSON context. A caller that
+	 * wants the result as plain text (to store it, compare it, put it in a URL, or hand it to something that escapes it
+	 * again) decodes it with {@link #unescapeHtmlChars(String)}.
 	 *
 	 * @param sanitise the sanitisation policy, or {@code null} to leave the input unchanged
 	 * @param html the content to sanitise; may be {@code null}
@@ -148,16 +150,18 @@ public class OWASP {
 	/**
 	 * Replaces the HTML entities emitted by the configured sanitisation policies with their corresponding characters.
 	 *
-	 * <p>This is a targeted reversal for the entities in the internal replacement table, not a general-purpose HTML
-	 * entity decoder. It reads the content once from left to right, so a decoded {@code &} never starts another
-	 * entity: {@code &amp;lt;} becomes {@code &lt;}, not {@code <}. The result is plain text, not HTML.
+	 * <p>This is a targeted reversal for the entities in the internal replacement table and for the numeric references
+	 * ({@code &#x1f600;} or {@code &#128512;}) the sanitiser writes for characters outside the Basic Multilingual Plane,
+	 * not a general-purpose HTML entity decoder. It reads the content once from left to right, so a decoded {@code &}
+	 * never starts another entity: {@code &amp;lt;} becomes {@code &lt;}, not {@code <}. The result is plain text, not
+	 * HTML.
 	 *
 	 * @param html the content containing supported HTML entities; may be {@code null}
 	 * @return the content with supported entities replaced, or {@code null} when {@code html} is {@code null}
 	 */
 	public static @Nullable String unescapeHtmlChars(@Nullable String html) {
-		if (html == null) {
-			return null;
+		if ((html == null) || (html.indexOf('&') < 0)) {
+			return html;
 		}
 
 		StringBuilder result = new StringBuilder(html.length());
@@ -174,6 +178,9 @@ public class OWASP {
 						break;
 					}
 				}
+				if (entityLength == 0) {
+					entityLength = appendSupplementaryCharacter(html, i, result);
+				}
 			}
 			if (entityLength == 0) {
 				result.append(html.charAt(i));
@@ -184,6 +191,42 @@ public class OWASP {
 			}
 		}
 		return result.toString();
+	}
+
+	/**
+	 * Appends the character of a numeric reference to a character outside the Basic Multilingual Plane, as the
+	 * sanitiser writes one, when there is one at {@code start}.
+	 *
+	 * @param html the content
+	 * @param start the index of an {@code &} in {@code html}
+	 * @param result where the character is appended
+	 * @return the length of the reference appended, or 0 when there is no such reference at {@code start}
+	 */
+	private static int appendSupplementaryCharacter(@Nonnull String html, int start, @Nonnull StringBuilder result) {
+		int length = html.length();
+		int i = start + 1;
+		if ((i >= length) || (html.charAt(i) != '#')) {
+			return 0;
+		}
+		i++;
+		int radix = 10;
+		if ((i < length) && ((html.charAt(i) == 'x') || (html.charAt(i) == 'X'))) {
+			radix = 16;
+			i++;
+		}
+		int digits = i;
+		while ((i < length) && (i - digits <= 7) && (Character.digit(html.charAt(i), radix) >= 0)) {
+			i++;
+		}
+		if ((i == digits) || (i >= length) || (html.charAt(i) != ';')) {
+			return 0;
+		}
+		int codePoint = Integer.parseInt(html, digits, i, radix);
+		if ((codePoint < Character.MIN_SUPPLEMENTARY_CODE_POINT) || (codePoint > Character.MAX_CODE_POINT)) {
+			return 0;
+		}
+		result.appendCodePoint(codePoint);
+		return i + 1 - start;
 	}
 
 	/**

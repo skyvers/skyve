@@ -346,10 +346,11 @@ class SmartClientListServletH2Test extends AbstractSkyveTest {
 	}
 
 	/**
-	 * A flag comment is sanitised with the basic policy and kept as the text the user typed, not as the sanitiser's HTML.
+	 * A flag comment is sanitised with the basic policy and kept as the sanitiser's HTML, which the grid shows as markup,
+	 * so an entity-encoded tag in it stays text.
 	 */
 	@Test
-	void flagARowOfTheListKeepsTheCommentAsText() throws Exception {
+	void flagARowOfTheListKeepsTheCommentAsSanitisedHtml() throws Exception {
 		Contact contact = saveContact("list-flag");
 
 		CapturedResponse flagged = service(newRequest(u)
@@ -357,13 +358,15 @@ class SmartClientListServletH2Test extends AbstractSkyveTest {
 				.param("_operationType", Operation.update.toString())
 				.param("_dataSource", CONTACTS_DATASOURCE)
 				.param(Bean.DOCUMENT_ID, contact.getBizId())
-				.param(PersistentBean.FLAG_COMMENT_NAME, "Tom & Jerry's <b>flag</b><script>x</script>")).doPost();
+				.param(PersistentBean.FLAG_COMMENT_NAME, "Tom & Jerry's <b>flag</b><script>x</script>&lt;img src=x onerror=alert(1)&gt;")).doPost();
 
 		String body = flagged.body();
 		assertTrue(body.contains("\"status\":0"), body);
 		JsonNode data = new ObjectMapper().readTree(body).path("response").path("data");
 		JsonNode row = data.isArray() ? data.path(0) : data;
-		assertEquals("Tom & Jerry's <b>flag</b>", row.path(PersistentBean.FLAG_COMMENT_NAME).asText(), body);
+		assertEquals("Tom &amp; Jerry&#39;s <b>flag</b>&lt;img src&#61;x onerror&#61;alert(1)&gt;",
+						row.path(PersistentBean.FLAG_COMMENT_NAME).asText(),
+						body);
 	}
 
 	@Test

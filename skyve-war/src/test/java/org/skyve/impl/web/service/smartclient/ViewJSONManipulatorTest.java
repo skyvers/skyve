@@ -1240,6 +1240,38 @@ class ViewJSONManipulatorTest extends AbstractSkyveTest {
 		assertNotNull(json);
 	}
 
+	/**
+	 * An unescaped blurb with no sanitise attribute is sanitised as relaxed, as a binding is, so a user value in it
+	 * cannot write an event handler into the page.
+	 */
+	@Test
+	void anUnescapedBlurbWithoutASanitisePolicyIsSanitisedAsRelaxed() throws Exception {
+		ViewImpl view = new ViewImpl();
+		view.setTitle("TEST");
+		Form form = new Form();
+		form.getColumns().add(new FormColumn());
+		FormRow row = new FormRow();
+		form.getRows().add(row);
+		FormItem item = new FormItem();
+		Blurb blurb = new Blurb();
+		blurb.setMarkup("<p>{text}</p>");
+		blurb.setEscape(Boolean.FALSE);
+		item.setWidget(blurb);
+		row.getItems().add(item);
+		view.getContained().add(form);
+
+		AllAttributesPersistent bean = Util.constructRandomInstance(u, m, aapd, 0);
+		bean.setText("<b>Tom</b><img src=x onerror=alert(1)>");
+		ViewJSONManipulator vjm = new ViewJSONManipulator(u, m, aapd, view, TEST_UXUI, bean, 0, 0, false);
+		vjm.visit();
+		AbstractWebContext ctx = mockWebContext();
+		ctx.setCurrentBean(bean);
+		@SuppressWarnings("unchecked")
+		Map<String, Object> values = (Map<String, Object>) JSON.unmarshall(u, vjm.toJSON(ctx, null));
+		assertNotNull(values);
+		assertEquals("<p><b>Tom</b><img src=\"x\" /></p>", values.get("_0"));
+	}
+
 	@Test
 	void testViewWithDataRepeater() throws Exception {
 		ViewImpl view = new ViewImpl();

@@ -214,6 +214,25 @@ class BeanMapAdapterTest {
 		assertEquals("&lt;b&gt;{status}&lt;/b&gt;", adapter.get("label", true, "none"));
 	}
 
+	/**
+	 * An unescaped value, which PrimeFaces writes as markup, is the sanitiser's HTML, so an entity-encoded tag in it
+	 * stays text; an escaped one shows the text once.
+	 */
+	@Test
+	void getKeepsAnEncodedTagAsTextInAnUnescapedValue() {
+		FacesContextBridge.setCurrent(createFacesContext());
+		bindPersistenceForUser(mock(User.class));
+
+		HashMap<String, Object> values = new HashMap<>();
+		values.put("label", "&lt;img src=x onerror=alert(1)&gt; Tom & Jerry");
+		DynamicBean bean = new DynamicBean("sales", "Order", values);
+
+		assertEquals("&lt;img src&#61;x onerror&#61;alert(1)&gt; Tom &amp; Jerry",
+						new BeanMapAdapter(bean, null).get("label", false, "relaxed"));
+		assertEquals("&lt;img src=x onerror=alert(1)&gt; Tom &amp; Jerry",
+						new BeanMapAdapter(bean, null).get("label", true, "relaxed"));
+	}
+
 	@Test
 	void evaluateConditionEvaluatesAnInlineExpressionAndItsInverse() {
 		FacesContextBridge.setCurrent(createFacesContext());

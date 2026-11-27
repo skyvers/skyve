@@ -387,7 +387,8 @@ public class SmartClientListServlet extends HttpServlet {
 								untag(user, customer, module, model, tagId, parameters, pw);
 							}
 							else if (bizFlagComment != null) {
-								bizFlagComment = OWASP.unescapeHtmlChars(OWASP.sanitise(Sanitisation.basic, Util.processStringValue(bizFlagComment)));
+								// kept as the sanitiser's HTML: the grid shows it as markup (its hover) and the flag dialog edits it as rich text
+								bizFlagComment = OWASP.sanitise(Sanitisation.basic, Util.processStringValue(bizFlagComment));
 	
 								if (! user.canUpdateDocument(drivingDocument)) {
 									throw new SecurityException("update this data", user.getName());

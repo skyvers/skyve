@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -605,7 +606,28 @@ class OWASPTest {
 		assertEquals("\"&'+<=>@`", OWASP.unescapeHtmlChars("&#34;&amp;&#39;&#43;&lt;&#61;&gt;&#64;&#96;"));
 		assertEquals("&lt;b&gt;", OWASP.unescapeHtmlChars("&amp;lt;b&amp;gt;"));
 		assertEquals("&#34; &amp; &", OWASP.unescapeHtmlChars("&amp;#34; &amp;amp; &"));
-		assertEquals("&nbsp; &#x1f600; &", OWASP.unescapeHtmlChars("&nbsp; &#x1f600; &amp;"));
+		assertEquals("&nbsp; &#60; &", OWASP.unescapeHtmlChars("&nbsp; &#60; &amp;"));
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void unescapeHtmlCharsDecodesTheSanitisersReferencesToSupplementaryCharacters() {
+		String emoji = "a\uD83D\uDE00b"; // a, U+1F600, b
+		assertEquals("a&#x1f600;b", OWASP.sanitise(Sanitisation.text, emoji));
+		assertEquals(emoji, OWASP.unescapeHtmlChars(OWASP.sanitise(Sanitisation.text, emoji)));
+		assertEquals(emoji, OWASP.unescapeHtmlChars("a&#128512;b"));
+		assertEquals(emoji, OWASP.unescapeHtmlChars("a&#X1F600;b"));
+		// not a reference to a supplementary character, or not a whole one
+		for (String text : new String[] {"&#x;", "&#;", "&#x1f600", "&#xzz;", "&#", "&", "&#x1f6001f600;", "&#x110000;", "&#xffff;"}) {
+			assertEquals(text, OWASP.unescapeHtmlChars(text), text);
+		}
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void unescapeHtmlCharsReturnsContentWithoutAReferenceAsItIs() {
+		String text = "Tom and Jerry";
+		assertSame(text, OWASP.unescapeHtmlChars(text));
 	}
 
 	@Test

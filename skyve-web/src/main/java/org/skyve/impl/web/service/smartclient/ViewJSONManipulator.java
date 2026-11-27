@@ -1053,7 +1053,7 @@ public class ViewJSONManipulator extends ViewVisitor {
 	 * @param name the name of the formatted value
 	 * @param valueTemplate the value template, or {@code null} for none
 	 * @param escape whether the server escapes the substituted values for HTML
-	 * @param sanitise the sanitisation policy for the substituted values, if any
+	 * @param sanitise the sanitisation policy for the substituted values, or {@code null} for relaxed
 	 * @param markup whether the client shows the formatted value as markup rather than as text
 	 */
 	protected void addNamedFormat(@Nonnull String name,
@@ -1069,7 +1069,8 @@ public class ViewJSONManipulator extends ViewVisitor {
 				formatMap = new TreeMap<>();
 				formats.put(formatKey, formatMap);
 			}
-			formatMap.put(name, new ViewFormat(valueTemplate, escape, sanitise, markup));
+			// relaxed by default, as for bindings and in PrimeFaces, so an unescaped format never writes a raw value
+			formatMap.put(name, new ViewFormat(valueTemplate, escape, (sanitise == null) ? Sanitisation.relaxed : sanitise, markup));
 		}
 	}
 

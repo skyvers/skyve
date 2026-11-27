@@ -208,6 +208,7 @@ class FormattersTest {
 		Formatter<String> formatter = FormatterName.TextEscapedHTML.getFormatter();
 		assertThat(formatter.toDisplayValue("Tom & Jerry's \"5 < 6\""), is("Tom &amp; Jerry&#39;s &#34;5 &lt; 6&#34;"));
 		assertThat(formatter.toDisplayValue("&amp;lt;b&amp;gt;"), is("&amp;lt;b&amp;gt;"));
+		assertThat(formatter.toDisplayValue("a\uD83D\uDE00b"), is("a\uD83D\uDE00b"));
 	}
 
 	@Test

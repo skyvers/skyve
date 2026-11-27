@@ -259,6 +259,10 @@ class ViewJSONManipulatorCoreTest {
 		assertEquals("display:true;Anon", anonymous.getFormat());
 		assertTrue(anonymous.isEscape());
 		assertEquals(Sanitisation.text, anonymous.getSanitise());
+
+		// no policy is relaxed, as for a binding
+		manipulator.addAnonymousFormat("<p>{text}</p>", false, null);
+		assertEquals(Sanitisation.relaxed, Objects.requireNonNull(formats(manipulator).get("").get("_1")).getSanitise());
 	}
 
 	@Test

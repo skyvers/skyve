@@ -1,6 +1,7 @@
 <%@ page session="false" language="java" contentType="text/html; charset=UTF-8" pageEncoding="UTF-8"%>
 <%@ page import="java.security.Principal"%>
 <%@ page import="java.util.Locale"%>
+<%@ page import="org.owasp.encoder.Encode"%>
 <%@ page import="org.skyve.CORE"%>
 <%@ page import="org.skyve.metadata.customer.Customer"%>
 <%@ page import="org.skyve.util.Util"%>
@@ -273,8 +274,8 @@
 						<% } %>
 		                <div class="field">
 		                <% if (show2FA) { %>
-		                	<input type="hidden" id="user" name="user" value="<%=user%>"/>
-		                	<input type="hidden" id="customer" name="customer" value="<%=customer%>"/>
+		                	<input type="hidden" id="user" name="user" value="<%=Encode.forHtmlAttribute(user)%>"/>
+		                	<input type="hidden" id="customer" name="customer" value="<%=Encode.forHtmlAttribute(customer)%>"/>
 		                <% } else { %>
 		                    <div class="ui left icon input">
 	                    	<% if(allowRegistration) { %>
@@ -285,7 +286,7 @@
 		                        <input type="text" id="user" name="user" spellcheck="false" autocapitalize="none" autocomplete="off" autocorrect="none" placeholder="<%=Util.i18n("page.login.user.label", locale)%>">
 							<% } %>
 							<% if (customer != null) { %>
-								<input type="hidden" name="customer" value="<%=customer%>" />
+								<input type="hidden" name="customer" value="<%=Encode.forHtmlAttribute(customer)%>" />
 							<% } %>
 		                    </div>
 		                <% } %>
@@ -301,7 +302,7 @@
 								<input type="text" class="tfa-code-input js-tfa-code" id="tfaCode6" inputmode="numeric" pattern="[0-9]*" autocomplete="off" maxlength="1" aria-label="Digit 6">
 							</div>
 							<input type="hidden" id="password" name="password"/>
-				                    <input type="password" id="tfaToken" name="tfaToken" hidden="true" value="<%=tfaToken%>"/>
+				                    <input type="password" id="tfaToken" name="tfaToken" hidden="true" value="<%=Encode.forHtmlAttribute(tfaToken)%>"/>
 				                    <input type="hidden" id="tfaResend" name="tfaResend" value=""/>
 						<% } else { %>
 				                    <div class="ui left icon input">
