@@ -29,6 +29,8 @@ function format() {
 		formatters = {
 			dateTime: new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }),
 			date: new Intl.DateTimeFormat(locale, { dateStyle: 'medium' }),
+			day: new Intl.DateTimeFormat(locale, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }),
+			time: new Intl.DateTimeFormat(locale, { timeStyle: 'short' }),
 			relative: new Intl.RelativeTimeFormat(locale, { numeric: 'auto' })
 		};
 	}
@@ -40,6 +42,20 @@ function format() {
  */
 export function dateTime(iso) {
 	return format().dateTime.format(new Date(iso));
+}
+
+/**
+ * A timestamp's local time of day, such as "3:05 pm".
+ */
+export function time(iso) {
+	return format().time.format(new Date(iso));
+}
+
+/**
+ * A timestamp's local day, such as "Thursday 26 November 2026": a thread's day separator.
+ */
+export function day(iso) {
+	return format().day.format(new Date(iso));
 }
 
 /**

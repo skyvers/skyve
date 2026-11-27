@@ -52,8 +52,17 @@ export const state = reactive({
 	tab: 'activity',
 	/** Unread counts per tab, from GET /cockpit/counts. */
 	counts: { activity: 0, messages: 0, inbox: 0 },
-	/** The open view, from context(): {module, document, bizId, bizKey, webId} or null. Recorded for C2 and C4. */
+	/**
+	 * The open view, from context(): {module, document, bizId, bizKey, webId} or null. The Messages tab's "This record"
+	 * and @this use it (C4's Assistant will too).
+	 */
 	context: null,
+	/**
+	 * The thread the Messages tab shows: null for the thread list, {id} for a thread, or {about} for a record's
+	 * discussion not started yet (about is {module, document, bizId, bizKey}), which gains the id when its first post
+	 * makes the thread. See messages.js.
+	 */
+	thread: null,
 	/** i18n key to text, from mount(). */
 	strings: {},
 	/**

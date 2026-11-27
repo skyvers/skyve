@@ -9,13 +9,21 @@
  * SKYVE.cockpit:
  * - mount(element, {strings, user, renderer}): puts the panel in the element (see mountPanel in cockpit/panel.js).
  * - attachButton(element): makes a host button the cockpit's toggle and badge (see attachButton in cockpit/panel.js).
- * - context({module, document, bizId, bizKey, webId} | null): records the open view (read from C2 on).
+ * - context({module, document, bizId, bizKey, webId} | null): records the open view (the Messages tab's "This record"
+ *   and @this use it).
  * - changed(item): a push item {type: "c", what, thread} changed something, or with no item the push stream has just
  *   (re)opened. Always fetches the counts. With no item or what "activity", also fetches the Activity tab's lists
- *   when they are on screen; "messages" and "inbox" fetch the counts only (C2 adds an open thread's messages).
+ *   when they are on screen. With no item or what "messages", also fetches what the Messages tab shows when it is on
+ *   screen: the open thread's newest messages when the item is about that thread (or there is no item), or the thread
+ *   list when no thread is open. "inbox" fetches the counts only.
  * - open(), close(): open or close the panel, remembered in localStorage. The open state the last page stored is
  *   restored on mount on a wide window only (a sheet over every page as it loads would hide it). Before mount() they
  *   set the state that the mounted panel shows, whatever order a replayed queue holds them in.
+ *
+ * A page whose address has t=<thread id> (the digest's links, plan decision 49) opens the panel on the Messages tab
+ * with that thread when the panel is first mounted (only a user who may use the cockpit gets one), on a narrow window
+ * too, and then takes t out of the address with history.replaceState, so a reload does not open it again. A thread
+ * the user cannot have shows the thread list with the server's message.
  *
  * What hosts observe:
  * - While the panel is open and docked (a window 960 pixels wide or more): the class skyve-cockpit-docked on body and
@@ -38,6 +46,7 @@ import { setContextRoot } from './cockpit/server.js';
 import { mountPanel, attachButton } from './cockpit/panel.js';
 import { openPanel, closePanel } from './cockpit/visibility.js';
 import { refreshCounts, refreshActivity } from './cockpit/activity.js';
+import { refreshMessages } from './cockpit/messages.js';
 
 // This module is served at <context root>/skyve/vue/cockpit.js, so the context root is its path up to skyve/vue/.
 // (Not new URL('../../', import.meta.url): Vite would take that for an asset to bundle.) The dev page serves it
@@ -53,9 +62,39 @@ function activityShown() {
 	return state.mounted && state.open && (state.tab === 'activity');
 }
 
+/**
+ * Whether the Messages tab is on screen, so that a change to it is shown at once.
+ */
+function messagesShown() {
+	return state.mounted && state.open && (state.tab === 'messages');
+}
+
+/** The thread that the page's address names (t=<thread id>), until the panel has been mounted and opened on it. */
+let linkedThread = new URLSearchParams(window.location.search).get('t');
+
+/**
+ * Opens the panel on the thread that the page's address names, once, and takes t out of the address.
+ */
+function openLinkedThread() {
+	if (linkedThread) {
+		state.tab = 'messages';
+		state.thread = { id: linkedThread };
+		linkedThread = null;
+		openPanel(false);
+		const address = new URL(window.location.href);
+		address.searchParams.delete('t');
+		window.history.replaceState(window.history.state, '', address);
+	}
+}
+
 /** window.SKYVE.cockpit (see the header) */
 const cockpit = {
-	mount: mountPanel,
+	mount(element, options) {
+		mountPanel(element, options);
+		if (element) {
+			openLinkedThread();
+		}
+	},
 	attachButton,
 	context(context) {
 		state.context = context ?? null;
@@ -64,6 +103,9 @@ const cockpit = {
 		refreshCounts();
 		if ((!item || (item.what === 'activity')) && activityShown()) {
 			refreshActivity();
+		}
+		if ((!item || (item.what === 'messages')) && messagesShown()) {
+			refreshMessages(item?.thread);
 		}
 	},
 	open() {

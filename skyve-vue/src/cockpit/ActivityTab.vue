@@ -1,12 +1,12 @@
 <script setup>
 /**
  * The Activity tab: the user's reminders (those not fired yet), due first, and their notifications, newest first and
- * paged. A notification opens its record (and is marked read on the way); a fired reminder's notification can set it
- * again (RemindAgain); reminders are created, edited and deleted here.
+ * paged. A notification opens its record, or a message's its thread in the Messages tab (and is marked read on the
+ * way); a fired reminder's notification can set it again (RemindAgain); reminders are created, edited and deleted here.
  */
 import { nextTick, onMounted, onBeforeUnmount, ref } from 'vue';
-import { t } from './state.js';
-import { activity, refreshActivity, loadMore, markRead, markAllRead, deleteReminder, openRecord } from './activity.js';
+import { state, t } from './state.js';
+import { activity, refreshActivity, loadMore, markRead, markAllRead, deleteReminder, openRecord, browserClick } from './activity.js';
 import { recordUrl } from './server.js';
 import { ago, dateTime } from './format.js';
 import ReminderEditor from './ReminderEditor.vue';
@@ -80,14 +80,8 @@ function rowAttributes(notification) {
 }
 
 /**
- * Whether a click on a link should be left to the browser: a new tab or window, or a download.
- */
-function browserClick(event) {
-	return event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey;
-}
-
-/**
- * Opens a notification: marks it read, and opens its record when it links to one.
+ * Opens a notification: marks it read, and opens its record when it links to one, or its thread in the Messages tab
+ * when it is a message's (link.thread).
  */
 function openNotification(event, notification) {
 	const link = recordLink(notification);
@@ -100,6 +94,10 @@ function openNotification(event, notification) {
 	}
 	if (link) {
 		openRecord(link);
+	}
+	else if (notification.link?.thread) {
+		state.thread = { id: notification.link.thread };
+		state.tab = 'messages';
 	}
 }
 

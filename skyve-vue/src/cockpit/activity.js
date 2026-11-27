@@ -49,9 +49,9 @@ function messageOf(error) {
 /**
  * Runs one of the user's actions against the server and shows its failure, by the rule at state.error: it clears the
  * message shown as it starts, and its own failure stays until the user dismisses it or acts again.
- * Resolves true on success.
+ * Resolves true on success. Used by every tab's user actions.
  */
-async function attemptByUser(operation) {
+export async function attemptByUser(operation) {
 	state.error = null;
 	try {
 		await operation();
@@ -67,9 +67,10 @@ async function attemptByUser(operation) {
 /**
  * Runs a background fetch against the server, by the rule at state.error: its success clears a background failure
  * from before it began (not one from a fetch that failed while it ran: counts and lists are fetched together and one
- * may fail alone), and its failure is shown unless a user action's message is. Resolves true on success.
+ * may fail alone), and its failure is shown unless a user action's message is. Resolves true on success. Used by every
+ * tab's background fetches.
  */
-async function attemptInBackground(operation) {
+export async function attemptInBackground(operation) {
 	const started = ++sequence;
 	try {
 		await operation();
@@ -92,7 +93,7 @@ async function attemptInBackground(operation) {
 /**
  * The items of a list answer ({items: [...]}); a TypeError (the panel's, shown as unexpected) when the answer has none.
  */
-function items(path, answer) {
+export function items(path, answer) {
 	if (!Array.isArray(answer?.items)) {
 		throw new TypeError(`GET cockpit/${path}: no items array`);
 	}
@@ -103,7 +104,7 @@ function items(path, answer) {
  * A queue that runs its tasks one at a time, in the order given, whether or not earlier ones failed.
  * Returns the function that adds a task and resolves with its result.
  */
-function serial() {
+export function serial() {
 	let tail = Promise.resolve();
 	return (task) => {
 		const run = tail.then(task);
@@ -116,7 +117,7 @@ function serial() {
  * A refresh on a serial queue that is queued at most once: calls made before it starts share it, and calls made while
  * it runs queue it once more, so the last state the server reports is the one shown.
  */
-function refresh(enqueue, task) {
+export function refresh(enqueue, task) {
 	let queued = null;
 	return () => {
 		queued ??= enqueue(() => {
@@ -275,6 +276,13 @@ export async function deleteReminder(reminder) {
 		activity.reminders = activity.reminders.filter((r) => r.id !== reminder.id);
 	}
 	return deleted;
+}
+
+/**
+ * Whether a click on a link should be left to the browser: a new tab or window, or a download.
+ */
+export function browserClick(event) {
+	return event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey;
 }
 
 /**
