@@ -1303,7 +1303,7 @@ Reading and posting:
 - [ ] A message is rolled back whole (message, counters, notifications) when anything in the post fails, and nothing is
       pushed.
 - [ ] The push is sent after the commit: a receiver that reads the database when it is called sees the message.
-- [ ] A message cannot be edited or deleted by someone other than its author, or after 15 minutes, or once archived.
+- [ ] Only its author edits or deletes a message; an edit is refused after 15 minutes or once archived, and a delete then hides the message instead of removing it (decision 8).
 - [ ] A message deleted after archiving never appears again, from either store, in any member's answer (no `text`).
 - [ ] The unread counter is right after posting, reading, a delete, two concurrent posts, and a member's removal.
 - [ ] A message is counted once in the badge: after one direct message `activity` is unchanged and `messages` is 1;
