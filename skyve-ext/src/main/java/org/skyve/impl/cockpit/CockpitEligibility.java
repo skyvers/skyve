@@ -2,13 +2,19 @@ package org.skyve.impl.cockpit;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.function.Function;
 
 import org.skyve.CORE;
 import org.skyve.domain.app.AppConstants;
+import org.skyve.impl.metadata.customer.CustomerImpl;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
+import org.skyve.impl.metadata.repository.customer.CustomerModuleRoleMetaData;
+import org.skyve.impl.metadata.repository.customer.CustomerRoleMetaData;
 import org.skyve.impl.metadata.user.UserImpl;
 import org.skyve.metadata.MetaDataException;
+import org.skyve.metadata.customer.CustomerRole;
 import org.skyve.metadata.repository.ProvidedRepository;
 import org.skyve.metadata.user.DocumentPermissionScope;
 import org.skyve.metadata.user.User;
@@ -21,7 +27,7 @@ import jakarta.annotation.Nullable;
 
 /**
  * Decides who is an eligible recipient of the cockpit's messages, the one check that every call which picks,
- * notifies or mails a person applies (plan decision 65): a user of the customer who is active, holds a cockpit role
+ * notifies or mails a person applies: a user of the customer who is active, holds a cockpit role
  * of their own or through a group ({@link User#canUseCockpit()}) and is not the customer's public user.
  *
  * <p>Make one for each request or job run, for the customer it works in. The customer's public user name is looked
@@ -45,6 +51,9 @@ import jakarta.annotation.Nullable;
  */
 final class CockpitEligibility {
 	private static final Logger LOGGER = SkyveLoggerFactory.getLogger(CockpitEligibility.class);
+
+	/** The name of the parameter that {@link #holdsACockpitRole(String)} takes: {@link #cockpitRoleNames(CustomerImpl)}. */
+	static final String COCKPIT_ROLE_NAMES = "cockpitRoleNames";
 
 	private static final String SELECT_USER_NAME = "select bean." + AppConstants.USER_NAME_ATTRIBUTE_NAME + " from {" +
 													AppConstants.ADMIN_MODULE_NAME + '.' + AppConstants.USER_DOCUMENT_NAME +
@@ -123,6 +132,49 @@ final class CockpitEligibility {
 			return null;
 		}
 		return result;
+	}
+
+	/**
+	 * Returns the role names that give a user the cockpit when they or one of their groups hold one, as
+	 * {@code admin.UserRole} and {@code admin.GroupRole} store them: the customer's cockpit roles
+	 * ({@link CustomerImpl#getCockpitRoles()}, as {@code module.role}), and the names of the customer's own roles that
+	 * include one of them, which are stored by name alone.
+	 *
+	 * <p>Cost: O(r) in the customer's roles and the module roles they include.
+	 *
+	 * @param customer	The customer.
+	 * @return	A new set of role names, empty when the customer has no cockpit roles.
+	 */
+	static @Nonnull Set<String> cockpitRoleNames(@Nonnull CustomerImpl customer) {
+		Set<String> cockpitRoles = customer.getCockpitRoles();
+		Set<String> result = new TreeSet<>(cockpitRoles);
+		for (CustomerRole role : customer.getRoles()) {
+			for (CustomerModuleRoleMetaData moduleRole : ((CustomerRoleMetaData) role).getRoles()) {
+				if (cockpitRoles.contains(moduleRole.getModuleName() + '.' + moduleRole.getName())) {
+					result.add(role.getName());
+					break;
+				}
+			}
+		}
+		return result;
+	}
+
+	/**
+	 * Returns a BizQL condition that a user holds a cockpit role, of their own or through a group, for a query that
+	 * names the user {@code alias} and puts {@link #COCKPIT_ROLE_NAMES} as {@link #cockpitRoleNames(CustomerImpl)}. It
+	 * is the role part of {@link #recipient(String)}, for a query that must leave out who is not eligible, so that the
+	 * people it counts or limits are those who qualify.
+	 *
+	 * @param alias	The alias of {@code admin.User} in the query.
+	 * @return	The condition, in brackets.
+	 */
+	static @Nonnull String holdsACockpitRole(@Nonnull String alias) {
+		String admin = "{" + AppConstants.ADMIN_MODULE_NAME + '.';
+		return "(exists (select r.bizId from " + admin + AppConstants.USER_ROLE_DOCUMENT_NAME + "} as r where r.parent.bizId = " +
+				alias + ".bizId and r." + AppConstants.ROLE_NAME_ATTRIBUTE_NAME + " in (:" + COCKPIT_ROLE_NAMES + "))" +
+				" or exists (select gr.bizId from " + admin + AppConstants.USER_DOCUMENT_NAME + "} as u inner join u." +
+				AppConstants.GROUPS_ATTRIBUTE_NAME + " as g inner join g." + AppConstants.ROLES_ATTRIBUTE_NAME + " as gr where u.bizId = " +
+				alias + ".bizId and gr." + AppConstants.ROLE_NAME_ATTRIBUTE_NAME + " in (:" + COCKPIT_ROLE_NAMES + ")))";
 	}
 
 	/**

@@ -37,6 +37,7 @@ import org.skyve.domain.number.NumberGenerator;
 import org.skyve.impl.archive.support.ArchiveLuceneIndexerSingleton;
 import org.skyve.impl.content.AbstractContentManager;
 import org.skyve.impl.cockpit.CockpitStaticSingleton;
+import org.skyve.impl.cockpit.MessageLimits;
 import org.skyve.impl.dialog.DialogsStaticSingleton;
 import org.skyve.impl.dataaccess.sql.ConnectionCustomiserStaticSingleton;
 import org.skyve.impl.domain.number.NumberGeneratorStaticSingleton;
@@ -608,7 +609,8 @@ public class SkyveContextListener implements ServletContextListener {
 	 *
 	 * <p>The email digest of unread messages takes {@code cockpit.digestIntervalMinutes}, the minutes between two runs
 	 * of a customer's digest (default 15), {@code cockpit.digestDelayMinutes}, the minutes a notification stays unread
-	 * before a digest includes it (default 30), and {@code cockpit.digestIncludesText}, whether the digest shows the
+	 * before a digest includes it (default 30, and at least {@link MessageLimits#EDIT_WINDOW_MINUTES}, so that a digest
+	 * never shows a message that can still be edited or deleted within its window), and {@code cockpit.digestIncludesText}, whether the digest shows the
 	 * messages' text (default true). A missing setting leaves its default.
 	 *
 	 * <p>Side effects: sets {@link UtilImpl#COCKPIT_NOTIFICATION_RETENTION_DAYS},
@@ -618,7 +620,7 @@ public class SkyveContextListener implements ServletContextListener {
 	 * @param properties	the configuration
 	 * @throws IllegalStateException	when either retention is less than 1 day, the unread retention is less than the
 	 * 									read one, the digest interval is less than 1 minute or the digest delay is
-	 * 									negative
+	 * 									less than {@link MessageLimits#EDIT_WINDOW_MINUTES}
 	 */
 	private static void configureCockpitSettings(@Nonnull Map<String, Object> properties) {
 		Map<String, Object> cockpit = getOptionalObject(COCKPIT_KEY, properties);
@@ -645,8 +647,10 @@ public class SkyveContextListener implements ServletContextListener {
 			UtilImpl.COCKPIT_DIGEST_INTERVAL_MINUTES = value;
 		});
 		applyOptionalInt(cockpit, COCKPIT_KEY, "digestDelayMinutes", value -> {
-			if (value < 0) {
-				throw new IllegalStateException(COCKPIT_KEY + ".digestDelayMinutes must be greater than or equal to 0");
+			// a message can change until its edit window closes, so a digest never mails one that can
+			if (value < MessageLimits.EDIT_WINDOW_MINUTES) {
+				throw new IllegalStateException(COCKPIT_KEY + ".digestDelayMinutes must be at least " + MessageLimits.EDIT_WINDOW_MINUTES +
+													", the minutes a message can be edited");
 			}
 			UtilImpl.COCKPIT_DIGEST_DELAY_MINUTES = value;
 		});

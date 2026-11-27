@@ -2,6 +2,7 @@ package org.skyve.impl.cockpit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.argThat;
@@ -51,6 +52,8 @@ import org.skyve.domain.types.Timestamp;
 import org.skyve.impl.mail.CaptureMailService;
 import org.skyve.impl.metadata.customer.CustomerImpl;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
+import org.skyve.impl.metadata.repository.customer.CustomerModuleRoleMetaData;
+import org.skyve.impl.metadata.repository.customer.CustomerRoleMetaData;
 import org.skyve.impl.metadata.user.SuperUser;
 import org.skyve.impl.metadata.user.UserImpl;
 import org.skyve.impl.persistence.AbstractPersistence;
@@ -69,9 +72,12 @@ import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
 import modules.admin.Configuration.ConfigurationExtension;
 import modules.admin.Startup.StartupBizlet;
+import modules.admin.Group.GroupExtension;
 import modules.admin.User.UserExtension;
 import modules.admin.domain.AdminDocument;
 import modules.admin.domain.Contact;
+import modules.admin.domain.Group;
+import modules.admin.domain.GroupRole;
 import modules.admin.domain.UserRole;
 import util.AbstractH2TestTruncate;
 
@@ -264,13 +270,15 @@ class CockpitDigestH2Test extends AbstractH2TestTruncate {
 	}
 
 	/**
-	 * Nobody is mailed who turned the digest off, has no email address, or holds no cockpit role, and their
-	 * notifications are left unmarked; the others are still mailed. The recipients' query leaves out those whose
-	 * column says the digest is off and those with no email address, so they cost no eligibility check; a
-	 * notification that links to no thread is not picked either. The preference the cockpit answers is still obeyed.
+	 * Nobody is mailed who turned the digest off, has no email address, is inactive or holds no cockpit role, and
+	 * their notifications are left unmarked; the others are still mailed, whether their cockpit role is their own,
+	 * through a group or through a customer role. The recipients' query leaves out those whose column says the digest
+	 * is off, those with no email address, the inactive and those with no cockpit role, so they cost no eligibility
+	 * check; a notification that links to no thread is not picked either. The preference the cockpit answers is still
+	 * obeyed.
 	 */
 	@Test
-	void nobodyIsMailedWithTheDigestOffNoEmailAddressOrNoCockpitRole() {
+	void nobodyIsMailedWithTheDigestOffNoEmailAddressInactiveOrNoCockpitRole() throws ReflectiveOperationException {
 		UserImpl off = user("olive", "olive@skyve.test", COCKPIT_ROLE);
 		UserImpl columnOff = user("colin", "colin@skyve.test", COCKPIT_ROLE);
 		sql(CORE.getPersistence(), "update ADM_SecurityUser set cockpit_digest = false where bizId = '" + columnOff.getId() + "'");
@@ -281,35 +289,93 @@ class CockpitDigestH2Test extends AbstractH2TestTruncate {
 		UserImpl noThread = user("nothread", "nothread@skyve.test", COCKPIT_ROLE);
 		commit(notification(noThread, Kind.message, null, null, minutesAgo(40)));
 		UserImpl noRole = user("norole", "norole@skyve.test", OTHER_ROLE);
+		UserImpl inactive = user("inactive", "inactive@skyve.test", COCKPIT_ROLE);
+		sql(CORE.getPersistence(), "update ADM_SecurityUser set inactive = true where bizId = '" + inactive.getId() + "'");
 		UserImpl alice = user("alice", "alice@skyve.test", COCKPIT_ROLE);
-		messages.digestOff.add(off.getId());
-		List<UserImpl> skipped = List.of(off, columnOff, noEmail, noRole);
-		for (UserImpl recipient : skipped) {
-			String thread = messages.thread("direct", "bobby Contact", null, minutesAgo(40), recipient);
-			post(thread, recipient, Kind.message, "bobby Contact", "For " + recipient.getName(), minutesAgo(40));
-		}
-		String thread = messages.thread("direct", "bobby Contact", null, minutesAgo(40), alice);
-		post(thread, alice, Kind.message, "bobby Contact", "For alice", minutesAgo(40));
-		ProvidedRepository original = ProvidedRepositoryFactory.getNullSafe();
-		ProvidedRepository watched = spy(original);
-		ProvidedRepositoryFactory.set(watched);
+		UserImpl grouped = user("grouped", "grouped@skyve.test", OTHER_ROLE);
+		inGroupWith(grouped, COCKPIT_ROLE);
+		CustomerImpl customer = (CustomerImpl) superUser.getCustomer();
+		String customerRoleName = "Messenger" + System.nanoTime();
+		customer.putRole(customerRole(customerRoleName, COCKPIT_ROLE));
 		try {
-			runJob();
+			UserImpl customerRoleHolder = user("messenger", "messenger@skyve.test", customerRoleName);
+			messages.digestOff.add(off.getId());
+			List<UserImpl> skipped = List.of(off, columnOff, noEmail, noRole, inactive);
+			for (UserImpl recipient : skipped) {
+				String thread = messages.thread("direct", "bobby Contact", null, minutesAgo(40), recipient);
+				post(thread, recipient, Kind.message, "bobby Contact", "For " + recipient.getName(), minutesAgo(40));
+			}
+			for (UserImpl recipient : List.of(alice, grouped, customerRoleHolder)) {
+				String thread = messages.thread("direct", "bobby Contact", null, minutesAgo(40), recipient);
+				post(thread, recipient, Kind.message, "bobby Contact", "For " + recipient.getName(), minutesAgo(40));
+			}
+			ProvidedRepository original = ProvidedRepositoryFactory.getNullSafe();
+			ProvidedRepository watched = spy(original);
+			ProvidedRepositoryFactory.set(watched);
+			try {
+				runJob();
+			}
+			finally {
+				ProvidedRepositoryFactory.set(original);
+			}
+
+			assertEquals(Set.of("alice@skyve.test", "grouped@skyve.test", "messenger@skyve.test"), new HashSet<>(sentTo(capture.getSent())));
+			for (UserImpl recipient : skipped) {
+				assertEquals(1L, undigested(recipient), recipient.getName());
+			}
+			assertEquals(1L, undigested(noThread));
+			// by name: the user given to populatePermissions has no id until it is populated
+			Set<String> leftOutInTheQuery = Set.of(columnOff.getName(),
+													noEmail.getName(),
+													noThread.getName(),
+													noRole.getName(),
+													inactive.getName());
+			verify(watched, never()).populatePermissions(argThat(user -> leftOutInTheQuery.contains(user.getName())));
+			assertTrue(messages.calls.contains("preferences " + off.getId()), "the cockpit's answer is the authority");
 		}
 		finally {
-			ProvidedRepositoryFactory.set(original);
+			removeCustomerRole(customer, customerRoleName);
 		}
+	}
 
-		assertEquals(1, capture.getSent().size());
-		assertEquals(Set.of("alice@skyve.test"), capture.getLastSent().getRecipientEmailAddresses());
-		for (UserImpl recipient : skipped) {
-			assertEquals(1L, undigested(recipient), recipient.getName());
-		}
-		assertEquals(1L, undigested(noThread));
-		// by name: the user given to populatePermissions has no id until it is populated
-		Set<String> leftOutInTheQuery = Set.of(columnOff.getName(), noEmail.getName(), noThread.getName());
-		verify(watched, never()).populatePermissions(argThat(user -> leftOutInTheQuery.contains(user.getName())));
-		assertTrue(messages.calls.contains("preferences " + off.getId()), "the cockpit's answer is the authority");
+	/**
+	 * Gives a user's security user a new group with one role, committed.
+	 */
+	private static void inGroupWith(UserImpl user, String roleName) {
+		GroupExtension group = Group.newInstance();
+		group.setName("Group of " + user.getName());
+		GroupRole role = GroupRole.newInstance();
+		role.setRoleName(roleName);
+		group.addRolesElement(role);
+		group = commit(group);
+		UserExtension security = Objects.requireNonNull(CORE.getPersistence().retrieve(AdminDocument.USER, user.getId()));
+		security.addGroupsElement(group);
+		commit(security);
+	}
+
+	/**
+	 * Makes a customer role that includes one module role.
+	 */
+	static CustomerRoleMetaData customerRole(String name, String moduleDotRoleName) {
+		CustomerRoleMetaData result = new CustomerRoleMetaData();
+		result.setName(name);
+		result.setDescription(name);
+		CustomerModuleRoleMetaData moduleRole = new CustomerModuleRoleMetaData();
+		int dot = moduleDotRoleName.indexOf('.');
+		moduleRole.setModuleName(moduleDotRoleName.substring(0, dot));
+		moduleRole.setName(moduleDotRoleName.substring(dot + 1));
+		result.getRoles().add(moduleRole);
+		return result;
+	}
+
+	/**
+	 * Takes a customer role this test added out of the customer's metadata again, which has no way to remove one.
+	 */
+	@SuppressWarnings("unchecked")
+	static void removeCustomerRole(CustomerImpl customer, String name) throws ReflectiveOperationException {
+		Field roles = CustomerImpl.class.getDeclaredField("roles");
+		roles.setAccessible(true);
+		((Map<String, CustomerRoleMetaData>) roles.get(customer)).remove(name);
 	}
 
 	/**
@@ -488,11 +554,11 @@ class CockpitDigestH2Test extends AbstractH2TestTruncate {
 	}
 
 	/**
-	 * A thread the recipient can no longer reach is left out with its notifications, which are not marked; when that
-	 * leaves nothing, nothing is sent.
+	 * A thread the recipient can no longer reach is left out, and its notifications are marked unmailed, so that they
+	 * stop coming back; when that leaves nothing, nothing is sent, and the next run does not look at them again.
 	 */
 	@Test
-	void aThreadTheRecipientCanNoLongerReachIsLeftOutAndNotMarked() {
+	void aThreadTheRecipientCanNoLongerReachIsLeftOutAndItsNotificationsStopComingBack() {
 		UserImpl alice = user("alice", "alice@skyve.test", COCKPIT_ROLE);
 		UserImpl bob = user("bobby", "bob@skyve.test", COCKPIT_ROLE);
 		String reachable = messages.thread("channel", "Still a member", null, minutesAgo(40), alice);
@@ -509,11 +575,93 @@ class CockpitDigestH2Test extends AbstractH2TestTruncate {
 		assertTrue(body.contains("Visible"), body);
 		assertFalse(body.contains("Left it"), body);
 		assertFalse(body.contains("Hidden"), body);
-		Notification unmarked = Objects.requireNonNull(CORE.getPersistence().retrieve(AppConstants.ADMIN_MODULE_NAME,
-																						AppConstants.NOTIFICATION_DOCUMENT_NAME,
-																						hidden.getBizId()));
-		assertNull(unmarked.getDigestedTime());
-		assertEquals(1L, undigested(bob));
+		Notification marked = Objects.requireNonNull(CORE.getPersistence().retrieve(AppConstants.ADMIN_MODULE_NAME,
+																					AppConstants.NOTIFICATION_DOCUMENT_NAME,
+																					hidden.getBizId()));
+		assertNotNull(marked.getDigestedTime());
+		assertEquals(0L, undigested(alice));
+		assertEquals(0L, undigested(bob));
+
+		messages.calls.clear();
+		forgetDigestRuns();
+		runJob();
+
+		assertEquals(1, capture.getSent().size());
+		assertEquals(List.of(), messages.calls, "nothing is due, so nobody is looked at again");
+	}
+
+	/**
+	 * A thread the recipient has muted is never mailed about, not even the messages that notified them before the mute;
+	 * its notifications are marked unmailed, and the other threads are mailed. What is marked unmailed is committed
+	 * before the send, so no transaction is open while the mail server answers.
+	 */
+	@Test
+	void aMutedThreadIsNeverMailedNotEvenWhatNotifiedBeforeTheMute() {
+		UserImpl alice = user("alice", "alice@skyve.test", COCKPIT_ROLE);
+		String quiet = messages.thread("channel", "Muted later", null, minutesAgo(40), alice);
+		String loud = messages.thread("channel", "Still loud", null, minutesAgo(41), alice);
+		Notification beforeTheMute = post(quiet, alice, Kind.mention, "carol Contact", "Before the mute", minutesAgo(40));
+		post(loud, alice, Kind.mention, "carol Contact", "Still mailed", minutesAgo(41));
+		messages.muted.add(quiet + ' ' + alice.getId());
+		List<Boolean> markedBeforeTheSend = new ArrayList<>();
+		CaptureMailService watching = new CaptureMailService() {
+			@Override
+			public void sendMail(@Nonnull Mail mail) {
+				// another connection sees only what is committed
+				try (java.sql.Connection other = java.sql.DriverManager.getConnection("jdbc:h2:mem:test", "user", "password");
+						java.sql.PreparedStatement statement = other.prepareStatement("select digestedTime from ADM_Notification where bizId = ?")) {
+					statement.setString(1, beforeTheMute.getBizId());
+					try (java.sql.ResultSet rs = statement.executeQuery()) {
+						markedBeforeTheSend.add(Boolean.valueOf(rs.next() && (rs.getTimestamp(1) != null)));
+					}
+				}
+				catch (java.sql.SQLException e) {
+					throw new IllegalStateException(e);
+				}
+				super.sendMail(mail);
+			}
+		};
+		capture.uninstall();
+		watching.install();
+		try {
+			runJob();
+		}
+		finally {
+			watching.uninstall();
+			capture.install();
+		}
+
+		assertEquals(1, watching.getSent().size());
+		String body = Objects.requireNonNull(watching.getLastSent().getBody());
+		assertTrue(body.contains("Still mailed"), body);
+		assertFalse(body.contains("Muted later"), body);
+		assertFalse(body.contains("Before the mute"), body);
+		assertEquals(List.of(Boolean.TRUE), markedBeforeTheSend);
+		assertEquals(0L, undigested(alice));
+	}
+
+	/**
+	 * A recipient's transaction left rollback-only while their digest was written (a failure that something caught)
+	 * sends nothing: the commit before the send refuses it, and the notifications wait for the next run.
+	 */
+	@Test
+	void aDigestWhoseTransactionWasLeftRollbackOnlyIsNotSent() {
+		UserImpl alice = user("alice", "alice@skyve.test", COCKPIT_ROLE);
+		String direct = messages.thread("direct", "bobby Contact", null, minutesAgo(40), alice);
+		post(direct, alice, Kind.message, "bobby Contact", "Hello", minutesAgo(40));
+		messages.rollbackOnly.add(direct);
+
+		runJob();
+
+		assertTrue(capture.getSent().isEmpty());
+		assertEquals(1L, undigested(alice));
+
+		messages.rollbackOnly.clear();
+		forgetDigestRuns();
+		runJob();
+
+		assertEquals(1, capture.getSent().size());
+		assertEquals(0L, undigested(alice));
 	}
 
 	/**
@@ -1039,9 +1187,10 @@ class CockpitDigestH2Test extends AbstractH2TestTruncate {
 	}
 
 	/**
-	 * Puts a security user and their contact in a customer, committed.
+	 * Puts a security user, their roles and their contact in a customer, committed.
 	 */
 	private static void putInCustomer(Persistence p, String userId, String customerName) {
+		sql(p, "update ADM_SecurityUserRole set bizCustomer = '" + customerName + "' where parent_id = '" + userId + "'");
 		sql(p, "update ADM_Contact set bizCustomer = '" + customerName + "' where bizId = (select contact_id from ADM_SecurityUser where bizId = '" +
 				userId + "')");
 		sql(p, "update ADM_SecurityUser set bizCustomer = '" + customerName + "' where bizId = '" + userId + "'");
@@ -1169,6 +1318,10 @@ class CockpitDigestH2Test extends AbstractH2TestTruncate {
 		private final Set<String> failing = new HashSet<>();
 		/** The users whose preferences cannot be read. */
 		private final Set<String> preferencesFailing = new HashSet<>();
+		/** The threads muted by a user, as {@code threadId userId}. */
+		private final Set<String> muted = new HashSet<>();
+		/** The threads whose read leaves the transaction rollback-only and answers, as a caught failure would. */
+		private final Set<String> rollbackOnly = new HashSet<>();
 		private final List<String> calls = new ArrayList<>();
 		private final List<User> users = new ArrayList<>();
 		/** The thread persistence's user during each call, seen from inside an elevation, as the real service elevates. */
@@ -1249,11 +1402,16 @@ class CockpitDigestH2Test extends AbstractH2TestTruncate {
 			if (failing.contains(threadId)) {
 				throw new IllegalStateException("test: the thread cannot be read");
 			}
+			if (rollbackOnly.contains(threadId)) {
+				CORE.getPersistence().setRollbackOnly();
+			}
 			Set<String> threadReaders = readers.get(threadId);
 			if ((threadReaders == null) || (! threadReaders.contains(user.getId()))) {
 				return CockpitResult.refused(404, "That conversation was not found.");
 			}
-			return CockpitResult.answered(threads.get(threadId));
+			Map<String, Object> result = new LinkedHashMap<>(threads.get(threadId));
+			result.put("muted", Boolean.valueOf(muted.contains(threadId + ' ' + user.getId())));
+			return CockpitResult.answered(result);
 		}
 
 		@Override

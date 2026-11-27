@@ -861,13 +861,13 @@ class SkyveContextListenerTest {
 		try {
 			Map<String, Object> properties = new HashMap<>();
 			properties.put("cockpit", Map.of("digestIntervalMinutes", Integer.valueOf(1),
-												"digestDelayMinutes", Integer.valueOf(0),
+												"digestDelayMinutes", Integer.valueOf(15),
 												"digestIncludesText", Boolean.FALSE));
 
 			invokePrivateStatic("configureCockpitSettings", new Class<?>[] {Map.class}, properties);
 
 			assertEquals(1, UtilImpl.COCKPIT_DIGEST_INTERVAL_MINUTES);
-			assertEquals(0, UtilImpl.COCKPIT_DIGEST_DELAY_MINUTES);
+			assertEquals(15, UtilImpl.COCKPIT_DIGEST_DELAY_MINUTES);
 			assertFalse(UtilImpl.COCKPIT_DIGEST_INCLUDES_TEXT);
 		}
 		finally {
@@ -927,17 +927,18 @@ class SkyveContextListenerTest {
 
 	@Test
 	@SuppressWarnings("static-method")
-	void testConfigureCockpitSettingsRejectsANegativeDigestDelay() {
+	void testConfigureCockpitSettingsRejectsADigestDelayShorterThanTheEditWindow() {
 		int originalDelay = UtilImpl.COCKPIT_DIGEST_DELAY_MINUTES;
 		try {
 			Map<String, Object> properties = new HashMap<>();
-			properties.put("cockpit", Map.of("digestDelayMinutes", Integer.valueOf(-1)));
+			// 14 minutes: a message posted then could still be edited or deleted after the digest mailed it
+			properties.put("cockpit", Map.of("digestDelayMinutes", Integer.valueOf(14)));
 
 			InvocationTargetException thrown = assertThrows(InvocationTargetException.class,
 					() -> invokePrivateStatic("configureCockpitSettings", new Class<?>[] {Map.class}, properties));
 
 			assertThat(thrown.getCause(), instanceOf(IllegalStateException.class));
-			assertEquals("cockpit.digestDelayMinutes must be greater than or equal to 0", thrown.getCause().getMessage());
+			assertEquals("cockpit.digestDelayMinutes must be at least 15, the minutes a message can be edited", thrown.getCause().getMessage());
 			assertEquals(originalDelay, UtilImpl.COCKPIT_DIGEST_DELAY_MINUTES);
 		}
 		finally {
