@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-	The administrators' read-only list of the customer's cockpit channels and their members (plan decisions 29 and 47).
+	The administrators' read-only list of the customer's cockpit channels and their members.
 	It shows no message, adds no member and has no Save.
 -->
 <view name="edit" title="admin.messageView.channels.title"

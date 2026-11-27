@@ -390,7 +390,7 @@
 		<role name="MessageAuditor">
 			<documentation>
 				Searches and reads the customer's cockpit messages, direct messages included, over the database and the archive,
-				to answer a complaint or a dispute (plan decision 29). Every search and every thread opened is logged in
+				to answer a complaint or a dispute. Every search and every thread opened is logged in
 				MessageAuditLog before any message is returned. Read only: no privilege creates, changes or deletes a message.
 				Skyve gives this role to no other role or group, so a customer grants it on purpose.
 			</documentation>
@@ -934,7 +934,7 @@
 				<column binding="action" />
 				<column binding="resultCount" />
 				<column binding="threadId" />
-				<column binding="criteria" />
+				<column binding="criteria" sanitise="none" />
 			</columns>
 		</query>
 		<query name="qCommunications" documentName="Communication">

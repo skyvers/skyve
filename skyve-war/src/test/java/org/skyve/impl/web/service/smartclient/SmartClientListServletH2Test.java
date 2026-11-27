@@ -39,6 +39,7 @@ import org.skyve.impl.cache.StateUtil;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.util.UtilImpl;
+import org.skyve.util.OWASP;
 import org.skyve.impl.util.json.JSONReader;
 import org.skyve.impl.web.AbstractWebContext;
 import org.skyve.impl.web.RequestUxUiSelection;
@@ -47,6 +48,8 @@ import org.skyve.impl.snapshot.SmartClientFilterOperator;
 import org.skyve.metadata.SortDirection;
 import org.skyve.metadata.router.UxUi;
 import org.skyve.metadata.user.User;
+import org.skyve.metadata.module.query.MetaDataQueryProjectedColumn;
+import org.skyve.metadata.view.TextOutput.Sanitisation;
 import org.skyve.metadata.view.model.list.Filter;
 import org.skyve.metadata.view.model.list.ListModel;
 import org.skyve.persistence.AutoClosingIterable;
@@ -67,6 +70,7 @@ import jakarta.servlet.http.HttpSession;
 import modules.admin.domain.AdminDocument;
 import modules.admin.domain.CommunicationTemplate;
 import modules.admin.domain.Contact;
+import modules.admin.domain.MessageAuditLog;
 import modules.admin.domain.Snapshot;
 import modules.test.AbstractSkyveTest;
 import modules.test.domain.AllAttributesPersistent;
@@ -482,6 +486,63 @@ class SmartClientListServletH2Test extends AbstractSkyveTest {
 		assertEquals("<p>{body}</p><p>&amp;lt;img src&#61;x onerror&#61;alert(1)&amp;gt;</p>",
 						row.path(CommunicationTemplate.templatePropertyName).asText());
 		assertEquals(name, row.path(CommunicationTemplate.namePropertyName).asText());
+	}
+
+	/**
+	 * The message audit log's criteria hold what an auditor searched for, which can look like markup. Its column is not
+	 * sanitised and is escaped, so the list sends SmartClient the text exactly as searched for, which its grid field
+	 * escapes ({@code escapeHTML}), and PrimeFaces the text escaped: inert in both, and nothing lost.
+	 */
+	@Test
+	void anAuditLogsCriteriaAreSentExactlyAsSearchedForInAnEscapedColumn() throws Exception {
+		String criteria = "{\"containing\":\"<img src=x onerror=alert(1)> & <b>\"}";
+		MessageAuditLog log = new DataBuilder().fixture(FixtureType.crud).build(AdminDocument.MESSAGE_AUDIT_LOG);
+		log.setCriteria(criteria);
+		log = p.save(log);
+		org.skyve.metadata.module.query.MetaDataQueryDefinition query = java.util.Objects.requireNonNull(
+				c.getModule(AdminDocument.MESSAGE_AUDIT_LOG.moduleName()).getMetaDataQuery("qMessageAuditLogs"));
+		MetaDataQueryProjectedColumn column = null;
+		for (org.skyve.metadata.module.query.MetaDataQueryColumn candidate : query.getColumns()) {
+			if (MessageAuditLog.criteriaPropertyName.equals(candidate.getBinding())) {
+				column = (MetaDataQueryProjectedColumn) candidate;
+			}
+		}
+		assertNotNull(column);
+		assertTrue(column.isEscape(), "escaped");
+		assertEquals(Sanitisation.none, column.getSanitise(), "not sanitised");
+
+		boolean accessControl = UtilImpl.ACCESS_CONTROL;
+		UtilImpl.ACCESS_CONTROL = false; // the log's access is tested in MessageAuditPrivilegesH2Test
+		CapturedResponse response;
+		try {
+			response = service(newRequest(u)
+					.param("_operationType", Operation.fetch.toString())
+					.param("_dataSource", "admin_qMessageAuditLogs")).doGet();
+		}
+		finally {
+			UtilImpl.ACCESS_CONTROL = accessControl;
+		}
+		String body = response.body();
+		assertSuccessfulFetch(body);
+		JsonNode row = null;
+		for (JsonNode candidate : new ObjectMapper().readTree(body).path("response").path("data")) {
+			if (log.getBizId().equals(candidate.path(Bean.DOCUMENT_ID).asText())) {
+				row = candidate;
+			}
+		}
+		assertNotNull(row, body);
+		assertEquals(criteria, row.path(MessageAuditLog.criteriaPropertyName).asText(), "SmartClient: exactly as searched for");
+
+		// the servlet's request ended with the persistence's user
+		AbstractPersistence.get().setUser(u);
+		ListModel<Bean> model = EXT.newListModel(query);
+		model.setStartRow(0);
+		model.setEndRow(Integer.MAX_VALUE);
+		java.util.Objects.requireNonNull(model.getFilter()).addEquals(Bean.DOCUMENT_ID, log.getBizId());
+		List<Bean> primeFaces = java.util.Objects.requireNonNull(model.fetch().getRows());
+		OWASP.sanitiseAndEscapeListModelRows(primeFaces, model.getColumns(), true);
+		assertEquals(OWASP.escapeHtml(criteria), org.skyve.util.Binder.get(primeFaces.get(0), MessageAuditLog.criteriaPropertyName),
+						"PrimeFaces: escaped, so no tag is live");
 	}
 
 	private static void assertUnexpectedFetchError(String body) {
