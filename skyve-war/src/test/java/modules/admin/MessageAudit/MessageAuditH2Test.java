@@ -16,7 +16,6 @@ import java.util.function.Supplier;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.skyve.CORE;
 import org.skyve.EXT;
@@ -60,7 +59,8 @@ import util.AbstractH2TestTruncate;
  * Message auditing end to end over H2, through the real messaging service and its merged read: an auditor searches by
  * author, member, thread, date range and text, over the database and the archive (written and indexed by the real
  * archive jobs), and opens a thread across both stores, with a deleted message shown with its text and who deleted it;
- * every read writes one {@code MessageAuditLog} row; another customer's thread gives nothing; and a security
+ * every read writes one {@code MessageAuditLog} row; another customer's thread gives nothing, from the database or the
+ * archive; and a security
  * administrator reaches no message through the auditor's grid.
  */
 @SuppressWarnings({"java:S5960", "static-method"}) // assertions are test-only; tests are instance methods
@@ -174,15 +174,10 @@ class MessageAuditH2Test extends AbstractH2TestTruncate {
 	}
 
 	/**
-	 * Another customer's archived message of a thread id is never read by an auditor.
-	 *
-	 * <p>Disabled until the archive's customer fix lands (a separate stream): {@code IndexArchivesJob} indexes every
-	 * line under the archive schedule's customer, so the other customer's line is indexed as this customer's and the
-	 * merged read returns it. S10's {@code MessageArchiveH2Test.anotherCustomersArchivedMessageIsNeverRead} is disabled
-	 * for the same reason.
+	 * Another customer's archived message of a thread id shares the archive file and the index, and no auditor's read
+	 * gives it.
 	 */
 	@Test
-	@Disabled("IndexArchivesJob indexes every line under the archive schedule's customer; see the Javadoc")
 	void anotherCustomersArchivedMessageIsNeverReadByAnAuditor() throws Exception {
 		String threadId = id();
 		String theirs = runAs(OTHER_CUSTOMER, () -> message(threadId, ALICE, "Their invoice", minutesAgo(40)).getBizId());
