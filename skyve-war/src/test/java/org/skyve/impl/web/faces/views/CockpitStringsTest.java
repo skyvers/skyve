@@ -48,7 +48,8 @@ class CockpitStringsTest {
 	private static final Pattern MOUNTED_KEY = Pattern.compile("'(cockpit\\.[^']+)':");
 	/** The sources whose {"error"} messages the panel shows as they are. */
 	private static final List<Path> SERVER_SOURCES = List.of(Path.of("../skyve-web/src/main/java/org/skyve/impl/web/service/CockpitServlet.java"),
-																Path.of("../skyve-ext/src/main/java/org/skyve/impl/cockpit/DefaultCockpit.java"));
+																Path.of("../skyve-ext/src/main/java/org/skyve/impl/cockpit/DefaultCockpit.java"),
+																Path.of("../skyve-ext/src/main/java/org/skyve/impl/cockpit/DefaultCockpitMessages.java"));
 	private static final Pattern SERVLET_KEY = Pattern.compile("\"(cockpit\\.server\\.[A-Za-z]+)\"");
 
 	private abstract static class FacesContextBridge extends FacesContext {
@@ -101,8 +102,8 @@ class CockpitStringsTest {
 	}
 
 	/**
-	 * The server's {"error"} messages, which the panel shows as they are (CockpitServlet's and DefaultCockpit's
-	 * validation messages): every key they name is in the English bundle and in every bundle that has the panel's
+	 * The server's {"error"} messages, which the panel shows as they are (CockpitServlet's, DefaultCockpit's
+	 * validation messages and the messaging service's refusals): every key they name is in the English bundle and in every bundle that has the panel's
 	 * keys, keeping the English text's placeholders.
 	 */
 	@Test

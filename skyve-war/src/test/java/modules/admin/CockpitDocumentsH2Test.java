@@ -31,11 +31,15 @@ import util.AbstractH2Test;
 /**
  * Pins the metadata of the cockpit's admin documents: no role in any module gets privileges on them (users reach
  * them only through the cockpit's servlet), and their fields keep the required flags, lengths, indexes and
- * sensitivities that the cockpit's queries and backup redaction rely on.
+ * sensitivities that the cockpit's queries and backup redaction rely on. The documents are the notifications and
+ * reminders, the four message documents (the audit log, which message auditors read, is not one of them) and the
+ * user's embedded cockpit preferences.
  */
 @SuppressWarnings("static-method")
 class CockpitDocumentsH2Test extends AbstractH2Test {
-	private static final List<String> DOCUMENTS = List.of(AppConstants.NOTIFICATION_DOCUMENT_NAME, AppConstants.REMINDER_DOCUMENT_NAME);
+	private static final List<String> DOCUMENTS = List.of(AppConstants.NOTIFICATION_DOCUMENT_NAME, AppConstants.REMINDER_DOCUMENT_NAME,
+															AppConstants.MESSAGE_THREAD_DOCUMENT_NAME, AppConstants.MESSAGE_THREAD_MEMBER_DOCUMENT_NAME,
+															AppConstants.MESSAGE_DOCUMENT_NAME, AppConstants.MESSAGE_DELETION_DOCUMENT_NAME);
 
 	@Test
 	void noRoleInAnyModuleHasPrivilegesOnTheCockpitDocuments() {
@@ -97,6 +101,88 @@ class CockpitDocumentsH2Test extends AbstractH2Test {
 		expected.put("aboutBizKey", "optional 1024 null personal");
 		expected.put("firedTime", "optional timestamp database none");
 		assertEquals(expected, shape(reminder));
+	}
+
+	@Test
+	void messageThreadFieldsHaveTheirRequiredFlagsLengthsIndexesAndSensitivity() {
+		Document thread = document(AppConstants.MESSAGE_THREAD_DOCUMENT_NAME);
+		assertEquals("ADM_MessageThread", Objects.requireNonNull(thread.getPersistent()).getPersistentIdentifier());
+		assertFalse(thread.isAudited());
+
+		Map<String, String> expected = new TreeMap<>();
+		expected.put("kind", "required enumeration null none");
+		expected.put("title", "optional 100 null none");
+		expected.put("ownerUserId", "optional id null none");
+		expected.put("directKey", "optional 73 database none");
+		expected.put("aboutModuleName", "optional 128 null none");
+		expected.put("aboutDocumentName", "optional 128 null none");
+		expected.put("aboutBizId", "optional id database none");
+		expected.put("aboutBizKey", "optional 1024 null personal");
+		expected.put("aboutDeleted", "optional bool null none");
+		expected.put("createdTime", "required timestamp null none");
+		expected.put("lastMessageTime", "required timestamp database none");
+		assertEquals(expected, shape(thread));
+	}
+
+	@Test
+	void messageThreadMemberFieldsHaveTheirRequiredFlagsLengthsIndexesAndSensitivity() {
+		Document member = document(AppConstants.MESSAGE_THREAD_MEMBER_DOCUMENT_NAME);
+		assertEquals("ADM_MessageThreadMember", Objects.requireNonNull(member.getPersistent()).getPersistentIdentifier());
+		assertFalse(member.isAudited());
+
+		Map<String, String> expected = new TreeMap<>();
+		expected.put("threadId", "required id null none");
+		expected.put("userId", "required id database none");
+		expected.put("lastReadTime", "optional timestamp null none");
+		expected.put("unreadCount", "required integer null none");
+		expected.put("muted", "optional bool null none");
+		expected.put("notifyAll", "optional bool null none");
+		assertEquals(expected, shape(member));
+	}
+
+	@Test
+	void messageFieldsHaveTheirRequiredFlagsLengthsIndexesAndSensitivity() {
+		Document message = document(AppConstants.MESSAGE_DOCUMENT_NAME);
+		assertEquals("ADM_Message", Objects.requireNonNull(message.getPersistent()).getPersistentIdentifier());
+		assertFalse(message.isAudited());
+		assertEquals(Sensitivity.personal, message.getBizKeySensitity());
+
+		Map<String, String> expected = new TreeMap<>();
+		expected.put("threadId", "required id database none");
+		expected.put("authorUserId", "required id database none");
+		expected.put("authorName", "optional 200 null personal");
+		expected.put("text", "required memo none personal");
+		expected.put("mentionedUserIds", "optional 800 null none");
+		expected.put("aboutModuleName", "optional 128 null none");
+		expected.put("aboutDocumentName", "optional 128 null none");
+		expected.put("aboutBizId", "optional id null none");
+		expected.put("aboutBizKey", "optional 1024 null personal");
+		expected.put("createdTime", "required timestamp null none");
+		expected.put("editedTime", "optional timestamp null none");
+		expected.put("archiveTimestamp", "optional timestamp null none");
+		expected.put("archiveFilename", "optional 500 null none");
+		assertEquals(expected, shape(message));
+	}
+
+	@Test
+	void messageDeletionFieldsHaveTheirRequiredFlagsLengthsIndexesAndSensitivity() {
+		Document deletion = document(AppConstants.MESSAGE_DELETION_DOCUMENT_NAME);
+		assertEquals("ADM_MessageDeletion", Objects.requireNonNull(deletion.getPersistent()).getPersistentIdentifier());
+		assertFalse(deletion.isAudited());
+		assertEquals(Sensitivity.personal, deletion.getBizKeySensitity());
+
+		Map<String, String> expected = new TreeMap<>();
+		expected.put("messageId", "required id database none");
+		expected.put("threadId", "required id null none");
+		expected.put("deletedByUserId", "required id null none");
+		expected.put("deletedByName", "optional 200 null personal");
+		expected.put("deletedTime", "required timestamp null none");
+		assertEquals(expected, shape(deletion));
+	}
+
+	@Test
+	void cockpitPreferencesHoldTheDigestAlone() {
+		assertEquals(Map.of("digest", "optional bool null none"), shape(document("CockpitPreferences")));
 	}
 
 	/**

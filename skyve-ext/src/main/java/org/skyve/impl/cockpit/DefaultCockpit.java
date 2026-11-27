@@ -98,13 +98,18 @@ public class DefaultCockpit implements InternalCockpit {
 	private static final String OWNER_IS_USER = " where bean.ownerUserId = :" + USER_ID + " and bean.bizCustomer = :" + CUSTOMER;
 	private static final String AND_ID = " and bean.bizId = :" + BIZ_ID;
 
-	private static final String COUNT_UNREAD = SELECT_COUNT + NOTIFICATIONS + RECIPIENT_IS_USER + " and bean.readTime is null";
+	private static final String MESSAGE_KIND = "message";
+	private static final String MENTION_KIND = "mention";
+	// message and mention notifications are counted, and marked read, with their thread (plan_c2 Open questions 10, (a))
+	private static final String NOT_A_MESSAGE = " and bean.kind <> :" + MESSAGE_KIND + " and bean.kind <> :" + MENTION_KIND;
+	private static final String COUNT_UNREAD = SELECT_COUNT + NOTIFICATIONS + RECIPIENT_IS_USER + " and bean.readTime is null" + NOT_A_MESSAGE;
 	private static final String SELECT_NOTIFICATIONS = SELECT + NOTIFICATIONS + RECIPIENT_IS_USER;
 	// after the last one shown in the order NEWEST_FIRST gives
 	private static final String AND_AFTER_IN_NEWEST_FIRST = " and (bean.createdTime < :" + BEFORE +
 																" or (bean.createdTime = :" + BEFORE + " and bean.bizId < :" + BEFORE_ID + "))";
 	private static final String NEWEST_FIRST = " order by bean.createdTime desc, bean.bizId desc";
-	private static final String MARK_ALL_READ = "update " + NOTIFICATIONS + " set bean.readTime = :" + NOW + RECIPIENT_IS_USER + " and bean.readTime is null";
+	private static final String MARK_ALL_READ = "update " + NOTIFICATIONS + " set bean.readTime = :" + NOW + RECIPIENT_IS_USER + " and bean.readTime is null" +
+													NOT_A_MESSAGE;
 	private static final String SELECT_REMINDERS = SELECT + REMINDERS + OWNER_IS_USER;
 	private static final String UNFIRED_DUE_FIRST = " and bean.firedTime is null order by bean.dueTime, bean.bizId";
 	// what counts towards the cap (plan decision 64): a user's other unfired reminders, and the reminder
@@ -157,10 +162,13 @@ public class DefaultCockpit implements InternalCockpit {
 
 	/**
 	 * {@inheritDoc}
+	 *
+	 * <p>The {@link Kind#message} and {@link Kind#mention} notifications are left out: each such message is counted
+	 * once, in its thread's unread counter, the Messages tab's part of the badge (plan_c2 Open questions 10, option (a)).
 	 */
 	@Override
 	public long countUnreadNotifications(@Nonnull User user) {
-		Number result = elevated(p -> forUser(p.newBizQL(COUNT_UNREAD), user).scalarResult(Number.class));
+		Number result = elevated(p -> notMessages(forUser(p.newBizQL(COUNT_UNREAD), user)).scalarResult(Number.class));
 		return (result == null) ? 0L : result.longValue();
 	}
 
@@ -206,10 +214,13 @@ public class DefaultCockpit implements InternalCockpit {
 
 	/**
 	 * {@inheritDoc}
+	 *
+	 * <p>The {@link Kind#message} and {@link Kind#mention} notifications are left as they are: reading their thread
+	 * marks them read (plan_c2 Open questions 10, option (a)).
 	 */
 	@Override
 	public int markAllNotificationsRead(@Nonnull User user) {
-		return elevated(p -> Integer.valueOf(forUser(p.newBizQL(MARK_ALL_READ), user).putParameter(NOW, new Timestamp()).execute())).intValue();
+		return elevated(p -> Integer.valueOf(notMessages(forUser(p.newBizQL(MARK_ALL_READ), user)).putParameter(NOW, new Timestamp()).execute())).intValue();
 	}
 
 	/**
@@ -522,6 +533,16 @@ public class DefaultCockpit implements InternalCockpit {
 	}
 
 	/**
+	 * Binds the {@code :message} and {@code :mention} parameters of the condition that leaves out message notifications.
+	 *
+	 * @param query	The query.
+	 * @return	The query.
+	 */
+	private static @Nonnull BizQL notMessages(@Nonnull BizQL query) {
+		return query.putParameter(MESSAGE_KIND, Kind.message).putParameter(MENTION_KIND, Kind.mention);
+	}
+
+	/**
 	 * Finds one of a user's notifications.
 	 *
 	 * @param p	The persistence, with elevated scopes.
@@ -559,13 +580,15 @@ public class DefaultCockpit implements InternalCockpit {
 	}
 
 	/**
-	 * Shortens a notification's text fields to the lengths its document declares and saves it.
+	 * Shortens a notification's text fields to the lengths its document declares and saves it, on the persistence
+	 * given and in its transaction: {@link NotificationBuilder#send()}'s own, or the servlet's for a message's
+	 * notifications ({@link DefaultCockpitMessages}). Whether the recipient may be given it is the caller's check.
 	 *
 	 * @param p	The persistence.
 	 * @param notification	The notification.
 	 * @return	The saved notification.
 	 */
-	private static @Nonnull Notification shortenAndSave(@Nonnull Persistence p, @Nonnull Notification notification) {
+	static @Nonnull Notification shortenAndSave(@Nonnull Persistence p, @Nonnull Notification notification) {
 		Document document = document(p, notification);
 		notification.setTitle(shorten(notification.getTitle(), length(document, TITLE)));
 		notification.setText(shorten(notification.getText(), length(document, TEXT)));

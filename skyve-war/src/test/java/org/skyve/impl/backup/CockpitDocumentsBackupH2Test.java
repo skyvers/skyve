@@ -12,8 +12,9 @@ import org.skyve.metadata.model.Attribute.Sensitivity;
 import util.AbstractH2Test;
 
 /**
- * Checks that the personal sensitivity of the cockpit's admin documents, their bizKey copies included, reaches the
- * backup {@link Table} that {@code BackupJob} redacts from, and that their ids stay unmarked.
+ * Checks that the personal sensitivity of the cockpit's admin documents (notifications, reminders and the message
+ * documents), their bizKey copies included, reaches the backup {@link Table} that {@code BackupJob} redacts from, and
+ * that their ids stay unmarked.
  */
 @SuppressWarnings("static-method")
 class CockpitDocumentsBackupH2Test extends AbstractH2Test {
@@ -38,6 +39,40 @@ class CockpitDocumentsBackupH2Test extends AbstractH2Test {
 		assertEquals(Sensitivity.personal, table.fields.get("aboutBizKey").getSensitivity());
 		assertEquals(Sensitivity.none, table.fields.get("ownerUserId").getSensitivity());
 		assertEquals(Sensitivity.none, table.fields.get("aboutBizId").getSensitivity());
+	}
+
+	@Test
+	void messageBackupFieldsCarryTheirSensitivity() {
+		Table table = table(AppConstants.MESSAGE_DOCUMENT_NAME);
+
+		assertEquals(Sensitivity.personal, table.fields.get(Bean.BIZ_KEY).getSensitivity());
+		assertEquals(Sensitivity.personal, table.fields.get("text").getSensitivity());
+		assertEquals(Sensitivity.personal, table.fields.get("authorName").getSensitivity());
+		assertEquals(Sensitivity.personal, table.fields.get("aboutBizKey").getSensitivity());
+		assertEquals(Sensitivity.none, table.fields.get("threadId").getSensitivity());
+		assertEquals(Sensitivity.none, table.fields.get("authorUserId").getSensitivity());
+		assertEquals(Sensitivity.none, table.fields.get("mentionedUserIds").getSensitivity());
+	}
+
+	@Test
+	void messageThreadBackupFieldsCarryTheirSensitivity() {
+		Table table = table(AppConstants.MESSAGE_THREAD_DOCUMENT_NAME);
+
+		assertEquals(Sensitivity.personal, table.fields.get("aboutBizKey").getSensitivity());
+		assertEquals(Sensitivity.none, table.fields.get("title").getSensitivity());
+		assertEquals(Sensitivity.none, table.fields.get("directKey").getSensitivity());
+	}
+
+	@Test
+	void messageDeletionAndMemberBackupFieldsCarryTheirSensitivity() {
+		Table deletion = table(AppConstants.MESSAGE_DELETION_DOCUMENT_NAME);
+		Table member = table(AppConstants.MESSAGE_THREAD_MEMBER_DOCUMENT_NAME);
+
+		assertEquals(Sensitivity.personal, deletion.fields.get(Bean.BIZ_KEY).getSensitivity());
+		assertEquals(Sensitivity.personal, deletion.fields.get("deletedByName").getSensitivity());
+		assertEquals(Sensitivity.none, deletion.fields.get("messageId").getSensitivity());
+		assertEquals(Sensitivity.none, member.fields.get("userId").getSensitivity());
+		assertEquals(Sensitivity.none, member.fields.get("unreadCount").getSensitivity());
 	}
 
 	/**

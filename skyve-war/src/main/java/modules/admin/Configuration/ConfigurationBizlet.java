@@ -246,8 +246,8 @@ public class ConfigurationBizlet extends SingletonCachedBizlet<ConfigurationExte
 	}
 	
 	/**
-	 * Updates the customer's two-factor settings when they changed, and when the public user changed tells the
-	 * repository its new name
+	 * Updates the customer's two-factor settings when they changed, and when the public user changed, or the
+	 * configuration is new (whose first public user is not among its original values), tells the repository its name
 	 * ({@link org.skyve.metadata.repository.ProvidedRepository#primePublicUserName(String, String)}), so that this
 	 * node sees it at once, before the save commits. A save that then rolls back leaves the new name kept until it
 	 * expires.
@@ -258,7 +258,9 @@ public class ConfigurationBizlet extends SingletonCachedBizlet<ConfigurationExte
 	@Override
 	public void postSave(ConfigurationExtension bean) throws Exception {
 		String customerName = bean.getBizCustomer();
-		if ((customerName != null) && bean.originalValues().containsKey(Configuration.publicUserPropertyName)) {
+		// a new configuration's first public user is not among its original values
+		boolean isNew = Integer.valueOf(0).equals(bean.getBizVersion());
+		if ((customerName != null) && (isNew || bean.originalValues().containsKey(Configuration.publicUserPropertyName))) {
 			UserProxyExtension publicUser = bean.getPublicUser();
 			ProvidedRepositoryFactory.getNullSafe().primePublicUserName(customerName, (publicUser == null) ? null : publicUser.getUserName());
 		}

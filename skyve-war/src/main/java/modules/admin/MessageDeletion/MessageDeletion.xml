@@ -41,4 +41,12 @@
 			<defaultValue>{TIMESTAMP}</defaultValue>
 		</timestamp>
 	</attributes>
+	<uniqueConstraints>
+		<constraint name="UniqueMessageDeletion" scope="customer">
+			<message>This message is already deleted.</message>
+			<fieldReferences>
+				<ref>messageId</ref>
+			</fieldReferences>
+		</constraint>
+	</uniqueConstraints>
 </document>
