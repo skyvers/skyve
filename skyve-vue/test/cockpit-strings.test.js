@@ -11,7 +11,7 @@ beforeEach(async () => {
     vi.resetModules();
     ({ state, t } = await import('../src/cockpit/state.js'));
     state.strings = {
-        'cockpit.button.unread': 'Cockpit, {0} unread',
+        'cockpit.button.unread': 'Cockpit needs your attention: {0}',
         two: '{1} before {0}, then {0} again',
         dollars: 'Pay {0}',
         many: '{1}{10}{0}',
@@ -27,7 +27,7 @@ afterEach(() => {
 
 describe('t()', () => {
     it('puts the arguments in their places, each as often as it appears', () => {
-        expect(t('cockpit.button.unread', 3)).toBe('Cockpit, 3 unread');
+        expect(t('cockpit.button.unread', 3)).toBe('Cockpit needs your attention: 3');
         expect(t('two', 'a', 'b')).toBe('b before a, then a again');
     });
 
@@ -62,6 +62,6 @@ describe('t()', () => {
             return this.split(find).join(replacement);
         };
         expect(t('two', 'a', 'b')).toBe('b before a, then a again');
-        expect(t('cockpit.button.unread', 12)).toBe('Cockpit, 12 unread');
+        expect(t('cockpit.button.unread', 12)).toBe('Cockpit needs your attention: 12');
     });
 });

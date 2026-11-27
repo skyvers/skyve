@@ -58,6 +58,27 @@ describe('where calls go', () => {
         server.setContextRoot('/skyve/');
         expect(server.recordUrl({ module: 'time', document: 'Time sheet', bizId: 'a&b=c' })).toBe('/skyve/?a=e&m=time&d=Time%20sheet&i=a%26b%3Dc');
     });
+
+    it('puts the context root in front of an href that opens a record\'s edit view or a list', () => {
+        server.setContextRoot('/skyve/');
+        expect(server.routerUrl('?a=e&m=admin&d=Contact&i=c1')).toBe('/skyve/?a=e&m=admin&d=Contact&i=c1');
+        expect(server.routerUrl('?a=l&m=admin&q=qTags')).toBe('/skyve/?a=l&m=admin&q=qTags');
+    });
+
+    it.each([
+        ['a script URL', 'javascript:alert(1)'],
+        ['another site', 'https://example.com/?a=e&m=admin'],
+        ['a protocol-relative URL', '//example.com/?a=l&m=admin'],
+        ['another router action', '?a=p&m=admin&q=Contact'],
+        ['an action without its separator', '?a=edit&m=admin'],
+        ['the action later in the query', '?m=admin&a=l&q=Contact'],
+        ['an href with a space before it', ' ?a=l&m=admin&q=Contact'],
+        ['an empty href', ''],
+        ['no href', null],
+        ['an href that is not text', { toString: () => '?a=l&m=admin&q=Contact' }]
+    ])('gives no URL for %s', (what, href) => {
+        expect(server.routerUrl(href)).toBeNull();
+    });
 });
 
 describe('the outcome of an answer', () => {

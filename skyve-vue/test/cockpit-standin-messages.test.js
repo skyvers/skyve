@@ -178,7 +178,7 @@ describe('messages', () => {
         const channel = titled('Release planning');
         const notification = standIn.notifyMessage(channel.id, 'message');
         changed.mockClear();
-        expect((await get('counts')).json).toEqual({ activity: 3, messages: 7, inbox: 0 });
+        expect((await get('counts')).json).toEqual({ activity: 3, messages: 7, inbox: 28 });
         expect((await post(`threads/${channel.id}/read`)).json).toEqual({});
         expect((await get('counts')).json.messages).toBe(6);
         expect(notification.read).not.toBeNull();
@@ -360,7 +360,7 @@ describe('the counts (plan_c2 Open questions 10, option a)', () => {
         const message = standIn.notifyMessage(titled('Release planning').id, 'message');
         expect((await get('counts')).json.activity).toBe(3);
         await post('notifications/read');
-        expect((await get('counts')).json).toEqual({ activity: 0, messages: 7, inbox: 0 });
+        expect((await get('counts')).json).toEqual({ activity: 0, messages: 7, inbox: 28 });
         expect(mention.read).toBeNull();
         expect(message.read).toBeNull();
         expect((await get('notifications?limit=1')).json.items[0].link).toEqual({ thread: titled('Release planning').id });

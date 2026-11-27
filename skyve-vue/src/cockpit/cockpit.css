@@ -423,6 +423,60 @@
 	margin: 8px 16px;
 }
 
+/* The Inbox tab: a group for each provider, its heading with its count, then its items or why they are missing */
+.skyve-cockpit .skyve-cockpit-inbox-heading {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+
+.skyve-cockpit .skyve-cockpit-inbox-count {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	box-sizing: border-box;
+	min-width: 18px;
+	height: 18px;
+	padding: 0 5px;
+	border-radius: 9px;
+	background: var(--skyve-cockpit-accent-soft);
+	color: var(--skyve-cockpit-text);
+	font-size: 11px;
+	font-weight: 700;
+}
+
+/* an item with no link it may follow is plain text */
+.skyve-cockpit .skyve-cockpit-inbox-item span.skyve-cockpit-row-main {
+	cursor: default;
+}
+
+.skyve-cockpit .skyve-cockpit-inbox-group .skyve-cockpit-empty {
+	padding: 8px 16px;
+}
+
+.skyve-cockpit .skyve-cockpit-overdue .skyve-cockpit-inbox-due {
+	color: var(--skyve-cockpit-warning);
+	font-weight: 600;
+}
+
+.skyve-cockpit .skyve-cockpit-inbox-failed {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 4px 8px;
+	margin: 4px 16px;
+	padding: 8px 8px 8px 12px;
+	border-radius: 8px;
+	background: var(--skyve-cockpit-warning-soft);
+	color: var(--skyve-cockpit-text);
+}
+
+.skyve-cockpit .skyve-cockpit-inbox-note {
+	padding: 4px 16px;
+	color: var(--skyve-cockpit-text-muted);
+	font-size: 12px;
+}
+
 /* The reminder form */
 .skyve-cockpit .skyve-cockpit-editor {
 	display: flex;

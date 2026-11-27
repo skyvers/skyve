@@ -79,8 +79,9 @@ describe('every call', () => {
     });
 
     it('answers the counts with all three numbers: messages from the seeded threads\' counters, the muted one left out', async () => {
-        // the direct thread's 2, the channel's 1 and the long thread's 4; not the muted channel's 3
-        expect((await get('counts')).json).toEqual({ activity: 3, messages: 7, inbox: 0 });
+        // the direct thread's 2, the channel's 1 and the long thread's 4; not the muted channel's 3; the inbox's 25
+        // timesheets and 3 purchase orders (Flow tasks fails, so adds nothing)
+        expect((await get('counts')).json).toEqual({ activity: 3, messages: 7, inbox: 28 });
     });
 });
 

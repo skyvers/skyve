@@ -65,7 +65,8 @@ describe('the cockpit entry', () => {
         // mount and changed() both ask for the counts: one fetch, the second sharing it or following it
         await vi.waitFor(() => expect(button().querySelector('.skyve-cockpit-badge').textContent).toBe('3'));
         expect(requests.every((url) => url === '/cockpit/counts')).toBe(true);
-        expect(button().getAttribute('aria-label')).toBe('Cockpit, 3 unread');
+        expect(button().getAttribute('aria-label')).toBe('Cockpit needs your attention: 3');
+        expect(button().getAttribute('title')).toBe('Cockpit needs your attention: 3');
         expect(button().getAttribute('aria-pressed')).toBe('false');
     });
 

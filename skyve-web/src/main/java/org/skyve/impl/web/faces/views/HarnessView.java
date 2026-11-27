@@ -51,8 +51,8 @@ public abstract class HarnessView extends LocalisableView {
 	private static final String[] COCKPIT_STRING_KEYS = {
 		"cockpit.title", "cockpit.close", "cockpit.button", "cockpit.button.unread", "cockpit.resize", "cockpit.tabs",
 		"cockpit.tab.assistant", "cockpit.tab.messages", "cockpit.tab.inbox", "cockpit.tab.activity", "cockpit.tab.unread",
-		"cockpit.coming", "cockpit.loading", "cockpit.error.network", "cockpit.error.server", "cockpit.error.unexpected",
-		"cockpit.error.dismiss", "cockpit.separator", "cockpit.record", "cockpit.notifications",
+		"cockpit.tab.attention", "cockpit.coming", "cockpit.loading", "cockpit.error.network", "cockpit.error.server",
+		"cockpit.error.unexpected", "cockpit.error.dismiss", "cockpit.separator", "cockpit.record", "cockpit.notifications",
 		"cockpit.notifications.none", "cockpit.notifications.more", "cockpit.notifications.markAllRead",
 		"cockpit.notifications.markRead", "cockpit.notifications.unread", "cockpit.reminders", "cockpit.reminders.new",
 		"cockpit.reminders.edit", "cockpit.reminders.delete", "cockpit.reminders.due", "cockpit.reminders.overdue",
@@ -78,7 +78,9 @@ public abstract class HarnessView extends LocalisableView {
 		"cockpit.messages.dropped.limit", "cockpit.messages.dropped.ineligible", "cockpit.messages.composer",
 		"cockpit.messages.send", "cockpit.messages.mentions", "cockpit.messages.thisMention",
 		"cockpit.messages.thisUnsaved", "cockpit.messages.left", "cockpit.messages.over", "cockpit.messages.cannotMention",
-		"cockpit.messages.someone"
+		"cockpit.messages.someone", "cockpit.inbox.none", "cockpit.inbox.group", "cockpit.inbox.count",
+		"cockpit.inbox.failed", "cockpit.inbox.retry", "cockpit.inbox.more", "cockpit.inbox.due", "cockpit.inbox.overdue",
+		"cockpit.inbox.truncated"
 	};
 
 	private String logoRelativeFileNameUrl;

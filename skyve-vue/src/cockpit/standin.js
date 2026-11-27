@@ -66,6 +66,24 @@
  *   seconds. The counts' messages is the sum of the user's counters of threads not muted; activity leaves out message
  *   and mention notifications, and "Mark all read" leaves them unread, so that they are counted once.
  * - A change pushes {type: "c", what: "messages", thread} (reading also pushes activity).
+ *
+ * Inbox (seeded by seedInbox below; the providers registered for the user's customer, in registration order):
+ * - GET inbox answers 200 {groups}: one {provider, title, count, failed} for each provider, in order; a provider that
+ *   fails has failed true and count 0. It asks every provider and replaces the cached inbox count with their sum, or
+ *   forgets it when a provider failed.
+ * - GET counts' inbox is that cached sum (the providers that do not fail), worked out again when there is none (after
+ *   inboxChanged(), as the server's cache is cleared by EXT.getCockpit().inboxChanged(user)), and cached only when no
+ *   provider failed.
+ * - GET inbox/items?provider=&offset=&limit= answers 200 {items, more, failed}: the provider's items from offset, at
+ *   most limit, more when it has another item and offset + limit is not past 1,000. An item with a blank id or title,
+ *   or an id over 36 characters, is dropped from its page, which then holds fewer than limit though more may be true. A provider that fails answers
+ *   failed true and no items. Checked in this order: a missing or blank provider, then an offset that is not a whole
+ *   number, is negative or is over 1,000 (it defaults to 0), then a limit as for notifications, each 400; then a
+ *   provider not registered, 404 "That list was not found.".
+ * - An item is {id, title, subtitle, due, link}, subtitle, due and link null when absent; a link is {module, document,
+ *   query, bizId, href}, the parts it does not have null, href the router URL relative to the context root with each
+ *   name encoded: ?a=e&m=&d=&i= for a record, ?a=l&m=&q= for a document's or a query's list.
+ * - There is no inbox POST: one is 404 "There is no such cockpit call.", after the CSRF check.
  */
 const MINUTE = 60000;
 /** The user signed in (the dev page mounts the panel as this user). */
@@ -98,7 +116,8 @@ const TEXT = {
 	notOwner: 'Only the owner of a channel can do that.',
 	windowClosed: 'A message can be changed for 15 minutes only.',
 	channelFull: 'A channel can have at most 500 members.',
-	ownerCannotLeave: 'Hand the channel to someone else before you leave it.'
+	ownerCannotLeave: 'Hand the channel to someone else before you leave it.',
+	noSuchInbox: 'That list was not found.'
 };
 /**
  * A direct thread's name when its other person no longer exists: the English of cockpit.messages.kind.direct, as the
@@ -149,8 +168,13 @@ const server = {
 	release: null,
 	/** When true, a change made through the panel pushes {type: "c", what: "activity"}, as CockpitServlet does. */
 	pushOnChange: true,
-	/** The unread count of the tab that comes in a later phase, for GET /cockpit/counts. */
-	inbox: 0,
+	/**
+	 * The inbox providers, in registration order: {name, title, items, fails} (items as GET inbox/items answers them;
+	 * fails makes every call to it fail).
+	 */
+	providers: [],
+	/** The cached inbox count for GET counts, or null when it is worked out again (see inboxChanged). */
+	inboxCount: null,
 	/** The directory: every user but the one signed in ({id, name, userName, readsRecords}). */
 	users: [],
 	/** Threads: {id, kind, title, ownerUserId, about: {module, document, bizId, bizKey} or null, created, last} (times in ms). */
@@ -343,14 +367,15 @@ function dueRefusal(ms) {
 const MESSAGE_KINDS = new Set(['message', 'mention']);
 
 /**
- * The counts, as GET /cockpit/counts answers: activity leaves out message and mention notifications, and messages is
- * the unread counters of the user's threads that are not muted.
+ * The counts, as GET /cockpit/counts answers: activity leaves out message and mention notifications, messages is
+ * the unread counters of the user's threads that are not muted, and inbox is the cached inbox count (worked out again
+ * when there is none).
  */
 function counts() {
 	return {
 		activity: server.notifications.filter((n) => !n.read && !MESSAGE_KINDS.has(n.kind)).length,
 		messages: server.members.filter((m) => (m.userId === ME.id) && !m.muted).reduce((sum, m) => sum + m.unread, 0),
-		inbox: server.inbox
+		inbox: server.inboxCount ?? cacheInboxCount()
 	};
 }
 
@@ -1249,6 +1274,135 @@ function seedMessages() {
 	}
 }
 
+/*
+ * Inbox, for the one user signed in (ME): the providers' items, as CockpitServlet answers GET inbox and GET
+ * inbox/items.
+ */
+/** The furthest offset a client may ask for. */
+const MAX_INBOX_OFFSET = 1000;
+
+/** The sum of the counts of the providers that do not fail. */
+function inboxTotal() {
+	return server.providers.filter((p) => !p.fails).reduce((sum, p) => sum + p.items.length, 0);
+}
+
+/**
+ * Works out the inbox count, and caches it only when no provider failed (so a recovered provider is counted at the
+ * next call), as the server does: answers the count.
+ */
+function cacheInboxCount() {
+	const total = inboxTotal();
+	server.inboxCount = server.providers.some((p) => p.fails) ? null : total;
+	return total;
+}
+
+/**
+ * A link as the server answers it, with its href built from the parts given: a record's edit view (document and
+ * bizId), a document's list (document) or a query's list (query).
+ */
+function inboxLink(module, { document = null, query = null, bizId = null }) {
+	const q = encodeURIComponent;
+	const href = bizId ? `?a=e&m=${q(module)}&d=${q(document)}&i=${q(bizId)}` : `?a=l&m=${q(module)}&q=${q(query ?? document)}`;
+	return { module, document, query, bizId, href };
+}
+
+/**
+ * An item as the server answers it, due minutes from now (null for none).
+ */
+function inboxItem(id, title, subtitle, dueMinutes, link) {
+	return { id, title, subtitle, due: (dueMinutes === null) ? null : iso(Date.now() + (dueMinutes * MINUTE)), link };
+}
+
+/**
+ * Adds n items to the end of a provider's list (by name), each linking to a timesheet.
+ */
+function addInboxItems(name, n) {
+	const provider = server.providers.find((p) => p.name === name);
+	const from = provider.items.length + 1;
+	for (let i = from; i < from + n; i++) {
+		provider.items.push(inboxItem(`ts-item-${server.nextId++}`, `Timesheet ${i} to approve`, `Week ${i}`, (i * 60) + 30,
+			inboxLink('time', { document: 'Timesheet', bizId: `ts${i}` })));
+	}
+}
+
+/**
+ * Seeds three providers: "Timesheets to approve" with 25 items (the first three overdue, the second's title holding
+ * markup, a record link, a document's list, a query's list and one with no link among them), "Purchase orders" with 3
+ * and "Flow tasks", which fails.
+ */
+function seedInbox() {
+	server.providers = [
+		{ name: 'Timesheets to approve', title: 'Timesheets to approve', items: [], fails: false },
+		{ name: 'Purchase orders', title: 'Purchase orders', items: [], fails: false },
+		{ name: 'Flow tasks', title: 'Flow tasks', items: [], fails: true }
+	];
+	addInboxItems('Timesheets to approve', 25);
+	const timesheets = server.providers[0].items;
+	timesheets[0] = inboxItem('ts-overdue-1', 'Timesheet for Priya Shah', 'Week ending 15 Nov', -3 * 24 * 60,
+		inboxLink('time', { document: 'Timesheet', bizId: 'ts1' }));
+	timesheets[1] = inboxItem('ts-markup', '<img src=x onerror="window.devInboxXss = 1"> **bold** <b>tag</b>', 'Shown as typed', -90,
+		inboxLink('admin', { document: 'Contact' }));
+	timesheets[2] = inboxItem('ts-overdue-3', 'All the timesheets waiting', 'The Tags query', -5,
+		inboxLink('admin', { query: 'qTags' }));
+	timesheets[3] = inboxItem('ts-no-link', 'A timesheet with no link', 'Its link did not check out', 45, null);
+	timesheets[4] = inboxItem('ts-no-due', 'A timesheet with no due time', null, null, inboxLink('time', { document: 'Timesheet', bizId: 'ts5' }));
+	server.providers[1].items = [1, 2, 3].map((i) => inboxItem(`po${i}`, `Purchase order PO-10${i}`, 'Waiting for approval', (i * 24 * 60),
+		inboxLink('admin', { document: 'Contact', bizId: `c${i}` })));
+}
+
+/**
+ * The offset of a page: the parameter, a whole number from 0 to 1,000; 0 when there is none; -1 when it is not one.
+ */
+function offsetOf(parameter) {
+	const value = parameter?.trim();
+	if (!value) {
+		return 0;
+	}
+	const number = /^[+-]?\d+$/.test(value) ? Number(value) : Number.NaN;
+	return ((number >= 0) && (number <= MAX_INBOX_OFFSET)) ? number : -1;
+}
+
+/**
+ * GET /cockpit/inbox/items?provider=&offset=&limit=: one page of a provider's items, asking it for one more than limit
+ * to know whether there are more.
+ */
+function inboxItems(params) {
+	const name = params.get('provider');
+	const offset = offsetOf(params.get('offset'));
+	const limit = limitOf(params.get('limit'));
+	if (!name?.trim() || (offset < 0) || (limit < 1)) {
+		return refuse(400, TEXT.badPage);
+	}
+	const provider = server.providers.find((p) => p.name === name);
+	if (!provider) {
+		return refuse(404, TEXT.noSuchInbox);
+	}
+	if (provider.fails) {
+		return answer(200, { items: [], more: false, failed: true });
+	}
+	const asked = provider.items.slice(offset, offset + limit + 1);
+	const shown = asked.slice(0, limit).filter((item) => item.id.trim() && (item.id.length <= BIZ_ID_LENGTH) && item.title.trim());
+	return answer(200, { items: shown, more: (asked.length > limit) && (offset + limit <= MAX_INBOX_OFFSET), failed: false });
+}
+
+/** The inbox calls, as [method, path pattern, handler(match, params, body text)]. */
+const INBOX_ROUTES = [
+	['GET', /^inbox$/, () => {
+		cacheInboxCount();
+		return answer(200, { groups: server.providers.map((p) => ({ provider: p.name, title: p.title, count: p.fails ? 0 : p.items.length, failed: p.fails })) });
+	}],
+	['GET', /^inbox\/items$/, (match, params) => inboxItems(params)]
+];
+ROUTES.push(...INBOX_ROUTES);
+
+/**
+ * Forgets the cached inbox count and pushes inbox, as EXT.getCockpit().inboxChanged(user) does.
+ */
+function inboxChanged() {
+	server.inboxCount = null;
+	setTimeout(() => window.SKYVE.cockpit.changed({ type: 'c', what: 'inbox' }), 0);
+}
+
 /** A user of the directory, by id. */
 function user(id) {
 	return server.users.find((u) => u.id === id);
@@ -1333,6 +1487,7 @@ window.fetch = async (input, init = {}) => {
 
 seed();
 seedMessages();
+seedInbox();
 
 window.cockpitStandIn = {
 	/** Lets held GETs (?hold) be answered. */
@@ -1383,5 +1538,49 @@ window.cockpitStandIn = {
 		server.notifications.push(n);
 		push();
 		return n;
+	},
+	/** A new purchase order arrives at the top of its provider's list, and inboxChanged pushes inbox. */
+	inboxArrives() {
+		const order = inboxItem(`po${server.nextId++}`, `Purchase order PO-${server.nextId}`, 'Just arrived', 24 * 60,
+			inboxLink('admin', { document: 'Contact', bizId: 'c9' }));
+		server.providers.find((p) => p.name === 'Purchase orders')?.items.unshift(order);
+		inboxChanged();
+		return order;
+	},
+	/** Makes a provider (by name) fail from now on, with no push, as a provider whose database has gone would. */
+	failProvider(name) {
+		server.providers.find((p) => p.name === name).fails = true;
+	},
+	/** Removes a provider (by name) from the registry, with no push, as removeInboxProvider does. */
+	removeProvider(name) {
+		server.providers = server.providers.filter((p) => p.name !== name);
+		server.inboxCount = null;
+	},
+	/** Adds n items (30 unless given) to "Timesheets to approve", and inboxChanged pushes inbox. */
+	addInboxItems(n = 30) {
+		addInboxItems('Timesheets to approve', n);
+		inboxChanged();
+	},
+	/**
+	 * Blanks the titles of the 6th and 9th of "Timesheets to approve", which the server then drops from their page (a
+	 * short first page that still has more), and inboxChanged pushes inbox.
+	 */
+	blankItems() {
+		const items = server.providers.find((p) => p.name === 'Timesheets to approve').items;
+		items[5].title = ' ';
+		items[8].title = '';
+		inboxChanged();
+	},
+	/** Empties every provider (and makes none fail), and inboxChanged pushes inbox. */
+	emptyInbox() {
+		for (const provider of server.providers) {
+			Object.assign(provider, { items: [], fails: false });
+		}
+		inboxChanged();
+	},
+	/** Seeds the providers again, and inboxChanged pushes inbox. */
+	reseedInbox() {
+		seedInbox();
+		inboxChanged();
 	}
 };

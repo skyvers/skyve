@@ -12,7 +12,8 @@ export const ENGLISH = Object.freeze({
 	'cockpit.title': 'Cockpit',
 	'cockpit.close': 'Close the cockpit',
 	'cockpit.button': 'Cockpit',
-	'cockpit.button.unread': 'Cockpit, {0} unread',
+	// the button's label and tooltip: {0} is the unread activity and messages plus the inbox items waiting
+	'cockpit.button.unread': 'Cockpit needs your attention: {0}',
 	'cockpit.resize': 'Resize the cockpit ({0} pixels wide): drag, or use the left and right arrow keys',
 	'cockpit.tabs': 'Cockpit sections',
 	'cockpit.tab.assistant': 'Assistant',
@@ -21,6 +22,8 @@ export const ENGLISH = Object.freeze({
 	'cockpit.tab.activity': 'Activity',
 	// read only by screen readers, after the tab's name
 	'cockpit.tab.unread': '{0} unread',
+	// read only by screen readers, after the Inbox tab's name
+	'cockpit.tab.attention': 'Needs your attention: {0}',
 	'cockpit.coming': 'Coming in a later release.',
 	'cockpit.loading': 'Loading',
 	'cockpit.error.network': 'The cockpit could not reach the server.',
@@ -116,5 +119,16 @@ export const ENGLISH = Object.freeze({
 	'cockpit.messages.left': '{0} characters left',
 	'cockpit.messages.over': '{0} characters over the limit',
 	'cockpit.messages.cannotMention': '{0} cannot be mentioned here ({1}).',
-	'cockpit.messages.someone': 'Someone'
+	'cockpit.messages.someone': 'Someone',
+	// the Inbox tab (C3)
+	'cockpit.inbox.none': 'Nothing is waiting for you.',
+	'cockpit.inbox.group': 'Items waiting for you in {0}',
+	// read only by screen readers, after a group's heading
+	'cockpit.inbox.count': '{0} waiting',
+	'cockpit.inbox.failed': 'This list could not be loaded.',
+	'cockpit.inbox.retry': 'Try again',
+	'cockpit.inbox.more': 'Show more',
+	'cockpit.inbox.due': 'Due {0}',
+	'cockpit.inbox.overdue': 'Overdue, due {0}',
+	'cockpit.inbox.truncated': 'Showing the first {0} of {1}. Open the list to see the rest.'
 });

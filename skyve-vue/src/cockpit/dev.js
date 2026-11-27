@@ -24,6 +24,12 @@ window.addEventListener('skyve-cockpit-open-record', (event) => {
 		event.preventDefault();
 	}
 });
+window.addEventListener('skyve-cockpit-open-list', (event) => {
+	log(`open-list ${JSON.stringify(event.detail)}`);
+	if ($('dev-host-lists').checked) {
+		event.preventDefault();
+	}
+});
 
 /** The contract's stub, as common/util.js defines it: each method queues [methodName, argumentsArray]. */
 function stub() {
@@ -108,6 +114,13 @@ $('dev-edit').addEventListener('click', () => window.cockpitStandIn.editLast(sho
 $('dev-delete').addEventListener('click', () => window.cockpitStandIn.deleteLast(shownThread()));
 $('dev-mention').addEventListener('click', () => window.cockpitStandIn.notifyMessage(channel.id));
 $('dev-thread-link').href = `?t=${encodeURIComponent(channel.id)}`;
+$('dev-inbox-arrives').addEventListener('click', () => window.cockpitStandIn.inboxArrives());
+$('dev-inbox-fail').addEventListener('click', () => window.cockpitStandIn.failProvider('Timesheets to approve'));
+$('dev-inbox-remove').addEventListener('click', () => window.cockpitStandIn.removeProvider('Purchase orders'));
+$('dev-inbox-add').addEventListener('click', () => window.cockpitStandIn.addInboxItems());
+$('dev-inbox-blank').addEventListener('click', () => window.cockpitStandIn.blankItems());
+$('dev-inbox-empty').addEventListener('click', () => window.cockpitStandIn.emptyInbox());
+$('dev-inbox-reseed').addEventListener('click', () => window.cockpitStandIn.reseedInbox());
 $('dev-open').addEventListener('click', () => window.SKYVE.cockpit.open());
 $('dev-close').addEventListener('click', () => window.SKYVE.cockpit.close());
 
