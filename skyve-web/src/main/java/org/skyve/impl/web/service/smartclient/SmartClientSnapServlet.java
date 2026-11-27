@@ -16,6 +16,7 @@ import org.skyve.domain.messages.MessageException;
 import org.skyve.domain.messages.SecurityException;
 import org.skyve.domain.messages.SessionEndedException;
 import org.skyve.impl.bind.BindUtil;
+import org.skyve.impl.cache.StateUtil;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.snapshot.SnapshotAdapter;
 import org.skyve.impl.util.UtilImpl;
@@ -91,7 +92,7 @@ public class SmartClientSnapServlet extends HttpServlet {
 
 		String csrfToken = UtilImpl.processStringValue(request.getParameter(AbstractWebContext.CSRF_TOKEN_NAME));
 		// Send the session's CSRF token as a response header (must be done before getting the writer)
-		SmartClientListServlet.setCsrfTokenHeader(request, response);
+		StateUtil.setCsrfTokenHeader(request, response);
 		String action = OWASP.sanitise(Sanitisation.text, Util.processStringValue(request.getParameter("a")));
 
 		try (PrintWriter pw = response.getWriter()) {

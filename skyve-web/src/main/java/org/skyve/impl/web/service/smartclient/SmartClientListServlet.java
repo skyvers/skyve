@@ -89,7 +89,6 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-import jakarta.servlet.http.HttpSession;
 
 /**
  * Serves SmartClient list-view requests and filter criteria processing.
@@ -156,7 +155,7 @@ public class SmartClientListServlet extends HttpServlet {
 
 		String csrfToken = UtilImpl.processStringValue(request.getParameter(AbstractWebContext.CSRF_TOKEN_NAME));
 		// Send the session's CSRF token as a response header (must be done before getting the writer)
-		setCsrfTokenHeader(request, response);
+		StateUtil.setCsrfTokenHeader(request, response);
 		String operationType = OWASP.sanitise(Sanitisation.text, Util.processStringValue(request.getParameter("_operationType")));
 
 		try (PrintWriter pw = response.getWriter()) {
@@ -724,25 +723,6 @@ public class SmartClientListServlet extends HttpServlet {
 			result = model.getProjections();
 		}
 		return result;
-	}
-
-	/**
-	 * Sets the {@code X-CSRF-TOKEN} response header to the session's CSRF token, issuing the token the first time
-	 * ({@link StateUtil#getSessionToken(HttpSession)}). The SmartClient and Flutter clients and the cockpit panel send it
-	 * back with each request. The token is the same for every request of the session, so requests in flight together all carry
-	 * a valid token. Nothing is set when the request has no session. Public so that {@code CockpitServlet}, in
-	 * another package, shares it.
-	 *
-	 * <p>Side effects: sets the header; may store the session's token in the session.
-	 *
-	 * @param request	the request
-	 * @param response	the response, before its writer is got
-	 */
-	public static void setCsrfTokenHeader(@Nonnull HttpServletRequest request, @Nonnull HttpServletResponse response) {
-		HttpSession session = request.getSession(false);
-		if (session != null) {
-			response.setHeader("X-CSRF-TOKEN", StateUtil.getSessionToken(session));
-		}
 	}
 
 	/**

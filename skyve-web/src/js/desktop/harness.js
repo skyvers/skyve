@@ -9,6 +9,11 @@ isc.BizUtil.addClassProperties({
 	 * @param {Array} dataSourceConfig - configuration for the data sources.
 	 */
 	init: function (logoSrc, menuConfig, dataSourceConfig) {
+		// An application's home.xhtml from before the cockpit neither loads it nor writes its mount options, so the
+		// cockpit is off there whatever the user's roles: no button, no panel, no pushes or context passed to it.
+		if (!isc.BizUtil.cockpitMount) {
+			isc.BizUtil.canUseCockpit = false;
+		}
 		this.createBodyLayout(logoSrc);
 		this.createMenuSections(menuConfig);
 		this.createDataSources(dataSourceConfig);

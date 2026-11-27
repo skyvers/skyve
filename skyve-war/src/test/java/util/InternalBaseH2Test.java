@@ -11,6 +11,7 @@ import org.skyve.cache.ConversationCacheConfig;
 import org.skyve.cache.GeoIPCacheConfig;
 import org.skyve.cache.SessionCacheConfig;
 import org.skyve.impl.cdi.SkyveCDIProducer;
+import org.skyve.impl.cockpit.CockpitStaticSingleton;
 import org.skyve.impl.content.AbstractContentManager;
 import org.skyve.impl.content.NoOpContentManager;
 import org.skyve.impl.dialog.DialogsStaticSingleton;
@@ -131,6 +132,8 @@ abstract class InternalBaseH2Test {
 		JobSchedulerStaticSingleton.set(new MockJobScheduler());
 		// ignore mail in tests; tests that check mail install their own mail service
 		MailServiceStaticSingleton.set(new NoOpMailService());
+		// the cockpit, as SkyveContextListener installs it; tests that need another install their own
+		CockpitStaticSingleton.setDefault();
 		UtilImpl.DATA_STORE = new DataStore(DB_DRIVER, DB_URL, DB_UNAME, DB_PWD, DB_DIALECT);
 		UtilImpl.DATA_STORES.put("test", UtilImpl.DATA_STORE);
 		UtilImpl.DDL_SYNC = true;

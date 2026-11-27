@@ -1,7 +1,10 @@
 package org.skyve.impl.cockpit;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.quartz.DisallowConcurrentExecution;
 import org.quartz.Job;
@@ -27,8 +30,9 @@ import jakarta.annotation.Nullable;
 /**
  * The cockpit's job, which {@link org.skyve.impl.job.QuartzJobScheduler} runs every minute, but only on an instance
  * that schedules jobs ({@code jobScheduler} is true, so that one node of a cluster fires each reminder) and only when
- * some customer has cockpit roles. Whether to schedule the job is decided at startup, so an instance whose customers
- * have no cockpit roles then needs a restart once one is given them; each run reads the customers afresh.
+ * some customer has cockpit roles. The customers with cockpit roles are worked out once, at startup, and given to the
+ * job in its data ({@link #CUSTOMER_NAMES}), so each run does not scan every customer's metadata; a customer given
+ * its first cockpit roles needs a restart before its reminders fire.
  *
  * <p>For each customer with cockpit roles, as that customer's super user, it fires at most
  * {@value #MAX_REMINDERS_PER_RUN} of the reminders that are due, the earliest first, each retrieved and fired in a
@@ -41,7 +45,8 @@ import jakarta.annotation.Nullable;
  * log line naming the reminders it marked, and its other reminders wait unmarked for the next run, so that a fault that
  * is not one reminder's (a schema or database problem) marks at most {@value #MAX_FAILURES_IN_A_ROW} per customer per
  * run; the run goes on to the next customer. A skipped reminder (moved or saved meanwhile) neither counts as a failure
- * nor resets the count.
+ * nor resets the count. A reminder whose owner can no longer use the cockpit (no cockpit role any more, the public
+ * user, or gone) is marked fired without a notification and pushes nothing (plan decision 67); that is not a failure.
  *
  * <p>Then, unless the customer's run stopped, it deletes in a transaction of its own the notifications read, and the
  * reminders fired, more than {@code cockpit.notificationRetentionDays} ago, and the unread notifications created more
@@ -50,10 +55,9 @@ import jakarta.annotation.Nullable;
  * reading its due reminders or pushing, ends that customer's run with a log line, and the job goes on to the next
  * customer; what was not done is done at the next run.
  *
- * <p>A reminder is never fired twice. A failure inside the commit itself is only logged by Skyve's persistence, so the
- * job treats such a reminder as fired and pushes its owner, though it stays unfired (nothing was written) and is fired
- * at the next run, late; it does not count towards the {@value #MAX_FAILURES_IN_A_ROW} failures. The job uses
- * {@link DefaultCockpit}'s package-private operations, not the {@link Cockpit} interface.
+ * <p>A reminder is never fired twice: each fires in a transaction of its own, only while it is still unfired and due,
+ * and its owner is pushed after that commit returns. The job uses {@link DefaultCockpit}'s package-private
+ * operations, not the {@link Cockpit} interface.
  *
  * <p>Runs are never concurrent, so a reminder is not fired twice by overlapping runs.
  */
@@ -67,17 +71,45 @@ public class CockpitJob implements Job {
 	/** How many reminders may fail in a row before a customer's run stops. */
 	static final int MAX_FAILURES_IN_A_ROW = 3;
 
+	/**
+	 * The key, in the job's data, of the names of the customers with cockpit roles, as {@link #getCockpitCustomerNames()}
+	 * worked them out at startup: a {@code List<String>}.
+	 */
+	public static final String CUSTOMER_NAMES = "cockpitCustomerNames";
+
+	/** Whether the warning about job data without {@link #CUSTOMER_NAMES} has been logged. */
+	private static final AtomicBoolean WARNED_NO_CUSTOMER_NAMES = new AtomicBoolean();
+
 	/** The name and id of the super user the job runs as in each customer. */
 	private static final String JOB_USER_NAME = "cockpitJob";
 
 	/**
-	 * Fires due reminders and purges old notifications and reminders in every customer with cockpit roles.
+	 * Fires due reminders and purges old notifications and reminders in every customer that had cockpit roles at
+	 * startup.
 	 *
-	 * @param context	The Quartz context, which is not used.
+	 * <p>When the job's data has no {@link #CUSTOMER_NAMES} (a job detail kept by a persistent job store from an older
+	 * build, or a job scheduled by hand), the customers are worked out from the metadata on each run, as before, and a
+	 * warning is logged once.
+	 *
+	 * @param context	The Quartz context, whose job data holds {@link #CUSTOMER_NAMES}.
 	 */
 	@Override
 	public void execute(@Nullable JobExecutionContext context) {
-		for (String customerName : getCockpitCustomerNames()) {
+		Object given = (context == null) ? null : context.getMergedJobDataMap().get(CUSTOMER_NAMES);
+		List<String> customerNames;
+		if (given instanceof List<?> list) {
+			@SuppressWarnings("unchecked")
+			List<String> names = (List<String>) list;
+			customerNames = names;
+		}
+		else {
+			if (WARNED_NO_CUSTOMER_NAMES.compareAndSet(false, true)) {
+				LOGGER.warn("The cockpit job has no {} in its job data, so it works out the customers with cockpit roles on each run",
+								CUSTOMER_NAMES);
+			}
+			customerNames = getCockpitCustomerNames();
+		}
+		for (String customerName : customerNames) {
 			try {
 				execute(customerName);
 			}
@@ -122,7 +154,10 @@ public class CockpitJob implements Job {
 	 * What happened to one reminder the job tried to fire.
 	 */
 	private enum Outcome {
-		/** It fired, or was no longer due: either way not a failure, so the count of failures in a row restarts. */
+		/**
+		 * It fired, was no longer due, or was marked fired without a notification as its owner can no longer use the
+		 * cockpit: none is a failure, so the count of failures in a row restarts.
+		 */
 		DONE,
 		/** It was changed or deleted while it fired, so it was left as it is: the count of failures is unchanged. */
 		CHANGED,
@@ -144,8 +179,10 @@ public class CockpitJob implements Job {
 	private static boolean fireAll(@Nonnull AbstractPersistence persistence, @Nonnull String customerName, @Nonnull List<String> reminderIds) {
 		int failuresInARow = 0;
 		List<String> marked = new ArrayList<>(MAX_FAILURES_IN_A_ROW);
+		// whether each owner can still use the cockpit, decided once per run
+		Map<String, Boolean> owners = new HashMap<>();
 		for (String reminderId : reminderIds) {
-			Outcome outcome = fireOne(persistence, reminderId);
+			Outcome outcome = fireOne(persistence, reminderId, owners);
 			if (outcome == Outcome.DONE) {
 				failuresInARow = 0;
 				marked.clear();
@@ -170,12 +207,15 @@ public class CockpitJob implements Job {
 	 *
 	 * @param persistence	The thread's persistence, in a new transaction.
 	 * @param reminderId	The reminder's bizId.
+	 * @param owners	The run's answers so far, by owner id: whether the owner can still use the cockpit.
 	 * @return	What happened to it.
 	 */
-	private static @Nonnull Outcome fireOne(@Nonnull AbstractPersistence persistence, @Nonnull String reminderId) {
+	private static @Nonnull Outcome fireOne(@Nonnull AbstractPersistence persistence,
+												@Nonnull String reminderId,
+												@Nonnull Map<String, Boolean> owners) {
 		Reminder reminder;
 		try {
-			reminder = DefaultCockpit.fireReminder(reminderId);
+			reminder = DefaultCockpit.fireReminder(reminderId, owners);
 			commit(persistence);
 		}
 		catch (OptimisticLockException e) {
@@ -240,8 +280,7 @@ public class CockpitJob implements Job {
 
 	/**
 	 * Commits the transaction, forgets the beans it loaded and begins the next, refusing one that is rollback-only:
-	 * Skyve's commit would roll it back and return as if it had committed. A failure inside the commit itself is only
-	 * logged by Skyve's persistence, so this returns as if it had committed (see the class Javadoc).
+	 * Skyve's commit would roll it back and return as if it had committed.
 	 *
 	 * @param persistence	The thread's persistence.
 	 * @throws IllegalStateException	when the transaction is rollback-only, which is then still to be abandoned.
@@ -271,9 +310,9 @@ public class CockpitJob implements Job {
 
 	/**
 	 * Returns the customers that have cockpit roles: of every customer, or only of {@code UtilImpl.CUSTOMER} when the
-	 * installation is for one customer.
+	 * installation is for one customer. Called once, at startup, to schedule the job and give it {@link #CUSTOMER_NAMES}.
 	 *
-	 * <p>Complexity: O(c) customer lookups, which the repository caches.
+	 * <p>Complexity: O(c) customer lookups, which loads every customer's metadata.
 	 *
 	 * @return	A new list of customer names, empty when no customer uses the cockpit.
 	 */

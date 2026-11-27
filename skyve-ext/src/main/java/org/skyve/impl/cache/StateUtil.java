@@ -42,6 +42,7 @@ import org.slf4j.Logger;
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
 
 /**
@@ -382,6 +383,24 @@ public class StateUtil {
 			}
 		}
 		return result;
+	}
+
+	/**
+	 * Sets the {@code X-CSRF-TOKEN} response header to the session's CSRF token, issuing the token the first time
+	 * ({@link #getSessionToken(HttpSession)}). The SmartClient and Flutter clients and the cockpit panel send it
+	 * back with each request. The token is the same for every request of the session, so requests in flight together
+	 * all carry a valid token. Nothing is set when the request has no session.
+	 *
+	 * <p>Side effects: sets the header; may store the session's token in the session.
+	 *
+	 * @param request	the request
+	 * @param response	the response, before its writer is got
+	 */
+	public static void setCsrfTokenHeader(@Nonnull HttpServletRequest request, @Nonnull HttpServletResponse response) {
+		HttpSession session = request.getSession(false);
+		if (session != null) {
+			response.setHeader("X-CSRF-TOKEN", getSessionToken(session));
+		}
 	}
 
 	/**

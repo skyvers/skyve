@@ -219,7 +219,7 @@ public class SmartClientEditServlet extends HttpServlet {
 
 		String csrfToken = UtilImpl.processStringValue(request.getParameter(AbstractWebContext.CSRF_TOKEN_NAME));
 		// Send the session's CSRF token as a response header (must be done before getting the writer)
-		SmartClientListServlet.setCsrfTokenHeader(request, response);
+		StateUtil.setCsrfTokenHeader(request, response);
 		String operationType = OWASP.sanitise(Sanitisation.text, Util.processStringValue(request.getParameter("_operationType")));
 
 		try (PrintWriter pw = response.getWriter()) {

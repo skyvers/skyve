@@ -23,6 +23,11 @@ What is new in Skyve 12, and what an application has to do to take it.
     gzipped.
   - Pages with the Vue list grid no longer load PrimeFlex 3, the primeicons stylesheet
     (PrimeFaces loads its own) or luxon. See item 7 below.
+- **The cockpit, off until you switch it on.** A panel beside every signed-in page, in
+  SmartClient and the editorial PrimeFaces template, with a button and badge by the avatar.
+  Its Activity tab holds the user's notifications and reminders, and push keeps the badge
+  current. Application code sends them with `EXT.getCockpit()`. A customer has it only when its
+  customer XML lists `<cockpitRoles>`. See [The cockpit](#the-cockpit).
 - **Error messages are markup, the same in PrimeFaces, SmartClient and the Vue list grid.**
   Validation, field and action errors, list and snapshot errors, growls and messages, pushed
   ones included, show their bold, lists, line breaks and links, where some showed them as
@@ -61,14 +66,23 @@ Work through this list. Each item links to the detail.
    on another PrimeFlex 3 class (`grid`, `col-6`, `align-items-center`, ...) loses it.
 8. **If you rebuild skyve-vue yourself, bump `WEB_RESOURCE_FILE_VERSION`.** See
    [Caching the Vue list grid](#caching-the-vue-list-grid-and-bumping-the-version).
-9. **Escape user-entered values in your messages.** A message's markup is now applied
-   everywhere, so a value a user typed that you put into an error, growl or message is shown
-   as markup unless you escape it: `{name|EscapedHTML}` in a document's `<message>`, or
-   `OWASP.escapeHtml(value)` in Java. See [Error messages are markup](#error-messages-are-markup).
+9. **A user's push streams over the cap now take turns** (every installation). See
+   [Push streams over the cap](#push-streams-over-the-cap).
+10. **Two new tables, `ADM_Notification` and `ADM_Reminder`.** With `ddlSync` on they are made
+    at startup; otherwise create them before you start. See [The cockpit](#the-cockpit).
+11. **To switch the cockpit on, re-copy its files first, then add `<cockpitRoles>`.** Without
+    `<cockpitRoles>` nothing changes. See [Switching it on](#switching-it-on).
+12. **Building skyve-vue needs Node ^22.22.2, ^24.15.0 or 26 and later** (it was ^20.19.0 or
+    22.12.0 and later), for its tests (Vitest), which its build runs first.
+13. **Escape user-entered values in your messages.** A message's markup is now applied
+    everywhere, so a value a user typed that you put into an error, growl or message is shown
+    as markup unless you escape it: `{name|EscapedHTML}` in a document's `<message>`, or
+    `OWASP.escapeHtml(value)` in Java. See [Error messages are markup](#error-messages-are-markup).
 
-`skyve:assemble` does items 5 and 6, but it does not merge: it deletes and replaces the Skyve
-files in your project, among them everything under `WEB-INF/pages` (your own template
-families included), `undertow-handlers.conf`, `web.xml` and `faces-config.xml`. If you changed
+`skyve:assemble` does items 5 and 6 and most of 11, but it does not merge: it deletes and
+replaces the Skyve files in your project, among them everything under `WEB-INF/pages` (your own
+template families included), `desktop/`, `undertow-handlers.conf`, `web.xml`,
+`faces-config.xml`, the i18n bundles under `resources/`, `schemas/` and the admin module. If you changed
 any of them, keep them in version control, assemble, and then put your changes back on top of
 Skyve's new files: for a template, Skyve's new tags below; for `undertow-handlers.conf`,
 Skyve's gzip rule.
@@ -119,6 +133,14 @@ unsaved changes on it are lost. Other clients see a failed request.
   (it accepts the token or a mask of it), `maskToken(String)`, `removeSessionToken(HttpSession)`
   and `isSameToken(String, String)`;
   `FacesUtil.getCsrfToken()`; `LocalisableView.getCsrfToken()`.
+- Added for the cockpit: `EXT.getCockpit()`, which returns an `org.skyve.cockpit.Cockpit`
+  (`notify(user)...send()`, `remind(user)...save()`, also injectable as `@Inject Cockpit`; what the
+  panel reads and changes is Skyve's own, `org.skyve.impl.cockpit.InternalCockpit`, not for applications);
+  `PushMessage.cockpit(String)`; `User.canUseCockpit()`, a default method answering `false`, so
+  a `User` implementation of your own still compiles and its users get no cockpit until it says
+  otherwise.
+- Changed: `EXT.push` throws an `IllegalArgumentException` for a message with a cockpit item
+  that names no users, rather than broadcast it.
 - Changed: `JSON.unmarshall` refuses JSON whose objects and arrays nest more than 128 deep as
   malformed, instead of overflowing the stack.
 - Added: `OWASP.sanitiseMessage(String)`, which sanitises a message for the user as the markup
@@ -206,6 +228,85 @@ path-suffix('.js', '.css', '.svg', '.json', '.map') or (path-prefix('/jakarta.fa
 - **Behind a proxy:** a proxy that compresses too should pass through a response that already
   has a `Content-Encoding`, as nginx and Apache do by default. If yours compresses everything
   itself, you can turn Skyve's gzip off.
+
+### The cockpit
+
+The cockpit is a panel of the things that come to a user. In Skyve 12 it has the Activity tab:
+notifications, which application code sends, and reminders, which users set in the panel and
+code can set too. It is on SmartClient's desktop and on pages that use the editorial template;
+ecuador, diamond and ultima do not show it. The super user and the customer's public user never
+get it.
+
+```java
+EXT.getCockpit().notify(user).title("Timesheet approved").text("Week ending 22 November").link(timesheet).send();
+EXT.getCockpit().remind(user).at(due).text("Chase the invoice").about(invoice).save();
+```
+
+`send()` and `save()` write and commit in a transaction of their own and then push to the user,
+so a notification is not undone if the caller's transaction later rolls back. Each call takes
+database connections of its own, so do not call them in a long loop. For a user who cannot use the cockpit
+they do nothing. A reminder must be due in the future: `save()` throws a `ValidationException` for one
+that is not, so send something due now as a notification. A user's unfired reminders and the reminder
+notifications they got in the last 24 hours may come to at most 200; `save()` throws a
+`ValidationException` beyond that. A reminder that has fired cannot be updated.
+
+**Tables.** `admin.Notification` and `admin.Reminder` are new documents in the admin module, with
+the tables `ADM_Notification` and `ADM_Reminder`. Generate the domain after assembling. With
+`ddlSync` on, the tables are made at startup; otherwise create them (and their indexes) before you
+start. No role has privileges on them: users reach them only through the panel.
+
+**Settings.** `skyve.json` can have a `cockpit` block (it is in Skyve's sample, commented out):
+`notificationRetentionDays` (default 30), how long a read notification, and a reminder after it
+fired, is kept; and `unreadNotificationRetentionDays` (default 365), how long an unread
+notification is kept. The second must be at least the first, or startup fails.
+
+**Tests.** `EXT.getCockpit()` throws until a cockpit is installed. Skyve's H2 test base
+(`InternalBaseH2Test`, which `skyve:assemble` copies) installs the default one; a test base of your
+own that does not build on it must call `CockpitStaticSingleton.setDefault()` before code under test
+sends a notification or a reminder. A replacement installed with `CockpitStaticSingleton.set(...)`
+must be an `org.skyve.impl.cockpit.InternalCockpit`.
+
+#### Switching it on
+
+1. Take the cockpit's files (`skyve:assemble` replaces all but your security configuration):
+   - `web.xml`: the `CockpitServlet` mapped to `/cockpit/*`. `<cockpitRoles>` is the only switch:
+     commenting the servlet out does not turn the cockpit off, as its button and panel stay and
+     their calls get 404s.
+   - Your project's `SpringSecurityConfig`: these two lines with the other servlets, before the
+     rule that permits every `GET`:
+
+     ```java
+     .requestMatchers(HttpMethod.GET, "/cockpit/**").authenticated()
+     .requestMatchers(HttpMethod.POST, "/cockpit/**").authenticated()
+     ```
+   - `desktop/home.xhtml`, for SmartClient. With an older copy SmartClient shows no cockpit.
+   - The editorial template's `template.xhtml` and `head-resources.xhtml`, together. An older
+     copy shows no cockpit.
+   - The i18n bundles (`resources/i18n*.properties`): the panel's `cockpit.*` keys and the
+     `admin.notification.*` and `admin.reminder.*` keys.
+   - `customer.xsd`, if your project keeps a copy of the schemas: `<cockpitRoles>` is new and
+     optional, so existing customer files stay valid.
+2. List the roles whose users get the cockpit in the customer XML, after `<switchModeRoles>`:
+
+   ```xml
+   <cockpitRoles>
+   	<role module="admin" name="BasicUser" />
+   </cockpitRoles>
+   ```
+3. Restart. Reminders fire from a job that runs every minute, on the server whose `jobScheduler`
+   is on. It works out at startup which customers have cockpit roles, so every customer that gets its
+   first cockpit roles needs a restart before its reminders fire. A customer that loses all its roles
+   is still worked until the restart: its notifications are purged, and its due reminders are marked
+   fired without a notification, as its users can no longer use the cockpit.
+
+### Push streams over the cap
+
+A user can have `push.maxReceiversPerUser` push streams open (5 by default in `skyve.json`).
+Before, a stream over the cap silently stopped receiving pushes. Now the oldest stream is closed,
+and its tab connects again after 20 seconds, which closes the next oldest. So a user with a sixth
+tab open has the tabs take turns: each is without pushes for 20 seconds in each round. Raise the
+cap if your users keep more tabs open. The last event of a closed stream is an empty array, `[]`:
+an `onPushMessage` handler of your own must ignore it.
 
 ### Error messages are markup
 

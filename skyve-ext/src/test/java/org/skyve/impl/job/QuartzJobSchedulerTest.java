@@ -229,7 +229,10 @@ class QuartzJobSchedulerTest {
 		throw new AssertionError("Content garbage collection job was not scheduled");
 	}
 
-	/** Confirms that startup schedules the cockpit's job every minute when a customer has cockpit roles. */
+	/**
+	 * Confirms that startup schedules the cockpit's job every minute when a customer has cockpit roles, giving it the
+	 * customers worked out then (plan decision 67).
+	 */
 	@Test
 	void scheduleInternalJobsSchedulesTheCockpitJobEveryMinuteWhenACustomerHasCockpitRoles() throws Exception {
 		scheduleInternalJobs(true, Set.of("admin.BasicUser"));
@@ -239,6 +242,7 @@ class QuartzJobSchedulerTest {
 		verify(scheduler, atLeast(4)).scheduleJob(details.capture(), triggers.capture());
 		int index = cockpitJobIndex(details.getAllValues());
 		assertThat(details.getAllValues().get(index).getKey(), is(new JobKey("Cockpit Job", "INTERNAL")));
+		assertThat(details.getAllValues().get(index).getJobDataMap().get(CockpitJob.CUSTOMER_NAMES), is(List.of("acme")));
 		Trigger trigger = triggers.getAllValues().get(index);
 		assertThat(trigger.getKey(), is(new TriggerKey("Cockpit Job Trigger", "INTERNAL")));
 		assertThat(((CronTrigger) trigger).getCronExpression(), is("0 * * * * ?"));

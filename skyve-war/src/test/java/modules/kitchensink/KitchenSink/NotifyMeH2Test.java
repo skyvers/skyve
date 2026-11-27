@@ -15,7 +15,6 @@ import org.junit.jupiter.api.Test;
 import org.skyve.CORE;
 import org.skyve.domain.app.AppConstants;
 import org.skyve.domain.app.admin.Notification;
-import org.skyve.impl.cockpit.CockpitStaticSingleton;
 import org.skyve.impl.metadata.customer.CustomerImpl;
 import org.skyve.impl.metadata.user.RoleImpl;
 import org.skyve.impl.metadata.user.UserImpl;
@@ -48,7 +47,6 @@ public class NotifyMeH2Test extends AbstractH2TestTruncate {
 
 	@BeforeEach
 	void switchTheCockpitOn() {
-		CockpitStaticSingleton.setDefault();
 		superUser = CORE.getPersistence().getUser();
 		cockpitRoles = ((CustomerImpl) superUser.getCustomer()).getCockpitRoles();
 		addedCockpitRole = cockpitRoles.add(COCKPIT_ROLE);

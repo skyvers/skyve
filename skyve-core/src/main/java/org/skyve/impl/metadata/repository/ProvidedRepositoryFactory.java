@@ -3,6 +3,7 @@ package org.skyve.impl.metadata.repository;
 import org.skyve.impl.metadata.user.UserImpl;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.metadata.repository.ProvidedRepository;
+import org.skyve.metadata.user.User;
 
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
@@ -127,5 +128,29 @@ public abstract class ProvidedRepositoryFactory implements ProvidedRepository {
 		}
 		
 		return result;
+	}
+
+	/**
+	 * Determines whether a user is their customer's public user: the user the customer's configuration names, by
+	 * user name. Skyve's renderers and the cockpit refuse that user things a signed-in user gets, as anyone can sign
+	 * in with its credentials.
+	 *
+	 * <p>Cost: {@link ProvidedRepository#retrievePublicUserName(String)} is not cached, and Skyve's repository answers
+	 * it with a query on a database connection of its own, so call this where no other connection is held, or as
+	 * rarely as possible. A repository that fails to answer gives {@code null}, so the user is then taken not to be the
+	 * public user.
+	 *
+	 * @param user the user
+	 * @param publicUserRepository the repository that knows the customer's public user name
+	 * @return {@code true} when the user is the customer's public user; {@code false} for a user with no customer
+	 */
+	public static boolean isPublicUser(@Nonnull User user, @Nonnull ProvidedRepository publicUserRepository) {
+		String customerName = user.getCustomerName();
+		if (customerName == null) {
+			return false;
+		}
+
+		String publicUserName = publicUserRepository.retrievePublicUserName(customerName);
+		return (publicUserName != null) && publicUserName.equals(user.getName());
 	}
 }

@@ -303,20 +303,25 @@ public class QuartzJobScheduler implements JobScheduler {
 
 	/**
 	 * Schedules the cockpit's job to run every minute, if this Skyve instance schedules jobs and any customer has
-	 * cockpit roles. The job fires due reminders and purges old notifications and fired reminders.
+	 * cockpit roles, giving it those customers' names, worked out here once. The job fires due reminders and purges old
+	 * notifications and fired reminders.
 	 */
 	private static void scheduleCockpitJob() {
 		if (! UtilImpl.JOB_SCHEDULER) {
 			LOGGER.info("Cockpit Job was not scheduled because this instance does not schedule jobs (jobScheduler is false).");
 			return;
 		}
-		if (CockpitJob.getCockpitCustomerNames().isEmpty()) {
+		List<String> customerNames = CockpitJob.getCockpitCustomerNames();
+		if (customerNames.isEmpty()) {
 			LOGGER.info("Cockpit Job was not scheduled because no customer has cockpit roles.");
 			return;
 		}
 
+		JobDataMap data = new JobDataMap();
+		data.put(CockpitJob.CUSTOMER_NAMES, List.copyOf(customerNames));
 		JobDetail detail = JobBuilder.newJob(CockpitJob.class)
 										.withIdentity("Cockpit Job", INTERNAL_JOB_GROUP_NAME)
+										.usingJobData(data)
 										.storeDurably()
 										.build();
 		Trigger trigger = TriggerBuilder.newTrigger()

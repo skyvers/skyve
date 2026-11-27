@@ -383,50 +383,6 @@ class WebUtilTest {
 		assertTrue(message.contains("3"));
 	}
 
-	// ===== isPublicUser (package-private) =====
-
-	@SuppressWarnings("static-method")
-	@Test
-	void isPublicUserReturnsTrueForPublicUserName() {
-		UserImpl user = new UserImpl();
-		user.setCustomerName("demo");
-		user.setName("publicUser");
-		ProvidedRepository repo = mock(ProvidedRepository.class);
-		when(repo.retrievePublicUserName("demo")).thenReturn("publicUser");
-		assertTrue(WebUtil.isPublicUser(user, repo));
-	}
-
-	@SuppressWarnings("static-method")
-	@Test
-	void isPublicUserReturnsFalseForDifferentUser() {
-		UserImpl user = new UserImpl();
-		user.setCustomerName("demo");
-		user.setName("admin");
-		ProvidedRepository repo = mock(ProvidedRepository.class);
-		when(repo.retrievePublicUserName("demo")).thenReturn("publicUser");
-		assertFalse(WebUtil.isPublicUser(user, repo));
-	}
-
-	@SuppressWarnings("static-method")
-	@Test
-	void isPublicUserReturnsFalseWhenNullCustomer() {
-		UserImpl user = new UserImpl();
-		user.setCustomerName(null);
-		ProvidedRepository repo = mock(ProvidedRepository.class);
-		assertFalse(WebUtil.isPublicUser(user, repo));
-	}
-
-	@SuppressWarnings("static-method")
-	@Test
-	void isPublicUserReturnsFalseWhenNoPublicUserDefined() {
-		UserImpl user = new UserImpl();
-		user.setCustomerName("demo");
-		user.setName("admin");
-		ProvidedRepository repo = mock(ProvidedRepository.class);
-		when(repo.retrievePublicUserName("demo")).thenReturn(null);
-		assertFalse(WebUtil.isPublicUser(user, repo));
-	}
-
 	// ===== deleteCookies =====
 
 	@SuppressWarnings("static-method")

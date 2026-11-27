@@ -9,9 +9,11 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import org.junit.jupiter.api.Test;
 import org.skyve.CORE;
+import org.skyve.impl.metadata.user.UserImpl;
 import org.skyve.metadata.repository.ProvidedRepository;
 
 class ProvidedRepositoryFactoryTest {
@@ -71,5 +73,32 @@ class ProvidedRepositoryFactoryTest {
 		finally {
 			ProvidedRepositoryFactory.set(previous);
 		}
+	}
+
+	/**
+	 * The public user is the one the customer's configuration names; a user of no customer, or of a customer with no
+	 * public user, is not.
+	 */
+	@Test
+	@SuppressWarnings("static-method")
+	void thePublicUserIsTheUserTheCustomerNames() {
+		ProvidedRepository repository = mock(ProvidedRepository.class);
+		when(repository.retrievePublicUserName("demo")).thenReturn("public");
+		when(repository.retrievePublicUserName("acme")).thenReturn(null);
+
+		assertTrue(ProvidedRepositoryFactory.isPublicUser(user("demo", "public"), repository));
+		assertFalse(ProvidedRepositoryFactory.isPublicUser(user("demo", "admin"), repository));
+		assertFalse(ProvidedRepositoryFactory.isPublicUser(user("acme", "public"), repository));
+		assertFalse(ProvidedRepositoryFactory.isPublicUser(user(null, "public"), repository));
+	}
+
+	/**
+	 * A user of this customer and name.
+	 */
+	private static UserImpl user(String customerName, String name) {
+		UserImpl result = new UserImpl();
+		result.setCustomerName(customerName);
+		result.setName(name);
+		return result;
 	}
 }
