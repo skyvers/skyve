@@ -19,6 +19,12 @@ import jakarta.annotation.Nonnull;
  * notice and highlights any form fields identified by the message's
  * {@link #getBindings() bindings}.
  *
+ * <p>The text is markup: as it is sent to PrimeFaces, SmartClient or the Vue list grid, it is sanitised with
+ * {@link org.skyve.util.OWASP#sanitiseMessage(String)} and its formatting, lists and links are shown. Escape any value a
+ * user typed or that comes from their data, with {@link org.skyve.util.OWASP#escapeHtml(String)} or a
+ * {@code {binding|EscapedHTML}} expression, so that it shows as text. The text itself is kept as it was given, for
+ * logs and emails; a consumer that shows plain text can use {@link org.skyve.util.OWASP#messageText(String)}.
+ *
  * <p>Message text strings are passed through
  * {@link org.skyve.util.Util#nullSafeI18n} so they may be i18n resource keys.
  * Constructors that accept {@code Bean...} varargs additionally format the resolved

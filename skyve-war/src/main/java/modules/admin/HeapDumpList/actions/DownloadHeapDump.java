@@ -7,6 +7,7 @@ import org.skyve.domain.messages.Message;
 import org.skyve.domain.messages.ValidationException;
 import org.skyve.metadata.controller.Download;
 import org.skyve.metadata.controller.DownloadAction;
+import org.skyve.util.OWASP;
 import org.skyve.web.WebContext;
 
 import modules.admin.HeapDumpList.util.HeapDumpUtil;
@@ -32,7 +33,7 @@ public class DownloadHeapDump extends DownloadAction<HeapDumpList> {
 		File heapDump = new File(HeapDumpUtil.getDirectory() + File.separator + selectedName);
 
 		if (!heapDump.exists()) {
-			throw new ValidationException(new Message("heap dump " + selectedName + " no longer exists"));
+			throw new ValidationException(new Message("heap dump " + OWASP.escapeHtml(selectedName) + " no longer exists"));
 		}
 	}
 

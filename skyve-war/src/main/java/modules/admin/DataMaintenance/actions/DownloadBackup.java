@@ -10,6 +10,7 @@ import org.skyve.domain.messages.ValidationException;
 import org.skyve.impl.backup.ExternalBackup;
 import org.skyve.metadata.controller.Download;
 import org.skyve.metadata.controller.DownloadAction;
+import org.skyve.util.OWASP;
 import org.skyve.util.Util;
 import org.skyve.web.WebContext;
 import org.slf4j.Logger;
@@ -49,7 +50,7 @@ public class DownloadBackup extends DownloadAction<DataMaintenance> {
 		}
 
 		if (! backupExists) {
-			throw new ValidationException(new Message("Backup " + selectedBackupName + " no longer exists"));
+			throw new ValidationException(new Message("Backup " + OWASP.escapeHtml(selectedBackupName) + " no longer exists"));
 		}
 	}
 

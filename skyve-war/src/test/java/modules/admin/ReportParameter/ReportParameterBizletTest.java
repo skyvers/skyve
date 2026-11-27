@@ -1,5 +1,6 @@
 package modules.admin.ReportParameter;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -28,6 +29,21 @@ class ReportParameterBizletTest {
 		ValidationException e = new ValidationException();
 		bizlet.validate(bean, e);
 		assertFalse(e.getMessages().isEmpty());
+	}
+
+	/** The message is markup, so the name the administrator typed is escaped in it. */
+	@Test
+	void theNameIsEscapedInItsMessages() throws Exception {
+		ReportParameterExtension bean = new ReportParameterExtension();
+		bean.setName("<b>a b</b>");
+		ValidationException e = new ValidationException();
+		bizlet.validate(bean, e);
+		assertEquals("Parameter name (&lt;b&gt;a b&lt;/b&gt;) cannot contain spaces.", e.getMessages().get(0).getText());
+
+		bean.setName("<b>ab</b>");
+		e = new ValidationException();
+		bizlet.validate(bean, e);
+		assertEquals("Parameter name (&lt;b&gt;ab&lt;/b&gt;) can only contain letters or digits.", e.getMessages().get(0).getText());
 	}
 
 	@Test

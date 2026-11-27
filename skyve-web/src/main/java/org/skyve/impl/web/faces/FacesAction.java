@@ -334,7 +334,8 @@ public abstract class FacesAction<T> {
 	}
 
 	/**
-	 * Validates a single required input and publishes both field-level and distinct global error messages.
+	 * Validates a single required input and publishes both field-level and distinct global error messages, each the
+	 * required message's sanitised markup (see {@link OWASP#sanitiseMessage(String)}), as for other messages.
 	 *
 	 * @param fc the active Faces context
 	 * @param input the input component to validate
@@ -348,7 +349,8 @@ public abstract class FacesAction<T> {
 		if (Util.processStringValue(message) != null) {
 			Object value = input.getValue();
 			if ((value == null) || ((value instanceof String string) && string.trim().isEmpty())) {
-				FacesMessage msg = new FacesMessage(FacesMessage.SEVERITY_ERROR, message, message);
+				String markup = OWASP.sanitiseMessage(message);
+				FacesMessage msg = new FacesMessage(FacesMessage.SEVERITY_ERROR, markup, markup);
 				// Catch hiddens - contentImage, contentLink, slider
 				if (input instanceof HtmlInputHidden hidden) {
 					fc.addMessage(hidden.getParent().getClientId(), msg);
@@ -362,7 +364,7 @@ public abstract class FacesAction<T> {
 				}
 				
 				// Add distinct global messages
-				if (globalMessages.add(message)) {
+				if (globalMessages.add(markup)) {
 					fc.addMessage(null, msg);
 				}
 				

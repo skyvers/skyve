@@ -9,28 +9,32 @@ import org.junit.jupiter.api.Test;
 import org.skyve.domain.messages.MessageSeverity;
 import org.skyve.web.WebContext;
 
+import jakarta.inject.Inject;
 import modules.admin.Contact.ContactExtension;
 import modules.admin.User.UserExtension;
 import util.AbstractH2Test;
 
 /**
- * Tests the growl of the User ResendActivation action, which needs the thread's persistence.
+ * Tests the growl of the User ResendActivation action. The action needs the thread's persistence; the user and its
+ * contact are mocks, as saving the activation and sending the email are not what is tested.
  */
-class ResendActivationH2Test extends AbstractH2Test {
+public class ResendActivationH2Test extends AbstractH2Test {
+	@Inject
+	private ResendActivation action;
+
 	/** The growl is markup, so the email address in it is escaped. */
 	@Test
-	@SuppressWarnings("static-method")
 	void theGrowlEscapesTheEmailAddress() throws Exception {
-		ContactExtension contact = new ContactExtension();
-		contact.setEmail1("<b>someone</b>@example.com");
-		// the user's activation and email are not what is tested: a mock does neither
+		ContactExtension contact = mock(ContactExtension.class);
+		when(contact.getEmail1()).thenReturn("<b>someone</b>@example.com");
 		UserExtension user = mock(UserExtension.class);
 		when(user.getContact()).thenReturn(contact);
 		WebContext webContext = mock(WebContext.class);
 
-		new ResendActivation().execute(user, webContext);
+		action.execute(user, webContext);
 
 		verify(user).generateActivationDetailsAndSave(any());
+		verify(user).sendUserRegistrationEmail();
 		verify(webContext).growl(MessageSeverity.info, "Activation email sent to &lt;b&gt;someone&lt;/b&gt;@example.com.");
 	}
 }

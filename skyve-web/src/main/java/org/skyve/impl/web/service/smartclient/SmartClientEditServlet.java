@@ -547,13 +547,13 @@ public class SmartClientEditServlet extends HttpServlet {
 	 * <p>The response has status {@link DialogsProtocol#QUESTION_RESPONSE_STATUS}, which every client treats as a
 	 * failure because it is negative and which is outside SmartClient's own error codes. {@code question} holds the question for the client to
 	 * show (see {@link DialogsProtocol#toJSON(QuestionException)}). {@code data} holds plain text for a client
-	 * that cannot show questions.
+	 * that cannot show questions: the question's message is markup, so its text (see {@link OWASP#messageText(String)}).
 	 *
 	 * @param question	The question thrown by the request.
 	 * @param pw	The response writer.
 	 */
 	private static void produceQuestionResponse(@Nonnull QuestionException question, @Nonnull PrintWriter pw) {
-		String fallback = Util.nullSafeI18n("ui.dialog.unsupported", question.getQuestion().getMessage());
+		String fallback = Util.nullSafeI18n("ui.dialog.unsupported", OWASP.messageText(question.getQuestion().getMessage()));
 		pw.append("{\"response\":{\"status\":").append(String.valueOf(DialogsProtocol.QUESTION_RESPONSE_STATUS));
 		pw.append(",\"data\":\"").append(OWASP.escapeJsonString(fallback));
 		pw.append("\",\"question\":").append(DialogsProtocol.toJSON(question)).append("}}");

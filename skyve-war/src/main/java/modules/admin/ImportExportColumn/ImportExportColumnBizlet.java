@@ -18,6 +18,7 @@ import org.skyve.metadata.user.User;
 import org.skyve.persistence.Persistence;
 import org.skyve.util.Binder;
 import org.skyve.util.Binder.TargetMetaData;
+import org.skyve.util.OWASP;
 import org.skyve.web.WebContext;
 
 import modules.admin.ImportExport.ImportExportExtension;
@@ -184,7 +185,7 @@ public class ImportExportColumnBizlet extends Bizlet<ImportExportColumn> {
 					if (Mode.importData.equals(bean.getParent().getMode())) {
 
 						StringBuilder sb = new StringBuilder(64);
-						sb.append("The binding '").append(resolvedBinding).append("' is invalid or can't be processed");
+						sb.append("The binding '").append(OWASP.escapeHtml(resolvedBinding)).append("' is invalid or can't be processed");
 
 						throw new ValidationException(new Message(sb.toString()));
 
@@ -200,7 +201,7 @@ public class ImportExportColumnBizlet extends Bizlet<ImportExportColumn> {
 					} catch (@SuppressWarnings("unused") Exception e2) {
 						StringBuilder sb = new StringBuilder(64);
 						sb.append("The expression '")
-								.append(bean.getBindingExpression())
+								.append(OWASP.escapeHtml(bean.getBindingExpression()))
 								.append("' is invalid or can't be processed");
 
 						throw new ValidationException(new Message(sb.toString()));

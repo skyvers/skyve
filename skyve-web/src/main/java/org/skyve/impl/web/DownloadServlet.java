@@ -193,7 +193,7 @@ public class DownloadServlet extends HttpServlet {
 			response.setCharacterEncoding(StandardCharsets.UTF_8.name());
 			if (! headOnly) {
 				try (OutputStream out = response.getOutputStream()) {
-					out.write(("<html><head/><body><h3>" + OWASP.escapeHtml(e.getMessages().get(0).getText()) + "</h3></body></html>").getBytes(StandardCharsets.UTF_8));
+					out.write(("<html><head/><body><h3>" + OWASP.sanitiseMessage(e.getMessages().get(0).getText()) + "</h3></body></html>").getBytes(StandardCharsets.UTF_8));
 				}
 			}
 		}

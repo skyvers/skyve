@@ -3,6 +3,7 @@
 <%@ page import="java.security.Principal"%>
 <%@ page import="java.util.Locale"%>
 
+<%@ page import="org.owasp.encoder.Encode"%>
 <%@ page import="org.skyve.EXT"%>
 <%@ page import="org.skyve.impl.util.UtilImpl"%>
 <%@ page import="org.skyve.impl.security.HIBPPasswordValidator"%>
@@ -236,7 +237,7 @@
 		</script>
 	</head>
 	<% if (passwordChangeErrorMessage != null) { %>
-		<body style="background:white" onload="document.forms['changeForm'].elements['<%=newPasswordFieldName%>'].focus();alert('<%=passwordChangeErrorMessage%>');">
+		<body style="background:white" onload="document.forms['changeForm'].elements['<%=newPasswordFieldName%>'].focus();alert('<%=Encode.forJavaScriptAttribute(OWASP.messageText(passwordChangeErrorMessage))%>');">
 	<% } else { %>
 		<body style="background:white" onload="document.forms['changeForm'].elements['<%=newPasswordFieldName%>'].focus()">
 	<% } %>

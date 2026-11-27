@@ -844,7 +844,8 @@ public class ContentUploadView extends AbstractUploadView {
 		UploadException result = new UploadException();
 		for (Message message : messageException.getMessages()) {
 			String where = String.join(", ", message.getBindings());
-			result.addError(new Problem(message.getText(), where.isEmpty() ? null : where));
+			// the page shows a problem as text, and a message is markup
+			result.addError(new Problem(OWASP.messageText(message.getText()), where.isEmpty() ? null : where));
 		}
 		return result;
 	}

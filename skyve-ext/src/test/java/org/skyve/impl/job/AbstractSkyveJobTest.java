@@ -21,12 +21,15 @@ import org.quartz.UnableToInterruptJobException;
 import org.skyve.domain.Bean;
 import org.skyve.domain.DynamicPersistentBean;
 import org.skyve.domain.app.AppConstants;
+import org.skyve.domain.messages.Message;
+import org.skyve.domain.messages.ValidationException;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.job.JobStatus;
 import org.skyve.metadata.customer.Customer;
 import org.skyve.metadata.model.document.Document;
 import org.skyve.metadata.module.Module;
 import org.skyve.metadata.user.User;
+import org.skyve.util.OWASP;
 
 class AbstractSkyveJobTest {
 
@@ -324,6 +327,20 @@ class AbstractSkyveJobTest {
 		verify(persistence).save(jobDocument, persistedJob);
 		verify(persistence).commit(false);
 		verify(persistence).commit(true);
+	}
+
+	@Test
+	void aFailedJobLogsItsMessagesAsPlainText() throws Exception {
+		AbstractPersistence persistence = mock(AbstractPersistence.class);
+		// the job fails as it starts; the second begin(), to record the job, works
+		doThrow(new ValidationException(new Message("It's <b>refused</b><br/>for " + OWASP.escapeHtml("<i>typed</i>"))))
+			.doNothing().when(persistence).begin();
+		JobExecutionContext context = newContext(mock(User.class));
+		bindPersistenceToThread(persistence);
+
+		assertThrows(JobExecutionException.class, () -> job.execute(context));
+
+		assertEquals(java.util.List.of("Job Failed :- ", "It's refused\nfor <i>typed</i>"), job.getLog());
 	}
 
 	@Test

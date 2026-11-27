@@ -17,6 +17,7 @@ import static org.mockito.Mockito.when;
 
 import java.lang.reflect.Field;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -229,6 +230,42 @@ class FacesActionTest {
 
 		assertFalse(valid);
 		assertTrue(renderIds.contains("form:fieldMessage"));
+	}
+
+	@Test
+	void aRequiredMessageIsAddedAsItsSanitisedMarkup() {
+		UIViewRoot root = mock(UIViewRoot.class);
+		doReturn(Boolean.TRUE).when(root).isRendered();
+		HtmlInputText requiredInput = mock(HtmlInputText.class);
+		doReturn(Boolean.TRUE).when(requiredInput).isRendered();
+		when(requiredInput.getRequiredMessage()).thenReturn("<b>Name</b> is required<script>alert(1)</script>");
+		when(requiredInput.getValue()).thenReturn(null);
+		when(requiredInput.getStyle()).thenReturn("");
+		when(requiredInput.getClientId()).thenReturn("form:requiredField");
+		when(requiredInput.getFacetsAndChildren()).thenAnswer(i -> iterator());
+		when(root.getFacetsAndChildren()).thenAnswer(i -> iterator(requiredInput));
+		PartialViewContext partial = mock(PartialViewContext.class);
+		when(partial.getRenderIds()).thenReturn(new LinkedHashSet<>());
+		FacesContext context = mock(FacesContext.class);
+		when(context.getViewRoot()).thenReturn(root);
+		when(context.getPartialViewContext()).thenReturn(partial);
+		FacesContextBridge.setCurrent(context);
+		List<String> targets = new ArrayList<>();
+		List<FacesMessage> added = new ArrayList<>();
+		doAnswer(invocation -> {
+			targets.add(invocation.getArgument(0));
+			added.add(invocation.getArgument(1));
+			return null;
+		}).when(context).addMessage(any(), any(FacesMessage.class));
+
+		assertFalse(FacesAction.validateRequiredFields());
+
+		// the field's message and the global one
+		assertEquals(Arrays.asList("form:requiredField", null), targets);
+		for (FacesMessage message : added) {
+			assertEquals("<b>Name</b> is required", message.getSummary());
+			assertEquals("<b>Name</b> is required", message.getDetail());
+		}
 	}
 
 	@Test

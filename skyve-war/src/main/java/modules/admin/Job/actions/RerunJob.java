@@ -10,6 +10,7 @@ import org.skyve.metadata.controller.ServerSideAction;
 import org.skyve.metadata.controller.ServerSideActionResult;
 import org.skyve.metadata.customer.Customer;
 import org.skyve.metadata.module.JobMetaData;
+import org.skyve.util.OWASP;
 import org.skyve.web.WebContext;
 import org.slf4j.Logger;
 import org.skyve.util.logging.SkyveLoggerFactory;
@@ -53,7 +54,7 @@ public class RerunJob implements ServerSideAction<Job> {
 			} else {
 				// start the job immediately as the current user, without a bean as it first ran
 				EXT.getJobScheduler().runOneShotJob(jobToRerun, null, CORE.getUser());
-				webContext.growl(MessageSeverity.info, "Started " + jobToRerun.getDisplayName());
+				webContext.growl(MessageSeverity.info, "Started " + OWASP.escapeHtml(jobToRerun.getDisplayName()));
 			}
 		} else {
 			webContext.growl(MessageSeverity.warn, "Unable to find this job to re-run");

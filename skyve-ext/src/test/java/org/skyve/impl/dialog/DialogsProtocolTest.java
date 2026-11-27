@@ -70,8 +70,8 @@ class DialogsProtocolTest {
 
 	@SuppressWarnings("null") // a null here fails the test
 	@Test
-	void theJSONHoldsTheQuestionAndItsButtonsWithTheTextEscapedForJSON() throws Exception {
-		Question question = Question.yesNo("key", "A \"quoted\" title", "Line 1\nLine 2 \\ </script> <b>bold</b>")
+	void theJSONHoldsTheQuestionAndItsButtonsWithTheTitleAsTextAndTheMessageAsSanitisedMarkup() throws Exception {
+		Question question = Question.yesNo("key", "A \"quoted\" title", "It's\nLine 2 \\ </script> <b>bold</b><img src=x onerror=alert(1)>")
 										.defaultButton(Button.YES)
 										.cancelAborts();
 
@@ -80,7 +80,7 @@ class DialogsProtocolTest {
 
 		assertEquals("id", json.get("id"));
 		assertEquals("A \"quoted\" title", json.get("title"));
-		assertEquals("Line 1\nLine 2 \\ </script> <b>bold</b>", json.get("message"));
+		assertEquals("It&#39;s<br />Line 2 \\  <b>bold</b>", json.get("message"));
 		@SuppressWarnings("unchecked")
 		List<Map<String, Object>> buttons = (List<Map<String, Object>>) json.get("buttons");
 		assertEquals(2, buttons.size());

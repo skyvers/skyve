@@ -41,6 +41,7 @@ import org.skyve.domain.DynamicBean;
 import org.skyve.domain.messages.Message;
 import org.skyve.domain.messages.MessageException;
 import org.skyve.domain.messages.UploadException;
+import org.skyve.domain.messages.UploadException.Problem;
 import org.skyve.domain.messages.ValidationException;
 import org.skyve.impl.cache.DefaultCaching;
 import org.skyve.impl.cache.StateUtil;
@@ -61,6 +62,7 @@ import org.skyve.metadata.router.UxUi;
 import org.skyve.metadata.user.User;
 import org.skyve.metadata.user.UserAccess;
 import org.skyve.util.JSON;
+import org.skyve.util.OWASP;
 import org.skyve.web.UserAgentType;
 
 import jakarta.faces.application.FacesMessage;
@@ -994,6 +996,17 @@ class UploadViewsStateTest {
 		ArgumentCaptor<FacesMessage> message = ArgumentCaptor.forClass(FacesMessage.class);
 		verify(context).addMessage(isNull(), message.capture());
 		assertEquals("Filename &lt;img src=x onerror=alert(1)&gt;.exe is not allowed", message.getValue().getDetail());
+	}
+
+	@Test
+	void anUploadActionsRefusalBecomesProblemsInPlainText() {
+		UploadException problems = ContentUploadView.uploadException(
+				new ValidationException(new Message("photo", "It's <b>refused</b> for " + OWASP.escapeHtml("<i>typed</i>"))));
+
+		Problem problem = problems.getErrors().iterator().next();
+		// the page shows a problem as text
+		assertEquals("It's refused for <i>typed</i>", problem.getWhat());
+		assertEquals("photo", problem.getWhere());
 	}
 
 	@Test

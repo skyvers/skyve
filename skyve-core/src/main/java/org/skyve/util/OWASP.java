@@ -3,7 +3,9 @@ package org.skyve.util;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.regex.Pattern;
 
+import org.apache.commons.text.StringEscapeUtils;
 import org.owasp.encoder.Encode;
 import org.owasp.html.HtmlPolicyBuilder;
 import org.owasp.html.PolicyFactory;
@@ -37,6 +39,8 @@ public class OWASP {
 	private static final PolicyFactory RELAXED_SANITIZER = SIMPLE_SANITIZER.and(Sanitizers.TABLES).and(Sanitizers.IMAGES).and(Sanitizers.LINKS).and(Sanitizers.STYLES);
 	// The simple policy and links, for messages shown to the user (see sanitiseMessage())
 	private static final PolicyFactory MESSAGE_SANITIZER = SIMPLE_SANITIZER.and(Sanitizers.LINKS);
+	// A line break element in any form, for messageText()
+	private static final Pattern LINE_BREAK = Pattern.compile("<br\\s*/?>", Pattern.CASE_INSENSITIVE);
 
 	// from https://github.com/OWASP/java-html-sanitizer/blob/main/src/main/java/org/owasp/html/Encoding.java
 	private static final Map<String, String> UNESCAPE_REPLACEMENTS = new TreeMap<>();
@@ -101,7 +105,8 @@ public class OWASP {
 	 * Returns a message for the user as the markup that every client renders: the error, growl and message text that
 	 * PrimeFaces, SmartClient and the Vue list grid show applied, not escaped.
 	 *
-	 * <p>Line feeds become {@code <br/>}, then the text is sanitised with the {@link Sanitisation#simple} elements
+	 * <p>Line feeds become line breaks ({@code <br />} in the result), then the text is sanitised with the
+	 * {@link Sanitisation#simple} elements
 	 * (inline formatting, paragraphs, headings, lists and block quotes) and links ({@code http}, {@code https},
 	 * {@code mailto} or relative, given {@code rel="nofollow"}). Everything else is removed: scripts, event handlers,
 	 * styles, images and other URL schemes. Unlike {@link #sanitise(Sanitisation, String)}, the sanitiser's own
@@ -116,6 +121,22 @@ public class OWASP {
 	 */
 	public static @Nullable String sanitiseMessage(@Nullable String message) {
 		return (message == null) ? null : MESSAGE_SANITIZER.sanitize(message.replace("\n", "<br/>"));
+	}
+
+	/**
+	 * Returns a message's plain text, for a consumer that shows text rather than markup (the cockpit panel's error
+	 * text, a job's log, an upload's problems or a script's {@code alert}).
+	 *
+	 * <p>Line breaks ({@code <br>} in any form) become line feeds, every other element is removed with its markup
+	 * (scripts and styles with their content), and character references (such as the {@code &lt;} of an escaped
+	 * user value) are decoded once, so the text reads as the markup would show it. The result is not escaped: the
+	 * consumer must escape it for its own output context.
+	 *
+	 * @param message the message text, markup
+	 * @return the plain text
+	 */
+	public static @Nonnull String messageText(@Nonnull String message) {
+		return StringEscapeUtils.unescapeHtml4(TEXT_SANITIZER.sanitize(LINE_BREAK.matcher(message).replaceAll("\n")));
 	}
 
 	/**
@@ -243,7 +264,7 @@ public class OWASP {
 	 *
 	 * <p>This escapes reverse solidus and apostrophe characters, replaces quotation marks with HTML entities, and
 	 * converts line feeds to {@code <br/>}. It is retained for existing presentation behavior. New JavaScript string
-	 * output boundaries should use {@link #escapeJs(String)}.
+	 * output boundaries should use {@link #escapeJsString(String)}.
 	 *
 	 * @param value the content to transform; may be {@code null}
 	 * @return the transformed content, or {@code null} when {@code value} is {@code null}
@@ -258,7 +279,7 @@ public class OWASP {
 	 * <p>Reverse solidus and apostrophe characters are always escaped. When {@code escapeDoubleQuotes} is set,
 	 * quotation marks become {@code &quot;}. Line feeds become {@code <br/>} when {@code escapeNewLines} is set and
 	 * are removed otherwise. This method is not a general JavaScript contextual encoder; new JavaScript string output
-	 * boundaries should use {@link #escapeJs(String)}.
+	 * boundaries should use {@link #escapeJsString(String)}.
 	 *
 	 * @param value the content to transform; may be {@code null}
 	 * @param escapeDoubleQuotes {@code true} to replace quotation marks with HTML entities

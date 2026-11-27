@@ -5,6 +5,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 import org.skyve.CORE;
 import org.skyve.domain.Bean;
@@ -23,6 +24,7 @@ import org.skyve.metadata.user.DocumentPermissionScope;
 import org.skyve.util.BeanValidator;
 import org.skyve.util.Binder;
 import org.skyve.util.ExpressionEvaluator;
+import org.skyve.util.OWASP;
 import org.skyve.web.WebContext;
 
 import modules.admin.Startup.StartupBizlet;
@@ -283,7 +285,8 @@ public class ConfigurationBizlet extends SingletonCachedBizlet<ConfigurationExte
 		if (expression != null) {
 			String error = Binder.validateMessage(expression, AdminDocument.USER);
 			if (error != null) {
-				e.getMessages().add(new Message(Configuration.passwordResetEmailSubjectPropertyName, error));
+				// the error quotes the expression the administrator typed
+				e.getMessages().add(new Message(Configuration.passwordResetEmailSubjectPropertyName, Objects.requireNonNull(OWASP.escapeHtml(error))));
 			}
 		}
 
@@ -291,7 +294,7 @@ public class ConfigurationBizlet extends SingletonCachedBizlet<ConfigurationExte
 		if (expression != null) {
 			String error = Binder.validateMessage(expression.replace(RESET_PASSWORD_URL_EXPRESSION, ""), AdminDocument.USER);
 			if (error != null) {
-				e.getMessages().add(new Message(Configuration.passwordResetEmailBodyPropertyName, error));
+				e.getMessages().add(new Message(Configuration.passwordResetEmailBodyPropertyName, Objects.requireNonNull(OWASP.escapeHtml(error))));
 			}
 		}
 

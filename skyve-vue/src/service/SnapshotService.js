@@ -86,8 +86,7 @@ function decodeLiteral(literal) {
 
 /**
  * The server's markup when the body is its failure script (isc.warn('...');). The literal is written by
- * OWASP.escapeJsString (\', \", \/, \xHH, \uHHHH...), or by OWASP.escapeJsStringWithHtmlFormatting
- * (\' and \\ only) for the generic message; both decode as JavaScript does.
+ * OWASP.escapeJsString (\', \", \/, \xHH, \uHHHH...) and decodes as JavaScript does.
  *
  * @param {String} body the response body
  * @returns {String|null} the markup ('' when the script is not a single string literal), or null when the body is

@@ -242,7 +242,7 @@ public class SmartClientTagServlet extends HttpServlet {
 	 */
 	static void appendUnexpectedWarning(@Nonnull String reference, @Nonnull PrintWriter pw) {
 		pw.append("The tag operation was unsuccessful. ");
-		pw.append(WebErrorUtil.escapeJsStringWithHtmlFormatting(WebErrorUtil.genericMessage(reference)));
+		pw.append(OWASP.escapeJsString(WebErrorUtil.genericMessage(reference)));
 	}
 
 	/**

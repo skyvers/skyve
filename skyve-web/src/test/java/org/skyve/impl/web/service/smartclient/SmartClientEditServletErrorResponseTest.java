@@ -28,6 +28,7 @@ import org.junit.jupiter.api.Test;
 import org.skyve.domain.Bean;
 import org.skyve.domain.DynamicBean;
 import org.skyve.domain.PersistentBean;
+import org.skyve.domain.messages.ActionUnavailableException;
 import org.skyve.domain.messages.ConversationEndedException;
 import org.skyve.domain.messages.Message;
 import org.skyve.domain.messages.MessageException;
@@ -249,6 +250,25 @@ class SmartClientEditServletErrorResponseTest {
 		JsonNode root = STRICT_JSON.readTree(response).get("response");
 		assertEquals(-1, root.get("status").asInt());
 		assertTrue(root.get("data").asText().contains("<li>" + MESSAGE_MARKUP + "</li>"));
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void anUnavailableActionIsStrictJsonHoldingTheSanitisedMarkup() throws Exception {
+		ActionUnavailableException unavailable = mock(ActionUnavailableException.class);
+		when(unavailable.getMessages()).thenReturn(List.of(new Message(MESSAGE)));
+		Method method = SmartClientEditServlet.class.getDeclaredMethod("produceUnavailableResponse",
+																		ActionUnavailableException.class,
+																		PrintWriter.class);
+		method.setAccessible(true);
+		StringWriter writer = new StringWriter();
+		try (PrintWriter printWriter = new PrintWriter(writer)) {
+			method.invoke(null, unavailable, printWriter);
+		}
+
+		JsonNode response = STRICT_JSON.readTree(writer.toString()).get("response");
+		assertEquals(-51, response.get("status").asInt());
+		assertEquals(MESSAGE_MARKUP, response.get("data").asText());
 	}
 
 	@Test

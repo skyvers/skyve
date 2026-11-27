@@ -221,7 +221,7 @@ public class SmartClientSnapServlet extends HttpServlet {
 	 */
 	static void appendUnexpectedWarning(@Nonnull String reference, @Nonnull PrintWriter pw) {
 		pw.append("The Snapshot operation was unsuccessful. ");
-		pw.append(WebErrorUtil.escapeJsStringWithHtmlFormatting(WebErrorUtil.genericMessage(reference)));
+		pw.append(OWASP.escapeJsString(WebErrorUtil.genericMessage(reference)));
 	}
 
 	/**

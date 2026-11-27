@@ -33,6 +33,7 @@ import org.skyve.impl.web.WebErrorUtil;
 import org.skyve.impl.web.WebUtil;
 import org.skyve.metadata.user.User;
 import org.skyve.util.JSON;
+import org.skyve.util.OWASP;
 import org.skyve.util.PushMessage;
 import org.skyve.util.Util;
 import org.skyve.util.logging.SkyveLoggerFactory;
@@ -815,7 +816,8 @@ public class CockpitServlet extends HttpServlet {
 	}
 
 	/**
-	 * Joins a validation failure's messages, which are written for the user.
+	 * Joins a validation failure's messages, which are written for the user, as plain text: the panel shows the error
+	 * as text, and a message is markup (see {@link OWASP#messageText(String)}).
 	 *
 	 * @param e	The failure.
 	 * @return	The messages' text.
@@ -826,7 +828,7 @@ public class CockpitServlet extends HttpServlet {
 			if (! result.isEmpty()) {
 				result.append(' ');
 			}
-			result.append(message.getText());
+			result.append(OWASP.messageText(message.getText()));
 		}
 		return result.toString();
 	}

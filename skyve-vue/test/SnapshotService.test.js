@@ -86,7 +86,7 @@ describe("a failure script from the server fails with the server's markup, and i
         expect(e.message).toBe('The Snapshot operation was unsuccessful\nIt\'s "quoted"\nbold & link \'\\');
     });
 
-    it('decodes the generic message written by OWASP.escapeJsStringWithHtmlFormatting', async () => {
+    it('decodes the generic message, with its reference', async () => {
         server(answer(200, "isc.warn('The Snapshot operation was unsuccessful. isn\\'t \\\\ here');"));
         const e = await failure(SnapshotService.updateSnapshot(UPDATE));
         expect(e.html).toBe("The Snapshot operation was unsuccessful. isn't \\ here");

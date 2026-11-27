@@ -4,6 +4,7 @@ import org.apache.commons.lang3.StringUtils;
 import org.skyve.domain.messages.Message;
 import org.skyve.domain.messages.ValidationException;
 import org.skyve.metadata.model.document.Bizlet;
+import org.skyve.util.OWASP;
 
 import modules.admin.domain.ReportParameter;
 
@@ -24,13 +25,13 @@ public class ReportParameterBizlet extends Bizlet<ReportParameterExtension> {
 		// validate the report name cannot contain spaces or special characters
 		if (StringUtils.containsWhitespace(bean.getName())) {
 			e.getMessages().add(new Message(ReportParameter.namePropertyName,
-					String.format("Parameter name (%s) cannot contain spaces.", bean.getName())));
+					String.format("Parameter name (%s) cannot contain spaces.", OWASP.escapeHtml(bean.getName()))));
 			return;
 		}
 
 		if (!bean.getName().matches("^[A-Za-z0-9_]+$")) {
 			e.getMessages().add(new Message(ReportParameter.namePropertyName,
-					String.format("Parameter name (%s) can only contain letters or digits.", bean.getName())));
+					String.format("Parameter name (%s) can only contain letters or digits.", OWASP.escapeHtml(bean.getName()))));
 		}
 
 		if (Boolean.TRUE.equals(bean.getRequired())) {

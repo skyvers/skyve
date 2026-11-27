@@ -272,6 +272,6 @@ public class SmartClientGeneratorServlet extends HttpServlet {
 	 */
 	static void appendUnexpectedWarning(@Nonnull String reference, @Nonnull PrintWriter pw) {
 		pw.append("Could not generate views. ");
-		pw.append(WebErrorUtil.escapeJsStringWithHtmlFormatting(WebErrorUtil.genericMessage(reference)));
+		pw.append(OWASP.escapeJsString(WebErrorUtil.genericMessage(reference)));
 	}
 }

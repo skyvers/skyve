@@ -181,7 +181,7 @@ public class BizportExportServlet extends HttpServlet {
 				// Logged as a warning when refused, so show the user the refusal's message rather than the generic one
 				response.setContentType(MimeType.html.toString());
 				response.setCharacterEncoding(StandardCharsets.UTF_8.name());
-				out.write(("<html><head/><body><h3>" + OWASP.escapeHtml(e.getMessages().get(0).getText()) + "</h3></body></html>").getBytes(StandardCharsets.UTF_8));
+				out.write(("<html><head/><body><h3>" + OWASP.sanitiseMessage(e.getMessages().get(0).getText()) + "</h3></body></html>").getBytes(StandardCharsets.UTF_8));
 			}
 			catch (Throwable t) {
 				LOGGER.error("Problem generating the export", t);

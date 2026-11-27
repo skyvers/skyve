@@ -677,7 +677,8 @@ SKYVE.PF = function() {
 		PrimeFaces.ajax.Request.handle(cfg, ext);
 	};
 
-	// Shows a question as a modal dialog. Its text is set as text, never as markup.
+	// Shows a question as a modal dialog. Its title and buttons are set as text; its message is the server's sanitised
+	// markup (DialogsProtocol.toJSON), shown as error messages are.
 	// The default button has the focus, the focus stays within the dialog, and Escape and the close box
 	// choose the button that aborts; if no button aborts, the user must choose one.
 	var showQuestion = function(question, choose) {
@@ -693,7 +694,7 @@ SKYVE.PF = function() {
 		var titleBar = $('<div class="ui-dialog-titlebar ui-widget-header ui-helper-clearfix ui-corner-top"></div>').appendTo(dialog);
 		$('<span class="ui-dialog-title"></span>').attr('id', titleId).text(question.title).appendTo(titleBar);
 		$('<div class="ui-dialog-content ui-widget-content"></div>')
-			.append($('<span class="ui-confirm-dialog-message"></span>').attr('id', messageId).css('white-space', 'pre-wrap').text(question.message))
+			.append($('<span class="ui-confirm-dialog-message"></span>').attr('id', messageId).css('white-space', 'pre-wrap').html(question.message))
 			.appendTo(dialog);
 		var buttonPane = $('<div class="ui-dialog-buttonpane ui-dialog-footer ui-widget-content ui-helper-clearfix"></div>').appendTo(dialog);
 

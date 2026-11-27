@@ -16,6 +16,7 @@ import static org.mockito.Mockito.when;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Objects;
 
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
@@ -142,6 +143,22 @@ class OWASPTest {
 	@SuppressWarnings("static-method")
 	void sanitiseMessagePreservesNull() {
 		assertNull(OWASP.sanitiseMessage(null));
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void messageTextIsTheTextTheMarkupShows() {
+		// an escaped user value reads as typed, once: &amp;lt; is the text &lt;, not <
+		assertEquals("It's \"quoted\"\nbold onetwo link typed <i>typed</i> &lt; & done",
+						OWASP.messageText("It's \"quoted\"<br /><b>bold</b> <ul><li>one</li><li>two</li></ul> " +
+											"<a href=\"https://example.com/\">link</a> typed " + OWASP.escapeHtml("<i>typed</i>") +
+											" &amp;lt; &amp; done<script>alert(1)</script><img src=x onerror=alert(2)>"));
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void messageTextOfASanitisedMessageIsItsOriginalText() {
+		assertEquals("It's \"quoted\"\nline 2", OWASP.messageText(Objects.requireNonNull(OWASP.sanitiseMessage("It's \"quoted\"\nline 2"))));
 	}
 
 	@Test
