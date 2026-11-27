@@ -1119,7 +1119,7 @@ class DefaultCockpitMessages implements CockpitMessages {
 												@Nonnull Map<String, Membership> members,
 												@Nonnull List<String> mentioned) {
 			Map<String, Notification.Kind> kinds = notificationKinds(members, mentioned);
-			String title = (thread.getKind() == Kind.direct) ? message.getAuthorName() : threadName(thread, null);
+			String title = (thread.getKind() == Kind.direct) ? message.getAuthorName() : threadName(author, thread, null);
 			String excerpt = DefaultCockpit.shorten(message.getText(), MessageLimits.EXCERPT_LENGTH);
 			List<String> result = new ArrayList<>(kinds.size());
 			for (Map.Entry<String, Notification.Kind> entry : kinds.entrySet()) {
@@ -1807,7 +1807,7 @@ class DefaultCockpitMessages implements CockpitMessages {
 		Map<String, Object> result = new LinkedHashMap<>(16);
 		result.put(ID, thread.getBizId());
 		result.put("kind", (kind == null) ? null : kind.toCode());
-		result.put(NAME, threadName(thread, otherName));
+		result.put(NAME, threadName(user, thread, otherName));
 		result.put("members", Long.valueOf(members));
 		result.put("member", Boolean.valueOf(membership != null));
 		result.put(OWNER, Boolean.valueOf(user.getId().equals(thread.getOwnerUserId())));
@@ -1830,17 +1830,19 @@ class DefaultCockpitMessages implements CockpitMessages {
 
 	/**
 	 * Returns a thread's name: a channel's title, the other person's name in a direct thread, or the record's bizKey.
-	 * A direct thread whose other person no longer exists is named after its kind, in the user's language, as the
-	 * digest names a thread with no name ({@code cockpit.messages.kind.direct}).
+	 * A direct thread whose other person no longer exists is named after its kind, in the reading user's language
+	 * (not the thread persistence's user's, which is the job's for the digest), as the digest names a thread with no
+	 * name ({@code cockpit.messages.kind.direct}).
 	 *
+	 * @param user	The user who reads the name.
 	 * @param thread	The thread.
 	 * @param otherName	The other person's name, for a direct thread, or {@code null} when they are not found.
 	 * @return	The name, or {@code null} when it is not known.
 	 */
-	private static @Nullable String threadName(@Nonnull MessageThread thread, @Nullable String otherName) {
+	private static @Nullable String threadName(@Nonnull User user, @Nonnull MessageThread thread, @Nullable String otherName) {
 		Kind kind = thread.getKind();
 		if (kind == Kind.direct) {
-			return (otherName == null) ? Util.nullSafeI18n(DIRECT_THREAD_NAME) : otherName;
+			return (otherName == null) ? Util.nullSafeI18n(DIRECT_THREAD_NAME, user.getLocale()) : otherName;
 		}
 		return (kind == Kind.record) ? thread.getAboutBizKey() : thread.getTitle();
 	}

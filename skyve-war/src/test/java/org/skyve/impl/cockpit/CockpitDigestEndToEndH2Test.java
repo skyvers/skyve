@@ -238,6 +238,34 @@ class CockpitDigestEndToEndH2Test extends AbstractH2TestTruncate {
 	}
 
 	/**
+	 * A direct conversation whose other person no longer exists is named after its kind in the recipient's language,
+	 * not the job's: a German recipient's digest says "Direktnachricht".
+	 */
+	@Test
+	void aDirectConversationWhoseOtherPersonIsGoneIsNamedInTheRecipientsLanguage() {
+		String direct = direct(alice, bob);
+		post(alice, direct, "Auf Wiedersehen", List.of());
+		age();
+		sql("delete from ADM_SecurityUserRole where parent_id = '" + alice.getId() + "'");
+		sql("delete from ADM_SecurityUser where bizId = '" + alice.getId() + "'");
+		// bob takes the customer's language; the job's own user has none
+		CustomerImpl customer = (CustomerImpl) superUser.getCustomer();
+		String originalLanguageTag = customer.getLanguageTag();
+		customer.setLanguageTag("de");
+		try {
+			runJob();
+		}
+		finally {
+			customer.setLanguageTag(originalLanguageTag);
+		}
+
+		assertEquals(1, capture.getSent().size());
+		String body = Objects.requireNonNull(capture.getLastSent().getBody());
+		assertAll(() -> assertTrue(body.startsWith("<div lang=\"de\""), body),
+					() -> assertTrue(body.contains("<h3>Direktnachricht</h3>"), body));
+	}
+
+	/**
 	 * Makes a person who can use the cockpit: a security user with the cockpit role and an email address, committed,
 	 * resolved as the servlet and the digest resolve one (a real user, never a super user).
 	 */

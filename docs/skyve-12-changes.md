@@ -461,9 +461,11 @@ new keys: `admin.message*`, `admin.cockpitPreferences.*`, `admin.notification.li
 **H2 index names.** H2 keeps index names per schema, so Skyve now names an H2 index after its table
 and column (`IDX_ADM_Message_createdTime`), as it does for PostgreSQL and SQL Server; before, it used
 the column alone (`IDX_createdTime`), and a second table indexing a column of the same name lost its
-index. Generate the domain with the `H2` or `H2_NO_INDEXES` dialect and an existing H2 database gets
-every index under its new name at its next DDL update (`ddlSync`). The old `IDX_<column>` indexes stay
-beside the new ones; drop them by hand if you want the space back. Other databases are unchanged.
+index. Unique keys are named the same way, `UK_<table>_<column>` in place of `UK_<column>` (a composed
+association's, for example). Generate the domain with the `H2` or `H2_NO_INDEXES` dialect and an
+existing H2 database gets every index and unique key under its new name at its next DDL update
+(`ddlSync`). The old `IDX_<column>` indexes stay beside the new ones; drop them by hand if you want the
+space back. Other databases are unchanged.
 
 #### Overriding admin.User
 

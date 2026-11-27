@@ -74,7 +74,10 @@ import jakarta.annotation.Nullable;
  * {@link CockpitJob#commit(AbstractPersistence)} and {@link CockpitJob#abandon(AbstractPersistence)}, so one
  * recipient's failure is logged and does not stop the others. What writing the digest changed (a record thread's
  * name, the notifications that are never mailed) is committed before the send, so that no row stays locked while the
- * mail server answers, and a transaction left rollback-only by then sends nothing. The email is sent through
+ * mail server answers (the send runs in the new, empty transaction the commit begins, which holds a pooled connection
+ * but no locks), and a transaction left rollback-only by then sends nothing. A thread whose failed read left the
+ * transaction rollback-only is left out, the transaction abandoned and the digest written again without that
+ * thread, so the recipient's other conversations still go. The email is sent through
  * {@link EXT#getMailService()}, which logs it in a transaction of its own, and only when the send returns are the
  * notifications it covered marked with their digest time, and committed. A send that throws leaves them for the next
  * run; only a failure between the send and the commit (marking or committing) can send them twice, and is logged as
@@ -155,6 +158,21 @@ final class CockpitDigest {
 		SENT,
 		/** The send failed. */
 		FAILED
+	}
+
+	/**
+	 * Thrown by {@link #prepare} when a thread's failed read left the recipient's transaction rollback-only, so that
+	 * {@link #attempt} abandons it and writes the digest again without that thread.
+	 */
+	private static final class SpoiledByAThread extends RuntimeException {
+		private static final long serialVersionUID = 1L;
+
+		/**
+		 * Creates it, with no message or stack trace: it is caught at once, and the read's failure is logged already.
+		 */
+		SpoiledByAThread() {
+			super(null, null, false, false);
+		}
 	}
 
 	private CockpitDigest() {
@@ -275,8 +293,10 @@ final class CockpitDigest {
 
 	/**
 	 * Writes one recipient's digest, unless they are skipped, commits what writing it changed, sends it, and then marks
-	 * the notifications it covered and commits again. The send is outside any transaction, so that no row stays locked
-	 * while the mail server answers, and the notifications are marked only once the send has returned. Each failure is
+	 * the notifications it covered and commits again. The send runs in the new, empty transaction the commit begins,
+	 * which holds a pooled connection but no locks while the mail server answers, and the notifications are marked
+	 * only once the send has returned. A thread whose read fails and leaves the transaction rollback-only is left out,
+	 * and the digest is written again without it. Each failure is
 	 * logged: writing it or committing before the send (nothing is sent, and it is tried at the next run), sending it
 	 * (the same), or marking it after the send (the email went, and the next run may send it again).
 	 *
@@ -296,19 +316,29 @@ final class CockpitDigest {
 												@Nonnull String recipientId,
 												@Nonnull Timestamp now,
 												@Nonnull Timestamp cutoff) {
-		Digest digest;
-		try {
-			digest = prepare(messages, eligibility, customerName, recipientId, cutoff);
-			if (digest != null) {
-				// what can never be mailed stops coming back, whether or not there is an email to send
-				mark(customerName, digest.neverMailedIds(), now);
-				CockpitJob.commit(persistence);
+		Set<String> failedThreadIds = new HashSet<>();
+		Digest digest = null;
+		boolean written = false;
+		while (! written) {
+			try {
+				digest = prepare(messages, eligibility, customerName, recipientId, cutoff, failedThreadIds);
+				if (digest != null) {
+					// what can never be mailed stops coming back, whether or not there is an email to send
+					mark(customerName, digest.neverMailedIds(), now);
+					CockpitJob.commit(persistence);
+				}
+				written = true;
 			}
-		}
-		catch (RuntimeException e) {
-			LOGGER.error("The cockpit job could not write user {}'s email digest, which is tried again at the next digest run", recipientId, e);
-			CockpitJob.abandon(persistence);
-			return Outcome.SKIPPED;
+			catch (@SuppressWarnings("unused") SpoiledByAThread e) {
+				// one thread's failed read left the transaction rollback-only: write the digest again without it, at
+				// most once more for each thread
+				CockpitJob.abandon(persistence);
+			}
+			catch (RuntimeException e) {
+				LOGGER.error("The cockpit job could not write user {}'s email digest, which is tried again at the next digest run", recipientId, e);
+				CockpitJob.abandon(persistence);
+				return Outcome.SKIPPED;
+			}
 		}
 		if (digest == null) {
 			// nothing was written that is meant to be kept
@@ -347,14 +377,19 @@ final class CockpitDigest {
 	 * @param customerName	The customer.
 	 * @param recipientId	The recipient's user id.
 	 * @param cutoff	The newest creation time a due notification can have.
+	 * @param failedThreadIds	The threads whose read has failed in this run, which are left out, their notifications
+	 * 							unmarked; a thread whose read fails now is added.
 	 * @return	The digest, or {@code null} when the recipient is skipped; its mail is {@code null} when nothing they can be
 	 * 			mailed about is due.
+	 * @throws SpoiledByAThread	when a thread's failed read left the transaction rollback-only, so that nothing written
+	 * 			so far can be committed.
 	 */
 	private static @Nullable Digest prepare(@Nonnull CockpitMessages messages,
 												@Nonnull CockpitEligibility eligibility,
 												@Nonnull String customerName,
 												@Nonnull String recipientId,
-												@Nonnull Timestamp cutoff) {
+												@Nonnull Timestamp cutoff,
+												@Nonnull Set<String> failedThreadIds) {
 		User recipient = eligibility.recipient(recipientId);
 		if (recipient == null) {
 			return null;
@@ -377,6 +412,9 @@ final class CockpitDigest {
 		List<String> neverMailed = new ArrayList<>();
 		for (Map.Entry<String, List<Due>> entry : dueByThread(customerName, recipientId, cutoff).entrySet()) {
 			String threadId = entry.getKey();
+			if (failedThreadIds.contains(threadId)) {
+				continue;
+			}
 			List<Due> due = entry.getValue();
 			try {
 				Map<String, Object> thread = messages.thread(recipient, threadId).answer();
@@ -394,6 +432,10 @@ final class CockpitDigest {
 			catch (RuntimeException e) {
 				LOGGER.warn("The cockpit job leaves thread {} out of user {}'s email digest, as it could not be read; its notifications wait for the next digest run",
 								threadId, recipientId, e);
+				failedThreadIds.add(threadId);
+				if (DefaultCockpit.isRollbackOnly(AbstractPersistence.get())) {
+					throw new SpoiledByAThread();
+				}
 			}
 		}
 		if (conversations.isEmpty()) {

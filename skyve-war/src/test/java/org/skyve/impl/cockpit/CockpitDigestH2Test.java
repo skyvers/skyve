@@ -642,25 +642,67 @@ class CockpitDigestH2Test extends AbstractH2TestTruncate {
 
 	/**
 	 * A customer that has lost its cockpit roles since start-up (the job still runs for it until a restart) mails
-	 * nobody, and its notifications are left as they are.
+	 * nobody, and its notifications are left as they are: its digest ends before the recipients' query, which would
+	 * have no role to look for.
 	 */
 	@Test
+	@SuppressWarnings("resource") // the persistence owns its session and the session factory
 	void aCustomerThatLostItsCockpitRolesMailsNobody() {
 		UserImpl alice = user("alice", "alice@skyve.test", COCKPIT_ROLE);
 		String direct = messages.thread("direct", "bobby Contact", null, minutesAgo(40), alice);
 		post(direct, alice, Kind.message, "bobby Contact", "Hello", minutesAgo(40));
+		org.hibernate.stat.Statistics statistics = ((org.skyve.impl.persistence.hibernate.AbstractHibernatePersistence) AbstractPersistence.get())
+														.getSession().getSessionFactory().getStatistics();
+		boolean enabled = statistics.isStatisticsEnabled();
+		statistics.setStatisticsEnabled(true);
+		statistics.clear();
 		Set<String> before = new HashSet<>(cockpitRoles);
 		cockpitRoles.clear();
+		List<String> recipientQueries = new ArrayList<>();
 		try {
 			runJob(List.of(CUSTOMER));
+			for (String query : statistics.getQueries()) {
+				if (query.contains("cockpit.digest")) {
+					recipientQueries.add(query);
+				}
+			}
 		}
 		finally {
 			cockpitRoles.addAll(before);
+			statistics.setStatisticsEnabled(enabled);
 		}
 
 		assertTrue(capture.getSent().isEmpty());
 		assertEquals(1L, undigested(alice));
 		assertEquals(List.of(), messages.calls, "nobody is looked at");
+		assertEquals(List.of(), recipientQueries, "the recipients' query did not run");
+	}
+
+	/**
+	 * A thread whose read fails in the database, leaving the transaction rollback-only, is left out with its
+	 * notifications unmarked, and the digest is written again without it, so the recipient's other conversations
+	 * still go.
+	 */
+	@Test
+	void aThreadWhoseReadSpoilsTheTransactionIsLeftOutAndTheRestAreSent() {
+		UserImpl alice = user("alice", "alice@skyve.test", COCKPIT_ROLE);
+		String good = messages.thread("channel", "Readable", null, minutesAgo(40), alice);
+		String bad = messages.thread("channel", "Unreadable", null, minutesAgo(41), alice);
+		post(good, alice, Kind.mention, "bobby Contact", "Fine", minutesAgo(40));
+		Notification failed = post(bad, alice, Kind.mention, "bobby Contact", "Lost", minutesAgo(41));
+		messages.failingInTheDatabase.add(bad);
+
+		runJob();
+
+		assertEquals(1, capture.getSent().size());
+		String body = Objects.requireNonNull(capture.getLastSent().getBody());
+		assertTrue(body.contains("Fine"), body);
+		assertFalse(body.contains("Unreadable"), body);
+		Notification unmarked = Objects.requireNonNull(CORE.getPersistence().retrieve(AppConstants.ADMIN_MODULE_NAME,
+																						AppConstants.NOTIFICATION_DOCUMENT_NAME,
+																						failed.getBizId()));
+		assertNull(unmarked.getDigestedTime(), "its read failed: it waits for the next run");
+		assertEquals(1L, undigested(alice));
 	}
 
 	/**
@@ -1345,6 +1387,8 @@ class CockpitDigestH2Test extends AbstractH2TestTruncate {
 		private final Set<String> muted = new HashSet<>();
 		/** The threads whose read leaves the transaction rollback-only and answers, as a caught failure would. */
 		private final Set<String> rollbackOnly = new HashSet<>();
+		/** The threads whose read fails in the database, which leaves the transaction rollback-only. */
+		private final Set<String> failingInTheDatabase = new HashSet<>();
 		private final List<String> calls = new ArrayList<>();
 		private final List<User> users = new ArrayList<>();
 		/** The thread persistence's user during each call, seen from inside an elevation, as the real service elevates. */
@@ -1427,6 +1471,9 @@ class CockpitDigestH2Test extends AbstractH2TestTruncate {
 			}
 			if (rollbackOnly.contains(threadId)) {
 				CORE.getPersistence().setRollbackOnly();
+			}
+			if (failingInTheDatabase.contains(threadId)) {
+				CORE.getPersistence().newSQL("select x from cockpit_test_no_such_table").scalarResult(Number.class);
 			}
 			Set<String> threadReaders = readers.get(threadId);
 			if ((threadReaders == null) || (! threadReaders.contains(user.getId()))) {

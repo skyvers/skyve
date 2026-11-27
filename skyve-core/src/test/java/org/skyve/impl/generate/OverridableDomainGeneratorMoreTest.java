@@ -194,7 +194,7 @@ class OverridableDomainGeneratorMoreTest {
 	@Test
 	void generateDataStoreNameForFkIncludesTableNameInH2() throws Exception {
 		OverridableDomainGenerator gen = generator(DialectOptions.H2_NO_INDEXES);
-		// H2_NO_INDEXES: isDataStoreIndexNamesInGlobalNamespace = false; FK always includes table
+		// a foreign key's name always includes the table, whatever isDataStoreIndexNamesInGlobalNamespace says
 		Object fk = dataStoreType("FK");
 		Method m = declaredMethod("generateDataStoreName", dataStoreTypeClass(), String.class, String.class);
 		String result = (String) m.invoke(gen, fk, "MY_TABLE", "col_id");
