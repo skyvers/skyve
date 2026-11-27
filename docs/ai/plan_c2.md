@@ -1120,7 +1120,7 @@ background fetch's error clears on a later successful one.
     greyed out with their `reason` where `canMention` is false; `@this` puts the record's bizKey in the text and sets
     `link`, or warns and inserts nothing on an unsaved record; a count appears near the 8,000 limit (from 7,000); the
     button is disabled while a post is in flight; and a **draft per thread** is kept in `sessionStorage` (key
-    `skyve-cockpit-draft:<thread id>` or `...:record:<module>.<document>.<bizId>`), cleared on a successful post, kept on
+    `skyve-cockpit-draft:<user id>:<thread id>` or `...:<user id>:record:<module>.<document>.<bizId>`, so a draft never shows to the next user signed in in the same tab), cleared on a successful post, kept on
     failure. Storage access is wrapped in try/catch.
   - A post's `dropped` list is shown as a notice under the message ("X is not a member of this channel and was not
     notified").
