@@ -327,6 +327,8 @@ class UserBizletH2Test extends AbstractH2Test {
 		ConfigurationExtension configuration = db.build(AdminDocument.CONFIGURATION);
 		configuration.getStartup().setMapLayer(StartupBizlet.MAP_LAYER_GMAP);
 		configuration.getStartup().setMailPort(Integer.valueOf(25));
+		// committed, so later tests in this JVM may read it: not DataBuilder's random password length
+		configuration.setPasswordMinLength(Integer.valueOf(ConfigurationExtension.PASSWORD_DEFAULT_MIN_LENGTH));
 		configuration.setPublicUser(saved);
 		p.save(configuration);
 		p.commit(false);
