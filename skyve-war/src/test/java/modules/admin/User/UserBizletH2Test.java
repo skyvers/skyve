@@ -321,6 +321,8 @@ class UserBizletH2Test extends AbstractH2Test {
 	@Test
 	void renamingThePublicUserIsSeenByTheRepository() {
 		Persistence p = CORE.getPersistence();
+		// a bounded name: the fixture's random one with the "renamed" prefix could pass the 254 characters allowed
+		bean.setUserName("public" + System.nanoTime());
 		bean.setInactive(Boolean.FALSE);
 		bean.setActivated(Boolean.TRUE);
 		UserExtension saved = p.save(bean);

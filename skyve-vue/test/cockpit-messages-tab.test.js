@@ -108,6 +108,27 @@ afterEach(() => {
 });
 
 describe('the thread list', () => {
+    it('closes the New form once it has made a conversation, so Back shows the list with New collapsed', async () => {
+        await start();
+        await messagesTab();
+        const newButton = () => $('#skyve-cockpit-new-thread');
+        newButton().click();
+        await vi.waitFor(() => expect($('.skyve-cockpit-messages .skyve-cockpit-people input')).not.toBeNull());
+        expect(newButton().getAttribute('aria-expanded')).toBe('true');
+        type($('.skyve-cockpit-messages .skyve-cockpit-people input'), 'grace');
+        await vi.waitFor(() => expect($$('.skyve-cockpit-people-found button').map((b) => b.textContent.trim())).toEqual(['Grace Hopper']));
+        // making the conversation opens it, which unmounts the form (so the form's own "done" goes nowhere)
+        $('.skyve-cockpit-people-found button').click();
+        await vi.waitFor(() => expect($('.skyve-cockpit-thread-name')?.textContent).toBe('Grace Hopper'));
+        $('[aria-label="Back to the conversations"]').click();
+        await vi.waitFor(() => expect($('.skyve-cockpit-messages')).not.toBeNull());
+        expect($('.skyve-cockpit-messages .skyve-cockpit-editor')).toBeNull();
+        expect(newButton().getAttribute('aria-expanded')).toBe('false');
+        // Back's focus rule: the thread's row, or the search box when it is not listed (a direct thread with no message
+        // is left out of the list)
+        await vi.waitFor(() => expect(document.activeElement).toBe($('#skyve-cockpit-thread-search')));
+    });
+
     it('pins "This record", then lists the threads most recent first, unread ones marked with their count', async () => {
         await start();
         await messagesTab();
