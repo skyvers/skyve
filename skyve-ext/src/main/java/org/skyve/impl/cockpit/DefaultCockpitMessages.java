@@ -1264,7 +1264,8 @@ class DefaultCockpitMessages implements CockpitMessages {
 			return CockpitResult.answered(threadJson(p, user, new Access(existing, membership(p, user, existing.getBizId()), null)));
 		}
 		MessageThread thread = newThread(p, user, Kind.direct, t -> t.setDirectKey(directKey));
-		Timestamp justBefore = justBefore(thread.getCreatedTime());
+		// newThread set the created time
+		Timestamp justBefore = justBefore(Objects.requireNonNull(thread.getCreatedTime()));
 		addMember(p, user, thread.getBizId(), userId, justBefore);
 		addMember(p, user, thread.getBizId(), otherId, justBefore);
 		return CockpitResult.answered(threadJson(p, user, new Access(thread, new Membership(0, false, false, justBefore), null)),
@@ -1304,7 +1305,8 @@ class DefaultCockpitMessages implements CockpitMessages {
 			t.setTitle(trimmed);
 			t.setOwnerUserId(user.getId());
 		});
-		Timestamp justBefore = justBefore(thread.getCreatedTime());
+		// newThread set the created time
+		Timestamp justBefore = justBefore(Objects.requireNonNull(thread.getCreatedTime()));
 		Set<String> members = new LinkedHashSet<>();
 		members.add(user.getId());
 		members.addAll(others);
