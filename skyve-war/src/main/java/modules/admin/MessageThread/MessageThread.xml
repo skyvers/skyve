@@ -33,12 +33,11 @@
 			<description>admin.messageThread.title.description</description>
 			<length>100</length>
 		</text>
-		<!-- Not indexed for now: the generator names H2 indexes IDX_<column> without the table, so IDX_ownerUserId is
-			Reminder.ownerUserId's and H2 refuses a second one (FOR-MIKE item 13). No query finds threads by owner. -->
 		<id name="ownerUserId">
 			<documentation>The channel's owner.</documentation>
 			<displayName>admin.messageThread.ownerUserId.displayName</displayName>
 			<description>admin.messageThread.ownerUserId.description</description>
+			<index>database</index>
 		</id>
 		<text name="directKey">
 			<documentation>The two user ids of a direct thread, sorted and joined with a colon (36 + 1 + 36 characters). Indexed to find an existing direct thread.</documentation>

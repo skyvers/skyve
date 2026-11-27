@@ -21,7 +21,7 @@
 		<property name="bizDataGroupId" length="36" />
 		<property name="bizUserId" length="36" not-null="true" />
 		<many-to-one name="aggregatedAssociation" entity-name="testAllAttributesPersistent" column="aggregatedAssociation_id" cascade="persist,save-update,refresh,merge" foreign-key="FK_TEST_AllAttributesPersistent_aggregatedAssociation"/>
-		<many-to-one name="composedAssociation" entity-name="testAllAttributesPersistent" column="composedAssociation_id" unique="true" cascade="persist,save-update,refresh,delete-orphan,merge" unique-key="UK_composedAssociation" foreign-key="FK_TEST_AllAttributesPersistent_composedAssociation"/>
+		<many-to-one name="composedAssociation" entity-name="testAllAttributesPersistent" column="composedAssociation_id" unique="true" cascade="persist,save-update,refresh,delete-orphan,merge" unique-key="UK_TEST_AllAttributesPersistent_composedAssociation" foreign-key="FK_TEST_AllAttributesPersistent_composedAssociation"/>
 		<component name="embeddedAssociation">
 			<parent name="parent" />
 			<property name="booleanFlag" column="embedded_booleanFlag" />
@@ -141,7 +141,7 @@
 		<property name="bizDataGroupId" length="36" />
 		<property name="bizUserId" length="36" not-null="true" />
 		<many-to-one name="aggregatedAssociation" entity-name="testAllDynamicAttributesPersistent" column="aggregatedAssociation_id" cascade="persist,save-update,refresh,merge" foreign-key="FK_TEST_AllDynamicAttributesPersistent_aggregatedAssociation"/>
-		<many-to-one name="composedAssociation" entity-name="testAllDynamicAttributesPersistent" column="composedAssociation_id" unique="true" cascade="persist,save-update,refresh,delete-orphan,merge" unique-key="UK_composedAssociation" foreign-key="FK_TEST_AllDynamicAttributesPersistent_composedAssociation"/>
+		<many-to-one name="composedAssociation" entity-name="testAllDynamicAttributesPersistent" column="composedAssociation_id" unique="true" cascade="persist,save-update,refresh,delete-orphan,merge" unique-key="UK_TEST_AllDynamicAttributesPersistent_composedAssociation" foreign-key="FK_TEST_AllDynamicAttributesPersistent_composedAssociation"/>
 		<component name="embeddedAssociation">
 			<property name="booleanFlag" column="embedded_booleanFlag" />
 			<property name="colour" column="embedded_colour" />
@@ -228,8 +228,8 @@
 			<many-to-any meta-type="string" id-type="string">
 				<meta-value value="test.AnyDerived1" class="testAnyDerived1" />
 				<meta-value value="test.AnyDerived2" class="testAnyDerived2" />
-				<column name="arcs_type" index="IDX_element_id" />
-				<column name="arcs_id" length="36" index="IDX_element_id" />
+				<column name="arcs_type" index="IDX_TEST_ArcOneToMany_arcs_element_id" />
+				<column name="arcs_id" length="36" index="IDX_TEST_ArcOneToMany_arcs_element_id" />
 			</many-to-any>
 		</bag>
 		<filter name="testArcOneToManyNoneFilter" condition="1=0"/>
@@ -250,8 +250,8 @@
 		<any name="arc" meta-type="string" id-type="string">
 			<meta-value value="test.AnyDerived1" class="testAnyDerived1" />
 			<meta-value value="test.AnyDerived2" class="testAnyDerived2" />
-			<column name="arc_type" index="IDX_arc" />
-			<column name="arc_id" length="36" index="IDX_arc" />
+			<column name="arc_type" index="IDX_TEST_ArcOneToOne_arc" />
+			<column name="arc_id" length="36" index="IDX_TEST_ArcOneToOne_arc" />
 		</any>
 		<filter name="testArcOneToOneNoneFilter" condition="1=0"/>
 		<filter name="testArcOneToOneCustomerFilter" condition="bizCustomer=:customerParam"/>
@@ -399,7 +399,7 @@
 			<property name="text" length="255" />
 			<property name="timeOnly" type="TimeOnly" />
 			<property name="timestampAttribute" type="Timestamp" />
-			<many-to-one name="composedAssociation" entity-name="testMappedExtensionSingleStrategy" column="composedAssociation_id" unique="true" cascade="persist,save-update,refresh,delete-orphan,merge" unique-key="UK_composedAssociation" foreign-key="FK_TEST_MappedExtensionSingleStrategy_composedAssociation"/>
+			<many-to-one name="composedAssociation" entity-name="testMappedExtensionSingleStrategy" column="composedAssociation_id" unique="true" cascade="persist,save-update,refresh,delete-orphan,merge" unique-key="UK_TEST_MappedExtensionSingleStrategy_composedAssociation" foreign-key="FK_TEST_MappedExtensionSingleStrategy_composedAssociation"/>
 			<many-to-one name="aggregatedAssociation" entity-name="testMappedExtensionSingleStrategy" column="aggregatedAssociation_id" cascade="persist,save-update,refresh,merge" foreign-key="FK_TEST_MappedExtensionSingleStrategy_aggregatedAssociation"/>
 			<bag name="aggregatedCollection" table="TEST_MappedExtensionSingleStrategy_aggregatedCollection" cascade="persist,save-update,refresh,merge">
 				<key column="owner_id" foreign-key="FK_TEST_MappedExtensionSingleStrategy_aggregatedCollection_owner_id" />
@@ -453,7 +453,7 @@
 			<property name="text" length="255" />
 			<property name="timeOnly" type="TimeOnly" />
 			<property name="timestampAttribute" type="Timestamp" />
-			<many-to-one name="composedAssociation" entity-name="testMappedExtensionSingleStrategy" column="composedAssociation_id" unique="true" cascade="persist,save-update,refresh,delete-orphan,merge" unique-key="UK_composedAssociation" foreign-key="FK_TEST_MappedExtensionUniqueSingleStrategy_composedAssociation"/>
+			<many-to-one name="composedAssociation" entity-name="testMappedExtensionSingleStrategy" column="composedAssociation_id" unique="true" cascade="persist,save-update,refresh,delete-orphan,merge" unique-key="UK_TEST_MappedExtensionUniqueSingleStrategy_composedAssociation" foreign-key="FK_TEST_MappedExtensionUniqueSingleStrategy_composedAssociation"/>
 			<subclass name="modules.test.domain.MappedSubclassedUniqueSingleStrategy" discriminator-value="MSA" entity-name="testMappedSubclassedUniqueSingleStrategy">
 			</subclass>
 			<filter name="testMappedExtensionUniqueSingleStrategyNoneFilter" condition="1=0"/>
@@ -492,7 +492,7 @@
 			<property name="text" length="255" />
 			<property name="timeOnly" type="TimeOnly" />
 			<property name="timestampAttribute" type="Timestamp" />
-			<many-to-one name="composedAssociation" entity-name="testMappedExtensionSingleStrategy" column="composedAssociation_id" unique="true" cascade="persist,save-update,refresh,delete-orphan,merge" unique-key="UK_composedAssociation" foreign-key="FK_TEST_MappedExtensionJoinedStrategy_composedAssociation"/>
+			<many-to-one name="composedAssociation" entity-name="testMappedExtensionSingleStrategy" column="composedAssociation_id" unique="true" cascade="persist,save-update,refresh,delete-orphan,merge" unique-key="UK_TEST_MappedExtensionJoinedStrategy_composedAssociation" foreign-key="FK_TEST_MappedExtensionJoinedStrategy_composedAssociation"/>
 			<many-to-one name="aggregatedAssociation" entity-name="testMappedExtensionJoinedStrategy" column="aggregatedAssociation_id" cascade="persist,save-update,refresh,merge" foreign-key="FK_TEST_MappedExtensionJoinedStrategy_aggregatedAssociation"/>
 			<bag name="aggregatedCollection" table="TEST_MappedExtensionJoinedStrategy_aggregatedCollection" cascade="persist,save-update,refresh,merge">
 				<key column="owner_id" foreign-key="FK_TEST_MappedExtensionJoinedStrategy_aggregatedCollection_owner_id" />
@@ -546,7 +546,7 @@
 			<property name="text" length="255" />
 			<property name="timeOnly" type="TimeOnly" />
 			<property name="timestampAttribute" type="Timestamp" />
-			<many-to-one name="composedAssociation" entity-name="testMappedExtensionSingleStrategy" column="composedAssociation_id" unique="true" cascade="persist,save-update,refresh,delete-orphan,merge" unique-key="UK_composedAssociation" foreign-key="FK_TEST_MappedExtensionUniqueJoinedStrategy_composedAssociation"/>
+			<many-to-one name="composedAssociation" entity-name="testMappedExtensionSingleStrategy" column="composedAssociation_id" unique="true" cascade="persist,save-update,refresh,delete-orphan,merge" unique-key="UK_TEST_MappedExtensionUniqueJoinedStrategy_composedAssociation" foreign-key="FK_TEST_MappedExtensionUniqueJoinedStrategy_composedAssociation"/>
 			<joined-subclass name="modules.test.domain.MappedSubclassedUniqueJoinedStrategy" table="TEST_MappedSubclassedUniqueJoinedStrategy" entity-name="testMappedSubclassedUniqueJoinedStrategy">
 				<key column="bizId" />
 			</joined-subclass>
@@ -869,7 +869,7 @@
 			<key column="owner_id" foreign-key="FK_TEST_Reachability_persistentAggregatedCollection_owner_id" />
 			<many-to-many entity-name="testAllAttributesPersistent" foreign-key="FK_TEST_Reachability_persistentAggregatedCollection_element_id" column="element_id" />
 		</bag>
-		<many-to-one name="persistentComposedAssociation" entity-name="testAllAttributesPersistent" column="persistentComposedAssociation_id" unique="true" cascade="persist,save-update,refresh,delete-orphan,merge" unique-key="UK_persistentComposedAssociation" foreign-key="FK_TEST_Reachability_persistentComposedAssociation"/>
+		<many-to-one name="persistentComposedAssociation" entity-name="testAllAttributesPersistent" column="persistentComposedAssociation_id" unique="true" cascade="persist,save-update,refresh,delete-orphan,merge" unique-key="UK_TEST_Reachability_persistentComposedAssociation" foreign-key="FK_TEST_Reachability_persistentComposedAssociation"/>
 		<bag name="persistentComposedCollection" table="TEST_Reachability_persistentComposedCollection" cascade="all-delete-orphan">
 			<key column="owner_id" foreign-key="FK_TEST_Reachability_persistentComposedCollection_owner_id" />
 			<many-to-many entity-name="testAllAttributesPersistent" foreign-key="FK_TEST_Reachability_persistentComposedCollection_element_id" column="element_id" />

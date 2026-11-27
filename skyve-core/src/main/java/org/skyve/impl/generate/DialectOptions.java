@@ -10,8 +10,14 @@ import jakarta.annotation.Nonnull;
 @SuppressWarnings("java:S115") // Suppress "Constant names should comply with a naming convention" as these are not constants but enum values
 public enum DialectOptions {
 	// @formatter:off
-	H2("H2", true, false, 0, 1024), 
-	H2_NO_INDEXES("H2 without indexes", false, false, 0, 1024), 
+	/**
+	 * H2. Index names include the table, because H2 keeps index names per schema.
+	 */
+	H2("H2", true, true, 0, 1024), 
+	/**
+	 * H2 without foreign key indexes. Index names include the table, as for {@link #H2}.
+	 */
+	H2_NO_INDEXES("H2 without indexes", false, true, 0, 1024), 
 	MYSQL_5("MySQL 5", true, false, 64, 1024), 
 	MYSQL_5_4_BYTE_CHARSET("MySQL 5 (4 Byte charset)", true, false, 64, 768), 
 	MYSQL_8("MySQL 8", true, false, 64, 1024),

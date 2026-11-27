@@ -21,10 +21,10 @@
 		<interface>org.skyve.domain.app.admin.MessageThreadMember</interface>
 	</implements>
 	<attributes>
-		<!-- Not indexed for now: the generator names H2 indexes IDX_<column> without the table, so IDX_threadId is
-			Message.threadId's and H2 refuses a second one (FOR-MIKE item 13). -->
 		<id name="threadId" required="true">
+			<documentation>Indexed for a thread's members.</documentation>
 			<displayName>admin.messageThreadMember.threadId.displayName</displayName>
+			<index>database</index>
 		</id>
 		<id name="userId" required="true">
 			<documentation>Indexed for a user's threads and unread count.</documentation>

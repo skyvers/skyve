@@ -20,17 +20,17 @@
 		<property name="bizFlagComment" length="1024" />
 		<property name="bizDataGroupId" length="36" />
 		<property name="bizUserId" length="36" not-null="true" />
-		<property name="auditModuleName" length="128" index="IDX_auditModuleName" />
-		<property name="auditDocumentName" length="128" index="IDX_auditDocumentName" />
-		<property name="auditBizId" length="36" index="IDX_auditBizId" />
-		<property name="auditBizKey" length="1024" index="IDX_auditBizKey" />
+		<property name="auditModuleName" length="128" index="IDX_ADM_Audit_auditModuleName" />
+		<property name="auditDocumentName" length="128" index="IDX_ADM_Audit_auditDocumentName" />
+		<property name="auditBizId" length="36" index="IDX_ADM_Audit_auditBizId" />
+		<property name="auditBizKey" length="1024" index="IDX_ADM_Audit_auditBizKey" />
 		<property name="operation" length="1">
 			<type name="Enum">
 				<param name="enumClass">modules.admin.domain.Audit$Operation</param>
 			</type>
 		</property>
 		<property name="timestamp" type="Timestamp" />
-		<property name="millis" index="IDX_millis" />
+		<property name="millis" index="IDX_ADM_Audit_millis" />
 		<property name="userName" length="254" />
 		<property name="auditDetail" type="text" />
 		<property name="archiveTimestamp" type="Timestamp" />
@@ -286,7 +286,7 @@
 		<many-to-one name="parent" entity-name="adminDynamicEntity" column="parent_id" insert="false" update="false" foreign-key="FK_ADM_DynamicRelation_parent" />
 		<property name="relatedModuleName" length="128" />
 		<property name="relatedDocumentName" length="128" />
-		<property name="relatedId" length="36" index="IDX_relatedId" />
+		<property name="relatedId" length="36" index="IDX_ADM_DynamicRelation_relatedId" />
 		<property name="attributeName" length="500" />
 		<property name="ordinal" />
 		<filter name="adminDynamicRelationNoneFilter" condition="1=0"/>
@@ -491,8 +491,8 @@
 		<property name="bizFlagComment" length="1024" />
 		<property name="bizDataGroupId" length="36" />
 		<property name="bizUserId" length="36" not-null="true" />
-		<property name="threadId" length="36" index="IDX_threadId" />
-		<property name="authorUserId" length="36" index="IDX_authorUserId" />
+		<property name="threadId" length="36" index="IDX_ADM_Message_threadId" />
+		<property name="authorUserId" length="36" index="IDX_ADM_Message_authorUserId" />
 		<property name="authorName" length="200" />
 		<property name="text" type="text" />
 		<property name="mentionedUserIds" length="800" />
@@ -500,7 +500,7 @@
 		<property name="aboutDocumentName" length="128" />
 		<property name="aboutBizId" length="36" />
 		<property name="aboutBizKey" length="1024" />
-		<property name="createdTime" type="Timestamp" />
+		<property name="createdTime" type="Timestamp" index="IDX_ADM_Message_createdTime" />
 		<property name="editedTime" type="Timestamp" />
 		<property name="archiveTimestamp" type="Timestamp" />
 		<property name="archiveFilename" length="500" />
@@ -519,9 +519,9 @@
 		<property name="bizFlagComment" length="1024" />
 		<property name="bizDataGroupId" length="36" />
 		<property name="bizUserId" length="36" not-null="true" />
-		<property name="auditorUserId" length="36" index="IDX_auditorUserId" />
+		<property name="auditorUserId" length="36" index="IDX_ADM_MessageAuditLog_auditorUserId" />
 		<property name="auditorName" length="200" />
-		<property name="timestamp" type="Timestamp" index="IDX_timestamp" />
+		<property name="timestamp" type="Timestamp" index="IDX_ADM_MessageAuditLog_timestamp" />
 		<property name="action" length="10">
 			<type name="Enum">
 				<param name="enumClass">org.skyve.domain.app.admin.MessageAuditLog$Action</param>
@@ -547,7 +547,7 @@
 		<property name="bizFlagComment" length="1024" />
 		<property name="bizDataGroupId" length="36" />
 		<property name="bizUserId" length="36" not-null="true" />
-		<property name="messageId" length="36" index="IDX_messageId" />
+		<property name="messageId" length="36" index="IDX_ADM_MessageDeletion_messageId" />
 		<property name="threadId" length="36" />
 		<property name="deletedByUserId" length="36" />
 		<property name="deletedByName" length="200" />
@@ -573,15 +573,15 @@
 			</type>
 		</property>
 		<property name="title" length="100" />
-		<property name="ownerUserId" length="36" />
-		<property name="directKey" length="73" index="IDX_directKey" />
+		<property name="ownerUserId" length="36" index="IDX_ADM_MessageThread_ownerUserId" />
+		<property name="directKey" length="73" index="IDX_ADM_MessageThread_directKey" />
 		<property name="aboutModuleName" length="128" />
 		<property name="aboutDocumentName" length="128" />
-		<property name="aboutBizId" length="36" index="IDX_aboutBizId" />
+		<property name="aboutBizId" length="36" index="IDX_ADM_MessageThread_aboutBizId" />
 		<property name="aboutBizKey" length="1024" />
 		<property name="aboutDeleted" />
 		<property name="createdTime" type="Timestamp" />
-		<property name="lastMessageTime" type="Timestamp" index="IDX_lastMessageTime" />
+		<property name="lastMessageTime" type="Timestamp" index="IDX_ADM_MessageThread_lastMessageTime" />
 		<filter name="adminMessageThreadNoneFilter" condition="1=0"/>
 		<filter name="adminMessageThreadCustomerFilter" condition="bizCustomer=:customerParam"/>
 		<filter name="adminMessageThreadDataGroupIdFilter" condition="bizDataGroupId=:dataGroupIdParam"/>
@@ -597,8 +597,8 @@
 		<property name="bizFlagComment" length="1024" />
 		<property name="bizDataGroupId" length="36" />
 		<property name="bizUserId" length="36" not-null="true" />
-		<property name="threadId" length="36" />
-		<property name="userId" length="36" index="IDX_userId" />
+		<property name="threadId" length="36" index="IDX_ADM_MessageThreadMember_threadId" />
+		<property name="userId" length="36" index="IDX_ADM_MessageThreadMember_userId" />
 		<property name="lastReadTime" type="Timestamp" />
 		<property name="unreadCount" />
 		<property name="muted" />
@@ -679,7 +679,7 @@
 		<property name="bizFlagComment" length="1024" />
 		<property name="bizDataGroupId" length="36" />
 		<property name="bizUserId" length="36" not-null="true" />
-		<property name="recipientUserId" length="36" index="IDX_recipientUserId" />
+		<property name="recipientUserId" length="36" index="IDX_ADM_Notification_recipientUserId" />
 		<property name="kind" length="8">
 			<type name="Enum">
 				<param name="enumClass">org.skyve.domain.app.admin.Notification$Kind</param>
@@ -691,11 +691,11 @@
 		<property name="linkDocumentName" length="128" />
 		<property name="linkBizId" length="36" />
 		<property name="linkThreadId" length="36" />
-		<property name="linkMessageId" length="36" index="IDX_linkMessageId" />
+		<property name="linkMessageId" length="36" index="IDX_ADM_Notification_linkMessageId" />
 		<property name="fromUserId" length="36" />
 		<property name="fromName" length="200" />
-		<property name="createdTime" type="Timestamp" index="IDX_createdTime" />
-		<property name="readTime" type="Timestamp" index="IDX_readTime" />
+		<property name="createdTime" type="Timestamp" index="IDX_ADM_Notification_createdTime" />
+		<property name="readTime" type="Timestamp" index="IDX_ADM_Notification_readTime" />
 		<property name="digestedTime" type="Timestamp" />
 		<filter name="adminNotificationNoneFilter" condition="1=0"/>
 		<filter name="adminNotificationCustomerFilter" condition="bizCustomer=:customerParam"/>
@@ -712,14 +712,14 @@
 		<property name="bizFlagComment" length="1024" />
 		<property name="bizDataGroupId" length="36" />
 		<property name="bizUserId" length="36" not-null="true" />
-		<property name="ownerUserId" length="36" index="IDX_ownerUserId" />
+		<property name="ownerUserId" length="36" index="IDX_ADM_Reminder_ownerUserId" />
 		<property name="dueTime" type="Timestamp" />
 		<property name="text" length="500" />
 		<property name="aboutModuleName" length="128" />
 		<property name="aboutDocumentName" length="128" />
 		<property name="aboutBizId" length="36" />
 		<property name="aboutBizKey" length="1024" />
-		<property name="firedTime" type="Timestamp" index="IDX_firedTime" />
+		<property name="firedTime" type="Timestamp" index="IDX_ADM_Reminder_firedTime" />
 		<filter name="adminReminderNoneFilter" condition="1=0"/>
 		<filter name="adminReminderCustomerFilter" condition="bizCustomer=:customerParam"/>
 		<filter name="adminReminderDataGroupIdFilter" condition="bizDataGroupId=:dataGroupIdParam"/>
@@ -949,7 +949,7 @@
 		<property name="bizUserId" length="36" not-null="true" />
 		<property name="taggedModule" length="30" />
 		<property name="taggedDocument" length="30" />
-		<property name="taggedBizId" length="36" index="IDX_taggedBizId" />
+		<property name="taggedBizId" length="36" index="IDX_ADM_Tagged_taggedBizId" />
 		<many-to-one name="tag" entity-name="adminTag" column="tag_id" cascade="persist,save-update,refresh,merge" foreign-key="FK_ADM_Tagged_tag"/>
 		<filter name="adminTaggedNoneFilter" condition="1=0"/>
 		<filter name="adminTaggedCustomerFilter" condition="bizCustomer=:customerParam"/>
