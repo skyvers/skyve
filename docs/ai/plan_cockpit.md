@@ -230,7 +230,8 @@ scheduled. C3 and C4 are outlined.
 
 54. **A fired reminder leaves the Reminders list, and its notification offers "Remind me again"** (Mike). When a
     reminder fires, its notification carries everything it held: the reminder's text as the title, the record's bizKey
-    as the text, the record as the link, the due time as its time. `GET /cockpit/reminders` returns unfired reminders
+    as the text, the record as the link, the time it fired as its time (so a reminder overdue past the unread retention is not purged in the run that fires
+    it; C1 phase gate). `GET /cockpit/reminders` returns unfired reminders
     only; the reminder job deletes a reminder whose firing is more than the retention days old (the notification does
     not need it). A `reminder` notification has a "Remind me again" action (in an hour, tomorrow at 9:00, the same time
     next week, or a chosen time), which calls `POST /cockpit/notifications/{id}/remind` with `{"due"}`: the server makes
