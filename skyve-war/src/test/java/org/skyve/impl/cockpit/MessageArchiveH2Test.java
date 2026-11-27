@@ -24,7 +24,6 @@ import java.util.stream.Stream;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.skyve.CORE;
 import org.skyve.EXT;
@@ -62,7 +61,7 @@ import util.AbstractH2TestTruncate;
  * one at 21 goes) and a batch fills with exportable rows however many young ones there are; then the real
  * {@link IndexArchivesJob} indexes the files, and {@link DefaultMessageStore} reads a thread across the database and
  * the archive newest first, with no gaps and no duplicates, also when the database lacks rows in the middle that the
- * archive has. Through the messaging service, edits and deletes reach the archive as their window says.
+ * archive has, and never another customer's line, though the archive file and index are shared. Through the messaging service, edits and deletes reach the archive as their window says.
  */
 @SuppressWarnings({"java:S5960", "static-method"}) // assertions are test-only; tests are instance methods
 class MessageArchiveH2Test extends AbstractH2TestTruncate {
@@ -318,15 +317,10 @@ class MessageArchiveH2Test extends AbstractH2TestTruncate {
 	}
 
 	/**
-	 * Another customer's message of the same thread id shares the archive file and the index, and no read gives it.
-	 *
-	 * <p>Disabled: {@code IndexArchivesJob.unmarshallBean} reads every line as the archive schedule's user, and
-	 * {@code JSONReader} sets an unmarshalled bean's {@code bizCustomer} to that user's customer, so the converter
-	 * indexes every line under the schedule's customer whatever the line says. The fix is in {@code IndexArchivesJob},
-	 * which is not this stream's (reported to the orchestrator).
+	 * Another customer's message of the same thread id shares the archive file and the index, and no read gives it:
+	 * the index job indexes each line as its own customer, and the converter indexes that {@code bizCustomer}.
 	 */
 	@Test
-	@Disabled("IndexArchivesJob indexes every line under the archive schedule's customer; see the Javadoc")
 	void anotherCustomersArchivedMessageIsNeverRead() throws Exception {
 		String threadId = id();
 		String ours = message(threadId, "Our invoice", minutesAgo(40)).getBizId();
