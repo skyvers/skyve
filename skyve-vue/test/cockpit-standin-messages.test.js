@@ -205,13 +205,15 @@ describe('messages', () => {
 
     it('judges each mention again, dropping and saying why: not a member, cannot read, a direct thread, beyond 20, ineligible', async () => {
         const channel = titled('Release planning');
-        const inChannel = (await post('messages', { thread: channel.id, text: 'Hi', mentions: ['u3', 'u3', 'u6', 'nobody'] })).json;
+        // a mention of the author is ignored: neither kept nor dropped
+        const inChannel = (await post('messages', { thread: channel.id, text: 'Hi', mentions: ['u3', 'u3', 'u1', 'u6', 'nobody'] })).json;
         expect(inChannel.message.mentions).toEqual([{ id: 'u3', name: 'Tom Chen' }]);
         expect(inChannel.dropped).toEqual([{ id: 'u6', name: 'Sam Taylor', reason: 'not_member' }, { id: 'nobody', name: null, reason: 'ineligible' }]);
         const inRecord = (await post('messages', { thread: record('ts1').id, text: 'Hi', mentions: ['u6', 'u7'] })).json;
         expect(inRecord.dropped.map((d) => d.reason)).toEqual(['cannot_read']);
         expect(mine(record('ts1'))).toBeDefined();
-        expect(standIn.server.members.some((m) => (m.threadId === record('ts1').id) && (m.userId === 'u7'))).toBe(true);
+        // a person mentioned into a record thread becomes a member who has read nothing: the message is unread for them
+        expect(standIn.server.members.find((m) => (m.threadId === record('ts1').id) && (m.userId === 'u7'))).toMatchObject({ lastRead: null, unread: 1 });
         expect((await post('messages', { thread: direct().id, text: 'Hi', mentions: ['u2'] })).json.dropped.map((d) => d.reason)).toEqual(['direct']);
         const crowd = Array.from({ length: 21 }, (_, i) => `c${i}`);
         standIn.server.users.push(...crowd.map((id) => ({ id, name: id, userName: id, readsRecords: true })));
@@ -246,11 +248,17 @@ describe('messages', () => {
         // after the window a delete is not refused (decision 8): the message stays, and reads as deleted
         expect((await post(`messages/${old.id}/delete`)).json).toEqual({});
         const shown = (await get(`threads/${channel.id}/messages?limit=100`)).json.items.find((m) => m.id === old.id);
-        expect(shown).toMatchObject({ deleted: true, text: null, editableUntil: null });
-        expectError(await post(`messages/${old.id}/delete`), 404, 'That message was not found.');
+        expect(shown).toMatchObject({ deleted: true, text: null, mentions: [], about: null, editableUntil: null });
+        // a message hidden already: a delete changes nothing more ({} and no push), an edit finds no message
+        changed.mockClear();
+        expect(await post(`messages/${old.id}/delete`)).toEqual({ status: 200, json: {} });
+        expectError(await post(`messages/${old.id}/edit`, { text: 'Back again' }), 404, 'That message was not found.');
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        expect(changed).not.toHaveBeenCalled();
         expectError(await post('messages/nope/delete'), 404, 'That message was not found.');
         const tom = standIn.server.members.find((m) => (m.threadId === channel.id) && (m.userId === 'u3'));
-        Object.assign(tom, { unread: 2, lastRead: own.created - 1000 });
+        // read in the message's own second (times are whole seconds): it was unread for him, so it comes off
+        Object.assign(tom, { unread: 2, lastRead: own.created });
         expect((await post(`messages/${own.id}/delete`)).json).toEqual({});
         expect(standIn.server.messages).not.toContain(own);
         expect(tom.unread).toBe(1);
@@ -258,7 +266,7 @@ describe('messages', () => {
 });
 
 describe('a thread\'s settings and members', () => {
-    it('mutes, which leaves the thread out of the counts, and refuses a body that is not booleans', async () => {
+    it('mutes, which leaves the thread out of the counts; neither value changes nothing; a value that is not a boolean is refused', async () => {
         const long = titled('Long thread');
         expect((await post(`threads/${long.id}/settings`, { muted: true })).status).toBe(200);
         expect(mine(long).muted).toBe(true);
@@ -266,7 +274,14 @@ describe('a thread\'s settings and members', () => {
         expect((await post(`threads/${long.id}/settings`, { notifyAll: true })).status).toBe(200);
         expect(mine(long).notifyAll).toBe(true);
         expectError(await post(`threads/${long.id}/settings`, { muted: 'yes' }), 400, 'The request is not valid.');
-        expectError(await post(`threads/${long.id}/settings`, { owner: true }), 400, 'The request is not valid.');
+        expectError(await post(`threads/${long.id}/settings`, { notifyAll: null }), 400, 'The request is not valid.');
+        expectError(await post(`threads/${long.id}/settings`, [true]), 400, 'The request is not valid.');
+        changed.mockClear();
+        expect(await post(`threads/${long.id}/settings`, {})).toEqual({ status: 200, json: {} });
+        expect(await post(`threads/${long.id}/settings`, { owner: true })).toEqual({ status: 200, json: {} });
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        expect(changed).not.toHaveBeenCalled();
+        expect(mine(long)).toMatchObject({ muted: true, notifyAll: true });
         expectError(await post('threads/nope/settings', { muted: true }), 404, 'That conversation was not found.');
     });
 
@@ -319,6 +334,8 @@ describe('the directory and the preferences', () => {
         expect(inChannel.find((u) => u.name === 'Priya Shah')).toEqual({ id: 'u2', name: 'Priya Shah', canMention: true, reason: null });
         expect(inChannel.find((u) => u.name === 'Sam Taylor')).toEqual({ id: 'u6', name: 'Sam Taylor', canMention: false, reason: 'not_member' });
         expect((await get('users?q=sam&module=admin&document=Contact&bizId=c9')).json.items[0]).toMatchObject({ canMention: false, reason: 'cannot_read' });
+        // in a direct thread a mention adds no one
+        expect((await get(`users?q=priya&thread=${direct().id}`)).json.items).toEqual([{ id: 'u2', name: 'Priya Shah', canMention: false, reason: null }]);
         expectError(await get('users?q=a&thread=nope'), 404, 'That conversation was not found.');
     });
 
