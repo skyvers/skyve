@@ -286,8 +286,9 @@ scheduled. C3 and C4 are outlined.
     `before` and `beforeId` and answers `createdTime < before or (createdTime = before and bizId < beforeId)`.
 64. **Reminder limits** (Mike, 27 November 2026, from the C1 phase rubric review): creating or updating a reminder
     refuses a due time in the past, as "Remind me again" does, so saving a fired reminder cannot re-arm it to fire
-    again at once; and reminders that fired in the last 24 hours count towards the 200, so one user gets at most
-    about 200 reminder notifications a day.
+    again at once; and the reminder notifications a user got in the last 24 hours count towards the 200, so one user
+    gets at most about 200 reminder notifications a day (counted from the notifications, so deleting or re-arming a
+    fired reminder cannot free a place; a fired reminder cannot be updated, "Remind me again" makes a new one).
 65. **The public user's name is cached** (Mike, 27 November 2026; a platform fix, like decision 58):
     `LocalDataStoreRepository.retrievePublicUserName` keeps each customer's answer (a name, or none) per node for 30
     minutes. Saving a change of public user in Skyve (`ConfigurationBizlet.postSave`) evicts it at once through a new
@@ -393,7 +394,7 @@ None. CSRF was the last one; see decision 46.
 | Module | Changes |
 |---|---|
 | `skyve-core` | Domain interfaces for the new admin documents; `<cockpitRoles>` in `CustomerMetaData` and `CustomerImpl`, `User.canUseCockpit()` and both copies of `customer.xsd` (`skyve-core/src/test/resources/schemas`, `skyve-war/src/main/java/schemas`); the installation-wide cockpit settings in `UtilImpl`; `canUseCockpit()` in `UserImpl` and `SuperUser` |
-| `skyve-ext` | `canUseCockpit()` in `UserInjectable`; the `Cockpit` interface, its implementation and `CockpitStaticSingleton` (notifications, reminders, counts; messages in C2), reached through `EXT.getCockpit()`; the cockpit push item on `PushMessage`; the export rule on `DocumentConverter` and its use in `ExportDocumentsToArchiveJob`; the message converter and the merged read; `InboxProvider` (C3) |
+| `skyve-ext` | `canUseCockpit()` in `UserInjectable`; the `Cockpit` interface (notify and remind, for applications), the internal `InternalCockpit` the servlet uses, their implementation and `CockpitStaticSingleton`, reached through `EXT.getCockpit()` (decision 67); the cockpit push item on `PushMessage`; the export rule on `DocumentConverter` and its use in `ExportDocumentsToArchiveJob`; the message converter and the merged read; `InboxProvider` (C3) |
 | `skyve-web` | `CockpitServlet` at `/cockpit/*` (declared in skyve-war's `web.xml`); an open hook on `sse/connect.xhtml`; the `SKYVE.listgrid`/`SKYVE.cockpit` call queue in `common/util.js` (C0) and the cockpit item in `desktop/util.js` and `prime/pf.js`; the SmartClient docked panel and badge in `header.js`; the renderers' cockpit flag in `DesktopView` and `HarnessView`; the PrimeFaces `<cockpit:panel/>` composite component; the rebuilt `skyve-min.js` bundles |
 | `skyve-vue` | The ES-module build (C0): entry modules, lazy chunks, the list grid moved onto it; `build.xml` copying the whole output; the cockpit entry module and `window.SKYVE.cockpit` (C1) |
 | `skyve-war` | Admin documents, generated domain and the reminder job; `CockpitServlet`'s declaration in `web.xml` and its matcher in `SpringSecurityConfig`; the editorial template (and the Vue list grid's tags in all four `view.xhtml`) and `desktop/home.xhtml`; i18n keys; the sample `skyve.json`; H2 and SAIL tests |
@@ -797,13 +798,14 @@ C2 adds threads, messages, members and the user directory.
   `firedTime`).
 - **How it is reached.** Not by injection. `Cockpit` is an interface in skyve-ext, and its implementation is held by
   `CockpitStaticSingleton`, set at startup in `SkyveContextListener`, as `MailServiceStaticSingleton` is.
-  `EXT.getCockpit()` returns it, alongside `EXT.getMailService()`. `CockpitServlet` and application code use
-  `EXT.getCockpit()`, and tests can set a replacement on the singleton (decision 32); the reminder job uses the
-  service's internal operations (see below).
+  `EXT.getCockpit()` returns it as a `Cockpit` (notify and remind), alongside `EXT.getMailService()`, for application
+  code; `CockpitServlet` uses the singleton's `InternalCockpit` (counts, paging, mark read, reminders' edits; decision
+  67), and tests can set a replacement on the singleton (decision 32); the reminder job uses the service's internal
+  operations (see below).
 - **Reminders fire** from a job that Skyve schedules every minute when any customer has cockpit roles, from
   `QuartzJobScheduler` as `scheduleArchiveJob` is, rather than from a `JobSchedule` row. A job runs as one user of one
-  customer, so this one loops over the customers that have cockpit roles and works on each as that customer's
-  super user. A fired reminder creates a `reminder` notification.
+  customer, so this one loops over the customers that had cockpit roles at startup (decision 67) and works on each as
+  that customer's super user. A fired reminder creates a `reminder` notification.
   The same job purges notifications read more than `cockpit.notificationRetentionDays` ago, and unread ones created more
   than `cockpit.unreadNotificationRetentionDays` ago (decision 59).
   It is scheduled only where `jobScheduler` is on (one node of a cluster fires reminders). Each run fires at most 1,000
@@ -815,9 +817,10 @@ C2 adds threads, messages, members and the user directory.
   per run are; the log line names them). If marking a failed reminder fails too, it stays unfired and is tried at the
   next run, so three such reminders at the head of a customer's queue hold that customer's run until the cause is
   fixed; that is accepted as rare. A failure outside one reminder (reading the due ids, a push) ends that customer's
-  run and the job carries on with the next customer. The job reaches the service's own internal operations, not `EXT.getCockpit()`, which
-  carries only what applications and the servlet need. A user has at most 200 unfired reminders; creating another is
-  refused with a message.
+  run and the job carries on with the next customer. The job reaches the service's own internal operations, not `EXT.getCockpit()`. A reminder whose owner can no longer
+  use the cockpit is marked fired without a notification (decision 67). A reminder must be due in the future, and a
+  user has at most 200 reminders, counting those whose notification came in the last 24 hours; creating another is
+  refused with a message (decision 64).
 
 ### Messages (C2)
 
@@ -1124,7 +1127,7 @@ reminders; Skyve and applications can notify and remind users from code.
    reminders](#notifications-and-reminders-c1)), their interfaces in skyve-core; generate the domain with
    `DomainGenerator` and commit `src/generated` and `src/generatedTest`.
 4. The `Cockpit` interface, its implementation, `CockpitStaticSingleton` (set in `SkyveContextListener`),
-   `EXT.getCockpit()` and `CockpitInjectable` with its `SkyveCDIProducer` entry (decision 53): notify, remind, counts, mark read, and (internal to the service, for the job) reminder firing and the purge. `send()` and `save()` write in
+   `EXT.getCockpit()` and `CockpitInjectable` with its `SkyveCDIProducer` entry (decision 53): notify and remind on `Cockpit`; counts, paging, mark read and reminders' edits on `InternalCockpit` for the servlet (decision 67); and (internal to the service, for the job) reminder firing and the purge. `send()` and `save()` write in
    their own transaction and push after committing it, as in [Notifications and
    reminders](#notifications-and-reminders-c1); their javadoc says a notification is not undone by a rollback of the
    caller's transaction.
