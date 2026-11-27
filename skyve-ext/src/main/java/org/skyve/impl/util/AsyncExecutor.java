@@ -1,9 +1,9 @@
 package org.skyve.impl.util;
 
 import java.util.List;
-import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -28,13 +28,14 @@ import jakarta.annotation.Nullable;
  * which commits when the action returns and is rolled back when it throws. A failure, an {@link Error} included, is
  * logged at ERROR and does not stop the actions after it, nor reach the thread that handed the work over. When the
  * work has finished, the action's persistence is closed and the thread's persistence binding is what it was before.
- * A batch whose thread is interrupted (by {@link #stop(int)}) stops, and the actions it did not run are logged.
+ * On a pool thread, a batch whose thread is interrupted (by {@link #stop(int)}) stops, and the actions it did not
+ * run are logged. On the calling thread an interrupt neither stops a batch nor is left on the thread by an action.
  *
  * <p>{@code SkyveContextListener} calls {@link #start(int, int)} at startup and {@link #stop(int)} at shutdown. When the
  * pool is not started (unit tests and tools that do not start Skyve's web application), after it has stopped, and
  * when its queue is full, the work runs on the calling thread before {@link #submit(List)} or {@link #call(User, Callable)}
- * returns. So nothing handed over is lost while the application runs; work still queued at a stop is lost, and
- * counted in the log.
+ * (or {@link #callWithoutTransaction(User, Callable)}) returns. So nothing handed over is lost while the application
+ * runs; work still queued at a stop is lost, and counted in the log.
  *
  * <p>Threading: thread-safe. {@link #start(int, int)} and {@link #stop(int)} hold the class lock; {@link #submit(List)}
  * and {@link #call(User, Callable)} read the pool without it.
@@ -82,9 +83,11 @@ public final class AsyncExecutor {
 											threads,
 											0L,
 											TimeUnit.MILLISECONDS,
-											new ArrayBlockingQueue<>(queueSize),
+											new LinkedBlockingQueue<>(queueSize),
 											r -> {
-												Thread result = new Thread(r, "skyve-async-" + threadNumber.incrementAndGet());
+												// no inherited thread-locals, and Skyve's class loader, whichever thread made it
+												Thread result = new Thread(null, r, "skyve-async-" + threadNumber.incrementAndGet(), 0, false);
+												result.setContextClassLoader(AsyncExecutor.class.getClassLoader());
 												result.setDaemon(true);
 												return result;
 											},
@@ -159,26 +162,36 @@ public final class AsyncExecutor {
 	 * The future completes with the result, or exceptionally with the failure, which is also logged at ERROR, once the
 	 * transaction has ended, the persistence is closed and the thread's binding is put back.
 	 *
-	 * @param user	The user to run as, or {@code null} only for Skyve's own mail when the calling thread has no user:
-	 * 				then no persistence is made or bound, and the callable must not need one.
+	 * @param user	The user to run as.
 	 * @param callable	The work.
 	 * @return	The future of the result.
 	 */
-	public static @Nonnull <T> CompletableFuture<T> call(@Nullable User user, @Nonnull Callable<T> callable) {
-		Call<T> result = new Call<>(user, callable);
+	public static @Nonnull <T> CompletableFuture<T> call(@Nonnull User user, @Nonnull Callable<T> callable) {
+		Call<T> result = new Call<>(user, callable, true);
 		execute(result);
 		return result.future;
 	}
 
 	/**
-	 * Hands the work to the pool, or runs it now when there is none.
+	 * Calls {@code callable} as {@link #call(User, Callable)} does, but with no transaction: the persistence bound for
+	 * it only carries the user, so no database connection is held while the callable runs. For Skyve's own mail, whose
+	 * send writes nothing through the thread's persistence (the mail log saves in a persistence of its own).
 	 *
-	 * @param work	The work.
+	 * @param user	The user to run as, or {@code null} when the calling thread has none (mail before sign-in): then no
+	 * 				persistence is bound, and one the callable makes and binds is closed and unbound afterwards.
+	 * @param callable	The work.
+	 * @return	The future of the result.
 	 */
+	public static @Nonnull <T> CompletableFuture<T> callWithoutTransaction(@Nullable User user, @Nonnull Callable<T> callable) {
+		Call<T> result = new Call<>(user, callable, false);
+		execute(result);
+		return result.future;
+	}
+
 	private static void execute(@Nonnull Work work) {
 		ThreadPoolExecutor pool = executor.get();
 		if (pool == null) {
-			work.run();
+			work.run(false);
 		}
 		else {
 			pool.execute(work);
@@ -189,41 +202,52 @@ public final class AsyncExecutor {
 	 * The pool's rejection handler: runs the work on the calling thread, so it is not lost.
 	 * The pool rejects work when its queue is full, which is logged, and when it was stopped after the work was
 	 * handed to it.
-	 *
-	 * @param work	The work.
-	 * @param pool	The pool that rejected it.
 	 */
 	private static void runOnCallingThread(@Nonnull Runnable work, @Nonnull ThreadPoolExecutor pool) {
 		if (! pool.isShutdown()) {
 			LOGGER.warn("The async executor's queue is full, so this work runs on the calling thread - raise async.queueSize or async.threads if this persists");
 		}
-		work.run();
+		((Work) work).run(false);
 	}
 
 	/**
-	 * Calls the work as the user, in a new persistence bound to this thread, in a transaction of its own that commits
-	 * when the work returns and is rolled back when it throws (an {@link Error} included). The persistence is closed,
-	 * and this thread's binding is what it was before, when this returns or throws. The actions the work adds with
-	 * {@code addAfterCommit} are handed over when its transaction commits.
+	 * Calls the work as the user, in a new persistence bound to this thread, in a transaction of its own (when
+	 * {@code transaction} is set) that commits when the work returns and is rolled back when it throws, an
+	 * {@link Error} included. The persistence is closed, and this thread's binding is what it was before, when this
+	 * returns or throws. The actions the work adds with {@code addAfterCommit} are handed over when its transaction
+	 * commits.
 	 *
-	 * @param user	The user, or {@code null} to call the work with no persistence made or bound.
+	 * @param user	The user, or {@code null} to bind no persistence; a persistence that becomes bound during the call,
+	 * 				when there was none, is rolled back, closed and unbound afterwards.
+	 * @param transaction	Whether to begin a transaction; without one the persistence only carries the user.
 	 * @param work	The work.
 	 * @return	The work's result.
 	 * @throws Exception	what the work, or the commit of its transaction, throws.
 	 */
-	private static @Nullable <T> T callAs(@Nullable User user, @Nonnull Callable<T> work) throws Exception {
+	private static @Nullable <T> T callAs(@Nullable User user, boolean transaction, @Nonnull Callable<T> work)
+	throws Exception {
+		boolean present = AbstractPersistence.isPresent();
 		if (user == null) {
-			return work.call();
+			try {
+				return work.call();
+			}
+			finally {
+				if ((! present) && AbstractPersistence.isPresent()) {
+					rollbackAndClose(AbstractPersistence.get());
+				}
+			}
 		}
 
-		AbstractPersistence saved = AbstractPersistence.isPresent() ? AbstractPersistence.get() : null;
+		AbstractPersistence saved = present ? AbstractPersistence.get() : null;
 		AbstractPersistence p = AbstractPersistence.newInstance();
 		// set when commit(true) is called, which closes p and unbinds it even when the commit fails
 		boolean ended = false;
 		try {
 			p.setForThread();
 			p.setUser(user);
-			p.begin();
+			if (transaction) {
+				p.begin();
+			}
 			T result = work.call();
 			ended = true;
 			p.commit(true);
@@ -244,48 +268,10 @@ public final class AsyncExecutor {
 	}
 
 	/**
-	 * Calls the work as the user ({@link #callAs(User, Callable)}) and completes the future, if there is one, with
-	 * its result. Any failure, an {@link Error} included, is logged, completes the future exceptionally and goes no
-	 * further, so the next action of a batch still runs and an inline run does not throw into the committing caller.
-	 * An interrupt is kept on the thread.
-	 *
-	 * @param user	The user, or {@code null}.
-	 * @param work	The action or callable, named in the log.
-	 * @param callable	The work to call.
-	 * @param future	The future to complete, or {@code null} for an after-commit action.
-	 */
-	@SuppressWarnings("java:S1181") // an action's Error must not leak its persistence, hang its future or stop the batch
-	private static <T> void run(@Nullable User user,
-									@Nonnull Object work,
-									@Nonnull Callable<T> callable,
-									@Nullable CompletableFuture<T> future) {
-		try {
-			T result = callAs(user, callable);
-			if (future != null) {
-				future.complete(result);
-			}
-		}
-		catch (Throwable t) {
-			if (t instanceof InterruptedException) {
-				Thread.currentThread().interrupt();
-			}
-			LOGGER.error("Async action {} failed for user {} - its own work was rolled back",
-							work.getClass().getName(),
-							(user == null) ? null : (user.getCustomerName() + '/' + user.getName()),
-							t);
-			if (future != null) {
-				future.completeExceptionally(t);
-			}
-		}
-	}
-
-	/**
 	 * Ends a persistence's transaction with a rollback, whatever its state, then closes and unbinds it, logging rather
 	 * than throwing a failure. Not {@code rollback()}, which leaves a rollback-only transaction open.
 	 * {@code commit(true)} closes and unbinds the persistence even when it fails, so it is called whatever
 	 * {@code setRollbackOnly()} did, and a broken persistence is not left bound to a pool thread.
-	 *
-	 * @param p	The persistence.
 	 */
 	private static void rollbackAndClose(@Nonnull AbstractPersistence p) {
 		try {
@@ -302,9 +288,65 @@ public final class AsyncExecutor {
 	}
 
 	/**
-	 * Work for the pool, which can say what is lost when it is dropped unrun.
+	 * Calls the work as the user ({@link #callAs(User, boolean, Callable)}) and completes the future, if there is one,
+	 * with its result. Any failure, an {@link Error} included, is logged, completes the future exceptionally and goes
+	 * no further, so the next action of a batch still runs and an inline run does not throw into the committing
+	 * caller. On a pool thread an interrupt is kept, so the batch stops; on the calling thread it is not left set.
+	 *
+	 * @param user	The user, or {@code null}.
+	 * @param transaction	Whether the work runs in a transaction.
+	 * @param workClass	The class of the action or callable, named in the log.
+	 * @param callable	The work.
+	 * @param future	The future to complete, or {@code null} for an after-commit action.
+	 * @param pooled	Whether this runs on a pool thread rather than the calling thread.
+	 */
+	@SuppressWarnings("java:S1181") // an action's Error must not leak its persistence, hang its future or stop the batch
+	private static <T> void run(@Nullable User user,
+									boolean transaction,
+									@Nonnull Class<?> workClass,
+									@Nonnull Callable<T> callable,
+									@Nullable CompletableFuture<T> future,
+									boolean pooled) {
+		try {
+			T result = callAs(user, transaction, callable);
+			if (future != null) {
+				future.complete(result);
+			}
+		}
+		catch (Throwable t) {
+			if (pooled && (t instanceof InterruptedException)) {
+				Thread.currentThread().interrupt();
+			}
+			LOGGER.error("Async action {} failed for user {} - its own work was rolled back",
+							workClass.getName(),
+							(user == null) ? null : (user.getCustomerName() + '/' + user.getName()),
+							t);
+			if (future != null) {
+				future.completeExceptionally(t);
+			}
+		}
+	}
+
+	/**
+	 * Work for the pool, which knows whether it runs on a pool thread or the calling thread, and can say what is lost
+	 * when it is dropped unrun.
 	 */
 	private interface Work extends Runnable {
+		/**
+		 * Runs on a pool thread: the pool calls this.
+		 */
+		@Override
+		default void run() {
+			run(true);
+		}
+
+		/**
+		 * Does the work.
+		 *
+		 * @param pooled	{@code true} on a pool thread, {@code false} on the thread that handed it over.
+		 */
+		void run(boolean pooled);
+
 		/**
 		 * Gives up this work unrun.
 		 *
@@ -319,21 +361,19 @@ public final class AsyncExecutor {
 	private static final class Batch implements Work {
 		private final List<PendingAction> actions;
 
-		/**
-		 * @param actions	The actions, in the order added.
-		 */
 		Batch(@Nonnull List<PendingAction> actions) {
 			this.actions = actions;
 		}
 
 		/**
-		 * Runs each action in turn, logging a failure and carrying on. Stops when the thread is interrupted (the
-		 * shutdown interrupt, or an action that was interrupted), logging the actions it did not run as lost.
+		 * Runs each action in turn, logging a failure and carrying on. On a pool thread, stops when the thread is
+		 * interrupted (the shutdown interrupt, or an action that was interrupted), logging the actions it did not run
+		 * as lost.
 		 */
 		@Override
-		public void run() {
+		public void run(boolean pooled) {
 			for (int i = 0, size = actions.size(); i < size; i++) {
-				if (Thread.currentThread().isInterrupted()) {
+				if (pooled && Thread.currentThread().isInterrupted()) {
 					LOGGER.warn("An async batch was interrupted: {} of its {} actions were not run and are lost",
 									Integer.valueOf(size - i),
 									Integer.valueOf(size));
@@ -341,16 +381,13 @@ public final class AsyncExecutor {
 				}
 				PendingAction pending = actions.get(i);
 				ThrowingRunnable action = pending.action();
-				AsyncExecutor.<Void> run(pending.user(), action, () -> {
+				AsyncExecutor.<Void> run(pending.user(), true, action.getClass(), () -> {
 					action.run();
 					return null;
-				}, null);
+				}, null, pooled);
 			}
 		}
 
-		/**
-		 * {@inheritDoc}
-		 */
 		@Override
 		public int drop() {
 			return actions.size();
@@ -363,29 +400,22 @@ public final class AsyncExecutor {
 	private static final class Call<T> implements Work {
 		private final User user;
 		private final Callable<T> callable;
+		private final boolean transaction;
 		private final CompletableFuture<T> future = new CompletableFuture<>();
 
-		/**
-		 * @param user	The user to call as, or {@code null}.
-		 * @param callable	The work.
-		 */
-		Call(@Nullable User user, @Nonnull Callable<T> callable) {
+		Call(@Nullable User user, @Nonnull Callable<T> callable, boolean transaction) {
 			this.user = user;
 			this.callable = callable;
+			this.transaction = transaction;
 		}
 
-		/**
-		 * Calls the work and completes the future with its result or failure.
-		 */
 		@Override
-		public void run() {
-			AsyncExecutor.run(user, callable, callable, future);
+		public void run(boolean pooled) {
+			AsyncExecutor.run(user, transaction, callable.getClass(), callable, future, pooled);
 		}
 
 		/**
 		 * Completes the future exceptionally, as the call will not run.
-		 *
-		 * @return	1.
 		 */
 		@Override
 		public int drop() {

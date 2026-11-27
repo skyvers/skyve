@@ -1156,8 +1156,7 @@ public abstract class AbstractHibernatePersistence extends AbstractPersistence {
 	public final void addAfterCommit(@Nonnull ThrowingRunnable action) {
 		User actionUser = user;
 		if (actionUser == null) {
-			throw new IllegalStateException("addAfterCommit needs the persistence to have a user, " +
-												"as it has in a Skyve request, job or background task");
+			throw new IllegalStateException(noUserMessage("addAfterCommit"));
 		}
 		List<PendingAction> actions = afterCommitActions;
 		if (actions == null) {
@@ -1354,7 +1353,13 @@ public abstract class AbstractHibernatePersistence extends AbstractPersistence {
 				}
 			}
 			finally {
-				// taken above, or dropped
+				List<PendingAction> dropped = afterCommitActions;
+				if (committed && (afterCommit == null) && (dropped != null)) {
+					LOGGER.warn("{} after-commit actions were dropped, as the dynamic persistence failed to commit after the transaction had committed. User {}, customer {}.",
+									Integer.valueOf(dropped.size()),
+									(user == null) ? null : user.getName(),
+									(user == null) ? null : user.getCustomerName());
+				}
 				afterCommitActions = null;
 				try {
 					closeContent();

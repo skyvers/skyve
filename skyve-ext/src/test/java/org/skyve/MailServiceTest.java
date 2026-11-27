@@ -5,19 +5,27 @@ import static org.hamcrest.CoreMatchers.instanceOf;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.io.ByteArrayOutputStream;
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
 import java.util.Arrays;
+import java.util.Collection;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.skyve.content.MimeType;
 import org.skyve.impl.cdi.MailServiceInjectable;
 import org.skyve.impl.mail.AzureCommunication;
 import org.skyve.impl.mail.CaptureMailService;
@@ -26,6 +34,7 @@ import org.skyve.impl.mail.Postmark;
 import org.skyve.impl.mail.SMTPMailService;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.util.Mail;
+import org.skyve.util.MailAttachment;
 import org.skyve.util.MailService;
 
 @SuppressWarnings("java:S5778")
@@ -149,6 +158,63 @@ class MailServiceTest {
 		assertThat(capture.getLastBulkSent().get(1).getSenderEmailAddress(), is("sender2@skyve.org"));
 		assertThat(capture.getLastBulkSent().get(1).getRecipientEmailAddresses(), is(setOf("redirect@skyve.org")));
 		assertTrue(capture.getLastBulkSent().get(1).getBccEmailAddresses().isEmpty());
+	}
+
+	/**
+	 * The copy that sendMailAsync (and the after-commit methods) send carries every field of Mail, so a field added to
+	 * Mail later fails this until MailService.copy carries it. The mail is populated in every field, which is checked
+	 * too, and sent through a CaptureMailService directly, with no pre-processing; the pool is not started in unit
+	 * tests, so it is sent before sendMailAsync returns.
+	 */
+	@SuppressWarnings("static-method")
+	@Test
+	void testTheAsyncCopyCarriesEveryFieldOfMail() throws ReflectiveOperationException {
+		Mail mail = new Mail().addTo("to@skyve.org")
+								.addCC("cc@skyve.org")
+								.addBCC("bcc@skyve.org")
+								.from("from@skyve.org")
+								.subject("subject")
+								.body("body")
+								.textPlain()
+								.attach("file.txt", new byte[] {1, 2}, MimeType.plain)
+								.header("X-Test", "value");
+		CaptureMailService capture = new CaptureMailService();
+
+		capture.sendMailAsync(mail).join();
+
+		Mail copy = capture.getLastSent();
+		assertNotSame(mail, copy);
+		for (Field field : Mail.class.getDeclaredFields()) {
+			if (Modifier.isStatic(field.getModifiers())) {
+				continue;
+			}
+			field.setAccessible(true);
+			Object original = field.get(mail);
+			Object copied = field.get(copy);
+			String name = field.getName();
+			assertNotNull(original, name + " is populated in this test");
+			assertFalse((original instanceof Collection<?> c) && c.isEmpty(), name + " is populated in this test");
+			assertFalse((original instanceof Map<?, ?> m) && m.isEmpty(), name + " is populated in this test");
+			if (original instanceof List<?> list) {
+				// the attachments: new objects with the same file name, bytes and content type
+				List<?> copiedList = (List<?>) copied;
+				assertNotSame(original, copied, name);
+				assertEquals(list.size(), copiedList.size(), name);
+				for (int i = 0; i < list.size(); i++) {
+					MailAttachment a = (MailAttachment) list.get(i);
+					MailAttachment b = (MailAttachment) copiedList.get(i);
+					assertEquals(a.getAttachmentFileName(), b.getAttachmentFileName(), name);
+					assertSame(a.getAttachment(), b.getAttachment(), name);
+					assertEquals(a.getAttachmentContentType(), b.getAttachmentContentType(), name);
+				}
+			}
+			else {
+				assertEquals(original, copied, name);
+				if ((original instanceof Collection<?>) || (original instanceof Map<?, ?>)) {
+					assertNotSame(original, copied, name + " is a collection of its own");
+				}
+			}
+		}
 	}
 
 	@SuppressWarnings({"static-method"})

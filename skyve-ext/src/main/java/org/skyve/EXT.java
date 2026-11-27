@@ -515,11 +515,10 @@ public class EXT {
 	/**
 	 * Runs an action now, off this thread, as this thread's user, in a persistence and transaction of its own,
 	 * without waiting for this thread's transaction. It runs on the small pool that after-commit actions and
-	 * asynchronous mail also use, exactly as an action added with
-	 * {@link Persistence#addAfterCommit(ThrowingRunnable)} runs: its transaction commits when it returns and is
-	 * rolled back when it throws, and {@link org.skyve.CORE#getPersistence()}, saves, pushes and
-	 * {@code addAfterCommit} work in it as usual. To run only once this thread's transaction commits, use
-	 * {@code addAfterCommit} instead.
+	 * asynchronous mail also use, and by the same rules as an action added with
+	 * {@link Persistence#addAfterCommit(ThrowingRunnable)} (pass ids not beans, the same {@code User} object, no HTTP
+	 * request, timeouts on network calls, not durable, failures logged and rolled back): see there. To run only once
+	 * this thread's transaction commits, use {@code addAfterCommit} instead.
 	 *
 	 * <p>For short work, seconds at most. Long work belongs in a job ({@code JobScheduler.runOneShotJob}, which
 	 * administrators see in Jobs with its progress and log) or in a background task tied to a view: long work here
@@ -527,34 +526,31 @@ public class EXT {
 	 * needs more).
 	 *
 	 * <p>The future completes once the action's transaction has ended and its persistence is closed: normally, or
-	 * exceptionally with the failure, which is also logged at ERROR. Use it to wait for or check the outcome only.
-	 * A stage chained on it ({@code thenRun}, {@code thenApply} and so on) may run on a pool thread after the action's
-	 * persistence is closed, where {@code CORE.getPersistence()} would make a persistence with no user that is never
-	 * closed. Put follow-on Skyve work in the action, or in another {@code runAsync}.
+	 * exceptionally with the failure. Use it to wait for or check the outcome only. A stage chained on it
+	 * ({@code thenRun}, {@code thenApply} and so on) may run on a pool thread after the action's persistence is closed,
+	 * where {@code CORE.getPersistence()} would make a persistence with no user that is never closed. Put follow-on
+	 * Skyve work in the action, or in another {@code runAsync}.
 	 *
 	 * <p>Do not wait on the future ({@code get}, {@code join}) from inside async or after-commit work: the work waited
 	 * for needs a thread of the same small pool, so the pool can end up waiting on itself. Do the work directly there
 	 * instead (for example {@code sendMail}, not {@code sendMailAsync(mail).join()}).
 	 *
-	 * <p>The action has no HTTP request: on a pool thread {@code EXT.getHttpServletRequest()} and anything that reads
-	 * the request find none. Take what it needs from the request (as values) before calling this.
+	 * <p>On a pool thread {@code EXT.getHttpServletRequest()} throws {@code IllegalStateException}: take what the action
+	 * needs from the request, as values, before calling this.
 	 *
 	 * <p>When the pool is not running (unit tests and tools) or its queue is full, the action runs on this thread
 	 * before this returns, so the future is already complete, and this thread's persistence is bound again afterwards.
 	 * That run is a second transaction on this thread while this thread's transaction is still open, so it waits on
 	 * that transaction's row locks, which only this thread can release: do not have the action touch rows this
-	 * thread's transaction has changed and not committed (use {@code addAfterCommit} for work on them).
-	 *
-	 * <p>Pass ids and values into the action, not beans: a bean from this thread's persistence may be detached, or
-	 * changed by this thread, while the action runs. Give network calls in it a timeout, as the shutdown interrupt
-	 * does not stop a call blocked on a socket. Not durable: an action still waiting is lost if the server stops.
+	 * thread's transaction has changed and not committed (use {@code addAfterCommit} for work on them). The request is
+	 * still visible then, but do not rely on it.
 	 *
 	 * @param action	The work.
 	 * @return	The future of the action's outcome.
 	 * @throws IllegalStateException	when this thread's persistence has no user, which the action runs as.
 	 */
 	public static @Nonnull CompletableFuture<Void> runAsync(@Nonnull ThrowingRunnable action) {
-		return AsyncExecutor.call(callingUser("runAsync"), () -> {
+		return AsyncExecutor.call(AbstractPersistence.requireThreadUser("runAsync"), () -> {
 			action.run();
 			return null;
 		});
@@ -571,23 +567,7 @@ public class EXT {
 	 * @throws IllegalStateException	when this thread's persistence has no user, which the callable runs as.
 	 */
 	public static @Nonnull <T> CompletableFuture<T> callAsync(@Nonnull Callable<T> callable) {
-		return AsyncExecutor.call(callingUser("callAsync"), callable);
-	}
-
-	/**
-	 * Returns the user of this thread's persistence, for work run off the thread as that user.
-	 *
-	 * @param method	The method asking, for the message.
-	 * @return	The user.
-	 * @throws IllegalStateException	when no persistence is bound to this thread, or it has no user.
-	 */
-	private static @Nonnull User callingUser(@Nonnull String method) {
-		User result = AbstractPersistence.isPresent() ? AbstractPersistence.get().getUser() : null;
-		if (result == null) {
-			throw new IllegalStateException(method + " needs the calling thread's persistence to have a user, " +
-												"as it has in a Skyve request, job or background task");
-		}
-		return result;
+		return AsyncExecutor.call(AbstractPersistence.requireThreadUser("callAsync"), callable);
 	}
 
 	/**
@@ -698,7 +678,7 @@ public class EXT {
 	 */
 	private static void customiseDataStoreConnection(@Nonnull Connection connection, @Nonnull DataStore dataStore) {
 		if (ConnectionCustomiserStaticSingleton.get() != null) {
-			User user = AbstractPersistence.isPresent() ? AbstractPersistence.get().getUser() : null;
+			User user = AbstractPersistence.threadUser();
 			try {
 				ConnectionCustomiserStaticSingleton.customise(connection, user, dataStore);
 			}

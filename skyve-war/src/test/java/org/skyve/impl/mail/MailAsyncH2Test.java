@@ -16,6 +16,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
+import org.hibernate.engine.spi.SessionImplementor;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -23,6 +24,7 @@ import org.skyve.CORE;
 import org.skyve.content.MimeType;
 import org.skyve.impl.cdi.MailServiceInjectable;
 import org.skyve.impl.persistence.AbstractPersistence;
+import org.skyve.impl.persistence.hibernate.AbstractHibernatePersistence;
 import org.skyve.impl.util.AsyncExecutor;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.persistence.DocumentQuery;
@@ -180,7 +182,7 @@ class MailAsyncH2Test extends AbstractSkyveTest {
 		mailService.sendMailAsync(mail(subject)).get(WAIT_SECONDS, TimeUnit.SECONDS);
 
 		assertEquals(u.getId(), mailLog(subject).getBizUserId());
-		assertEquals(Boolean.FALSE, AsyncExecutor.call(null, AbstractPersistence::isPresent).get(WAIT_SECONDS, TimeUnit.SECONDS));
+		assertEquals(Boolean.FALSE, AsyncExecutor.callWithoutTransaction(null, AbstractPersistence::isPresent).get(WAIT_SECONDS, TimeUnit.SECONDS));
 	}
 
 	/**
@@ -207,7 +209,7 @@ class MailAsyncH2Test extends AbstractSkyveTest {
 			assertEquals(DispatchStatus.SENT, future.get().get(WAIT_SECONDS, TimeUnit.SECONDS).getStatus());
 			assertEquals(Boolean.FALSE, senderBound.get());
 			assertEquals("mailLogUser", mailLog(subject).getBizUserId());
-			assertEquals(Boolean.FALSE, AsyncExecutor.call(null, AbstractPersistence::isPresent).get(WAIT_SECONDS, TimeUnit.SECONDS));
+			assertEquals(Boolean.FALSE, AsyncExecutor.callWithoutTransaction(null, AbstractPersistence::isPresent).get(WAIT_SECONDS, TimeUnit.SECONDS));
 		}
 		finally {
 			UtilImpl.CUSTOMER = originalCustomer;
@@ -219,9 +221,11 @@ class MailAsyncH2Test extends AbstractSkyveTest {
 	void testAfterCommitMailOnAThreadWithNoPersistenceIsRefusedAndMakesNoPersistence() throws InterruptedException {
 		List<String> messages = new java.util.concurrent.CopyOnWriteArrayList<>();
 		AtomicReference<Boolean> bound = new AtomicReference<>();
+		Mail refused = mail("refused");
+		List<Mail> refusedBulk = List.of(mail("refused"));
 		Thread sender = new Thread(() -> {
-			messages.add(assertThrows(IllegalStateException.class, () -> mailService.sendMailAfterCommit(mail("refused"))).getMessage());
-			messages.add(assertThrows(IllegalStateException.class, () -> mailService.sendBulkMailAfterCommit(List.of(mail("refused")))).getMessage());
+			messages.add(assertThrows(IllegalStateException.class, () -> mailService.sendMailAfterCommit(refused)).getMessage());
+			messages.add(assertThrows(IllegalStateException.class, () -> mailService.sendBulkMailAfterCommit(refusedBulk)).getMessage());
 			bound.set(Boolean.valueOf(AbstractPersistence.isPresent()));
 		});
 		sender.start();
@@ -233,10 +237,49 @@ class MailAsyncH2Test extends AbstractSkyveTest {
 		assertEquals(Boolean.FALSE, bound.get());
 	}
 
+	/**
+	 * An async mail sent with a user runs with that user's persistence bound but no transaction begun, so the send
+	 * holds no database connection (the mail log saves on a connection of its own, after the send).
+	 */
+	@Test
+	@SuppressWarnings("resource") // the bound persistence owns its session; this only asks it about its connection
+	void testAsyncMailHoldsNoConnectionDuringTheSend() throws Exception {
+		AsyncExecutor.start(1, 10);
+		List<String> seen = new java.util.concurrent.CopyOnWriteArrayList<>();
+		MailServiceStaticSingleton.set(new CaptureMailService() {
+			@Override
+			public void sendMail(Mail mail) {
+				seeTheConnection();
+				super.sendMail(mail);
+			}
+
+			@Override
+			public void sendBulkMail(List<Mail> mails) {
+				seeTheConnection();
+				super.sendBulkMail(mails);
+			}
+
+			private void seeTheConnection() {
+				AbstractHibernatePersistence bound = (AbstractHibernatePersistence) AbstractPersistence.get();
+				boolean connected = bound.getSession()
+											.unwrap(SessionImplementor.class)
+											.getJdbcCoordinator()
+											.getLogicalConnection()
+											.isPhysicallyConnected();
+				seen.add(bound.getUser().getName() + " connected " + connected);
+			}
+		});
+
+		mailService.sendMailAsync(mail("no connection")).get(WAIT_SECONDS, TimeUnit.SECONDS);
+		mailService.sendBulkMailAsync(List.of(mail("bulk no connection"))).get(WAIT_SECONDS, TimeUnit.SECONDS);
+
+		assertEquals(List.of(u.getName() + " connected false", u.getName() + " connected false"), seen);
+	}
+
 	/** Queues a call that holds the pool's only thread until {@link #releasePool} is counted down. */
 	private void holdThePool() throws InterruptedException {
 		CountDownLatch held = new CountDownLatch(1);
-		AsyncExecutor.call(null, () -> {
+		AsyncExecutor.callWithoutTransaction(null, () -> {
 			held.countDown();
 			return Boolean.valueOf(releasePool.await(WAIT_SECONDS, TimeUnit.SECONDS));
 		});

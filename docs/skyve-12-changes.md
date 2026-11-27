@@ -121,13 +121,15 @@ Work through this list. Each item links to the detail.
     See [Export for every customer](#export-for-every-customer).
 20. **With `smtp.logBodyExcerpt` on, the start of each message digest is kept in the mail log**,
     which administrators can read. See [The email digest](#the-email-digest).
-21. **A class of yours that implements `Persistence` directly must add `addAfterCommit`.** One
-    that extends Skyve's persistence needs nothing. A custom `MailService` needs nothing: its new
-    methods have defaults.
+21. **A class of yours that implements `Persistence` directly, or extends `AbstractPersistence`,
+    must add `addAfterCommit`.** One that extends `AbstractHibernatePersistence` needs nothing. A
+    custom `MailService` still compiles (its new methods have defaults), but see item 22.
 22. **Password reset, two-factor code and security log mails are sent off the request thread.**
     A failure to send one is in the mail log and the server log, not on the page. The password
     reset mail is sent once the reset token is committed, so a failed send no longer rolls the
-    token back: the user asks again. See
+    token back: the user asks again. **A custom `MailService` is now called on the `skyve-async-n`
+    threads for these mails**, possibly two at once, with no HTTP request (`EXT.getHttpServletRequest()`
+    throws there) and no CDI request scope: it must be thread-safe and must not need either. See
     [After-commit actions, async work and async mail](#after-commit-actions-async-work-and-async-mail).
 
 `skyve:assemble` does items 5 and 6 and most of 11, but it does not merge: it deletes and
@@ -737,7 +739,9 @@ CORE.getPersistence().addAfterCommit(() -> slack.post("Order " + id + " confirme
   and a nested `addAfterCommit` work in it as usual. Its transaction commits when it returns and
   is rolled back when it throws.
 - Pass ids and values into it, not beans: a bean is detached by the time it runs. Reload by id.
-  There is no HTTP request in it on the pool, so take what it needs from the request first.
+  It runs as the same `User` object the caller had, so do not change that user for its sake. On
+  the pool `EXT.getHttpServletRequest()` throws `IllegalStateException`, so take what it needs
+  from the request first, as values.
 - The actions of one commit run in the order added; a slow one delays the ones after it. Those
   of different commits may run at the same time.
 - A failure is logged at ERROR, with the action's class and user, its own work is rolled back,
@@ -765,8 +769,9 @@ no user.
 - Do not wait on a future (`get`, `join`) from inside async or after-commit work: the work waited
   for needs a thread of the same pool, so the pool can end up waiting on itself. Do the work
   directly there (`sendMail`, not `sendMailAsync(mail).join()`).
-- There is no HTTP request in the work on the pool (`EXT.getHttpServletRequest()` finds none), so
-  take what it needs from the request first, as values.
+- On the pool `EXT.getHttpServletRequest()` throws `IllegalStateException`, so take what the
+  work needs from the request first, as values. (When the work runs on the calling thread the
+  request is still visible, but do not rely on it.)
 - When the work runs on the calling thread (the pool not started, or its queue full), it is a
   second transaction while the caller's is still open, so it waits on the caller's own row locks.
   Do not have it touch rows the caller has changed and not committed; use `addAfterCommit` for
@@ -778,7 +783,14 @@ off the thread, and return a `CompletableFuture<MailDispatchOutcome>`, and
 commits and return nothing (a rollback means the mail is never sent). The mail is copied when you
 call them, so changing it afterwards does not change what is sent; the attachments' bytes are
 shared, so do not change those. A send's outcome is in the mail log as before. `sendMail` stays
-synchronous, for code that handles its failure. Skyve now sends these mails asynchronously:
+synchronous, for code that handles its failure. An async mail with a user runs with that user's
+persistence bound but no transaction, so no database connection is held during the send.
+
+A custom `MailService` (configured with `factories.mailServiceClass`) is called for `dispatchMail`
+and `dispatchBulkMail` on the pool threads, possibly concurrently, with no HTTP request and no CDI
+request scope. Overriding `sendMailAsync` and the other new methods on it has no effect through
+`EXT.getMailService()`: Skyve's wrappers use the defaults, which call the configured service's
+`dispatchMail` on the pool. Skyve now sends these mails asynchronously:
 
 | Mail | Was | Now |
 |---|---|---|

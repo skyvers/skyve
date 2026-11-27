@@ -620,7 +620,8 @@ public class MailLogUtil {
 		boolean bound = false;
 		try {
 			// Mail logging is best-effort and must not fail the caller's mail flow.
-			org.skyve.metadata.user.User currentUser = resolveCurrentUser();
+			// never makes a persistence: mail on a pool thread with no user must not leave one bound there
+			org.skyve.metadata.user.User currentUser = AbstractPersistence.threadUser();
 			SuperUser superUser = createMailLogUser(currentUser);
 			if (superUser == null) {
 				LOGGER.warn("Cannot persist MailLog as customer is indeterminate");
@@ -692,26 +693,6 @@ public class MailLogUtil {
 		}
 		catch (Exception e) {
 			LOGGER.warn("Failed to store MailLog attachments", e);
-			return null;
-		}
-	}
-
-	/**
-	 * Returns the user of the persistence bound to this thread, or {@code null} when none is bound or it has no user.
-	 * Never makes a persistence: mail sent on a pool thread with no user (asynchronous mail before sign-in) must not
-	 * leave one bound there.
-	 *
-	 * @return	The user, or {@code null}.
-	 */
-	private static @Nullable org.skyve.metadata.user.User resolveCurrentUser() {
-		if (! AbstractPersistence.isPresent()) {
-			return null;
-		}
-		try {
-			return AbstractPersistence.get().getUser();
-		}
-		catch (Exception e) {
-			LOGGER.debug("Unable to access current persistence user for MailLog", e);
 			return null;
 		}
 	}

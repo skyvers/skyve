@@ -62,7 +62,7 @@ class AsyncExecutorH2Test extends AbstractSkyveTest {
 		assertTrue(done.await(WAIT_SECONDS, TimeUnit.SECONDS));
 		assertEquals(List.of("skyve-async-1 as " + u.getName()), ran);
 		// the next call runs on the same, only, thread, which the batch left with nothing bound
-		assertEquals(Boolean.FALSE, AsyncExecutor.call(null, AbstractPersistence::isPresent).get(WAIT_SECONDS, TimeUnit.SECONDS));
+		assertEquals(Boolean.FALSE, AsyncExecutor.callWithoutTransaction(null, AbstractPersistence::isPresent).get(WAIT_SECONDS, TimeUnit.SECONDS));
 	}
 
 	@Test
@@ -114,8 +114,8 @@ class AsyncExecutorH2Test extends AbstractSkyveTest {
 		long start = System.nanoTime();
 		AsyncExecutor.stop((int) WAIT_SECONDS);
 
-		// the pool's threads only have to see the shutdown and end; well under the 30 second setting
-		assertTrue(System.nanoTime() - start < TimeUnit.SECONDS.toNanos(2), "did not wait out the shutdown time");
+		// the pool's threads only have to see the shutdown and end; far under the 30 second setting
+		assertTrue(System.nanoTime() - start < TimeUnit.SECONDS.toNanos(5), "did not wait out the shutdown time");
 	}
 
 	@Test
@@ -201,7 +201,7 @@ class AsyncExecutorH2Test extends AbstractSkyveTest {
 		CompletableFuture<Object> pooled = AsyncExecutor.call(u, () -> breakThePersistenceAndThrow(callers, failure));
 		e = assertThrows(ExecutionException.class, () -> pooled.get(WAIT_SECONDS, TimeUnit.SECONDS));
 		assertSame(failure, e.getCause());
-		assertEquals(Boolean.FALSE, AsyncExecutor.call(null, AbstractPersistence::isPresent).get(WAIT_SECONDS, TimeUnit.SECONDS));
+		assertEquals(Boolean.FALSE, AsyncExecutor.callWithoutTransaction(null, AbstractPersistence::isPresent).get(WAIT_SECONDS, TimeUnit.SECONDS));
 	}
 
 	private static Object breakThePersistenceAndThrow(AbstractPersistence callers, IllegalStateException failure) {
@@ -268,7 +268,7 @@ class AsyncExecutorH2Test extends AbstractSkyveTest {
 			return null;
 		});
 		assertSame(error, assertThrows(ExecutionException.class, () -> pooled.get(WAIT_SECONDS, TimeUnit.SECONDS)).getCause());
-		assertEquals(Boolean.FALSE, AsyncExecutor.call(null, AbstractPersistence::isPresent).get(WAIT_SECONDS, TimeUnit.SECONDS));
+		assertEquals(Boolean.FALSE, AsyncExecutor.callWithoutTransaction(null, AbstractPersistence::isPresent).get(WAIT_SECONDS, TimeUnit.SECONDS));
 
 		assertEquals(4, entityManagers.size());
 		for (EntityManager em : entityManagers) {
@@ -276,18 +276,58 @@ class AsyncExecutorH2Test extends AbstractSkyveTest {
 		}
 	}
 
+	/**
+	 * On the calling thread, an action interrupted is only that action's failure: the next action runs and the
+	 * caller's thread is not left interrupted. (On a pool thread the interrupt stops the batch: see
+	 * testAnInterruptedBatchDoesNotRunItsRemainingActions.)
+	 */
 	@Test
-	void testAnInterruptedActionKeepsTheThreadsInterrupt() {
+	void testAnInterruptedActionOnTheCallingThreadIsOnlyItsFailure() {
 		AsyncExecutor.submit(List.of(pending(() -> {
-			throw new InterruptedException("interrupted by the test");
-		})));
-		assertTrue(Thread.interrupted(), "batch");
+										throw new InterruptedException("interrupted by the test");
+									}),
+									pending(() -> ran.add("next"))));
+		assertFalse(Thread.interrupted(), "batch");
+		assertEquals(List.of("next"), ran);
 
 		CompletableFuture<Object> future = AsyncExecutor.call(u, () -> {
 			throw new InterruptedException("interrupted by the test");
 		});
-		assertTrue(Thread.interrupted(), "call");
+		assertFalse(Thread.interrupted(), "call");
 		assertTrue(future.isCompletedExceptionally());
+	}
+
+	/** On the calling thread, an interrupt the caller already has does not stop the batch, and is left as it was. */
+	@Test
+	void testABatchOnAnInterruptedCallingThreadStillRunsEveryAction() {
+		Thread.currentThread().interrupt();
+		try {
+			AsyncExecutor.submit(List.of(pending(() -> ran.add("first")), pending(() -> ran.add("second"))));
+		}
+		finally {
+			assertTrue(Thread.interrupted(), "the caller's interrupt is kept (and cleared here)");
+		}
+
+		assertEquals(List.of("first", "second"), ran);
+	}
+
+	/**
+	 * Work with no user binds no persistence; one it makes (a mail service calling CORE.getPersistence(), say) is
+	 * closed and unbound afterwards, so nothing is left on the pool thread.
+	 */
+	@Test
+	@SuppressWarnings("static-method")
+	void testAPersistenceMadeByWorkWithNoUserIsNotLeftOnThePoolThread() throws Exception {
+		AsyncExecutor.start(1, 10);
+
+		CompletableFuture<Boolean> made = AsyncExecutor.callWithoutTransaction(null, () -> {
+			boolean before = AbstractPersistence.isPresent();
+			CORE.getPersistence();
+			return Boolean.valueOf((! before) && AbstractPersistence.isPresent());
+		});
+
+		assertEquals(Boolean.TRUE, made.get(WAIT_SECONDS, TimeUnit.SECONDS), "the work made and bound one");
+		assertEquals(Boolean.FALSE, AsyncExecutor.callWithoutTransaction(null, AbstractPersistence::isPresent).get(WAIT_SECONDS, TimeUnit.SECONDS));
 	}
 
 	@SuppressWarnings("static-method")

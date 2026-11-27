@@ -136,7 +136,7 @@ class TwoFactorAuthPushEmailFilterH2Test extends AbstractH2Test {
 		CountDownLatch held = new CountDownLatch(1);
 		CountDownLatch release = new CountDownLatch(1);
 		try {
-			AsyncExecutor.call(null, () -> {
+			AsyncExecutor.callWithoutTransaction(null, () -> {
 				held.countDown();
 				return Boolean.valueOf(release.await(30, TimeUnit.SECONDS));
 			});
@@ -147,7 +147,7 @@ class TwoFactorAuthPushEmailFilterH2Test extends AbstractH2Test {
 
 			release.countDown();
 			// the pool's only thread runs this after the mail
-			AsyncExecutor.call(null, () -> null).get(30, TimeUnit.SECONDS);
+			AsyncExecutor.callWithoutTransaction(null, () -> null).get(30, TimeUnit.SECONDS);
 			assertEquals(1, capture.getSent().size());
 			assertThat(capture.getLastSent().getBody(), containsString("333333"));
 		}

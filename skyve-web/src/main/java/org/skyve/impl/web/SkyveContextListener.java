@@ -187,7 +187,6 @@ public class SkyveContextListener implements ServletContextListener {
 				PushMessage.startReaper(UtilImpl.PUSH_STALE_RECEIVER_TIMEOUT_IN_SECONDS);
 			}
 
-			// Run after-commit actions, EXT.runAsync() and asynchronous mail off the committing thread from now on
 			AsyncExecutor.start(UtilImpl.ASYNC_THREADS, UtilImpl.ASYNC_QUEUE_SIZE);
 		}
 		// in case of error, close the caches to relinquish resources and file locks

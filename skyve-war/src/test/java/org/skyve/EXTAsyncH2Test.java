@@ -59,7 +59,7 @@ class EXTAsyncH2Test extends AbstractSkyveTest {
 		assertEquals(List.of("saved by runAsync"), committedTexts(p));
 		// complete only once the action's persistence is closed and unbound from the pool thread
 		assertFalse(actionEntityManager.get().isOpen(), "closed");
-		assertEquals(Boolean.FALSE, AsyncExecutor.call(null, AbstractPersistence::isPresent).get(WAIT_SECONDS, TimeUnit.SECONDS));
+		assertEquals(Boolean.FALSE, AsyncExecutor.callWithoutTransaction(null, AbstractPersistence::isPresent).get(WAIT_SECONDS, TimeUnit.SECONDS));
 	}
 
 	@Test

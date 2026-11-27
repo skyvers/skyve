@@ -338,7 +338,7 @@ class AfterCommitH2Test extends AbstractSkyveTest {
 		AbstractHibernatePersistence noUser = (AbstractHibernatePersistence) AbstractPersistence.newInstance();
 		try {
 			IllegalStateException e = assertThrows(IllegalStateException.class, () -> noUser.addAfterCommit(() -> { /* nothing */ }));
-			assertEquals("addAfterCommit needs the persistence to have a user, as it has in a Skyve request, job or background task", e.getMessage());
+			assertEquals("addAfterCommit needs the calling thread's persistence to have a user, as it has in a Skyve request, job or background task", e.getMessage());
 		}
 		finally {
 			noUser.close();
