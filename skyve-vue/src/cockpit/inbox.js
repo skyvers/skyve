@@ -200,7 +200,7 @@ function agrees({ href, module, document, query, bizId }) {
 	if (params.get('a') === 'e') {
 		return Boolean(bizId) && !query && (params.get('d') === document) && (params.get('i') === bizId);
 	}
-	return !bizId && (!document !== !query) && (params.get('q') === (query ?? document));
+	return !bizId && (Boolean(document) !== Boolean(query)) && (params.get('q') === (query ?? document));
 }
 
 /**
