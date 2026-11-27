@@ -230,7 +230,8 @@ scheduled. C3 and C4 are outlined.
 
 54. **A fired reminder leaves the Reminders list, and its notification offers "Remind me again"** (Mike). When a
     reminder fires, its notification carries everything it held: the reminder's text as the title, the record's bizKey
-    as the text, the record as the link, the due time as its time. `GET /cockpit/reminders` returns unfired reminders
+    as the text, the record as the link, the time it fired as its time (so a reminder overdue past the unread retention is not purged in the run that fires
+    it; C1 phase gate). `GET /cockpit/reminders` returns unfired reminders
     only; the reminder job deletes a reminder whose firing is more than the retention days old (the notification does
     not need it). A `reminder` notification has a "Remind me again" action (in an hour, tomorrow at 9:00, the same time
     next week, or a chosen time), which calls `POST /cockpit/notifications/{id}/remind` with `{"due"}`: the server makes
@@ -1083,7 +1084,7 @@ reminders; Skyve and applications can notify and remind users from code.
    - `<cockpitRoles>` in both copies of `customer.xsd`, in the position that matches `CustomerMetaData`'s `propOrder`;
    - `CustomerMetaData`: the field, its `propOrder` entry, `populateFeatureRoles` in `convert`, and the
      `XMLMetaData.removeEmptyChildElements` list; `CustomerImpl`;
-   - `User.canUseCockpit()` (abstract, as `canTextSearch()` is), in `UserImpl`, `SuperUser` (false: the super user
+   - `User.canUseCockpit()` (a default method returning false, so other `User` implementations still compile; C1 phase gate), in `UserImpl`, `SuperUser` (false: the super user
      runs jobs and has no browser) and skyve-ext's `UserInjectable`, with `UserTest`;
    - the renderers learn the flag: `DesktopView` writes `isc.BizUtil.canUseCockpit=` beside `canSwitchMode`, and
      `HarnessView` gets `isCanUseCockpit()` for the PrimeFaces templates;
@@ -1160,21 +1161,21 @@ Its own plan, written with the agent plan's phase 2.
 
 C0:
 
-- [ ] skyve-vue's build writes ES-module entries (`listgrid.js`, `cockpit.js`) and hashed shared chunks, and
-      `build.xml` copies them all.
-- [ ] The Vue list grid, with its calendars, image component and snapshot picker, works on the editorial template; the
-      `kitchensink` and `converters` SAIL suites pass; `ThemeFaceletsStructureTest` passes for all four `view.xhtml`.
-- [ ] A `SKYVE.listgrid(...)` call made inline before the entry has loaded is replayed when it loads.
-- [ ] A page loads the chunks only from `skyve/vue/`, none through a Faces resource URL.
-- [ ] A change of `webResourceFileVersion` makes the browser fetch the new entries and chunks.
-- [ ] `docs/skyve-12-changes.md` says to re-copy the templates and describes gzip.
+- [x] skyve-vue's build writes ES-module entries (`listgrid.js`, `cockpit.js`) and hashed shared chunks, and
+      `build.xml` copies them all. (C0 exit run: rebuild byte-identical; `checkOutput` guard)
+- [x] The Vue list grid, with its calendars, image component and snapshot picker, works on the editorial template; the
+      `kitchensink` and `converters` SAIL suites pass; `ThemeFaceletsStructureTest` passes for all four `view.xhtml`. (C0 exit run: KitchenSinkSuiteSailIT 5/5, ConvertersSuiteSailIT 12/12, ThemeFaceletsStructureTest)
+- [x] A `SKYVE.listgrid(...)` call made inline before the entry has loaded is replayed when it loads. (util.js queue tests; C0 exit run load-path check)
+- [x] A page loads the chunks only from `skyve/vue/`, none through a Faces resource URL. (C0 exit run load-path check)
+- [x] A change of `webResourceFileVersion` makes the browser fetch the new entries and chunks. (S2 deployed check, decisions-c0-web.md; entries a year, CSS revalidated, decision 60)
+- [x] `docs/skyve-12-changes.md` says to re-copy the templates and describes gzip. (c0-notes, 40dcf90dd8)
 - [x] No PrimeFlex, primeicons stylesheet or luxon is left in the output (done on `skyve12`, `9ea2b1f516`; the
       formatter was checked against luxon, not with a committed test).
-- [ ] Before-and-after sizes are recorded per entry.
-- [ ] Script, style and SVG, including SmartClient's and PrimeFaces' resources, come back gzipped to a client that
-      accepts it, and uncompressed to one that does not.
-- [ ] Pages, servlet JSON and `/sse/stream` are not compressed, and a push still reaches the browser at once.
-- [ ] Commenting out the rule in `undertow-handlers.conf` turns compression off and changes nothing else.
+- [x] Before-and-after sizes are recorded per entry. (`docs/skyve-12-changes.md`; C0 exit run)
+- [x] Script, style and SVG, including SmartClient's and PrimeFaces' resources, come back gzipped to a client that
+      accepts it, and uncompressed to one that does not. (C0 exit run and S2's checks, decisions-c0-web.md: gunzip bodies identical)
+- [x] Pages, servlet JSON and `/sse/stream` are not compressed, and a push still reaches the browser at once. (C0 exit run; S2's timed push check)
+- [x] Commenting out the rule in `undertow-handlers.conf` turns compression off and changes nothing else. (S2's `headers-off/` check; `UndertowHandlersStructureTest`)
 
 C1:
 
