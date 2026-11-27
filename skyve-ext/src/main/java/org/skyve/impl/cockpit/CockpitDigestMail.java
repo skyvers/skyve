@@ -1,6 +1,8 @@
 package org.skyve.impl.cockpit;
 
 import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Locale;
 import java.util.regex.Pattern;
@@ -86,7 +88,8 @@ final class CockpitDigestMail {
 	 *
 	 * <p>The subject counts the messages covered and names the application by its home module's title in the
 	 * recipient's language (the customer's name when it has no home module). Times are written with the customer's
-	 * default timestamp converter.
+	 * default timestamp converter, in the server's time zone, followed by that zone's short name, as the reader may be
+	 * elsewhere.
 	 *
 	 * <p>Cost: O(c + e) in the conversations and the excerpts.
 	 *
@@ -101,6 +104,7 @@ final class CockpitDigestMail {
 		Module home = customer.getHomeModule();
 		String application = (home == null) ? customer.getName() : Util.nullSafeI18n(home.getTitle(), locale);
 		Converter<Timestamp> times = customer.getDefaultTimestampConverter();
+		DateTimeFormatter zone = DateTimeFormatter.ofPattern("zzz", (locale == null) ? Locale.ENGLISH : locale).withZone(ZoneId.systemDefault());
 
 		int count = 0;
 		for (Conversation conversation : conversations) {
@@ -126,7 +130,7 @@ final class CockpitDigestMail {
 		body.append("\" dir=\"").append(Util.isRTL(locale) ? "rtl" : "ltr").append("\">");
 		paragraph(body, summary);
 		for (Conversation conversation : conversations) {
-			appendConversation(body, conversation, locale, times);
+			appendConversation(body, conversation, locale, times, zone);
 		}
 		body.append("<hr>");
 		paragraph(body, Util.nullSafeI18n("cockpit.digest.footer",
@@ -147,11 +151,13 @@ final class CockpitDigestMail {
 	 * @param conversation	The conversation.
 	 * @param locale	The recipient's locale, or {@code null} for English.
 	 * @param times	The customer's timestamp converter.
+	 * @param zone	Writes the server's time zone's short name.
 	 */
 	private static void appendConversation(@Nonnull StringBuilder body,
 											@Nonnull Conversation conversation,
 											@Nullable Locale locale,
-											@Nonnull Converter<Timestamp> times) {
+											@Nonnull Converter<Timestamp> times,
+											@Nonnull DateTimeFormatter zone) {
 		String name = conversation.name();
 		if (name == null) {
 			name = Util.nullSafeI18n("cockpit.messages.kind." + conversation.kind(), locale);
@@ -167,7 +173,9 @@ final class CockpitDigestMail {
 				author = Util.nullSafeI18n("cockpit.messages.someone", locale);
 			}
 			body.append("<p><b>").append(Encode.forHtml(author)).append("</b> ");
-			body.append(Encode.forHtml(times.toDisplayValue(new Timestamp(excerpt.created().toEpochMilli())))).append("<br>");
+			Instant created = excerpt.created();
+			String time = times.toDisplayValue(new Timestamp(created.toEpochMilli())) + ' ' + zone.format(created);
+			body.append(Encode.forHtml(time)).append("<br>");
 			String text = DefaultCockpit.shorten(excerpt.text(), MessageLimits.EXCERPT_LENGTH);
 			body.append(LINE_BREAK.matcher(Encode.forHtml(text)).replaceAll("<br>")).append("</p>");
 		}

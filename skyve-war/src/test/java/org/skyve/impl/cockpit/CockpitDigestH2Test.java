@@ -4,13 +4,19 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.lang.reflect.Field;
 import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -18,11 +24,14 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Function;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -42,10 +51,12 @@ import org.skyve.domain.types.Timestamp;
 import org.skyve.impl.mail.CaptureMailService;
 import org.skyve.impl.metadata.customer.CustomerImpl;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
+import org.skyve.impl.metadata.user.SuperUser;
 import org.skyve.impl.metadata.user.UserImpl;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.metadata.repository.ProvidedRepository;
+import org.skyve.metadata.user.DocumentPermissionScope;
 import org.skyve.metadata.user.User;
 import org.skyve.persistence.Persistence;
 import org.skyve.util.DataBuilder;
@@ -171,7 +182,8 @@ class CockpitDigestH2Test extends AbstractH2TestTruncate {
 		assertTrue(body.contains("<h3>bobby Contact</h3><p>2 unread</p>"), body);
 		assertTrue(body.indexOf("It starts at three.") < body.indexOf("Are you coming to the review?"), "newest first: " + body);
 		String time = superUser.getCustomer().getDefaultTimestampConverter().toDisplayValue(latest);
-		assertTrue(body.contains("<p><b>bobby Contact</b> " + Encode.forHtml(time) + "<br>It starts at three.</p>"), body);
+		String zone = DateTimeFormatter.ofPattern("zzz", Locale.ENGLISH).withZone(ZoneId.systemDefault()).format(Instant.ofEpochMilli(latest.getTime()));
+		assertTrue(body.contains("<p><b>bobby Contact</b> " + Encode.forHtml(time + ' ' + zone) + "<br>It starts at three.</p>"), body);
 		assertTrue(body.contains("<a href=\"" + HOME_URL + "?t=" + direct + "\">Open the conversation</a>"), body);
 		assertTrue(body.contains("<p>You get this email because you have unread messages in Admin. To stop these emails, open the Cockpit, " +
 									"choose Messages and turn off “Email me a digest of unread messages” at the foot of the list of conversations.</p>"),
@@ -183,6 +195,14 @@ class CockpitDigestH2Test extends AbstractH2TestTruncate {
 		}
 		// read as alice, and only through the three calls a digest makes
 		assertEquals(List.of("preferences " + alice.getId(), "thread " + alice.getId(), "messages " + alice.getId()), messages.calls);
+		// each call ran on the job's super user, whose own scopes are customer-wide, so an elevation inside a call that
+		// resets the scopes to the persistence user's own cannot narrow the digest's later queries
+		assertEquals(3, messages.persistenceUsers.size());
+		for (User persistenceUser : messages.persistenceUsers) {
+			assertTrue(persistenceUser instanceof SuperUser, persistenceUser.getName());
+			assertEquals("cockpitJob", persistenceUser.getName());
+			assertEquals(CUSTOMER, persistenceUser.getCustomerName());
+		}
 
 		forgetDigestRuns();
 		runJob();
@@ -245,33 +265,51 @@ class CockpitDigestH2Test extends AbstractH2TestTruncate {
 
 	/**
 	 * Nobody is mailed who turned the digest off, has no email address, or holds no cockpit role, and their
-	 * notifications are left unmarked; the others are still mailed.
+	 * notifications are left unmarked; the others are still mailed. The recipients' query leaves out those whose
+	 * column says the digest is off and those with no email address, so they cost no eligibility check; a
+	 * notification that links to no thread is not picked either. The preference the cockpit answers is still obeyed.
 	 */
 	@Test
 	void nobodyIsMailedWithTheDigestOffNoEmailAddressOrNoCockpitRole() {
 		UserImpl off = user("olive", "olive@skyve.test", COCKPIT_ROLE);
+		UserImpl columnOff = user("colin", "colin@skyve.test", COCKPIT_ROLE);
+		sql(CORE.getPersistence(), "update ADM_SecurityUser set cockpit_digest = false where bizId = '" + columnOff.getId() + "'");
 		UserImpl noEmail = user("noemail", "noemail@skyve.test", COCKPIT_ROLE);
 		// a user is saved with an email address, but one can be cleared from the contact
 		sql(CORE.getPersistence(), "update ADM_Contact set email1 = null where bizId = (select contact_id from ADM_SecurityUser where bizId = '" +
 										noEmail.getId() + "')");
+		UserImpl noThread = user("nothread", "nothread@skyve.test", COCKPIT_ROLE);
+		commit(notification(noThread, Kind.message, null, null, minutesAgo(40)));
 		UserImpl noRole = user("norole", "norole@skyve.test", OTHER_ROLE);
 		UserImpl alice = user("alice", "alice@skyve.test", COCKPIT_ROLE);
 		messages.digestOff.add(off.getId());
-		List<UserImpl> skipped = List.of(off, noEmail, noRole);
+		List<UserImpl> skipped = List.of(off, columnOff, noEmail, noRole);
 		for (UserImpl recipient : skipped) {
 			String thread = messages.thread("direct", "bobby Contact", null, minutesAgo(40), recipient);
 			post(thread, recipient, Kind.message, "bobby Contact", "For " + recipient.getName(), minutesAgo(40));
 		}
 		String thread = messages.thread("direct", "bobby Contact", null, minutesAgo(40), alice);
 		post(thread, alice, Kind.message, "bobby Contact", "For alice", minutesAgo(40));
-
-		runJob();
+		ProvidedRepository original = ProvidedRepositoryFactory.getNullSafe();
+		ProvidedRepository watched = spy(original);
+		ProvidedRepositoryFactory.set(watched);
+		try {
+			runJob();
+		}
+		finally {
+			ProvidedRepositoryFactory.set(original);
+		}
 
 		assertEquals(1, capture.getSent().size());
 		assertEquals(Set.of("alice@skyve.test"), capture.getLastSent().getRecipientEmailAddresses());
 		for (UserImpl recipient : skipped) {
 			assertEquals(1L, undigested(recipient), recipient.getName());
 		}
+		assertEquals(1L, undigested(noThread));
+		// by name: the user given to populatePermissions has no id until it is populated
+		Set<String> leftOutInTheQuery = Set.of(columnOff.getName(), noEmail.getName(), noThread.getName());
+		verify(watched, never()).populatePermissions(argThat(user -> leftOutInTheQuery.contains(user.getName())));
+		assertTrue(messages.calls.contains("preferences " + off.getId()), "the cockpit's answer is the authority");
 	}
 
 	/**
@@ -349,8 +387,8 @@ class CockpitDigestH2Test extends AbstractH2TestTruncate {
 
 	/**
 	 * A message is shown as the panel reads it now: an edited message with its edited text (not its notification's
-	 * old excerpt), and a deleted one not at all. An author who is not known is "Someone", and a thread with no name
-	 * is named by its kind.
+	 * old excerpt), and a deleted one (whose notification the delete removed) not at all. Two notifications of one
+	 * message count it once. An author who is not known is "Someone", and a thread with no name is named by its kind.
 	 */
 	@Test
 	void aMessageIsShownAsItReadsNowAndADeletedOneNeverAppears() {
@@ -359,9 +397,9 @@ class CockpitDigestH2Test extends AbstractH2TestTruncate {
 		Notification edited = post(direct, alice, Kind.message, "bobby Contact", "After the edit", minutesAgo(40));
 		edited.setText("Before the edit");
 		commit(edited);
+		commit(notification(alice, Kind.mention, direct, edited.getLinkMessageId(), minutesAgo(40)));
 		String deletedId = messages.message(direct, "bobby Contact", "Deleted text", minutesAgo(35));
 		messages.delete(direct, deletedId);
-		commit(notification(alice, Kind.message, direct, deletedId, minutesAgo(35)));
 		post(direct, alice, Kind.message, null, "From someone gone", minutesAgo(30));
 
 		runJob();
@@ -371,7 +409,8 @@ class CockpitDigestH2Test extends AbstractH2TestTruncate {
 		assertFalse(body.contains("Before the edit"), body);
 		assertFalse(body.contains("Deleted text"), body);
 		assertTrue(body.contains("<p><b>Someone</b> "), body);
-		assertTrue(body.contains("<h3>Direct message</h3><p>3 unread</p>"), body);
+		assertTrue(body.contains("<h3>Direct message</h3><p>2 unread</p>"), body);
+		assertEquals(0L, undigested(alice), "both of the edited message's notifications are covered");
 	}
 
 	/**
@@ -509,36 +548,122 @@ class CockpitDigestH2Test extends AbstractH2TestTruncate {
 	}
 
 	/**
-	 * A run mails at most its cap of recipients, those with the oldest notifications first; the others wait for the
-	 * next run.
+	 * A run tries at most its cap of emails, counting those that fail, to the recipients with the oldest notifications
+	 * first; the others wait for the next run.
 	 */
 	@Test
-	void aRunMailsAtMostItsCapAndTheNextRunTheRest() {
+	void aRunTriesAtMostItsCapOfEmailsCountingFailedSendsAndTheNextRunTheRest() {
 		int recipients = CockpitJob.MAX_DIGEST_RECIPIENTS_PER_RUN + 1;
+		Set<String> failingAddresses = new HashSet<>();
 		UserImpl last = null;
 		for (int i = 0; i < recipients; i++) {
-			last = user(String.format("user%03d", Integer.valueOf(i)), "user" + i + "@skyve.test", COCKPIT_ROLE);
+			String address = "user" + i + "@skyve.test";
+			last = user(String.format("user%03d", Integer.valueOf(i)), address, COCKPIT_ROLE);
 			String direct = messages.thread("direct", "bobby Contact", null, minutesAgo(40), last);
 			// each one's notification is newer than the one before
 			post(direct, last, Kind.message, "bobby Contact", "Hello " + i, new Timestamp(minutesAgo(200).getTime() + TimeUnit.SECONDS.toMillis(i)));
+			// every other send fails, never three in a row
+			if ((i % 2) == 1) {
+				failingAddresses.add(address);
+			}
+		}
+		FailingFor failing = installFailing(failingAddresses);
+		try {
+			runJob();
+		}
+		finally {
+			reinstallCapture(failing);
 		}
 
-		runJob();
-
-		assertEquals(CockpitJob.MAX_DIGEST_RECIPIENTS_PER_RUN, capture.getSent().size());
-		assertEquals(1L, undigested(Objects.requireNonNull(last)), "the newest waits");
+		assertEquals(CockpitJob.MAX_DIGEST_RECIPIENTS_PER_RUN, failing.attempted.size(), "the failed sends count too");
+		assertEquals(CockpitJob.MAX_DIGEST_RECIPIENTS_PER_RUN / 2, failing.getSent().size());
+		assertFalse(failing.attempted.contains("user" + (recipients - 1) + "@skyve.test"), "the newest waits");
+		assertEquals(1L, undigested(Objects.requireNonNull(last)));
 
 		forgetDigestRuns();
 		runJob();
 
-		assertEquals(recipients, capture.getSent().size());
+		assertEquals(recipients - (CockpitJob.MAX_DIGEST_RECIPIENTS_PER_RUN / 2), capture.getSent().size(), "the failed and the newest");
 		assertEquals(Set.of("user" + (recipients - 1) + "@skyve.test"), capture.getLastSent().getRecipientEmailAddresses());
 	}
 
 	/**
-	 * Each customer's digest runs on its own cadence: the first run after start-up is due, a run within
-	 * {@code cockpit.digestIntervalMinutes} of the customer's last is not, and one at the interval is, whatever the
-	 * other customers' times.
+	 * When the mail server fails every send, a run stops after three failures in a row, rather than try every
+	 * recipient, and leaves every notification for the next run.
+	 */
+	@Test
+	void aRunStopsAfterThreeFailedSendsInARow() {
+		List<UserImpl> recipients = new ArrayList<>();
+		Set<String> addresses = new HashSet<>();
+		for (int i = 0; i < 5; i++) {
+			String address = "user" + i + "@skyve.test";
+			UserImpl recipient = user("user" + i, address, COCKPIT_ROLE);
+			recipients.add(recipient);
+			addresses.add(address);
+			String direct = messages.thread("direct", "bobby Contact", null, minutesAgo(40), recipient);
+			post(direct, recipient, Kind.message, "bobby Contact", "Hello", minutesAgo(50L - i));
+		}
+		FailingFor failing = installFailing(addresses);
+		try {
+			runJob();
+		}
+		finally {
+			reinstallCapture(failing);
+		}
+
+		assertEquals(List.of("user0@skyve.test", "user1@skyve.test", "user2@skyve.test"), failing.attempted);
+		assertTrue(failing.getSent().isEmpty());
+		for (UserImpl recipient : recipients) {
+			assertEquals(1L, undigested(recipient), recipient.getName());
+		}
+	}
+
+	/**
+	 * Every customer's reminders fire before any customer's digest is sent, so one customer's emails never delay
+	 * another customer's reminders.
+	 */
+	@Test
+	void everyCustomersRemindersFireBeforeAnyDigestIsSent() {
+		List<String> events = new ArrayList<>();
+		UserImpl alice = user("alice", "alice@skyve.test", COCKPIT_ROLE);
+		String direct = messages.thread("direct", "bobby Contact", null, minutesAgo(40), alice);
+		post(direct, alice, Kind.message, "bobby Contact", "Hello", minutesAgo(40));
+		UserImpl dave = user("dave", "dave@skyve.test", COCKPIT_ROLE);
+		moveToCustomer(dave, "demo");
+		Reminder reminder = CockpitStaticSingleton.get().newReminder(dave);
+		reminder.setText("In demo, the second customer");
+		reminder.setDueTime(minutesAgo(1));
+		commit(reminder);
+		PushMessage.RECEIVERS.add(new Stream(dave.getId()) {
+			@Override
+			public void sendMessage(@Nonnull PushMessage message) {
+				events.add("demo's reminder");
+			}
+		});
+		capture.uninstall();
+		CaptureMailService recording = new CaptureMailService() {
+			@Override
+			public void sendMail(@Nonnull Mail mail) {
+				events.add("bizhub's digest");
+				super.sendMail(mail);
+			}
+		};
+		recording.install();
+		try {
+			runJob(List.of(CUSTOMER, "demo"));
+		}
+		finally {
+			recording.uninstall();
+			capture.install();
+		}
+
+		assertEquals(List.of("demo's reminder", "bizhub's digest"), events);
+	}
+
+	/**
+	 * Each customer's digest runs on its own cadence: the first run after start-up is due, a run a minute short of
+	 * {@code cockpit.digestIntervalMinutes} since the customer's last is not, and one less than the grace short of it
+	 * is, whatever the other customers' times.
 	 */
 	@Test
 	void eachCustomerHasItsOwnCadenceAndItsFirstRunAfterStartUpIsDue() throws ReflectiveOperationException {
@@ -564,19 +689,19 @@ class CockpitDigestH2Test extends AbstractH2TestTruncate {
 		runJob(List.of(CUSTOMER, "demo"));
 		assertEquals(2, capture.getSent().size(), "a minute short of the interval");
 
-		lastRuns.put(CUSTOMER, Instant.now().minus(UtilImpl.COCKPIT_DIGEST_INTERVAL_MINUTES, ChronoUnit.MINUTES));
+		lastRuns.put(CUSTOMER, Instant.now().minus(UtilImpl.COCKPIT_DIGEST_INTERVAL_MINUTES, ChronoUnit.MINUTES).plus(CockpitJob.DIGEST_GRACE).minusSeconds(5));
 		runJob(List.of(CUSTOMER, "demo"));
-		assertEquals(3, capture.getSent().size(), "at the interval");
+		assertEquals(3, capture.getSent().size(), "within the grace of the interval");
 		assertEquals(Set.of("alice@skyve.test"), capture.getLastSent().getRecipientEmailAddresses());
 		assertTrue(Objects.requireNonNull(capture.getLastSent().getBody()).contains("Second"));
 	}
 
 	/**
-	 * A send that fails leaves that recipient's notifications for the next run, and the other recipients still get
-	 * theirs.
+	 * A send that fails leaves that recipient's notifications, and the other recipients still get theirs. The failed
+	 * one is not tried again until the customer's interval has passed.
 	 */
 	@Test
-	void aFailedSendLeavesTheNotificationsForTheNextRunAndTheOthersStillGetTheirs() {
+	void aFailedSendLeavesTheNotificationsForTheNextRunAfterTheIntervalAndTheOthersStillGetTheirs() throws ReflectiveOperationException {
 		UserImpl alice = user("alice", "alice@skyve.test", COCKPIT_ROLE);
 		UserImpl bob = user("bobby", "bob@skyve.test", COCKPIT_ROLE);
 		// alice's is older, so she is tried first
@@ -584,26 +709,155 @@ class CockpitDigestH2Test extends AbstractH2TestTruncate {
 		post(alicesThread, alice, Kind.message, "carol Contact", "Hello", minutesAgo(41));
 		String bobsThread = messages.thread("direct", "carol Contact", null, minutesAgo(40), bob);
 		post(bobsThread, bob, Kind.message, "carol Contact", "Hello", minutesAgo(40));
-		capture.uninstall();
-		FailingFor failing = new FailingFor("alice@skyve.test");
-		failing.install();
+		FailingFor failing = installFailing(Set.of("alice@skyve.test"));
 		try {
 			runJob();
 		}
 		finally {
-			failing.uninstall();
-			capture.install();
+			reinstallCapture(failing);
 		}
 
 		assertEquals(List.of("bob@skyve.test"), sentTo(failing.getSent()));
 		assertEquals(1L, undigested(alice), "left for the next run");
 		assertEquals(0L, undigested(bob));
 
-		forgetDigestRuns();
+		runJob();
+		assertTrue(capture.getSent().isEmpty(), "not before the interval");
+
+		lastDigestRuns().put(CUSTOMER, Instant.now().minus(UtilImpl.COCKPIT_DIGEST_INTERVAL_MINUTES, ChronoUnit.MINUTES));
 		runJob();
 
 		assertEquals(List.of("alice@skyve.test"), sentTo(capture.getSent()));
 		assertEquals(0L, undigested(alice));
+	}
+
+	/**
+	 * When the notifications cannot be marked after the email went, the email is not taken back and they stay unmarked,
+	 * so the next digest run sends them again.
+	 */
+	@Test
+	void aMarkThatFailsAfterTheSendLeavesTheNotificationsToBeSentAgain() {
+		UserImpl alice = user("alice", "alice@skyve.test", COCKPIT_ROLE);
+		String direct = messages.thread("direct", "bobby Contact", null, minutesAgo(40), alice);
+		post(direct, alice, Kind.message, "bobby Contact", "Hello", minutesAgo(40));
+		sql(CORE.getPersistence(), "alter table ADM_Notification add constraint cockpit_digest_mark_test check (digestedTime is null)");
+		try {
+			runJob();
+		}
+		finally {
+			sql(CORE.getPersistence(), "alter table ADM_Notification drop constraint cockpit_digest_mark_test");
+		}
+
+		assertEquals(1, capture.getSent().size());
+		assertEquals(1L, undigested(alice));
+
+		forgetDigestRuns();
+		runJob();
+
+		assertEquals(2, capture.getSent().size(), "sent again");
+		assertEquals(0L, undigested(alice));
+	}
+
+	/**
+	 * A customer's digest that fails is logged, and the next customer's digest still runs.
+	 */
+	@Test
+	void aCustomersDigestThatFailsEndsThereAndTheNextCustomersStillRuns() {
+		UserImpl alice = user("alice", "alice@skyve.test", COCKPIT_ROLE);
+		UserImpl dave = user("dave", "dave@skyve.test", COCKPIT_ROLE);
+		moveToCustomer(dave, "demo");
+		post(messages.thread("direct", "bobby Contact", null, minutesAgo(40), alice), alice, Kind.message, "bobby Contact", "In bizhub", minutesAgo(40));
+		post(messages.thread("direct", "bobby Contact", null, minutesAgo(40), dave), dave, Kind.message, "bobby Contact", "In demo", minutesAgo(40));
+		AtomicInteger asked = new AtomicInteger();
+		CockpitStaticSingleton.set(new DefaultCockpit() {
+			@Override
+			public @Nonnull CockpitMessages messages() {
+				// the first customer's digest fails before it reads anyone's threads
+				if (asked.incrementAndGet() == 1) {
+					throw new IllegalStateException("test: the messages cannot be reached");
+				}
+				return messages;
+			}
+		});
+
+		runJob(List.of(CUSTOMER, "demo"));
+
+		assertEquals(List.of("dave@skyve.test"), sentTo(capture.getSent()));
+		assertEquals(1L, undigested(alice));
+	}
+
+	/**
+	 * A recipient whose digest cannot be written is skipped, with their notifications unmarked, and the others still get
+	 * theirs.
+	 */
+	@Test
+	void aRecipientWhoseDigestCannotBeWrittenIsSkippedAndTheOthersStillGetTheirs() {
+		UserImpl alice = user("alice", "alice@skyve.test", COCKPIT_ROLE);
+		UserImpl bob = user("bobby", "bob@skyve.test", COCKPIT_ROLE);
+		post(messages.thread("direct", "carol Contact", null, minutesAgo(41), alice), alice, Kind.message, "carol Contact", "Hello", minutesAgo(41));
+		post(messages.thread("direct", "carol Contact", null, minutesAgo(40), bob), bob, Kind.message, "carol Contact", "Hello", minutesAgo(40));
+		messages.preferencesFailing.add(alice.getId());
+
+		runJob();
+
+		assertEquals(List.of("bob@skyve.test"), sentTo(capture.getSent()));
+		assertEquals(1L, undigested(alice));
+	}
+
+	/**
+	 * A recipient whose email address is cleared after the recipients were found is not mailed.
+	 */
+	@Test
+	void anAddressClearedAfterTheRecipientsWereFoundIsNotMailed() {
+		UserImpl alice = user("alice", "alice@skyve.test", COCKPIT_ROLE);
+		post(messages.thread("direct", "bobby Contact", null, minutesAgo(40), alice), alice, Kind.message, "bobby Contact", "Hello", minutesAgo(40));
+		ProvidedRepository original = ProvidedRepositoryFactory.getNullSafe();
+		ProvidedRepository clearing = spy(original);
+		// while alice's eligibility is checked, someone clears her address and commits
+		doAnswer(invocation -> {
+			try (java.sql.Connection other = java.sql.DriverManager.getConnection("jdbc:h2:mem:test", "user", "password");
+					java.sql.PreparedStatement statement = other.prepareStatement("update ADM_Contact set email1 = null where bizId = " +
+																					"(select contact_id from ADM_SecurityUser where bizId = ?)")) {
+				statement.setString(1, alice.getId());
+				statement.executeUpdate();
+			}
+			return invocation.callRealMethod();
+		// the user given to populatePermissions has no id yet: populating gives it one
+		}).when(clearing).populatePermissions(argThat(user -> "alice".equals(user.getName())));
+		ProvidedRepositoryFactory.set(clearing);
+		try {
+			runJob();
+		}
+		finally {
+			ProvidedRepositoryFactory.set(original);
+		}
+
+		assertTrue(capture.getSent().isEmpty());
+		assertEquals(1L, undigested(alice));
+		assertFalse(messages.calls.contains("preferences " + alice.getId()), messages.calls.toString());
+	}
+
+	/**
+	 * A thread whose read fails is left out, with its notifications unmarked, and the recipient still gets the rest.
+	 */
+	@Test
+	void aThreadWhoseReadFailsIsLeftOutAndTheRestAreSent() {
+		UserImpl alice = user("alice", "alice@skyve.test", COCKPIT_ROLE);
+		String good = messages.thread("channel", "Readable", null, minutesAgo(40), alice);
+		String bad = messages.thread("channel", "Unreadable", null, minutesAgo(41), alice);
+		post(good, alice, Kind.mention, "bobby Contact", "Fine", minutesAgo(40));
+		Notification failed = post(bad, alice, Kind.mention, "bobby Contact", "Lost", minutesAgo(41));
+		messages.failing.add(bad);
+
+		runJob();
+
+		String body = Objects.requireNonNull(capture.getLastSent().getBody());
+		assertTrue(body.contains("Fine"), body);
+		assertFalse(body.contains("Unreadable"), body);
+		Notification unmarked = Objects.requireNonNull(CORE.getPersistence().retrieve(AppConstants.ADMIN_MODULE_NAME,
+																						AppConstants.NOTIFICATION_DOCUMENT_NAME,
+																						failed.getBizId()));
+		assertNull(unmarked.getDigestedTime());
 	}
 
 	/**
@@ -660,6 +914,24 @@ class CockpitDigestH2Test extends AbstractH2TestTruncate {
 		}
 	}
 
+	/**
+	 * Puts a mail service in place of the capture that fails to send to some addresses.
+	 */
+	private FailingFor installFailing(Set<String> addresses) {
+		capture.uninstall();
+		FailingFor result = new FailingFor(addresses);
+		result.install();
+		return result;
+	}
+
+	/**
+	 * Puts the capture back in place of a failing mail service.
+	 */
+	private void reinstallCapture(FailingFor failing) {
+		failing.uninstall();
+		capture.install();
+	}
+
 	private static List<String> sentTo(List<Mail> mails) {
 		List<String> result = new ArrayList<>();
 		for (Mail mail : mails) {
@@ -689,7 +961,7 @@ class CockpitDigestH2Test extends AbstractH2TestTruncate {
 	/**
 	 * A notification of a message, as posting makes one: its excerpt is the text the digest must not rely on.
 	 */
-	private static Notification notification(UserImpl recipient, Kind kind, String threadId, String messageId, Timestamp created) {
+	private static Notification notification(UserImpl recipient, Kind kind, @Nullable String threadId, @Nullable String messageId, Timestamp created) {
 		Notification result = Notification.newInstance(recipient);
 		result.setRecipientUserId(recipient.getId());
 		result.setKind(kind);
@@ -832,11 +1104,11 @@ class CockpitDigestH2Test extends AbstractH2TestTruncate {
 	/**
 	 * A push stream of a user, which is stale when told.
 	 */
-	private static final class Stream implements PushMessageReceiver {
+	private static class Stream implements PushMessageReceiver {
 		private final String userId;
 		private boolean stale = false;
 
-		private Stream(String userId) {
+		Stream(String userId) {
 			this.userId = userId;
 		}
 
@@ -857,19 +1129,25 @@ class CockpitDigestH2Test extends AbstractH2TestTruncate {
 	}
 
 	/**
-	 * Captures mail, but fails to send to one address, as an SMTP server that refuses it.
+	 * Captures mail, but fails to send to some addresses, as an SMTP server that refuses them; records every address
+	 * it was asked to send to.
 	 */
 	private static final class FailingFor extends CaptureMailService {
-		private final String address;
+		private final Set<String> addresses;
+		private final List<String> attempted = new ArrayList<>();
 
-		private FailingFor(String address) {
-			this.address = address;
+		private FailingFor(Set<String> addresses) {
+			this.addresses = addresses;
 		}
 
 		@Override
 		public void sendMail(@Nonnull Mail mail) {
-			if (mail.getRecipientEmailAddresses().contains(address)) {
-				throw new IllegalStateException("test: the server refuses " + address);
+			Set<String> to = mail.getRecipientEmailAddresses();
+			attempted.addAll(to);
+			for (String address : to) {
+				if (addresses.contains(address)) {
+					throw new IllegalStateException("test: the server refuses " + address);
+				}
 			}
 			super.sendMail(mail);
 		}
@@ -887,8 +1165,14 @@ class CockpitDigestH2Test extends AbstractH2TestTruncate {
 		private final Map<String, Set<String>> readers = new HashMap<>();
 		private final Map<String, List<Map<String, Object>>> threadMessages = new HashMap<>();
 		private final Set<String> digestOff = new HashSet<>();
+		/** The threads whose read throws, as a fault that is not a refusal. */
+		private final Set<String> failing = new HashSet<>();
+		/** The users whose preferences cannot be read. */
+		private final Set<String> preferencesFailing = new HashSet<>();
 		private final List<String> calls = new ArrayList<>();
 		private final List<User> users = new ArrayList<>();
+		/** The thread persistence's user during each call, seen from inside an elevation, as the real service elevates. */
+		private final List<User> persistenceUsers = new ArrayList<>();
 
 		/**
 		 * Adds a thread that the readers can reach, and returns its id.
@@ -955,11 +1239,16 @@ class CockpitDigestH2Test extends AbstractH2TestTruncate {
 		private void called(String call, User user) {
 			calls.add(call + ' ' + user.getId());
 			users.add(user);
+			Function<Persistence, User> persistenceUser = Persistence::getUser;
+			persistenceUsers.add(CORE.getPersistence().withDocumentPermissionScopes(DocumentPermissionScope.customer, persistenceUser));
 		}
 
 		@Override
 		public @Nonnull CockpitResult<Map<String, Object>> thread(@Nonnull User user, @Nonnull String threadId) {
 			called("thread", user);
+			if (failing.contains(threadId)) {
+				throw new IllegalStateException("test: the thread cannot be read");
+			}
 			Set<String> threadReaders = readers.get(threadId);
 			if ((threadReaders == null) || (! threadReaders.contains(user.getId()))) {
 				return CockpitResult.refused(404, "That conversation was not found.");
@@ -1004,6 +1293,9 @@ class CockpitDigestH2Test extends AbstractH2TestTruncate {
 		@Override
 		public @Nonnull CockpitResult<Map<String, Object>> preferences(@Nonnull User user) {
 			called("preferences", user);
+			if (preferencesFailing.contains(user.getId())) {
+				throw new IllegalStateException("test: the preferences cannot be read");
+			}
 			Map<String, Object> result = new LinkedHashMap<>();
 			result.put("digest", Boolean.valueOf(! digestOff.contains(user.getId())));
 			return CockpitResult.answered(result);
