@@ -31,12 +31,18 @@ import org.skyve.domain.Bean;
 import org.skyve.domain.DynamicBean;
 import org.skyve.domain.types.Timestamp;
 import org.skyve.impl.archive.support.FileLockRepo;
+import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
+import org.skyve.impl.metadata.user.SuperUser;
+import org.skyve.impl.persistence.AbstractPersistence;
+import org.skyve.impl.util.UtilImpl;
 import org.skyve.impl.util.UtilImpl.ArchiveConfig.ArchiveDocConfig;
 import org.skyve.job.CancellableJob;
 import org.skyve.metadata.customer.Customer;
 import org.skyve.metadata.model.Attribute.AttributeType;
 import org.skyve.metadata.model.document.Document;
 import org.skyve.metadata.model.document.Interface;
+import org.skyve.metadata.module.Module;
+import org.skyve.metadata.user.User;
 import org.skyve.persistence.DocumentQuery;
 import org.skyve.persistence.Persistence;
 import org.skyve.util.JSON;
@@ -90,6 +96,11 @@ public class ExportDocumentsToArchiveJob extends CancellableJob {
      * <p>For each configured type this cycle deletes expired soft-deleted rows first,
      * then archives eligible rows in batches and marks them soft deleted.</p>
      *
+     * <p>In a multi-tenant installation ({@link UtilImpl#CUSTOMER} not set) the persistence shows a user only
+     * their own customer's rows, so each customer is exported in turn, as a super user of that customer, and
+     * the job's own user is restored at the end. A single-customer installation is exported in one pass, as
+     * the job's user. All the passes share the job's runtime limit.</p>
+     *
      * @throws Exception If document validation, query execution, or archive file IO fails.
      */
     @Override
@@ -106,6 +117,62 @@ public class ExportDocumentsToArchiveJob extends CancellableJob {
         getLog().add("Export process started; target end time: " + targetTimeStr);
         getLog().add("Using batch size: " + batchSize);
 
+        int recordsArchived = (UtilImpl.CUSTOMER == null) ? exportEveryCustomer() : exportCustomer();
+
+        if (isCancelled()) {
+            getLog().add("Export process cancelled");
+        } else if (timesUp()) {
+            getLog().add("Time's up");
+        }
+
+        getLog().add("Done; archived " + recordsArchived + " documents");
+    }
+
+    /**
+     * Exports each customer of the installation in turn, as a super user of that customer with the name and id
+     * of the job's user, until cancellation or the runtime limit. The job's user is set back on the persistence
+     * afterwards, even when a pass fails, because the finished job is recorded with it.
+     *
+     * @return Number of rows exported, over all the customers.
+     * @throws IOException If archive file writing fails.
+     * @throws InterruptedException If lock acquisition is interrupted.
+     */
+    private int exportEveryCustomer() throws IOException, InterruptedException {
+        AbstractPersistence jobPersistence = AbstractPersistence.get();
+        User jobUser = jobPersistence.getUser();
+        int recordsArchived = 0;
+
+        try {
+            for (String customerName : ProvidedRepositoryFactory.getNullSafe().getAllCustomerNames()) {
+                if (isCancelled() || timesUp()) {
+                    break;
+                }
+
+                SuperUser customerUser = new SuperUser();
+                customerUser.setCustomerName(customerName);
+                customerUser.setName(jobUser.getName());
+                customerUser.setId(jobUser.getId());
+                jobPersistence.setUser(customerUser);
+
+                logger.debug("Exporting customer {}", customerName);
+                recordsArchived += exportCustomer();
+            }
+        } finally {
+            jobPersistence.setUser(jobUser);
+        }
+
+        return recordsArchived;
+    }
+
+    /**
+     * Exports the configured document types of the persistence user's customer, skipping those that the
+     * customer does not have, until cancellation or the runtime limit.
+     *
+     * @return Number of rows exported.
+     * @throws IOException If archive file writing fails.
+     * @throws InterruptedException If lock acquisition is interrupted.
+     */
+    private int exportCustomer() throws IOException, InterruptedException {
         int recordsArchived = 0;
 
         List<ArchiveDocConfig> docConfigs = Util.getArchiveConfig()
@@ -119,7 +186,14 @@ public class ExportDocumentsToArchiveJob extends CancellableJob {
                 break;
             }
 
-            Document doc = getDocument(archiveDocConfig.module(), archiveDocConfig.document());
+            Document doc = findDocument(archiveDocConfig.module(), archiveDocConfig.document());
+            if (doc == null) {
+                logger.info("Customer {} has no document {}.{}, so it is not exported", CORE.getUser().getCustomerName(),
+                            archiveDocConfig.module(), archiveDocConfig.document());
+                getLog().add(String.format("Skipped %s.%s, which the customer does not have",
+                                            archiveDocConfig.module(), archiveDocConfig.document()));
+                continue;
+            }
             validateExportedType(doc);
             JobSubstance js = new JobSubstance(doc, archiveDocConfig);
 
@@ -142,13 +216,7 @@ public class ExportDocumentsToArchiveJob extends CancellableJob {
             recordsArchived += archiveCount;
         }
 
-        if (isCancelled()) {
-            getLog().add("Export process cancelled");
-        } else if (timesUp()) {
-            getLog().add("Time's up");
-        }
-
-        getLog().add("Done; archived " + recordsArchived + " documents");
+        return recordsArchived;
     }
 
     /**
@@ -187,12 +255,26 @@ public class ExportDocumentsToArchiveJob extends CancellableJob {
         return now().isAfter(targetEndTime);
     }
 
-    private @Nonnull Document getDocument(@Nonnull String module, @Nonnull String document) {
+    /**
+     * Finds a configured document type in the persistence user's customer.
+     *
+     * @param module The configured module name.
+     * @param document The configured document name.
+     * @return The document, or null when the customer does not have the module or the module does not have
+     *         the document.
+     */
+    private static @Nullable Document findDocument(@Nonnull String module, @Nonnull String document) {
         Customer customer = CORE.getUser()
                                 .getCustomer();
 
-        return customer.getModule(module)
-                       .getDocument(customer, document);
+        for (Module customerModule : customer.getModules()) {
+            if (module.equals(customerModule.getName())) {
+                return customerModule.getDocumentRefs().containsKey(document) ?
+                        customerModule.getDocument(customer, document) :
+                        null;
+            }
+        }
+        return null;
     }
 
     private class JobSubstance {
@@ -476,12 +558,21 @@ public class ExportDocumentsToArchiveJob extends CancellableJob {
             return toRootLowerCase(document.getName());
         }
 
+        /**
+         * Reads the next batch of rows to export: rows not yet exported, with the conditions that the
+         * document's converter (if any) adds, so that every row read may be exported.
+         *
+         * @param howMany The most rows to read.
+         * @return The rows to export, projected.
+         */
         private @Nonnull List<DynamicBean> getDocumentsToExport(int howMany) {
             DocumentQuery query = persistence.newDocumentQuery(document)
                                              .setMaxResults(howMany);
 
             query.getFilter()
                  .addNull(ArchiveableBean.archiveTimestampPropertyName);
+            Timestamp now = new Timestamp();
+            converter.ifPresent(c -> c.restrictExport(query.getFilter(), now));
 
             return query.projectedResults();
         }

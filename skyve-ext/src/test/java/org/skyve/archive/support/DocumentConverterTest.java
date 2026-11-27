@@ -10,12 +10,15 @@ import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.withSettings;
 
 import java.util.Date;
 
 import org.junit.jupiter.api.Test;
+import org.skyve.domain.types.Timestamp;
 import org.skyve.metadata.model.document.ModuleDocument;
+import org.skyve.persistence.DocumentFilter;
 
 @SuppressWarnings("java:S8692") // system clock OK
 class DocumentConverterTest {
@@ -61,6 +64,17 @@ class DocumentConverterTest {
 
 		assertAll(() -> assertTrue(converter.handles(SalesDocument.ORDER)),
 					() -> verify(converter).handles("sales", "Order"));
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void restrictExportAddsNoConditionByDefault() {
+		DocumentConverter converter = mock(DocumentConverterDouble.class, withSettings().defaultAnswer(CALLS_REAL_METHODS));
+		DocumentFilter filter = mock(DocumentFilter.class);
+
+		converter.restrictExport(filter, new Timestamp());
+
+		verifyNoInteractions(filter);
 	}
 
 	/** Lets Mockito's subclass mock maker call the interface's default methods for real. */
