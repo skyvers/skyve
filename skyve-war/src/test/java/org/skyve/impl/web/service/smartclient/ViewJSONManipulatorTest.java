@@ -99,7 +99,9 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.AdditionalAnswers.delegatesTo;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.spy;
 
 class ViewJSONManipulatorTest extends AbstractSkyveTest {
 	private static final String TEST_UXUI = "external";
@@ -364,6 +366,32 @@ class ViewJSONManipulatorTest extends AbstractSkyveTest {
 		Map<String, Object> values = bizKeyResponse("Tom &amp; Jerry", false);
 
 		assertFalse(values.containsKey("_bizKey"), values::toString);
+	}
+
+	/**
+	 * A business key that cannot be worked out (its expression throws) leaves _bizKey out and does not fail the edit
+	 * response, which the cockpit can do without.
+	 */
+	@Test
+	void aBusinessKeyThatThrowsLeavesItOutAndTheResponseStands() throws Exception {
+		User user = mock(User.class, delegatesTo(u));
+		doReturn(Boolean.TRUE).when(user).canUseCockpit();
+		AllAttributesPersistent random = Util.constructRandomInstance(u, m, aapd, 0);
+		AllAttributesPersistent bean = spy(random);
+		doThrow(new IllegalStateException("test: no business key")).when(bean).getBizKey();
+		// a view that shows no business key itself
+		ViewImpl view = new ViewImpl();
+		view.setTitle("TEST");
+		ViewJSONManipulator vjm = new ViewJSONManipulator(user, m, aapd, view, TEST_UXUI, bean, 0, 0, false);
+		vjm.visit();
+		AbstractWebContext ctx = mockWebContext();
+		ctx.setCurrentBean(bean);
+
+		@SuppressWarnings("unchecked")
+		Map<String, Object> values = (Map<String, Object>) Objects.requireNonNull(JSON.unmarshall(vjm.toJSON(ctx, null)));
+
+		assertFalse(values.containsKey("_bizKey"), values::toString);
+		assertTrue(values.containsKey("_title"), "the rest of the response is there");
 	}
 
 	/**

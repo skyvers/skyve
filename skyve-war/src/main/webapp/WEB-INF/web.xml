@@ -559,7 +559,8 @@
 		<url-pattern>/sailrecording</url-pattern>
 	</servlet-mapping>
 
-	<!-- The cockpit panel's notifications and reminders (see docs/ai/plan_cockpit.md); comment both out to remove it -->
+	<!-- The cockpit panel's server: its counts, notifications and reminders as JSON, for the users of customers with
+		<cockpitRoles>; comment both out to remove the endpoint from the whole installation -->
 	<servlet>
 		<servlet-name>CockpitServlet</servlet-name>
 		<servlet-class>org.skyve.impl.web.service.CockpitServlet</servlet-class>

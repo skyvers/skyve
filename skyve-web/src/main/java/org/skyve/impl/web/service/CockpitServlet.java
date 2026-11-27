@@ -19,15 +19,18 @@ import org.skyve.cockpit.Cockpit;
 import org.skyve.domain.app.admin.Notification;
 import org.skyve.domain.app.admin.Reminder;
 import org.skyve.domain.messages.Message;
+import org.skyve.domain.messages.OptimisticLockException;
 import org.skyve.domain.messages.SessionEndedException;
 import org.skyve.domain.messages.ValidationException;
 import org.skyve.domain.types.Timestamp;
 import org.skyve.impl.cache.StateUtil;
+import org.skyve.impl.cockpit.CockpitStaticSingleton;
+import org.skyve.impl.cockpit.InternalCockpit;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
+import org.skyve.impl.metadata.user.UserImpl;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.web.WebErrorUtil;
 import org.skyve.impl.web.WebUtil;
-import org.skyve.impl.web.service.smartclient.SmartClientListServlet;
 import org.skyve.metadata.user.User;
 import org.skyve.util.JSON;
 import org.skyve.util.PushMessage;
@@ -47,7 +50,7 @@ import jakarta.servlet.http.HttpSession;
  * The cockpit panel's server: counts, notifications and reminders as JSON, at {@code /cockpit/*}.
  *
  * <p>Calls, chosen by the method and the path after {@code /cockpit/}:
- * {@code GET counts}, {@code GET notifications?before=&limit=}, {@code GET reminders},
+ * {@code GET counts}, {@code GET notifications?before=&beforeId=&limit=}, {@code GET reminders},
  * {@code POST notifications/read}, {@code POST notifications/{id}/read}, {@code POST notifications/{id}/remind},
  * {@code POST reminders} and {@code POST reminders/{id}/delete}. Every answer is JSON; a failure is
  * {@code {"error": "..."}} with a 4xx or 5xx status, and its text is for the user, never an exception's message.
@@ -55,15 +58,15 @@ import jakarta.servlet.http.HttpSession;
  * {@code X-CSRF-TOKEN} header and {@code application/json}.
  *
  * <p>Each request is refused (403) unless it has a principal, its user can use the cockpit and is not the customer's
- * public user. Without a principal, the user would be the session's, which is the public user after any public page.
- * The {@link Cockpit} restricts every read and write to the signed-in user's id and customer, so another user's
+ * public user ({@link ProvidedRepositoryFactory#isPublicUser}). Without a principal, the user would be the session's, which is the public
+ * user after any public page.
+ * The {@link InternalCockpit} restricts every read and write to the signed-in user's id and customer, so another user's
  * notification or reminder answers 404, as an unknown one does.
  *
  * <p>Each request begins and commits its own transaction, and a request that changed something pushes
- * {@link Cockpit#ACTIVITY} to the user on the line after the commit, so that the user's other tabs refresh; a request
- * that fails or is refused is rolled back and pushes nothing. (A failure inside the commit itself is only logged by
- * Skyve's persistence, so such a request still answers as if it worked, and pushes.) Declared in {@code web.xml}:
- * commenting it out there removes the endpoint.
+ * {@link Cockpit#ACTIVITY} to the user after the commit returns, so that the user's other tabs refresh; a request
+ * that fails or is refused is rolled back and pushes nothing. Declared in {@code web.xml}: commenting it out there
+ * removes the endpoint.
  */
 public class CockpitServlet extends HttpServlet {
 	private static final long serialVersionUID = 4373090052396101571L;
@@ -110,6 +113,7 @@ public class CockpitServlet extends HttpServlet {
 	private static final String NO_DUE = "cockpit.server.noDue";
 	private static final String TOO_FAR_AHEAD = "cockpit.server.tooFarAhead";
 	private static final String NO_TEXT = "cockpit.server.noText";
+	private static final String CHANGED = "cockpit.server.changed";
 
 	/**
 	 * An answer to a request.
@@ -186,7 +190,7 @@ public class CockpitServlet extends HttpServlet {
 			answer = Answer.error(HttpServletResponse.SC_METHOD_NOT_ALLOWED, sessionText(request, NO_SUCH_CALL));
 		}
 		// after the request, as signing in from the principal can make the session
-		SmartClientListServlet.setCsrfTokenHeader(request, response);
+		StateUtil.setCsrfTokenHeader(request, response);
 		// never cached: per-user data and the session's token
 		response.addHeader("Cache-control", "private,no-cache,no-store");
 		write(response, answer);
@@ -196,22 +200,38 @@ public class CockpitServlet extends HttpServlet {
 	 * Answers a request in a transaction of its own, pushing {@link Cockpit#ACTIVITY} to the user on the line after
 	 * the commit when the request changed something. A refused or failed request is rolled back and pushes nothing.
 	 *
+	 * <p>A {@link ValidationException} answers 400 with its messages; an {@link OptimisticLockException}, when the
+	 * reminder job fired or purged what the request changed, answers 409; anything else 500 with a support reference.
+	 * A throwable that none of those catch (an {@link Error}) rolls back too, before it propagates.
+	 *
+	 * <p>A request without a principal, or from the customer's public user, is refused before the transaction
+	 * begins: the public-user check queries on a connection of its own, and the transaction holds one, so asking
+	 * inside it would hold one connection while waiting for another, for every request. A session user who is the
+	 * principal's and cannot use the cockpit is refused before that query, so it runs only for a request that could
+	 * reach the cockpit (or whose user is not yet in the session).
+	 *
 	 * @param request	The request.
 	 * @param post	Whether it is a {@code POST}.
 	 * @return	The answer.
 	 */
 	private static @Nonnull Answer process(@Nonnull HttpServletRequest request, boolean post) {
+		Principal principal = request.getUserPrincipal();
+		if ((principal == null) || mayNotUseCockpit(request, principal)) {
+			return Answer.error(HttpServletResponse.SC_FORBIDDEN, sessionText(request, REFUSED));
+		}
 		AbstractPersistence persistence = AbstractPersistence.get();
 		User user = null;
 		Answer result;
+		boolean completed = false;
 		try {
 			persistence.begin();
-			user = cockpitUser(request);
+			user = cockpitUser(request, principal);
 			result = (user == null) ? Answer.error(HttpServletResponse.SC_FORBIDDEN, sessionText(request, REFUSED)) : answer(request, user, post);
 			if (result.status() >= HttpServletResponse.SC_BAD_REQUEST) {
 				// a refused call changes nothing, even a reminder retrieved before the refusal
 				persistence.rollback();
 			}
+			completed = true;
 		}
 		catch (ValidationException e) {
 			persistence.rollback();
@@ -222,11 +242,19 @@ public class CockpitServlet extends HttpServlet {
 			LOGGER.debug("Cockpit request refused as the session ended", e);
 			result = Answer.error(HttpServletResponse.SC_FORBIDDEN, sessionText(request, REFUSED));
 		}
+		catch (OptimisticLockException e) {
+			persistence.rollback();
+			result = changedMeanwhile(e);
+		}
 		catch (Exception e) {
 			persistence.rollback();
 			result = unexpected(e);
 		}
 		finally {
+			if (! completed) {
+				// a failure, or something no catch takes (an Error) propagating: nothing it did may commit
+				persistence.setRollbackOnly();
+			}
 			persistence.commit(true);
 		}
 		if (result.push() && (user != null)) {
@@ -238,38 +266,49 @@ public class CockpitServlet extends HttpServlet {
 	/**
 	 * Returns the signed-in user, if they may use the cockpit.
 	 *
-	 * <p>The principal is required: without one, {@link WebUtil#processUserPrincipalForRequest} answers the session's
-	 * user, which is the public user after any public page, and the security configuration lets any {@code GET}
-	 * through. The public user is refused by name too, as anyone can sign in with its credentials.
+	 * <p>The principal is required (checked by the caller): without one, {@link WebUtil#processUserPrincipalForRequest}
+	 * answers the session's user, which is the public user after any public page, and the security configuration lets
+	 * any {@code GET} through.
 	 *
 	 * @param request	The request.
+	 * @param principal	The request's principal.
 	 * @return	The user, set on the thread's persistence, or {@code null} when the request is refused.
 	 */
-	private static @Nullable User cockpitUser(@Nonnull HttpServletRequest request) {
-		Principal principal = request.getUserPrincipal();
-		if (principal == null) {
-			return null;
-		}
+	private static @Nullable User cockpitUser(@Nonnull HttpServletRequest request, @Nonnull Principal principal) {
 		User user = WebUtil.processUserPrincipalForRequest(request, principal.getName());
-		if ((user == null) || (! user.canUseCockpit()) || isPublicUser(user)) {
+		if ((user == null) || (! user.canUseCockpit())) {
 			return null;
 		}
 		return user;
 	}
 
 	/**
-	 * Tells whether a user is their customer's public user, by name.
+	 * Tells, before the request's transaction begins, whether a principal's user may not use the cockpit: the session
+	 * already holds that user and they cannot, or the principal names its customer's public user (whom anyone can sign
+	 * in as with its credentials). The principal's customer and user names are those
+	 * {@link WebUtil#processUserPrincipalForRequest} establishes the request's user by.
 	 *
-	 * <p>Cost: one query of the customer's configuration on a connection of its own, so it is asked last.
+	 * <p>Cost: the public-user check is a query on a connection of its own, made only when the session's user does not
+	 * already settle it.
 	 *
-	 * @param user	The user.
-	 * @return	{@code true} for the public user.
+	 * @param request	The request.
+	 * @param principal	The request's principal.
+	 * @return	{@code true} when the request is to be refused.
 	 */
-	// not WebUtil.isPublicUser, which is package-private
-	private static boolean isPublicUser(@Nonnull User user) {
-		String customerName = user.getCustomerName();
-		return (customerName != null) &&
-				Objects.equals(ProvidedRepositoryFactory.getNullSafe().retrievePublicUserName(customerName), user.getName());
+	private static boolean mayNotUseCockpit(@Nonnull HttpServletRequest request, @Nonnull Principal principal) {
+		UserImpl named = ProvidedRepositoryFactory.setCustomerAndUserFromPrincipal(principal.getName());
+		if (named == null) {
+			return true;
+		}
+		HttpSession session = request.getSession(false);
+		Object sessionUser = (session == null) ? null : session.getAttribute(WebContext.USER_SESSION_ATTRIBUTE_NAME);
+		if ((sessionUser instanceof User known) &&
+				Objects.equals(known.getCustomerName(), named.getCustomerName()) &&
+				Objects.equals(known.getName(), named.getName()) &&
+				(! known.canUseCockpit())) {
+			return true;
+		}
+		return ProvidedRepositoryFactory.isPublicUser(named, ProvidedRepositoryFactory.getNullSafe());
 	}
 
 	/**
@@ -285,7 +324,7 @@ public class CockpitServlet extends HttpServlet {
 	throws IOException {
 		String pathInfo = request.getPathInfo();
 		String[] path = (pathInfo == null) ? new String[0] : pathInfo.substring(1).split("/", -1);
-		Cockpit cockpit = EXT.getCockpit();
+		InternalCockpit cockpit = CockpitStaticSingleton.get();
 		if (! post) {
 			return answerGet(request, cockpit, user, path);
 		}
@@ -314,7 +353,7 @@ public class CockpitServlet extends HttpServlet {
 	 * @return	The answer.
 	 */
 	private static @Nonnull Answer answerGet(@Nonnull HttpServletRequest request,
-												@Nonnull Cockpit cockpit,
+												@Nonnull InternalCockpit cockpit,
 												@Nonnull User user,
 												@Nonnull String[] path) {
 		if (path.length == 1) {
@@ -342,7 +381,7 @@ public class CockpitServlet extends HttpServlet {
 	 * @return	The answer.
 	 */
 	private static @Nonnull Answer answerPost(@Nonnull String body,
-												@Nonnull Cockpit cockpit,
+												@Nonnull InternalCockpit cockpit,
 												@Nonnull User user,
 												@Nonnull String[] path) {
 		if ((path.length == 2) && NOTIFICATIONS.equals(path[0]) && READ.equals(path[1])) {
@@ -378,7 +417,7 @@ public class CockpitServlet extends HttpServlet {
 	 * @return	The new reminder, or 400 without a due time, or 404 when the user has no such notification.
 	 */
 	private static @Nonnull Answer remindAgain(@Nonnull String body,
-												@Nonnull Cockpit cockpit,
+												@Nonnull InternalCockpit cockpit,
 												@Nonnull User user,
 												@Nonnull String notificationId) {
 		Map<String, Object> json = parse(body);
@@ -390,17 +429,20 @@ public class CockpitServlet extends HttpServlet {
 	}
 
 	/**
-	 * Answers {@code GET notifications?before=&limit=}: a page newest first, created at or before {@code before},
-	 * and whether there are more.
+	 * Answers {@code GET notifications?before=&beforeId=&limit=}: a page newest first (by created time, then bizId),
+	 * after the notification created at {@code before} with the bizId {@code beforeId} (the last one the panel
+	 * shows), and whether there are more.
 	 *
 	 * @param request	The request.
 	 * @param cockpit	The cockpit service.
 	 * @param user	The signed-in user.
-	 * @return	The answer, or 400 when {@code before} or {@code limit} is not valid.
+	 * @return	The answer, or 400 when {@code before}, {@code beforeId} or {@code limit} is not valid, or only one of
+	 * 			{@code before} and {@code beforeId} is given.
 	 */
-	private static @Nonnull Answer notifications(@Nonnull HttpServletRequest request, @Nonnull Cockpit cockpit, @Nonnull User user) {
+	private static @Nonnull Answer notifications(@Nonnull HttpServletRequest request, @Nonnull InternalCockpit cockpit, @Nonnull User user) {
 		String beforeParameter = Util.processStringValue(request.getParameter("before"));
 		Timestamp before = (beforeParameter == null) ? null : time(beforeParameter);
+		String beforeId = Util.processStringValue(request.getParameter("beforeId"));
 		String limitParameter = Util.processStringValue(request.getParameter("limit"));
 		int limit = DEFAULT_LIMIT;
 		if (limitParameter != null) {
@@ -411,12 +453,15 @@ public class CockpitServlet extends HttpServlet {
 				limit = 0;
 			}
 		}
-		if (((beforeParameter != null) && (before == null)) || (limit < 1)) {
+		if (((beforeParameter != null) && (before == null)) ||
+				((beforeParameter == null) != (beforeId == null)) ||
+				((beforeId != null) && (! isBizId(beforeId))) ||
+				(limit < 1)) {
 			return Answer.error(HttpServletResponse.SC_BAD_REQUEST, Util.nullSafeI18n(BAD_PAGE));
 		}
 
 		// one more than the page tells whether there are more
-		List<Notification> notifications = cockpit.getNotifications(user, before, limit + 1);
+		List<Notification> notifications = cockpit.getNotifications(user, before, beforeId, limit + 1);
 		int size = Math.min(notifications.size(), limit);
 		List<Object> items = new ArrayList<>(size);
 		for (int i = 0; i < size; i++) {
@@ -435,7 +480,7 @@ public class CockpitServlet extends HttpServlet {
 	 * @param user	The signed-in user.
 	 * @return	The answer.
 	 */
-	private static @Nonnull Answer reminders(@Nonnull Cockpit cockpit, @Nonnull User user) {
+	private static @Nonnull Answer reminders(@Nonnull InternalCockpit cockpit, @Nonnull User user) {
 		List<Reminder> reminders = cockpit.getUnfiredReminders(user);
 		List<Object> items = new ArrayList<>(reminders.size());
 		for (Reminder reminder : reminders) {
@@ -448,16 +493,17 @@ public class CockpitServlet extends HttpServlet {
 
 	/**
 	 * Answers {@code POST reminders}: creates a reminder, or updates the user's reminder with the {@code id} given,
-	 * from {@code {"id"?, "due", "text", "about": {"module", "document", "bizId", "bizKey"} | null}}. An update
-	 * re-arms a reminder that has fired meanwhile, so that it fires again at its new time.
+	 * from {@code {"id"?, "due", "text", "about": {"module", "document", "bizId", "bizKey"} | null}}. A reminder that
+	 * has fired has left the list and cannot be updated, so it answers 404 as an unknown one does; "Remind me again"
+	 * makes a new reminder from its notification (plan decision 64).
 	 *
 	 * @param body	The request's body.
 	 * @param cockpit	The cockpit service.
 	 * @param user	The signed-in user.
 	 * @return	The saved reminder, or 400 when the body is not valid or the user has too many reminders, or 404 when the
-	 * 			user has no such reminder.
+	 * 			user has no such reminder or it has fired.
 	 */
-	private static @Nonnull Answer saveReminder(@Nonnull String body, @Nonnull Cockpit cockpit, @Nonnull User user) {
+	private static @Nonnull Answer saveReminder(@Nonnull String body, @Nonnull InternalCockpit cockpit, @Nonnull User user) {
 		Map<String, Object> json = parse(body);
 		if (json == null) {
 			return Answer.error(HttpServletResponse.SC_BAD_REQUEST, Util.nullSafeI18n(BAD_REQUEST));
@@ -477,7 +523,7 @@ public class CockpitServlet extends HttpServlet {
 
 		// everything is checked before the reminder changes, as a retrieved reminder is saved by the commit
 		Reminder reminder = (id instanceof String string) ? cockpit.getReminder(user, string) : cockpit.newReminder(user);
-		if (reminder == null) {
+		if ((reminder == null) || (reminder.getFiredTime() != null)) {
 			return Answer.error(HttpServletResponse.SC_NOT_FOUND, Util.nullSafeI18n(NO_SUCH_REMINDER));
 		}
 		reminder.setDueTime(due);
@@ -494,7 +540,6 @@ public class CockpitServlet extends HttpServlet {
 			reminder.setAboutBizId(about.bizId());
 			reminder.setAboutBizKey(about.bizKey());
 		}
-		reminder.setFiredTime(null);
 		return Answer.changed(reminder(cockpit.saveReminder(user, reminder)));
 	}
 
@@ -784,6 +829,18 @@ public class CockpitServlet extends HttpServlet {
 			result.append(message.getText());
 		}
 		return result.toString();
+	}
+
+	/**
+	 * Answers 409 for an optimistic lock failure: what the request changed was changed meanwhile, by the reminder job
+	 * (which fires and purges) or another tab. The answer is the cockpit's own message, as the panel shows it as it is.
+	 *
+	 * @param e	The failure.
+	 * @return	The answer.
+	 */
+	private static @Nonnull Answer changedMeanwhile(@Nonnull OptimisticLockException e) {
+		LOGGER.debug("Cockpit request refused as what it changed was changed meanwhile", e);
+		return Answer.error(HttpServletResponse.SC_CONFLICT, Util.nullSafeI18n(CHANGED));
 	}
 
 	/**

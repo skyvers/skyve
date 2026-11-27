@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // The cockpit's data and its rules, src/cockpit/activity.js: the counts and the Activity tab's lists, fetched one at a
-// time per queue with the "once more" rule; paging with the inclusive before and the ids already shown dropped; the
+// time per queue with the "once more" rule; paging after the last shown, by its created time and id, and a refresh
+// that fetches as many as are shown; the
 // Errors rule (a user action's message stays until the user dismisses it or acts again, a background fetch's clears
 // on a later background success that began after it, or on opening); and the outcomes of "Remind me again". fetch is
 // stubbed with a small server: each test says what it answers.
@@ -103,10 +104,11 @@ describe('the counts', () => {
 });
 
 describe('the Activity tab\'s lists', () => {
-    it('fetch the first page and the reminders, and a refresh drops older pages loaded', async () => {
+    it('fetch the first page and the reminders, and a refresh fetches as many as are shown and shows what it answers', async () => {
         serve({
-            'GET notifications?limit=20': [answer(200, { items: PAGE, more: true }), answer(200, { items: PAGE.slice(0, 3), more: false })],
-            'GET notifications?before=2026-11-26T04%3A41%3A00.000Z&limit=20': answer(200, { items: [notification('n21', 20)], more: false }),
+            'GET notifications?limit=20': answer(200, { items: PAGE, more: true }),
+            'GET notifications?limit=21': answer(200, { items: PAGE.slice(0, 3), more: false }),
+            'GET notifications?before=2026-11-26T04%3A41%3A00.000Z&beforeId=n20&limit=20': answer(200, { items: [notification('n21', 20)], more: false }),
             'GET reminders': answer(200, { items: [] })
         });
         await activity.refreshActivity();
@@ -117,21 +119,64 @@ describe('the Activity tab\'s lists', () => {
         expect(activity.activity.more).toBe(false);
     });
 
-    it('page with before = the oldest shown\'s created (inclusive), dropping the ids already shown', async () => {
+    it('page after the last shown, by its created time and id (plan decision 63), adding what the server answers', async () => {
         const tie = notification('n20b', 19);
         serve({
             'GET notifications?limit=20': answer(200, { items: PAGE, more: true }),
             'GET reminders': answer(200, { items: [] }),
-            // the server answers those created at or before 04:41, newest first: n20 again, a tie, and an older one
-            'GET notifications?before=2026-11-26T04%3A41%3A00.000Z&limit=20': answer(200, { items: [PAGE[19], tie, notification('n21', 20)], more: false })
+            // the server answers those after n20 at 04:41, newest first: one that shares its time, and an older one
+            'GET notifications?before=2026-11-26T04%3A41%3A00.000Z&beforeId=n20&limit=20': answer(200, { items: [tie, notification('n21', 20)], more: false })
         });
         await activity.refreshActivity();
         expect(activity.activity.more).toBe(true);
         await activity.loadMore();
-        expect(paths()).toContain('GET notifications?before=2026-11-26T04%3A41%3A00.000Z&limit=20');
+        expect(paths()).toContain('GET notifications?before=2026-11-26T04%3A41%3A00.000Z&beforeId=n20&limit=20');
         expect(activity.activity.notifications.map((n) => n.id).slice(18)).toEqual(['n19', 'n20', 'n20b', 'n21']);
         expect(activity.activity.more).toBe(false);
         expect(activity.activity.loadingMore).toBe(false);
+    });
+
+    it('page through 30 reminders that fired at 09:00 and an older one, each once, in the server\'s order', async () => {
+        // the server's rule (CockpitServlet): newest first by created then id, after before and beforeId when given
+        const nine = '2026-11-26T09:00:00.000Z';
+        const all = [
+            ...Array.from({ length: 30 }, (_, i) => notification(`r${String(i).padStart(2, '0')}`, 0, { kind: 'reminder', created: nine })),
+            notification('older', 0, { created: '2026-11-26T08:59:59.000Z' })
+        ].sort((a, b) => (b.created.localeCompare(a.created) || b.id.localeCompare(a.id)));
+        vi.stubGlobal('fetch', vi.fn(async (url) => {
+            const query = new URL(url, 'http://localhost').searchParams;
+            requests.push(url);
+            if (url.endsWith('/reminders')) {
+                return answer(200, { items: [] });
+            }
+            const before = query.get('before');
+            const beforeId = query.get('beforeId');
+            const limit = Number(query.get('limit'));
+            const after = before ? all.filter((n) => (n.created < before) || ((n.created === before) && (n.id < beforeId))) : all;
+            return answer(200, { items: after.slice(0, limit), more: after.length > limit });
+        }));
+        await activity.refreshActivity();
+        let pages = 1;
+        while (activity.activity.more) {
+            await activity.loadMore();
+            expect(++pages).toBeLessThan(5);
+        }
+        expect(pages).toBe(2);
+        expect(activity.activity.notifications.map((n) => n.id)).toEqual(all.map((n) => n.id));
+        expect(requests.at(-1)).toBe(`/cockpit/notifications?before=${encodeURIComponent(nine)}&beforeId=r10&limit=20`);
+    });
+
+    it('refresh as many as are shown, at most the server\'s 100', async () => {
+        const many = Array.from({ length: 120 }, (_, i) => notification(`m${i}`, i));
+        serve({
+            'GET notifications?limit=100': answer(200, { items: many.slice(0, 100), more: true }),
+            'GET reminders': answer(200, { items: [] })
+        });
+        activity.activity.notifications = many;
+        await activity.refreshActivity();
+        expect(paths()).toContain('GET notifications?limit=100');
+        expect(activity.activity.notifications).toHaveLength(100);
+        expect(activity.activity.more).toBe(true);
     });
 
     it('page once for a double click: a second "Show more" while one is out sends nothing', async () => {
@@ -139,7 +184,7 @@ describe('the Activity tab\'s lists', () => {
         serve({
             'GET notifications?limit=20': answer(200, { items: PAGE, more: true }),
             'GET reminders': answer(200, { items: [] }),
-            'GET notifications?before=2026-11-26T04%3A41%3A00.000Z&limit=20': older
+            'GET notifications?before=2026-11-26T04%3A41%3A00.000Z&beforeId=n20&limit=20': older
         });
         await activity.refreshActivity();
         const first = activity.loadMore();
@@ -154,7 +199,7 @@ describe('the Activity tab\'s lists', () => {
         serve({
             'GET notifications?limit=20': answer(200, { items: PAGE, more: true }),
             'GET reminders': answer(200, { items: [] }),
-            'GET notifications?before=2026-11-26T04%3A41%3A00.000Z&limit=20': [answer(500), answer(200, { items: [notification('n21', 20)], more: false })]
+            'GET notifications?before=2026-11-26T04%3A41%3A00.000Z&beforeId=n20&limit=20': [answer(500), answer(200, { items: [notification('n21', 20)], more: false })]
         });
         await activity.refreshActivity();
         await activity.loadMore();
@@ -177,7 +222,7 @@ describe('the Activity tab\'s lists', () => {
         serve({
             'GET notifications?limit=20': firstPage,
             'GET reminders': answer(200, { items: [] }),
-            'GET notifications?before=2026-11-26T04%3A41%3A00.000Z&limit=20': answer(200, { items: [], more: false })
+            'GET notifications?before=2026-11-26T04%3A41%3A00.000Z&beforeId=n20&limit=20': answer(200, { items: [], more: false })
         });
         const refreshed = activity.refreshActivity();
         await vi.waitFor(() => expect(paths()).toContain('GET notifications?limit=20'));
@@ -188,7 +233,7 @@ describe('the Activity tab\'s lists', () => {
         firstPage.release();
         await refreshed;
         await more;
-        expect(paths().at(-1)).toBe('GET notifications?before=2026-11-26T04%3A41%3A00.000Z&limit=20');
+        expect(paths().at(-1)).toBe('GET notifications?before=2026-11-26T04%3A41%3A00.000Z&beforeId=n20&limit=20');
     });
 
     it('show the error, not "Loading", when the first fetch fails', async () => {
@@ -247,7 +292,7 @@ describe('the Errors rule', () => {
         ['mark all read', 'POST notifications/read', () => activity.markAllRead()],
         ['save', 'POST reminders', () => activity.saveReminder({ due: '2027-01-01T00:00:00.000Z', text: 'x', about: null })],
         ['delete', 'POST reminders/r1/delete', () => activity.deleteReminder({ id: 'r1' })],
-        ['show more', 'GET notifications?before=2026-11-26T04%3A41%3A00.000Z&limit=20', () => activity.loadMore()],
+        ['show more', 'GET notifications?before=2026-11-26T04%3A41%3A00.000Z&beforeId=n20&limit=20', () => activity.loadMore()],
         ['remind me again', 'POST notifications/n1/remind', () => activity.remindAgain(notification('n1', 0, { kind: 'reminder' }), '2027-01-01T00:00:00.000Z')]
     ])('a failed %s stays through the background fetches\' successes: counts and lists', async (label, route, act) => {
         serve({});

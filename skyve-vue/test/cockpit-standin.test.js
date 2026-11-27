@@ -5,6 +5,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const HOUR = 3600000;
+const BAD_PAGE = 'The page asked for is not valid.';
 let standIn;
 let changed;
 
@@ -92,34 +93,62 @@ describe('notifications', () => {
         expect((await get('notifications?limit=+5')).json.items).toHaveLength(5);
     });
 
-    it('refuses a limit that is not a whole number or is under 1, and a before that is not a time in range', async () => {
-        const badPage = 'The page asked for is not valid.';
-        for (const query of ['limit=many', 'limit=0', 'limit=-1', 'limit=1.5', 'limit=10abc', 'limit=99999999999',
-            'before=yesterday', 'before=2026-11-27', 'before=2026-11-27T09:00:00', 'before=2026-02-30T09:00:00Z',
-            'before=2026-11-27T24:00:00Z', 'before=1969-12-31T23:59:59Z', 'before=9999-12-31T23:59:59Z',
-            'before=+999999999-12-31T23:59:59Z', 'before=12026-01-01T00:00:00Z', 'before=2026-11-27T09:00:00+0100', `before=${new Date(Date.now() + (11 * 365 * 24 * HOUR)).toISOString()}`]) {
-            expectError(await get(`notifications?${query.replace('+', '%2B')}`), 400, badPage);
+    it('refuses a limit that is not a whole number or is under 1', async () => {
+        for (const limit of ['many', '0', '-1', '1.5', '10abc', '99999999999']) {
+            expectError(await get(`notifications?limit=${limit}`), 400, BAD_PAGE);
         }
     });
 
-    it('takes a before with any offset, inclusive, newest first', async () => {
+    it('refuses a before that is not a time in range, a before or beforeId without the other, and a long beforeId', async () => {
+        const tooFar = new Date(Date.now() + (11 * 365 * 24 * HOUR)).toISOString();
+        for (const before of ['yesterday', '2026-11-27', '2026-11-27T09:00:00', '2026-02-30T09:00:00Z', '2026-11-27T24:00:00Z',
+            '1969-12-31T23:59:59Z', '9999-12-31T23:59:59Z', '+999999999-12-31T23:59:59Z', '12026-01-01T00:00:00Z',
+            '2026-11-27T09:00:00+0100', tooFar]) {
+            expectError(await get(`notifications?before=${encodeURIComponent(before)}&beforeId=n1`), 400, BAD_PAGE);
+        }
+        const created = encodeURIComponent(at(-HOUR));
+        expectError(await get(`notifications?before=${created}`), 400, BAD_PAGE);
+        expectError(await get('notifications?beforeId=n1'), 400, BAD_PAGE);
+        expectError(await get(`notifications?before=${created}&beforeId=`), 400, BAD_PAGE);
+        expectError(await get('notifications?before=&beforeId=n1'), 400, BAD_PAGE);
+        expectError(await get(`notifications?before=${created}&beforeId=${'x'.repeat(37)}`), 400, BAD_PAGE);
+        expect((await get(`notifications?before=${created}&beforeId=${'x'.repeat(36)}`)).status).toBe(200);
+        expect((await get('notifications?before=&beforeId=')).status).toBe(200);
+    });
+
+    it('answers those after the last shown, with any offset, newest first', async () => {
         const second = (await get('notifications?limit=2')).json.items[1];
         // the same instant, written with an offset
         const offset = `${new Date(Date.parse(second.created) + (10 * HOUR)).toISOString().slice(0, 23)}+10:00`;
-        const page = (await get(`notifications?before=${encodeURIComponent(offset)}&limit=100`)).json.items;
-        expect(page[0].id).toBe(second.id);
-        expect(page).toHaveLength(44);
+        const page = (await get(`notifications?before=${encodeURIComponent(offset)}&beforeId=${second.id}&limit=100`)).json.items;
+        expect(page).toHaveLength(43);
+        expect(page.map((n) => n.id)).not.toContain(second.id);
         expect(page.map((n) => n.created)).toEqual([...page.map((n) => n.created)].sort().reverse());
+        expect(page[0].created < second.created).toBe(true);
     });
 
-    it('orders equal created times by id, descending, so every call agrees', async () => {
+    it('orders equal created times by id, descending, and pages across them without a skip or a repeat', async () => {
         const created = at(-HOUR);
-        const ids = ['n900', 'n901', 'n902'];
-        for (const id of ids) {
+        for (const id of ['n900', 'n901', 'n902', 'n903', 'n904']) {
             standIn.server.notifications.push({ id, kind: 'system', title: id, text: null, link: null, from: null, created, read: null });
         }
-        const page = (await get(`notifications?before=${encodeURIComponent(created)}&limit=3`)).json.items;
-        expect(page.map((n) => n.id)).toEqual(['n902', 'n901', 'n900']);
+        const shown = [];
+        let last = null;
+        let more = true;
+        while (more) {
+            const query = last ? `before=${encodeURIComponent(last.created)}&beforeId=${last.id}&limit=2` : 'limit=2';
+            const page = (await get(`notifications?${query}`)).json;
+            shown.push(...page.items.map((n) => n.id));
+            last = page.items.at(-1);
+            more = page.more;
+        }
+        expect(shown).toHaveLength(50);
+        expect(new Set(shown).size).toBe(50);
+        const tied = shown.filter((id) => id >= 'n900');
+        expect(tied).toEqual(['n904', 'n903', 'n902', 'n901', 'n900']);
+        // a page that ends inside the tie goes on with the lower ids only
+        const rest = (await get(`notifications?before=${encodeURIComponent(created)}&beforeId=n902&limit=3`)).json.items;
+        expect(rest.slice(0, 2).map((n) => n.id)).toEqual(['n901', 'n900']);
     });
 
     it('marks all read with 200 {} and pushes, even when none is unread', async () => {
@@ -159,9 +188,9 @@ describe('reminders', () => {
         await vi.waitFor(() => expect(changed).toHaveBeenCalled());
     });
 
-    it('allows a due time in the past, and one nine years ahead, but not eleven', async () => {
-        expect((await post('reminders', { due: at(-HOUR), text: 'Late' })).status).toBe(200);
-        expect((await post('reminders', { due: '1970-01-01T00:00:00Z', text: 'Epoch' })).status).toBe(200);
+    it('refuses a due time that is not in the future (decision 64), allows one nine years ahead, but not eleven', async () => {
+        expectError(await post('reminders', { due: at(-HOUR), text: 'Late' }), 400, 'A reminder must be due in the future.');
+        expectError(await post('reminders', { due: '1970-01-01T00:00:00Z', text: 'Epoch' }), 400, 'A reminder must be due in the future.');
         expect((await post('reminders', { due: at(9 * 365 * 24 * HOUR), text: 'Far' })).status).toBe(200);
         expectError(await post('reminders', { due: at(11 * 365 * 24 * HOUR), text: 'Too far' }), 400, 'A reminder can be due at most 10 years ahead.');
         expectError(await post('reminders', { due: '+999999999-12-31T23:59:59Z', text: 'Too far' }), 400, 'A reminder can be due at most 10 years ahead.');
@@ -199,30 +228,43 @@ describe('reminders', () => {
         expect((await post('reminders', { due: at(HOUR), text: 'x'.repeat(500) })).json.text).toBe('x'.repeat(500));
     });
 
-    it('updates, replacing about and always re-arming a fired one, even for a due in the past', async () => {
+    it('updates an unfired one, replacing about; a fired one is 404 like an unknown one; a past due is refused', async () => {
+        const inTheFuture = 'A reminder must be due in the future.';
+        const unfired = standIn.server.reminders.find((r) => !r.fired);
         const fired = standIn.server.reminders.find((r) => r.fired);
-        const inFuture = await post('reminders', { id: fired.id, due: at(HOUR), text: 'Again', about: null });
-        expect(inFuture.json).toMatchObject({ id: fired.id, text: 'Again', about: null, fired: null });
-        expect((await get('reminders')).json.items.map((r) => r.id)).toContain(fired.id);
-        fired.fired = at(-1000);
-        const inPast = await post('reminders', { id: fired.id, due: at(-HOUR), text: 'Late again' });
-        expect(inPast.json.fired).toBeNull();
-        expect((await get('reminders')).json.items).toHaveLength(3);
+        expectError(await post('reminders', { id: unfired.id, due: at(-HOUR), text: 'Moved back' }), 400, inTheFuture);
+        // decision 64: a fired reminder has left the list and cannot be updated (or re-armed)
+        expectError(await post('reminders', { id: fired.id, due: at(HOUR), text: 'Again' }), 404, 'That reminder no longer exists.');
+        expect(fired.fired).not.toBeNull();
+        const updated = await post('reminders', { id: unfired.id, due: at(HOUR), text: 'Again', about: null });
+        expect(updated.json).toMatchObject({ id: unfired.id, text: 'Again', about: null, fired: null });
+        expect((await get('reminders')).json.items).toHaveLength(2);
     });
 
-    it('lets a user have 200 unfired reminders and no more, an update of one of them excepted', async () => {
-        const tooMany = 'You have 200 reminders already. Delete one before adding another.';
+    it('lets the unfired reminders plus the reminder notifications of the last 24 hours come to 200 and no more', async () => {
+        const tooMany = 'You have 200 reminders, counting those that fired in the last 24 hours. Delete one, or wait, before adding another.';
         const first = standIn.server.reminders.find((r) => !r.fired);
-        while (standIn.server.reminders.filter((r) => !r.fired).length < 200) {
+        const fired = standIn.server.reminders.find((r) => r.fired);
+        // the seed's reminder notification was created two hours ago, inside the window, so it counts
+        const since = () => Date.now() - (24 * HOUR);
+        const counted = () => standIn.server.reminders.filter((r) => !r.fired).length +
+            standIn.server.notifications.filter((n) => (n.kind === 'reminder') && (Date.parse(n.created) >= since())).length;
+        expect(counted()).toBe(3);
+        while (counted() < 200) {
             standIn.server.reminders.push({ id: `rx${standIn.server.reminders.length}`, due: at(HOUR), text: 'Filler', about: null, fired: null });
         }
         expectError(await post('reminders', { due: at(HOUR), text: '201st' }), 400, tooMany);
-        expect((await post('reminders', { id: first.id, due: at(HOUR), text: 'Updated' })).status).toBe(200);
-        const fired = standIn.server.reminders.find((r) => r.fired);
-        expectError(await post('reminders', { id: fired.id, due: at(HOUR), text: 'Re-armed' }), 400, tooMany);
-        expect(fired.fired).not.toBeNull();
         const reminderNotification = standIn.server.notifications.find((n) => n.kind === 'reminder');
         expectError(await post(`notifications/${reminderNotification.id}/remind`, { due: at(HOUR) }), 400, tooMany);
+        // an update does not count the reminder itself
+        expect((await post('reminders', { id: first.id, due: at(HOUR), text: 'Updated' })).status).toBe(200);
+        // deleting the fired reminder frees no place: its notification still counts
+        expect((await post(`reminders/${fired.id}/delete`, {})).status).toBe(200);
+        expectError(await post('reminders', { due: at(HOUR), text: 'Still full' }), 400, tooMany);
+        // a reminder notification a minute older than 24 hours no longer counts: there is room for one more
+        reminderNotification.created = new Date(Date.now() - (24 * HOUR) - 60000).toISOString();
+        expect((await post('reminders', { due: at(HOUR), text: 'Room again' })).status).toBe(200);
+        expectError(await post('reminders', { due: at(HOUR), text: 'Full again' }), 400, tooMany);
     });
 
     it('deletes one, fired or not, with 200 {} and a push; an unknown one is 404', async () => {

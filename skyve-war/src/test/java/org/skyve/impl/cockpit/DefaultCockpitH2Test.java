@@ -17,10 +17,13 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.quartz.JobDataMap;
+import org.quartz.JobExecutionContext;
 import org.skyve.CORE;
 import org.skyve.EXT;
 import org.skyve.cockpit.Cockpit;
@@ -33,18 +36,28 @@ import org.skyve.domain.app.admin.Reminder;
 import org.skyve.domain.messages.ValidationException;
 import org.skyve.domain.types.Timestamp;
 import org.skyve.impl.metadata.customer.CustomerImpl;
+import org.skyve.impl.metadata.repository.customer.InterceptorMetaDataImpl;
 import org.skyve.impl.metadata.user.RoleImpl;
 import org.skyve.impl.metadata.user.UserImpl;
 import org.skyve.impl.persistence.AbstractPersistence;
+import org.skyve.impl.persistence.RDBMSDynamicPersistence;
+import org.skyve.impl.persistence.hibernate.HibernateContentPersistence;
 import org.skyve.impl.persistence.hibernate.AbstractHibernatePersistence;
 import org.skyve.impl.util.UtilImpl;
+import org.skyve.metadata.controller.Interceptor;
+import org.skyve.metadata.model.document.Document;
 import org.skyve.metadata.user.User;
+import org.skyve.persistence.DynamicPersistence;
 import org.skyve.persistence.Persistence;
 import org.skyve.util.DataBuilder;
 import org.skyve.util.PushMessage;
 import org.skyve.util.PushMessage.PushMessageReceiver;
 import org.skyve.util.test.SkyveFixture.FixtureType;
 
+import modules.admin.Configuration.ConfigurationExtension;
+import modules.admin.Startup.StartupBizlet;
+import modules.admin.User.UserExtension;
+import modules.admin.domain.UserRole;
 import modules.admin.domain.Contact;
 import modules.admin.domain.AdminDocument;
 import util.AbstractH2TestTruncate;
@@ -66,10 +79,11 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 	private boolean addedCockpitRole;
 	private int originalRetentionDays;
 	private int originalUnreadRetentionDays;
+	/** The ids of the security users this test moved to another customer. */
+	private final List<String> movedUserIds = new ArrayList<>();
 
 	@BeforeEach
 	void switchTheCockpitOn() {
-		CockpitStaticSingleton.setDefault();
 		superUser = CORE.getPersistence().getUser();
 		cockpitRoles = ((CustomerImpl) superUser.getCustomer()).getCockpitRoles();
 		addedCockpitRole = cockpitRoles.add(COCKPIT_ROLE);
@@ -90,6 +104,10 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 		AbstractPersistence persistence = AbstractPersistence.get();
 		persistence.setUser(superUser);
 		persistence.begin();
+		// back to the test's customer, so that the truncate deletes them with their contacts
+		for (String userId : movedUserIds) {
+			sql("update ADM_SecurityUser set bizCustomer = '" + CUSTOMER + "' where bizId = '" + userId + "'");
+		}
 	}
 
 	@Test
@@ -115,7 +133,7 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 	void sendLeavesTheCallersPersistenceBoundAndUsableAndOutlivesItsRollback() {
 		User recipient = cockpitUser("alice", null);
 		AbstractPersistence caller = AbstractPersistence.get();
-		Reminder uncommitted = EXT.getCockpit().newReminder(recipient);
+		Reminder uncommitted = CockpitStaticSingleton.get().newReminder(recipient);
 		uncommitted.setDueTime(new Timestamp());
 		uncommitted.setText("not committed");
 		caller.save(uncommitted);
@@ -144,7 +162,7 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 
 	@Test
 	void aNotificationTakesItsRecipientsIdsLinkAndSender() {
-		User sender = cockpitUser("bob", "groupA");
+		User sender = cockpitUser("bobby", "groupA");
 		User recipient = cockpitUser("alice", "groupB");
 		Contact contact = new DataBuilder().fixture(FixtureType.crud).build(AdminDocument.CONTACT);
 
@@ -159,13 +177,13 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 		assertEquals(Contact.DOCUMENT_NAME, notification.getLinkDocumentName());
 		assertEquals(contact.getBizId(), notification.getLinkBizId());
 		assertEquals(sender.getId(), notification.getFromUserId());
-		assertEquals("bob Contact", notification.getFromName());
+		assertEquals("bobby Contact", notification.getFromName());
 	}
 
 	@Test
 	void textOverAFieldsLimitIsShortenedNotRefused() {
 		User recipient = cockpitUser("alice", null);
-		UserImpl sender = cockpitUser("bob", null);
+		UserImpl sender = cockpitUser("bobby", null);
 		sender.setContactName("n".repeat(300));
 
 		EXT.getCockpit().notify(recipient).title("t".repeat(300)).text("x".repeat(600)).from(sender).send();
@@ -218,12 +236,229 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 	void aReminderThatFailsToSaveThrowsAndPushesNothing() {
 		User owner = cockpitUser("alice", null);
 		Receiver receiver = receiver(owner);
-		var builder = EXT.getCockpit().remind(owner).at(new Timestamp());
+		var builder = EXT.getCockpit().remind(owner).at(minutesAgo(-60));
 
 		assertThrows(ValidationException.class, builder::save);
 
 		assertTrue(receiver.messages.isEmpty());
 		assertEquals(0L, count(CORE.getPersistence(), REMINDERS, owner));
+	}
+
+	/**
+	 * After a failure at the database Hibernate's transaction is rollback-only, which Skyve's rollback() leaves active:
+	 * send() ends it before it closes its persistence, so that the connection does not go back mid-transaction.
+	 */
+	@Test
+	void aSendThatFailsAtTheDatabaseEndsItsTransactionBeforeItClosesAndPushesNothing() {
+		User recipient = cockpitUser("alice", null);
+		Receiver receiver = receiver(recipient);
+		var builder = EXT.getCockpit().notify(recipient).title("Fails at the database");
+		RecordingPersistence.reset();
+		// the database refuses the notification at the flush, after Skyve's validation has passed it
+		sql("alter table ADM_Notification add constraint cockpit_test_notification check (title <> 'Fails at the database')");
+		Class<? extends AbstractPersistence> originalClass = AbstractPersistence.IMPLEMENTATION_CLASS;
+		AbstractPersistence.IMPLEMENTATION_CLASS = RecordingPersistence.class;
+		try {
+			assertThrows(RuntimeException.class, builder::send);
+		}
+		finally {
+			AbstractPersistence.IMPLEMENTATION_CLASS = originalClass;
+			sql("alter table ADM_Notification drop constraint cockpit_test_notification");
+		}
+
+		List<Boolean> activeAtClose = RecordingPersistence.ACTIVE_AT_CLOSE;
+		assertEquals(List.of(Boolean.FALSE), activeAtClose, "no transaction was left open at the close");
+		assertTrue(receiver.messages.isEmpty());
+		assertEquals(0L, count(CORE.getPersistence(), NOTIFICATIONS, recipient));
+	}
+
+	/**
+	 * A failure to end the failed transaction, or to close, is logged and not thrown over the save's failure, and the
+	 * close is still made after the first.
+	 */
+	@Test
+	void aFailureToEndOrCloseAfterAFailedSaveDoesNotHideTheSavesFailure() {
+		User owner = cockpitUser("alice", null);
+		Receiver receiver = receiver(owner);
+		var builder = EXT.getCockpit().remind(owner).at(minutesAgo(-60));
+		RecordingPersistence.reset();
+		RecordingPersistence.failClose = true;
+		FailingRollbackDynamicPersistence.rollbacks.set(0);
+		Class<? extends AbstractPersistence> originalClass = AbstractPersistence.IMPLEMENTATION_CLASS;
+		Class<? extends DynamicPersistence> originalDynamicClass = AbstractPersistence.DYNAMIC_IMPLEMENTATION_CLASS;
+		AbstractPersistence.IMPLEMENTATION_CLASS = RecordingPersistence.class;
+		AbstractPersistence.DYNAMIC_IMPLEMENTATION_CLASS = FailingRollbackDynamicPersistence.class;
+		try {
+			// no text: the save fails validation, and then ending its transaction and closing fail too
+			assertThrows(ValidationException.class, builder::save);
+		}
+		finally {
+			AbstractPersistence.IMPLEMENTATION_CLASS = originalClass;
+			AbstractPersistence.DYNAMIC_IMPLEMENTATION_CLASS = originalDynamicClass;
+			RecordingPersistence.failClose = false;
+		}
+
+		assertEquals(1, FailingRollbackDynamicPersistence.rollbacks.get(), "ending the transaction failed");
+		List<Boolean> activeAtClose = RecordingPersistence.ACTIVE_AT_CLOSE;
+		assertEquals(List.of(Boolean.FALSE), activeAtClose, "the close was still made, and failed");
+		assertTrue(receiver.messages.isEmpty());
+		assertEquals(0L, count(CORE.getPersistence(), REMINDERS, owner));
+	}
+
+	@Test
+	void theCustomersPublicUserIsNeitherNotifiedNorReminded() {
+		UserImpl publicUser = cockpitUser("public." + System.nanoTime(), null);
+		makePublicUser(publicUser);
+		UserImpl other = cockpitUser("alice", null);
+		Receiver receiver = receiver(publicUser);
+
+		EXT.getCockpit().notify(publicUser).title("Unseen").send();
+		EXT.getCockpit().remind(publicUser).at(new Timestamp()).text("Unseen").save();
+		EXT.getCockpit().notify(other).title("Seen").send();
+
+		assertTrue(receiver.messages.isEmpty());
+		assertEquals(0L, count(CORE.getPersistence(), NOTIFICATIONS, publicUser));
+		assertEquals(0L, count(CORE.getPersistence(), REMINDERS, publicUser));
+		assertEquals("Seen", onlyNotificationOf(other).getTitle());
+	}
+
+	/**
+	 * A reminder due longer ago than unread notifications are kept (made with a past due time, or imported) fires, and
+	 * its notification, created when it fires, outlives the purge of the same run.
+	 */
+	@Test
+	void aReminderOverdueByMoreThanTheUnreadRetentionFiresAndItsNotificationOutlivesTheRunsPurge() {
+		UtilImpl.COCKPIT_NOTIFICATION_RETENTION_DAYS = 30;
+		UtilImpl.COCKPIT_UNREAD_NOTIFICATION_RETENTION_DAYS = 90;
+		User owner = cockpitUser("alice", null);
+		Receiver receiver = receiver(owner);
+		Reminder overdue = commit(reminder(owner, "Due 400 days ago", daysAgo(400), null));
+		long before = System.currentTimeMillis() - 1000L;
+
+		runJob();
+
+		Persistence p = reopen();
+		Notification notification = onlyNotificationOf(owner);
+		assertEquals("Due 400 days ago", notification.getTitle());
+		assertTrue(Objects.requireNonNull(notification.getCreatedTime()).getTime() >= before, "created when it fired");
+		assertEquals(reminder(p, overdue).getFiredTime(), notification.getCreatedTime());
+		assertEquals(1, receiver.messages.size());
+	}
+
+	/**
+	 * Plan decision 67: a reminder whose owner can no longer use the cockpit (no cockpit role any more, the public
+	 * user, inactive, or gone) is marked fired without a notification, pushes nothing, and is not a failure: the run
+	 * goes on past more of them in a row than the failures that stop it.
+	 */
+	@Test
+	void aReminderWhoseOwnerCanNoLongerUseTheCockpitIsMarkedFiredWithoutANotification() {
+		UserImpl lostRole = user("carol", null, false);
+		UserImpl publicOwner = cockpitUser("public." + System.nanoTime(), null);
+		makePublicUser(publicOwner);
+		UserImpl inactive = cockpitUser("ivan", null);
+		sql("update ADM_SecurityUser set inactive = true where bizId = '" + inactive.getId() + "'");
+		UserImpl gone = new UserImpl();
+		gone.setCustomerName(CUSTOMER);
+		gone.setName("gone");
+		gone.setId(UUID.randomUUID().toString());
+		UserImpl alice = cockpitUser("alice", null);
+		List<Receiver> receivers = new ArrayList<>();
+		List<Reminder> unseen = new ArrayList<>();
+		List<UserImpl> owners = List.of(lostRole, publicOwner, inactive, gone);
+		for (int i = 0; i < owners.size(); i++) {
+			UserImpl owner = owners.get(i);
+			receivers.add(receiver(owner));
+			// due before alice's, earliest first
+			unseen.add(commit(reminder(owner, "Unseen", minutesAgo(10L - i), null)));
+		}
+		Receiver alicesReceiver = receiver(alice);
+		Reminder seen = commit(reminder(alice, "Seen", minutesAgo(1), null));
+
+		runJob();
+
+		Persistence p = reopen();
+		for (Reminder reminder : unseen) {
+			assertNotNull(reminder(p, reminder).getFiredTime(), "marked fired, so it is not tried again");
+		}
+		for (UserImpl owner : owners) {
+			assertEquals(0L, count(p, NOTIFICATIONS, owner));
+		}
+		for (Receiver receiver : receivers) {
+			assertTrue(receiver.messages.isEmpty());
+		}
+		assertNotNull(reminder(p, seen).getFiredTime(), "not failures, so the run went on");
+		assertEquals("Seen", onlyNotificationOf(alice).getTitle());
+		assertEquals(1, alicesReceiver.messages.size());
+	}
+
+	/**
+	 * Plan decision 67: the job fires reminders only in the customers it was given at startup, without scanning the
+	 * customers again on each run.
+	 */
+	@Test
+	void aRunFiresOnlyInTheCustomersWorkedOutAtStartup() {
+		UserImpl bizhubOwner = cockpitUser("alice", null);
+		UserImpl demoOwner = cockpitUser("dave", null);
+		moveToCustomer(demoOwner, "demo");
+		Reminder bizhubReminder = commit(reminder(bizhubOwner, "In bizhub", minutesAgo(1), null));
+		Reminder demoReminder = commit(reminder(demoOwner, "In demo", minutesAgo(1), null));
+		assertTrue(CockpitJob.getCockpitCustomerNames().contains("demo"), "demo has cockpit roles now");
+
+		runJob(List.of(CUSTOMER));
+
+		Persistence p = reopen();
+		assertNotNull(reminder(p, bizhubReminder).getFiredTime());
+		assertNull(reminder(p, demoReminder).getFiredTime(), "demo was not among the customers given at startup");
+	}
+
+	/**
+	 * A job detail without the customers in its data (kept by a persistent job store from an older build, or scheduled
+	 * by hand) works them out from the metadata, as before, rather than fail every minute.
+	 */
+	@Test
+	void aJobWithoutTheCustomersInItsDataWorksThemOutAsBefore() {
+		User owner = cockpitUser("alice", null);
+		Reminder first = commit(reminder(owner, "With no job data", minutesAgo(2), null));
+		JobExecutionContext context = mock(JobExecutionContext.class);
+		when(context.getMergedJobDataMap()).thenReturn(new JobDataMap());
+
+		new CockpitJob().execute(context);
+
+		Persistence p = reopen();
+		assertNotNull(reminder(p, first).getFiredTime());
+		Reminder second = commit(reminder(owner, "With no context", minutesAgo(1), null));
+
+		new CockpitJob().execute(null);
+
+		p = reopen();
+		assertNotNull(reminder(p, second).getFiredTime());
+		assertEquals(2L, count(p, NOTIFICATIONS, owner));
+	}
+
+	/**
+	 * A transaction made rollback-only without a throw (here by an interceptor) is not taken for a commit: the fire is
+	 * a failure, so the reminder is marked fired without a notification, and nothing is pushed.
+	 */
+	@Test
+	void aFireWhoseTransactionWasMadeRollbackOnlyMarksTheReminderFiredWithoutANotification() throws Exception {
+		User owner = cockpitUser("alice", null);
+		Receiver receiver = receiver(owner);
+		Reminder dueReminder = commit(reminder(owner, "Rolled back", minutesAgo(1), null));
+		CustomerImpl customer = (CustomerImpl) superUser.getCustomer();
+		InterceptorMetaDataImpl interceptor = new InterceptorMetaDataImpl();
+		interceptor.setClassName(RollbackOnlyInterceptor.class.getName());
+		customer.putInterceptor(interceptor);
+		try {
+			runJob();
+		}
+		finally {
+			removeInterceptor(customer, interceptor);
+		}
+
+		Persistence p = reopen();
+		assertNotNull(reminder(p, dueReminder).getFiredTime(), "marked fired, so not tried again");
+		assertEquals(0L, count(p, NOTIFICATIONS, owner));
+		assertTrue(receiver.messages.isEmpty());
 	}
 
 	@Test
@@ -239,7 +474,7 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 		dueReminder = commit(dueReminder);
 		Reminder laterReminder = commit(reminder(owner, "Later", minutesAgo(-60), null));
 
-		new CockpitJob().execute(null);
+		runJob();
 
 		Persistence p = reopen();
 		assertNotNull(Objects.requireNonNull(p.<Reminder>retrieve(AppConstants.ADMIN_MODULE_NAME, AppConstants.REMINDER_DOCUMENT_NAME, dueReminder.getBizId())).getFiredTime());
@@ -251,7 +486,7 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 		assertEquals(AppConstants.ADMIN_MODULE_NAME, notification.getLinkModuleName());
 		assertEquals(Contact.DOCUMENT_NAME, notification.getLinkDocumentName());
 		assertEquals(dueReminder.getAboutBizId(), notification.getLinkBizId());
-		assertEquals(due, notification.getCreatedTime());
+		assertEquals(reminder(p, dueReminder).getFiredTime(), notification.getCreatedTime(), "created when it fired, not when it was due");
 		assertEquals(owner.getId(), notification.getRecipientUserId());
 		assertEquals(owner.getId(), notification.getBizUserId());
 		assertEquals("groupB", notification.getBizDataGroupId());
@@ -271,7 +506,7 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 		Notification readRecently = commit(notification(owner, "read 29 days ago", daysAgo(40), daysAgo(29)));
 		Notification unreadLongAgo = commit(notification(owner, "unread for most of a year", daysAgo(364), null));
 
-		new CockpitJob().execute(null);
+		runJob();
 
 		Persistence p = reopen();
 		assertNull(p.retrieve(AppConstants.ADMIN_MODULE_NAME, AppConstants.NOTIFICATION_DOCUMENT_NAME, readLongAgo.getBizId()));
@@ -289,11 +524,11 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 		// read recently, so the read rule keeps it, though created before the unread limit
 		Notification readRecently = commit(notification(owner, "created 100 days ago, read 29 days ago", daysAgo(100), daysAgo(29)));
 		Notification readLongAgo = commit(notification(owner, "created 40 days ago, read 31 days ago", daysAgo(40), daysAgo(31)));
-		UserImpl elsewhere = cockpitUser("alice", null);
+		UserImpl elsewhere = cockpitUser("alice in test", null);
 		elsewhere.setCustomerName("test");
 		Notification otherCustomers = commit(notification(elsewhere, "another customer's, unread for 91 days", daysAgo(91), null));
 
-		new CockpitJob().execute(null);
+		runJob();
 
 		Persistence p = reopen();
 		assertNull(p.retrieve(AppConstants.ADMIN_MODULE_NAME, AppConstants.NOTIFICATION_DOCUMENT_NAME, unreadOld.getBizId()));
@@ -311,7 +546,7 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 		Reminder firedLongAgo = commit(reminder(owner, "fired 31 days ago", daysAgo(40), daysAgo(31)));
 		Reminder firedRecently = commit(reminder(owner, "fired 29 days ago", daysAgo(40), daysAgo(29)));
 
-		new CockpitJob().execute(null);
+		runJob();
 
 		Persistence p = reopen();
 		assertNull(p.retrieve(AppConstants.ADMIN_MODULE_NAME, AppConstants.REMINDER_DOCUMENT_NAME, firedLongAgo.getBizId()));
@@ -326,7 +561,8 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 		Notification readLongAgo = commit(notification(owner, "read long ago", daysAgo(400), daysAgo(399)));
 		cockpitRoles.remove(COCKPIT_ROLE);
 
-		new CockpitJob().execute(null);
+		// worked out as at startup, the customers with cockpit roles no longer include this one, so it is not run
+		runJob();
 
 		Persistence p = reopen();
 		assertNull(Objects.requireNonNull(p.<Reminder>retrieve(AppConstants.ADMIN_MODULE_NAME, AppConstants.REMINDER_DOCUMENT_NAME, dueReminder.getBizId())).getFiredTime());
@@ -344,8 +580,8 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 		// a reminder with no text cannot make a notification, which needs a title: Skyve's validation refuses it
 		sql("update ADM_Reminder set text = null where bizId = '" + failing.getBizId() + "'");
 
-		new CockpitJob().execute(null);
-		new CockpitJob().execute(null);
+		runJob();
+		runJob();
 
 		Persistence p = reopen();
 		assertNotNull(reminder(p, failing).getFiredTime(), "marked fired, so not tried again");
@@ -364,8 +600,8 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 		// the database refuses the notification at the flush, after Skyve's validation has passed it
 		sql("alter table ADM_Notification add constraint cockpit_test_notification check (title <> 'Fails at the database')");
 		try {
-			new CockpitJob().execute(null);
-			new CockpitJob().execute(null);
+			runJob();
+			runJob();
 		}
 		finally {
 			reopen();
@@ -392,7 +628,7 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 		sql("create table cockpit_test_reference (reminder varchar(36) references ADM_Reminder(bizId))");
 		try {
 			sql("insert into cockpit_test_reference values ('" + firedLongAgo.getBizId() + "')");
-			new CockpitJob().execute(null);
+			runJob();
 		}
 		finally {
 			reopen();
@@ -419,8 +655,8 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 		sql("alter table ADM_Notification add constraint cockpit_test_notification check (title <> 'Stuck')");
 		sql("alter table ADM_Reminder add constraint cockpit_test_reminder check (firedTime is null or text <> 'Stuck')");
 		try {
-			new CockpitJob().execute(null);
-			new CockpitJob().execute(null);
+			runJob();
+			runJob();
 		}
 		finally {
 			reopen();
@@ -434,7 +670,7 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 		assertNull(p.retrieve(AppConstants.ADMIN_MODULE_NAME, AppConstants.NOTIFICATION_DOCUMENT_NAME, readLongAgo.getBizId()), "the purge ran");
 
 		// once the fault is gone, the next run fires it
-		new CockpitJob().execute(null);
+		runJob();
 		p = reopen();
 		assertNotNull(reminder(p, stuck).getFiredTime());
 		assertEquals(2L, count(p, NOTIFICATIONS, owner), "Later's notification, and now Stuck's");
@@ -447,9 +683,9 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 		List<String> customers = CockpitJob.getCockpitCustomerNames();
 		assertTrue(customers.size() > 1, customers.toString());
 		UserImpl owner = cockpitUser("alice", null);
-		owner.setCustomerName(customers.get(0));
+		moveToCustomer(owner, customers.get(0));
 		UserImpl nextOwner = cockpitUser("dave", null);
-		nextOwner.setCustomerName(customers.get(1));
+		moveToCustomer(nextOwner, customers.get(1));
 		List<Reminder> failing = new ArrayList<>();
 		for (int i = 1; i <= CockpitJob.MAX_FAILURES_IN_A_ROW; i++) {
 			failing.add(commit(reminder(owner, "Fails " + i, minutesAgo(10L - i), null)));
@@ -459,7 +695,7 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 		Reminder next = commit(reminder(nextOwner, "In the next customer", minutesAgo(1), null));
 		sql("alter table ADM_Notification add constraint cockpit_test_notification check (title not like 'Fails%')");
 		try {
-			new CockpitJob().execute(null);
+			runJob();
 		}
 		finally {
 			reopen();
@@ -481,9 +717,9 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 		List<String> customers = CockpitJob.getCockpitCustomerNames();
 		assertTrue(customers.size() > 1, customers.toString());
 		UserImpl owner = cockpitUser("alice", null);
-		owner.setCustomerName(customers.get(0));
+		moveToCustomer(owner, customers.get(0));
 		UserImpl nextOwner = cockpitUser("dave", null);
-		nextOwner.setCustomerName(customers.get(1));
+		moveToCustomer(nextOwner, customers.get(1));
 		Reminder first = commit(reminder(owner, "Pushed to a broken receiver", minutesAgo(2), null));
 		Reminder later = commit(reminder(owner, "Later", minutesAgo(1), null));
 		Reminder next = commit(reminder(nextOwner, "In the next customer", minutesAgo(1), null));
@@ -500,7 +736,7 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 			}
 		});
 
-		new CockpitJob().execute(null);
+		runJob();
 
 		Persistence p = reopen();
 		assertNotNull(reminder(p, first).getFiredTime(), "committed before its push");
@@ -523,7 +759,7 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 		sql("alter table ADM_Notification add constraint cockpit_test_notification check (title not like 'Fails%')");
 		sql("create trigger cockpit_test_owner_saves before insert on ADM_Notification for each row call \"" + OwnerSaves.class.getName() + "\"");
 		try {
-			new CockpitJob().execute(null);
+			runJob();
 		}
 		finally {
 			reopen();
@@ -546,7 +782,7 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 		Reminder last = commit(reminder(owner, "Fires 2", minutesAgo(5), null));
 		sql("alter table ADM_Notification add constraint cockpit_test_notification check (title not like 'Fails%')");
 		try {
-			new CockpitJob().execute(null);
+			runJob();
 		}
 		finally {
 			reopen();
@@ -572,7 +808,7 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 		p.evictAllCached();
 		p.begin();
 
-		assertNull(DefaultCockpit.fireReminder(moved.getBizId()));
+		assertNull(DefaultCockpit.fireReminder(moved.getBizId(), new java.util.HashMap<>()));
 		assertEquals(0, DefaultCockpit.markFiredWithoutNotification(moved.getBizId()));
 		p.commit(false);
 		p.evictAllCached();
@@ -582,7 +818,7 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 
 		// its new time comes
 		sql("update ADM_Reminder set dueTime = dateadd(minute, -1, current_timestamp) where bizId = '" + moved.getBizId() + "'");
-		new CockpitJob().execute(null);
+		runJob();
 		assertNotNull(reminder(reopen(), moved).getFiredTime());
 		assertEquals("Moved", onlyNotificationOf(owner).getTitle());
 	}
@@ -595,7 +831,7 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 		// as the job's notification is inserted, the owner's own save commits on another connection
 		sql("create trigger cockpit_test_owner_saves before insert on ADM_Notification for each row call \"" + OwnerSaves.class.getName() + "\"");
 		try {
-			new CockpitJob().execute(null);
+			runJob();
 		}
 		finally {
 			reopen();
@@ -609,7 +845,7 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 		assertTrue(receiver.messages.isEmpty());
 
 		// the next run fires it once, as its owner left it
-		new CockpitJob().execute(null);
+		runJob();
 		reopen();
 		assertEquals("Changed by its owner", onlyNotificationOf(owner).getTitle());
 		assertNotNull(reminder(CORE.getPersistence(), saved).getFiredTime());
@@ -651,7 +887,7 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 		reminder.setAboutBizKey("k".repeat(1024));
 		commit(reminder);
 
-		new CockpitJob().execute(null);
+		runJob();
 
 		reopen();
 		Notification notification = onlyNotificationOf(owner);
@@ -663,12 +899,12 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 	void oneRunFiresTheRemindersOfEveryCustomerWithCockpitRoles() {
 		User bizhubOwner = cockpitUser("alice", null);
 		UserImpl demoOwner = cockpitUser("dave", null);
-		demoOwner.setCustomerName("demo");
+		moveToCustomer(demoOwner, "demo");
 		Reminder bizhubReminder = commit(reminder(bizhubOwner, "In bizhub", minutesAgo(1), null));
 		Reminder demoReminder = commit(reminder(demoOwner, "In demo", minutesAgo(1), null));
 		assertEquals("demo", demoReminder.getBizCustomer());
 
-		new CockpitJob().execute(null);
+		runJob();
 
 		Persistence p = reopen();
 		assertNotNull(reminder(p, bizhubReminder).getFiredTime());
@@ -703,7 +939,7 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 		when(longNamed.getBizDocument()).thenReturn("d".repeat(200));
 		when(longNamed.getBizId()).thenReturn(UUID.randomUUID().toString());
 		when(longNamed.getBizKey()).thenReturn("k".repeat(2000));
-		UserImpl sender = cockpitUser("bob", null);
+		UserImpl sender = cockpitUser("bobby", null);
 		sender.setContactName("n".repeat(300));
 
 		EXT.getCockpit().notify(owner).title("t".repeat(300)).text("x".repeat(600)).link(longNamed).from(sender).send();
@@ -752,42 +988,131 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 		p.evictAllCached();
 		p.begin();
 
-		new CockpitJob().execute(null);
+		runJob();
 		assertEquals(1L, unfired(reopen(), owner), "one more than the cap waits for the next run");
 
-		new CockpitJob().execute(null);
+		runJob();
 		p = reopen();
 		assertEquals(0L, unfired(p, owner));
 		assertEquals(CockpitJob.MAX_REMINDERS_PER_RUN + 1L, count(p, NOTIFICATIONS, owner));
 	}
 
+	/**
+	 * Plan decision 64: a user's unfired reminders and the reminder notifications they got in the last 24 hours count
+	 * towards the cap; a reminder notification a minute older than that does not.
+	 */
 	@Test
-	void aUserCanHaveOnlySoManyRemindersThatHaveNotFired() {
+	void theUnfiredRemindersAndTheReminderNotificationsOfTheLast24HoursCountTowardsTheCap() {
 		User owner = cockpitUser("alice", null);
 		Persistence p = CORE.getPersistence();
 		Timestamp due = minutesAgo(-60);
-		for (int i = 0; i < Cockpit.MAX_UNFIRED_REMINDERS; i++) {
+		for (int i = 0; i < Cockpit.MAX_UNFIRED_REMINDERS - 1; i++) {
 			p.save(reminder(owner, "Reminder " + i, due, null));
 		}
-		// a fired reminder does not count
-		p.save(reminder(owner, "Fired", minutesAgo(10), minutesAgo(9)));
+		Notification inTheWindow = p.save(reminderNotification(owner, "A minute inside the window", minutesAgo((24 * 60) - 1)));
+		p.save(reminderNotification(owner, "A minute before the window", minutesAgo((24 * 60) + 1)));
+		// another kind of notification does not count
+		p.save(notification(owner, "A system notice", minutesAgo(1), null));
 		p.commit(false);
 		p.evictAllCached();
 		p.begin();
-		var builder = EXT.getCockpit().remind(owner).at(due).text("One too many");
 
-		ValidationException e = assertThrows(ValidationException.class, builder::save);
+		ValidationException e = assertThrows(ValidationException.class, EXT.getCockpit().remind(owner).at(due).text("One too many")::save);
 
-		assertEquals("You have 200 reminders already. Delete one before adding another.", e.getMessages().get(0).getText());
+		assertEquals("You have 200 reminders, counting those that fired in the last 24 hours. Delete one, or wait, before adding another.",
+						e.getMessages().get(0).getText());
+		assertEquals(Cockpit.MAX_UNFIRED_REMINDERS - 1, unfired(CORE.getPersistence(), owner));
+
+		// once that notification is older than the window, there is room
+		Notification older = Objects.requireNonNull(CORE.getPersistence().retrieve(AppConstants.ADMIN_MODULE_NAME,
+																					AppConstants.NOTIFICATION_DOCUMENT_NAME,
+																					inTheWindow.getBizId()));
+		older.setCreatedTime(minutesAgo((24 * 60) + 1));
+		commit(older);
+		EXT.getCockpit().remind(owner).at(due).text("Now there is room").save();
 		assertEquals(Cockpit.MAX_UNFIRED_REMINDERS, unfired(CORE.getPersistence(), owner));
+	}
+
+	/**
+	 * Plan decision 64: deleting a reminder that fired frees no place, as its notification is what counts.
+	 */
+	@Test
+	void deletingAFiredReminderFreesNoPlace() {
+		User owner = cockpitUser("alice", null);
+		Persistence p = CORE.getPersistence();
+		Timestamp due = minutesAgo(-60);
+		for (int i = 0; i < Cockpit.MAX_UNFIRED_REMINDERS - 1; i++) {
+			p.save(reminder(owner, "Reminder " + i, due, null));
+		}
+		Reminder fired = commit(reminder(owner, "Due a minute ago", minutesAgo(1), null));
+		runJob();
+		reopen();
+		assertEquals(1L, count(CORE.getPersistence(), NOTIFICATIONS, owner), "it fired");
+
+		assertTrue(CockpitStaticSingleton.get().deleteReminder(owner, fired.getBizId()));
+		reopen();
+
+		assertThrows(ValidationException.class, EXT.getCockpit().remind(owner).at(due).text("Into the deleted one's place")::save);
+	}
+
+	/**
+	 * Updating a reminder does not count it against itself: at the cap, an unfired reminder can still be moved.
+	 */
+	@Test
+	void anUpdateAtTheCapDoesNotCountTheReminderItself() {
+		User owner = cockpitUser("alice", null);
+		Persistence p = CORE.getPersistence();
+		Timestamp due = minutesAgo(-60);
+		Reminder unfired = null;
+		for (int i = 0; i < Cockpit.MAX_UNFIRED_REMINDERS - 1; i++) {
+			unfired = p.save(reminder(owner, "Reminder " + i, due, null));
+		}
+		p.save(reminderNotification(owner, "Fired an hour ago", minutesAgo(60)));
+		p.commit(false);
+		p.evictAllCached();
+		p.begin();
+
+		Reminder moved = Objects.requireNonNull(CockpitStaticSingleton.get().getReminder(owner, Objects.requireNonNull(unfired).getBizId()));
+		moved.setDueTime(minutesAgo(-90));
+		CockpitStaticSingleton.get().saveReminder(owner, moved);
+
+		assertEquals(Cockpit.MAX_UNFIRED_REMINDERS - 1, unfired(CORE.getPersistence(), owner));
+		assertThrows(ValidationException.class, EXT.getCockpit().remind(owner).at(due).text("One too many")::save);
+	}
+
+	/**
+	 * Plan decision 64: a reminder is saved only when it is due in the future, on create and on update, so saving a
+	 * fired reminder cannot re-arm it to fire again at once.
+	 */
+	@Test
+	void aReminderNotDueInTheFutureIsRefusedOnCreateAndUpdate() {
+		User owner = cockpitUser("alice", null);
+		Receiver receiver = receiver(owner);
+		Reminder unfired = commit(reminder(owner, "Unfired", minutesAgo(-60), null));
+		Reminder fired = commit(reminder(owner, "Fired", minutesAgo(10), minutesAgo(9)));
+
+		InternalCockpit cockpit = CockpitStaticSingleton.get();
+
+		ValidationException create = assertThrows(ValidationException.class, EXT.getCockpit().remind(owner).at(minutesAgo(1)).text("Past")::save);
+		Reminder movedBack = Objects.requireNonNull(cockpit.getReminder(owner, unfired.getBizId()));
+		movedBack.setDueTime(minutesAgo(1));
+		ValidationException update = assertThrows(ValidationException.class, () -> cockpit.saveReminder(owner, movedBack));
+		Reminder rearmed = Objects.requireNonNull(cockpit.getReminder(owner, fired.getBizId()));
+		rearmed.setFiredTime(null);
+		ValidationException refire = assertThrows(ValidationException.class, () -> cockpit.saveReminder(owner, rearmed));
+
+		for (ValidationException e : List.of(create, update, refire)) {
+			assertEquals("A reminder must be due in the future.", e.getMessages().get(0).getText());
+		}
+		assertTrue(receiver.messages.isEmpty());
 	}
 
 	@Test
 	void savingAnotherUsersReminderIsRefused() {
 		User alice = cockpitUser("alice", null);
-		User bob = cockpitUser("bob", null);
+		User bob = cockpitUser("bobby", null);
 		Reminder bobs = reminder(bob, "Bob's", minutesAgo(-60), null);
-		Cockpit cockpit = EXT.getCockpit();
+		InternalCockpit cockpit = CockpitStaticSingleton.get();
 
 		assertThrows(IllegalArgumentException.class, () -> cockpit.saveReminder(alice, bobs));
 		assertEquals(0L, count(CORE.getPersistence(), REMINDERS, bob));
@@ -796,11 +1121,11 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 	@Test
 	void savingTheReminderOfTheSameUserIdInAnotherCustomerIsRefused() {
 		User alice = cockpitUser("alice", null);
-		UserImpl elsewhere = cockpitUser("alice", null);
+		UserImpl elsewhere = cockpitUser("alice in demo", null);
 		elsewhere.setId(alice.getId());
 		elsewhere.setCustomerName("demo");
 		Reminder theirs = reminder(elsewhere, "Elsewhere", minutesAgo(-60), null);
-		Cockpit cockpit = EXT.getCockpit();
+		InternalCockpit cockpit = CockpitStaticSingleton.get();
 
 		assertThrows(IllegalArgumentException.class, () -> cockpit.saveReminder(alice, theirs));
 		assertEquals(0L, count(CORE.getPersistence(), REMINDERS, alice));
@@ -809,12 +1134,12 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 	@Test
 	void fromIsTheUsersNameWhenTheyHaveNoContactName() {
 		User recipient = cockpitUser("alice", null);
-		UserImpl sender = cockpitUser("bob", null);
+		UserImpl sender = cockpitUser("bobby", null);
 		sender.setContactName(null);
 
 		EXT.getCockpit().notify(recipient).title("From a user with no contact").from(sender).send();
 
-		assertEquals("bob", onlyNotificationOf(recipient).getFromName());
+		assertEquals("bobby", onlyNotificationOf(recipient).getFromName());
 	}
 
 	@Test
@@ -850,6 +1175,34 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 	}
 
 	/**
+	 * Makes a user's security user the customer's public user, committed so that the repository's own connection sees
+	 * it.
+	 */
+	private static void makePublicUser(UserImpl user) {
+		UserExtension publicUser = Objects.requireNonNull(CORE.getPersistence().retrieve(AppConstants.ADMIN_MODULE_NAME,
+																							AppConstants.USER_DOCUMENT_NAME,
+																							user.getId()));
+		ConfigurationExtension configuration = new DataBuilder().fixture(FixtureType.crud).build(AdminDocument.CONFIGURATION);
+		configuration.getStartup().setMapLayer(StartupBizlet.MAP_LAYER_GMAP);
+		configuration.getStartup().setMailPort(Integer.valueOf(25));
+		configuration.setPublicUser(publicUser);
+		commit(configuration);
+	}
+
+	/**
+	 * Takes an interceptor out of a customer again, which has no method to do so.
+	 */
+	@SuppressWarnings("java:S3011") // the customer's interceptors have no remover; tests must leave the customer as it was
+	private static void removeInterceptor(CustomerImpl customer, InterceptorMetaDataImpl interceptor) throws Exception {
+		Field interceptors = CustomerImpl.class.getDeclaredField("interceptors");
+		interceptors.setAccessible(true);
+		((Map<?, ?>) interceptors.get(customer)).remove(interceptor.getClassName());
+		Field reversed = CustomerImpl.class.getDeclaredField("reversedInterceptors");
+		reversed.setAccessible(true);
+		((List<?>) reversed.get(customer)).remove(interceptor);
+	}
+
+	/**
 	 * Re-establishes the thread's persistence as the super user after the job closed it.
 	 */
 	private Persistence reopen() {
@@ -877,8 +1230,17 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 		return result;
 	}
 
+	/**
+	 * A reminder notification for a user, created at the time given, as the job makes when a reminder fires.
+	 */
+	private static Notification reminderNotification(User recipient, String title, Timestamp created) {
+		Notification result = notification(recipient, title, created, null);
+		result.setKind(Kind.reminder);
+		return result;
+	}
+
 	private static Reminder reminder(User owner, String text, Timestamp due, Timestamp fired) {
-		Reminder result = EXT.getCockpit().newReminder(owner);
+		Reminder result = CockpitStaticSingleton.get().newReminder(owner);
 		result.setText(text);
 		result.setDueTime(due);
 		result.setFiredTime(fired);
@@ -917,6 +1279,10 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 		return user(name, dataGroupId, true);
 	}
 
+	/**
+	 * A user, saved as a security user too (see {@link #persist(UserImpl, String)}), so their name must be a valid user
+	 * name: at least 4 characters (hence "bobby"), and unique in the test.
+	 */
 	private UserImpl user(String name, String dataGroupId, boolean cockpitRole) {
 		UserImpl result = new UserImpl();
 		result.setCustomerName(CUSTOMER);
@@ -927,7 +1293,53 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 		if (cockpitRole) {
 			result.addRole((RoleImpl) Objects.requireNonNull(superUser.getCustomer().getModule(AppConstants.ADMIN_MODULE_NAME).getRole("BasicUser")));
 		}
+		persist(result, cockpitRole ? COCKPIT_ROLE : "admin.ContactViewer");
 		return result;
+	}
+
+	/**
+	 * Saves and commits a security user with the user's id and name and one role, as the job loads a reminder's owner
+	 * from the database to see whether they can still use the cockpit.
+	 */
+	private static UserExtension persist(UserImpl user, String roleName) {
+		UserExtension result = new DataBuilder().fixture(FixtureType.crud).build(AdminDocument.USER);
+		result.setBizId(user.getId());
+		result.setUserName(user.getName());
+		result.setInactive(Boolean.FALSE);
+		result.setDataGroup(null);
+		result.getGroups().clear();
+		result.getRoles().clear();
+		UserRole role = UserRole.newInstance();
+		role.setRoleName(roleName);
+		result.addRolesElement(role);
+		return commit(result);
+	}
+
+	/**
+	 * Moves a user's security user to another customer, so that the job finds them as an owner there.
+	 */
+	private void moveToCustomer(UserImpl user, String customerName) {
+		user.setCustomerName(customerName);
+		movedUserIds.add(user.getId());
+		sql("update ADM_SecurityUser set bizCustomer = '" + customerName + "' where bizId = '" + user.getId() + "'");
+	}
+
+	/**
+	 * Runs the job as Quartz does, with the customers that have cockpit roles worked out as at startup.
+	 */
+	private static void runJob() {
+		runJob(CockpitJob.getCockpitCustomerNames());
+	}
+
+	/**
+	 * Runs the job as Quartz does, for the customers given in its data.
+	 */
+	private static void runJob(List<String> customerNames) {
+		JobDataMap data = new JobDataMap();
+		data.put(CockpitJob.CUSTOMER_NAMES, customerNames);
+		JobExecutionContext context = mock(JobExecutionContext.class);
+		when(context.getMergedJobDataMap()).thenReturn(data);
+		new CockpitJob().execute(context);
 	}
 
 	private Receiver receiver(User user) {
@@ -971,6 +1383,63 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 			finally {
 				other.close();
 			}
+		}
+	}
+
+	/**
+	 * Skyve's persistence, recording whether its transaction is still active when it is closed, and failing the close
+	 * when told to.
+	 */
+	public static class RecordingPersistence extends HibernateContentPersistence {
+		private static final long serialVersionUID = 1L;
+
+		/** For each close, whether the transaction was still active. */
+		static final List<Boolean> ACTIVE_AT_CLOSE = new ArrayList<>();
+		/** Whether a close fails, after closing. */
+		static boolean failClose = false;
+
+		static void reset() {
+			ACTIVE_AT_CLOSE.clear();
+			failClose = false;
+		}
+
+		@Override
+		@SuppressWarnings("resource") // the persistence owns its entity manager
+		public void close() {
+			ACTIVE_AT_CLOSE.add(Boolean.valueOf(getEntityManager().getTransaction().isActive()));
+			super.close();
+			if (failClose) {
+				throw new IllegalStateException("test: the close fails");
+			}
+		}
+	}
+
+	/**
+	 * Skyve's dynamic persistence, failing every rollback, which a commit of a rollback-only transaction asks for.
+	 */
+	public static class FailingRollbackDynamicPersistence extends RDBMSDynamicPersistence {
+		private static final long serialVersionUID = 1L;
+
+		/** How many rollbacks were asked for. */
+		static final AtomicInteger rollbacks = new AtomicInteger();
+
+		@Override
+		public void rollback() {
+			rollbacks.incrementAndGet();
+			throw new IllegalStateException("test: the rollback fails");
+		}
+	}
+
+	/**
+	 * Makes the transaction rollback-only, without throwing, when a notification is saved.
+	 */
+	public static class RollbackOnlyInterceptor extends Interceptor {
+		@Override
+		public boolean beforeSave(Document document, PersistentBean bean) {
+			if (bean instanceof Notification) {
+				CORE.getPersistence().setRollbackOnly();
+			}
+			return false;
 		}
 	}
 }

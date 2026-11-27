@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -95,9 +96,10 @@ class HarnessViewTest {
 
 	@Test
 	@SuppressWarnings("boxing")
-	void canUseCockpitNeedsASignedInUserWithACockpitRoleAndNoRepositoryLookup() {
+	void canUseCockpitNeedsASignedInUserWithACockpitRoleWhoIsNotThePublicUser() {
 		ProvidedRepository originalRepository = ProvidedRepositoryFactory.get();
 		ProvidedRepository repository = mock(ProvidedRepository.class);
+		when(repository.retrievePublicUserName("demo")).thenReturn("public");
 		Map<String, Object> sessionMap = new HashMap<>();
 		ExternalContext externalContext = installContext(sessionMap, new HashMap<>());
 		Principal principal = mock(Principal.class);
@@ -110,20 +112,34 @@ class HarnessViewTest {
 			assertFalse(view.isCanUseCockpit(), "no session user");
 
 			User user = mock(User.class);
+			when(user.getCustomerName()).thenReturn("demo");
+			when(user.getName()).thenReturn("alice");
 			sessionMap.put(WebContext.USER_SESSION_ATTRIBUTE_NAME, user);
 			assertFalse(view.isCanUseCockpit(), "signed-in user without a cockpit role");
 
 			when(user.canUseCockpit()).thenReturn(true);
 			assertTrue(view.isCanUseCockpit(), "signed-in user with a cockpit role");
+			assertTrue(view.isCanUseCockpit(), "asked again");
 
 			// no principal (a public page), as when PublicFacesView has installed the public user
 			when(externalContext.getUserPrincipal()).thenReturn(null);
 			assertFalse(view.isCanUseCockpit(), "no principal (a public page), though the user holds a cockpit role");
+
+			// signed in with the public user's own credentials
+			when(externalContext.getUserPrincipal()).thenReturn(principal);
+			User publicUser = mock(User.class);
+			when(publicUser.getCustomerName()).thenReturn("demo");
+			when(publicUser.getName()).thenReturn("public");
+			when(publicUser.canUseCockpit()).thenReturn(true);
+			sessionMap.put(WebContext.USER_SESSION_ATTRIBUTE_NAME, publicUser);
+			assertFalse(view.isCanUseCockpit(), "the public user, signed in, though it holds a cockpit role");
+			assertFalse(view.isCanUseCockpit(), "the public user, asked again");
 		}
 		finally {
 			ProvidedRepositoryFactory.set(originalRepository);
 		}
-		verifyNoInteractions(repository);
+		// a query on a connection of its own, so once per user for the view's life
+		verify(repository, times(2)).retrievePublicUserName("demo");
 	}
 
 	@Test

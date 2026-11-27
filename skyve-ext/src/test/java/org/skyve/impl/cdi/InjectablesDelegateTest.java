@@ -1,8 +1,6 @@
 package org.skyve.impl.cdi;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -22,12 +20,10 @@ import org.junit.jupiter.api.Test;
 import org.pf4j.PluginManager;
 import org.skyve.cockpit.Cockpit;
 import org.skyve.domain.Bean;
-import org.skyve.domain.app.admin.Notification;
-import org.skyve.domain.app.admin.Reminder;
 import org.skyve.domain.number.NumberGenerator;
-import org.skyve.domain.types.Timestamp;
 import org.skyve.impl.addin.PF4JAddInManager;
 import org.skyve.impl.cockpit.CockpitStaticSingleton;
+import org.skyve.impl.cockpit.InternalCockpit;
 import org.skyve.impl.domain.number.NumberGeneratorStaticSingleton;
 import org.skyve.impl.geoip.GeoIPServiceStaticSingleton;
 import org.skyve.impl.job.JobSchedulerStaticSingleton;
@@ -104,43 +100,18 @@ class InjectablesDelegateTest {
 
 	@Test
 	void cockpitInjectableDelegatesToTheInstalledCockpit() {
-		Cockpit cockpit = mock(Cockpit.class);
+		InternalCockpit cockpit = mock(InternalCockpit.class);
 		User user = mock(User.class);
-		Reminder reminder = mock(Reminder.class);
-		Notification notification = mock(Notification.class);
 		Cockpit.NotificationBuilder notificationBuilder = mock(Cockpit.NotificationBuilder.class);
 		Cockpit.ReminderBuilder reminderBuilder = mock(Cockpit.ReminderBuilder.class);
-		Timestamp time = new Timestamp();
-		List<Notification> notifications = List.of(notification);
-		List<Reminder> reminders = List.of(reminder);
 		when(cockpit.notify(user)).thenReturn(notificationBuilder);
 		when(cockpit.remind(user)).thenReturn(reminderBuilder);
-		when(cockpit.countUnreadNotifications(user)).thenReturn(3L);
-		when(cockpit.getNotifications(user, time, 5)).thenReturn(notifications);
-		when(cockpit.markNotificationRead(user, "n1")).thenReturn(true);
-		when(cockpit.markAllNotificationsRead(user)).thenReturn(4);
-		when(cockpit.getUnfiredReminders(user)).thenReturn(reminders);
-		when(cockpit.getReminder(user, "r1")).thenReturn(reminder);
-		when(cockpit.newReminder(user)).thenReturn(reminder);
-		when(cockpit.saveReminder(user, reminder)).thenReturn(reminder);
-		when(cockpit.deleteReminder(user, "r1")).thenReturn(true);
-		when(cockpit.remindAgain(user, "n1", time)).thenReturn(reminder);
 		try {
 			CockpitStaticSingleton.set(cockpit);
 			CockpitInjectable injectable = new CockpitInjectable();
 
 			assertSame(notificationBuilder, injectable.notify(user));
 			assertSame(reminderBuilder, injectable.remind(user));
-			assertEquals(3L, injectable.countUnreadNotifications(user));
-			assertSame(notifications, injectable.getNotifications(user, time, 5));
-			assertTrue(injectable.markNotificationRead(user, "n1"));
-			assertEquals(4, injectable.markAllNotificationsRead(user));
-			assertSame(reminders, injectable.getUnfiredReminders(user));
-			assertSame(reminder, injectable.getReminder(user, "r1"));
-			assertSame(reminder, injectable.newReminder(user));
-			assertSame(reminder, injectable.saveReminder(user, reminder));
-			assertTrue(injectable.deleteReminder(user, "r1"));
-			assertSame(reminder, injectable.remindAgain(user, "n1", time));
 		}
 		finally {
 			CockpitStaticSingleton.setDefault();

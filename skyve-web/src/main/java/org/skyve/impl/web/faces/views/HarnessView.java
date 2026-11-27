@@ -64,6 +64,22 @@ public abstract class HarnessView extends LocalisableView {
 	private String logoRelativeFileNameUrl;
 
 	/**
+	 * The last answer to {@link #isCanUseCockpit()}'s public-user question, which costs a query: one immutable value
+	 * in one volatile field, so a request thread reads a user with that user's answer.
+	 */
+	@SuppressWarnings("java:S3077") // an immutable record replaced whole, so volatile publishes it safely
+	private transient volatile PublicUserAnswer publicUserAnswer;
+
+	/**
+	 * Whether a user is the customer's public user.
+	 *
+	 * @param user the user asked about
+	 * @param publicUser {@code true} for the public user
+	 */
+	private record PublicUserAnswer(@Nonnull User user, boolean publicUser) {
+	}
+
+	/**
 	 * Returns the logo resource URL relative to the web context.
 	 *
 	 * @return logo resource URL, or {@code null}
@@ -516,9 +532,11 @@ public abstract class HarnessView extends LocalisableView {
 	 * <p>Only a request with a principal gets the cockpit. A public page ({@code PublicFacesView}, the
 	 * unsecured {@code home.jsp} route) has no principal, so the customer's public user gets no cockpit
 	 * there even when it holds a cockpit role; every secured Faces page has one. Someone who signs in
-	 * with the public user's own credentials is a signed-in user, so this flag is only a UI hint:
-	 * {@code /cockpit} itself refuses public users. It needs no query, so the templates can evaluate it
-	 * as often as they like.
+	 * with the public user's own credentials gets none either, as {@code /cockpit} refuses the public user
+	 * ({@link ProvidedRepositoryFactory#isPublicUser(User, ProvidedRepository)}, the same check).
+	 *
+	 * <p>Cost: the public-user check is a query on a connection of its own, asked once per user for this
+	 * view's life, so the templates can evaluate this as often as they like.
 	 *
 	 * @return {@code true} when the cockpit is available
 	 */
@@ -527,7 +545,22 @@ public abstract class HarnessView extends LocalisableView {
 			return false;
 		}
 		User u = getUser();
-		return ((u != null) && (u.canUseCockpit()));
+		return ((u != null) && u.canUseCockpit() && (! isPublicUserRemembered(u)));
+	}
+
+	/**
+	 * Tells whether a user is the customer's public user, asking the repository once per user.
+	 *
+	 * @param u the session user
+	 * @return {@code true} for the public user
+	 */
+	private boolean isPublicUserRemembered(@Nonnull User u) {
+		PublicUserAnswer answer = publicUserAnswer;
+		if ((answer == null) || (answer.user() != u)) {
+			answer = new PublicUserAnswer(u, ProvidedRepositoryFactory.isPublicUser(u, ProvidedRepositoryFactory.getNullSafe()));
+			publicUserAnswer = answer;
+		}
+		return answer.publicUser();
 	}
 
 	/**

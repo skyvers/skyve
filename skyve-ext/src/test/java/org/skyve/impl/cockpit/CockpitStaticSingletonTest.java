@@ -10,7 +10,6 @@ import java.lang.reflect.Field;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.skyve.EXT;
-import org.skyve.cockpit.Cockpit;
 
 /**
  * Tests the cockpit singleton that startup initialises and tests replace.
@@ -43,7 +42,7 @@ class CockpitStaticSingletonTest {
 
 	@Test
 	void setInstallsAnotherImplementation() {
-		Cockpit replacement = mock(Cockpit.class);
+		InternalCockpit replacement = mock(InternalCockpit.class);
 
 		CockpitStaticSingleton.set(replacement);
 

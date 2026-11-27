@@ -378,24 +378,7 @@ public class WebUtil {
 	static boolean isConcurrentSessionWarningEligible(@Nonnull User user,
 														@Nullable Principal principal,
 														@Nonnull ProvidedRepository repository) {
-		return (principal != null) && (! isPublicUser(user, repository));
-	}
-
-	/**
-	 * Determines whether the provided user is the configured public user for the customer.
-	 *
-	 * @param user current user
-	 * @param repository repository used to resolve public-user name
-	 * @return {@code true} when the user matches the customer's public-user account
-	 */
-	static boolean isPublicUser(@Nonnull User user, @Nonnull ProvidedRepository repository) {
-		String customerName = user.getCustomerName();
-		if (customerName == null) {
-			return false;
-		}
-
-		String publicUserName = repository.retrievePublicUserName(customerName);
-		return (publicUserName != null) && publicUserName.equals(user.getName());
+		return (principal != null) && (! ProvidedRepositoryFactory.isPublicUser(user, repository));
 	}
 	
 	/**

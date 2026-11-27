@@ -90,28 +90,6 @@ class WebUtilConcurrentSessionTest {
 	}
 
 	@Test
-	void isPublicUserMatchesConfiguredPublicUserName() {
-		User user = mock(User.class);
-		when(user.getCustomerName()).thenReturn("demo");
-		when(user.getName()).thenReturn("public");
-
-		ProvidedRepository repository = mock(ProvidedRepository.class);
-		when(repository.retrievePublicUserName("demo")).thenReturn("public");
-		assertTrue(WebUtil.isPublicUser(user, repository));
-
-		when(repository.retrievePublicUserName("demo")).thenReturn("someoneElse");
-		assertFalse(WebUtil.isPublicUser(user, repository));
-	}
-
-	@Test
-	void isPublicUserReturnsFalseWhenCustomerNameIsNull() {
-		User user = mock(User.class);
-		when(user.getCustomerName()).thenReturn(null);
-		ProvidedRepository repository = mock(ProvidedRepository.class);
-		assertFalse(WebUtil.isPublicUser(user, repository));
-	}
-
-	@Test
 	void concurrentSessionWarningEligibilityRequiresPrincipalAndNonPublicUser() {
 		User user = mock(User.class);
 		when(user.getCustomerName()).thenReturn("demo");

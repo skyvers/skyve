@@ -103,8 +103,8 @@ class SmartClientCsrfTokenTest {
 		MockHttpServletResponse first = new MockHttpServletResponse();
 		MockHttpServletResponse second = new MockHttpServletResponse();
 
-		SmartClientListServlet.setCsrfTokenHeader(request, first);
-		SmartClientListServlet.setCsrfTokenHeader(request, second);
+		StateUtil.setCsrfTokenHeader(request, first);
+		StateUtil.setCsrfTokenHeader(request, second);
 
 		assertEquals(StateUtil.getSessionToken(request.getSession()), first.getHeader("X-CSRF-TOKEN"));
 		assertEquals(first.getHeader("X-CSRF-TOKEN"), second.getHeader("X-CSRF-TOKEN"));
@@ -115,7 +115,7 @@ class SmartClientCsrfTokenTest {
 		MockHttpServletRequest request = new MockHttpServletRequest();
 		MockHttpServletResponse response = new MockHttpServletResponse();
 
-		SmartClientListServlet.setCsrfTokenHeader(request, response);
+		StateUtil.setCsrfTokenHeader(request, response);
 
 		assertNull(response.getHeader("X-CSRF-TOKEN"));
 		assertNull(request.getSession(false), "no session is created");
