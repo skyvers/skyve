@@ -1,8 +1,10 @@
 package org.skyve.impl.cockpit;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
-import java.util.Objects;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.quartz.DisallowConcurrentExecution;
 import org.quartz.Job;
@@ -75,6 +77,9 @@ public class CockpitJob implements Job {
 	 */
 	public static final String CUSTOMER_NAMES = "cockpitCustomerNames";
 
+	/** Whether the warning about job data without {@link #CUSTOMER_NAMES} has been logged. */
+	private static final AtomicBoolean WARNED_NO_CUSTOMER_NAMES = new AtomicBoolean();
+
 	/** The name and id of the super user the job runs as in each customer. */
 	private static final String JOB_USER_NAME = "cockpitJob";
 
@@ -82,13 +87,28 @@ public class CockpitJob implements Job {
 	 * Fires due reminders and purges old notifications and reminders in every customer that had cockpit roles at
 	 * startup.
 	 *
+	 * <p>When the job's data has no {@link #CUSTOMER_NAMES} (a job detail kept by a persistent job store from an older
+	 * build, or a job scheduled by hand), the customers are worked out from the metadata on each run, as before, and a
+	 * warning is logged once.
+	 *
 	 * @param context	The Quartz context, whose job data holds {@link #CUSTOMER_NAMES}.
 	 */
 	@Override
 	public void execute(@Nullable JobExecutionContext context) {
-		@SuppressWarnings("unchecked")
-		List<String> customerNames = (List<String>) Objects.requireNonNull(context, "Quartz gives a job its context")
-																.getMergedJobDataMap().get(CUSTOMER_NAMES);
+		Object given = (context == null) ? null : context.getMergedJobDataMap().get(CUSTOMER_NAMES);
+		List<String> customerNames;
+		if (given instanceof List<?> list) {
+			@SuppressWarnings("unchecked")
+			List<String> names = (List<String>) list;
+			customerNames = names;
+		}
+		else {
+			if (WARNED_NO_CUSTOMER_NAMES.compareAndSet(false, true)) {
+				LOGGER.warn("The cockpit job has no {} in its job data, so it works out the customers with cockpit roles on each run",
+								CUSTOMER_NAMES);
+			}
+			customerNames = getCockpitCustomerNames();
+		}
 		for (String customerName : customerNames) {
 			try {
 				execute(customerName);
@@ -134,7 +154,10 @@ public class CockpitJob implements Job {
 	 * What happened to one reminder the job tried to fire.
 	 */
 	private enum Outcome {
-		/** It fired, or was no longer due: either way not a failure, so the count of failures in a row restarts. */
+		/**
+		 * It fired, was no longer due, or was marked fired without a notification as its owner can no longer use the
+		 * cockpit: none is a failure, so the count of failures in a row restarts.
+		 */
 		DONE,
 		/** It was changed or deleted while it fired, so it was left as it is: the count of failures is unchanged. */
 		CHANGED,
@@ -156,8 +179,10 @@ public class CockpitJob implements Job {
 	private static boolean fireAll(@Nonnull AbstractPersistence persistence, @Nonnull String customerName, @Nonnull List<String> reminderIds) {
 		int failuresInARow = 0;
 		List<String> marked = new ArrayList<>(MAX_FAILURES_IN_A_ROW);
+		// whether each owner can still use the cockpit, decided once per run
+		Map<String, Boolean> owners = new HashMap<>();
 		for (String reminderId : reminderIds) {
-			Outcome outcome = fireOne(persistence, reminderId);
+			Outcome outcome = fireOne(persistence, reminderId, owners);
 			if (outcome == Outcome.DONE) {
 				failuresInARow = 0;
 				marked.clear();
@@ -182,12 +207,15 @@ public class CockpitJob implements Job {
 	 *
 	 * @param persistence	The thread's persistence, in a new transaction.
 	 * @param reminderId	The reminder's bizId.
+	 * @param owners	The run's answers so far, by owner id: whether the owner can still use the cockpit.
 	 * @return	What happened to it.
 	 */
-	private static @Nonnull Outcome fireOne(@Nonnull AbstractPersistence persistence, @Nonnull String reminderId) {
+	private static @Nonnull Outcome fireOne(@Nonnull AbstractPersistence persistence,
+												@Nonnull String reminderId,
+												@Nonnull Map<String, Boolean> owners) {
 		Reminder reminder;
 		try {
-			reminder = DefaultCockpit.fireReminder(reminderId);
+			reminder = DefaultCockpit.fireReminder(reminderId, owners);
 			commit(persistence);
 		}
 		catch (OptimisticLockException e) {

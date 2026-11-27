@@ -110,8 +110,9 @@ public interface InternalCockpit extends Cockpit {
 	 * @return	The saved reminder, which may be another instance.
 	 * @throws IllegalArgumentException	when the reminder is not the owner's (another user's or another customer's).
 	 * @throws ValidationException	when the reminder has no due time or text, or it has not fired and either is not
-	 * 									due in the future or the owner has {@value Cockpit#MAX_UNFIRED_REMINDERS}
-	 * 									others that have not fired or fired in the last 24 hours.
+	 * 									due in the future or the owner's other unfired reminders and the reminder
+	 * 									notifications they got in the last 24 hours come to
+	 * 									{@value Cockpit#MAX_UNFIRED_REMINDERS} already.
 	 */
 	@Nonnull Reminder saveReminder(@Nonnull User owner, @Nonnull Reminder reminder);
 
@@ -137,8 +138,8 @@ public interface InternalCockpit extends Cockpit {
 	 * @param due	When the new reminder is due; it must be in the future.
 	 * @return	The new, saved reminder, or {@code null} when there is no such notification for this user.
 	 * @throws ValidationException	when the notification is not a reminder's, {@code due} is not in the future, or
-	 * 									the user has {@value Cockpit#MAX_UNFIRED_REMINDERS} reminders that have not fired or
-	 * 									fired in the last 24 hours.
+	 * 									the user's unfired reminders and the reminder notifications they got in the last
+	 * 									24 hours come to {@value Cockpit#MAX_UNFIRED_REMINDERS} already.
 	 */
 	@Nullable Reminder remindAgain(@Nonnull User user, @Nonnull String notificationId, @Nonnull Timestamp due);
 }

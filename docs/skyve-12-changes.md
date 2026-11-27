@@ -231,8 +231,10 @@ EXT.getCockpit().remind(user).at(due).text("Chase the invoice").about(invoice).s
 `send()` and `save()` write and commit in a transaction of their own and then push to the user,
 so a notification is not undone if the caller's transaction later rolls back. Each call takes
 database connections of its own, so do not call them in a long loop. For a user who cannot use the cockpit
-they do nothing. A reminder must be due in the future, and a user can have at most 200 reminders that
-have not fired or fired in the last 24 hours; `save()` throws a `ValidationException` otherwise.
+they do nothing. A reminder must be due in the future: `save()` throws a `ValidationException` for one
+that is not, so send something due now as a notification. A user's unfired reminders and the reminder
+notifications they got in the last 24 hours may come to at most 200; `save()` throws a
+`ValidationException` beyond that. A reminder that has fired cannot be updated.
 
 **Tables.** `admin.Notification` and `admin.Reminder` are new documents in the admin module, with
 the tables `ADM_Notification` and `ADM_Reminder`. Generate the domain after assembling. With
@@ -247,7 +249,8 @@ notification is kept. The second must be at least the first, or startup fails.
 **Tests.** `EXT.getCockpit()` throws until a cockpit is installed. Skyve's H2 test base
 (`InternalBaseH2Test`, which `skyve:assemble` copies) installs the default one; a test base of your
 own that does not build on it must call `CockpitStaticSingleton.setDefault()` before code under test
-sends a notification or a reminder.
+sends a notification or a reminder. A replacement installed with `CockpitStaticSingleton.set(...)`
+must be an `org.skyve.impl.cockpit.InternalCockpit`.
 
 #### Switching it on
 
@@ -277,8 +280,10 @@ sends a notification or a reminder.
    </cockpitRoles>
    ```
 3. Restart. Reminders fire from a job that runs every minute, on the server whose `jobScheduler`
-   is on, and it is scheduled at startup only when some customer has cockpit roles: so the first
-   customer to get them needs a restart before reminders fire.
+   is on. It works out at startup which customers have cockpit roles, so every customer that gets its
+   first cockpit roles needs a restart before its reminders fire. A customer that loses all its roles
+   is still worked until the restart: its notifications are purged, and its due reminders are marked
+   fired without a notification, as its users can no longer use the cockpit.
 
 ### Push streams over the cap
 

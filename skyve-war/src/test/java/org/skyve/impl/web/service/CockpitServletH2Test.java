@@ -75,6 +75,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
 import modules.admin.domain.AdminDocument;
 import modules.admin.User.UserExtension;
+import modules.admin.domain.UserRole;
 import modules.admin.Configuration.ConfigurationExtension;
 import modules.admin.Startup.StartupBizlet;
 import util.AbstractH2TestTruncate;
@@ -189,6 +190,26 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 	@Test
 	void aPrincipalWithNoNameIsRefused() throws Exception {
 		assertRefused(new Request("GET", "/counts").asNoName(alice).send(), "a principal with no name");
+	}
+
+	/**
+	 * The session settles the request early only when it holds the principal's user: a session user who is someone
+	 * else (here without a cockpit role), a session with no user, and no session at all, all go on to establish the
+	 * principal's user, as they did before, who can use the cockpit.
+	 */
+	@Test
+	void aSessionUserWhoIsNotThePrincipalsOrNoneDoesNotSettleTheRequest() throws Exception {
+		persist(alice);
+		UserImpl carol = user("carol", null, false);
+
+		Answer someoneElse = new Request("GET", "/counts").as(alice).sessionUser(carol).send();
+		Answer noUser = new Request("GET", "/counts").as(alice).sessionUser(null).send();
+		Answer noSession = new Request("GET", "/counts").as(alice).noSession().send();
+
+		for (Answer answer : List.of(someoneElse, noUser, noSession)) {
+			assertEquals(200, answer.status, answer.body);
+			assertEquals("{\"activity\":0,\"messages\":0,\"inbox\":0}", answer.body);
+		}
 	}
 
 	@Test
@@ -588,7 +609,8 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 				first = reminder;
 			}
 		}
-		Notification fired = p.save(notification(alice, Kind.reminder, "Fired", minutesAgo(5), null));
+		// fired more than a day ago, so its notification no longer counts towards the cap
+		Notification fired = p.save(notification(alice, Kind.reminder, "Fired", minutesAgo(25 * 60), null));
 		commit(fired);
 		String due = iso(minutesAgo(-30));
 		String tooMany = "You have 200 reminders, counting those that fired in the last 24 hours. Delete one, or wait, before adding another.";
@@ -604,7 +626,7 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 		// in the user's language
 		alice.setLanguageTag("de");
 		assertBadRequest(new Request("POST", "/reminders").as(alice).json("{\"due\":\"" + due + "\",\"text\":\"201st\"}").send(),
-							"Sie haben 200 Erinnerungen, die in den letzten 24 Stunden ausgel\u00F6sten mitgez\u00E4hlt. " +
+							"Sie haben 200 Erinnerungen, einschlie\u00DFlich der in den letzten 24 Stunden ausgel\u00F6sten. " +
 							"L\u00F6schen Sie eine oder warten Sie, bevor Sie eine weitere hinzuf\u00FCgen.");
 	}
 
@@ -846,24 +868,56 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 		assertEquals(4, receiver.messages.size());
 	}
 
+	/**
+	 * Plan decision 64: the reminders list leaves out a fired reminder, and updating one answers 404 as an unknown
+	 * reminder does, so it cannot be re-armed to fire again; "Remind me again" makes a new one.
+	 */
 	@Test
-	void theRemindersListLeavesOutFiredRemindersAndAnUpdateReArmsOne() throws Exception {
+	void theRemindersListLeavesOutFiredRemindersWhichCannotBeUpdated() throws Exception {
 		Reminder fired = reminder(alice, "Fired", minutesAgo(10));
 		fired.setFiredTime(minutesAgo(9));
 		fired = commit(fired);
+		Receiver receiver = receiver(alice);
 
 		assertEquals(List.of(), items(new Request("GET", "/reminders").as(alice).send()));
+		assertNotFound(new Request("POST", "/reminders").as(alice)
+							.json("{\"id\":\"" + fired.getBizId() + "\",\"due\":\"" + iso(minutesAgo(-30)) + "\",\"text\":\"Again\",\"about\":null}").send());
 
-		Answer updated = new Request("POST", "/reminders").as(alice)
-				.json("{\"id\":\"" + fired.getBizId() + "\",\"due\":\"" + iso(minutesAgo(-30)) + "\",\"text\":\"Again\",\"about\":null}").send();
-		assertEquals(200, updated.status, updated.body);
-		assertNull(json(updated).get("fired"));
-		assertEquals(List.of(fired.getBizId()), ids(items(new Request("GET", "/reminders").as(alice).send())));
+		assertEquals(List.of(), items(new Request("GET", "/reminders").as(alice).send()));
+		Reminder stillFired = Objects.requireNonNull(CORE.getPersistence().retrieve(AppConstants.ADMIN_MODULE_NAME, AppConstants.REMINDER_DOCUMENT_NAME, fired.getBizId()));
+		assertNotNull(stillFired.getFiredTime());
+		assertTrue(receiver.messages.isEmpty());
 	}
 
 	/**
-	 * Plan decision 64: a due time that is not in the future is refused on create, on update, and on the update of a
-	 * fired reminder, which can therefore not be re-armed to fire again at once.
+	 * Plan decision 64: at the cap, re-arming a reminder that fired (its notification counts) cannot make room for
+	 * another fire: the update is refused, and so is a new reminder.
+	 */
+	@Test
+	void reArmingAFiredReminderAtTheCapIsRefusedSoTheCapHolds() throws Exception {
+		Persistence p = CORE.getPersistence();
+		for (int i = 0; i < Cockpit.MAX_UNFIRED_REMINDERS - 1; i++) {
+			p.save(reminder(alice, "Reminder " + i, minutesAgo(-60)));
+		}
+		Reminder fired = reminder(alice, "Fired", minutesAgo(2));
+		fired.setFiredTime(minutesAgo(1));
+		p.save(fired);
+		p.save(notification(alice, Kind.reminder, "Fired", minutesAgo(1), null));
+		p.commit(false);
+		p.evictAllCached();
+		p.begin();
+		String due = iso(minutesAgo(-1));
+		String tooMany = "You have 200 reminders, counting those that fired in the last 24 hours. Delete one, or wait, before adding another.";
+
+		assertNotFound(new Request("POST", "/reminders").as(alice)
+							.json("{\"id\":\"" + fired.getBizId() + "\",\"due\":\"" + due + "\",\"text\":\"Again\"}").send());
+		assertBadRequest(new Request("POST", "/reminders").as(alice).json("{\"due\":\"" + due + "\",\"text\":\"Another\"}").send(), tooMany);
+		assertEquals(Cockpit.MAX_UNFIRED_REMINDERS - 1, items(new Request("GET", "/reminders").as(alice).send()).size());
+	}
+
+	/**
+	 * Plan decision 64: a due time that is not in the future is refused on create and on update, and a fired reminder
+	 * stays fired.
 	 */
 	@Test
 	void aDueTimeNotInTheFutureIsRefusedOnCreateAndUpdateAndAFiredReminderStaysFired() throws Exception {
@@ -878,8 +932,9 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 		assertBadRequest(new Request("POST", "/reminders").as(alice).json("{\"due\":\"" + past + "\",\"text\":\"Past\"}").send(), inTheFuture);
 		assertBadRequest(new Request("POST", "/reminders").as(alice)
 							.json("{\"id\":\"" + unfired.getBizId() + "\",\"due\":\"" + past + "\",\"text\":\"Moved back\"}").send(), inTheFuture);
-		assertBadRequest(new Request("POST", "/reminders").as(alice)
-							.json("{\"id\":\"" + fired.getBizId() + "\",\"due\":\"" + past + "\",\"text\":\"Again now\"}").send(), inTheFuture);
+		// a fired reminder cannot be updated at all
+		assertNotFound(new Request("POST", "/reminders").as(alice)
+							.json("{\"id\":\"" + fired.getBizId() + "\",\"due\":\"" + past + "\",\"text\":\"Again now\"}").send());
 
 		assertTrue(receiver.messages.isEmpty());
 		List<Map<String, Object>> listed = items(new Request("GET", "/reminders").as(alice).send());
@@ -1114,6 +1169,24 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 	}
 
 	/**
+	 * Saves and commits a security user with the user's id and name and a cockpit role, so that the servlet can
+	 * establish them from their principal.
+	 */
+	private static void persist(UserImpl user) {
+		UserExtension result = new DataBuilder().fixture(FixtureType.crud).build(AdminDocument.USER);
+		result.setBizId(user.getId());
+		result.setUserName(user.getName());
+		result.setInactive(Boolean.FALSE);
+		result.setDataGroup(null);
+		result.getGroups().clear();
+		result.getRoles().clear();
+		UserRole role = UserRole.newInstance();
+		role.setRoleName(COCKPIT_ROLE);
+		result.addRolesElement(role);
+		commit(result);
+	}
+
+	/**
 	 * Re-establishes the thread's persistence as the super user, after a request committed and removed it.
 	 */
 	private void reopen() {
@@ -1232,6 +1305,9 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 		private boolean principal;
 		/** Whether the principal has no name. */
 		private boolean principalWithoutName;
+		/** Whether the session holds otherUser rather than the request's user. */
+		private boolean otherSessionUser;
+		private User otherUser;
 		private boolean registered = true;
 		private boolean hasSession = true;
 		private long contentLength = -1L;
@@ -1259,6 +1335,13 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 			user = sessionUser;
 			principal = true;
 			principalWithoutName = true;
+			return this;
+		}
+
+		/** Puts this user in the session, or none, whatever the principal is. */
+		private Request sessionUser(User inSession) {
+			otherSessionUser = true;
+			otherUser = inSession;
 			return this;
 		}
 
@@ -1329,14 +1412,17 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 			HttpSession session = mock(HttpSession.class);
 			when(session.getId()).thenReturn("cockpit-session-" + UUID.randomUUID());
 			Map<String, Object> attributes = new HashMap<>();
-			attributes.put(WebContext.USER_SESSION_ATTRIBUTE_NAME, user);
+			User inSession = otherSessionUser ? otherUser : user;
+			if (inSession != null) {
+				attributes.put(WebContext.USER_SESSION_ATTRIBUTE_NAME, inSession);
+			}
 			when(session.getAttribute(org.mockito.ArgumentMatchers.anyString())).thenAnswer(invocation -> attributes.get(invocation.getArgument(0)));
 			doAnswer(invocation -> attributes.put(invocation.getArgument(0), invocation.getArgument(1)))
 					.when(session).setAttribute(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any());
 			// the panel has the token from an earlier response
 			String sessionToken = hasSession ? StateUtil.getSessionToken(session) : null;
-			if (registered && (user != null)) {
-				StateUtil.addSession(user.getId(), session);
+			if (registered && (inSession != null)) {
+				StateUtil.addSession(inSession.getId(), session);
 			}
 
 			HttpServletRequest request = mock(HttpServletRequest.class);
@@ -1344,6 +1430,8 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 			when(request.getPathInfo()).thenReturn(path);
 			when(request.getSession()).thenReturn(hasSession ? session : null);
 			when(request.getSession(false)).thenReturn(hasSession ? session : null);
+			// a request with none gets one when the servlet establishes the user from the principal
+			when(request.getSession(true)).thenReturn(session);
 			when(Long.valueOf(request.getContentLengthLong())).thenReturn(Long.valueOf(contentLength));
 			when(request.getLocale()).thenReturn(java.util.Locale.ENGLISH);
 			String principalName = (principal && (user != null)) ? user.getCustomerName() + '/' + user.getName() : null;

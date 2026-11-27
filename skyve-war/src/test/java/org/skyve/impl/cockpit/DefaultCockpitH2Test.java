@@ -364,10 +364,12 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 		UserImpl alice = cockpitUser("alice", null);
 		List<Receiver> receivers = new ArrayList<>();
 		List<Reminder> unseen = new ArrayList<>();
-		long minutes = 10L;
-		for (UserImpl owner : List.of(lostRole, publicOwner, inactive, gone)) {
+		List<UserImpl> owners = List.of(lostRole, publicOwner, inactive, gone);
+		for (int i = 0; i < owners.size(); i++) {
+			UserImpl owner = owners.get(i);
 			receivers.add(receiver(owner));
-			unseen.add(commit(reminder(owner, "Unseen", minutesAgo(minutes--), null)));
+			// due before alice's, earliest first
+			unseen.add(commit(reminder(owner, "Unseen", minutesAgo(10L - i), null)));
 		}
 		Receiver alicesReceiver = receiver(alice);
 		Reminder seen = commit(reminder(alice, "Seen", minutesAgo(1), null));
@@ -378,7 +380,7 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 		for (Reminder reminder : unseen) {
 			assertNotNull(reminder(p, reminder).getFiredTime(), "marked fired, so it is not tried again");
 		}
-		for (UserImpl owner : List.of(lostRole, publicOwner, inactive, gone)) {
+		for (UserImpl owner : owners) {
 			assertEquals(0L, count(p, NOTIFICATIONS, owner));
 		}
 		for (Receiver receiver : receivers) {
@@ -407,6 +409,30 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 		Persistence p = reopen();
 		assertNotNull(reminder(p, bizhubReminder).getFiredTime());
 		assertNull(reminder(p, demoReminder).getFiredTime(), "demo was not among the customers given at startup");
+	}
+
+	/**
+	 * A job detail without the customers in its data (kept by a persistent job store from an older build, or scheduled
+	 * by hand) works them out from the metadata, as before, rather than fail every minute.
+	 */
+	@Test
+	void aJobWithoutTheCustomersInItsDataWorksThemOutAsBefore() {
+		User owner = cockpitUser("alice", null);
+		Reminder first = commit(reminder(owner, "With no job data", minutesAgo(2), null));
+		JobExecutionContext context = mock(JobExecutionContext.class);
+		when(context.getMergedJobDataMap()).thenReturn(new JobDataMap());
+
+		new CockpitJob().execute(context);
+
+		Persistence p = reopen();
+		assertNotNull(reminder(p, first).getFiredTime());
+		Reminder second = commit(reminder(owner, "With no context", minutesAgo(1), null));
+
+		new CockpitJob().execute(null);
+
+		p = reopen();
+		assertNotNull(reminder(p, second).getFiredTime());
+		assertEquals(2L, count(p, NOTIFICATIONS, owner));
 	}
 
 	/**
@@ -535,6 +561,7 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 		Notification readLongAgo = commit(notification(owner, "read long ago", daysAgo(400), daysAgo(399)));
 		cockpitRoles.remove(COCKPIT_ROLE);
 
+		// worked out as at startup, the customers with cockpit roles no longer include this one, so it is not run
 		runJob();
 
 		Persistence p = reopen();
@@ -781,7 +808,7 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 		p.evictAllCached();
 		p.begin();
 
-		assertNull(DefaultCockpit.fireReminder(moved.getBizId()));
+		assertNull(DefaultCockpit.fireReminder(moved.getBizId(), new java.util.HashMap<>()));
 		assertEquals(0, DefaultCockpit.markFiredWithoutNotification(moved.getBizId()));
 		p.commit(false);
 		p.evictAllCached();
@@ -971,20 +998,21 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 	}
 
 	/**
-	 * Plan decision 64: a user's reminders that have not fired, and those that fired in the last 24 hours, count
-	 * towards the cap; one that fired longer ago does not.
+	 * Plan decision 64: a user's unfired reminders and the reminder notifications they got in the last 24 hours count
+	 * towards the cap; a reminder notification a minute older than that does not.
 	 */
 	@Test
-	void aUserCanHaveOnlySoManyRemindersThatHaveNotFiredOrFiredInTheLast24Hours() {
+	void theUnfiredRemindersAndTheReminderNotificationsOfTheLast24HoursCountTowardsTheCap() {
 		User owner = cockpitUser("alice", null);
 		Persistence p = CORE.getPersistence();
 		Timestamp due = minutesAgo(-60);
 		for (int i = 0; i < Cockpit.MAX_UNFIRED_REMINDERS - 1; i++) {
 			p.save(reminder(owner, "Reminder " + i, due, null));
 		}
-		Reminder firedInTheWindow = p.save(reminder(owner, "Fired a minute inside the window", hoursAgo(25), minutesAgo((24 * 60) - 1)));
-		// fired a minute before the window: does not count
-		p.save(reminder(owner, "Fired a minute before the window", hoursAgo(26), minutesAgo((24 * 60) + 1)));
+		Notification inTheWindow = p.save(reminderNotification(owner, "A minute inside the window", minutesAgo((24 * 60) - 1)));
+		p.save(reminderNotification(owner, "A minute before the window", minutesAgo((24 * 60) + 1)));
+		// another kind of notification does not count
+		p.save(notification(owner, "A system notice", minutesAgo(1), null));
 		p.commit(false);
 		p.evictAllCached();
 		p.begin();
@@ -995,17 +1023,40 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 						e.getMessages().get(0).getText());
 		assertEquals(Cockpit.MAX_UNFIRED_REMINDERS - 1, unfired(CORE.getPersistence(), owner));
 
-		// once the reminder in the window has fired longer ago, there is room
-		Reminder firedEarlier = Objects.requireNonNull(reminder(p, firedInTheWindow));
-		firedEarlier.setFiredTime(minutesAgo((24 * 60) + 1));
-		commit(firedEarlier);
+		// once that notification is older than the window, there is room
+		Notification older = Objects.requireNonNull(CORE.getPersistence().retrieve(AppConstants.ADMIN_MODULE_NAME,
+																					AppConstants.NOTIFICATION_DOCUMENT_NAME,
+																					inTheWindow.getBizId()));
+		older.setCreatedTime(minutesAgo((24 * 60) + 1));
+		commit(older);
 		EXT.getCockpit().remind(owner).at(due).text("Now there is room").save();
 		assertEquals(Cockpit.MAX_UNFIRED_REMINDERS, unfired(CORE.getPersistence(), owner));
 	}
 
 	/**
-	 * Updating a reminder does not count it against itself: at the cap, a reminder that fired in the window can still
-	 * be updated (and so re-armed), as can one that has not fired.
+	 * Plan decision 64: deleting a reminder that fired frees no place, as its notification is what counts.
+	 */
+	@Test
+	void deletingAFiredReminderFreesNoPlace() {
+		User owner = cockpitUser("alice", null);
+		Persistence p = CORE.getPersistence();
+		Timestamp due = minutesAgo(-60);
+		for (int i = 0; i < Cockpit.MAX_UNFIRED_REMINDERS - 1; i++) {
+			p.save(reminder(owner, "Reminder " + i, due, null));
+		}
+		Reminder fired = commit(reminder(owner, "Due a minute ago", minutesAgo(1), null));
+		runJob();
+		reopen();
+		assertEquals(1L, count(CORE.getPersistence(), NOTIFICATIONS, owner), "it fired");
+
+		assertTrue(CockpitStaticSingleton.get().deleteReminder(owner, fired.getBizId()));
+		reopen();
+
+		assertThrows(ValidationException.class, EXT.getCockpit().remind(owner).at(due).text("Into the deleted one's place")::save);
+	}
+
+	/**
+	 * Updating a reminder does not count it against itself: at the cap, an unfired reminder can still be moved.
 	 */
 	@Test
 	void anUpdateAtTheCapDoesNotCountTheReminderItself() {
@@ -1016,20 +1067,17 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 		for (int i = 0; i < Cockpit.MAX_UNFIRED_REMINDERS - 1; i++) {
 			unfired = p.save(reminder(owner, "Reminder " + i, due, null));
 		}
-		Reminder firedInTheWindow = p.save(reminder(owner, "Fired an hour ago", hoursAgo(2), hoursAgo(1)));
+		p.save(reminderNotification(owner, "Fired an hour ago", minutesAgo(60)));
 		p.commit(false);
 		p.evictAllCached();
 		p.begin();
 
-		Reminder rearmed = Objects.requireNonNull(CockpitStaticSingleton.get().getReminder(owner, firedInTheWindow.getBizId()));
-		rearmed.setFiredTime(null);
-		rearmed.setDueTime(minutesAgo(-30));
-		CockpitStaticSingleton.get().saveReminder(owner, rearmed);
 		Reminder moved = Objects.requireNonNull(CockpitStaticSingleton.get().getReminder(owner, Objects.requireNonNull(unfired).getBizId()));
 		moved.setDueTime(minutesAgo(-90));
 		CockpitStaticSingleton.get().saveReminder(owner, moved);
 
-		assertEquals(Cockpit.MAX_UNFIRED_REMINDERS, unfired(CORE.getPersistence(), owner));
+		assertEquals(Cockpit.MAX_UNFIRED_REMINDERS - 1, unfired(CORE.getPersistence(), owner));
+		assertThrows(ValidationException.class, EXT.getCockpit().remind(owner).at(due).text("One too many")::save);
 	}
 
 	/**
@@ -1168,10 +1216,6 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 		return new Timestamp(System.currentTimeMillis() - TimeUnit.MINUTES.toMillis(minutes));
 	}
 
-	private static Timestamp hoursAgo(long hours) {
-		return new Timestamp(System.currentTimeMillis() - TimeUnit.HOURS.toMillis(hours));
-	}
-
 	private static Timestamp daysAgo(long days) {
 		return new Timestamp(System.currentTimeMillis() - TimeUnit.DAYS.toMillis(days));
 	}
@@ -1183,6 +1227,15 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 		result.setTitle(title);
 		result.setCreatedTime(created);
 		result.setReadTime(read);
+		return result;
+	}
+
+	/**
+	 * A reminder notification for a user, created at the time given, as the job makes when a reminder fires.
+	 */
+	private static Notification reminderNotification(User recipient, String title, Timestamp created) {
+		Notification result = notification(recipient, title, created, null);
+		result.setKind(Kind.reminder);
 		return result;
 	}
 
@@ -1226,6 +1279,10 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 		return user(name, dataGroupId, true);
 	}
 
+	/**
+	 * A user, saved as a security user too (see {@link #persist(UserImpl, String)}), so their name must be a valid user
+	 * name: at least 4 characters (hence "bobby"), and unique in the test.
+	 */
 	private UserImpl user(String name, String dataGroupId, boolean cockpitRole) {
 		UserImpl result = new UserImpl();
 		result.setCustomerName(CUSTOMER);

@@ -23,9 +23,10 @@ import jakarta.annotation.Nullable;
  *
  * <p>Text longer than a field holds is shortened to fit, ending in an ellipsis, rather than refused, to the lengths
  * the {@code admin.Notification} and {@code admin.Reminder} documents declare (a title 200 characters, a text 500).
- * A user has at most {@value #MAX_UNFIRED_REMINDERS} reminders that have not fired or fired in the last 24 hours, so
- * at most about that many reminder notifications a day; saving another is refused, as is a reminder that is not due
- * in the future (plan decision 64).
+ * A user's unfired reminders and the reminder notifications they got in the last 24 hours may come to at most
+ * {@value #MAX_UNFIRED_REMINDERS}, so a user gets at most about that many reminder notifications a day; saving another
+ * reminder is refused, as is one that is not due in the future (plan decision 64): something due now is a
+ * notification.
  *
  * <p>Reminders are fired by Skyve's cockpit job, which runs every minute only on an instance whose job scheduler runs
  * ({@code jobScheduler} is true) and only for customers with cockpit roles.
@@ -40,8 +41,8 @@ public interface Cockpit {
 	public static final String ACTIVITY = "activity";
 
 	/**
-	 * The most reminders that one user can have that have not fired or fired in the last 24 hours; saving another
-	 * throws a {@link ValidationException}.
+	 * The most that one user's unfired reminders and the reminder notifications they got in the last 24 hours can come
+	 * to; saving another reminder throws a {@link ValidationException}.
 	 */
 	public static final int MAX_UNFIRED_REMINDERS = 200;
 
@@ -135,8 +136,9 @@ public interface Cockpit {
 	 */
 	public static interface ReminderBuilder {
 		/**
-		 * Sets when the reminder is due, which is required and must be in the future when it is saved. It fires within
-		 * a minute of then, on an instance whose job scheduler runs.
+		 * Sets when the reminder is due, which is required and must be in the future when it is saved: for something
+		 * due now, send a notification ({@link Cockpit#notify(User)}). It fires within a minute of then, on an instance
+		 * whose job scheduler runs.
 		 *
 		 * @param due	The due time; copied.
 		 * @return	This builder.
@@ -174,9 +176,10 @@ public interface Cockpit {
 		 * customer's public user on a connection of its own; so do not call it in a long loop.
 		 *
 		 * @throws IllegalStateException	when the calling thread's persistence has no user.
-		 * @throws ValidationException	when the reminder has no due time or text, is not due in the future, or the
-		 * 									owner has {@value Cockpit#MAX_UNFIRED_REMINDERS} reminders that have not fired
-		 * 									or fired in the last 24 hours.
+		 * @throws ValidationException	when the reminder has no due time or text, is not due in the future (send a
+		 * 									notification for something due now), or the owner's unfired reminders and the
+		 * 									reminder notifications they got in the last 24 hours come to
+		 * 									{@value Cockpit#MAX_UNFIRED_REMINDERS} already.
 		 * @throws RuntimeException	when the save fails; saves flush, so a database error surfaces here, and nothing
 		 * 							is pushed. The push is sent after the commit returns.
 		 */

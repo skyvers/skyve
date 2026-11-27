@@ -228,36 +228,41 @@ describe('reminders', () => {
         expect((await post('reminders', { due: at(HOUR), text: 'x'.repeat(500) })).json.text).toBe('x'.repeat(500));
     });
 
-    it('updates, replacing about and re-arming a fired one, but refuses a due in the past on create, update and re-arm', async () => {
+    it('updates an unfired one, replacing about; a fired one is 404 like an unknown one; a past due is refused', async () => {
         const inTheFuture = 'A reminder must be due in the future.';
         const unfired = standIn.server.reminders.find((r) => !r.fired);
         const fired = standIn.server.reminders.find((r) => r.fired);
         expectError(await post('reminders', { id: unfired.id, due: at(-HOUR), text: 'Moved back' }), 400, inTheFuture);
-        expectError(await post('reminders', { id: fired.id, due: at(-HOUR), text: 'Again now' }), 400, inTheFuture);
+        // decision 64: a fired reminder has left the list and cannot be updated (or re-armed)
+        expectError(await post('reminders', { id: fired.id, due: at(HOUR), text: 'Again' }), 404, 'That reminder no longer exists.');
         expect(fired.fired).not.toBeNull();
-        const inFuture = await post('reminders', { id: fired.id, due: at(HOUR), text: 'Again', about: null });
-        expect(inFuture.json).toMatchObject({ id: fired.id, text: 'Again', about: null, fired: null });
-        expect((await get('reminders')).json.items.map((r) => r.id)).toContain(fired.id);
-        expect((await get('reminders')).json.items).toHaveLength(3);
+        const updated = await post('reminders', { id: unfired.id, due: at(HOUR), text: 'Again', about: null });
+        expect(updated.json).toMatchObject({ id: unfired.id, text: 'Again', about: null, fired: null });
+        expect((await get('reminders')).json.items).toHaveLength(2);
     });
 
-    it('lets a user have 200 reminders unfired or fired in the last 24 hours and no more, an update of one excepted', async () => {
+    it('lets the unfired reminders plus the reminder notifications of the last 24 hours come to 200 and no more', async () => {
         const tooMany = 'You have 200 reminders, counting those that fired in the last 24 hours. Delete one, or wait, before adding another.';
         const first = standIn.server.reminders.find((r) => !r.fired);
-        // the seeded fired reminder fired two hours ago, inside the window, so it counts
         const fired = standIn.server.reminders.find((r) => r.fired);
-        const counted = () => standIn.server.reminders.filter((r) => !r.fired || (Date.parse(r.fired) >= Date.now() - (24 * HOUR))).length;
+        // the seed's reminder notification was created two hours ago, inside the window, so it counts
+        const since = () => Date.now() - (24 * HOUR);
+        const counted = () => standIn.server.reminders.filter((r) => !r.fired).length +
+            standIn.server.notifications.filter((n) => (n.kind === 'reminder') && (Date.parse(n.created) >= since())).length;
+        expect(counted()).toBe(3);
         while (counted() < 200) {
             standIn.server.reminders.push({ id: `rx${standIn.server.reminders.length}`, due: at(HOUR), text: 'Filler', about: null, fired: null });
         }
         expectError(await post('reminders', { due: at(HOUR), text: '201st' }), 400, tooMany);
         const reminderNotification = standIn.server.notifications.find((n) => n.kind === 'reminder');
         expectError(await post(`notifications/${reminderNotification.id}/remind`, { due: at(HOUR) }), 400, tooMany);
-        // an update does not count the reminder itself, fired in the window or not
+        // an update does not count the reminder itself
         expect((await post('reminders', { id: first.id, due: at(HOUR), text: 'Updated' })).status).toBe(200);
-        expect((await post('reminders', { id: fired.id, due: at(HOUR), text: 'Re-armed' })).status).toBe(200);
-        // a reminder that fired a minute more than 24 hours ago no longer counts: there is room for one more
-        standIn.server.reminders.find((r) => r.id.startsWith('rx')).fired = new Date(Date.now() - (24 * HOUR) - 60000).toISOString();
+        // deleting the fired reminder frees no place: its notification still counts
+        expect((await post(`reminders/${fired.id}/delete`, {})).status).toBe(200);
+        expectError(await post('reminders', { due: at(HOUR), text: 'Still full' }), 400, tooMany);
+        // a reminder notification a minute older than 24 hours no longer counts: there is room for one more
+        reminderNotification.created = new Date(Date.now() - (24 * HOUR) - 60000).toISOString();
         expect((await post('reminders', { due: at(HOUR), text: 'Room again' })).status).toBe(200);
         expectError(await post('reminders', { due: at(HOUR), text: 'Full again' }), 400, tooMany);
     });

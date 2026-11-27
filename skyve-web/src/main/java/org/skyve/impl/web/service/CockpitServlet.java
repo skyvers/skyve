@@ -493,14 +493,15 @@ public class CockpitServlet extends HttpServlet {
 
 	/**
 	 * Answers {@code POST reminders}: creates a reminder, or updates the user's reminder with the {@code id} given,
-	 * from {@code {"id"?, "due", "text", "about": {"module", "document", "bizId", "bizKey"} | null}}. An update
-	 * re-arms a reminder that has fired meanwhile, so that it fires again at its new time.
+	 * from {@code {"id"?, "due", "text", "about": {"module", "document", "bizId", "bizKey"} | null}}. A reminder that
+	 * has fired has left the list and cannot be updated, so it answers 404 as an unknown one does; "Remind me again"
+	 * makes a new reminder from its notification (plan decision 64).
 	 *
 	 * @param body	The request's body.
 	 * @param cockpit	The cockpit service.
 	 * @param user	The signed-in user.
 	 * @return	The saved reminder, or 400 when the body is not valid or the user has too many reminders, or 404 when the
-	 * 			user has no such reminder.
+	 * 			user has no such reminder or it has fired.
 	 */
 	private static @Nonnull Answer saveReminder(@Nonnull String body, @Nonnull InternalCockpit cockpit, @Nonnull User user) {
 		Map<String, Object> json = parse(body);
@@ -522,7 +523,7 @@ public class CockpitServlet extends HttpServlet {
 
 		// everything is checked before the reminder changes, as a retrieved reminder is saved by the commit
 		Reminder reminder = (id instanceof String string) ? cockpit.getReminder(user, string) : cockpit.newReminder(user);
-		if (reminder == null) {
+		if ((reminder == null) || (reminder.getFiredTime() != null)) {
 			return Answer.error(HttpServletResponse.SC_NOT_FOUND, Util.nullSafeI18n(NO_SUCH_REMINDER));
 		}
 		reminder.setDueTime(due);
@@ -539,7 +540,6 @@ public class CockpitServlet extends HttpServlet {
 			reminder.setAboutBizId(about.bizId());
 			reminder.setAboutBizKey(about.bizKey());
 		}
-		reminder.setFiredTime(null);
 		return Answer.changed(reminder(cockpit.saveReminder(user, reminder)));
 	}
 

@@ -1,6 +1,7 @@
 package org.skyve.impl.cockpit;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
@@ -16,12 +17,12 @@ import org.skyve.domain.app.admin.Notification;
 import org.skyve.domain.app.admin.Notification.Kind;
 import org.skyve.domain.app.admin.Reminder;
 import org.skyve.domain.messages.Message;
-import org.skyve.domain.messages.SecurityException;
 import org.skyve.domain.messages.ValidationException;
 import org.skyve.domain.types.Timestamp;
 import org.skyve.impl.metadata.model.document.field.LengthField;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.user.SuperUser;
+import org.skyve.impl.metadata.user.UserImpl;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.persistence.hibernate.AbstractHibernatePersistence;
 import org.skyve.impl.util.UtilImpl;
@@ -81,11 +82,13 @@ public class DefaultCockpit implements InternalCockpit {
 	private static final String CUSTOMER = "customer";
 	private static final String BIZ_ID = "bizId";
 	private static final String NOW = "now";
+	private static final String KIND = "kind";
 	private static final String BEFORE = "before";
 	private static final String BEFORE_ID = "beforeId";
 	private static final String CUTOFF = "cutoff";
 
 	private static final String SELECT = "select bean from ";
+	private static final String SELECT_COUNT = "select count(bean) from ";
 	private static final String DELETE = "delete from ";
 	private static final String WHERE_CUSTOMER = " where bean.bizCustomer = :" + CUSTOMER;
 	private static final String NOTIFICATIONS = "{" + AppConstants.ADMIN_MODULE_NAME + '.' + AppConstants.NOTIFICATION_DOCUMENT_NAME + "} as bean";
@@ -94,7 +97,7 @@ public class DefaultCockpit implements InternalCockpit {
 	private static final String OWNER_IS_USER = " where bean.ownerUserId = :" + USER_ID + " and bean.bizCustomer = :" + CUSTOMER;
 	private static final String AND_ID = " and bean.bizId = :" + BIZ_ID;
 
-	private static final String COUNT_UNREAD = "select count(bean) from " + NOTIFICATIONS + RECIPIENT_IS_USER + " and bean.readTime is null";
+	private static final String COUNT_UNREAD = SELECT_COUNT + NOTIFICATIONS + RECIPIENT_IS_USER + " and bean.readTime is null";
 	private static final String SELECT_NOTIFICATIONS = SELECT + NOTIFICATIONS + RECIPIENT_IS_USER;
 	// after the last one shown in the order NEWEST_FIRST gives
 	private static final String AND_AFTER_IN_NEWEST_FIRST = " and (bean.createdTime < :" + BEFORE +
@@ -103,10 +106,12 @@ public class DefaultCockpit implements InternalCockpit {
 	private static final String MARK_ALL_READ = "update " + NOTIFICATIONS + " set bean.readTime = :" + NOW + RECIPIENT_IS_USER + " and bean.readTime is null";
 	private static final String SELECT_REMINDERS = SELECT + REMINDERS + OWNER_IS_USER;
 	private static final String UNFIRED_DUE_FIRST = " and bean.firedTime is null order by bean.dueTime, bean.bizId";
-	// a user's other reminders that count towards the cap: not fired, or fired since the window began
-	private static final String COUNT_OTHERS_IN_CAP = "select count(bean) from " + REMINDERS + OWNER_IS_USER +
-															" and (bean.firedTime is null or bean.firedTime >= :" + CUTOFF + ")" +
-															" and bean.bizId <> :" + BIZ_ID;
+	// what counts towards the cap (plan decision 64): a user's other unfired reminders, and the reminder
+	// notifications they got since the window began, which they cannot delete or re-arm
+	private static final String COUNT_OTHER_UNFIRED = SELECT_COUNT + REMINDERS + OWNER_IS_USER +
+															" and bean.firedTime is null and bean.bizId <> :" + BIZ_ID;
+	private static final String COUNT_RECENT_REMINDER_NOTIFICATIONS = SELECT_COUNT + NOTIFICATIONS + RECIPIENT_IS_USER +
+																			" and bean.kind = :" + KIND + " and bean.createdTime >= :" + CUTOFF;
 	private static final String SELECT_DUE_REMINDER_IDS = "select bean.bizId from " + REMINDERS + WHERE_CUSTOMER +
 															" and bean.firedTime is null and bean.dueTime <= :" + NOW +
 															" order by bean.dueTime, bean.bizId";
@@ -310,15 +315,18 @@ public class DefaultCockpit implements InternalCockpit {
 	 * lost their cockpit role, are the customer's public user, or are gone or inactive), it is marked fired without a
 	 * notification, as a reminder that fails is, since nobody could see one (plan decision 67).
 	 *
-	 * <p>Cost: the owner is loaded with their roles, a query on a connection of the repository's own.
+	 * <p>Cost: whether the owner can still use the cockpit is decided once per owner per run and kept in
+	 * {@code owners}: the first of an owner's reminders costs a query for their user name, one for their roles (on a
+	 * connection of the repository's own) and, for one who can, the public-user query; the rest cost nothing more.
 	 *
 	 * @param reminderId	The reminder's bizId, from {@link #getDueReminderIds(int)}.
+	 * @param owners	The run's answers so far, by owner id: whether the owner can still be given a notification.
 	 * @return	The fired reminder, or {@code null} when it is no longer unfired and due, or was marked fired without a
 	 * 			notification because its owner can no longer use the cockpit.
 	 * @throws org.skyve.domain.messages.OptimisticLockException	when the user saved the reminder while it was being
 	 * 			fired, so that the user's version stands.
 	 */
-	static @Nullable Reminder fireReminder(@Nonnull String reminderId) {
+	static @Nullable Reminder fireReminder(@Nonnull String reminderId, @Nonnull Map<String, Boolean> owners) {
 		return elevated(p -> {
 			Reminder reminder = p.newBizQL(SELECT_DUE_REMINDER)
 									.putParameter(CUSTOMER, p.getUser().getCustomerName())
@@ -329,8 +337,13 @@ public class DefaultCockpit implements InternalCockpit {
 				return null;
 			}
 			Timestamp now = new Timestamp();
-			User owner = owner(p, reminder);
-			if ((owner == null) || (! canBeGivenAnything(owner))) {
+			String ownerId = reminder.getOwnerUserId();
+			Boolean ownerCan = owners.get(ownerId);
+			if (ownerCan == null) {
+				ownerCan = Boolean.valueOf(canOwnerBeGivenAnything(p, reminder));
+				owners.put(ownerId, ownerCan);
+			}
+			if (! ownerCan.booleanValue()) {
 				LOGGER.info("The cockpit job marked reminder {} fired without a notification, as its owner {} can no longer use the cockpit",
 								reminderId, reminder.getOwnerUserId());
 				reminder.setFiredTime(now);
@@ -361,27 +374,24 @@ public class DefaultCockpit implements InternalCockpit {
 	}
 
 	/**
-	 * Loads a reminder's owner, with their roles.
+	 * Tells whether a reminder's owner can still be given a notification ({@link #canBeGivenAnything(User)}), from
+	 * their user and roles as they are now, not as a session holds them.
 	 *
 	 * @param p	The persistence, with elevated scopes.
 	 * @param reminder	The reminder.
-	 * @return	The owner, or {@code null} when they are no longer a user of the reminder's customer, or are inactive.
+	 * @return	{@code false} when the owner is no longer a user of the reminder's customer, is inactive or has no roles,
+	 * 			cannot use the cockpit, or is the public user.
 	 */
-	private static @Nullable User owner(@Nonnull Persistence p, @Nonnull Reminder reminder) {
+	private static boolean canOwnerBeGivenAnything(@Nonnull Persistence p, @Nonnull Reminder reminder) {
 		String userName = p.newBizQL(SELECT_USER_NAME)
 							.putParameter(BIZ_ID, reminder.getOwnerUserId())
 							.putParameter(CUSTOMER, reminder.getBizCustomer())
 							.scalarResult(String.class);
 		if (userName == null) {
-			return null;
+			return false;
 		}
-		try {
-			return ProvidedRepositoryFactory.getNullSafe().retrieveUser(reminder.getBizCustomer() + '/' + userName);
-		}
-		catch (@SuppressWarnings("unused") SecurityException e) {
-			// the repository refuses an inactive user
-			return null;
-		}
+		UserImpl owner = ProvidedRepositoryFactory.setCustomerAndUserFromPrincipal(reminder.getBizCustomer() + '/' + userName);
+		return (owner != null) && ProvidedRepositoryFactory.getNullSafe().populatePermissions(owner) && canBeGivenAnything(owner);
 	}
 
 	/**
@@ -526,10 +536,12 @@ public class DefaultCockpit implements InternalCockpit {
 
 	/**
 	 * Shortens a reminder's text fields to the lengths its document declares and saves it. A reminder that has not
-	 * fired (one being created, or updated and so re-armed) is refused unless it is due in the future, and when its
-	 * owner has {@link Cockpit#MAX_UNFIRED_REMINDERS} others that have not fired or fired in the last
-	 * {@value #CAP_WINDOW_HOURS} hours (plan decision 64), so a user gets at most about that many reminder
-	 * notifications a day.
+	 * fired (one being created or updated) is refused unless it is due in the future, and when its owner's other
+	 * unfired reminders and the reminder notifications they got in the last {@value #CAP_WINDOW_HOURS} hours come to
+	 * {@link Cockpit#MAX_UNFIRED_REMINDERS} (plan decision 64), so a user gets at most about that many reminder
+	 * notifications a day. The notifications are counted, not fired reminders, so deleting a fired reminder frees no
+	 * place; and a notification created in the window outlives it, as users cannot delete one and neither purge reaches
+	 * it (both retentions are at least a day).
 	 *
 	 * @param p	The persistence.
 	 * @param reminder	The reminder.
@@ -543,13 +555,19 @@ public class DefaultCockpit implements InternalCockpit {
 			if ((due != null) && (due.getTime() <= now)) {
 				throw new ValidationException(new Message(Util.nullSafeI18n("cockpit.server.dueInFuture")));
 			}
-			Number others = p.newBizQL(COUNT_OTHERS_IN_CAP)
+			Number unfired = p.newBizQL(COUNT_OTHER_UNFIRED)
 								.putParameter(USER_ID, reminder.getOwnerUserId())
 								.putParameter(CUSTOMER, reminder.getBizCustomer())
-								.putParameter(CUTOFF, new Timestamp(now - TimeUnit.HOURS.toMillis(CAP_WINDOW_HOURS)))
 								.putParameter(BIZ_ID, reminder.getBizId())
 								.scalarResult(Number.class);
-			if ((others != null) && (others.longValue() >= MAX_UNFIRED_REMINDERS)) {
+			Number fired = p.newBizQL(COUNT_RECENT_REMINDER_NOTIFICATIONS)
+								.putParameter(USER_ID, reminder.getOwnerUserId())
+								.putParameter(CUSTOMER, reminder.getBizCustomer())
+								.putParameter(KIND, Kind.reminder)
+								.putParameter(CUTOFF, new Timestamp(now - TimeUnit.HOURS.toMillis(CAP_WINDOW_HOURS)))
+								.scalarResult(Number.class);
+			long counted = ((unfired == null) ? 0L : unfired.longValue()) + ((fired == null) ? 0L : fired.longValue());
+			if (counted >= MAX_UNFIRED_REMINDERS) {
 				throw new ValidationException(new Message(Util.nullSafeI18n("cockpit.server.tooManyReminders",
 																			String.valueOf(MAX_UNFIRED_REMINDERS))));
 			}
