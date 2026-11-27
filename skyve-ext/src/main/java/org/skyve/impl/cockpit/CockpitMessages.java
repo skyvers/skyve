@@ -315,7 +315,8 @@ public interface CockpitMessages {
 	/**
 	 * Answers {@code POST /cockpit/threads/{id}/members}: the owner of a channel adds and removes members. A person
 	 * added must be an eligible recipient in the owner's data group (when the owner has one), and gets a membership
-	 * with their last read time now and their counter 0, and reads the channel's earlier messages. A person removed
+	 * with their last read time a second before now (times have whole seconds, so a message of this second is unread
+	 * for them) and their counter 0, and reads the channel's earlier messages. A person removed
 	 * loses access at once, and their notifications that link to the channel are deleted. Adding a member or removing
 	 * a person who is not one changes nothing.
 	 *

@@ -739,6 +739,64 @@ class CockpitMessagesH2Test extends AbstractH2TestTruncate {
 		assertEquals(1, unreadCount(threadId, bob));
 	}
 
+	/**
+	 * A member made with a thread, or added by its owner, has read up to a second before they were made, so a message
+	 * posted in that same second is unread for them: counted, after their "new messages" line, and uncounted when it is
+	 * deleted.
+	 */
+	@Test
+	void aMessageInTheSecondAMemberWasMadeIsUnreadForThem() {
+		String directId = direct(alice, bob);
+		String channelId = channel(alice, "Team", carol);
+		User dave = person("david");
+		as(alice, m -> m.changeMembers(alice, channelId, List.of(dave.getId()), List.of()));
+		String inDirect = post(alice, directId, "Same second");
+		String inChannel = post(alice, channelId, "Same second");
+		// each message in the very second its reader became a member
+		sql("update ADM_Message set createdTime = (select t.createdTime from ADM_MessageThread t where t.bizId = threadId) where bizId = '" + inDirect + "'");
+		sql("update ADM_Message set createdTime = dateadd(second, 1, (select m.lastReadTime from ADM_MessageThreadMember m where m.threadId = '" + channelId +
+				"' and m.userId = '" + dave.getId() + "')) where bizId = '" + inChannel + "'");
+
+		assertAll(() -> assertBefore(bob, directId, inDirect),
+					() -> assertBefore(carol, channelId, inChannel),
+					() -> assertBefore(dave, channelId, inChannel),
+					() -> assertEquals(1, unreadCount(directId, bob)),
+					() -> assertEquals(Map.of(), answer(as(alice, m -> m.delete(alice, inDirect)))),
+					() -> assertEquals(0, unreadCount(directId, bob), "a delete uncounts what was counted"));
+	}
+
+	/**
+	 * A message of the second before a member was added was never counted for them, so deleting it leaves their
+	 * counter as it is.
+	 */
+	@Test
+	void aMessageFromBeforeAMemberWasAddedIsNeverUncountedForThem() {
+		String channelId = channel(alice, "Team");
+		String earlier = post(alice, channelId, "Before Carol");
+		as(alice, m -> m.changeMembers(alice, channelId, List.of(carol.getId()), List.of()));
+		sql("update ADM_Message set createdTime = (select m.lastReadTime from ADM_MessageThreadMember m where m.threadId = '" + channelId +
+				"' and m.userId = '" + carol.getId() + "') where bizId = '" + earlier + "'");
+		post(alice, channelId, "For Carol");
+
+		assertEquals(Map.of(), answer(as(alice, m -> m.delete(alice, earlier))));
+
+		assertEquals(1, unreadCount(channelId, carol), "only the message after she was added was counted");
+	}
+
+	/** Asserts that a message is after a member's "new messages" line: created after their read time. */
+	private void assertBefore(User member, String threadId, String messageId) {
+		Map<String, Object> page = answer(as(member, m -> m.messages(member, threadId, null, null, 30)));
+		Object created = null;
+		for (Object item : (List<?>) page.get("items")) {
+			if (messageId.equals(((Map<?, ?>) item).get("id"))) {
+				created = ((Map<?, ?>) item).get("created");
+			}
+		}
+		assertNotNull(created, messageId);
+		assertTrue(java.time.Instant.parse((String) page.get("readUpTo")).isBefore(java.time.Instant.parse((String) created)),
+					member.getName() + " read up to " + page.get("readUpTo") + ", the message is at " + created);
+	}
+
 	@Test
 	void aChannelIsNotHandedToAMemberWhoCanNoLongerBeChosen() {
 		String threadId = channel(alice, "Team", bob);

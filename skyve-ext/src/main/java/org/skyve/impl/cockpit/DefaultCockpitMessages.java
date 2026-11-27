@@ -207,11 +207,12 @@ class DefaultCockpitMessages implements CockpitMessages {
 													WHERE_CUSTOMER + AND_THREAD + AND_USER;
 	private static final String COUNT_UNREAD_FOR_OTHERS = UPDATE_MEMBERS + "unreadCount = bean.unreadCount + 1" + WHERE_CUSTOMER +
 															AND_THREAD + AND_NOT_USER + AUTHOR;
-	// a message that is gone was unread for the members who had not read past it, and counted in their counters; times
-	// have whole seconds, so a read in the message's own second may not have seen it, and the counter never goes below 0
+	// a message that is gone was unread, and counted, for the members who had not read up to it: one created after
+	// their last read time, the one rule of unread (members start a second before they were made, so a message of
+	// that second is unread for them); the counter never goes below 0
 	private static final String UNCOUNT_UNREAD = UPDATE_MEMBERS + "unreadCount = bean.unreadCount - 1" + WHERE_CUSTOMER + AND_THREAD +
 													AND_NOT_USER + AUTHOR + " and bean.unreadCount > 0" +
-													" and (bean.lastReadTime is null or bean.lastReadTime <= :" + CREATED + ')';
+													" and (bean.lastReadTime is null or bean.lastReadTime < :" + CREATED + ')';
 	private static final String SET_MUTED = UPDATE_MEMBERS + "muted = :" + VALUE + WHERE_CUSTOMER + AND_THREAD + AND_USER;
 	private static final String SET_NOTIFY_ALL = UPDATE_MEMBERS + "notifyAll = :" + VALUE + WHERE_CUSTOMER + AND_THREAD + AND_USER;
 	private static final String DELETE_MEMBER = DELETE + MEMBERS + WHERE_CUSTOMER + AND_THREAD + AND_USER;
@@ -803,11 +804,11 @@ class DefaultCockpitMessages implements CockpitMessages {
 		if (after.size() > MessageLimits.MAX_CHANNEL_MEMBERS) {
 			return refused(409, CHANNEL_FULL, String.valueOf(MessageLimits.MAX_CHANNEL_MEMBERS));
 		}
-		Timestamp now = new Timestamp();
+		Timestamp justBefore = justBefore(new Timestamp());
 		Set<String> current = new HashSet<>(before);
 		for (String userId : new LinkedHashSet<>(add)) {
 			if (! current.contains(userId)) {
-				addMember(p, user, threadId, userId, now);
+				addMember(p, user, threadId, userId, justBefore);
 			}
 		}
 		for (String userId : new LinkedHashSet<>(remove)) {
@@ -984,7 +985,7 @@ class DefaultCockpitMessages implements CockpitMessages {
 				if (access.membership() == null) {
 					addMember(p, author, threadId, author.getId(), created);
 				}
-				Timestamp justBefore = new Timestamp(created.getTime() - 1000L);
+				Timestamp justBefore = justBefore(created);
 				for (String userId : mentioned) {
 					if (! members.containsKey(userId)) {
 						addMember(p, author, threadId, userId, justBefore);
@@ -1263,10 +1264,10 @@ class DefaultCockpitMessages implements CockpitMessages {
 			return CockpitResult.answered(threadJson(p, user, new Access(existing, membership(p, user, existing.getBizId()), null)));
 		}
 		MessageThread thread = newThread(p, user, Kind.direct, t -> t.setDirectKey(directKey));
-		Timestamp now = thread.getCreatedTime();
-		addMember(p, user, thread.getBizId(), userId, now);
-		addMember(p, user, thread.getBizId(), otherId, now);
-		return CockpitResult.answered(threadJson(p, user, new Access(thread, new Membership(0, false, false, now), null)),
+		Timestamp justBefore = justBefore(thread.getCreatedTime());
+		addMember(p, user, thread.getBizId(), userId, justBefore);
+		addMember(p, user, thread.getBizId(), otherId, justBefore);
+		return CockpitResult.answered(threadJson(p, user, new Access(thread, new Membership(0, false, false, justBefore), null)),
 										pushes(threadPush(thread.getBizId(), List.of(userId, otherId))));
 	}
 
@@ -1303,14 +1304,14 @@ class DefaultCockpitMessages implements CockpitMessages {
 			t.setTitle(trimmed);
 			t.setOwnerUserId(user.getId());
 		});
-		Timestamp now = thread.getCreatedTime();
+		Timestamp justBefore = justBefore(thread.getCreatedTime());
 		Set<String> members = new LinkedHashSet<>();
 		members.add(user.getId());
 		members.addAll(others);
 		for (String memberId : members) {
-			addMember(p, user, thread.getBizId(), memberId, now);
+			addMember(p, user, thread.getBizId(), memberId, justBefore);
 		}
-		return CockpitResult.answered(threadJson(p, user, new Access(thread, new Membership(0, false, false, now), null)),
+		return CockpitResult.answered(threadJson(p, user, new Access(thread, new Membership(0, false, false, justBefore), null)),
 										pushes(threadPush(thread.getBizId(), members)));
 	}
 
@@ -1599,7 +1600,7 @@ class DefaultCockpitMessages implements CockpitMessages {
 	 * @param user	The signed-in user, whose customer the membership is in.
 	 * @param threadId	The thread's id.
 	 * @param memberId	The member's user id.
-	 * @param lastReadTime	The time read up to, or {@code null} for none (a person mentioned into a record thread).
+	 * @param lastReadTime	The time read up to: messages created after it are unread for the member.
 	 */
 	private static void addMember(@Nonnull Persistence p,
 									@Nonnull User user,
@@ -1614,6 +1615,17 @@ class DefaultCockpitMessages implements CockpitMessages {
 		member.setMuted(Boolean.FALSE);
 		member.setNotifyAll(Boolean.FALSE);
 		p.evictCached(save(member));
+	}
+
+	/**
+	 * Returns the read time of a member made at a time: a second before it, as times have whole seconds, so that a
+	 * message posted in that same second is after it, and so unread for them.
+	 *
+	 * @param made	When the member is made.
+	 * @return	A second before it.
+	 */
+	private static @Nonnull Timestamp justBefore(@Nonnull Timestamp made) {
+		return new Timestamp(made.getTime() - 1000L);
 	}
 
 	/**
