@@ -294,7 +294,10 @@ scheduled. C3 and C4 are outlined.
     `LocalDataStoreRepository.retrievePublicUserName` keeps each customer's answer (a name, or none) per node for 30
     minutes. Saving a change of public user in Skyve (`ConfigurationBizlet.postSave`) evicts it at once through a new
     `ProvidedRepository.resetPublicUserName(customerName)` (a default no-op, passed on by the delegating repositories);
-    other nodes, a restore or direct SQL see it at expiry. A failed lookup throws and caches nothing, so callers fail
+    other nodes, a restore or direct SQL see it at expiry. `postSave` runs before the commit, so it puts the new name in
+    the cache rather than only evicting (a lookup before the commit would otherwise cache the old one); a save that then
+    rolls back leaves the new name there until expiry, accepted as rare (Mike). The concurrent-session audit at sign-in
+    keeps catching a failed lookup (Mike). A failed lookup throws and caches nothing, so callers fail
     closed instead of taking the public user for an ordinary one.
 66. **Error messages are markup, the same in PrimeFaces, SmartClient and Vue** (Mike, 27 November 2026; a platform
     fix): every renderer applies an error message's markup instead of escaping it, field-bound ones included. Authors
