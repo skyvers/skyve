@@ -115,6 +115,9 @@ Work through this list. Each item links to the detail.
     See [Export for every customer](#export-for-every-customer).
 20. **With `smtp.logBodyExcerpt` on, the start of each message digest is kept in the mail log**,
     which administrators can read. See [The email digest](#the-email-digest).
+21. **H2 index names now include their table**, so an H2 database gets its indexes again under the
+    new names at its next DDL update; the old ones stay until you drop them. See
+    [Messages](#messages).
 
 `skyve:assemble` does items 5 and 6 and most of 11, but it does not merge: it deletes and
 replaces the Skyve files in your project, among them everything under `WEB-INF/pages` (your own
@@ -451,15 +454,16 @@ message at their next page or fetch.
 embedded `admin.CockpitPreferences`, a column of `ADM_SecurityUser`). Generate the domain after
 assembling. No role has privileges on the first four: users reach them only through the panel.
 `admin.Notification` gains `linkMessageId` and `digestedTime`. `skyve:assemble` takes the bundles'
-new keys: `admin.message*`, `admin.cockpitPreferences.*`, `cockpit.messages.*`, `cockpit.digest.*`
-and the servlet's new `cockpit.server.*` texts.
+new keys: `admin.message*`, `admin.cockpitPreferences.*`, `admin.notification.linkMessageId.*`,
+`admin.notification.digestedTime.*`, `admin.user.association.cockpit.*`, `cockpit.messages.*`,
+`cockpit.digest.*` and the servlet's new `cockpit.server.*` texts.
 
-**Known limitation: three indexes are off.** Skyve names an H2 index after its column alone, and
-H2 keeps index names per schema, so a second table indexing a column of the same name clashes
-(`DDL.sync` and a backup's restore then fail). Until that is fixed, `Message.createdTime`,
-`MessageThread.ownerUserId` and `MessageThreadMember.threadId` have no index, on every database, so a
-busy conversation's reads and a post's unread counts cost more than they will once the indexes are
-back.
+**H2 index names.** H2 keeps index names per schema, so Skyve now names an H2 index after its table
+and column (`IDX_ADM_Message_createdTime`), as it does for PostgreSQL and SQL Server; before, it used
+the column alone (`IDX_createdTime`), and a second table indexing a column of the same name lost its
+index. Generate the domain with the `H2` or `H2_NO_INDEXES` dialect and an existing H2 database gets
+every index under its new name at its next DDL update (`ddlSync`). The old `IDX_<column>` indexes stay
+beside the new ones; drop them by hand if you want the space back. Other databases are unchanged.
 
 #### Overriding admin.User
 
@@ -475,16 +479,20 @@ customer of yours that overrides `admin.User` must add it to its override:
 </association>
 ```
 
-Without it the column may not be made for that customer, and turning the digest off fails for its
-users. The cockpit reads and writes the column by SQL, never by saving the user; the write bumps
+Without it the column may not be made for that customer, and that customer gets no email digest at
+all: the digest's query names the association, so each digest run for the customer fails and logs an
+error. Turning the digest off fails for its users, and `GET /cockpit/preferences`, which reads the
+column, answers 500 when the column was not made, so the Messages tab shows an error each time it
+opens. Add the association and generate the domain. The cockpit reads and writes the column by SQL, never by saving the user; the write bumps
 the user's `bizVersion`, so an administrator who has the user open when they change it gets an
 optimistic lock failure on Save rather than writing the old choice back.
 
 #### The email digest
 
-A person who has unread messages that notified them, and is not signed in with the panel's push
-stream open, gets an email digest: the conversations, most recently active first, with how many
-are unread, their newest three messages that notified the person, cut at 300 characters, and a link
+A person who has unread messages that notified them, and has no push stream open on the server that
+sends the digest, gets an email digest: the conversations, most recently active first, each with
+how many of its messages notified the person and are still unread, their newest three such messages,
+cut at 300 characters, and a link
 that opens the conversation after sign-in (`?t=<conversation id>`, or the record's edit view with
 its discussion). Every value a user typed is encoded, so it shows as typed. The email is HTML only,
 in the person's language, and its footer says how to turn it off: the "Email me a digest of unread
@@ -494,16 +502,22 @@ which logs it in `MailLog`.
 It runs from the cockpit's reminder job (every minute, on the server whose `jobScheduler` is on),
 for each customer with cockpit roles, at most every `digestIntervalMinutes`, and tries at most 100
 emails per customer a run; the rest wait for the next run. Nobody is mailed who is online, has read
-the messages in the app, has turned the digest off, has no email address, no longer holds a cockpit
-role, or is the customer's public user. A notification is in one digest only, marked once the
-email is sent; a failed send leaves it for the next run.
+the messages in the app, has turned the digest off, has no email address, is inactive, no longer
+holds a cockpit role, or is the customer's public user. "Online" means a push stream open on the
+server whose job sends the digest: with several servers, a person signed in only to another one is
+mailed. A conversation the person has muted, or can no longer reach (they left it, or can no longer
+read its record), is never in a digest, not even for messages from before the mute; its
+notifications are marked as digested without being mailed, so they are not looked at again. A
+notification is in one digest only, marked once the email is sent; a failed send leaves it for the
+next run.
 
 **Settings**, in the `cockpit` block of `skyve.json` (in Skyve's sample, commented out):
 
 - `digestIntervalMinutes` (default 15, at least 1): the minutes between two runs of a customer's
   digest;
-- `digestDelayMinutes` (default 30, at least 0): how long a notification stays unread before a
-  digest includes it;
+- `digestDelayMinutes` (default 30, at least 15, the minutes a message can be edited): how long a
+  notification stays unread before a digest includes it, so a digest never shows a message that can
+  still be edited or deleted;
 - `digestIncludesText` (default true): `false` leaves the messages' text and authors out, and the
   digest lists only the conversations and their counts.
 
@@ -523,7 +537,8 @@ or set `digestIncludesText` to `false`, where that matters.
 
 - **Message Audit**: search the customer's messages, across data groups and over the database and
   the archive, by author, member, conversation, date range and text, and open any conversation.
-  Deleted messages show their text, marked deleted, with who deleted them and when. A search shows
+  A message shows exactly as it was typed: text that looks like markup shows as text, never as
+  markup. Deleted messages show their text, marked deleted, with who deleted them and when. A search shows
   at most 1,000 messages, with a notice when there may be more. Nothing can be posted, changed or
   deleted from it.
 - **Message Audit Log**: every read an auditor makes, written before any message is returned (a
@@ -533,8 +548,23 @@ or set `digestIncludesText` to `false`, where that matters.
 
 **Administrators.** A `SecurityAdministrator` without `MessageAuditor` gets **Channels**, the
 customer's channels with their owner, members and when each was made, and the **Message Audit
-Log**. They can read no message, by any route. The log's criteria hold what was searched for,
-including the text an auditor searched for, which can quote words of a message.
+Log**, which shows each search's criteria exactly as searched for. Both of these are by design:
+
+- A `SecurityAdministrator` can grant `MessageAuditor`, through a group, as for any role, so
+  whoever manages security decides who audits. Grant it to few people, and review the groups that
+  hold it.
+- Administrators read the audit log, including the text an auditor searched for, which can quote
+  words of a message, so that the people who grant the role can see how it is used.
+
+No admin view shows an administrator a message. Two routes still reach message text outside the
+audit view:
+
+- **The mail log**, with `smtp.logBodyExcerpt` on (see [The email digest](#the-email-digest)).
+- **Backups.** DevOps and `AuditManager` hold `DataMaintenance`, and so can take a backup, which
+  holds every message, with its author and record names: message text, author names and record
+  bizKeys are `personal` data, which a backup redacts only when its data sensitivity asks for it.
+  Choose a data sensitivity that redacts `personal` data where that matters, and keep backups as you
+  keep the database.
 
 #### Archiving messages
 
@@ -566,15 +596,22 @@ the job for a configured document its customer lacks.
 
 #### Archive indexes in a multi-tenant installation
 
-Every archived row is now indexed with its customer, and in a multi-tenant installation (no
-`customer` in `skyve.json`) every archive read is restricted to the reader's customer: the archived
-audit and mail log lists, audit history, archived mail log retrieval and archived messages. Rows
+Every archived row is now indexed with its customer, exactly as the customer is named (case
+included), and in a multi-tenant installation (no `customer` in `skyve.json`) every archive read is
+restricted to the reader's customer: the archived audit and mail log lists, audit history, archived
+mail log retrieval and archived messages; customers whose names differ only by case never read each
+other's rows. Rows
 indexed before the upgrade carry no customer, so they drop out of those lists and reads until the
 index is rebuilt. To rebuild a document's index, stop the server (or make sure the archive job is
 not running), delete `content/archive/<directory>/index` for each document in `archive.documents`,
 and start again: `IndexArchivesJob` finds no index progress and indexes every archive file of that
 document again at its next run. The archive files themselves are unchanged. A single-customer
 installation needs nothing.
+
+**Converters of your own.** A `DocumentConverter` of yours needs no `bizCustomer` field for this:
+the index job adds the customer to every row itself, under a field of its own (`_customer`), and
+every read is restricted on that. Index `bizCustomer` only if your own filters use it; as a
+`TextField` it is lower-cased, as your other text fields are.
 
 ### Push streams over the cap
 
@@ -593,9 +630,10 @@ database connection of its own. Now each server keeps each customer's answer, a 
 30 minutes, so most asks take no connection.
 
 - **Seen at once, on the server that saved it:** saving the configuration with another public
-  user, or none, and renaming a user account. A configuration save tells the server the new name
-  before it commits; a rename makes it forget the name it kept, so it loads the new one once the
-  rename commits.
+  user, or none, saving a new configuration with its first public user, and renaming a user
+  account. A configuration save tells the server the new name before it commits (for a new
+  configuration, which has no earlier value to compare, whatever its public user is); a rename makes
+  it forget the name it kept, so it loads the new one once the rename commits.
 - **Seen within 30 minutes, or at a restart:**
   - on other servers;
   - after a database restore, or a change made directly in the database;
