@@ -11,6 +11,7 @@ import org.skyve.metadata.model.Attribute;
 import org.skyve.metadata.model.Attribute.AttributeType;
 import org.skyve.metadata.model.document.Document;
 import org.skyve.metadata.module.Module;
+import org.skyve.util.OWASP;
 
 import com.cronutils.descriptor.CronDescriptor;
 import com.cronutils.model.CronType;
@@ -247,7 +248,7 @@ public class ReportTemplateExtension extends ReportTemplate {
 				e.getMessages()
 						.add(new Message(String.format(
 								"Parameter %s is not in use by any dataset. Please include it in a dataset or remove it.",
-								param.getName())));
+								OWASP.escapeHtml(param.getName()))));
 			}
 		}
 	}

@@ -127,6 +127,20 @@ class ImportReportSpecificationsTest extends AbstractH2Test {
 		assertEquals("The report broken-report.json was not a valid.", exception.getMessages().get(0).getText());
 	}
 
+	/** The message is markup, so the report's name, from the uploaded file, is escaped in it. */
+	@Test
+	void aTemplateThatCannotBeSavedHasItsNameEscapedInTheMessage() throws Exception {
+		ImportReportSpecifications action = actionWithService(new FakeReportManagerService(tempDir));
+		// too long a name makes the save fail
+		ReportTemplateExtension template = validTemplate("<b>xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx</b>");
+
+		ReportManagerExtension bean = new ReportManagerExtension();
+
+		ValidationException e = assertThrows(ValidationException.class, () -> invokeLoadReport(action, bean, template));
+
+		assertEquals("The report template &lt;b&gt;xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx&lt;/b&gt; could not be saved.", e.getMessages().get(0).getText());
+	}
+
 	@Test
 	void loadReportClearsSchedulesAndSavesTemplate() throws Exception {
 		ImportReportSpecifications action = new ImportReportSpecifications();

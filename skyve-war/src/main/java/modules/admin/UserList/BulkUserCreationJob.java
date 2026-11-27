@@ -17,6 +17,7 @@ import org.skyve.metadata.module.JobMetaData;
 import org.skyve.persistence.DocumentQuery;
 import org.skyve.persistence.Persistence;
 import org.skyve.util.CommunicationUtil;
+import org.skyve.util.OWASP;
 import org.skyve.web.WebContext;
 
 import modules.admin.Contact.ContactExtension;
@@ -153,7 +154,7 @@ public class BulkUserCreationJob extends Job {
 			} catch (@SuppressWarnings("unused") ValidationException ve) {
 				// rethrow with a more meaningful message
 				StringBuilder errorMessage = new StringBuilder(64);
-				errorMessage.append("'").append(emailAddress).append("' is not a valid Email Address");
+				errorMessage.append("'").append(OWASP.escapeHtml(emailAddress)).append("' is not a valid Email Address");
 				throw new ValidationException(new Message(errorMessage.toString()));
 			}
 			validatedContacts.add(c);

@@ -319,13 +319,14 @@ the client side against that section, with a stand-in server on the dev page.
   `messages`, `markRead`, `post`, `edit`, `delete`, `settings`, `join`, `leave`, `members`, `changeMembers`, `handOver`,
   `users`), each taking the signed-in `User` first; and `MessageAudit audit(User auditor)`.
 - `MessageStore` (S10, package-private to the messaging package except where S13 needs it) is the merged read, with no
-  access check; callers check access first. `page(customerName, threadId, before, limit)` returns the newest `limit`
-  messages of a thread created at or before `before`, merged and ordered, with the deletion overlay not applied.
-  `search(customerName, criteria, before, limit)` does the same across threads for auditors. Both return `MessageRow`
+  access check; callers check access first. `page(customerName, threadId, before, beforeId, limit)` returns the newest `limit`
+  messages of a thread strictly older than `(before, beforeId)` by `(createdTime, bizId)` (decision 63 of
+  plan_cockpit.md), merged and ordered, with the deletion overlay not applied.
+  `search(customerName, criteria, before, beforeId, limit)` does the same across threads for auditors. Both return `MessageRow`
   values holding the fields of `Message` plus an `archived` flag.
 - `MessageAudit` (interface, S10 creates it with a stub implementation `MessageAuditImpl` that throws
-  `UnsupportedOperationException`; **S13 owns the file from then on**): `search(criteria, before, limit)` and
-  `openThread(threadId, before, limit)`, each writing its `MessageAuditLog` row as described in
+  `UnsupportedOperationException`; **S13 owns the file from then on**): `search(criteria, before, beforeId, limit)` and
+  `openThread(threadId, before, beforeId, limit)`, each writing its `MessageAuditLog` row as described in
   [Auditing](#auditing).
 - The digest (S11) is called by the C1 reminder job as `CockpitDigest.run(customer, now)`; S11 owns the class and the
   one call in the job.
@@ -491,10 +492,10 @@ without `canUseCockpit()`; every `POST` is CSRF-checked with the per-session tok
 
 | Call | Does |
 |---|---|
-| `GET /cockpit/threads?q=&before=&limit=` | The user's threads, most recent message first. `before` is the `last` time of the oldest thread shown (inclusive; the panel drops ids it has, as C1's notification paging does). `q` matches thread names, case-insensitively, applied in memory after names are resolved (**Proposed**: a user has hundreds of threads at most). Threads with no message are left out, except channels (**Proposed**) |
+| `GET /cockpit/threads?q=&before=&beforeId=&limit=` | The user's threads, most recent message first. `before` and `beforeId` are the `last` time and id of the oldest thread shown; the answer holds those strictly older by `(last, id)`, as C1's notification paging does (decision 63). `q` matches thread names, case-insensitively, applied in memory after names are resolved (**Proposed**: a user has hundreds of threads at most). Threads with no message are left out, except channels (**Proposed**) |
 | `GET /cockpit/threads/record?module=&document=&bizId=` | The thread of a record, after the read check, or `{"thread": null}`. Used for "This record" |
 | `POST /cockpit/threads` | Create a thread. `{"kind":"direct","user":id}` answers the existing direct thread if there is one. `{"kind":"channel","title","members":[id...]}` makes a channel, owned by the caller. Record threads are made by the first post, not here |
-| `GET /cockpit/threads/{id}/messages?before=&limit=` | A page of messages, newest first. `before` is the `created` time of the oldest message shown, inclusive. Pure: it marks nothing read |
+| `GET /cockpit/threads/{id}/messages?before=&beforeId=&limit=` | A page of messages, newest first. `before` and `beforeId` are the `created` time and id of the oldest message shown; the answer holds those strictly older by `(created, id)` (decision 63). Pure: it marks nothing read |
 | `POST /cockpit/threads/{id}/read` | Marks the thread read for the caller (see [Reading](#reading)). **Proposed**: separate from the `GET` so that no `GET` changes state, since decision 46 checks `POST`s only |
 | `POST /cockpit/messages` | Post a message |
 | `POST /cockpit/messages/{id}/edit` | Edit text (within the window) |
@@ -619,7 +620,7 @@ push. The panel keeps the user's draft (C1's rule for failed user actions).
 
 ### Reading
 
-`CockpitMessages.messages(user, threadId, before, limit)`:
+`CockpitMessages.messages(user, threadId, before, beforeId, limit)`:
 
 1. Check access (membership, or the record-thread rule) on every call. Never touch the archive before it passes.
 2. `MessageStore.page(...)` returns the merged page (next section).
@@ -637,13 +638,16 @@ shown, while the panel is open and the thread is on screen, so the push it cause
 there it carries on from Lucene"). Export batches have no ordering and the retention delete goes batch by batch, so the
 database is not a contiguous suffix of a thread: it can lack rows in the middle that the archive has. A read that
 switches to Lucene only after the oldest database row would skip them. **Proposed**: on every page, ask both stores for
-the newest `limit` rows at or before `before` and take the newest `limit` of the union:
+the newest `limit` rows strictly older than `(before, beforeId)` and take the newest `limit` of the union (Skyve's
+`Timestamp` has whole seconds, so equal times are common: decision 63):
 
-1. Database: `Message` rows of the thread with `createdTime <= before`, ordered by `createdTime` then `bizId`
+1. Database: `Message` rows of the thread with `createdTime < before or (createdTime = before and bizId < beforeId)`,
+   ordered by `createdTime` then `bizId`
    descending, `limit` rows, through the elevated persistence (customer-restricted).
 2. Archive (only when `Util.getArchiveConfig().findArchiveDocConfig(AdminDocument.MESSAGE)` is present): a Lucene
    search, **sorted by `createdTime_sort` descending**, of `threadId = :t` and `bizCustomer = :c` and
-   `createdTime <= :before` and not any of the ids the database page returned, `limit` hits. This needs a new
+   `createdTime < :before or (createdTime = :before and bizId < :beforeId)` and not any of the ids the database page
+   returned, `limit` hits, sorted by `createdTime_sort` then `bizId` descending. This needs a new
    `ArchiveRetriever.retrieveAll(docConfig, filter, sort, maxResults)` (S8). The Lucene filter always carries the thread
    and customer terms: the index is shared by every customer and by every thread.
 3. Union, remove duplicates by bizId (the database row is preferred: an exported message is no longer editable, so both
@@ -898,11 +902,11 @@ background fetch's error clears on a later successful one.
     channel or record; a record thread marked when its record is deleted.
   - A search box (thread names, sent as `q`) and a "New" button: a direct message (choose a person from the directory) or a
     channel (title and members from the directory).
-  - Paging with `before` and `more`; ids already held are dropped.
+  - Paging with `before`, `beforeId` and `more` (decision 63).
 - **An open thread.**
   - Header: back, name, member count, and a menu: mute, notify me of every message, members (the owner of a channel
     adds, removes and hands over), leave; "follow" for a record thread the user has not joined.
-  - Messages newest at the bottom, older ones loading on scroll up (`GET .../messages?before=`) with the scroll position
+  - Messages newest at the bottom, older ones loading on scroll up (`GET .../messages?before=&beforeId=`) with the scroll position
     kept, a day separator when the local date changes, one author's messages within 5 minutes grouped, edit and delete
     shown only while `editableUntil` is in the future, "message deleted" in place of removed text, and a "new messages"
     line at `readUpTo`.
@@ -1230,7 +1234,15 @@ recommendation, and this plan is written on the recommendation.
 7. **A mention of a non-member in a channel: refuse or drop.** plan_cockpit.md "Mentions" says "refused with a message
    saying so"; decision 48 says the server "drops, with a warning, any that fail". **Recommend the decision**: post the
    message, drop the mention, and say so in the panel.
-8. **Tests for the markdown renderer.** skyve-vue has no test runner. The renderer is the one place where an error
+8. **Settled (Mike, 27 November 2026, decision 56 of plan_cockpit.md):** skyve-vue has Vitest; the markdown renderer is
+   tested with it. Originally: skyve-vue had no test runner. The renderer is the one place where an error
    becomes cross-site scripting. Options: (a) add Vitest as a dev dependency for the renderer and the date formatter's
    comparison; (b) test it only on the dev page and in SAIL. **Recommend (a)** as a small separate change inside S12,
    with Mike's approval of the new dependency (docs/ai/project-agent-guide.md asks for it).
+
+9. **Where `CockpitMessages` is reached** (raised 27 November 2026 by decision 67 of plan_cockpit.md, which moved the
+   methods only the servlet uses off the public `Cockpit` onto `InternalCockpit`). This plan puts `messages()` on
+   `Cockpit`, but its calls (threads, mark read, membership changes) are the servlet's. Options: (a) `messages()` on
+   `InternalCockpit`, nothing new for applications in C2; (b) as written, public with a "not for applications" Javadoc;
+   (c) (a) plus one public `post(...)` builder on `Cockpit` for applications that want to write to a thread.
+   **Recommend (a)**, keeping decision 67's split; (c) when an application asks for it.

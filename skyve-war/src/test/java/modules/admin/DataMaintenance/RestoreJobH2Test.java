@@ -180,8 +180,9 @@ class RestoreJobH2Test extends AbstractH2TestDispose {
 	private void assertGrowl(String redacted) {
 		assertEquals(1, restoreGrowls.size(), restoreGrowls.toString());
 		String growl = restoreGrowls.get(0);
+		// a pushed growl is sanitised markup, so its apostrophe is a character reference
 		assertTrue(Pattern.matches("warn: System Restore complete, but the backup redacted " + redacted +
-										": see the restore job's log\\.", growl),
+										": see the restore job&#39;s log\\.", growl),
 					growl);
 	}
 

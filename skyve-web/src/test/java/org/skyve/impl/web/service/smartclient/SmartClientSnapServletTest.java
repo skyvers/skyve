@@ -1,8 +1,10 @@
 package org.skyve.impl.web.service.smartclient;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -15,10 +17,13 @@ import java.util.Locale;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
+import org.skyve.domain.messages.Message;
+import org.skyve.domain.messages.ValidationException;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.user.UserImpl;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.metadata.repository.ProvidedRepository;
+import org.skyve.util.OWASP;
 import org.skyve.web.WebContext;
 
 import jakarta.servlet.http.HttpServletRequest;
@@ -147,6 +152,23 @@ class SmartClientSnapServletTest {
 
 			assertTrue(sink.toString().contains("The Snapshot operation was unsuccessful."));
 		}
+	}
+
+	@Test
+	void aRefusalIsWarnedAsTheSanitisedMarkupInAJavaScriptString() throws Exception {
+		SmartClientSnapServlet servlet = new SmartClientSnapServlet();
+		HttpServletRequest request = newRequestWithSessionUser("L");
+		doThrow(new ValidationException(new Message(SmartClientEditServletErrorResponseTest.MESSAGE))).when(AbstractPersistence.get()).begin();
+		StringWriter sink = new StringWriter();
+		HttpServletResponse response = mock(HttpServletResponse.class);
+		when(response.getWriter()).thenReturn(new PrintWriter(sink));
+
+		servlet.doPost(request, response);
+
+		assertEquals("isc.warn('" + OWASP.escapeJsString("The Snapshot operation was unsuccessful<br/><ul><li>" +
+															SmartClientEditServletErrorResponseTest.MESSAGE_MARKUP +
+															"</li></ul>") + "');",
+						sink.toString());
 	}
 
 	@Test

@@ -100,15 +100,25 @@ public interface WebContext extends Serializable {
 	
 	/**
 	 * Add a message to the current view to be displayed.
-	 * @param severity
-	 * @param message
+	 *
+	 * <p>The message is markup: Skyve's PrimeFaces and SmartClient web contexts keep it sanitised with
+	 * {@link org.skyve.util.OWASP#sanitiseMessage(String)}, and the clients show its formatting, lists and links.
+	 * Escape any value a user typed or that comes from their data, with {@link org.skyve.util.OWASP#escapeHtml(String)}
+	 * or a {@code {binding|EscapedHTML}} expression, so that it shows as text.
+	 *
+	 * @param severity	The message's severity.
+	 * @param message	The message's text or i18n key.
 	 */
 	public void message(@Nonnull MessageSeverity severity, @Nonnull String message);
 	
 	/**
 	 * Add a growl (toast) to the current view to be popped.
-	 * @param severity
-	 * @param message
+	 *
+	 * <p>The growl is markup, as for {@link #message(MessageSeverity, String)}: escape any value a user typed or that
+	 * comes from their data.
+	 *
+	 * @param severity	The growl's severity.
+	 * @param message	The growl's text or i18n key.
 	 */
 	public void growl(@Nonnull MessageSeverity severity, @Nonnull String message);
 	

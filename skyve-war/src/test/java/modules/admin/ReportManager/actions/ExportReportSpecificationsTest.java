@@ -39,6 +39,21 @@ class ExportReportSpecificationsTest extends AbstractH2Test {
 		assertThrows(ValidationException.class, () -> action.prepare(bean, null));
 	}
 
+	/** The message is markup, so the report's name, which an administrator typed, is escaped in it. */
+	@SuppressWarnings("null") // passes null on purpose
+	@Test
+	void anInvalidReportsNameIsEscapedInTheMessage() throws Exception {
+		ExportReportSpecifications action = actionWithService(new FakeReportManagerService());
+		RecordingReportManager bean = new RecordingReportManager();
+		// too long a name makes the report invalid
+		bean.getCurrentReports().add(validTemplate("<b>xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx</b>"));
+
+		ValidationException e = assertThrows(ValidationException.class, () -> action.prepare(bean, null));
+
+		assertThat(e.getMessages().get(0).getText(),
+					is("The report &lt;b&gt;xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx&lt;/b&gt; is not valid - ensure the report is valid before exporting"));
+	}
+
 	@SuppressWarnings("null") // passes null on purpose
 	@Test
 	void prepareWithValidReportsCreatesPreparationFolderAndMarshallsEachReport() throws Exception {

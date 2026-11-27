@@ -9,6 +9,7 @@ import org.skyve.domain.messages.MessageSeverity;
 import org.skyve.metadata.controller.ServerSideAction;
 import org.skyve.metadata.controller.ServerSideActionResult;
 import org.skyve.metadata.user.User;
+import org.skyve.util.OWASP;
 import org.skyve.util.Util;
 import org.skyve.web.WebContext;
 
@@ -56,7 +57,7 @@ public class SignOutEverywhere implements ServerSideAction<UserExtension> {
 			message = Util.i18n("admin.user.actions.signOutEverywhere.self");
 		} else {
 			SignOut.everywhere(CORE.getPersistence(), customer, userName, bean.getBizId());
-			message = Util.i18n("admin.user.actions.signOutEverywhere.done", userName);
+			message = Util.i18n("admin.user.actions.signOutEverywhere.done", OWASP.escapeHtml(userName));
 		}
 
 		if (webContext != null) {

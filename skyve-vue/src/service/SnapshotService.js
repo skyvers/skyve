@@ -21,7 +21,8 @@ const actions = {
 
 /**
  * SmartClientSnapServlet answers a failure with a status of 200 and a SmartClient script in place of the data:
- * isc.warn('<message>'); where the message is a JavaScript string literal holding HTML (<br/>, <ul><li>...).
+ * isc.warn('<message>'); where the message is a JavaScript string literal (OWASP.escapeJsString) holding the
+ * server's sanitised markup (<br/>, <ul><li>, <b>, <a href>...).
  */
 const SERVER_WARNING = /^\s*isc\.warn\('((?:[^'\\]|\\.)*)'\);?\s*$/s;
 
@@ -35,10 +36,22 @@ const MUTATING = new Set([actions.create, actions.update, actions.delete]);
  */
 let csrfToken = null;
 
+/** The single-character escapes of a JavaScript string literal; any other escaped character stands for itself. */
+const CHARACTER_ESCAPES = { b: '\b', f: '\f', n: '\n', r: '\r', t: '\t', v: '\v', 0: '\0' };
+
 /**
- * A snapshot call that did not succeed. Its message is plain text for the user (never HTML).
+ * A snapshot call that did not succeed. Its message is plain text; html, when the server gave the message, is the
+ * server's markup for the user, already sanitised by the server, and is shown as markup as SmartClient shows it.
  */
 export class SnapshotError extends Error {
+    /**
+     * @param {String} message the failure as plain text
+     * @param {Object} [options] cause: the error that caused it; html: the server's markup for the user
+     */
+    constructor(message, options = {}) {
+        super(message, options);
+        this.html = options.html ?? null;
+    }
 }
 
 /**
@@ -55,13 +68,28 @@ function htmlToText(html) {
 }
 
 /**
- * The server's message when the body is its failure script (isc.warn('...');), as plain text. The literal is written
- * by OWASP.escapeJsStringWithHtmlFormatting, which escapes only \\ and \' (a line break is already <br/>), so a
- * backslash is dropped from before the character it escapes. Any other escape (eg \n or \u003C from a move to
- * OWASP.escapeJs) gives the generic message rather than wrong text.
+ * The value of a JavaScript string literal's content: each escape (\xHH, \uHHHH, \n and the other single
+ * characters, or a backslash before any other character, which stands for itself) is replaced by its character,
+ * taken in order from the start so that an escaped backslash is never read as the start of another escape.
+ *
+ * @param {String} literal the literal's content, between its quotes
+ * @returns {String} the string's value
+ */
+function decodeLiteral(literal) {
+    return literal.replace(/\\(x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|.)/gs, (_escape, code) => {
+        if (code.length > 1) {
+            return String.fromCodePoint(Number.parseInt(code.slice(1), 16));
+        }
+        return CHARACTER_ESCAPES[code] ?? code;
+    });
+}
+
+/**
+ * The server's markup when the body is its failure script (isc.warn('...');). The literal is written by
+ * OWASP.escapeJsString (\', \", \/, \xHH, \uHHHH...) and decodes as JavaScript does.
  *
  * @param {String} body the response body
- * @returns {String|null} the message ('' when the script is not a single string literal), or null when the body is
+ * @returns {String|null} the markup ('' when the script is not a single string literal), or null when the body is
  *          not a failure script
  */
 function serverWarning(body) {
@@ -69,11 +97,7 @@ function serverWarning(body) {
         return null;
     }
     const literal = SERVER_WARNING.exec(body)?.[1];
-    // each escape is a backslash and the character after it, taken in pairs from the start
-    if ((literal === undefined) || [...literal.matchAll(/\\(.)/gs)].some((escape) => !['\\', "'"].includes(escape[1]))) {
-        return '';
-    }
-    return htmlToText(literal.replace(/\\(.)/gs, '$1'));
+    return (literal === undefined) ? '' : decodeLiteral(literal);
 }
 
 /**
@@ -139,7 +163,8 @@ async function call(values, parse, failure) {
 
     const warning = serverWarning(body);
     if (warning !== null) {
-        throw new SnapshotError(warning || failure);
+        const text = htmlToText(warning);
+        throw text ? new SnapshotError(text, { html: warning }) : new SnapshotError(failure);
     }
     const value = result(response, body, parse);
     if (value !== undefined) {
@@ -150,7 +175,8 @@ async function call(values, parse, failure) {
 
 /**
  * The Vue list grid's snapshot calls to SmartClientSnapServlet (smartsnap). Each returns a promise that rejects with a
- * SnapshotError, whose message is plain text for the user, when the call does not succeed (see call()).
+ * SnapshotError, whose message is plain text and whose html is the server's markup, if it gave one, when the call does
+ * not succeed (see call()).
  */
 export const SnapshotService = {
 

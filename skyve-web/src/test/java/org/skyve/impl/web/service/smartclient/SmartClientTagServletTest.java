@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -23,6 +24,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import org.skyve.domain.Bean;
+import org.skyve.domain.messages.Message;
+import org.skyve.domain.messages.ValidationException;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.user.UserImpl;
 import org.skyve.impl.persistence.AbstractPersistence;
@@ -34,6 +37,7 @@ import org.skyve.metadata.router.UxUi;
 import org.skyve.metadata.user.User;
 import org.skyve.metadata.user.UserAccess;
 import org.skyve.metadata.view.model.list.ListModel;
+import org.skyve.util.OWASP;
 import org.skyve.web.WebContext;
 
 import jakarta.servlet.http.HttpServletRequest;
@@ -162,6 +166,23 @@ class SmartClientTagServletTest {
 
 			assertTrue(sink.toString().contains("The tag operation was unsuccessful."));
 		}
+	}
+
+	@Test
+	void aRefusalIsWarnedAsTheSanitisedMarkupInAJavaScriptString() throws Exception {
+		SmartClientTagServlet servlet = new SmartClientTagServlet();
+		HttpServletRequest request = newRequestWithSessionUser("L");
+		doThrow(new ValidationException(new Message(SmartClientEditServletErrorResponseTest.MESSAGE))).when(AbstractPersistence.get()).begin();
+		StringWriter sink = new StringWriter();
+		HttpServletResponse response = mock(HttpServletResponse.class);
+		when(response.getWriter()).thenReturn(new PrintWriter(sink));
+
+		servlet.doPost(request, response);
+
+		assertEquals("isc.warn('" + OWASP.escapeJsString("The tag operation was unsuccessful<br/><ul><li>" +
+															SmartClientEditServletErrorResponseTest.MESSAGE_MARKUP +
+															"</li></ul>") + "');",
+						sink.toString());
 	}
 
 	@Test

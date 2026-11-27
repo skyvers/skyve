@@ -65,6 +65,7 @@ import org.skyve.metadata.user.User;
 import org.skyve.persistence.Persistence;
 import org.skyve.util.DataBuilder;
 import org.skyve.util.JSON;
+import org.skyve.util.OWASP;
 import org.skyve.util.PushMessage;
 import org.skyve.util.PushMessage.PushMessageReceiver;
 import org.skyve.util.test.SkyveFixture.FixtureType;
@@ -410,6 +411,17 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 		CockpitStaticSingleton.set(refusing);
 
 		assertBadRequest(new Request("GET", "/counts").as(alice).send(), "First problem. Second problem.");
+	}
+
+	/** The panel shows the error as text, so a message's markup is reduced to its text and its entities decoded. */
+	@Test
+	void aValidationFailureAnswersItsMessageAsPlainText() throws Exception {
+		InternalCockpit refusing = mock(InternalCockpit.class);
+		doThrow(new ValidationException(new Message("It's <b>refused</b> for " + OWASP.escapeHtml("x<y & z"))))
+				.when(refusing).countUnreadNotifications(org.mockito.ArgumentMatchers.any());
+		CockpitStaticSingleton.set(refusing);
+
+		assertBadRequest(new Request("GET", "/counts").as(alice).send(), "It's refused for x<y & z");
 	}
 
 	@Test

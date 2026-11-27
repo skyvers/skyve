@@ -26,6 +26,7 @@ import org.skyve.persistence.Persistence;
 import org.skyve.util.BeanValidator;
 import org.skyve.util.FileUtil;
 import org.skyve.util.JSON;
+import org.skyve.util.OWASP;
 import org.skyve.web.WebContext;
 
 import jakarta.inject.Inject;
@@ -131,7 +132,7 @@ public class ImportReportSpecifications extends UploadAction<ReportManagerExtens
 							pb = (PersistentBean) JSON.unmarshall(CORE.getUser(), json);
 						} catch (Exception e) {
 							LOGGER.error(e.getMessage(), e);
-							throw new ValidationException(new Message("The report " + report.getName() + " was not a valid."));
+							throw new ValidationException(new Message("The report " + OWASP.escapeHtml(report.getName()) + " was not a valid."));
 						}
 						validateReport(pb, false, templatesToReplace);
 					}
@@ -181,7 +182,7 @@ public class ImportReportSpecifications extends UploadAction<ReportManagerExtens
 			// validate no SQL dataset if this is a multi-tenant installation
 			if (UtilImpl.CUSTOMER == null) {
 				if (newTemplate.getDatasets().stream().anyMatch(d -> d.getDatasetType() == DatasetType.SQL)) {
-					throw new ValidationException("SQL dataset in report template " + newTemplate.getName()
+					throw new ValidationException("SQL dataset in report template " + OWASP.escapeHtml(newTemplate.getName())
 							+ " is not supported in multi-tenant applications");
 				}
 			}
@@ -228,7 +229,7 @@ public class ImportReportSpecifications extends UploadAction<ReportManagerExtens
 			} catch (Exception e) {
 				LOGGER.error(e.getMessage(), e);
 				reportManagerService.cleanUpTemporaryFiles();
-				throw new ValidationException(new Message("The report template " + newTemplate.getName() + " could not be saved."));
+				throw new ValidationException(new Message("The report template " + OWASP.escapeHtml(newTemplate.getName()) + " could not be saved."));
 			}
 		}
 	}

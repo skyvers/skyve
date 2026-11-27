@@ -139,15 +139,22 @@ export default {
 			}
         },
         /**
-         * Show a failed snapshot call to the user, in the grid's error dialog (the failed event), as plain text.
+         * Show a failed snapshot call to the user, in the grid's error dialog (the failed event): plain text, then the
+         * server's markup when it gave the message, shown as markup as the grid shows the list's errors.
          *
-         * @param {Error} err the failure; a SnapshotError's message is for the user
+         * @param {Error} err the failure; a SnapshotError's message (or its html, when it has one) is for the user
          * @param {String} [done] what succeeded before the failure, said first
          */
         failed(err, done) {
             console.warn('Snapshot call failed', err);
-            const message = (err instanceof SnapshotError) ? err.message : 'The snapshot operation was unsuccessful.';
-            this.$emit('failed', done ? `${done}\n${message}` : message);
+            const html = (err instanceof SnapshotError) ? err.html : null;
+            if (html) {
+                this.$emit('failed', done ?? '', html);
+            }
+            else {
+                const message = (err instanceof SnapshotError) ? err.message : 'The snapshot operation was unsuccessful.';
+                this.$emit('failed', done ? `${done}\n${message}` : message, '');
+            }
         },
         chooseSnapshot(snapshot) {
             this.selectedSnapshot = snapshot ?? null;

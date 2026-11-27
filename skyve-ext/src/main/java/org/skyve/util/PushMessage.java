@@ -175,25 +175,37 @@ public class PushMessage {
 	}
 
 	/**
-	 *  Put up a growl
+	 * Puts up a growl. The clients show its text as markup, so it is sanitised here with
+	 * {@link OWASP#sanitiseMessage(String)}: escape any user-entered value in it (for example with
+	 * {@link OWASP#escapeHtml(String)}).
+	 *
+	 * @param severity	The growl's severity.
+	 * @param message	The growl's text or i18n key.
+	 * @return	This message.
 	 */
 	public @Nonnull PushMessage growl(@Nonnull MessageSeverity severity, @Nonnull String message) {
 		Map<String, Object> item = new TreeMap<>();
 		item.put(ITEM_TYPE, "g");
 		item.put(ITEM_SEVERITY, severity.toString());
-		item.put(ITEM_MESSAGE, Util.nullSafeI18n(message));
+		item.put(ITEM_MESSAGE, OWASP.sanitiseMessage(Util.nullSafeI18n(message)));
 		items.add(item);
 		return this;
 	}
 	
 	/**
-	 *  Put up a message
+	 * Puts up a message. The clients show its text as markup, so it is sanitised here with
+	 * {@link OWASP#sanitiseMessage(String)}: escape any user-entered value in it (for example with
+	 * {@link OWASP#escapeHtml(String)}).
+	 *
+	 * @param severity	The message's severity.
+	 * @param message	The message's text or i18n key.
+	 * @return	This message.
 	 */
 	public @Nonnull PushMessage message(@Nonnull MessageSeverity severity, @Nonnull String message) {
 		Map<String, Object> item = new TreeMap<>();
 		item.put(ITEM_TYPE, "m");
 		item.put(ITEM_SEVERITY, severity.toString());
-		item.put(ITEM_MESSAGE, Util.nullSafeI18n(message));
+		item.put(ITEM_MESSAGE, OWASP.sanitiseMessage(Util.nullSafeI18n(message)));
 		items.add(item);
 		return this;
 	}

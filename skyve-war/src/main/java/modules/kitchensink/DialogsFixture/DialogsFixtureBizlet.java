@@ -3,6 +3,7 @@ package modules.kitchensink.DialogsFixture;
 import org.skyve.EXT;
 import org.skyve.dialog.Question;
 import org.skyve.metadata.model.document.Bizlet;
+import org.skyve.util.OWASP;
 import org.skyve.web.WebContext;
 
 import modules.kitchensink.domain.DialogsFixture;
@@ -54,7 +55,8 @@ public class DialogsFixtureBizlet extends Bizlet<DialogsFixture> {
 			String text = bean.getText();
 			EXT.getDialogs().ask(Question.okCancel("DialogsFixture.preRerender",
 													"Text changed",
-													"You changed the text to " + text + ". Carry on?")
+													// the text is the user's, and a question's message is markup
+													"You changed the text to " + OWASP.escapeHtml(text) + ". Carry on?")
 										.defaultButton(Question.Button.OK)
 										.cancelAborts());
 			bean.setOutcome("Text change to " + text + " answered OK");

@@ -197,9 +197,8 @@ public class SmartClientSnapServlet extends HttpServlet {
 				pw.append("isc.warn('");
 				if (t instanceof MessageException me) {
 					LOGGER.warn("SmartClient snapshot operation failed with message exception for action {}.", action, me);
-					SmartClientEditServlet.appendErrorText("The Snapshot operation was unsuccessful",
-															me.getMessages(),
-															pw);
+					pw.append(OWASP.escapeJsString(SmartClientEditServlet.errorMarkup("The Snapshot operation was unsuccessful",
+																						me.getMessages())));
 				}
 				else {
 					String reference = WebErrorUtil.logUnexpectedAndGetReference(LOGGER, "SmartClient snapshot operation failed for action " + action, t);
@@ -222,7 +221,7 @@ public class SmartClientSnapServlet extends HttpServlet {
 	 */
 	static void appendUnexpectedWarning(@Nonnull String reference, @Nonnull PrintWriter pw) {
 		pw.append("The Snapshot operation was unsuccessful. ");
-		pw.append(WebErrorUtil.escapeJsStringWithHtmlFormatting(WebErrorUtil.genericMessage(reference)));
+		pw.append(OWASP.escapeJsString(WebErrorUtil.genericMessage(reference)));
 	}
 
 	/**

@@ -551,7 +551,7 @@
 	</conditions>
 	<uniqueConstraints>
 		<constraint name="UniqueName" scope="customer">
-			<message>The name {name} has already been defined.</message>
+			<message>The name {name|EscapedHTML} has already been defined.</message>
 			<fieldReferences>
 				<ref>name</ref>
 			</fieldReferences>

@@ -77,7 +77,7 @@
 	</conditions>
 	<uniqueConstraints>
 		<constraint name="UniqueDatasetName" scope="customer">
-			<message>The dataset {datasetName} already exists for template {parent.name}.</message>
+			<message>The dataset {datasetName|EscapedHTML} already exists for template {parent.name|EscapedHTML}.</message>
 			<fieldReferences>
 				<ref>datasetName</ref>
 				<ref>parent</ref>

@@ -1,12 +1,14 @@
 package org.skyve.impl.web.service.smartclient;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.RETURNS_SELF;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -28,6 +30,8 @@ import org.skyve.cache.SessionCacheConfig;
 import org.skyve.impl.cache.DefaultCaching;
 import org.skyve.impl.cache.StateUtil;
 import org.skyve.domain.messages.DomainException;
+import org.skyve.domain.messages.Message;
+import org.skyve.domain.messages.ValidationException;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.user.UserImpl;
 import org.skyve.impl.metadata.model.document.DocumentImpl;
@@ -43,6 +47,7 @@ import org.skyve.metadata.router.UxUi;
 import org.skyve.metadata.repository.ProvidedRepository;
 import org.skyve.metadata.view.View;
 import org.skyve.metadata.user.User;
+import org.skyve.util.OWASP;
 import org.skyve.web.WebContext;
 
 import jakarta.servlet.ServletConfig;
@@ -198,6 +203,25 @@ class SmartClientGeneratorServletTest {
 						new ViewImpl(),
 						"desktop",
 						false));
+	}
+
+	@Test
+	void aRefusalIsWarnedAsTheSanitisedMarkupInAJavaScriptString() throws Exception {
+		SmartClientGeneratorServlet servlet = new SmartClientGeneratorServlet();
+		HttpServletRequest request = newRequestWithSessionUser();
+		when(request.getParameter(AbstractWebContext.MODULE_NAME)).thenReturn("admin");
+		when(request.getParameter(AbstractWebContext.DOCUMENT_NAME)).thenReturn("Contact");
+		doThrow(new ValidationException(new Message(SmartClientEditServletErrorResponseTest.MESSAGE))).when(AbstractPersistence.get()).begin();
+		StringWriter sink = new StringWriter();
+		HttpServletResponse response = mock(HttpServletResponse.class);
+		when(response.getWriter()).thenReturn(new PrintWriter(sink));
+
+		servlet.doGet(request, response);
+
+		assertEquals("isc.warn('" + OWASP.escapeJsString("Could not generate view.<br/><ul><li>" +
+															SmartClientEditServletErrorResponseTest.MESSAGE_MARKUP +
+															"</li></ul>") + "');",
+						sink.toString());
 	}
 
 	@Test

@@ -6,6 +6,7 @@ import java.io.PrintWriter;
 import java.io.StringWriter;
 
 import org.junit.jupiter.api.Test;
+import org.skyve.util.OWASP;
 
 @SuppressWarnings("static-method")
 class SmartClientWarningMessageTest {
@@ -19,7 +20,7 @@ class SmartClientWarningMessageTest {
 
 		String output = buffer.toString();
 		assertTrue(output.contains("Snapshot operation was unsuccessful"));
-		assertTrue(output.contains("SNAP-123"));
+		assertTrue(output.contains(OWASP.escapeJsString("SNAP-123")), output);
 	}
 
 	@Test
@@ -32,6 +33,6 @@ class SmartClientWarningMessageTest {
 
 		String output = buffer.toString();
 		assertTrue(output.contains("tag operation was unsuccessful"));
-		assertTrue(output.contains("TAG-456"));
+		assertTrue(output.contains(OWASP.escapeJsString("TAG-456")), output);
 	}
 }

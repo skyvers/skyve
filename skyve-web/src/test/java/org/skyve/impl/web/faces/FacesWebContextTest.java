@@ -40,6 +40,24 @@ class FacesWebContextTest {
 	}
 
 	@Test
+	void messagesAndGrowlsAreSanitisedMarkupForTheTemplatesUnescapedGrowlAndMessages() {
+		MockHttpServletRequest request = new MockHttpServletRequest();
+		request.getSession();
+
+		try (MockFacesContext facesContext = MockFacesContext.get(request, new MockHttpServletResponse())) {
+			FacesWebContext context = new FacesWebContext();
+			context.message(MessageSeverity.error, "It's <b>bold</b><img src=x onerror=alert(1)>");
+			context.growl(MessageSeverity.error, "Line 1\n<a href=\"javascript:alert(1)\">Line 2</a>");
+
+			List<FacesMessage> messages = new ArrayList<>();
+			facesContext.getMessages().forEachRemaining(messages::add);
+			assertEquals("It&#39;s <b>bold</b>", messages.get(0).getSummary());
+			assertEquals("It&#39;s <b>bold</b>", messages.get(0).getDetail());
+			assertEquals("Line 1<br />Line 2", messages.get(1).getDetail());
+		}
+	}
+
+	@Test
 	void growlsAndMessagesListsAreNotStoredLocally() {
 		MockHttpServletRequest request = new MockHttpServletRequest();
 		request.getSession();

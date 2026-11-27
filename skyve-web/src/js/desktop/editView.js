@@ -847,7 +847,8 @@ isc.EditView.addMethods({
 			});
 			dialog = isc.Dialog.create({
 				title: isc.makeXMLSafe(question.title),
-				message: question.message.asHTML(),
+				// sanitised markup from the server (DialogsProtocol.toJSON), shown as error messages are
+				message: question.message,
 				icon: "[SKIN]ask.png",
 				isModal: true,
 				showModalMask: true,

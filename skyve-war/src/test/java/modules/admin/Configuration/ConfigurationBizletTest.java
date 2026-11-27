@@ -92,6 +92,20 @@ class ConfigurationBizletTest extends AbstractH2Test {
 		assertTrue(result.contains("{#resetPasswordUrl}"));
 	}
 
+	/** The messages are markup, so the expressions the administrator typed, quoted in them, are escaped. */
+	@Test
+	void anInvalidExpressionIsEscapedInItsMessages() throws Exception {
+		configuration.setPasswordResetEmailSubject("{<b>nope</b>}");
+		configuration.setPasswordResetEmailBody("{<b>nope</b>}");
+		ValidationException e = new ValidationException();
+		bizlet.validate(configuration, e);
+
+		assertEquals(2, e.getMessages().size());
+		for (org.skyve.domain.messages.Message message : e.getMessages()) {
+			assertTrue(message.getText().contains("&lt;b&gt;nope&lt;/b&gt;"), message.getText());
+		}
+	}
+
 	@Test
 	void testValidateWithNullFieldsProducesNoErrors() throws Exception {
 		configuration.setPasswordResetEmailSubject(null);

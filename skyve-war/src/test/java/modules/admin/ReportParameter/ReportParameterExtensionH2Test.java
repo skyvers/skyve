@@ -1,12 +1,16 @@
 package modules.admin.ReportParameter;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.List;
+
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.skyve.domain.app.admin.ReportParameter.Type;
+import org.skyve.domain.messages.Message;
 import org.skyve.domain.messages.ValidationException;
 import org.skyve.domain.types.DateOnly;
 
@@ -76,6 +80,31 @@ class ReportParameterExtensionH2Test extends AbstractH2Test {
 		ValidationException e = new ValidationException();
 		bean.validate(e, 0);
 		assertFalse(e.getMessages().isEmpty());
+	}
+
+	/** Validation messages are markup, so the parameter's name and the typed value in them are escaped. */
+	@Test
+	void validationMessagesEscapeTheNameAndTheTypedValue() {
+		bean.setName("<b>param</b>");
+		bean.setRequired(Boolean.TRUE);
+		ValidationException e = new ValidationException();
+		bean.validate(e, 0);
+		bean.setType(Type.date);
+		bean.setReportInputValue("<i>x</i>");
+		bean.validate(e, 0);
+		bean.setType(Type.integer);
+		bean.validate(e, 0);
+		bean.setType(Type.longInteger);
+		bean.validate(e, 0);
+		bean.validateTest(e);
+
+		List<String> texts = e.getMessages().stream().map(Message::getText).toList();
+		assertEquals("Value for parameter '&lt;b&gt;param&lt;/b&gt;' is required.", texts.get(0));
+		assertTrue(texts.get(1).startsWith("Could not parse date value '&lt;i&gt;x&lt;/i&gt;'. Expected a date in the format '"),
+					texts.get(1));
+		assertEquals("Could not parse numerical value '&lt;i&gt;x&lt;/i&gt;'. Expected a whole number.", texts.get(2));
+		assertEquals("Could not parse numerical value '&lt;i&gt;x&lt;/i&gt;'. Expected a whole number.", texts.get(3));
+		assertEquals("A test value for parameter '&lt;b&gt;param&lt;/b&gt;' is required.", texts.get(4));
 	}
 
 	@Test
