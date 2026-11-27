@@ -261,7 +261,7 @@ class ExportDocumentsToArchiveJobH2Test extends AbstractH2TestTruncate {
 	}
 
 	@Test
-	void aSingleCustomerInstallationWithoutAConfiguredDocumentFailsAsBefore() throws Exception {
+	void aSingleCustomerInstallationWithoutAConfiguredDocumentFailsAsBefore() {
 		UtilImpl.CUSTOMER = CUSTOMER;
 		UtilImpl.ARCHIVE_CONFIG = archiveConfig(new ArchiveDocConfig("noSuchModule", "NoSuchDocument", "nothing", RETAIN_DAYS),
 													MAIL_LOG_CONFIG);

@@ -81,7 +81,7 @@ public class ExportDocumentsToArchiveJob extends CancellableJob {
      * The converter of each configured document type, looked up once for the run, so that each customer's
      * pass uses it without looking it up (and warning of a missing one) again.
      */
-    private final transient Map<ArchiveDocConfig, Optional<DocumentConverter>> converters = new HashMap<>();
+    private final Map<ArchiveDocConfig, Optional<DocumentConverter>> converters = new HashMap<>();
 
     private final Logger logger = LogManager.getLogger();
     private final Instant targetEndTime;
