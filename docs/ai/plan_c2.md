@@ -1239,3 +1239,10 @@ recommendation, and this plan is written on the recommendation.
    becomes cross-site scripting. Options: (a) add Vitest as a dev dependency for the renderer and the date formatter's
    comparison; (b) test it only on the dev page and in SAIL. **Recommend (a)** as a small separate change inside S12,
    with Mike's approval of the new dependency (docs/ai/project-agent-guide.md asks for it).
+
+9. **Where `CockpitMessages` is reached** (raised 27 November 2026 by decision 67 of plan_cockpit.md, which moved the
+   methods only the servlet uses off the public `Cockpit` onto `InternalCockpit`). This plan puts `messages()` on
+   `Cockpit`, but its calls (threads, mark read, membership changes) are the servlet's. Options: (a) `messages()` on
+   `InternalCockpit`, nothing new for applications in C2; (b) as written, public with a "not for applications" Javadoc;
+   (c) (a) plus one public `post(...)` builder on `Cockpit` for applications that want to write to a thread.
+   **Recommend (a)**, keeping decision 67's split; (c) when an application asks for it.
