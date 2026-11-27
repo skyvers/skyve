@@ -618,7 +618,9 @@ class OWASPTest {
 		assertEquals(emoji, OWASP.unescapeHtmlChars("a&#128512;b"));
 		assertEquals(emoji, OWASP.unescapeHtmlChars("a&#X1F600;b"));
 		// not a reference to a supplementary character, or not a whole one
-		for (String text : new String[] {"&#x;", "&#;", "&#x1f600", "&#xzz;", "&#", "&", "&#x1f6001f600;", "&#x110000;", "&#xffff;"}) {
+		for (String text : new String[] {"&#x;", "&#;", "&#x1f600", "&#xzz;", "&#", "&", "&#x1f6001f600;", "&#x110000;", "&#xffff;",
+											"&#xFFFFFFFF;", "&#x80000000;", "&#999999999;", "&#1114112;", "&#" + "9".repeat(40) + ";",
+											"&#x" + "f".repeat(40) + ";"}) {
 			assertEquals(text, OWASP.unescapeHtmlChars(text), text);
 		}
 	}

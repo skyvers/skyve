@@ -214,8 +214,10 @@ public class OWASP {
 			radix = 16;
 			i++;
 		}
+		// U+10FFFF has 6 hex or 7 decimal digits, so a longer reference is left as it is (and cannot overflow an int)
+		int maxDigits = (radix == 16) ? 6 : 7;
 		int digits = i;
-		while ((i < length) && (i - digits <= 7) && (Character.digit(html.charAt(i), radix) >= 0)) {
+		while ((i < length) && (i - digits < maxDigits) && (Character.digit(html.charAt(i), radix) >= 0)) {
 			i++;
 		}
 		if ((i == digits) || (i >= length) || (html.charAt(i) != ';')) {
