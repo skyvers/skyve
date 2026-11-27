@@ -7,7 +7,9 @@ import org.apache.lucene.document.DateTools;
 import org.apache.lucene.document.DateTools.Resolution;
 import org.apache.lucene.document.Document;
 import org.skyve.domain.Bean;
+import org.skyve.domain.types.Timestamp;
 import org.skyve.metadata.model.document.ModuleDocument;
+import org.skyve.persistence.DocumentFilter;
 
 import jakarta.annotation.Nonnull;
 
@@ -78,6 +80,22 @@ public interface DocumentConverter {
      */
     public default void prepareForArchive(@Nonnull Bean bean) {
         // nothing to prepare by default
+    }
+
+    /**
+     * Restrict which rows the archive export job may export.
+     * <p>
+     * Called by the archive export job for each batch, before the batch's rows are read, with the filter of the
+     * batch's query, which already selects the rows not yet exported. Implementations may only add conditions to the
+     * filter, so that every row the batch reads is one that may be exported - for example, only rows created before
+     * a delay, while they can still change. The default implementation adds none, so every row not yet exported is
+     * exported.
+     *
+     * @param filter	The filter of the batch's query, to add conditions to.
+     * @param now	The time the batch started, taken once for the batch.
+     */
+    public default void restrictExport(@Nonnull DocumentFilter filter, @Nonnull Timestamp now) {
+        // nothing to restrict by default
     }
 
     public static @Nonnull String dateToString(@Nonnull Date date) {

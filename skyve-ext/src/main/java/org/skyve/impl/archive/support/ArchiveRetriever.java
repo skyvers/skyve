@@ -21,6 +21,7 @@ import org.apache.lucene.index.DirectoryReader;
 import org.apache.lucene.index.IndexNotFoundException;
 import org.apache.lucene.search.IndexSearcher;
 import org.apache.lucene.search.ScoreDoc;
+import org.apache.lucene.search.Sort;
 import org.apache.lucene.search.TopDocs;
 import org.apache.lucene.store.Directory;
 import org.ehcache.Cache;
@@ -36,6 +37,7 @@ import org.skyve.util.JSON;
 import org.skyve.util.Util;
 
 import jakarta.annotation.Nonnull;
+import jakarta.annotation.Nullable;
 
 /**
  * Utility class for retrieving Beans archived to file.
@@ -84,7 +86,7 @@ public class ArchiveRetriever {
             LuceneFilter filter = new LuceneFilter();
             filter.addEquals(Bean.DOCUMENT_ID, bizId);
 
-            List<ArchiveEntry> entries = searchIndex(docConfig, filter, 1);
+            List<ArchiveEntry> entries = searchIndex(docConfig, filter, null, 1);
             if (entries.isEmpty()) {
                 return Optional.empty();
             }
@@ -100,15 +102,36 @@ public class ArchiveRetriever {
     }
 
     /**
-     * Retrive all archived beans that match the supplied <em>LuceneFilter</em>.
+     * Retrive all archived beans that match the supplied <em>LuceneFilter</em>, best matches first.
      * 
+     * @param docConfig The archived document type
      * @param filter Filter to use to search the index
+     * @param maxResults The most results to return
      * @return a list of results (empty if none are found)
      */
     public @Nonnull <T extends Bean> List<T> retrieveAll(@Nonnull ArchiveDocConfig docConfig, @Nonnull LuceneFilter filter, int maxResults) {
+        return retrieveAll(docConfig, filter, null, maxResults);
+    }
+
+    /**
+     * Retrieve the first archived beans, in the given order, that match the supplied <em>LuceneFilter</em>.
+     * Only the beans returned are read from the archive files.
+     * 
+     * @param docConfig The archived document type
+     * @param filter Filter to use to search the index
+     * @param sort The order of the results, on fields the document's converter indexed with doc values (see
+     *            {@link org.skyve.archive.support.DocumentConverter#toSortBinding(String)}), or null for the
+     *            best matches first
+     * @param maxResults The most results to return
+     * @return a list of results (empty if none are found)
+     */
+    public @Nonnull <T extends Bean> List<T> retrieveAll(@Nonnull ArchiveDocConfig docConfig,
+                                                            @Nonnull LuceneFilter filter,
+                                                            @Nullable Sort sort,
+                                                            int maxResults) {
 
         try {
-            List<ArchiveEntry> entries = searchIndex(docConfig, filter, maxResults);
+            List<ArchiveEntry> entries = searchIndex(docConfig, filter, sort, maxResults);
 
             List<T> beans = new ArrayList<>(entries.size());
             for (ArchiveEntry entry : entries) {
@@ -128,14 +151,20 @@ public class ArchiveRetriever {
 
     /**
      * Search the archive index using the provided filter, returning the file
-     * and offset where each result record can be found; or an empty list
+     * and offset where each result record can be found, in the given order; or an empty list
      * if nothing is found.
      * 
-     * @param bizId
-     * @return
-     * @throws IOException
+     * @param docConfig The archived document type
+     * @param filter Filter to use to search the index
+     * @param sort The order of the results, or null for the best matches first
+     * @param maxResults The most results to return
+     * @return The location of each result, in order
+     * @throws IOException If the index cannot be read
      */
-    private @Nonnull List<ArchiveEntry> searchIndex(@Nonnull ArchiveDocConfig docConfig, @Nonnull LuceneFilter filter, int maxResults) throws IOException {
+    private @Nonnull List<ArchiveEntry> searchIndex(@Nonnull ArchiveDocConfig docConfig,
+                                                    @Nonnull LuceneFilter filter,
+                                                    @Nullable Sort sort,
+                                                    int maxResults) throws IOException {
 
         Path indexPath = docConfig.getIndexDirectory();
         logger.debug("Searching for {}; using index at {}", filter, indexPath);
@@ -146,7 +175,9 @@ public class ArchiveRetriever {
         try (DirectoryReader ireader = DirectoryReader.open(directory)) {
 
             IndexSearcher isearcher = new IndexSearcher(ireader);
-            TopDocs td = isearcher.search(filter.toQuery(), maxResults);
+            TopDocs td = (sort == null) ?
+                            isearcher.search(filter.toQuery(), maxResults) :
+                            isearcher.search(filter.toQuery(), maxResults, sort);
 
             if (td.scoreDocs.length < 1) {
                 logger.debug("No index entries found for {}", filter);

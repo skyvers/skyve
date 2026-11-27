@@ -5,11 +5,18 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.same;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.withSettings;
 
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
@@ -27,6 +34,8 @@ import org.apache.logging.log4j.LogManager;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.objenesis.ObjenesisStd;
 import org.skyve.archive.support.ArchiveableBean;
 import org.skyve.archive.support.DocumentConverter;
@@ -208,6 +217,73 @@ class ExportDocumentsToArchiveJobTest {
 	}
 
 	@Test
+	void jobSubstanceGetDocumentsToExportAddsTheConvertersRestrictionBeforeReadingTheRows() throws Exception {
+		ExportDocumentsToArchiveJob job = newJob();
+		Persistence persistence = mock(Persistence.class);
+		DocumentQuery query = mock(DocumentQuery.class);
+		DocumentFilter filter = mock(DocumentFilter.class);
+		Document document = persistentDocument("orders_table");
+		when(persistence.newDocumentQuery(document)).thenReturn(query);
+		when(query.setMaxResults(7)).thenReturn(query);
+		when(query.getFilter()).thenReturn(filter);
+		doReturn(List.of()).when(query)
+							.projectedResults();
+		setField(job, "persistence", persistence);
+		DocumentConverter restricting = converterFor("sales", "Order");
+		doAnswer(invocation -> {
+			DocumentFilter restricted = invocation.getArgument(0);
+			restricted.addLessThan("createdTime", invocation.<Timestamp> getArgument(1));
+			return null;
+		}).when(restricting).restrictExport(any(DocumentFilter.class), any(Timestamp.class));
+		setField(job, "documentConverters", converters(restricting));
+		Object substance = newJobSubstance(job, document, new ArchiveDocConfig("sales", "Order", "orders", 30));
+		Method method = substance.getClass()
+								.getDeclaredMethod("getDocumentsToExport", int.class);
+		method.setAccessible(true);
+		// a Timestamp has whole seconds
+		long before = (System.currentTimeMillis() / 1000L) * 1000L;
+
+		method.invoke(substance, Integer.valueOf(7));
+
+		long after = System.currentTimeMillis();
+		ArgumentCaptor<Timestamp> now = ArgumentCaptor.forClass(Timestamp.class);
+		InOrder order = inOrder(filter, restricting, query);
+		order.verify(filter).addNull(ArchiveableBean.archiveTimestampPropertyName);
+		order.verify(restricting).restrictExport(same(filter), now.capture());
+		order.verify(filter).addLessThan("createdTime", now.getValue());
+		order.verify(query).projectedResults();
+		assertTrue((now.getValue().getTime() >= before) && (now.getValue().getTime() <= after), now.getValue().toString());
+	}
+
+	@Test
+	void jobSubstanceGetDocumentsToExportWithADefaultConverterSelectsEveryRowNotYetExported() throws Exception {
+		ExportDocumentsToArchiveJob job = newJob();
+		Persistence persistence = mock(Persistence.class);
+		DocumentQuery query = mock(DocumentQuery.class);
+		DocumentFilter filter = mock(DocumentFilter.class);
+		Document document = persistentDocument("orders_table");
+		when(persistence.newDocumentQuery(document)).thenReturn(query);
+		when(query.setMaxResults(7)).thenReturn(query);
+		when(query.getFilter()).thenReturn(filter);
+		doReturn(List.of()).when(query)
+							.projectedResults();
+		setField(job, "persistence", persistence);
+		DocumentConverter defaults = mock(DocumentConverterDouble.class, withSettings().defaultAnswer(CALLS_REAL_METHODS));
+		doReturn(Boolean.TRUE).when(defaults).handles("sales", "Order");
+		setField(job, "documentConverters", converters(defaults));
+		Object substance = newJobSubstance(job, document, new ArchiveDocConfig("sales", "Order", "orders", 30));
+		Method method = substance.getClass()
+								.getDeclaredMethod("getDocumentsToExport", int.class);
+		method.setAccessible(true);
+
+		method.invoke(substance, Integer.valueOf(7));
+
+		verify(defaults).restrictExport(same(filter), any(Timestamp.class));
+		verify(filter).addNull(ArchiveableBean.archiveTimestampPropertyName);
+		verifyNoMoreInteractions(filter);
+	}
+
+	@Test
 	void jobSubstanceGetDeletableBeansBuildsArchivedBeforeCutoffQuery() throws Exception {
 		ExportDocumentsToArchiveJob job = newJob();
 		setField(job, "batchSize", Integer.valueOf(5));
@@ -331,6 +407,20 @@ class ExportDocumentsToArchiveJobTest {
 	}
 
 	@Test
+	void aDocumentsConverterIsLookedUpOnceForAllTheCustomersPasses() throws Exception {
+		ExportDocumentsToArchiveJob job = newJob();
+		Instance<DocumentConverter> converters = converters(converterFor("sales", "Order"));
+		setField(job, "documentConverters", converters);
+		ArchiveDocConfig config = new ArchiveDocConfig("sales", "Order", "orders", 30);
+
+		// each customer's pass makes the document's job substance
+		newJobSubstance(job, persistentDocument("orders_table"), config);
+		newJobSubstance(job, persistentDocument("orders_table"), config);
+
+		verify(converters, times(1)).stream();
+	}
+
+	@Test
 	void jobSubstancePrepareForArchiveIsNoOpWhenNoConverterMatches() throws Exception {
 		ExportDocumentsToArchiveJob job = newJob();
 		Object substance = newJobSubstance(job, persistentDocument("orders_table"), new ArchiveDocConfig("sales", "Order", "orders", 30));
@@ -346,11 +436,35 @@ class ExportDocumentsToArchiveJobTest {
 		assertEquals("order-1", bean.get("bizId"));
 	}
 
+	/**
+	 * A converter that handles only the given document.
+	 */
+	private static DocumentConverter converterFor(String module, String document) {
+		DocumentConverter result = mock(DocumentConverter.class);
+		when(Boolean.valueOf(result.handles(module, document))).thenReturn(Boolean.TRUE);
+		return result;
+	}
+
+	/**
+	 * The CDI instance of the given converters.
+	 */
+	private static Instance<DocumentConverter> converters(DocumentConverter... converters) {
+		Instance<DocumentConverter> result = mock(Instance.class);
+		when(result.stream()).thenAnswer(invocation -> Stream.of(converters));
+		return result;
+	}
+
+	/** Lets Mockito's subclass mock maker call the converter interface's default methods for real. */
+	private abstract static class DocumentConverterDouble implements DocumentConverter {
+		// no state
+	}
+
 	private static ExportDocumentsToArchiveJob newJob() {
 		ExportDocumentsToArchiveJob job = new ObjenesisStd().newInstance(ExportDocumentsToArchiveJob.class);
 		try {
 			setField(job, "logger", LogManager.getLogger(ExportDocumentsToArchiveJob.class));
 			setSuperclassField(job, "log", new ArrayList<>());
+			setField(job, "converters", new HashMap<>());
 			Instance<DocumentConverter> noConverters = mock(Instance.class);
 			when(noConverters.stream()).thenAnswer(invocation -> Stream.empty());
 			setField(job, "documentConverters", noConverters);
