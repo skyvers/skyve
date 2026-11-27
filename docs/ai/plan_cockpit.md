@@ -284,6 +284,10 @@ scheduled. C3 and C4 are outlined.
     `Timestamp` drops milliseconds and reminders fall due on whole minutes, so more than a page of notifications can
     share one `created` time, and the inclusive `before` then returned the same page for ever. `notifications` takes
     `before` and `beforeId` and answers `createdTime < before or (createdTime = before and bizId < beforeId)`.
+64. **Reminder limits** (Mike, 27 November 2026, from the C1 phase rubric review): creating or updating a reminder
+    refuses a due time in the past, as "Remind me again" does, so saving a fired reminder cannot re-arm it to fire
+    again at once; and reminders that fired in the last 24 hours count towards the 200, so one user gets at most
+    about 200 reminder notifications a day.
 
 ### Decisions for C2, from the Q&A track (26 November 2026)
 
