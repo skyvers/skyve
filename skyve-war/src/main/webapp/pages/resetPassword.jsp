@@ -250,7 +250,7 @@
 		    	<%@include file="fragments/noscript.html" %>
 		    	
 		    	<form name="changeForm" method="post" onsubmit="return testMandatoryFields(this)" class="ui large form">
-					<input type="hidden" name="t" value="<%=passwordResetToken%>" />
+					<input type="hidden" name="t" value="<%=Encode.forHtmlAttribute(passwordResetToken)%>" />
 		    	
 		    		<div class="ui segment">
 			    		<div class="ui header">

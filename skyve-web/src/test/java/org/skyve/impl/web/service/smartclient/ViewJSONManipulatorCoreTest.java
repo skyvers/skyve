@@ -20,6 +20,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.Test;
@@ -240,7 +241,7 @@ class ViewJSONManipulatorCoreTest {
 	void addNamedAndAnonymousFormatStorePerBindingPrefixEntries() throws Exception {
 		ViewJSONManipulator manipulator = newManipulator(ViewType.edit.toString(), null, 0, 0);
 
-		manipulator.addNamedFormat("myFormat", "display:false;Hi", false, Sanitisation.none);
+		manipulator.addNamedFormat("myFormat", "display:false;Hi", false, Sanitisation.none, true);
 		manipulator.addAnonymousFormat("display:true;Anon", true, Sanitisation.text);
 
 		Map<String, Map<String, ViewFormat>> formats = formats(manipulator);
@@ -258,6 +259,10 @@ class ViewJSONManipulatorCoreTest {
 		assertEquals("display:true;Anon", anonymous.getFormat());
 		assertTrue(anonymous.isEscape());
 		assertEquals(Sanitisation.text, anonymous.getSanitise());
+
+		// no policy is relaxed, as for a binding
+		manipulator.addAnonymousFormat("<p>{text}</p>", false, null);
+		assertEquals(Sanitisation.relaxed, Objects.requireNonNull(formats(manipulator).get("").get("_1")).getSanitise());
 	}
 
 	@Test
@@ -295,6 +300,10 @@ class ViewJSONManipulatorCoreTest {
 		assertMutableBinding(bindingTree, "colour", Sanitisation.none);
 		assertMutableBinding(bindingTree, "description", Sanitisation.relaxed);
 		assertMutableBinding(bindingTree, "markup", Sanitisation.none);
+		// rich text and HTML values are shown as markup, other widgets' values as text
+		assertTrue(Objects.requireNonNull(bindingTree.getBinding("description")).isMarkup());
+		assertTrue(Objects.requireNonNull(bindingTree.getBinding("markup")).isMarkup());
+		assertFalse(Objects.requireNonNull(bindingTree.getBinding("colour")).isMarkup());
 		assertTrue(bindingTree.getBindings().contains("activeDisabled"));
 		assertTrue(bindingTree.getBindings().contains("activeHidden"));
 		assertTrue(bindingTree.getBindings().contains("colourDisabled"));
@@ -380,9 +389,9 @@ class ViewJSONManipulatorCoreTest {
 
 		CountingMediaKindManipulator manipulator = new CountingMediaKindManipulator(ViewType.edit.toString(), owner, 0, 0);
 		ViewBindings rootBindings = bindingTree(manipulator);
-		rootBindings.putBinding("media", true, false, Sanitisation.text, false);
+		rootBindings.putBinding("media", true, false, Sanitisation.text, false, false);
 		rootBindings.putAutoContentBinding("media");
-		rootBindings.putBinding("secondMedia", true, false, Sanitisation.text, false);
+		rootBindings.putBinding("secondMedia", true, false, Sanitisation.text, false, false);
 		rootBindings.putAutoContentBinding("secondMedia");
 
 		Map<String, Object> values = new LinkedHashMap<>();
@@ -401,7 +410,7 @@ class ViewJSONManipulatorCoreTest {
 
 		CountingMediaKindManipulator manipulator = new CountingMediaKindManipulator(ViewType.edit.toString(), owner, 0, 0);
 		ViewBindings rootBindings = bindingTree(manipulator);
-		rootBindings.putBinding("media", true, false, Sanitisation.text, false);
+		rootBindings.putBinding("media", true, false, Sanitisation.text, false, false);
 		rootBindings.putAutoContentBinding("media");
 
 		Map<String, Object> values = new LinkedHashMap<>();
@@ -924,9 +933,11 @@ class ViewJSONManipulatorCoreTest {
 		assertEquals("Hi {name}", format.getFormat());
 		assertTrue(format.isEscape());
 		assertEquals(Sanitisation.text, format.getSanitise());
+		assertTrue(format.isMarkup());
 
 		ViewBindings bindingTree = bindingTree(manipulator);
 		assertReadOnlyBinding(bindingTree, "status", Sanitisation.none);
+		assertTrue(Objects.requireNonNull(bindingTree.getBinding("status")).isMarkup(), "an unescaped label shows its value as markup");
 		assertTrue(bindingTree.getBindings().contains("expressionHidden"));
 		assertTrue(bindingTree.getBindings().contains("statusHidden"));
 	}
@@ -996,12 +1007,13 @@ class ViewJSONManipulatorCoreTest {
 		when(constructorBean.getBizId()).thenReturn("owner-1");
 		ViewJSONManipulator manipulator = newManipulator(ViewType.edit.toString(), constructorBean, 0, 0);
 		ViewBindings rootBindings = bindingTree(manipulator);
-		rootBindings.putBinding("text", false, true, Sanitisation.none, false);
-		rootBindings.putBinding("association", false, false, Sanitisation.none, false);
+		rootBindings.putBinding("text", false, true, Sanitisation.none, false, false);
+		rootBindings.putBinding("association", false, false, Sanitisation.none, false, false);
 		manipulator.addNamedFormat("summary",
 				"{CONTEXT};src=\"content?_n=&_doc=test\"",
 				false,
-				Sanitisation.none);
+				Sanitisation.none,
+				true);
 
 		Map<String, Object> values = new LinkedHashMap<>();
 		manipulator.addBindingsAndFormatValues(rootBindings, owner, values, "ctx-9");
@@ -1009,6 +1021,34 @@ class ViewJSONManipulatorCoreTest {
 		assertEquals("&lt;b&gt;Alpha&lt;/b&gt;", values.get("text"));
 		assertEquals("related-1", values.get("association"));
 		assertEquals("ctx-9;src=\"images/blank.gif\"", values.get("summary"));
+	}
+
+	/**
+	 * Verifies a value shown as markup keeps the sanitiser's HTML, so an entity-encoded tag stays text, and a value
+	 * shown as text is decoded to the plain text.
+	 */
+	@Test
+	void addBindingsAndFormatValuesGivesMarkupTheSanitisedHtmlAndTextThePlainText() throws Exception {
+		TestOwnerBean owner = new TestOwnerBean();
+		owner.setBizId("owner-1");
+		owner.setText("&lt;img src=x onerror=alert(1)&gt; Tom & Jerry's");
+
+		PersistentBean constructorBean = mock(PersistentBean.class);
+		when(constructorBean.getBizId()).thenReturn("owner-1");
+		ViewJSONManipulator manipulator = newManipulator(ViewType.edit.toString(), constructorBean, 0, 0);
+		ViewBindings rootBindings = bindingTree(manipulator);
+		rootBindings.putBinding("text", false, false, Sanitisation.relaxed, false, true);
+
+		Map<String, Object> values = new LinkedHashMap<>();
+		manipulator.addBindingsAndFormatValues(rootBindings, owner, values, "ctx");
+
+		assertEquals("&lt;img src&#61;x onerror&#61;alert(1)&gt; Tom &amp; Jerry&#39;s", values.get("text"));
+
+		ViewBindings textBindings = new ViewBindings(mock(DocumentImpl.class));
+		textBindings.putBinding("text", false, false, Sanitisation.relaxed, false, false);
+		values.clear();
+		manipulator.addBindingsAndFormatValues(textBindings, owner, values, "ctx");
+		assertEquals("<img src=x onerror=alert(1)> Tom & Jerry's", values.get("text"));
 	}
 
 	@Test
@@ -1027,7 +1067,7 @@ class ViewJSONManipulatorCoreTest {
 		inline.setPixelWidth(Integer.valueOf(10));
 		inline.setXmlVisibleCondition("{el:bean.active}");
 		manipulator.visitLabel(inline, true, true);
-		manipulator.addNamedFormat("markup", objectField(manipulator, "htmlGuts").toString(), false, Sanitisation.none);
+		manipulator.addNamedFormat("markup", objectField(manipulator, "htmlGuts").toString(), false, Sanitisation.none, true);
 		// bindings of a document that is not persistent, so that a row only needs an ID
 		ViewBindings rowBindings = new ViewBindings(mock(DocumentImpl.class));
 
@@ -1128,7 +1168,7 @@ class ViewJSONManipulatorCoreTest {
 		setField(manipulator, "bean", owner);
 
 		ViewBindings rootBindings = bindingTree(manipulator);
-		rootBindings.putBinding("text", true, false, Sanitisation.text, false);
+		rootBindings.putBinding("text", true, false, Sanitisation.text, false, false);
 		DocumentImpl relatedDocument = new DocumentImpl();
 		relatedDocument.setName("RelatedDoc");
 		relatedDocument.setPersistent(new Persistent());

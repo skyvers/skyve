@@ -223,12 +223,21 @@ public class Tile implements Serializable {
 	/**
 	 * Returns title text truncated to tile display limit.
 	 *
+	 * <p>The title is HTML, so a truncation that would split a character reference (such as {@code &amp;}) ends
+	 * before it instead.
+	 *
 	 * @return Display-safe title.
 	 */
 	public String getTitle() {
-		return title != null && title.length() > TILE_TEXT_LENGTH_LIMIT
-				? title.toString().substring(0, TILE_TEXT_LENGTH_LIMIT - 3) + "..."
-				: title;
+		if ((title == null) || (title.length() <= TILE_TEXT_LENGTH_LIMIT)) {
+			return title;
+		}
+		String result = title.substring(0, TILE_TEXT_LENGTH_LIMIT - 3);
+		int reference = result.lastIndexOf('&');
+		if ((reference >= 0) && (result.indexOf(';', reference) < 0)) {
+			result = result.substring(0, reference);
+		}
+		return result + "...";
 	}
 
 	/**

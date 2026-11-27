@@ -118,7 +118,7 @@ public class SmartClientTagServlet extends HttpServlet {
 	
 					String menuButtonId = OWASP.sanitise(Sanitisation.text, Util.processStringValue(request.getParameter("ID")));
 					String tagId = OWASP.sanitise(Sanitisation.text, Util.processStringValue(request.getParameter("t")));
-					String tagName = OWASP.sanitise(Sanitisation.text, Util.processStringValue(request.getParameter("n")));
+					String tagName = OWASP.sanitiseToText(Sanitisation.text, Util.processStringValue(request.getParameter("n")));
 					// Dont sanitise this one as it is JSON - TODO should use a JSON sanitiser on it.
 					String criteria = Util.processStringValue(request.getParameter("c"));
 					String dataSourceName = OWASP.sanitise(Sanitisation.text, Util.processStringValue(request.getParameter("d")));

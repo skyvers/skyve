@@ -3,6 +3,8 @@ package org.skyve.impl.web;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.net.URL;
 import java.net.URLConnection;
 import java.net.URLEncoder;
@@ -927,26 +929,55 @@ public class WebUtil {
 	}
 
 	/**
-	 * Returns a sanitized same-origin Referer header value, or {@code null} when absent/invalid.
+	 * Returns the Referer header when it is an http or https URL within this application, or {@code null} when it is
+	 * absent or is not.
+	 *
+	 * <p>The URL must start with the Skyve context URL and have its scheme, host and port, and no user information.
+	 * It is returned as sent, not escaped: a page that writes it into an attribute encodes it for that attribute.
 	 *
 	 * @param request active HTTP request
-	 * @return sanitized referer header value, or {@code null}
+	 * @return the same-origin referer URL, or {@code null}
 	 */
-	@SuppressWarnings("javasecurity:S5131") // OWASP sanitisation is applied to the referer header value before it is used, so this is not a reflected XSS vulnerability
 	public static @Nullable String getRefererHeader(@Nonnull HttpServletRequest request) {
 		String result = Util.processStringValue(request.getHeader("referer"));
-		if (result != null) {
-			if (! result.startsWith(Util.getSkyveContextUrl())) {
-				LOGGER.warn("referer header {} looks tampered with because it does not start with {}. This looks like a doctored request because Referrer-Policy should be same-origin!",
-								result,
-								Util.getSkyveContextUrl());
-				result = null;
-			}
-			else {
-				result = OWASP.sanitise(Sanitisation.text, result); // protect reflected XSS in referer header
-			}
+		if ((result != null) && (! isApplicationUrl(result))) {
+			String referer = OWASP.sanitiseLog(result);
+			String contextUrl = Util.getSkyveContextUrl();
+			LOGGER.warn("referer header {} looks tampered with because it is not a URL within {}. This looks like a doctored request because Referrer-Policy should be same-origin!",
+							referer,
+							contextUrl);
+			result = null;
 		}
 		return result;
+	}
+
+	/**
+	 * Tests whether a URL is an http or https URL within this application.
+	 *
+	 * @param url the URL to test
+	 * @return {@code true} when the URL starts with the Skyve context URL and has its scheme, host and port, and no
+	 *         user information
+	 */
+	private static boolean isApplicationUrl(@Nonnull String url) {
+		String contextUrl = Util.getSkyveContextUrl();
+		if (! url.startsWith(contextUrl)) {
+			return false;
+		}
+		try {
+			URI uri = new URI(url);
+			URI context = new URI(contextUrl);
+			String scheme = uri.getScheme();
+			String host = uri.getHost();
+			return ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme)) &&
+					scheme.equalsIgnoreCase(context.getScheme()) &&
+					(uri.getRawUserInfo() == null) &&
+					(host != null) &&
+					host.equalsIgnoreCase(context.getHost()) &&
+					(uri.getPort() == context.getPort());
+		}
+		catch (@SuppressWarnings("unused") URISyntaxException e) {
+			return false;
+		}
 	}
 
 	/**

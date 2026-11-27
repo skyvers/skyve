@@ -26,6 +26,16 @@ class SkyveMessageRendererTest {
 	}
 
 	@Test
+	void encodeIconWritesTheTitleAsPlainTextForTheWriterToEscape() throws Exception {
+		TestableSkyveMessageRenderer renderer = new TestableSkyveMessageRenderer();
+		ResponseWriter writer = mock(ResponseWriter.class);
+
+		renderer.encodeIconForTest(writer, "error", "Tom & Jerry's \"name\" &lt;b&gt;", true);
+
+		verify(writer).writeAttribute("title", "Tom & Jerry's \"name\" <b>", null);
+	}
+
+	@Test
 	void encodeIconLeavesNonIconTitleUnchangedAndUnwritten() throws Exception {
 		TestableSkyveMessageRenderer renderer = new TestableSkyveMessageRenderer();
 		ResponseWriter writer = mock(ResponseWriter.class);

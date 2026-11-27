@@ -36,6 +36,11 @@ What is new in Skyve 12, and what an application has to do to take it.
   scripts and event handlers never reach the page. Escape what a user typed when you put it
   in a message. See
   [Error messages are markup](#error-messages-are-markup).
+- **Security: `OWASP.sanitise` no longer turns escaped text back into markup.** It decoded the
+  sanitiser's output, so a stored value such as `&lt;img src=x onerror=...&gt;` ran as script in
+  a list column with `escape="false"` (SmartClient and the Vue grid), an unescaped label, a rich
+  text or HTML widget, an HTML formatter or a dashboard tile, and a crafted reset-password link
+  ran script on `resetPassword.jsp`. See [Sanitised values](#sanitised-values).
 - **The Vue list grid's snapshot picker shows its failures.** A failed list, create, update or
   delete is shown in the grid's error dialog, in English like the rest of the grid's text. A
   failed create keeps the name you typed, and while the list reloads the old one is shown
@@ -83,6 +88,12 @@ Work through this list. Each item links to the detail.
     everywhere, so a value a user typed that you put into an error, growl or message is shown
     as markup unless you escape it: `{name|EscapedHTML}` in a document's `<message>`, or
     `OWASP.escapeHtml(value)` in Java. See [Error messages are markup](#error-messages-are-markup).
+15. **`OWASP.sanitise` returns HTML, not text.** Code of yours that sanitises a value to store it,
+    compare it, put it in a URL or script, or show it escaped gets `Tom &amp; Jerry` where it got
+    `Tom & Jerry`: call `OWASP.sanitiseToText(policy, value)` instead, which returns the text.
+    Output that writes it as HTML needs no change. Re-copy `pages/expired.jsp`, `loggedOut.jsp`, `login.jsp`, `resetPassword.jsp` and
+    `htmlEdit/browseImages.jsp` if your project has its own copies. See
+    [Sanitised values](#sanitised-values).
 
 `skyve:assemble` does items 5 and 6 and most of 11, but it does not merge: it deletes and
 replaces the Skyve files in your project, among them everything under `WEB-INF/pages` (your own
@@ -161,9 +172,60 @@ unsaved changes on it are lost. Other clients see a failed request.
 - Changed: `PushMessage.growl` and `PushMessage.message` keep the message sanitised, as
   `OWASP.sanitiseMessage` does, and so do the PrimeFaces and SmartClient web contexts'
   `growl` and `message`. A `WebContext` of your own does not.
+- Added: `OWASP.sanitiseToText(Sanitisation, String)`, a sanitised value as plain text, for code
+  that used `OWASP.sanitise` to get text. See [Sanitised values](#sanitised-values).
+- Changed: `OWASP.sanitise` returns the sanitiser's HTML, and `OWASP.unescapeHtmlChars` decodes in
+  one pass (`&amp;lt;` becomes `&lt;`, not `<`) and also decodes the sanitiser's references to
+  characters outside the Basic Multilingual Plane (`&#x1f600;`). See [Sanitised values](#sanitised-values).
+- Changed signatures (code that extends SmartClient's view processing): `ViewBindings.putBinding`,
+  the `ViewBinding` constructor and `ViewBinding.merge` take a last `boolean markup` (the client shows
+  the value as markup, not text), and the protected `ViewJSONManipulator.addNamedFormat` takes one
+  too.
 - Changed: `StateUtil.createToken()` returns a 32-digit hex `String`, not an `Integer`.
   `FacesView.setCsrfToken(String)` keeps nothing: the token is checked when the view is
   restored.
+
+### Sanitised values
+
+`OWASP.sanitise(policy, value)` returns what the OWASP sanitiser writes: the allowed markup, with
+the text's `&`, `<`, `>`, quotes, `=`, `+`, `@` and backquote as character references. It used to
+decode them, so text that was escaped in the value came back as live markup, and a quote could end
+the attribute the value was written into. Now the result is safe to write as HTML content. The
+`text` policy's result, which has no tags, is also safe in a quoted attribute value; the other
+policies keep the quoted attributes of their own tags (`<a href="...">`), so to put one in an
+attribute, decode it and encode it for the attribute. It is not encoded for a URL, JavaScript or
+JSON: decode it and encode it for that context.
+
+- **Who is affected:** code that uses the result as text. To store it, compare it, put it in a URL,
+  JavaScript or JSON, or hand it to something that escapes it again, use
+  `OWASP.sanitiseToText(policy, value)`, which sanitises and then decodes once
+  (`OWASP.unescapeHtmlChars(OWASP.sanitise(policy, value))`). Its result is text: never write it
+  out as HTML.
+  Otherwise a value such as `Tom & Jerry` shows as `Tom &amp; Jerry`. Code that writes the result
+  as HTML needs no change, and is now safe. A value that is only letters, digits, `-`, `_`, `.`
+  or `/` (an id, a module or binding name) is the same either way.
+- **What Skyve does with it:** a value the browser shows as markup gets the HTML (a list or data
+  grid column with `escape="false"`, an unescaped label or blurb, a rich text or HTML widget, the
+  HTML formatters, PrimeFaces output); a value shown as text gets the decoded text (an escaped
+  column, which SmartClient and the Vue grid escape themselves, lookups and other form values,
+  snapshot and tag names, report parameters, titles). `OWASP.sanitiseAndEscapeHtml` decodes once
+  before it escapes, so each character shows once.
+- `OWASP.unescapeHtmlChars` reads its input once: `&amp;lt;` becomes `&lt;`, not `<`. It also
+  decodes the `&#x1f600;` form the sanitiser writes for an emoji and other characters outside the
+  Basic Multilingual Plane, so `sanitiseToText(text, value)` gives the value's text back.
+- A list flag comment is stored as the sanitiser's HTML (the basic policy), as the grid shows it as
+  markup; an escaped tag in it stays text.
+- A SmartClient blurb or label that is not escaped and has no `sanitise` attribute is now sanitised
+  with the relaxed policy, as bindings were and as PrimeFaces already did, rather than shown raw.
+- PrimeFaces links no longer HTML-sanitise the values substituted into their `href`, which is a
+  URL: a value with `=`, `+` or `@` came out as a character reference. The values are not
+  URL-encoded, so a link should substitute only ids.
+- `WebUtil.getRefererHeader` no longer sanitises the referer. It returns the URL as sent when it
+  is an http or https URL in the application (its context URL, host, port and scheme, no user
+  information), and `null` otherwise, also when it is not a valid URI (an unencoded `|` or `{`, for
+  example), so the page offers the home link. `expired.jsp` and `loggedOut.jsp` encode it for the
+  link's `href`; a page of yours that writes it out must encode it too. `login.jsp` and
+  `resetPassword.jsp` encode their hidden values for the attribute as well.
 
 ### The Vue list grid's tags
 

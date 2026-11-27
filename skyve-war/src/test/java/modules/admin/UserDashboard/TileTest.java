@@ -164,6 +164,15 @@ class TileTest {
 
 	@SuppressWarnings("static-method")
 	@Test
+	void truncatedTitleDoesNotSplitACharacterReference() {
+		// the 47 characters kept would end inside the second &amp;
+		String longTitle = "Tom &amp; Jerry - " + "x".repeat(26) + "&amp; more text after the limit";
+		Tile tile = new Tile.Builder().title(longTitle).build();
+		assertThat(tile.getTitle(), is("Tom &amp; Jerry - " + "x".repeat(26) + "..."));
+	}
+
+	@SuppressWarnings("static-method")
+	@Test
 	void testTruncatedTitleEndsWith3Dots() {
 		String longTitle = "This is a very long title that exceeds fifty characters in length";
 		Tile tile = new Tile.Builder().title(longTitle).build();

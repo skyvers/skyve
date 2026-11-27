@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -536,5 +537,159 @@ class OWASPTest {
 	@SuppressWarnings("static-method")
 	void sanitiseLogReturnsNullForNullInput() {
 		assertNull(OWASP.sanitiseLog(null));
+	}
+
+	// ---- sanitise keeps escaped text as text ----
+
+	/** An entity-encoded tag, as stored text, after the sanitiser re-encodes it. */
+	private static final String ENCODED_IMG = "&lt;img src&#61;x onerror&#61;alert(1)&gt;";
+
+	/** Text with every character the sanitiser encodes. */
+	private static final String SPECIAL_TEXT = "Tom & Jerry's \"5 < 6\" a@b.com x=y+z `q` > 4";
+
+	@Test
+	@SuppressWarnings("static-method")
+	void sanitiseKeepsAnEncodedTagAsTextForEveryPolicy() {
+		for (Sanitisation policy : new Sanitisation[] {Sanitisation.text, Sanitisation.basic, Sanitisation.simple, Sanitisation.relaxed}) {
+			String result = Objects.requireNonNull(OWASP.sanitise(policy, ENCODED_IMG));
+			assertEquals(ENCODED_IMG, result, policy.toString());
+			assertFalse(result.contains("<"), policy.toString());
+		}
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void sanitiseDoesNotDecodeADoublyEncodedTag() {
+		assertEquals("&amp;lt;b&amp;gt;", OWASP.sanitise(Sanitisation.relaxed, "&amp;lt;b&amp;gt;"));
+		assertEquals("&amp;lt;b&amp;gt;", OWASP.sanitise(Sanitisation.text, "&amp;lt;b&amp;gt;"));
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void sanitiseKeepsQuotesEncodedSoTheResultCannotLeaveAnAttribute() {
+		String result = OWASP.sanitise(Sanitisation.text, "x\" onmouseover=\"alert(1)");
+		assertEquals("x&#34; onmouseover&#61;&#34;alert(1)", result);
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void sanitiseKeepsAllowedMarkupAndEncodesItsText() {
+		assertEquals("<b>Tom &amp; Jerry&#39;s</b>", OWASP.sanitise(Sanitisation.basic, "<b>Tom & Jerry's</b>"));
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void sanitisedTextUnescapesToTheOriginalText() {
+		assertEquals(SPECIAL_TEXT, OWASP.unescapeHtmlChars(OWASP.sanitise(Sanitisation.text, SPECIAL_TEXT)));
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void sanitiseToTextPassesNullThrough() {
+		assertNull(OWASP.sanitiseToText(Sanitisation.text, null));
+		assertEquals("<b>kept</b>", OWASP.sanitiseToText(null, "<b>kept</b>"));
+		assertEquals("<b>kept</b>", OWASP.sanitiseToText(Sanitisation.none, "<b>kept</b>"));
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void sanitiseToTextGivesTheOriginalCharactersOnce() {
+		assertEquals(SPECIAL_TEXT, OWASP.sanitiseToText(Sanitisation.text, SPECIAL_TEXT));
+		assertEquals("&lt;b&gt;", OWASP.sanitiseToText(Sanitisation.text, "&amp;lt;b&amp;gt;"));
+		assertEquals("a\uD83D\uDE00b", OWASP.sanitiseToText(Sanitisation.relaxed, "a\uD83D\uDE00b"));
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void sanitiseToTextStripsScripts() {
+		assertEquals("Hello  World", OWASP.sanitiseToText(Sanitisation.text, "<p>Hello <script>alert('x')</script> World</p>"));
+		assertEquals("<b>Tom & Jerry</b>", OWASP.sanitiseToText(Sanitisation.basic, "<b>Tom &amp; Jerry</b><script>alert(1)</script>"));
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void sanitiseAndEscapeHtmlShowsEachOriginalCharacterOnce() {
+		assertEquals("Tom &amp; Jerry&#39;s &#34;5 &lt; 6&#34; a@b.com x=y+z `q` &gt; 4",
+						OWASP.sanitiseAndEscapeHtml(Sanitisation.text, SPECIAL_TEXT));
+		// the text "&lt;b&gt;" is shown as that text, not as "<b>"
+		assertEquals("&amp;lt;b&amp;gt;", OWASP.sanitiseAndEscapeHtml(Sanitisation.text, "&amp;lt;b&amp;gt;"));
+		assertEquals(ENCODED_IMG.replace("&#61;", "="), OWASP.sanitiseAndEscapeHtml(Sanitisation.relaxed, ENCODED_IMG));
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void sanitiseAndEscapeHtmlWithoutAPolicyEscapesTheContentAsItIs() {
+		assertEquals("&amp;lt;b&amp;gt;", OWASP.sanitiseAndEscapeHtml(null, "&lt;b&gt;"));
+		assertEquals("&amp;lt;b&amp;gt;", OWASP.sanitiseAndEscapeHtml(Sanitisation.none, "&lt;b&gt;"));
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void unescapeHtmlCharsDecodesEachSanitiserEntityOnce() {
+		assertEquals("\"&'+<=>@`", OWASP.unescapeHtmlChars("&#34;&amp;&#39;&#43;&lt;&#61;&gt;&#64;&#96;"));
+		assertEquals("&lt;b&gt;", OWASP.unescapeHtmlChars("&amp;lt;b&amp;gt;"));
+		assertEquals("&#34; &amp; &", OWASP.unescapeHtmlChars("&amp;#34; &amp;amp; &"));
+		assertEquals("&nbsp; &#60; &", OWASP.unescapeHtmlChars("&nbsp; &#60; &amp;"));
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void unescapeHtmlCharsDecodesTheSanitisersReferencesToSupplementaryCharacters() {
+		String emoji = "a\uD83D\uDE00b"; // a, U+1F600, b
+		assertEquals("a&#x1f600;b", OWASP.sanitise(Sanitisation.text, emoji));
+		assertEquals(emoji, OWASP.unescapeHtmlChars(OWASP.sanitise(Sanitisation.text, emoji)));
+		assertEquals(emoji, OWASP.unescapeHtmlChars("a&#128512;b"));
+		assertEquals(emoji, OWASP.unescapeHtmlChars("a&#X1F600;b"));
+		// not a reference to a supplementary character, or not a whole one
+		for (String text : new String[] {"&#x;", "&#;", "&#x1f600", "&#xzz;", "&#", "&", "&#x1f6001f600;", "&#x110000;", "&#xffff;",
+											"&#xFFFFFFFF;", "&#x80000000;", "&#999999999;", "&#1114112;", "&#" + "9".repeat(40) + ";",
+											"&#x" + "f".repeat(40) + ";"}) {
+			assertEquals(text, OWASP.unescapeHtmlChars(text), text);
+		}
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void unescapeHtmlCharsReturnsContentWithoutAReferenceAsItIs() {
+		String text = "Tom and Jerry";
+		assertSame(text, OWASP.unescapeHtmlChars(text));
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void listRowsGiveAnUnescapedColumnTheSanitisedHtml() {
+		DynamicBean row = listRow("<p>&amp;lt;img src=x onerror=alert(1)&amp;gt;</p>");
+		OWASP.sanitiseAndEscapeListModelRows(List.<Bean>of(row), List.of(listColumn(false)), false);
+		assertEquals("<p>&amp;lt;img src&#61;x onerror&#61;alert(1)&amp;gt;</p>", row.getDynamic("value"));
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void listRowsGiveAClientEscapedColumnThePlainText() {
+		DynamicBean row = listRow(SPECIAL_TEXT);
+		OWASP.sanitiseAndEscapeListModelRows(List.<Bean>of(row), List.of(listColumn(true)), false);
+		assertEquals(SPECIAL_TEXT, row.getDynamic("value"));
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void listRowsEscapeAServerEscapedColumnOnce() {
+		DynamicBean row = listRow(SPECIAL_TEXT);
+		OWASP.sanitiseAndEscapeListModelRows(List.<Bean>of(row), List.of(listColumn(true)), true);
+		assertEquals("Tom &amp; Jerry&#39;s &#34;5 &lt; 6&#34; a@b.com x=y+z `q` &gt; 4", row.getDynamic("value"));
+	}
+
+	private static DynamicBean listRow(String value) {
+		DynamicBean result = new DynamicBean("test", "Contact", new HashMap<>());
+		result.putDynamic("value", value);
+		return result;
+	}
+
+	private static MetaDataQueryColumn listColumn(boolean escape) {
+		MetaDataQueryProjectedColumnImpl result = new MetaDataQueryProjectedColumnImpl();
+		result.setBinding("value");
+		result.setEscape(escape);
+		result.setSanitise(Sanitisation.relaxed);
+		return result;
 	}
 }

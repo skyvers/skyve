@@ -6947,6 +6947,8 @@ class TabularComponentBuilderTest {
 		HtmlOutputLink result = builder.outputLink("row", null, "href", null, null);
 		assertSame(link, result);
 		verify(link).setValueExpression(eq("value"), any());
+		// the href is a URL, so its values are not HTML-sanitised
+		verify(mockExpressionFactory).createValueExpression(any(ELContext.class), eq("#{row['href']}"), eq(String.class));
 	}
 
 	@Test

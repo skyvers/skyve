@@ -3,6 +3,7 @@ package org.skyve.impl.web.service.smartclient;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -56,11 +57,15 @@ import org.skyve.web.SortParameter;
 import org.skyve.web.UserAgentType;
 import org.skyve.web.WebContext;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
 import modules.admin.domain.AdminDocument;
+import modules.admin.domain.CommunicationTemplate;
 import modules.admin.domain.Contact;
 import modules.admin.domain.Snapshot;
 import modules.test.AbstractSkyveTest;
@@ -340,6 +345,30 @@ class SmartClientListServletH2Test extends AbstractSkyveTest {
 		assertTrue(untagged.body().contains("\"" + PersistentBean.TAGGED_NAME + "\":false"), untagged.body());
 	}
 
+	/**
+	 * A flag comment is sanitised with the basic policy and kept as the sanitiser's HTML, which the grid shows as markup,
+	 * so an entity-encoded tag in it stays text.
+	 */
+	@Test
+	void flagARowOfTheListKeepsTheCommentAsSanitisedHtml() throws Exception {
+		Contact contact = saveContact("list-flag");
+
+		CapturedResponse flagged = service(newRequest(u)
+				.withCsrfToken()
+				.param("_operationType", Operation.update.toString())
+				.param("_dataSource", CONTACTS_DATASOURCE)
+				.param(Bean.DOCUMENT_ID, contact.getBizId())
+				.param(PersistentBean.FLAG_COMMENT_NAME, "Tom & Jerry's <b>flag</b><script>x</script>&lt;img src=x onerror=alert(1)&gt;")).doPost();
+
+		String body = flagged.body();
+		assertTrue(body.contains("\"status\":0"), body);
+		JsonNode data = new ObjectMapper().readTree(body).path("response").path("data");
+		JsonNode row = data.isArray() ? data.path(0) : data;
+		assertEquals("Tom &amp; Jerry&#39;s <b>flag</b>&lt;img src&#61;x onerror&#61;alert(1)&gt;",
+						row.path(PersistentBean.FLAG_COMMENT_NAME).asText(),
+						body);
+	}
+
 	@Test
 	void aTagWithoutTheSessionsCsrfTokenIsRefusedAndTagsNothing() throws Exception {
 		Contact contact = saveContact("list-tag-refused");
@@ -420,6 +449,39 @@ class SmartClientListServletH2Test extends AbstractSkyveTest {
 	private static void assertUnexpectedError(String body) {
 		assertTrue(body.contains("\"status\":-1"), body);
 		assertTrue(body.contains(" Reference: "), body);
+	}
+
+	/**
+	 * A template stored with an entity-encoded tag in it is in an escape="false" column, which the browser shows as
+	 * markup, so the column holds the sanitiser's HTML and the tag stays text. The escaped name column holds the plain
+	 * text, which the client escapes.
+	 */
+	@Test
+	void fetchKeepsAnEncodedTagAsTextInAnUnescapedColumn() throws Exception {
+		String name = "lsan-" + System.nanoTime() + " Tom & Jerry's \"q\" 5 < 6";
+		CommunicationTemplate template = new DataBuilder().fixture(FixtureType.crud).build(AdminDocument.COMMUNICATION_TEMPLATE);
+		template.setName(name);
+		template.setTemplate("<p>{body}</p><p>&amp;lt;img src=x onerror=alert(1)&amp;gt;</p>");
+		template = p.save(template);
+
+		CapturedResponse response = service(newRequest(u)
+				.param("_operationType", Operation.fetch.toString())
+				.param("_dataSource", "admin_qCommunicationTemplate")
+				.param("_textMatchStyle", SmartClientFilterOperator.substring.toString())
+				.param(CommunicationTemplate.namePropertyName, "lsan-")).doGet();
+
+		String body = response.body();
+		assertSuccessfulFetch(body);
+		JsonNode row = null;
+		for (JsonNode candidate : new ObjectMapper().readTree(body).path("response").path("data")) {
+			if (template.getBizId().equals(candidate.path(Bean.DOCUMENT_ID).asText())) {
+				row = candidate;
+			}
+		}
+		assertNotNull(row, body);
+		assertEquals("<p>{body}</p><p>&amp;lt;img src&#61;x onerror&#61;alert(1)&amp;gt;</p>",
+						row.path(CommunicationTemplate.templatePropertyName).asText());
+		assertEquals(name, row.path(CommunicationTemplate.namePropertyName).asText());
 	}
 
 	private static void assertUnexpectedFetchError(String body) {

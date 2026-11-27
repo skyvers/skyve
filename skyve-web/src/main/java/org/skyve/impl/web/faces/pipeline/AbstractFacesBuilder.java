@@ -82,7 +82,7 @@ public abstract class AbstractFacesBuilder {
 	 * @return sanitised plain text, or {@code null} when {@code value} is {@code null}
 	 */
 	protected static @Nullable String sanitiseFacesText(@Nullable String value) {
-		return OWASP.sanitise(Sanitisation.text, value);
+		return OWASP.sanitiseToText(Sanitisation.text, value);
 	}
 	
 	/**
