@@ -13,7 +13,7 @@ import org.skyve.metadata.module.ModuleMemberTestSupport.TestDocument;
 
 /**
  * Tests that the typed-reference default methods of {@link User} delegate to the String forms
- * with the reference's module name and document name.
+ * with the reference's module name and document name, and the other default methods' answers.
  */
 @SuppressWarnings("static-method")
 class UserTest {
@@ -34,5 +34,15 @@ class UserTest {
 					() -> assertFalse(user.canReadBean("id2", TestDocument.CONTACT, "acme", null, null)),
 					() -> assertTrue(user.canAccessContent("id1", TestDocument.CONTACT, "acme", "dg1", "u1", "image")),
 					() -> assertFalse(user.canAccessContent("id2", TestDocument.CONTACT, "acme", null, null, "image")));
+	}
+
+	/**
+	 * A {@code User} implementation written before the cockpit (that does not override canUseCockpit) gets none.
+	 */
+	@Test
+	void anImplementationThatDoesNotSayGetsNoCockpit() {
+		User user = mock(UserDouble.class, withSettings().defaultAnswer(CALLS_REAL_METHODS));
+
+		assertFalse(user.canUseCockpit());
 	}
 }

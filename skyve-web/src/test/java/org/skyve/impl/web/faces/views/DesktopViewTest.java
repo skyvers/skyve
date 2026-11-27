@@ -32,6 +32,7 @@ import org.junit.jupiter.api.Test;
 import org.skyve.domain.Bean;
 import org.skyve.impl.metadata.module.menu.EditItem;
 import org.skyve.impl.metadata.module.menu.ListItem;
+import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.user.UserImpl;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.sail.recording.SailRecording;
@@ -44,6 +45,7 @@ import org.skyve.metadata.module.Module;
 import org.skyve.metadata.module.menu.Menu;
 import org.skyve.metadata.module.menu.MenuItem;
 import org.skyve.metadata.module.query.MetaDataQueryDefinition;
+import org.skyve.metadata.repository.ProvidedRepository;
 import org.skyve.metadata.router.UxUi;
 import org.skyve.metadata.user.User;
 import org.skyve.metadata.user.UserAccess;
@@ -503,10 +505,18 @@ class DesktopViewTest {
 		String withoutCockpit = editMenuScript("admin");
 		assertTrue(withoutCockpit.contains("isc.BizUtil.canSwitchMode=false;\nisc.BizUtil.canUseCockpit=false;\n"), withoutCockpit);
 
-		UserImpl user = mockUser();
-		when(Boolean.valueOf(user.canUseCockpit())).thenReturn(Boolean.TRUE);
-		String withCockpit = editMenuScript(user, "admin", true);
-		assertTrue(withCockpit.contains("isc.BizUtil.canUseCockpit=true;\n"), withCockpit);
+		// the public-user check asks the repository, which has no public user
+		ProvidedRepository originalRepository = ProvidedRepositoryFactory.get();
+		ProvidedRepositoryFactory.set(mock(ProvidedRepository.class));
+		try {
+			UserImpl user = mockUser();
+			when(Boolean.valueOf(user.canUseCockpit())).thenReturn(Boolean.TRUE);
+			String withCockpit = editMenuScript(user, "admin", true);
+			assertTrue(withCockpit.contains("isc.BizUtil.canUseCockpit=true;\n"), withCockpit);
+		}
+		finally {
+			ProvidedRepositoryFactory.set(originalRepository);
+		}
 
 		// no principal (a public page), though the user holds a cockpit role
 		UserImpl noPrincipalUser = mockUser();

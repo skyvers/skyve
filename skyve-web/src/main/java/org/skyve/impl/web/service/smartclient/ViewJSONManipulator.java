@@ -429,8 +429,15 @@ public class ViewJSONManipulator extends ViewVisitor {
 
 		// the bean's business key, for the cockpit's context, only for a user who can use the cockpit.
 		// It is text, not markup: JSON string escaping is its encoding, and the client must show it as text.
+		// The cockpit can do without it, so a key that cannot be worked out leaves it out rather than fail the view.
 		if (user.canUseCockpit()) {
-			result.put("_bizKey", bean.getBizKey());
+			try {
+				result.put("_bizKey", bean.getBizKey());
+			}
+			catch (Exception e) {
+				LOGGER.debug("No _bizKey for the cockpit as {}.{} {} could not give its business key",
+								bean.getBizModule(), bean.getBizDocument(), bean.getBizId(), e);
+			}
 		}
 
 		// put the view changed/dirty flag in

@@ -24,8 +24,9 @@ import jakarta.annotation.Nullable;
  * is not part of this interface.
  *
  * <p>Notifications and reminders are written only for users who can use the cockpit
- * ({@link User#canUseCockpit()}); for any other user {@link NotificationBuilder#send()} and
- * {@link ReminderBuilder#save()} do nothing, as nobody could ever see what they wrote.
+ * ({@link User#canUseCockpit()}) and are not their customer's public user; for any other user
+ * {@link NotificationBuilder#send()} and {@link ReminderBuilder#save()} do nothing, as nobody could ever see what they
+ * wrote.
  *
  * <p>Text longer than a field holds is shortened to fit, ending in an ellipsis, rather than refused, to the lengths
  * the {@code admin.Notification} and {@code admin.Reminder} documents declare (a title 200 characters, a text 500).
@@ -82,16 +83,24 @@ public interface Cockpit {
 	/**
 	 * Returns a page of the user's notifications, newest first.
 	 *
-	 * <p>Notifications created at the same time are in a stable order, by bizId descending, so that a page that ends
-	 * among equal times is continued by asking again with {@code before} set to that time and dropping the ids
-	 * already shown.
+	 * <p>The order is by created time, then by bizId, both descending, and the next page starts after the last
+	 * notification shown: pass its created time and bizId as {@code before} and {@code beforeId}. Times have whole
+	 * seconds and reminders fall due on whole minutes, so many notifications can share one created time; the bizId
+	 * keeps such a run from repeating a page or stalling the paging.
 	 *
 	 * @param user	The user whose notifications to return.
-	 * @param before	Only notifications created at or before this time (inclusive), or {@code null} for the newest.
+	 * @param before	The created time of the last notification shown, or {@code null} for the first page.
+	 * @param beforeId	The bizId of the last notification shown, or {@code null} for the first page; given exactly
+	 * 					when {@code before} is.
 	 * @param maxResults	The most notifications to return; at least 1.
-	 * @return	A new mutable list, at most {@code maxResults} long; never {@code null}.
+	 * @return	A new mutable list of the notifications after that one in this order, at most {@code maxResults} long;
+	 * 			never {@code null}.
+	 * @throws IllegalArgumentException	when only one of {@code before} and {@code beforeId} is given.
 	 */
-	@Nonnull List<Notification> getNotifications(@Nonnull User user, @Nullable Timestamp before, int maxResults);
+	@Nonnull List<Notification> getNotifications(@Nonnull User user,
+													@Nullable Timestamp before,
+													@Nullable String beforeId,
+													int maxResults);
 
 	/**
 	 * Marks one of the user's notifications read, if it is unread.
@@ -216,7 +225,7 @@ public interface Cockpit {
 
 		/**
 		 * Writes the notification in a transaction of its own, commits it and then pushes {@link Cockpit#ACTIVITY}
-		 * to the recipient. Does nothing when the recipient cannot use the cockpit.
+		 * to the recipient. Does nothing when the recipient cannot use the cockpit or is the customer's public user.
 		 *
 		 * <p>Like sending an email, a notification is sent when this method returns: it is not undone if the caller's
 		 * transaction later rolls back, so notify once the work it is about has succeeded. The caller's own
@@ -227,7 +236,8 @@ public interface Cockpit {
 		 * Skyve request, job or background task: saving validates the notification against that user's customer's
 		 * metadata.
 		 *
-		 * <p>Cost: a second database connection and transaction for each call, so do not call it in a long loop.
+		 * <p>Cost: for each call, a second database connection and transaction, and before them a query for the
+		 * customer's public user on a connection of its own; so do not call it in a long loop.
 		 *
 		 * @throws IllegalStateException	when the calling thread's persistence has no user.
 		 * @throws ValidationException	when the notification has no title.
@@ -270,7 +280,7 @@ public interface Cockpit {
 
 		/**
 		 * Writes the reminder in a transaction of its own, commits it and then pushes {@link Cockpit#ACTIVITY} to
-		 * its owner. Does nothing when the owner cannot use the cockpit.
+		 * its owner. Does nothing when the owner cannot use the cockpit or is the customer's public user.
 		 *
 		 * <p>The reminder is saved when this method returns: it is not undone if the caller's transaction later rolls
 		 * back. The caller's own persistence stays bound to the thread and usable.
@@ -279,7 +289,8 @@ public interface Cockpit {
 		 * Skyve request, job or background task: saving validates the reminder against that user's customer's
 		 * metadata.
 		 *
-		 * <p>Cost: a second database connection and transaction for each call, so do not call it in a long loop.
+		 * <p>Cost: for each call, a second database connection and transaction, and before them a query for the
+		 * customer's public user on a connection of its own; so do not call it in a long loop.
 		 *
 		 * @throws IllegalStateException	when the calling thread's persistence has no user.
 		 * @throws ValidationException	when the reminder has no due time or text, or the owner has

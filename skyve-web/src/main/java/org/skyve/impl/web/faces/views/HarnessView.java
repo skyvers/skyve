@@ -63,6 +63,11 @@ public abstract class HarnessView extends LocalisableView {
 
 	private String logoRelativeFileNameUrl;
 
+	/** The user {@link #isCanUseCockpit()} last asked the public-user question of, as the answer costs a query. */
+	private transient User publicUserCheckedFor;
+	/** Whether {@link #publicUserCheckedFor} is the customer's public user. */
+	private transient boolean publicUser;
+
 	/**
 	 * Returns the logo resource URL relative to the web context.
 	 *
@@ -516,9 +521,11 @@ public abstract class HarnessView extends LocalisableView {
 	 * <p>Only a request with a principal gets the cockpit. A public page ({@code PublicFacesView}, the
 	 * unsecured {@code home.jsp} route) has no principal, so the customer's public user gets no cockpit
 	 * there even when it holds a cockpit role; every secured Faces page has one. Someone who signs in
-	 * with the public user's own credentials is a signed-in user, so this flag is only a UI hint:
-	 * {@code /cockpit} itself refuses public users. It needs no query, so the templates can evaluate it
-	 * as often as they like.
+	 * with the public user's own credentials gets none either, as {@code /cockpit} refuses the public user
+	 * ({@link WebUtil#isPublicUser(User, ProvidedRepository)}, the same check).
+	 *
+	 * <p>Cost: the public-user check is a query on a connection of its own, asked once per user for this
+	 * view's life, so the templates can evaluate this as often as they like.
 	 *
 	 * @return {@code true} when the cockpit is available
 	 */
@@ -527,7 +534,21 @@ public abstract class HarnessView extends LocalisableView {
 			return false;
 		}
 		User u = getUser();
-		return ((u != null) && (u.canUseCockpit()));
+		return ((u != null) && u.canUseCockpit() && (! isPublicUser(u)));
+	}
+
+	/**
+	 * Tells whether a user is the customer's public user, asking the repository once per user.
+	 *
+	 * @param u the session user
+	 * @return {@code true} for the public user
+	 */
+	private boolean isPublicUser(@Nonnull User u) {
+		if (u != publicUserCheckedFor) {
+			publicUser = WebUtil.isPublicUser(u, ProvidedRepositoryFactory.getNullSafe());
+			publicUserCheckedFor = u;
+		}
+		return publicUser;
 	}
 
 	/**

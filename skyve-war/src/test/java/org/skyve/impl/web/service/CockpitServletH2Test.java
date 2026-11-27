@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.doAnswer;
@@ -23,7 +25,6 @@ import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -44,7 +45,9 @@ import org.skyve.domain.app.admin.Notification;
 import org.skyve.domain.app.admin.Notification.Kind;
 import org.skyve.domain.app.admin.Reminder;
 import org.skyve.domain.messages.Message;
+import org.skyve.domain.messages.OptimisticLockException;
 import org.skyve.domain.messages.ValidationException;
+import org.skyve.domain.types.OptimisticLock;
 import org.skyve.domain.types.Timestamp;
 import org.skyve.impl.cache.StateUtil;
 import org.skyve.impl.cockpit.CockpitStaticSingleton;
@@ -91,7 +94,6 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 
 	@BeforeEach
 	void switchTheCockpitOn() {
-		CockpitStaticSingleton.setDefault();
 		superUser = CORE.getPersistence().getUser();
 		cockpitRoles = ((CustomerImpl) superUser.getCustomer()).getCockpitRoles();
 		addedCockpitRole = cockpitRoles.add(COCKPIT_ROLE);
@@ -128,6 +130,24 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 		for (Call call : everyCall("n1", "r1")) {
 			assertRefused(new Request(call.method, call.path).as(publicUser).body(call.body).send(), call.toString());
 		}
+	}
+
+	/**
+	 * The public-user check queries on a connection of its own, so it is made before the request's transaction (which
+	 * holds one) begins: a refused public user leaves the thread's persistence and its transaction untouched.
+	 */
+	@Test
+	void thePublicUserIsRefusedBeforeTheRequestsTransactionBegins() throws Exception {
+		UserImpl publicUser = user("public." + System.nanoTime(), null, true);
+		makePublicUser(publicUser.getName());
+		AbstractPersistence before = AbstractPersistence.get();
+		Notification uncommitted = CORE.getPersistence().save(notification(alice, Kind.system, "Not committed", minutesAgo(1), null));
+
+		assertRefused(new Request("GET", "/counts").as(publicUser).send(), "the public user");
+
+		assertSame(before, AbstractPersistence.get(), "the thread's persistence was neither committed nor closed");
+		assertNotNull(CORE.getPersistence().retrieve(AppConstants.ADMIN_MODULE_NAME, AppConstants.NOTIFICATION_DOCUMENT_NAME, uncommitted.getBizId()),
+						"nor rolled back");
 	}
 
 	@Test
@@ -254,6 +274,54 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 		assertEquals(500, answer.status);
 		assertTrue(answer.body.startsWith("{\"error\":\"An error occurred while processing your request. Reference: "), answer.body);
 		assertFalse(answer.body.contains("secret"), answer.body);
+	}
+
+	/**
+	 * A failure Skyve explains, such as an optimistic lock failure when the reminder job fired the reminder between the
+	 * request's read and its save, answers 409 with the cockpit's message, not 500.
+	 */
+	@Test
+	void aReminderChangedMeanwhileAnswers409() throws Exception {
+		Reminder reminder = commit(reminder(alice, "Mine", minutesAgo(-60)));
+		Cockpit locking = mock(Cockpit.class);
+		when(locking.getReminder(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq(reminder.getBizId()))).thenReturn(reminder);
+		OptimisticLock lock = new OptimisticLock("job", new java.util.Date());
+		doThrow(new OptimisticLockException(superUser, OptimisticLockException.OperationType.update, lock))
+				.when(locking).saveReminder(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+		CockpitStaticSingleton.set(locking);
+		Receiver receiver = receiver(alice);
+
+		Answer answer = new Request("POST", "/reminders").as(alice)
+							.json("{\"id\":\"" + reminder.getBizId() + "\",\"due\":\"" + iso(minutesAgo(-30)) + "\",\"text\":\"Moved\"}").send();
+
+		assertEquals(409, answer.status, answer.body);
+		assertEquals("{\"error\":\"That changed while you were working on it. Look again and try again.\"}", answer.body);
+		assertTrue(receiver.messages.isEmpty());
+	}
+
+	/**
+	 * An Error (which no catch takes) after a save rolls the request back as it propagates, as the reminder job does,
+	 * rather than commit what was done before it.
+	 */
+	@Test
+	void anErrorAfterASaveRollsTheRequestBack() throws Exception {
+		Cockpit failing = mock(Cockpit.class);
+		doAnswer(invocation -> {
+			CORE.getPersistence().save(notification(alice, Kind.system, "Saved before the error", minutesAgo(1), null));
+			throw new AssertionError("test: an error after a save");
+		}).when(failing).markAllNotificationsRead(org.mockito.ArgumentMatchers.any());
+		CockpitStaticSingleton.set(failing);
+		Request request = new Request("POST", "/notifications/read").as(alice).json("{}");
+
+		AssertionError error = assertThrows(AssertionError.class, request::send);
+
+		assertEquals("test: an error after a save", error.getMessage());
+		try (SQLDataAccess sql = EXT.newSQLDataAccess()) {
+			Number saved = sql.newSQL("select count(*) from ADM_Notification where recipientUserId = :userId")
+								.putParameter("userId", alice.getId(), false)
+								.scalarResult(Number.class);
+			assertEquals(0, Objects.requireNonNull(saved).intValue(), "nothing was committed");
+		}
 	}
 
 	@Test
@@ -441,11 +509,11 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 		for (String time : new String[] {"+999999999-12-31T23:59:59Z", "9999-12-31T23:59:59Z", elevenYears}) {
 			assertBadRequest(new Request("POST", "/reminders").as(alice).json("{\"due\":\"" + time + "\",\"text\":\"t\"}").send(),
 								"A reminder can be due at most 10 years ahead.");
-			assertBadRequest(new Request("GET", "/notifications").as(alice).parameter("before", time).send(), "The page asked for is not valid.");
+			assertBadRequest(new Request("GET", "/notifications").as(alice).parameter("before", time).parameter("beforeId", "n1").send(), "The page asked for is not valid.");
 		}
 		assertBadRequest(new Request("POST", "/reminders").as(alice).json("{\"due\":\"1969-12-31T23:59:59Z\",\"text\":\"t\"}").send(),
 							"A reminder needs a due time.");
-		assertBadRequest(new Request("GET", "/notifications").as(alice).parameter("before", "1969-12-31T23:59:59Z").send(), "The page asked for is not valid.");
+		assertBadRequest(new Request("GET", "/notifications").as(alice).parameter("before", "1969-12-31T23:59:59Z").parameter("beforeId", "n1").send(), "The page asked for is not valid.");
 		Notification fired = commit(notification(alice, Kind.reminder, "Fired", minutesAgo(5), null));
 		assertBadRequest(new Request("POST", "/notifications/" + fired.getBizId() + "/remind").as(alice).json("{\"due\":\"" + elevenYears + "\"}").send(),
 							"A reminder can be due at most 10 years ahead.");
@@ -569,50 +637,70 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 		assertNull(third.get("text"));
 	}
 
+	/**
+	 * Decision 63: 30 reminders due at 09:00 fire into 30 notifications created in the same second, more than a page.
+	 * Paging from the last one shown, by its created time and bizId, reaches every one of them and the older one,
+	 * each once, in order. (With "created at or before" the second page came back the same for ever.)
+	 */
 	@Test
-	void pagesAreNewestFirstAndBeforeIsInclusiveSoEqualTimesAreNotLost() throws Exception {
-		// a page of 3 ends between two notifications created at the same time
-		Timestamp tie = minutesAgo(10);
+	void pagesAreNewestFirstAndContinueAfterTheLastShownSoEqualTimesNeitherRepeatNorStall() throws Exception {
+		Timestamp nine = new Timestamp(OffsetDateTime.now(ZoneOffset.UTC).minusDays(1).withHour(9).withMinute(0).withSecond(0).withNano(0)
+														.toInstant().toEpochMilli());
 		List<String> expected = new ArrayList<>();
 		expected.add(commit(notification(alice, Kind.system, "newest", minutesAgo(1), null)).getBizId());
-		expected.add(commit(notification(alice, Kind.system, "newer", minutesAgo(2), null)).getBizId());
+		Persistence p = CORE.getPersistence();
 		List<String> tied = new ArrayList<>();
-		for (int i = 0; i < 2; i++) {
-			tied.add(commit(notification(alice, Kind.system, "tied " + i, tie, null)).getBizId());
+		for (int i = 0; i < 30; i++) {
+			tied.add(p.save(notification(alice, Kind.reminder, "Chase invoice " + i, nine, null)).getBizId());
 		}
+		p.commit(false);
+		p.evictAllCached();
+		p.begin();
 		// equal times are in bizId order, descending
 		tied.sort(java.util.Comparator.reverseOrder());
 		expected.addAll(tied);
-		expected.add(commit(notification(alice, Kind.system, "oldest", minutesAgo(20), null)).getBizId());
+		expected.add(commit(notification(alice, Kind.system, "oldest", new Timestamp(nine.getTime() - 1000L), null)).getBizId());
 
-		// page as the panel does: before = the oldest shown's created time, dropping ids already shown
-		Set<String> shown = new LinkedHashSet<>();
+		// page as the panel does: from the created time and id of the last one shown
+		List<String> shown = new ArrayList<>();
 		String before = null;
+		String beforeId = null;
 		boolean more = true;
 		int pages = 0;
 		while (more) {
-			Request request = new Request("GET", "/notifications").as(alice).parameter("limit", "3");
+			Request request = new Request("GET", "/notifications").as(alice);
 			if (before != null) {
-				request.parameter("before", before);
+				request.parameter("before", before).parameter("beforeId", beforeId);
 			}
 			Answer answer = request.send();
 			List<Map<String, Object>> items = items(answer);
-			assertTrue(items.size() <= 3, answer.body);
+			assertTrue(items.size() <= 20, answer.body);
 			for (Map<String, Object> item : items) {
 				shown.add((String) item.get("id"));
 				before = (String) item.get("created");
+				beforeId = (String) item.get("id");
 			}
 			more = ((Boolean) json(answer).get("more")).booleanValue();
 			assertTrue(++pages < 10, "paging stalled");
 		}
 
 		assertEquals(2, pages);
-		assertEquals(expected, new ArrayList<>(shown));
+		assertEquals(expected, shown);
+	}
+
+	@Test
+	void aPageAfterANotificationGivenByTimeAloneOrByIdAloneIsRefused() throws Exception {
+		String time = iso(minutesAgo(5));
+		assertBadRequest(new Request("GET", "/notifications").as(alice).parameter("before", time).send(), "The page asked for is not valid.");
+		assertBadRequest(new Request("GET", "/notifications").as(alice).parameter("beforeId", "n1").send(), "The page asked for is not valid.");
+		assertBadRequest(new Request("GET", "/notifications").as(alice).parameter("before", time).parameter("beforeId", "x".repeat(37)).send(),
+							"The page asked for is not valid.");
+		assertEquals(200, new Request("GET", "/notifications").as(alice).parameter("before", time).parameter("beforeId", "x".repeat(36)).send().status);
 	}
 
 	@Test
 	void aPageAskedForWithABadBeforeOrLimitIsRefused() throws Exception {
-		assertEquals(400, new Request("GET", "/notifications").as(alice).parameter("before", "yesterday").send().status);
+		assertEquals(400, new Request("GET", "/notifications").as(alice).parameter("before", "yesterday").parameter("beforeId", "n1").send().status);
 		assertEquals(400, new Request("GET", "/notifications").as(alice).parameter("limit", "many").send().status);
 		assertEquals(400, new Request("GET", "/notifications").as(alice).parameter("limit", "0").send().status);
 		Answer answer = new Request("GET", "/notifications").as(alice).parameter("limit", "1000").send();
@@ -1146,7 +1234,7 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 		}
 
 		@SuppressWarnings("resource") // the mocked request and response own their reader and writer
-		private Answer send() throws IOException {
+		Answer send() throws IOException {
 			HttpSession session = mock(HttpSession.class);
 			when(session.getId()).thenReturn("cockpit-session-" + UUID.randomUUID());
 			Map<String, Object> attributes = new HashMap<>();

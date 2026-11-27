@@ -17,6 +17,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -33,11 +34,16 @@ import org.skyve.domain.app.admin.Reminder;
 import org.skyve.domain.messages.ValidationException;
 import org.skyve.domain.types.Timestamp;
 import org.skyve.impl.metadata.customer.CustomerImpl;
+import org.skyve.impl.metadata.repository.customer.InterceptorMetaDataImpl;
 import org.skyve.impl.metadata.user.RoleImpl;
 import org.skyve.impl.metadata.user.UserImpl;
 import org.skyve.impl.persistence.AbstractPersistence;
+import org.skyve.impl.persistence.RDBMSDynamicPersistence;
+import org.skyve.impl.persistence.hibernate.HibernateContentPersistence;
 import org.skyve.impl.persistence.hibernate.AbstractHibernatePersistence;
 import org.skyve.impl.util.UtilImpl;
+import org.skyve.metadata.controller.Interceptor;
+import org.skyve.metadata.model.document.Document;
 import org.skyve.metadata.user.User;
 import org.skyve.persistence.Persistence;
 import org.skyve.util.DataBuilder;
@@ -45,6 +51,9 @@ import org.skyve.util.PushMessage;
 import org.skyve.util.PushMessage.PushMessageReceiver;
 import org.skyve.util.test.SkyveFixture.FixtureType;
 
+import modules.admin.Configuration.ConfigurationExtension;
+import modules.admin.Startup.StartupBizlet;
+import modules.admin.User.UserExtension;
 import modules.admin.domain.Contact;
 import modules.admin.domain.AdminDocument;
 import util.AbstractH2TestTruncate;
@@ -69,7 +78,6 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 
 	@BeforeEach
 	void switchTheCockpitOn() {
-		CockpitStaticSingleton.setDefault();
 		superUser = CORE.getPersistence().getUser();
 		cockpitRoles = ((CustomerImpl) superUser.getCustomer()).getCockpitRoles();
 		addedCockpitRole = cockpitRoles.add(COCKPIT_ROLE);
@@ -226,6 +234,130 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 		assertEquals(0L, count(CORE.getPersistence(), REMINDERS, owner));
 	}
 
+	/**
+	 * After a failure at the database Hibernate's transaction is rollback-only, which Skyve's rollback() leaves active:
+	 * send() ends it before it closes its persistence, so that the connection does not go back mid-transaction.
+	 */
+	@Test
+	void aSendThatFailsAtTheDatabaseEndsItsTransactionBeforeItClosesAndPushesNothing() {
+		User recipient = cockpitUser("alice", null);
+		Receiver receiver = receiver(recipient);
+		var builder = EXT.getCockpit().notify(recipient).title("Fails at the database");
+		RecordingPersistence.reset();
+		// the database refuses the notification at the flush, after Skyve's validation has passed it
+		sql("alter table ADM_Notification add constraint cockpit_test_notification check (title <> 'Fails at the database')");
+		AbstractPersistence.IMPLEMENTATION_CLASS = RecordingPersistence.class;
+		try {
+			assertThrows(RuntimeException.class, builder::send);
+		}
+		finally {
+			AbstractPersistence.IMPLEMENTATION_CLASS = HibernateContentPersistence.class;
+			sql("alter table ADM_Notification drop constraint cockpit_test_notification");
+		}
+
+		List<Boolean> activeAtClose = RecordingPersistence.ACTIVE_AT_CLOSE;
+		assertEquals(List.of(Boolean.FALSE), activeAtClose, "no transaction was left open at the close");
+		assertTrue(receiver.messages.isEmpty());
+		assertEquals(0L, count(CORE.getPersistence(), NOTIFICATIONS, recipient));
+	}
+
+	/**
+	 * A failure to end the failed transaction, or to close, is logged and not thrown over the save's failure, and the
+	 * close is still made after the first.
+	 */
+	@Test
+	void aFailureToEndOrCloseAfterAFailedSaveDoesNotHideTheSavesFailure() {
+		User owner = cockpitUser("alice", null);
+		Receiver receiver = receiver(owner);
+		var builder = EXT.getCockpit().remind(owner).at(new Timestamp());
+		RecordingPersistence.reset();
+		RecordingPersistence.failClose = true;
+		FailingRollbackDynamicPersistence.rollbacks.set(0);
+		AbstractPersistence.IMPLEMENTATION_CLASS = RecordingPersistence.class;
+		AbstractPersistence.DYNAMIC_IMPLEMENTATION_CLASS = FailingRollbackDynamicPersistence.class;
+		try {
+			// no text: the save fails validation, and then ending its transaction and closing fail too
+			assertThrows(ValidationException.class, builder::save);
+		}
+		finally {
+			AbstractPersistence.IMPLEMENTATION_CLASS = HibernateContentPersistence.class;
+			AbstractPersistence.DYNAMIC_IMPLEMENTATION_CLASS = RDBMSDynamicPersistence.class;
+			RecordingPersistence.failClose = false;
+		}
+
+		assertEquals(1, FailingRollbackDynamicPersistence.rollbacks.get(), "ending the transaction failed");
+		List<Boolean> activeAtClose = RecordingPersistence.ACTIVE_AT_CLOSE;
+		assertEquals(List.of(Boolean.FALSE), activeAtClose, "the close was still made, and failed");
+		assertTrue(receiver.messages.isEmpty());
+		assertEquals(0L, count(CORE.getPersistence(), REMINDERS, owner));
+	}
+
+	@Test
+	void theCustomersPublicUserIsNeitherNotifiedNorReminded() {
+		UserImpl publicUser = cockpitUser("public." + System.nanoTime(), null);
+		makePublicUser(publicUser.getName());
+		UserImpl other = cockpitUser("alice", null);
+		Receiver receiver = receiver(publicUser);
+
+		EXT.getCockpit().notify(publicUser).title("Unseen").send();
+		EXT.getCockpit().remind(publicUser).at(new Timestamp()).text("Unseen").save();
+		EXT.getCockpit().notify(other).title("Seen").send();
+
+		assertTrue(receiver.messages.isEmpty());
+		assertEquals(0L, count(CORE.getPersistence(), NOTIFICATIONS, publicUser));
+		assertEquals(0L, count(CORE.getPersistence(), REMINDERS, publicUser));
+		assertEquals("Seen", onlyNotificationOf(other).getTitle());
+	}
+
+	/**
+	 * A reminder due longer ago than unread notifications are kept (made with a past due time, or imported) fires, and
+	 * its notification, created when it fires, outlives the purge of the same run.
+	 */
+	@Test
+	void aReminderOverdueByMoreThanTheUnreadRetentionFiresAndItsNotificationOutlivesTheRunsPurge() {
+		UtilImpl.COCKPIT_NOTIFICATION_RETENTION_DAYS = 30;
+		UtilImpl.COCKPIT_UNREAD_NOTIFICATION_RETENTION_DAYS = 90;
+		User owner = cockpitUser("alice", null);
+		Receiver receiver = receiver(owner);
+		Reminder overdue = commit(reminder(owner, "Due 400 days ago", daysAgo(400), null));
+		long before = System.currentTimeMillis() - 1000L;
+
+		new CockpitJob().execute(null);
+
+		Persistence p = reopen();
+		Notification notification = onlyNotificationOf(owner);
+		assertEquals("Due 400 days ago", notification.getTitle());
+		assertTrue(Objects.requireNonNull(notification.getCreatedTime()).getTime() >= before, "created when it fired");
+		assertEquals(reminder(p, overdue).getFiredTime(), notification.getCreatedTime());
+		assertEquals(1, receiver.messages.size());
+	}
+
+	/**
+	 * A transaction made rollback-only without a throw (here by an interceptor) is not taken for a commit: the reminder
+	 * is marked fired without a notification, and nothing is pushed.
+	 */
+	@Test
+	void aFireWhoseTransactionWasMadeRollbackOnlyIsNotCountedAsFired() throws Exception {
+		User owner = cockpitUser("alice", null);
+		Receiver receiver = receiver(owner);
+		Reminder dueReminder = commit(reminder(owner, "Rolled back", minutesAgo(1), null));
+		CustomerImpl customer = (CustomerImpl) superUser.getCustomer();
+		InterceptorMetaDataImpl interceptor = new InterceptorMetaDataImpl();
+		interceptor.setClassName(RollbackOnlyInterceptor.class.getName());
+		customer.putInterceptor(interceptor);
+		try {
+			new CockpitJob().execute(null);
+		}
+		finally {
+			removeInterceptor(customer, interceptor);
+		}
+
+		Persistence p = reopen();
+		assertNotNull(reminder(p, dueReminder).getFiredTime(), "marked fired, so not tried again");
+		assertEquals(0L, count(p, NOTIFICATIONS, owner));
+		assertTrue(receiver.messages.isEmpty());
+	}
+
 	@Test
 	void theJobFiresDueRemindersIntoNotificationsAndPushesToTheirOwnersAfterTheCommit() {
 		User owner = cockpitUser("alice", "groupB");
@@ -251,7 +383,7 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 		assertEquals(AppConstants.ADMIN_MODULE_NAME, notification.getLinkModuleName());
 		assertEquals(Contact.DOCUMENT_NAME, notification.getLinkDocumentName());
 		assertEquals(dueReminder.getAboutBizId(), notification.getLinkBizId());
-		assertEquals(due, notification.getCreatedTime());
+		assertEquals(reminder(p, dueReminder).getFiredTime(), notification.getCreatedTime(), "created when it fired, not when it was due");
 		assertEquals(owner.getId(), notification.getRecipientUserId());
 		assertEquals(owner.getId(), notification.getBizUserId());
 		assertEquals("groupB", notification.getBizDataGroupId());
@@ -850,6 +982,33 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 	}
 
 	/**
+	 * Makes a user of this name the customer's public user, committed so that the repository's own connection sees it.
+	 */
+	private static void makePublicUser(String userName) {
+		UserExtension publicUser = new DataBuilder().fixture(FixtureType.crud).build(AdminDocument.USER);
+		publicUser.setUserName(userName);
+		publicUser = CORE.getPersistence().save(publicUser);
+		ConfigurationExtension configuration = new DataBuilder().fixture(FixtureType.crud).build(AdminDocument.CONFIGURATION);
+		configuration.getStartup().setMapLayer(StartupBizlet.MAP_LAYER_GMAP);
+		configuration.getStartup().setMailPort(Integer.valueOf(25));
+		configuration.setPublicUser(publicUser);
+		commit(configuration);
+	}
+
+	/**
+	 * Takes an interceptor out of a customer again, which has no method to do so.
+	 */
+	@SuppressWarnings("java:S3011") // the customer's interceptors have no remover; tests must leave the customer as it was
+	private static void removeInterceptor(CustomerImpl customer, InterceptorMetaDataImpl interceptor) throws Exception {
+		Field interceptors = CustomerImpl.class.getDeclaredField("interceptors");
+		interceptors.setAccessible(true);
+		((Map<?, ?>) interceptors.get(customer)).remove(interceptor.getClassName());
+		Field reversed = CustomerImpl.class.getDeclaredField("reversedInterceptors");
+		reversed.setAccessible(true);
+		((List<?>) reversed.get(customer)).remove(interceptor);
+	}
+
+	/**
 	 * Re-establishes the thread's persistence as the super user after the job closed it.
 	 */
 	private Persistence reopen() {
@@ -971,6 +1130,63 @@ class DefaultCockpitH2Test extends AbstractH2TestTruncate {
 			finally {
 				other.close();
 			}
+		}
+	}
+
+	/**
+	 * Skyve's persistence, recording whether its transaction is still active when it is closed, and failing the close
+	 * when told to.
+	 */
+	public static class RecordingPersistence extends HibernateContentPersistence {
+		private static final long serialVersionUID = 1L;
+
+		/** For each close, whether the transaction was still active. */
+		static final List<Boolean> ACTIVE_AT_CLOSE = new ArrayList<>();
+		/** Whether a close fails, after closing. */
+		static boolean failClose = false;
+
+		static void reset() {
+			ACTIVE_AT_CLOSE.clear();
+			failClose = false;
+		}
+
+		@Override
+		@SuppressWarnings("resource") // the persistence owns its entity manager
+		public void close() {
+			ACTIVE_AT_CLOSE.add(Boolean.valueOf(getEntityManager().getTransaction().isActive()));
+			super.close();
+			if (failClose) {
+				throw new IllegalStateException("test: the close fails");
+			}
+		}
+	}
+
+	/**
+	 * Skyve's dynamic persistence, failing every rollback, which a commit of a rollback-only transaction asks for.
+	 */
+	public static class FailingRollbackDynamicPersistence extends RDBMSDynamicPersistence {
+		private static final long serialVersionUID = 1L;
+
+		/** How many rollbacks were asked for. */
+		static final AtomicInteger rollbacks = new AtomicInteger();
+
+		@Override
+		public void rollback() {
+			rollbacks.incrementAndGet();
+			throw new IllegalStateException("test: the rollback fails");
+		}
+	}
+
+	/**
+	 * Makes the transaction rollback-only, without throwing, when a notification is saved.
+	 */
+	public static class RollbackOnlyInterceptor extends Interceptor {
+		@Override
+		public boolean beforeSave(Document document, PersistentBean bean) {
+			if (bean instanceof Notification) {
+				CORE.getPersistence().setRollbackOnly();
+			}
+			return false;
 		}
 	}
 }

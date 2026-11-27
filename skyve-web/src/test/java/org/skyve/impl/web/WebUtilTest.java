@@ -383,7 +383,7 @@ class WebUtilTest {
 		assertTrue(message.contains("3"));
 	}
 
-	// ===== isPublicUser (package-private) =====
+	// ===== isPublicUser =====
 
 	@SuppressWarnings("static-method")
 	@Test

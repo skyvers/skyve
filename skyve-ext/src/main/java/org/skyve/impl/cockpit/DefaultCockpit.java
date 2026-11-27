@@ -19,6 +19,7 @@ import org.skyve.domain.messages.Message;
 import org.skyve.domain.messages.ValidationException;
 import org.skyve.domain.types.Timestamp;
 import org.skyve.impl.metadata.model.document.field.LengthField;
+import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.user.SuperUser;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.persistence.hibernate.AbstractHibernatePersistence;
@@ -77,9 +78,11 @@ public class DefaultCockpit implements Cockpit {
 	private static final String BIZ_ID = "bizId";
 	private static final String NOW = "now";
 	private static final String BEFORE = "before";
+	private static final String BEFORE_ID = "beforeId";
 	private static final String CUTOFF = "cutoff";
 
 	private static final String SELECT = "select bean from ";
+	private static final String DELETE = "delete from ";
 	private static final String WHERE_CUSTOMER = " where bean.bizCustomer = :" + CUSTOMER;
 	private static final String NOTIFICATIONS = "{" + AppConstants.ADMIN_MODULE_NAME + '.' + AppConstants.NOTIFICATION_DOCUMENT_NAME + "} as bean";
 	private static final String REMINDERS = "{" + AppConstants.ADMIN_MODULE_NAME + '.' + AppConstants.REMINDER_DOCUMENT_NAME + "} as bean";
@@ -89,7 +92,9 @@ public class DefaultCockpit implements Cockpit {
 
 	private static final String COUNT_UNREAD = "select count(bean) from " + NOTIFICATIONS + RECIPIENT_IS_USER + " and bean.readTime is null";
 	private static final String SELECT_NOTIFICATIONS = SELECT + NOTIFICATIONS + RECIPIENT_IS_USER;
-	private static final String AND_CREATED_AT_OR_BEFORE = " and bean.createdTime <= :" + BEFORE;
+	// after the last one shown in the order NEWEST_FIRST gives
+	private static final String AND_AFTER_IN_NEWEST_FIRST = " and (bean.createdTime < :" + BEFORE +
+																" or (bean.createdTime = :" + BEFORE + " and bean.bizId < :" + BEFORE_ID + "))";
 	private static final String NEWEST_FIRST = " order by bean.createdTime desc, bean.bizId desc";
 	private static final String MARK_ALL_READ = "update " + NOTIFICATIONS + " set bean.readTime = :" + NOW + RECIPIENT_IS_USER + " and bean.readTime is null";
 	private static final String SELECT_REMINDERS = SELECT + REMINDERS + OWNER_IS_USER;
@@ -102,11 +107,11 @@ public class DefaultCockpit implements Cockpit {
 	private static final String STILL_DUE = " and bean.firedTime is null and bean.dueTime <= :" + NOW;
 	private static final String SELECT_DUE_REMINDER = SELECT + REMINDERS + WHERE_CUSTOMER + AND_ID + STILL_DUE;
 	private static final String MARK_FIRED = "update " + REMINDERS + " set bean.firedTime = :" + NOW + WHERE_CUSTOMER + AND_ID + STILL_DUE;
-	private static final String PURGE_READ_NOTIFICATIONS = "delete from " + NOTIFICATIONS + WHERE_CUSTOMER +
+	private static final String PURGE_READ_NOTIFICATIONS = DELETE + NOTIFICATIONS + WHERE_CUSTOMER +
 																" and bean.readTime < :" + CUTOFF;
-	private static final String PURGE_UNREAD_NOTIFICATIONS = "delete from " + NOTIFICATIONS + WHERE_CUSTOMER +
+	private static final String PURGE_UNREAD_NOTIFICATIONS = DELETE + NOTIFICATIONS + WHERE_CUSTOMER +
 																" and bean.readTime is null and bean.createdTime < :" + CUTOFF;
-	private static final String DELETE_FIRED_REMINDERS = "delete from " + REMINDERS + WHERE_CUSTOMER +
+	private static final String DELETE_FIRED_REMINDERS = DELETE + REMINDERS + WHERE_CUSTOMER +
 															" and bean.firedTime < :" + CUTOFF;
 
 	/**
@@ -138,15 +143,22 @@ public class DefaultCockpit implements Cockpit {
 	 * {@inheritDoc}
 	 */
 	@Override
-	public @Nonnull List<Notification> getNotifications(@Nonnull User user, @Nullable Timestamp before, int maxResults) {
+	public @Nonnull List<Notification> getNotifications(@Nonnull User user,
+															@Nullable Timestamp before,
+															@Nullable String beforeId,
+															int maxResults) {
+		if ((before == null) != (beforeId == null)) {
+			throw new IllegalArgumentException("A page continues from both the created time and the bizId of the last one shown");
+		}
 		return elevated(p -> {
 			BizQL query;
 			if (before == null) {
 				query = p.newBizQL(SELECT_NOTIFICATIONS + NEWEST_FIRST);
 			}
 			else {
-				query = p.newBizQL(SELECT_NOTIFICATIONS + AND_CREATED_AT_OR_BEFORE + NEWEST_FIRST);
+				query = p.newBizQL(SELECT_NOTIFICATIONS + AND_AFTER_IN_NEWEST_FIRST + NEWEST_FIRST);
 				query.putParameter(BEFORE, before);
+				query.putParameter(BEFORE_ID, beforeId);
 			}
 			return forUser(query, user).setMaxResults(maxResults).beanResults();
 		});
@@ -282,7 +294,9 @@ public class DefaultCockpit implements Cockpit {
 	 *
 	 * <p>The notification is for the reminder's owner, with the owner's {@code bizUserId} and
 	 * {@code bizDataGroupId}. Its title is the reminder's text, its text the bizKey of the record the reminder is
-	 * about, its link that record, and its created time the reminder's due time. The caller commits and then pushes
+	 * about, its link that record, and its created time now, when it fires: a reminder can fire long after it was due
+	 * (one made with a past due time, or after the job was not running), and a notification created at that due time
+	 * would sort below newer ones and could be purged unread by the same run. The caller commits and then pushes
 	 * {@link #ACTIVITY} to the owner.
 	 *
 	 * <p>It fires only while the reminder is still unfired and due: one the user moved into the future, fired
@@ -318,10 +332,11 @@ public class DefaultCockpit implements Cockpit {
 			notification.setLinkModuleName(reminder.getAboutModuleName());
 			notification.setLinkDocumentName(reminder.getAboutDocumentName());
 			notification.setLinkBizId(reminder.getAboutBizId());
-			notification.setCreatedTime(reminder.getDueTime());
+			Timestamp now = new Timestamp();
+			notification.setCreatedTime(now);
 			shortenAndSave(p, notification);
 
-			reminder.setFiredTime(new Timestamp());
+			reminder.setFiredTime(now);
 			return p.save(reminder);
 		});
 	}
@@ -516,7 +531,7 @@ public class DefaultCockpit implements Cockpit {
 	 * @throws IllegalStateException	when the document has no such text attribute, so that a renamed attribute fails
 	 * 									loudly rather than turning shortening off.
 	 */
-	private static int length(@Nonnull Document document, @Nonnull String attributeName) {
+	static int length(@Nonnull Document document, @Nonnull String attributeName) {
 		Attribute attribute = document.getAttribute(attributeName);
 		if (attribute instanceof LengthField field) {
 			return field.getLength();
@@ -533,6 +548,25 @@ public class DefaultCockpit implements Cockpit {
 	 */
 	static @Nullable String shorten(@Nullable String value, int maxLength) {
 		return (value == null) ? null : StringUtils.abbreviate(value, ELLIPSIS, maxLength);
+	}
+
+	/**
+	 * Tells whether a user can be given notifications and reminders: one who can use the cockpit and is not their
+	 * customer's public user, whom the cockpit's panel and endpoint refuse, so that nobody could ever see them.
+	 *
+	 * <p>Cost: the public-user check is a query on a connection of its own, asked only of a user who can use the
+	 * cockpit. It is {@code WebUtil.isPublicUser}'s rule, which skyve-ext cannot call.
+	 *
+	 * @param user	The recipient or owner.
+	 * @return	{@code true} when a notification or reminder may be written for the user.
+	 */
+	private static boolean canBeGivenAnything(@Nonnull User user) {
+		if (! user.canUseCockpit()) {
+			return false;
+		}
+		String customerName = user.getCustomerName();
+		String publicUserName = (customerName == null) ? null : ProvidedRepositoryFactory.getNullSafe().retrievePublicUserName(customerName);
+		return (publicUserName == null) || (! publicUserName.equals(user.getName()));
 	}
 
 	/**
@@ -574,14 +608,20 @@ public class DefaultCockpit implements Cockpit {
 	}
 
 	/**
-	 * Rolls back a persistence, logging rather than throwing a failure.
+	 * Ends a persistence's transaction with a rollback, whatever its state, logging rather than throwing a failure.
+	 *
+	 * <p>Not {@code rollback()}: a failed flush leaves Hibernate's transaction rollback-only, which Skyve's
+	 * {@code rollback()} leaves active, so closing would hand the connection back mid-transaction. Committing a
+	 * rollback-only transaction rolls it back and ends it, and {@code commit(false)} leaves the caller's thread-bound
+	 * persistence alone.
 	 *
 	 * @param p	The persistence, or {@code null} when it was never made.
 	 */
 	private static void rollbackQuietly(@Nullable AbstractHibernatePersistence p) {
 		if (p != null) {
 			try {
-				p.rollback();
+				p.setRollbackOnly();
+				p.commit(false);
 			}
 			catch (Exception e) {
 				LOGGER.error("Failed to roll back the cockpit's transaction", e);
@@ -669,12 +709,12 @@ public class DefaultCockpit implements Cockpit {
 		 */
 		@Override
 		public void send() {
-			if (recipient.canUseCockpit()) {
+			if (canBeGivenAnything(recipient)) {
 				notification.setCreatedTime(new Timestamp());
 				saveOnItsOwn(recipient, p -> shortenAndSave(p, notification));
 			}
 			else {
-				LOGGER.debug("Cockpit notification not sent: user {} cannot use the cockpit", recipient.getId());
+				LOGGER.debug("Cockpit notification not sent: user {} cannot use the cockpit or is the public user", recipient.getId());
 			}
 		}
 	}
@@ -731,11 +771,11 @@ public class DefaultCockpit implements Cockpit {
 		 */
 		@Override
 		public void save() {
-			if (owner.canUseCockpit()) {
+			if (canBeGivenAnything(owner)) {
 				saveOnItsOwn(owner, p -> shortenAndSave(p, reminder));
 			}
 			else {
-				LOGGER.debug("Cockpit reminder not saved: user {} cannot use the cockpit", owner.getId());
+				LOGGER.debug("Cockpit reminder not saved: user {} cannot use the cockpit or is the public user", owner.getId());
 			}
 		}
 	}

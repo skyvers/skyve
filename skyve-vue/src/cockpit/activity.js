@@ -5,6 +5,8 @@ import { closePanel } from './visibility.js';
 
 /** How many notifications a page holds. */
 const PAGE = 20;
+/** The most notifications the server answers at once (CockpitServlet's cap on limit). */
+const MAX_LIMIT = 100;
 
 /**
  * The Activity tab's data: notifications newest first, paged, and the user's reminders, due first.
@@ -141,13 +143,15 @@ export const refreshCounts = refresh(serial(), () => attemptInBackground(async (
 const activityQueue = serial();
 
 /**
- * Fetches the first page of notifications again (dropping older pages loaded, so that new ones appear at the top and
- * read states are current), and the reminders.
+ * Fetches the newest notifications again, as many as are shown (at least a page, at most the server's cap), so that
+ * new ones appear at the top and read states are current without dropping the pages "Show more" loaded: the row the
+ * user just acted on stays, and so does focus on it. Also fetches the reminders.
  */
 export const refreshActivity = refresh(activityQueue, async () => {
 	activity.loading = !activity.loaded;
+	const limit = Math.min(MAX_LIMIT, Math.max(PAGE, activity.notifications.length));
 	await attemptInBackground(async () => {
-		const [page, reminders] = await Promise.all([call(`notifications?limit=${PAGE}`), call('reminders')]);
+		const [page, reminders] = await Promise.all([call(`notifications?limit=${limit}`), call('reminders')]);
 		activity.notifications = items('notifications', page);
 		activity.more = Boolean(page.more);
 		activity.reminders = items('reminders', reminders);
@@ -157,9 +161,9 @@ export const refreshActivity = refresh(activityQueue, async () => {
 });
 
 /**
- * Fetches the page of notifications older than those shown. before is the created time of the oldest shown; the
- * server answers those created at or before it, newest first, so notifications that share that time are not skipped,
- * and the ones already shown are dropped here by id.
+ * Fetches the page of notifications after those shown. before and beforeId are the created time and id of the last
+ * one shown; the server answers those after it in its order (created, then id, both descending), so notifications
+ * that share a time are neither skipped nor repeated (plan decision 63).
  */
 export function loadMore() {
 	if (activity.loadingMore) {
@@ -170,9 +174,8 @@ export function loadMore() {
 		const oldest = activity.notifications.at(-1);
 		if (oldest) {
 			await attemptByUser(async () => {
-				const page = await call(`notifications?before=${encodeURIComponent(oldest.created)}&limit=${PAGE}`);
-				const shown = new Set(activity.notifications.map((n) => n.id));
-				activity.notifications.push(...items('notifications', page).filter((n) => !shown.has(n.id)));
+				const page = await call(`notifications?before=${encodeURIComponent(oldest.created)}&beforeId=${encodeURIComponent(oldest.id)}&limit=${PAGE}`);
+				activity.notifications.push(...items('notifications', page));
 				activity.more = Boolean(page.more);
 			});
 		}

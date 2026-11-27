@@ -388,9 +388,14 @@ public interface User extends NamedMetaData {
 	 * reminders, messages and inbox items). The cockpit is off unless the user's customer
 	 * lists one of the user's roles in its {@code <cockpitRoles>}.
 	 *
+	 * <p>The default is {@code false}, so that an implementation written before the cockpit
+	 * keeps compiling and its users get no cockpit; Skyve's own users answer from their roles.
+	 *
 	 * @return {@code true} if the cockpit is permitted
 	 */
-	boolean canUseCockpit();
+	default boolean canUseCockpit() {
+		return false;
+	}
 	
 	/**
 	 * Returns {@code true} if this user may update existing instances of the given document.

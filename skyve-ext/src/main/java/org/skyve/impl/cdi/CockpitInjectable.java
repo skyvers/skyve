@@ -52,8 +52,11 @@ public class CockpitInjectable implements Cockpit, Serializable {
 	 * {@inheritDoc}
 	 */
 	@Override
-	public @Nonnull List<Notification> getNotifications(@Nonnull User user, @Nullable Timestamp before, int maxResults) {
-		return EXT.getCockpit().getNotifications(user, before, maxResults);
+	public @Nonnull List<Notification> getNotifications(@Nonnull User user,
+															@Nullable Timestamp before,
+															@Nullable String beforeId,
+															int maxResults) {
+		return EXT.getCockpit().getNotifications(user, before, beforeId, maxResults);
 	}
 
 	/**

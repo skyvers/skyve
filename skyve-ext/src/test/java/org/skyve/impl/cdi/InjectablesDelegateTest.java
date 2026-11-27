@@ -116,7 +116,7 @@ class InjectablesDelegateTest {
 		when(cockpit.notify(user)).thenReturn(notificationBuilder);
 		when(cockpit.remind(user)).thenReturn(reminderBuilder);
 		when(cockpit.countUnreadNotifications(user)).thenReturn(3L);
-		when(cockpit.getNotifications(user, time, 5)).thenReturn(notifications);
+		when(cockpit.getNotifications(user, time, "n1", 5)).thenReturn(notifications);
 		when(cockpit.markNotificationRead(user, "n1")).thenReturn(true);
 		when(cockpit.markAllNotificationsRead(user)).thenReturn(4);
 		when(cockpit.getUnfiredReminders(user)).thenReturn(reminders);
@@ -132,7 +132,7 @@ class InjectablesDelegateTest {
 			assertSame(notificationBuilder, injectable.notify(user));
 			assertSame(reminderBuilder, injectable.remind(user));
 			assertEquals(3L, injectable.countUnreadNotifications(user));
-			assertSame(notifications, injectable.getNotifications(user, time, 5));
+			assertSame(notifications, injectable.getNotifications(user, time, "n1", 5));
 			assertTrue(injectable.markNotificationRead(user, "n1"));
 			assertEquals(4, injectable.markAllNotificationsRead(user));
 			assertSame(reminders, injectable.getUnfiredReminders(user));

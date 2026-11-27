@@ -384,11 +384,15 @@ public class WebUtil {
 	/**
 	 * Determines whether the provided user is the configured public user for the customer.
 	 *
+	 * <p>Cost: {@link ProvidedRepository#retrievePublicUserName(String)} is not cached, and Skyve's repository
+	 * answers it with a query on a database connection of its own, so call it where no other connection is held,
+	 * or as rarely as possible.
+	 *
 	 * @param user current user
 	 * @param repository repository used to resolve public-user name
 	 * @return {@code true} when the user matches the customer's public-user account
 	 */
-	static boolean isPublicUser(@Nonnull User user, @Nonnull ProvidedRepository repository) {
+	public static boolean isPublicUser(@Nonnull User user, @Nonnull ProvidedRepository repository) {
 		String customerName = user.getCustomerName();
 		if (customerName == null) {
 			return false;
