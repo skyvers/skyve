@@ -188,9 +188,9 @@ describe('reminders', () => {
         await vi.waitFor(() => expect(changed).toHaveBeenCalled());
     });
 
-    it('allows a due time in the past, and one nine years ahead, but not eleven', async () => {
-        expect((await post('reminders', { due: at(-HOUR), text: 'Late' })).status).toBe(200);
-        expect((await post('reminders', { due: '1970-01-01T00:00:00Z', text: 'Epoch' })).status).toBe(200);
+    it('refuses a due time that is not in the future (decision 64), allows one nine years ahead, but not eleven', async () => {
+        expectError(await post('reminders', { due: at(-HOUR), text: 'Late' }), 400, 'A reminder must be due in the future.');
+        expectError(await post('reminders', { due: '1970-01-01T00:00:00Z', text: 'Epoch' }), 400, 'A reminder must be due in the future.');
         expect((await post('reminders', { due: at(9 * 365 * 24 * HOUR), text: 'Far' })).status).toBe(200);
         expectError(await post('reminders', { due: at(11 * 365 * 24 * HOUR), text: 'Too far' }), 400, 'A reminder can be due at most 10 years ahead.');
         expectError(await post('reminders', { due: '+999999999-12-31T23:59:59Z', text: 'Too far' }), 400, 'A reminder can be due at most 10 years ahead.');
@@ -228,30 +228,38 @@ describe('reminders', () => {
         expect((await post('reminders', { due: at(HOUR), text: 'x'.repeat(500) })).json.text).toBe('x'.repeat(500));
     });
 
-    it('updates, replacing about and always re-arming a fired one, even for a due in the past', async () => {
+    it('updates, replacing about and re-arming a fired one, but refuses a due in the past on create, update and re-arm', async () => {
+        const inTheFuture = 'A reminder must be due in the future.';
+        const unfired = standIn.server.reminders.find((r) => !r.fired);
         const fired = standIn.server.reminders.find((r) => r.fired);
+        expectError(await post('reminders', { id: unfired.id, due: at(-HOUR), text: 'Moved back' }), 400, inTheFuture);
+        expectError(await post('reminders', { id: fired.id, due: at(-HOUR), text: 'Again now' }), 400, inTheFuture);
+        expect(fired.fired).not.toBeNull();
         const inFuture = await post('reminders', { id: fired.id, due: at(HOUR), text: 'Again', about: null });
         expect(inFuture.json).toMatchObject({ id: fired.id, text: 'Again', about: null, fired: null });
         expect((await get('reminders')).json.items.map((r) => r.id)).toContain(fired.id);
-        fired.fired = at(-1000);
-        const inPast = await post('reminders', { id: fired.id, due: at(-HOUR), text: 'Late again' });
-        expect(inPast.json.fired).toBeNull();
         expect((await get('reminders')).json.items).toHaveLength(3);
     });
 
-    it('lets a user have 200 unfired reminders and no more, an update of one of them excepted', async () => {
-        const tooMany = 'You have 200 reminders already. Delete one before adding another.';
+    it('lets a user have 200 reminders unfired or fired in the last 24 hours and no more, an update of one excepted', async () => {
+        const tooMany = 'You have 200 reminders, counting those that fired in the last 24 hours. Delete one, or wait, before adding another.';
         const first = standIn.server.reminders.find((r) => !r.fired);
-        while (standIn.server.reminders.filter((r) => !r.fired).length < 200) {
+        // the seeded fired reminder fired two hours ago, inside the window, so it counts
+        const fired = standIn.server.reminders.find((r) => r.fired);
+        const counted = () => standIn.server.reminders.filter((r) => !r.fired || (Date.parse(r.fired) >= Date.now() - (24 * HOUR))).length;
+        while (counted() < 200) {
             standIn.server.reminders.push({ id: `rx${standIn.server.reminders.length}`, due: at(HOUR), text: 'Filler', about: null, fired: null });
         }
         expectError(await post('reminders', { due: at(HOUR), text: '201st' }), 400, tooMany);
-        expect((await post('reminders', { id: first.id, due: at(HOUR), text: 'Updated' })).status).toBe(200);
-        const fired = standIn.server.reminders.find((r) => r.fired);
-        expectError(await post('reminders', { id: fired.id, due: at(HOUR), text: 'Re-armed' }), 400, tooMany);
-        expect(fired.fired).not.toBeNull();
         const reminderNotification = standIn.server.notifications.find((n) => n.kind === 'reminder');
         expectError(await post(`notifications/${reminderNotification.id}/remind`, { due: at(HOUR) }), 400, tooMany);
+        // an update does not count the reminder itself, fired in the window or not
+        expect((await post('reminders', { id: first.id, due: at(HOUR), text: 'Updated' })).status).toBe(200);
+        expect((await post('reminders', { id: fired.id, due: at(HOUR), text: 'Re-armed' })).status).toBe(200);
+        // a reminder that fired a minute more than 24 hours ago no longer counts: there is room for one more
+        standIn.server.reminders.find((r) => r.id.startsWith('rx')).fired = new Date(Date.now() - (24 * HOUR) - 60000).toISOString();
+        expect((await post('reminders', { due: at(HOUR), text: 'Room again' })).status).toBe(200);
+        expectError(await post('reminders', { due: at(HOUR), text: 'Full again' }), 400, tooMany);
     });
 
     it('deletes one, fired or not, with 200 {} and a push; an unknown one is 404', async () => {

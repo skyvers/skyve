@@ -1,17 +1,12 @@
 package org.skyve.impl.cdi;
 
 import java.io.Serializable;
-import java.util.List;
 
 import org.skyve.EXT;
 import org.skyve.cockpit.Cockpit;
-import org.skyve.domain.app.admin.Notification;
-import org.skyve.domain.app.admin.Reminder;
-import org.skyve.domain.types.Timestamp;
 import org.skyve.metadata.user.User;
 
 import jakarta.annotation.Nonnull;
-import jakarta.annotation.Nullable;
 import jakarta.enterprise.inject.Alternative;
 
 /**
@@ -38,88 +33,5 @@ public class CockpitInjectable implements Cockpit, Serializable {
 	@Override
 	public @Nonnull ReminderBuilder remind(@Nonnull User owner) {
 		return EXT.getCockpit().remind(owner);
-	}
-
-	/**
-	 * {@inheritDoc}
-	 */
-	@Override
-	public long countUnreadNotifications(@Nonnull User user) {
-		return EXT.getCockpit().countUnreadNotifications(user);
-	}
-
-	/**
-	 * {@inheritDoc}
-	 */
-	@Override
-	public @Nonnull List<Notification> getNotifications(@Nonnull User user,
-															@Nullable Timestamp before,
-															@Nullable String beforeId,
-															int maxResults) {
-		return EXT.getCockpit().getNotifications(user, before, beforeId, maxResults);
-	}
-
-	/**
-	 * {@inheritDoc}
-	 */
-	@Override
-	public boolean markNotificationRead(@Nonnull User user, @Nonnull String notificationId) {
-		return EXT.getCockpit().markNotificationRead(user, notificationId);
-	}
-
-	/**
-	 * {@inheritDoc}
-	 */
-	@Override
-	public int markAllNotificationsRead(@Nonnull User user) {
-		return EXT.getCockpit().markAllNotificationsRead(user);
-	}
-
-	/**
-	 * {@inheritDoc}
-	 */
-	@Override
-	public @Nonnull List<Reminder> getUnfiredReminders(@Nonnull User user) {
-		return EXT.getCockpit().getUnfiredReminders(user);
-	}
-
-	/**
-	 * {@inheritDoc}
-	 */
-	@Override
-	public @Nullable Reminder getReminder(@Nonnull User owner, @Nonnull String reminderId) {
-		return EXT.getCockpit().getReminder(owner, reminderId);
-	}
-
-	/**
-	 * {@inheritDoc}
-	 */
-	@Override
-	public @Nonnull Reminder newReminder(@Nonnull User owner) {
-		return EXT.getCockpit().newReminder(owner);
-	}
-
-	/**
-	 * {@inheritDoc}
-	 */
-	@Override
-	public @Nonnull Reminder saveReminder(@Nonnull User owner, @Nonnull Reminder reminder) {
-		return EXT.getCockpit().saveReminder(owner, reminder);
-	}
-
-	/**
-	 * {@inheritDoc}
-	 */
-	@Override
-	public boolean deleteReminder(@Nonnull User owner, @Nonnull String reminderId) {
-		return EXT.getCockpit().deleteReminder(owner, reminderId);
-	}
-
-	/**
-	 * {@inheritDoc}
-	 */
-	@Override
-	public @Nullable Reminder remindAgain(@Nonnull User user, @Nonnull String notificationId, @Nonnull Timestamp due) {
-		return EXT.getCockpit().remindAgain(user, notificationId, due);
 	}
 }

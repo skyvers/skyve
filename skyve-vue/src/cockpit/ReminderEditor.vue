@@ -17,19 +17,23 @@ const emit = defineEmits(['done']);
 const due = ref(toLocalInput(props.reminder?.due ?? nextHour()));
 const text = ref(props.reminder?.text ?? '');
 const missing = ref(false);
+/** Whether the time entered is not in the future, which the server refuses (plan decision 64). */
+const past = ref(false);
 const saving = ref(false);
 const first = ref(null);
 
 onMounted(() => first.value.focus());
 
 /**
- * Saves the reminder, keeping the record an edited one is about.
+ * Saves the reminder, keeping the record an edited one is about. A time that is not in the future is refused here,
+ * as the server would.
  */
 async function save() {
 	const when = fromLocalInput(due.value);
 	const what = text.value.trim();
 	missing.value = !when || !what;
-	if (missing.value || saving.value) {
+	past.value = !missing.value && (new Date(when) <= new Date());
+	if (missing.value || past.value || saving.value) {
 		return;
 	}
 	saving.value = true;
@@ -71,7 +75,8 @@ function cancel() {
 			class="skyve-cockpit-input"
 			type="datetime-local"
 			required
-			:aria-invalid="String(missing && !fromLocalInput(due))"
+			:aria-invalid="String((missing && !fromLocalInput(due)) || past)"
+			@input="past = false"
 		>
 		<label class="skyve-cockpit-label" for="skyve-cockpit-reminder-text">{{ t('cockpit.reminders.text') }}</label>
 		<textarea
@@ -83,6 +88,8 @@ function cancel() {
 			:aria-invalid="String(missing && !text.trim())"
 		></textarea>
 		<p v-if="missing" class="skyve-cockpit-field-error" role="alert">{{ t('cockpit.reminders.required') }}</p>
+		<!-- the same text as Remind me again's chosen time in the past -->
+		<p v-else-if="past" class="skyve-cockpit-field-error" role="alert">{{ t('cockpit.remindAgain.past') }}</p>
 		<div class="skyve-cockpit-editor-actions">
 			<button type="submit" class="skyve-cockpit-button skyve-cockpit-primary" :aria-disabled="String(saving)">
 				{{ t('cockpit.reminders.save') }}

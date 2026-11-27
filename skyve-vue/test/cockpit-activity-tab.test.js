@@ -88,4 +88,29 @@ describe('the Activity tab', () => {
         expect(document.activeElement).toBe(main);
         expect(element().querySelector('.skyve-cockpit-more')).not.toBeNull();
     });
+
+    it('refuses a reminder time that is not in the future in the editor, and sends nothing (plan decision 64)', async () => {
+        vi.resetModules();
+        await import('../src/cockpit.js');
+        window.SKYVE.cockpit.mount(element(), { strings: ENGLISH, user: { id: 'u1', name: 'U' }, renderer: 'pf' });
+        window.SKYVE.cockpit.open();
+        await vi.waitFor(() => expect(rows()).toHaveLength(20));
+        element().querySelector('#skyve-cockpit-new-reminder').click();
+        await vi.waitFor(() => expect(element().querySelector('#skyve-cockpit-reminder-due')).not.toBeNull());
+        const due = element().querySelector('#skyve-cockpit-reminder-due');
+        const text = element().querySelector('#skyve-cockpit-reminder-text');
+        const anHourAgo = new Date(Date.now() - 3600000);
+        const local = new Date(anHourAgo.getTime() - (anHourAgo.getTimezoneOffset() * 60000)).toISOString().substring(0, 16);
+        due.value = local;
+        due.dispatchEvent(new Event('input'));
+        text.value = 'Too late';
+        text.dispatchEvent(new Event('input'));
+        requests = [];
+
+        element().querySelector('.skyve-cockpit-editor button[type="submit"]').click();
+
+        await vi.waitFor(() => expect(element().querySelector('.skyve-cockpit-editor [role="alert"]')?.textContent).toBe('Choose a time in the future.'));
+        expect(due.getAttribute('aria-invalid')).toBe('true');
+        expect(requests.filter((r) => r.startsWith('POST'))).toEqual([]);
+    });
 });

@@ -53,6 +53,7 @@ import org.skyve.domain.types.OptimisticLock;
 import org.skyve.domain.types.Timestamp;
 import org.skyve.impl.cache.StateUtil;
 import org.skyve.impl.cockpit.CockpitStaticSingleton;
+import org.skyve.impl.cockpit.InternalCockpit;
 import org.skyve.impl.metadata.customer.CustomerImpl;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.user.RoleImpl;
@@ -296,7 +297,7 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 
 	@Test
 	void anUnexpectedFailureAnswers500WithAReferenceAndNoInternals() throws Exception {
-		Cockpit broken = mock(Cockpit.class);
+		InternalCockpit broken = mock(InternalCockpit.class);
 		doThrow(new IllegalStateException("secret internals")).when(broken).countUnreadNotifications(org.mockito.ArgumentMatchers.any());
 		CockpitStaticSingleton.set(broken);
 
@@ -314,7 +315,7 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 	@Test
 	void aReminderChangedMeanwhileAnswers409() throws Exception {
 		Reminder reminder = commit(reminder(alice, "Mine", minutesAgo(-60)));
-		Cockpit locking = mock(Cockpit.class);
+		InternalCockpit locking = mock(InternalCockpit.class);
 		when(locking.getReminder(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq(reminder.getBizId()))).thenReturn(reminder);
 		OptimisticLock lock = new OptimisticLock("job", new java.util.Date());
 		doThrow(new OptimisticLockException(superUser, OptimisticLockException.OperationType.update, lock))
@@ -336,7 +337,7 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 	 */
 	@Test
 	void aFailureThatIsNotAnOptimisticLockAnswers500() throws Exception {
-		Cockpit timingOut = mock(Cockpit.class);
+		InternalCockpit timingOut = mock(InternalCockpit.class);
 		doThrow(new TimeoutException()).when(timingOut).countUnreadNotifications(org.mockito.ArgumentMatchers.any());
 		CockpitStaticSingleton.set(timingOut);
 
@@ -352,7 +353,7 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 	 */
 	@Test
 	void anErrorAfterASaveRollsTheRequestBack() throws Exception {
-		Cockpit failing = mock(Cockpit.class);
+		InternalCockpit failing = mock(InternalCockpit.class);
 		doAnswer(invocation -> {
 			CORE.getPersistence().save(notification(alice, Kind.system, "Saved before the error", minutesAgo(1), null));
 			throw new AssertionError("test: an error after a save");
@@ -373,7 +374,7 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 
 	@Test
 	void aValidationFailureAnswers400WithAllItsMessages() throws Exception {
-		Cockpit refusing = mock(Cockpit.class);
+		InternalCockpit refusing = mock(InternalCockpit.class);
 		doThrow(new ValidationException(List.of(new Message("First problem."), new Message("Second problem."))))
 				.when(refusing).countUnreadNotifications(org.mockito.ArgumentMatchers.any());
 		CockpitStaticSingleton.set(refusing);
@@ -590,7 +591,7 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 		Notification fired = p.save(notification(alice, Kind.reminder, "Fired", minutesAgo(5), null));
 		commit(fired);
 		String due = iso(minutesAgo(-30));
-		String tooMany = "You have 200 reminders already. Delete one before adding another.";
+		String tooMany = "You have 200 reminders, counting those that fired in the last 24 hours. Delete one, or wait, before adding another.";
 
 		assertBadRequest(new Request("POST", "/reminders").as(alice).json("{\"due\":\"" + due + "\",\"text\":\"201st\"}").send(), tooMany);
 		assertBadRequest(new Request("POST", "/notifications/" + fired.getBizId() + "/remind").as(alice).json("{\"due\":\"" + due + "\"}").send(), tooMany);
@@ -603,7 +604,8 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 		// in the user's language
 		alice.setLanguageTag("de");
 		assertBadRequest(new Request("POST", "/reminders").as(alice).json("{\"due\":\"" + due + "\",\"text\":\"201st\"}").send(),
-							"Sie haben bereits 200 Erinnerungen. L\u00F6schen Sie eine, bevor Sie eine weitere hinzuf\u00FCgen.");
+							"Sie haben 200 Erinnerungen, die in den letzten 24 Stunden ausgel\u00F6sten mitgez\u00E4hlt. " +
+							"L\u00F6schen Sie eine oder warten Sie, bevor Sie eine weitere hinzuf\u00FCgen.");
 	}
 
 	@Test
@@ -859,6 +861,34 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 		assertEquals(List.of(fired.getBizId()), ids(items(new Request("GET", "/reminders").as(alice).send())));
 	}
 
+	/**
+	 * Plan decision 64: a due time that is not in the future is refused on create, on update, and on the update of a
+	 * fired reminder, which can therefore not be re-armed to fire again at once.
+	 */
+	@Test
+	void aDueTimeNotInTheFutureIsRefusedOnCreateAndUpdateAndAFiredReminderStaysFired() throws Exception {
+		Reminder unfired = commit(reminder(alice, "Unfired", minutesAgo(-60)));
+		Reminder fired = reminder(alice, "Fired", minutesAgo(10));
+		fired.setFiredTime(minutesAgo(9));
+		fired = commit(fired);
+		Receiver receiver = receiver(alice);
+		String past = iso(minutesAgo(1));
+		String inTheFuture = "A reminder must be due in the future.";
+
+		assertBadRequest(new Request("POST", "/reminders").as(alice).json("{\"due\":\"" + past + "\",\"text\":\"Past\"}").send(), inTheFuture);
+		assertBadRequest(new Request("POST", "/reminders").as(alice)
+							.json("{\"id\":\"" + unfired.getBizId() + "\",\"due\":\"" + past + "\",\"text\":\"Moved back\"}").send(), inTheFuture);
+		assertBadRequest(new Request("POST", "/reminders").as(alice)
+							.json("{\"id\":\"" + fired.getBizId() + "\",\"due\":\"" + past + "\",\"text\":\"Again now\"}").send(), inTheFuture);
+
+		assertTrue(receiver.messages.isEmpty());
+		List<Map<String, Object>> listed = items(new Request("GET", "/reminders").as(alice).send());
+		assertEquals(List.of(unfired.getBizId()), ids(listed));
+		assertEquals("Unfired", listed.get(0).get("text"));
+		Reminder stillFired = Objects.requireNonNull(CORE.getPersistence().retrieve(AppConstants.ADMIN_MODULE_NAME, AppConstants.REMINDER_DOCUMENT_NAME, fired.getBizId()));
+		assertNotNull(stillFired.getFiredTime());
+	}
+
 	@Test
 	void aReminderWithoutADueTimeOrTextOrWithABadBodyIsRefusedAndNothingChanges() throws Exception {
 		Reminder existing = commit(reminder(alice, "Existing", minutesAgo(-60)));
@@ -1044,7 +1074,7 @@ class CockpitServletH2Test extends AbstractH2TestTruncate {
 	}
 
 	private static Reminder reminder(User owner, String text, Timestamp due) {
-		Reminder result = EXT.getCockpit().newReminder(owner);
+		Reminder result = CockpitStaticSingleton.get().newReminder(owner);
 		result.setText(text);
 		result.setDueTime(due);
 		return result;

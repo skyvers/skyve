@@ -24,6 +24,8 @@ import org.skyve.domain.messages.SessionEndedException;
 import org.skyve.domain.messages.ValidationException;
 import org.skyve.domain.types.Timestamp;
 import org.skyve.impl.cache.StateUtil;
+import org.skyve.impl.cockpit.CockpitStaticSingleton;
+import org.skyve.impl.cockpit.InternalCockpit;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.user.UserImpl;
 import org.skyve.impl.persistence.AbstractPersistence;
@@ -58,14 +60,13 @@ import jakarta.servlet.http.HttpSession;
  * <p>Each request is refused (403) unless it has a principal, its user can use the cockpit and is not the customer's
  * public user ({@link ProvidedRepositoryFactory#isPublicUser}). Without a principal, the user would be the session's, which is the public
  * user after any public page.
- * The {@link Cockpit} restricts every read and write to the signed-in user's id and customer, so another user's
+ * The {@link InternalCockpit} restricts every read and write to the signed-in user's id and customer, so another user's
  * notification or reminder answers 404, as an unknown one does.
  *
  * <p>Each request begins and commits its own transaction, and a request that changed something pushes
- * {@link Cockpit#ACTIVITY} to the user on the line after the commit, so that the user's other tabs refresh; a request
- * that fails or is refused is rolled back and pushes nothing. (A failure inside the commit itself is only logged by
- * Skyve's persistence, so such a request still answers as if it worked, and pushes.) Declared in {@code web.xml}:
- * commenting it out there removes the endpoint.
+ * {@link Cockpit#ACTIVITY} to the user after the commit returns, so that the user's other tabs refresh; a request
+ * that fails or is refused is rolled back and pushes nothing. Declared in {@code web.xml}: commenting it out there
+ * removes the endpoint.
  */
 public class CockpitServlet extends HttpServlet {
 	private static final long serialVersionUID = 4373090052396101571L;
@@ -323,7 +324,7 @@ public class CockpitServlet extends HttpServlet {
 	throws IOException {
 		String pathInfo = request.getPathInfo();
 		String[] path = (pathInfo == null) ? new String[0] : pathInfo.substring(1).split("/", -1);
-		Cockpit cockpit = EXT.getCockpit();
+		InternalCockpit cockpit = CockpitStaticSingleton.get();
 		if (! post) {
 			return answerGet(request, cockpit, user, path);
 		}
@@ -352,7 +353,7 @@ public class CockpitServlet extends HttpServlet {
 	 * @return	The answer.
 	 */
 	private static @Nonnull Answer answerGet(@Nonnull HttpServletRequest request,
-												@Nonnull Cockpit cockpit,
+												@Nonnull InternalCockpit cockpit,
 												@Nonnull User user,
 												@Nonnull String[] path) {
 		if (path.length == 1) {
@@ -380,7 +381,7 @@ public class CockpitServlet extends HttpServlet {
 	 * @return	The answer.
 	 */
 	private static @Nonnull Answer answerPost(@Nonnull String body,
-												@Nonnull Cockpit cockpit,
+												@Nonnull InternalCockpit cockpit,
 												@Nonnull User user,
 												@Nonnull String[] path) {
 		if ((path.length == 2) && NOTIFICATIONS.equals(path[0]) && READ.equals(path[1])) {
@@ -416,7 +417,7 @@ public class CockpitServlet extends HttpServlet {
 	 * @return	The new reminder, or 400 without a due time, or 404 when the user has no such notification.
 	 */
 	private static @Nonnull Answer remindAgain(@Nonnull String body,
-												@Nonnull Cockpit cockpit,
+												@Nonnull InternalCockpit cockpit,
 												@Nonnull User user,
 												@Nonnull String notificationId) {
 		Map<String, Object> json = parse(body);
@@ -438,7 +439,7 @@ public class CockpitServlet extends HttpServlet {
 	 * @return	The answer, or 400 when {@code before}, {@code beforeId} or {@code limit} is not valid, or only one of
 	 * 			{@code before} and {@code beforeId} is given.
 	 */
-	private static @Nonnull Answer notifications(@Nonnull HttpServletRequest request, @Nonnull Cockpit cockpit, @Nonnull User user) {
+	private static @Nonnull Answer notifications(@Nonnull HttpServletRequest request, @Nonnull InternalCockpit cockpit, @Nonnull User user) {
 		String beforeParameter = Util.processStringValue(request.getParameter("before"));
 		Timestamp before = (beforeParameter == null) ? null : time(beforeParameter);
 		String beforeId = Util.processStringValue(request.getParameter("beforeId"));
@@ -479,7 +480,7 @@ public class CockpitServlet extends HttpServlet {
 	 * @param user	The signed-in user.
 	 * @return	The answer.
 	 */
-	private static @Nonnull Answer reminders(@Nonnull Cockpit cockpit, @Nonnull User user) {
+	private static @Nonnull Answer reminders(@Nonnull InternalCockpit cockpit, @Nonnull User user) {
 		List<Reminder> reminders = cockpit.getUnfiredReminders(user);
 		List<Object> items = new ArrayList<>(reminders.size());
 		for (Reminder reminder : reminders) {
@@ -501,7 +502,7 @@ public class CockpitServlet extends HttpServlet {
 	 * @return	The saved reminder, or 400 when the body is not valid or the user has too many reminders, or 404 when the
 	 * 			user has no such reminder.
 	 */
-	private static @Nonnull Answer saveReminder(@Nonnull String body, @Nonnull Cockpit cockpit, @Nonnull User user) {
+	private static @Nonnull Answer saveReminder(@Nonnull String body, @Nonnull InternalCockpit cockpit, @Nonnull User user) {
 		Map<String, Object> json = parse(body);
 		if (json == null) {
 			return Answer.error(HttpServletResponse.SC_BAD_REQUEST, Util.nullSafeI18n(BAD_REQUEST));

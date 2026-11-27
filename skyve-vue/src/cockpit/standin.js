@@ -34,13 +34,14 @@
  * - POST notifications/read answers 200 {} and pushes, whether or not any were unread.
  * - POST reminders with {due, text, about}, and id to update, answers 200 with the saved reminder {id, due, text, about,
  *   fired}, and pushes. Checked in this order, each refusal 400 unless said: due must be an ISO time with an offset from
- *   1970 to ten years ahead (a due in the past is allowed: it fires within a minute); text must be text with something
- *   in it; id, if given, must be text of at most 36 characters; about, if given, must be null or an object with text
- *   module, document and bizId (bizId at most 36 characters) and an optional bizKey; the id must be one of the user's
- *   reminders, fired or not (404); and an unfired reminder may not be the 201st (a fired one that is updated becomes
- *   unfired, so counts). Text values are trimmed and a text, module, document or bizKey over 500, 128, 128 or 1024
- *   characters is cut to that length, ending in an ellipsis. An update replaces due, text and about, and always
- *   re-arms the reminder (fired is null), even when the new due is in the past.
+ *   1970 to ten years ahead; text must be text with something in it; id, if given, must be text of at most 36
+ *   characters; about, if given, must be null or an object with text module, document and bizId (bizId at most 36
+ *   characters) and an optional bizKey; the id must be one of the user's reminders, fired or not (404); due must be in
+ *   the future (plan decision 64, so a fired reminder cannot be re-armed to fire at once); and the reminder may not be
+ *   the 201st of the user's reminders that have not fired or fired in the last 24 hours, not counting itself (decision
+ *   64). Text values are trimmed and a text, module, document or bizKey over 500, 128, 128 or 1024 characters is cut
+ *   to that length, ending in an ellipsis. An update replaces due, text and about, and re-arms the reminder (fired is
+ *   null).
  * - POST reminders/{id}/delete answers 200 {} and pushes; an unknown reminder is 404 (a fired one is deleted).
  * - POST notifications/{id}/remind with {due} (an ISO time) answers 200 with the new reminder {id, due, text, about,
  *   fired} (plan decision 54): made from the notification, its title as the text and its link plus its text (as bizKey)
@@ -48,7 +49,7 @@
  *   pushed. It may be done again from the same notification, read or not. Checked in this order, each 400 unless said:
  *   due as for a reminder (so a missing or bad due is 400 even for an unknown notification); an unknown notification or
  *   another user's (404, the same answer, so it does not reveal that one exists); a notification of another kind than
- *   "reminder"; a due that is not in the future (though the panel refuses one first); the 201st unfired reminder. The
+ *   "reminder"; a due that is not in the future (though the panel refuses one first); the 201st reminder, as above. The
  *   panel prefers the answered reminder, but takes any 2xx as done (the server has acted) and then fetches the reminders.
  * - The stand-in does not model the refusals the panel cannot provoke (403 for a user with no cockpit role, a body in
  *   another charset), and its one user is always signed in.
@@ -71,13 +72,18 @@ const TEXT = {
 	noText: 'A reminder needs text.',
 	notAReminder: 'Only a reminder can remind you again.',
 	dueInFuture: 'A reminder must be due in the future.',
-	tooManyReminders: 'You have 200 reminders already. Delete one before adding another.'
+	tooManyReminders: 'You have 200 reminders, counting those that fired in the last 24 hours. Delete one, or wait, before adding another.'
 };
 /** The page size when GET notifications has no limit, and its cap. */
 const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 100;
-/** The most reminders a user can have unfired (Cockpit.MAX_UNFIRED_REMINDERS), and the longest body taken, in bytes. */
+/**
+ * The most reminders a user can have that have not fired or fired in the last 24 hours (Cockpit.MAX_UNFIRED_REMINDERS),
+ * and the longest body taken, in bytes.
+ */
 const MAX_UNFIRED_REMINDERS = 200;
+/** How long a fired reminder counts towards MAX_UNFIRED_REMINDERS, in milliseconds (plan decision 64). */
+const CAP_WINDOW = 24 * 60 * MINUTE;
 const MAX_BODY_LENGTH = 65536;
 /** How many years ahead a time can be. */
 const MAX_YEARS_AHEAD = 10;
@@ -356,10 +362,12 @@ function aboutOf(value) {
 }
 
 /**
- * Tells whether a user already has the most reminders that have not fired, apart from the one given (by id).
+ * Tells whether a user already has the most reminders that have not fired or fired in the last 24 hours, apart from
+ * the one given (by id).
  */
 function tooManyReminders(exceptId) {
-	return server.reminders.filter((r) => !r.fired && (r.id !== exceptId)).length >= MAX_UNFIRED_REMINDERS;
+	const since = Date.now() - CAP_WINDOW;
+	return server.reminders.filter((r) => (!r.fired || (Date.parse(r.fired) >= since)) && (r.id !== exceptId)).length >= MAX_UNFIRED_REMINDERS;
 }
 
 /**
@@ -388,6 +396,9 @@ function saveReminder(body) {
 	const reminder = hasId ? server.reminders.find((r) => r.id === body.id) : { id: `r${server.nextId}`, fired: null };
 	if (!reminder) {
 		return refuse(404, TEXT.noSuchReminder);
+	}
+	if (due <= Date.now()) {
+		return refuse(400, TEXT.dueInFuture);
 	}
 	if (tooManyReminders(reminder.id)) {
 		return refuse(400, TEXT.tooManyReminders);

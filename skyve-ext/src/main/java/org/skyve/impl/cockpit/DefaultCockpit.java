@@ -16,6 +16,7 @@ import org.skyve.domain.app.admin.Notification;
 import org.skyve.domain.app.admin.Notification.Kind;
 import org.skyve.domain.app.admin.Reminder;
 import org.skyve.domain.messages.Message;
+import org.skyve.domain.messages.SecurityException;
 import org.skyve.domain.messages.ValidationException;
 import org.skyve.domain.types.Timestamp;
 import org.skyve.impl.metadata.model.document.field.LengthField;
@@ -40,8 +41,8 @@ import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
 
 /**
- * Skyve's {@link Cockpit}: notifications and reminders stored as {@code admin.Notification} and
- * {@code admin.Reminder} rows.
+ * Skyve's {@link Cockpit}, and the {@link InternalCockpit} operations its servlet uses: notifications and reminders
+ * stored as {@code admin.Notification} and {@code admin.Reminder} rows.
  *
  * <p>Every query is BizQL whose {@code where} clause names the user's id and customer (or, for the job's operations,
  * the customer), and runs with customer-wide document permission scopes, because no role has privileges on the
@@ -57,7 +58,7 @@ import jakarta.annotation.Nullable;
  *
  * <p>Thread-safe: holds no state.
  */
-public class DefaultCockpit implements Cockpit {
+public class DefaultCockpit implements InternalCockpit {
 	private static final Logger LOGGER = SkyveLoggerFactory.getLogger(DefaultCockpit.class);
 
 	// The text attributes shortened to the lengths their documents declare
@@ -69,6 +70,9 @@ public class DefaultCockpit implements Cockpit {
 	private static final String ABOUT_MODULE_NAME = "aboutModuleName";
 	private static final String ABOUT_DOCUMENT_NAME = "aboutDocumentName";
 	private static final String ABOUT_BIZ_KEY = "aboutBizKey";
+
+	/** How many hours a fired reminder counts towards its owner's {@link Cockpit#MAX_UNFIRED_REMINDERS}. */
+	private static final int CAP_WINDOW_HOURS = 24;
 
 	/** Ends text that was shortened to fit. */
 	private static final String ELLIPSIS = "…";
@@ -99,14 +103,19 @@ public class DefaultCockpit implements Cockpit {
 	private static final String MARK_ALL_READ = "update " + NOTIFICATIONS + " set bean.readTime = :" + NOW + RECIPIENT_IS_USER + " and bean.readTime is null";
 	private static final String SELECT_REMINDERS = SELECT + REMINDERS + OWNER_IS_USER;
 	private static final String UNFIRED_DUE_FIRST = " and bean.firedTime is null order by bean.dueTime, bean.bizId";
-	private static final String COUNT_OTHER_UNFIRED = "select count(bean) from " + REMINDERS + OWNER_IS_USER +
-															" and bean.firedTime is null and bean.bizId <> :" + BIZ_ID;
+	// a user's other reminders that count towards the cap: not fired, or fired since the window began
+	private static final String COUNT_OTHERS_IN_CAP = "select count(bean) from " + REMINDERS + OWNER_IS_USER +
+															" and (bean.firedTime is null or bean.firedTime >= :" + CUTOFF + ")" +
+															" and bean.bizId <> :" + BIZ_ID;
 	private static final String SELECT_DUE_REMINDER_IDS = "select bean.bizId from " + REMINDERS + WHERE_CUSTOMER +
 															" and bean.firedTime is null and bean.dueTime <= :" + NOW +
 															" order by bean.dueTime, bean.bizId";
 	private static final String STILL_DUE = " and bean.firedTime is null and bean.dueTime <= :" + NOW;
 	private static final String SELECT_DUE_REMINDER = SELECT + REMINDERS + WHERE_CUSTOMER + AND_ID + STILL_DUE;
 	private static final String MARK_FIRED = "update " + REMINDERS + " set bean.firedTime = :" + NOW + WHERE_CUSTOMER + AND_ID + STILL_DUE;
+	private static final String SELECT_USER_NAME = "select bean." + AppConstants.USER_NAME_ATTRIBUTE_NAME + " from {" +
+													AppConstants.ADMIN_MODULE_NAME + '.' + AppConstants.USER_DOCUMENT_NAME + "} as bean" +
+													WHERE_CUSTOMER + AND_ID;
 	private static final String PURGE_READ_NOTIFICATIONS = DELETE + NOTIFICATIONS + WHERE_CUSTOMER +
 																" and bean.readTime < :" + CUTOFF;
 	private static final String PURGE_UNREAD_NOTIFICATIONS = DELETE + NOTIFICATIONS + WHERE_CUSTOMER +
@@ -252,9 +261,6 @@ public class DefaultCockpit implements Cockpit {
 			if (notification.getKind() != Kind.reminder) {
 				throw new ValidationException(new Message(Util.nullSafeI18n("cockpit.server.notAReminder")));
 			}
-			if (due.getTime() <= System.currentTimeMillis()) {
-				throw new ValidationException(new Message(Util.nullSafeI18n("cockpit.server.dueInFuture")));
-			}
 
 			Reminder result = newReminder(user);
 			result.setDueTime(due);
@@ -300,10 +306,15 @@ public class DefaultCockpit implements Cockpit {
 	 * {@link #ACTIVITY} to the owner.
 	 *
 	 * <p>It fires only while the reminder is still unfired and due: one the user moved into the future, fired
-	 * elsewhere or deleted since its id was read is left alone.
+	 * elsewhere or deleted since its id was read is left alone. When its owner can no longer use the cockpit (they
+	 * lost their cockpit role, are the customer's public user, or are gone or inactive), it is marked fired without a
+	 * notification, as a reminder that fails is, since nobody could see one (plan decision 67).
+	 *
+	 * <p>Cost: the owner is loaded with their roles, a query on a connection of the repository's own.
 	 *
 	 * @param reminderId	The reminder's bizId, from {@link #getDueReminderIds(int)}.
-	 * @return	The fired reminder, or {@code null} when it is no longer unfired and due.
+	 * @return	The fired reminder, or {@code null} when it is no longer unfired and due, or was marked fired without a
+	 * 			notification because its owner can no longer use the cockpit.
 	 * @throws org.skyve.domain.messages.OptimisticLockException	when the user saved the reminder while it was being
 	 * 			fired, so that the user's version stands.
 	 */
@@ -315,6 +326,15 @@ public class DefaultCockpit implements Cockpit {
 									.putParameter(NOW, new Timestamp())
 									.beanResult();
 			if (reminder == null) {
+				return null;
+			}
+			Timestamp now = new Timestamp();
+			User owner = owner(p, reminder);
+			if ((owner == null) || (! canBeGivenAnything(owner))) {
+				LOGGER.info("The cockpit job marked reminder {} fired without a notification, as its owner {} can no longer use the cockpit",
+								reminderId, reminder.getOwnerUserId());
+				reminder.setFiredTime(now);
+				p.save(reminder);
 				return null;
 			}
 
@@ -332,13 +352,36 @@ public class DefaultCockpit implements Cockpit {
 			notification.setLinkModuleName(reminder.getAboutModuleName());
 			notification.setLinkDocumentName(reminder.getAboutDocumentName());
 			notification.setLinkBizId(reminder.getAboutBizId());
-			Timestamp now = new Timestamp();
 			notification.setCreatedTime(now);
 			shortenAndSave(p, notification);
 
 			reminder.setFiredTime(now);
 			return p.save(reminder);
 		});
+	}
+
+	/**
+	 * Loads a reminder's owner, with their roles.
+	 *
+	 * @param p	The persistence, with elevated scopes.
+	 * @param reminder	The reminder.
+	 * @return	The owner, or {@code null} when they are no longer a user of the reminder's customer, or are inactive.
+	 */
+	private static @Nullable User owner(@Nonnull Persistence p, @Nonnull Reminder reminder) {
+		String userName = p.newBizQL(SELECT_USER_NAME)
+							.putParameter(BIZ_ID, reminder.getOwnerUserId())
+							.putParameter(CUSTOMER, reminder.getBizCustomer())
+							.scalarResult(String.class);
+		if (userName == null) {
+			return null;
+		}
+		try {
+			return ProvidedRepositoryFactory.getNullSafe().retrieveUser(reminder.getBizCustomer() + '/' + userName);
+		}
+		catch (@SuppressWarnings("unused") SecurityException e) {
+			// the repository refuses an inactive user
+			return null;
+		}
 	}
 
 	/**
@@ -482,19 +525,28 @@ public class DefaultCockpit implements Cockpit {
 	}
 
 	/**
-	 * Shortens a reminder's text fields to the lengths its document declares and saves it, refusing a reminder that
-	 * has not fired when its owner has {@link Cockpit#MAX_UNFIRED_REMINDERS} others that have not.
+	 * Shortens a reminder's text fields to the lengths its document declares and saves it. A reminder that has not
+	 * fired (one being created, or updated and so re-armed) is refused unless it is due in the future, and when its
+	 * owner has {@link Cockpit#MAX_UNFIRED_REMINDERS} others that have not fired or fired in the last
+	 * {@value #CAP_WINDOW_HOURS} hours (plan decision 64), so a user gets at most about that many reminder
+	 * notifications a day.
 	 *
 	 * @param p	The persistence.
 	 * @param reminder	The reminder.
 	 * @return	The saved reminder.
-	 * @throws ValidationException	when the owner has too many reminders that have not fired.
+	 * @throws ValidationException	when the reminder is not due in the future, or the owner has too many reminders.
 	 */
 	private static @Nonnull Reminder shortenAndSave(@Nonnull Persistence p, @Nonnull Reminder reminder) {
 		if (reminder.getFiredTime() == null) {
-			Number others = p.newBizQL(COUNT_OTHER_UNFIRED)
+			long now = System.currentTimeMillis();
+			Timestamp due = reminder.getDueTime();
+			if ((due != null) && (due.getTime() <= now)) {
+				throw new ValidationException(new Message(Util.nullSafeI18n("cockpit.server.dueInFuture")));
+			}
+			Number others = p.newBizQL(COUNT_OTHERS_IN_CAP)
 								.putParameter(USER_ID, reminder.getOwnerUserId())
 								.putParameter(CUSTOMER, reminder.getBizCustomer())
+								.putParameter(CUTOFF, new Timestamp(now - TimeUnit.HOURS.toMillis(CAP_WINDOW_HOURS)))
 								.putParameter(BIZ_ID, reminder.getBizId())
 								.scalarResult(Number.class);
 			if ((others != null) && (others.longValue() >= MAX_UNFIRED_REMINDERS)) {
@@ -570,8 +622,8 @@ public class DefaultCockpit implements Cockpit {
 	 *
 	 * <p>The new persistence is not bound to the thread, and closing it leaves the caller's thread-bound persistence
 	 * in place. A failure of the save is rolled back and thrown, and nothing is pushed; saves flush, so a database
-	 * error surfaces there. A failure inside the commit itself is only logged by Skyve's persistence, and the push
-	 * still goes. A failure to roll back or close is logged, so that it does not hide the first failure.
+	 * error surfaces there. The push is sent after the commit returns. A failure to roll back or close is logged, so
+	 * that it does not hide the first failure.
 	 *
 	 * @param user	The user the notification or reminder is for.
 	 * @param save	Saves the notification or reminder with the persistence it is given.

@@ -124,7 +124,8 @@ unsaved changes on it are lost. Other clients see a failed request.
   and `isSameToken(String, String)`;
   `FacesUtil.getCsrfToken()`; `LocalisableView.getCsrfToken()`.
 - Added for the cockpit: `EXT.getCockpit()`, which returns an `org.skyve.cockpit.Cockpit`
-  (`notify(user)...send()`, `remind(user)...save()`, also injectable as `@Inject Cockpit`);
+  (`notify(user)...send()`, `remind(user)...save()`, also injectable as `@Inject Cockpit`; what the
+  panel reads and changes is Skyve's own, `org.skyve.impl.cockpit.InternalCockpit`, not for applications);
   `PushMessage.cockpit(String)`; `User.canUseCockpit()`, a default method answering `false`, so
   a `User` implementation of your own still compiles and its users get no cockpit until it says
   otherwise.
@@ -230,7 +231,8 @@ EXT.getCockpit().remind(user).at(due).text("Chase the invoice").about(invoice).s
 `send()` and `save()` write and commit in a transaction of their own and then push to the user,
 so a notification is not undone if the caller's transaction later rolls back. Each call takes
 database connections of its own, so do not call them in a long loop. For a user who cannot use the cockpit
-they do nothing.
+they do nothing. A reminder must be due in the future, and a user can have at most 200 reminders that
+have not fired or fired in the last 24 hours; `save()` throws a `ValidationException` otherwise.
 
 **Tables.** `admin.Notification` and `admin.Reminder` are new documents in the admin module, with
 the tables `ADM_Notification` and `ADM_Reminder`. Generate the domain after assembling. With
@@ -250,8 +252,9 @@ sends a notification or a reminder.
 #### Switching it on
 
 1. Take the cockpit's files (`skyve:assemble` replaces all but your security configuration):
-   - `web.xml`: the `CockpitServlet` mapped to `/cockpit/*`. Commenting it out takes the cockpit's
-     server out of the whole installation.
+   - `web.xml`: the `CockpitServlet` mapped to `/cockpit/*`. `<cockpitRoles>` is the only switch:
+     commenting the servlet out does not turn the cockpit off, as its button and panel stay and
+     their calls get 404s.
    - Your project's `SpringSecurityConfig`: these two lines with the other servlets, before the
      rule that permits every `GET`:
 
