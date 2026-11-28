@@ -8,6 +8,8 @@ import { MatchModes } from './support/MatchModes';
 import Dropdown from 'primevue/dropdown';
 import { openDocInNewWindow, openDocInSameWindow, SNAP_KEY_PREFIX, unsanitiseBinding } from './support/Util';
 import { applyConverters, calendarProps } from './support/Converters';
+import { filterCriteria, reviveFilterDates, userCriteria } from './support/Criteria';
+import { describeCriteria, shortDescription } from './support/CriteriaDescription';
 
 /**
  * Map from the skyve attribute type to
@@ -17,33 +19,6 @@ import { applyConverters, calendarProps } from './support/Converters';
 function defaultMatchMode(columnType) {
 
     return (MatchModes[columnType] ?? [MatchModes.MODES.EQUALS])[0].value;
-}
-
-/**
- * The criteria for a filter on a date time or timestamp column whose converter shows only the date (its filter
- * calendar takes a day): the day the user sees, as the server compares date times exactly.
- * Equals is the whole day (from its start to the next day's), Not Equals outside it (or no value), Before before it
- * starts and After after it ends; any other match mode compares with the day's start.
- *
- * @param {String} fieldName the column's field
- * @param {String} matchMode the filter's match mode (see MatchModes.js)
- * @param {Date} day the day (its time is ignored)
- */
-function dayCriteria(fieldName, matchMode, day) {
-
-    const start = new Date(day.getFullYear(), day.getMonth(), day.getDate());
-    const end = new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1);
-    const compare = (operator, value) => ({ fieldName, operator, value });
-    switch (matchMode) {
-        case MatchModes.MODES.EQUALS:
-            return { _constructor: 'AdvancedCriteria', operator: 'and', criteria: [compare('greaterOrEqual', start), compare('lessThan', end)] };
-        case MatchModes.MODES.NOT_EQUALS: // also a row with no value, as a negation is
-            return { _constructor: 'AdvancedCriteria', operator: 'or', criteria: [compare('lessThan', start), compare('greaterOrEqual', end), { fieldName, operator: 'isNull' }] };
-        case MatchModes.MODES.GREATER_THAN:
-            return compare('greaterOrEqual', end);
-        default:
-            return compare(matchMode, start);
-    }
 }
 
 /**
@@ -448,6 +423,9 @@ export default {
                 }
             }
 
+            // The user's criteria (a desktop snapshot's, or the column filters), with an operator: the server reads
+            // criteria only with one
+            const criteria = userCriteria(this.smartClientCriteria, this.skyveCriteria, this.selectedTopLevelOperator);
             if (filterParams.length > 0) {
                 // Filter parameters must always apply, so 'and' them with
                 // the user's criteria (which may be 'or'ed together)
@@ -462,25 +440,15 @@ export default {
                     }));
                 }
 
-                if (!! this.smartClientCriteria) {
-                    fd.append('criteria', JSON.stringify(this.smartClientCriteria));
-                }
-                else if (this.skyveCriteria.length > 0) {
-                    fd.append('criteria', JSON.stringify({
-                        _constructor: 'AdvancedCriteria',
-                        operator: this.selectedTopLevelOperator,
-                        criteria: this.skyveCriteria
-                    }));
+                if (criteria) {
+                    fd.append('criteria', JSON.stringify(criteria));
                 }
             }
-            else if (!! this.smartClientCriteria) {
-                fd.append('criteria', JSON.stringify(this.smartClientCriteria));
-            }
-            else if (this.skyveCriteria.length > 0) {
+            else if (criteria) {
                 fd.append('_constructor', 'AdvancedCriteria');
-                fd.append('operator', this.selectedTopLevelOperator);
+                fd.append('operator', criteria.operator);
 
-                for (let crit of this.skyveCriteria) {
+                for (let crit of criteria.criteria) {
                     fd.append('criteria', JSON.stringify(crit));
                 }
             }
@@ -505,54 +473,25 @@ export default {
             }
         },
         skyveCriteria() {
-            // Convert from the DataTable's 'filter' property
-            // to something we can send to Skyve
-
-            let criteria = [];
-
-            for (let columnFilter of Object.entries(this.filters)) {
-
-                const columnName = columnFilter[0];
-                const { operator, constraints } = columnFilter[1];
-
-                // Ignore contstraints with empty/nullish value
-                const nonNullConstraints = constraints.filter(con => (con.value ?? '') !== '');
-
-                // A date time or timestamp column filtered by a day compares with the whole day
-                const calendar = this.columnDefinitionsMap.get(columnName)?.calendar;
-                const byDay = calendar && (calendar.dateFormat != null) && (! calendar.showTime);
-                const createCriteria = (constraint) => (byDay && (constraint.value instanceof Date)) ?
-                    dayCriteria(columnName, constraint.matchMode, constraint.value) :
-                    {
-                        'fieldName': columnName,
-                        'value': constraint.value,
-                        'operator': constraint.matchMode
-                    };
-
-                if (nonNullConstraints.length == 1) {
-                    // One constraint for this column
-                    const crit = createCriteria(nonNullConstraints[0])
-                    criteria.push(crit);
-                } else if (nonNullConstraints.length > 1) {
-                    // Multiple constraints for this column
-
-                    const groupCriteria = {
-                        "_constructor": "AdvancedCriteria",
-                        "operator": operator,
-                        "criteria": []
-                    };
-
-                    // Create one criteria for each the user entered
-                    // and smush them together into `groupCriteria`
-                    nonNullConstraints
-                        .map(createCriteria)
-                        .forEach(c => groupCriteria.criteria.push(c));
-
-                    criteria.push(groupCriteria);
-                }
-            }
-
-            return criteria;
+            // Convert from the DataTable's 'filter' property to the criteria sent to Skyve (shared with the
+            // snapshot descriptions, so they describe what the grid sends)
+            return filterCriteria(this.filters, this.columnDefinitionsMap);
+        },
+        /**
+         * What the grid's criteria filter, for people to read (see CriteriaDescription.js): a snapshot's
+         * SmartClient criteria as they are, otherwise the column filters by Match All/Any, as fetchFormData chooses
+         * them; null when nothing is filtered. The view's own filter parameters, which every fetch ANDs in, are not
+         * the user's and are not described.
+         */
+        criteriaDescription() {
+            return describeCriteria(userCriteria(this.smartClientCriteria, this.skyveCriteria, this.selectedTopLevelOperator),
+                                    this.columnDefinitionsMap);
+        },
+        /**
+         * The "Filtered by" line's text: criteriaDescription in short (the full text is its tooltip).
+         */
+        criteriaDescriptionShort() {
+            return shortDescription(this.criteriaDescription);
         },
         snapshotState() {
 
@@ -751,33 +690,8 @@ export default {
             this.firstRow = event.first ?? 0;
             this.pageSize = event.rows ?? 50;
             this.sortColumn = event.sortField ?? '';
-            this.filters = this.reviveFilterDates(event.filters ?? {});
+            this.filters = reviveFilterDates(event.filters ?? {}, this.columnDefinitionsMap);
             this.smartClientCriteria = event.smartClientCriteria;
-        },
-        /**
-         * Puts back as Dates the values of restored filters on date time and timestamp columns, which come back as
-         * ISO 8601 strings (a snapshot is JSON): their calendars take a Date, and show a string as it is.
-         * Date and time columns keep their strings (yyyy-MM-dd, HH:mm:ss), which their calendars take.
-         * The filters are changed in place.
-         *
-         * @returns the filters
-         */
-        reviveFilterDates(filters) {
-
-            for (const [field, filter] of Object.entries(filters)) {
-                const type = this.columnDefinitionsMap.get(field)?.type;
-                if ((type == 'dateTime') || (type == 'timestamp')) {
-                    for (const constraint of filter?.constraints ?? []) {
-                        if ((typeof constraint.value === 'string') && (constraint.value !== '')) {
-                            const date = new Date(constraint.value);
-                            if (!Number.isNaN(date.getTime())) {
-                                constraint.value = date;
-                            }
-                        }
-                    }
-                }
-            }
-            return filters;
         },
         /**
          * Initialise/clear the filter state, optionally setting some 
@@ -805,7 +719,7 @@ export default {
 
             if (snapstate) {
                 // Filters
-                const incomingFilters = this.reviveFilterDates(snapstate.filters ?? {});
+                const incomingFilters = reviveFilterDates(snapstate.filters ?? {}, this.columnDefinitionsMap);
                 this.initFilters(incomingFilters);
                 this.smartClientCriteria = snapstate.smartClientCriteria;
 
@@ -1424,6 +1338,7 @@ export default {
                         @failed="showErrorMessage"
                         :documentQuery="dataSource"
                         :snapshotState="snapshotState"
+                        :columnDefinitionsMap="columnDefinitionsMap"
                         @snapshotChanged="snapshotChanged"
                         stateStorage="session"
                         :stateKey="dataSource"
@@ -1439,7 +1354,7 @@ export default {
                     <div v-if="!! smartClientCriteria" style="height: 50px; padding-top: 16px; text-align: center;">
                         <span class="pi pi-exclamation-triangle" />
                         &nbsp;
-                        <span>Snapshot cannot be displayed or updated</span>
+                        <span>This desktop snapshot's filters can't be changed here</span>
                     </div>
                     <!-- New record - at the end of the toolbar -->
                     <Button v-if="showAdd"
@@ -1450,6 +1365,12 @@ export default {
                         :disabled="disableAdd"
                         @click="newRecord"
                     />
+                </div>
+                <div v-if="criteriaDescription"
+                    class="skyve-vue-list-grid-criteria"
+                    :title="criteriaDescription.text">
+                    <span class="pi pi-filter" aria-hidden="true" />
+                    <span>Filtered by: {{ criteriaDescriptionShort }}</span>
                 </div>
             </template>
             <!-- No loading overlay - the rows are replaced when the fetch completes -->
@@ -1627,6 +1548,19 @@ export default {
     </div>
 </template>
 <style scoped>
+.skyve-vue-list-grid-criteria {
+    color: var(--text-color-secondary);
+    font-size: 0.875rem;
+    font-weight: normal;
+    margin-top: 0.25rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.skyve-vue-list-grid-criteria .pi {
+    font-size: 0.75rem;
+    margin-right: 0.375rem;
+}
 /*
  * Density - match the faces data table (compact cells, 38x30 icon buttons) rather than
  * PrimeVue Lara's roomier defaults. Lara's rules are in @layer primevue so these win

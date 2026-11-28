@@ -4,8 +4,12 @@ import { SnapshotError, SnapshotService } from '@/service/SnapshotService';
 import Button from 'primevue/button';
 import TieredMenu from 'primevue/tieredmenu';
 import { SNAP_KEY_PREFIX } from './support/Util';
+import { describeSnapshot } from './support/CriteriaDescription';
 
 const LABEL_CUTOFF = 45;
+
+/** The most criteria a snapshot's menu lists, one per line; the rest are counted. */
+const CRITERIA_SHOWN = 6;
 
 function truncateLabel(label) {
     if (label.length < LABEL_CUTOFF) {
@@ -21,6 +25,8 @@ export default {
     props: {
         documentQuery: String,
         snapshotState: Object,
+        // the list's column definitions by field, to describe what each snapshot filters (see CriteriaDescription.js)
+        columnDefinitionsMap: Map,
         stateStorage: String,
         stateKey: String
     },
@@ -37,6 +43,18 @@ export default {
         buttonLabel() {
             const label = this.selectedSnapshot?.name ?? 'None'
             return 'Snapshot: ' + truncateLabel(label);
+        },
+        /**
+         * The button's tooltip: the selected snapshot's name and what it filters, in full, as the list of snapshots
+         * last loaded has it (an Update Snapshot reloads the list, not the selection).
+         */
+        buttonTitle() {
+            if (! this.selectedSnapshot) {
+                return 'No snapshot';
+            }
+            const selected = this.snapshots.find(snap => snap.bizId == this.selectedSnapshot.bizId) ?? this.selectedSnapshot;
+            const description = this.describe(selected);
+            return `${selected.name}: ${description ? description.text : 'no filters'}`;
         },
         disableCreateSubmit() {
             if (!this.snapshotName) {
@@ -91,6 +109,8 @@ export default {
                         // the menu opens as the list reloads (see beforeShow()): until it answers this is the old list
                         disabled: this.loading,
                         items: [
+                            ...this.criteriaItems(currSnap),
+                            { separator: true },
                             optionalAction,
                             {
                                 label: 'Delete Snapshot',
@@ -108,6 +128,37 @@ export default {
         }
     },
     methods: {
+        /**
+         * What a snapshot filters (see CriteriaDescription.js), from the criteria selecting it applies.
+         *
+         * @returns {Object} the description, or null when it filters nothing
+         */
+        describe(snapshot) {
+            return describeSnapshot(snapshot?.snapshot, this.columnDefinitionsMap);
+        },
+        /**
+         * The lines of a snapshot's menu saying what it filters: Match All, Any or None when it joins several (None
+         * even for one), then each of its criteria (as many as CRITERIA_SHOWN, then how many more), or No filters.
+         */
+        criteriaItems(snapshot) {
+            const info = (label) => ({ label, disabled: true, class: 'skyve-vue-snapshot-criteria' });
+            const description = this.describe(snapshot);
+            if (! description) {
+                return [info('No filters')];
+            }
+            const items = [];
+            if (description.negated) {
+                items.push(info('Matches none of:'));
+            }
+            else if (description.parts.length > 1) {
+                items.push(info((description.joiner === 'or') ? 'Matches any of:' : 'Matches all of:'));
+            }
+            items.push(...description.parts.slice(0, CRITERIA_SHOWN).map(info));
+            if (description.parts.length > CRITERIA_SHOWN) {
+                items.push(info(`and ${description.parts.length - CRITERIA_SHOWN} more`));
+            }
+            return items;
+        },
         toggle(event) {
             this.$refs.menu.toggle(event);
         },
@@ -259,6 +310,7 @@ export default {
     <Button
         type="button"
         :label="buttonLabel"
+        :title="buttonTitle"
         :loading="loading"
         @click="toggle"
         aria-haspopup="true"
@@ -301,4 +353,15 @@ export default {
         </div>
     </Dialog>
 </template>
-<style scoped></style>
+<style>
+/* What a snapshot filters, at the top of its menu: read, not chosen, so not dimmed as disabled items are */
+.p-tieredmenu .skyve-vue-snapshot-criteria.p-disabled {
+    opacity: 1;
+}
+.p-tieredmenu .skyve-vue-snapshot-criteria .p-menuitem-text {
+    color: var(--text-color-secondary);
+    font-size: 0.875rem;
+    max-width: 28rem;
+    white-space: normal;
+}
+</style>

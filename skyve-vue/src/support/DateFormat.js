@@ -149,3 +149,14 @@ export function formatServerDate(value, pattern) {
     const parsed = parseServerDate(value);
     return parsed ? formatDate(parsed, pattern) : INVALID;
 }
+
+/**
+ * Writes a Date as a local ISO 8601 date and time (yyyy-MM-ddTHH:mm:ss, no offset), as the server writes a local value
+ * and parseServerDate (and the date converters) read it.
+ *
+ * @param {Date} date the date
+ * @returns {String} the local ISO 8601 value
+ */
+export function localIso(date) {
+    return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}T${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}`;
+}
