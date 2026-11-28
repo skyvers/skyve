@@ -210,6 +210,8 @@ public class SecurityUtil {
 	/**
 	 * Sends an email notification about a security log entry to the configured security notifications or support email address.
 	 * The email includes detailed information about the security event.
+	 * It is sent off this thread, so a slow mail server does not hold up the request that logged the event;
+	 * a failure is logged and recorded in the mail log.
 	 *
 	 * @param sl The security log entry to be notified about
 	 * @throws IllegalArgumentException if sl is null
@@ -287,7 +289,7 @@ public class SecurityUtil {
 		subjectBuilder.append(" Security Log Entry - ")
 				.append(eventType != null ? eventType : "Unknown");
 		EXT.getMailService()
-				.sendMail(new Mail().from(UtilImpl.SMTP_SENDER)
+				.sendMailAsync(new Mail().from(UtilImpl.SMTP_SENDER)
 				.addTo(sendTo)
 				.subject(subjectBuilder.toString())
 				.body(body.toString()));

@@ -60,6 +60,8 @@ Mike accepted every recommendation in the design conversation.
 | A15 | The method is `addAfterCommit(ThrowingRunnable)`, not `afterCommit`: it is called once per action and adds to a list, like `Mail.addTo`. |
 | A16 | The executor and its settings are named for what they are, not for one use: class `org.skyve.impl.util.AsyncExecutor`, JSON section `async` (`threads`, `queueSize`, `shutdownTimeInSeconds`). It runs both `addAfterCommit` batches and `sendMailAsync`. |
 | A17 | App code can run anything async with `EXT.runAsync(ThrowingRunnable)` (`CompletableFuture<Void>`) and `EXT.callAsync(Callable<T>)` (`CompletableFuture<T>`), on the same executor and with the same rules as an after-commit action, without waiting for a commit. `sendMailAsync` is built on `callAsync`. The interface is renamed `ThrowingRunnable` (was `AfterCommit`): it is a `Runnable` that may throw, nothing async about it, so it is generic and reusable (named like JUnit 4's, and leaves room for other `Throwing*` types); it lives in `org.skyve.util`. The future is for waiting on or checking the result only: Skyve work chained on it may run on a pool thread with no persistence. |
+| A18 | Mike, 28 November 2026: a rollback-only action follows `commit()`: its work is discarded with `commit()`'s warning and its future completes normally; no executor check. If `commit()` later throws, async follows. |
+| A19 | Async and after-commit mail (`sendMailAsync`, `sendBulkMailAsync`, `sendMailAfterCommit`, `sendBulkMailAfterCommit`) bind the user's persistence without a transaction, so no JDBC connection is held during the send (found in review r3). |
 
 **Proposed** (this plan's choices where the decisions leave something open; the stream may adjust with a note):
 

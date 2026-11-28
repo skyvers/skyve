@@ -83,6 +83,45 @@ public abstract class AbstractPersistence implements Persistence {
 	}
 
 	/**
+	 * Returns the user of the persistence bound to this thread, or {@code null} when none is bound or it has no user.
+	 * Unlike {@link #get()}, never makes a persistence, so it is safe on a thread that should be left with none, such as
+	 * a pool thread.
+	 *
+	 * @return	The user, or {@code null}.
+	 */
+	public static @Nullable User threadUser() {
+		AbstractPersistence result = threadLocalPersistence.get();
+		return (result == null) ? null : result.getUser();
+	}
+
+	/**
+	 * Returns the user of the persistence bound to this thread, for work that runs as that user, without making a
+	 * persistence when there is none.
+	 *
+	 * @param method	The method that needs the user, named in the exception.
+	 * @return	The user.
+	 * @throws IllegalStateException	when no persistence is bound to this thread, or it has no user.
+	 */
+	public static @Nonnull User requireThreadUser(@Nonnull String method) {
+		User result = threadUser();
+		if (result == null) {
+			throw new IllegalStateException(noUserMessage(method));
+		}
+		return result;
+	}
+
+	/**
+	 * Returns the message of the {@link IllegalStateException} thrown when work that runs as the thread's user finds
+	 * none.
+	 *
+	 * @param method	The method that needs the user.
+	 * @return	The message.
+	 */
+	protected static @Nonnull String noUserMessage(@Nonnull String method) {
+		return method + " needs the calling thread's persistence to have a user, as it has in a Skyve request, job or background task";
+	}
+
+	/**
 	 * Construct a Persistence implementation based on Skyve system configuration.
 	 *
 	 * <p>Side effects: instantiates the configured concrete persistence and

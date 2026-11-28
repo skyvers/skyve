@@ -29,6 +29,7 @@ import org.skyve.persistence.BizQL;
 import org.skyve.persistence.DocumentQuery;
 import org.skyve.persistence.Persistence;
 import org.skyve.persistence.SQL;
+import org.skyve.util.ThrowingRunnable;
 
 import jakarta.persistence.EntityManager;
 
@@ -37,6 +38,7 @@ class PersistenceInjectableTest {
 	@Test
 	void delegatesCorePersistenceLifecycleAndCrudOperations() throws Exception {
 		TestContext context = newTestContext();
+		ThrowingRunnable action = mock(ThrowingRunnable.class);
 
 		withThreadLocalPersistence(context.persistence, () -> {
 			assertSame(context.user, context.injectable.getUser());
@@ -45,6 +47,7 @@ class PersistenceInjectableTest {
 			context.injectable.rollback();
 			context.injectable.setRollbackOnly();
 			context.injectable.commit(true);
+			context.injectable.addAfterCommit(action);
 			context.injectable.evictAllCached();
 			context.injectable.evictCached(context.bean);
 			assertTrue(context.injectable.cached(context.bean));
@@ -88,6 +91,7 @@ class PersistenceInjectableTest {
 
 		verify(context.persistence).begin();
 		verify(context.persistence).commit(true);
+		verify(context.persistence).addAfterCommit(action);
 		verify(context.persistence, times(2)).save(context.document, context.persistentBean);
 		verify(context.persistence, times(2)).merge(context.document, context.persistentBean);
 		verify(context.persistence, times(2)).retrieveAndLock(context.document, "1");
@@ -212,10 +216,6 @@ class PersistenceInjectableTest {
 		private DocumentPermissionScope scope;
 		private Function<Persistence, String> function;
 		private Consumer<Persistence> consumer;
-	}
-
-	private interface ThrowingRunnable {
-		void run() throws Exception;
 	}
 
 	private static void withThreadLocalPersistence(AbstractPersistence persistence, ThrowingRunnable runnable)

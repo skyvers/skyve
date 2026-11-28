@@ -21,6 +21,7 @@ import static org.mockito.Mockito.when;
 import java.lang.reflect.Field;
 import java.sql.Connection;
 import java.sql.Statement;
+import java.util.ArrayList;
 import java.util.Locale;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArraySet;
@@ -165,12 +166,14 @@ class WebUtilH2Test extends AbstractH2Test {
 		assertNotNull(result);
 	}
 
+	/** The mail is sent after the token is committed, so a mail failure no longer rolls the token back or throws. */
 	@SuppressWarnings("null") // a null here fails the test
 	@Test
-	void requestPasswordResetRollsBackWhenMailServiceFails() {
+	void requestPasswordResetKeepsTheTokenWhenTheMailFails() throws Exception {
 		UserExtension user = new DataBuilder().fixture(FixtureType.crud).build(AdminDocument.USER);
 		String email = "failed-reset-" + System.nanoTime() + "@skyve.org";
-		user.setUserName("failed.reset." + System.nanoTime());
+		String userName = "failed.reset." + System.nanoTime();
+		user.setUserName(userName);
 		user.getContact().setEmail1(email);
 		useDirectBasicUserRole(user);
 		CORE.getPersistence().save(user);
@@ -179,7 +182,50 @@ class WebUtilH2Test extends AbstractH2Test {
 		when(throwingMailService.dispatchMail(any(Mail.class))).thenThrow(new IllegalStateException("mail failed"));
 		MailServiceStaticSingleton.set(throwingMailService);
 
-		assertThrows(IllegalStateException.class, () -> WebUtil.requestPasswordReset(CUSTOMER, email));
+		WebUtil.requestPasswordReset(CUSTOMER, email);
+
+		verify(throwingMailService).dispatchMail(any(Mail.class));
+		assertNotNull(committedPasswordResetToken(userName));
+	}
+
+	/** The reset mail is sent only once the token is committed, so it never carries a token that was not saved. */
+	@SuppressWarnings("null") // a null here fails the test
+	@Test
+	void requestPasswordResetSendsTheMailOnlyOnceTheTokenIsCommitted() throws Exception {
+		UserExtension user = new DataBuilder().fixture(FixtureType.crud).build(AdminDocument.USER);
+		String email = "committed-reset-" + System.nanoTime() + "@skyve.org";
+		String userName = "committed.reset." + System.nanoTime();
+		user.setUserName(userName);
+		user.getContact().setEmail1(email);
+		useDirectBasicUserRole(user);
+		CORE.getPersistence().save(user);
+		applyTestUser();
+		List<String> tokensSeenBySend = new ArrayList<>();
+		MailServiceStaticSingleton.set(new CaptureMailService() {
+			@Override
+			public void sendMail(Mail mail) {
+				// read on a connection of its own, so only a committed token is seen
+				tokensSeenBySend.add(committedPasswordResetToken(userName));
+				super.sendMail(mail);
+			}
+		});
+
+		WebUtil.requestPasswordReset(CUSTOMER, email);
+
+		assertEquals(1, tokensSeenBySend.size());
+		assertNotNull(tokensSeenBySend.get(0));
+		assertEquals(committedPasswordResetToken(userName), tokensSeenBySend.get(0));
+	}
+
+	private static String committedPasswordResetToken(String userName) {
+		try (SQLDataAccess dataAccess = EXT.newSQLDataAccess()) {
+			return dataAccess.newSQL("select passwordResetToken from ADM_SecurityUser where userName = :userName")
+								.putParameter("userName", userName, false)
+								.scalarResult(String.class);
+		}
+		catch (Exception e) {
+			throw new IllegalStateException(e);
+		}
 	}
 
 	@Test

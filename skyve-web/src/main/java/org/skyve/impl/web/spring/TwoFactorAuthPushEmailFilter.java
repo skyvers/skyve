@@ -61,6 +61,8 @@ public class TwoFactorAuthPushEmailFilter extends TwoFactorAuthPushFilter {
 	
 	/**
 	 * Sends a two-factor code notification email using customer-configured or fallback templates.
+	 * The email is sent off this thread, so a slow mail server does not hold up the sign-in; a failure is logged and
+	 * recorded in the mail log, and the user can ask for the code again.
 	 *
 	 * @param user Authenticated two-factor user context.
 	 * @param code Generated two-factor code to include in the email body.
@@ -94,7 +96,7 @@ public class TwoFactorAuthPushEmailFilter extends TwoFactorAuthPushFilter {
 		String emailBody = (emailBodyDB == null) ? SYSTEM_TWO_FACTOR_CODE_BODY : emailBodyDB;
 		String emailSubject = (emailSubjectDB == null) ? SYSTEM_TWO_FACTOR_CODE_SUBJECT : emailSubjectDB;
 		EXT.getMailService()
-				.sendMail(new Mail().addTo(emailAddress)
+				.sendMailAsync(new Mail().addTo(emailAddress)
 								.from(UtilImpl.SMTP_SENDER)
 								.subject(emailSubject)
 								.body(emailBody.replace(TFA_CODE_KEY, code)));

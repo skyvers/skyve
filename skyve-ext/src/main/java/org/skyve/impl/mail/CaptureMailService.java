@@ -20,6 +20,11 @@ import jakarta.annotation.Nullable;
  * after Skyve's pre-processing (default sender, test recipient and so on).
  * </p>
  * <p>
+ * Mail sent with {@code sendMailAsync} or {@code sendMailAfterCommit} (and their bulk forms) is recorded as sent (or
+ * bulk-sent) too, as the copy made when it was handed over. Unit tests do not start the async executor, so it is
+ * recorded before the send call (or, after a commit, the commit) returns.
+ * </p>
+ * <p>
  * Either set it with {@link MailServiceStaticSingleton#set(MailService)}, or call {@link #install()} before a test
  * and {@link #uninstall()} after it.
  * </p>

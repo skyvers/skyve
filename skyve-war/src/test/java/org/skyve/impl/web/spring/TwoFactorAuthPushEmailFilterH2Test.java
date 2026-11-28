@@ -12,6 +12,8 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.util.Collections;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -19,6 +21,7 @@ import org.junit.jupiter.api.Test;
 import org.skyve.EXT;
 import org.skyve.impl.mail.CaptureMailService;
 import org.skyve.impl.mail.MailServiceStaticSingleton;
+import org.skyve.impl.util.AsyncExecutor;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.util.MailService;
 import org.springframework.security.provisioning.UserDetailsManager;
@@ -106,6 +109,52 @@ class TwoFactorAuthPushEmailFilterH2Test extends AbstractH2Test {
 		assertThat(capture.getLastSent().getSubject(), is(TwoFactorAuthPushEmailFilter.SYSTEM_TWO_FACTOR_CODE_SUBJECT));
 		assertThat(capture.getLastSent().getBody(), containsString("222222"));
 		assertThat(capture.getLastSent().getBody(), not(containsString("111111")));
+	}
+
+	/**
+	 * With the started pool's only thread held, the code is not sent until the pool is released,
+	 * so it is sent off the sign-in thread (sendMailAsync).
+	 */
+	@Test
+	void testPushNotificationSendsTheCodeOffTheCallingThread() throws Exception {
+		ExposedTwoFactorAuthPushEmailFilter filter = new ExposedTwoFactorAuthPushEmailFilter();
+		TwoFactorAuthUser user = new TwoFactorAuthUser("bizhub/test.user",
+														"ignored",
+														true,
+														true,
+														true,
+														true,
+														Collections.emptyList(),
+														"bizhub",
+														"test.user",
+														null,
+														null,
+														null,
+														"to@skyve.org",
+														"hashed");
+		AsyncExecutor.start(1, 10);
+		CountDownLatch held = new CountDownLatch(1);
+		CountDownLatch release = new CountDownLatch(1);
+		try {
+			AsyncExecutor.callWithoutTransaction(null, () -> {
+				held.countDown();
+				return Boolean.valueOf(release.await(30, TimeUnit.SECONDS));
+			});
+			assertTrue(held.await(30, TimeUnit.SECONDS));
+
+			filter.send(user, "333333");
+			assertEquals(0, capture.getSent().size(), "queued, not sent on this thread");
+
+			release.countDown();
+			// the pool's only thread runs this after the mail
+			AsyncExecutor.callWithoutTransaction(null, () -> null).get(30, TimeUnit.SECONDS);
+			assertEquals(1, capture.getSent().size());
+			assertThat(capture.getLastSent().getBody(), containsString("333333"));
+		}
+		finally {
+			release.countDown();
+			AsyncExecutor.stop(30);
+		}
 	}
 
 	private static final class ExposedTwoFactorAuthPushEmailFilter extends TwoFactorAuthPushEmailFilter {
