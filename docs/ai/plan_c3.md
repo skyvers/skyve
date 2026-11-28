@@ -899,100 +899,106 @@ The `cockpit-<stream>` plan files and generated domain are not touched: C3 has n
 
 ## Acceptance checklist
 
+**C3 complete (28 November 2026), at `29ca967f94`.** Every item met: 45 by the phase gate's checks (evidence per item in
+`~/skyve-sail-work/cockpit/gates/c3-phase/RESULTS.md`, on `05cfe32998`), and the two reworded items (the slow-call path,
+the desktop bundle) as stated. The gate's fix round then made `inboxChanged` push after the commit (open question 15) and
+was reviewed and re-run: 25,000 unit tests, 0 failures; ECJ 0 new; SAIL Inbox, Cockpit and Messages pass in both
+renderers.
+
 Public API and registry:
 
-- [ ] `EXT.getCockpit().addInboxProvider(customer, provider)` registers for that customer only. A user of another
+- [x] `EXT.getCockpit().addInboxProvider(customer, provider)` registers for that customer only. A user of another
       customer never sees it, never reaches it by name, and no call is made to it for them.
-- [ ] A provider registered again under the same `name()` replaces the earlier one and keeps its place in the order.
-- [ ] `removeInboxProvider` removes it; an unknown name is a no-op; a blank name is refused.
-- [ ] `CockpitInjectable` delegates all four calls, and `@Inject Cockpit` gives them.
-- [ ] After `CockpitStaticSingleton.setDefault()` the registry is empty.
+- [x] A provider registered again under the same `name()` replaces the earlier one and keeps its place in the order.
+- [x] `removeInboxProvider` removes it; an unknown name is a no-op; a blank name is refused.
+- [x] `CockpitInjectable` delegates all four calls, and `@Inject Cockpit` gives them.
+- [x] After `CockpitStaticSingleton.setDefault()` the registry is empty.
 
 The calls and the count:
 
-- [ ] `GET /cockpit/inbox` lists the user's customer's providers in registration order with count, heading and `failed`.
-- [ ] `GET /cockpit/inbox/items` returns a page by `offset` and `limit`, with `more` correct, and pages without gaps or
+- [x] `GET /cockpit/inbox` lists the user's customer's providers in registration order with count, heading and `failed`.
+- [x] `GET /cockpit/inbox/items` returns a page by `offset` and `limit`, with `more` correct, and pages without gaps or
       repeats when nothing changes. An offset above 1,000, a negative one and a non-number answer 400; a `limit` above
       100 is cut to 100 and one below 1 answers 400.
-- [ ] `counts.inbox` is the sum of the groups' counts, with a failing provider adding nothing, and `counts` still
+- [x] `counts.inbox` is the sum of the groups' counts, with a failing provider adding nothing, and `counts` still
       answers 200 when a provider throws.
-- [ ] Each provider's count is clamped to 1,000,000, and a negative count fails that provider.
-- [ ] Items are cleaned: a blank id or title drops the item; long text is shortened with an ellipsis; more items than
+- [x] Each provider's count is clamped to 1,000,000, and a negative count fails that provider.
+- [x] Items are cleaned: a blank id or title drops the item; long text is shortened with an ellipsis; more items than
       `limit` are trimmed.
-- [ ] A heading is the provider's name through the i18n lookup, in the user's language.
-- [ ] A `POST` to an inbox path is refused without a token (403) and with one answers 404. No method other than `GET` or
+- [x] A heading is the provider's name through the i18n lookup, in the user's language.
+- [x] A `POST` to an inbox path is refused without a token (403) and with one answers 404. No method other than `GET` or
       `POST` is answered.
-- [ ] For a customer with no provider, `counts` and `GET inbox` call no provider, and a spy shows it.
+- [x] For a customer with no provider, `counts` and `GET inbox` call no provider, and a spy shows it.
 
 Links:
 
-- [ ] A valid record link, list-of-document link and list-of-query link each come back with the `href` shown in the
+- [x] A valid record link, list-of-document link and list-of-query link each come back with the `href` shown in the
       table, with names URL-encoded.
-- [ ] A link with a module the customer does not have, an unknown document, an unknown query, a bizId that fails `isId`
+- [x] A link with a module the customer does not have, an unknown document, an unknown query, a bizId that fails `isId`
       or a mix of shapes is not sent: the item is shown with `link: null`, and the answer is still 200.
-- [ ] The panel opens a record link through the open-record event and a list link through the open-list event (SmartClient opens it in the desktop), falling back to its `href`, and shows
+- [x] The panel opens a record link through the open-record event and a list link through the open-list event (SmartClient opens it in the desktop), falling back to its `href`, and shows
       a row with no link, or with an `href` that does not start `?a=e&` or `?a=l&`, as plain text.
 
 Failure and the transaction:
 
-- [ ] A provider that throws shows `failed` in its group, is logged with its name, and does not stop another provider's
+- [x] A provider that throws shows `failed` in its group, is logged with its name, and does not stop another provider's
       group or the request.
-- [ ] A provider whose query fails in the database leaves the request answering 200 and later cockpit calls in the same
+- [x] A provider whose query fails in the database leaves the request answering 200 and later cockpit calls in the same
       request working, because the inbox begins again.
-- [ ] A call over 2 seconds takes the slow-call path, which logs a warning naming the provider (the test runs the path; the
+- [x] A call over 2 seconds takes the slow-call path, which logs a warning naming the provider (the test runs the path; the
       tests have no logging backend, so the line itself is read in the code and a deployed server's log).
-- [ ] "Try again" calls the provider again.
-- [ ] A provider that uses `withDocumentPermissionScopes` itself works, and the next provider sees the user's own
+- [x] "Try again" calls the provider again.
+- [x] A provider that uses `withDocumentPermissionScopes` itself works, and the next provider sees the user's own
       scopes.
-- [ ] A provider sees the signed-in user's own scope: two users with different `Tag` rows get different counts.
+- [x] A provider sees the signed-in user's own scope: two users with different `Tag` rows get different counts.
 
 The cache and the push:
 
-- [ ] A second `countInbox` that finds a fresh entry makes no provider call. An entry past 60 seconds is not used (by
+- [x] A second `countInbox` that finds a fresh entry makes no provider call. An entry past 60 seconds is not used (by
       test, through `isFresh`).
-- [ ] `GET inbox` calls every provider even when a fresh entry exists, and replaces the entry, so a later `counts` shows
+- [x] `GET inbox` calls every provider even when a fresh entry exists, and replaces the entry, so a later `counts` shows
       the new total with no provider call.
-- [ ] A total is not cached when a provider failed.
-- [ ] `inboxChanged(user)` makes the next `counts` call the providers and pushes `{"type": "c", "what": "inbox"}` to
+- [x] A total is not cached when a provider failed.
+- [x] `inboxChanged(user)` makes the next `counts` call the providers and pushes `{"type": "c", "what": "inbox"}` to
       that user only.
-- [ ] The cache is cleared before the push: a receiver that fetches the count on being pushed sees the new count.
-- [ ] `inboxChanged(Collection)` pushes to each user, does nothing for an empty collection, and refuses over 1,000.
-- [ ] Adding or removing a provider clears the cache.
-- [ ] No `GET` pushes. The cockpit's own code changes nothing on these calls but the count cache.
+- [x] The cache is cleared before the push: a receiver that fetches the count on being pushed sees the new count.
+- [x] `inboxChanged(Collection)` pushes to each user, does nothing for an empty collection, and refuses over 1,000.
+- [x] Adding or removing a provider clears the cache.
+- [x] No `GET` pushes. The cockpit's own code changes nothing on these calls but the count cache.
 
 Security:
 
-- [ ] A public user (with a cockpit role), an anonymous request and a user without a cockpit role are refused by every
+- [x] A public user (with a cockpit role), an anonymous request and a user without a cockpit role are refused by every
       inbox call and counts, and no provider is called.
-- [ ] An unknown provider and another customer's provider both answer 404 `noSuchInbox`.
-- [ ] No error text holds a provider's name, an item's text or an exception message.
-- [ ] Item text never becomes markup in the panel, in either renderer.
+- [x] An unknown provider and another customer's provider both answer 404 `noSuchInbox`.
+- [x] No error text holds a provider's name, an item's text or an exception message.
+- [x] Item text never becomes markup in the panel, in either renderer.
 
 The panel:
 
-- [ ] The Inbox tab shows groups with headings and counts, rows with title, subtitle and due time, and overdue ones
+- [x] The Inbox tab shows groups with headings and counts, rows with title, subtitle and due time, and overdue ones
       marked.
-- [ ] A click opens the item's link in the page (SmartClient opens a record in the desktop and a list by a page load;
+- [x] A click opens the item's link in the page (SmartClient opens a record in the desktop and a list by a page load;
       PrimeFaces loads the page; the panel stays open on a wide window), and a modified click is left to the browser.
-- [ ] "Show more" appends the next page of its group and moves focus to the first new row.
-- [ ] A failed group says so with "Try again" and shows no banner. A removed provider's group fails the same way and the
+- [x] "Show more" appends the next page of its group and moves focus to the first new row.
+- [x] A failed group says so with "Try again" and shows no banner. A removed provider's group fails the same way and the
       others carry on.
-- [ ] "Nothing is waiting for you." shows for no groups, including for a customer with no provider.
-- [ ] Opening the Inbox tab reads fresh items and refreshes the badge's inbox count.
-- [ ] A push of `inbox` updates the badge, and the Inbox tab when it is showing, without a page load, keeping loaded
+- [x] "Nothing is waiting for you." shows for no groups, including for a customer with no provider.
+- [x] Opening the Inbox tab reads fresh items and refreshes the badge's inbox count.
+- [x] A push of `inbox` updates the badge, and the Inbox tab when it is showing, without a page load, keeping loaded
       pages, and without a separate counts call when the tab is showing.
-- [ ] The button's accessible label and tooltip say "Cockpit needs your attention: {0}" in all five bundles, and the
+- [x] The button's accessible label and tooltip say "Cockpit needs your attention: {0}" in all five bundles, and the
       Messages tab still says "unread" for a thread.
-- [ ] The panel's strings are in `strings.js`, `COCKPIT_STRING_KEYS` and five bundles, and `CockpitStringsTest` passes.
-- [ ] Ecuador, diamond and ultima are unchanged; the PrimeFaces `skyve-min.js` is unchanged, and the desktop one changes
+- [x] The panel's strings are in `strings.js`, `COCKPIT_STRING_KEYS` and five bundles, and `CockpitStringsTest` passes.
+- [x] Ecuador, diamond and ultima are unchanged; the PrimeFaces `skyve-min.js` is unchanged, and the desktop one changes
       only for SmartClient's open-list listener in `harness.js` (rebuilt by the orchestrator).
 
 The kitchen sink:
 
-- [ ] The kitchen-sink provider is registered by `demo`'s observer through `<observers>`, adds nothing to anyone's badge
+- [x] The kitchen-sink provider is registered by `demo`'s observer through `<observers>`, adds nothing to anyone's badge
       by default, and is absent from the harness customers.
-- [ ] Fill, Clear and Break change the signed-in user's inbox and push to them, in both renderers.
-- [ ] A failed inbox run is cleaned by the suite's last step, and C1's and C2's SAIL suites still pass.
+- [x] Fill, Clear and Break change the signed-in user's inbox and push to them, in both renderers.
+- [x] A failed inbox run is cleaned by the suite's last step, and C1's and C2's SAIL suites still pass.
 
 ## Better engineering notes
 
