@@ -134,7 +134,9 @@ isc.BizUtil.addClassProperties({
 
 	/**
 	 * Opens a list that the cockpit links to (a document's or a metadata query's), in place of the harness's view, as
-	 * the menu opens a list: in the grid, with the data source the menu or the home list defined for it. The link is not
+	 * the menu opens a list: in the grid, with the data source the menu or the home list defined for it. A query's list
+	 * is the data source of its name; a document's is the data source of its name (the module's query of that name, or
+	 * the document's generated default query) or else the one its menu item uses (see cockpitMenuList). The link is not
 	 * trusted: unless its module is one the menu or a loaded view knows, its name is a plain name that is not an Object
 	 * property, and the desktop has a data source for it, it is left to the cockpit, which goes to the router URL (a
 	 * page load, where the server defines the list). The server checks access to the list's rows as for any other list.
@@ -148,12 +150,40 @@ isc.BizUtil.addClassProperties({
 			return false;
 		}
 		const dataSourceName = `${module}_${name}`;
-		if (!isc.isA.DataSource(isc.ListView._getDataSource(dataSourceName))) {
+		if (isc.isA.DataSource(isc.ListView._getDataSource(dataSourceName))) {
+			this.showListView(isc.Canvas.getById("details"));
+			isc.ListView.setGridDataSource(dataSourceName);
+			return true;
+		}
+		const item = query ? null : this.cockpitMenuList(module, documentName);
+		if (!item) {
 			return false;
 		}
 		this.showListView(isc.Canvas.getById("details"));
-		isc.ListView.setGridDataSource(dataSourceName);
+		isc.ListView.setGridDataSource(`${module}_${item.name}`, item.config);
 		return true;
+	},
+
+	/**
+	 * Finds the menu item that lists a document's rows in its module's menu: a document's list in the menu is a grid of
+	 * the document's default query, whose data source (module_query) has the document as its modoc. Only the server
+	 * knows which query is the default, so this is the one grid item whose data source lists the document's rows and
+	 * is neither a summary (aggregate) nor a model's list; with none, or more than one, the list is left to the router.
+	 * @param {string} module - a module the desktop knows.
+	 * @param {string} documentName - a plain document name.
+	 * @returns {Object|null} the menu item ({name, config}), or null.
+	 */
+	cockpitMenuList: function (module, documentName) {
+		const modoc = `${module}.${documentName}`;
+		const nodes = isc.Canvas.getById(`${module}Tree`)?.data?.getAllNodes() ?? [];
+		const lists = nodes.filter((node) => {
+			if ((node.ref !== "grid") || (typeof node.name !== "string") || node.name.includes("__")) {
+				return false;
+			}
+			const dataSource = isc.ListView._getDataSource(`${module}_${node.name}`);
+			return isc.isA.DataSource(dataSource) && (dataSource.modoc === modoc) && !dataSource.aggregate;
+		});
+		return (lists.length === 1) ? lists[0] : null;
 	},
 
 	/**

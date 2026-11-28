@@ -4,35 +4,23 @@
  * paged. A notification opens its record, or a message's its thread in the Messages tab (and is marked read on the
  * way); a fired reminder's notification can set it again (RemindAgain); reminders are created, edited and deleted here.
  */
-import { nextTick, onMounted, onBeforeUnmount, ref } from 'vue';
+import { nextTick, onMounted, ref } from 'vue';
 import { state, t } from './state.js';
 import { activity, refreshActivity, loadMore, markRead, markAllRead, deleteReminder, openRecord, browserClick } from './activity.js';
 import { recordUrl } from './server.js';
 import { ago, dateTime } from './format.js';
 import ReminderEditor from './ReminderEditor.vue';
 import RemindAgain from './RemindAgain.vue';
-
-/** Marks the elements that arrow keys move between in a list, one per row. */
-const ROW = '[data-skyve-cockpit-row]';
-/** How often relative times are brought up to date, in milliseconds. */
-const MINUTE = 60000;
+import { keyList, ROW, useNow } from './tabs.js';
 
 /** Now, updated every minute, so that relative times and overdue reminders stay current. */
-const now = ref(Date.now());
+const now = useNow();
 /** The reminder being edited: null for none, or {reminder} with null for a new one. */
 const editing = ref(null);
 /** The element focused when the editor opened, to return to when it closes. */
 let editorOpener = null;
-/** The interval that updates now while the tab is shown. */
-let ticker = null;
 
-onMounted(() => {
-	refreshActivity();
-	ticker = setInterval(() => {
-		now.value = Date.now();
-	}, MINUTE);
-});
-onBeforeUnmount(() => clearInterval(ticker));
+onMounted(refreshActivity);
 
 /**
  * A reminder's due time, as a line under its text.
@@ -162,25 +150,6 @@ async function remove(event, reminder) {
 	if (await deleteReminder(reminder)) {
 		await nextTick();
 		(near?.querySelector(ROW) ?? document.getElementById('skyve-cockpit-new-reminder'))?.focus();
-	}
-}
-
-/**
- * Arrow keys move between a list's rows; Home and End go to the first and the last. Not from inside a form in the
- * list (the chosen-time form below a row), whose inputs use those keys themselves; a form around the whole panel (a
- * host's JSF form) does not count.
- */
-function keyList(event) {
-	const form = event.target.closest('form');
-	if (form && event.currentTarget.contains(form)) {
-		return;
-	}
-	const rows = [...event.currentTarget.querySelectorAll(ROW)];
-	const i = rows.findIndex((row) => row.closest('li').contains(document.activeElement));
-	const to = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: rows.length - 1 }[event.key];
-	if ((to !== undefined) && rows[to]) {
-		event.preventDefault();
-		rows[to].focus();
 	}
 }
 </script>

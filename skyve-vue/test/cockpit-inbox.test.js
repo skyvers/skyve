@@ -218,15 +218,33 @@ describe('a refresh', () => {
         expect(group('Timesheets')).toBe(before);
     });
 
-    it('asks for at most the server\'s cap however many a group holds', async () => {
+    it('fetches pages of at most the server\'s cap as far as the pages went, so that rows past the first 100 stay', async () => {
         providers.get('Timesheets').items = many('t', 130);
         await loaded();
         for (let i = 0; i < 6; i++) {
             await inbox.loadMoreItems(group('Timesheets'));
         }
         expect(ids('Timesheets')).toHaveLength(130);
+        requests = [];
         await inbox.refreshInbox();
-        await vi.waitFor(() => expect(timesheets().at(-1)).toBe('inbox/items?provider=Timesheets&offset=0&limit=100'));
+        await vi.waitFor(() => expect(timesheets()).toEqual(['inbox/items?provider=Timesheets&offset=0&limit=100',
+            'inbox/items?provider=Timesheets&offset=100&limit=40']));
+        await vi.waitFor(() => expect(ids('Timesheets')).toEqual(many('t', 130).map((i) => i.id)));
+        expect(group('Timesheets')).toMatchObject({ next: 140, more: false });
+    });
+
+    it('stops at a page that says there are no more', async () => {
+        providers.get('Timesheets').items = many('t', 130);
+        await loaded();
+        for (let i = 0; i < 6; i++) {
+            await inbox.loadMoreItems(group('Timesheets'));
+        }
+        providers.get('Timesheets').items = many('t', 90);
+        requests = [];
+        await inbox.refreshInbox();
+        await vi.waitFor(() => expect(ids('Timesheets')).toHaveLength(90));
+        expect(timesheets()).toEqual(['inbox/items?provider=Timesheets&offset=0&limit=100']);
+        expect(group('Timesheets')).toMatchObject({ next: 100, more: false });
     });
 
     it('empties a group that no longer has anything waiting', async () => {
@@ -368,6 +386,28 @@ describe('a group\'s failure', () => {
         expect(ids('Timesheets')).toHaveLength(25);
     });
 
+    it('"Try again" for a provider that has gone (404) asks for the groups again, which drop it', async () => {
+        overrides['inbox/items?provider=Orders&offset=0&limit=20'] = answer(404, { error: 'That list was not found.' });
+        await loaded();
+        expect(group('Orders').itemsFailed).toBe(true);
+        providers.delete('Orders');
+        requests = [];
+        await inbox.retryItems(group('Orders'));
+        expect(requests[0]).toBe('inbox');
+        expect(requests.filter((r) => r.includes('provider=Orders'))).toEqual([]);
+        expect(group('Orders')).toBeUndefined();
+    });
+
+    it('"Try again" for a provider that has gone and come back fetches its items as the groups list it again', async () => {
+        overrides['inbox/items?provider=Orders&offset=0&limit=20'] = answer(404, { error: 'That list was not found.' });
+        await loaded();
+        requests = [];
+        await inbox.retryItems(group('Orders'));
+        expect(requests[0]).toBe('inbox');
+        await vi.waitFor(() => expect(ids('Orders')).toEqual(['o1', 'o2', 'o3']));
+        expect(group('Orders').itemsFailed).toBe(false);
+    });
+
     it('is cleared by the next refresh that loads the group', async () => {
         overrides['inbox/items?provider=Orders&offset=0&limit=20'] = answer(500, { error: 'Boom' });
         await loaded();
@@ -507,6 +547,23 @@ describe('changed() in the entry', () => {
         await entry('inbox');
         window.SKYVE.cockpit.changed();
         await vi.waitFor(() => expect(requests).toEqual(expect.arrayContaining(['counts', 'inbox'])));
+    });
+
+    it('fetches the inbox after the counts when the stream opens with the Inbox tab shown, so the badge takes the groups\' sum', async () => {
+        const counts = held(answer(200, { activity: 0, messages: 0, inbox: 99 }));
+        overrides.counts = counts;
+        await entry('inbox');
+        window.SKYVE.cockpit.changed();
+        await vi.waitFor(() => expect(requests).toContain('counts'));
+        // a macrotask, in which a groups fetch already asked for would have been sent
+        await new Promise((resolve) => {
+            setTimeout(resolve);
+        });
+        expect(requests).toEqual(['counts']);
+        counts.release();
+        await vi.waitFor(() => expect(requests).toContain('inbox'));
+        await vi.waitFor(() => expect(inbox.inbox.loaded).toBe(true));
+        expect(state.counts.inbox).toBe(28);
     });
 
     it('does not fetch the inbox for another push while the Inbox tab shows', async () => {

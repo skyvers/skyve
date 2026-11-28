@@ -6,29 +6,17 @@
  * with "Try again". An item with a link opens its record or list in the page; one without is plain text. Item text is
  * the provider's plain text, shown as text, never as markup.
  */
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, nextTick, onMounted } from 'vue';
 import { t } from './state.js';
 import { inbox, refreshInbox, retryItems, loadMoreItems, linkOf, openItem, shown, MAX_OFFSET } from './inbox.js';
 import { browserClick } from './activity.js';
 import { dateTime } from './format.js';
-
-/** Marks the elements that arrow keys move between in a list, one per row. */
-const ROW = '[data-skyve-cockpit-row]';
-/** How often overdue marks are brought up to date, in milliseconds. */
-const MINUTE = 60000;
+import { keyList, ROW, useNow } from './tabs.js';
 
 /** Now, updated every minute, so that an item becomes overdue while the tab is shown. */
-const now = ref(Date.now());
-/** The interval that updates now while the tab is shown. */
-let ticker = null;
+const now = useNow();
 
-onMounted(() => {
-	refreshInbox();
-	ticker = setInterval(() => {
-		now.value = Date.now();
-	}, MINUTE);
-});
-onBeforeUnmount(() => clearInterval(ticker));
+onMounted(refreshInbox);
 
 /** The groups shown: those with items waiting, or that could not be counted. */
 const groups = computed(() => inbox.groups.filter(shown));
@@ -90,8 +78,9 @@ async function refocus(section, row) {
 }
 
 /**
- * "Try again": the groups again when the server could not count this one, otherwise this group's items again. Focus
- * then goes to the group's first row (or stays on "Try again" if it failed again).
+ * "Try again": the groups again when the server could not count this one, otherwise this group's items again (see
+ * retryItems: the groups again when its provider had gone). Focus then goes to the group's first row (or stays on "Try
+ * again" if it failed again).
  */
 async function retry(event, group) {
 	const section = event.currentTarget.closest('section');
@@ -107,19 +96,6 @@ async function showMore(event, group) {
 	const held = group.items.length;
 	await loadMoreItems(group);
 	await refocus(section, held);
-}
-
-/**
- * Arrow keys move between a list's rows; Home and End go to the first and the last.
- */
-function keyList(event) {
-	const rows = [...event.currentTarget.querySelectorAll(ROW)];
-	const i = rows.indexOf(document.activeElement);
-	const to = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: rows.length - 1 }[event.key];
-	if ((to !== undefined) && rows[to]) {
-		event.preventDefault();
-		rows[to].focus();
-	}
 }
 </script>
 

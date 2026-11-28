@@ -1,8 +1,12 @@
 import { reactive } from 'vue';
-import { state, wide } from './state.js';
+import { state } from './state.js';
 import { call, routerUrl, ServerError } from './server.js';
-import { attemptByUser, attemptInBackground, items, openRecord, refresh, serial, PAGE, MAX_LIMIT } from './activity.js';
-import { closePanel } from './visibility.js';
+import { attemptByUser, attemptInBackground, items, openInPage, openRecord, refresh, serial, PAGE, MAX_LIMIT }
+	from './activity.js';
+
+/** HTTP's not found, which an items fetch answers when the group's provider has gone. */
+const NOT_FOUND = 404;
+
 /** The furthest offset the server pages to: a group that has more says it shows only the first ones. */
 export const MAX_OFFSET = 1000;
 
@@ -16,8 +20,9 @@ export const inbox = reactive({
 	 * held, server order, by id once each), next (the offset after the pages fetched: the last page's offset plus its
 	 * limit, not the items held, as the server drops an item it cannot show from a page and still says there are more),
 	 * more (the server has items from next on), loaded (the first page has arrived), itemsFailed (the last items fetch
-	 * failed, or the provider has gone) and loadingMore ("Show more" is fetching). A group keeps its object, and so its
-	 * items, across refreshes while its provider is listed.
+	 * failed, or the provider has gone), gone (that failure was the provider's having gone: not found) and loadingMore
+	 * ("Show more" is fetching). A group keeps its object, and so its items, across refreshes while its provider is
+	 * listed.
 	 */
 	groups: [],
 	/** Whether the first groups answer has arrived. */
@@ -76,29 +81,42 @@ async function page(group, offset, limit) {
 }
 
 /**
- * Marks a group's items as not loaded, after any failure of its items fetch, whatever its status: the group says so
- * itself, so the failure goes to no banner. Only the panel's own faults (an answer of the wrong shape) are logged.
+ * Marks a group's items as not loaded, after any failure of its items fetch, whatever its status, and whether its
+ * provider has gone (not found): the group says so itself, so the failure goes to no banner. Only the panel's own
+ * faults (an answer of the wrong shape) are logged.
  */
 function failed(group, error) {
 	if (!(error instanceof ServerError)) {
 		console.error('SKYVE.cockpit', error);
 	}
 	group.itemsFailed = true;
+	group.gone = (error instanceof ServerError) && (error.status === NOT_FOUND);
 }
 
 /**
- * Fetches a group's items again from the start, as far as its pages went (at least a page, at most the server's cap),
- * and replaces its list, so that the pages "Show more" loaded stay and drift between pages is corrected. Catches its
- * own failure (see failed), so it is handed to attemptInBackground or attemptByUser as an operation that succeeds.
+ * Fetches a group's items again from the start, as far as its pages went (at least a page), in pages of at most the
+ * server's cap, and replaces its list, so that the pages "Show more" loaded stay and drift between pages is corrected.
+ * Stops at a page that says there are no more. Catches its own failure (see failed), so it is handed to
+ * attemptInBackground or attemptByUser as an operation that succeeds.
  */
 async function reload(group) {
 	try {
-		const limit = Math.min(MAX_LIMIT, Math.max(PAGE, group.next));
-		const { list, more } = await page(group, 0, limit);
+		const end = Math.max(PAGE, group.next);
+		const list = [];
+		let offset = 0;
+		let more = true;
+		while (more && (offset < end)) {
+			const limit = Math.min(MAX_LIMIT, end - offset);
+			const fetched = await page(group, offset, limit);
+			list.push(...fetched.list);
+			more = fetched.more;
+			offset += limit;
+		}
 		// a group is fetched only when it has items waiting: when the server dropped every one it could send (they did not
 		// check out) and has no more, the group could not be loaded, rather than showing a count over an empty list
-		const shown = distinct(list);
-		Object.assign(group, { items: shown, next: limit, more, loaded: true, itemsFailed: !shown.length && !more });
+		const held = distinct(list);
+		Object.assign(group, { items: held, next: offset, more, loaded: true, itemsFailed: !held.length && !more,
+			gone: false });
 	}
 	catch (error) {
 		failed(group, error);
@@ -119,7 +137,8 @@ export const refreshInbox = refresh(serial(), async () => {
 		}
 		const held = new Map(inbox.groups.map((group) => [group.provider, group]));
 		inbox.groups = answer.groups.map((given) => {
-			const group = held.get(given.provider) ?? { items: [], next: 0, more: false, loaded: false, itemsFailed: false, loadingMore: false };
+			const group = held.get(given.provider) ??
+				{ items: [], next: 0, more: false, loaded: false, itemsFailed: false, gone: false, loadingMore: false };
 			return Object.assign(group, { provider: given.provider, title: given.title, count: given.count, failed: Boolean(given.failed) });
 		});
 		for (const provider of queues.keys()) {
@@ -134,7 +153,7 @@ export const refreshInbox = refresh(serial(), async () => {
 				queueOf(group).refresh();
 			}
 			else {
-				Object.assign(group, { items: [], next: 0, more: false, loaded: false, itemsFailed: false });
+				Object.assign(group, { items: [], next: 0, more: false, loaded: false, itemsFailed: false, gone: false });
 			}
 		}
 	});
@@ -142,10 +161,17 @@ export const refreshInbox = refresh(serial(), async () => {
 });
 
 /**
- * Fetches a group's items again, for "Try again" after its items could not be loaded: a user action.
+ * "Try again" after a group's items could not be loaded: its items again, as a user action; or, when its provider had
+ * gone, the groups again, which drop the group, or fetch its items if the provider is back (resolving once they have
+ * come, so that focus can go to them).
  */
-export function retryItems(group) {
-	return queueOf(group).enqueue(() => attemptByUser(() => reload(group)));
+export async function retryItems(group) {
+	if (!group.gone) {
+		return queueOf(group).enqueue(() => attemptByUser(() => reload(group)));
+	}
+	await refreshInbox();
+	// the groups' refresh queued the group's items on its queue, if it is still listed: wait for them
+	return queues.get(group.provider)?.enqueue(() => undefined);
 }
 
 /**
@@ -208,7 +234,7 @@ function agrees({ href, module, document, query, bizId }) {
  * or its router URL). A list goes through the cancellable skyve-cockpit-open-list event, with detail {module,
  * document, query} (document for a document's list, query for a metadata query's, the other null): a host that shows
  * lists in place (SmartClient) cancels it and opens the list itself; otherwise the page goes to the list's router
- * URL. A sheet closes first, as it would cover the view.
+ * URL (see openInPage).
  */
 export function openItem(item) {
 	const link = linkOf(item);
@@ -219,13 +245,8 @@ export function openItem(item) {
 	const { module, document, query, bizId } = item.link;
 	if (link.record) {
 		openRecord({ module, document, bizId });
-		return;
 	}
-	if (!wide.value) {
-		closePanel();
-	}
-	const event = new CustomEvent('skyve-cockpit-open-list', { cancelable: true, detail: { module, document, query } });
-	if (window.dispatchEvent(event)) {
-		window.location.assign(link.url);
+	else {
+		openInPage('skyve-cockpit-open-list', { module, document, query }, link.url);
 	}
 }

@@ -6,30 +6,24 @@
  * ones bold with their count, an icon for direct, channel or record, a deleted record's thread said to be one; a
  * search box (sent as q), a "New" form, paging, and the email digest switch for the user.
  */
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { state, t } from './state.js';
 import { messages, refreshThreads, loadMoreThreads, refreshRecordThread, recordKey, saved, loadPreferences, setDigest } from './messages.js';
 import { ago } from './format.js';
 import NewThread from './NewThread.vue';
 import ThreadView from './ThreadView.vue';
+import { useNow } from './tabs.js';
 
-/** How often relative times are brought up to date, in milliseconds. */
-const MINUTE = 60000;
-
-const now = ref(Date.now());
+/** Now, updated every minute, so that relative times stay current. */
+const now = useNow();
 const creating = ref(false);
-let ticker = null;
 
 onMounted(() => {
 	if (!state.thread) {
 		refreshThreads();
 	}
 	loadPreferences();
-	ticker = setInterval(() => {
-		now.value = Date.now();
-	}, MINUTE);
 });
-onBeforeUnmount(() => clearInterval(ticker));
 
 /**
  * "This record" follows the open record while the tab is shown (context() runs on every render: only a change counts),
