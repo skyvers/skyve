@@ -14,28 +14,10 @@ let details;
 
 /** A stand-in for SmartClient's data source class: what isc.isA.DataSource recognises, with the document it lists. */
 class DataSource {
-    constructor(modoc, aggregate = false) {
+    constructor(modoc) {
         this.modoc = modoc;
-        this.aggregate = aggregate;
     }
 }
-
-/**
- * The admin menu's nodes, as its tree holds them: Contact's list of its default query (qContacts), beside a summary of
- * the same document and a model's list of it, Group's list of the query the server makes for it (named Group), the
- * Tags query, an edit item, and Audit's only list, a filtered query (qAuditsToday) that is not Audit's default query
- * (qAudits), in a group. The desktop no longer reads the nodes for a link: they are what an earlier menu match found.
- */
-const ADMIN_MENU = [
-    { name: 'qContacts', ref: 'grid', config: {} },
-    { name: 'qContactsByContactType', ref: 'grid', config: {} },
-    { name: 'Contact__people', ref: 'grid', config: {} },
-    { name: 'Group', ref: 'grid', config: { autoPopulate: false } },
-    { name: 'qTags', ref: 'grid', config: {} },
-    { name: 'Contact', ref: 'edit' },
-    { desc: 'Audits', sub: [] },
-    { name: 'qAuditsToday', ref: 'grid', config: {} }
-];
 
 /**
  * A window that has run harness.js, with the desktop's admin module in the menu (and time loaded by a view), the data
@@ -45,7 +27,7 @@ function desktop() {
     ({ window } = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/skyve/', runScripts: 'outside-only' }));
     const listView = { contents: { name: 'list view' } };
     details = { hideMember: vi.fn(), showMember: vi.fn(), addMember: vi.fn(), hasMember: () => true };
-    const canvases = { details, adminTree: { data: { root: { name: 'admin' }, getAllNodes: () => ADMIN_MENU } } };
+    const canvases = { details, adminTree: { data: { root: { name: 'admin' } } } };
     isc = {
         BizUtil: {
             addClassProperties(properties) {
@@ -70,8 +52,6 @@ function desktop() {
     window.isc = isc;
     window.SKYVE = { cockpit: { mount: vi.fn() } };
     window.admin_qContacts = new DataSource('admin.Contact');
-    window.admin_qContactsByContactType = new DataSource('admin.Contact', true);
-    window.admin_Contact__people = new DataSource('admin.Contact');
     window.admin_Group = new DataSource('admin.Group');
     window.admin_qTags = new DataSource('admin.Tag');
     window.admin_qAuditsToday = new DataSource('admin.Audit');
@@ -118,13 +98,13 @@ describe('the open-list event', () => {
         ['a module that is not text', { module: ['admin'], document: 'Contact', query: null, defaultQuery: 'qContacts' }],
         ['an Object property for a module', { module: 'constructor', document: 'Contact', query: null, defaultQuery: 'qContacts' }],
         ['a document\'s list the desktop has no data source for', { module: 'admin', document: 'User', query: null, defaultQuery: 'qUsers' }],
-        ['a document whose menu lists only a filtered query of it, not its default query',
+        ['a document whose default query has no data source, though a filtered query of it has one',
             { module: 'admin', document: 'Audit', query: null, defaultQuery: 'qAudits' }],
-        ['a document\'s list with no default query, though the menu lists the document once', { module: 'admin', document: 'Contact', query: null, defaultQuery: null }],
+        ['a document\'s list with no default query, though its default query has a data source', { module: 'admin', document: 'Contact', query: null, defaultQuery: null }],
         ['a document\'s list with no default query, though a data source has the document\'s name', { module: 'admin', document: 'Group', query: null }],
         ['a default query with no document', { module: 'admin', document: null, query: null, defaultQuery: 'qContacts' }],
         ['a document of a module the desktop knows only from a loaded view', { module: 'time', document: 'Timesheet', query: null, defaultQuery: 'Timesheet' }],
-        ['a query that has no data source, though the menu lists its document', { module: 'admin', document: null, query: 'Contact', defaultQuery: null }],
+        ['a query that has no data source, though its document\'s default query has one', { module: 'admin', document: null, query: 'Contact', defaultQuery: null }],
         ['a global of that name that is not a data source', { module: 'admin', document: null, query: 'qFake', defaultQuery: null }],
         ['a default query whose global is not a data source', { module: 'admin', document: 'Contact', query: null, defaultQuery: 'qFake' }],
         ['a name that is not plain', { module: 'admin', document: null, query: 'q.Tags', defaultQuery: null }],

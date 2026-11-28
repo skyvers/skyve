@@ -947,8 +947,8 @@ public class CockpitServlet extends HttpServlet {
 	/**
 	 * Builds the {@code inboxLink} shape of a link, if it checks out against the customer's metadata. A document's list
 	 * also carries the name of the document's default query as the link's module resolves it (the query its document
-	 * ref names, or else the one it makes, named for the document), which is the list a menu item of the document
-	 * opens, so that SmartClient can open that list's data source in place.
+	 * ref names, or else the one it makes, named for the document), which is the query a menu item of the document
+	 * lists, so that SmartClient can open that query's data source in place.
 	 *
 	 * @param link	The link, which may be {@code null} whatever the item's contract says, as a provider is application
 	 * 				code.
@@ -975,7 +975,7 @@ public class CockpitServlet extends HttpServlet {
 				// throws for a document that has no list, a transient one, as the router does
 				defaultQueryName = customer.getModule(moduleName).getDocumentDefaultQuery(customer, documentName).getName();
 			}
-			catch (@SuppressWarnings("unused") MetaDataException e) {
+			catch (@SuppressWarnings("unused") MetaDataException | DomainException e) {
 				return null;
 			}
 		}

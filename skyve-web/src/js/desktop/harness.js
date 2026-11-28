@@ -133,10 +133,11 @@ isc.BizUtil.addClassProperties({
 	},
 
 	/**
-	 * Opens a list that the cockpit links to (a document's or a metadata query's), in place of the harness's view, as
-	 * the menu opens a list: in the grid, with the data source the menu or the home list defined for it. It opens only
-	 * the data source of the exact list: a query's list is the data source of the query's name, and a document's is the
-	 * data source of its default query, which the server names in the link (the list a menu item of the document opens).
+	 * Opens a list that the cockpit links to (a document's or a metadata query's), in place of the harness's view: in
+	 * the grid, with the data source the menu or the home list defined for it, as a page load of the list opens it (with
+	 * the grid's own settings, not a menu item's, such as autoPopulate="false"). It opens only the data source of the
+	 * exact list: a query's list is the data source of the query's name, and a document's is the data source of its
+	 * default query, which the server names in the link (the query a menu item of the document lists).
 	 * The link is not trusted: unless its module is one the menu or a loaded view knows, the name is a plain name that
 	 * is not an Object property, and the desktop has a data source of that name, it is left to the cockpit, which goes
 	 * to the router URL (a page load, where the server defines the list). The server checks access to the list's rows as

@@ -240,8 +240,8 @@ function agrees({ href, module, document, query, bizId }) {
  * Opens an item's link in the page. A record goes through openRecord (the cancellable skyve-cockpit-open-record event,
  * or its router URL). A list goes through the cancellable skyve-cockpit-open-list event, with detail {module,
  * document, query, defaultQuery} (document for a document's list, query for a metadata query's, the other null;
- * defaultQuery, for a document's list, the name of the document's default query in the module, the list its menu item
- * opens, and otherwise null): a host that shows lists in place (SmartClient) cancels it and opens the list itself;
+ * defaultQuery, for a document's list, the name of the document's default query in the module, the query its menu
+ * item lists, and otherwise null): a host that shows lists in place (SmartClient) cancels it and opens the list itself;
  * otherwise the page goes to the list's router URL (see openInPage). The href does not say defaultQuery, so it is
  * passed only as text, for a document's list, and the host checks it as it checks the other names.
  */
