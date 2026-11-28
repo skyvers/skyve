@@ -1274,3 +1274,11 @@ For the orchestrator, who alone changes plan_cockpit.md:
 - **"C3: inbox"** (line 1179): replace "Small. It can follow C1 directly" with a pointer to this plan.
 - **The C3 acceptance checklist**: add the list above, refined.
 
+15. **Settled (Mike, 28 November 2026), from the C3 phase gate's correctness review (M1):** with the after-commit work
+    on `cockpit` (`Persistence.addAfterCommit`, merge `3d33654614`), `inboxChanged` called inside an active
+    transaction forgets the counts at once and sends its push through `addAfterCommit`, so the push reaches the panel
+    after the change is visible; outside a transaction it pushes at once. Callers change nothing. This replaces the
+    "badge can lag up to 60 seconds" guidance and plan text saying callers cannot act after the commit. The C3 fix round
+    also audits every cockpit push site (C1 and C2 included) for one that can run before its caller's commit, and
+    defers any such push the same way.
+
