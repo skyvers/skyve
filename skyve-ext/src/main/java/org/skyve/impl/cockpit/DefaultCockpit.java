@@ -198,8 +198,10 @@ public class DefaultCockpit implements InternalCockpit {
 	 *
 	 * <p>The push waits for the commit when the thread's persistence is in a transaction that
 	 * {@link Persistence#addAfterCommit(org.skyve.util.ThrowingRunnable)} can hand over: one that is active, with a
-	 * user. The after-commit action forgets the counts again before it pushes, as a count fetched between the call and
-	 * the commit read the rows from before the change.
+	 * user. It is added with {@link AbstractHibernatePersistence#addAfterCommitWithoutTransaction}, which runs it as
+	 * {@code addAfterCommit} would, but with no transaction begun, so a push holds no database connection. The
+	 * after-commit action forgets the counts again before it pushes, as a count fetched between the call and the
+	 * commit read the rows from before the change.
 	 */
 	@Override
 	public void inboxChanged(@Nonnull Collection<String> userIds) {
@@ -216,8 +218,9 @@ public class DefaultCockpit implements InternalCockpit {
 			// the caller's collection may change before the commit
 			List<String> ids = List.copyOf(userIds);
 			forgetCounts(ids);
-			if (canPushAfterCommit()) {
-				CORE.getPersistence().addAfterCommit(() -> {
+			AbstractHibernatePersistence committing = committingPersistence();
+			if (committing != null) {
+				committing.addAfterCommitWithoutTransaction(() -> {
 					forgetCounts(ids);
 					pushInboxChanged(ids);
 				});
@@ -253,22 +256,21 @@ public class DefaultCockpit implements InternalCockpit {
 	}
 
 	/**
-	 * Tells whether the calling thread's persistence is in a transaction whose commit would run an action added with
+	 * Returns the calling thread's persistence when it is in a transaction whose commit would run an action added with
 	 * {@link Persistence#addAfterCommit(org.skyve.util.ThrowingRunnable)}: a persistence is bound (none is made here),
 	 * it has a user, whom the action runs as, and its transaction is active, as Skyve's {@code commit} checks before it
 	 * hands the actions over. A rollback-only transaction counts: its commit drops the action, as nothing changed.
 	 *
-	 * @return	{@code true} when the push can wait for the commit.
+	 * @return	The persistence, or {@code null} when a push cannot wait for a commit.
 	 */
 	@SuppressWarnings({"resource", "null", "java:S2583", "java:S2589"}) // getUser() and the entity manager are annotated non-null, but either can be null
-	private static boolean canPushAfterCommit() {
-		if (! AbstractPersistence.isPresent()) {
-			return false;
+	private static @Nullable AbstractHibernatePersistence committingPersistence() {
+		if (! (AbstractPersistence.isPresent() && (AbstractPersistence.get() instanceof AbstractHibernatePersistence p))) {
+			return null;
 		}
-		AbstractPersistence p = AbstractPersistence.get();
 		EntityManager em = p.getEntityManager();
 		EntityTransaction transaction = (em == null) ? null : em.getTransaction();
-		return (p.getUser() != null) && (transaction != null) && transaction.isActive();
+		return ((p.getUser() != null) && (transaction != null) && transaction.isActive()) ? p : null;
 	}
 
 	/**
