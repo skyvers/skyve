@@ -34,8 +34,9 @@
  * - skyve-cockpit-layout on window, with detail {open, docked, width}, whenever one of those changes.
  * - skyve-cockpit-open-record on window, cancellable, with detail {module, document, bizId}, when the user opens a
  *   record from the panel. A host that cancels it opens the record itself; otherwise the page goes to its router URL.
- * - skyve-cockpit-open-list on window, cancellable, with detail {module, document, query} (one of document and query,
- *   the other null), when the user opens a list from the Inbox tab. A host that cancels it opens the list itself;
+ * - skyve-cockpit-open-list on window, cancellable, with detail {module, document, query, defaultQuery} (one of
+ *   document and query, the other null; defaultQuery is the name of the document's default query for a document's list,
+ *   null otherwise), when the user opens a list from the Inbox tab. A host that cancels it opens the list itself;
  *   otherwise the page goes to the list's router URL.
  *
  * What a host provides:

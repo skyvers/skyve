@@ -573,7 +573,7 @@ metadata, as the router does for a URL (`HarnessView.java:398-427`), and the biz
 | Link | Valid when | `href` |
 |---|---|---|
 | Record, `module`, `document`, `bizId` | The module exists in the user's customer, it has the document (its own or referenced), and `isId(bizId)` | `?a=e&m=<module>&d=<document>&i=<bizId>` |
-| List of a document, `module`, `document` | The module exists and has the document | `?a=l&m=<module>&q=<document>` |
+| List of a document, `module`, `document` | The module exists and has the document, and the document has a default query (it is persistent; a transient document's list is not sent, as the router could not open it) | `?a=l&m=<module>&q=<document>` |
 | List of a query, `module`, `query` | The module exists and `getMetaDataQuery(query)` is not null | `?a=l&m=<module>&q=<query>` |
 
 - A link must have exactly one of those shapes (a record link has no query, a query link no document or bizId, and so
