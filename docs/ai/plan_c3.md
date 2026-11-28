@@ -940,7 +940,8 @@ Failure and the transaction:
       group or the request.
 - [ ] A provider whose query fails in the database leaves the request answering 200 and later cockpit calls in the same
       request working, because the inbox begins again.
-- [ ] A call over 2 seconds is logged as a warning naming the provider.
+- [ ] A call over 2 seconds takes the slow-call path, which logs a warning naming the provider (the test runs the path; the
+      tests have no logging backend, so the line itself is read in the code and a deployed server's log).
 - [ ] "Try again" calls the provider again.
 - [ ] A provider that uses `withDocumentPermissionScopes` itself works, and the next provider sees the user's own
       scopes.
@@ -984,7 +985,8 @@ The panel:
 - [ ] The button's accessible label and tooltip say "Cockpit needs your attention: {0}" in all five bundles, and the
       Messages tab still says "unread" for a thread.
 - [ ] The panel's strings are in `strings.js`, `COCKPIT_STRING_KEYS` and five bundles, and `CockpitStringsTest` passes.
-- [ ] Ecuador, diamond and ultima are unchanged, and neither `skyve-min.js` bundle changes.
+- [ ] Ecuador, diamond and ultima are unchanged; the PrimeFaces `skyve-min.js` is unchanged, and the desktop one changes
+      only for SmartClient's open-list listener in `harness.js` (rebuilt by the orchestrator).
 
 The kitchen sink:
 
