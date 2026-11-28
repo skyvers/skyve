@@ -238,8 +238,8 @@ class MailAsyncH2Test extends AbstractSkyveTest {
 	}
 
 	/**
-	 * An async mail sent with a user runs with that user's persistence bound but no transaction begun, so the send
-	 * holds no database connection (the mail log saves on a connection of its own, after the send).
+	 * An async or after-commit mail sent with a user runs with that user's persistence bound but no transaction
+	 * begun, so the send holds no database connection (the mail log saves on a connection of its own, after the send).
 	 */
 	@Test
 	@SuppressWarnings("resource") // the bound persistence owns its session; this only asks it about its connection
@@ -272,8 +272,15 @@ class MailAsyncH2Test extends AbstractSkyveTest {
 
 		mailService.sendMailAsync(mail("no connection")).get(WAIT_SECONDS, TimeUnit.SECONDS);
 		mailService.sendBulkMailAsync(List.of(mail("bulk no connection"))).get(WAIT_SECONDS, TimeUnit.SECONDS);
+		mailService.sendMailAfterCommit(mail("after commit no connection"));
+		mailService.sendBulkMailAfterCommit(List.of(mail("bulk after commit no connection")));
+		p.commit(false);
+		p.begin();
+		// the pool's only thread runs this after the after-commit batch
+		AsyncExecutor.callWithoutTransaction(null, () -> null).get(WAIT_SECONDS, TimeUnit.SECONDS);
 
-		assertEquals(List.of(u.getName() + " connected false", u.getName() + " connected false"), seen);
+		String notConnected = u.getName() + " connected false";
+		assertEquals(List.of(notConnected, notConnected, notConnected, notConnected), seen);
 	}
 
 	/** Queues a call that holds the pool's only thread until {@link #releasePool} is counted down. */

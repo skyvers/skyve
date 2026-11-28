@@ -356,7 +356,7 @@ class AsyncExecutorH2Test extends AbstractSkyveTest {
 	}
 
 	private PendingAction pending(ThrowingRunnable action) {
-		return new PendingAction(action, u);
+		return new PendingAction(action, u, true);
 	}
 
 	private static void assertDropped(CompletableFuture<?> future) {

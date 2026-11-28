@@ -54,8 +54,10 @@ public final class AsyncExecutor {
 	 *
 	 * @param action	The work.
 	 * @param user	The user of the persistence that added it.
+	 * @param transaction	Whether it runs in a transaction of its own; without one its persistence only carries the
+	 * 						user (Skyve's after-commit mail).
 	 */
-	public record PendingAction(@Nonnull ThrowingRunnable action, @Nonnull User user) {
+	public record PendingAction(@Nonnull ThrowingRunnable action, @Nonnull User user, boolean transaction) {
 	}
 
 	/**
@@ -381,7 +383,7 @@ public final class AsyncExecutor {
 				}
 				PendingAction pending = actions.get(i);
 				ThrowingRunnable action = pending.action();
-				AsyncExecutor.<Void> run(pending.user(), true, action.getClass(), () -> {
+				AsyncExecutor.<Void> run(pending.user(), pending.transaction(), action.getClass(), () -> {
 					action.run();
 					return null;
 				}, null, pooled);

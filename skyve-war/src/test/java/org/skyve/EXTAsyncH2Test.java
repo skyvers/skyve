@@ -90,6 +90,26 @@ class EXTAsyncH2Test extends AbstractSkyveTest {
 		assertEquals(List.of(), committedTexts(p));
 	}
 
+	/**
+	 * Mike's decision A18: an action's transaction ends as commit() ends it. An action that leaves it rollback-only has
+	 * its work discarded (with commit()'s "Commit discarded" warning) and its future completes normally. If commit()
+	 * is changed to throw there, this test is to be updated on purpose: the future would then fail.
+	 */
+	@Test
+	void testARollbackOnlyActionIsDiscardedAndItsFutureCompletesNormally() throws Exception {
+		AsyncExecutor.start(1, 10);
+
+		CompletableFuture<String> future = EXT.callAsync(() -> {
+			Persistence own = CORE.getPersistence();
+			own.save(newBean("saved then abandoned"));
+			own.setRollbackOnly();
+			return "returned";
+		});
+
+		assertEquals("returned", future.get(WAIT_SECONDS, TimeUnit.SECONDS));
+		assertEquals(List.of(), committedTexts(p));
+	}
+
 	@Test
 	void testNotStartedRunsOnThisThreadAndReturnsACompletedFuture() {
 		Persistence callers = CORE.getPersistence();

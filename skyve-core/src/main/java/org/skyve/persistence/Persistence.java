@@ -113,6 +113,9 @@ public interface Persistence extends Serializable {
 	 *
 	 * <p>A failure is logged with the action's class and user, the action's own work is rolled back, and the next
 	 * action still runs. It is not reported to the caller, whose data is already committed, and it is not retried.
+	 * An action's transaction ends as {@code commit()} ends it: if the action leaves it rollback-only, its work is
+	 * discarded with a warning and the future (of {@code EXT.runAsync} or {@code EXT.callAsync}) still completes
+	 * normally.
 	 *
 	 * <p>Give network calls in an action a timeout: an action blocked on a socket is not stopped by the shutdown
 	 * interrupt, so it keeps running after the shutdown wait ({@code async.shutdownTimeInSeconds}), and on an

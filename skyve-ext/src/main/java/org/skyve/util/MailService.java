@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 
 import org.skyve.impl.persistence.AbstractPersistence;
+import org.skyve.impl.persistence.hibernate.AbstractHibernatePersistence;
 import org.skyve.impl.util.AsyncExecutor;
 
 import jakarta.annotation.Nonnull;
@@ -113,7 +114,8 @@ public interface MailService {
 	 * Sends an email once this thread's transaction has committed, off this thread, with {@link #dispatchMail(Mail)},
 	 * as an action added with {@link org.skyve.persistence.Persistence#addAfterCommit(ThrowingRunnable)} (see there
 	 * for the rules): a rollback drops it, so no mail goes out for work that was not saved. The mail is copied on this
-	 * thread, as {@link #sendMailAsync(Mail)} copies it.
+	 * thread, as {@link #sendMailAsync(Mail)} copies it. Like that one, it runs with the user's persistence bound but
+	 * no transaction begun, so no database connection is held during the send.
 	 *
 	 * <p>Nothing is returned, as the mail may never be sent. A failure is logged and, through the effective mail
 	 * service, recorded in the mail log; it does not reach the caller, whose data is already committed.
@@ -124,7 +126,7 @@ public interface MailService {
 	default void sendMailAfterCommit(@Nonnull Mail mail) {
 		Mail copy = copy(mail);
 		AbstractPersistence.requireThreadUser("sendMailAfterCommit");
-		AbstractPersistence.get().addAfterCommit(() -> dispatchMail(copy));
+		((AbstractHibernatePersistence) AbstractPersistence.get()).addAfterCommitWithoutTransaction(() -> dispatchMail(copy));
 	}
 
 	/**
@@ -138,7 +140,7 @@ public interface MailService {
 	default void sendBulkMailAfterCommit(@Nonnull List<Mail> mails) {
 		List<Mail> copies = copy(mails);
 		AbstractPersistence.requireThreadUser("sendBulkMailAfterCommit");
-		AbstractPersistence.get().addAfterCommit(() -> dispatchBulkMail(copies));
+		((AbstractHibernatePersistence) AbstractPersistence.get()).addAfterCommitWithoutTransaction(() -> dispatchBulkMail(copies));
 	}
 
 	/**

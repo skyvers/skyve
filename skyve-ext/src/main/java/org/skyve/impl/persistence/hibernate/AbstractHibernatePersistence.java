@@ -1154,16 +1154,32 @@ public abstract class AbstractHibernatePersistence extends AbstractPersistence {
 	 */
 	@Override
 	public final void addAfterCommit(@Nonnull ThrowingRunnable action) {
+		addAfterCommit("addAfterCommit", action, true);
+	}
+
+	/**
+	 * Adds an action as {@link #addAfterCommit(ThrowingRunnable)} does, but one that runs with its persistence bound
+	 * and no transaction begun, so it holds no database connection while it runs. For Skyve's after-commit mail,
+	 * whose send writes nothing through the thread's persistence (the mail log saves in a persistence of its own).
+	 *
+	 * @param action	The work to do after the commit.
+	 * @throws IllegalStateException	when this persistence has no user, which the action runs as.
+	 */
+	public final void addAfterCommitWithoutTransaction(@Nonnull ThrowingRunnable action) {
+		addAfterCommit("addAfterCommitWithoutTransaction", action, false);
+	}
+
+	private void addAfterCommit(@Nonnull String method, @Nonnull ThrowingRunnable action, boolean transaction) {
 		User actionUser = user;
 		if (actionUser == null) {
-			throw new IllegalStateException(noUserMessage("addAfterCommit"));
+			throw new IllegalStateException(noUserMessage(method));
 		}
 		List<PendingAction> actions = afterCommitActions;
 		if (actions == null) {
 			actions = new ArrayList<>();
 			afterCommitActions = actions;
 		}
-		actions.add(new PendingAction(action, actionUser));
+		actions.add(new PendingAction(action, actionUser, transaction));
 	}
 	
 	// This code is called in exception blocks all over the place.

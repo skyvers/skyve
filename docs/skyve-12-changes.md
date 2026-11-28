@@ -129,7 +129,9 @@ Work through this list. Each item links to the detail.
     reset mail is sent once the reset token is committed, so a failed send no longer rolls the
     token back: the user asks again. **A custom `MailService` is now called on the `skyve-async-n`
     threads for these mails**, possibly two at once, with no HTTP request (`EXT.getHttpServletRequest()`
-    throws there) and no CDI request scope: it must be thread-safe and must not need either. See
+    throws there) and no CDI request scope: it must be thread-safe and must not need either. It
+    also runs with the user's persistence bound but no transaction, so it must not write to the
+    database through that persistence. See
     [After-commit actions, async work and async mail](#after-commit-actions-async-work-and-async-mail).
 
 `skyve:assemble` does items 5 and 6 and most of 11, but it does not merge: it deletes and
@@ -747,6 +749,10 @@ CORE.getPersistence().addAfterCommit(() -> slack.post("Order " + id + " confirme
 - A failure is logged at ERROR, with the action's class and user, its own work is rolled back,
   and the next action still runs. It is not reported to the caller, whose data is committed, and
   it is not retried.
+- An action's transaction ends as `commit()` ends it: if the action leaves it rollback-only (with
+  `setRollbackOnly()`, or by catching a failed statement and carrying on), its work is discarded
+  with the "Commit discarded" warning, and a `runAsync` or `callAsync` future still completes
+  normally.
 - Not durable: an action still waiting is lost if the server stops (the number lost is logged).
   Work that must happen should be a row written in the transaction and picked up by a job.
 - Give network calls in an action a timeout. An action blocked on a socket is not stopped by the
@@ -783,14 +789,19 @@ off the thread, and return a `CompletableFuture<MailDispatchOutcome>`, and
 commits and return nothing (a rollback means the mail is never sent). The mail is copied when you
 call them, so changing it afterwards does not change what is sent; the attachments' bytes are
 shared, so do not change those. A send's outcome is in the mail log as before. `sendMail` stays
-synchronous, for code that handles its failure. An async mail with a user runs with that user's
-persistence bound but no transaction, so no database connection is held during the send.
+synchronous, for code that handles its failure. An async or after-commit mail with a user runs with
+that user's persistence bound but no transaction, so no database connection is held during the
+send.
 
 A custom `MailService` (configured with `factories.mailServiceClass`) is called for `dispatchMail`
 and `dispatchBulkMail` on the pool threads, possibly concurrently, with no HTTP request and no CDI
 request scope. Overriding `sendMailAsync` and the other new methods on it has no effect through
 `EXT.getMailService()`: Skyve's wrappers use the defaults, which call the configured service's
-`dispatchMail` on the pool. Skyve now sends these mails asynchronously:
+`dispatchMail` on the pool. On that path (`sendMailAsync`, `sendBulkMailAsync`,
+`sendMailAfterCommit`, `sendBulkMailAfterCommit`) the user's
+persistence is bound but no transaction is begun, so a custom service that writes to the database
+there has no transaction. Skyve's own services do not write there; the mail log saves in a
+persistence of its own. Skyve now sends these mails asynchronously:
 
 | Mail | Was | Now |
 |---|---|---|
