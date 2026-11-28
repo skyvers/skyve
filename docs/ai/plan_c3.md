@@ -430,11 +430,10 @@ references. The rest of this section is for the plan.
 > pushes `inbox` to the user, so the panel fetches again. `inboxChanged(Collection<String> userIds)` does it for each id
 > (a user's `getId()`), at most 1,000 at a time, and nothing for an empty collection. Call it when a user's items
 > change. Skyve commits after an action or a Bizlet returns, so a call made from one runs before the commit, and the
-> badge may then show the old count for up to 60 seconds. That is the longest it can be wrong: the count is cached for
-> 60 seconds, and opening the Inbox tab always reads fresh. A caller that wants the badge exact calls it after its own
-> commit, as a job does.
+> badge is right once the change commits: inside a transaction `inboxChanged` forgets the counts at once and pushes after
+> the commit. Call it in the transaction that makes the change; opening the Inbox tab always reads fresh.
 
-**Why the contract says to call `inboxChanged` before the commit.** The callers an application has (an action, a Bizlet)
+**Why the contract says to call `inboxChanged` before the commit** (superseded by open question 15: inside a transaction `inboxChanged` pushes after the commit, so the badge is right once the change commits). The callers an application has (an action, a Bizlet)
 cannot call it after Skyve's commit, and decision 15 rejected a post-commit hook. So the plan accepts a badge that can
 lag by up to 60 seconds, and makes the tab exact. The kitchen-sink provider's state is in memory and so is visible
 before the call; its Javadoc says that is why it needs no commit first.
@@ -475,7 +474,7 @@ it a clean registry.
    a blank id or title is dropped and logged.
 4. **A failure** (any `RuntimeException`) is logged at warn with the provider's name, through `OWASP.sanitiseLog`, and
    with its stack, and makes the group `failed`. An `Error` is not caught.
-5. **Always, in a `finally`, after the call:** `CORE.getPersistence().begin()`. It joins a healthy transaction and
+5. **Always, in a `finally`, after the call:** `CORE.getPersistence().begin()` (after the C3 gate: a rollback-only transaction is logged with the provider's name first, and a failure that came from the database is rolled back before the `begin()`). It joins a healthy transaction and
    replaces a rollback-only one (`AbstractHibernatePersistence.java:875-880`), so a query that failed in the database
    cannot turn the request into the servlet's 500.
 
@@ -618,7 +617,7 @@ there removes the endpoint" (line 88), is corrected: `<cockpitRoles>` is the onl
 - The push names its users, always (`EXT.push` refuses an empty list). `inboxChanged` of an empty collection does
   nothing. The item is `{"type": "c", "what": "inbox"}` with no thread and no content (decision 14).
 - No commit is involved, so decision 15's "push after commit" is the caller's. See the Javadoc text above for what a
-  caller that cannot commit first gets: a badge that can lag by up to 60 seconds, and a tab that is always right.
+  caller that cannot commit first gets: (superseded by open question 15: inside a transaction `inboxChanged` pushes after the commit, so the badge is right once the change commits).
 - The panel, on `inbox`: fetches the Inbox tab if it is on screen, and the counts otherwise. See [The Inbox
   tab](#the-inbox-tab).
 - `GET`s push nothing. Opening the tab changes only the cache.
@@ -808,8 +807,8 @@ list and a section:
   the cockpit does when a provider fails: the group says it could not be loaded and the error is logged. A slow provider
   has no timeout and holds a request thread; calls over 2 seconds are logged. **The count:** the badge's count is cached
   per user for 60 seconds on each node, cleared by `inboxChanged` on that node. **When to call `inboxChanged`:** when a
-  user's items change. A call from an action or a Bizlet runs before Skyve commits, so the badge can lag by up to 60
-  seconds; a call after your own commit (a job's) is exact. Opening the Inbox tab always reads fresh and replaces the
+  user's items change. A call inside a transaction pushes after its commit, so the badge is right once the change commits (open
+  question 15); call it in the transaction that makes the change. Opening the Inbox tab always reads fresh and replaces the
   cached count, so the tab is always right. `inboxChanged` pushes on this node only, as all push does. The kitchen
   sink's provider is an example.
 - **What changed for users.** The badge may include inbox items. Its accessible label and tooltip now say "Cockpit needs
@@ -1004,8 +1003,9 @@ The kitchen sink:
   node too (decision 4). The 60-second expiry is what makes the other nodes right.
 - **The count is not a snapshot of the list.** The badge's count (cached up to a minute) and a group's items (always
   fresh) can disagree by an item or two. Opening the tab brings the badge into line.
-- **A call from an action or a Bizlet runs before Skyve commits.** There is no post-commit hook and decision 15 rejected
-  one. The contract says so, the badge can lag by up to 60 seconds, and the tab is always exact.
+- **A call from an action or a Bizlet runs before Skyve commits.** Settled by open question 15: `inboxChanged` defers
+  its push with `addAfterCommitWithoutTransaction` (Mike's after-commit work), so the badge is right once the change
+  commits.
 - **Offsets drift.** An item removed between two fetches shifts a page by one. A refresh replaces the list and a push
   causes a refresh.
 - **Providers are per customer, so a multi-customer application registers once for each customer.** This is natural from
