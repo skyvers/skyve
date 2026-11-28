@@ -3,36 +3,23 @@ package org.skyve.impl.web.service.smartclient;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.spy;
-import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import java.util.List;
-import java.util.Objects;
-
 import org.junit.jupiter.api.Test;
-import org.skyve.impl.metadata.controller.CustomisationsStaticSingleton;
-import org.skyve.impl.metadata.customer.CustomerImpl;
-import org.skyve.impl.metadata.model.document.DocumentImpl;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.skyve.impl.metadata.model.document.field.Colour;
 import org.skyve.impl.metadata.model.document.field.Enumeration;
 import org.skyve.impl.metadata.model.document.field.Text;
-import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.repository.module.MetaDataQueryContentColumnMetaData.DisplayType;
-import org.skyve.impl.metadata.view.HorizontalAlignment;
 import org.skyve.metadata.FormatterName;
-import org.skyve.metadata.controller.Customisations;
 import org.skyve.metadata.model.Attribute;
-import org.skyve.metadata.model.document.Bizlet.DomainValue;
 import org.skyve.metadata.model.document.DomainType;
-import org.skyve.metadata.module.Module;
 import org.skyve.metadata.module.query.MetaDataQueryContentColumn;
 import org.skyve.metadata.module.query.MetaDataQueryProjectedColumn;
-import org.skyve.metadata.repository.ProvidedRepository;
-import org.skyve.metadata.user.User;
+
+import jakarta.annotation.Nonnull;
 
 @SuppressWarnings({"static-method", "boxing"})
 class SmartClientQueryColumnDefinitionTest {
@@ -206,6 +193,7 @@ class SmartClientQueryColumnDefinitionTest {
 
 		SmartClientQueryColumnDefinition definition = definitionFor(status);
 
+		assertFalse(definition.isOnlyContainsFilterOperator());
 		String javascript = definition.toJavascript();
 		assertTrue(javascript.contains("type:'enum'"));
 		assertTrue(javascript.contains("validOperators:['equals','notEqual','isNull','notNull']"));
@@ -221,6 +209,7 @@ class SmartClientQueryColumnDefinitionTest {
 		SmartClientQueryColumnDefinition definition = definitionFor(status);
 
 		assertTrue(definition.getHasTextFilterOperators());
+		assertTrue(definition.isOnlyContainsFilterOperator());
 		assertFalse(definition.isCanSave());
 		String javascript = definition.toJavascript();
 		assertTrue(javascript.contains("type:'text'"));
@@ -240,6 +229,7 @@ class SmartClientQueryColumnDefinitionTest {
 		SmartClientQueryColumnDefinition definition = definitionFor(status);
 
 		assertTrue(definition.getHasTextFilterOperators());
+		assertFalse(definition.isOnlyContainsFilterOperator());
 		assertFalse(definition.isCanFilter());
 		assertFalse(definition.isCanSave());
 		String javascript = definition.toJavascript();
@@ -258,9 +248,32 @@ class SmartClientQueryColumnDefinitionTest {
 
 		SmartClientQueryColumnDefinition definition = definitionFor(choice);
 
+		assertFalse(definition.getHasTextFilterOperators());
+		assertFalse(definition.isOnlyContainsFilterOperator());
 		String javascript = definition.toJavascript();
 		assertTrue(javascript.contains("type:'enum'"));
 		assertTrue(javascript.contains("validOperators:['equals','notEqual','isNull','notNull']"));
+	}
+
+	/**
+	 * A variant or dynamic domain on an association or a number filters as text, as on a text attribute: the
+	 * Vue list grid takes this decision to give the column a text filter (VueListGridScript).
+	 */
+	@ParameterizedTest
+	@CsvSource({ "association,variant", "association,dynamic", "integer,variant", "integer,dynamic" })
+	void aVariantOrDynamicDomainOnAnAssociationOrNumberFiltersAsText(@Nonnull String attributeType, @Nonnull String domainType)
+	throws Exception {
+		Attribute attribute = SmartClientQueryColumnDefinitionFixture.domainAttribute(attributeType,
+																						DomainType.valueOf(domainType));
+
+		SmartClientQueryColumnDefinition definition = definitionFor(attribute);
+
+		assertTrue(definition.getHasTextFilterOperators());
+		// Only a variant domain can be filtered (by its descriptions); a dynamic one can't be filtered at all
+		assertEquals(Boolean.valueOf(DomainType.variant.name().equals(domainType)),
+						Boolean.valueOf(definition.isOnlyContainsFilterOperator()));
+		assertEquals(Boolean.valueOf(DomainType.variant.name().equals(domainType)),
+						Boolean.valueOf(definition.isCanFilter()));
 	}
 
 	@Test
@@ -356,64 +369,6 @@ class SmartClientQueryColumnDefinitionTest {
 	}
 
 	private static SmartClientQueryColumnDefinition definitionFor(Attribute attribute) throws Exception {
-		User user = mock(User.class);
-		CustomerImpl customer = spy(new CustomerImpl());
-		Module module = mock(Module.class);
-		DocumentImpl document = new DocumentImpl();
-		document.setName("Contact");
-		document.setOwningModuleName("sales");
-		if (attribute instanceof Enumeration enumeration) {
-			enumeration.setOwningDocument(document);
-		}
-		document.putAttribute(attribute);
-
-		doReturn(module).when(customer).getModule("sales");
-		when(module.getDocument(customer, "Contact")).thenReturn(document);
-		doReturn(List.of(new DomainValue("A", "Alpha"), new DomainValue("B", "Beta")))
-				.when(customer).getConstantDomainValues(null, "sales", "Contact", attribute);
-		ProvidedRepository repository = mock(ProvidedRepository.class);
-		when(repository.getBizlet(customer, document, false)).thenReturn(null);
-		when(repository.getMetaDataBizlet(customer, document)).thenReturn(null);
-
-		Customisations customisations = mock(Customisations.class);
-		when(customisations.determineDefaultColumnTextAlignment("desktop", attribute.getAttributeType()))
-				.thenReturn(HorizontalAlignment.left);
-		when(customisations.determineDefaultColumnWidth("desktop", attribute.getAttributeType()))
-				.thenReturn(Integer.valueOf(100));
-
-		MetaDataQueryProjectedColumn column = mock(MetaDataQueryProjectedColumn.class);
-		when(column.getBinding()).thenReturn(attribute.getName());
-		when(column.getName()).thenReturn(attribute.getName());
-		when(column.getLocalisedDisplayName()).thenReturn(null);
-		when(column.getAlignment()).thenReturn(null);
-		when(column.getPixelWidth()).thenReturn(null);
-		when(column.isEscape()).thenReturn(true);
-		when(column.isHidden()).thenReturn(false);
-		when(column.getFormatterName()).thenReturn(null);
-		when(column.getCustomFormatterName()).thenReturn(null);
-		when(column.isFilterable()).thenReturn(true);
-		when(column.isSortable()).thenReturn(true);
-		when(column.isEditable()).thenReturn(true);
-
-		Customisations previousCustomisations = CustomisationsStaticSingleton.get();
-		boolean hadRepository = ProvidedRepositoryFactory.isConfigured();
-		ProvidedRepository previousRepository = hadRepository ? ProvidedRepositoryFactory.get() : null;
-		try {
-			CustomisationsStaticSingleton.set(customisations);
-			ProvidedRepositoryFactory.set(repository);
-			SmartClientQueryColumnDefinition result =
-					new SmartClientQueryColumnDefinition(user, customer, module, document, column, false, "desktop");
-			verify(customisations, never()).determineDefaultEditableColumnWidth("desktop", attribute.getAttributeType());
-			return result;
-		}
-		finally {
-			CustomisationsStaticSingleton.set(previousCustomisations);
-			if (hadRepository) {
-				ProvidedRepositoryFactory.set(Objects.requireNonNull(previousRepository));
-			}
-			else {
-				ProvidedRepositoryFactory.clear();
-			}
-		}
+		return SmartClientQueryColumnDefinitionFixture.withDefinition(attribute, (definition, customer, document) -> definition);
 	}
 }

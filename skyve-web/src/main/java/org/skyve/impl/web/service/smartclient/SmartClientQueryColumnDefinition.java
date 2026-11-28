@@ -178,6 +178,19 @@ public class SmartClientQueryColumnDefinition extends SmartClientAttributeDefini
 	}
 
 	/**
+	 * Indicates whether this column's filter only matches text contained in its values: a variant domain
+	 * column, whose filter matches the typed text against its values' descriptions as "contains" for any
+	 * positive operator, and excludes those matches for a negative one ({@code iNotContains}, {@code iNotEqual},
+	 * {@code notEqual}; see {@code SmartClientListServlet}). SmartClient offers it only {@code iContains},
+	 * {@code isNull} and {@code notNull}; the Vue list grid offers only Contains and Not Contains.
+	 *
+	 * @return {@code true} when the column only supports a contains filter
+	 */
+	public boolean isOnlyContainsFilterOperator() {
+		return onlyContainsFilterOperator;
+	}
+
+	/**
 	 * Indicates whether this query column can be filtered in the SmartClient list view.
 	 *
 	 * @return {@code true} when filtering is enabled
