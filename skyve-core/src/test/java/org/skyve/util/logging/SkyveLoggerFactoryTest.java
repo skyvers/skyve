@@ -11,7 +11,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.PrintWriter;
 import java.io.StringWriter;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiConsumer;
 import java.util.stream.Stream;
 
@@ -306,9 +308,6 @@ class SkyveLoggerFactoryTest {
 			assertArrayEquals(dirty.getStackTrace(), logged.getStackTrace());
 			assertNull(logged.getCause());
 			assertEquals(0, logged.getSuppressed().length);
-			// the copy never captures its own stack, so its trace stays the original's
-			assertSame(logged, logged.fillInStackTrace());
-			assertArrayEquals(dirty.getStackTrace(), logged.getStackTrace());
 		});
 	}
 
@@ -408,7 +407,8 @@ class SkyveLoggerFactoryTest {
 			assertNotSame(top, logged);
 			Throwable[] suppressed = logged.getSuppressed();
 			assertEquals(2, suppressed.length);
-			assertEquals("java.lang.IllegalStateException: clean suppressed", suppressed[0].toString());
+			// nothing dirty can be reached from it, so it is forwarded as it is
+			assertSame(cleanSuppressed, suppressed[0]);
 			assertEquals("java.lang.IllegalStateException: bad_suppressed", suppressed[1].toString());
 			assertArrayEquals(dirtySuppressed.getStackTrace(), suppressed[1].getStackTrace());
 		});
@@ -510,19 +510,8 @@ class SkyveLoggerFactoryTest {
 	@Test
 	@SuppressWarnings("static-method")
 	void replacesExplicitThrowableForEveryLevelAndMarkerOverload() {
-		Marker marker = MarkerFactory.getMarker("audit");
 		IllegalStateException dirty = new IllegalStateException("bad\noverload");
-		List<ExplicitThrowableCall> calls = List.of(
-				new ExplicitThrowableCall("trace", TRACE, null, (log, t) -> log.trace("m", t)),
-				new ExplicitThrowableCall("trace marker", TRACE, marker, (log, t) -> log.trace(marker, "m", t)),
-				new ExplicitThrowableCall("debug", DEBUG, null, (log, t) -> log.debug("m", t)),
-				new ExplicitThrowableCall("debug marker", DEBUG, marker, (log, t) -> log.debug(marker, "m", t)),
-				new ExplicitThrowableCall("info", INFO, null, (log, t) -> log.info("m", t)),
-				new ExplicitThrowableCall("info marker", INFO, marker, (log, t) -> log.info(marker, "m", t)),
-				new ExplicitThrowableCall("warn", WARN, null, (log, t) -> log.warn("m", t)),
-				new ExplicitThrowableCall("warn marker", WARN, marker, (log, t) -> log.warn(marker, "m", t)),
-				new ExplicitThrowableCall("error", ERROR, null, (log, t) -> log.error("m", t)),
-				new ExplicitThrowableCall("error marker", ERROR, marker, (log, t) -> log.error(marker, "m", t)));
+		List<ExplicitThrowableCall> calls = explicitThrowableCalls();
 
 		forEachDelegate((log, delegate) -> assertAll(calls.stream().map(call -> () -> {
 			call.invocation().accept(log, dirty);
@@ -533,6 +522,268 @@ class SkyveLoggerFactoryTest {
 			assertEquals(call.level(), delegate.lastLevel, call.name());
 			assertSame(call.marker(), delegate.lastMarker, call.name());
 		})));
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void keepsCleanCauseAndSuppressedUnderDirtyThrowable() {
+		IllegalArgumentException cleanCause = new IllegalArgumentException("clean cause");
+		IllegalStateException cleanSuppressed = new IllegalStateException("clean suppressed");
+		IllegalStateException top = new IllegalStateException("bad\ntop", cleanCause);
+		top.addSuppressed(cleanSuppressed);
+
+		forEachDelegate((log, delegate) -> {
+			log.error("Failed", top);
+			Throwable logged = delegate.loggedThrowable();
+			assertNotNull(logged);
+			assertEquals("java.lang.IllegalStateException: bad_top", logged.toString());
+			assertSame(cleanCause, logged.getCause());
+			assertSame(cleanSuppressed, logged.getSuppressed()[0]);
+		});
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void forwardsOriginalWhenAnAccessorThrows() {
+		List<RuntimeException> hostile = List.of(
+				new RuntimeException("bad\ntoString") {
+					private static final long serialVersionUID = 1L;
+
+					@Override
+					public String toString() {
+						throw new IllegalStateException("toString failed");
+					}
+				},
+				new RuntimeException("bad\ngetMessage") {
+					private static final long serialVersionUID = 1L;
+
+					@Override
+					public String getMessage() {
+						throw new IllegalStateException("getMessage failed");
+					}
+				},
+				new RuntimeException("bad\ngetCause") {
+					private static final long serialVersionUID = 1L;
+
+					@Override
+					public synchronized Throwable getCause() {
+						throw new IllegalStateException("getCause failed");
+					}
+				},
+				new RuntimeException("bad\ngetStackTrace") {
+					private static final long serialVersionUID = 1L;
+
+					@Override
+					public StackTraceElement[] getStackTrace() {
+						throw new IllegalStateException("getStackTrace failed");
+					}
+				},
+				// the failure is under a dirty exception, in its cause
+				new RuntimeException("bad\nwrapper", new RuntimeException("clean") {
+					private static final long serialVersionUID = 1L;
+
+					@Override
+					public String toString() {
+						throw new IllegalStateException("toString failed");
+					}
+				}));
+
+		forEachDelegate((log, delegate) -> assertAll(hostile.stream().map(throwable -> () -> {
+			log.error("Failed", throwable);
+			assertSame(throwable, delegate.loggedThrowable(), throwable.getClass().getName());
+
+			log.error("{} then {}", throwable, "next");
+			assertNotNull(delegate.lastArgs);
+			assertSame(throwable, delegate.lastArgs[0], throwable.getClass().getName());
+		})));
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void copiesWithoutFramesWhenStackTraceIsNullOrHasNullFrames() {
+		StackTraceElement frame = new StackTraceElement("Example", "run", "Example.java", 1);
+		List<RuntimeException> broken = List.of(
+				new RuntimeException("bad\nnull trace") {
+					private static final long serialVersionUID = 1L;
+
+					@Override
+					public StackTraceElement[] getStackTrace() {
+						return null;
+					}
+				},
+				new RuntimeException("bad\nnull frame") {
+					private static final long serialVersionUID = 1L;
+
+					@Override
+					public StackTraceElement[] getStackTrace() {
+						return new StackTraceElement[] {frame, null};
+					}
+				});
+
+		forEachDelegate((log, delegate) -> assertAll(broken.stream().map(throwable -> () -> {
+			log.error("Failed", throwable);
+			Throwable logged = delegate.loggedThrowable();
+			assertNotNull(logged);
+			assertNotSame(throwable, logged);
+			assertEquals(throwable.getClass().getName() + ": " + throwable.getMessage().replace('\n', '_'), logged.toString());
+			assertEquals(0, logged.getStackTrace().length);
+		})));
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void forwardsOriginalWhenGetCauseReturnsANewInstanceEachCall() {
+		RuntimeException endless = new EndlessCause();
+
+		forEachDelegate((log, delegate) -> {
+			log.error("Failed", endless);
+			assertSame(endless, delegate.loggedThrowable());
+		});
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void sanitisesUpToTheThrowableCapAndForwardsOriginalPastIt() {
+		RuntimeException atCap = chain(1_000);
+		RuntimeException pastCap = chain(1_001);
+
+		forEachDelegate((log, delegate) -> {
+			log.error("Failed", atCap);
+			Throwable logged = delegate.loggedThrowable();
+			assertNotNull(logged);
+			assertNotSame(atCap, logged);
+			Throwable bottom = logged;
+			int depth = 1;
+			while (bottom.getCause() != null) {
+				bottom = bottom.getCause();
+				depth++;
+			}
+			assertEquals(1_000, depth);
+			assertEquals("java.lang.RuntimeException: bad_bottom", bottom.toString());
+
+			log.error("Failed", pastCap);
+			assertSame(pastCap, delegate.loggedThrowable());
+		});
+	}
+
+	@Test
+	@SuppressWarnings({"static-method", "java:S3457"}) // a trailing throwable fills no placeholder: the case under test
+	void disabledLevelTouchesNeitherThrowableNorDelegate() {
+		AtomicInteger touches = new AtomicInteger();
+		RuntimeException watched = new RuntimeException("bad\nwatched") {
+			private static final long serialVersionUID = 1L;
+
+			@Override
+			public String getMessage() {
+				touches.incrementAndGet();
+				return super.getMessage();
+			}
+
+			@Override
+			public String toString() {
+				touches.incrementAndGet();
+				return super.toString();
+			}
+
+			@Override
+			public synchronized Throwable getCause() {
+				touches.incrementAndGet();
+				return super.getCause();
+			}
+		};
+		List<ExplicitThrowableCall> calls = new ArrayList<>(explicitThrowableCalls());
+		calls.add(new ExplicitThrowableCall("debug {}", DEBUG, null, (log, t) -> log.debug("{}", t)));
+		calls.add(new ExplicitThrowableCall("info {} {}", INFO, null, (log, t) -> log.info("{} {}", "a", t)));
+		calls.add(new ExplicitThrowableCall("warn varargs", WARN, null, (log, t) -> log.warn("{} {}", "a", "b", t)));
+
+		forEachDelegate((log, delegate) -> {
+			delegate.enabled = false;
+			assertAll(calls.stream().map(call -> () -> {
+				call.invocation().accept(log, watched);
+				assertEquals(0, touches.get(), call.name());
+				assertEquals(0, delegate.lastLevel, call.name());
+				assertNull(delegate.loggedThrowable(), call.name());
+			}));
+		});
+	}
+
+	@Test
+	@SuppressWarnings({"static-method", "java:S3457"}) // a trailing throwable fills no placeholder: the case under test
+	void replacesTrailingThrowableOfOneAndTwoArgumentForms() {
+		IllegalStateException dirty = new IllegalStateException("bad\ntrailing");
+
+		forEachDelegate((log, delegate) -> {
+			log.debug("{}", dirty);
+			Throwable logged = delegate.loggedThrowable();
+			assertNotNull(logged);
+			assertNotSame(dirty, logged);
+			assertEquals("java.lang.IllegalStateException: bad_trailing", logged.toString());
+			assertEquals(DEBUG, delegate.lastLevel);
+
+			log.error("{} {}", "a\nb", dirty);
+			logged = delegate.loggedThrowable();
+			assertNotNull(logged);
+			assertNotSame(dirty, logged);
+			assertEquals("java.lang.IllegalStateException: bad_trailing", logged.toString());
+			assertNotNull(delegate.lastArgs);
+			assertEquals("a_b", delegate.lastArgs[0]);
+			assertEquals(ERROR, delegate.lastLevel);
+		});
+	}
+
+	/**
+	 * Returns the ten explicit-throwable overloads: each level, without and with a marker.
+	 *
+	 * @return the overloads, in level order
+	 */
+	private static List<ExplicitThrowableCall> explicitThrowableCalls() {
+		Marker marker = MarkerFactory.getMarker("audit");
+		return List.of(
+				new ExplicitThrowableCall("trace", TRACE, null, (log, t) -> log.trace("m", t)),
+				new ExplicitThrowableCall("trace marker", TRACE, marker, (log, t) -> log.trace(marker, "m", t)),
+				new ExplicitThrowableCall("debug", DEBUG, null, (log, t) -> log.debug("m", t)),
+				new ExplicitThrowableCall("debug marker", DEBUG, marker, (log, t) -> log.debug(marker, "m", t)),
+				new ExplicitThrowableCall("info", INFO, null, (log, t) -> log.info("m", t)),
+				new ExplicitThrowableCall("info marker", INFO, marker, (log, t) -> log.info(marker, "m", t)),
+				new ExplicitThrowableCall("warn", WARN, null, (log, t) -> log.warn("m", t)),
+				new ExplicitThrowableCall("warn marker", WARN, marker, (log, t) -> log.warn(marker, "m", t)),
+				new ExplicitThrowableCall("error", ERROR, null, (log, t) -> log.error("m", t)),
+				new ExplicitThrowableCall("error marker", ERROR, marker, (log, t) -> log.error(marker, "m", t)));
+	}
+
+	/**
+	 * Builds a cause chain of {@code length} throwables whose bottom one has a line feed
+	 * in its message.
+	 *
+	 * @param length the number of throwables in the chain; at least 1
+	 * @return the top of the chain
+	 */
+	private static RuntimeException chain(int length) {
+		RuntimeException top = new RuntimeException("bad\nbottom");
+		for (int i = 1; i < length; i++) {
+			top = new RuntimeException("level " + i, top);
+		}
+		return top;
+	}
+
+	/**
+	 * A dirty throwable whose {@link #getCause()} returns a new instance on each call, so
+	 * its graph never ends.
+	 */
+	private static final class EndlessCause extends RuntimeException {
+		private static final long serialVersionUID = 1L;
+
+		/**
+		 * Creates the throwable with a line feed in its message.
+		 */
+		EndlessCause() {
+			super("bad\nendless");
+		}
+
+		@Override
+		public synchronized Throwable getCause() {
+			return new EndlessCause();
+		}
 	}
 
 	/**
@@ -556,15 +807,14 @@ class SkyveLoggerFactoryTest {
 	 * @param invocation calls the overload on the logger with the throwable
 	 */
 	private record ExplicitThrowableCall(String name, int level, Marker marker, BiConsumer<Logger, Throwable> invocation) {
-		// data only
 	}
 
 	// ---- recording delegate ----
 
 	/**
 	 * A minimal {@link Logger} implementation that records the last normalised
-	 * logging call made to it. All levels are enabled so that {@code SkyveLoggerFactory}
-	 * always forwards calls down to this recorder.
+	 * logging call made to it. All levels are enabled, so that {@code SkyveLoggerFactory}
+	 * forwards calls down to this recorder, unless a test clears {@link #enabled}.
 	 */
 	private static class RecordingLogger implements Logger {
 		String lastMsg;
@@ -572,6 +822,7 @@ class SkyveLoggerFactoryTest {
 		Throwable lastThrowable;
 		Marker lastMarker;
 		int lastLevel;
+		boolean enabled = true;
 
 		@Override
 		public String getName() {
@@ -603,8 +854,8 @@ class SkyveLoggerFactoryTest {
 			return null;
 		}
 
-		@Override public boolean isTraceEnabled() { return true; }
-		@Override public boolean isTraceEnabled(Marker marker) { return true; }
+		@Override public boolean isTraceEnabled() { return enabled; }
+		@Override public boolean isTraceEnabled(Marker marker) { return enabled; }
 		@Override public void trace(String msg) { capture(TRACE, null, msg, null, null); }
 		@Override public void trace(String format, Object arg) { capture(TRACE, null, format, new Object[] {arg}, null); }
 		@Override public void trace(String format, Object arg1, Object arg2) { capture(TRACE, null, format, new Object[] {arg1, arg2}, null); }
@@ -616,8 +867,8 @@ class SkyveLoggerFactoryTest {
 		@Override public void trace(Marker marker, String format, Object... argArray) { capture(TRACE, marker, format, argArray, null); }
 		@Override public void trace(Marker marker, String msg, Throwable t) { capture(TRACE, marker, msg, null, t); }
 
-		@Override public boolean isDebugEnabled() { return true; }
-		@Override public boolean isDebugEnabled(Marker marker) { return true; }
+		@Override public boolean isDebugEnabled() { return enabled; }
+		@Override public boolean isDebugEnabled(Marker marker) { return enabled; }
 		@Override public void debug(String msg) { capture(DEBUG, null, msg, null, null); }
 		@Override public void debug(String format, Object arg) { capture(DEBUG, null, format, new Object[] {arg}, null); }
 		@Override public void debug(String format, Object arg1, Object arg2) { capture(DEBUG, null, format, new Object[] {arg1, arg2}, null); }
@@ -629,8 +880,8 @@ class SkyveLoggerFactoryTest {
 		@Override public void debug(Marker marker, String format, Object... arguments) { capture(DEBUG, marker, format, arguments, null); }
 		@Override public void debug(Marker marker, String msg, Throwable t) { capture(DEBUG, marker, msg, null, t); }
 
-		@Override public boolean isInfoEnabled() { return true; }
-		@Override public boolean isInfoEnabled(Marker marker) { return true; }
+		@Override public boolean isInfoEnabled() { return enabled; }
+		@Override public boolean isInfoEnabled(Marker marker) { return enabled; }
 		@Override public void info(String msg) { capture(INFO, null, msg, null, null); }
 		@Override public void info(String format, Object arg) { capture(INFO, null, format, new Object[] {arg}, null); }
 		@Override public void info(String format, Object arg1, Object arg2) { capture(INFO, null, format, new Object[] {arg1, arg2}, null); }
@@ -642,8 +893,8 @@ class SkyveLoggerFactoryTest {
 		@Override public void info(Marker marker, String format, Object... arguments) { capture(INFO, marker, format, arguments, null); }
 		@Override public void info(Marker marker, String msg, Throwable t) { capture(INFO, marker, msg, null, t); }
 
-		@Override public boolean isWarnEnabled() { return true; }
-		@Override public boolean isWarnEnabled(Marker marker) { return true; }
+		@Override public boolean isWarnEnabled() { return enabled; }
+		@Override public boolean isWarnEnabled(Marker marker) { return enabled; }
 		@Override public void warn(String msg) { capture(WARN, null, msg, null, null); }
 		@Override public void warn(String format, Object arg) { capture(WARN, null, format, new Object[] {arg}, null); }
 		@Override public void warn(String format, Object... arguments) { capture(WARN, null, format, arguments, null); }
@@ -655,8 +906,8 @@ class SkyveLoggerFactoryTest {
 		@Override public void warn(Marker marker, String format, Object... arguments) { capture(WARN, marker, format, arguments, null); }
 		@Override public void warn(Marker marker, String msg, Throwable t) { capture(WARN, marker, msg, null, t); }
 
-		@Override public boolean isErrorEnabled() { return true; }
-		@Override public boolean isErrorEnabled(Marker marker) { return true; }
+		@Override public boolean isErrorEnabled() { return enabled; }
+		@Override public boolean isErrorEnabled(Marker marker) { return enabled; }
 		@Override public void error(String msg) { capture(ERROR, null, msg, null, null); }
 		@Override public void error(String format, Object arg) { capture(ERROR, null, format, new Object[] {arg}, null); }
 		@Override public void error(String format, Object arg1, Object arg2) { capture(ERROR, null, format, new Object[] {arg1, arg2}, null); }

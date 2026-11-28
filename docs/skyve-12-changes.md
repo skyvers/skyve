@@ -874,12 +874,20 @@ as the throwable of `error("...", e)`, as the last argument, or as a `{}` argume
 
 Nearly every exception is logged exactly as before: it is passed on as it is. Only when the
 message or `toString()` of the exception, or of one of its causes or suppressed exceptions,
-contains a control character is it replaced with a copy whose text is sanitised; the stack
-traces, causes and suppressed exceptions are the same. On WildFly's default log format the
-copy looks like the original, with `_` for the control characters. Formats that print the
-exception's class name rather than its `toString()` (WildFly's JSON formatter, logback) show
-`org.skyve.util.logging.SkyveLoggerFactory$SanitisedThrowable`, with the original class name at
-the start of the message: `...$SanitisedThrowable: java.lang.IllegalStateException: bad_input`.
+contains a control character is it replaced with a copy whose text is sanitised. The stack
+traces are the same, and a cause or suppressed exception with nothing to sanitise in or below
+it is passed on as it is. On WildFly's default log format the copy looks like the original,
+with `_` for the control characters. Formats that print the exception's class name rather
+than its `toString()` (WildFly's JSON formatter, logback) show
+`org.skyve.util.logging.SkyveLoggerFactory$SanitisedThrowable` for each copy, with the original
+class name at the start of the message:
+`...$SanitisedThrowable: java.lang.IllegalStateException: bad_input`.
+
+Logging never fails because of the exception. If the exception's `toString()`, `getMessage()`,
+`getCause()` or `getStackTrace()` throws, or it and its causes and suppressed exceptions number
+more than 1,000, it is passed on unsanitised, as before. A call at a level that is not
+logged, such as `debug("...", e)` with DEBUG off, now returns before it looks at its arguments
+or the exception.
 
 ### Error messages are markup
 
