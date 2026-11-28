@@ -3,8 +3,6 @@ package modules.kitchensink;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.Mockito.mock;
 
-import java.lang.reflect.Field;
-import java.lang.reflect.Method;
 import java.util.List;
 import java.util.UUID;
 
@@ -12,7 +10,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.skyve.impl.cockpit.CockpitStaticSingleton;
-import org.skyve.impl.cockpit.DefaultCockpit;
+import org.skyve.impl.cockpit.InternalCockpit.InboxGroup;
 import org.skyve.impl.metadata.customer.CustomerImpl;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.user.UserImpl;
@@ -44,23 +42,23 @@ class KitchenSinkInboxObserverH2Test extends AbstractH2Test {
 	}
 
 	@Test
-	void startupRegistersTheProviderForDemoOnly() throws Exception {
+	void startupRegistersTheProviderForDemoOnly() {
 		demo.notifyStartup();
 
-		assertEquals(List.of(KitchenSinkInbox.INSTANCE), providers(DEMO_NAME));
+		assertEquals(List.of(KitchenSinkInbox.PROVIDER_NAME), providers(DEMO_NAME));
 		assertEquals(List.of(), providers(CUSTOMER), "the harness customer declares no observer");
 	}
 
 	@Test
-	void aSecondStartupLeavesOneProvider() throws Exception {
+	void aSecondStartupLeavesOneProvider() {
 		demo.notifyStartup();
 		demo.notifyStartup();
 
-		assertEquals(List.of(KitchenSinkInbox.INSTANCE), providers(DEMO_NAME));
+		assertEquals(List.of(KitchenSinkInbox.PROVIDER_NAME), providers(DEMO_NAME));
 	}
 
 	@Test
-	void shutdownRemovesTheProvider() throws Exception {
+	void shutdownRemovesTheProvider() {
 		demo.notifyStartup();
 
 		demo.notifyShutdown();
@@ -69,7 +67,7 @@ class KitchenSinkInboxObserverH2Test extends AbstractH2Test {
 	}
 
 	@Test
-	void theOtherCallbacksNeitherRegisterNorRemove() throws Exception {
+	void theOtherCallbacksNeitherRegisterNorRemove() {
 		KitchenSinkInboxObserver observer = new KitchenSinkInboxObserver();
 
 		callTheOtherCallbacks(observer);
@@ -77,7 +75,7 @@ class KitchenSinkInboxObserverH2Test extends AbstractH2Test {
 
 		demo.notifyStartup();
 		callTheOtherCallbacks(observer);
-		assertEquals(List.of(KitchenSinkInbox.INSTANCE), providers(DEMO_NAME), "nothing removed");
+		assertEquals(List.of(KitchenSinkInbox.PROVIDER_NAME), providers(DEMO_NAME), "nothing removed");
 	}
 
 	/**
@@ -100,15 +98,14 @@ class KitchenSinkInboxObserverH2Test extends AbstractH2Test {
 	}
 
 	/**
-	 * Reads a customer's providers from the inbox registry of the installed {@link DefaultCockpit}.
+	 * Returns the names of the inbox groups a new user of a customer gets from the installed cockpit, one for each of
+	 * the customer's providers, in registration order.
 	 */
-	@SuppressWarnings("java:S3011") // the registry is private to the cockpit, read here rather than through a test seam
-	private static List<?> providers(String customerName) throws Exception {
-		Field field = DefaultCockpit.class.getDeclaredField("inboxRegistry");
-		field.setAccessible(true);
-		Object registry = field.get(CockpitStaticSingleton.get());
-		Method providers = registry.getClass().getDeclaredMethod("providers", String.class);
-		providers.setAccessible(true);
-		return (List<?>) providers.invoke(registry, customerName);
+	private static List<String> providers(String customerName) {
+		UserImpl user = new UserImpl();
+		user.setCustomerName(customerName);
+		user.setName("bob");
+		user.setId(UUID.randomUUID().toString());
+		return CockpitStaticSingleton.get().inboxGroups(user).stream().map(InboxGroup::provider).toList();
 	}
 }

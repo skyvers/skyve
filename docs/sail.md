@@ -3168,9 +3168,11 @@ Inbox tab and checks it says nothing is waiting; runs Fill My Inbox and waits fo
 the push to fill the tab (its count of 25, the group and its first 20 rows) on
 the same page; presses Show more and checks the last 5 rows and the focus; checks
 task 2's markup shows as text and runs nothing, tasks 1 to 4 are marked overdue,
-and task 5 has no link; opens the contact and the contacts list from their rows
-(PrimeFaces by a page load with the panel still open, SmartClient in the desktop
-with no page load); opens a second tab (`util.sail.call.SwitchTab`) on the
+and task 5 has no link; opens the contact and the contacts list from their rows,
+in PrimeFaces by a page load with the panel still open; in SmartClient opens the
+contact and the tags query's list in the desktop with no page load, and the
+contacts list, for which the desktop has no data source (its menu lists
+`qContacts`), by a page load; opens a second tab (`util.sail.call.SwitchTab`) on the
 Inbox tab, clears the inbox from the first, and waits for the second tab to empty
 on the push with no reload; and runs Break My Inbox, checks the group says it
 could not be loaded with Try again and no banner, presses Try again (it waits for
