@@ -551,14 +551,6 @@ class CockpitMessagesServletH2Test extends AbstractCockpitServletH2Test {
 		return commit(result);
 	}
 
-	/** A tag, which only its owner reads (BasicUser has Tag in user scope). */
-	private static Tag tag(UserImpl owner) {
-		Tag result = new DataBuilder().fixture(FixtureType.crud).build(AdminDocument.TAG);
-		result.setName("Tag " + UUID.randomUUID());
-		result.setBizUserId(owner.getId());
-		return commit(result);
-	}
-
 	/**
 	 * Commits a security user with a cockpit role and a contact of their name and " Contact", and signs them in as the
 	 * servlet would find them: their roles and permissions read as they are now.

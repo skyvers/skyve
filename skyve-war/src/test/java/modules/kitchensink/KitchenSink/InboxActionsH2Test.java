@@ -4,10 +4,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static util.PushRecorder.INBOX_ITEM;
 
-import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
@@ -24,7 +23,6 @@ import org.skyve.impl.metadata.user.UserImpl;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.metadata.user.User;
 import org.skyve.util.PushMessage;
-import org.skyve.util.PushMessage.PushMessageReceiver;
 
 import modules.kitchensink.KitchenSinkInbox;
 import modules.kitchensink.KitchenSink.actions.BreakInbox;
@@ -32,16 +30,15 @@ import modules.kitchensink.KitchenSink.actions.ClearInbox;
 import modules.kitchensink.KitchenSink.actions.FillInbox;
 import modules.kitchensink.domain.KitchenSink;
 import util.AbstractH2Test;
+import util.PushRecorder;
 
 /**
  * Tests the kitchen sink's Fill My Inbox, Clear My Inbox and Break My Inbox actions, which the cockpit's inbox SAIL
  * tests drive: each changes the signed-in user's items in {@link KitchenSinkInbox}, and only theirs, and then pushes
- * {@code inbox} to that user, by which time the change is already visible.
+ * {@code inbox} to that user once the action's transaction commits, by which time the change is visible.
  */
 @SuppressWarnings("java:S5960") // assertions are test-only
 class InboxActionsH2Test extends AbstractH2Test {
-	/** The push item {@code inboxChanged} sends. */
-	private static final List<Map<String, Object>> INBOX_ITEM = List.of(Map.of("type", "c", "what", "inbox"));
 	/** A page that holds every item. */
 	private static final InboxPage EVERY_ITEM = new InboxPage(0, 100);
 
@@ -50,8 +47,8 @@ class InboxActionsH2Test extends AbstractH2Test {
 	private final String alicesContactId = UUID.randomUUID().toString();
 	private UserImpl alice;
 	private UserImpl bob;
-	private Receiver alices;
-	private Receiver bobs;
+	private PushRecorder alices;
+	private PushRecorder bobs;
 
 	@BeforeEach
 	void signInAsAlice() {
@@ -84,6 +81,8 @@ class InboxActionsH2Test extends AbstractH2Test {
 		assertSame(bean, new FillInbox().execute(bean, null).getBean());
 
 		long after = System.currentTimeMillis();
+		assertEquals(0, alices.messages.size(), "nothing is pushed before the action's transaction commits");
+		commitAndBegin();
 		List<InboxItem> items = KitchenSinkInbox.INSTANCE.items(alice, EVERY_ITEM);
 		assertEquals(25, items.size());
 		for (int n = 1; n <= 25; n++) {
@@ -132,7 +131,8 @@ class InboxActionsH2Test extends AbstractH2Test {
 			assertThrows(ValidationException.class, () -> action.execute(bean, null));
 
 			assertEquals(0, KitchenSinkInbox.INSTANCE.count(noContact), "nothing is given");
-			assertTrue(PushMessage.RECEIVERS.stream().allMatch(r -> ((Receiver) r).messages.isEmpty()), "nothing is pushed");
+			commitAndBegin();
+			assertTrue(PushMessage.RECEIVERS.stream().allMatch(r -> ((PushRecorder) r).messages.isEmpty()), "nothing is pushed");
 		}
 		finally {
 			KitchenSinkInbox.INSTANCE.clear(noContact);
@@ -142,12 +142,14 @@ class InboxActionsH2Test extends AbstractH2Test {
 	@Test
 	void breakFailsTheUsersInboxOnlyAndPushes() {
 		new FillInbox().execute(KitchenSink.newInstance(), null);
+		commitAndBegin();
 		KitchenSinkInbox.INSTANCE.fill(bob, KitchenSinkInbox.INSTANCE.items(alice, EVERY_ITEM));
 		alices.messages.clear();
-		alices.countWhenPushed.clear();
+		alices.seenWhenPushed.clear();
 		KitchenSink bean = KitchenSink.newInstance();
 
 		assertSame(bean, new BreakInbox().execute(bean, null).getBean());
+		commitAndBegin();
 
 		assertThrows(IllegalStateException.class, () -> KitchenSinkInbox.INSTANCE.count(alice));
 		assertEquals(25, KitchenSinkInbox.INSTANCE.count(bob), "another user's inbox still works");
@@ -159,12 +161,14 @@ class InboxActionsH2Test extends AbstractH2Test {
 	void clearEmptiesAndMendsTheUsersInboxOnlyAndPushes() {
 		new FillInbox().execute(KitchenSink.newInstance(), null);
 		new BreakInbox().execute(KitchenSink.newInstance(), null);
+		commitAndBegin();
 		KitchenSinkInbox.INSTANCE.fill(bob, List.of(new InboxItem("b", "Bob's", null, null, InboxLink.list("admin", "Contact"))));
 		alices.messages.clear();
-		alices.countWhenPushed.clear();
+		alices.seenWhenPushed.clear();
 		KitchenSink bean = KitchenSink.newInstance();
 
 		assertSame(bean, new ClearInbox().execute(bean, null).getBean());
+		commitAndBegin();
 
 		assertEquals(0, KitchenSinkInbox.INSTANCE.count(alice));
 		assertEquals(1, KitchenSinkInbox.INSTANCE.count(bob), "another user's items are kept");
@@ -176,11 +180,11 @@ class InboxActionsH2Test extends AbstractH2Test {
 	 * Checks that the receiver got the one {@code inbox} push, addressed to its user only, and what its user's count
 	 * was when it arrived.
 	 */
-	private static void assertPushedOnce(Receiver receiver, String countWhenPushed) {
+	private static void assertPushedOnce(PushRecorder receiver, String countWhenPushed) {
 		assertEquals(1, receiver.messages.size());
 		assertEquals(INBOX_ITEM, receiver.messages.get(0).getItems(), "no thread and no content");
-		assertEquals(Set.of(receiver.user.getId()), receiver.messages.get(0).getUserIds());
-		assertEquals(List.of(countWhenPushed), receiver.countWhenPushed, "the change was visible when the push arrived");
+		assertEquals(Set.of(receiver.forUserId()), receiver.messages.get(0).getUserIds());
+		assertEquals(List.of(countWhenPushed), receiver.seenWhenPushed, "the change was visible when the push arrived");
 	}
 
 	/**
@@ -196,42 +200,27 @@ class InboxActionsH2Test extends AbstractH2Test {
 	}
 
 	/**
-	 * Adds a push receiver for a user.
+	 * Commits the thread's transaction, which sends the pushes waiting for it, as Skyve commits after an action, and
+	 * begins another for the test.
 	 */
-	private static Receiver receiver(User user) {
-		Receiver result = new Receiver(user);
-		PushMessage.RECEIVERS.add(result);
-		return result;
+	private static void commitAndBegin() {
+		AbstractPersistence persistence = AbstractPersistence.get();
+		persistence.commit(false);
+		persistence.begin();
 	}
 
 	/**
-	 * A push receiver that records each message and, when it arrives, its user's count in the kitchen sink inbox.
+	 * Adds a push receiver for a user that records, as each push arrives, the user's count in the kitchen sink inbox,
+	 * or "failed" when it is broken.
 	 */
-	private static final class Receiver implements PushMessageReceiver {
-		private final User user;
-		private final List<PushMessage> messages = new ArrayList<>();
-		private final List<String> countWhenPushed = new ArrayList<>();
-
-		private Receiver(User user) {
-			this.user = user;
-		}
-
-		@Override
-		public String forUserId() {
-			return user.getId();
-		}
-
-		@Override
-		public void sendMessage(PushMessage message) {
-			messages.add(message);
-			String count;
+	private static PushRecorder receiver(User user) {
+		return PushRecorder.add(user.getId(), () -> {
 			try {
-				count = Long.toString(KitchenSinkInbox.INSTANCE.count(user));
+				return Long.toString(KitchenSinkInbox.INSTANCE.count(user));
 			}
 			catch (@SuppressWarnings("unused") IllegalStateException e) {
-				count = "failed";
+				return "failed";
 			}
-			countWhenPushed.add(count);
-		}
+		});
 	}
 }

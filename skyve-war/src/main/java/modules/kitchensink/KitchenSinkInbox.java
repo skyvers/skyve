@@ -17,9 +17,9 @@ import jakarta.annotation.Nonnull;
  *
  * <p>It holds each user's items in memory, and nothing for a user until an action gives them some, so by default it
  * adds nothing to anyone's badge. What it holds lasts until a Clear My Inbox or a restart, and is this server's only.
- * Because its state is in memory, an action's change is visible as soon as it is made, which is why its actions call
- * {@link org.skyve.cockpit.Cockpit#inboxChanged(User)} with no commit first. A provider that reads a table sees the
- * change only once the caller commits; its callers follow the contract of {@code inboxChanged}.
+ * Its actions call {@link org.skyve.cockpit.Cockpit#inboxChanged(User)} after the change, as a provider that reads a
+ * table would have them do: the push is sent once the action's transaction commits, when a table's change would be
+ * visible too.
  *
  * <p>A real provider would count and list with a query, such as
  * {@code CORE.getPersistence().newDocumentQuery(...)}, which runs with the signed-in user's own permissions.

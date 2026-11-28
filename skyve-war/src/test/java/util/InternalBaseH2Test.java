@@ -207,6 +207,9 @@ abstract class InternalBaseH2Test {
 		for (GroupExtension group : adminUser.getGroups()) {
 			group.setName("Test admin group " + (++groupNumber));
 		}
+		// a fixed contact name, as tests that search people by name (the cockpit's directory) would find this user
+		// when DataBuilder's random name happened to match their search
+		adminUser.getContact().setName("Test Admin");
 		superUser.setContactId(adminUser.getContact().getBizId());
 		adminUser.setBizId(superUser.getId());
 		return adminUser;

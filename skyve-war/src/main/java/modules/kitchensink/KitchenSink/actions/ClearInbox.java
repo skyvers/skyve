@@ -17,8 +17,8 @@ import modules.kitchensink.domain.KitchenSink;
  */
 public class ClearInbox implements ServerSideAction<KitchenSink> {
 	/**
-	 * Clears the user's inbox and tells the cockpit. The inbox is in memory, so the change is visible before the
-	 * commit, and {@code inboxChanged} is called with none.
+	 * Clears the user's inbox and tells the cockpit, which pushes to the user once the action's transaction
+	 * commits.
 	 *
 	 * @param bean	The kitchen sink, which the action leaves as it is.
 	 * @param webContext	Not used: the user is the thread's.

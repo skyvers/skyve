@@ -1,12 +1,12 @@
 package org.skyve.impl.cockpit;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicReference;
 
 import org.apache.commons.lang3.StringUtils;
 import org.skyve.cockpit.InboxProvider;
@@ -23,7 +23,7 @@ import jakarta.annotation.Nullable;
  * registered, so a provider's {@link InboxProvider#name()} is read once, and a name that changed later neither hides
  * the provider nor makes it be found under another name.
  *
- * <p>Thread-safe. The providers are an immutable snapshot in an {@link AtomicReference}: reads take no lock, and
+ * <p>Thread-safe. The providers are an unmodifiable snapshot in a {@code volatile} field: reads take no lock, and
  * the rare writers ({@link #add(String, InboxProvider)} and {@link #remove(String, String)}, at startup and shutdown)
  * build a new snapshot while holding {@code lock}. The count cache is a {@link ConcurrentHashMap} of immutable
  * {@link Cached} records, with no lock. A count computed with the providers of before a change can be stored after
@@ -44,10 +44,10 @@ final class InboxRegistry {
 	private final Object lock = new Object();
 
 	/**
-	 * Each customer's providers in registration order, by customer name: an immutable map of immutable lists,
+	 * Each customer's providers in registration order, by customer name: an unmodifiable map of unmodifiable lists,
 	 * replaced whole while holding {@link #lock}. A customer with no provider has no entry.
 	 */
-	private final AtomicReference<Map<String, List<Registered>>> providers = new AtomicReference<>(Map.of());
+	private volatile Map<String, List<Registered>> providers = Map.of();
 
 	/** Each user's cached inbox count, by user id. */
 	private final ConcurrentHashMap<String, Cached> counts = new ConcurrentHashMap<>();
@@ -134,7 +134,7 @@ final class InboxRegistry {
 			throw new IllegalArgumentException("An inbox provider's name must not be blank");
 		}
 		synchronized (lock) {
-			List<Registered> registered = providers.get().get(customerName);
+			List<Registered> registered = providers.get(customerName);
 			if (registered != null) {
 				List<Registered> changed = new ArrayList<>(registered.size());
 				for (Registered existing : registered) {
@@ -159,7 +159,7 @@ final class InboxRegistry {
 	 * 			the customer has none.
 	 */
 	@Nonnull List<Registered> providers(@Nonnull String customerName) {
-		return providers.get().getOrDefault(customerName, List.of());
+		return providers.getOrDefault(customerName, List.of());
 	}
 
 	/**
@@ -224,20 +224,23 @@ final class InboxRegistry {
 	 * Replaces a customer's providers in the snapshot and forgets every cached count. Called while holding
 	 * {@link #lock}.
 	 *
-	 * <p>The snapshot is copied so that readers, which take no lock, never see a list or map being changed.
+	 * <p>Readers take no lock, so a published snapshot never changes: the map is a new one, and the list is the new one
+	 * the writer built, which nothing else holds; both are published as unmodifiable views, so each write copies the
+	 * map once and the list not at all.
 	 *
 	 * @param customerName	The customer's name.
-	 * @param changed	The customer's providers now, in order; when empty, the customer's entry is removed.
+	 * @param changed	The customer's providers now, in order, in a new list that nothing else holds or changes; when
+	 * 					empty, the customer's entry is removed.
 	 */
 	private void publish(@Nonnull String customerName, @Nonnull List<Registered> changed) {
-		Map<String, List<Registered>> snapshot = new HashMap<>(providers.get());
+		Map<String, List<Registered>> snapshot = new HashMap<>(providers);
 		if (changed.isEmpty()) {
 			snapshot.remove(customerName);
 		}
 		else {
-			snapshot.put(customerName, List.copyOf(changed));
+			snapshot.put(customerName, Collections.unmodifiableList(changed));
 		}
-		providers.set(Map.copyOf(snapshot));
+		providers = Collections.unmodifiableMap(snapshot);
 		counts.clear();
 	}
 }
