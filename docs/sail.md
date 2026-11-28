@@ -3170,11 +3170,11 @@ the same page; presses Show more and checks the last 5 rows and the focus; check
 task 2's markup shows as text and runs nothing, tasks 1 to 4 are marked overdue,
 and task 5 has no link; opens the contact and the contacts list from their rows,
 in PrimeFaces by a page load with the panel still open; in SmartClient opens the
-contact and the tags query's list in the desktop with no page load, and the
-contacts list, for which the desktop has no data source (its menu lists
-`qContacts`), by a page load; opens a second tab (`util.sail.call.SwitchTab`) on the
-Inbox tab, clears the inbox from the first, and waits for the second tab to empty
-on the push with no reload; and runs Break My Inbox, checks the group says it
+contact, the tags query's list and the contacts list in the desktop with no page
+load, the contacts list with the data source of the admin menu's Contacts item
+(`admin_qContacts`, the document's default query); opens a second tab
+(`util.sail.call.SwitchTab`) on the Inbox tab, clears the inbox from the first,
+and waits for the second tab to empty on the push with no reload; and runs Break My Inbox, checks the group says it
 could not be loaded with Try again and no banner, presses Try again (it waits for
 the browser to report the new answer of `GET cockpit/inbox`), and clears the
 inbox again. The scripts assert the Inbox tab's own count and its group's, never

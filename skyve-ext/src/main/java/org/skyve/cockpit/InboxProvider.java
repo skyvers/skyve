@@ -18,9 +18,12 @@ import jakarta.annotation.Nonnull;
  *
  * <p><b>What it must not do.</b> A provider must not write. The cockpit's {@code GET} calls reach it, and a request
  * from another site can too, so a provider that changes data on a read is a fault. A provider must not catch a
- * persistence exception and carry on: let it propagate. The cockpit catches it, shows the group as not loaded, logs it
- * with the provider's name, and then begins its transaction again so that the request can go on. If the failed
- * statement had left the transaction rollback-only, what the request had written before it is lost.
+ * persistence exception and carry on: let it propagate. The cockpit catches it (or a {@link LinkageError}, from a
+ * provider class that failed to load), shows the group as not loaded, logs it with the provider's name, and then
+ * begins its transaction again so that the request can go on. When the failure came from the database, it rolls the
+ * transaction back first, as the database may have aborted it; what the request had written before the call is then
+ * lost. A provider that catches a persistence exception and returns leaves the transaction rollback-only, which the
+ * cockpit logs and replaces, losing the same.
  *
  * <p><b>Be quick.</b> Use an indexed query and make no remote call. A call that takes more than 2 seconds is logged.
  * The cockpit has no timeout: a slow provider holds a request thread until it returns.
@@ -37,7 +40,6 @@ import jakarta.annotation.Nonnull;
  * <p><b>Telling the cockpit that items changed.</b> Call {@link Cockpit#inboxChanged(User)} or
  * {@link Cockpit#inboxChanged(java.util.Collection)} when a user's items change.
  *
- * <p>Thread-safe: implementations must be, as many request threads call one provider at once.
  */
 public interface InboxProvider {
 	/**
@@ -67,9 +69,9 @@ public interface InboxProvider {
 	 * <p>The items from {@code page.offset()}, at most {@code page.limit()} of them. The cockpit asks for one more than
 	 * it shows, to learn whether there are more, so honour {@code limit} exactly. Extra items are dropped.
 	 *
-	 * <p>Each item's {@code id} and {@code title} must not be blank: an item with a blank one is dropped and logged. Its
-	 * text is plain text, and its link is checked against the customer's metadata (see {@link InboxItem} and
-	 * {@link InboxLink}).
+	 * <p>Each item's {@code id} and {@code title} must not be blank, and its {@code id} is at most 36 characters: an
+	 * item with a blank one or a longer id is dropped and logged. Its text is plain text, and its link is checked
+	 * against the customer's metadata (see {@link InboxItem} and {@link InboxLink}).
 	 *
 	 * @param user	The signed-in user, in whose persistence and transaction the call runs; not to be kept.
 	 * @param page	Which items to return.

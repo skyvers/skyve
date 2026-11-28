@@ -27,10 +27,16 @@ export function routerUrl(href) {
 }
 
 /**
- * A failed call, with a message for the user. Errors of any other kind are the panel's own and are not shown as they
- * are (see messageOf() in activity.js).
+ * A failed call, with a message for the user, and the answer's HTTP status (0 when there was no answer, or the failure
+ * was not the answer's). Errors of any other kind are the panel's own and are not shown as they are (see messageOf() in
+ * activity.js).
  */
-export class ServerError extends Error {}
+export class ServerError extends Error {
+	constructor(message, status = 0) {
+		super(message);
+		this.status = status;
+	}
+}
 
 /** The header that carries Skyve's per-session CSRF token both ways. */
 const CSRF_HEADER = 'X-CSRF-TOKEN';
@@ -90,13 +96,13 @@ export async function call(path, body, { keepalive = false } = {}) {
 		json = text ? JSON.parse(text) : null;
 	}
 	catch {
-		throw new ServerError(t('cockpit.error.server', response.status));
+		throw new ServerError(t('cockpit.error.server', response.status), response.status);
 	}
 	if (json?.error) {
-		throw new ServerError((typeof json.error === 'string') ? json.error : t('cockpit.error.unexpected'));
+		throw new ServerError((typeof json.error === 'string') ? json.error : t('cockpit.error.unexpected'), response.status);
 	}
 	if (!response.ok) {
-		throw new ServerError(t('cockpit.error.server', response.status));
+		throw new ServerError(t('cockpit.error.server', response.status), response.status);
 	}
 	return json;
 }

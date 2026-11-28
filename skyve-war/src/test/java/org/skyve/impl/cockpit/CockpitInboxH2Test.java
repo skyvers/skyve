@@ -10,15 +10,16 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.skyve.impl.cockpit.InstalledInboxRegistry.inboxRegistry;
 
+import java.sql.Connection;
+import java.sql.SQLException;
+import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
-import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.Supplier;
-import java.util.function.ToLongFunction;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -26,25 +27,23 @@ import org.skyve.CORE;
 import org.skyve.cockpit.InboxItem;
 import org.skyve.cockpit.InboxLink;
 import org.skyve.cockpit.InboxPage;
-import org.skyve.cockpit.InboxProvider;
-import org.skyve.domain.Bean;
 import org.skyve.domain.types.Timestamp;
 import org.skyve.impl.cockpit.InboxRegistry.Cached;
 import org.skyve.impl.cockpit.InternalCockpit.InboxGroup;
 import org.skyve.impl.cockpit.InternalCockpit.InboxItems;
 import org.skyve.impl.metadata.user.UserImpl;
 import org.skyve.impl.persistence.AbstractPersistence;
+import org.skyve.impl.persistence.hibernate.AbstractHibernatePersistence;
 import org.skyve.metadata.customer.Customer;
 import org.skyve.metadata.user.DocumentPermissionScope;
 import org.skyve.metadata.user.User;
-import org.skyve.persistence.DocumentQuery;
 import org.skyve.persistence.Persistence;
-import org.skyve.persistence.DocumentQuery.AggregateFunction;
 import org.skyve.util.DataBuilder;
 import org.skyve.util.PushMessage;
 import org.skyve.util.PushMessage.PushMessageReceiver;
 import org.skyve.util.test.SkyveFixture.FixtureType;
 
+import jakarta.persistence.EntityManager;
 import modules.admin.domain.AdminDocument;
 import modules.admin.domain.Tag;
 import util.AbstractCockpitServletH2Test;
@@ -192,6 +191,37 @@ class CockpitInboxH2Test extends AbstractCockpitServletH2Test {
 	}
 
 	@Test
+	void aProviderWhoseClassFailedToLoadIsAFailedGroupAndTheOthersStillCount() {
+		register(provider("Not loaded", u -> {
+			throw new NoClassDefFoundError("pretend");
+		}));
+		register(provider("Not initialised", u -> {
+			throw new ExceptionInInitializerError("pretend");
+		}));
+		register(provider("Timesheets", u -> 3));
+
+		List<InboxGroup> groups = as(alice, () -> cockpit.inboxGroups(alice));
+		long count = as(alice, () -> Long.valueOf(cockpit.countInbox(alice))).longValue();
+
+		assertEquals(List.of(new InboxGroup("Not loaded", "Not loaded", 0, true),
+								new InboxGroup("Not initialised", "Not initialised", 0, true),
+								new InboxGroup("Timesheets", "Timesheets", 3, false)),
+						groups);
+		assertEquals(3, count, "a provider that failed to load adds nothing");
+	}
+
+	@Test
+	void anItemsCallWhoseClassFailedToLoadIsAFailedPage() {
+		register(provider("Not loaded", u -> 1, (u, page) -> {
+			throw new NoClassDefFoundError("pretend");
+		}));
+
+		InboxItems page = as(alice, () -> cockpit.inboxItems(alice, "Not loaded", 0, 20));
+
+		assertEquals(new InboxItems(List.of(), false, true), page);
+	}
+
+	@Test
 	void anErrorIsNotCaught() {
 		register(provider("Out of memory", u -> {
 			throw new OutOfMemoryError("pretend");
@@ -234,6 +264,74 @@ class CockpitInboxH2Test extends AbstractCockpitServletH2Test {
 		assertEquals(1, tags(), "and the request's next statement runs too");
 	}
 
+	@Test
+	void aProviderThatThrowsAfterAFailedQueryHasTheTransactionRolledBackAndBegunAgain() {
+		String written = writeATag();
+		boolean[] rollbackOnlyWhenItThrew = {true};
+		register(provider("Timed out", u -> {
+			SQLException timedOut = failOnTheConnection();
+			rollbackOnlyWhenItThrew[0] = DefaultCockpit.isRollbackOnly(AbstractPersistence.get());
+			throw new IllegalStateException("the query timed out", timedOut);
+		}));
+		register(provider("Timesheets", u -> 3));
+
+		long count = as(alice, () -> Long.valueOf(cockpit.countInbox(alice))).longValue();
+
+		assertEquals(3, count, "the next provider still counted");
+		assertFalse(rollbackOnlyWhenItThrew[0], "Hibernate never saw the failure, as after a timeout");
+		assertEquals(0, rows(written), "the transaction was rolled back, though not rollback-only, as the database may have aborted it");
+		@SuppressWarnings("resource") // the persistence owns its entity manager
+		EntityManager em = AbstractPersistence.get().getEntityManager();
+		assertTrue(em.getTransaction().isActive(), "and begun again");
+		assertFalse(DefaultCockpit.isRollbackOnly(AbstractPersistence.get()));
+	}
+
+	@Test
+	void aProviderThatFailsOutsideTheDatabaseLeavesTheTransactionAsItWas() {
+		String written = writeATag();
+		register(provider("Null", u -> {
+			throw new NullPointerException("a fault of the provider's own");
+		}));
+		register(provider("My tags", u -> tags()));
+
+		List<InboxGroup> groups = as(alice, () -> cockpit.inboxGroups(alice));
+
+		assertEquals(List.of(new InboxGroup("Null", "Null", 0, true), new InboxGroup("My tags", "My tags", 0, false)), groups);
+		assertEquals(1, rows(written), "the request's earlier writes are kept, as the database was not involved");
+	}
+
+	@Test
+	void aProviderThatReturnsFineLeavesTheTransactionAsItWas() {
+		String written = writeATag();
+		register(provider("Timesheets", u -> 3));
+
+		as(alice, () -> cockpit.inboxGroups(alice));
+
+		assertEquals(1, rows(written), "a healthy transaction is joined, not rolled back");
+	}
+
+	@Test
+	void aProviderThatCatchesAFailedStatementAndReturnsHasTheTransactionReplaced() {
+		String written = writeATag();
+		register(provider("Swallows", u -> {
+			try {
+				CORE.getPersistence().newSQL("select count(*) from ADM_NoSuchTable").scalarResult(Number.class);
+			}
+			catch (@SuppressWarnings("unused") RuntimeException e) {
+				// the fault the cockpit logs: a provider that catches a persistence exception and carries on
+			}
+			return 2;
+		}));
+		register(provider("My tags", u -> tags()));
+
+		List<InboxGroup> groups = as(alice, () -> cockpit.inboxGroups(alice));
+
+		assertEquals(new InboxGroup("Swallows", "Swallows", 2, false), groups.get(0), "its count is still taken");
+		assertEquals(new InboxGroup("My tags", "My tags", 0, false), groups.get(1), "the next provider's statement ran");
+		assertFalse(DefaultCockpit.isRollbackOnly(AbstractPersistence.get()), "the rollback-only transaction was replaced");
+		assertEquals(0, rows(written), "what the request wrote before the call is lost");
+	}
+
 	/**
 	 * Runs the slow-call log's branch, which a call over 2 seconds takes, and shows the call is still answered. It
 	 * cannot assert the warning itself: the test classpath has no SLF4J binding to capture it, and the cockpit has no
@@ -267,7 +365,7 @@ class CockpitInboxH2Test extends AbstractCockpitServletH2Test {
 	@Test
 	void anExpiredCountIsNotUsed() {
 		Counting timesheets = register(provider("Timesheets", u -> 3));
-		registry.cacheCount(alice.getId(), new Cached(9, System.nanoTime() - SIXTY_SECONDS));
+		registry.cacheCount(alice.getId(), new Cached(9, System.nanoTime() - SIXTY_SECONDS), registry.generation(alice.getId()));
 
 		long count = as(alice, () -> Long.valueOf(cockpit.countInbox(alice))).longValue();
 
@@ -311,6 +409,10 @@ class CockpitInboxH2Test extends AbstractCockpitServletH2Test {
 
 		waiting[0] = 5;
 		cockpit.inboxChanged(alice);
+		assertEquals(List.of(), countedWhenPushed, "the push waits for the commit");
+		AbstractPersistence persistence = AbstractPersistence.get();
+		persistence.commit(false);
+		persistence.begin();
 
 		assertEquals(List.of(Long.valueOf(5)), countedWhenPushed);
 		assertEquals(2, timesheets.counts);
@@ -329,6 +431,22 @@ class CockpitInboxH2Test extends AbstractCockpitServletH2Test {
 		assertEquals(5, groups.get(0).count(), "the groups read fresh");
 		assertEquals(5, count, "and replaced the cached count");
 		assertEquals(2, timesheets.counts, "the count after the groups came from the cache");
+	}
+
+	@Test
+	void aCountForgottenWhileTheProvidersCountIsNotCached() {
+		// the forget of a change that commits while the providers count, as inboxChanged's after-commit action makes
+		register(provider("Timesheets", u -> {
+			registry.forgetCount(alice.getId());
+			return 3;
+		}));
+
+		long counted = as(alice, () -> Long.valueOf(cockpit.countInbox(alice))).longValue();
+		List<InboxGroup> groups = as(alice, () -> cockpit.inboxGroups(alice));
+
+		assertEquals(3, counted, "the count is still answered");
+		assertEquals(3, groups.get(0).count());
+		assertNull(registry.cachedCount(alice.getId()), "but stored by neither, as it may have read the rows from before the change");
 	}
 
 	@Test
@@ -362,7 +480,7 @@ class CockpitInboxH2Test extends AbstractCockpitServletH2Test {
 	void theItemsNeverReadNorChangeTheCache() {
 		register(provider("Timesheets", u -> 3, (u, page) -> items(0, 3)));
 		Cached planted = new Cached(9, System.nanoTime());
-		registry.cacheCount(alice.getId(), planted);
+		registry.cacheCount(alice.getId(), planted, registry.generation(alice.getId()));
 
 		as(alice, () -> cockpit.inboxItems(alice, "Timesheets", 0, 20));
 
@@ -465,63 +583,6 @@ class CockpitInboxH2Test extends AbstractCockpitServletH2Test {
 	}
 
 	/**
-	 * A provider of the test, which counts and lists as it is told and counts its calls.
-	 */
-	@SuppressWarnings("java:S1104") // the test reads what it recorded
-	private static final class Counting implements InboxProvider {
-		private final String name;
-		private final ToLongFunction<User> count;
-		private final BiFunction<User, InboxPage, List<InboxItem>> items;
-		/** How many times it was counted. */
-		int counts;
-		/** How many times it was asked for items. */
-		int lists;
-		/** The user it was last asked for items for. */
-		User lastUser;
-		/** The page it was last asked for. */
-		InboxPage lastPage;
-
-		Counting(String name, ToLongFunction<User> count, BiFunction<User, InboxPage, List<InboxItem>> items) {
-			this.name = name;
-			this.count = count;
-			this.items = items;
-		}
-
-		@Override
-		public String name() {
-			return name;
-		}
-
-		@Override
-		public long count(User user) {
-			counts++;
-			return count.applyAsLong(user);
-		}
-
-		@Override
-		public List<InboxItem> items(User user, InboxPage page) {
-			lists++;
-			lastUser = user;
-			lastPage = page;
-			return items.apply(user, page);
-		}
-	}
-
-	/**
-	 * Makes a provider that counts as told and has no items.
-	 */
-	private static Counting provider(String name, ToLongFunction<User> count) {
-		return provider(name, count, (u, page) -> List.of());
-	}
-
-	/**
-	 * Makes a provider that counts and lists as told.
-	 */
-	private static Counting provider(String name, ToLongFunction<User> count, BiFunction<User, InboxPage, List<InboxItem>> items) {
-		return new Counting(name, count, items);
-	}
-
-	/**
 	 * Makes the second customer, by its name, which is all the registry keeps.
 	 */
 	private static Customer otherCustomer() {
@@ -554,13 +615,45 @@ class CockpitInboxH2Test extends AbstractCockpitServletH2Test {
 	}
 
 	/**
-	 * Commits a tag of the user's, which only its owner reads (BasicUser has Tag in user scope).
+	 * Saves a tag in the thread's transaction, flushed and not committed, as a request writes before the inbox is
+	 * called.
+	 *
+	 * @return	The tag's bizId.
 	 */
-	private static void tag(UserImpl owner) {
-		Tag result = new DataBuilder().fixture(FixtureType.crud).build(AdminDocument.TAG);
-		result.setName("Tag " + System.nanoTime());
-		result.setBizUserId(owner.getId());
-		commit(result);
+	private static String writeATag() {
+		Tag tag = new DataBuilder().fixture(FixtureType.crud).build(AdminDocument.TAG);
+		tag.setName("Tag " + System.nanoTime());
+		String result = CORE.getPersistence().save(tag).getBizId();
+		assertEquals(1, rows(result));
+		return result;
+	}
+
+	/**
+	 * Counts the rows of a tag in the database, as the thread's transaction sees them.
+	 */
+	private static long rows(String tagId) {
+		Number result = CORE.getPersistence().newSQL("select count(*) from ADM_Tag where bizId = :id")
+										.putParameter("id", tagId, false)
+										.scalarResult(Number.class);
+		return (result == null) ? 0L : result.longValue();
+	}
+
+	/**
+	 * Runs a statement that fails in the database on the transaction's own connection, out of Hibernate's sight, as a
+	 * query timeout on PostgreSQL leaves the transaction aborted without Hibernate marking it rollback-only.
+	 *
+	 * @return	The database's failure, which the provider then throws as its cause.
+	 */
+	private static SQLException failOnTheConnection() {
+		@SuppressWarnings("resource") // the session owns the connection
+		Connection connection = ((AbstractHibernatePersistence) AbstractPersistence.get()).getConnection();
+		try (Statement statement = connection.createStatement()) {
+			statement.execute("select * from ADM_NoSuchTable");
+		}
+		catch (SQLException e) {
+			return e;
+		}
+		throw new IllegalStateException("the statement should have failed");
 	}
 
 	/**
@@ -569,27 +662,6 @@ class CockpitInboxH2Test extends AbstractCockpitServletH2Test {
 	private static long elevatedTags() {
 		Function<Persistence, Long> count = p -> Long.valueOf(tags());
 		return CORE.getPersistence().withDocumentPermissionScopes(DocumentPermissionScope.customer, count).longValue();
-	}
-
-	/**
-	 * Counts the tags the thread persistence's user can see.
-	 */
-	private static long tags() {
-		DocumentQuery query = CORE.getPersistence().newDocumentQuery(AdminDocument.TAG);
-		query.addAggregateProjection(AggregateFunction.Count, Bean.DOCUMENT_ID, "tags");
-		Number result = query.scalarResult(Number.class);
-		return (result == null) ? 0L : result.longValue();
-	}
-
-	/**
-	 * Makes items numbered from one index to before another, each linking to a contact.
-	 */
-	private static List<InboxItem> items(int from, int to) {
-		List<InboxItem> result = new ArrayList<>(to - from);
-		for (int i = from; i < to; i++) {
-			result.add(new InboxItem("item" + i, "Item " + i, null, null, InboxLink.edit("admin", "Contact", "contact" + i)));
-		}
-		return result;
 	}
 
 	/**

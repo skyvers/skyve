@@ -295,16 +295,23 @@ export function browserClick(event) {
 }
 
 /**
- * Opens a record: a host that shows records in place (SmartClient) cancels the skyve-cockpit-open-record event and
- * opens it itself; otherwise the page goes to the record's router URL. A sheet closes first, as it would cover the
- * record (and, closed, it stays closed on the next page).
+ * Opens a link in the page. A sheet closes first, as it would cover what opens (and, closed, it stays closed on the
+ * next page); then a host that shows it in place (SmartClient) cancels the event, of the type and detail given, and
+ * opens it itself; otherwise the page goes to url.
  */
-export function openRecord({ module, document, bizId }) {
+export function openInPage(type, detail, url) {
 	if (!wide.value) {
 		closePanel();
 	}
-	const event = new CustomEvent('skyve-cockpit-open-record', { cancelable: true, detail: { module, document, bizId } });
-	if (window.dispatchEvent(event)) {
-		window.location.assign(recordUrl({ module, document, bizId }));
+	if (window.dispatchEvent(new CustomEvent(type, { cancelable: true, detail }))) {
+		window.location.assign(url);
 	}
+}
+
+/**
+ * Opens a record, through the cancellable skyve-cockpit-open-record event, with detail {module, document, bizId}, or
+ * the record's router URL (see openInPage).
+ */
+export function openRecord({ module, document, bizId }) {
+	openInPage('skyve-cockpit-open-record', { module, document, bizId }, recordUrl({ module, document, bizId }));
 }

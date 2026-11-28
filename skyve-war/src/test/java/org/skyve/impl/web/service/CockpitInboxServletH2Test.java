@@ -11,15 +11,12 @@ import static org.mockito.Mockito.when;
 
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
-import java.util.function.BiFunction;
-import java.util.function.ToLongFunction;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -28,22 +25,14 @@ import org.skyve.CORE;
 import org.skyve.cockpit.InboxItem;
 import org.skyve.cockpit.InboxLink;
 import org.skyve.cockpit.InboxPage;
-import org.skyve.cockpit.InboxProvider;
-import org.skyve.domain.Bean;
 import org.skyve.domain.types.Timestamp;
 import org.skyve.impl.cockpit.CockpitMessages;
 import org.skyve.impl.cockpit.CockpitStaticSingleton;
 import org.skyve.impl.cockpit.InternalCockpit;
 import org.skyve.impl.metadata.user.UserImpl;
 import org.skyve.metadata.customer.Customer;
-import org.skyve.metadata.user.User;
-import org.skyve.persistence.DocumentQuery;
-import org.skyve.persistence.DocumentQuery.AggregateFunction;
-import org.skyve.util.DataBuilder;
-import org.skyve.util.test.SkyveFixture.FixtureType;
+import org.skyve.metadata.module.Module.DocumentRef;
 
-import modules.admin.domain.AdminDocument;
-import modules.admin.domain.Tag;
 import util.AbstractCockpitServletH2Test;
 
 /**
@@ -258,6 +247,30 @@ class CockpitInboxServletH2Test extends AbstractCockpitServletH2Test {
 	}
 
 	@Test
+	void aRecordOfADocumentTheModuleOnlyReferencesGetsItsRouterUrl() throws Exception {
+		// no harness module references another's document, so the kitchen sink is given admin's Contact, as whosin has it
+		Map<String, DocumentRef> refs = customer.getModule("kitchensink").getDocumentRefs();
+		assertNull(refs.get("Contact"), "the kitchen sink has no Contact of its own");
+		DocumentRef ref = new DocumentRef();
+		ref.setOwningModuleName("admin");
+		ref.setReferencedModuleName("admin");
+		refs.put("Contact", ref);
+		try {
+			String bizId = UUID.randomUUID().toString();
+			register(provider("Referenced", u -> 1, (u, page) -> List.of(item("record", InboxLink.edit("kitchensink", "Contact", bizId)),
+																			item("list", InboxLink.list("kitchensink", "Contact")))));
+
+			List<Map<String, Object>> items = items(new Request("GET", "/inbox/items?provider=Referenced").as(alice).send());
+
+			assertEquals(link("kitchensink", "Contact", null, bizId, "?a=e&m=kitchensink&d=Contact&i=" + bizId), items.get(0).get("link"));
+			assertEquals(link("kitchensink", "Contact", null, null, "?a=l&m=kitchensink&q=Contact"), items.get(1).get("link"));
+		}
+		finally {
+			refs.remove("Contact");
+		}
+	}
+
+	@Test
 	@SuppressWarnings("null") // a provider is application code: a link can break its contract and have no module
 	void aLinkThatDoesNotCheckOutIsSentAsNoLinkAndTheItemIsStillListed() throws Exception {
 		List<InboxItem> answered = Arrays.asList(item("unknown module", InboxLink.edit("nosuch", "Contact", "abc")),
@@ -404,60 +417,6 @@ class CockpitInboxServletH2Test extends AbstractCockpitServletH2Test {
 	}
 
 	/**
-	 * A provider of the test, which counts and lists as it is told and counts its calls.
-	 */
-	@SuppressWarnings("java:S1104") // the test reads what it recorded
-	private static final class Counting implements InboxProvider {
-		private final String name;
-		private final ToLongFunction<User> count;
-		private final BiFunction<User, InboxPage, List<InboxItem>> items;
-		/** How many times it was counted. */
-		int counts;
-		/** How many times it was asked for items. */
-		int lists;
-		/** The page it was last asked for. */
-		InboxPage lastPage;
-
-		Counting(String name, ToLongFunction<User> count, BiFunction<User, InboxPage, List<InboxItem>> items) {
-			this.name = name;
-			this.count = count;
-			this.items = items;
-		}
-
-		@Override
-		public String name() {
-			return name;
-		}
-
-		@Override
-		public long count(User user) {
-			counts++;
-			return count.applyAsLong(user);
-		}
-
-		@Override
-		public List<InboxItem> items(User user, InboxPage page) {
-			lists++;
-			lastPage = page;
-			return items.apply(user, page);
-		}
-	}
-
-	/**
-	 * Makes a provider that counts as told and has no items.
-	 */
-	private static Counting provider(String name, ToLongFunction<User> count) {
-		return provider(name, count, (u, page) -> List.of());
-	}
-
-	/**
-	 * Makes a provider that counts and lists as told.
-	 */
-	private static Counting provider(String name, ToLongFunction<User> count, BiFunction<User, InboxPage, List<InboxItem>> items) {
-		return new Counting(name, count, items);
-	}
-
-	/**
 	 * Registers a provider for the harness customer.
 	 */
 	private Counting register(Counting provider) {
@@ -470,17 +429,6 @@ class CockpitInboxServletH2Test extends AbstractCockpitServletH2Test {
 	 */
 	private static InboxItem item(String text, InboxLink link) {
 		return new InboxItem(text, text, null, null, link);
-	}
-
-	/**
-	 * Makes items numbered from one index to before another, each linking to a contact.
-	 */
-	private static List<InboxItem> items(int from, int to) {
-		List<InboxItem> result = new ArrayList<>(to - from);
-		for (int i = from; i < to; i++) {
-			result.add(new InboxItem("item" + i, "Item " + i, null, null, InboxLink.edit("admin", "Contact", "contact" + i)));
-		}
-		return result;
 	}
 
 	/**
@@ -503,25 +451,5 @@ class CockpitInboxServletH2Test extends AbstractCockpitServletH2Test {
 	private static List<Map<String, Object>> groups(Answer answer) throws Exception {
 		assertEquals(200, answer.status, answer.body);
 		return (List<Map<String, Object>>) json(answer).get("groups");
-	}
-
-	/**
-	 * Commits a tag of the user's, which only its owner reads (BasicUser has Tag in user scope).
-	 */
-	private static void tag(UserImpl owner) {
-		Tag result = new DataBuilder().fixture(FixtureType.crud).build(AdminDocument.TAG);
-		result.setName("Tag " + System.nanoTime());
-		result.setBizUserId(owner.getId());
-		commit(result);
-	}
-
-	/**
-	 * Counts the tags the thread persistence's user can see.
-	 */
-	private static long tags() {
-		DocumentQuery query = CORE.getPersistence().newDocumentQuery(AdminDocument.TAG);
-		query.addAggregateProjection(AggregateFunction.Count, Bean.DOCUMENT_ID, "tags");
-		Number result = query.scalarResult(Number.class);
-		return (result == null) ? 0L : result.longValue();
 	}
 }

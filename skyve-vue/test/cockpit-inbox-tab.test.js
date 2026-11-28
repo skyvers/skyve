@@ -380,20 +380,20 @@ describe('a failed group', () => {
         expect(requests[0]).toBe('inbox');
     });
 
-    it('fails alone when its provider has gone, and "Try again" asks for its items again', async () => {
+    it('fails alone when its provider has gone, and "Try again" asks for the groups again, which drop it', async () => {
         await openInbox();
-        const timesheetsItems = providers.get('Timesheets');
         providers.delete('Timesheets');
         section('Timesheets').querySelector('.skyve-cockpit-more').click();
         await vi.waitFor(() => expect(section('Timesheets').querySelector('.skyve-cockpit-inbox-failed')).not.toBeNull());
         expect(section('Timesheets').querySelector('ul')).toBeNull();
         expect(rows('Orders')).toHaveLength(2);
         expect($('.skyve-cockpit-error')).toBeNull();
-        providers.set('Timesheets', timesheetsItems);
         requests = [];
         section('Timesheets').querySelector('.skyve-cockpit-inbox-failed button').click();
-        await vi.waitFor(() => expect(rows('Timesheets')).toHaveLength(20));
-        expect(requests).toEqual(['inbox/items?provider=Timesheets&offset=0&limit=20']);
+        await vi.waitFor(() => expect(section('Timesheets')).toBeUndefined());
+        expect(requests[0]).toBe('inbox');
+        expect(requests.filter((r) => r.includes('provider=Timesheets'))).toEqual([]);
+        await vi.waitFor(() => expect(document.activeElement?.id).toBe('skyve-cockpit-tab-inbox'));
     });
 });
 

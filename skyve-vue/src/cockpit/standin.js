@@ -76,10 +76,10 @@
  *   provider failed.
  * - GET inbox/items?provider=&offset=&limit= answers 200 {items, more, failed}: the provider's items from offset, at
  *   most limit, more when it has another item and offset + limit is not past 1,000. An item with a blank id or title,
- *   or an id over 36 characters, is dropped from its page, which then holds fewer than limit though more may be true. A provider that fails answers
- *   failed true and no items. Checked in this order: a missing or blank provider, then an offset that is not a whole
- *   number, is negative or is over 1,000 (it defaults to 0), then a limit as for notifications, each 400; then a
- *   provider not registered, 404 "That list was not found.".
+ *   or an id over 36 characters, is dropped from its page, which then holds fewer than limit though more may be
+ *   true. A provider that fails answers failed true and no items. Checked in this order: a missing or blank provider,
+ *   then an offset that is not a whole number, is negative or is over 1,000 (it defaults to 0), then a limit as for
+ *   notifications, each 400; then a provider not registered, 404 "That list was not found.".
  * - An item is {id, title, subtitle, due, link}, subtitle, due and link null when absent; a link is {module, document,
  *   query, bizId, href}, the parts it does not have null, href the router URL relative to the context root with each
  *   name encoded: ?a=e&m=&d=&i= for a record, ?a=l&m=&q= for a document's or a query's list.

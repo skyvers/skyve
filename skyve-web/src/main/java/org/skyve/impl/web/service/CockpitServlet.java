@@ -864,7 +864,7 @@ public class CockpitServlet extends HttpServlet {
 
 	/**
 	 * Answers {@code GET inbox/items?provider=&offset=&limit=}: one page of a provider's items for the user, each link
-	 * checked against the user's customer's metadata (see {@link #inboxLink(String, InboxItem, Customer)}).
+	 * checked against the user's customer's metadata (see {@link #checkedLink(String, InboxItem, Customer)}).
 	 *
 	 * <p>{@code more} is true when the provider had another item and the next page would start no later than
 	 * {@value #MAX_OFFSET}, so the panel never asks for an offset this refuses.
@@ -917,7 +917,7 @@ public class CockpitServlet extends HttpServlet {
 		result.put(TITLE, item.title());
 		result.put("subtitle", item.subtitle());
 		result.put(DUE, CockpitResult.iso(item.due()));
-		result.put("link", inboxLink(provider, item, customer));
+		result.put("link", checkedLink(provider, item, customer));
 		return result;
 	}
 
@@ -931,7 +931,9 @@ public class CockpitServlet extends HttpServlet {
 	 * @param customer	The user's customer.
 	 * @return	{@code {"module", "document", "query", "bizId", "href"}}, or {@code null} when the link is not valid.
 	 */
-	private static @Nullable Map<String, Object> inboxLink(@Nonnull String provider, @Nonnull InboxItem item, @Nonnull Customer customer) {
+	private static @Nullable Map<String, Object> checkedLink(@Nonnull String provider,
+																@Nonnull InboxItem item,
+																@Nonnull Customer customer) {
 		Map<String, Object> result = inboxLink(item.link(), customer);
 		if (result == null) {
 			// the logger strips control characters from both, so neither can forge a log line

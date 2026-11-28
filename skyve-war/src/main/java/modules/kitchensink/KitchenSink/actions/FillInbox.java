@@ -48,8 +48,8 @@ public class FillInbox implements ServerSideAction<KitchenSink> {
 	private static final long HALF_HOUR_MILLIS = 30L * 60L * 1000L;
 
 	/**
-	 * Fills the user's inbox and tells the cockpit. The inbox is in memory, so the change is visible before the
-	 * commit, and {@code inboxChanged} is called with none.
+	 * Fills the user's inbox and tells the cockpit, which pushes to the user once the action's transaction
+	 * commits.
 	 *
 	 * @param bean	The kitchen sink, which the action leaves as it is.
 	 * @param webContext	Not used: the user is the thread's.

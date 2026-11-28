@@ -29,7 +29,7 @@
  * the signed-in user, with that user's own permissions, and must be thread-safe, quick and read-only. When a user's
  * items change, the application calls
  * {@link org.skyve.cockpit.Cockpit#inboxChanged(org.skyve.metadata.user.User)}, which forgets the user's cached count
- * and pushes to their panel.
+ * and pushes to their panel once the change commits.
  *
  * @see org.skyve.cockpit.Cockpit
  * @see org.skyve.cockpit.InboxProvider

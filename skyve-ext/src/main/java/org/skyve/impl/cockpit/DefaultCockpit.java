@@ -195,6 +195,13 @@ public class DefaultCockpit implements InternalCockpit {
 
 	/**
 	 * {@inheritDoc}
+	 *
+	 * <p>The push waits for the commit when the thread's persistence is in a transaction that
+	 * {@link Persistence#addAfterCommit(org.skyve.util.ThrowingRunnable)} can hand over: one that is active, with a
+	 * user. It is added with {@link AbstractHibernatePersistence#addAfterCommitWithoutTransaction}, which runs it as
+	 * {@code addAfterCommit} would, but with no transaction begun, so a push holds no database connection. The
+	 * after-commit action forgets the counts again before it pushes, as a count fetched between the call and the
+	 * commit read the rows from before the change.
 	 */
 	@Override
 	public void inboxChanged(@Nonnull Collection<String> userIds) {
@@ -208,13 +215,62 @@ public class DefaultCockpit implements InternalCockpit {
 			}
 		}
 		if (! userIds.isEmpty()) {
-			PushMessage push = new PushMessage().cockpit(INBOX_CHANGED);
-			for (String userId : userIds) {
-				inboxRegistry.forgetCount(userId);
-				push.user(userId);
+			// the caller's collection may change before the commit
+			List<String> ids = List.copyOf(userIds);
+			forgetCounts(ids);
+			AbstractHibernatePersistence committing = committingPersistence();
+			if (committing != null) {
+				committing.addAfterCommitWithoutTransaction(() -> {
+					forgetCounts(ids);
+					pushInboxChanged(ids);
+				});
 			}
-			EXT.push(push);
+			else {
+				pushInboxChanged(ids);
+			}
 		}
+	}
+
+	/**
+	 * Forgets some users' cached inbox counts.
+	 *
+	 * @param userIds	The users' ids.
+	 */
+	private void forgetCounts(@Nonnull List<String> userIds) {
+		for (String userId : userIds) {
+			inboxRegistry.forgetCount(userId);
+		}
+	}
+
+	/**
+	 * Pushes {@link InternalCockpit#INBOX_CHANGED} to some users, in one push message.
+	 *
+	 * @param userIds	The users' ids; not empty.
+	 */
+	private static void pushInboxChanged(@Nonnull List<String> userIds) {
+		PushMessage push = new PushMessage().cockpit(INBOX_CHANGED);
+		for (String userId : userIds) {
+			push.user(userId);
+		}
+		EXT.push(push);
+	}
+
+	/**
+	 * Returns the calling thread's persistence when it is in a transaction whose commit would run an action added with
+	 * {@link Persistence#addAfterCommit(org.skyve.util.ThrowingRunnable)}: a persistence is bound (none is made here),
+	 * it has a user, whom the action runs as, and its transaction is active, as Skyve's {@code commit} checks before it
+	 * hands the actions over. A rollback-only transaction counts: its commit drops the action, as nothing changed.
+	 *
+	 * @return	The persistence, or {@code null} when a push cannot wait for a commit.
+	 */
+	@SuppressWarnings({"resource", "null", "java:S2583", "java:S2589"}) // getUser() and the entity manager are annotated non-null, but either can be null
+	private static @Nullable AbstractHibernatePersistence committingPersistence() {
+		if (! (AbstractPersistence.isPresent() && (AbstractPersistence.get() instanceof AbstractHibernatePersistence p))) {
+			return null;
+		}
+		EntityManager em = p.getEntityManager();
+		EntityTransaction transaction = (em == null) ? null : em.getTransaction();
+		return ((p.getUser() != null) && (transaction != null) && transaction.isActive()) ? p : null;
 	}
 
 	/**

@@ -16,6 +16,12 @@ import jakarta.annotation.Nullable;
  * that does not check out is not sent: the item is shown without a link, and a warning names the provider and the
  * item.
  *
+ * <p>A document's list opens as the router opens {@code ?a=l&m=<module>&q=<document>}: the module's query of that name
+ * when it has one, otherwise the module's default query for the document. SmartClient's desktop opens it in place
+ * when the module's menu has exactly one list of the document's rows, which may be a filtered query of the document
+ * rather than its default query. Name the query with {@link #query(String, String)} when a module has a query named
+ * like a document, or when the list must be the same in every renderer.
+ *
  * <p>The cockpit does not check that the user may open the target: the view applies Skyve's security, and a user who
  * may not sees the normal refusal.
  *

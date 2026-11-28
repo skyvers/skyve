@@ -59,7 +59,7 @@ export const ENGLISH = Object.freeze({
 	'cockpit.remindAgain.when': 'Remind me at',
 	'cockpit.remindAgain.required': 'Choose when to be reminded.',
 	'cockpit.remindAgain.past': 'Choose a time in the future.',
-	// the Messages tab (C2)
+	// the Messages tab
 	'cockpit.messages.threads': 'Conversations',
 	'cockpit.messages.search': 'Search conversations',
 	'cockpit.messages.new': 'New',
@@ -120,7 +120,7 @@ export const ENGLISH = Object.freeze({
 	'cockpit.messages.over': '{0} characters over the limit',
 	'cockpit.messages.cannotMention': '{0} cannot be mentioned here ({1}).',
 	'cockpit.messages.someone': 'Someone',
-	// the Inbox tab (C3)
+	// the Inbox tab
 	'cockpit.inbox.none': 'Nothing is waiting for you.',
 	'cockpit.inbox.group': 'Items waiting for you in {0}',
 	// read only by screen readers, after a group's heading

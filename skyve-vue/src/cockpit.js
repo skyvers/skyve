@@ -117,9 +117,7 @@ const cockpit = {
 	changed(item) {
 		const inboxItem = item?.what === 'inbox';
 		// the Inbox tab's refresh sets the inbox count, and the other counts are unchanged by an inbox item
-		if (!inboxItem || !inboxShown()) {
-			refreshCounts();
-		}
+		const counted = (!inboxItem || !inboxShown()) ? refreshCounts() : Promise.resolve();
 		if ((!item || (item.what === 'activity')) && activityShown()) {
 			refreshActivity();
 		}
@@ -127,7 +125,9 @@ const cockpit = {
 			refreshMessages(item?.thread);
 		}
 		if ((!item || inboxItem) && inboxShown()) {
-			refreshInbox();
+			// after the counts when they are fetched too (the stream opened), so that the badge's inbox count is the
+			// groups' sum, as the tab's headings are
+			counted.then(() => refreshInbox());
 		}
 	},
 	open() {

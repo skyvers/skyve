@@ -110,12 +110,14 @@ public interface Cockpit {
 
 	/**
 	 * Tells the cockpit that a user's inbox items changed: forgets that user's cached inbox count on this server and
-	 * then pushes {@code inbox} to the user, so that the panel fetches again. The push carries no content.
+	 * pushes {@code inbox} to the user, so that the panel fetches again. The push carries no content.
 	 *
-	 * <p>Call it when a user's items change. Skyve commits after an action or a Bizlet returns, so a call made from
-	 * one runs before the commit, and the badge may then show the old count for up to 60 seconds. That is the longest
-	 * it can be wrong: the count is cached for 60 seconds, and opening the Inbox tab always reads fresh. A caller that
-	 * wants the badge exact calls it after its own commit, as a job does.
+	 * <p>Call it when a user's items change, from an action, a Bizlet, a job or anywhere else. Inside a transaction,
+	 * the count is forgotten at once and the push is sent once the transaction commits
+	 * ({@link org.skyve.persistence.Persistence#addAfterCommit(org.skyve.util.ThrowingRunnable)}), so the panel fetches
+	 * after the change is visible and the badge is right once the change commits; a rollback sends no push. Outside a
+	 * transaction (no persistence on the thread, none begun, or one with no user) it pushes at once. Call it in the
+	 * transaction that makes the change: a call after your own commit waits for your next commit.
 	 *
 	 * <p>Like every push, it reaches only the user's panels connected to this server, and the cached count of another
 	 * server expires in 60 seconds.
@@ -126,8 +128,9 @@ public interface Cockpit {
 
 	/**
 	 * Tells the cockpit that some users' inbox items changed: forgets each one's cached inbox count on this server and
-	 * then pushes {@code inbox} to them, in one push message, so that their panels fetch again. Does nothing for an
-	 * empty collection. See {@link #inboxChanged(User)} for when to call it.
+	 * pushes {@code inbox} to them, in one push message, so that their panels fetch again. Does nothing for an empty
+	 * collection. The ids are checked at once; see {@link #inboxChanged(User)} for when to call it and when the push is
+	 * sent.
 	 *
 	 * <p>Complexity: O(n) in the number of ids, at most 1,000.
 	 *

@@ -21,12 +21,19 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BiFunction;
+import java.util.function.ToLongFunction;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.skyve.CORE;
 import org.skyve.EXT;
+import org.skyve.cockpit.InboxItem;
+import org.skyve.cockpit.InboxLink;
+import org.skyve.cockpit.InboxPage;
+import org.skyve.cockpit.InboxProvider;
 import org.skyve.dataaccess.sql.SQLDataAccess;
+import org.skyve.domain.Bean;
 import org.skyve.domain.PersistentBean;
 import org.skyve.domain.app.AppConstants;
 import org.skyve.domain.types.Timestamp;
@@ -38,6 +45,8 @@ import org.skyve.impl.metadata.user.UserImpl;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.web.service.CockpitServlet;
 import org.skyve.metadata.user.User;
+import org.skyve.persistence.DocumentQuery;
+import org.skyve.persistence.DocumentQuery.AggregateFunction;
 import org.skyve.persistence.Persistence;
 import org.skyve.util.DataBuilder;
 import org.skyve.util.JSON;
@@ -54,6 +63,7 @@ import modules.admin.Configuration.ConfigurationExtension;
 import modules.admin.Startup.StartupBizlet;
 import modules.admin.User.UserExtension;
 import modules.admin.domain.AdminDocument;
+import modules.admin.domain.Tag;
 import modules.admin.domain.UserRole;
 
 /**
@@ -64,7 +74,7 @@ import modules.admin.domain.UserRole;
  *
  * <p>{@link #everyCall(String, String)} lists the notification and reminder calls, {@link #everyMessageCall(String,
  * String)} the messages' calls, each with a body for a {@code POST}, and {@link #everyInboxCall(String)} the calls that
- * reach the inbox's providers.
+ * reach the inbox's providers. {@link Counting} is the inbox tests' provider.
  */
 @SuppressWarnings({"java:S5960", "java:S1192"}) // assertions and repeated JSON keys are test-only
 public abstract class AbstractCockpitServletH2Test extends AbstractH2TestTruncate {
@@ -274,6 +284,94 @@ public abstract class AbstractCockpitServletH2Test extends AbstractH2TestTruncat
 			result.addRole((RoleImpl) Objects.requireNonNull(superUser.getCustomer().getModule(AppConstants.ADMIN_MODULE_NAME).getRole("BasicUser")));
 		}
 		return result;
+	}
+
+	/**
+	 * Makes an inbox provider that counts as told and has no items.
+	 */
+	protected static Counting provider(String name, ToLongFunction<User> count) {
+		return provider(name, count, (u, page) -> List.of());
+	}
+
+	/**
+	 * Makes an inbox provider that counts and lists as told.
+	 */
+	protected static Counting provider(String name, ToLongFunction<User> count, BiFunction<User, InboxPage, List<InboxItem>> items) {
+		return new Counting(name, count, items);
+	}
+
+	/**
+	 * Makes inbox items numbered from one index to before another, each linking to a contact.
+	 */
+	protected static List<InboxItem> items(int from, int to) {
+		List<InboxItem> result = new ArrayList<>(to - from);
+		for (int i = from; i < to; i++) {
+			result.add(new InboxItem("item" + i, "Item " + i, null, null, InboxLink.edit("admin", "Contact", "contact" + i)));
+		}
+		return result;
+	}
+
+	/**
+	 * Commits a tag of the user's, which only its owner reads (BasicUser has Tag in user scope).
+	 */
+	protected static Tag tag(UserImpl owner) {
+		Tag result = new DataBuilder().fixture(FixtureType.crud).build(AdminDocument.TAG);
+		result.setName("Tag " + UUID.randomUUID());
+		result.setBizUserId(owner.getId());
+		return commit(result);
+	}
+
+	/**
+	 * Counts the tags the thread persistence's user can see, as an inbox provider with a document query would.
+	 */
+	protected static long tags() {
+		DocumentQuery query = CORE.getPersistence().newDocumentQuery(AdminDocument.TAG);
+		query.addAggregateProjection(AggregateFunction.Count, Bean.DOCUMENT_ID, "tags");
+		Number result = query.scalarResult(Number.class);
+		return (result == null) ? 0L : result.longValue();
+	}
+
+	/**
+	 * An inbox provider of the tests, which counts and lists as it is told and counts its calls.
+	 */
+	@SuppressWarnings("java:S1104") // the tests read what it recorded
+	protected static final class Counting implements InboxProvider {
+		private final String name;
+		private final ToLongFunction<User> count;
+		private final BiFunction<User, InboxPage, List<InboxItem>> items;
+		/** How many times it was counted. */
+		public int counts;
+		/** How many times it was asked for items. */
+		public int lists;
+		/** The user it was last asked for items for. */
+		public User lastUser;
+		/** The page it was last asked for. */
+		public InboxPage lastPage;
+
+		private Counting(String name, ToLongFunction<User> count, BiFunction<User, InboxPage, List<InboxItem>> items) {
+			this.name = name;
+			this.count = count;
+			this.items = items;
+		}
+
+		@Override
+		public String name() {
+			return name;
+		}
+
+		@Override
+		public long count(User user) {
+			counts++;
+			return count.applyAsLong(user);
+		}
+
+		@Override
+		public List<InboxItem> items(User user, InboxPage page) {
+			lists++;
+			lastUser = user;
+			lastPage = page;
+			return items.apply(user, page);
+		}
 	}
 
 	/**

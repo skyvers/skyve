@@ -675,6 +675,7 @@ public class TimesheetsToApprove implements InboxProvider {
 	public List<InboxItem> items(User user, InboxPage page) {
 		DocumentQuery q = waiting(user);
 		q.addBoundOrdering(Timesheet.weekEndingPropertyName);
+		q.addBoundOrdering(Bean.DOCUMENT_ID); // a stable order, so that pages neither repeat nor skip
 		q.setFirstResult(page.offset()).setMaxResults(page.limit());
 		List<InboxItem> result = new ArrayList<>();
 		for (Timesheet timesheet : q.<Timesheet>beanResults()) {
@@ -740,30 +741,41 @@ its place. A blank name throws an `IllegalArgumentException`, which stops the ap
   `page.offset()`, in the order the user should see them.
 - **An item is plain text and one link.** The panel never reads a title or subtitle as markup, so
   `<b>` shows as typed. A title is cut to 200 characters and a subtitle to 300; an item with a blank
-  id or title is dropped and logged. The link is `InboxLink.edit(module, document, bizId)`, a
+  id or title, or an id longer than 36 characters (a bizId's length), is dropped and logged. The link is `InboxLink.edit(module, document, bizId)`, a
   record's edit view, `InboxLink.list(module, document)`, a document's list, or
-  `InboxLink.query(module, query)`, a query's list. The cockpit checks it against the customer's
-  metadata and builds the URL itself; a link that does not check out is not sent, the item is shown
+  `InboxLink.query(module, query)`, a query's list. A document's list opens the module's query of
+  that name when it has one, otherwise the document's default query. SmartClient opens it in place
+  with the module's one menu list of the document's rows, which can be a filtered query of the
+  document; link with `InboxLink.query` when the list must be the same in every renderer. The
+  cockpit checks it against the customer's metadata and builds the URL itself; a link that does not check out is not sent, the item is shown
   without one, and a warning names the provider and the item. The cockpit does not check that the
   user may open the target: the view does, as for any URL.
 
-**When a provider fails.** A provider that throws shows "This list could not be loaded." in its
-group, with Try again, and the other groups carry on; the error is logged with the provider's name
-and never shown to the user. The cockpit then begins its transaction again, so the request goes on;
-if the failed statement had left the transaction rollback-only, what the request wrote before it is
-lost.
+**When a provider fails.** A provider that throws (or whose class fails to load) shows "This list
+could not be loaded." in its group, with Try again, and the other groups carry on; the error is
+logged with the provider's name and never shown to the user. The cockpit then begins its
+transaction again, so the request goes on. When the failure came from the database (its cause chain
+holds a `SQLException`, a `PersistenceException` or a Hibernate `JDBCException`), it rolls the
+transaction back first, as PostgreSQL aborts a transaction after a query timeout; what the request
+wrote before the call is then lost. A provider that catches a persistence exception and returns
+leaves the transaction rollback-only: the cockpit logs that with the provider's name and begins
+again, losing the same.
 
-**The count.** The badge's inbox count is cached for each user for 60 seconds, on each server.
-Opening the Inbox tab always asks every provider and replaces the cached count, so the tab is
-always right.
+**The count.** The badge's inbox count is cached for each user for 60 seconds, on each server,
+or until `inboxChanged`. Opening the Inbox tab always asks every provider and replaces the cached
+count.
 
 **When to call `inboxChanged`.** When a user's items change, call
-`EXT.getCockpit().inboxChanged(user)`, or `inboxChanged(userIds)` for up to 1,000 users. It forgets
-their cached counts on this server and pushes `inbox` to them, so their panels fetch again. Skyve
-commits after an action or a Bizlet returns, so a call made from one runs before the commit, and
-the badge can show the old count for up to 60 seconds; a call made after your own commit, as a
-job's is, is exact. Like all push, it reaches only this server's streams, and another server's
-cached count expires within 60 seconds.
+`EXT.getCockpit().inboxChanged(user)`, or `inboxChanged(userIds)` for up to 1,000 users, from an
+action, a Bizlet, a job or anywhere else. It checks the ids and forgets their cached counts on this
+server at once. Inside a transaction it pushes `inbox` to them once the transaction commits
+(through `Persistence.addAfterCommit`, see
+[After-commit actions](#after-commit-actions-async-work-and-async-mail)), so their panels fetch
+after the change is visible and the badge is right once the change commits; a rollback pushes
+nothing. Outside a transaction it pushes at once. Call it in the transaction that makes the
+change: a call after your own commit waits for your next commit. A count that was being computed
+when the change committed is not cached. Like all push, it reaches only this server's streams, and
+another server's cached count expires within 60 seconds.
 
 **An example.** The kitchen sink's `modules.kitchensink.KitchenSinkInbox`, registered for the
 `demo` customer by `KitchenSinkInboxObserver`, holds its items in memory; the Kitchen Sink's Fill
@@ -775,12 +787,23 @@ said "Cockpit, {0} unread"; the wording reads right for any count without plural
 script of yours that checks the old label needs the new one. The Inbox tab no longer says it is
 coming in a later release.
 
+**A custom SmartClient host.** An Inbox item that links to a list fires a new event, the list
+sibling of `skyve-cockpit-open-record`. The panel dispatches `skyve-cockpit-open-list` on `window`
+as a cancellable `CustomEvent` with `detail {module, document, query}`: `document` for a document's
+list, `query` for a query's list, the other `null`. A sheet closes first. A host that shows lists in
+place cancels it with `preventDefault()` and opens the list itself; when no listener cancels it, the
+page goes to the list's router URL (`?a=l&m=<module>&q=<query or document>`). Skyve's desktop
+(`harness.js`) cancels it when it can place the list: the data source of that name, or else the one
+menu list of the document's rows. A host of your own that has no listener keeps working, by a page
+load.
+
 **What does not change.** No table, no setting and no `web.xml` change. A customer with no
 provider is unchanged on the server. `skyve:assemble` takes the bundles' new keys
 (`cockpit.inbox.*`, `cockpit.tab.attention` and `cockpit.server.noSuchInbox`) and the changed
-`cockpit.button.unread`. Skyve's vue output changes, so browsers fetch the new files once
-`WEB_RESOURCE_FILE_VERSION` is bumped (see
-[Caching the Vue list grid](#caching-the-vue-list-grid-and-bumping-the-version)).
+`cockpit.button.unread`. Skyve's vue output and the desktop `skyve-min.js` (for the open-list event
+above) change, so browsers fetch the new files once `WEB_RESOURCE_FILE_VERSION` is bumped (see
+[Caching the Vue list grid](#caching-the-vue-list-grid-and-bumping-the-version)). The PrimeFaces
+`skyve-min.js` does not change.
 
 ### Push streams over the cap
 
