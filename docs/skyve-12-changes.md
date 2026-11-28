@@ -883,9 +883,10 @@ than its `toString()` (WildFly's JSON formatter, logback) show
 class name at the start of the message:
 `...$SanitisedThrowable: java.lang.IllegalStateException: bad_input`.
 
-Logging never fails because of the exception. If the exception's `toString()`, `getMessage()`,
-`getCause()` or `getStackTrace()` throws, or it and its causes and suppressed exceptions number
-more than 1,000, it is passed on unsanitised, as before. A call at a level that is not
+If the exception's own `toString()`, `getMessage()`, `getCause()` or `getStackTrace()` throws a
+`RuntimeException`, the original is logged unsanitised, as before, rather than the logging call
+failing. An `Error` thrown there is not caught. The original is also logged unsanitised when it
+and its causes and suppressed exceptions number more than 1,000. A call at a level that is not
 logged, such as `debug("...", e)` with DEBUG off, now returns before it looks at its arguments
 or the exception.
 

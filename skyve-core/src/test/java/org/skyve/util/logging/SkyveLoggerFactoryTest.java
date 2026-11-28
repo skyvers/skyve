@@ -544,6 +544,41 @@ class SkyveLoggerFactoryTest {
 
 	@Test
 	@SuppressWarnings("static-method")
+	void sharesOneCopyOfADirtyNodeAndKeepsACleanSharedNode() {
+		IllegalStateException dirtyShared = new IllegalStateException("bad\nshared");
+		RuntimeException firstParent = new RuntimeException("first parent", dirtyShared);
+		RuntimeException secondParent = new RuntimeException("second parent");
+		secondParent.addSuppressed(dirtyShared);
+		RuntimeException dirtyRoot = new RuntimeException("root", firstParent);
+		dirtyRoot.addSuppressed(secondParent);
+
+		IllegalArgumentException cleanShared = new IllegalArgumentException("clean shared");
+		RuntimeException dirtyParent = new RuntimeException("bad\nparent", cleanShared);
+		RuntimeException cleanParent = new RuntimeException("clean parent", cleanShared);
+		RuntimeException mixedRoot = new RuntimeException("root", dirtyParent);
+		mixedRoot.addSuppressed(cleanParent);
+
+		forEachDelegate((log, delegate) -> {
+			log.error("Failed", dirtyRoot);
+			Throwable logged = delegate.loggedThrowable();
+			assertNotNull(logged);
+			Throwable throughCause = logged.getCause().getCause();
+			assertNotSame(dirtyShared, throughCause);
+			assertEquals("java.lang.IllegalStateException: bad_shared", throughCause.toString());
+			assertSame(throughCause, logged.getSuppressed()[0].getSuppressed()[0]);
+
+			log.error("Failed", mixedRoot);
+			logged = delegate.loggedThrowable();
+			assertNotNull(logged);
+			assertNotSame(mixedRoot, logged);
+			assertEquals("java.lang.RuntimeException: bad_parent", logged.getCause().toString());
+			assertSame(cleanShared, logged.getCause().getCause());
+			assertSame(cleanParent, logged.getSuppressed()[0]);
+		});
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
 	void forwardsOriginalWhenAnAccessorThrows() {
 		List<RuntimeException> hostile = List.of(
 				new RuntimeException("bad\ntoString") {
@@ -585,6 +620,24 @@ class SkyveLoggerFactoryTest {
 					@Override
 					public String toString() {
 						throw new IllegalStateException("toString failed");
+					}
+				}),
+				// the failure is in copying the dirty cause of a clean root
+				new RuntimeException("clean root", new RuntimeException("bad\ncause") {
+					private static final long serialVersionUID = 1L;
+
+					@Override
+					public StackTraceElement[] getStackTrace() {
+						throw new IllegalStateException("getStackTrace failed");
+					}
+				}),
+				// the failure is in copying a clean parent, after its dirty cause has been copied
+				new RuntimeException("clean root", new RuntimeException("clean middle", new RuntimeException("bad\nbottom")) {
+					private static final long serialVersionUID = 1L;
+
+					@Override
+					public StackTraceElement[] getStackTrace() {
+						throw new IllegalStateException("getStackTrace failed");
 					}
 				}));
 

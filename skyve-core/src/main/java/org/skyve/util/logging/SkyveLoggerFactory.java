@@ -29,7 +29,9 @@ import jakarta.annotation.Nullable;
  * suppressed exception, contains a control character. Otherwise each throwable in the
  * graph from which a dirty one can be reached is forwarded as a copy whose
  * {@code toString()} is the original's, sanitised, whose messages are prefixed with the
- * original class name, and whose stack trace is the original's. A throwable from which
+ * original class name, and whose stack trace is the original's, or empty when the
+ * original's {@code getStackTrace()} returns {@code null} or holds a {@code null}
+ * frame. A throwable from which
  * nothing dirty can be reached, such as a clean cause under a dirty exception, is
  * forwarded as the original instance. The copy's {@link Object#getClass()} is a
  * private nested class, so a backend that prints {@code getClass().getName()}
@@ -38,11 +40,12 @@ import jakarta.annotation.Nullable;
  * {@link Throwable#printStackTrace()}, such as WildFly's pattern formatter, shows the
  * original header with only the control characters replaced.
  *
- * <p>Sanitising a throwable never makes a logging call fail: when an accessor of a
- * throwable in the graph throws a {@link RuntimeException}, or the graph has more than
- * 1,000 throwables, the original is forwarded unsanitised, as it was before throwables
- * were sanitised. A call at a level the delegate does not log returns before any
- * argument or throwable is touched.
+ * <p>When a method of a throwable in the graph throws a {@link RuntimeException}, or
+ * the graph has more than 1,000 throwables, the original is forwarded unsanitised, as
+ * it was before throwables were sanitised, rather than the logging call failing. An
+ * {@link Error} thrown by such a method is not caught and leaves the logging call. A
+ * call at a level the delegate does not log returns before any argument or throwable
+ * is touched.
  *
  * <p>Other arguments are passed through unmodified; callers remain responsible for
  * sanitising objects whose {@link Object#toString()} output may contain control
@@ -572,8 +575,9 @@ public final class SkyveLoggerFactory {
 		 *
 		 * <p>{@code throwable} itself is returned unsanitised when its graph has more than
 		 * {@link #MAX_THROWABLES} throwables, or when one of the accessors above, or
-		 * {@link Throwable#getStackTrace()}, throws a {@link RuntimeException}, so that a
-		 * logging call never fails because of its throwable. The backend then renders the
+		 * {@link Throwable#getStackTrace()}, throws a {@link RuntimeException}, so that such
+		 * an exception does not make the logging call fail; an {@link Error} is not caught.
+		 * The backend then renders the
 		 * original, as it did before throwables were sanitised.
 		 *
 		 * <p>Complexity: O(g) time and space where g is the number of throwables in the
@@ -864,7 +868,8 @@ public final class SkyveLoggerFactory {
 		 * the links backwards from the dirty nodes.
 		 *
 		 * @param nodes every node of a graph that has been read completely
-		 * @throws RuntimeException whatever an original's {@code getStackTrace()} throws
+		 * @throws RuntimeException any exception from an original throwable's methods, or
+		 *         from linking the copies
 		 */
 		private static void copyDirty(@Nonnull Collection<ThrowableNode> nodes) {
 			Deque<ThrowableNode> copied = new ArrayDeque<>();
@@ -898,7 +903,7 @@ public final class SkyveLoggerFactory {
 		 * <p>Side effects: sets {@link #replacement} and adds this node to {@code copied}.
 		 *
 		 * @param copied the copied nodes whose parents have still to be visited
-		 * @throws RuntimeException whatever the original's {@code getStackTrace()} throws
+		 * @throws RuntimeException any exception from the original throwable's methods
 		 */
 		private void copy(@Nonnull Deque<ThrowableNode> copied) {
 			SanitisedThrowable result = new SanitisedThrowable(original.getClass().getName(), message, localizedMessage, text);
