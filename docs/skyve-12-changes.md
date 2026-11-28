@@ -864,6 +864,23 @@ each warning is then followed by the stack of the `commit()` call. The fix is in
 caught the exception: rethrow it, or roll back and begin again, rather than carrying on in the
 same transaction.
 
+### Logged exception messages are sanitised
+
+Skyve's loggers (`SkyveLoggerFactory`) already replaced CR, LF and other control characters
+with `_` in log messages and `String` arguments, so user input cannot forge a log line. An
+exception reached the log untouched, so an exception whose message carried user input with a
+line break could still forge one. Exceptions are now covered too, however they are passed:
+as the throwable of `error("...", e)`, as the last argument, or as a `{}` argument.
+
+Nearly every exception is logged exactly as before: it is passed on as it is. Only when the
+message or `toString()` of the exception, or of one of its causes or suppressed exceptions,
+contains a control character is it replaced with a copy whose text is sanitised; the stack
+traces, causes and suppressed exceptions are the same. On WildFly's default log format the
+copy looks like the original, with `_` for the control characters. Formats that print the
+exception's class name rather than its `toString()` (WildFly's JSON formatter, logback) show
+`org.skyve.util.logging.SkyveLoggerFactory$SanitisedThrowable`, with the original class name at
+the start of the message: `...$SanitisedThrowable: java.lang.IllegalStateException: bad_input`.
+
 ### Error messages are markup
 
 An error message's markup is applied, not escaped, in PrimeFaces, SmartClient and the Vue

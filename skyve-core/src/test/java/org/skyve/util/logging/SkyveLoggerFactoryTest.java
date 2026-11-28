@@ -1,10 +1,19 @@
 package org.skyve.util.logging;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.PrintWriter;
+import java.io.StringWriter;
+import java.util.List;
+import java.util.function.BiConsumer;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -15,7 +24,8 @@ import org.slf4j.spi.LocationAwareLogger;
 
 /**
  * Verifies that {@link SkyveLoggerFactory} strips log-injection characters from
- * messages and {@link String} arguments before forwarding to the delegate logger.
+ * messages, {@link String} arguments and {@link Throwable}s before forwarding to the
+ * delegate logger.
  *
  * <p>A {@link RecordingLogger} acting as the delegate captures exactly what
  * {@code SkyveLoggerFactory} passes after sanitisation, without going through a
@@ -263,6 +273,292 @@ class SkyveLoggerFactoryTest {
 		assertNotNull(SkyveLoggerFactory.getLogger(Category.SECURITY));
 	}
 
+	// ---- throwable sanitisation ----
+
+	private static final String SANITISED_THROWABLE_CLASS = "org.skyve.util.logging.SkyveLoggerFactory$SanitisedThrowable";
+
+	@Test
+	@SuppressWarnings("static-method")
+	void forwardsCleanThrowableGraphAsSameInstance() {
+		RuntimeException clean = new RuntimeException("clean", new IllegalArgumentException("clean cause"));
+		clean.addSuppressed(new IllegalStateException("clean suppressed"));
+
+		forEachDelegate((log, delegate) -> {
+			log.error("Failed", clean);
+			assertSame(clean, delegate.loggedThrowable());
+		});
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void replacesThrowableWithControlCharactersInMessage() {
+		IllegalStateException dirty = new IllegalStateException("bad\r\nINFO forged");
+
+		forEachDelegate((log, delegate) -> {
+			log.error("Failed", dirty);
+			Throwable logged = delegate.loggedThrowable();
+			assertNotNull(logged);
+			assertNotSame(dirty, logged);
+			assertEquals(SANITISED_THROWABLE_CLASS, logged.getClass().getName());
+			assertEquals("java.lang.IllegalStateException: bad__INFO forged", logged.getMessage());
+			assertEquals("java.lang.IllegalStateException: bad__INFO forged", logged.getLocalizedMessage());
+			assertEquals("java.lang.IllegalStateException: bad__INFO forged", logged.toString());
+			assertArrayEquals(dirty.getStackTrace(), logged.getStackTrace());
+			assertNull(logged.getCause());
+			assertEquals(0, logged.getSuppressed().length);
+			// the copy never captures its own stack, so its trace stays the original's
+			assertSame(logged, logged.fillInStackTrace());
+			assertArrayEquals(dirty.getStackTrace(), logged.getStackTrace());
+		});
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void replacesThrowableWithDeleteCharacterInMessage() {
+		IllegalStateException dirty = new IllegalStateException("before\u007fafter");
+
+		forEachDelegate((log, delegate) -> {
+			log.error("Failed", dirty);
+			Throwable logged = delegate.loggedThrowable();
+			assertNotNull(logged);
+			assertNotSame(dirty, logged);
+			assertEquals("java.lang.IllegalStateException: before_after", logged.toString());
+		});
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void replacesThrowableWithControlCharactersInLocalizedMessageOrToString() {
+		RuntimeException dirtyLocalized = new RuntimeException("clean") {
+			private static final long serialVersionUID = 1L;
+
+			@Override
+			public String getLocalizedMessage() {
+				return "localised\tmessage";
+			}
+		};
+		RuntimeException dirtyToString = new RuntimeException() {
+			private static final long serialVersionUID = 1L;
+
+			@Override
+			public String toString() {
+				return "custom\ntext";
+			}
+		};
+
+		forEachDelegate((log, delegate) -> {
+			log.warn("Failed", dirtyLocalized);
+			Throwable logged = delegate.loggedThrowable();
+			assertNotNull(logged);
+			String className = dirtyLocalized.getClass().getName();
+			assertEquals(className + ": clean", logged.getMessage());
+			assertEquals(className + ": localised_message", logged.getLocalizedMessage());
+			assertEquals(className + ": localised_message", logged.toString());
+
+			log.warn("Failed", dirtyToString);
+			logged = delegate.loggedThrowable();
+			assertNotNull(logged);
+			// with no message, the copy's message is the original class name alone
+			assertEquals(dirtyToString.getClass().getName(), logged.getMessage());
+			assertEquals(dirtyToString.getClass().getName(), logged.getLocalizedMessage());
+			assertEquals("custom_text", logged.toString());
+		});
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void replacesCleanThrowableWithDirtyCause() {
+		IllegalArgumentException cause = new IllegalArgumentException("bad\nx");
+		RuntimeException top = new RuntimeException("clean", cause);
+
+		forEachDelegate((log, delegate) -> {
+			log.error("Failed", top);
+			Throwable logged = delegate.loggedThrowable();
+			assertNotNull(logged);
+			assertNotSame(top, logged);
+			assertEquals("java.lang.RuntimeException: clean", logged.toString());
+			assertArrayEquals(top.getStackTrace(), logged.getStackTrace());
+			Throwable loggedCause = logged.getCause();
+			assertNotNull(loggedCause);
+			assertNotSame(cause, loggedCause);
+			assertEquals("java.lang.IllegalArgumentException: bad_x", loggedCause.toString());
+			assertArrayEquals(cause.getStackTrace(), loggedCause.getStackTrace());
+
+			StringWriter trace = new StringWriter();
+			logged.printStackTrace(new PrintWriter(trace));
+			String printed = trace.toString();
+			assertTrue(printed.startsWith("java.lang.RuntimeException: clean" + System.lineSeparator()), printed);
+			assertTrue(printed.contains("Caused by: java.lang.IllegalArgumentException: bad_x" + System.lineSeparator()), printed);
+		});
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void replacesCleanThrowableWithDirtySuppressed() {
+		IllegalStateException cleanSuppressed = new IllegalStateException("clean suppressed");
+		IllegalStateException dirtySuppressed = new IllegalStateException("bad\rsuppressed");
+		RuntimeException top = new RuntimeException("clean");
+		top.addSuppressed(cleanSuppressed);
+		top.addSuppressed(dirtySuppressed);
+
+		forEachDelegate((log, delegate) -> {
+			log.error("Failed", top);
+			Throwable logged = delegate.loggedThrowable();
+			assertNotNull(logged);
+			assertNotSame(top, logged);
+			Throwable[] suppressed = logged.getSuppressed();
+			assertEquals(2, suppressed.length);
+			assertEquals("java.lang.IllegalStateException: clean suppressed", suppressed[0].toString());
+			assertEquals("java.lang.IllegalStateException: bad_suppressed", suppressed[1].toString());
+			assertArrayEquals(dirtySuppressed.getStackTrace(), suppressed[1].getStackTrace());
+		});
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void terminatesAndPreservesCycles() {
+		RuntimeException cleanA = new RuntimeException("clean a");
+		RuntimeException cleanB = new RuntimeException("clean b", cleanA);
+		cleanA.initCause(cleanB);
+		RuntimeException dirtyA = new RuntimeException("dirty\na");
+		RuntimeException dirtyB = new RuntimeException("clean b", dirtyA);
+		dirtyA.initCause(dirtyB);
+		RuntimeException suppressingA = new RuntimeException("dirty\nsuppressing");
+		RuntimeException suppressingB = new RuntimeException("clean suppressing");
+		suppressingA.addSuppressed(suppressingB);
+		suppressingB.addSuppressed(suppressingA);
+
+		forEachDelegate((log, delegate) -> {
+			log.error("Failed", cleanA);
+			assertSame(cleanA, delegate.loggedThrowable());
+
+			log.error("Failed", dirtyB);
+			Throwable logged = delegate.loggedThrowable();
+			assertNotNull(logged);
+			Throwable loggedCause = logged.getCause();
+			assertNotNull(loggedCause);
+			assertEquals("java.lang.RuntimeException: dirty_a", loggedCause.toString());
+			assertSame(logged, loggedCause.getCause());
+
+			log.error("Failed", suppressingA);
+			logged = delegate.loggedThrowable();
+			assertNotNull(logged);
+			Throwable loggedSuppressed = logged.getSuppressed()[0];
+			assertEquals("java.lang.RuntimeException: clean suppressing", loggedSuppressed.toString());
+			assertSame(logged, loggedSuppressed.getSuppressed()[0]);
+		});
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void dropsSelfCauseFromOverriddenGetCause() {
+		RuntimeException selfCaused = new RuntimeException("dirty\nself") {
+			private static final long serialVersionUID = 1L;
+
+			@Override
+			public synchronized Throwable getCause() {
+				return this;
+			}
+		};
+
+		forEachDelegate((log, delegate) -> {
+			log.error("Failed", selfCaused);
+			Throwable logged = delegate.loggedThrowable();
+			assertNotNull(logged);
+			assertEquals(selfCaused.getClass().getName() + ": dirty_self", logged.toString());
+			assertNull(logged.getCause());
+		});
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void replacesTrailingVarargsThrowable() {
+		IllegalStateException dirty = new IllegalStateException("bad\nvarargs");
+
+		forEachDelegate((log, delegate) -> {
+			log.warn("{} {}", "a\nb", "c", dirty);
+			Throwable logged = delegate.loggedThrowable();
+			assertNotNull(logged);
+			assertNotSame(dirty, logged);
+			assertEquals("java.lang.IllegalStateException: bad_varargs", logged.toString());
+			assertNotNull(delegate.lastArgs);
+			assertEquals("a_b", delegate.lastArgs[0]);
+			assertEquals("c", delegate.lastArgs[1]);
+		});
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void replacesThrowableUsedAsPlaceholderArgument() {
+		IllegalStateException dirty = new IllegalStateException("bad\nargument");
+		IllegalStateException clean = new IllegalStateException("clean argument");
+
+		forEachDelegate((log, delegate) -> {
+			log.info("{} then {}", dirty, "next");
+			assertNotNull(delegate.lastArgs);
+			Object logged = delegate.lastArgs[0];
+			assertNotSame(dirty, logged);
+			assertEquals("java.lang.IllegalStateException: bad_argument", String.valueOf(logged));
+			assertEquals("next", delegate.lastArgs[1]);
+
+			log.info("{} then {}", clean, "next");
+			assertNotNull(delegate.lastArgs);
+			assertSame(clean, delegate.lastArgs[0]);
+		});
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void replacesExplicitThrowableForEveryLevelAndMarkerOverload() {
+		Marker marker = MarkerFactory.getMarker("audit");
+		IllegalStateException dirty = new IllegalStateException("bad\noverload");
+		List<ExplicitThrowableCall> calls = List.of(
+				new ExplicitThrowableCall("trace", TRACE, null, (log, t) -> log.trace("m", t)),
+				new ExplicitThrowableCall("trace marker", TRACE, marker, (log, t) -> log.trace(marker, "m", t)),
+				new ExplicitThrowableCall("debug", DEBUG, null, (log, t) -> log.debug("m", t)),
+				new ExplicitThrowableCall("debug marker", DEBUG, marker, (log, t) -> log.debug(marker, "m", t)),
+				new ExplicitThrowableCall("info", INFO, null, (log, t) -> log.info("m", t)),
+				new ExplicitThrowableCall("info marker", INFO, marker, (log, t) -> log.info(marker, "m", t)),
+				new ExplicitThrowableCall("warn", WARN, null, (log, t) -> log.warn("m", t)),
+				new ExplicitThrowableCall("warn marker", WARN, marker, (log, t) -> log.warn(marker, "m", t)),
+				new ExplicitThrowableCall("error", ERROR, null, (log, t) -> log.error("m", t)),
+				new ExplicitThrowableCall("error marker", ERROR, marker, (log, t) -> log.error(marker, "m", t)));
+
+		forEachDelegate((log, delegate) -> assertAll(calls.stream().map(call -> () -> {
+			call.invocation().accept(log, dirty);
+			Throwable logged = delegate.loggedThrowable();
+			assertNotNull(logged, call.name());
+			assertNotSame(dirty, logged, call.name());
+			assertEquals("java.lang.IllegalStateException: bad_overload", logged.toString(), call.name());
+			assertEquals(call.level(), delegate.lastLevel, call.name());
+			assertSame(call.marker(), delegate.lastMarker, call.name());
+		})));
+	}
+
+	/**
+	 * Runs {@code check} against a sanitising logger over a plain {@link Logger} delegate
+	 * and over a {@link LocationAwareLogger} delegate, reporting failures for both.
+	 *
+	 * @param check receives the sanitising logger and the delegate that records its calls
+	 */
+	private static void forEachDelegate(BiConsumer<Logger, RecordingLogger> check) {
+		assertAll(Stream.of(new RecordingLogger(), new LocationAwareRecordingLogger())
+				.map(delegate -> () -> assertAll(delegate.getClass().getSimpleName(),
+													() -> check.accept(SkyveLoggerFactory.wrap(delegate), delegate))));
+	}
+
+	/**
+	 * One explicit-throwable logging overload.
+	 *
+	 * @param name       the overload's description, used in failure messages
+	 * @param level      the level the overload logs at
+	 * @param marker     the marker the overload passes, or {@code null}
+	 * @param invocation calls the overload on the logger with the throwable
+	 */
+	private record ExplicitThrowableCall(String name, int level, Marker marker, BiConsumer<Logger, Throwable> invocation) {
+		// data only
+	}
+
 	// ---- recording delegate ----
 
 	/**
@@ -288,6 +584,23 @@ class SkyveLoggerFactoryTest {
 			this.lastMsg = msg;
 			this.lastArgs = arguments;
 			this.lastThrowable = throwable;
+		}
+
+		/**
+		 * Returns the throwable the backend would render for the last call: the explicit
+		 * throwable, or else a trailing {@link Throwable} argument, which SLF4J backends
+		 * treat as the throwable.
+		 *
+		 * @return the throwable, or {@code null} if the last call had none
+		 */
+		Throwable loggedThrowable() {
+			if (lastThrowable != null) {
+				return lastThrowable;
+			}
+			if ((lastArgs != null) && (lastArgs.length > 0) && (lastArgs[lastArgs.length - 1] instanceof Throwable t)) {
+				return t;
+			}
+			return null;
 		}
 
 		@Override public boolean isTraceEnabled() { return true; }
@@ -364,9 +677,7 @@ class SkyveLoggerFactoryTest {
 		public void log(Marker marker, String fqcn, int level, String message, Object[] argArray, Throwable t) {
 			this.lastFqcn = fqcn;
 			this.lastLevelInt = level;
-			this.lastMsg = message;
-			this.lastArgs = argArray;
-			this.lastThrowable = t;
+			capture(level, marker, message, argArray, t);
 		}
 	}
 }

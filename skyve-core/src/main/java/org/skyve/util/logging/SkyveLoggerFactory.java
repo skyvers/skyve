@@ -1,5 +1,10 @@
 package org.skyve.util.logging;
 
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.Map;
+import java.util.Set;
+
 import org.skyve.util.OWASP;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -11,12 +16,26 @@ import jakarta.annotation.Nullable;
 
 /**
  * Factory for sanitising {@link Logger} wrappers that strip CR, LF, and other
- * ASCII control characters from log messages and {@link String} arguments before
- * delegating to the underlying SLF4J logger.
+ * ASCII control characters from log messages, {@link String} arguments and
+ * {@link Throwable}s before delegating to the underlying SLF4J logger.
  *
- * <p>Non-{@link String} arguments are passed through unmodified; callers remain
- * responsible for sanitising objects whose {@link Object#toString()} output may
- * contain control characters.
+ * <p>A throwable, whether passed explicitly, as the trailing varargs element or as
+ * an ordinary {@code {}} argument, is forwarded as the same instance unless its
+ * message, localized message or {@link Object#toString()}, or that of any cause or
+ * suppressed exception, contains a control character. Otherwise the whole graph is
+ * forwarded as a copy whose {@code toString()} is the original's, sanitised, whose
+ * messages are prefixed with the original class name, and whose stack traces, causes
+ * and suppressed exceptions mirror the original's. The copy's {@link Object#getClass()}
+ * is a private nested class, so a backend that prints {@code getClass().getName()}
+ * (logback, WildFly's JSON formatter) shows that name, followed by the
+ * original class name from the message. A backend that prints through
+ * {@code toString()} or {@link Throwable#printStackTrace()}, such as WildFly's
+ * pattern formatter, shows the original header with only the control characters
+ * replaced.
+ *
+ * <p>Other arguments are passed through unmodified; callers remain responsible for
+ * sanitising objects whose {@link Object#toString()} output may contain control
+ * characters.
  *
  * <p>Threading: returned loggers are thread-safe when the underlying SLF4J logger
  * is thread-safe. The wrapper holds no mutable state beyond the immutable delegate
@@ -87,9 +106,10 @@ public final class SkyveLoggerFactory {
 	/**
 	 * Sanitises SLF4J 1.7 logging calls before forwarding them to a delegate.
 	 *
-	 * <p>Invariant: the delegate is never replaced after construction. Messages and
-	 * {@link String} arguments are sanitised for every logging level and marker
-	 * overload; enabled checks are forwarded directly and do not allocate.
+	 * <p>Invariant: the delegate is never replaced after construction. Messages,
+	 * {@link String} arguments and {@link Throwable}s are sanitised for every logging
+	 * level and marker overload; enabled checks are forwarded directly and do not
+	 * allocate.
 	 *
 	 * <p>Threading: immutable and thread-safe when the delegate is thread-safe.
 	 *
@@ -144,7 +164,7 @@ public final class SkyveLoggerFactory {
 
 		@Override
 		public void trace(@Nullable String msg, @Nullable Throwable t) {
-			log(null, LocationAwareLogger.TRACE_INT, msg, null, t, () -> delegate.trace(sanitise(msg), t));
+			log(null, LocationAwareLogger.TRACE_INT, msg, null, t, () -> delegate.trace(sanitise(msg), sanitiseThrowable(t)));
 		}
 
 		@Override
@@ -174,7 +194,7 @@ public final class SkyveLoggerFactory {
 
 		@Override
 		public void trace(@Nullable Marker marker, @Nullable String msg, @Nullable Throwable t) {
-			log(marker, LocationAwareLogger.TRACE_INT, msg, null, t, () -> delegate.trace(marker, sanitise(msg), t));
+			log(marker, LocationAwareLogger.TRACE_INT, msg, null, t, () -> delegate.trace(marker, sanitise(msg), sanitiseThrowable(t)));
 		}
 
 		@Override
@@ -204,7 +224,7 @@ public final class SkyveLoggerFactory {
 
 		@Override
 		public void debug(@Nullable String msg, @Nullable Throwable t) {
-			log(null, LocationAwareLogger.DEBUG_INT, msg, null, t, () -> delegate.debug(sanitise(msg), t));
+			log(null, LocationAwareLogger.DEBUG_INT, msg, null, t, () -> delegate.debug(sanitise(msg), sanitiseThrowable(t)));
 		}
 
 		@Override
@@ -234,7 +254,7 @@ public final class SkyveLoggerFactory {
 
 		@Override
 		public void debug(@Nullable Marker marker, @Nullable String msg, @Nullable Throwable t) {
-			log(marker, LocationAwareLogger.DEBUG_INT, msg, null, t, () -> delegate.debug(marker, sanitise(msg), t));
+			log(marker, LocationAwareLogger.DEBUG_INT, msg, null, t, () -> delegate.debug(marker, sanitise(msg), sanitiseThrowable(t)));
 		}
 
 		@Override
@@ -264,7 +284,7 @@ public final class SkyveLoggerFactory {
 
 		@Override
 		public void info(@Nullable String msg, @Nullable Throwable t) {
-			log(null, LocationAwareLogger.INFO_INT, msg, null, t, () -> delegate.info(sanitise(msg), t));
+			log(null, LocationAwareLogger.INFO_INT, msg, null, t, () -> delegate.info(sanitise(msg), sanitiseThrowable(t)));
 		}
 
 		@Override
@@ -294,7 +314,7 @@ public final class SkyveLoggerFactory {
 
 		@Override
 		public void info(@Nullable Marker marker, @Nullable String msg, @Nullable Throwable t) {
-			log(marker, LocationAwareLogger.INFO_INT, msg, null, t, () -> delegate.info(marker, sanitise(msg), t));
+			log(marker, LocationAwareLogger.INFO_INT, msg, null, t, () -> delegate.info(marker, sanitise(msg), sanitiseThrowable(t)));
 		}
 
 		@Override
@@ -324,7 +344,7 @@ public final class SkyveLoggerFactory {
 
 		@Override
 		public void warn(@Nullable String msg, @Nullable Throwable t) {
-			log(null, LocationAwareLogger.WARN_INT, msg, null, t, () -> delegate.warn(sanitise(msg), t));
+			log(null, LocationAwareLogger.WARN_INT, msg, null, t, () -> delegate.warn(sanitise(msg), sanitiseThrowable(t)));
 		}
 
 		@Override
@@ -354,7 +374,7 @@ public final class SkyveLoggerFactory {
 
 		@Override
 		public void warn(@Nullable Marker marker, @Nullable String msg, @Nullable Throwable t) {
-			log(marker, LocationAwareLogger.WARN_INT, msg, null, t, () -> delegate.warn(marker, sanitise(msg), t));
+			log(marker, LocationAwareLogger.WARN_INT, msg, null, t, () -> delegate.warn(marker, sanitise(msg), sanitiseThrowable(t)));
 		}
 
 		@Override
@@ -384,7 +404,7 @@ public final class SkyveLoggerFactory {
 
 		@Override
 		public void error(@Nullable String msg, @Nullable Throwable t) {
-			log(null, LocationAwareLogger.ERROR_INT, msg, null, t, () -> delegate.error(sanitise(msg), t));
+			log(null, LocationAwareLogger.ERROR_INT, msg, null, t, () -> delegate.error(sanitise(msg), sanitiseThrowable(t)));
 		}
 
 		@Override
@@ -414,7 +434,7 @@ public final class SkyveLoggerFactory {
 
 		@Override
 		public void error(@Nullable Marker marker, @Nullable String msg, @Nullable Throwable t) {
-			log(marker, LocationAwareLogger.ERROR_INT, msg, null, t, () -> delegate.error(marker, sanitise(msg), t));
+			log(marker, LocationAwareLogger.ERROR_INT, msg, null, t, () -> delegate.error(marker, sanitise(msg), sanitiseThrowable(t)));
 		}
 
 		/**
@@ -422,8 +442,9 @@ public final class SkyveLoggerFactory {
 		 *
 		 * <p>If the delegate is location-aware, this method performs the same throwable
 		 * normalisation that SLF4J helper classes normally provide before invoking the
-		 * lower-level API. Otherwise it runs {@code fallback}, which uses the matching
-		 * ordinary {@link Logger} overload.
+		 * lower-level API, then sanitises the selected throwable with
+		 * {@link #sanitiseThrowable(Throwable)}. Otherwise it runs {@code fallback},
+		 * which uses the matching ordinary {@link Logger} overload.
 		 *
 		 * <p>Complexity: O(n) time and space where n is the number of logging arguments.
 		 *
@@ -439,7 +460,7 @@ public final class SkyveLoggerFactory {
 			if (delegate instanceof LocationAwareLogger law) {
 				Throwable normalisedThrowable = normaliseThrowable(arguments, throwable);
 				Object[] normalisedArguments = normaliseArgs(arguments, normalisedThrowable, throwable);
-				law.log(marker, CALLER_BOUNDARY_FQCN, level, sanitise(msg), normalisedArguments, normalisedThrowable);
+				law.log(marker, CALLER_BOUNDARY_FQCN, level, sanitise(msg), normalisedArguments, sanitiseThrowable(normalisedThrowable));
 				return;
 			}
 			fallback.run();
@@ -456,8 +477,8 @@ public final class SkyveLoggerFactory {
 		}
 
 		/**
-		 * Returns a copy of {@code args} with each {@link String} element sanitised.
-		 * Non-{@link String} elements are passed through unchanged.
+		 * Returns a copy of {@code args} with each element sanitised by
+		 * {@link #sanitiseArg(Object)}.
 		 *
 		 * @param args the argument array; may be {@code null}
 		 * @return a sanitised copy, or an empty array if {@code args} was {@code null}
@@ -475,13 +496,130 @@ public final class SkyveLoggerFactory {
 		}
 
 		/**
-		 * Returns {@code arg} sanitised only when it is a {@link String}.
+		 * Returns {@code arg} sanitised when it is a {@link String} or a {@link Throwable}.
 		 *
 		 * @param arg the logging argument; may be {@code null}
-		 * @return the sanitised string, or the original argument for non-string values
+		 * @return the sanitised string, the result of {@link #sanitiseThrowable(Throwable)}
+		 *         for a throwable, or the original argument for any other value
 		 */
 		private static @Nullable Object sanitiseArg(@Nullable Object arg) {
-			return (arg instanceof String string) ? sanitise(string) : arg;
+			if (arg instanceof String string) {
+				return sanitise(string);
+			}
+			return (arg instanceof Throwable t) ? sanitiseThrowable(t) : arg;
+		}
+
+		/**
+		 * Returns {@code throwable}, or a sanitised copy of its whole graph when the text
+		 * of any throwable in it contains a log-injection control character.
+		 *
+		 * <p>The graph is {@code throwable} and every throwable reachable from it through
+		 * {@link Throwable#getCause()} and {@link Throwable#getSuppressed()}. A throwable's
+		 * text is its {@link Throwable#getMessage()}, {@link Throwable#getLocalizedMessage()}
+		 * and {@link Throwable#toString()}.
+		 *
+		 * <p>Complexity: O(n) time and space where n is the number of throwables in the
+		 * graph. A clean graph allocates only the identity set that guards the walk against
+		 * cycles, beyond what the throwables' own accessors allocate.
+		 *
+		 * @param throwable the throwable to check; may be {@code null}
+		 * @return {@code throwable} itself when it is {@code null} or its graph is clean,
+		 *         otherwise a {@link SanitisedThrowable} copy of the graph
+		 */
+		private static @Nullable Throwable sanitiseThrowable(@Nullable Throwable throwable) {
+			if ((throwable == null) || (! containsControlCharacter(throwable, Collections.newSetFromMap(new IdentityHashMap<>())))) {
+				return throwable;
+			}
+			return copy(throwable, new IdentityHashMap<>());
+		}
+
+		/**
+		 * Tests whether the text of {@code throwable}, or of any throwable reachable from it
+		 * through causes and suppressed exceptions, contains a log-injection control
+		 * character.
+		 *
+		 * <p>Side effects: adds each throwable visited to {@code visited}.
+		 *
+		 * @param throwable the throwable to check; must not be {@code null}
+		 * @param visited   the throwables already checked, compared by identity; a
+		 *                  throwable in it is not checked again, so cycles terminate
+		 * @return {@code true} when a control character is found
+		 */
+		private static boolean containsControlCharacter(@Nonnull Throwable throwable, @Nonnull Set<Throwable> visited) {
+			if (! visited.add(throwable)) {
+				return false;
+			}
+			if (containsControlCharacter(throwable.getMessage()) ||
+					containsControlCharacter(throwable.getLocalizedMessage()) ||
+					containsControlCharacter(throwable.toString())) {
+				return true;
+			}
+			Throwable cause = throwable.getCause();
+			if ((cause != null) && containsControlCharacter(cause, visited)) {
+				return true;
+			}
+			for (Throwable suppressed : throwable.getSuppressed()) {
+				if (containsControlCharacter(suppressed, visited)) {
+					return true;
+				}
+			}
+			return false;
+		}
+
+		/**
+		 * Tests whether {@code value} contains a character that
+		 * {@link OWASP#sanitiseLog(String)} replaces: U+0000 to U+001F, or U+007F.
+		 *
+		 * @param value the text to check; may be {@code null}
+		 * @return {@code true} when {@code value} contains such a character
+		 */
+		private static boolean containsControlCharacter(@Nullable String value) {
+			if (value != null) {
+				for (int i = 0, l = value.length(); i < l; i++) {
+					char c = value.charAt(i);
+					if ((c < 0x20) || (c == 0x7f)) {
+						return true;
+					}
+				}
+			}
+			return false;
+		}
+
+		/**
+		 * Returns the {@link SanitisedThrowable} copy of {@code original}, building it and
+		 * the copies of its cause and suppressed exceptions when it is not yet in
+		 * {@code copies}.
+		 *
+		 * <p>Side effects: adds each copy built to {@code copies} before its cause and
+		 * suppressed exceptions are copied, so a cycle in the original graph becomes the
+		 * same cycle in the copy.
+		 *
+		 * @param original the throwable to copy; must not be {@code null}
+		 * @param copies   the copies built so far, keyed by original identity
+		 * @return the copy of {@code original}; never {@code null}
+		 */
+		private static @Nonnull SanitisedThrowable copy(@Nonnull Throwable original, @Nonnull Map<Throwable, SanitisedThrowable> copies) {
+			SanitisedThrowable existing = copies.get(original);
+			if (existing != null) {
+				return existing;
+			}
+			// not computeIfAbsent(): the copy must be in the map before its cause and
+			// suppressed exceptions are copied, so that a cycle finds it
+			SanitisedThrowable result = new SanitisedThrowable(original);
+			copies.put(original, result);
+			result.setStackTrace(original.getStackTrace());
+			Throwable cause = original.getCause();
+			if (cause != null) {
+				SanitisedThrowable causeCopy = copy(cause, copies);
+				// a getCause() override can return the throwable itself, which initCause() refuses
+				if (causeCopy != result) {
+					result.initCause(causeCopy);
+				}
+			}
+			for (Throwable suppressed : original.getSuppressed()) {
+				result.addSuppressed(copy(suppressed, copies));
+			}
+			return result;
 		}
 
 		/**
@@ -522,6 +660,97 @@ public final class SkyveLoggerFactory {
 			Object[] normalisedArguments = new Object[n];
 			System.arraycopy(arguments, 0, normalisedArguments, 0, n);
 			return sanitiseArgs(normalisedArguments);
+		}
+	}
+
+	/**
+	 * Stands in for a throwable whose graph contains log-injection control characters.
+	 *
+	 * <p>Its {@link #toString()} is the original's, sanitised. Its {@link #getMessage()}
+	 * and {@link #getLocalizedMessage()} are the original class name, followed by
+	 * {@code ": "} and the original's message or localized message, sanitised, when there
+	 * is one; that keeps the original class in the output of a backend that prints
+	 * {@code getClass().getName()} and the message rather than {@code toString()}. The
+	 * stack trace is the original's; the cause and suppressed exceptions are the copies
+	 * of the original's.
+	 *
+	 * <p>Invariant: the text is fixed at construction; the stack trace, cause and
+	 * suppressed exceptions are set once, while the graph is copied.
+	 *
+	 * <p>Threading: confined to the logging call that builds it until the graph is
+	 * complete, and not changed after it is passed to the delegate.
+	 */
+	private static final class SanitisedThrowable extends Throwable {
+		private static final long serialVersionUID = -2304655315480950183L;
+
+		private final String message;
+		private final String localizedMessage;
+		private final String text;
+
+		/**
+		 * Captures the sanitised text of {@code original}.
+		 *
+		 * @param original the throwable to stand in for; must not be {@code null}
+		 */
+		private SanitisedThrowable(@Nonnull Throwable original) {
+			String className = original.getClass().getName();
+			message = describe(className, original.getMessage());
+			localizedMessage = describe(className, original.getLocalizedMessage());
+			text = OWASP.sanitiseLog(original.toString());
+		}
+
+		/**
+		 * Returns {@code className}, followed by {@code ": "} and {@code detail} when there
+		 * is a detail, with control characters replaced.
+		 *
+		 * @param className the original throwable's class name; must not be {@code null}
+		 * @param detail    the original's message or localized message; may be {@code null}
+		 * @return the sanitised description; never {@code null}
+		 */
+		@SuppressWarnings("null") // sanitiseLog() returns null only for a null argument
+		private static @Nonnull String describe(@Nonnull String className, @Nullable String detail) {
+			return (detail == null) ? className : OWASP.sanitiseLog(className + ": " + detail);
+		}
+
+		/**
+		 * Returns the original class name and the original's sanitised message.
+		 *
+		 * @return the description built at construction; never {@code null}
+		 */
+		@Override
+		public String getMessage() {
+			return message;
+		}
+
+		/**
+		 * Returns the original class name and the original's sanitised localized message.
+		 *
+		 * @return the description built at construction; never {@code null}
+		 */
+		@Override
+		public String getLocalizedMessage() {
+			return localizedMessage;
+		}
+
+		/**
+		 * Returns the original's {@code toString()}, sanitised.
+		 *
+		 * @return the text captured at construction
+		 */
+		@Override
+		public String toString() {
+			return text;
+		}
+
+		/**
+		 * Returns this throwable without capturing the current stack, which the copy
+		 * replaces with the original's.
+		 *
+		 * @return this throwable
+		 */
+		@Override
+		public synchronized Throwable fillInStackTrace() {
+			return this;
 		}
 	}
 }
