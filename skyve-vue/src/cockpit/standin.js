@@ -81,7 +81,8 @@
  *   then an offset that is not a whole number, is negative or is over 1,000 (it defaults to 0), then a limit as for
  *   notifications, each 400; then a provider not registered, 404 "That list was not found.".
  * - An item is {id, title, subtitle, due, link}, subtitle, due and link null when absent; a link is {module, document,
- *   query, bizId, href}, the parts it does not have null, href the router URL relative to the context root with each
+ *   query, bizId, defaultQuery, href}, the parts it does not have null, defaultQuery only on a document's list (the
+ *   name of the document's default query in the module), href the router URL relative to the context root with each
  *   name encoded: ?a=e&m=&d=&i= for a record, ?a=l&m=&q= for a document's or a query's list.
  * - There is no inbox POST: one is 404 "There is no such cockpit call.", after the CSRF check.
  */
@@ -1298,12 +1299,13 @@ function cacheInboxCount() {
 
 /**
  * A link as the server answers it, with its href built from the parts given: a record's edit view (document and
- * bizId), a document's list (document) or a query's list (query).
+ * bizId), a document's list (document, and defaultQuery when the module names one for the document, as admin does
+ * qContacts for Contact; else the document's own name, as for the query the server makes) or a query's list (query).
  */
-function inboxLink(module, { document = null, query = null, bizId = null }) {
+function inboxLink(module, { document = null, query = null, bizId = null, defaultQuery = null }) {
 	const q = encodeURIComponent;
 	const href = bizId ? `?a=e&m=${q(module)}&d=${q(document)}&i=${q(bizId)}` : `?a=l&m=${q(module)}&q=${q(query ?? document)}`;
-	return { module, document, query, bizId, href };
+	return { module, document, query, bizId, defaultQuery: (document && !bizId) ? (defaultQuery ?? document) : null, href };
 }
 
 /**
@@ -1341,7 +1343,7 @@ function seedInbox() {
 	timesheets[0] = inboxItem('ts-overdue-1', 'Timesheet for Priya Shah', 'Week ending 15 Nov', -3 * 24 * 60,
 		inboxLink('time', { document: 'Timesheet', bizId: 'ts1' }));
 	timesheets[1] = inboxItem('ts-markup', '<img src=x onerror="window.devInboxXss = 1"> **bold** <b>tag</b>', 'Shown as typed', -90,
-		inboxLink('admin', { document: 'Contact' }));
+		inboxLink('admin', { document: 'Contact', defaultQuery: 'qContacts' }));
 	timesheets[2] = inboxItem('ts-overdue-3', 'All the timesheets waiting', 'The Tags query', -5,
 		inboxLink('admin', { query: 'qTags' }));
 	timesheets[3] = inboxItem('ts-no-link', 'A timesheet with no link', 'Its link did not check out', 45, null);

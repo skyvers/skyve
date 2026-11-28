@@ -20,9 +20,9 @@ let overrides;
 
 /** A link of each kind, as the server answers them. */
 const LINKS = {
-    record: (bizId) => ({ module: 'time', document: 'Timesheet', query: null, bizId, href: `?a=e&m=time&d=Timesheet&i=${bizId}` }),
-    list: { module: 'admin', document: 'Contact', query: null, bizId: null, href: '?a=l&m=admin&q=Contact' },
-    query: { module: 'admin', document: null, query: 'qTags', bizId: null, href: '?a=l&m=admin&q=qTags' }
+    record: (bizId) => ({ module: 'time', document: 'Timesheet', query: null, bizId, defaultQuery: null, href: `?a=e&m=time&d=Timesheet&i=${bizId}` }),
+    list: { module: 'admin', document: 'Contact', query: null, bizId: null, defaultQuery: 'qContacts', href: '?a=l&m=admin&q=Contact' },
+    query: { module: 'admin', document: null, query: 'qTags', bizId: null, defaultQuery: null, href: '?a=l&m=admin&q=qTags' }
 };
 
 /** An item as the server sends it, due hours from now. */
@@ -281,8 +281,8 @@ describe('opening an item', () => {
         window.removeEventListener('skyve-cockpit-open-list', take);
         expect(seen).toEqual([
             ['skyve-cockpit-open-record', { module: 'time', document: 'Timesheet', bizId: 't1' }],
-            ['skyve-cockpit-open-list', { module: 'admin', document: 'Contact', query: null }],
-            ['skyve-cockpit-open-list', { module: 'admin', document: null, query: 'qTags' }]
+            ['skyve-cockpit-open-list', { module: 'admin', document: 'Contact', query: null, defaultQuery: 'qContacts' }],
+            ['skyve-cockpit-open-list', { module: 'admin', document: null, query: 'qTags', defaultQuery: null }]
         ]);
         expect(clicks.every((click) => click.defaultPrevented)).toBe(true);
         expect(assign).not.toHaveBeenCalled();

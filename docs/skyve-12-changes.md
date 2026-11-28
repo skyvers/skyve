@@ -744,9 +744,8 @@ its place. A blank name throws an `IllegalArgumentException`, which stops the ap
   id or title, or an id longer than 36 characters (a bizId's length), is dropped and logged. The link is `InboxLink.edit(module, document, bizId)`, a
   record's edit view, `InboxLink.list(module, document)`, a document's list, or
   `InboxLink.query(module, query)`, a query's list. A document's list opens the module's query of
-  that name when it has one, otherwise the document's default query. SmartClient opens it in place
-  with the module's one menu list of the document's rows, which can be a filtered query of the
-  document; link with `InboxLink.query` when the list must be the same in every renderer. The
+  that name when it has one, otherwise the document's default query. SmartClient opens the
+  document's default query in place when the desktop has its list, and otherwise loads the page. The
   cockpit checks it against the customer's metadata and builds the URL itself; a link that does not check out is not sent, the item is shown
   without one, and a warning names the provider and the item. The cockpit does not check that the
   user may open the target: the view does, as for any URL.
@@ -789,12 +788,14 @@ coming in a later release.
 
 **A custom SmartClient host.** An Inbox item that links to a list fires a new event, the list
 sibling of `skyve-cockpit-open-record`. The panel dispatches `skyve-cockpit-open-list` on `window`
-as a cancellable `CustomEvent` with `detail {module, document, query}`: `document` for a document's
-list, `query` for a query's list, the other `null`. A sheet closes first. A host that shows lists in
+as a cancellable `CustomEvent` with `detail {module, document, query, defaultQuery}`: `document`
+for a document's list, `query` for a query's list, the other `null`; `defaultQuery`, for a
+document's list, is the name of the document's default query in the module, and otherwise `null`.
+A sheet closes first. A host that shows lists in
 place cancels it with `preventDefault()` and opens the list itself; when no listener cancels it, the
 page goes to the list's router URL (`?a=l&m=<module>&q=<query or document>`). Skyve's desktop
-(`harness.js`) cancels it when it can place the list: the data source of that name, or else the one
-menu list of the document's rows. A host of your own that has no listener keeps working, by a page
+(`harness.js`) cancels it when it can place the list: the data source of the query's name or of the
+document's default query, when the desktop has it. A host of your own that has no listener keeps working, by a page
 load.
 
 **What does not change.** No table, no setting and no `web.xml` change. A customer with no

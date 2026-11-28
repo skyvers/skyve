@@ -11,16 +11,16 @@ import jakarta.annotation.Nullable;
  * <p>The cockpit checks the link against the user's customer's metadata and builds the URL itself, so a provider can
  * never send the panel an arbitrary URL. A record link is valid when the module exists in the customer, has the
  * document (its own or one it references), and the bizId is a plain id (letters, digits, {@code _} and {@code -}, at
- * most 36 characters). A list link is valid when the module exists and has the document; a query link when the module
- * exists and has the query. A link must have exactly one of those shapes: any other mix of values is invalid. A link
+ * most 36 characters). A list link is valid when the module exists and has the document, and the document has a
+ * default query (it is persistent); a query link when the module exists and has the query. A link must have exactly one of those shapes: any other mix of values is invalid. A link
  * that does not check out is not sent: the item is shown without a link, and a warning names the provider and the
  * item.
  *
  * <p>A document's list opens as the router opens {@code ?a=l&m=<module>&q=<document>}: the module's query of that name
- * when it has one, otherwise the module's default query for the document. SmartClient's desktop opens it in place
- * when the module's menu has exactly one list of the document's rows, which may be a filtered query of the document
- * rather than its default query. Name the query with {@link #query(String, String)} when a module has a query named
- * like a document, or when the list must be the same in every renderer.
+ * when it has one, otherwise the module's default query for the document. SmartClient's desktop opens the default
+ * query's list in place when the desktop has it (the user's menu lists it), and otherwise loads the page. Name the query
+ * with {@link #query(String, String)} when a module has a query named like a document, which the router opens in place
+ * of the default query.
  *
  * <p>The cockpit does not check that the user may open the target: the view applies Skyve's security, and a user who
  * may not sees the normal refusal.

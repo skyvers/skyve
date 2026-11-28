@@ -239,9 +239,11 @@ function agrees({ href, module, document, query, bizId }) {
 /**
  * Opens an item's link in the page. A record goes through openRecord (the cancellable skyve-cockpit-open-record event,
  * or its router URL). A list goes through the cancellable skyve-cockpit-open-list event, with detail {module,
- * document, query} (document for a document's list, query for a metadata query's, the other null): a host that shows
- * lists in place (SmartClient) cancels it and opens the list itself; otherwise the page goes to the list's router
- * URL (see openInPage).
+ * document, query, defaultQuery} (document for a document's list, query for a metadata query's, the other null;
+ * defaultQuery, for a document's list, the name of the document's default query in the module, the query its menu
+ * item lists, and otherwise null): a host that shows lists in place (SmartClient) cancels it and opens the list itself;
+ * otherwise the page goes to the list's router URL (see openInPage). The href does not say defaultQuery, so it is
+ * passed only as text, for a document's list, and the host checks it as it checks the other names.
  */
 export function openItem(item) {
 	const link = linkOf(item);
@@ -249,11 +251,12 @@ export function openItem(item) {
 		return;
 	}
 	// the fields, which linkOf has checked against the href
-	const { module, document, query, bizId } = item.link;
+	const { module, document, query, bizId, defaultQuery } = item.link;
 	if (link.record) {
 		openRecord({ module, document, bizId });
 	}
 	else {
-		openInPage('skyve-cockpit-open-list', { module, document, query }, link.url);
+		const listQuery = (document && (typeof defaultQuery === 'string')) ? defaultQuery : null;
+		openInPage('skyve-cockpit-open-list', { module, document, query, defaultQuery: listQuery }, link.url);
 	}
 }

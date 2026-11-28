@@ -14,41 +14,20 @@ let details;
 
 /** A stand-in for SmartClient's data source class: what isc.isA.DataSource recognises, with the document it lists. */
 class DataSource {
-    constructor(modoc, aggregate = false) {
+    constructor(modoc) {
         this.modoc = modoc;
-        this.aggregate = aggregate;
     }
 }
 
 /**
- * The admin menu's nodes, as its tree holds them: a document's list is the grid item of its default query (Contacts,
- * qContacts), beside a summary of the same document, two lists of Audit, a model's list of Contact, a map of contacts,
- * the Tags query (listed in two groups) and an edit item, some in a group.
- */
-const ADMIN_MENU = [
-    { name: 'qContacts', ref: 'grid', config: {} },
-    { name: 'qContactsByContactType', ref: 'grid', config: {} },
-    { name: 'Contact__people', ref: 'grid', config: {} },
-    { name: 'qContacts_location', ref: 'map' },
-    { desc: 'Audits', sub: [] },
-    { name: 'qAudits', ref: 'grid', config: {} },
-    { name: 'qAuditsToday', ref: 'grid', config: { autoPopulate: false } },
-    { name: 'qTags', ref: 'grid', config: {} },
-    { name: 'Contact', ref: 'edit' },
-    { desc: 'Tagging', sub: [] },
-    { name: 'qTags', ref: 'grid', config: { autoPopulate: false } }
-];
-
-/**
  * A window that has run harness.js, with the desktop's admin module in the menu (and time loaded by a view), the data
- * sources of admin's menu and one named for its Note document, and the cockpit's column made, so that its listeners
- * are on.
+ * sources of admin's menu, and the cockpit's column made, so that its listeners are on.
  */
 function desktop() {
     ({ window } = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/skyve/', runScripts: 'outside-only' }));
     const listView = { contents: { name: 'list view' } };
     details = { hideMember: vi.fn(), showMember: vi.fn(), addMember: vi.fn(), hasMember: () => true };
-    const canvases = { details, adminTree: { data: { root: { name: 'admin' }, getAllNodes: () => ADMIN_MENU } } };
+    const canvases = { details, adminTree: { data: { root: { name: 'admin' } } } };
     isc = {
         BizUtil: {
             addClassProperties(properties) {
@@ -73,13 +52,9 @@ function desktop() {
     window.isc = isc;
     window.SKYVE = { cockpit: { mount: vi.fn() } };
     window.admin_qContacts = new DataSource('admin.Contact');
-    window.admin_qContactsByContactType = new DataSource('admin.Contact', true);
-    window.admin_Contact__people = new DataSource('admin.Contact');
-    window.admin_qContacts_location = new DataSource('admin.Contact');
-    window.admin_qAudits = new DataSource('admin.Audit');
-    window.admin_qAuditsToday = new DataSource('admin.Audit');
+    window.admin_Group = new DataSource('admin.Group');
     window.admin_qTags = new DataSource('admin.Tag');
-    window.admin_Note = new DataSource('admin.Note');
+    window.admin_qAuditsToday = new DataSource('admin.Audit');
     // a global of a data source's name that is not one
     window.admin_qFake = { not: 'a data source' };
     window.eval(HARNESS);
@@ -95,12 +70,11 @@ beforeEach(desktop);
 
 describe('the open-list event', () => {
     it.each([
-        ['a document\'s list with a data source of its own name', { module: 'admin', document: 'Note', query: null }, ['admin_Note']],
-        ['a document\'s list with the data source its menu item uses (its default query), as the menu does',
-            { module: 'admin', document: 'Contact', query: null }, ['admin_qContacts', ADMIN_MENU[0].config]],
-        ['a document\'s list whose one query the menu lists in two groups, with its first item',
-            { module: 'admin', document: 'Tag', query: null }, ['admin_qTags', ADMIN_MENU[7].config]],
-        ['a query\'s list', { module: 'admin', document: null, query: 'qTags' }, ['admin_qTags']]
+        ['a document\'s list with the data source of its default query, which its module names',
+            { module: 'admin', document: 'Contact', query: null, defaultQuery: 'qContacts' }, ['admin_qContacts']],
+        ['a document\'s list with the data source of the default query the server makes for it, named for the document',
+            { module: 'admin', document: 'Group', query: null, defaultQuery: 'Group' }, ['admin_Group']],
+        ['a query\'s list', { module: 'admin', document: null, query: 'qTags', defaultQuery: null }, ['admin_qTags']]
     ])('opens %s in the desktop\'s grid, in place of the edit view, and is cancelled', (what, detail, call) => {
         const editView = isc.BizUtil._currentView;
         expect(dispatch('skyve-cockpit-open-list', detail)).toBe(true);
@@ -113,27 +87,34 @@ describe('the open-list event', () => {
 
     it('changes only the grid\'s data source when the list view is already shown', () => {
         isc.BizUtil._currentView = isc.ListView.contents;
-        expect(dispatch('skyve-cockpit-open-list', { module: 'admin', document: null, query: 'qTags' })).toBe(true);
+        expect(dispatch('skyve-cockpit-open-list', { module: 'admin', document: null, query: 'qTags', defaultQuery: null })).toBe(true);
         expect(details.hideMember).not.toHaveBeenCalled();
         expect(details.showMember).not.toHaveBeenCalled();
         expect(isc.ListView.setGridDataSource).toHaveBeenCalledWith('admin_qTags');
     });
 
     it.each([
-        ['a module the desktop does not know', { module: 'nowhere', document: 'Contact', query: null }],
-        ['a module that is not text', { module: ['admin'], document: 'Contact', query: null }],
-        ['an Object property for a module', { module: 'constructor', document: 'Contact', query: null }],
-        ['a list the desktop has no data source for', { module: 'admin', document: 'User', query: null }],
-        ['a document whose menu has more than one list of its rows', { module: 'admin', document: 'Audit', query: null }],
-        ['a document of a module the desktop knows only from a loaded view', { module: 'time', document: 'Timesheet', query: null }],
-        ['a query that has no data source, though the menu lists its document', { module: 'admin', document: null, query: 'Contact' }],
-        ['a global of that name that is not a data source', { module: 'admin', document: null, query: 'qFake' }],
-        ['a name that is not plain', { module: 'admin', document: null, query: 'q.Tags' }],
-        ['a name that would reach another global', { module: 'admin', document: null, query: 'Contact;alert(1)' }],
-        ['an Object property for a name', { module: 'admin', document: 'constructor', query: null }],
-        ['__proto__ for a name', { module: 'admin', document: '__proto__', query: null }],
-        ['a name starting with a digit', { module: 'admin', document: '1Contact', query: null }],
-        ['no name', { module: 'admin', document: null, query: null }],
+        ['a module the desktop does not know', { module: 'nowhere', document: 'Contact', query: null, defaultQuery: 'qContacts' }],
+        ['a module that is not text', { module: ['admin'], document: 'Contact', query: null, defaultQuery: 'qContacts' }],
+        ['an Object property for a module', { module: 'constructor', document: 'Contact', query: null, defaultQuery: 'qContacts' }],
+        ['a document\'s list the desktop has no data source for', { module: 'admin', document: 'User', query: null, defaultQuery: 'qUsers' }],
+        ['a document whose default query has no data source, though a filtered query of it has one',
+            { module: 'admin', document: 'Audit', query: null, defaultQuery: 'qAudits' }],
+        ['a document\'s list with no default query, though its default query has a data source', { module: 'admin', document: 'Contact', query: null, defaultQuery: null }],
+        ['a document\'s list with no default query, though a data source has the document\'s name', { module: 'admin', document: 'Group', query: null }],
+        ['a default query with no document', { module: 'admin', document: null, query: null, defaultQuery: 'qContacts' }],
+        ['a document of a module the desktop knows only from a loaded view', { module: 'time', document: 'Timesheet', query: null, defaultQuery: 'Timesheet' }],
+        ['a query that has no data source, though its document\'s default query has one', { module: 'admin', document: null, query: 'Contact', defaultQuery: null }],
+        ['a global of that name that is not a data source', { module: 'admin', document: null, query: 'qFake', defaultQuery: null }],
+        ['a default query whose global is not a data source', { module: 'admin', document: 'Contact', query: null, defaultQuery: 'qFake' }],
+        ['a name that is not plain', { module: 'admin', document: null, query: 'q.Tags', defaultQuery: null }],
+        ['a default query that is not plain', { module: 'admin', document: 'Contact', query: null, defaultQuery: 'q.Contacts' }],
+        ['a default query that would reach another global', { module: 'admin', document: 'Contact', query: null, defaultQuery: 'qContacts;alert(1)' }],
+        ['a default query that is not text', { module: 'admin', document: 'Contact', query: null, defaultQuery: ['qContacts'] }],
+        ['an Object property for a default query', { module: 'admin', document: 'Contact', query: null, defaultQuery: 'constructor' }],
+        ['__proto__ for a default query', { module: 'admin', document: 'Contact', query: null, defaultQuery: '__proto__' }],
+        ['a default query starting with a digit', { module: 'admin', document: 'Contact', query: null, defaultQuery: '1qContacts' }],
+        ['no name', { module: 'admin', document: null, query: null, defaultQuery: null }],
         ['no detail', null]
     ])('is left to the panel for %s: not cancelled, and the view stays', (what, detail) => {
         const view = isc.BizUtil._currentView;
