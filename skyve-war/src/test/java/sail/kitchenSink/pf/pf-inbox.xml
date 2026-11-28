@@ -69,7 +69,7 @@
 			<action name="FillInbox" />
 			<comment>The push arrives over the stream, and the Inbox tab, on screen, fetches the groups and then the group's first page</comment>
 			<waitFor timeoutMillis="20000"><![CDATA[
-				const group = [...document.querySelectorAll('#skyve-cockpit-tabpanel section')].find((s) => s.querySelector('h3')?.textContent.trim() === 'Kitchen sink inbox');
+				const group = [...document.querySelectorAll('#skyve-cockpit-tabpanel section')].find((s) => s.querySelector('h3 > span[id]')?.textContent.trim() === 'Kitchen sink inbox');
 				return (document.querySelector('#skyve-cockpit-tab-inbox .skyve-cockpit-count [aria-hidden="true"]')?.textContent.trim() === '25') &&
 						(group !== undefined) && (group.querySelectorAll('li').length === 20);
 			]]></waitFor>
@@ -237,7 +237,7 @@
 			<action name="BreakInbox" />
 			<comment>The push arrives over the stream, and the Inbox tab fetches the groups, which mark the kitchen sink's as failed</comment>
 			<waitFor timeoutMillis="20000"><![CDATA[
-				const group = [...document.querySelectorAll('#skyve-cockpit-tabpanel section')].find((s) => s.querySelector('h3')?.textContent.trim() === 'Kitchen sink inbox');
+				const group = [...document.querySelectorAll('#skyve-cockpit-tabpanel section')].find((s) => s.querySelector('h3 > span[id]')?.textContent.trim() === 'Kitchen sink inbox');
 				return (group !== undefined) && group.textContent.includes('This list could not be loaded.');
 			]]></waitFor>
 			<testScript message="The group failed in place: Try again, no items, and no banner"><![CDATA[

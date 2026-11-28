@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <!--
 	SmartClient SAIL script for the cockpit's Inbox tab, a member of inbox.suite.xml: pf/pf-inbox.xml step for step, in the
-	desktop, where a record or list link opens in place of the current view with no page load. The inbox is the kitchen
+	desktop, where a record link, or a list link the desktop has a data source for, opens in place of the current view
+	with no page load; another list link opens by a page load. The inbox is the kitchen
 	sink's stand-in provider (modules.kitchensink.KitchenSinkInbox), which the demo customer's observer registers; it holds
 	each user's items in the server's memory, and the Kitchen Sink's Fill My Inbox, Clear My Inbox and Break My Inbox
 	actions change them and push "inbox" to the user. The view's required Text is typed before an action, as the server
@@ -71,7 +72,7 @@
 			<action name="FillInbox" />
 			<comment>The push arrives over the stream, and the Inbox tab, on screen, fetches the groups and then the group's first page</comment>
 			<waitFor timeoutMillis="20000"><![CDATA[
-				const group = [...document.querySelectorAll('#skyve-cockpit-tabpanel section')].find((s) => s.querySelector('h3')?.textContent.trim() === 'Kitchen sink inbox');
+				const group = [...document.querySelectorAll('#skyve-cockpit-tabpanel section')].find((s) => s.querySelector('h3 > span[id]')?.textContent.trim() === 'Kitchen sink inbox');
 				return (document.querySelector('#skyve-cockpit-tab-inbox .skyve-cockpit-count [aria-hidden="true"]')?.textContent.trim() === '25') &&
 						(group !== undefined) && (group.querySelectorAll('li').length === 20);
 			]]></waitFor>
@@ -123,7 +124,7 @@
 		</method>
 	</interaction>
 	<interaction name="Links">
-		<description>Checks that task 5, whose link names a module that does not exist, has no link, and that tasks 1, 3 and 4 link to the contact, the contacts list and the tags list. Opens task 1 (the contact) and then task 3 (the contacts list) in the desktop, with no page load and the cockpit still open.</description>
+		<description>Checks that task 5, whose link names a module that does not exist, has no link, and that tasks 1, 3 and 4 link to the contact, the contacts list and the tags list. Opens task 1 (the contact) and task 4 (the tags query's list) in the desktop, with no page load and the cockpit still open; then task 3, the contacts document's list, which the desktop has no data source for, by a page load.</description>
 		<method>
 			<testScript message="Task 5 is plain text, and tasks 1, 3 and 4 link to the contact, the contacts list and the tags list"><![CDATA[
 				const rows = [...document.querySelectorAll('#skyve-cockpit-tabpanel section li')];
@@ -147,15 +148,28 @@
 						(document.querySelectorAll('#skyve-cockpit-tabpanel section li').length === 25);
 			]]></testScript>
 			<execute><![CDATA[
-				document.querySelectorAll('#skyve-cockpit-tabpanel section li')[2].querySelector('a').click();
+				document.querySelectorAll('#skyve-cockpit-tabpanel section li')[3].querySelector('a').click();
 			]]></execute>
-			<comment>The desktop takes the list link, and shows the contacts list in place of the contact</comment>
+			<comment>The desktop takes the query's list link, and shows the tags list in place of the contact</comment>
 			<waitFor timeoutMillis="20000"><![CDATA[
 				return (isc.BizUtil.getCurrentView() === isc.ListView.contents) && isc.ListView.contents.isVisible() &&
-						(isc.ListView._grid?._dataSource?.modoc === 'admin.Contact');
+						(isc.ListView._grid?._dataSource?.ID === 'admin_qTags');
 			]]></waitFor>
-			<testScript message="The list opened in the desktop, with no page load and the cockpit still open"><![CDATA[
+			<testScript message="The tags list opened in the desktop, with no page load and the cockpit still open"><![CDATA[
 				return (window.sailInboxSamePage === true) && document.body.classList.contains('skyve-cockpit-docked');
+			]]></testScript>
+			<execute><![CDATA[
+				document.querySelectorAll('#skyve-cockpit-tabpanel section li')[2].querySelector('a').click();
+			]]></execute>
+			<comment>The desktop has no data source for the contacts document's list, so the panel goes to its address: a page load, after which the cockpit module loads and restores the open panel</comment>
+			<waitFor timeoutMillis="20000"><![CDATA[
+				const address = new URLSearchParams(location.search);
+				return (address.get('a') === 'l') && (address.get('m') === 'admin') && (address.get('q') === 'Contact') &&
+						(document.readyState === 'complete') && (window.SKYVE?.cockpit !== undefined) && (! ('queue' in SKYVE.cockpit)) &&
+						(document.getElementById('skyve-cockpit-tab-inbox') !== null);
+			]]></waitFor>
+			<testScript message="The contacts list opened by a page load, with the cockpit still open and docked"><![CDATA[
+				return (window.sailInboxSamePage === undefined) && document.body.classList.contains('skyve-cockpit-docked');
 			]]></testScript>
 			<pushListContext module="admin" document="Contact" />
 			<testGridRows module="admin" document="Contact" minRows="1" />
@@ -234,7 +248,7 @@
 			<action name="BreakInbox" />
 			<comment>The push arrives over the stream, and the Inbox tab fetches the groups, which mark the kitchen sink's as failed</comment>
 			<waitFor timeoutMillis="20000"><![CDATA[
-				const group = [...document.querySelectorAll('#skyve-cockpit-tabpanel section')].find((s) => s.querySelector('h3')?.textContent.trim() === 'Kitchen sink inbox');
+				const group = [...document.querySelectorAll('#skyve-cockpit-tabpanel section')].find((s) => s.querySelector('h3 > span[id]')?.textContent.trim() === 'Kitchen sink inbox');
 				return (group !== undefined) && group.textContent.includes('This list could not be loaded.');
 			]]></waitFor>
 			<testScript message="The group failed in place: Try again, no items, and no banner"><![CDATA[
