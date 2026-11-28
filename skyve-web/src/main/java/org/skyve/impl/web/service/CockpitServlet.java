@@ -929,7 +929,8 @@ public class CockpitServlet extends HttpServlet {
 	 * @param provider	The provider's name.
 	 * @param item	The item.
 	 * @param customer	The user's customer.
-	 * @return	{@code {"module", "document", "query", "bizId", "href"}}, or {@code null} when the link is not valid.
+	 * @return	{@code {"module", "document", "query", "bizId", "defaultQuery", "href"}} (see
+	 * 			{@link #inboxLink(InboxLink, Customer)}), or {@code null} when the link is not valid.
 	 */
 	private static @Nullable Map<String, Object> checkedLink(@Nonnull String provider,
 																@Nonnull InboxItem item,
@@ -944,13 +945,17 @@ public class CockpitServlet extends HttpServlet {
 	}
 
 	/**
-	 * Builds the {@code inboxLink} shape of a link, if it checks out against the customer's metadata.
+	 * Builds the {@code inboxLink} shape of a link, if it checks out against the customer's metadata. A document's list
+	 * also carries the name of the document's default query as the link's module resolves it (the query its document
+	 * ref names, or else the one it makes, named for the document), which is the list a menu item of the document
+	 * opens, so that SmartClient can open that list's data source in place.
 	 *
 	 * @param link	The link, which may be {@code null} whatever the item's contract says, as a provider is application
 	 * 				code.
 	 * @param customer	The user's customer.
-	 * @return	{@code {"module", "document", "query", "bizId", "href"}}, or {@code null} when there is no link or it is
-	 * 			not valid.
+	 * @return	{@code {"module", "document", "query", "bizId", "defaultQuery", "href"}}, defaultQuery {@code null} but
+	 * 			for a document's list, or {@code null} when there is no link or it is not valid, which includes the list
+	 * 			of a document that has no default query (a transient one).
 	 */
 	private static @Nullable Map<String, Object> inboxLink(@Nullable InboxLink link, @Nonnull Customer customer) {
 		if (link == null) {
@@ -964,11 +969,22 @@ public class CockpitServlet extends HttpServlet {
 		if (href == null) {
 			return null;
 		}
+		String defaultQueryName = null;
+		if ((documentName != null) && (bizId == null)) { // a document's list, the shape href checked
+			try {
+				// throws for a document that has no list, a transient one, as the router does
+				defaultQueryName = customer.getModule(moduleName).getDocumentDefaultQuery(customer, documentName).getName();
+			}
+			catch (@SuppressWarnings("unused") MetaDataException e) {
+				return null;
+			}
+		}
 		Map<String, Object> result = new LinkedHashMap<>(8);
 		result.put(MODULE, moduleName);
 		result.put(DOCUMENT, documentName);
 		result.put("query", queryName);
 		result.put(BIZ_ID, bizId);
+		result.put("defaultQuery", defaultQueryName);
 		result.put("href", href);
 		return result;
 	}

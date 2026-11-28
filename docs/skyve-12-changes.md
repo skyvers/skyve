@@ -744,9 +744,8 @@ its place. A blank name throws an `IllegalArgumentException`, which stops the ap
   id or title, or an id longer than 36 characters (a bizId's length), is dropped and logged. The link is `InboxLink.edit(module, document, bizId)`, a
   record's edit view, `InboxLink.list(module, document)`, a document's list, or
   `InboxLink.query(module, query)`, a query's list. A document's list opens the module's query of
-  that name when it has one, otherwise the document's default query. SmartClient opens it in place
-  with the module's one menu list of the document's rows, which can be a filtered query of the
-  document; link with `InboxLink.query` when the list must be the same in every renderer. The
+  that name when it has one, otherwise the document's default query. SmartClient opens the
+  document's default query in place when the desktop has its list, and otherwise loads the page. The
   cockpit checks it against the customer's metadata and builds the URL itself; a link that does not check out is not sent, the item is shown
   without one, and a warning names the provider and the item. The cockpit does not check that the
   user may open the target: the view does, as for any URL.

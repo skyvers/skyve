@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <!--
 	SmartClient SAIL script for the cockpit's Inbox tab, a member of inbox.suite.xml: pf/pf-inbox.xml step for step, in the
-	desktop, where a record link, or a list link the desktop has a data source for (a query's, or the one a document's
-	menu item uses), opens in place of the current view with no page load; another list link opens by a page load. The
+	desktop, where a record link, or a list link the desktop has the exact data source for (a query's, or a document's
+	default query's, which the link names), opens in place of the current view with no page load; another list link
+	opens by a page load. The
 	inbox is the kitchen
 	sink's stand-in provider (modules.kitchensink.KitchenSinkInbox), which the demo customer's observer registers; it holds
 	each user's items in the server's memory, and the Kitchen Sink's Fill My Inbox, Clear My Inbox and Break My Inbox
@@ -125,7 +126,7 @@
 		</method>
 	</interaction>
 	<interaction name="Links">
-		<description>Checks that task 5, whose link names a module that does not exist, has no link, and that tasks 1, 3 and 4 link to the contact, the contacts list and the tags list. Opens task 1 (the contact), task 4 (the tags query's list) and task 3 (the contacts document's list, with the data source of its menu item, the default query qContacts) in the desktop, with no page load and the cockpit still open.</description>
+		<description>Checks that task 5, whose link names a module that does not exist, has no link, and that tasks 1, 3 and 4 link to the contact, the contacts list and the tags list. Opens task 1 (the contact), task 4 (the tags query's list) and task 3 (the contacts document's list, with the data source of its default query qContacts, which the link names) in the desktop, with no page load and the cockpit still open.</description>
 		<method>
 			<testScript message="Task 5 is plain text, and tasks 1, 3 and 4 link to the contact, the contacts list and the tags list"><![CDATA[
 				const rows = [...document.querySelectorAll('#skyve-cockpit-tabpanel section li')];
@@ -162,7 +163,7 @@
 			<execute><![CDATA[
 				document.querySelectorAll('#skyve-cockpit-tabpanel section li')[2].querySelector('a').click();
 			]]></execute>
-			<comment>The desktop takes the document's list link, and shows the contacts list with the data source of the admin menu's Contacts item in place of the tags list</comment>
+			<comment>The desktop takes the document's list link, and shows the contacts list with the data source of Contact's default query, qContacts, in place of the tags list</comment>
 			<waitFor timeoutMillis="20000"><![CDATA[
 				return (isc.BizUtil.getCurrentView() === isc.ListView.contents) && isc.ListView.contents.isVisible() &&
 						(isc.ListView._grid?._dataSource?.ID === 'admin_qContacts');

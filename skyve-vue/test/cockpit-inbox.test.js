@@ -428,9 +428,9 @@ describe('a group\'s failure', () => {
 });
 
 describe('links', () => {
-    const list = { module: 'admin', document: 'Contact', query: null, bizId: null, href: '?a=l&m=admin&q=Contact' };
-    const query = { module: 'admin', document: null, query: 'qTags', bizId: null, href: '?a=l&m=admin&q=qTags' };
-    const record = { module: 'admin', document: 'Contact', query: null, bizId: 'c1', href: '?a=e&m=admin&d=Contact&i=c1' };
+    const list = { module: 'admin', document: 'Contact', query: null, bizId: null, defaultQuery: 'qContacts', href: '?a=l&m=admin&q=Contact' };
+    const query = { module: 'admin', document: null, query: 'qTags', bizId: null, defaultQuery: null, href: '?a=l&m=admin&q=qTags' };
+    const record = { module: 'admin', document: 'Contact', query: null, bizId: 'c1', defaultQuery: null, href: '?a=e&m=admin&d=Contact&i=c1' };
     let assign;
 
     beforeEach(async () => {
@@ -490,8 +490,14 @@ describe('links', () => {
     });
 
     it.each([
-        ['a document\'s list', list, { module: 'admin', document: 'Contact', query: null }, '/skyve/?a=l&m=admin&q=Contact'],
-        ['a query\'s list', query, { module: 'admin', document: null, query: 'qTags' }, '/skyve/?a=l&m=admin&q=qTags']
+        ['a document\'s list', list, { module: 'admin', document: 'Contact', query: null, defaultQuery: 'qContacts' }, '/skyve/?a=l&m=admin&q=Contact'],
+        ['a query\'s list', query, { module: 'admin', document: null, query: 'qTags', defaultQuery: null }, '/skyve/?a=l&m=admin&q=qTags'],
+        ['a document\'s list whose default query is not text, with none',
+            { ...list, defaultQuery: { name: 'qContacts' } }, { module: 'admin', document: 'Contact', query: null, defaultQuery: null }, '/skyve/?a=l&m=admin&q=Contact'],
+        ['a document\'s list with no default query, with none',
+            { ...list, defaultQuery: undefined }, { module: 'admin', document: 'Contact', query: null, defaultQuery: null }, '/skyve/?a=l&m=admin&q=Contact'],
+        ['a query\'s list that also names a default query, with none',
+            { ...query, defaultQuery: 'qContacts' }, { module: 'admin', document: null, query: 'qTags', defaultQuery: null }, '/skyve/?a=l&m=admin&q=qTags']
     ])('open %s through the cancellable open-list event, and its href when no host takes it', (what, link, detail, url) => {
         const seen = [];
         const listener = (event) => seen.push([event.cancelable, event.detail]);

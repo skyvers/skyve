@@ -46,7 +46,7 @@ class CockpitInboxServletH2Test extends AbstractCockpitServletH2Test {
 	private static final String GROUP_KEYS = "[provider, title, count, failed]";
 	private static final String ITEMS_KEYS = "[items, more, failed]";
 	private static final String ITEM_KEYS = "[id, title, subtitle, due, link]";
-	private static final String LINK_KEYS = "[module, document, query, bizId, href]";
+	private static final String LINK_KEYS = "[module, document, query, bizId, defaultQuery, href]";
 	private static final String BAD_PAGE = "{\"error\":\"The page asked for is not valid.\"}";
 	private static final String NO_SUCH_INBOX = "{\"error\":\"That list was not found.\"}";
 
@@ -223,7 +223,7 @@ class CockpitInboxServletH2Test extends AbstractCockpitServletH2Test {
 		assertEquals("Approve <b>this</b>", first.get("title"), "the text is as the provider gave it");
 		assertEquals("For Alice", first.get("subtitle"));
 		assertEquals(iso(due), first.get("due"));
-		assertEquals(link("admin", "Contact", null, "abc-123", "?a=e&m=admin&d=Contact&i=abc-123"), first.get("link"));
+		assertEquals(link("admin", "Contact", null, "abc-123", null, "?a=e&m=admin&d=Contact&i=abc-123"), first.get("link"));
 		assertNull(items.get(1).get("subtitle"));
 		assertNull(items.get(1).get("due"));
 		assertEquals(new InboxPage(0, 3), timesheets.lastPage);
@@ -238,16 +238,46 @@ class CockpitInboxServletH2Test extends AbstractCockpitServletH2Test {
 
 		List<Map<String, Object>> items = items(new Request("GET", "/inbox/items?provider=Links").as(alice).send());
 
-		assertEquals(link("admin", "Contact", null, bizId, "?a=e&m=admin&d=Contact&i=" + bizId), items.get(0).get("link"));
-		assertEquals(link("admin", "Contact", null, null, "?a=l&m=admin&q=Contact"), items.get(1).get("link"));
-		assertEquals(link("admin", null, "qContacts", null, "?a=l&m=admin&q=qContacts"), items.get(2).get("link"));
+		assertEquals(link("admin", "Contact", null, bizId, null, "?a=e&m=admin&d=Contact&i=" + bizId), items.get(0).get("link"));
+		assertEquals(link("admin", "Contact", null, null, "qContacts", "?a=l&m=admin&q=Contact"), items.get(1).get("link"));
+		assertEquals(link("admin", null, "qContacts", null, null, "?a=l&m=admin&q=qContacts"), items.get(2).get("link"));
 		@SuppressWarnings("unchecked")
 		Map<String, Object> first = (Map<String, Object>) items.get(0).get("link");
 		assertEquals(LINK_KEYS, first.keySet().toString());
 	}
 
+	/**
+	 * A document's list carries the name of the document's default query in the link's module, the list its menu item
+	 * opens: the document's own name when its document ref names no query, else the query it names. Record and query
+	 * links carry none.
+	 */
 	@Test
-	void aRecordOfADocumentTheModuleOnlyReferencesGetsItsRouterUrl() throws Exception {
+	void aDocumentsListCarriesItsDefaultQueryAndNoOtherLinkDoes() throws Exception {
+		String bizId = UUID.randomUUID().toString();
+		register(provider("Lists", u -> 5, (u, page) -> List.of(item("no default query named", InboxLink.list("admin", "Group")),
+																item("contacts", InboxLink.list("admin", "Contact")),
+																item("fixtures", InboxLink.list("kitchensink", "ConvertersFixture")),
+																item("record", InboxLink.edit("kitchensink", "ConvertersFixture", bizId)),
+																item("query", InboxLink.query("kitchensink", "qConvertersDates")))));
+
+		List<Map<String, Object>> items = items(new Request("GET", "/inbox/items?provider=Lists").as(alice).send());
+
+		assertEquals(link("admin", "Group", null, null, "Group", "?a=l&m=admin&q=Group"), items.get(0).get("link"));
+		assertEquals(link("admin", "Contact", null, null, "qContacts", "?a=l&m=admin&q=Contact"), items.get(1).get("link"));
+		assertEquals(link("kitchensink", "ConvertersFixture", null, null, "qConvertersFixtures", "?a=l&m=kitchensink&q=ConvertersFixture"),
+						items.get(2).get("link"));
+		assertEquals(link("kitchensink", "ConvertersFixture", null, bizId, null, "?a=e&m=kitchensink&d=ConvertersFixture&i=" + bizId),
+						items.get(3).get("link"));
+		assertEquals(link("kitchensink", null, "qConvertersDates", null, null, "?a=l&m=kitchensink&q=qConvertersDates"), items.get(4).get("link"));
+	}
+
+	/**
+	 * A record and a list of a document that the module only references get their router URLs, and the module resolves
+	 * the list's default query itself: the kitchen sink's reference to admin's Contact names no query, so the list is
+	 * the one the kitchen sink makes, named Contact, and not admin's qContacts.
+	 */
+	@Test
+	void aRecordAndAListOfADocumentTheModuleOnlyReferencesGetTheModulesOwnUrlAndDefaultQuery() throws Exception {
 		// no harness module references another's document, so the kitchen sink is given admin's Contact, as whosin has it
 		Map<String, DocumentRef> refs = customer.getModule("kitchensink").getDocumentRefs();
 		assertNull(refs.get("Contact"), "the kitchen sink has no Contact of its own");
@@ -262,8 +292,8 @@ class CockpitInboxServletH2Test extends AbstractCockpitServletH2Test {
 
 			List<Map<String, Object>> items = items(new Request("GET", "/inbox/items?provider=Referenced").as(alice).send());
 
-			assertEquals(link("kitchensink", "Contact", null, bizId, "?a=e&m=kitchensink&d=Contact&i=" + bizId), items.get(0).get("link"));
-			assertEquals(link("kitchensink", "Contact", null, null, "?a=l&m=kitchensink&q=Contact"), items.get(1).get("link"));
+			assertEquals(link("kitchensink", "Contact", null, bizId, null, "?a=e&m=kitchensink&d=Contact&i=" + bizId), items.get(0).get("link"));
+			assertEquals(link("kitchensink", "Contact", null, null, "Contact", "?a=l&m=kitchensink&q=Contact"), items.get(1).get("link"));
 		}
 		finally {
 			refs.remove("Contact");
@@ -285,6 +315,7 @@ class CockpitInboxServletH2Test extends AbstractCockpitServletH2Test {
 													item("module alone", new InboxLink("admin", null, null, null)),
 													item("no module", new InboxLink(null, "Contact", null, null)),
 													item("a path", InboxLink.list("../admin", "Contact")),
+													item("a transient document's list", InboxLink.list("admin", "ChangePassword")),
 													item("no link", null));
 		register(provider("Bad links", u -> answered.size(), (u, page) -> answered));
 
@@ -434,12 +465,13 @@ class CockpitInboxServletH2Test extends AbstractCockpitServletH2Test {
 	/**
 	 * Makes the {@code inboxLink} shape the servlet answers.
 	 */
-	private static Map<String, Object> link(String module, String document, String query, String bizId, String href) {
+	private static Map<String, Object> link(String module, String document, String query, String bizId, String defaultQuery, String href) {
 		Map<String, Object> result = new LinkedHashMap<>();
 		result.put("module", module);
 		result.put("document", document);
 		result.put("query", query);
 		result.put("bizId", bizId);
+		result.put("defaultQuery", defaultQuery);
 		result.put("href", href);
 		return result;
 	}
