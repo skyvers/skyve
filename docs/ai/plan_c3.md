@@ -547,7 +547,10 @@ The JSON shapes:
 counts:      {"activity": 2, "messages": 0, "inbox": 25}                      (the shape is unchanged)
 inboxGroup:  {"provider": "Timesheets to approve", "title": "Timesheets to approve", "count": 25, "failed": false}
 inbox:       {"groups": [inboxGroup...]}
-inboxLink:   {"module", "document": string | null, "query": string | null, "bizId": string | null, "href": "?a=e&m=..."}
+inboxLink:   {"module", "document": string | null, "query": string | null, "bizId": string | null,
+              "defaultQuery": string | null, "href": "?a=e&m=..."}
+             defaultQuery: only on a document's list, the name of the document's default query in the link's module
+             (Mike, 29 November 2026, FOR-MIKE 19 (a)); null otherwise
 inboxItem:   {"id", "title", "subtitle": string | null, "due": ISO timestamp | null, "link": inboxLink | null}
 inboxItems:  {"items": [inboxItem...], "more": true | false, "failed": true | false}
 ```
@@ -690,7 +693,10 @@ Plain Vue in `skyve-vue/src/cockpit/`, the cockpit's own stylesheet, no PrimeVue
     `skyve-cockpit-open-record` (settled by the orchestrator, 28 November 2026: a page load would reload the whole
     SmartClient desktop). SmartClient's harness (`skyve-web/src/js/desktop/harness.js`, beside its open-record
     listener at about line 78) opens the list in the desktop, as the menu opens a list, after the same plain-name checks
-    as `openCockpitRecord`, and cancels the event; otherwise (PrimeFaces, or a list SmartClient cannot place) the panel
+    as `openCockpitRecord`, and cancels the event. It opens only the data source of the exact list: a query's list by
+    the query's name, a document's list by the link's `defaultQuery` (Mike, 29 November 2026, FOR-MIKE 19 (a); this
+    replaces matching the document against the menu's grids, which could open a filtered query of the document). When
+    the desktop has no data source of that name, it leaves the link to the panel; otherwise (PrimeFaces, or a list SmartClient cannot place) the panel
     goes to the `href` with `window.location.assign`, a page load, and the panel stays open across it on a wide window
     (decision 55). S17 owns the harness listener and its test; the desktop `skyve-min.js` is rebuilt by the orchestrator
     at the merge.
