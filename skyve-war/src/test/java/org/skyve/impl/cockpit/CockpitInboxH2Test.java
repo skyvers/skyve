@@ -267,27 +267,37 @@ class CockpitInboxH2Test extends AbstractCockpitServletH2Test {
 	@Test
 	void aProviderThatThrowsAfterAFailedQueryHasTheTransactionRolledBackAndBegunAgain() {
 		String written = writeATag();
+		boolean[] rollbackOnlyWhenItThrew = {true};
 		register(provider("Timed out", u -> {
-			failOnTheConnection();
-			throw new IllegalStateException("the query timed out");
+			SQLException timedOut = failOnTheConnection();
+			rollbackOnlyWhenItThrew[0] = DefaultCockpit.isRollbackOnly(AbstractPersistence.get());
+			throw new IllegalStateException("the query timed out", timedOut);
 		}));
 		register(provider("Timesheets", u -> 3));
-		boolean[] rollbackOnlyWhenItThrew = {true};
-		Counting checking = register(provider("Checking", u -> {
-			rollbackOnlyWhenItThrew[0] = DefaultCockpit.isRollbackOnly(AbstractPersistence.get());
-			return 0;
-		}));
 
 		long count = as(alice, () -> Long.valueOf(cockpit.countInbox(alice))).longValue();
 
 		assertEquals(3, count, "the next provider still counted");
-		assertEquals(1, checking.counts);
 		assertFalse(rollbackOnlyWhenItThrew[0], "Hibernate never saw the failure, as after a timeout");
 		assertEquals(0, rows(written), "the transaction was rolled back, though not rollback-only, as the database may have aborted it");
 		@SuppressWarnings("resource") // the persistence owns its entity manager
 		EntityManager em = AbstractPersistence.get().getEntityManager();
 		assertTrue(em.getTransaction().isActive(), "and begun again");
 		assertFalse(DefaultCockpit.isRollbackOnly(AbstractPersistence.get()));
+	}
+
+	@Test
+	void aProviderThatFailsOutsideTheDatabaseLeavesTheTransactionAsItWas() {
+		String written = writeATag();
+		register(provider("Null", u -> {
+			throw new NullPointerException("a fault of the provider's own");
+		}));
+		register(provider("My tags", u -> tags()));
+
+		List<InboxGroup> groups = as(alice, () -> cockpit.inboxGroups(alice));
+
+		assertEquals(List.of(new InboxGroup("Null", "Null", 0, true), new InboxGroup("My tags", "My tags", 0, false)), groups);
+		assertEquals(1, rows(written), "the request's earlier writes are kept, as the database was not involved");
 	}
 
 	@Test
@@ -317,7 +327,7 @@ class CockpitInboxH2Test extends AbstractCockpitServletH2Test {
 		List<InboxGroup> groups = as(alice, () -> cockpit.inboxGroups(alice));
 
 		assertEquals(new InboxGroup("Swallows", "Swallows", 2, false), groups.get(0), "its count is still taken");
-		assertEquals(0, groups.get(1).count(), "the next provider's statement ran");
+		assertEquals(new InboxGroup("My tags", "My tags", 0, false), groups.get(1), "the next provider's statement ran");
 		assertFalse(DefaultCockpit.isRollbackOnly(AbstractPersistence.get()), "the rollback-only transaction was replaced");
 		assertEquals(0, rows(written), "what the request wrote before the call is lost");
 	}
@@ -355,7 +365,7 @@ class CockpitInboxH2Test extends AbstractCockpitServletH2Test {
 	@Test
 	void anExpiredCountIsNotUsed() {
 		Counting timesheets = register(provider("Timesheets", u -> 3));
-		registry.cacheCount(alice.getId(), new Cached(9, System.nanoTime() - SIXTY_SECONDS));
+		registry.cacheCount(alice.getId(), new Cached(9, System.nanoTime() - SIXTY_SECONDS), registry.generation(alice.getId()));
 
 		long count = as(alice, () -> Long.valueOf(cockpit.countInbox(alice))).longValue();
 
@@ -424,6 +434,22 @@ class CockpitInboxH2Test extends AbstractCockpitServletH2Test {
 	}
 
 	@Test
+	void aCountForgottenWhileTheProvidersCountIsNotCached() {
+		// the forget of a change that commits while the providers count, as inboxChanged's after-commit action makes
+		register(provider("Timesheets", u -> {
+			registry.forgetCount(alice.getId());
+			return 3;
+		}));
+
+		long counted = as(alice, () -> Long.valueOf(cockpit.countInbox(alice))).longValue();
+		List<InboxGroup> groups = as(alice, () -> cockpit.inboxGroups(alice));
+
+		assertEquals(3, counted, "the count is still answered");
+		assertEquals(3, groups.get(0).count());
+		assertNull(registry.cachedCount(alice.getId()), "but stored by neither, as it may have read the rows from before the change");
+	}
+
+	@Test
 	void aTotalIsNotCachedWhenAProviderFailedAndTheGroupsForgetTheCount() {
 		boolean[] broken = {false};
 		Counting flaky = register(provider("Flaky", u -> {
@@ -454,7 +480,7 @@ class CockpitInboxH2Test extends AbstractCockpitServletH2Test {
 	void theItemsNeverReadNorChangeTheCache() {
 		register(provider("Timesheets", u -> 3, (u, page) -> items(0, 3)));
 		Cached planted = new Cached(9, System.nanoTime());
-		registry.cacheCount(alice.getId(), planted);
+		registry.cacheCount(alice.getId(), planted, registry.generation(alice.getId()));
 
 		as(alice, () -> cockpit.inboxItems(alice, "Timesheets", 0, 20));
 
@@ -615,17 +641,19 @@ class CockpitInboxH2Test extends AbstractCockpitServletH2Test {
 	/**
 	 * Runs a statement that fails in the database on the transaction's own connection, out of Hibernate's sight, as a
 	 * query timeout on PostgreSQL leaves the transaction aborted without Hibernate marking it rollback-only.
+	 *
+	 * @return	The database's failure, which the provider then throws as its cause.
 	 */
-	private static void failOnTheConnection() {
+	private static SQLException failOnTheConnection() {
 		@SuppressWarnings("resource") // the session owns the connection
 		Connection connection = ((AbstractHibernatePersistence) AbstractPersistence.get()).getConnection();
 		try (Statement statement = connection.createStatement()) {
 			statement.execute("select * from ADM_NoSuchTable");
-			throw new IllegalStateException("the statement should have failed");
 		}
-		catch (@SuppressWarnings("unused") SQLException e) {
-			// the failure the provider then throws for
+		catch (SQLException e) {
+			return e;
 		}
+		throw new IllegalStateException("the statement should have failed");
 	}
 
 	/**

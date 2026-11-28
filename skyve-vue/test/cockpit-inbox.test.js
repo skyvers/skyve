@@ -398,6 +398,15 @@ describe('a group\'s failure', () => {
         expect(group('Orders')).toBeUndefined();
     });
 
+    it('"Try again" for a provider that has gone is a user action: a failure of its groups fetch is the user\'s error', async () => {
+        overrides['inbox/items?provider=Orders&offset=0&limit=20'] = answer(404, { error: 'That list was not found.' });
+        await loaded();
+        overrides.inbox = answer(500, { error: 'Boom' });
+        await inbox.retryItems(group('Orders'));
+        expect(state.error).toBe('Boom');
+        expect(state.errorByUser).toBe(true);
+    });
+
     it('"Try again" for a provider that has gone and come back fetches its items as the groups list it again', async () => {
         overrides['inbox/items?provider=Orders&offset=0&limit=20'] = answer(404, { error: 'That list was not found.' });
         await loaded();

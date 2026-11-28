@@ -1,11 +1,14 @@
 package org.skyve.impl.cockpit;
 
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.exception.ExceptionUtils;
+import org.hibernate.JDBCException;
 import org.skyve.cockpit.InboxItem;
 import org.skyve.cockpit.InboxPage;
 import org.skyve.cockpit.InboxProvider;
@@ -21,6 +24,7 @@ import org.slf4j.Logger;
 
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
+import jakarta.persistence.PersistenceException;
 
 /**
  * The inbox's reading methods for {@link DefaultCockpit}: calls the signed-in user's customer's
@@ -34,12 +38,13 @@ import jakarta.annotation.Nullable;
  * not caught. A call over {@value #SLOW_CALL_MILLIS} ms is logged.
  *
  * <p>After every call the transaction is begun again ({@link org.skyve.persistence.Persistence#begin()}), so the
- * request can go on. After a call that returned, that joins a healthy transaction and replaces one that a statement
- * the provider caught left rollback-only. After a call that threw, the transaction is rolled back first, as the
- * database may have aborted it without Hibernate marking it rollback-only (PostgreSQL does after a query timeout).
- * Either way, what the request had written before the call, such as its login record, is lost; a transaction left
- * rollback-only is logged with the provider's name. There is no timeout, permit or back-off: a failed provider is
- * called again by the next request.
+ * request can go on. That joins a healthy transaction and replaces one that a statement left rollback-only. After a
+ * call that failed in the database (an exception whose cause chain holds a {@code SQLException}, a
+ * {@code PersistenceException} or a Hibernate {@code JDBCException}), the transaction is rolled back first, as the
+ * database may have aborted it without Hibernate marking it rollback-only (PostgreSQL does after a query timeout). In
+ * both of those cases what the request had written before the call, such as its login record, is lost, and a warning
+ * names the provider. Any other failure leaves the transaction as it was. There is no timeout, permit or back-off: a
+ * failed provider is called again by the next request.
  *
  * <p>The log names the provider; the Skyve logger strips control characters from it, as {@code OWASP.sanitiseLog}
  * does, so a name cannot forge a log line. No item's text is logged.
@@ -93,7 +98,7 @@ final class DefaultCockpitInbox {
 	 * Counts the items waiting in the user's inbox (see {@link InternalCockpit#countInbox(User)}).
 	 *
 	 * <p>A fresh cached count is answered with no provider call. Otherwise every provider is counted, and the total is
-	 * cached when none failed.
+	 * cached when none failed and the user's count was not forgotten while they counted.
 	 *
 	 * <p>Complexity: O(1) from the cache, otherwise one count call for each of the customer's providers.
 	 *
@@ -107,6 +112,8 @@ final class DefaultCockpitInbox {
 		}
 		String userId = user.getId();
 		long now = System.nanoTime();
+		// read before the providers count, so that a count forgotten meanwhile is not stored
+		long generation = registry.generation(userId);
 		Cached cached = registry.cachedCount(userId);
 		if ((cached != null) && cached.isFresh(now)) {
 			return cached.total();
@@ -123,15 +130,15 @@ final class DefaultCockpitInbox {
 			}
 		}
 		if (! failed) {
-			registry.cacheCount(userId, new Cached(total, now));
+			registry.cacheCount(userId, new Cached(total, now), generation);
 		}
 		return total;
 	}
 
 	/**
 	 * Returns the groups of the user's Inbox tab (see {@link InternalCockpit#inboxGroups(User)}): calls every
-	 * provider whatever the cache holds, then caches the total when no provider failed, and forgets the user's cached
-	 * count when one did.
+	 * provider whatever the cache holds, then caches the total when no provider failed (and the count was not forgotten
+	 * meanwhile), and forgets the user's cached count when one did.
 	 *
 	 * <p>Complexity: one count call and one i18n lookup for each of the customer's providers.
 	 *
@@ -146,6 +153,7 @@ final class DefaultCockpitInbox {
 		}
 		String userId = user.getId();
 		long now = System.nanoTime();
+		long generation = registry.generation(userId);
 		Locale locale = user.getLocale();
 		long total = 0L;
 		boolean anyFailed = false;
@@ -167,7 +175,7 @@ final class DefaultCockpitInbox {
 			registry.forgetCount(userId);
 		}
 		else {
-			registry.cacheCount(userId, new Cached(total, now));
+			registry.cacheCount(userId, new Cached(total, now), generation);
 		}
 		return result;
 	}
@@ -193,17 +201,17 @@ final class DefaultCockpitInbox {
 		}
 		List<InboxItem> answered;
 		long start = System.nanoTime();
-		boolean threw = false;
+		Throwable failure = null;
 		try {
 			answered = provider.items(user, new InboxPage(offset, limit + 1));
 		}
 		catch (RuntimeException | LinkageError e) {
-			threw = true;
+			failure = e;
 			LOGGER.warn("Inbox provider {} failed to list its items, so its group is shown as not loaded", name, e);
 			return FAILED_ITEMS;
 		}
 		finally {
-			called(name, "list its items", start, threw);
+			called(name, "list its items", start, failure);
 		}
 		return checked(name, answered, limit);
 	}
@@ -267,7 +275,7 @@ final class DefaultCockpitInbox {
 	private static long count(@Nonnull Registered provider, @Nonnull User user) {
 		String name = provider.name();
 		long start = System.nanoTime();
-		boolean threw = false;
+		Throwable failure = null;
 		try {
 			long count = provider.provider().count(user);
 			if (count < 0L) {
@@ -277,39 +285,62 @@ final class DefaultCockpitInbox {
 			return Math.min(count, MAX_COUNT);
 		}
 		catch (RuntimeException | LinkageError e) {
-			threw = true;
+			failure = e;
 			LOGGER.warn("Inbox provider {} failed to count, so its group is shown as not loaded", name, e);
 			return FAILED;
 		}
 		finally {
-			called(name, "count", start, threw);
+			called(name, "count", start, failure);
 		}
 	}
 
 	/**
 	 * Ends a provider call, however it ended: logs it when it was slow, warns when it left the transaction rollback-only,
-	 * rolls the transaction back when the call threw, and begins it again, which joins a healthy transaction and
-	 * replaces one that was rolled back or left rollback-only.
+	 * rolls the transaction back when the call failed in the database, and begins it again, which joins a healthy
+	 * transaction and replaces one that was rolled back or left rollback-only.
 	 *
 	 * @param name	The provider's name.
 	 * @param call	What was called, for the log.
 	 * @param startNanos	When the call started, by {@link System#nanoTime()}.
-	 * @param threw	Whether the call threw, which may leave the database's transaction aborted even when Hibernate's is
-	 * 				not rollback-only.
+	 * @param failure	What the call threw, or {@code null} when it returned. One from the database may leave the
+	 * 					database's transaction aborted even when Hibernate's is not rollback-only.
 	 */
-	private static void called(@Nonnull String name, @Nonnull String call, long startNanos, boolean threw) {
+	private static void called(@Nonnull String name, @Nonnull String call, long startNanos, @Nullable Throwable failure) {
 		long millis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
 		if (millis > SLOW_CALL_MILLIS) {
 			LOGGER.warn("Inbox provider {} took {} ms to {}", name, Long.valueOf(millis), call);
 		}
 		AbstractPersistence persistence = AbstractPersistence.get();
+		boolean database = (failure != null) && fromTheDatabase(failure);
 		if (DefaultCockpit.isRollbackOnly(persistence)) {
-			LOGGER.warn("Inbox provider {} left the transaction rollback-only; its work and the request's login record are lost",
-							name);
+			LOGGER.warn("Inbox provider {} left the transaction rollback-only, so it is begun again; what the request wrote " +
+							"before it is lost", name);
 		}
-		if (threw) {
+		else if (database) {
+			LOGGER.warn("Inbox provider {} failed in the database, so the transaction is rolled back and begun again; " +
+							"what the request wrote before it is lost", name);
+		}
+		if (database) {
 			persistence.rollback();
 		}
 		persistence.begin();
+	}
+
+	/**
+	 * Tells whether a provider's failure came from the database: its cause chain holds a {@link SQLException}, a
+	 * {@link PersistenceException} or a Hibernate {@link JDBCException}. Only such a failure can have left the
+	 * database's transaction aborted.
+	 *
+	 * @param failure	What the provider threw.
+	 * @return	{@code true} when it came from the database.
+	 */
+	private static boolean fromTheDatabase(@Nonnull Throwable failure) {
+		// getThrowableList stops at a cause that repeats, so a cyclic chain ends
+		for (Throwable t : ExceptionUtils.getThrowableList(failure)) {
+			if ((t instanceof SQLException) || (t instanceof PersistenceException) || (t instanceof JDBCException)) {
+				return true;
+			}
+		}
+		return false;
 	}
 }

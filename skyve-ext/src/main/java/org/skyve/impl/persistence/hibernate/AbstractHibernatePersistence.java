@@ -1160,7 +1160,8 @@ public abstract class AbstractHibernatePersistence extends AbstractPersistence {
 	/**
 	 * Adds an action as {@link #addAfterCommit(ThrowingRunnable)} does, but one that runs with its persistence bound
 	 * and no transaction begun, so it holds no database connection while it runs. For Skyve's after-commit mail,
-	 * whose send writes nothing through the thread's persistence (the mail log saves in a persistence of its own).
+	 * whose send writes nothing through the thread's persistence (the mail log saves in a persistence of its own), and
+	 * the cockpit's after-commit push of {@code inboxChanged}, which writes nothing at all.
 	 *
 	 * @param action	The work to do after the commit.
 	 * @throws IllegalStateException	when this persistence has no user, which the action runs as.

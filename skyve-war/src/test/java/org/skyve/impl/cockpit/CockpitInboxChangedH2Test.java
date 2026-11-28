@@ -26,6 +26,7 @@ import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.metadata.user.User;
 import org.skyve.util.PushMessage;
 
+import jakarta.persistence.EntityManager;
 import util.AbstractH2Test;
 import util.PushRecorder;
 
@@ -117,6 +118,22 @@ class CockpitInboxChangedH2Test extends AbstractH2Test {
 
 		assertEquals(List.of("none"), alices.seenWhenPushed, "the panel's fetch after the push counts again");
 		assertNull(registry.cachedCount(alice.getId()));
+	}
+
+	@Test
+	void theDeferredPushRunsInAPersistenceOfItsOwnWithNoTransaction() {
+		AbstractPersistence harness = AbstractPersistence.get();
+		PushRecorder alices = PushRecorder.add(alice.getId(), () -> {
+			AbstractPersistence pushing = AbstractPersistence.get();
+			@SuppressWarnings("resource") // the persistence owns its entity manager
+			EntityManager em = pushing.getEntityManager();
+			return ((pushing == harness) ? "the caller's" : "its own") + ", " + (em.getTransaction().isActive() ? "in a transaction" : "no transaction");
+		});
+
+		EXT.getCockpit().inboxChanged(alice);
+		commitAndBegin();
+
+		assertEquals(List.of("its own, no transaction"), alices.seenWhenPushed, "a push takes no database connection");
 	}
 
 	@Test
@@ -308,7 +325,7 @@ class CockpitInboxChangedH2Test extends AbstractH2Test {
 	 * Caches a fresh inbox count for a user.
 	 */
 	private void cache(User user, long total) {
-		registry.cacheCount(user.getId(), new Cached(total, System.nanoTime()));
+		registry.cacheCount(user.getId(), new Cached(total, System.nanoTime()), registry.generation(user.getId()));
 	}
 
 	/**

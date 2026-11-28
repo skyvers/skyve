@@ -131,7 +131,7 @@ class InboxRegistryTest {
 	void aBlankNameIsRefusedAndChangesNothing() {
 		InboxProvider timesheets = provider("Timesheets");
 		registry.add(DEMO, timesheets);
-		registry.cacheCount("alice", new Cached(3, System.nanoTime()));
+		registry.cacheCount("alice", new Cached(3, System.nanoTime()), registry.generation("alice"));
 
 		for (String blank : new String[] {null, "", "  "}) {
 			InboxProvider unnamed = provider(blank);
@@ -253,14 +253,14 @@ class InboxRegistryTest {
 	void aCountIsCachedReplacedAndForgottenByUser() {
 		Cached alices = new Cached(3, 1L);
 		Cached bobs = new Cached(4, 2L);
-		registry.cacheCount("alice", alices);
-		registry.cacheCount("bob", bobs);
+		registry.cacheCount("alice", alices, registry.generation("alice"));
+		registry.cacheCount("bob", bobs, registry.generation("bob"));
 
 		assertSame(alices, registry.cachedCount("alice"));
 		assertSame(bobs, registry.cachedCount("bob"));
 
 		Cached alicesAgain = new Cached(7, 3L);
-		registry.cacheCount("alice", alicesAgain);
+		registry.cacheCount("alice", alicesAgain, registry.generation("alice"));
 		assertSame(alicesAgain, registry.cachedCount("alice"));
 
 		registry.forgetCount("alice");
@@ -270,18 +270,34 @@ class InboxRegistryTest {
 	}
 
 	@Test
+	void aCountComputedBeforeAForgetIsNotStored() {
+		long before = registry.generation("alice");
+		registry.forgetCount("alice");
+		long after = registry.generation("alice");
+
+		assertFalse(registry.cacheCount("alice", new Cached(3, System.nanoTime()), before), "computed before the forget");
+		assertNull(registry.cachedCount("alice"));
+		assertEquals(before + 1, after, "a forget raises the generation, also for a user with no count");
+
+		Cached fresh = new Cached(5, System.nanoTime());
+		assertTrue(registry.cacheCount("alice", fresh, after), "computed after the forget");
+		assertSame(fresh, registry.cachedCount("alice"));
+		assertEquals(after, registry.generation("alice"), "a store keeps the generation");
+	}
+
+	@Test
 	void theCacheIsClearedBeforeAStoreWouldPassTenThousandFreshUsers() {
 		long now = System.nanoTime();
 		for (int i = 0; i < 10_000; i++) {
-			registry.cacheCount("user" + i, new Cached(i, now));
+			registry.cacheCount("user" + i, new Cached(i, now), registry.generation("user" + i));
 		}
 		Cached replaced = new Cached(42, now);
-		registry.cacheCount("user0", replaced);
+		registry.cacheCount("user0", replaced, registry.generation("user0"));
 		assertSame(replaced, registry.cachedCount("user0"), "replacing a held user's count when full clears nothing");
 		assertNotNull(registry.cachedCount("user9999"));
 
 		Cached newcomer = new Cached(1, now);
-		registry.cacheCount("newcomer", newcomer);
+		registry.cacheCount("newcomer", newcomer, registry.generation("newcomer"));
 
 		assertSame(newcomer, registry.cachedCount("newcomer"));
 		assertNull(registry.cachedCount("user0"));
@@ -294,11 +310,11 @@ class InboxRegistryTest {
 		long expired = now - SIXTY_SECONDS - 1;
 		for (int i = 0; i < 10_000; i++) {
 			// every tenth user's count is fresh
-			registry.cacheCount("user" + i, new Cached(i, ((i % 10) == 0) ? now : expired));
+			registry.cacheCount("user" + i, new Cached(i, ((i % 10) == 0) ? now : expired), 0L);
 		}
 
 		Cached newcomer = new Cached(1, now);
-		registry.cacheCount("newcomer", newcomer);
+		registry.cacheCount("newcomer", newcomer, registry.generation("newcomer"));
 
 		assertSame(newcomer, registry.cachedCount("newcomer"));
 		assertNotNull(registry.cachedCount("user0"), "a fresh count is kept");
@@ -324,8 +340,8 @@ class InboxRegistryTest {
 
 	@Test
 	void addingAProviderForgetsEveryCount() {
-		registry.cacheCount("alice", new Cached(3, 1L));
-		registry.cacheCount("bob", new Cached(4, 1L));
+		registry.cacheCount("alice", new Cached(3, 1L), registry.generation("alice"));
+		registry.cacheCount("bob", new Cached(4, 1L), registry.generation("bob"));
 
 		registry.add(OTHER, provider("Timesheets"));
 
@@ -336,7 +352,7 @@ class InboxRegistryTest {
 	@Test
 	void replacingAProviderForgetsEveryCount() {
 		registry.add(DEMO, provider("Timesheets"));
-		registry.cacheCount("alice", new Cached(3, 1L));
+		registry.cacheCount("alice", new Cached(3, 1L), registry.generation("alice"));
 
 		registry.add(DEMO, provider("Timesheets"));
 
@@ -346,7 +362,7 @@ class InboxRegistryTest {
 	@Test
 	void removingAProviderForgetsEveryCountButRemovingNothingForgetsNone() {
 		registry.add(DEMO, provider("Timesheets"));
-		registry.cacheCount("alice", new Cached(3, 1L));
+		registry.cacheCount("alice", new Cached(3, 1L), registry.generation("alice"));
 
 		registry.remove(DEMO, "Purchase orders");
 		registry.remove(OTHER, "Timesheets");
@@ -368,7 +384,7 @@ class InboxRegistryTest {
 		assertEquals(List.of(timesheets), providers(cockpitRegistry, DEMO));
 		assertEquals(List.of(), providers(cockpitRegistry, OTHER));
 
-		cockpitRegistry.cacheCount("alice", new Cached(3, 1L));
+		cockpitRegistry.cacheCount("alice", new Cached(3, 1L), cockpitRegistry.generation("alice"));
 		cockpit.removeInboxProvider(other, "Timesheets");
 		assertEquals(List.of(timesheets), providers(cockpitRegistry, DEMO), "another customer's removal leaves it");
 		assertNotNull(cockpitRegistry.cachedCount("alice"));

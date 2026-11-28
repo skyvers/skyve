@@ -23,7 +23,7 @@ class DataSource {
 /**
  * The admin menu's nodes, as its tree holds them: a document's list is the grid item of its default query (Contacts,
  * qContacts), beside a summary of the same document, two lists of Audit, a model's list of Contact, a map of contacts,
- * the Tags query and an edit item, some in a group.
+ * the Tags query (listed in two groups) and an edit item, some in a group.
  */
 const ADMIN_MENU = [
     { name: 'qContacts', ref: 'grid', config: {} },
@@ -34,7 +34,9 @@ const ADMIN_MENU = [
     { name: 'qAudits', ref: 'grid', config: {} },
     { name: 'qAuditsToday', ref: 'grid', config: { autoPopulate: false } },
     { name: 'qTags', ref: 'grid', config: {} },
-    { name: 'Contact', ref: 'edit' }
+    { name: 'Contact', ref: 'edit' },
+    { desc: 'Tagging', sub: [] },
+    { name: 'qTags', ref: 'grid', config: { autoPopulate: false } }
 ];
 
 /**
@@ -96,6 +98,8 @@ describe('the open-list event', () => {
         ['a document\'s list with a data source of its own name', { module: 'admin', document: 'Note', query: null }, ['admin_Note']],
         ['a document\'s list with the data source its menu item uses (its default query), as the menu does',
             { module: 'admin', document: 'Contact', query: null }, ['admin_qContacts', ADMIN_MENU[0].config]],
+        ['a document\'s list whose one query the menu lists in two groups, with its first item',
+            { module: 'admin', document: 'Tag', query: null }, ['admin_qTags', ADMIN_MENU[7].config]],
         ['a query\'s list', { module: 'admin', document: null, query: 'qTags' }, ['admin_qTags']]
     ])('opens %s in the desktop\'s grid, in place of the edit view, and is cancelled', (what, detail, call) => {
         const editView = isc.BizUtil._currentView;

@@ -27,17 +27,24 @@ import jakarta.annotation.Nullable;
  * <p>Thread-safe. The providers are an unmodifiable snapshot in an {@link AtomicReference}: reads take no lock, and
  * the rare writers ({@link #add(String, InboxProvider)} and {@link #remove(String, String)}, at startup and shutdown)
  * build a new snapshot while holding {@code lock}. The count cache is a {@link ConcurrentHashMap} of immutable
- * {@link Cached} records, with no lock. A count computed with the providers of before a change can be stored after
- * the change cleared the cache; it is used for at most {@value #COUNT_LIFETIME_SECONDS} seconds. Two stores that find
- * the cache full at once can both prune it, which costs time and loses nothing that is fresh.
+ * entries, changed atomically per user, with no lock.
+ *
+ * <p>Each user's entry has a generation, which every {@link #forgetCount(String)} raises. A caller reads it before it
+ * computes a count and stores the count with it ({@link #cacheCount(String, Cached, long)}), which stores nothing
+ * when the count was forgotten meanwhile: a count computed from rows read before a change committed is never stored
+ * after the change's forget. A forgotten entry is kept, without a count, for {@value #COUNT_LIFETIME_SECONDS}
+ * seconds, so that it holds the generation for the counts being computed then. Clearing the whole cache (a provider
+ * added, replaced or removed, or a full cache) drops the generations too: a count computed with the providers of
+ * before a change can then be stored after the change; it is used for at most {@value #COUNT_LIFETIME_SECONDS}
+ * seconds. Two callers that find the cache full at once can both prune it, which costs time and loses nothing fresh.
  */
 final class InboxRegistry {
 	/** How long a cached count is used. */
 	private static final int COUNT_LIFETIME_SECONDS = 60;
 
 	/**
-	 * The most users whose count is cached: before a store would pass it, the expired counts are dropped, and then
-	 * every count if it is still full.
+	 * The most users with an entry: before a store or a forget would pass it, the expired entries are dropped, and
+	 * then every entry if it is still full.
 	 */
 	private static final int MAX_CACHED_USERS = 10_000;
 
@@ -50,8 +57,8 @@ final class InboxRegistry {
 	 */
 	private final AtomicReference<Map<String, List<Registered>>> providers = new AtomicReference<>(Map.of());
 
-	/** Each user's cached inbox count, by user id. */
-	private final ConcurrentHashMap<String, Cached> counts = new ConcurrentHashMap<>();
+	/** Each user's cached inbox count and its generation, by user id. */
+	private final ConcurrentHashMap<String, Entry> counts = new ConcurrentHashMap<>();
 
 	/**
 	 * Holds a registered provider with the name it gave when it was registered, which the registry keys it by and
@@ -79,8 +86,20 @@ final class InboxRegistry {
 		 * @return	{@code true} until it expires.
 		 */
 		boolean isFresh(long nowNanos) {
-			return (nowNanos - madeNanos) < TimeUnit.SECONDS.toNanos(COUNT_LIFETIME_SECONDS);
+			return withinLifetime(madeNanos, nowNanos);
 		}
+	}
+
+	/**
+	 * Holds a user's entry in the count cache: immutable, and replaced whole.
+	 *
+	 * @param count	The cached count, or {@code null} when it was forgotten.
+	 * @param generation	How many times the user's count was forgotten since the entry was first made.
+	 * @param madeNanos	When the count was computed, or forgotten, by {@link System#nanoTime()}; the entry expires
+	 * 					{@value #COUNT_LIFETIME_SECONDS} seconds after.
+	 */
+	private record Entry(@Nullable Cached count, long generation, long madeNanos) {
+		// the values only
 	}
 
 	/**
@@ -188,37 +207,84 @@ final class InboxRegistry {
 	 * @return	The cached count, or {@code null} when there is none.
 	 */
 	@Nullable Cached cachedCount(@Nonnull String userId) {
-		return counts.get(userId);
+		Entry entry = counts.get(userId);
+		return (entry == null) ? null : entry.count();
 	}
 
 	/**
-	 * Caches a user's count, replacing any the cache held. When the cache already holds
-	 * {@value #MAX_CACHED_USERS} other users' counts, the expired ones are dropped first, and then every count if
-	 * that left it full.
+	 * Returns the generation of the user's count, which a caller reads before it computes a count to store with
+	 * {@link #cacheCount(String, Cached, long)}.
 	 *
-	 * <p>Complexity: O(1), but O(n) in the {@value #MAX_CACHED_USERS} counts held when it is full.
+	 * @param userId	The user's id.
+	 * @return	The generation: 0 for a user with no entry.
+	 */
+	long generation(@Nonnull String userId) {
+		Entry entry = counts.get(userId);
+		return (entry == null) ? 0L : entry.generation();
+	}
+
+	/**
+	 * Caches a user's count, replacing any the cache held, unless the user's count was forgotten since the caller
+	 * read the generation: then nothing is stored, as the count may have been computed from rows read before the
+	 * change that forgot it. When the cache already holds {@value #MAX_CACHED_USERS} other users' entries, the expired
+	 * ones are dropped first, and then every entry if that left it full.
+	 *
+	 * <p>Complexity: O(1), but O(n) in the {@value #MAX_CACHED_USERS} entries held when it is full.
 	 *
 	 * @param userId	The user's id.
 	 * @param count	The count, made with {@link System#nanoTime()}.
+	 * @param generation	The user's {@link #generation(String)}, read before the count was computed.
+	 * @return	Whether the count was stored.
 	 */
-	void cacheCount(@Nonnull String userId, @Nonnull Cached count) {
-		if ((counts.size() >= MAX_CACHED_USERS) && (! counts.containsKey(userId))) {
-			long now = System.nanoTime();
-			counts.values().removeIf(cached -> ! cached.isFresh(now));
-			if (counts.size() >= MAX_CACHED_USERS) {
-				counts.clear();
-			}
-		}
-		counts.put(userId, count);
+	boolean cacheCount(@Nonnull String userId, @Nonnull Cached count, long generation) {
+		makeRoomFor(userId);
+		Entry stored = counts.compute(userId, (id, held) -> {
+			long current = (held == null) ? 0L : held.generation();
+			return (current == generation) ? new Entry(count, generation, count.madeNanos()) : held;
+		});
+		return (stored != null) && (stored.count() == count);
 	}
 
 	/**
-	 * Forgets a user's cached count, if the cache holds one.
+	 * Forgets a user's cached count and raises the user's generation, so that a count being computed now is not
+	 * stored.
+	 *
+	 * <p>Complexity: O(1), but O(n) in the {@value #MAX_CACHED_USERS} entries held when it is full.
 	 *
 	 * @param userId	The user's id.
 	 */
 	void forgetCount(@Nonnull String userId) {
-		counts.remove(userId);
+		makeRoomFor(userId);
+		long now = System.nanoTime();
+		counts.compute(userId, (id, held) -> new Entry(null, (held == null) ? 1L : (held.generation() + 1L), now));
+	}
+
+	/**
+	 * Makes room for a user's entry: when the cache holds {@value #MAX_CACHED_USERS} other users' entries, drops the
+	 * expired ones, and then every entry if that left it full.
+	 *
+	 * @param userId	The user's id.
+	 */
+	private void makeRoomFor(@Nonnull String userId) {
+		if ((counts.size() >= MAX_CACHED_USERS) && (! counts.containsKey(userId))) {
+			long now = System.nanoTime();
+			counts.values().removeIf(entry -> ! withinLifetime(entry.madeNanos(), now));
+			if (counts.size() >= MAX_CACHED_USERS) {
+				counts.clear();
+			}
+		}
+	}
+
+	/**
+	 * Tells whether something made at one time is still within the count's lifetime of
+	 * {@value #COUNT_LIFETIME_SECONDS} seconds, by differences of {@link System#nanoTime()}, which survive its wrapping.
+	 *
+	 * @param madeNanos	When it was made.
+	 * @param nowNanos	Now.
+	 * @return	{@code true} until it expires.
+	 */
+	private static boolean withinLifetime(long madeNanos, long nowNanos) {
+		return (nowNanos - madeNanos) < TimeUnit.SECONDS.toNanos(COUNT_LIFETIME_SECONDS);
 	}
 
 	/**

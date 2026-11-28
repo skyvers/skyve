@@ -744,19 +744,22 @@ its place. A blank name throws an `IllegalArgumentException`, which stops the ap
   id or title, or an id longer than 36 characters (a bizId's length), is dropped and logged. The link is `InboxLink.edit(module, document, bizId)`, a
   record's edit view, `InboxLink.list(module, document)`, a document's list, or
   `InboxLink.query(module, query)`, a query's list. A document's list opens the module's query of
-  that name when it has one, otherwise the document's default query, as the menu does. The cockpit
-  checks it against the customer's
-  metadata and builds the URL itself; a link that does not check out is not sent, the item is shown
+  that name when it has one, otherwise the document's default query. SmartClient opens it in place
+  with the module's one menu list of the document's rows, which can be a filtered query of the
+  document; link with `InboxLink.query` when the list must be the same in every renderer. The
+  cockpit checks it against the customer's metadata and builds the URL itself; a link that does not check out is not sent, the item is shown
   without one, and a warning names the provider and the item. The cockpit does not check that the
   user may open the target: the view does, as for any URL.
 
 **When a provider fails.** A provider that throws (or whose class fails to load) shows "This list
 could not be loaded." in its group, with Try again, and the other groups carry on; the error is
-logged with the provider's name and never shown to the user. The cockpit then rolls its transaction
-back and begins it again, so the request goes on, as it would on PostgreSQL after a query timeout;
-what the request wrote before the call is lost. A provider that catches a persistence exception and
-returns leaves the transaction rollback-only: the cockpit logs that with the provider's name and
-begins again in the same way.
+logged with the provider's name and never shown to the user. The cockpit then begins its
+transaction again, so the request goes on. When the failure came from the database (its cause chain
+holds a `SQLException`, a `PersistenceException` or a Hibernate `JDBCException`), it rolls the
+transaction back first, as PostgreSQL aborts a transaction after a query timeout; what the request
+wrote before the call is then lost. A provider that catches a persistence exception and returns
+leaves the transaction rollback-only: the cockpit logs that with the provider's name and begins
+again, losing the same.
 
 **The count.** The badge's inbox count is cached for each user for 60 seconds, on each server,
 or until `inboxChanged`. Opening the Inbox tab always asks every provider and replaces the cached
@@ -769,8 +772,10 @@ server at once. Inside a transaction it pushes `inbox` to them once the transact
 (through `Persistence.addAfterCommit`, see
 [After-commit actions](#after-commit-actions-async-work-and-async-mail)), so their panels fetch
 after the change is visible and the badge is right once the change commits; a rollback pushes
-nothing. Outside a transaction it pushes at once. Like all push, it reaches only this server's
-streams, and another server's cached count expires within 60 seconds.
+nothing. Outside a transaction it pushes at once. Call it in the transaction that makes the
+change: a call after your own commit waits for your next commit. A count that was being computed
+when the change committed is not cached. Like all push, it reaches only this server's streams, and
+another server's cached count expires within 60 seconds.
 
 **An example.** The kitchen sink's `modules.kitchensink.KitchenSinkInbox`, registered for the
 `demo` customer by `KitchenSinkInboxObserver`, holds its items in memory; the Kitchen Sink's Fill
@@ -789,7 +794,7 @@ list, `query` for a query's list, the other `null`. A sheet closes first. A host
 place cancels it with `preventDefault()` and opens the list itself; when no listener cancels it, the
 page goes to the list's router URL (`?a=l&m=<module>&q=<query or document>`). Skyve's desktop
 (`harness.js`) cancels it when it can place the list: the data source of that name, or else the one
-menu item that lists the document. A host of your own that has no listener keeps working, by a page
+menu list of the document's rows. A host of your own that has no listener keeps working, by a page
 load.
 
 **What does not change.** No table, no setting and no `web.xml` change. A customer with no

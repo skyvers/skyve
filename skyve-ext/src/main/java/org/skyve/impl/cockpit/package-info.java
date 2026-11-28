@@ -23,7 +23,7 @@
  * {@code DefaultCockpitInbox} answers the inbox's reading methods of
  * {@link org.skyve.impl.cockpit.InternalCockpit}: it calls the signed-in user's customer's providers, guards and times
  * each call, checks what it answers, and begins the transaction again after it (rolling it back first when the call
- * threw), so that a provider's failed statement cannot fail the request.
+ * failed in the database), so that a provider's failed statement cannot fail the request.
  *
  * <p>No role has privileges on the cockpit's documents: every read and write here runs with customer-wide document
  * permission scopes and restricts itself to the user's customer and to what the user may see. Those scopes do not

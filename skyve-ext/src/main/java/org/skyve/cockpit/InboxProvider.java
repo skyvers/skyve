@@ -19,10 +19,11 @@ import jakarta.annotation.Nonnull;
  * <p><b>What it must not do.</b> A provider must not write. The cockpit's {@code GET} calls reach it, and a request
  * from another site can too, so a provider that changes data on a read is a fault. A provider must not catch a
  * persistence exception and carry on: let it propagate. The cockpit catches it (or a {@link LinkageError}, from a
- * provider class that failed to load), shows the group as not loaded, logs it with the provider's name, and then rolls
- * its transaction back and begins it again so that the request can go on; what the request had written before the
- * call is lost. A provider that catches the exception and returns leaves the transaction rollback-only, which the
- * cockpit logs and replaces in the same way.
+ * provider class that failed to load), shows the group as not loaded, logs it with the provider's name, and then
+ * begins its transaction again so that the request can go on. When the failure came from the database, it rolls the
+ * transaction back first, as the database may have aborted it; what the request had written before the call is then
+ * lost. A provider that catches a persistence exception and returns leaves the transaction rollback-only, which the
+ * cockpit logs and replaces, losing the same.
  *
  * <p><b>Be quick.</b> Use an indexed query and make no remote call. A call that takes more than 2 seconds is logged.
  * The cockpit has no timeout: a slow provider holds a request thread until it returns.

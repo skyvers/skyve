@@ -168,7 +168,9 @@ isc.BizUtil.addClassProperties({
 	 * Finds the menu item that lists a document's rows in its module's menu: a document's list in the menu is a grid of
 	 * the document's default query, whose data source (module_query) has the document as its modoc. Only the server
 	 * knows which query is the default, so this is the one grid item whose data source lists the document's rows and
-	 * is neither a summary (aggregate) nor a model's list; with none, or more than one, the list is left to the router.
+	 * is neither a summary (aggregate) nor a model's list, which may be a filtered query of the document rather than its
+	 * default query. The same query listed in more than one group counts once (its first item is opened); with none, or
+	 * more than one query, the list is left to the router.
 	 * @param {string} module - a module the desktop knows.
 	 * @param {string} documentName - a plain document name.
 	 * @returns {Object|null} the menu item ({name, config}), or null.
@@ -183,7 +185,7 @@ isc.BizUtil.addClassProperties({
 			const dataSource = isc.ListView._getDataSource(`${module}_${node.name}`);
 			return isc.isA.DataSource(dataSource) && (dataSource.modoc === modoc) && !dataSource.aggregate;
 		});
-		return (lists.length === 1) ? lists[0] : null;
+		return (new Set(lists.map((node) => node.name)).size === 1) ? lists[0] : null;
 	},
 
 	/**

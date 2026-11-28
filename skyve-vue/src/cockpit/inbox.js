@@ -123,14 +123,18 @@ async function reload(group) {
 	}
 }
 
+/** The queue of the groups fetches: the refreshes and a gone group's "Try again". */
+const groupsQueue = serial();
+
 /**
  * Fetches the groups again (every provider is asked, and the server replaces its cached count), sets the inbox count
  * from their sum, and then fetches each shown group's items in parallel, on the group's own queue, so that one slow
- * provider delays only its own group. A failure of the groups fetch itself is a background failure (the banner).
+ * provider delays only its own group. The attempt (attemptInBackground or attemptByUser) says how the groups fetch's
+ * own failure is shown.
  */
-export const refreshInbox = refresh(serial(), async () => {
+async function loadGroups(attempt) {
 	inbox.loading = !inbox.loaded;
-	await attemptInBackground(async () => {
+	await attempt(async () => {
 		const answer = await call('inbox');
 		if (!Array.isArray(answer?.groups)) {
 			throw new TypeError('GET cockpit/inbox: no groups array');
@@ -158,10 +162,13 @@ export const refreshInbox = refresh(serial(), async () => {
 		}
 	});
 	inbox.loading = false;
-});
+}
+
+/** Refreshes the groups (see loadGroups): a failure of the groups fetch itself is a background failure (the banner). */
+export const refreshInbox = refresh(groupsQueue, () => loadGroups(attemptInBackground));
 
 /**
- * "Try again" after a group's items could not be loaded: its items again, as a user action; or, when its provider had
+ * "Try again" after a group's items could not be loaded, a user action: its items again; or, when its provider had
  * gone, the groups again, which drop the group, or fetch its items if the provider is back (resolving once they have
  * come, so that focus can go to them).
  */
@@ -169,7 +176,7 @@ export async function retryItems(group) {
 	if (!group.gone) {
 		return queueOf(group).enqueue(() => attemptByUser(() => reload(group)));
 	}
-	await refreshInbox();
+	await groupsQueue(() => loadGroups(attemptByUser));
 	// the groups' refresh queued the group's items on its queue, if it is still listed: wait for them
 	return queues.get(group.provider)?.enqueue(() => undefined);
 }

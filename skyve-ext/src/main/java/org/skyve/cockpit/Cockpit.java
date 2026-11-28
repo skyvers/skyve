@@ -116,7 +116,8 @@ public interface Cockpit {
 	 * the count is forgotten at once and the push is sent once the transaction commits
 	 * ({@link org.skyve.persistence.Persistence#addAfterCommit(org.skyve.util.ThrowingRunnable)}), so the panel fetches
 	 * after the change is visible and the badge is right once the change commits; a rollback sends no push. Outside a
-	 * transaction (no persistence on the thread, none begun, or one with no user) it pushes at once.
+	 * transaction (no persistence on the thread, none begun, or one with no user) it pushes at once. Call it in the
+	 * transaction that makes the change: a call after your own commit waits for your next commit.
 	 *
 	 * <p>Like every push, it reaches only the user's panels connected to this server, and the cached count of another
 	 * server expires in 60 seconds.
