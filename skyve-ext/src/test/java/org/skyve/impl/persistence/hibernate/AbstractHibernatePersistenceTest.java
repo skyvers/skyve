@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -19,6 +20,7 @@ import static org.mockito.Mockito.when;
 
 import org.skyve.persistence.DynamicPersistence;
 
+import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityTransaction;
 import jakarta.persistence.PersistenceException;
 
@@ -679,6 +681,47 @@ class AbstractHibernatePersistenceTest {
 		finally {
 			persistence.close();
 		}
+	}
+
+	/**
+	 * A rollback-only transaction that cannot be rolled back (a dead connection): begin() throws what the rollback threw
+	 * rather than join the transaction, having still rolled back dynamic persistence and forgotten the unique hashes.
+	 */
+	@Test
+	void testBeginThrowsWhenARollbackOnlyTransactionCannotBeRolledBack() throws Exception {
+		PersistenceException failure = new PersistenceException("connection is dead");
+		EntityTransaction transaction = mock(EntityTransaction.class);
+		when(Boolean.valueOf(transaction.isActive())).thenReturn(Boolean.TRUE);
+		when(Boolean.valueOf(transaction.getRollbackOnly())).thenReturn(Boolean.TRUE);
+		doThrow(failure).when(transaction).rollback();
+		EntityManager deadEntityManager = mock(EntityManager.class);
+		when(deadEntityManager.getTransaction()).thenReturn(transaction);
+		DynamicPersistence dynamicPersistence = mock(DynamicPersistence.class);
+
+		TestHibernatePersistence persistence = new TestHibernatePersistence();
+		EntityManager entityManager = persistence.getEntityManager();
+		persistence.injectDynamicPersistence(dynamicPersistence);
+		uniqueHashes(persistence).add("hash");
+		try {
+			setEntityManager(persistence, deadEntityManager);
+
+			assertSame(failure, assertThrows(PersistenceException.class, persistence::begin));
+
+			verify(transaction, never()).begin();
+			verify(dynamicPersistence).rollback();
+			assertTrue(uniqueHashes(persistence).isEmpty());
+		}
+		finally {
+			setEntityManager(persistence, entityManager);
+			persistence.close();
+		}
+	}
+
+	@SuppressWarnings("java:S3011") // The entity manager is private, and its transaction is what has to fail
+	private static void setEntityManager(TestHibernatePersistence persistence, EntityManager entityManager) throws Exception {
+		Field em = AbstractHibernatePersistence.class.getDeclaredField("em");
+		em.setAccessible(true);
+		em.set(persistence, entityManager);
 	}
 
 	/**
