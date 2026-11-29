@@ -1,5 +1,5 @@
 import { applyConverters } from './Converters';
-import { snapshotCriteria } from './Criteria';
+import { desktopSnapshotCriteria, hasRelativeDate, isRelativeDate, RELATIVE_DATES, snapshotCriteria, snapshotDate } from './Criteria';
 import { formatServerDate, localIso } from './DateFormat';
 
 /**
@@ -75,6 +75,9 @@ const SHORT_PARTS = 3;
 /** The description of criteria that can't be read. */
 export const UNREADABLE = "Filtered (the details can't be shown)";
 
+/** What is said of a desktop snapshot the grid doesn't apply (see describeSnapshot's notApplied). */
+export const RELATIVE_NOT_APPLIED = 'Not applied here (it uses a relative date)';
+
 /**
  * Describes criteria.
  *
@@ -118,12 +121,15 @@ export function describeCriteria(criteria, columnDefinitionsMap) {
  *
  * @param {Object} snapshot the snapshot's state
  * @param {Map} columnDefinitionsMap the list's column definitions by field
- * @returns {Object} as describeCriteria returns
+ * @returns {Object} as describeCriteria returns, with notApplied true for a desktop snapshot the grid doesn't apply
  */
 export function describeSnapshot(snapshot, columnDefinitionsMap) {
 
     try {
-        return describeCriteria(snapshotCriteria(snapshot, columnDefinitionsMap), columnDefinitionsMap);
+        const description = describeCriteria(snapshotCriteria(snapshot, columnDefinitionsMap), columnDefinitionsMap);
+        // a desktop snapshot with a relative date isn't applied (see userCriteria in Criteria.js)
+        const notApplied = hasRelativeDate(desktopSnapshotCriteria(snapshot, columnDefinitionsMap));
+        return notApplied ? { ...description, notApplied } : description;
     }
     catch (e) {
         console.warn('Could not describe snapshot', snapshot, e);
@@ -306,6 +312,17 @@ function dayText(fieldName, day, columnDefinitionsMap) {
 }
 
 /**
+ * A relative date as it reads: its shortcut's words, or the relative date itself, marked as relative.
+ */
+function relativeDateText(val) {
+    const relative = val.value;
+    if (relative == null) {
+        return 'a relative date';
+    }
+    return `${Object.hasOwn(RELATIVE_DATES, relative) ? RELATIVE_DATES[relative] : relative} (relative date)`;
+}
+
+/**
  * Whether a criterion's value is missing: none, or blank text, which the server ignores.
  */
 function blank(val) {
@@ -334,6 +351,9 @@ function display(fieldName, val, columnDefinitionsMap) {
     if (typeof val === 'boolean') {
         return val ? 'Yes' : 'No';
     }
+    if (isRelativeDate(val)) {
+        return relativeDateText(val);
+    }
     const column = columnDefinitionsMap?.get(fieldName);
     if (column?.type === 'association') {
         // its value is the record's id, which means nothing to a reader
@@ -343,6 +363,10 @@ function display(fieldName, val, columnDefinitionsMap) {
         // as entered: a number converter may round it or drop its sign, and a number too long for JavaScript loses
         // digits, either of which would misstate the filter
         return String(val);
+    }
+    if (((column?.type === 'dateTime') || (column?.type === 'timestamp')) && (typeof val === 'string')) {
+        // a desktop snapshot's date time, read as the grid sends it
+        return shownValue(fieldName, snapshotDate(val) ?? val, column);
     }
     return shownValue(fieldName, val, column);
 }

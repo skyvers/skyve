@@ -2,9 +2,9 @@
 // (support/Criteria.js), so a snapshot's description says what selecting it filters.
 import { describe, expect, it } from 'vitest';
 import { reactive } from 'vue';
-import { filterCriteria, snapshotCriteria, userCriteria } from '../src/support/Criteria';
+import { filterCriteria, hasRelativeDate, snapshotCriteria, userCriteria } from '../src/support/Criteria';
 import { describeCriteria, shortDescription, UNREADABLE } from '../src/support/CriteriaDescription';
-import { COLUMNS, filter } from './support/criteriaFixtures';
+import { COLUMNS, desktopDay, filter } from './support/criteriaFixtures';
 
 describe('describeCriteria', () => {
     it('describes no criteria as nothing', () => {
@@ -236,12 +236,12 @@ describe('shortDescription', () => {
 });
 
 describe('snapshotCriteria', () => {
-    it("is a desktop snapshot's SmartClient criteria as they are", () => {
+    it("is a desktop snapshot's SmartClient criteria, not its column filters", () => {
         const smartClientCriteria = { _constructor: 'AdvancedCriteria', operator: 'and',
                                         criteria: [{ fieldName: 'status', operator: 'equals', value: 'C' }] };
 
         expect(snapshotCriteria({ smartClientCriteria, filters: { issueTo: filter('iContains', 'x') } }, COLUMNS))
-            .toBe(smartClientCriteria);
+            .toEqual(smartClientCriteria);
     });
 
     it("is a snapshot's column filters joined by its Match All/Any, with its saved dates revived", () => {
@@ -271,6 +271,53 @@ describe('snapshotCriteria', () => {
         const one = { fieldName: 'status', operator: 'equals', value: 'C' };
 
         expect(userCriteria(one)).toEqual({ _constructor: 'AdvancedCriteria', operator: 'and', criteria: [one] });
+    });
+
+    it("makes a desktop snapshot's day filters the days' ranges, as the desktop sends them", () => {
+        const smartClientCriteria = { _constructor: 'AdvancedCriteria', operator: 'and', criteria: [
+            { fieldName: 'scheduled', operator: 'equals', value: desktopDay(29) },
+            { fieldName: 'scheduled', operator: 'lessOrEqual', value: desktopDay(29) },
+            { fieldName: 'scheduled', operator: 'betweenInclusive', start: desktopDay(28), end: desktopDay(30) },
+            { fieldName: 'due', operator: 'equals', value: '2026-11-29' }
+        ] };
+
+        const criteria = snapshotCriteria({ smartClientCriteria }, COLUMNS);
+
+        expect(describeCriteria(criteria, COLUMNS).parts).toEqual(['Scheduled on 29-Nov-2026', 'Scheduled < 30-Nov-2026',
+            '(Scheduled ≥ 28-Nov-2026 and Scheduled < 01-Dec-2026)', 'Due = 29-Nov-2026']);
+        // the snapshot's own criteria are left as they were saved
+        expect(smartClientCriteria.criteria[0].operator).toBe('equals');
+    });
+
+    it("finds a desktop snapshot's relative dates, at any depth, and sends none of such a snapshot's criteria", () => {
+        const today = { _constructor: 'RelativeDate', value: '$today' };
+        const nested = { _constructor: 'AdvancedCriteria', operator: 'and', criteria: [
+            { fieldName: 'status', operator: 'equals', value: 'C' },
+            { operator: 'or', criteria: [{ fieldName: 'scheduled', operator: 'greaterThan', value: today }] }
+        ] };
+        const relativeEnd = { _constructor: 'AdvancedCriteria', operator: 'and', criteria: [
+            { fieldName: 'scheduled', operator: 'betweenInclusive', start: desktopDay(28), end: today }] };
+        const inList = { fieldName: 'scheduled', operator: 'inSet', value: [desktopDay(28), today] };
+
+        expect(hasRelativeDate(nested)).toBe(true);
+        expect(hasRelativeDate(relativeEnd)).toBe(true);
+        expect(hasRelativeDate(inList)).toBe(true);
+        expect(userCriteria(nested, [], 'and', COLUMNS)).toBeNull();
+    });
+
+    it('finds none in criteria without relative dates, or in none', () => {
+        const absolute = { _constructor: 'AdvancedCriteria', operator: 'and', criteria: [
+            { fieldName: 'status', operator: 'equals', value: 'C' },
+            { fieldName: 'issueTo', operator: 'iContains', value: '$AUD' },
+            { fieldName: 'issueTo', operator: 'iContains', value: '$today' },
+            { fieldName: 'scheduled', operator: 'betweenInclusive', start: desktopDay(28) }] };
+
+        expect([hasRelativeDate(absolute), hasRelativeDate(null), hasRelativeDate(undefined)]).toEqual([false, false, false]);
+    });
+
+    it('describes a relative date with no value as a relative date', () => {
+        expect(describeCriteria({ fieldName: 'scheduled', operator: 'greaterThan', value: { _constructor: 'RelativeDate' } },
+            COLUMNS).text).toBe('Scheduled > a relative date');
     });
 
     it('is nothing for a snapshot that filters nothing', () => {

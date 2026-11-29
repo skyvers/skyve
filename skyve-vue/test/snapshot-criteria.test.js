@@ -5,7 +5,8 @@
 import { describe, expect, it } from 'vitest';
 import SnapshotPicker from '../src/SnapshotPicker.vue';
 import ListGrid from '../src/ListGrid.vue';
-import { COLUMNS, filter } from './support/criteriaFixtures';
+import { COLUMNS, desktopDay, filter } from './support/criteriaFixtures';
+import { describeSnapshot } from '../src/support/CriteriaDescription';
 
 
 /** A saved snapshot as the server lists it: its state is JSON. */
@@ -76,6 +77,60 @@ describe("a snapshot's menu, for criteria it can't read or that match none", () 
     });
 });
 
+describe('a desktop snapshot with a relative date', () => {
+    const relative = snapshot('Rel', { smartClientCriteria: { _constructor: 'AdvancedCriteria', operator: 'and',
+        criteria: [{ fieldName: 'scheduled', operator: 'equals', value: { _constructor: 'RelativeDate', value: '$today' } }] } });
+
+    it("says in its menu that it isn't applied here, and why", () => {
+        expect(picker().criteriaItems(relative)).toEqual(['Not applied here (it uses a relative date):',
+            'Scheduled = today (relative date)']);
+    });
+
+    it("says so in the button's tooltip when it is selected", () => {
+        expect(picker(relative).buttonTitle())
+            .toBe('Rel: Not applied here (it uses a relative date): Scheduled = today (relative date)');
+    });
+
+    it('says so when the server made its criteria column filters, as it does for simple ones', () => {
+        const converted = snapshot('After today', { operator: 'and', filters: { status: filter('equals', 'R'),
+            scheduled: filter('greaterThan', { _constructor: 'RelativeDate', value: '$today' }) } });
+
+        expect(picker().criteriaItems(converted)).toEqual(['Not applied here (it uses a relative date):',
+            'Matches all of:', 'Status = Created', 'Scheduled > today (relative date)']);
+    });
+
+    it('can\'t be updated when selected, as other desktop snapshots can\'t; a snapshot of column filters can', () => {
+        const converted = snapshot('After today', { filters: {
+            scheduled: filter('greaterThan', { _constructor: 'RelativeDate', value: '$today' }) } });
+        const mine = snapshot('Mine', { filters: { issueTo: filter('iContains', 'Geary') } });
+        const update = (snap) => {
+            const stand = { columnDefinitionsMap: COLUMNS, selectedSnapshot: snap, snapshots: [snap], loading: false };
+            stand.criteriaItems = (s) => SnapshotPicker.methods.criteriaItems.call(stand, s);
+            stand.describe = (s) => SnapshotPicker.methods.describe.call(stand, s);
+            const item = SnapshotPicker.computed.items.call(stand).find(i => i.label === snap.name);
+            return item.items.find(i => i.label === 'Update Snapshot').disabled;
+        };
+
+        expect([update(converted), update(relative), update(mine)]).toEqual([true, true, false]);
+    });
+
+    it('is described in full when a range ends on a relative date, and still not applied', () => {
+        const range = snapshot('Since', { smartClientCriteria: { fieldName: 'scheduled', operator: 'betweenInclusive',
+            start: desktopDay(28), end: { _constructor: 'RelativeDate', value: '$today' } } });
+
+        expect(picker().criteriaItems(range)).toEqual(['Not applied here (it uses a relative date):',
+            'Scheduled is from 28-Nov-2026 to today (relative date)']);
+    });
+
+    it('is not taken for one by text that starts with $, even a relative date shortcut', () => {
+        const dollars = snapshot('Dollars', { filters: { issueTo: filter('iContains', '$AUD') } });
+        const shortcut = snapshot('Today', { filters: { issueTo: filter('iContains', '$today') } });
+
+        expect(picker().criteriaItems(dollars)).toEqual(['Issued To contains "$AUD"']);
+        expect(picker().criteriaItems(shortcut)).toEqual(['Issued To contains "$today"']);
+    });
+});
+
 describe("the snapshot button's tooltip", () => {
     it('describes the selected snapshot as the list of snapshots last loaded has it, after an update', () => {
         const selected = snapshot('Mine', { filters: { issueTo: filter('iContains', 'Geary') } });
@@ -103,6 +158,14 @@ describe('what the list grid sends', () => {
         const form = ListGrid.computed.fetchFormData.call(stand);
         return { operator: form.get('operator'), criteria: form.getAll('criteria').map(c => JSON.parse(c)) };
     }
+    /** The grid's state once a snapshot (as the server lists it) is selected (snapshotChanged). */
+    function selected(state) {
+        const stand = { columnDefinitionsMap: COLUMNS, columns: [...COLUMNS.values()], $refs: { datatable: {} },
+            setStorageItem: () => {}, defaultColumns: () => [] };
+        stand.initFilters = (incoming) => ListGrid.methods.initFilters.call(stand, incoming);
+        ListGrid.methods.snapshotChanged.call(stand, snapshot('Selected', state));
+        return stand;
+    }
     const desktop = { _constructor: 'AdvancedCriteria', operator: 'or',
         criteria: [{ fieldName: 'status', operator: 'equals', value: 'R' }, { fieldName: 'active', operator: 'equals', value: true }] };
 
@@ -115,6 +178,125 @@ describe('what the list grid sends', () => {
 
         expect(fetched({ smartClientCriteria: desktop, params: [param] })).toEqual({ operator: 'and',
             criteria: [{ fieldName: 'issueTo', operator: 'equals', value: 'ACHC\\joanne' }, desktop] });
+    });
+
+    it("sends none of a desktop snapshot's criteria when it has a relative date, and says the list isn't filtered", () => {
+        const relative = { _constructor: 'AdvancedCriteria', operator: 'and', criteria: [
+            { fieldName: 'status', operator: 'equals', value: 'R' },
+            { fieldName: 'scheduled', operator: 'greaterThan', value: { _constructor: 'RelativeDate', value: '$weekAgo' } }] };
+        const stand = { smartClientCriteria: relative };
+
+        expect([fetched(stand), ListGrid.computed.desktopSnapshotNotApplied.call(stand)])
+            .toEqual([{ operator: null, criteria: [] }, true]);
+    });
+
+    describe("sends a desktop snapshot's day filter as the days' range, as the desktop does", () => {
+        const day = (d) => new Date(2026, 10, d).toISOString();
+        const clause = (operator, value) => ({ fieldName: 'scheduled', operator, value });
+        const group = (operator, ...criteria) => ({ _constructor: 'AdvancedCriteria', operator, criteria });
+        const sentFor = (criterion) => fetched({ smartClientCriteria: { _constructor: 'AdvancedCriteria', operator: 'and',
+            criteria: [criterion] } }).criteria[0];
+        const on29 = desktopDay(29);
+
+        it.each([
+            ['equals', group('and', clause('greaterOrEqual', day(29)), clause('lessThan', day(30)))],
+            ['notEqual', group('or', clause('lessThan', day(29)), clause('greaterOrEqual', day(30)),
+                { fieldName: 'scheduled', operator: 'isNull' })],
+            ['lessThan', clause('lessThan', day(29))],
+            ['lessOrEqual', clause('lessThan', day(30))],
+            ['greaterThan', clause('greaterOrEqual', day(30))],
+            ['greaterOrEqual', clause('greaterOrEqual', day(29))]
+        ])('%s', (operator, expected) => {
+            expect(sentFor(clause(operator, on29))).toEqual(expected);
+        });
+
+        it.each([
+            ['between', on29, desktopDay(32), [clause('greaterOrEqual', day(30)), clause('lessThan', day(32))]],
+            ['betweenInclusive', on29, desktopDay(32), [clause('greaterOrEqual', day(29)), clause('lessThan', day(33))]],
+            ['iBetweenInclusive', on29, undefined, [clause('greaterOrEqual', day(29))]],
+            ['between', undefined, on29, [clause('lessThan', day(29))]]
+        ])('%s from %s to %s', (operator, start, end, bounds) => {
+            expect(sentFor({ fieldName: 'scheduled', operator, start, end })).toEqual(group('and', ...bounds));
+        });
+
+        it('as the day where the user is for a date alone (a SmartClient logical date)', () => {
+            expect(sentFor(clause('equals', '2026-11-29'))).toEqual(group('and', clause('greaterOrEqual', day(29)),
+                clause('lessThan', day(30))));
+        });
+
+        it('as it is otherwise: no day, another operator, or not a day column', () => {
+            const unchanged = [{ fieldName: 'scheduled', operator: 'between' }, clause('equals', 'not a date'),
+                clause('isNull'), clause('iContains', on29), { fieldName: 'due', operator: 'equals', value: on29 }];
+
+            expect(unchanged.map(sentFor)).toEqual(unchanged);
+        });
+    });
+
+    it("applies other snapshots, which don't say they aren't applied", () => {
+        const desktop = selected({ smartClientCriteria: { fieldName: 'status', operator: 'equals', value: 'R' } });
+        const mine = selected({ filters: { issueTo: filter('iContains', 'Geary') } });
+        const none = { smartClientCriteria: null };
+
+        expect([desktop, mine, none].map(stand => ListGrid.computed.desktopSnapshotNotApplied.call(stand)))
+            .toEqual([false, false, false]);
+        expect(fetched(desktop).criteria).toEqual([{ fieldName: 'status', operator: 'equals', value: 'R' }]);
+        expect(describeSnapshot({ filters: { issueTo: filter('iContains', 'Geary') } }, COLUMNS).notApplied).toBeUndefined();
+    });
+
+    it("offers column filters except while a desktop snapshot's criteria replace them", () => {
+        const canFilter = (stand, col) => ListGrid.methods.canFilter.call({ showFilter: true, ...stand }, col);
+        const converted = selected({ filters: {
+            scheduled: filter('greaterThan', { _constructor: 'RelativeDate', value: '$today' }) } });
+        const mine = selected({ filters: { issueTo: filter('iContains', 'Geary') } });
+
+        expect(canFilter(converted, { filterable: true })).toBe(false);
+        expect(canFilter(mine, { filterable: true })).toBe(true);
+        expect(canFilter(mine, { filterable: false })).toBe(false);
+        expect(canFilter({ ...mine, showFilter: false }, { filterable: true })).toBe(false);
+    });
+
+    it("sends a desktop snapshot's day filters the server made column filters as the days' ranges", () => {
+        const converted = { filters: { scheduled: { operator: 'and', constraints: [
+            { value: new Date(2026, 10, 28).toISOString(), matchMode: 'greaterOrEqual' }, // a local midnight, as JSON
+            { value: desktopDay(29), matchMode: 'lessOrEqual' }] } } };
+
+        expect(fetched(selected(converted))).toEqual({ operator: 'and', criteria: [{ _constructor: 'AdvancedCriteria',
+            operator: 'and', criteria: [
+                { fieldName: 'scheduled', operator: 'greaterOrEqual', value: new Date(2026, 10, 28).toISOString() },
+                { fieldName: 'scheduled', operator: 'lessThan', value: new Date(2026, 10, 30).toISOString() }] }] });
+    });
+
+    it("applies no column filters from a snapshot whose filters compare with a relative date, and says so", () => {
+        const converted = { operator: 'and', filters: { status: filter('equals', 'R'),
+            scheduled: filter('greaterThan', { _constructor: 'RelativeDate', value: '$today' }) } };
+        const stand = selected(converted);
+
+        expect([fetched(stand), ListGrid.computed.desktopSnapshotNotApplied.call(stand), stand.filters.status])
+            .toEqual([{ operator: null, criteria: [] }, true,
+                { operator: 'and', constraints: [{ value: null, matchMode: 'equals' }] }]);
+    });
+
+    it("saves a converted desktop snapshot's own filters in a snapshot made from it, and in a copy of that", () => {
+        const filters = { scheduled: filter('greaterThan', { _constructor: 'RelativeDate', value: '$today' }) };
+        const stand = selected({ filters });
+        stand.defaultColumns = () => [];
+        stand.selectedColumns = [];
+
+        const copy = ListGrid.computed.snapshotState.call(stand);
+        // a copy of the copy too: the copy holds the filters alone, and is converted the same way when selected
+        const copied = selected(copy);
+        Object.assign(copied, { defaultColumns: () => [], selectedColumns: [] });
+        const copyOfCopy = ListGrid.computed.snapshotState.call(copied);
+
+        // the other columns' empty filters are saved too: the server takes the visible columns from the filtered ones
+        // when the columns are the defaults
+        for (const saved of [copy, copyOfCopy]) {
+            expect([saved.filters.scheduled, saved.smartClientCriteria, Object.keys(saved.filters).sort()])
+                .toEqual([filters.scheduled, null, [...COLUMNS.keys()].sort()]);
+        }
+        expect(ListGrid.computed.desktopSnapshotNotApplied.call(copied)).toBe(true);
+        ListGrid.methods.initFilters.call(stand, {});
+        expect(ListGrid.computed.snapshotState.call(stand).filters).not.toEqual(filters);
     });
 
     it('sends the column filters by Match All or Any', () => {

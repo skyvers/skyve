@@ -8,8 +8,8 @@ import { MatchModes } from './support/MatchModes';
 import Dropdown from 'primevue/dropdown';
 import { openDocInNewWindow, openDocInSameWindow, SNAP_KEY_PREFIX, unsanitiseBinding } from './support/Util';
 import { applyConverters, calendarProps } from './support/Converters';
-import { filterCriteria, reviveFilterDates, userCriteria } from './support/Criteria';
-import { describeCriteria, shortDescription } from './support/CriteriaDescription';
+import { desktopSnapshotCriteria, filterCriteria, hasRelativeDate, reviveFilterDates, userCriteria } from './support/Criteria';
+import { describeCriteria, RELATIVE_NOT_APPLIED, shortDescription } from './support/CriteriaDescription';
 
 /**
  * Map from the skyve attribute type to
@@ -200,6 +200,11 @@ export default {
             totalRecords: 0,
             filters: {},
             smartClientCriteria: null,
+            // a selected desktop snapshot's column filters, which the grid doesn't apply (see desktopSnapshotCriteria):
+            // a snapshot made from it keeps them
+            desktopSnapshotFilters: null,
+            // what the toolbar says of a desktop snapshot it doesn't apply
+            notAppliedText: RELATIVE_NOT_APPLIED,
             firstRow: 0,
             pageSize: 50,
             errorText: '',
@@ -425,7 +430,8 @@ export default {
 
             // The user's criteria (a desktop snapshot's, or the column filters), with an operator: the server reads
             // criteria only with one
-            const criteria = userCriteria(this.smartClientCriteria, this.skyveCriteria, this.selectedTopLevelOperator);
+            const criteria = userCriteria(this.smartClientCriteria, this.skyveCriteria, this.selectedTopLevelOperator,
+                                            this.columnDefinitionsMap);
             if (filterParams.length > 0) {
                 // Filter parameters must always apply, so 'and' them with
                 // the user's criteria (which may be 'or'ed together)
@@ -484,8 +490,16 @@ export default {
          * the user's and are not described.
          */
         criteriaDescription() {
-            return describeCriteria(userCriteria(this.smartClientCriteria, this.skyveCriteria, this.selectedTopLevelOperator),
+            return describeCriteria(userCriteria(this.smartClientCriteria, this.skyveCriteria, this.selectedTopLevelOperator,
+                                                    this.columnDefinitionsMap),
                                     this.columnDefinitionsMap);
+        },
+        /**
+         * Whether the selected desktop snapshot isn't applied: it compares with a relative date, which the grid can't
+         * resolve yet (see userCriteria), so the list isn't filtered.
+         */
+        desktopSnapshotNotApplied() {
+            return hasRelativeDate(this.smartClientCriteria);
         },
         /**
          * The "Filtered by" line's text: criteriaDescription in short (the full text is its tooltip).
@@ -505,8 +519,10 @@ export default {
             }
 
             return {
-                "filters": this.filters,
-                "smartClientCriteria": this.smartClientCriteria,
+                // a converted desktop snapshot's own filters, not the criteria made of them, so a copy is converted
+                // the same way when it is selected
+                "filters": this.desktopSnapshotFilters ?? this.filters,
+                "smartClientCriteria": this.desktopSnapshotFilters ? null : this.smartClientCriteria,
 				"operator": this.selectedTopLevelOperator,
                 "visibleColumns": visibleColNames,
                 "summarySelection": this.summarySelection,
@@ -711,6 +727,17 @@ export default {
 
             this.filters = Object.assign(defaultFilters, incomingFilters);
             this.smartClientCriteria = null;
+            this.desktopSnapshotFilters = null;
+        },
+        /**
+         * Whether a column can be filtered by the user: not while a desktop snapshot is selected, as its criteria
+         * replace the column filters (see userCriteria).
+         *
+         * @param {Object} col the column's definition
+         * @returns {Boolean} whether the column has a filter menu
+         */
+        canFilter(col) {
+            return this.showFilter && col.filterable && ! this.smartClientCriteria;
         },
         snapshotChanged(newSnapshot) {
 
@@ -718,10 +745,13 @@ export default {
             this.setStorageItem(SNAP_KEY_PREFIX, newSnapshot?.bizId);
 
             if (snapstate) {
-                // Filters
-                const incomingFilters = reviveFilterDates(snapstate.filters ?? {}, this.columnDefinitionsMap);
-                this.initFilters(incomingFilters);
-                this.smartClientCriteria = snapstate.smartClientCriteria;
+                // Filters: a desktop snapshot's criteria aren't column filters (see desktopSnapshotCriteria)
+                const desktop = desktopSnapshotCriteria(snapstate, this.columnDefinitionsMap);
+                this.initFilters(desktop ? {} : reviveFilterDates(snapstate.filters ?? {}, this.columnDefinitionsMap));
+                this.smartClientCriteria = desktop;
+                // over every column's empty filter, as the grid saves its filters (an unfiltered column is still listed)
+                this.desktopSnapshotFilters = (desktop && ! snapstate.smartClientCriteria) ?
+                        { ...this.filters, ...snapstate.filters } : null;
 
 				this.selectedTopLevelOperator = snapstate.operator ?? 'and';
 				
@@ -1344,8 +1374,8 @@ export default {
                         :stateKey="dataSource"
                     />
 
-                    <!-- Match Any/All Operator -->
-                    <Dropdown v-if="showFilter"
+                    <!-- Match Any/All Operator, for the column filters: a desktop snapshot's criteria replace them -->
+                    <Dropdown v-if="showFilter && ! smartClientCriteria"
                         v-model="selectedTopLevelOperator"
                         :options="topLevelOperators"
                         optionLabel="label"
@@ -1354,7 +1384,9 @@ export default {
                     <div v-if="!! smartClientCriteria" style="height: 50px; padding-top: 16px; text-align: center;">
                         <span class="pi pi-exclamation-triangle" />
                         &nbsp;
-                        <span>This desktop snapshot's filters can't be changed here</span>
+                        <span v-if="desktopSnapshotNotApplied"
+                            title="This desktop snapshot uses a relative date (such as Today), which this list can't apply yet, so the list isn't filtered. Choose No Snapshot to filter it.">{{ notAppliedText }}</span>
+                        <span v-else>This desktop snapshot's filters can't be changed here</span>
                     </div>
                     <!-- New record - at the end of the toolbar -->
                     <Button v-if="showAdd"
@@ -1396,7 +1428,7 @@ export default {
             >
                 <template
                     #filter="{ filterModel }"
-                    v-if="showFilter && col.filterable"
+                    v-if="canFilter(col)"
                 >
                     <span v-if="col.type == 'boolean'">
                         <label :for="'bool-' + col.field">{{ col.header }}</label>
