@@ -29,3 +29,14 @@ export const COLUMNS = new Map([
 export function filter(matchMode, value) {
     return { operator: 'and', constraints: [{ value, matchMode }] };
 }
+
+/**
+ * A day as a desktop (SmartClient) snapshot holds it: the start of the day where the user is, written as its UTC fields
+ * with no offset (SmartClient's Date.toSchemaDate).
+ *
+ * @param {Number} day the day of November 2026
+ * @returns {String} the date time
+ */
+export function desktopDay(day) {
+    return new Date(2026, 10, day).toISOString().slice(0, 23);
+}

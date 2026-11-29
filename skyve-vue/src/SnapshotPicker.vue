@@ -4,7 +4,8 @@ import { SnapshotError, SnapshotService } from '@/service/SnapshotService';
 import Button from 'primevue/button';
 import TieredMenu from 'primevue/tieredmenu';
 import { SNAP_KEY_PREFIX } from './support/Util';
-import { describeSnapshot } from './support/CriteriaDescription';
+import { describeSnapshot, RELATIVE_NOT_APPLIED } from './support/CriteriaDescription';
+import { desktopSnapshotCriteria } from './support/Criteria';
 
 const LABEL_CUTOFF = 45;
 
@@ -54,7 +55,8 @@ export default {
             }
             const selected = this.snapshots.find(snap => snap.bizId == this.selectedSnapshot.bizId) ?? this.selectedSnapshot;
             const description = this.describe(selected);
-            return `${selected.name}: ${description ? description.text : 'no filters'}`;
+            const notApplied = description?.notApplied ? `${RELATIVE_NOT_APPLIED}: ` : '';
+            return `${selected.name}: ${notApplied}${description ? description.text : 'no filters'}`;
         },
         disableCreateSubmit() {
             if (!this.snapshotName) {
@@ -91,8 +93,8 @@ export default {
                         optionalAction = {
                             label: 'Update Snapshot',
                             icon: PrimeIcons.PENCIL,
-                            // If smartClientCriteria is defined on the snapshot then update is disabled
-                            disabled: !! currSnap.snapshot?.smartClientCriteria,
+                            // not for a desktop snapshot: the grid doesn't hold its criteria as column filters
+                            disabled: !! desktopSnapshotCriteria(currSnap.snapshot, this.columnDefinitionsMap),
                             command: () => this.updateSnapshot(currSnap)
                         };
                     } else {
@@ -137,8 +139,9 @@ export default {
             return describeSnapshot(snapshot?.snapshot, this.columnDefinitionsMap);
         },
         /**
-         * The lines of a snapshot's menu saying what it filters: Match All, Any or None when it joins several (None
-         * even for one), then each of its criteria (as many as CRITERIA_SHOWN, then how many more), or No filters.
+         * The lines of a snapshot's menu saying what it filters: that it isn't applied here (a desktop snapshot with a
+         * relative date), Match All, Any or None when it joins several (None even for one), then each of its criteria
+         * (as many as CRITERIA_SHOWN, then how many more), or No filters.
          */
         criteriaItems(snapshot) {
             const info = (label) => ({ label, disabled: true, class: 'skyve-vue-snapshot-criteria' });
@@ -147,6 +150,9 @@ export default {
                 return [info('No filters')];
             }
             const items = [];
+            if (description.notApplied) {
+                items.push(info(`${RELATIVE_NOT_APPLIED}:`));
+            }
             if (description.negated) {
                 items.push(info('Matches none of:'));
             }
