@@ -13,9 +13,11 @@ import org.skyve.EXT;
 import org.skyve.content.MimeType;
 import org.skyve.domain.Bean;
 import org.skyve.domain.PersistentBean;
+import org.skyve.domain.messages.Message;
 import org.skyve.domain.messages.NoResultsException;
 import org.skyve.domain.messages.SecurityException;
 import org.skyve.domain.messages.SessionEndedException;
+import org.skyve.domain.messages.ValidationException;
 import org.skyve.domain.types.converters.Converter;
 import org.skyve.impl.cache.StateUtil;
 import org.skyve.impl.generate.jasperreports.DesignSpecification;
@@ -278,21 +280,36 @@ public class ReportServlet extends HttpServlet {
 	 * minimal UTF-8 HTML payload containing the supplied support reference.
 	 */
 	private static void writeReportError(@Nonnull HttpServletResponse response, @Nonnull OutputStream out, @Nonnull String reference) {
+		writeReportError(response,
+							out,
+							HttpServletResponse.SC_INTERNAL_SERVER_ERROR,
+							"<h3>" + OWASP.escapeHtml(WebErrorUtil.genericMessage(reference)) + "</h3>");
+	}
+
+	/**
+	 * Writes an HTML error response for a failed report request to the supplied output stream.
+	 *
+	 * <p>Side effects: resets the servlet response when it is still mutable, sets the status, and emits a
+	 * minimal UTF-8 HTML payload containing the supplied markup.
+	 */
+	private static void writeReportError(@Nonnull HttpServletResponse response,
+											@Nonnull OutputStream out,
+											int status,
+											@Nonnull String markup) {
 		try {
 			if (response.isCommitted()) {
-				HTTP_LOGGER.warn("Could not write report error response for reference {} because the response is already committed.", reference);
+				HTTP_LOGGER.warn("Could not write report error response {} because the response is already committed.", markup);
 				return;
 			}
 			response.reset();
-			response.setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
+			response.setStatus(status);
 			response.setContentType(MimeType.html.toString());
 			response.setCharacterEncoding(StandardCharsets.UTF_8.name());
-			String message = WebErrorUtil.genericMessage(reference);
-			out.write(("<html><head/><body><h3>" + OWASP.escapeHtml(message) + "</h3></body></html>").getBytes(StandardCharsets.UTF_8.name()));
+			out.write(("<html><head/><body>" + markup + "</body></html>").getBytes(StandardCharsets.UTF_8.name()));
 			out.flush();
 		}
 		catch (IOException ioe) {
-			HTTP_LOGGER.warn("Could not write report error response for reference {}", reference, ioe);
+			HTTP_LOGGER.warn("Could not write report error response {}", markup, ioe);
 		}
 	}
 
@@ -503,10 +520,12 @@ public class ReportServlet extends HttpServlet {
 					if (operator != null) { // advanced criteria
 						@SuppressWarnings("unchecked")
 						List<Map<String, Object>> advancedCriteria = (List<Map<String, Object>>) criteria.get("criteria");
+						CompoundFilterOperator compoundOperator = CompoundFilterOperator.valueOf(operator);
+						SmartClientListServlet.refuseUnsupportedCriteria(customer, module, drivingDocument, compoundOperator, advancedCriteria);
 						SmartClientListServlet.addAdvancedFilterCriteriaToQuery(module,
 																					drivingDocument,
 																					user,
-																					CompoundFilterOperator.valueOf(operator),
+																					compoundOperator,
 																					advancedCriteria,
 																					tagId,
 																					model);
@@ -612,6 +631,14 @@ public class ReportServlet extends HttpServlet {
 									(String) values.get("fileNameNoSuffix"),
 									request.getSession(),
 									response);
+			}
+			catch (ValidationException e) {
+				WebErrorUtil.logFailureAndGetReference(HTTP_LOGGER, "Report export failed", e);
+				StringBuilder message = new StringBuilder(128);
+				for (Message m : e.getMessages()) {
+					message.append("<h3>").append(OWASP.sanitiseMessage(m.getText())).append("</h3>");
+				}
+				writeReportError(response, out, HttpServletResponse.SC_BAD_REQUEST, message.toString());
 			}
 			catch (Exception e) {
 				String reference = WebErrorUtil.logUnexpectedAndGetReference(HTTP_LOGGER, "Report export failed", e);

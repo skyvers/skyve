@@ -118,6 +118,17 @@ class SmartClientFilterOperatorTest {
 				SmartClientFilterOperator.fromFilterOperator(FilterOperator.nullOrNotLike));
 	}
 
+	// ---- unsupported operators ----
+
+	@Test
+	void onlyFieldComparisonsAndPatternsAreUnsupported() {
+		for (SmartClientFilterOperator operator : SmartClientFilterOperator.values()) {
+			String name = operator.toString();
+			boolean unsupported = name.endsWith("Field") || name.endsWith("Pattern");
+			assertEquals(Boolean.valueOf(unsupported), Boolean.valueOf(operator.isUnsupported()), name);
+		}
+	}
+
 	// ---- enum constants sanity ----
 
 	@Test

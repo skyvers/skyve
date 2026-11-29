@@ -557,6 +557,38 @@ class SmartClientListServletHelperTest {
 	}
 
 	@Test
+	void addAdvancedFilterCriteriaSetsAParameterWhateverItsOperator() throws Exception {
+		Module module = mock(Module.class);
+		Document document = mock(Document.class);
+		User user = mock(User.class);
+		Customer customer = mock(Customer.class);
+		ListModel<?> model = mock(ListModel.class);
+		Filter outerFilter = mock(Filter.class);
+		Filter generatedFilter = mock(Filter.class);
+
+		when(user.getCustomer()).thenReturn(customer);
+		when(model.getFilter()).thenReturn(outerFilter);
+		when(model.newFilter()).thenReturn(generatedFilter);
+		doReturn(false).when(generatedFilter).isEmpty();
+
+		java.util.Map<String, Object> criterion = new java.util.HashMap<>();
+		criterion.put("fieldName", ":param");
+		criterion.put("operator", SmartClientFilterOperator.equalsField.toString());
+		criterion.put("value", "abc");
+
+		invokeAddAdvancedFilterCriteriaToQuery(module,
+				document,
+				user,
+				compoundFilterOperator("and"),
+				java.util.List.of(criterion),
+				null,
+				model);
+
+		verify(model).putParameter("param", "abc");
+		verify(outerFilter).addAnd(generatedFilter);
+	}
+
+	@Test
 	void addAdvancedFilterCriteriaInternalAddsOrForAdvancedSubFilter() throws Exception {
 		Module module = mock(Module.class);
 		Document document = mock(Document.class);

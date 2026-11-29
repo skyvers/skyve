@@ -1,6 +1,8 @@
 package org.skyve.impl.web.service.smartclient;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.skyve.impl.web.service.smartclient.ListServletCriteria.criterion;
 import static org.skyve.impl.web.service.smartclient.ListServletCriteria.group;
 import static org.skyve.impl.web.service.smartclient.ListServletCriteria.range;
@@ -12,6 +14,8 @@ import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.skyve.CORE;
+import org.skyve.domain.messages.Message;
+import org.skyve.domain.messages.ValidationException;
 import org.skyve.impl.snapshot.CompoundFilterOperator;
 import org.skyve.metadata.customer.Customer;
 import org.skyve.metadata.model.document.Document;
@@ -185,6 +189,123 @@ class SmartClientListServletOperatorsH2Test extends AbstractH2Test {
 	void betweenAndAVariantUnderOr() throws Exception {
 		assertEquals(Set.of("OP a", "OP b"),
 						fetch(CompoundFilterOperator.or, List.of(range(NUMBER, "between", "1", "10"), criterion(VARIANT, "iContains", "One"))));
+	}
+
+	/** Field comparisons and patterns add nothing, whatever the column's type: their values aren't the column's. */
+	@Test
+	void fieldComparisonsAndPatternsAddNothingUnderAnd() throws Exception {
+		assertUnsupportedAddNothing(CompoundFilterOperator.and);
+	}
+
+	@Test
+	void fieldComparisonsAndPatternsAddNothingUnderOr() throws Exception {
+		assertUnsupportedAddNothing(CompoundFilterOperator.or);
+	}
+
+	@Test
+	void fieldComparisonsAndPatternsAddNothingUnderNot() throws Exception {
+		assertUnsupportedAddNothing(CompoundFilterOperator.not);
+	}
+
+	private void assertUnsupportedAddNothing(CompoundFilterOperator operator) throws Exception {
+		for (String column : List.of(TEXT, NUMBER, MEMO, VARIANT, ListAttributes.datePropertyName, ListAttributes.booleanFlagPropertyName,
+										ListAttributes.constantEnumPropertyName)) {
+			assertEquals(Set.of("OP a", "OP b", "OP c"), fetch(operator, List.of(criterion(column, "greaterThanField", TEXT))), column);
+			assertEquals(Set.of("OP a", "OP b", "OP c"), fetch(operator, List.of(criterion(column, "iContainsPattern", "O*a"))), column);
+		}
+	}
+
+	/** An unsupported criterion leaves the ones it is with as they are, under and, or and not, and in a group. */
+	@Test
+	void fieldComparisonsAndPatternsLeaveTheOtherCriteria() throws Exception {
+		Map<String, Object> one = criterion(NUMBER, "equals", "1");
+		Map<String, Object> field = criterion(ListAttributes.datePropertyName, "lessThanField", ListAttributes.dateTimePropertyName);
+		Map<String, Object> pattern = criterion(NUMBER, "matchesPattern", "1*");
+
+		assertEquals(Set.of("OP a"), fetch(CompoundFilterOperator.and, List.of(field, one, pattern)));
+		assertEquals(Set.of("OP a"), fetch(CompoundFilterOperator.or, List.of(field, one, pattern)));
+		assertEquals(Set.of("OP b", "OP c"), fetch(CompoundFilterOperator.not, List.of(field, one, pattern)));
+		assertEquals(Set.of("OP a"), fetch(CompoundFilterOperator.or, List.of(group("and", field, pattern), one)));
+	}
+
+	/** An unsupported criterion's field isn't resolved, so one that isn't a field is skipped too. */
+	@Test
+	void anUnsupportedCriterionOnAnUnknownFieldAddsNothing() throws Exception {
+		assertEquals(Set.of("OP a", "OP b", "OP c"), fetch(CompoundFilterOperator.and, List.of(criterion("noSuchField", "equalsField", TEXT))));
+	}
+
+	/** A regular expression on a column that isn't text is equals. */
+	@Test
+	void aRegularExpressionOnANumberIsEquals() throws Exception {
+		assertEquals(Set.of("OP a"), fetch(CompoundFilterOperator.and, List.of(criterion(NUMBER, "iregexp", "1"))));
+	}
+
+	/** A value that can't be read as the column's type is refused for an operator that is supported. */
+	@Test
+	void anUnreadableValueOfASupportedOperatorIsRefused() {
+		for (String operator : List.of("greaterThan", "iregexp")) {
+			List<Map<String, Object>> criteria = List.of(criterion(NUMBER, operator, "1*"));
+
+			ValidationException e = assertThrows(ValidationException.class, () -> fetch(CompoundFilterOperator.and, criteria), operator);
+			Message message = e.getMessages().get(0);
+			assertEquals("Please enter a properly formatted value", message.getText(), operator);
+			assertEquals(NUMBER, message.getBindings().iterator().next(), operator);
+		}
+	}
+
+	/** Field comparisons, patterns and regular expressions are refused for an action on all rows, at any depth. */
+	@Test
+	void unsupportedCriteriaAreRefusedByName() {
+		Customer customer = CORE.getCustomer();
+		for (String operator : List.of("equalsField", "greaterThanField", "matchesPattern", "regexp", "iregexp")) {
+			List<Map<String, Object>> criteria = List.of(criterion(TEXT, "iContains", "OP"),
+															group("or", group("not", criterion(NUMBER, operator, MEMO))));
+
+			ValidationException e = assertThrows(ValidationException.class,
+					() -> SmartClientListServlet.refuseUnsupportedCriteria(customer, module, document, CompoundFilterOperator.and, criteria),
+					operator);
+			assertEquals("The filter on Integer isn't supported. Remove it and try again.", e.getMessages().get(0).getText(), operator);
+		}
+	}
+
+	/** A field without metadata is named as it is in the criterion. */
+	@Test
+	void anUnsupportedCriterionOnAnUnknownFieldIsRefusedByItsFieldName() {
+		Customer customer = CORE.getCustomer();
+		List<Map<String, Object>> criteria = List.of(criterion("<a>unknown</a>", "equalsField", TEXT));
+
+		ValidationException e = assertThrows(ValidationException.class,
+				() -> SmartClientListServlet.refuseUnsupportedCriteria(customer, module, document, CompoundFilterOperator.and, criteria));
+		assertEquals("The filter on &lt;a&gt;unknown&lt;/a&gt; isn't supported. Remove it and try again.", e.getMessages().get(0).getText());
+	}
+
+	/** Geometry operators are refused where Match None negates them, at any depth, and not where it's negated again. */
+	@Test
+	void negatedGeometryCriteriaAreRefused() {
+		Customer customer = CORE.getCustomer();
+		Map<String, Object> within = criterion(ListAttributes.geometryPropertyName, "geoWithin", "POINT(1 1)");
+
+		for (List<Map<String, Object>> criteria : List.of(List.of(within), List.of(group("or", within)))) {
+			ValidationException e = assertThrows(ValidationException.class,
+					() -> SmartClientListServlet.refuseUnsupportedCriteria(customer, module, document, CompoundFilterOperator.not, criteria));
+			assertEquals("The filter on Geometry isn't supported. Remove it and try again.", e.getMessages().get(0).getText());
+			assertDoesNotThrow(() -> SmartClientListServlet.refuseUnsupportedCriteria(customer, module, document, CompoundFilterOperator.and, criteria));
+		}
+		List<Map<String, Object>> none = List.of(group("not", within));
+		assertThrows(ValidationException.class,
+				() -> SmartClientListServlet.refuseUnsupportedCriteria(customer, module, document, CompoundFilterOperator.and, none));
+		assertDoesNotThrow(() -> SmartClientListServlet.refuseUnsupportedCriteria(customer, module, document, CompoundFilterOperator.not, none));
+	}
+
+	/** Supported criteria, and a parameter whatever its operator, are not refused. */
+	@Test
+	void supportedCriteriaAndParametersAreNotRefused() {
+		Customer customer = CORE.getCustomer();
+		List<Map<String, Object>> criteria = List.of(group("and", criterion(TEXT, "iContains", "OP"), range(NUMBER, "between", "1", "5")),
+														criterion(":param", "equalsField", TEXT));
+
+		assertDoesNotThrow(() -> SmartClientListServlet.refuseUnsupportedCriteria(customer, module, document, CompoundFilterOperator.and, criteria));
+		assertDoesNotThrow(() -> SmartClientListServlet.refuseUnsupportedCriteria(customer, module, document, CompoundFilterOperator.and, null));
 	}
 
 	private Set<String> fetch(CompoundFilterOperator operator, List<Map<String, Object>> criteria) throws Exception {

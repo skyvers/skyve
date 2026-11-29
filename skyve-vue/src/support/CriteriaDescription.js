@@ -11,7 +11,8 @@ import { formatServerDate, localIso } from './DateFormat';
  * option's label, a date or time through the column's converter), except a number, shown as entered, as a number
  * converter may round it or drop its sign.
  * Nothing is left out: a field that is not a column of the list shows its name, an operator with no label shows its
- * own name, an operator the server doesn't apply says so, and criteria that cannot be read are described as such.
+ * own name, an operator the server doesn't apply says so (and the description warns of it), and criteria that cannot
+ * be read are described as such.
  */
 
 /** What each criteria operator reads as, after the field. */
@@ -66,8 +67,14 @@ const NOT_TEXT = new Set(['date', 'dateTime', 'timestamp', 'time', 'numeric', 'b
 /** Operators of a range, with a start and an end. */
 const RANGE = new Set(['between', 'iBetween', 'betweenInclusive', 'iBetweenInclusive']);
 
-/** Operators the server doesn't apply (regular expressions, patterns and field comparisons): it adds nothing for them. */
-const NOT_APPLIED = /^(i?regexp|i?(Matches|Contains|StartsWith|EndsWith)Pattern|matchesPattern|containsPattern|startsWithPattern|endsWithPattern|.*Field)$/;
+/**
+ * Operators the server doesn't apply: it adds nothing for them. Field comparisons and patterns
+ * (SmartClientFilterOperator.isUnsupported()), and regular expressions on text (see appliedOperator).
+ */
+const UNSUPPORTED_OPERATORS = /^i?regexp$|(Pattern|Field)$/;
+
+/** Operators the server doesn't apply when Match None negates them: the geometry ones. */
+const UNSUPPORTED_NEGATED_OPERATORS = /^geo[A-Z]/;
 
 /** How many top-level criteria a short description shows before saying how many more there are. */
 const SHORT_PARTS = 3;
@@ -75,8 +82,12 @@ const SHORT_PARTS = 3;
 /** The description of criteria that can't be read. */
 export const UNREADABLE = "Filtered (the details can't be shown)";
 
-/** What is said of a desktop snapshot the grid doesn't apply (see describeSnapshot's notApplied). */
+/** What is said of a desktop snapshot the grid doesn't apply (see describeSnapshot's warning). */
 export const RELATIVE_NOT_APPLIED = 'Not applied here (it uses a relative date)';
+
+/** What is said of criteria the server applies only some, or none, of (see isUnsupported and describeCriteria's warning). */
+const PARTLY_APPLIED = "Partly applied (some filters aren't supported)";
+export const NONE_APPLIED = "Not applied (its filters aren't supported)";
 
 /**
  * Describes criteria.
@@ -84,9 +95,10 @@ export const RELATIVE_NOT_APPLIED = 'Not applied here (it uses a relative date)'
  * @param {Object} criteria an AdvancedCriteria ({ operator, criteria: [...] }) or one criterion
  *                  ({ fieldName, operator, value, start, end }), as the grid sends them; null for none
  * @param {Map} columnDefinitionsMap the list's column definitions by field (header, type, converter, enumValues)
- * @returns {{ parts: String[], joiner: String, negated: Boolean, text: String }} the description of each top-level
- *          criterion, the word joining them ('and' or 'or'), whether none of them may hold (Match None: the server
- *          negates each and ANDs them) and the whole description; null when there are no criteria
+ * @returns {{ parts: String[], joiner: String, negated: Boolean, text: String, warning: (String|undefined) }} the description of
+ *          each top-level criterion, the word joining them ('and' or 'or'), whether none of them may hold (Match None:
+ *          the server negates each and ANDs them), the whole description, and what to warn when the server doesn't
+ *          apply some or any of them (undefined when it applies them all); null when there are no criteria
  */
 export function describeCriteria(criteria, columnDefinitionsMap) {
 
@@ -103,11 +115,12 @@ export function describeCriteria(criteria, columnDefinitionsMap) {
         const joiner = (negated || (group.operator === 'or')) ? 'or' : 'and';
         // a group among other criteria is in brackets, so "(A or B) and C" can't read as "A or (B and C)"
         const alone = (children.length === 1);
-        const parts = children.map(child => describe(child, columnDefinitionsMap, alone)).filter(Boolean);
+        const parts = children.map(child => describe(child, columnDefinitionsMap, alone, negated)).filter(Boolean);
         if (parts.length === 0) {
             return null;
         }
-        return { parts, joiner, negated, text: joined(parts, joiner, negated) };
+        return { parts, joiner, negated, text: joined(parts, joiner, negated),
+            warning: unsupportedWarning(group, columnDefinitionsMap) };
     }
     catch (e) {
         console.warn('Could not describe criteria', criteria, e);
@@ -121,7 +134,8 @@ export function describeCriteria(criteria, columnDefinitionsMap) {
  *
  * @param {Object} snapshot the snapshot's state
  * @param {Map} columnDefinitionsMap the list's column definitions by field
- * @returns {Object} as describeCriteria returns, with notApplied true for a desktop snapshot the grid doesn't apply
+ * @returns {Object} as describeCriteria returns, its warning RELATIVE_NOT_APPLIED for a desktop snapshot the grid
+ *          doesn't apply
  */
 export function describeSnapshot(snapshot, columnDefinitionsMap) {
 
@@ -129,7 +143,7 @@ export function describeSnapshot(snapshot, columnDefinitionsMap) {
         const description = describeCriteria(snapshotCriteria(snapshot, columnDefinitionsMap), columnDefinitionsMap);
         // a desktop snapshot with a relative date isn't applied (see userCriteria in Criteria.js)
         const notApplied = hasRelativeDate(desktopSnapshotCriteria(snapshot, columnDefinitionsMap));
-        return notApplied ? { ...description, notApplied } : description;
+        return notApplied ? { ...description, warning: RELATIVE_NOT_APPLIED } : description;
     }
     catch (e) {
         console.warn('Could not describe snapshot', snapshot, e);
@@ -174,18 +188,19 @@ function isGroup(criteria) {
  * @param {Object} criterion a criterion or an AdvancedCriteria group
  * @param {Map} columnDefinitionsMap the list's column definitions by field
  * @param {Boolean} alone whether it is the only criterion at its level, so needs no brackets
+ * @param {Boolean} negated whether it is within an odd number of Match Nones
  * @returns {String} the description, or null for an empty group
  */
-function describe(criterion, columnDefinitionsMap, alone) {
+function describe(criterion, columnDefinitionsMap, alone, negated) {
 
     if (isGroup(criterion)) {
-        return describeGroup(criterion, columnDefinitionsMap, alone);
+        return describeGroup(criterion, columnDefinitionsMap, alone, negated);
     }
 
     const { fieldName } = criterion;
     const operator = appliedOperator(criterion.operator, columnDefinitionsMap?.get(fieldName));
     const field = fieldLabel(fieldName, columnDefinitionsMap);
-    if (NOT_APPLIED.test(operator ?? '')) {
+    if (isUnsupported(operator, negated)) {
         // a field comparison's value is another field
         const other = operator.endsWith('Field') ?
                         fieldLabel(criterion.value, columnDefinitionsMap) :
@@ -204,6 +219,65 @@ function describe(criterion, columnDefinitionsMap, alone) {
         return describeRange(field, label, criterion, operator, columnDefinitionsMap);
     }
     return `${field} ${label} ${display(fieldName, criterion.value, columnDefinitionsMap)}`;
+}
+
+/**
+ * Whether the server doesn't apply an operator, whatever the value: a regular expression on text, a pattern, a field
+ * comparison or a negated geometry operator.
+ *
+ * @param {String} operator the operator (see appliedOperator)
+ * @param {Boolean} negated whether it is within an odd number of Match Nones
+ * @returns {Boolean} whether it isn't applied
+ */
+function isUnsupported(operator, negated) {
+    return UNSUPPORTED_OPERATORS.test(operator ?? '') || (negated && UNSUPPORTED_NEGATED_OPERATORS.test(operator ?? ''));
+}
+
+/**
+ * What to warn of criteria the server doesn't apply all of. A comparison with no value filters nothing, so it isn't
+ * counted either way.
+ *
+ * @param {Object} group the AdvancedCriteria group
+ * @param {Map} columnDefinitionsMap the list's column definitions by field
+ * @returns {(String|undefined)} the warning, or undefined when the server applies them all
+ */
+function unsupportedWarning(group, columnDefinitionsMap) {
+
+    const filtering = clauses(group, false).filter(({ clause }) => hasOperand(clause));
+    const unsupported = filtering.filter(({ clause, negated }) =>
+        isUnsupported(appliedOperator(clause.operator, columnDefinitionsMap?.get(clause.fieldName)), negated));
+    if (unsupported.length === 0) {
+        return undefined;
+    }
+    return (unsupported.length < filtering.length) ? PARTLY_APPLIED : NONE_APPLIED;
+}
+
+/**
+ * The criteria in a group, at any depth.
+ *
+ * @param {Object} group the AdvancedCriteria group
+ * @param {Boolean} outer whether the group is within an odd number of Match Nones
+ * @returns {Array} the criteria that aren't groups, each as { clause, negated }
+ */
+function clauses(group, outer) {
+
+    const negated = (outer !== (group.operator === 'not'));
+    return group.criteria.filter(Boolean)
+        .flatMap(child => isGroup(child) ? clauses(child, negated) : [{ clause: child, negated }]);
+}
+
+/**
+ * Whether a criterion has what its operator compares with.
+ *
+ * @param {Object} criterion the criterion
+ * @returns {Boolean} whether it has a value or an end, or its operator takes none
+ */
+function hasOperand(criterion) {
+
+    if (RANGE.has(criterion.operator)) {
+        return ! blank(criterion.start) || ! blank(criterion.end);
+    }
+    return NO_VALUE.has(criterion.operator) || ! blank(criterion.value);
 }
 
 /**
@@ -253,9 +327,10 @@ function describeRange(field, label, criterion, operator, columnDefinitionsMap) 
  * @param {Object} group the AdvancedCriteria group
  * @param {Map} columnDefinitionsMap the list's column definitions by field
  * @param {Boolean} alone whether it is the only criterion at its level
+ * @param {Boolean} outer whether the group is within an odd number of Match Nones
  * @returns {String} the description, or null for an empty group
  */
-function describeGroup(group, columnDefinitionsMap, alone) {
+function describeGroup(group, columnDefinitionsMap, alone, outer) {
 
     const day = describeDay(group, columnDefinitionsMap);
     if (day) {
@@ -263,7 +338,7 @@ function describeGroup(group, columnDefinitionsMap, alone) {
     }
     const negated = (group.operator === 'not');
     const children = group.criteria.filter(Boolean)
-        .map(child => describe(child, columnDefinitionsMap, false))
+        .map(child => describe(child, columnDefinitionsMap, false, outer !== negated))
         .filter(Boolean);
     if (children.length === 0) {
         return null;

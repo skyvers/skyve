@@ -142,6 +142,26 @@ public enum SmartClientFilterOperator {
 	}
 
 	/**
+	 * Indicates if this operator isn't implemented for any column: the field comparisons and the patterns. A criterion
+	 * with one filters nothing. The regular expressions aren't among them, as they are equals on a column that isn't
+	 * text. The Vue list grid says which criteria aren't applied (skyve-vue's CriteriaDescription.js), so an operator
+	 * that is implemented here is taken out there too.
+	 *
+	 * @return true for a field comparison or a pattern
+	 */
+	public boolean isUnsupported() {
+		return switch (this) {
+			case equalsField, notEqualField, iEqualsField, iNotEqualField, greaterThanField, lessThanField,
+					greaterOrEqualField, lessOrEqualField, containsField, startsWithField, endsWithField, iContainsField,
+					iStartsWithField, iEndsWithField, notContainsField, notStartsWithField, notEndsWithField,
+					iNotContainsField, iNotStartsWithField, iNotEndsWithField, matchesPattern, iMatchesPattern,
+					containsPattern, startsWithPattern, endsWithPattern, iContainsPattern, iStartsWithPattern,
+					iEndsWithPattern -> true;
+			default -> false;
+		};
+	}
+
+	/**
 	 * Returns the operator that negates this one for a criterion under Match None (not): contains becomes notContains,
 	 * greaterThan lessOrEqual, isNull notNull and so on. Ranges (between and the rest) are negated by their outside,
 	 * not by one operator; patterns, geometries, field comparisons and the logical operators have no negation here.

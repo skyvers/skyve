@@ -223,6 +223,48 @@ describe('describeCriteria', () => {
 
         expect(describeCriteria(unreadable, COLUMNS).text).toBe(UNREADABLE);
     });
+
+    describe('warns of what the server does not support', () => {
+        const status = { fieldName: 'status', operator: 'equals', value: 'C' };
+        const pattern = { fieldName: 'issueTo', operator: 'iContainsPattern', value: 'G*y' };
+        const field = { fieldName: 'due', operator: 'greaterThanField', value: 'scheduled' };
+        const noValue = { fieldName: 'status', operator: 'equals', value: null };
+        const within = { fieldName: 'location', operator: 'geoWithin', value: 'POINT (1 1)' };
+        const noEnds = { fieldName: 'amount', operator: 'between' };
+        const group = (operator, ...criteria) => ({ _constructor: 'AdvancedCriteria', operator, criteria });
+        const PARTLY = "Partly applied (some filters aren't supported)";
+        const NONE = "Not applied (its filters aren't supported)";
+
+        it.each([
+            ['nothing unsupported', group('and', status), undefined],
+            ['some', group('and', status, pattern), PARTLY],
+            ['some, in a nested group', group('or', status, group('and', status, field)), PARTLY],
+            ['some, under Match None', group('not', status, pattern), PARTLY],
+            ['some, under a nested Match None', group('not', status, group('not', pattern)), PARTLY],
+            ['a pattern on a column that is not text', group('and', status, { ...pattern, fieldName: 'status' }), PARTLY],
+            ['a pattern on a field not in the list', { ...pattern, fieldName: 'other' }, NONE],
+            ['all', group('and', pattern, field), NONE],
+            ['one, not in a group', pattern, NONE],
+            ['all, besides comparisons with no value', group('and', pattern, noValue, noEnds), NONE],
+            ['only comparisons with no value', group('and', noValue, noEnds), undefined],
+            ['some, besides an operator that takes no value', group('and', pattern, { fieldName: 'due', operator: 'isNull' }), PARTLY],
+            ['some, besides a range with one end', group('and', pattern, { fieldName: 'amount', operator: 'between', end: 5 }), PARTLY],
+            ['a geometry operator', group('and', within), undefined],
+            ['a geometry operator, under Match None', group('not', within), NONE],
+            ['a geometry operator in a group, under Match None', group('not', status, group('or', within)), PARTLY],
+            ['a geometry operator, under Match None of Match None', group('not', group('not', within)), undefined],
+            ['a regular expression the server makes equals', { fieldName: 'status', operator: 'iregexp', value: 'C' }, undefined]
+        ])('%s', (name, criteria, warning) => {
+            expect(describeCriteria(criteria, COLUMNS).warning).toBe(warning);
+        });
+
+        it('marks a geometry operator only where Match None negates it', () => {
+            expect(describeCriteria(group('not', within), COLUMNS).text).toContain('(not applied)');
+            expect(describeCriteria(group('not', status, group('or', within)), COLUMNS).parts[1]).toContain('(not applied)');
+            expect(describeCriteria(group('not', group('not', within)), COLUMNS).text).not.toContain('(not applied)');
+            expect(describeCriteria(group('and', within), COLUMNS).text).not.toContain('(not applied)');
+        });
+    });
 });
 
 describe('shortDescription', () => {

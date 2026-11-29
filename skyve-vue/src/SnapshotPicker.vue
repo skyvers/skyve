@@ -4,7 +4,7 @@ import { SnapshotError, SnapshotService } from '@/service/SnapshotService';
 import Button from 'primevue/button';
 import TieredMenu from 'primevue/tieredmenu';
 import { SNAP_KEY_PREFIX } from './support/Util';
-import { describeSnapshot, RELATIVE_NOT_APPLIED } from './support/CriteriaDescription';
+import { describeSnapshot } from './support/CriteriaDescription';
 import { desktopSnapshotCriteria } from './support/Criteria';
 
 const LABEL_CUTOFF = 45;
@@ -55,8 +55,8 @@ export default {
             }
             const selected = this.snapshots.find(snap => snap.bizId == this.selectedSnapshot.bizId) ?? this.selectedSnapshot;
             const description = this.describe(selected);
-            const notApplied = description?.notApplied ? `${RELATIVE_NOT_APPLIED}: ` : '';
-            return `${selected.name}: ${notApplied}${description ? description.text : 'no filters'}`;
+            const warning = description?.warning ? `${description.warning}: ` : '';
+            return `${selected.name}: ${warning}${description ? description.text : 'no filters'}`;
         },
         disableCreateSubmit() {
             if (!this.snapshotName) {
@@ -150,8 +150,8 @@ export default {
                 return [info('No filters')];
             }
             const items = [];
-            if (description.notApplied) {
-                items.push(info(`${RELATIVE_NOT_APPLIED}:`));
+            if (description.warning) {
+                items.push(info(`${description.warning}:`));
             }
             if (description.negated) {
                 items.push(info('Matches none of:'));

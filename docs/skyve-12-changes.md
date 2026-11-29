@@ -54,6 +54,17 @@ What is new in Skyve 12, and what an application has to do to take it.
   delete is shown in the grid's error dialog, in English like the rest of the grid's text. A
   failed create keeps the name you typed, and while the list reloads the old one is shown
   disabled.
+- **List filters that aren't supported.** The desktop's advanced filter no longer offers
+  comparisons with another field, which the server never applied. A list filter with one, or with
+  a pattern (SmartClient's `...Field` and `...Pattern` operators), filters nothing on any column,
+  as it did on text; on a date, number or other column that couldn't read its value it refused the
+  whole request, on a variant domain column it was taken for a description to match, and on an
+  unknown field it failed. Tagging or untagging all in a list, exporting it and charting it refuse
+  such a filter, a regular expression, or a geometry filter under Match None, with a message naming
+  the field, as without it they would take in rows the user had filtered out. The list chart now
+  shows an advanced filter's validation message, where it was an empty chart, and the export any
+  validation message, where it gave a reference number. The Vue list grid says when a desktop
+  snapshot is only partly applied, or not at all.
 - **Work after the commit, and off the request thread.** `Persistence.addAfterCommit(action)`
   runs an action only once the transaction commits, so a Bizlet or action can send a mail or
   call another system only for work that was saved. `EXT.runAsync` and `EXT.callAsync` run

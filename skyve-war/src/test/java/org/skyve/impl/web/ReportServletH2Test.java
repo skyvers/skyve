@@ -114,6 +114,27 @@ class ReportServletH2Test extends AbstractSkyveTest {
 		verify(response, never()).setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
 	}
 
+	/**
+	 * An export filtered by a criterion the server can't apply is refused, rather than covering rows filtered out.
+	 */
+	@Test
+	void doExportRefusesUnsupportedCriteria() throws Exception {
+		Contact bean = saveReportBean("report-unsupported");
+
+		CapturedOutput output = new CapturedOutput();
+		HttpServletRequest request = exportRequest(
+				"\"criteria\":{\"operator\":\"and\",\"criteria\":[{\"fieldName\":\"name\",\"operator\":\"iEqualsField\",\"value\":\"email1\"}]},",
+				"name");
+		HttpServletResponse response = exportResponse(output);
+
+		invokeDoExport(request, response);
+
+		assertEquals("<html><head/><body><h3>The filter on Name isn&#39;t supported. Remove it and try again.</h3></body></html>",
+						output.text());
+		assertFalse(output.text().contains(bean.getName()), output.text());
+		verify(response).setStatus(HttpServletResponse.SC_BAD_REQUEST);
+	}
+
 	@Test
 	void doExportWritesErrorForNonExistentColumn() throws Exception {
 		saveReportBean("report-error");
