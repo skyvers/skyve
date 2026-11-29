@@ -374,10 +374,12 @@ public class SmartClientTagServlet extends HttpServlet {
 			if (operator != null) { // advanced criteria
 				@SuppressWarnings("unchecked")
 				List<Map<String, Object>> advancedCriteria = (List<Map<String, Object>>) criteria.get("criteria");
+				CompoundFilterOperator compoundOperator = CompoundFilterOperator.valueOf(operator);
+				SmartClientListServlet.refuseUnsupportedCriteria(customer, module, drivingDocument, compoundOperator, advancedCriteria);
 				SmartClientListServlet.addAdvancedFilterCriteriaToQuery(module,
 																			drivingDocument,
 																			user,
-																			CompoundFilterOperator.valueOf(operator),
+																			compoundOperator,
 																			advancedCriteria,
 																			tagId,
 																			model);

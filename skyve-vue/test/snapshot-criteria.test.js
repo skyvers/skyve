@@ -99,6 +99,14 @@ describe('a desktop snapshot with a relative date', () => {
             'Matches all of:', 'Status = Created', 'Scheduled > today (relative date)']);
     });
 
+    it('says only that it is not applied here when it has an unsupported filter too', () => {
+        const both = snapshot('Both', { smartClientCriteria: { _constructor: 'AdvancedCriteria', operator: 'and', criteria: [
+            { fieldName: 'issueTo', operator: 'iregexp', value: '^G' },
+            { fieldName: 'scheduled', operator: 'equals', value: { _constructor: 'RelativeDate', value: '$today' } }] } });
+
+        expect(picker().criteriaItems(both)[0]).toBe('Not applied here (it uses a relative date):');
+    });
+
     it('can\'t be updated when selected, as other desktop snapshots can\'t; a snapshot of column filters can', () => {
         const converted = snapshot('After today', { filters: {
             scheduled: filter('greaterThan', { _constructor: 'RelativeDate', value: '$today' }) } });
@@ -131,6 +139,22 @@ describe('a desktop snapshot with a relative date', () => {
     });
 });
 
+describe("a desktop snapshot with filters the server doesn't support", () => {
+    const partly = snapshot('Partly', { smartClientCriteria: { _constructor: 'AdvancedCriteria', operator: 'or', criteria: [
+        { fieldName: 'status', operator: 'equals', value: 'R' },
+        { fieldName: 'issueTo', operator: 'iregexp', value: '^G' }] } });
+
+    it('says in its menu that it is partly applied, above its criteria', () => {
+        expect(picker().criteriaItems(partly)).toEqual(["Partly applied (some filters aren't supported):", 'Matches any of:',
+            'Status = Created', 'Issued To iregexp "^G" (not applied)']);
+    });
+
+    it("says so in the button's tooltip when it is selected", () => {
+        expect(picker(partly).buttonTitle()).toBe("Partly: Partly applied (some filters aren't supported): " +
+            'Status = Created or Issued To iregexp "^G" (not applied)');
+    });
+});
+
 describe("the snapshot button's tooltip", () => {
     it('describes the selected snapshot as the list of snapshots last loaded has it, after an update', () => {
         const selected = snapshot('Mine', { filters: { issueTo: filter('iContains', 'Geary') } });
@@ -158,6 +182,14 @@ describe('what the list grid sends', () => {
         const form = ListGrid.computed.fetchFormData.call(stand);
         return { operator: form.get('operator'), criteria: form.getAll('criteria').map(c => JSON.parse(c)) };
     }
+    /** What the toolbar says of the selected desktop snapshot. */
+    function message(state) {
+        const stand = { columnDefinitionsMap: COLUMNS, smartClientCriteria: null, filters: {}, ...state };
+        stand.skyveCriteria = ListGrid.computed.skyveCriteria.call(stand);
+        stand.criteriaDescription = ListGrid.computed.criteriaDescription.call(stand);
+        return ListGrid.computed.desktopSnapshotMessage.call(stand);
+    }
+    const NOT_APPLIED = 'Not applied here (it uses a relative date)';
     /** The grid's state once a snapshot (as the server lists it) is selected (snapshotChanged). */
     function selected(state) {
         const stand = { columnDefinitionsMap: COLUMNS, columns: [...COLUMNS.values()], $refs: { datatable: {} },
@@ -186,8 +218,9 @@ describe('what the list grid sends', () => {
             { fieldName: 'scheduled', operator: 'greaterThan', value: { _constructor: 'RelativeDate', value: '$weekAgo' } }] };
         const stand = { smartClientCriteria: relative };
 
-        expect([fetched(stand), ListGrid.computed.desktopSnapshotNotApplied.call(stand)])
-            .toEqual([{ operator: null, criteria: [] }, true]);
+        expect(fetched(stand)).toEqual({ operator: null, criteria: [] });
+        expect(message(stand).text).toBe(NOT_APPLIED);
+        expect(message(stand).title).toContain("the list isn't filtered");
     });
 
     describe("sends a desktop snapshot's day filter as the days' range, as the desktop does", () => {
@@ -235,12 +268,24 @@ describe('what the list grid sends', () => {
     it("applies other snapshots, which don't say they aren't applied", () => {
         const desktop = selected({ smartClientCriteria: { fieldName: 'status', operator: 'equals', value: 'R' } });
         const mine = selected({ filters: { issueTo: filter('iContains', 'Geary') } });
-        const none = { smartClientCriteria: null };
 
-        expect([desktop, mine, none].map(stand => ListGrid.computed.desktopSnapshotNotApplied.call(stand)))
-            .toEqual([false, false, false]);
+        expect(message(desktop)).toEqual({ text: "This desktop snapshot's filters can't be changed here", title: null });
+        expect(mine.smartClientCriteria).toBeNull();
         expect(fetched(desktop).criteria).toEqual([{ fieldName: 'status', operator: 'equals', value: 'R' }]);
-        expect(describeSnapshot({ filters: { issueTo: filter('iContains', 'Geary') } }, COLUMNS).notApplied).toBeUndefined();
+        expect(describeSnapshot({ filters: { issueTo: filter('iContains', 'Geary') } }, COLUMNS).warning).toBeUndefined();
+    });
+
+    it('says when the server applies only some, or none, of a desktop snapshot', () => {
+        const status = { fieldName: 'status', operator: 'equals', value: 'R' };
+        const pattern = { fieldName: 'issueTo', operator: 'iregexp', value: '^G' };
+        const group = (...criteria) => ({ smartClientCriteria: { _constructor: 'AdvancedCriteria', operator: 'and', criteria } });
+
+        const partly = message(group(status, pattern));
+        expect(partly.text).toBe("Partly applied (some filters aren't supported)");
+        expect(partly.title).toContain('marked (not applied)');
+        expect(message(group(pattern))).toEqual({ text: "Not applied (its filters aren't supported)",
+            title: "None of this desktop snapshot's filters are supported, so the list isn't filtered. " +
+                'Choose No Snapshot to filter it.' });
     });
 
     it("offers column filters except while a desktop snapshot's criteria replace them", () => {
@@ -271,9 +316,9 @@ describe('what the list grid sends', () => {
             scheduled: filter('greaterThan', { _constructor: 'RelativeDate', value: '$today' }) } };
         const stand = selected(converted);
 
-        expect([fetched(stand), ListGrid.computed.desktopSnapshotNotApplied.call(stand), stand.filters.status])
-            .toEqual([{ operator: null, criteria: [] }, true,
-                { operator: 'and', constraints: [{ value: null, matchMode: 'equals' }] }]);
+        expect(fetched(stand)).toEqual({ operator: null, criteria: [] });
+        expect(message(stand).text).toBe(NOT_APPLIED);
+        expect(stand.filters.status).toEqual({ operator: 'and', constraints: [{ value: null, matchMode: 'equals' }] });
     });
 
     it("saves a converted desktop snapshot's own filters in a snapshot made from it, and in a copy of that", () => {
@@ -288,13 +333,12 @@ describe('what the list grid sends', () => {
         Object.assign(copied, { defaultColumns: () => [], selectedColumns: [] });
         const copyOfCopy = ListGrid.computed.snapshotState.call(copied);
 
-        // the other columns' empty filters are saved too: the server takes the visible columns from the filtered ones
-        // when the columns are the defaults
+        // with the other columns' empty filters, as the grid saves its own filters
         for (const saved of [copy, copyOfCopy]) {
             expect([saved.filters.scheduled, saved.smartClientCriteria, Object.keys(saved.filters).sort()])
                 .toEqual([filters.scheduled, null, [...COLUMNS.keys()].sort()]);
         }
-        expect(ListGrid.computed.desktopSnapshotNotApplied.call(copied)).toBe(true);
+        expect(message(copied).text).toBe(NOT_APPLIED);
         ListGrid.methods.initFilters.call(stand, {});
         expect(ListGrid.computed.snapshotState.call(stand).filters).not.toEqual(filters);
     });
@@ -327,5 +371,15 @@ describe("the list grid's Filtered by line", () => {
                                         criteria: [{ fieldName: 'status', operator: 'equals', value: 'R' }] };
 
         expect(grid({ smartClientCriteria, filters: { issueTo: filter('iContains', 'Geary') } }).short).toBe('Status = Created');
+    });
+
+    it('is not shown when the server applies none of the criteria, and is when it applies some', () => {
+        const status = { fieldName: 'status', operator: 'equals', value: 'R' };
+        const pattern = { fieldName: 'issueTo', operator: 'iregexp', value: '^G' };
+        const group = (...criteria) => ({ smartClientCriteria: { _constructor: 'AdvancedCriteria', operator: 'and', criteria } });
+
+        expect(grid(group(pattern)).short).toBe('');
+        expect(grid(group(status, pattern)).short).toBe('Status = Created and Issued To iregexp "^G" (not applied)');
+        expect(grid({}).short).toBe('');
     });
 });

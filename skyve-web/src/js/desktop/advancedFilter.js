@@ -163,6 +163,11 @@ isc.AdvancedFilter.addMethods({
 				const editorType = field ? isc.BizUtil.filterEditorType(field.type) : null;
 				return editorType ? { editorType: editorType } : this.Super("getValueFieldProperties", arguments);
 			},
+			// The server doesn't support comparing a field with another field
+			getFieldOperators: function (fieldName, field) {
+				const operators = this.Super("getFieldOperators", arguments);
+				return operators?.filter((id) => isc.DS.get(dataSource)?.getSearchOperator(id)?.valueType !== "fieldName");
+			},
 		});
 
 		// Add the new filter builder to the layout and manage visibility

@@ -940,7 +940,8 @@ public class SmartClientListServlet extends HttpServlet {
 	 * Adds advanced SmartClient criteria to the active list-model filter.
 	 *
 	 * <p>Side effects: mutates the supplied model's filter tree and parameter map while
-	 * recursively normalising nested criterion groups.
+	 * recursively normalising nested criterion groups. A criterion whose operator isn't supported adds nothing (see
+	 * {@link SmartClientFilterOperator#isUnsupported()} and {@link #refuseUnsupportedCriteria}).
 	 *
 	 * @param module module containing the target document
 	 * @param document target document metadata
@@ -968,6 +969,86 @@ public class SmartClientListServlet extends HttpServlet {
 		if (! newFilter.isEmpty()) {
 			nonNullFilter(filter, model).addAnd(newFilter);
 		}
+	}
+
+	/**
+	 * Refuses advanced SmartClient criteria that the server can't apply (see
+	 * {@link SmartClientFilterOperator#isUnsupported()}) or can't apply as they are (regular expressions, and geometry
+	 * operators negated by Match None). A list skips them; an action on all of a list's rows calls this first, as without
+	 * a filter it would take in rows the user has filtered out.
+	 *
+	 * @param customer the user's customer
+	 * @param module module containing the target document
+	 * @param document target document metadata
+	 * @param compoundFilterOperator compound operator to apply between sibling criteria
+	 * @param criteria nested SmartClient advanced criteria structure
+	 * @throws ValidationException naming the first field with such a criterion
+	 */
+	public static void refuseUnsupportedCriteria(@Nonnull Customer customer,
+													@Nonnull Module module,
+													@Nonnull Document document,
+													@Nonnull CompoundFilterOperator compoundFilterOperator,
+													@Nullable List<Map<String, Object>> criteria) {
+		refuseUnsupportedCriteria(customer, module, document, CompoundFilterOperator.not == compoundFilterOperator, criteria);
+	}
+
+	/**
+	 * Refuses unsupported criteria, as above.
+	 *
+	 * @param negated whether the criteria are negated: within an odd number of nots
+	 */
+	private static void refuseUnsupportedCriteria(@Nonnull Customer customer,
+													@Nonnull Module module,
+													@Nonnull Document document,
+													boolean negated,
+													@Nullable List<Map<String, Object>> criteria) {
+		if (criteria == null) {
+			return;
+		}
+
+		for (Map<String, Object> criterion : criteria) {
+			String fieldName = BindUtil.unsanitiseBinding((String) criterion.get("fieldName"));
+			SmartClientFilterOperator operator = SmartClientFilterOperator.valueOf((String) criterion.get(OPERATOR_FIELD));
+			if (fieldName == null) { // a group
+				@SuppressWarnings("unchecked")
+				List<Map<String, Object>> subCriteria = (List<Map<String, Object>>) criterion.get(CRITERIA_FIELD);
+				refuseUnsupportedCriteria(customer,
+											module,
+											document,
+											negated != (operator == SmartClientFilterOperator.not),
+											subCriteria);
+			}
+			else if (fieldName.charAt(0) != ':') { // a parameter is set whatever its operator
+				boolean supported = switch (operator) {
+					case regexp, iregexp -> false;
+					case geoWithin, geoContains, geoOverlaps, geoDisjoint, geoIntersects, geoTouches, geoCrosses, geoEquals -> ! negated;
+					default -> ! operator.isUnsupported();
+				};
+				if (! supported) {
+					// the message is markup
+					throw new ValidationException(new Message("The filter on " +
+																OWASP.escapeHtml(fieldTitle(customer, module, document, fieldName)) +
+																" isn't supported. Remove it and try again."));
+				}
+			}
+		}
+	}
+
+	/**
+	 * Returns the display name of a criterion's field, or the field name when it has no metadata.
+	 */
+	private static @Nonnull String fieldTitle(@Nonnull Customer customer,
+												@Nonnull Module module,
+												@Nonnull Document document,
+												@Nonnull String fieldName) {
+		Attribute attribute = null;
+		try {
+			attribute = BindUtil.getMetaDataForBinding(customer, module, document, fieldName).getAttribute();
+		}
+		catch (@SuppressWarnings("unused") MetaDataException e) {
+			// not a field of the document
+		}
+		return (attribute == null) ? fieldName : attribute.getLocalisedDisplayName();
 	}
 
 	private static final String HIERARCHICAL_PARENT_ID_SUFFIX = "." + HierarchicalBean.PARENT_ID;
@@ -1046,7 +1127,8 @@ public class SmartClientListServlet extends HttpServlet {
 
 	/**
 	 * Adds a simple criterion (a field name, an operator and a value or range) to the filter, combined with the
-	 * criteria before it by the compound operator (a negation under not, see {@link #addNegation}).
+	 * criteria before it by the compound operator (a negation under not, see {@link #addNegation}). An operator that
+	 * isn't supported adds nothing (see {@link SmartClientFilterOperator#isUnsupported()}).
 	 */
 	// S2637: Sonar flags the calls with the criterion's binding, a local made from the @Nonnull field name (and
 	// non-null after each change), as possibly null; S112: it throws what the criteria method throws
@@ -1074,6 +1156,11 @@ public class SmartClientListServlet extends HttpServlet {
 		if (parameter) {
 			binding = binding.substring(1);
 			parameterName = binding;
+		}
+		else if (filterOperator.isUnsupported()) {
+			// adds nothing, and its value (another field's name, or a pattern) may not be one the column's type can read;
+			// its field isn't resolved either
+			return;
 		}
 
 		// Determine the type and converter of the filtered attribute
@@ -1241,7 +1328,7 @@ public class SmartClientListServlet extends HttpServlet {
 	 * Adds a simple criterion's negation for Match None (see {@link SmartClientFilterOperator#negation()}), or a range's
 	 * outside. The negation of a condition on a value also matches a row with no value, as SmartClient's own
 	 * evaluation does; the negation of a negative operator or of a null check does not. Field comparisons are not
-	 * implemented on the server, so they add nothing (were they, a negated field comparison would also have to match
+	 * implemented on the server, so none gets here (were they, a negated field comparison would also have to match
 	 * when the other field has no value).
 	 */
 	@SuppressWarnings("java:S107") // the criterion's parts, as addCriterionToFilter takes them, and the model
@@ -1580,38 +1667,6 @@ public class SmartClientListServlet extends HttpServlet {
 						break;
 					case notNull, notBlank:
 						filter.addNotNull(binding);
-						break;
-					case equalsField:
-					case iEqualsField:
-					case notEqualField:
-					case iNotEqualField:
-					case containsField:
-					case iContainsField:
-					case notContainsField:
-					case iNotContainsField:
-					case startsWithField:
-					case iStartsWithField:
-					case notStartsWithField:
-					case iNotStartsWithField:
-					case endsWithField:
-					case iEndsWithField:
-					case notEndsWithField:
-					case iNotEndsWithField:
-					case greaterOrEqualField:
-					case greaterThanField:
-					case lessOrEqualField:
-					case lessThanField:
-						// TODO
-						break;
-					case matchesPattern:
-					case iMatchesPattern:
-					case containsPattern:
-					case iContainsPattern:
-					case startsWithPattern:
-					case iStartsWithPattern:
-					case endsWithPattern:
-					case iEndsWithPattern:
-						// TODO
 						break;
 					case regexp: // Regular expression match
 					case iregexp: // Regular expression match (case insensitive)

@@ -7,6 +7,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.Principal;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 import org.skyve.CORE;
 import org.skyve.EXT;
@@ -14,6 +15,7 @@ import org.skyve.content.MimeType;
 import org.skyve.domain.Bean;
 import org.skyve.domain.messages.SecurityException;
 import org.skyve.domain.messages.SessionEndedException;
+import org.skyve.domain.messages.ValidationException;
 import org.skyve.impl.cache.StateUtil;
 import org.skyve.impl.metadata.view.model.chart.ChartBuilderMetaData;
 import org.skyve.impl.metadata.view.model.chart.TextLengthBucketMetaData;
@@ -23,6 +25,7 @@ import org.skyve.impl.snapshot.CompoundFilterOperator;
 import org.skyve.impl.snapshot.SmartClientFilterOperator;
 import org.skyve.impl.web.AbstractWebContext;
 import org.skyve.impl.web.UserAgent;
+import org.skyve.impl.web.WebErrorUtil;
 import org.skyve.impl.web.WebUtil;
 import org.skyve.impl.web.faces.actions.ChartAction;
 import org.skyve.impl.web.faces.charts.config.ChartConfigRenderer;
@@ -98,7 +101,7 @@ public class ChartServlet extends HttpServlet {
 	 *
 	 * <p>Response semantics: always returns JSON with no-cache headers. When model resolution or
 	 * aggregation fails, the servlet returns an empty JSON response body rather than propagating raw
-	 * stack traces to the client.
+	 * stack traces to the client. A list chart's advanced filter that is refused gives its messages instead.
 	 *
 	 * @param request inbound servlet request containing chart model parameters
 	 * @param response outbound servlet response receiving chart configuration JSON
@@ -273,13 +276,21 @@ public class ChartServlet extends HttpServlet {
 			if (operator != null) { // advanced criteria
 				@SuppressWarnings("unchecked")
 				List<Map<String, Object>> advancedCriteria = (List<Map<String, Object>>) criteria.get("criteria");
-				SmartClientListServlet.addAdvancedFilterCriteriaToQuery(module,
-																			model.getDrivingDocument(),
-																			user,
-																			CompoundFilterOperator.valueOf(operator),
-																			advancedCriteria,
-																			tagId,
-																			model);
+				CompoundFilterOperator compoundOperator = CompoundFilterOperator.valueOf(operator);
+				try {
+					SmartClientListServlet.refuseUnsupportedCriteria(customer, module, model.getDrivingDocument(), compoundOperator, advancedCriteria);
+					SmartClientListServlet.addAdvancedFilterCriteriaToQuery(module,
+																				model.getDrivingDocument(),
+																				user,
+																				compoundOperator,
+																				advancedCriteria,
+																				tagId,
+																				model);
+				}
+				catch (ValidationException e) {
+					WebErrorUtil.logFailureAndGetReference(LOGGER, "List chart failed", e);
+					return messageResponse(e);
+				}
 			}
 			else { // simple criteria
 				SmartClientListServlet.addSimpleFilterCriteriaToQuery(module,
@@ -354,5 +365,13 @@ public class ChartServlet extends HttpServlet {
 
 	private static @Nonnull String emptyResponse() {
 		return "{}";
+	}
+
+	/**
+	 * Returns a chart-servlet response with a validation exception's messages, as markup, for the client to show.
+	 */
+	private static @Nonnull String messageResponse(@Nonnull ValidationException e) {
+		String markup = e.getMessages().stream().map(m -> OWASP.sanitiseMessage(m.getText())).collect(Collectors.joining("<br/>"));
+		return "{\"message\":\"" + OWASP.escapeJsonString(markup) + "\"}";
 	}
 }

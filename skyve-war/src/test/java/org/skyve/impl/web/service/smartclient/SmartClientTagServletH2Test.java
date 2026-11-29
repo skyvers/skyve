@@ -27,17 +27,28 @@ import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.skyve.EXT;
+import org.skyve.domain.Bean;
 import org.skyve.impl.cache.StateUtil;
+import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.web.AbstractWebContext;
+import org.skyve.impl.web.RequestUxUiSelection;
+import org.skyve.impl.web.UserAgent;
+import org.skyve.metadata.router.UxUi;
 import org.skyve.metadata.user.User;
+import org.skyve.persistence.AutoClosingIterable;
+import org.skyve.util.DataBuilder;
 import org.skyve.util.OWASP;
+import org.skyve.util.test.SkyveFixture.FixtureType;
+import org.skyve.web.UserAgentType;
 import org.skyve.web.WebContext;
 
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
+import modules.admin.domain.AdminDocument;
+import modules.admin.domain.Contact;
 import modules.test.AbstractSkyveTest;
 
 @SuppressWarnings("resource")
@@ -108,6 +119,74 @@ class SmartClientTagServletH2Test extends AbstractSkyveTest {
 				.param("d", "admin_qContacts")).doPost();
 
 		assertUnexpectedWarning(response.body());
+	}
+
+	/**
+	 * A tag or untag of all in a list filtered by a criterion the server can't apply is refused, rather than taking in
+	 * rows filtered out; with the criterion supported it goes ahead.
+	 */
+	@Test
+	void tagAndUntagAllRefuseUnsupportedCriteria() throws Exception {
+		Contact listed = AbstractPersistence.get().save(contact());
+		Contact filteredOut = AbstractPersistence.get().save(contact());
+		String tagId = EXT.getTagManager().create("unsupported-" + System.nanoTime(), true);
+
+		// supported, and commits the contacts and the tag
+		tagAll("T", tagId, "iEquals", listed.getName());
+		assertTrue(tagged(tagId, listed));
+		assertFalse(tagged(tagId, filteredOut));
+
+		assertUnsupportedRefused(tagAll("T", tagId, "iEqualsField", "email1"));
+		assertFalse(tagged(tagId, filteredOut));
+
+		assertUnsupportedRefused(tagAll("U", tagId, "iEqualsField", "email1"));
+		assertTrue(tagged(tagId, listed));
+	}
+
+	private static Contact contact() {
+		Contact result = new DataBuilder().fixture(FixtureType.crud).build(AdminDocument.CONTACT);
+		result.setName("tag-unsupported-" + System.nanoTime());
+		return result;
+	}
+
+	private String tagAll(String action, String tagId, String operator, String value) throws Exception {
+		// as login does: the menus grant list access, in the desktop UX/UI
+		ProvidedRepositoryFactory.getNullSafe().resetMenus(u);
+		HttpServletRequest request = newRequest(u)
+				.withCsrfToken()
+				.param("a", action)
+				.param("t", tagId)
+				.param("d", "admin_qContacts")
+				.param("c", "{\"operator\":\"and\",\"criteria\":[{\"fieldName\":\"name\",\"operator\":\"" + operator +
+								"\",\"value\":\"" + value + "\"}]}")
+				.build();
+		when(request.getAttribute(UserAgent.class.getName() + ".selection")).thenReturn(
+				new RequestUxUiSelection(UserAgentType.desktop,
+											false,
+											UxUi.newSmartClient(UxUi.DESKTOP_NAME, "Cerulean", "omega")));
+		String body = new ServletHarness(request, new CapturedResponse()).doPost().body();
+		// the servlet ended its transaction
+		AbstractPersistence persistence = AbstractPersistence.get();
+		persistence.setUser(u);
+		persistence.begin();
+		return body;
+	}
+
+	private static boolean tagged(String tagId, Contact contact) throws Exception {
+		try (AutoClosingIterable<Bean> beans = EXT.getTagManager().iterate(tagId)) {
+			for (Bean bean : beans) {
+				if (contact.getBizId().equals(bean.getBizId())) {
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	private static void assertUnsupportedRefused(String body) {
+		assertEquals("isc.warn('The tag operation was unsuccessful<br\\/><ul><li>" +
+						"The filter on Name isn\\x26#39;t supported. Remove it and try again.<\\/li><\\/ul>');",
+						body);
 	}
 
 	@Test

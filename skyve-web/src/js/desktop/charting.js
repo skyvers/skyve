@@ -414,6 +414,8 @@ isc.ChartDialog.addClassProperties({
 													isc.ChartDialog._destroyAndRecreate();
 												}
 												isc.ChartDialog._chart._update(data);
+											} else if (data.message) {
+												isc.warn(data.message);
 											}
 										},
 									});

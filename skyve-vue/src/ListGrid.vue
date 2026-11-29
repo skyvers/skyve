@@ -9,7 +9,7 @@ import Dropdown from 'primevue/dropdown';
 import { openDocInNewWindow, openDocInSameWindow, SNAP_KEY_PREFIX, unsanitiseBinding } from './support/Util';
 import { applyConverters, calendarProps } from './support/Converters';
 import { desktopSnapshotCriteria, filterCriteria, hasRelativeDate, reviveFilterDates, userCriteria } from './support/Criteria';
-import { describeCriteria, RELATIVE_NOT_APPLIED, shortDescription } from './support/CriteriaDescription';
+import { describeCriteria, NONE_APPLIED, RELATIVE_NOT_APPLIED, shortDescription } from './support/CriteriaDescription';
 
 /**
  * Map from the skyve attribute type to
@@ -203,8 +203,6 @@ export default {
             // a selected desktop snapshot's column filters, which the grid doesn't apply (see desktopSnapshotCriteria):
             // a snapshot made from it keeps them
             desktopSnapshotFilters: null,
-            // what the toolbar says of a desktop snapshot it doesn't apply
-            notAppliedText: RELATIVE_NOT_APPLIED,
             firstRow: 0,
             pageSize: 50,
             errorText: '',
@@ -495,17 +493,34 @@ export default {
                                     this.columnDefinitionsMap);
         },
         /**
-         * Whether the selected desktop snapshot isn't applied: it compares with a relative date, which the grid can't
-         * resolve yet (see userCriteria), so the list isn't filtered.
+         * What the toolbar says of the selected desktop snapshot, and the reason in full (its tooltip): that it isn't
+         * applied (it compares with a relative date, see userCriteria) or only partly, else that its filters can't be
+         * changed here.
+         *
+         * @returns {{ text: String, title: (String|null) }} the message
          */
-        desktopSnapshotNotApplied() {
-            return hasRelativeDate(this.smartClientCriteria);
+        desktopSnapshotMessage() {
+            if (hasRelativeDate(this.smartClientCriteria)) {
+                return { text: RELATIVE_NOT_APPLIED,
+                    title: "This desktop snapshot uses a relative date (such as Today), which this list can't apply yet, " +
+                        "so the list isn't filtered. Choose No Snapshot to filter it." };
+            }
+            const warning = this.criteriaDescription?.warning;
+            if (warning === NONE_APPLIED) {
+                return { text: warning, title: "None of this desktop snapshot's filters are supported, so the list isn't filtered. " +
+                    'Choose No Snapshot to filter it.' };
+            }
+            return warning ?
+                { text: warning, title: "The filters marked (not applied) aren't supported, so they don't change what is listed. " +
+                    "This desktop snapshot's filters can't be changed here." } :
+                { text: "This desktop snapshot's filters can't be changed here", title: null };
         },
         /**
-         * The "Filtered by" line's text: criteriaDescription in short (the full text is its tooltip).
+         * The "Filtered by" line's text: criteriaDescription in short (the full text is its tooltip), or '' (no line)
+         * when nothing is filtered, or the server applies none of it.
          */
         criteriaDescriptionShort() {
-            return shortDescription(this.criteriaDescription);
+            return (this.criteriaDescription?.warning === NONE_APPLIED) ? '' : shortDescription(this.criteriaDescription);
         },
         snapshotState() {
 
@@ -1384,9 +1399,7 @@ export default {
                     <div v-if="!! smartClientCriteria" style="height: 50px; padding-top: 16px; text-align: center;">
                         <span class="pi pi-exclamation-triangle" />
                         &nbsp;
-                        <span v-if="desktopSnapshotNotApplied"
-                            title="This desktop snapshot uses a relative date (such as Today), which this list can't apply yet, so the list isn't filtered. Choose No Snapshot to filter it.">{{ notAppliedText }}</span>
-                        <span v-else>This desktop snapshot's filters can't be changed here</span>
+                        <span :title="desktopSnapshotMessage.title">{{ desktopSnapshotMessage.text }}</span>
                     </div>
                     <!-- New record - at the end of the toolbar -->
                     <Button v-if="showAdd"
@@ -1398,7 +1411,7 @@ export default {
                         @click="newRecord"
                     />
                 </div>
-                <div v-if="criteriaDescription"
+                <div v-if="criteriaDescriptionShort"
                     class="skyve-vue-list-grid-criteria"
                     :title="criteriaDescription.text">
                     <span class="pi pi-filter" aria-hidden="true" />
