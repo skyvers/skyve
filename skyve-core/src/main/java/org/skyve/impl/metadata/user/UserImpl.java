@@ -123,9 +123,10 @@ public class UserImpl implements User {
 	 * A set of navigations in string form that are allowed, per UX/UI.
 	 * ie UserAccess String -> UX/UIs (or null if valid for any UX/UI)
 	 * This is derived from the metadata or defined in the router.
-	 * It is thread safe as many threads can populate as it is populated on the fly in canAccess().
+	 * Empty until canAccess() first needs it, and replaced - never added to - once every access has been determined,
+	 * so that the many threads of a session can never see it part-built.
 	 */
-	private ConcurrentHashMap<String, Set<String>> accesses = new ConcurrentHashMap<>();
+	private volatile ConcurrentHashMap<String, Set<String>> accesses = new ConcurrentHashMap<>();
 	
 	/**
 	 * Returns the authenticated user identifier.
@@ -612,7 +613,7 @@ public class UserImpl implements User {
 	 */
 	public void clearModuleMenus() {
 		moduleMenuMap.clear();
-		accesses.clear();
+		accesses = new ConcurrentHashMap<>();
 	}
 
 	/**
@@ -998,7 +999,7 @@ public class UserImpl implements User {
 		// If no access and we're in dev mode and the ACL was established before this call,
 		// clear the ACL and retry just in case there was a UI, menu or router change that is picked up.
 		if (UtilImpl.DEV_MODE && aclCreated && (! result)) { // dev mode and established ACL and no access
-			accesses.clear(); // clear the ACL
+			accesses = new ConcurrentHashMap<>(); // clear the ACL
 			result = canAccessWithDevMode(access, uxui); // retry
 		}
 
@@ -1014,14 +1015,11 @@ public class UserImpl implements User {
 	 * @return {@code true} when access is allowed for the supplied UX/UI.
 	 */
 	private boolean canAccessWithDevMode(@Nonnull UserAccess access, @Nonnull String uxui) {
-		// Create the ACL if not already created
-		if (accesses.isEmpty()) {
-			new AccessProcessor(this, moduleMenuMap, accesses).process();
-		}
+		Map<String, Set<String>> acl = determineAccesses();
 
 		// Check access exists by key
 		String accessString = access.toString();
-		boolean foundAccess = accesses.containsKey(accessString);
+		boolean foundAccess = acl.containsKey(accessString);
 		// If not found and a singular access, do polymorphic check for acccess
 		// NB UserAccess used is closest to given document access
 		if ((! foundAccess) && access.isSingular()) {
@@ -1030,7 +1028,7 @@ public class UserImpl implements User {
 			while (baseAccess != null) { // a base document exists
 				// Check access to the base document
 				accessString = baseAccess.toString();
-				foundAccess = accesses.containsKey(accessString);
+				foundAccess = acl.containsKey(accessString);
 				if (foundAccess) {
 					// bug out next iteration
 					baseAccess = null;
@@ -1043,12 +1041,36 @@ public class UserImpl implements User {
 		}
 		// If we found there is access defined somewhere, check the current UXUI has access
 		if (foundAccess) {
-			Set<String> uxuis = accesses.get(accessString);
+			Set<String> uxuis = acl.get(accessString);
 			return (uxuis == UserAccess.ALL_UX_UIS) || uxuis.contains(uxui);
 		}
 
 		// No access found
 		return false;
+	}
+
+	/**
+	 * Returns the access-control map, determining it first if need be.
+	 *
+	 * <p>The session's threads share this user, so the map is determined apart and put in place only when it is complete.
+	 * Threads that find none at the same time each determine their own, which comes to the same thing.
+	 * A map determined while the menus and permissions were being cleared is not kept.
+	 *
+	 * <p>Complexity: O(1) once determined, otherwise proportional to the menus, roles and views the user can reach.
+	 *
+	 * @return	The complete map; not to be modified.
+	 */
+	private @Nonnull Map<String, Set<String>> determineAccesses() {
+		ConcurrentHashMap<String, Set<String>> result = accesses;
+		if (result.isEmpty()) {
+			ConcurrentHashMap<String, Set<String>> determined = new ConcurrentHashMap<>();
+			new AccessProcessor(this, moduleMenuMap, determined).process();
+			if (accesses == result) { // not cleared meanwhile
+				accesses = determined;
+			}
+			result = determined;
+		}
+		return result;
 	}
 
 	/**
@@ -1098,7 +1120,7 @@ public class UserImpl implements User {
 		contentRestrictions.clear();
 		contentPermissions.clear();
 		moduleMenuMap.clear();
-		accesses.clear();
+		accesses = new ConcurrentHashMap<>();
 	}
 
 	/**

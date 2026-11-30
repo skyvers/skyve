@@ -261,16 +261,35 @@ class ViewImplTest {
 		assertTrue(e.getMessage().endsWith("has no component"), e.getMessage());
 	}
 
+	@Test
+	void getAccessesLeavesTheSharedAccessesOfTheViewAlone() throws Exception {
+		Set<UserAccess> accesses = new TreeSet<>();
+		accesses.add(UserAccess.singular("admin", "User"));
+
+		Set<UserAccess> result = accessesWithComponentFragment(accesses, Set.of(UserAccess.singular("admin", "Contact")));
+
+		assertEquals(Set.of(UserAccess.singular("admin", "User"), UserAccess.singular("admin", "Contact")), result);
+		assertEquals(Set.of(UserAccess.singular("admin", "User")), accesses);
+	}
+
 	/**
 	 * Gets the accesses of a view in document admin.User with a singular access and one component
 	 * whose fragment has the given accesses.
 	 */
 	private static Set<UserAccess> accessesWithComponentFragment(Set<UserAccess> fragmentAccesses) throws Exception {
+		Set<UserAccess> accesses = new TreeSet<>();
+		accesses.add(UserAccess.singular("admin", "User"));
+		return accessesWithComponentFragment(accesses, fragmentAccesses);
+	}
+
+	/**
+	 * Gets the accesses of a view in document admin.User with the given accesses and one component
+	 * whose fragment has the given accesses.
+	 */
+	private static Set<UserAccess> accessesWithComponentFragment(Set<UserAccess> accesses, Set<UserAccess> fragmentAccesses) throws Exception {
 		Field accessesField = ViewImpl.class.getDeclaredField("accesses");
 		accessesField.setAccessible(true);
 		ViewImpl v = new ViewImpl();
-		Set<UserAccess> accesses = new TreeSet<>();
-		accesses.add(UserAccess.singular("admin", "User"));
 		accessesField.set(v, accesses);
 		ViewImpl fragment = new ViewImpl();
 		accessesField.set(fragment, fragmentAccesses);

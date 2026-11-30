@@ -511,7 +511,7 @@ public class ViewImpl extends Container implements View {
 	 * entries into the owning document context (module/document rebinding and binding-prefix
 	 * adjustments) before merging into the view-level set.
 	 *
-	 * <p>Side effects: may append translated access entries to the cached access set.
+	 * <p>Thread-safety: the view's own cached accesses are shared by every user and are not changed.
 	 *
 	 * @param customer the resolved customer used to load component fragments
 	 * @param document the owning document context for translation of component accesses
@@ -522,7 +522,8 @@ public class ViewImpl extends Container implements View {
 	@SuppressWarnings("java:S3776") // Complexity OK
 	public @Nullable Set<UserAccess> getAccesses(@Nonnull CustomerImpl customer, @Nonnull Document document, @Nonnull String uxui) {
 		Set<UserAccess> result = accesses;
-		if (result != null) { // accesses were generated
+		if ((result != null) && (! components.isEmpty())) { // accesses were generated and there are fragments' to add
+			result = new TreeSet<>(result);
 			for (Component component : components) {
 				String componentBinding = component.getBinding();
 				ViewImpl fragment = component.getFragment(customer, uxui);

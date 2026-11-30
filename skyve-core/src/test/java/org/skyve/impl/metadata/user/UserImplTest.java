@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
@@ -14,24 +15,34 @@ import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.when;
 
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 
 import org.junit.jupiter.api.Test;
 import org.skyve.impl.metadata.customer.CustomerImpl;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
+import org.skyve.impl.metadata.repository.router.Router;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.metadata.MetaDataException;
 import org.skyve.metadata.customer.Customer;
 import org.skyve.metadata.model.document.Document;
 import org.skyve.metadata.module.Module;
+import org.skyve.metadata.module.Module.DocumentRef;
 import org.skyve.metadata.module.ModuleMemberTestSupport;
 import org.skyve.metadata.module.menu.Menu;
 import org.skyve.metadata.module.menu.MenuItem;
 import org.skyve.metadata.repository.ProvidedRepository;
 import org.skyve.metadata.user.DocumentPermission;
 import org.skyve.metadata.user.DocumentPermissionScope;
+import org.skyve.metadata.user.UserAccess;
+import org.skyve.metadata.view.View.ViewType;
 
 class UserImplTest {
 
@@ -1040,5 +1051,133 @@ class UserImplTest {
 		doReturn(DocumentPermissionScope.customer).when(user).getScope("admin", "Contact");
 
 		assertEquals(DocumentPermissionScope.customer, user.getScope(ModuleMemberTestSupport.TestDocument.CONTACT));
+	}
+
+	@Test
+	@SuppressWarnings({"static-method", "boxing"})
+	void canAccessNeverSeesTheAccessesAnotherThreadIsStillDetermining() {
+		UserImpl user = userWithListHomes("a", "b");
+		UserAccess last = UserAccess.documentAggregate("b", "Contact");
+		AtomicBoolean asked = new AtomicBoolean();
+		List<Boolean> otherThreadAnswers = new ArrayList<>();
+
+		withListHomes(module -> {
+			// once, while this thread has determined module a's accesses but not module b's
+			if ("b".equals(module) && asked.compareAndSet(false, true)) {
+				otherThreadAnswers.add(CompletableFuture.supplyAsync(() -> user.canAccess(last, "desktop"))
+															.orTimeout(10, TimeUnit.SECONDS)
+															.join());
+			}
+		}, () -> assertTrue(user.canAccess(last, "desktop")));
+
+		assertEquals(List.of(Boolean.TRUE), otherThreadAnswers);
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void canAccessKeepsTheAccessesItDetermined() {
+		UserImpl user = userWithListHomes("a");
+		AtomicInteger determined = new AtomicInteger();
+
+		withListHomes(module -> determined.incrementAndGet(), () -> {
+			assertTrue(user.canAccess(UserAccess.documentAggregate("a", "Contact"), "desktop"));
+			assertTrue(user.canAccess(UserAccess.documentAggregate("a", "Contact"), "external"));
+			assertFalse(user.canAccess(UserAccess.documentAggregate("a", "User"), "desktop"));
+		});
+
+		assertEquals(1, determined.get());
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void canAccessDoesNotKeepAccessesDeterminedWhileTheMenusWereCleared() {
+		UserImpl user = userWithListHomes("a");
+		AtomicBoolean cleared = new AtomicBoolean();
+		UserAccess access = UserAccess.documentAggregate("a", "Contact");
+
+		withListHomes(module -> {
+			if (cleared.compareAndSet(false, true)) {
+				user.clearModuleMenus();
+			}
+		}, () -> {
+			user.canAccess(access, "desktop");
+			assertFalse(user.canAccess(access, "desktop"), "The user no longer has any menu");
+		});
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void canAccessInDevModeDeterminesTheAccessesAgainBeforeRefusing() {
+		UserImpl user = userWithListHomes("a");
+		UserAccess access = UserAccess.documentAggregate("b", "Contact");
+		boolean devMode = UtilImpl.DEV_MODE;
+		UtilImpl.DEV_MODE = true;
+		try {
+			withListHomes(module -> { /* nothing to see */ }, () -> {
+				assertFalse(user.canAccess(access, "desktop"));
+				user.putModuleMenu(module("b"), menu());
+				assertTrue(user.canAccess(access, "desktop"));
+			});
+		}
+		finally {
+			UtilImpl.DEV_MODE = devMode;
+		}
+	}
+
+	/**
+	 * A user with a menu in each module.
+	 */
+	private static UserImpl userWithListHomes(String... moduleNames) {
+		UserImpl result = new UserImpl();
+		result.setName("fred");
+		result.setCustomerName("acme");
+		for (String moduleName : moduleNames) {
+			result.putModuleMenu(module(moduleName), menu());
+		}
+		return result;
+	}
+
+	/**
+	 * Runs with access control on, in a customer whose modules have the Contact list as their home.
+	 *
+	 * @param onModule	Given the name of each module the customer is asked for.
+	 * @param test	What to run.
+	 */
+	private static void withListHomes(Consumer<String> onModule, Runnable test) {
+		CustomerImpl customer = mock(CustomerImpl.class);
+		when(customer.getModule(anyString())).thenAnswer(invocation -> {
+			String moduleName = invocation.getArgument(0);
+			onModule.accept(moduleName);
+			return module(moduleName);
+		});
+		ProvidedRepository repository = mock(ProvidedRepository.class);
+		when(repository.getCustomer("acme")).thenReturn(customer);
+		when(repository.getRouter()).thenReturn(mock(Router.class));
+		ProvidedRepository previousRepository = ProvidedRepositoryFactory.get();
+		boolean accessControl = UtilImpl.ACCESS_CONTROL;
+		ProvidedRepositoryFactory.set(repository);
+		UtilImpl.ACCESS_CONTROL = true;
+		try {
+			test.run();
+		}
+		finally {
+			UtilImpl.ACCESS_CONTROL = accessControl;
+			ProvidedRepositoryFactory.set(previousRepository);
+		}
+	}
+
+	private static Module module(String name) {
+		Module result = mock(Module.class);
+		when(result.getName()).thenReturn(name);
+		when(result.getHomeRef()).thenReturn(ViewType.list);
+		when(result.getHomeDocumentName()).thenReturn("Contact");
+		when(result.getDocumentRefs()).thenReturn(Map.of("Contact", new DocumentRef())); // no default query
+		return result;
+	}
+
+	private static Menu menu() {
+		Menu result = mock(Menu.class);
+		when(result.getItems()).thenReturn(List.of(mock(MenuItem.class))); // an item outside of accesses
+		return result;
 	}
 }
