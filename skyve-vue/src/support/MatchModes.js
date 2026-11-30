@@ -52,6 +52,12 @@ export const MatchModes = {
         { label: 'Equals', value: FilterMatchMode.EQUALS },
         { label: 'Not Equals', value: FilterMatchMode.NOT_EQUALS },
     ],
+    // A column whose filter the server matches against its values' descriptions as "contains", or excludes
+    // those matches for a negative mode (a variant domain column): every other text mode means one of these two
+    containsOnly: [
+        { label: 'Contains', value: FilterMatchMode.CONTAINS },
+        { label: 'Not Contains', value: FilterMatchMode.NOT_CONTAINS },
+    ],
     boolean: [
         { label: 'Equals', value: FilterMatchMode.EQUALS },
         { label: 'Not Equals', value: FilterMatchMode.NOT_EQUALS },

@@ -247,7 +247,7 @@
 			</columns>
 		</query>
 		<query name="qListGridFixtureVueAttributes" documentName="ListAttributes">
-			<description>List attributes listed by the List Grid Fixture's Vue list grid, for filters on each column type, and on dates and times with other converters than the defaults.</description>
+			<description>List attributes listed by the List Grid Fixture's Vue list grid, for filters on each column type, on dates and times with other converters than the defaults, and on a variant domain.</description>
 			<columns>
 				<column binding="text" displayName="Text" sortOrder="ascending" />
 				<column binding="constantEnum" displayName="Constant Enum" />
@@ -262,6 +262,7 @@
 				<column binding="monthNameTimestamp" displayName="Month Name Timestamp" />
 				<column binding="twelveHourTime" displayName="12 Hour Time" />
 				<column binding="dateTimeAsDate" displayName="Date Time As Date" />
+				<column binding="variantDomain" displayName="Variant Domain" />
 			</columns>
 		</query>
 		<query name="qListGridFixtureFacesAttributes" documentName="ListAttributes">

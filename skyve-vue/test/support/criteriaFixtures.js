@@ -3,7 +3,7 @@
 
 /**
  * The columns of a list: text, enum, boolean, a number with options, an association, a number and a time with
- * converters, a date and a day-filtered date time.
+ * converters, a date, a day-filtered date time and a variant domain column.
  */
 export const COLUMNS = new Map([
     ['issueTo', { field: 'issueTo', header: 'Issued To', type: 'text' }],
@@ -17,7 +17,8 @@ export const COLUMNS = new Map([
     ['start', { field: 'start', header: 'Start', type: 'time', converter: 'HH_MI' }],
     ['due', { field: 'due', header: 'Due', type: 'date', converter: 'DD_MMM_YYYY' }],
     ['scheduled', { field: 'scheduled', header: 'Scheduled', type: 'dateTime', converter: 'DD_MMM_YYYY',
-                    calendar: { dateFormat: 'dd-M-yy', showTime: false } }]
+                    calendar: { dateFormat: 'dd-M-yy', showTime: false } }],
+    ['reviewer', { field: 'reviewer', header: 'Reviewer', type: 'text', containsOnly: true }]
 ]);
 
 /**

@@ -1268,16 +1268,17 @@ public class PrimeFacesSelenide extends Selenide<
 	 *
 	 * @param gridId	the grid's client id (its container)
 	 * @param field	the column's field (its sanitised binding)
-	 * @return [type, title, shown, filterable, sortable, options], where type is the grid's column type (such as text,
-	 * 			numeric or enum), shown is false when the column is not in the grid's shown columns, and options are an enum
-	 * 			column's [code, label] pairs (empty for other columns); or null if the grid has no such column (or is not on
-	 * 			the page)
+	 * @return [type, title, shown, filterable, sortable, options, containsOnly], where type is the grid's column type (such
+	 * 			as text, numeric or enum), shown is false when the column is not in the grid's shown columns, options are an
+	 * 			enum column's [code, label] pairs (empty for other columns), and containsOnly is true for a column whose
+	 * 			filter offers only Contains and Not Contains (a variant domain's); or null if the grid has no such column (or
+	 * 			is not on the page)
 	 */
 	@SuppressWarnings("unchecked")
 	public @Nullable List<Object> vueListGridColumn(@Nonnull String gridId, @Nonnull String field) {
 		return (List<Object>) js(VUE_COLUMN_JS + "if (! col) return null;" +
 									"var options = (col.enumValues || []).map(function(v) {return [String(v.value), String(v.label)];});" +
-									"return [String(col.type), String(col.header), !! th, !! col.filterable, !! col.sortable, options];", gridId, field);
+									"return [String(col.type), String(col.header), !! th, !! col.filterable, !! col.sortable, options, !! col.containsOnly];", gridId, field);
 	}
 
 	/**

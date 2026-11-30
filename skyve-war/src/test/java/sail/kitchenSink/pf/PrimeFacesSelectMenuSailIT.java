@@ -2,6 +2,7 @@ package sail.kitchenSink.pf;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 
 import java.util.Map;
 
@@ -81,6 +82,65 @@ class PrimeFacesSelectMenuSailIT extends AbstractPrimeFacesInterpretedSail {
 		sailString("<automation uxui=\"tablet\" userAgentType=\"tablet\" testStrategy=\"Assert\" xmlns=\"http://www.skyve.org/xml/sail\">" +
 					"<description>Signs out the admin user who the first script signed in, to end the session cleanly.</description>" +
 					"<interaction name=\"Sign out\"><description>Signs out.</description><method><logout /></method></interaction></automation>");
+	}
+
+	/**
+	 * An open select menu with no value, under a floating label (a form with its labels on top): its filter has the
+	 * focus, so the label is drawn inside the menu again, and the highlighted item that PrimeFaces previews there is
+	 * hidden rather than drawn over the label. A menu that has a value shows it, open or closed.
+	 * <p>
+	 * No view of the kitchen sink has its labels on top, so the menu is put in the floating label's markup here.
+	 */
+	@Test
+	void anOpenMenuWithNoValueHidesItsPreviewUnderAFloatingLabel() {
+		sailString("<automation uxui=\"tablet\" userAgentType=\"tablet\" testStrategy=\"Assert\" xmlns=\"http://www.skyve.org/xml/sail\">" +
+					"<description>Signs in as admin in the PrimeFaces tablet UX/UI and opens the Data Refresh tab of Data Maintenance. " +
+					"The test checks in the browser that an open select menu with no value hides its preview of the highlighted item under a floating label.</description>" +
+					"<interaction name=\"Floating label\"><description>Signs in and opens the Data Refresh tab of Data Maintenance.</description><method>" +
+					"<login user=\"admin\" password=\"admin\" />" +
+					"<testSuccess />" +
+					"<navigateEdit module=\"admin\" document=\"DataMaintenance\" />" +
+					"<tabSelect path=\"Data Refresh\" />" +
+					"</method></interaction></automation>");
+
+		// The shown menu, in the markup of ResponsiveLayoutBuilder's floating label
+		js("window.sailMenu = jQuery('.ui-selectonemenu:visible').first().wrap('<span class=\"ui-float-label skyve-floating-label\"></span>').attr('id');" +
+			"window.sailWidget = Object.values(PrimeFaces.widgets).find(function(w) {return w.id === window.sailMenu;});" +
+			// the colour itself, not a frame of its transition
+			"window.sailWidget.jq.find('.ui-selectonemenu-label').css('transition', 'none');" +
+			"window.sailColour = function() {return getComputedStyle(window.sailWidget.jq.find('.ui-selectonemenu-label')[0]).color;};");
+		String transparent = "rgba(0, 0, 0, 0)";
+		setValue(false);
+		Object closedEmpty = js("return window.sailColour();");
+		showMenu(true);
+		Object openEmpty = js("return window.sailColour();");
+		showMenu(false);
+		Object closedAgain = js("return window.sailColour();");
+		setValue(true);
+		showMenu(true);
+		Object openFilled = js("return window.sailColour();");
+		showMenu(false);
+		assertAll(() -> assertEquals(transparent, openEmpty, "the preview is hidden while the menu is open"),
+					() -> assertNotEquals(transparent, closedEmpty, "a closed menu's label shows"),
+					() -> assertNotEquals(transparent, closedAgain, "a menu closed again shows its label"),
+					() -> assertNotEquals(transparent, openFilled, "a menu with a value shows it while it is open"));
+
+		sailString("<automation uxui=\"tablet\" userAgentType=\"tablet\" testStrategy=\"Assert\" xmlns=\"http://www.skyve.org/xml/sail\">" +
+					"<description>Signs out the admin user who the first script signed in, to end the session cleanly.</description>" +
+					"<interaction name=\"Sign out\"><description>Signs out.</description><method><logout /></method></interaction></automation>");
+	}
+
+	/** Has the menu hold a value or not, as PrimeFaces marks it. */
+	private static void setValue(boolean filled) {
+		js("window.sailWidget.jq.toggleClass('ui-inputwrapper-filled', " + filled + ");");
+	}
+
+	/** Opens or closes the menu, and waits for it to say so (aria-expanded, which PrimeFaces sets around its transitions). */
+	private void showMenu(boolean open) {
+		js("window.sailWidget." + (open ? "show" : "hide") + "();");
+		// Wait for the menu's drop down to have opened or closed
+		selenium.waitFor("the menu to be " + (open ? "open" : "closed"),
+							d -> Boolean.TRUE.equals(js("return window.sailWidget.jq.find('.ui-selectonemenu-label').attr('aria-expanded') === '" + open + "';")) ? Boolean.TRUE : null);
 	}
 
 	private static Object js(String script) {

@@ -8,17 +8,30 @@ import { MatchModes } from './support/MatchModes';
 import Dropdown from 'primevue/dropdown';
 import { openDocInNewWindow, openDocInSameWindow, SNAP_KEY_PREFIX, unsanitiseBinding } from './support/Util';
 import { applyConverters, calendarProps } from './support/Converters';
-import { desktopSnapshotCriteria, filterCriteria, hasRelativeDate, reviveFilterDates, userCriteria } from './support/Criteria';
+import { desktopSnapshotCriteria, filterCriteria, hasRelativeDate, reviveFilters, userCriteria } from './support/Criteria';
 import { describeCriteria, NONE_APPLIED, RELATIVE_NOT_APPLIED, shortDescription } from './support/CriteriaDescription';
 
 /**
- * Map from the skyve attribute type to
- * the default filter operator to use for 
- * that column.
+ * The filter match modes a column offers: by its type, or only Contains and Not Contains for a column whose
+ * filter the server matches against its values' descriptions as "contains", or excludes those matches for a
+ * negative mode (containsOnly, a variant domain column, as SmartClient offers only iContains).
+ *
+ * @param {Object} col the column definition
+ * @returns the match modes, or undefined for a type with none
  */
-function defaultMatchMode(columnType) {
+function matchModesFor(col) {
 
-    return (MatchModes[columnType] ?? [MatchModes.MODES.EQUALS])[0].value;
+    return col.containsOnly ? MatchModes.containsOnly : MatchModes[col.type];
+}
+
+/**
+ * The default filter match mode for a column: the first it offers (see matchModesFor).
+ *
+ * @param {Object} col the column definition
+ */
+function defaultMatchMode(col) {
+
+    return (matchModesFor(col) ?? [MatchModes.MODES.EQUALS])[0].value;
 }
 
 /**
@@ -232,8 +245,6 @@ export default {
                 }
             ],
             selectedTopLevelOperator: 'and',
-
-            matchModes: MatchModes,
 
             // Support params for row right click context menu:
             selectedRow: null,
@@ -580,6 +591,7 @@ export default {
 
     },
     methods: {
+        matchModesFor,
 
         notUsed() {
             // Some dumb nonsense to prevent the transpilation process
@@ -721,7 +733,7 @@ export default {
             this.firstRow = event.first ?? 0;
             this.pageSize = event.rows ?? 50;
             this.sortColumn = event.sortField ?? '';
-            this.filters = reviveFilterDates(event.filters ?? {}, this.columnDefinitionsMap);
+            this.filters = reviveFilters(event.filters ?? {}, this.columnDefinitionsMap);
             this.smartClientCriteria = event.smartClientCriteria;
         },
         /**
@@ -736,7 +748,7 @@ export default {
             for (let col of this.columns) {
                 defaultFilters[col.field] = {
                     operator: FilterOperator.AND,
-                    constraints: [{ value: null, matchMode: defaultMatchMode(col.type) }]
+                    constraints: [{ value: null, matchMode: defaultMatchMode(col) }]
                 };
             }
 
@@ -762,7 +774,7 @@ export default {
             if (snapstate) {
                 // Filters: a desktop snapshot's criteria aren't column filters (see desktopSnapshotCriteria)
                 const desktop = desktopSnapshotCriteria(snapstate, this.columnDefinitionsMap);
-                this.initFilters(desktop ? {} : reviveFilterDates(snapstate.filters ?? {}, this.columnDefinitionsMap));
+                this.initFilters(desktop ? {} : reviveFilters(snapstate.filters ?? {}, this.columnDefinitionsMap));
                 this.smartClientCriteria = desktop;
                 // over every column's empty filter, as the grid saves its filters (an unfiltered column is still listed)
                 this.desktopSnapshotFilters = (desktop && ! snapstate.smartClientCriteria) ?
@@ -1435,7 +1447,7 @@ export default {
                 :sortable="col.sortable"
                 :maxConstraints="20"
                 :footer="summaryRow[col.field]"
-                :filterMatchModeOptions="matchModes[col.type]"
+                :filterMatchModeOptions="matchModesFor(col)"
                 :headerStyle="columnStyle(col)"
                 :bodyStyle="cellStyle(col)"
             >

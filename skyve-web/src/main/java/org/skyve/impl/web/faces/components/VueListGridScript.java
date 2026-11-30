@@ -693,9 +693,16 @@ public class VueListGridScript extends UIOutput {
 			}
 
 			AttributeType type = attribute.getAttributeType();
+			DomainType domainType = attribute.getDomainType();
 			// Treat constant domains like enumerations
-			if ((AttributeType.text.equals(type)) && DomainType.constant.equals(attribute.getDomainType())) {
+			if ((AttributeType.text.equals(type)) && DomainType.constant.equals(domainType)) {
 				type = AttributeType.enumeration;
+			}
+			// A domain column SmartClient filters as text (a variant or dynamic domain on anything but an
+			// enumeration) filters by its values' descriptions with a text field, whatever its attribute type
+			// (an association or a number); SmartClientQueryColumnDefinition decides which
+			else if ((domainType != null) && scQueryColumnDefn.getHasTextFilterOperators()) {
+				return "text";
 			}
 			return flattenType(type.name());
 		}
@@ -806,6 +813,13 @@ public class VueListGridScript extends UIOutput {
 			List<Map<String, String>> enumValues = getEnumValues();
 			if (! enumValues.isEmpty()) {
 				result.put("enumValues", enumValues);
+			}
+
+			// A variant domain column's filter matches the typed text against its values' descriptions as
+			// "contains", and a negative mode excludes those matches; its other modes mean one of those two, so
+			// the grid offers only Contains and Not Contains, as SmartClient offers only iContains
+			if (scQueryColumnDefn.isOnlyContainsFilterOperator()) {
+				result.put("containsOnly", Boolean.TRUE);
 			}
 			
 			return result;

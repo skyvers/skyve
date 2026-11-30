@@ -343,6 +343,30 @@ describe('what the list grid sends', () => {
         expect(ListGrid.computed.snapshotState.call(stand).filters).not.toEqual(filters);
     });
 
+    it("sends, shows and describes a variant domain column's saved filters as the Contains or Not Contains they mean", () => {
+        for (const [saved, applied, text] of [['iStartsWith', 'iContains', 'Reviewer contains "Ann"'],
+                ['iContains', 'iContains', 'Reviewer contains "Ann"'],
+                ['notEqual', 'iNotContains', 'Reviewer doesn\'t contain "Ann"'],
+                ['iNotEqual', 'iNotContains', 'Reviewer doesn\'t contain "Ann"']]) {
+            const state = { filters: { issueTo: filter('iStartsWith', 'G'), reviewer: filter(saved, 'Ann') } };
+            const stand = selected(state);
+
+            expect(stand.filters.reviewer).toEqual(filter(applied, 'Ann'));
+            expect(fetched(stand).criteria).toEqual([{ fieldName: 'issueTo', operator: 'iStartsWith', value: 'G' },
+                { fieldName: 'reviewer', operator: applied, value: 'Ann' }]);
+            expect(describeSnapshot(state, COLUMNS).parts).toEqual(['Issued To starts with "G"', text]);
+            expect(state.filters.reviewer).toEqual(filter(saved, 'Ann')); // describing it doesn't change it
+        }
+    });
+
+    it("restores the DataTable's own filters on a variant domain column the same way", () => {
+        const stand = { columnDefinitionsMap: COLUMNS };
+
+        ListGrid.methods.stateRestore.call(stand, { filters: { reviewer: filter('iEndsWith', 'Ann') } });
+
+        expect(stand.filters.reviewer).toEqual(filter('iContains', 'Ann'));
+    });
+
     it('sends the column filters by Match All or Any', () => {
         expect(fetched({ filters: { issueTo: filter('iContains', 'Geary') }, selectedTopLevelOperator: 'or' }))
             .toEqual({ operator: 'or', criteria: [{ fieldName: 'issueTo', operator: 'iContains', value: 'Geary' }] });

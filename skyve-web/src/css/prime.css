@@ -30,6 +30,11 @@ body,html {
 	bottom: calc(100% + 4px);
 	margin-top: 0;
 }
+/* An open select one menu with no value has lost its focus to its filter, so its label sits inside the control again,
+ * where PrimeFaces previews the highlighted item: hide the preview rather than draw it over the label. */
+.skyve-floating-label > .ui-selectonemenu:not(.ui-inputwrapper-filled) > .ui-selectonemenu-label[aria-expanded="true"] {
+	color: transparent !important;
+}
 .skyve-floating-label-measure {
 	position: absolute;
 	left: 0;

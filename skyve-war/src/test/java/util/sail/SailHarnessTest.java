@@ -24,6 +24,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.skyve.metadata.ConverterName;
 import org.skyve.metadata.MetaDataException;
 import org.skyve.metadata.sail.language.Automation.TestStrategy;
+import org.skyve.metadata.sail.language.step.interaction.grids.ListGridFilter.FilterOperator;
 import org.skyve.metadata.sail.language.step.interaction.session.Login;
 
 /**
@@ -188,6 +189,24 @@ class SailHarnessTest {
 		assertTrue(e.getMessage().contains("'15-Jun-2021'") && e.getMessage().contains("MM_DD_YYYY"), e.getMessage());
 		e = assertThrows(MetaDataException.class, () -> PrimeFacesInterpretedWebDriverExecutor.vueCalendarText(null, "text", "date", "15-Jun-2021"));
 		assertTrue(e.getMessage().contains("[text]"), e.getMessage());
+	}
+
+	/**
+	 * A contains-only Vue column (a variant domain's) offers only Contains and Not Contains, so listGridFilter maps
+	 * contains to Contains and notEquals to Not Contains (the server applies a Not Equals there as not contains), and
+	 * refuses startsWith and equals, whose menu options aren't there; another text column keeps its four modes.
+	 */
+	@Test
+	@SuppressWarnings("static-method")
+	void aContainsOnlyVueColumnFiltersWithContainsOrNotContains() {
+		assertAll(() -> assertEquals("Contains", PrimeFacesInterpretedWebDriverExecutor.vueMatchMode("text", true, FilterOperator.contains)),
+					() -> assertEquals("Not Contains", PrimeFacesInterpretedWebDriverExecutor.vueMatchMode("text", true, FilterOperator.notEquals)),
+					() -> assertNull(PrimeFacesInterpretedWebDriverExecutor.vueMatchMode("text", true, FilterOperator.startsWith)),
+					() -> assertNull(PrimeFacesInterpretedWebDriverExecutor.vueMatchMode("text", true, FilterOperator.equals)),
+					() -> assertNull(PrimeFacesInterpretedWebDriverExecutor.vueMatchMode("text", true, FilterOperator.lessThan)),
+					() -> assertEquals("Starts With", PrimeFacesInterpretedWebDriverExecutor.vueMatchMode("text", false, FilterOperator.startsWith)),
+					() -> assertEquals("Equals", PrimeFacesInterpretedWebDriverExecutor.vueMatchMode("text", false, FilterOperator.equals)),
+					() -> assertEquals("Not Equals", PrimeFacesInterpretedWebDriverExecutor.vueMatchMode("text", false, FilterOperator.notEquals)));
 	}
 
 	private static String vueCalendarText(ConverterName converter, String type, String value) {

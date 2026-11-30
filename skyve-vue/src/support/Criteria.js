@@ -106,7 +106,7 @@ export function filterCriteria(filters, columnDefinitionsMap) {
  * @param {Map} columnDefinitionsMap the list's column definitions by field
  * @returns the filters
  */
-export function reviveFilterDates(filters, columnDefinitionsMap) {
+function reviveFilterDates(filters, columnDefinitionsMap) {
 
     for (const [field, filter] of Object.entries(filters ?? {})) {
         const type = columnDefinitionsMap?.get(field)?.type;
@@ -117,6 +117,52 @@ export function reviveFilterDates(filters, columnDefinitionsMap) {
         }
     }
     return filters;
+}
+
+/**
+ * The match modes the grid has offered that the server treats as "does not contain" on a containsOnly column; it
+ * treats the others as "contains" (SmartClientListServlet: transformWildcardFilterOperator, then notEqual is
+ * notInSet). Not Equals (notEqual) was offered on such a column when it reported a numeric type.
+ */
+const NEGATIVE_MATCH_MODES = new Set([
+    MatchModes.MODES.NOT_CONTAINS,
+    MatchModes.MODES.TEXT_NOT_EQUALS,
+    MatchModes.MODES.NOT_EQUALS
+]);
+
+/**
+ * Shows a restored filter on a containsOnly column with the mode the server applies to it: one saved before such
+ * columns offered only Contains and Not Contains (say Starts With) shows as Contains, and a negative one as Not
+ * Contains. The filters are changed in place.
+ *
+ * @param {Object} filters the filters, by field
+ * @param {Map} columnDefinitionsMap the list's column definitions by field
+ * @returns the filters
+ */
+function reviveContainsOnlyMatchModes(filters, columnDefinitionsMap) {
+
+    for (const [field, filter] of Object.entries(filters ?? {})) {
+        if (columnDefinitionsMap?.get(field)?.containsOnly) {
+            for (const constraint of filter?.constraints ?? []) {
+                constraint.matchMode = NEGATIVE_MATCH_MODES.has(constraint.matchMode) ?
+                                            MatchModes.MODES.NOT_CONTAINS :
+                                            MatchModes.MODES.CONTAINS;
+            }
+        }
+    }
+    return filters;
+}
+
+/**
+ * Restored filters as the grid shows and sends them: their dates put back (see reviveFilterDates), and their match
+ * modes on containsOnly columns (see reviveContainsOnlyMatchModes). The filters are changed in place.
+ *
+ * @param {Object} filters the filters, by field
+ * @param {Map} columnDefinitionsMap the list's column definitions by field
+ * @returns the filters
+ */
+export function reviveFilters(filters, columnDefinitionsMap) {
+    return reviveContainsOnlyMatchModes(reviveFilterDates(filters, columnDefinitionsMap), columnDefinitionsMap);
 }
 
 /**
@@ -151,7 +197,7 @@ export function snapshotCriteria(snapshot, columnDefinitionsMap) {
     }
     // A copy, as the dates are revived in place. structuredClone refuses the reactive proxy Vue makes of a snapshot the
     // picker holds, so the copy is of the raw object behind it (whose nested values are raw too).
-    const filters = reviveFilterDates(structuredClone(toRaw(snapshot?.filters ?? {})), columnDefinitionsMap);
+    const filters = reviveFilters(structuredClone(toRaw(snapshot?.filters ?? {})), columnDefinitionsMap);
     return userCriteria(null, filterCriteria(filters, columnDefinitionsMap), snapshot?.operator);
 }
 
