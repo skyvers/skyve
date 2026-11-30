@@ -114,6 +114,7 @@ class WebResourceVersionTest {
 
 	private static boolean isVersioned(@Nonnull String url) {
 		return url.contains("?v=") ||
+				url.contains("&amp;v=") || // a Faces resource's URL, which already has its library (?ln=)
 				url.startsWith("https://") || // another server's, which it caches as it likes
 				VERSIONED_EXPRESSIONS.stream().anyMatch(url::startsWith) ||
 				VERSION_IN_PATH.matcher(url).find();
