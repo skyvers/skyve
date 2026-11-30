@@ -42,6 +42,8 @@ export class ServerError extends Error {
 const CSRF_HEADER = 'X-CSRF-TOKEN';
 /** The CSRF token from the last answer that carried one, or null before any has. */
 let csrfToken = null;
+/** Whether a request has been made, whose answer brings the token. */
+let asked = false;
 /**
  * Lets POSTs made before the first answer go once it has arrived (with the token, from the first counts answer), or
  * once the first call has failed with no answer at all.
@@ -56,7 +58,8 @@ const firstAnswer = new Promise((resolve) => {
  * session cookie goes with it. Every request the panel makes goes through here, and so does Skyve's per-session CSRF
  * token: it is kept from the X-CSRF-TOKEN header of every answer
  * that has one (the last wins, error answers included) and sent in that header on every POST. A POST made before any
- * answer has arrived waits for the first (the counts, fetched on mount); if that brought no token, or the first call
+ * answer has arrived waits for the first, asking for the counts itself when nothing has been asked yet (the first
+ * mount's fetch waits for the push stream, a POST does not); if that brought no token, or the first call
  * got no answer at all (no network), the POST goes without one, and the server's refusal (403 with {"error"}) is
  * shown like any failure: no retry, no sign out.
  * keepalive lets a POST finish when the page unloads straight after it (a mark read as its record opens); only those
@@ -69,6 +72,10 @@ export async function call(path, body, { keepalive = false } = {}) {
 	const init = { headers: { Accept: 'application/json' } };
 	if (body !== undefined) {
 		if (csrfToken === null) {
+			if (!asked) {
+				// for its token only: a failure is the POST's to show
+				call('counts').catch(() => undefined);
+			}
 			await firstAnswer;
 		}
 		init.method = 'POST';
@@ -79,6 +86,7 @@ export async function call(path, body, { keepalive = false } = {}) {
 		init.body = JSON.stringify(body);
 		init.keepalive = keepalive;
 	}
+	asked = true;
 	let response;
 	try {
 		response = await fetch(`${contextRoot}cockpit/${path}`, init);

@@ -104,6 +104,7 @@ async function openInbox() {
     const { state } = await import('../src/cockpit/state.js');
     (await import('../src/cockpit/server.js')).setContextRoot('/skyve/');
     state.tab = 'inbox';
+    window.SKYVE.cockpit.changed(); // the push stream is open, so the mount's fetch does not wait for it
     window.SKYVE.cockpit.mount(element(), { strings: ENGLISH, user: { id: 'u1', name: 'U' }, renderer: 'pf' });
     window.SKYVE.cockpit.attachButton(document.getElementById('cockpit-button'));
     window.SKYVE.cockpit.open();
@@ -147,6 +148,7 @@ describe('the groups', () => {
         const { state } = await import('../src/cockpit/state.js');
         state.tab = 'inbox';
         overrides.counts = answer(200, { activity: 0, messages: 0, inbox: 0 }, 'token');
+        window.SKYVE.cockpit.changed(); // the push stream is open, so the mount's fetch does not wait for it
         window.SKYVE.cockpit.mount(element(), { strings: ENGLISH, user: { id: 'u1', name: 'U' }, renderer: 'pf' });
         window.SKYVE.cockpit.attachButton(document.getElementById('cockpit-button'));
         window.SKYVE.cockpit.open();
@@ -162,6 +164,7 @@ describe('the groups', () => {
         await import('../src/cockpit.js');
         const { state } = await import('../src/cockpit/state.js');
         state.tab = 'inbox';
+        window.SKYVE.cockpit.changed(); // the push stream is open, so the mount's fetch does not wait for it
         window.SKYVE.cockpit.mount(element(), { strings: ENGLISH, user: { id: 'u1', name: 'U' }, renderer: 'pf' });
         window.SKYVE.cockpit.open();
         await vi.waitFor(() => expect($('.skyve-cockpit-inbox .skyve-cockpit-empty')?.textContent).toBe('Nothing is waiting for you.'));
@@ -178,6 +181,7 @@ describe('the groups', () => {
         await import('../src/cockpit.js');
         const { state } = await import('../src/cockpit/state.js');
         state.tab = 'inbox';
+        window.SKYVE.cockpit.changed(); // the push stream is open, so the mount's fetch does not wait for it
         window.SKYVE.cockpit.mount(element(), { strings: ENGLISH, user: { id: 'u1', name: 'U' }, renderer: 'pf' });
         window.SKYVE.cockpit.open();
         await vi.waitFor(() => expect($('.skyve-cockpit-inbox > output')?.textContent).toBe('Loading'));

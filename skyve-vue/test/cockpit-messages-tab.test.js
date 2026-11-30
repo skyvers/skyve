@@ -46,6 +46,7 @@ async function start({ width = 1280, query = '', context = { module: 'time', doc
     window.history.replaceState(null, '', `/${(typeof query === 'function') ? query() : query}`);
     before?.();
     await import('../src/cockpit.js');
+    window.SKYVE.cockpit.changed(); // the push stream is open, so the mount's fetch does not wait for it
     window.SKYVE.cockpit.mount(element(), { strings: ENGLISH, user: { id: 'u1', name: 'Mike Sands' }, renderer: 'pf' });
     window.SKYVE.cockpit.context(context);
     state = (await import('../src/cockpit/state.js')).state;

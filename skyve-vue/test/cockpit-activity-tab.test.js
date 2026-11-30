@@ -64,6 +64,7 @@ describe('the Activity tab', () => {
     it('keeps 60 loaded rows, the row marked read and the focus on it through the push of its own change', async () => {
         vi.resetModules();
         await import('../src/cockpit.js');
+        window.SKYVE.cockpit.changed(); // the push stream is open, so the mount's fetch does not wait for it
         window.SKYVE.cockpit.mount(element(), { strings: ENGLISH, user: { id: 'u1', name: 'U' }, renderer: 'pf' });
         window.SKYVE.cockpit.open();
         await vi.waitFor(() => expect(rows()).toHaveLength(20));
@@ -92,6 +93,7 @@ describe('the Activity tab', () => {
     it('refuses a reminder time that is not in the future in the editor, and sends nothing (plan decision 64)', async () => {
         vi.resetModules();
         await import('../src/cockpit.js');
+        window.SKYVE.cockpit.changed(); // the push stream is open, so the mount's fetch does not wait for it
         window.SKYVE.cockpit.mount(element(), { strings: ENGLISH, user: { id: 'u1', name: 'U' }, renderer: 'pf' });
         window.SKYVE.cockpit.open();
         await vi.waitFor(() => expect(rows()).toHaveLength(20));

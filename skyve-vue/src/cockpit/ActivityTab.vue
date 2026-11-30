@@ -20,7 +20,12 @@ const editing = ref(null);
 /** The element focused when the editor opened, to return to when it closes. */
 let editorOpener = null;
 
-onMounted(refreshActivity);
+onMounted(() => {
+	// shown by the panel's first mount, it is fetched with the counts (see mount in cockpit.js)
+	if (state.mounted) {
+		refreshActivity();
+	}
+});
 
 /**
  * A reminder's due time, as a line under its text.

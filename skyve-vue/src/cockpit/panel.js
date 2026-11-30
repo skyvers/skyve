@@ -27,9 +27,10 @@ function onShortcut(event) {
 }
 
 /**
- * Mounts the panel into the element the host placed for it, and fetches the counts. On the first mount it also
- * restores the open state from the last page (see restoreOpen) and starts listening for the shortcut and for the
- * window's width. A second mount unmounts the panel and mounts it again, into the element given, with the new strings.
+ * Mounts the panel into the element the host placed for it. On the first mount it also restores the open state from
+ * the last page (see restoreOpen) and starts listening for the shortcut and for the window's width. A second mount
+ * unmounts the panel and mounts it again, into the element given, with the new strings, and fetches the counts (the
+ * entry's mount makes the first mount's fetch).
  * @param {HTMLElement} element where the panel goes.
  * @param {{strings: Object<string, string>, user: {id: string, name: string}, renderer: string}} options
  *        strings is the i18n key to text map (keys in strings.js). user is the user signed in (the Messages tab keys
@@ -44,6 +45,7 @@ export function mountPanel(element, { strings = {}, user = null } = {}) {
 	state.user = user;
 	if (app) {
 		app.unmount();
+		refreshCounts();
 	}
 	else {
 		window.addEventListener('keydown', onShortcut, true);
@@ -56,7 +58,6 @@ export function mountPanel(element, { strings = {}, user = null } = {}) {
 	app = createApp(Cockpit);
 	app.mount(element);
 	state.mounted = true;
-	refreshCounts();
 }
 
 /**

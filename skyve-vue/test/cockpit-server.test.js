@@ -146,6 +146,16 @@ describe('the CSRF token', () => {
         ]);
     });
 
+    it('is asked for by a POST made before any call (the first fetch waits for the push stream), once, and waited for', async () => {
+        respond(answer(200, {}, 'asked-for'), answer(204), answer(204));
+        await Promise.all([server.call('notifications/read', {}), server.call('reminders/r1/delete', {})]);
+        expect(requests.map((r) => [r.method, r.url, r.headers['X-CSRF-TOKEN']])).toEqual([
+            ['GET', '/cockpit/counts', undefined],
+            ['POST', '/cockpit/notifications/read', 'asked-for'],
+            ['POST', '/cockpit/reminders/r1/delete', 'asked-for']
+        ]);
+    });
+
     it('is not waited for again: when the first answer had none, a POST goes without one and its refusal shows', async () => {
         respond(answer(200, {}), answer(403, { error: 'The security token did not match.' }));
         await server.call('counts');
