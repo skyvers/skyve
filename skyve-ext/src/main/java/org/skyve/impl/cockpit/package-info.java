@@ -25,6 +25,10 @@
  * each call, checks what it answers, and begins the transaction again after it (rolling it back first when the call
  * failed in the database), so that a provider's failed statement cannot fail the request.
  *
+ * <p>{@link org.skyve.impl.cockpit.CockpitLinks} checks the links to records and lists, for the servlet and for
+ * {@link org.skyve.cockpit.Cockpit#canOpen(org.skyve.metadata.user.User, org.skyve.cockpit.InboxLink)}: whether each is
+ * valid, its URL, and in which UX/UIs the user can open it.
+ *
  * <p>No role has privileges on the cockpit's documents: every read and write here runs with customer-wide document
  * permission scopes and restricts itself to the user's customer and to what the user may see. Those scopes do not
  * nest: leaving one restores the user's own, so each elevated operation runs alone. The inbox reads no cockpit

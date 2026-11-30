@@ -11,6 +11,7 @@ import static org.mockito.Mockito.when;
 
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -30,8 +31,11 @@ import org.skyve.impl.cockpit.CockpitMessages;
 import org.skyve.impl.cockpit.CockpitStaticSingleton;
 import org.skyve.impl.cockpit.InternalCockpit;
 import org.skyve.impl.metadata.user.UserImpl;
+import org.skyve.impl.util.UtilImpl;
 import org.skyve.metadata.customer.Customer;
+import org.skyve.metadata.module.Module;
 import org.skyve.metadata.module.Module.DocumentRef;
+import org.skyve.metadata.user.UserAccess;
 
 import util.AbstractCockpitServletH2Test;
 
@@ -46,7 +50,7 @@ class CockpitInboxServletH2Test extends AbstractCockpitServletH2Test {
 	private static final String GROUP_KEYS = "[provider, title, count, failed]";
 	private static final String ITEMS_KEYS = "[items, more, failed]";
 	private static final String ITEM_KEYS = "[id, title, subtitle, due, link]";
-	private static final String LINK_KEYS = "[module, document, query, bizId, defaultQuery, href]";
+	private static final String LINK_KEYS = "[module, document, query, bizId, defaultQuery, href, access]";
 	private static final String BAD_PAGE = "{\"error\":\"The page asked for is not valid.\"}";
 	private static final String NO_SUCH_INBOX = "{\"error\":\"That list was not found.\"}";
 
@@ -203,6 +207,7 @@ class CockpitInboxServletH2Test extends AbstractCockpitServletH2Test {
 
 	@Test
 	void aPageOfItemsHasEveryKeyAndMoreWhenTheProviderHadAnother() throws Exception {
+		UtilImpl.ACCESS_CONTROL = false;
 		Timestamp due = new Timestamp(1_800_000_000_000L);
 		List<InboxItem> answered = List.of(new InboxItem("1", "Approve <b>this</b>", "For Alice", due, InboxLink.edit("admin", "Contact", "abc-123")),
 											new InboxItem("2", "Second", null, null, InboxLink.list("admin", "Contact")),
@@ -223,7 +228,7 @@ class CockpitInboxServletH2Test extends AbstractCockpitServletH2Test {
 		assertEquals("Approve <b>this</b>", first.get("title"), "the text is as the provider gave it");
 		assertEquals("For Alice", first.get("subtitle"));
 		assertEquals(iso(due), first.get("due"));
-		assertEquals(link("admin", "Contact", null, "abc-123", null, "?a=e&m=admin&d=Contact&i=abc-123"), first.get("link"));
+		assertEquals(link("admin", "Contact", null, "abc-123", null, "?a=e&m=admin&d=Contact&i=abc-123", "here"), first.get("link"));
 		assertNull(items.get(1).get("subtitle"));
 		assertNull(items.get(1).get("due"));
 		assertEquals(new InboxPage(0, 3), timesheets.lastPage);
@@ -231,6 +236,7 @@ class CockpitInboxServletH2Test extends AbstractCockpitServletH2Test {
 
 	@Test
 	void eachValidLinkGetsItsRouterUrl() throws Exception {
+		UtilImpl.ACCESS_CONTROL = false;
 		String bizId = UUID.randomUUID().toString();
 		register(provider("Links", u -> 3, (u, page) -> List.of(item("record", InboxLink.edit("admin", "Contact", bizId)),
 																item("list", InboxLink.list("admin", "Contact")),
@@ -238,9 +244,9 @@ class CockpitInboxServletH2Test extends AbstractCockpitServletH2Test {
 
 		List<Map<String, Object>> items = items(new Request("GET", "/inbox/items?provider=Links").as(alice).send());
 
-		assertEquals(link("admin", "Contact", null, bizId, null, "?a=e&m=admin&d=Contact&i=" + bizId), items.get(0).get("link"));
-		assertEquals(link("admin", "Contact", null, null, "qContacts", "?a=l&m=admin&q=Contact"), items.get(1).get("link"));
-		assertEquals(link("admin", null, "qContacts", null, null, "?a=l&m=admin&q=qContacts"), items.get(2).get("link"));
+		assertEquals(link("admin", "Contact", null, bizId, null, "?a=e&m=admin&d=Contact&i=" + bizId, "here"), items.get(0).get("link"));
+		assertEquals(link("admin", "Contact", null, null, "qContacts", "?a=l&m=admin&q=qContacts", "here"), items.get(1).get("link"));
+		assertEquals(link("admin", null, "qContacts", null, null, "?a=l&m=admin&q=qContacts", "here"), items.get(2).get("link"));
 		@SuppressWarnings("unchecked")
 		Map<String, Object> first = (Map<String, Object>) items.get(0).get("link");
 		assertEquals(LINK_KEYS, first.keySet().toString());
@@ -253,6 +259,7 @@ class CockpitInboxServletH2Test extends AbstractCockpitServletH2Test {
 	 */
 	@Test
 	void aDocumentsListCarriesItsDefaultQueryAndNoOtherLinkDoes() throws Exception {
+		UtilImpl.ACCESS_CONTROL = false;
 		String bizId = UUID.randomUUID().toString();
 		register(provider("Lists", u -> 5, (u, page) -> List.of(item("no default query named", InboxLink.list("admin", "Group")),
 																item("contacts", InboxLink.list("admin", "Contact")),
@@ -262,13 +269,13 @@ class CockpitInboxServletH2Test extends AbstractCockpitServletH2Test {
 
 		List<Map<String, Object>> items = items(new Request("GET", "/inbox/items?provider=Lists").as(alice).send());
 
-		assertEquals(link("admin", "Group", null, null, "Group", "?a=l&m=admin&q=Group"), items.get(0).get("link"));
-		assertEquals(link("admin", "Contact", null, null, "qContacts", "?a=l&m=admin&q=Contact"), items.get(1).get("link"));
-		assertEquals(link("kitchensink", "ConvertersFixture", null, null, "qConvertersFixtures", "?a=l&m=kitchensink&q=ConvertersFixture"),
+		assertEquals(link("admin", "Group", null, null, "Group", "?a=l&m=admin&q=Group", "nowhere"), items.get(0).get("link"));
+		assertEquals(link("admin", "Contact", null, null, "qContacts", "?a=l&m=admin&q=qContacts", "here"), items.get(1).get("link"));
+		assertEquals(link("kitchensink", "ConvertersFixture", null, null, "qConvertersFixtures", "?a=l&m=kitchensink&q=qConvertersFixtures", "nowhere"),
 						items.get(2).get("link"));
-		assertEquals(link("kitchensink", "ConvertersFixture", null, bizId, null, "?a=e&m=kitchensink&d=ConvertersFixture&i=" + bizId),
+		assertEquals(link("kitchensink", "ConvertersFixture", null, bizId, null, "?a=e&m=kitchensink&d=ConvertersFixture&i=" + bizId, "nowhere"),
 						items.get(3).get("link"));
-		assertEquals(link("kitchensink", null, "qConvertersDates", null, null, "?a=l&m=kitchensink&q=qConvertersDates"), items.get(4).get("link"));
+		assertEquals(link("kitchensink", null, "qConvertersDates", null, null, "?a=l&m=kitchensink&q=qConvertersDates", "nowhere"), items.get(4).get("link"));
 	}
 
 	/**
@@ -278,6 +285,7 @@ class CockpitInboxServletH2Test extends AbstractCockpitServletH2Test {
 	 */
 	@Test
 	void aRecordAndAListOfADocumentTheModuleOnlyReferencesGetTheModulesOwnUrlAndDefaultQuery() throws Exception {
+		UtilImpl.ACCESS_CONTROL = false;
 		// no harness module references another's document, so the kitchen sink is given admin's Contact, as whosin has it
 		Map<String, DocumentRef> refs = customer.getModule("kitchensink").getDocumentRefs();
 		assertNull(refs.get("Contact"), "the kitchen sink has no Contact of its own");
@@ -292,8 +300,8 @@ class CockpitInboxServletH2Test extends AbstractCockpitServletH2Test {
 
 			List<Map<String, Object>> items = items(new Request("GET", "/inbox/items?provider=Referenced").as(alice).send());
 
-			assertEquals(link("kitchensink", "Contact", null, bizId, null, "?a=e&m=kitchensink&d=Contact&i=" + bizId), items.get(0).get("link"));
-			assertEquals(link("kitchensink", "Contact", null, null, "Contact", "?a=l&m=kitchensink&q=Contact"), items.get(1).get("link"));
+			assertEquals(link("kitchensink", "Contact", null, bizId, null, "?a=e&m=kitchensink&d=Contact&i=" + bizId, "here"), items.get(0).get("link"));
+			assertEquals(link("kitchensink", "Contact", null, null, "Contact", "?a=l&m=kitchensink&q=Contact", "here"), items.get(1).get("link"));
 		}
 		finally {
 			refs.remove("Contact");
@@ -327,6 +335,99 @@ class CockpitInboxServletH2Test extends AbstractCockpitServletH2Test {
 			assertTrue(item.containsKey("link"), item.toString());
 			assertNull(item.get("link"), item.get("id") + " has no link");
 		}
+	}
+
+	// ======== where the user can open a link ========
+
+	/**
+	 * A basic user's menu has the tags list in the desktop alone and the reports list in the external and tablet
+	 * UX/UIs alone, and no configuration, so each of them opens here, elsewhere or nowhere by the UX/UI in use. A
+	 * record, a query's list and a document's list (by its default query, the access its menu item gives) say alike.
+	 */
+	@Test
+	void eachLinkSaysWhereTheUserCanOpenItByTheUxUiInUse() throws Exception {
+		UtilImpl.ACCESS_CONTROL = true;
+		give(alice, "BasicUser");
+		String tagRecord = "?a=e&m=admin&d=Tag&i=t1";
+		String tagList = "?a=l&m=admin&q=qTags";
+		String reports = "?a=l&m=admin&q=qEnabledReports";
+		String configuration = "?a=e&m=admin&d=Configuration&i=c1";
+		register(provider("Links", u -> 5, (u, page) -> List.of(item("tag", InboxLink.edit("admin", "Tag", "t1")),
+																item("tags query", InboxLink.query("admin", "qTags")),
+																item("tags", InboxLink.list("admin", "Tag")),
+																item("reports", InboxLink.query("admin", "qEnabledReports")),
+																item("configuration", InboxLink.edit("admin", "Configuration", "c1")))));
+
+		assertEquals(List.of(tagRecord + " elsewhere", tagList + " elsewhere", tagList + " elsewhere", reports + " here", configuration + " nowhere"),
+						hrefsAndAccess(new Request("GET", "/inbox/items?provider=Links").as(alice).uxui("external").send()));
+		assertEquals(List.of(tagRecord + " here", tagList + " here", tagList + " here", reports + " elsewhere", configuration + " nowhere"),
+						hrefsAndAccess(new Request("GET", "/inbox/items?provider=Links").as(alice).uxui("desktop").send()));
+
+		UtilImpl.ACCESS_CONTROL = false;
+		assertEquals(List.of(tagRecord + " here", tagList + " here", tagList + " here", reports + " here", configuration + " here"),
+						hrefsAndAccess(new Request("GET", "/inbox/items?provider=Links").as(alice).uxui("external").send()));
+	}
+
+	/**
+	 * The menu a user has gives them access to the data groups and the document numbers, but their role has no permission
+	 * on either document, which the record's and the list's pages check too, whether or not access control is on.
+	 */
+	@Test
+	void aDocumentTheUserHasNoPermissionOnOpensNowhereThoughTheUserHasTheAccess() throws Exception {
+		UtilImpl.ACCESS_CONTROL = true;
+		UserImpl administrator = user("administrator", null, true);
+		give(administrator, "SecurityAdministrator");
+		Module admin = customer.getModule("admin");
+		alice.putModuleMenu(admin, Objects.requireNonNull(administrator.getModuleMenu("admin")));
+		assertTrue(alice.canAccess(UserAccess.singular("admin", "DataGroup"), "external"), "the access");
+		assertTrue(alice.canAccess(UserAccess.documentAggregate("admin", "DataGroup"), "external"), "the access");
+		assertTrue(administrator.canAccessDocument(admin.getDocument(customer, "DataGroup")));
+		register(provider("Links", u -> 2, (u, page) -> List.of(item("data group", InboxLink.edit("admin", "DataGroup", "g1")),
+																item("data groups", InboxLink.list("admin", "DataGroup")))));
+		String group = "?a=e&m=admin&d=DataGroup&i=g1";
+		String list = "?a=l&m=admin&q=DataGroup";
+
+		assertEquals(List.of(group + " nowhere", list + " nowhere"),
+						hrefsAndAccess(new Request("GET", "/inbox/items?provider=Links").as(alice).send()));
+		assertEquals(List.of(group + " here", list + " here"),
+						hrefsAndAccess(new Request("GET", "/inbox/items?provider=Links").as(administrator).send()));
+		UtilImpl.ACCESS_CONTROL = false;
+		assertEquals(List.of(group + " nowhere", list + " nowhere"),
+						hrefsAndAccess(new Request("GET", "/inbox/items?provider=Links").as(alice).send()));
+	}
+
+	/**
+	 * A page of links to one document, and its list, asks the user once for each, as a refusal costs a rebuild of the
+	 * user's accesses in dev mode.
+	 */
+	@Test
+	void eachDistinctTargetIsCheckedOnceForARequest() throws Exception {
+		UtilImpl.ACCESS_CONTROL = true;
+		List<UserAccess> asked = new ArrayList<>();
+		UserImpl counted = new UserImpl() {
+			private static final long serialVersionUID = 1L;
+
+			@Override
+			public boolean canAccess(UserAccess access) {
+				asked.add(access);
+				return super.canAccess(access);
+			}
+		};
+		counted.setCustomerName(CUSTOMER);
+		counted.setName("counted");
+		counted.setId(UUID.randomUUID().toString());
+		give(counted, "BasicUser");
+		List<InboxItem> answered = new ArrayList<>();
+		for (int i = 0; i < 18; i++) {
+			answered.add(item("tag" + i, InboxLink.edit("admin", "Tag", "t" + i)));
+		}
+		answered.add(item("tags", InboxLink.list("admin", "Tag")));
+		answered.add(item("tags again", InboxLink.list("admin", "Tag")));
+		register(provider("Tags", u -> answered.size(), (u, page) -> answered));
+
+		assertEquals(20, items(new Request("GET", "/inbox/items?provider=Tags").as(counted).uxui("desktop").send()).size());
+
+		assertEquals(List.of(UserAccess.singular("admin", "Tag"), UserAccess.queryAggregate("admin", "qTags")), asked);
 	}
 
 	/**
@@ -463,9 +564,21 @@ class CockpitInboxServletH2Test extends AbstractCockpitServletH2Test {
 	}
 
 	/**
+	 * Reads each item's link's {@code href} and {@code access}, separated by a space, from a 200 answer.
+	 */
+	private static List<String> hrefsAndAccess(Answer answer) throws Exception {
+		List<String> result = new ArrayList<>();
+		for (Map<String, Object> item : items(answer)) {
+			Map<?, ?> link = (Map<?, ?>) item.get("link");
+			result.add(link.get("href") + " " + link.get("access"));
+		}
+		return result;
+	}
+
+	/**
 	 * Makes the {@code inboxLink} shape the servlet answers.
 	 */
-	private static Map<String, Object> link(String module, String document, String query, String bizId, String defaultQuery, String href) {
+	private static Map<String, Object> link(String module, String document, String query, String bizId, String defaultQuery, String href, String access) {
 		Map<String, Object> result = new LinkedHashMap<>();
 		result.put("module", module);
 		result.put("document", document);
@@ -473,6 +586,7 @@ class CockpitInboxServletH2Test extends AbstractCockpitServletH2Test {
 		result.put("bizId", bizId);
 		result.put("defaultQuery", defaultQuery);
 		result.put("href", href);
+		result.put("access", access);
 		return result;
 	}
 

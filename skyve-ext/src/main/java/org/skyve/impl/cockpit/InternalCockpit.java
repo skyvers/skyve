@@ -71,7 +71,7 @@ public interface InternalCockpit extends Cockpit {
 	 *
 	 * @param items	The items, in the provider's order, at most the page's limit: an item whose id or title was blank
 	 * 				is dropped, and each title and subtitle is cut with an ellipsis to 200 and 300 characters. Empty
-	 * 				when the provider failed. The links are as the provider gave them, for the servlet to check.
+	 * 				when the provider failed. The links are as the provider gave them, for the servlet to check with {@link CockpitLinks}.
 	 * @param more	Whether the provider had at least one item after this page; {@code false} when it failed. The
 	 * 				servlet also stops offering more once the next page would start past its largest offset.
 	 * @param failed	Whether the provider's call failed (it threw or returned {@code null}).

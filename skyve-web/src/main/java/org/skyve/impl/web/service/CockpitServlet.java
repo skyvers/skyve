@@ -2,7 +2,6 @@ package org.skyve.impl.web.service;
 
 import java.io.IOException;
 import java.io.PrintWriter;
-import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.security.Principal;
 import java.time.Instant;
@@ -14,6 +13,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import org.skyve.EXT;
@@ -31,6 +31,9 @@ import org.skyve.domain.messages.UniqueConstraintViolationException;
 import org.skyve.domain.messages.ValidationException;
 import org.skyve.domain.types.Timestamp;
 import org.skyve.impl.cache.StateUtil;
+import org.skyve.impl.cockpit.CockpitLinks;
+import org.skyve.impl.cockpit.CockpitLinks.Access;
+import org.skyve.impl.cockpit.CockpitLinks.Checked;
 import org.skyve.impl.cockpit.CockpitMessages;
 import org.skyve.impl.cockpit.CockpitMessages.RecordReference;
 import org.skyve.impl.cockpit.CockpitResult;
@@ -43,11 +46,9 @@ import org.skyve.impl.cockpit.MessageLimits;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.user.UserImpl;
 import org.skyve.impl.persistence.AbstractPersistence;
+import org.skyve.impl.web.UserAgent;
 import org.skyve.impl.web.WebErrorUtil;
 import org.skyve.impl.web.WebUtil;
-import org.skyve.metadata.MetaDataException;
-import org.skyve.metadata.customer.Customer;
-import org.skyve.metadata.module.Module;
 import org.skyve.metadata.user.User;
 import org.skyve.util.JSON;
 import org.skyve.util.OWASP;
@@ -97,6 +98,11 @@ import jakarta.servlet.http.HttpSession;
  * user's customer's {@link org.skyve.cockpit.InboxProvider}s with the user's own permissions, and a provider that
  * fails is answered as a group that did not load, never as a failed request. A customer's {@code <cockpitRoles>} is
  * the only switch: a customer that lists none has no cockpit, and its users are refused.
+ *
+ * <p>Every link to a record or a list in an answer says where the user can open it: {@code "access"} is
+ * {@code "here"}, in the request's UX/UI, {@code "elsewhere"}, only in some other, or {@code "nowhere"}, in none (see
+ * {@link CockpitLinks}, which reads no record). So does each record link in a message's text, by its document. Only a
+ * request whose answer has such a link asks for the request's UX/UI selection.
  */
 public class CockpitServlet extends HttpServlet {
 	private static final long serialVersionUID = 4373090052396101571L;
@@ -122,6 +128,13 @@ public class CockpitServlet extends HttpServlet {
 	private static final String SETTINGS = "settings";
 	private static final String THREAD = "thread";
 	private static final String ABOUT = "about";
+	private static final String LINK = "link";
+	private static final String ACCESS = "access";
+	private static final String MENTIONS = "mentions";
+	/** A record link in a message's text, as the panel's markdown.js takes one: its module and document. */
+	private static final Pattern RECORD_LINK = Pattern.compile("\\(\\?a=e&m=(\\w+)&d=(\\w+)&i=[\\w-]{1,36}\\)");
+	/** The most documents that the record links in one message's text are checked for. */
+	private static final int MAX_TEXT_LINKS = 20;
 	private static final String DUE = "due";
 	/** The longest {@code POST} body taken, in bytes. */
 	private static final int MAX_BODY_LENGTH = 65536;
@@ -129,8 +142,6 @@ public class CockpitServlet extends HttpServlet {
 	private static final int MAX_YEARS_AHEAD = 10;
 	/** The length of a bizId, a UUID, the longest id a body can carry. */
 	private static final int BIZ_ID_LENGTH = 36;
-	/** What an id in a message call's path or body may be. */
-	private static final Pattern ID = Pattern.compile("[0-9A-Za-z_-]{1," + BIZ_ID_LENGTH + "}");
 	private static final String MODULE = "module";
 	private static final String DOCUMENT = "document";
 	private static final String BIZ_ID = "bizId";
@@ -297,7 +308,13 @@ public class CockpitServlet extends HttpServlet {
 		try {
 			persistence.begin();
 			user = cockpitUser(request, principalName);
-			result = (user == null) ? Answer.error(HttpServletResponse.SC_FORBIDDEN, sessionText(request, REFUSED)) : answer(request, user, post);
+			if (user == null) {
+				result = Answer.error(HttpServletResponse.SC_FORBIDDEN, sessionText(request, REFUSED));
+			}
+			else {
+				result = answer(request, user, post);
+				putAccess(result.body(), request, user);
+			}
 			if (result.status() >= HttpServletResponse.SC_BAD_REQUEST) {
 				// a refused call changes nothing, even a reminder retrieved before the refusal
 				persistence.rollback();
@@ -699,10 +716,10 @@ public class CockpitServlet extends HttpServlet {
 		}
 		Object thread = json.get(THREAD);
 		Object aboutValue = json.get(ABOUT);
-		Object linkValue = json.get("link");
+		Object linkValue = json.get(LINK);
 		RecordReference about = reference(aboutValue);
 		RecordReference link = reference(linkValue);
-		List<String> mentions = ids(json.get("mentions"));
+		List<String> mentions = ids(json.get(MENTIONS));
 		if (((thread != null) && (! isId(thread))) || ((aboutValue != null) && (about == null)) ||
 				((linkValue != null) && (link == null)) || (mentions == null)) {
 			return badRequest();
@@ -864,7 +881,8 @@ public class CockpitServlet extends HttpServlet {
 
 	/**
 	 * Answers {@code GET inbox/items?provider=&offset=&limit=}: one page of a provider's items for the user, each link
-	 * checked against the user's customer's metadata (see {@link #checkedLink(String, InboxItem, Customer)}).
+	 * checked against the user's customer's metadata and the user's access (see
+	 * {@link #inboxLink(String, InboxItem, CockpitLinks)}).
 	 *
 	 * <p>{@code more} is true when the provider had another item and the next page would start no later than
 	 * {@value #MAX_OFFSET}, so the panel never asks for an offset this refuses.
@@ -889,11 +907,11 @@ public class CockpitServlet extends HttpServlet {
 			// the same for another customer's provider, so a name cannot be probed
 			return Answer.error(HttpServletResponse.SC_NOT_FOUND, Util.nullSafeI18n(NO_SUCH_INBOX));
 		}
-		Customer customer = user.getCustomer();
+		CockpitLinks links = links(request, user);
 		List<InboxItem> items = page.items();
 		List<Object> answer = new ArrayList<>(items.size());
 		for (InboxItem item : items) {
-			answer.add(inboxItem(provider, item, customer));
+			answer.add(inboxItem(provider, item, links));
 		}
 		Map<String, Object> result = new LinkedHashMap<>(4);
 		result.put(ITEMS, answer);
@@ -907,139 +925,166 @@ public class CockpitServlet extends HttpServlet {
 	 *
 	 * @param provider	The provider's name.
 	 * @param item	The item, as the cockpit service checked it.
-	 * @param customer	The user's customer.
+	 * @param links	Checks the request's links.
 	 * @return	{@code {"id", "title", "subtitle", "due", "link"}}, where link is the {@code inboxLink} shape or
 	 * 			{@code null}.
 	 */
-	private static @Nonnull Map<String, Object> inboxItem(@Nonnull String provider, @Nonnull InboxItem item, @Nonnull Customer customer) {
+	private static @Nonnull Map<String, Object> inboxItem(@Nonnull String provider, @Nonnull InboxItem item, @Nonnull CockpitLinks links) {
 		Map<String, Object> result = new LinkedHashMap<>(8);
 		result.put("id", item.id());
 		result.put(TITLE, item.title());
 		result.put("subtitle", item.subtitle());
 		result.put(DUE, CockpitResult.iso(item.due()));
-		result.put("link", checkedLink(provider, item, customer));
+		result.put(LINK, inboxLink(provider, item, links));
 		return result;
 	}
 
 	/**
 	 * Builds the {@code inboxLink} shape of an item's link, if it checks out against the user's customer's metadata
-	 * (see {@link #href(Customer, String, String, String, String)}). A link that does not is not sent, and a warning
-	 * names the provider and the item.
+	 * (see {@link CockpitLinks#check(InboxLink)}). A link that does not is not sent, and a warning names the provider
+	 * and the item; so it does, with the link sent, for one that the user can open in no UX/UI. Each is logged each
+	 * time the item is fetched. A document's list also carries the name of the document's default query, the query a
+	 * menu item of the document lists, so that SmartClient can open that query's data source in place.
 	 *
 	 * @param provider	The provider's name.
 	 * @param item	The item.
-	 * @param customer	The user's customer.
-	 * @return	{@code {"module", "document", "query", "bizId", "defaultQuery", "href"}} (see
-	 * 			{@link #inboxLink(InboxLink, Customer)}), or {@code null} when the link is not valid.
+	 * @param links	Checks the request's links.
+	 * @return	{@code {"module", "document", "query", "bizId", "defaultQuery", "href", "access"}}, defaultQuery
+	 * 			{@code null} but for a document's list, and access {@code "here"}, {@code "elsewhere"} or
+	 * 			{@code "nowhere"}; or {@code null} when the link is not valid.
 	 */
-	private static @Nullable Map<String, Object> checkedLink(@Nonnull String provider,
-																@Nonnull InboxItem item,
-																@Nonnull Customer customer) {
-		Map<String, Object> result = inboxLink(item.link(), customer);
-		if (result == null) {
-			// the logger strips control characters from both, so neither can forge a log line
+	private static @Nullable Map<String, Object> inboxLink(@Nonnull String provider, @Nonnull InboxItem item, @Nonnull CockpitLinks links) {
+		InboxLink link = item.link();
+		Checked checked = links.check(link);
+		// the logger strips control characters from both, so neither can forge a log line
+		if (checked == null) {
 			LOGGER.warn("Inbox provider {} gave item {} a link that is not to a record or a list of the user's customer; it is sent without one",
 							provider, item.id());
+			return null;
 		}
+		if (checked.access() == Access.NOWHERE) {
+			LOGGER.warn("Inbox provider {} gave item {} a link that the user can open in no UX/UI; the provider should leave the item out",
+							provider, item.id());
+		}
+		Map<String, Object> result = new LinkedHashMap<>(16);
+		result.put(MODULE, link.module());
+		result.put(DOCUMENT, link.document());
+		result.put("query", link.query());
+		result.put(BIZ_ID, link.bizId());
+		result.put("defaultQuery", checked.defaultQuery());
+		result.put("href", checked.href());
+		result.put(ACCESS, checked.access().toCode());
 		return result;
 	}
 
 	/**
-	 * Builds the {@code inboxLink} shape of a link, if it checks out against the customer's metadata. A document's list
-	 * also carries the name of the document's default query as the link's module resolves it (the query its document
-	 * ref names, or else the one it makes, named for the document), which is the query a menu item of the document
-	 * lists, so that SmartClient can open that query's data source in place.
+	 * Returns a checker of a request's links, for the user and the request's UX/UI.
 	 *
-	 * @param link	The link, which may be {@code null} whatever the item's contract says, as a provider is application
-	 * 				code.
-	 * @param customer	The user's customer.
-	 * @return	{@code {"module", "document", "query", "bizId", "defaultQuery", "href"}}, defaultQuery {@code null} but
-	 * 			for a document's list, or {@code null} when there is no link or it is not valid, which includes the list
-	 * 			of a document that has no default query (a transient one).
+	 * @param request	The request.
+	 * @param user	The signed-in user.
+	 * @return	A new checker.
 	 */
-	private static @Nullable Map<String, Object> inboxLink(@Nullable InboxLink link, @Nonnull Customer customer) {
-		if (link == null) {
-			return null;
-		}
-		String moduleName = link.module();
-		String documentName = link.document();
-		String queryName = link.query();
-		String bizId = link.bizId();
-		String href = href(customer, moduleName, documentName, queryName, bizId);
-		if (href == null) {
-			return null;
-		}
-		String defaultQueryName = null;
-		if ((documentName != null) && (bizId == null)) { // a document's list, the shape href checked
-			try {
-				// throws for a document that has no list, a transient one, as the router does
-				defaultQueryName = customer.getModule(moduleName).getDocumentDefaultQuery(customer, documentName).getName();
-			}
-			catch (@SuppressWarnings("unused") MetaDataException | DomainException e) {
-				return null;
-			}
-		}
-		Map<String, Object> result = new LinkedHashMap<>(8);
-		result.put(MODULE, moduleName);
-		result.put(DOCUMENT, documentName);
-		result.put("query", queryName);
-		result.put(BIZ_ID, bizId);
-		result.put("defaultQuery", defaultQueryName);
-		result.put("href", href);
-		return result;
+	private static @Nonnull CockpitLinks links(@Nonnull HttpServletRequest request, @Nonnull User user) {
+		return new CockpitLinks(user, UserAgent.getSelection(request).getUxUi().getName());
 	}
 
 	/**
-	 * Checks a link's names against the customer's metadata, as the router checks a URL's, and builds its router URL,
-	 * relative to the context root, with each name URL-encoded. A link is exactly one of: a record, with a module, a
-	 * document the module has (its own or one it references) and a bizId that {@link #isId(Object)} takes, opened by
-	 * {@code ?a=e&m=&d=&i=}; a document's list, with a module and a document it has, {@code ?a=l&m=&q=}; or a query's
-	 * list, with a module and one of its metadata queries, {@code ?a=l&m=&q=}.
+	 * Adds to an answer where the user can open the records it links to (see {@link CockpitLinks#records(String, String)}):
+	 * to each record that it links to or is about, a map under {@code link} or {@code about} that has a module, its
+	 * {@code access}, {@code "here"}, {@code "elsewhere"} or {@code "nowhere"} (an inbox item's link has its own
+	 * already); and to each message its {@code links}, the same for each document that a record link in its text names,
+	 * by {@code "<module>.<document>"}, at most {@value #MAX_TEXT_LINKS} of them. The request's UX/UI is asked for only
+	 * when there is such a record.
 	 *
-	 * @param customer	The user's customer.
-	 * @param moduleName	The link's module, which a provider can leave {@code null}.
-	 * @param documentName	The link's document, or {@code null}.
-	 * @param queryName	The link's query, or {@code null}.
-	 * @param bizId	The link's bizId, or {@code null}.
-	 * @return	The URL, or {@code null} when the link is not one of those shapes or names what the customer does not
-	 * 			have.
+	 * @param body	The answer's body, whose record and message maps are changed.
+	 * @param request	The request.
+	 * @param user	The signed-in user.
 	 */
-	private static @Nullable String href(@Nonnull Customer customer,
-											@Nullable String moduleName,
-											@Nullable String documentName,
-											@Nullable String queryName,
-											@Nullable String bizId) {
-		if (moduleName == null) {
-			return null;
+	private static void putAccess(@Nonnull Object body, @Nonnull HttpServletRequest request, @Nonnull User user) {
+		List<Map<String, Object>> records = new ArrayList<>();
+		List<Map<String, Object>> textLinks = new ArrayList<>();
+		collectRecords(body, records, textLinks);
+		if (records.isEmpty() && textLinks.isEmpty()) {
+			return;
 		}
-		try {
-			// each lookup throws for a name the customer does not have
-			Module module = customer.getModule(moduleName);
-			if ((documentName != null) && (queryName == null)) {
-				module.getDocument(customer, documentName);
-				if (bizId == null) {
-					return "?a=l&m=" + encode(moduleName) + "&q=" + encode(documentName);
+		CockpitLinks links = links(request, user);
+		for (Map<String, Object> linked : records) {
+			linked.put(ACCESS, links.records((String) linked.get(MODULE), (String) linked.get(DOCUMENT)).toCode());
+		}
+		for (Map<String, Object> textLink : textLinks) {
+			for (Map.Entry<String, Object> entry : textLink.entrySet()) {
+				String name = entry.getKey();
+				int dot = name.indexOf('.');
+				entry.setValue(links.records(name.substring(0, dot), name.substring(dot + 1)).toCode());
+			}
+		}
+	}
+
+	/**
+	 * Collects the records that an answer links to (see {@link #putAccess}), adding to each message its {@code links},
+	 * with no values yet.
+	 *
+	 * @param value	The answer's body, or a value in it.
+	 * @param records	The list to add the records' maps to.
+	 * @param textLinks	The list to add the messages' {@code links} to, those that are not empty.
+	 */
+	@SuppressWarnings("unchecked") // the answers' maps are Map<String, Object>
+	private static void collectRecords(@Nullable Object value,
+										@Nonnull List<Map<String, Object>> records,
+										@Nonnull List<Map<String, Object>> textLinks) {
+		if (value instanceof List<?> list) {
+			for (Object element : list) {
+				collectRecords(element, records, textLinks);
+			}
+		}
+		else if (value instanceof Map<?, ?> map) {
+			for (Map.Entry<?, ?> entry : map.entrySet()) {
+				Object entryValue = entry.getValue();
+				if (isRecord(entry.getKey(), entryValue)) {
+					records.add((Map<String, Object>) entryValue);
 				}
-				return isId(bizId) ? "?a=e&m=" + encode(moduleName) + "&d=" + encode(documentName) + "&i=" + encode(bizId) : null;
+				else {
+					collectRecords(entryValue, records, textLinks);
+				}
 			}
-			if ((queryName != null) && (documentName == null) && (bizId == null) && (module.getMetaDataQuery(queryName) != null)) {
-				return "?a=l&m=" + encode(moduleName) + "&q=" + encode(queryName);
+			if (map.containsKey(MENTIONS)) { // a message
+				Map<String, Object> links = textLinks((String) map.get(TEXT));
+				((Map<String, Object>) map).put("links", links);
+				if (! links.isEmpty()) {
+					textLinks.add(links);
+				}
 			}
-			return null;
-		}
-		catch (@SuppressWarnings("unused") MetaDataException | DomainException e) {
-			return null;
 		}
 	}
 
 	/**
-	 * Encodes a name for a URL's query string.
+	 * Tells whether an entry of an answer is a record that it links to or is about, with no access yet.
 	 *
-	 * @param name	The name.
-	 * @return	The name, URL-encoded in UTF-8.
+	 * @param key	The entry's key.
+	 * @param value	The entry's value.
+	 * @return	{@code true} for a map under {@code link} or {@code about} with a module and no access.
 	 */
-	private static @Nonnull String encode(@Nonnull String name) {
-		return URLEncoder.encode(name, StandardCharsets.UTF_8);
+	private static boolean isRecord(@Nullable Object key, @Nullable Object value) {
+		return (LINK.equals(key) || ABOUT.equals(key)) &&
+				(value instanceof Map<?, ?> map) && map.containsKey(MODULE) && (! map.containsKey(ACCESS));
+	}
+
+	/**
+	 * Finds the documents that the record links in a message's text name, as the panel reads them (markdown.js).
+	 *
+	 * @param text	The text, or {@code null} for a deleted message.
+	 * @return	A new map, in the text's order, of each {@code "<module>.<document>"} to {@code null}; at most
+	 * 			{@value #MAX_TEXT_LINKS}, as the text is any member's and each distinct name costs a check.
+	 */
+	private static @Nonnull Map<String, Object> textLinks(@Nullable String text) {
+		Map<String, Object> result = new LinkedHashMap<>();
+		if (text != null) {
+			Matcher matcher = RECORD_LINK.matcher(text);
+			while ((result.size() < MAX_TEXT_LINKS) && matcher.find()) {
+				result.put(matcher.group(1) + '.' + matcher.group(2), null);
+			}
+		}
+		return result;
 	}
 
 	/**
@@ -1148,7 +1193,7 @@ public class CockpitServlet extends HttpServlet {
 	 * @return	{@code true} when it can.
 	 */
 	private static boolean isId(@Nullable Object value) {
-		return (value instanceof String string) && ID.matcher(string).matches();
+		return (value instanceof String string) && CockpitLinks.ID.matcher(string).matches();
 	}
 
 	/**
@@ -1432,8 +1477,8 @@ public class CockpitServlet extends HttpServlet {
 	 *
 	 * @param notification	The notification.
 	 * @return	{@code {"id", "kind", "title", "text", "link", "from", "created", "read"}}, where link is a record's
-	 * 			{@code {"module", "document", "bizId"}}, a thread's {@code {"thread"}} or {@code null}, and from is
-	 * 			{@code {"id", "name"}} or {@code null}.
+	 * 			{@code {"module", "document", "bizId"}} (to which {@link #putAccess} adds its access), a thread's
+	 * 			{@code {"thread"}} or {@code null}, and from is {@code {"id", "name"}} or {@code null}.
 	 */
 	private static @Nonnull Map<String, Object> notification(@Nonnull Notification notification) {
 		Map<String, Object> link = null;
@@ -1464,7 +1509,7 @@ public class CockpitServlet extends HttpServlet {
 		result.put("kind", (kind == null) ? null : kind.toCode());
 		result.put(TITLE, notification.getTitle());
 		result.put("text", notification.getText());
-		result.put("link", link);
+		result.put(LINK, link);
 		result.put("from", from);
 		result.put("created", CockpitResult.iso(notification.getCreatedTime()));
 		result.put("read", CockpitResult.iso(notification.getReadTime()));
@@ -1476,7 +1521,8 @@ public class CockpitServlet extends HttpServlet {
 	 *
 	 * @param reminder	The reminder.
 	 * @return	{@code {"id", "due", "text", "about", "fired"}}, where about is
-	 * 			{@code {"module", "document", "bizId", "bizKey"}} or {@code null}.
+	 * 			{@code {"module", "document", "bizId", "bizKey"}} (to which {@link #putAccess} adds its access) or
+	 * 			{@code null}.
 	 */
 	private static @Nonnull Map<String, Object> reminder(@Nonnull Reminder reminder) {
 		Map<String, Object> about = null;

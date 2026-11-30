@@ -19,6 +19,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -47,6 +48,7 @@ import org.skyve.impl.cockpit.InternalCockpit;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.user.UserImpl;
 import org.skyve.impl.persistence.AbstractPersistence;
+import org.skyve.impl.util.UtilImpl;
 import org.skyve.impl.web.UserAgent;
 import org.skyve.metadata.repository.ProvidedRepository;
 import org.skyve.metadata.user.User;
@@ -457,11 +459,11 @@ class CockpitServletH2Test extends AbstractCockpitServletH2Test {
 	}
 
 	/**
-	 * The cockpit is a reviewed exclusion from UX/UI emulation (docs/theme-resolution.md): no call reads the request's
-	 * UX/UI selection or the user agent it would be chosen from.
+	 * A call whose answer links to no record or list, as these do, asks for no UX/UI selection, nor for the user agent it
+	 * would be chosen from (docs/theme-resolution.md): the panel polls some of them.
 	 */
 	@Test
-	void noCallConsultsTheUxUiSelection() throws Exception {
+	void aCallThatAnswersNoLinkDoesNotConsultTheUxUiSelection() throws Exception {
 		Notification notification = commit(notification(alice, Kind.reminder, "Fired", minutesAgo(5), null));
 		Reminder reminder = commit(reminder(alice, "Kept", minutesAgo(-60)));
 		for (Call call : everyCall(notification.getBizId(), reminder.getBizId())) {
@@ -470,6 +472,53 @@ class CockpitServletH2Test extends AbstractCockpitServletH2Test {
 			verify(answer.request, never()).getHeader("User-Agent");
 			verify(answer.request, never()).getAttribute(UserAgent.class.getName() + ".selection");
 		}
+	}
+
+	// ======== where the user can open a record ========
+
+	/**
+	 * The records that notifications and reminders link to say where the user can open them: a basic user's menu has
+	 * tags in the desktop alone, and no configuration.
+	 */
+	@Test
+	void theRecordOfANotificationOrAReminderSaysWhereTheUserCanOpenIt() throws Exception {
+		UtilImpl.ACCESS_CONTROL = true;
+		give(alice, "BasicUser");
+		for (String document : new String[] {"Tag", "Configuration"}) {
+			Notification notification = notification(alice, Kind.reminder, document, minutesAgo(5), null);
+			notification.setLinkModuleName("admin");
+			notification.setLinkDocumentName(document);
+			notification.setLinkBizId("x1");
+			commit(notification);
+			Reminder reminder = reminder(alice, document, minutesAgo(-60));
+			reminder.setAboutModuleName("admin");
+			reminder.setAboutDocumentName(document);
+			reminder.setAboutBizId("x1");
+			commit(reminder);
+		}
+
+		Map<String, String> expected = Map.of("Tag", "elsewhere", "Configuration", "nowhere");
+		assertEquals(expected, access(new Request("GET", "/notifications").as(alice).uxui("external").send(), "link"));
+		assertEquals(expected, access(new Request("GET", "/reminders").as(alice).uxui("external").send(), "about"));
+		expected = Map.of("Tag", "here", "Configuration", "nowhere");
+		assertEquals(expected, access(new Request("GET", "/notifications").as(alice).uxui("desktop").send(), "link"));
+		assertEquals(expected, access(new Request("GET", "/reminders").as(alice).uxui("desktop").send(), "about"));
+	}
+
+	/**
+	 * A saved reminder is answered as the list answers it.
+	 */
+	@Test
+	void aSavedRemindersRecordSaysWhereTheUserCanOpenIt() throws Exception {
+		UtilImpl.ACCESS_CONTROL = true;
+		give(alice, "BasicUser");
+
+		Answer answer = new Request("POST", "/reminders").as(alice).uxui("external")
+				.json("{\"due\":\"" + iso(minutesAgo(-60)) + "\",\"text\":\"t\",\"about\":{\"module\":\"admin\",\"document\":\"Tag\",\"bizId\":\"t1\",\"bizKey\":\"K\"}}")
+				.send();
+
+		assertEquals(200, answer.status, answer.body);
+		assertEquals(Map.of("module", "admin", "document", "Tag", "bizId", "t1", "bizKey", "K", "access", "elsewhere"), json(answer).get("about"));
 	}
 
 	@Test
@@ -568,12 +617,13 @@ class CockpitServletH2Test extends AbstractCockpitServletH2Test {
 
 	@Test
 	void aNestedClassInABodyIsNotLoadedEither() throws Exception {
+		UtilImpl.ACCESS_CONTROL = false;
 		Answer answer = new Request("POST", "/reminders").as(alice)
 				.json("{\"due\":\"" + iso(minutesAgo(-60)) + "\",\"text\":\"Plain\",\"about\":{\"class\":\"java.lang.Thread\"," +
 						"\"module\":\"admin\",\"document\":\"Contact\",\"bizId\":\"c1\",\"bizKey\":\"K\"}}").send();
 
 		assertEquals(200, answer.status, answer.body);
-		assertEquals(Map.of("module", "admin", "document", "Contact", "bizId", "c1", "bizKey", "K"), json(answer).get("about"));
+		assertEquals(Map.of("module", "admin", "document", "Contact", "bizId", "c1", "bizKey", "K", "access", "here"), json(answer).get("about"));
 	}
 
 	@Test
@@ -671,7 +721,7 @@ class CockpitServletH2Test extends AbstractCockpitServletH2Test {
 		assertEquals("mention", first.get("kind"));
 		assertEquals("Mentioned", first.get("title"));
 		assertEquals("in Timesheet 12", first.get("text"));
-		assertEquals(Map.of("module", "time", "document", "Timesheet", "bizId", "ts12"), first.get("link"));
+		assertEquals(Map.of("module", "time", "document", "Timesheet", "bizId", "ts12", "access", "nowhere"), first.get("link"), "the customer has no module time");
 		assertEquals(Map.of("id", bob.getId(), "name", "Bob Contact"), first.get("from"));
 		assertEquals(Instant.ofEpochMilli(created.getTime()).toString(), first.get("created"));
 		assertNull(first.get("read"));
@@ -804,6 +854,7 @@ class CockpitServletH2Test extends AbstractCockpitServletH2Test {
 
 	@Test
 	void remindersAreCreatedListedDueFirstUpdatedAndDeleted() throws Exception {
+		UtilImpl.ACCESS_CONTROL = false;
 		Receiver receiver = receiver(alice);
 		String later = iso(minutesAgo(-120));
 		String sooner = iso(minutesAgo(-60));
@@ -818,7 +869,7 @@ class CockpitServletH2Test extends AbstractCockpitServletH2Test {
 		assertEquals(REMINDER_KEYS, reminder.keySet().toString());
 		assertEquals(later, reminder.get("due"));
 		assertEquals("Chase the invoice", reminder.get("text"));
-		assertEquals(Map.of("module", "admin", "document", "Contact", "bizId", "c1", "bizKey", "INV-2291"), reminder.get("about"));
+		assertEquals(Map.of("module", "admin", "document", "Contact", "bizId", "c1", "bizKey", "INV-2291", "access", "here"), reminder.get("about"));
 		assertNull(reminder.get("fired"));
 		assertEquals(200, plain.status, plain.body);
 		assertNull(json(plain).get("about"));
@@ -955,6 +1006,7 @@ class CockpitServletH2Test extends AbstractCockpitServletH2Test {
 
 	@Test
 	void remindMeAgainMakesANewReminderFromTheNotificationAndMarksItRead() throws Exception {
+		UtilImpl.ACCESS_CONTROL = false;
 		Notification fired = notification(alice, Kind.reminder, "Chase the invoice", minutesAgo(5), null);
 		fired.setText("INV-2291");
 		fired.setLinkModuleName("admin");
@@ -971,7 +1023,7 @@ class CockpitServletH2Test extends AbstractCockpitServletH2Test {
 		assertEquals(REMINDER_KEYS, reminder.keySet().toString());
 		assertEquals(due, reminder.get("due"));
 		assertEquals("Chase the invoice", reminder.get("text"));
-		assertEquals(Map.of("module", "admin", "document", "Contact", "bizId", "c1", "bizKey", "INV-2291"), reminder.get("about"));
+		assertEquals(Map.of("module", "admin", "document", "Contact", "bizId", "c1", "bizKey", "INV-2291", "access", "here"), reminder.get("about"));
 		assertNull(reminder.get("fired"));
 		assertEquals(1, receiver.messages.size());
 		assertEquals(List.of(Long.valueOf(0)), receiver.seenByAnotherTransaction, "the push came after the commit");
@@ -1036,6 +1088,15 @@ class CockpitServletH2Test extends AbstractCockpitServletH2Test {
 	}
 
 	// ======== support ========
+
+	private static Map<String, String> access(Answer answer, String key) throws Exception {
+		Map<String, String> result = new HashMap<>();
+		for (Map<String, Object> item : items(answer)) {
+			Map<?, ?> linked = (Map<?, ?>) item.get(key);
+			result.put((String) linked.get("document"), (String) linked.get("access"));
+		}
+		return result;
+	}
 
 	private static void assertNotFound(Answer answer) {
 		assertEquals(404, answer.status, answer.body);

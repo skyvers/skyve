@@ -60,7 +60,7 @@ describe('threads', () => {
         expect(json.items.map((t) => t.last)).toEqual([...json.items.map((t) => t.last)].sort().reverse());
         expect(json.items.find((t) => t.kind === 'direct').name).toBe('Priya Shah');
         expect(json.items.find((t) => t.name === 'Week ending 15 Nov').about).toEqual({ module: 'time', document: 'Timesheet', bizId: 'ts0',
-            bizKey: 'Week ending 15 Nov', deleted: true });
+            bizKey: 'Week ending 15 Nov', deleted: true, access: 'here' });
         expect(json.items.map((t) => t.name)).toContain('Empty channel');
         standIn.server.threads.push({ id: 'tq', kind: 'direct', title: null, ownerUserId: null, about: null, created: 0, last: 0 });
         standIn.server.members.push({ threadId: 'tq', userId: 'u1', lastRead: null, unread: 0, muted: false, notifyAll: false });
@@ -143,7 +143,7 @@ describe('messages', () => {
     it('pages a thread newest first in the message shape, by (created, id) across equal times, with readUpTo', async () => {
         const long = titled('Long thread');
         const first = (await get(`threads/${long.id}/messages`)).json;
-        expect(Object.keys(first.items[0]).sort()).toEqual(['about', 'author', 'created', 'deleted', 'editableUntil', 'edited', 'id', 'mentions', 'text', 'thread']);
+        expect(Object.keys(first.items[0]).sort()).toEqual(['about', 'author', 'created', 'deleted', 'editableUntil', 'edited', 'id', 'links', 'mentions', 'text', 'thread']);
         expect(first.items).toHaveLength(30);
         expect(first.more).toBe(true);
         expect(first.readUpTo).toBe(new Date(mine(long).lastRead).toISOString().replace('.000Z', 'Z'));
@@ -203,7 +203,7 @@ describe('messages', () => {
         const result = await post('messages', { thread: null, about: { module: 'admin', document: 'Contact', bizId: 'c9' }, text: 'First',
             mentions: [], link: { module: 'time', document: 'Timesheet', bizId: 'ts1' } });
         expect(result.json.thread).toMatchObject({ kind: 'record', name: 'Ada Lovelace', member: true, members: 1 });
-        expect(result.json.message.about).toEqual({ module: 'time', document: 'Timesheet', bizId: 'ts1', bizKey: 'Week ending 22 Nov' });
+        expect(result.json.message.about).toEqual({ module: 'time', document: 'Timesheet', bizId: 'ts1', bizKey: 'Week ending 22 Nov', access: 'here' });
         expect((await post('messages', { about: { module: 'admin', document: 'Contact', bizId: 'c9' }, text: 'Again' })).json.thread.id).toBe(result.json.thread.id);
         const unreadable = await post('messages', { thread: null, about: { module: 'admin', document: 'Contact', bizId: 'secret' }, text: 'Hi' });
         expectError(unreadable, 404, 'That conversation was not found.');

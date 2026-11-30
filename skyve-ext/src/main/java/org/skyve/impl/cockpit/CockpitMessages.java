@@ -84,7 +84,10 @@ import jakarta.annotation.Nullable;
  * user's data group, as the directory holds), and is {@code null} otherwise, so that ids cannot be probed for
  * names.</li>
  * </ul>
- * The calls that change something and have no shape of their own answer {@code {}}.
+ * The calls that change something and have no shape of their own answer {@code {}}. The servlet adds to each
+ * {@code about} its {@code access}, and to each message its {@code links}, {@code {"<module>.<document>": access}} for
+ * the record links in its text: where the user can open those documents' records in the request's UX/UI (see
+ * {@link CockpitLinks}), as these methods know of no request.
  *
  * <p><b>Paging.</b> Lists page newest first by a time and then bizId, both descending, and the next
  * page starts strictly after the last item shown: pass its time and bizId as {@code before} and {@code beforeId}. The

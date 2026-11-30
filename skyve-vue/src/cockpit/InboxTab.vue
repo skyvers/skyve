@@ -3,13 +3,15 @@
  * The Inbox tab: what waits for the user to act on, one group for each provider that has items for them (or that could
  * not count them), in the server's order, fetched afresh each time the tab opens. A group has its heading and count,
  * its items (title, subtitle and due time, overdue ones marked) with "Show more", or says that it could not be loaded
- * with "Try again". An item with a link opens its record or list in the page; one without is plain text. Item text is
+ * with "Try again". An item with a link opens its record or list in the page, saying when it may not be available in the
+ * UX/UI in use; one without, or that the user can open nowhere (which it says), is plain text. Item text is
  * the provider's plain text, shown as text, never as markup.
  */
 import { computed, nextTick, onMounted } from 'vue';
 import { t } from './state.js';
 import { inbox, refreshInbox, retryItems, loadMoreItems, linkOf, openItem, shown, MAX_OFFSET } from './inbox.js';
 import { browserClick } from './activity.js';
+import { accessNote, isNowhere } from './access.js';
 import { dateTime } from './format.js';
 import { keyList, ROW, useNow } from './tabs.js';
 
@@ -50,6 +52,14 @@ function truncated(group) {
 function rowAttributes(item) {
 	const link = linkOf(item);
 	return link ? { href: link.url } : { tabindex: '-1' };
+}
+
+/**
+ * What a row says about its link: that the user has no access to it, or that it may not be available here; null for
+ * one that opens here, or that is no link for another reason.
+ */
+function note(item) {
+	return (linkOf(item) || isNowhere(item.link)) ? accessNote(item.link) : null;
 }
 
 /**
@@ -140,6 +150,7 @@ async function showMore(event, group) {
 								<span class="skyve-cockpit-row-title">{{ item.title }}</span>
 								<span v-if="item.subtitle" class="skyve-cockpit-row-detail">{{ item.subtitle }}</span>
 								<time v-if="item.due" class="skyve-cockpit-row-detail skyve-cockpit-inbox-due" :datetime="item.due">{{ when(item) }}</time>
+								<span v-if="note(item)" class="skyve-cockpit-row-detail">{{ note(item) }}</span>
 							</span>
 						</component>
 					</li>

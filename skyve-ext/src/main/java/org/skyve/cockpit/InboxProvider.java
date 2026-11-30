@@ -25,6 +25,14 @@ import jakarta.annotation.Nonnull;
  * lost. A provider that catches a persistence exception and returns leaves the transaction rollback-only, which the
  * cockpit logs and replaces, losing the same.
  *
+ * <p><b>Whose work it is.</b> The user's roles decide, and never the UX/UI in use. A provider leaves out what the user
+ * can open in no UX/UI ({@link Cockpit#canOpen(User, InboxLink)} answers {@code false}), and does so in both
+ * {@link #count(User)} and {@link #items(User, InboxPage)}, or the badge and the list disagree. What the user can open
+ * in some UX/UI, whichever is in use, is theirs and is not left out: the panel says when it may not be available in the
+ * view they are in. Call {@code canOpen} once for each distinct target (a document or a query), never for each row, and
+ * put its answer in the SQL. It does not check the record: which records are the user's to act on, and the data scope,
+ * are the provider's query's job.
+ *
  * <p><b>Be quick.</b> Use an indexed query and make no remote call. A call that takes more than 2 seconds is logged.
  * The cockpit has no timeout: a slow provider holds a request thread until it returns.
  *
@@ -54,7 +62,8 @@ public interface InboxProvider {
 	@Nonnull String name();
 
 	/**
-	 * Counts how many items wait for this user. This is the group's count and the badge's part.
+	 * Counts how many items wait for this user. This is the group's count and the badge's part, so it counts what
+	 * {@link #items(User, InboxPage)} lists.
 	 *
 	 * <p>Never negative: a negative count is a failure. A count above 1,000,000 is treated as 1,000,000.
 	 *
@@ -71,7 +80,7 @@ public interface InboxProvider {
 	 *
 	 * <p>Each item's {@code id} and {@code title} must not be blank, and its {@code id} is at most 36 characters: an
 	 * item with a blank one or a longer id is dropped and logged. Its text is plain text, and its link is checked
-	 * against the customer's metadata (see {@link InboxItem} and {@link InboxLink}).
+	 * against the customer's metadata and the user's access (see {@link InboxItem} and {@link InboxLink}).
 	 *
 	 * @param user	The signed-in user, in whose persistence and transaction the call runs; not to be kept.
 	 * @param page	Which items to return.

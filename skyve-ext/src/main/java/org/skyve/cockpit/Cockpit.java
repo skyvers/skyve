@@ -141,6 +141,37 @@ public interface Cockpit {
 	void inboxChanged(@Nonnull Collection<String> userIds);
 
 	/**
+	 * Tells an inbox provider whether a user can open a link: it is valid for the user's customer (see
+	 * {@link InboxLink}), and the user can open its target, a document's records or a list, in at least one UX/UI.
+	 *
+	 * <p>An {@link InboxProvider} leaves out what the user can open in no UX/UI, in both its count and its items, as
+	 * such an item is not theirs to act on. What it answers does not depend on the UX/UI in use: an item that only
+	 * another UX/UI opens is still the user's, and the panel says so.
+	 *
+	 * <p>It checks the user's accesses and the permission on the target's document, as the target's page does, and
+	 * never the record: a record link's answer is the same for every record of the document, and which records the user
+	 * may see is for the provider's own query. So call it once for each distinct target (a document, or a query), never
+	 * for each row, and put the answer in the query:
+	 *
+	 * <pre>
+	 * if (EXT.getCockpit().canOpen(user, InboxLink.edit(Leave.MODULE_NAME, Leave.DOCUMENT_NAME, "any"))) {
+	 * 	documents.add(Leave.DOCUMENT_NAME); // for the where clause, in both count() and items()
+	 * }
+	 * </pre>
+	 *
+	 * <p>Threading: any thread whose persistence has the user, as a provider's call has; it needs no request. It writes
+	 * nothing and reads nothing from the database.
+	 *
+	 * <p>Complexity: O(1), but for a list of a document that declares no default query, whose columns are worked out.
+	 * The user's accesses are determined on first use in their session; in dev mode a refusal determines them again.
+	 *
+	 * @param user	The user who would open the link.
+	 * @param link	The link; a record link's bizId need not be a record's, but must be like one.
+	 * @return	{@code true} when the link is valid and the user can open its target in some UX/UI.
+	 */
+	boolean canOpen(@Nonnull User user, @Nonnull InboxLink link);
+
+	/**
 	 * Builds and sends one notification; from {@link Cockpit#notify(User)}. Single use: call {@link #send()} once.
 	 * Not thread-safe.
 	 */

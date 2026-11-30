@@ -14,6 +14,7 @@ import { messages, loadThread, loadOlder, editMessage, deleteMessage, changeSett
 import { openRecord, browserClick } from './activity.js';
 import { PANEL_ID, useMenu } from './visibility.js';
 import { recordUrl } from './server.js';
+import { accessNote, isNowhere } from './access.js';
 import { dateTime, day, time } from './format.js';
 import MessageText from './MessageText.js';
 import Composer from './Composer.vue';
@@ -378,8 +379,10 @@ const owner = computed(() => (thread.value?.kind === 'channel') && thread.value.
 						</template>
 						<p v-else-if="row.message.deleted" class="skyve-cockpit-deleted">{{ t('cockpit.messages.deleted') }}</p>
 						<template v-else>
-							<MessageText :text="row.message.text ?? ''" />
-							<a v-if="row.message.about" class="skyve-cockpit-record skyve-cockpit-about" :href="recordUrl(row.message.about)" @click="openAbout($event, row.message.about)">{{ row.message.about.bizKey || t('cockpit.record') }}</a>
+							<MessageText :text="row.message.text ?? ''" :links="row.message.links" />
+							<span v-if="isNowhere(row.message.about)" class="skyve-cockpit-about">{{ row.message.about.bizKey || t('cockpit.record') }}</span>
+							<a v-else-if="row.message.about" class="skyve-cockpit-record skyve-cockpit-about" :href="recordUrl(row.message.about)" @click="openAbout($event, row.message.about)">{{ row.message.about.bizKey || t('cockpit.record') }}</a>
+							<span v-if="accessNote(row.message.about)" class="skyve-cockpit-row-detail">{{ accessNote(row.message.about) }}</span>
 							<span v-if="row.message.edited" class="skyve-cockpit-row-detail">{{ t('cockpit.messages.edited') }}</span>
 						</template>
 						<div v-if="(editable(row.message) || deletable(row.message)) && (editing?.id !== row.message.id)" class="skyve-cockpit-message-actions">

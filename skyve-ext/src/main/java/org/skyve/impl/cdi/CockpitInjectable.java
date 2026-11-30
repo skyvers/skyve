@@ -5,6 +5,7 @@ import java.util.Collection;
 
 import org.skyve.EXT;
 import org.skyve.cockpit.Cockpit;
+import org.skyve.cockpit.InboxLink;
 import org.skyve.cockpit.InboxProvider;
 import org.skyve.metadata.customer.Customer;
 import org.skyve.metadata.user.User;
@@ -68,5 +69,13 @@ public class CockpitInjectable implements Cockpit, Serializable {
 	@Override
 	public void inboxChanged(@Nonnull Collection<String> userIds) {
 		EXT.getCockpit().inboxChanged(userIds);
+	}
+
+	/**
+	 * {@inheritDoc}
+	 */
+	@Override
+	public boolean canOpen(@Nonnull User user, @Nonnull InboxLink link) {
+		return EXT.getCockpit().canOpen(user, link);
 	}
 }

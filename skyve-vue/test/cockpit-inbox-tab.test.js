@@ -227,6 +227,26 @@ describe('the rows', () => {
         expect(element().innerHTML).not.toContain('javascript:');
     });
 
+    it('stay links, with a note, where only another UX/UI opens them, and are text, with why, where none does', async () => {
+        providers.get('Orders').items = [
+            item('o1', 1, { link: { ...LINKS.record('o1'), access: 'here' } }),
+            item('o2', 2, { link: { ...LINKS.query, access: 'elsewhere' } }),
+            item('o3', 3, { link: { ...LINKS.record('o3'), access: 'nowhere' } }),
+            // not a link for another reason, so it says nothing of where it opens
+            item('o4', 4, { link: { ...LINKS.record('o4'), bizId: 'other', access: 'elsewhere' } })
+        ];
+        await openInbox();
+        await vi.waitFor(() => expect(rows('Orders')).toHaveLength(4));
+        const [here, elsewhere, nowhere, bad] = [0, 1, 2, 3].map((i) => row('Orders', i));
+        expect([here.tagName, here.textContent.includes('May not'), here.textContent.includes('access')]).toEqual(['A', false, false]);
+        expect([elsewhere.tagName, elsewhere.getAttribute('href')]).toEqual(['A', '/skyve/?a=l&m=admin&q=qTags']);
+        // in the row's own element, so a screen reader reads it with the row
+        expect(elsewhere.querySelector('.skyve-cockpit-row-text').lastElementChild.textContent).toBe('May not be available in this view');
+        expect([nowhere.tagName, nowhere.hasAttribute('href'), nowhere.getAttribute('tabindex')]).toEqual(['SPAN', false, '-1']);
+        expect(nowhere.querySelector('.skyve-cockpit-row-text').lastElementChild.textContent).toBe('You don\'t have access to this');
+        expect([bad.tagName, bad.textContent.includes('May not')]).toEqual(['SPAN', false]);
+    });
+
     it('show item text as it is typed, never as markup', async () => {
         await openInbox();
         expect(rows('Timesheets')[0].querySelector('.skyve-cockpit-row-title').textContent).toBe(MARKUP);

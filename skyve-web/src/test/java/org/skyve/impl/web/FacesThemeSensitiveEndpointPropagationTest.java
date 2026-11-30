@@ -98,19 +98,16 @@ class FacesThemeSensitiveEndpointPropagationTest {
 	}
 
 	/**
-	 * The cockpit servlet is a reviewed exclusion: it reads and writes only the signed-in user's own notifications and
-	 * reminders, so nothing it answers depends on the UX/UI, and it must not start to without joining the list above.
-	 * {@code CockpitServletH2Test.noCallConsultsTheUxUiSelection} checks the same by running every call.
+	 * The cockpit servlet says where the user can open each link it answers, by the request's UX/UI and the one check that
+	 * {@code Cockpit.canOpen} uses too ({@code CockpitLinks}, in skyve-ext, which asks {@code user.canAccess}).
 	 */
 	@Test
-	void theCockpitServletNeverConsultsTheUxUiSelection() throws Exception {
+	void theCockpitServletResolvesRequestUxUiForItsLinks() throws Exception {
 		String source = Files.readString(Path.of("src/main/java/org/skyve/impl/web/service/CockpitServlet.java"));
+		String links = Files.readString(Path.of("../skyve-ext/src/main/java/org/skyve/impl/cockpit/CockpitLinks.java"));
 
-		assertTrue(source.contains("public class CockpitServlet extends HttpServlet"), source);
-		// any way to the selection or the user agent it is chosen from; CockpitServletH2Test runs every call to check it
-		for (String selection : new String[] {"UserAgent", "UxUi", "getSelection", "User-Agent"}) {
-			assertFalse(source.contains(selection), selection);
-		}
+		assertTrue(source.contains("new CockpitLinks(user, UserAgent.getSelection(request).getUxUi().getName())"), source);
+		assertTrue(links.contains("user.canAccess(access, uxui)"), links);
 	}
 
 	@Test

@@ -228,7 +228,7 @@ describe('an open thread', () => {
         expect(log.textContent).toContain('<script>alert("not run")</script> and a bare <b>tag</b> show as typed.');
         expect(log.textContent).toContain('[click me](javascript:alert(1))');
         expect([...log.querySelectorAll('a')].map((a) => a.getAttribute('href'))).toEqual(['https://skyve.org', 'https://example.com/a?b=c',
-            '/?a=e&m=time&d=Timesheet&i=ts1']);
+            '/?a=e&m=time&d=Timesheet&i=ts1', '/?a=e&m=admin&d=Tag&i=t1', '/?a=e&m=admin&d=Tag&i=t1']);
         expect(log.querySelector('strong em')?.textContent).toBe('italic');
         expect(log.querySelector('.skyve-cockpit-new-line').nextElementSibling.textContent).toContain('Friday works for me');
         expect(log.querySelector('.skyve-cockpit-deleted').textContent).toBe('Message deleted');
@@ -354,6 +354,51 @@ describe('grouping and day separators', () => {
         // a grouped message shows no author line of its own
         expect($$('.skyve-cockpit-message')[1].querySelector('.skyve-cockpit-message-header')).toBeNull();
         expect($$('.skyve-cockpit-message')[2].querySelector('.skyve-cockpit-author').textContent).toBe('Lee Wong');
+    });
+});
+
+describe('a link in a message', () => {
+    /** The message whose text holds this. */
+    const article = (text) => $$('.skyve-cockpit-message').find((a) => a.textContent.includes(text));
+
+    beforeEach(async () => {
+        await start();
+        await messagesTab();
+        await open('Release planning');
+    });
+
+    it('in its text stays a link, with a note after it, when only another UX/UI opens it, and is text, with why, when none does', () => {
+        const shown = article('Records:');
+        expect(shown.querySelector('.skyve-cockpit-message-text').textContent)
+            .toBe('Records: the release tag (May not be available in this view) and the payroll (You don\'t have access to this).');
+        expect([...shown.querySelectorAll('a')].map((a) => [a.textContent, a.getAttribute('href')])).toEqual([['the release tag', '/?a=e&m=admin&d=Tag&i=t1']]);
+        // one that opens here has no note
+        expect(article('Links:').textContent).not.toContain('May not');
+        expect([...article('Links:').querySelectorAll('a')].map((a) => a.textContent)).toContain('the timesheet');
+    });
+
+    it('to its record shows the same way, after the text', () => {
+        const elsewhere = article('Shall we ship');
+        expect([...elsewhere.querySelectorAll('a')].map((a) => [a.textContent, a.getAttribute('href')])).toEqual([['Release 12', '/?a=e&m=admin&d=Tag&i=t1']]);
+        expect(elsewhere.querySelector('.skyve-cockpit-about + .skyve-cockpit-row-detail').textContent).toBe('May not be available in this view');
+        const nowhere = article('I will look');
+        expect(nowhere.querySelector('a')).toBeNull();
+        expect(nowhere.querySelector('span.skyve-cockpit-about').textContent).toBe('November payroll');
+        expect(nowhere.querySelector('.skyve-cockpit-about + .skyve-cockpit-row-detail').textContent).toBe('You don\'t have access to this');
+    });
+
+    it('that only another UX/UI opens is still opened, as the page decides', () => {
+        const seen = [];
+        const take = (event) => {
+            seen.push(event.detail);
+            event.preventDefault();
+        };
+        window.addEventListener('skyve-cockpit-open-record', take);
+        article('Records:').querySelector('a').click();
+        article('Shall we ship').querySelector('a').click();
+        article('I will look').querySelector('span.skyve-cockpit-about').click();
+        window.removeEventListener('skyve-cockpit-open-record', take);
+        expect(seen).toEqual([{ module: 'admin', document: 'Tag', bizId: 't1' }, { module: 'admin', document: 'Tag', bizId: 't1' }]);
     });
 });
 
@@ -532,7 +577,7 @@ describe('the composer', () => {
         key(composer(), 'Enter');
         await vi.waitFor(() => expect(standIn.server.requests.find((r) => r.path === 'messages')).toBeDefined());
         expect(standIn.server.requests.find((r) => r.path === 'messages').body.link).toEqual({ module: 'time', document: 'Timesheet', bizId: 'ts1' });
-        await vi.waitFor(() => expect($$('.skyve-cockpit-about').map((a) => a.textContent)).toEqual(['Week ending 22 Nov']));
+        await vi.waitFor(() => expect($$('.skyve-cockpit-about').map((a) => a.textContent)).toContain('Week ending 22 Nov'));
 
         // as the hosts send a new record: its bizId, and persisted false
         window.SKYVE.cockpit.context({ module: 'admin', document: 'Contact', bizId: 'new1', bizKey: null, webId: 'w3', persisted: false });

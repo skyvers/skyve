@@ -3161,7 +3161,8 @@ gives them some. Three Kitchen Sink actions change the signed-in user's items
 and push `inbox` to them: Fill My Inbox (25 tasks: tasks 1 to 4 overdue, task 2's
 title holding an image tag with an `onerror` handler and `**bold**`, task 3
 linking to the contacts list, task 4 to the tags query's list, task 5 to a module
-that does not exist, the others to the user's contact), Clear My Inbox (empties
+that does not exist, task 6 to a notification, which no role opens, the others to
+the user's contact), Clear My Inbox (empties
 it and mends it) and Break My Inbox (the provider then throws for the user). As
 for Notify Me, the view's required Text is typed before an action.
 
@@ -3170,7 +3171,8 @@ Inbox tab and checks it says nothing is waiting; runs Fill My Inbox and waits fo
 the push to fill the tab (its count of 25, the group and its first 20 rows) on
 the same page; presses Show more and checks the last 5 rows and the focus; checks
 task 2's markup shows as text and runs nothing, tasks 1 to 4 are marked overdue,
-and task 5 has no link; opens the contact and the contacts list from their rows,
+task 5 has no link, and task 6 has none and says the user has no access to it;
+opens the contact and the contacts list from their rows,
 in PrimeFaces by a page load with the panel still open; in SmartClient opens the
 contact, the tags query's list and the contacts list in the desktop with no page
 load, the contacts list with the data source of the admin menu's Contacts item
@@ -3182,6 +3184,14 @@ the browser to report the new answer of `GET cockpit/inbox`), and clears the
 inbox again. The scripts assert the Inbox tab's own count and its group's, never
 the whole badge, which unread notifications and messages left by other suites
 also count.
+
+The suite runs with access control on or off. With it on, only the desktop opens
+the tags list (its menu item says so), so in PrimeFaces task 4 says it may not be
+available in this view; with it off it says nothing. The PrimeFaces script cannot
+know the server's setting, so it takes task 4's access from the server's answer
+(`here` or `elsewhere`) and checks the row against it; that the answer is right
+for each setting is the unit tests' check (`CockpitInboxServletH2Test`). In
+SmartClient task 4 opens in the desktop either way.
 
 `99-clear.xml` runs last, after failures too, and runs Clear My Inbox as admin,
 so a failed run leaves no items in the badge that the cockpit and Messages

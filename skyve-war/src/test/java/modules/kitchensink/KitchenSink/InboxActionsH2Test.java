@@ -1,6 +1,7 @@
 package modules.kitchensink.KitchenSink;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -14,13 +15,18 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.skyve.CORE;
+import org.skyve.EXT;
 import org.skyve.cockpit.InboxItem;
 import org.skyve.cockpit.InboxLink;
 import org.skyve.cockpit.InboxPage;
 import org.skyve.domain.messages.ValidationException;
 import org.skyve.impl.cockpit.CockpitStaticSingleton;
+import org.skyve.impl.metadata.user.RoleImpl;
 import org.skyve.impl.metadata.user.UserImpl;
 import org.skyve.impl.persistence.AbstractPersistence;
+import org.skyve.impl.util.UtilImpl;
+import org.skyve.metadata.module.Module;
+import org.skyve.metadata.user.Role;
 import org.skyve.metadata.user.User;
 import org.skyve.util.PushMessage;
 
@@ -113,8 +119,33 @@ class InboxActionsH2Test extends AbstractH2Test {
 		assertEquals(InboxLink.list("admin", "Contact"), items.get(2).link(), "task 3: the contacts list");
 		assertEquals(InboxLink.query("admin", "qTags"), items.get(3).link(), "task 4: the tags query's list");
 		assertEquals(InboxLink.edit("noSuchModule", "Contact", alicesContactId), items.get(4).link(), "task 5: a module that does not exist");
-		for (InboxItem item : items.subList(5, 25)) {
+		assertEquals(InboxLink.edit("admin", "Notification", "no-notification"), items.get(5).link(), "task 6: a document no role has permission on");
+		for (InboxItem item : items.subList(6, 25)) {
 			assertEquals(contact, item.link(), item.id() + ": the user's contact");
+		}
+	}
+
+	/**
+	 * Task 6 is the one that every user is shown as having no access to, whether or not access control is on.
+	 */
+	@Test
+	void noRoleOpensTask6sRecord() {
+		new FillInbox().execute(KitchenSink.newInstance(), null);
+		InboxLink link = KitchenSinkInbox.INSTANCE.items(alice, EVERY_ITEM).get(5).link();
+		UserImpl everyone = user(null);
+		for (Module module : CORE.getCustomer().getModules()) {
+			for (Role role : module.getRoles()) {
+				everyone.addRole((RoleImpl) role);
+			}
+		}
+		boolean accessControl = UtilImpl.ACCESS_CONTROL;
+		UtilImpl.ACCESS_CONTROL = false;
+		try {
+			assertTrue(EXT.getCockpit().canOpen(everyone, InboxLink.query("admin", "qTags")));
+			assertFalse(EXT.getCockpit().canOpen(everyone, link));
+		}
+		finally {
+			UtilImpl.ACCESS_CONTROL = accessControl;
 		}
 	}
 
