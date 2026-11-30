@@ -7,6 +7,7 @@ import java.security.Principal;
 
 import org.skyve.EXT;
 import org.skyve.content.MimeType;
+import org.skyve.domain.messages.AccessException;
 import org.skyve.domain.messages.DomainException;
 import org.skyve.domain.messages.MessageException;
 import org.skyve.domain.messages.SessionEndedException;
@@ -226,6 +227,11 @@ public class SmartClientGeneratorServlet extends HttpServlet {
 				if (t instanceof MessageException messageException) {
 					pw.append(OWASP.escapeJsString(SmartClientEditServlet.errorMarkup("Could not generate view.",
 																						messageException.getMessages())));
+					pw.append("');");
+				}
+				else if (t instanceof AccessException) {
+					LOGGER.warn("SmartClient view generation refused for {}.{}", OWASP.sanitiseLog(moduleName), OWASP.sanitiseLog(documentName));
+					pw.append(OWASP.escapeJsString(WebErrorUtil.accessRefusedMessage()));
 					pw.append("');");
 				}
 				else {

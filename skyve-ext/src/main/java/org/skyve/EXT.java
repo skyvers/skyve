@@ -912,11 +912,15 @@ public class EXT {
 	
 	/**
 	 * Does the given user in given router UX/UI have access to the given UserAccess.
+	 * A refusal is written to the security log. It is not emailed when the user has the access in another UX/UI,
+	 * as the user is then in the wrong place, rather than without the privilege.
 	 * 
 	 * @param user The user to test
 	 * @param access The user access to test
 	 * @param uxui The UX/UI name to test for
+	 * @throws AccessException if the user does not have the access in the UX/UI
 	 */
+	@SuppressWarnings("java:S110") // the anonymous exception's inheritance depth is AccessException's, which is intentional
 	public static void checkAccess(@Nonnull User user, @Nonnull UserAccess access, @Nonnull String uxui) {
 		if (! user.canAccess(access, uxui)) {
 			final String userName = user.getName();
@@ -980,6 +984,16 @@ public class EXT {
 			final String log = warning.toString();
 			LOGGER.warn(log);
 			LOGGER.info("If this user already has a document or action privilege, check if they were navigated to this page/resource programatically or by means other than the menu or views and need to be granted access via an <accesses> stanza in the module or view XML.");
+			if (user.canAccess(access)) { // in another UX/UI
+				throw new AccessException(resource, userName) {
+					private static final long serialVersionUID = 4190263846520113870L;
+
+					@Override
+					protected boolean isEmailed() {
+						return false; // called by the constructor, so this cannot depend on a field
+					}
+				};
+			}
 			throw new AccessException(resource, userName);
 		}
 	}

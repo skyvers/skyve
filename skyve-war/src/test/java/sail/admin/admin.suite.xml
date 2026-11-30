@@ -52,6 +52,7 @@
 	<member file="pf/08-tags-communications.xml"/>
 	<member file="pf/09-operations.xml"/>
 	<member file="pf/10-phone-smoke.xml"/>
+	<member file="pf/12-refused-link.xml"/>
 	<member file="sc/01-session.xml"/>
 	<member file="sc/02-contacts-communications.xml"/>
 	<member file="sc/03-security-admin.xml"/>

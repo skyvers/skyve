@@ -10,6 +10,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.security.Principal;
+import java.util.List;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
@@ -20,8 +21,11 @@ import org.skyve.metadata.MetaDataException;
 import org.skyve.metadata.router.UxUi;
 import org.skyve.metadata.user.User;
 import org.skyve.impl.util.UtilImpl;
+import org.skyve.impl.web.AbstractWebContext;
 import org.skyve.web.UserAgentType;
 import org.skyve.web.WebContext;
+
+import modules.admin.domain.AdminRole;
 
 /**
  * Tests for DefaultUxUiSelector.select() and emulate().
@@ -236,5 +240,59 @@ class DefaultUxUiSelectorTest {
 	@Test
 	void resolveRejectsUnknownName() {
 		assertThrows(MetaDataException.class, () -> selector.resolve("unknownUxUi"));
+	}
+
+	// ===== switchable() =====
+
+	@Test
+	void switchableIsDesktopAndExternalForASignedInUser() {
+		assertEquals(List.of("desktop", "external"), selector.switchable(UserAgentType.desktop, signedInRequest(null)));
+		assertEquals(List.of("desktop", "external"), selector.switchable(UserAgentType.phone, signedInRequest(mock(HttpSession.class))));
+	}
+
+	@Test
+	void switchableIsNoneWithoutAPrincipal() {
+		assertEquals(List.of(), selector.switchable(UserAgentType.desktop, mock(HttpServletRequest.class)));
+	}
+
+	@Test
+	void switchableIsNoneWhileTheStartupPageIsShown() {
+		boolean originalShowSetup = UtilImpl.SHOW_SETUP;
+		UtilImpl.SHOW_SETUP = true;
+		try {
+			User user = mock(User.class);
+			doReturn(Boolean.TRUE).when(user).isInRole(AdminRole.SECURITY_ADMINISTRATOR);
+			HttpSession session = mock(HttpSession.class);
+			when(session.getAttribute(WebContext.USER_SESSION_ATTRIBUTE_NAME)).thenReturn(user);
+			HttpServletRequest request = signedInRequest(session);
+			assertEquals(List.of(), selector.switchable(UserAgentType.desktop, request));
+
+			when(session.getAttribute(DefaultUxUiSelector.DISMISS_STARTUP)).thenReturn(Boolean.TRUE);
+			assertEquals(List.of("desktop", "external"), selector.switchable(UserAgentType.desktop, request), "dismissed");
+		}
+		finally {
+			UtilImpl.SHOW_SETUP = originalShowSetup;
+		}
+	}
+
+	/**
+	 * Every UX/UI that is switchable is one that the session's preference selects.
+	 */
+	@Test
+	void everySwitchableUxUiIsSelectedByItsPreference() {
+		HttpSession session = mock(HttpSession.class);
+		HttpServletRequest request = signedInRequest(session);
+		for (String uxui : selector.switchable(UserAgentType.desktop, request)) {
+			when(session.getAttribute(AbstractWebContext.UXUI_SESSION_ATTRIBUTE_NAME)).thenReturn(uxui);
+			assertEquals(uxui, selector.select(UserAgentType.desktop, request).getName());
+		}
+	}
+
+	private static HttpServletRequest signedInRequest(HttpSession session) {
+		HttpServletRequest result = mock(HttpServletRequest.class);
+		Principal principal = mock(Principal.class);
+		when(result.getUserPrincipal()).thenReturn(principal);
+		when(result.getSession(false)).thenReturn(session);
+		return result;
 	}
 }

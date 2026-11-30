@@ -15,7 +15,8 @@ import jakarta.annotation.Nullable;
  * than a data-entity privilege violation.
  *
  * <p>Side effects: if {@link org.skyve.impl.util.UtilImpl#ACCESS_EXCEPTION_NOTIFICATIONS}
- * is enabled, constructing this exception sends an email notification.
+ * is enabled, constructing this exception sends an email notification, except when
+ * {@link org.skyve.EXT#checkAccess} refuses a user who has the access in another UX/UI.
  *
  * @see SecurityException
  * @see org.skyve.util.SecurityUtil

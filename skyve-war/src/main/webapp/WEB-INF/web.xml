@@ -136,6 +136,11 @@
         	<param-name>error</param-name>
         	<param-value>/pages/error.jsp</param-value>
         </init-param>
+        <!-- The page for a request refused by an AccessException; without it, the error page is used -->
+        <init-param>
+        	<param-name>refused</param-name>
+        	<param-value>/pages/refused.jsp</param-value>
+        </init-param>
         <init-param>
         	<param-name>expired</param-name>
         	<param-value>/pages/expired.jsp</param-value>
@@ -701,6 +706,10 @@
 	<error-page>
 		<exception-type>org.skyve.domain.messages.ConversationEndedException</exception-type>
 		<location>/pages/expired.jsp</location>
+	</error-page>
+	<error-page>
+		<exception-type>org.skyve.domain.messages.AccessException</exception-type>
+		<location>/pages/refused.jsp</location>
 	</error-page>
 	<error-page>
 		<exception-type>java.lang.Throwable</exception-type>

@@ -1,5 +1,7 @@
 package router;
 
+import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 
 import org.skyve.impl.util.UtilImpl;
@@ -14,6 +16,7 @@ import org.skyve.web.WebContext;
 import org.slf4j.Logger;
 
 import jakarta.annotation.Nonnull;
+import jakarta.annotation.Nullable;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
 import modules.admin.domain.AdminRole;
@@ -37,6 +40,11 @@ public class DefaultUxUiSelector implements UxUiSelector {
 			UxUis.DESKTOP.getName(), UxUis.DESKTOP,
 			UxUis.EXTERNAL.getName(), UxUis.EXTERNAL,
 			UxUis.STARTUP.getName(), UxUis.STARTUP);
+
+	/**
+	 * The UX/UIs a user can prefer, as the templates' "Switch mode" does.
+	 */
+	private static final List<String> SWITCHABLE = List.of(UxUis.DESKTOP.getName(), UxUis.EXTERNAL.getName());
 
 	/**
 	 * Resolves a router-owned UX/UI name to the configured reference object.
@@ -70,16 +78,9 @@ public class DefaultUxUiSelector implements UxUiSelector {
 
 		HttpSession session = request.getSession(false);
 
-		// check if this is the first login
-		User user = (session == null) ? null : (User) session.getAttribute(WebContext.USER_SESSION_ATTRIBUTE_NAME);
-		if (user != null && user.isInRole(AdminRole.SECURITY_ADMINISTRATOR) && UtilImpl.SHOW_SETUP) {
-			// check the user has not already dismissed the startup page this session
-			@SuppressWarnings("null") // session cannot be null here as user is not null
-			Object dismissed = session.getAttribute(DISMISS_STARTUP);
-			if (! Boolean.TRUE.equals(dismissed)) {
-				LOGGER.info("ROUTING TO STARTUP");
-				return UxUis.STARTUP;
-			}
+		if (isStartup(session)) {
+			LOGGER.info("ROUTING TO STARTUP");
+			return UxUis.STARTUP;
 		}
 
 		String uxuiName = (session != null) ? (String) session.getAttribute(AbstractWebContext.UXUI_SESSION_ATTRIBUTE_NAME) : null;
@@ -101,6 +102,40 @@ public class DefaultUxUiSelector implements UxUiSelector {
 			default:
 				return UxUis.EXTERNAL;
 		}
+	}
+
+	/**
+	 * Indicates whether the session's user is to be shown the startup page, whatever UX/UI they prefer.
+	 *
+	 * @param session the current session, or {@code null} if there is none
+	 * @return {@code true} for a security administrator who has not dismissed the startup page this session
+	 */
+	private static boolean isStartup(@Nullable HttpSession session) {
+		// check if this is the first login
+		User user = (session == null) ? null : (User) session.getAttribute(WebContext.USER_SESSION_ATTRIBUTE_NAME);
+		if (user != null && user.isInRole(AdminRole.SECURITY_ADMINISTRATOR) && UtilImpl.SHOW_SETUP) {
+			// check the user has not already dismissed the startup page this session
+			@SuppressWarnings("null") // session cannot be null here as user is not null
+			Object dismissed = session.getAttribute(DISMISS_STARTUP);
+			return ! Boolean.TRUE.equals(dismissed);
+		}
+		return false;
+	}
+
+	/**
+	 * Returns the UX/UIs that {@link #select} honours a preference for, which are none for a public page and while the
+	 * startup page is shown.
+	 *
+	 * @param userAgentType the detected user-agent category
+	 * @param request the current servlet request
+	 * @return the desktop and external UX/UI names, or none
+	 */
+	@Override
+	public @Nonnull List<String> switchable(@Nonnull UserAgentType userAgentType, @Nonnull HttpServletRequest request) {
+		if ((request.getUserPrincipal() == null) || isStartup(request.getSession(false))) {
+			return Collections.emptyList();
+		}
+		return SWITCHABLE;
 	}
 
 	/**

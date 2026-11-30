@@ -56,7 +56,8 @@ public class SecurityUtil {
 
 	/**
 	 * Creates a security log entry and optionally sends an email notification for the specified exception.
-	 * The event type is derived from the exception class name, and the message is taken from the exception.
+	 * The event type is derived from the exception class name (the class it extends when it is anonymous), and the message
+	 * is taken from the exception.
 	 *
 	 * @param exception The exception that triggered the security event
 	 * @param email Whether to attempt sending an email notification
@@ -64,8 +65,11 @@ public class SecurityUtil {
 	 */
 	public static void log(@Nonnull Exception exception, boolean email) {
 		// Get human-readable exception name
-		String eventType = exception.getClass()
-				.getSimpleName()
+		Class<?> exceptionClass = exception.getClass();
+		if (exceptionClass.isAnonymousClass()) {
+			exceptionClass = exceptionClass.getSuperclass();
+		}
+		String eventType = exceptionClass.getSimpleName()
 				.replaceAll("([a-z])([A-Z]+)", "$1 $2");
 
 		String eventMessage = exception.getMessage();

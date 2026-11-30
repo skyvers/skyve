@@ -15,7 +15,9 @@ import static org.mockito.Mockito.verifyNoMoreInteractions;
 
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.skyve.domain.messages.AccessException;
 import org.skyve.domain.messages.Message;
+import org.skyve.domain.messages.SecurityException;
 import org.skyve.domain.messages.ValidationException;
 import org.slf4j.Logger;
 
@@ -44,6 +46,35 @@ class WebErrorUtilTest {
 		assertNull(reference);
 		verify(logger).warn("SmartClient edit request failed", error);
 		verifyNoMoreInteractions(logger);
+	}
+
+	@Test
+	void logFailureAndGetReferenceLogsAnAccessExceptionAsAWarningWithoutAReference() {
+		Logger logger = mock(Logger.class);
+		AccessException error = mock(AccessException.class);
+
+		String reference = WebErrorUtil.logFailureAndGetReference(logger, "SmartClient list request failed", error);
+
+		assertNull(reference);
+		verify(logger).warn("SmartClient list request failed", error);
+		verifyNoMoreInteractions(logger);
+	}
+
+	@Test
+	void logFailureAndGetReferenceLogsAnyOtherSecurityExceptionAsAnErrorWithAReference() {
+		Logger logger = mock(Logger.class);
+		SecurityException error = mock(SecurityException.class);
+
+		String reference = WebErrorUtil.logFailureAndGetReference(logger, "SmartClient list request failed", error);
+
+		assertNotNull(reference);
+		verify(logger).error("{} Reference: {}", "SmartClient list request failed", reference, error);
+		verifyNoMoreInteractions(logger);
+	}
+
+	@Test
+	void accessRefusedMessageIsInEnglishWithoutABundleThatHasIt() {
+		assertEquals("You don't have access to this, or it isn't available in this view.", WebErrorUtil.accessRefusedMessage());
 	}
 
 	@Test

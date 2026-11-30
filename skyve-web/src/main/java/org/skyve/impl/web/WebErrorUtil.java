@@ -3,8 +3,10 @@ package org.skyve.impl.web;
 import java.util.UUID;
 
 import org.apache.commons.text.StringEscapeUtils;
+import org.skyve.domain.messages.AccessException;
 import org.skyve.domain.messages.MessageException;
 import org.skyve.util.OWASP;
+import org.skyve.util.Util;
 import org.slf4j.Logger;
 
 import jakarta.annotation.Nonnull;
@@ -21,6 +23,14 @@ import jakarta.annotation.Nullable;
 public final class WebErrorUtil {
 	public static final String GENERIC_ERROR_MESSAGE = "An error occurred while processing your request.";
 	public static final String ERROR_REFERENCE_PARAMETER = "errorReference";
+	/**
+	 * The key of the message for a refused access, which the refusal page also shows.
+	 */
+	private static final String ACCESS_REFUSED_KEY = "page.refused.explanation";
+	/**
+	 * The message for a refused access when the application's bundles do not have its key.
+	 */
+	private static final String ACCESS_REFUSED_MESSAGE = "You don't have access to this, or it isn't available in this view.";
 
 	private WebErrorUtil() {
 		// Prevent instantiation.
@@ -48,6 +58,18 @@ public final class WebErrorUtil {
 				.append(" Reference: ")
 				.append(reference)
 				.toString();
+	}
+
+	/**
+	 * Returns the message that tells the current user that access was refused, in their language. It names nothing,
+	 * so it tells nothing about what exists or who may open it. It is in English when the application's bundles do
+	 * not have it.
+	 *
+	 * @return The message, not escaped.
+	 */
+	public static @Nonnull String accessRefusedMessage() {
+		String result = Util.nullSafeI18n(ACCESS_REFUSED_KEY);
+		return ACCESS_REFUSED_KEY.equals(result) ? ACCESS_REFUSED_MESSAGE : result;
 	}
 
 	/**
@@ -101,16 +123,17 @@ public final class WebErrorUtil {
 	 * <p>
 	 * A {@link MessageException}, such as a validation failure, is expected: its messages are shown to the
 	 * user, so it is logged at warn level, as {@code FacesAction} does, and no reference is generated.
+	 * An {@link AccessException} is too: the user is shown {@link #accessRefusedMessage()}.
 	 * Anything else is logged at error level with a new support reference, as
 	 * {@link #logUnexpectedAndGetReference(Logger, String, Throwable)} does.
 	 *
 	 * @param logger The logger to write to.
 	 * @param context Non-sensitive context describing the failing operation.
 	 * @param t The exception or error that failed the request.
-	 * @return The generated support reference, or null if {@code t} is a {@link MessageException}.
+	 * @return The generated support reference, or null if {@code t} is a {@link MessageException} or an {@link AccessException}.
 	 */
 	public static @Nullable String logFailureAndGetReference(@Nonnull Logger logger, @Nonnull String context, @Nonnull Throwable t) {
-		if (t instanceof MessageException) {
+		if ((t instanceof MessageException) || (t instanceof AccessException)) {
 			logger.warn(context, t);
 			return null;
 		}

@@ -4,8 +4,10 @@ import java.io.IOException;
 import java.io.PrintWriter;
 import java.nio.charset.StandardCharsets;
 
+import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.skyve.CORE;
 import org.skyve.content.MimeType;
+import org.skyve.domain.messages.AccessException;
 import org.skyve.domain.messages.ConversationEndedException;
 import org.skyve.domain.messages.SessionEndedException;
 import org.skyve.impl.cache.StateUtil;
@@ -42,6 +44,9 @@ public class SkyveFacesFilter implements Filter {
 	private String forwardURI;
 	// This is used when an error is encountered redirecting or otherwise processing a faces page.
 	private String errorURI;
+	// This is used when access to a page is refused.
+	// It is optional: without it, the error page is used.
+	private String refusedURI;
 	// This is used when a public unsecured page (see unsecuredURLPrefixes) loses it session.
 	private String expiredURI;
 	// A list of all unsecured public pages
@@ -56,6 +61,7 @@ public class SkyveFacesFilter implements Filter {
 	public void init(@SuppressWarnings("null") @Nonnull FilterConfig config) throws ServletException {
 		forwardURI = Util.processStringValue(config.getInitParameter("forward"));
 		errorURI = Util.processStringValue(config.getInitParameter("error"));
+		refusedURI = Util.processStringValue(config.getInitParameter("refused"));
 		expiredURI = Util.processStringValue(config.getInitParameter("expired"));
 		String urls = Util.processStringValue(config.getInitParameter("unsecured"));
 		if (urls != null) {
@@ -83,6 +89,10 @@ public class SkyveFacesFilter implements Filter {
 
 	/**
 	 * Applies Faces-page authentication/session routing and error handling before delegating the filter chain.
+	 *
+	 * <p>When the {@code refused} parameter names a page, a request refused by an {@link AccessException} anywhere in the
+	 * cause chain is forwarded to it, so that the page has the request's parameters and the address stays the one that
+	 * was refused; an AJAX request, which is refused on a page the user could open, is redirected to it.
 	 */
 	@Override
 	@SuppressWarnings({"javasecurity:S5146", "java:S3776"}) // false positive: see below; Complexity OK
@@ -150,6 +160,18 @@ public class SkyveFacesFilter implements Filter {
 			}
 		}
 		catch (Exception e) {
+			if ((refusedURI != null) && (ExceptionUtils.throwableOfType(e, AccessException.class) != null)) {
+				if (FacesUtil.isAjax(request)) {
+					writePartialRedirect(response, refusedURI);
+					return;
+				}
+				if (! response.isCommitted()) {
+					response.resetBuffer();
+					request.getRequestDispatcher(refusedURI).forward(request, response);
+					return;
+				}
+			}
+
 			Throwable c = e.getCause();
 
 			String reference = WebErrorUtil.logUnexpectedAndGetReference(LOGGER, "SkyveFacesFilter request failed for " + request.getServletPath(), e);
@@ -171,12 +193,7 @@ public class SkyveFacesFilter implements Filter {
 			// Can't use FacesContext.getCurrentInstance().getExternalContext().redirect()
 			// here coz the faces context could be gone
 			if (FacesUtil.isAjax(request)) {
-				response.setContentType(MimeType.xml.toString());
-				response.setCharacterEncoding(StandardCharsets.UTF_8.name());
-				try (PrintWriter pw = response.getWriter()) {
-					pw.print(FacesUtil.xmlPartialRedirect(Util.getSkyveContextUrl() + uri));
-				}
-				response.flushBuffer();
+				writePartialRedirect(response, uri);
 			}
 			else {
 				response.sendRedirect(Util.getSkyveContextUrl() + uri);
@@ -190,4 +207,19 @@ public class SkyveFacesFilter implements Filter {
 		}
 	}
 
+	/**
+	 * Answers an AJAX request with a redirect to one of this application's pages.
+	 *
+	 * @param response	the response
+	 * @param uri	the page, under the context
+	 * @throws IOException if the response cannot be written
+	 */
+	private static void writePartialRedirect(@Nonnull HttpServletResponse response, @Nonnull String uri) throws IOException {
+		response.setContentType(MimeType.xml.toString());
+		response.setCharacterEncoding(StandardCharsets.UTF_8.name());
+		try (PrintWriter pw = response.getWriter()) {
+			pw.print(FacesUtil.xmlPartialRedirect(Util.getSkyveContextUrl() + uri));
+		}
+		response.flushBuffer();
+	}
 }

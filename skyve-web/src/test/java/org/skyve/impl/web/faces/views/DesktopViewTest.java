@@ -282,6 +282,10 @@ class DesktopViewTest {
 		when(customer.getModule("admin")).thenReturn(module);
 		when(module.getMetaDataQuery("q")).thenReturn(query);
 		when(query.getName()).thenReturn("q");
+		when(query.getDocumentName()).thenReturn("Contact");
+		when(query.getDocumentModule(customer)).thenReturn(module);
+		when(module.getName()).thenReturn("admin");
+		when(Boolean.valueOf(user.canAccess(UserAccess.queryAggregate("admin", "q"), UxUi.DESKTOP_NAME))).thenReturn(Boolean.TRUE);
 		DesktopView view = new PreRenderDesktopView(user);
 		view.setWebActionParameter(WebAction.l);
 		view.setBizModuleParameter("admin");
@@ -312,7 +316,8 @@ class DesktopViewTest {
 	}
 
 	/**
-	 * A document name in a list URL means the document's default query, which the user needs document aggregate access to.
+	 * A document name in a list URL means the document's default query: without one of its own, the user needs document
+	 * aggregate access, and with one, access to that query, as the rows of its data source do.
 	 */
 	@Test
 	void preRenderDefinesTheDataSourceOfADocumentListWithNoMenuItem() {
@@ -331,19 +336,31 @@ class DesktopViewTest {
 		assertTrue(script.endsWith("isc.ListView.setGridDataSource('admin_Contact');"), script);
 	}
 
+	@Test
+	void preRenderDefinesTheDataSourceOfTheDefaultQueryOfADocumentListWithNoMenuItem() {
+		UserImpl user = mockUser();
+		Customer customer = user.getCustomer();
+		Document document = mockListQuery(user, "admin", "q", "Contact");
+		Module module = customer.getModule("admin");
+		MetaDataQueryDefinition query = module.getMetaDataQuery("q");
+		when(module.getDocumentDefaultQuery(customer, "Contact")).thenReturn(query);
+		when(Boolean.valueOf(user.canAccess(UserAccess.queryAggregate("admin", "q"), UxUi.DESKTOP_NAME))).thenReturn(Boolean.TRUE);
+		when(Boolean.valueOf(user.canReadDocument(document))).thenReturn(Boolean.TRUE);
+
+		String script = listUiScript(user, null, "Contact");
+
+		assertTrue(script.startsWith("if(window.admin_q){}else{isc.RestDataSource.create({"), script);
+		assertTrue(script.endsWith("isc.ListView.setGridDataSource('admin_q');"), script);
+	}
+
 	/**
-	 * No data source is defined for a list that the menu does not give the user access to, nor for one whose document
-	 * the user cannot read: the list servlet would refuse their rows.
+	 * No data source is defined for a list whose document the user cannot read: the list servlet would refuse its rows.
+	 * One the user has no access to is refused: see DesktopViewAccessH2Test.
 	 */
 	@Test
-	void preRenderDefinesNoDataSourceForAListTheUserMayNotFetch() {
+	void preRenderDefinesNoDataSourceForAListWhoseDocumentTheUserCannotRead() {
 		UserImpl user = mockUser();
 		Document document = mockListQuery(user, "admin", "q", "Contact");
-		when(Boolean.valueOf(user.canReadDocument(document))).thenReturn(Boolean.TRUE);
-		assertEquals("details.showMember(isc.ListView.contents);isc.ListView.setGridDataSource('admin_q');",
-						listUiScript(user, null, "q"),
-						"no access to the query");
-
 		when(Boolean.valueOf(user.canAccess(UserAccess.queryAggregate("admin", "q"), UxUi.DESKTOP_NAME))).thenReturn(Boolean.TRUE);
 		when(Boolean.valueOf(user.canReadDocument(document))).thenReturn(Boolean.FALSE);
 		assertEquals("details.showMember(isc.ListView.contents);isc.ListView.setGridDataSource('admin_q');",
@@ -371,15 +388,11 @@ class DesktopViewTest {
 		when(customer.getModule("admin")).thenReturn(module);
 		when(Boolean.valueOf(user.canReadDocument(document))).thenReturn(Boolean.TRUE);
 
-		assertEquals("details.showMember(isc.ListView.contents);isc.ListView.setGridDataSource('admin_Contact__m');",
-						listUiScript(user, "Contact", "m"),
-						"no access to the model");
-
 		when(Boolean.valueOf(user.canAccess(UserAccess.modelAggregate("admin", "Contact", "m"), UxUi.DESKTOP_NAME))).thenReturn(Boolean.TRUE);
 		String script = listUiScript(user, "Contact", "m");
 		assertTrue(script.startsWith("if(window.admin_Contact__m){}else{isc.RestDataSource.create({"), script);
 		assertTrue(script.endsWith("isc.ListView.setGridDataSource('admin_Contact__m');"), script);
-		// once for each pre-render with access, not again for its data source
+		// not again for its data source
 		verify(document, times(1)).getListModel(customer, "m", true);
 	}
 
@@ -548,6 +561,7 @@ class DesktopViewTest {
 		when(document.getName()).thenReturn("Contact");
 		when(document.getOwningModuleName()).thenReturn(owningModuleName);
 		when(customer.getModules()).thenReturn(List.of(menuModule));
+		when(Boolean.valueOf(user.canAccess(UserAccess.singular("admin", "Contact"), UxUi.DESKTOP_NAME))).thenReturn(Boolean.TRUE);
 		EditItem item = new EditItem();
 		item.setName("Edit Contact");
 		item.setDocumentName("Contact");
