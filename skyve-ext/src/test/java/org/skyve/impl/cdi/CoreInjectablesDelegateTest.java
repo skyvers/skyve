@@ -83,6 +83,7 @@ class CoreInjectablesDelegateTest {
 		when(user.canExecuteAction(document, "go")).thenReturn(Boolean.TRUE);
 		UserAccess access = mock(UserAccess.class);
 		when(user.canAccess(access, "ux")).thenReturn(Boolean.TRUE);
+		when(user.canAccess(access)).thenReturn(Boolean.TRUE);
 		when(user.getAttributes()).thenReturn(attributes);
 
 		withThreadLocalPersistence(user, () -> {
@@ -123,6 +124,7 @@ class CoreInjectablesDelegateTest {
 			assertTrue(injectable.canDeleteDocument(document));
 			assertTrue(injectable.canExecuteAction(document, "go"));
 			assertTrue(injectable.canAccess(access, "ux"));
+			assertTrue(injectable.canAccess(access));
 			assertSame(attributes, injectable.getAttributes());
 		});
 

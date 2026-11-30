@@ -434,6 +434,17 @@ public class UserInjectable implements User {
 	public boolean canAccess(@Nonnull UserAccess access, @Nonnull String uxui) {
 		return CORE.getUser().canAccess(access, uxui);
 	}
+
+	/**
+	 * Evaluates UI navigation access for the given target in any UX/UI.
+	 *
+	 * @param access the access target descriptor.
+	 * @return true if access is allowed in at least one UX/UI; otherwise false.
+	 */
+	@Override
+	public boolean canAccess(@Nonnull UserAccess access) {
+		return CORE.getUser().canAccess(access);
+	}
 	
 	/**
 	 * Returns mutable session-scoped user attributes.

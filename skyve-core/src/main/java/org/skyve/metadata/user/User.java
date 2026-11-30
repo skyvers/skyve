@@ -430,6 +430,15 @@ public interface User extends NamedMetaData {
 	 * @return	true if the user is able to access the application in this way.
 	 */
 	boolean canAccess(@Nonnull UserAccess access, @Nonnull String uxui);
+
+	/**
+	 * Does any router UX/UI have access to the given UserAccess.
+	 * A user with access in some UX/UI other than the one in use is in the wrong place, rather than without the privilege.
+	 * @param access The user access to test.
+	 * 
+	 * @return	true if the user is able to access the application in this way in at least one UX/UI.
+	 */
+	boolean canAccess(@Nonnull UserAccess access);
 	
 	/**
 	 * User (session) attributes. Keep this small since the user is in the web session.

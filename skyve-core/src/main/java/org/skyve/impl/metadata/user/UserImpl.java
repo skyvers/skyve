@@ -9,6 +9,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Predicate;
 
 import org.skyve.domain.Bean;
 import org.skyve.domain.ChildBean;
@@ -989,18 +990,38 @@ public class UserImpl implements User {
 	 */
 	@Override
 	public boolean canAccess(@Nonnull UserAccess access, @Nonnull String uxui) {
+		return canAccess(access, uxuis -> (uxuis == UserAccess.ALL_UX_UIS) || uxuis.contains(uxui));
+	}
+
+	/**
+	 * Evaluates whether the user may navigate to the requested access target in any UX/UI,
+	 * as {@link #canAccess(UserAccess, String)} does for one.
+	 */
+	@Override
+	public boolean canAccess(@Nonnull UserAccess access) {
+		return canAccess(access, uxuis -> true); // the ACL only holds accesses that some UX/UI has
+	}
+
+	/**
+	 * Evaluates whether the user may navigate to the requested access target in UX/UIs that pass the test.
+	 *
+	 * @param access the requested access vector.
+	 * @param test tests the UX/UIs that have the access.
+	 * @return {@code true} when access is allowed.
+	 */
+	private boolean canAccess(@Nonnull UserAccess access, @Nonnull Predicate<Set<String>> test) {
 		// If access control is switched off then everything is accessible
 		if (! UtilImpl.ACCESS_CONTROL) {
 			return true;
 		}
 
 		boolean aclCreated = (! accesses.isEmpty());
-		boolean result = canAccessWithDevMode(access, uxui);
+		boolean result = canAccessWithDevMode(access, test);
 		// If no access and we're in dev mode and the ACL was established before this call,
 		// clear the ACL and retry just in case there was a UI, menu or router change that is picked up.
 		if (UtilImpl.DEV_MODE && aclCreated && (! result)) { // dev mode and established ACL and no access
 			accesses = new ConcurrentHashMap<>(); // clear the ACL
-			result = canAccessWithDevMode(access, uxui); // retry
+			result = canAccessWithDevMode(access, test); // retry
 		}
 
 		return result;
@@ -1011,10 +1032,10 @@ public class UserImpl implements User {
 	 * fallback to base-document access definitions.
 	 *
 	 * @param access the requested access vector.
-	 * @param uxui the active UX/UI identifier.
-	 * @return {@code true} when access is allowed for the supplied UX/UI.
+	 * @param test tests the UX/UIs that have the access.
+	 * @return {@code true} when access is allowed.
 	 */
-	private boolean canAccessWithDevMode(@Nonnull UserAccess access, @Nonnull String uxui) {
+	private boolean canAccessWithDevMode(@Nonnull UserAccess access, @Nonnull Predicate<Set<String>> test) {
 		Map<String, Set<String>> acl = determineAccesses();
 
 		// Check access exists by key
@@ -1041,8 +1062,7 @@ public class UserImpl implements User {
 		}
 		// If we found there is access defined somewhere, check the current UXUI has access
 		if (foundAccess) {
-			Set<String> uxuis = acl.get(accessString);
-			return (uxuis == UserAccess.ALL_UX_UIS) || uxuis.contains(uxui);
+			return test.test(acl.get(accessString));
 		}
 
 		// No access found

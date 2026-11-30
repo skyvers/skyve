@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.lenient;
@@ -27,6 +28,7 @@ import java.util.function.Consumer;
 
 import org.junit.jupiter.api.Test;
 import org.skyve.impl.metadata.customer.CustomerImpl;
+import org.skyve.impl.metadata.module.menu.ListItem;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.repository.router.Router;
 import org.skyve.impl.util.UtilImpl;
@@ -1124,6 +1126,40 @@ class UserImplTest {
 		}
 	}
 
+	@Test
+	@SuppressWarnings("static-method")
+	void canAccessInAnyUxUiIsTrueWhenOnlyAnotherUxUiHasTheAccess() {
+		ListItem item = new ListItem();
+		item.setDocumentName("User");
+		item.getUxUis().add("desktop");
+		Menu menu = mock(Menu.class);
+		when(menu.getItems()).thenReturn(List.of(item));
+		UserImpl user = userWithListHomes("a");
+		user.putModuleMenu(module("a"), menu);
+		UserAccess access = UserAccess.documentAggregate("a", "User");
+
+		withListHomes(module -> { /* nothing to see */ }, () -> {
+			assertTrue(user.canAccess(access, "desktop"));
+			assertFalse(user.canAccess(access, "external"));
+			assertTrue(user.canAccess(access));
+			assertTrue(user.canAccess(UserAccess.documentAggregate("a", "Contact"))); // any UX/UI
+			assertFalse(user.canAccess(UserAccess.documentAggregate("a", "Audit"))); // none
+		});
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void canAccessInAnyUxUiIsTrueWhenAccessControlIsOff() {
+		boolean accessControl = UtilImpl.ACCESS_CONTROL;
+		UtilImpl.ACCESS_CONTROL = false;
+		try {
+			assertTrue(new UserImpl().canAccess(UserAccess.documentAggregate("a", "Audit")));
+		}
+		finally {
+			UtilImpl.ACCESS_CONTROL = accessControl;
+		}
+	}
+
 	/**
 	 * A user with a menu in each module.
 	 */
@@ -1171,7 +1207,10 @@ class UserImplTest {
 		when(result.getName()).thenReturn(name);
 		when(result.getHomeRef()).thenReturn(ViewType.list);
 		when(result.getHomeDocumentName()).thenReturn("Contact");
-		when(result.getDocumentRefs()).thenReturn(Map.of("Contact", new DocumentRef())); // no default query
+		when(result.getDocumentRefs()).thenReturn(Map.of("Contact", new DocumentRef(), "User", new DocumentRef())); // no default query
+		Document document = mock(Document.class);
+		when(document.getOwningModuleName()).thenReturn(name);
+		when(result.getDocument(any(), anyString())).thenReturn(document);
 		return result;
 	}
 
