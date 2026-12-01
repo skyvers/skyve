@@ -280,7 +280,8 @@ class RecoverArchiveJobTest {
 		RecoverArchiveJob job = new RecoverArchiveJob();
 		ArchiveDocConfig config = new ArchiveDocConfig("admin", "Audit", "audit", 30);
 		AtomicBoolean diskFull = new AtomicBoolean();
-		try (Directory directory = new FilterDirectory(new ByteBuffersDirectory()) {
+		try (Directory memory = new ByteBuffersDirectory();
+				Directory directory = new FilterDirectory(memory) {
 					@Override
 					public void sync(Collection<String> names) throws IOException {
 						if (diskFull.get()) {
