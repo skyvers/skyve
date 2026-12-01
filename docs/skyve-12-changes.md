@@ -867,8 +867,14 @@ Now:
 | The stream's request is answered with | The page |
 |---|---|
 | 502, 503, 504 or 404, or nothing | asks the server whether it may open the stream, after 5 to 15 seconds and then at growing waits of up to 3 minutes, and opens it when it may |
-| A redirect to sign in (signed out, session expired or lost in a restart), or a session with no Skyve user | asks once, and leaves it closed until the page is reloaded |
+| A redirect to sign in (signed out, session expired or lost in a restart), or a session with no Skyve user | asks once, and leaves it closed |
 | Nothing to stream, because `push.maxReceiversTotal` is reached | asks four times, and then leaves it closed |
+
+A page whose stream is left closed asks once more each time the user comes back to it (the page
+becomes visible, or its window is focused, at most every 10 seconds), and opens it when it may. So a
+page gets its pushes back, without being reloaded, when its user has signed in again in another tab,
+or has used another page since Remember me or container SSO signed them in again. The question
+itself does not give such a session its Skyve user.
 
 The page asks with `OPTIONS /sse/stream`, which Skyve answers 200 or 403. If your project's
 `SpringSecurityConfig` differs from Skyve's, `/sse/**` must let a signed-in user's `OPTIONS`

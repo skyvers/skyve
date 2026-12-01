@@ -17,6 +17,8 @@ let streams;
 /** Each question asked, in order: { url, options, answer(status), answerOpaqueRedirect(), fail() }. */
 let questions;
 let random;
+let visibility;
+let focused;
 let window;
 let onMessage;
 let onOpen;
@@ -98,16 +100,46 @@ async function expectLeftClosed() {
     expect(vi.getTimerCount(), 'nothing is waiting').toBe(0);
 }
 
-/** Dispatches a window event, whose listeners must not throw. */
-function dispatch(type, values) {
+/** Dispatches an event, on the window unless told otherwise, whose listeners must not throw. */
+function dispatch(type, values, target = window) {
     const failed = vi.fn();
     window.addEventListener('error', failed);
-    window.dispatchEvent(Object.assign(new window.Event(type), values));
+    target.dispatchEvent(Object.assign(new window.Event(type), values));
     expect(failed, `${type} throws nothing`).not.toHaveBeenCalled();
 }
 
 const leave = () => dispatch('pagehide', { persisted: true });
 const restore = () => dispatch('pageshow', { persisted: true });
+
+/** The window loses the focus to another window, or to an iframe of the page. */
+function blur(to) {
+    focused = (to === 'iframe');
+    dispatch('blur');
+}
+
+/** The window is focused after another was. */
+function focus() {
+    blur('window');
+    focused = true;
+    dispatch('focus');
+}
+
+/** The page becomes visible, or hidden. */
+function become(state) {
+    visibility = state;
+    dispatch('visibilitychange', {}, window.document);
+}
+
+/** The ways the user comes back to the page. */
+const RETURNS = [['it becomes visible', () => become('visible')], ['its window is focused', focus]];
+
+/** Ends the stream for good and answers its question so that it is left closed, and the gap between returns is over. */
+async function giveUp() {
+    lastStream().ends();
+    await advance(10000);
+    lastQuestion().answer(403);
+    await expectLeftClosed();
+}
 
 /** Asserts that one stream is open or opening, and that nothing but it is at work. */
 async function expectOneStream(made) {
@@ -124,6 +156,8 @@ beforeEach(() => {
     streams = [];
     questions = [];
     random = MIDDLE;
+    visibility = 'visible';
+    focused = true;
     onMessage = vi.fn();
     onOpen = vi.fn();
     ({ window } = new JSDOM('<!doctype html><html><head></head><body></body></html>',
@@ -133,6 +167,9 @@ beforeEach(() => {
     window.EventSource = StreamStandIn;
     window.fetch = fetchStandIn;
     window.Math.random = () => random;
+    window.performance.now = () => performance.now();
+    Object.defineProperty(window.document, 'visibilityState', { get: () => visibility });
+    window.document.hasFocus = () => focused;
     window.eval(UTIL);
     window.SKYVE.connectPush(onMessage, onOpen);
 });
@@ -767,5 +804,238 @@ describe('a page restored from the back-forward cache', () => {
         await settle();
         lastStream().opens();
         await expectOneStream(2);
+    });
+});
+
+describe.each(RETURNS)('a page whose stream is left closed, when %s', (_, comeBack) => {
+    it('asks at once, as a stream, and opens the stream when it may', async () => {
+        lastStream().opens();
+        await giveUp();
+        comeBack();
+        expect(questions).toHaveLength(2);
+        expect(lastQuestion().url).toBe('sse/stream');
+        expect(lastQuestion().options.method).toBe('OPTIONS');
+        expect(lastQuestion().options.headers).toEqual({ Accept: 'text/event-stream' });
+        expect(lastQuestion().options.redirect).toBe('manual');
+        expect(streams, 'not before the answer').toHaveLength(1);
+        lastQuestion().answer(200);
+        await settle();
+        lastStream().opens();
+        lastStream().onmessage({ data: '[{"type":"r"}]' });
+        expect(onOpen.mock.calls).toEqual([[], []]);
+        expect(onMessage.mock.calls).toEqual([[[{ type: 'r' }]]]);
+        await expectOneStream(2);
+    });
+
+    it.each([
+        ['403', () => lastQuestion().answer(403)], ['a redirect', () => lastQuestion().answerOpaqueRedirect()], ['500', () => lastQuestion().answer(500)],
+        ['404', () => lastQuestion().answer(404)], ['502', () => lastQuestion().answer(502)], ['503', () => lastQuestion().answer(503)], ['504', () => lastQuestion().answer(504)],
+        ['no server', () => lastQuestion().fail()], ['no answer', () => advance(30000)]
+    ])('leaves it closed after %s, and asks at the next return', async (__, answer) => {
+        await giveUp();
+        comeBack();
+        await answer();
+        await settle();
+        await expectLeftClosed();
+        expect(questions).toHaveLength(2);
+        comeBack();
+        expect(questions).toHaveLength(3);
+        lastQuestion().answer(200);
+        await settle();
+        lastStream().opens();
+        await expectOneStream(2);
+    });
+
+    it('drops a question that is not answered within 30 seconds', async () => {
+        await giveUp();
+        comeBack();
+        await advance(29999);
+        expect(lastQuestion().options.signal.aborted).toBe(false);
+        await advance(1);
+        expect(lastQuestion().options.signal.aborted).toBe(true);
+    });
+
+    it('asks when the questions are used up, and then has its waits and its three more questions again', async () => {
+        lastStream().ends();
+        for (const wait of [10000, 20000, 40000, 80000]) {
+            await advance(wait);
+            lastQuestion().answer(200);
+            await settle();
+            lastStream().ends();
+        }
+        await expectLeftClosed();
+        comeBack();
+        lastQuestion().answer(200);
+        await settle();
+        lastStream().ends();
+        for (const wait of [10000, 20000, 40000]) {
+            await expectQuestionAfter(wait);
+            lastQuestion().answer(200);
+            await settle();
+            lastStream().ends();
+        }
+        await expectLeftClosed();
+        expect(questions).toHaveLength(8);
+    });
+
+    it('has its waits from the first again when the stream has been open', async () => {
+        await giveUp();
+        comeBack();
+        lastQuestion().answer(200);
+        await settle();
+        lastStream().opens();
+        lastStream().ends();
+        await expectQuestionAfter(10000);
+    });
+
+    it('asks once for returns less than 10 seconds apart, and again after', async () => {
+        await giveUp();
+        comeBack();
+        become('visible');
+        focus();
+        expect(questions, 'while it is out').toHaveLength(2);
+        lastQuestion().answer(403);
+        await settle();
+        become('visible');
+        focus();
+        await advance(9999);
+        become('visible');
+        focus();
+        expect(questions, 'before 10 seconds').toHaveLength(2);
+        await advance(1);
+        comeBack();
+        expect(questions, 'after 10 seconds').toHaveLength(3);
+        lastQuestion().answer(403);
+        await settle();
+        await advance(9999);
+        comeBack();
+        expect(questions, 'counted from the last question').toHaveLength(3);
+        await advance(1);
+        comeBack();
+        expect(questions).toHaveLength(4);
+    });
+
+    it('asks nothing once the page has been left, until it is restored, which opens it', async () => {
+        await giveUp();
+        leave();
+        comeBack();
+        await expectLeftClosed();
+        expect(questions).toHaveLength(1);
+        restore();
+        comeBack();
+        lastStream().opens();
+        await expectOneStream(2);
+        expect(questions).toHaveLength(1);
+        await giveUp();
+        comeBack();
+        expect(questions).toHaveLength(3);
+    });
+
+    it('drops its question when the page is left, whatever becomes of it', async () => {
+        for (const finish of [() => lastQuestion().answer(200), () => lastQuestion().fail(), () => {}]) {
+            await giveUp();
+            comeBack();
+            leave();
+            finish();
+            await expectLeftClosed();
+            restore();
+            lastStream().opens();
+        }
+    });
+
+    it('waits for the question after a beforeunload', async () => {
+        await giveUp();
+        dispatch('beforeunload');
+        comeBack();
+        expect(questions).toHaveLength(1);
+        await expectQuestionAfter(60000);
+    });
+});
+
+describe.each(RETURNS)('a page whose stream is not left closed, when %s', (_, comeBack) => {
+    it('asks nothing: opening, open, or being reopened by the browser', async () => {
+        comeBack();
+        lastStream().opens();
+        await advance(10000);
+        comeBack();
+        lastStream().drops();
+        await advance(10000);
+        comeBack();
+        await expectOneStream(1);
+        expect(questions).toEqual([]);
+    });
+
+    it('does not ask sooner when a question is waiting, or twice when one is out', async () => {
+        lastStream().ends();
+        await advance(9999);
+        comeBack();
+        expect(questions).toEqual([]);
+        await advance(1);
+        expect(questions).toHaveLength(1);
+        comeBack();
+        expect(questions).toHaveLength(1);
+        expect(lastQuestion().options.signal.aborted).toBe(false);
+        lastQuestion().answer(502);
+        await settle();
+        comeBack();
+        expect(questions).toHaveLength(1);
+        await expectQuestionAfter(20000);
+    });
+
+    it('asks nothing when the question after a beforeunload is refused but the stream is open', async () => {
+        lastStream().opens();
+        dispatch('beforeunload');
+        await advance(60000);
+        lastQuestion().answer(403);
+        await settle();
+        comeBack();
+        await expectOneStream(1);
+        expect(questions).toHaveLength(1);
+    });
+});
+
+describe('what is not the user coming back', () => {
+    it('is the page being hidden, or focused while it is hidden', async () => {
+        await giveUp();
+        become('hidden');
+        focus();
+        await expectLeftClosed();
+        expect(questions).toHaveLength(1);
+    });
+
+    it('is the focus going into and out of an iframe of the page, or coming without having gone', async () => {
+        await giveUp();
+        dispatch('focus');
+        blur('iframe');
+        dispatch('focus');
+        blur('window');
+        blur('iframe');
+        dispatch('focus');
+        await expectLeftClosed();
+        expect(questions).toHaveLength(1);
+    });
+
+    it('is a second focus after one return', async () => {
+        await giveUp();
+        focus();
+        lastQuestion().answer(403);
+        await settle();
+        await advance(10000);
+        dispatch('focus');
+        await expectLeftClosed();
+        expect(questions).toHaveLength(2);
+    });
+
+    it('is a field being focused, or the window losing the focus', async () => {
+        await giveUp();
+        const field = window.document.createElement('input');
+        window.document.body.append(field);
+        field.focus();
+        dispatch('focus', {}, field);
+        dispatch('focusin', {}, field);
+        blur('window');
+        dispatch('focus', {}, field);
+        await expectLeftClosed();
+        expect(questions).toHaveLength(1);
     });
 });

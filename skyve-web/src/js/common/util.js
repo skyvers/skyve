@@ -74,6 +74,11 @@ if (!window.SKYVE) {
  * - Anything else, such as 403 or the redirect to sign in, which is not followed: it is left closed, as the user is not
  *   signed in, and asking on would keep a session alive. So is 405, which WildFly's welcome content answers while the
  *   application is being redeployed, as that loses the sessions.
+ * A stream that is left closed is asked for once each time the user comes back to the page (it becomes visible, or its
+ * window is focused after another was; RETURN_GAP apart at least), as they may have signed in again in another tab. If it may be opened, it
+ * is, as at first; whatever else the answer, it stays left closed until they come back again. But for the
+ * question after a beforeunload, nothing else asks for it, so that a page nobody uses keeps no session alive.
+ *
  * The question has the stream's Accept header, which keeps Spring Security from saving it as the request to go to after
  * the next sign in.
  *
@@ -92,6 +97,7 @@ SKYVE.connectPush = function (onMessage, onOpen) {
 	const LEAVING_WAIT = 60000;
 	const ANSWER_LIMIT = 30000;
 	const UNOPENED_LIMIT = 3;
+	const RETURN_GAP = 10000;
 	const DOWN = new Set([404, 502, 503, 504]);
 
 	let source = null;
@@ -101,6 +107,12 @@ SKYVE.connectPush = function (onMessage, onOpen) {
 	let question = null;
 	// how many times the server has allowed the stream since it last opened
 	let allowed = 0;
+	// whether the page has been left (pagehide) and not restored
+	let left = false;
+	// whether the focus has gone to another window or application
+	let away = false;
+	// when the stream was last asked for because the user came back
+	let lastReturn = -RETURN_GAP;
 
 	const open = () => {
 		source?.close();
@@ -120,7 +132,7 @@ SKYVE.connectPush = function (onMessage, onOpen) {
 	};
 
 	const askAfter = (middle) => {
-		timer = setTimeout(ask, middle * (0.5 + Math.random())); // NOSONAR javascript:S2245 it only spreads the pages' questions out: nothing secret rests on it
+		timer = setTimeout(() => ask(askLater), middle * (0.5 + Math.random())); // NOSONAR javascript:S2245 it only spreads the pages' questions out: nothing secret rests on it
 	};
 
 	const askLater = () => {
@@ -128,13 +140,14 @@ SKYVE.connectPush = function (onMessage, onOpen) {
 		wait = Math.min(wait * 2, LONGEST_WAIT);
 	};
 
-	const ask = () => {
+	// asksAgain is called when there is no answer, or the server is down
+	const ask = (asksAgain) => {
 		const asked = new AbortController();
 		const unanswered = () => {
 			// already aborted as the page is left, or because it is to be asked again
 			if (!asked.signal.aborted) {
 				asked.abort();
-				askLater();
+				asksAgain();
 			}
 		};
 		question = asked;
@@ -171,15 +184,41 @@ SKYVE.connectPush = function (onMessage, onOpen) {
 		stopAsking();
 	};
 
+	const userReturned = () => {
+		const leftClosed = (source.readyState === EventSource.CLOSED) && (timer === null) && (!left);
+		const now = performance.now();
+		if (leftClosed && (document.visibilityState === "visible") && (now - lastReturn >= RETURN_GAP)) {
+			lastReturn = now;
+			wait = FIRST_WAIT;
+			allowed = 0;
+			ask(stopAsking);
+		}
+	};
+
 	open();
 
 	window.addEventListener("beforeunload", () => {
 		stopAsking();
 		askAfter(LEAVING_WAIT);
 	});
-	window.addEventListener("pagehide", close);
+	document.addEventListener("visibilitychange", userReturned);
+	// the window is also blurred and focused as the focus goes into and out of an iframe of the page
+	window.addEventListener("blur", () => {
+		away = !document.hasFocus();
+	});
+	window.addEventListener("focus", () => {
+		if (away) {
+			away = false;
+			userReturned();
+		}
+	});
+	window.addEventListener("pagehide", () => {
+		left = true;
+		close();
+	});
 	window.addEventListener("pageshow", (event) => {
 		if (event.persisted) {
+			left = false;
 			close();
 			wait = FIRST_WAIT;
 			allowed = 0;
