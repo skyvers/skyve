@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!--
+	Admin suite (admin.suite.xml), PrimeFaces: a link that the UX/UI in use cannot open. The Tags menu item is SmartClient-only
+	(admin.xml), so with access control on, a link to the Tags list in PrimeFaces shows the refusal page (pages/refused.jsp),
+	whose button switches to SmartClient and opens the list there. With access control off (skyve.json) nothing is refused:
+	the list opens in PrimeFaces, which is what each check then checks, and there is nothing to switch.
+	The UX/UI preference is the session's. The member switches back to PrimeFaces and signs out, so the preference ends with
+	the session. It changes no data.
+-->
+<automation uxui="tablet" userAgentType="tablet" testStrategy="Assert"
+			xsi:schemaLocation="http://www.skyve.org/xml/sail ../../../../../main/java/schemas/sail.xsd"
+			xmlns="http://www.skyve.org/xml/sail"
+			xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<description>Signs in as admin in PrimeFaces (tablet UX/UI) and opens a link to the Tags list, which is SmartClient only. With access control on, checks that the page says it cannot be opened here and that Switch and open opens the list in SmartClient, then switches back; with access control off, checks that the list opens in PrimeFaces.</description>
+	<before>
+		<login user="admin" password="admin" />
+		<testSuccess />
+	</before>
+	<interaction name="A link to the Tags list: refused here, and opened by switching">
+		<description>Opens the link and checks the refusal page's words, its one button and that it has no error reference; then presses the button and checks that SmartClient shows the list the link was for.</description>
+		<method>
+			<navigateLink href="?a=l&amp;m=admin&amp;q=qTags" />
+			<execute variable="refused"><![CDATA[
+				return String(document.getElementById('refused') !== null);
+			]]></execute>
+			<comment>Refused by access control: {var:refused}</comment>
+			<testScript message="Refused: the refusal page with one button to switch, and no reference. Not refused: the list"><![CDATA[
+				if (sail.vars.refused === 'false') {
+					return document.querySelector('.p-datatable') !== null;
+				}
+				const text = document.body.textContent;
+				const buttons = [...document.querySelectorAll('#refused button')].map((b) => b.textContent.trim());
+				return text.includes("You can't open this here") && text.includes('You can open this in another view.') &&
+						(buttons.length === 1) && (buttons[0] === 'Switch and open') &&
+						text.includes('Go home') && (! text.includes('Reference'));
+			]]></testScript>
+			<execute><![CDATA[
+				if (sail.vars.refused === 'true') {
+					document.querySelector('#refused button').click();
+				}
+			]]></execute>
+			<comment>The switch loads SmartClient, which fetches the list's rows</comment>
+			<waitFor timeoutMillis="60000"><![CDATA[
+				if (sail.vars.refused === 'false') {
+					return true;
+				}
+				const list = window.isc?.ListView;
+				return (location.search === '?a=l&m=admin&q=qTags') && (list?._grid?._dataSource?.ID === 'admin_qTags') &&
+						list.contents.isVisible() && Array.isArray(list._grid.grid.data?.localData);
+			]]></waitFor>
+		</method>
+	</interaction>
+	<interaction name="Back to PrimeFaces">
+		<description>Goes home and switches back to PrimeFaces, and checks that the link is refused again, so the switch lasted only as long as it was wanted.</description>
+		<method>
+			<comment>Home first: switching back on the list itself would be refused</comment>
+			<navigateLink href="?" />
+			<switchMode />
+			<navigateLink href="?a=l&amp;m=admin&amp;q=qTags" />
+			<testScript message="The link is refused, or not, as it was"><![CDATA[
+				return String(document.getElementById('refused') !== null) === sail.vars.refused;
+			]]></testScript>
+			<navigateLink href="?" />
+		</method>
+	</interaction>
+	<after>
+		<logout />
+	</after>
+</automation>

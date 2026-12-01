@@ -1,5 +1,8 @@
 package org.skyve.metadata.router;
 
+import java.util.Collections;
+import java.util.List;
+
 import org.skyve.impl.metadata.repository.router.TaggingUxUiSelector;
 import org.skyve.metadata.MetaDataException;
 import org.skyve.web.UserAgentType;
@@ -24,6 +27,8 @@ import jakarta.servlet.http.HttpServletRequest;
  *   <li>{@link #emulate} — preview mode: the device type is simulated (e.g. from a
  *       query parameter). The default implementation delegates to {@link #select}.</li>
  * </ul>
+ *
+ * <p>{@link #switchable} names the UX/UIs the user could be offered to switch to.
  *
  * @see org.skyve.web.UserAgentType
  * @see UxUi
@@ -71,5 +76,22 @@ public interface UxUiSelector extends TaggingUxUiSelector {
 	 */
 	default @Nonnull UxUi emulate(@Nonnull UserAgentType userAgentType, @Nonnull HttpServletRequest request) {
 		return select(userAgentType, request);
+	}
+
+	/**
+	 * Returns the names of the UX/UIs the user could switch to: those that {@link #select} would select for the user's
+	 * requests once named by the session's UX/UI preference. A page that the user may not open in the UX/UI in use offers
+	 * to switch to one of them, when the user has the access there and may switch modes
+	 * ({@link org.skyve.metadata.user.User#canSwitchMode()}). The UX/UI in use may be among them.
+	 *
+	 * <p>The default implementation returns none, as only the application knows which preferences it honours.
+	 *
+	 * @param userAgentType the effective device type of the request; never {@code null}
+	 * @param request       the current HTTP servlet request; never {@code null}
+	 * @return the UX/UI names, in the order to offer them; never {@code null}, not to be modified by the caller
+	 * @since 12.0
+	 */
+	default @Nonnull List<String> switchable(@Nonnull UserAgentType userAgentType, @Nonnull HttpServletRequest request) {
+		return Collections.emptyList();
 	}
 }

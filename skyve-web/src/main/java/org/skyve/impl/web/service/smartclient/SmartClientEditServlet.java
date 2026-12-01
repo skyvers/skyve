@@ -17,6 +17,7 @@ import org.skyve.content.MimeType;
 import org.skyve.dialog.QuestionException;
 import org.skyve.domain.Bean;
 import org.skyve.domain.PersistentBean;
+import org.skyve.domain.messages.AccessException;
 import org.skyve.domain.messages.ActionUnavailableException;
 import org.skyve.domain.messages.ConversationEndedException;
 import org.skyve.domain.messages.DomainException;
@@ -610,6 +611,7 @@ public class SmartClientEditServlet extends HttpServlet {
 
 	/**
 	 * Pump out error text for smart client pages, with the growls and messages raised before the error.
+	 * An {@link AccessException} gets {@link WebErrorUtil#accessRefusedMessage()}, with no reference.
 	 *
 	 * <p>The growls and messages are written beside {@code data} or {@code errors} as {@code _growls} and
 	 * {@code _messages}, in the same form as a successful response, so that the client shows them as Prime Faces
@@ -622,8 +624,8 @@ public class SmartClientEditServlet extends HttpServlet {
 	 *        are included for errors generated from listgrids operations, no errors are shown
 	 * @param pw To append to.
 	 * @param reference If the error is unexpected, this is the reference logged against it, to help with support.
-	 *        This will be null for expected errors (ie MessageExceptions) as these are already logged at the
-	 *        point they are thrown.
+	 *        This will be null for expected errors (ie MessageExceptions and AccessExceptions) as these are already
+	 *        logged at the point they are thrown.
 	 * @param webContext The conversation the growls and messages were added to, or null if there is none.
 	 */
 	static void produceErrorResponse(@Nonnull Throwable t,
@@ -659,11 +661,18 @@ public class SmartClientEditServlet extends HttpServlet {
                 pw.append("\"startRow\":0,\"endRow\":0,\"totalRows\":0,");
             }
             pw.append("\"data\":\"");
-            // An unexpected error passed without a reference has not been logged yet
-            String errorReference = (reference == null) ?
-            							WebErrorUtil.logUnexpectedAndGetReference(LOGGER, "SmartClient error response generated without a reference", t) :
-            							reference;
-            pw.append(OWASP.escapeJsonString(WebErrorUtil.genericMessage(errorReference))).append('"');
+            String message = null;
+            if (t instanceof AccessException) {
+            	message = WebErrorUtil.accessRefusedMessage();
+            }
+            else {
+	            // An unexpected error passed without a reference has not been logged yet
+	            String errorReference = (reference == null) ?
+	            							WebErrorUtil.logUnexpectedAndGetReference(LOGGER, "SmartClient error response generated without a reference", t) :
+	            							reference;
+	            message = WebErrorUtil.genericMessage(errorReference);
+            }
+            pw.append(OWASP.escapeJsonString(message)).append('"');
     	}
 
     	if ((webContext != null) &&

@@ -7,6 +7,7 @@ import java.util.Set;
 import java.util.TreeSet;
 
 import org.skyve.CORE;
+import org.skyve.EXT;
 import org.skyve.domain.Bean;
 import org.skyve.impl.metadata.module.menu.CalendarItem;
 import org.skyve.impl.metadata.module.menu.EditItem;
@@ -160,6 +161,10 @@ public class DesktopView extends HarnessView {
 	
 	/**
 	 * Prepares desktop scripts (menu, datasource, UI, and banner) for initial non-postback rendering.
+	 * The record or list that the URL opens is refused before the page renders when the user cannot access it in the
+	 * UX/UI in use, as SmartClient's requests for it would be.
+	 *
+	 * @throws org.skyve.domain.messages.AccessException if the user cannot access it
 	 */
 	@SuppressWarnings("java:S3776") // Complexity OK
 	public void preRender() {
@@ -204,6 +209,9 @@ public class DesktopView extends HarnessView {
 					// Set the first view to show
 					WebAction a = DesktopView.this.getWebActionParameter();
 					if (WebAction.e.equals(a)) { // edit
+						if ((bizModule != null) && (bizDocument != null)) {
+							EXT.checkAccess(user, UserAccess.singular(bizModule, bizDocument), uxui.getName());
+						}
 						sb.append("isc.BizUtil.getEditView('").append(bizModule).append("','");
 						sb.append(bizDocument).append("',function(view){");
 						sb.append("details.addMember(view);isc.BizUtil._currentView=view;");
@@ -249,7 +257,8 @@ public class DesktopView extends HarnessView {
 							}
 							QueryDefinition query = ActionUtil.getMetaDataQuery(bizModule, queryName);
 							sb.append("DataSource('").append(bizModule).append('_').append(query.getName()).append("');");
-							definition = listDataSourceDefinition(user, customer, bizModule, null, queryName, uxui.getName(), menuDataSourceIds);
+							// The data source, and so each fetch of its rows, is of the query, even when the URL has its document
+							definition = listDataSourceDefinition(user, customer, bizModule, null, query.getName(), uxui.getName(), menuDataSourceIds);
 						}
 						sb.insert(0, definition);
 					}
@@ -731,8 +740,9 @@ public class DesktopView extends HarnessView {
 	 * The menu's data sources ({@link #listDataSources}) cover only the module home lists and the menu items, and the
 	 * list view finds the others undefined.
 	 *
-	 * <p>The definition is made only when the user may fetch the list's rows: the user has access to the list, as
-	 * {@code SmartClientListServlet} checks for every fetch, and can read its driving document. So it shows no list
+	 * <p>The list is refused when the user does not have access to it, as {@code SmartClientListServlet} refuses every fetch
+	 * of its rows, whether or not the menu defined its data source. The definition is made only when the user can read
+	 * the list's driving document, as that is also checked for every fetch. So it shows no list
 	 * the list servlet would refuse. The menu's data sources are passed to the renderer as visited, so it defines neither
 	 * the list's data source nor a lookup's that the menu defined. A model is built once, and only when the user has
 	 * access to it.
@@ -744,8 +754,9 @@ public class DesktopView extends HarnessView {
 	 * @param queryOrModelName	the model, or the query or document of the default query
 	 * @param uxui	the UX/UI name
 	 * @param menuDataSourceIds	the ids of the data sources the menu defined (see {@link #listDataSources})
-	 * @return the JavaScript defining the data source, or an empty string when the menu defined it or the user may
-	 * 			not fetch the list
+	 * @return the JavaScript defining the data source, or an empty string when the menu defined it or the user cannot
+	 * 			read the list's driving document
+	 * @throws org.skyve.domain.messages.AccessException if the user cannot access the list in the UX/UI
 	 */
 	private static @Nonnull String listDataSourceDefinition(@Nonnull UserImpl user,
 																@Nonnull Customer customer,
@@ -756,28 +767,23 @@ public class DesktopView extends HarnessView {
 																@Nonnull Set<String> menuDataSourceIds) {
 		StringBuilder result = new StringBuilder(1024);
 		Module module = customer.getModule(moduleName);
+		EXT.checkAccess(user, WebUtil.listAccess(module, documentName, queryOrModelName), uxui);
 		if (documentName != null) { // a model
-			if (user.canAccess(UserAccess.modelAggregate(moduleName, documentName, queryOrModelName), uxui)) {
-				Document document = module.getDocument(customer, documentName);
-				ListModel<Bean> model = document.getListModel(customer, queryOrModelName, true);
-				Document drivingDocument = model.getDrivingDocument();
-				if ((drivingDocument != null) && user.canReadDocument(drivingDocument)) {
-					SmartClientViewRenderer.appendDataSourceDefinition(user, customer, module, document, queryOrModelName, model, uxui, false, result, new TreeSet<>(menuDataSourceIds));
-				}
+			Document document = module.getDocument(customer, documentName);
+			ListModel<Bean> model = document.getListModel(customer, queryOrModelName, true);
+			Document drivingDocument = model.getDrivingDocument();
+			if ((drivingDocument != null) && user.canReadDocument(drivingDocument)) {
+				SmartClientViewRenderer.appendDataSourceDefinition(user, customer, module, document, queryOrModelName, model, uxui, false, result, new TreeSet<>(menuDataSourceIds));
 			}
 		}
 		else {
 			MetaDataQueryDefinition query = module.getMetaDataQuery(queryOrModelName);
-			UserAccess access = UserAccess.queryAggregate(moduleName, queryOrModelName);
 			if (query == null) { // a document's default query
 				query = module.getDocumentDefaultQuery(customer, queryOrModelName);
-				access = UserAccess.documentAggregate(moduleName, queryOrModelName);
 			}
-			if (user.canAccess(access, uxui)) {
-				Document drivingDocument = query.getDocumentModule(customer).getDocument(customer, query.getDocumentName());
-				if (user.canReadDocument(drivingDocument)) {
-					SmartClientViewRenderer.appendDataSourceDefinition(user, customer, query, null, null, uxui, false, result, new TreeSet<>(menuDataSourceIds));
-				}
+			Document drivingDocument = query.getDocumentModule(customer).getDocument(customer, query.getDocumentName());
+			if (user.canReadDocument(drivingDocument)) {
+				SmartClientViewRenderer.appendDataSourceDefinition(user, customer, query, null, null, uxui, false, result, new TreeSet<>(menuDataSourceIds));
 			}
 		}
 		return result.toString();

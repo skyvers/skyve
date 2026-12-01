@@ -28,11 +28,13 @@ import org.junit.jupiter.api.Test;
 import org.skyve.domain.Bean;
 import org.skyve.domain.DynamicBean;
 import org.skyve.domain.PersistentBean;
+import org.skyve.domain.messages.AccessException;
 import org.skyve.domain.messages.ActionUnavailableException;
 import org.skyve.domain.messages.ConversationEndedException;
 import org.skyve.domain.messages.Message;
 import org.skyve.domain.messages.MessageException;
 import org.skyve.domain.messages.OptimisticLockException;
+import org.skyve.domain.messages.SecurityException;
 import org.skyve.domain.messages.SessionEndedException;
 import org.skyve.domain.messages.ValidationException;
 import org.skyve.domain.types.OptimisticLock;
@@ -363,6 +365,33 @@ class SmartClientEditServletErrorResponseTest {
 		assertTrue(response.contains(WebErrorUtil.GENERIC_ERROR_MESSAGE));
 		assertTrue(response.contains("Reference: "));
 		assertFalse(response.contains("sensitive detail"));
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void aRefusedFetchHasAPlainMessage() {
+		AccessException refusal = mock(AccessException.class);
+		when(refusal.getMessage()).thenReturn("fred does not have access to this query");
+
+		assertEquals("{\"response\":{\"status\":-1,\"startRow\":0,\"endRow\":0,\"totalRows\":0,\"data\":\"" +
+						"You don't have access to this, or it isn't available in this view.\"}}",
+						produce(refusal, Operation.fetch, false, null));
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void aRefusedUpdateHasAPlainMessage() {
+		assertEquals("{\"response\":{\"status\":-1,\"data\":\"" +
+						"You don't have access to this, or it isn't available in this view.\"}}",
+						produce(mock(AccessException.class), Operation.update, true, null));
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void anyOtherSecurityExceptionKeepsItsReference() {
+		String response = produce(mock(SecurityException.class), Operation.fetch, false, REFERENCE);
+
+		assertTrue(response.contains(WebErrorUtil.genericMessage(REFERENCE)), response);
 	}
 
 	@Test

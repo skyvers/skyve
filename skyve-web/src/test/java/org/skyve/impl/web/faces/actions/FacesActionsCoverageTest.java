@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.any;
 import static org.mockito.Mockito.doReturn;
@@ -60,6 +61,7 @@ import org.skyve.metadata.module.query.MetaDataQueryDefinition;
 import org.skyve.metadata.router.UxUi;
 import org.skyve.metadata.view.Action;
 import org.skyve.metadata.user.User;
+import org.skyve.metadata.user.UserAccess;
 import org.skyve.metadata.view.View;
 import org.skyve.metadata.view.model.list.ListModel;
 import org.skyve.metadata.view.model.list.Page;
@@ -150,6 +152,7 @@ class FacesActionsCoverageTest {
 
 	@Test
 	void populateActionInitialisesListModelWhenDocumentAndQueryPresent() throws Exception {
+		installRequestSelectionContext();
 		User user = mock(User.class);
 		Customer customer = mock(Customer.class);
 		Module module = mock(Module.class);
@@ -164,6 +167,8 @@ class FacesActionsCoverageTest {
 		when(document.getListModel(customer, "q", true)).thenReturn(listModel);
 		when(listModel.getLocalisedDescription()).thenReturn("List Title");
 		when(listModel.getDrivingDocument()).thenReturn(drivingDocument);
+		when(module.getName()).thenReturn("admin");
+		when(user.canAccess(any(UserAccess.class), eq("desktop"))).thenReturn(Boolean.TRUE);
 
 		FacesView facesView = mock(FacesView.class);
 		when(facesView.getBizModuleParameter()).thenReturn("admin");
@@ -181,6 +186,7 @@ class FacesActionsCoverageTest {
 
 	@Test
 	void populateActionResolvesMetadataQueryWhenDocumentMissing() throws Exception {
+		installRequestSelectionContext();
 		User user = mock(User.class);
 		Customer customer = mock(Customer.class);
 		Module module = mock(Module.class);
@@ -196,6 +202,8 @@ class FacesActionsCoverageTest {
 		when(query.getLocalisedDescription()).thenReturn("Query Title");
 		when(query.getDocumentModule(customer)).thenReturn(documentModule);
 		when(documentModule.getDocument(customer, "Contact")).thenReturn(document);
+		when(module.getName()).thenReturn("admin");
+		when(user.canAccess(any(UserAccess.class), eq("desktop"))).thenReturn(Boolean.TRUE);
 
 		FacesView facesView = mock(FacesView.class);
 		when(facesView.getBizModuleParameter()).thenReturn("admin");
@@ -1401,6 +1409,7 @@ class FacesActionsCoverageTest {
 
 	@Test
 	void populateActionRefusesAListModelWithNoDrivingDocument() {
+		installRequestSelectionContext();
 		User user = mock(User.class);
 		Customer customer = mock(Customer.class);
 		Module module = mock(Module.class);
@@ -1413,6 +1422,8 @@ class FacesActionsCoverageTest {
 		when(module.getDocument(customer, "Contact")).thenReturn(document);
 		when(document.getListModel(customer, "q", true)).thenReturn(listModel);
 		when(listModel.getLocalisedDescription()).thenReturn("List Title");
+		when(module.getName()).thenReturn("admin");
+		when(user.canAccess(any(UserAccess.class), eq("desktop"))).thenReturn(Boolean.TRUE);
 
 		FacesView facesView = mock(FacesView.class);
 		when(facesView.getBizModuleParameter()).thenReturn("admin");

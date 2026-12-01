@@ -71,6 +71,11 @@ What is new in Skyve 12, and what an application has to do to take it.
   short work off the thread now. Mail gains `sendMailAsync` and `sendMailAfterCommit`, and
   Skyve's password reset, two-factor code and security log mails no longer wait for the mail
   server. See [After-commit actions, async work and async mail](#after-commit-actions-async-work-and-async-mail).
+- **A refused page says so, and offers the way to open it.** A link to a list or record that access
+  control refuses shows a page that says it cannot be opened here, in place of the generic error page
+  with a reference. Where the user has the access in another UX/UI that the application can switch to,
+  it offers to switch and open it. PrimeFaces and SmartClient lists are refused before they render. See
+  [Refused links](#refused-links).
 
 ## Upgrading: what breaks
 
@@ -150,6 +155,13 @@ Work through this list. Each item links to the detail.
     also runs with the user's persistence bound but no transaction, so it must not write to the
     database through that persistence. See
     [After-commit actions, async work and async mail](#after-commit-actions-async-work-and-async-mail).
+24. **A class of yours that implements `User` directly must add `canAccess(UserAccess)`.** One that
+    extends `UserImpl` or `SuperUser` needs nothing, and nor does a mock. See
+    [Refused links](#refused-links).
+25. **To get the refusal page, take `pages/refused.jsp`, `web.xml` and the i18n keys, and let your
+    `UxUiSelector` say what it can switch to.** Until then a refused record goes to the error page, as it
+    did, and so does a refused list, which rendered without its rows. See
+    [Refused links](#refused-links).
 
 `skyve:assemble` does items 5 and 6 and most of 11, but it does not merge: it deletes and
 replaces the Skyve files in your project, among them everything under `WEB-INF/pages` (your own
@@ -1078,3 +1090,68 @@ fails naming the key. `shutdownTimeInSeconds` is the longest an undeploy or serv
 queued and running work to finish; it does not wait once the work is done, so an idle pool adds
 nothing. After the wait, running work is interrupted and the rest is dropped, and the number lost
 is logged at WARN. 0 does not wait.
+
+### Refused links
+
+With access control on, a user can be refused a list or record for one of two reasons: they have the
+access in no UX/UI, or they have it, but not in the UX/UI in use. `User.canAccess(UserAccess)`, which is
+new, tells them apart: it is whether the user has the access in at least one UX/UI. **`User` gained an
+abstract method**, so a class that implements `User` directly must add it.
+
+**The refusal page**, `pages/refused.jsp`, answers a request that an `AccessException` refused, with
+status 403 and at the address that was refused. It says that this cannot be opened here and offers Go
+home. Where the user has the access in another UX/UI it offers to switch and open it: one button, or one
+for each UX/UI by name when there are several. A UX/UI is offered only when
+
+- the application's `UxUiSelector.switchable(UserAgentType, HttpServletRequest)` names it,
+- it is not the one in use,
+- the user has the access there, and
+- the user may switch modes (`User.canSwitchMode()`, `<switchModeRoles>` in the customer XML).
+
+So the page says nothing of what exists or who may open it. The switch is a POST with the session's CSRF
+token, checked again on the server, and it sets the same session preference as Switch mode.
+
+**`UxUiSelector.switchable` is new** and by default returns none, so an application's own selector offers
+no switch until it overrides it. Return the names of the UX/UIs your `select` chooses when they are the
+session's preference; leave out one that `select` can still override (as the startup page does), and
+return none for a request with no principal. Skyve's `DefaultUxUiSelector` returns `desktop` and
+`external`, and none on a phone, where its templates do not show Switch mode.
+
+**What is refused when.** A PrimeFaces list (`a=l`) is refused before it renders, as records were, when
+the user does not have access to its query, document or model in the UX/UI in use. SmartClient's page is
+refused before it renders when the record or list its URL opens is; before, SmartClient loaded and then
+showed an error. Permission to read a list's document is checked by the fetch of its rows, as before, so
+such a list still renders.
+
+**Requests that are refused after the page has opened** (a list's rows, a SmartClient view or record) get
+"You don't have access to this, or it isn't available in this view." in place of the unexpected error and
+its reference. The refusal is logged as a warning, not an error.
+
+**The security log** has a row for every refusal, as before. The email
+(`ACCESS_EXCEPTION_NOTIFICATIONS`) is not sent when the user has the access in another UX/UI.
+
+**To take it**, `skyve:assemble` replaces these, unless you keep your own:
+
+- `pages/refused.jsp`, a new file.
+- `web.xml`: the `refused` init parameter of `SkyveFacesFilter`, and an `error-page` for
+  `org.skyve.domain.messages.AccessException`, both `/pages/refused.jsp`:
+
+```xml
+<init-param>
+	<param-name>refused</param-name>
+	<param-value>/pages/refused.jsp</param-value>
+</init-param>
+```
+
+```xml
+<error-page>
+	<exception-type>org.skyve.domain.messages.AccessException</exception-type>
+	<location>/pages/refused.jsp</location>
+</error-page>
+```
+
+- The bundles' `page.refused.*` keys.
+- `router/DefaultUxUiSelector.java`, which is yours: copy its `switchable` method, if you use it.
+
+Without the init parameter a refused page goes to the error page with a reference. Without the keys the
+message of a refused request is in English.

@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.RETURNS_SELF;
 import static org.mockito.Mockito.doReturn;
@@ -29,8 +30,10 @@ import org.junit.jupiter.api.Test;
 import org.skyve.cache.SessionCacheConfig;
 import org.skyve.impl.cache.DefaultCaching;
 import org.skyve.impl.cache.StateUtil;
+import org.skyve.domain.messages.AccessException;
 import org.skyve.domain.messages.DomainException;
 import org.skyve.domain.messages.Message;
+import org.skyve.domain.messages.SecurityException;
 import org.skyve.domain.messages.ValidationException;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.user.UserImpl;
@@ -222,6 +225,33 @@ class SmartClientGeneratorServletTest {
 															SmartClientEditServletErrorResponseTest.MESSAGE_MARKUP +
 															"</li></ul>") + "');",
 						sink.toString());
+	}
+
+	@Test
+	void aRefusedAccessIsWarnedInPlainWords() throws Exception {
+		assertEquals("isc.warn('" + OWASP.escapeJsString("You don't have access to this, or it isn't available in this view.") + "');",
+						generateThatFails(mock(AccessException.class)));
+	}
+
+	@Test
+	void anyOtherSecurityExceptionIsWarnedWithAReference() throws Exception {
+		String script = generateThatFails(mock(SecurityException.class));
+
+		assertTrue(script.startsWith("isc.warn('Could not generate views. ") && script.contains("Reference: "), script);
+	}
+
+	private String generateThatFails(Exception failure) throws Exception {
+		HttpServletRequest request = newRequestWithSessionUser();
+		when(request.getParameter(AbstractWebContext.MODULE_NAME)).thenReturn("admin");
+		when(request.getParameter(AbstractWebContext.DOCUMENT_NAME)).thenReturn("Contact");
+		doThrow(failure).when(AbstractPersistence.get()).begin();
+		StringWriter sink = new StringWriter();
+		HttpServletResponse response = mock(HttpServletResponse.class);
+		when(response.getWriter()).thenReturn(new PrintWriter(sink));
+
+		new SmartClientGeneratorServlet().doGet(request, response);
+
+		return sink.toString();
 	}
 
 	@Test

@@ -53,6 +53,7 @@ import org.skyve.metadata.module.Module;
 import org.skyve.metadata.repository.ProvidedRepository;
 import org.skyve.metadata.repository.Repository;
 import org.skyve.metadata.user.User;
+import org.skyve.metadata.user.UserAccess;
 import org.skyve.metadata.view.TextOutput.Sanitisation;
 import org.skyve.persistence.DocumentQuery;
 import org.skyve.persistence.Persistence;
@@ -154,6 +155,26 @@ public class WebUtil {
 		}
 
 		return user;
+	}
+
+	/**
+	 * Returns the access that a list needs to fetch its rows.
+	 *
+	 * @param module	the list's module
+	 * @param documentName	the model's document, or {@code null} for a query or a document's default query
+	 * @param queryOrModelName	the model, or the query or document of the default query
+	 * @return	the model's access, the query's, or the document's when there is no such query
+	 */
+	public static @Nonnull UserAccess listAccess(@Nonnull Module module,
+													@Nullable String documentName,
+													@Nonnull String queryOrModelName) {
+		String moduleName = module.getName();
+		if (documentName != null) {
+			return UserAccess.modelAggregate(moduleName, documentName, queryOrModelName);
+		}
+		return (module.getMetaDataQuery(queryOrModelName) == null) ?
+					UserAccess.documentAggregate(moduleName, queryOrModelName) :
+					UserAccess.queryAggregate(moduleName, queryOrModelName);
 	}
 
 	/**

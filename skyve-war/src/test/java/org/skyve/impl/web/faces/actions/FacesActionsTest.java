@@ -178,17 +178,4 @@ class FacesActionsTest extends AbstractSkyveTest {
 		assertTrue(items.size() >= 4, "Should include at least 4 items (3 enum values + empty)");
 		assertTrue(items.get(0).getLabel().isEmpty(), "First item should be empty");
 	}
-
-	// ----- PopulateAction -----
-
-	@Test
-	void populateActionWithQueryNameSetsDocumentAndTitle() throws Exception {
-		FacesView facesView = new FacesView();
-		facesView.setBizModuleParameter(AllAttributesPersistent.MODULE_NAME);
-		facesView.setQueryNameParameter(AllAttributesPersistent.DOCUMENT_NAME);
-		// bizDocument is null => goes to else branch => ActionUtil.getMetaDataQuery
-		new PopulateAction(facesView).callback();
-		// no exception expected; query set on view
-		assertNotNull(facesView.getBizDocumentParameter());
-	}
 }

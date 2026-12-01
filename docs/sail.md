@@ -1425,6 +1425,12 @@ test strategy. The page is recognised by its address
 (`Selenide.isServerErrorPage`): a path that ends with `/pages/error.jsp`, as
 `SkyveFacesFilter`'s `error` parameter in `web.xml` names it.
 
+A page that access control refuses is not a failure of the server: it shows
+`pages/refused.jsp` at the address that was refused, which this check does not
+see. With access control on, a step after it that needs the view fails because
+the view is not there (`document.getElementById('refused')` finds the refusal
+page in a script step).
+
 ### Navigation
 
 | Element | Attributes | Semantics | PF | SC |
@@ -3278,6 +3284,7 @@ PrimeFaces (`pf/`, tablet, and one phone member) and SmartClient (`sc/`).
 | `pf/08-tags-communications.xml`, `sc/08-…` | member | Two tags loaded from a spreadsheet (`sail/files/sail-tags.xlsx`) and combined (intersect, union, except, an untagging upload, Clear), each count asserted; Tag All on a third tag; Copy Tag To User; a communication to a tag: Get Count, Get Results, Create Files, the batch listed, zipped, its delete declined then confirmed; a Bulk Document Action that deletes the tagged contacts. SC also: Snapshots made, reordered, copied and deleted. Tags and Snapshots are SC menu items; PF reaches Tags through the `qTags` list |
 | `pf/09-operations.xml`, `sc/09-…` | member | Data Refresh refused without an option, then run and read through its job; a refresh notification logged, not sent, in the Mail Log (mail settings restored afterwards); Control Panel cache eviction by its entry counts, and a built-in cache refusing to stop; Monitoring Dashboard Save and Purge. SC also: User Hits counting, a content item in the Content list, Reindex Data, Reindex Content and Reindex read through their jobs |
 | `pf/10-phone-smoke.xml` | member | The admin menu items the phone UX/UI shows, in a phone browser |
+| `pf/12-refused-link.xml` | member | A link to the Tags list, which is SmartClient only. With access control on: the refusal page, its one button, and the list in SmartClient after it; then back to PrimeFaces, where the link is refused again. With access control off nothing is refused, and it checks that the list opens |
 | `pf/11-user-list.xml`, `sc/11-…` | member | Create Users refused without a group, without addresses and with a bad address; then run as a job whose log and the Users list show two users, one of whom signs in once given a password; Invite Users (with `mailBogusSend` on, which it leaves on) and its invitations in the Mail Log; the User wizard's Back steps and password mismatch; Generate Unique User Name and Generate Password, whose password signs in to the change password page |
 | `pf/98-destructive.xml`, `sc/98-…` | member | Clears the completed jobs list; Configuration saved with safe values (`mailBogusSend` on, so mail is only logged); a mail send that is refused; generate tagged test data, check that its job cannot be rerun, and delete the data; delete completed jobs (declined, then confirmed) |
 | `sc/99-truncate.xml` | member | Checks that a backup is listed, then truncates all data, keeping the bootstrap user, and checks the result |

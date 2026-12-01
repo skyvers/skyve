@@ -9,7 +9,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.when;
 
 import java.io.IOException;
@@ -37,6 +39,7 @@ import org.skyve.domain.PersistentBean;
 import org.skyve.impl.web.SortParameterImpl;
 import org.skyve.impl.cache.StateUtil;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
+import org.skyve.impl.metadata.user.UserImpl;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.util.OWASP;
@@ -55,6 +58,7 @@ import org.skyve.metadata.view.model.list.ListModel;
 import org.skyve.persistence.AutoClosingIterable;
 import org.skyve.persistence.DocumentQuery.AggregateFunction;
 import org.skyve.util.DataBuilder;
+import org.skyve.util.Util;
 import org.skyve.util.test.SkyveFixture.FixtureType;
 import org.skyve.web.SortParameter;
 import org.skyve.web.UserAgentType;
@@ -305,6 +309,36 @@ class SmartClientListServletH2Test extends AbstractSkyveTest {
 		finally {
 			UtilImpl.ACCESS_CONTROL = accessControl;
 		}
+	}
+
+	/**
+	 * The message of a refused access says nothing of what was refused or why, and has no reference.
+	 */
+	@Test
+	void aFetchOfAListTheUserCannotAccessIsRefusedInPlainWords() throws Exception {
+		UserImpl denied = spy((UserImpl) u);
+		doReturn(Boolean.FALSE).when(denied).canAccess(any(), anyString());
+
+		CapturedResponse response = service(newRequest(denied)
+				.param("_operationType", Operation.fetch.toString())
+				.param("_dataSource", CONTACTS_DATASOURCE)).doGet();
+
+		assertEquals("{\"response\":{\"status\":-1,\"startRow\":0,\"endRow\":0,\"totalRows\":0,\"data\":\"" +
+						OWASP.escapeJsonString(Util.nullSafeI18n("page.refused.explanation")) + "\"}}",
+						response.body());
+		assertFalse(response.body().contains("page.refused"), response.body());
+	}
+
+	@Test
+	void aFetchOfADocumentTheUserCannotReadIsStillAnUnexpectedError() throws Exception {
+		UserImpl denied = spy((UserImpl) u);
+		doReturn(Boolean.FALSE).when(denied).canReadDocument(any());
+
+		CapturedResponse response = service(newRequest(denied)
+				.param("_operationType", Operation.fetch.toString())
+				.param("_dataSource", CONTACTS_DATASOURCE)).doGet();
+
+		assertUnexpectedFetchError(response.body());
 	}
 
 	@Test
