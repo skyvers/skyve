@@ -1139,6 +1139,11 @@ refused before it renders when the record or list its URL opens is; before, Smar
 showed an error. Permission to read a list's document is checked by the fetch of its rows, as before, so
 such a list still renders.
 
+**A document's list by its name.** A menu item of a document that has a default query now also gives
+access to the list by the document's name (`a=l&m=<module>&q=<document>`), in the menu item's UX/UIs.
+It lists the same query. Before, PrimeFaces refused it, with only the query's name (`q=<query>`)
+allowed. A menu item of a query gives the query only, as before.
+
 **Requests that are refused after the page has opened** (a list's rows, a SmartClient view or record) get
 "You don't have access to this, or it isn't available in this view." in place of the unexpected error and
 its reference. The refusal is logged as a warning, not an error.

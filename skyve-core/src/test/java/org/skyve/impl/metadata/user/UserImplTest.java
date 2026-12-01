@@ -40,6 +40,7 @@ import org.skyve.metadata.module.Module.DocumentRef;
 import org.skyve.metadata.module.ModuleMemberTestSupport;
 import org.skyve.metadata.module.menu.Menu;
 import org.skyve.metadata.module.menu.MenuItem;
+import org.skyve.metadata.module.query.MetaDataQueryDefinition;
 import org.skyve.metadata.repository.ProvidedRepository;
 import org.skyve.metadata.user.DocumentPermission;
 import org.skyve.metadata.user.DocumentPermissionScope;
@@ -1166,6 +1167,67 @@ class UserImplTest {
 
 	@Test
 	@SuppressWarnings("static-method")
+	void aMenuItemOfADocumentGivesItsDefaultQuerysListByTheNameOfTheQueryAndOfTheDocument() {
+		DocumentRef ref = new DocumentRef();
+		ref.setDefaultQueryName("qUsers");
+		ListItem item = new ListItem();
+		item.setDocumentName("User");
+		item.getUxUis().add("desktop");
+		Menu menu = mock(Menu.class);
+		when(menu.getItems()).thenReturn(List.of(item));
+		UserImpl user = userWithListHomes("a");
+		user.putModuleMenu(module("a"), menu);
+
+		withListHomes(module -> { /* nothing to see */ }, Map.of("Contact", new DocumentRef(), "User", ref), () -> {
+			for (UserAccess access : List.of(UserAccess.queryAggregate("a", "qUsers"), UserAccess.documentAggregate("a", "User"))) {
+				assertTrue(user.canAccess(access, "desktop"), access.toString());
+				assertFalse(user.canAccess(access, "external"), access.toString());
+			}
+		});
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void aMenuItemOfAModelDoesNotGiveTheListOfItsDocument() {
+		ListItem item = new ListItem();
+		item.setDocumentName("User");
+		item.setModelName("model");
+		Menu menu = mock(Menu.class);
+		when(menu.getItems()).thenReturn(List.of(item));
+		DocumentRef ref = new DocumentRef();
+		ref.setDefaultQueryName("qUsers");
+		UserAccess list = UserAccess.documentAggregate("a", "User");
+
+		UserImpl withoutDefaultQuery = userWithListHomes("a");
+		withoutDefaultQuery.putModuleMenu(module("a"), menu);
+		withListHomes(module -> { /* nothing to see */ }, () -> {
+			assertTrue(withoutDefaultQuery.canAccess(UserAccess.modelAggregate("a", "User", "model"), "desktop"));
+			assertFalse(withoutDefaultQuery.canAccess(list, "desktop"));
+		});
+		UserImpl withDefaultQuery = userWithListHomes("a");
+		withDefaultQuery.putModuleMenu(module("a"), menu);
+		withListHomes(module -> { /* nothing to see */ }, Map.of("Contact", new DocumentRef(), "User", ref),
+						() -> assertFalse(withDefaultQuery.canAccess(list, "desktop")));
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void aMenuItemOfAQueryDoesNotGiveTheListOfItsDocument() {
+		ListItem item = new ListItem();
+		item.setQueryName("qUsers");
+		Menu menu = mock(Menu.class);
+		when(menu.getItems()).thenReturn(List.of(item));
+		UserImpl user = userWithListHomes("a");
+		user.putModuleMenu(module("a"), menu);
+
+		withListHomes(module -> { /* nothing to see */ }, () -> {
+			assertTrue(user.canAccess(UserAccess.queryAggregate("a", "qUsers"), "desktop"));
+			assertFalse(user.canAccess(UserAccess.documentAggregate("a", "User"), "desktop"));
+		});
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
 	void canAccessInAnyUxUiIsTrueWhenAccessControlIsOff() {
 		boolean accessControl = UtilImpl.ACCESS_CONTROL;
 		UtilImpl.ACCESS_CONTROL = false;
@@ -1197,11 +1259,25 @@ class UserImplTest {
 	 * @param test	What to run.
 	 */
 	private static void withListHomes(Consumer<String> onModule, Runnable test) {
+		// no default queries
+		withListHomes(onModule, Map.of("Contact", new DocumentRef(), "User", new DocumentRef()), test);
+	}
+
+	/**
+	 * Runs with access control on, in a customer whose modules have the Contact list as their home.
+	 *
+	 * @param onModule	Given the name of each module the customer is asked for.
+	 * @param documentRefs	The modules' documents.
+	 * @param test	What to run.
+	 */
+	private static void withListHomes(Consumer<String> onModule, Map<String, DocumentRef> documentRefs, Runnable test) {
 		CustomerImpl customer = mock(CustomerImpl.class);
 		when(customer.getModule(anyString())).thenAnswer(invocation -> {
 			String moduleName = invocation.getArgument(0);
 			onModule.accept(moduleName);
-			return module(moduleName);
+			Module result = module(moduleName);
+			when(result.getDocumentRefs()).thenReturn(documentRefs);
+			return result;
 		});
 		ProvidedRepository repository = mock(ProvidedRepository.class);
 		when(repository.getCustomer("acme")).thenReturn(customer);
@@ -1225,7 +1301,9 @@ class UserImplTest {
 		when(result.getName()).thenReturn(name);
 		when(result.getHomeRef()).thenReturn(ViewType.list);
 		when(result.getHomeDocumentName()).thenReturn("Contact");
-		when(result.getDocumentRefs()).thenReturn(Map.of("Contact", new DocumentRef(), "User", new DocumentRef())); // no default query
+		MetaDataQueryDefinition query = mock(MetaDataQueryDefinition.class);
+		when(query.getDocumentName()).thenReturn("User");
+		when(result.getNullSafeMetaDataQuery("qUsers")).thenReturn(query);
 		Document document = mock(Document.class);
 		when(document.getOwningModuleName()).thenReturn(name);
 		when(result.getDocument(any(), anyString())).thenReturn(document);
