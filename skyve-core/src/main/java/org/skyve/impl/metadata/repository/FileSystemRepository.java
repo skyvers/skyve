@@ -87,6 +87,7 @@ public abstract class FileSystemRepository extends MutableCachedRepository {
 	 * the metadata is being evicted, and after an eviction that failed before it populated the keys. Never modified: a
 	 * new list replaces it.
 	 */
+	@SuppressWarnings("java:S3077") // the list is never modified and is replaced whole, so volatile publishes it safely
 	private volatile @Nullable List<String> vanillaModuleNames = null;
 	
 	/**
