@@ -10,6 +10,7 @@ import static org.hamcrest.Matchers.greaterThan;
 import static org.hamcrest.Matchers.hasItems;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 import static org.mockito.Mockito.mock;
@@ -437,6 +438,66 @@ class SseClientHandlerTest extends JerseyTest {
 
 		assertEquals(2, sink.sent.size());
 		assertTrue(sink.isClosed());
+	}
+
+	/**
+	 * A cockpit item is sent with a spread of 10 ms for each user its push names.
+	 */
+	@Test
+	@SuppressWarnings("static-method")
+	void testCockpitItemsCarryASpreadOfTenMillisecondsForEachUser() throws Exception {
+		assertEquals("[{\"spread\":10,\"type\":\"c\",\"what\":\"inbox\"}]", sentData(toUsers(1).cockpit("inbox")));
+		assertEquals("[{\"spread\":30,\"thread\":\"t1\",\"type\":\"c\",\"what\":\"messages\"}]",
+						sentData(toUsers(3).cockpit("messages", "t1")));
+	}
+
+	/**
+	 * The spread stops growing at 10 seconds, which 1,000 users reach.
+	 */
+	@Test
+	@SuppressWarnings("static-method")
+	void testSpreadIsAtMostTenSeconds() throws Exception {
+		assertThat(sentData(toUsers(999).cockpit("inbox")), containsString("\"spread\":9990,"));
+		assertThat(sentData(toUsers(1000).cockpit("inbox")), containsString("\"spread\":10000,"));
+		assertThat(sentData(toUsers(1001).cockpit("inbox")), containsString("\"spread\":10000,"));
+	}
+
+	/**
+	 * Only cockpit items carry a spread, whatever their order in the push: every other item is sent exactly as it is,
+	 * in a push with a cockpit item and in one with none.
+	 */
+	@Test
+	@SuppressWarnings("static-method")
+	void testOnlyCockpitItemsCarryASpread() throws Exception {
+		String others = "{\"message\":\"hi\",\"severity\":\"info\",\"type\":\"g\"},"
+							+ "{\"message\":\"there\",\"severity\":\"warn\",\"type\":\"m\"},"
+							+ "{\"type\":\"r\"},"
+							+ "{\"argument\":{\"type\":\"c\"},\"method\":\"f\",\"type\":\"j\"}";
+
+		assertEquals("[" + others + "]", sentData(withOtherItems(toUsers(2))));
+		assertEquals("[" + others + "]", sentData(withOtherItems(new org.skyve.util.PushMessage())), "a broadcast");
+		assertEquals("[" + others + ",{\"spread\":20,\"type\":\"c\",\"what\":\"inbox\"}]",
+						sentData(withOtherItems(toUsers(2)).cockpit("inbox")));
+		assertEquals("[{\"spread\":20,\"type\":\"c\",\"what\":\"inbox\"}," + others + "]",
+						sentData(withOtherItems(toUsers(2).cockpit("inbox"))));
+	}
+
+	/**
+	 * A push's items are shared by every receiver, so sending one leaves them as they were, and a second stream
+	 * sends the same.
+	 */
+	@Test
+	@SuppressWarnings("static-method")
+	void testSendingACockpitItemLeavesThePushAsItWas() throws Exception {
+		org.skyve.util.PushMessage push = toUsers(2).cockpit("messages", "t1").rerender();
+		Map<String, Object> cockpitItem = push.getItems().get(0);
+
+		String first = sentData(push);
+
+		assertEquals(2, push.getItems().size());
+		assertSame(cockpitItem, push.getItems().get(0));
+		assertEquals(Map.of("type", "c", "what", "messages", "thread", "t1"), cockpitItem);
+		assertEquals(first, sentData(push), "a second stream");
 	}
 
 	@Test
@@ -979,6 +1040,45 @@ class SseClientHandlerTest extends JerseyTest {
 		field.set(handler, new TestSse());
 
 		handler.streamEvents(sink, request, null);
+	}
+
+	/**
+	 * Serves a stream that is sent a push as it opens, and then closed.
+	 *
+	 * @param push	the push
+	 * @return the data the stream sent for the push
+	 */
+	private static String sentData(org.skyve.util.PushMessage push) throws Exception {
+		SseClientHandler handler = new SseClientHandler();
+		RecordingSink sink = new RecordingSink();
+		sink.onSend(0, () -> handler.sendMessage(push));
+		sink.onSend(1, handler::close);
+
+		serve(handler, sink);
+
+		return String.valueOf(sink.sent.get(1).getData());
+	}
+
+	/**
+	 * @param users	how many
+	 * @return a push that names that many users
+	 */
+	private static org.skyve.util.PushMessage toUsers(int users) {
+		org.skyve.util.PushMessage result = new org.skyve.util.PushMessage();
+		for (int i = 0; i < users; i++) {
+			result.user("user-" + i);
+		}
+		return result;
+	}
+
+	/**
+	 * Adds one item of every type but the cockpit's, the last with an argument that looks like a cockpit item.
+	 */
+	private static org.skyve.util.PushMessage withOtherItems(org.skyve.util.PushMessage push) {
+		return push.growl(MessageSeverity.info, "hi")
+					.message(MessageSeverity.warn, "there")
+					.rerender()
+					.execute("f", Map.of("type", "c"));
 	}
 
 	/**

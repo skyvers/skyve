@@ -3,6 +3,8 @@ package org.skyve.impl.web.service.sse;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 import java.util.concurrent.BlockingDeque;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.LinkedBlockingDeque;
@@ -94,6 +96,21 @@ public class SseClientHandler implements PushMessageReceiver {
 	 * The data of the event that ends a stream closed by another thread: a push with no items.
 	 */
 	private static final String NO_ITEMS = "[]";
+
+	/**
+	 * The type of a cockpit item (see {@link PushMessage#cockpit(String)}), as its "type" key holds it.
+	 */
+	private static final String COCKPIT_ITEM_TYPE = "c";
+
+	/**
+	 * The milliseconds that each user a push names adds to the window its clients spread their counts fetches over.
+	 */
+	private static final int SPREAD_MILLIS_PER_USER = 10;
+
+	/**
+	 * The most users counted in {@link #spreadMillis}, so that the window is at most 10 seconds.
+	 */
+	private static final int SPREAD_MAX_USERS = 1000;
 
 	private final BlockingDeque<PushMessage> messageQueue = new LinkedBlockingDeque<>(UtilImpl.PUSH_MESSAGE_QUEUE_SIZE);
 
@@ -427,7 +444,8 @@ public class SseClientHandler implements PushMessageReceiver {
 	/**
 	 * Builds a data {@link OutboundSseEvent} from a {@link PushMessage}.
 	 *
-	 * <p>The message's items are serialised to a JSON array and sent as the event data.
+	 * <p>The message's items are serialised to a JSON array and sent as the event data,
+	 * a cockpit item with its {@code spread} (see {@link #itemsToSend}).
 	 * Each event is assigned a monotonically increasing ID from {@link #eventIdSequence}
 	 * so that reconnecting clients can supply it in the {@code Last-Event-ID} header and
 	 * resume from the correct position in the stream.
@@ -436,7 +454,7 @@ public class SseClientHandler implements PushMessageReceiver {
 	 * @return an {@link OutboundSseEvent} carrying the serialised JSON payload
 	 */
 	private @Nonnull OutboundSseEvent createEvent(@Nonnull PushMessage msg) {
-		String msgString = JSON.marshall(msg.getItems());
+		String msgString = JSON.marshall(itemsToSend(msg));
 		long eventId = eventIdSequence.incrementAndGet();
 
 		return sse.newEventBuilder()
@@ -445,6 +463,47 @@ public class SseClientHandler implements PushMessageReceiver {
 				.data(msgString)
 				.mediaType(MediaType.APPLICATION_JSON_TYPE)
 				.build();
+	}
+
+	/**
+	 * Returns a push's items as they are sent: each cockpit item with {@code spread}, the whole milliseconds the client
+	 * may take, at random, before it fetches its counts, so that a push to many users is not answered by all of them
+	 * at once. The spread says roughly how many users the push names.
+	 *
+	 * <p>Threading: the message and its items are shared by every receiver, and may be written to several streams at
+	 * once, so they are not changed: a cockpit item is copied. Other items are returned as they are.
+	 *
+	 * @param msg the push message
+	 * @return the message's own list when it has no cockpit item, otherwise a new list
+	 */
+	private static @Nonnull List<Map<String, Object>> itemsToSend(@Nonnull PushMessage msg) {
+		if (! msg.hasCockpitItem()) {
+			return msg.getItems();
+		}
+
+		Integer spread = Integer.valueOf(spreadMillis(msg.getUserIds().size()));
+		List<Map<String, Object>> result = new ArrayList<>(msg.getItems().size());
+		for (Map<String, Object> item : msg.getItems()) {
+			if (COCKPIT_ITEM_TYPE.equals(item.get("type"))) {
+				Map<String, Object> spreadItem = new TreeMap<>(item);
+				spreadItem.put("spread", spread);
+				result.add(spreadItem);
+			}
+			else {
+				result.add(item);
+			}
+		}
+		return result;
+	}
+
+	/**
+	 * Returns the window, in milliseconds, that the clients of a push spread their counts fetches over.
+	 *
+	 * @param users the number of users the push names
+	 * @return {@value #SPREAD_MILLIS_PER_USER} for each user, for at most {@value #SPREAD_MAX_USERS} users
+	 */
+	private static int spreadMillis(int users) {
+		return Math.min(users, SPREAD_MAX_USERS) * SPREAD_MILLIS_PER_USER;
 	}
 
 	/**
