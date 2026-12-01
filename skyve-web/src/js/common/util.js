@@ -188,11 +188,6 @@ SKYVE.connectPush = function (onMessage, onOpen) {
 		stopAsking();
 	};
 
-	const askForReturn = () => {
-		lastReturn = performance.now();
-		ask();
-	};
-
 	const userReturned = () => {
 		const sinceAsked = performance.now() - lastReturn;
 		const closed = (source.readyState === EventSource.CLOSED) && (!pageLeft);
@@ -204,10 +199,15 @@ SKYVE.connectPush = function (onMessage, onOpen) {
 			returnedMeanwhile = (question?.signal.aborted === false);
 		}
 		else if (sinceAsked < RETURN_GAP) {
-			timer = setTimeout(askForReturn, RETURN_GAP - sinceAsked);
+			// the page may be hidden again by then
+			timer = setTimeout(() => {
+				timer = null;
+				userReturned();
+			}, RETURN_GAP - sinceAsked);
 		}
 		else {
-			askForReturn();
+			lastReturn = performance.now();
+			ask();
 		}
 	};
 

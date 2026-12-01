@@ -902,7 +902,8 @@ Now:
 
 A page whose stream is left closed, for whatever reason, asks once each time the user comes back to
 it (the page becomes visible, or its window is focused after another was), and opens it when it may.
-It asks at most every 10 seconds: a return sooner than that is asked for when they are over. So a page
+Its questions for returns are at least 10 seconds apart: a return sooner than that is asked for when they are over, if the
+page is still visible, and one while a question is out is asked for when that is refused. So a page
 gets its pushes back, without being reloaded, when its user has signed in again in another tab,
 or has used another page since Remember me or container SSO signed them in again. As any request
 does, a question signs in a user whose Remember me cookie is still valid, but it does not give such a
@@ -1390,7 +1391,7 @@ have. Where the code should see them whoever the user is, elevate on purpose, fo
 [`Persistence`](../skyve-core/src/main/java/org/skyve/persistence/Persistence.java)).
 
 **In development mode**, every request of a customer's users now fails while Skyve cannot load a module that you have
-changed, the customer's version of it, or a document that either declares as persistent and that has no table.
+changed, the customer's version of it, or a document with no table that the module or that version declares as persistent.
 
 **A document removed from a module, or from a customer's version of one, while Skyve runs** has no rows in
 BizQL and document queries from the next eviction, or in development mode from its next reload, until Skyve is

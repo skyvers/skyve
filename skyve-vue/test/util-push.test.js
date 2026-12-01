@@ -980,6 +980,20 @@ describe.each(RETURNS)('a page whose stream is left closed, when %s', (_, comeBa
         await expectOneStream(2);
     });
 
+    it('asks nothing for a sooner return when the page is hidden by the time the 10 seconds are over, but asks for the next', async () => {
+        await giveUp();
+        comeBack();
+        lastQuestion().answer(403);
+        await settle();
+        await advance(4000);
+        comeBack();
+        become('hidden');
+        await expectLeftClosed();
+        expect(questions).toHaveLength(2);
+        become('visible');
+        expect(questions).toHaveLength(3);
+    });
+
     it('asks for a sooner return as for any: nothing after it is refused or the server is down', async () => {
         for (const status of [403, 502]) {
             await giveUp();
