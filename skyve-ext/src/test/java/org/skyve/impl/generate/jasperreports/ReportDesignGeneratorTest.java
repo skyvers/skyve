@@ -174,6 +174,8 @@ class ReportDesignGeneratorTest {
 		persistent.setStrategy(Persistent.ExtensionStrategy.joined);
 		when(document.getPersistent()).thenReturn(persistent);
 		when(document.getExtends()).thenReturn(inherits);
+		when(document.getOwningModuleName()).thenReturn("sales");
+		when(customer.getModule("sales")).thenReturn(module);
 		when(module.getDocument(customer, "BaseOrder")).thenReturn(baseDocument);
 
 		DesignSpecification design = new FixedMetadataDesignSpecification(module, document);
@@ -833,6 +835,8 @@ class ReportDesignGeneratorTest {
 		persistent.setStrategy(Persistent.ExtensionStrategy.joined);
 		when(document.getPersistent()).thenReturn(persistent);
 		when(document.getExtends()).thenReturn(inherits);
+		when(document.getOwningModuleName()).thenReturn("sales");
+		when(customer.getModule("sales")).thenReturn(module);
 		when(module.getDocument(customer, "BaseOrder")).thenReturn(baseDocument);
 
 		DesignSpecification design = new NoJoinAliasDesignSpecification(module, document);

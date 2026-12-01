@@ -17,6 +17,12 @@ import org.junit.jupiter.api.function.ThrowingConsumer;
 import org.skyve.domain.Bean;
 import org.skyve.impl.bind.BindUtil;
 import org.skyve.impl.generate.ViewGenerator;
+import org.skyve.impl.generate.jasperreports.DesignSpecification;
+import org.skyve.impl.generate.jasperreports.DesignSpecification.Mode;
+import org.skyve.impl.generate.jasperreports.DesignSpecification.ReportType;
+import org.skyve.impl.generate.jasperreports.DocumentReportDesignGenerator;
+import org.skyve.impl.generate.jasperreports.JasperReportRenderer;
+import org.skyve.impl.generate.jasperreports.Renderer;
 import org.skyve.impl.metadata.model.document.field.Enumeration;
 import org.skyve.impl.metadata.module.ModuleImpl;
 import org.skyve.impl.metadata.repository.DefaultRepository;
@@ -339,6 +345,30 @@ class DocumentHierarchyModulesH2Test extends AbstractH2Test {
 			know(names, admin, MIDDLE, "kitchensink");
 
 			assertEquals(UserAccess.singular("kitchensink", MIDDLE), UserAccess.singular("admin", BOTTOM).determineSingularBaseDocument());
+		});
+	}
+
+	/** A sub-report's document is named within the module of the document that has the collection. */
+	@Test
+	void aReportJoinsToTheTableOfTheDocumentExtended() {
+		withEachOfTheNames(names -> {
+			hierarchy(Names.UNKNOWN);
+			refer(admin, BOTTOM, "test");
+			know(names, admin, MIDDLE, "kitchensink");
+			DesignSpecification design = new DesignSpecification();
+			design.setName("hierarchy");
+			design.setModuleName("admin");
+			design.setDocumentName(BOTTOM);
+			design.setReportType(ReportType.report);
+			design.setMode(Mode.sql);
+			design.setDefinitionSource(DesignSpecification.DefinitionSource.document);
+
+			new DocumentReportDesignGenerator().populateDesign(design);
+
+			assertTrue(Objects.requireNonNull(design.getJoins()).containsValue(" join KIT_HierarchyMiddle b on a.bizId = b.bizId"),
+						String.valueOf(design.getJoins()));
+			assertTrue(Renderer.renderDesign(design).contains(" join KIT_HierarchyMiddle b on "));
+			assertTrue(new JasperReportRenderer(design).getJrxml().contains(" join KIT_HierarchyMiddle b on "));
 		});
 	}
 
