@@ -162,7 +162,7 @@ Work through this list. Each item links to the detail.
     for the users' language. If your own English is in a country's bundle, such as `i18n_en_AU`, put it
     in `i18n.properties` or `i18n_en.properties`: plain English no longer finds it through the server's
     locale.
-27. **A push stream ends with its session** (every installation). It went on after the user signed out or
+25. **A push stream ends with its session** (every installation). It went on after the user signed out or
     the session expired, and still got their pushes. A page whose user is signed in again by Remember me
     or container SSO gets none until it is reloaded. See
     [Push streams and sessions](#push-streams-and-sessions).
