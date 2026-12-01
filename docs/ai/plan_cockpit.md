@@ -710,7 +710,8 @@ the SmartClient servlets do:
 ### Server endpoints
 
 A servlet, `CockpitServlet`, declared in `web.xml` and mapped to `/cockpit/*`, like Skyve's other services
-(decision 31). Commenting out its `<servlet>` and `<servlet-mapping>` removes the endpoint entirely. The
+(decision 31). Commenting out its `<servlet>` and `<servlet-mapping>` removes the endpoint; the button and panel stay, and
+their calls answer 404. The
 `<cockpitRoles>` feature roles stay the normal per-customer switch, and the `web.xml` entry is the hard off switch for
 an installation.
 
@@ -1064,7 +1065,8 @@ and Mike settle the next phases (Q&A track below), so that C2 and C3 are ready t
 - The renderers' flag: `isc.BizUtil.canUseCockpit` (SmartClient) and `HarnessView.isCanUseCockpit()` (PrimeFaces).
 - The `/cockpit` calls and JSON shapes in [Server endpoints](#server-endpoints).
 - The push item on the wire: `PushMessage.cockpit(what)` and `cockpit(what, thread)` add `{"type": "c", "what": ...,
-  "thread": ...}` to the message's items.
+  "thread": ...}` to the message's items; `SseClientHandler` adds `"spread"` as it writes the event
+  (`plan_cockpit_perf.md`, P8a).
 
 **Streams.**
 

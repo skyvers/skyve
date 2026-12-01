@@ -71,7 +71,7 @@ deferring the fetches of hidden tabs.
   for clocks. **Why it is safe:** a row leaves the database only when `archiveTimestamp <= now - retainDeletedDocumentsDays`
   (`ExportDocumentsToArchiveJob.getDeletableBeans`), and a row is exported after it is created, so any row created after
   that cutoff is still in the database, whatever order rows are exported or deleted in. A row in the archive alone is
-  therefore older than the cutoff, and so older than every row of the page. Retention of 0 or less never skips.
+  therefore older than the cutoff, and so older than every row of the page. A retention of 1 day or less never skips.
   `search` (the message audit) and `find` are unchanged: an audit always reads both.
 - **P10. Accepted limits of P9**, documented in the Javadoc: after a restore of an older database backup, or after the
   retention is raised, archived rows inside the window that the database lost are not shown on a page that the database
