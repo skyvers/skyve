@@ -133,7 +133,8 @@ PrimeFaces and SmartClient half by itself), the measurements, and last E.
 - [ ] The strings answer is served from the browser's cache on the next page, carries no CSRF token, and changes URL with
       the language.
 - [ ] A cached strings answer followed by a POST works (the token is the current one).
-- [ ] A burst of pushes makes one counts fetch, within the first push's `spread`; what is on screen is fetched at once.
+- [ ] Pushes that arrive while a counts fetch waits share it, and a fetch is made within the `spread` of a push that asked for
+  it (a push after the fetch has gone starts another wait); what is on screen is fetched at once.
 - [ ] A stream sends its own random reconnection delay as it opens; what P13 shows, and its fix if it is real.
 - [ ] A recent full page makes no archive search; a page that is short, or reaches past the cutoff, does, and no message is
       missing or repeated whatever order rows were exported and deleted in.
