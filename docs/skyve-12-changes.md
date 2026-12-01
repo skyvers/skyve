@@ -50,6 +50,13 @@ What is new in Skyve 12, and what an application has to do to take it.
   a list column with `escape="false"` (SmartClient and the Vue grid), an unescaped label, a rich
   text or HTML widget, an HTML formatter or a dashboard tile, and a crafted reset-password link
   ran script on `resetPassword.jsp`. See [Sanitised values](#sanitised-values).
+- **Security: users are kept to the rows that their document permission scopes allow.** Earlier versions
+  did not always do so. Every installation should upgrade, and some applications must act. See
+  [Modules that cannot be read](#modules-that-cannot-be-read),
+  [Documents that a customer's module changes](#documents-that-a-customers-module-changes) and
+  [Scopes after a save or a delete](#scopes-after-a-save-or-a-delete).
+- **Security: a push stream ends with its session.** In earlier versions it went on after the user signed
+  out or the session expired. See [Push streams and sessions](#push-streams-and-sessions).
 - **The Vue list grid's snapshot picker shows its failures.** A failed list, create, update or
   delete is shown in the grid's error dialog, in English like the rest of the grid's text. A
   failed create keeps the name you typed, and while the list reloads the old one is shown
@@ -151,32 +158,34 @@ Work through this list. Each item links to the detail.
     [After-commit actions, async work and async mail](#after-commit-actions-async-work-and-async-mail).
 22. **A class of yours that implements `User` directly must add `canAccess(UserAccess)`.** One that
     extends `UserImpl` or `SuperUser` needs nothing, and nor does a mock. See
-    [Refused links](#refused-links).
+    [Refused links](#refused-links). Its `getCustomer()` must also be a `CustomerImpl`, as loading and
+    saving a bean needed already: setting such a user, or a mocked one, on a Hibernate persistence now does too.
 23. **To get the refusal page, take `pages/refused.jsp`, `web.xml` and the i18n keys, and let your
     `UxUiSelector` say what it can switch to.** Until then a refused record goes to the error page, as it
     did, and so does a refused list, which rendered without its rows. See
     [Refused links](#refused-links).
-24. **Texts no longer follow the server's default locale.** A language with no `i18n` bundle, English
+24. **Texts no longer follow the JVM's default locale.** A language with no `i18n` bundle, English
     included, now gets the root bundle's English. It got the bundle of the JVM's default locale where
-    there is one, so a server in German showed English users German. If you relied on that, add a bundle
+    there is one, so a JVM in German showed English users German. If you relied on that, add a bundle
     for the users' language. If your own English is in a country's bundle, such as `i18n_en_AU`, put it
-    in `i18n.properties` or `i18n_en.properties`: plain English no longer finds it through the server's
-    locale.
-25. **A push stream ends with its session** (every installation). It went on after the user signed out or
+    in `i18n.properties` or `i18n_en.properties`: plain English no longer finds it through the JVM's
+    default locale.
+25. **Security: a push stream ends with its session** (every installation). It went on after the user signed out or
     the session expired, and still got their pushes. A page whose user is signed in again by Remember me
     or container SSO gets none until it is reloaded. See
     [Push streams and sessions](#push-streams-and-sessions).
-26. **Skyve does not start, and does not evict its metadata, when it cannot read every module and every
-    customer's version of one, and does not evict it when one has been removed.** Check that the
-    operating system user that Skyve runs as can read everything in the deployed `modules` and
+26. **Security: Skyve now refuses to start, and refuses to evict its metadata, if it cannot read every
+    module and every customer's version of one.** It also refuses to evict it if one has been removed.
+    Check that the operating system user that Skyve runs as can read everything in the deployed `modules` and
     `customers` directories, and restart to remove a module or a customer's version of one. See
     [Modules that cannot be read](#modules-that-cannot-be-read).
-27. **Document permission scopes now cover every document of a customer's version of a module.** If a
-    customer of yours overrides a module, or has one of its own, code of yours that reads a document that its version adds,
-    leaves out, or makes persistent, transient or dynamic can read fewer rows. See
+27. **Security: document permission scopes now cover every document of a customer's version of a module.**
+    If a customer of yours overrides a module, or has one of its own, code of yours can read fewer rows of
+    a document that its version adds, leaves out, or makes persistent, transient or dynamic. See
     [Documents that a customer's module changes](#documents-that-a-customers-module-changes).
-28. **Saving a bean no longer changes the scope of the document that its document extends**, so code of
-    yours that reads that document after the save can read other rows than it did. See
+28. **Security: saving a bean of a document that extends another no longer changes the scope of the document
+    at the top of the hierarchy**, so code of yours that reads that document after the save can read other
+    rows than it did. See
     [Scopes after a save or a delete](#scopes-after-a-save-or-a-delete).
 
 `skyve:assemble` does items 5 and 6 and most of 11, but it does not merge: it deletes and
@@ -657,11 +666,8 @@ Skyve's backup.
 #### The archive and customers
 
 Skyve does not start with an archive configured on a multi-tenant installation (no `customer` in
-`skyve.json`), as before, so there is nothing to do for this. The archive now keeps customers apart
-all the same: the export job exports each customer in turn, every archived row is indexed with its
-customer, and a multi-tenant archive read would be restricted to the reader's customer. An
-installation with a `customer` in `skyve.json` exports and reads as it did, and its archive indexes
-need no rebuild.
+`skyve.json`), as before, so there is nothing to do for this. An installation with a `customer` in
+`skyve.json` exports and reads as it did, and its archive indexes need no rebuild.
 
 A `DocumentConverter` of yours needs no change: the index job adds the customer to each row itself.
 
@@ -1214,7 +1220,7 @@ that is there but cannot be read is now an error, and so is one that has gone si
 
 **At startup**, Skyve does not deploy when it cannot read `modules`, a customer's `modules`, the directory of a module
 or of a customer's version of one, the module's XML file, or a directory in it, down to three levels below the
-module's (those of a document's views for a UX/UI). That includes a link that cannot be followed because it leads to
+module's (such as `<document>/views/<UX/UI>`). That includes a link that cannot be followed because it leads to
 itself. Anything whose name starts with a dot is left alone, and so is a link to something that is not there. The
 exception names what it could not read. Let the operating system user that Skyve runs as read it, or remove it if it
 is not a module's (the `lost+found` of a mounted disk, or a `node_modules`, for example). Maven goals and tools that
@@ -1222,13 +1228,15 @@ read the modules, domain generation included, fail in the same way.
 
 **When you evict the metadata** (the Control Panel), the modules and the customers' versions of them are listed
 first. If one cannot be read, or one that Skyve has is no longer there, the eviction is refused with a message that
-names it, and the application's metadata is as it was (the dynamic metadata that an application keeps for your
-session, if it does, has been evicted). They are listed again, with everything in them, as the metadata is read
+names it, and the application's metadata is as it was. (If your application keeps dynamic metadata for each session,
+yours has been evicted all the same.) They are listed again, with everything in them, as the metadata is read
 back. If that fails, the evicted metadata is gone, requests that need it fail, and Skyve must be restarted.
 
 **To add or remove a module, or a customer's version of one, restart or redeploy.** One removed from a running server
 stays until then, and no metadata can be evicted. A module added to it is not there until then; do not evict the
-metadata before the restart, as the eviction fails and so do requests after it.
+metadata before the restart, as the eviction fails and so do requests after it. A document, unlike a module, can be
+removed from a running server: see
+[Documents that a customer's module changes](#documents-that-a-customers-module-changes) for what becomes of its rows.
 
 **If you have your own repository** that extends `FileSystemRepository` and overrides `populateKeys()`, it must
 call `super.populateKeys()`. Otherwise the repository names no modules and Skyve does not start.
@@ -1246,23 +1254,25 @@ customer's version leaves out, or makes transient or dynamic. That includes a mo
 Any other entity that is mapped has no rows in BizQL and document queries, for super users too and whatever the
 elevation: one that no document names any more, or another customer's. SQL is not affected.
 
-**Who must act.** An application with such a customer, if code of its own reads one of these documents without
-elevating, as any user: an ordinary user, the public user, a REST user, someone who is registering themselves,
-or the super user that a job runs as. It now gets the rows in the scope of the privilege that the user has on
+**Who must act.** Anyone with such a customer whose own code reads one of these documents without elevating. It does
+not matter who the user is: an ordinary user, the public user, a REST user, someone who is registering themselves,
+or the super user that a job runs as. The code now gets the rows in the scope of the privilege that the user has on
 the document, and none without one. A super user gets the customer's. A query that joins to the document by
 its name is affected too.
 
 **What to do.** Look for code and queries that read these documents, in a Bizlet, an action or a list model for
 example. Where the user should see the rows, give a role of theirs the privilege, in the scope that they should
 have. Where the code should see them whoever the user is, elevate on purpose, for that read alone, with
-`withDocumentPermissionScopes`.
+`withDocumentPermissionScopes` (see its Javadoc in
+[`Persistence`](../skyve-core/src/main/java/org/skyve/persistence/Persistence.java)).
 
-**In development mode**, a change to a module, to a customer's version of it, or to a document of either that has no
-table, that does not load now fails every request of that customer's users.
+**In development mode**, every request of a customer's users now fails while Skyve cannot load a module that you have
+changed, the customer's version of it, or a document with no table in either.
 
 **A document removed from a module, or from a customer's version of one, while Skyve runs** has no rows in
 BizQL and document queries from the next eviction, or in development mode from its next reload, until Skyve is
-restarted.
+restarted. A whole module, or a customer's version of one, cannot be removed like this: see
+[Modules that cannot be read](#modules-that-cannot-be-read).
 
 ### Scopes after a save or a delete
 
@@ -1277,4 +1287,10 @@ set. They do so whether the check passes, fails or throws.
 **Who must act.** An application whose code saves a bean of such a document, or deletes one that such a document
 refers to, and then reads the document at the top in the same request or job. It now gets the rows in the scope
 of the privilege on the document at the top. Where it should get others, give the privilege in the scope that it
-needs, or elevate for that read with `withDocumentPermissionScopes`.
+needs, or elevate for that read with `withDocumentPermissionScopes` (see its Javadoc in
+[`Persistence`](../skyve-core/src/main/java/org/skyve/persistence/Persistence.java)).
+
+**A save inside an elevation puts the user's own scope back for the document of each bean saved**, whether or not it
+extends another, until the elevation is over. A delete does for the documents that refer to the one deleted. It always
+did, and the document at the top of the hierarchy is now the one put back. So elevate for a read after the save, and not
+around both.
