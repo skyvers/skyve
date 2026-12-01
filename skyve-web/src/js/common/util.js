@@ -62,10 +62,11 @@ if (!window.SKYVE) {
  * - It may (2xx): it is opened again. If it ends without opening, the server is asked again after the next wait, at most
  *   UNOPENED_LIMIT times in a row; it is then left closed, as the server (its limit on receivers, for example) or
  *   something in front of it refuses it, and asking on would keep the session alive.
- * - The server is down (404 while it is not deployed, a proxy's 502, 503 or 504, or no answer within ANSWER_LIMIT): it is
- *   asked again after the next wait, for as long as that is so. None of these is an answer of Skyve's.
+ * - The server is down (404 where there is no application, a proxy's 502, 503 or 504, or no answer within ANSWER_LIMIT):
+ *   it is asked again after the next wait, for as long as that is so. None of these is an answer of Skyve's.
  * - Anything else, such as 403 or the redirect to sign in, which is not followed: it is left closed, as the user is not
- *   signed in, and asking on would keep a session alive.
+ *   signed in, and asking on would keep a session alive. So is 405, which WildFly's welcome content answers while the
+ *   application is being redeployed, as that loses the sessions.
  * The question has the stream's Accept header, which keeps Spring Security from saving it as the request to go to after
  * the next sign in.
  *
