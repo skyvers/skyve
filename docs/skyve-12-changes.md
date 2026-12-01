@@ -1243,6 +1243,5 @@ example. Where the user should see the rows, give a role of theirs the privilege
 have. Where the code should see them whoever the user is, elevate on purpose, for that read alone, with
 `withDocumentPermissionScopes`.
 
-**In development mode**, a change to a customer's version of a module, to one of its documents, or to a document
-of the module that the customer's version leaves out, that does not load now fails every request of that
-customer's users.
+**In development mode**, a change to a module, to a customer's version of it, or to a document of either that has no
+table, that does not load now fails every request of that customer's users.

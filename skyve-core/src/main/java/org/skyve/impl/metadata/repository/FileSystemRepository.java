@@ -3,6 +3,7 @@ package org.skyve.impl.metadata.repository;
 import java.io.File;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.file.AccessDeniedException;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.NotDirectoryException;
@@ -166,7 +167,8 @@ public abstract class FileSystemRepository extends MutableCachedRepository {
 	 *
 	 * <p>Side effects: lists the vanilla modules and remembers their names for {@link #getAllVanillaModuleNames()}.
 	 *
-	 * A subclass that overrides this must call it: the repository names no module otherwise.
+	 * A subclass that overrides this must call it: the repository names no module otherwise. One that calls it again for
+	 * another path must have every module there that it had before.
 	 *
 	 * @throws MetaDataException when the modules cannot all be listed, or one that is named is no longer there
 	 */
@@ -664,15 +666,21 @@ public abstract class FileSystemRepository extends MutableCachedRepository {
 	}
 
 	/**
-	 * Determines whether a path is a file, or a link to one.
+	 * Determines whether a path is there and is not a directory.
 	 *
 	 * @param path the path
-	 * @return {@code true} for a file; {@code false} for anything else, and when there is no such path
-	 * @throws MetaDataException when the path is there and its attributes cannot be read
+	 * @return {@code true} for anything but a directory; {@code false} for a directory, and when there is no such path
+	 * @throws MetaDataException when the path is there and is not a directory, and cannot be read
 	 */
 	private static boolean isFile(@Nonnull Path path) {
 		try {
-			return Files.readAttributes(path, BasicFileAttributes.class).isRegularFile();
+			if (Files.readAttributes(path, BasicFileAttributes.class).isDirectory()) {
+				return false;
+			}
+			if (! Files.isReadable(path)) {
+				throw new AccessDeniedException(path.toString());
+			}
+			return true;
 		}
 		catch (@SuppressWarnings("unused") NoSuchFileException e) {
 			return false;

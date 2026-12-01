@@ -1502,6 +1502,17 @@ class FileSystemRepositoryTest {
 						() -> assertThrows(MetaDataException.class, () -> new LocalDesignRepository(basePath)));
 	}
 
+	@Test
+	void aRepositoryIsNotCreatedWhenAModulesFileCannotBeRead() throws Exception {
+		createVanillaModule("modA");
+		Path unreadable = tempDir.resolve("modules/modA/modA.xml");
+
+		whileUnreadable(unreadable, () -> {
+			MetaDataException e = assertThrows(MetaDataException.class, () -> new LocalDesignRepository(basePath));
+			assertTrue(String.valueOf(e.getMessage()).startsWith("Cannot read " + unreadable), e.getMessage());
+		});
+	}
+
 	/** A link to itself cannot be read by any user, so needs no permissions. */
 	@Test
 	void aRepositoryIsNotCreatedWhenTheModulesDirectoryIsALinkToItself() {
@@ -1568,9 +1579,9 @@ class FileSystemRepositoryTest {
 		}
 	}
 
-	/** Does something while a directory cannot be read; skips the test where permissions do not stop it, as for root. */
-	private static void whileUnreadable(Path directory, Doing doing) throws Exception {
-		whilePermitted(directory, "---------", doing);
+	/** Does something while a directory or file cannot be read; skips the test where permissions do not stop it, as for root. */
+	private static void whileUnreadable(Path path, Doing doing) throws Exception {
+		whilePermitted(path, "---------", doing);
 	}
 
 	/** Does something while a directory has the permissions; skips the test where permissions do not stop it, as for root. */
@@ -1579,7 +1590,8 @@ class FileSystemRepositoryTest {
 		Set<PosixFilePermission> original = Files.getPosixFilePermissions(directory);
 		Files.setPosixFilePermissions(directory, PosixFilePermissions.fromString(permissions));
 		try {
-			assumeFalse(Files.isExecutable(directory), "the permissions stop this user");
+			assumeFalse((! permissions.startsWith("r")) && Files.isReadable(directory), "the permissions stop this user reading");
+			assumeFalse(Files.isDirectory(directory) && Files.isExecutable(directory), "the permissions stop this user searching");
 			doing.run();
 		}
 		finally {

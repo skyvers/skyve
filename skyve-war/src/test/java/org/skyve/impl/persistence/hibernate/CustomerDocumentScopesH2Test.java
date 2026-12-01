@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.reflect.Method;
@@ -15,6 +16,7 @@ import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
+import org.hibernate.HibernateException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -38,6 +40,7 @@ import org.skyve.impl.util.XMLMetaData;
 import org.skyve.metadata.customer.Customer;
 import org.skyve.metadata.model.Dynamic;
 import org.skyve.metadata.model.Extends;
+import org.skyve.metadata.model.Persistent;
 import org.skyve.metadata.model.document.Document;
 import org.skyve.metadata.module.Module;
 import org.skyve.metadata.module.Module.DocumentRef;
@@ -59,9 +62,10 @@ import util.AbstractH2Test;
 class CustomerDocumentScopesH2Test extends AbstractH2Test {
 	private static final String TEST_CUSTOMER = "test";
 	private static final String CUSTOMER_ONLY = "OverrideCustomerOnly";
+	private static final String MAPPED_BASE = "OverrideMappedBase";
 
 	private ProvidedRepository original;
-	private RecordingRepository repository;
+	private OverridingRepository repository;
 	private User superUser;
 	private Customer customer;
 	private Module module;
@@ -71,7 +75,7 @@ class CustomerDocumentScopesH2Test extends AbstractH2Test {
 	@BeforeEach
 	void makeRows() {
 		original = ProvidedRepositoryFactory.getNullSafe();
-		repository = new RecordingRepository();
+		repository = new OverridingRepository();
 		DefaultRepository chain = new DefaultRepository();
 		chain.removeDelegate(1);
 		chain.addDelegate(repository);
@@ -252,14 +256,68 @@ class CustomerDocumentScopesH2Test extends AbstractH2Test {
 		assertEquals(Set.of(own, others), customerOnly(), "the filters are those of the document it extends");
 	}
 
+	// ======== a document that extends a mapped one that the customer's override makes persistent ========
+
 	@Test
-	void aVanillaDocumentIsLookedUpOnlyWhenTheCustomersVersionAppliedNothing() {
-		repository.vanillaLookups.clear();
+	void aUserReadsNoRowsOfADocumentThatExtendsOneTheOverrideMakesPersistent() {
+		overrideMappedBase();
+		row("TEST_OverrideMappedSub", "bob", "test2");
 
-		newSession(user());
+		newSession(globalOnTheMappedBase(user()));
 
-		assertTrue(repository.vanillaLookups.contains("DeleteDuringPostDelete"));
-		assertFalse(repository.vanillaLookups.contains("OverrideAdds"));
+		assertNoMappedSubs();
+	}
+
+	@Test
+	void aUserWithAMenuReadsNoRowsOfADocumentThatExtendsOneTheOverrideMakesPersistent() {
+		overrideMappedBase();
+		row("TEST_OverrideMappedSub", "bob", "test2");
+		UserImpl alice = globalOnTheMappedBase(user());
+		giveMenu(alice);
+
+		newSession(alice);
+
+		assertNoMappedSubs();
+	}
+
+	@Test
+	void aSuperUserReadsNoRowsOfAnotherCustomersOfADocumentThatExtendsOneTheOverrideMakesPersistent() {
+		overrideMappedBase();
+		row("TEST_OverrideMappedSub", "bob", "test2");
+
+		newSession(new SuperUser(user()) {
+			private static final long serialVersionUID = 1L;
+
+			@Override
+			public DocumentPermissionScope getScope(String moduleName, String documentName) {
+				return MAPPED_BASE.equals(documentName) ? DocumentPermissionScope.global : super.getScope(moduleName, documentName);
+			}
+		});
+
+		assertNoMappedSubs();
+	}
+
+	// ======== a document that is not mapped ========
+
+	@Test
+	void aPersistentDocumentThatIsNotMappedIsReported() {
+		overrideMappedBase();
+		UserImpl alice = user();
+
+		HibernateException e = assertThrows(HibernateException.class, () -> newSession(alice));
+
+		assertEquals("No such filter configured [testOverrideMappedBaseNoneFilter]", e.getMessage());
+	}
+
+	@Test
+	void aDocumentThatIsNotMappedAndNeedNotBeIsNotReported() {
+		override(MAPPED_BASE, document -> {
+			document.setPersistent(persistent("TEST_OverrideMappedBase"));
+			document.setDynamic(new Dynamic());
+		});
+		UserImpl alice = user();
+
+		assertDoesNotThrow(() -> newSession(alice));
 	}
 
 	// ======== a customer's own document that another module refers to ========
@@ -413,13 +471,50 @@ class CustomerDocumentScopesH2Test extends AbstractH2Test {
 		row("TEST_OverrideLinkTarget", "bob", "test2");
 	}
 
-	/**
-	 * Puts an override of the document into the repository for the test customer, which has none of it, and returns it.
-	 */
+	/** Puts an override of the document that the customer has none of into the repository, and returns it. */
 	private Document overrideLinkTarget(Consumer<DocumentMetaData> change) {
-		DocumentMetaData document = XMLMetaData.unmarshalDocumentFile(repository.path() + "modules/test/OverrideLinkTarget/OverrideLinkTarget.xml");
+		return override("OverrideLinkTarget", change);
+	}
+
+	/** Puts an override of the mapped document into the repository that makes it persistent, though it is not mapped. */
+	private void overrideMappedBase() {
+		override(MAPPED_BASE, document -> document.setPersistent(persistent("TEST_OverrideMappedBase")));
+	}
+
+	/** Puts an override of a vanilla document of the module's into the repository for the test customer, and returns it. */
+	private Document override(String documentName, Consumer<DocumentMetaData> change) {
+		DocumentMetaData document = XMLMetaData.unmarshalDocumentFile(repository.path() + "modules/test/" + documentName + '/' + documentName + ".xml");
 		change.accept(document);
 		return repository.putDocument(customer, module, document);
+	}
+
+	private static Persistent persistent(String name) {
+		Persistent result = new Persistent();
+		result.setName(name);
+		return result;
+	}
+
+	/** Gives a user the mapped document in global scope, for which nothing that needs its mapping is applied. */
+	private static UserImpl globalOnTheMappedBase(UserImpl user) {
+		UserImpl result = new UserImpl() {
+			private static final long serialVersionUID = 1L;
+
+			@Override
+			public DocumentPermissionScope getScope(String moduleName, String documentName) {
+				return MAPPED_BASE.equals(documentName) ? DocumentPermissionScope.global : super.getScope(moduleName, documentName);
+			}
+		};
+		result.setCustomerName(user.getCustomerName());
+		result.setName(user.getName());
+		result.setId(user.getId());
+		return result;
+	}
+
+	/** Asserts that the persistence's user reads no row of the document that extends the mapped one, however they query it. */
+	private static void assertNoMappedSubs() {
+		Persistence p = CORE.getPersistence();
+		assertAll(() -> assertEquals(0, rows("OverrideMappedSub"), "BizQL"),
+					() -> assertEquals(0, p.newDocumentQuery("test", "OverrideMappedSub").<PersistentBean>beanResults().size(), "document query"));
 	}
 
 	/** Asserts that the persistence's user reads no row of the document that the tests override, however they query it. */
@@ -451,18 +546,8 @@ class CustomerDocumentScopesH2Test extends AbstractH2Test {
 									.scalarResults(String.class).size();
 	}
 
-	/** The repository of an application, with the names of the documents it looks up for no customer. */
-	private static final class RecordingRepository extends LocalDataStoreRepository {
-		private final Set<String> vanillaLookups = new TreeSet<>();
-
-		@Override
-		public Document getDocument(Customer forCustomer, Module inModule, String documentName) {
-			if ((forCustomer == null) && (vanillaLookups != null)) { // null in the constructor
-				vanillaLookups.add(documentName);
-			}
-			return super.getDocument(forCustomer, inModule, documentName);
-		}
-
+	/** The application's repository, of this test only. */
+	private static final class OverridingRepository extends LocalDataStoreRepository {
 		private String path() {
 			return absolutePath;
 		}

@@ -18,6 +18,7 @@ import java.util.Map.Entry;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
@@ -53,6 +54,7 @@ import org.hibernate.integrator.spi.Integrator;
 import org.hibernate.integrator.spi.IntegratorService;
 import org.hibernate.internal.SessionImpl;
 import org.hibernate.mapping.Column;
+import org.hibernate.persister.entity.EntityPersister;
 import org.hibernate.query.NativeQuery;
 import org.hibernate.query.Query;
 import org.hibernate.service.spi.SessionFactoryServiceRegistry;
@@ -1000,50 +1002,39 @@ public abstract class AbstractHibernatePersistence extends AbstractPersistence {
 	 * @param scope The document permission scope.
 	 */
 	private void setDocumentPermissionScopes(@Nonnull DocumentPermissionScope scope) {
-		applyDocumentPermissionScopes(document -> scope);
+		applyDocumentPermissionScopes((moduleName, documentName) -> scope);
 	}
 	
 	/**
 	 * Reset Hibernate filters to each document's default permission scope.
 	 */
 	private void resetDocumentPermissionScopes() {
-		applyDocumentPermissionScopes(this::getUserScope);
+		applyDocumentPermissionScopes(user::getScope);
 	}
 
 	/**
-	 * Returns the scope that the user's own privileges give a document.
+	 * Apply Hibernate filters to every document's mapped entity, in every module.
+	 * An entity left out here is not filtered at all, so the metadata says only which documents there are - those that the
+	 * customer's version of the module declares, if the customer has the module, and those that the module itself does, as
+	 * an entity stays mapped when the customer's version leaves its document out - and the mapping says which of them have
+	 * filters, whatever either version makes of a document or of the one it extends. The user's menus play no part.
 	 *
-	 * @param document The document.
-	 * @return The scope, which is <code>none</code> when the user has no privilege on the document.
+	 * @param scopeOf Answers the scope to apply to a document of a module.
 	 */
-	private @Nonnull DocumentPermissionScope getUserScope(@Nonnull Document document) {
-		return user.getScope(document.getOwningModuleName(), document.getName());
-	}
-
-	/**
-	 * Apply Hibernate filters to every document, as the customer has it, in every module.
-	 * A document left out here is not filtered at all, so what is applied depends on the modules that the user's customer
-	 * has, and never on the user's menus or privileges. Of each module that the customer has, these are the documents of
-	 * the customer's version of it and, as a vanilla document stays mapped when that version leaves it out, refers to
-	 * another module's by its name, or makes it transient or dynamic, the vanilla documents for which nothing was applied.
-	 * Of each module that it does not have, they are the vanilla documents.
-	 *
-	 * @param scopeOf Answers the scope to apply to each document.
-	 */
-	private void applyDocumentPermissionScopes(@Nonnull Function<Document, DocumentPermissionScope> scopeOf) {
+	private void applyDocumentPermissionScopes(@Nonnull BiFunction<String, String, DocumentPermissionScope> scopeOf) {
 		ProvidedRepository repository = ProvidedRepositoryFactory.getNullSafe();
 		Customer customer = user.getCustomer();
 
 		for (String moduleName : repository.getAllVanillaModuleNames()) {
-			Set<String> applied = new HashSet<>();
+			Set<String> documentNames = new HashSet<>();
 			Module customerModule = hasModule(customer, moduleName) ? repository.getModule(customer, moduleName) : null;
 			if (customerModule != null) {
-				applyFilters(repository, customer, customerModule, moduleName, applied, scopeOf);
+				applyFilters(customer, customerModule, moduleName, documentNames, scopeOf);
 			}
 
 			Module vanillaModule = repository.getModule(null, moduleName);
 			if (vanillaModule != null) {
-				applyFilters(repository, null, vanillaModule, moduleName, applied, scopeOf);
+				applyFilters(null, vanillaModule, moduleName, documentNames, scopeOf);
 			}
 		}
 	}
@@ -1060,35 +1051,53 @@ public abstract class AbstractHibernatePersistence extends AbstractPersistence {
 	}
 
 	/**
-	 * Apply Hibernate filters to the persistent documents that a version of a module declares, except those already applied.
+	 * Apply Hibernate filters to the documents that a version of a module declares, except those already done.
 	 *
-	 * @param repository The repository.
 	 * @param customer The customer whose version of the module it is, or <code>null</code> for the vanilla module.
 	 * @param module The module.
 	 * @param moduleName The module name.
-	 * @param applied The names of the documents applied, to which those applied here are added. ORM sub-classes are among
-	 * 		them, as their filters are those of the document at the top of their hierarchy.
-	 * @param scopeOf Answers the scope to apply to each document.
+	 * @param documentNames The names of the documents done, to which those done here are added.
+	 * @param scopeOf Answers the scope to apply to a document of a module.
 	 */
-	private void applyFilters(@Nonnull ProvidedRepository repository,
-								@Nullable Customer customer,
+	private void applyFilters(@Nullable Customer customer,
 								@Nonnull Module module,
 								@Nonnull String moduleName,
-								@Nonnull Set<String> applied,
-								@Nonnull Function<Document, DocumentPermissionScope> scopeOf) {
+								@Nonnull Set<String> documentNames,
+								@Nonnull BiFunction<String, String, DocumentPermissionScope> scopeOf) {
 		for (Entry<String, DocumentRef> ref : module.getDocumentRefs().entrySet()) {
 			String documentName = ref.getKey();
 			if (moduleName.equals(ref.getValue().getOwningModuleName()) && // document belongs to this module
-					(! applied.contains(documentName))) {
-				Document document = module.getDocument(customer, documentName);
-				if ((! document.isDynamic()) && document.isPersistable()) {
-					applied.add(documentName);
-					if (repository.findNearestPersistentSingleOrJoinedSuperDocument(customer, module, document) == null) { // not an ORM sub-class (which don't have filters)
-						applyFilters(document, scopeOf.apply(document));
-					}
-				}
+					documentNames.add(documentName) &&
+					hasFilters(customer, module, moduleName, documentName)) {
+				applyFilters(moduleName, documentName, scopeOf.apply(moduleName, documentName));
 			}
 		}
+	}
+
+	/**
+	 * Determines whether a document's entity has filters of its own. That of an ORM sub-class does not, as its filters are
+	 * those of the entity at the top of its hierarchy. A document that is not mapped, but whose metadata says that it
+	 * should be, is said to have them, so that applying them reports that it is not.
+	 *
+	 * @param customer The customer whose version of the module it is, or <code>null</code> for the vanilla module.
+	 * @param module The module.
+	 * @param moduleName The module name.
+	 * @param documentName The name of a document that belongs to the module.
+	 * @return <code>true</code> if filters are to be applied.
+	 */
+	private boolean hasFilters(@Nullable Customer customer,
+								@Nonnull Module module,
+								@Nonnull String moduleName,
+								@Nonnull String documentName) {
+		EntityPersister persister = ((SessionFactoryImplementor) sf).getMetamodel().entityPersisters().get(getDocumentEntityName(moduleName, documentName));
+		if (persister != null) {
+			return (persister.getEntityMetamodel().getSuperclass() == null);
+		}
+
+		Document document = module.getDocument(customer, documentName);
+		return (! document.isDynamic()) &&
+				document.isPersistable() &&
+				(ProvidedRepositoryFactory.getNullSafe().findNearestPersistentSingleOrJoinedSuperDocument(customer, module, document) == null);
 	}
 
 	/**
@@ -1122,19 +1131,20 @@ public abstract class AbstractHibernatePersistence extends AbstractPersistence {
 			}
 		}
 
-		applyFilters(filterDocument, scope);
+		applyFilters(filterDocument.getOwningModuleName(), filterDocument.getName(), scope);
 	}
 
 	/**
 	 * Enable the Hibernate filters of a document that a scope needs, and disable its others.
 	 *
-	 * @param filterDocument The document that has the filters, so not an ORM sub-class.
+	 * @param moduleName The name of the module that owns the document.
+	 * @param documentName The name of the document that has the filters, so not an ORM sub-class.
 	 * @param scope The permission scope.
 	 */
 	@SuppressWarnings("java:S3776") // Complexity OK
-	private void applyFilters(@Nonnull Document filterDocument, @Nonnull DocumentPermissionScope scope) {
+	private void applyFilters(@Nonnull String moduleName, @Nonnull String documentName, @Nonnull DocumentPermissionScope scope) {
 		String userDataGroupId = user.getDataGroupId();
-		String entityName = getDocumentEntityName(filterDocument.getOwningModuleName(), filterDocument.getName());
+		String entityName = getDocumentEntityName(moduleName, documentName);
 		
 		// Catch HibernateException here which may mean that gen domain needs to be run.
 		try {
@@ -1184,7 +1194,8 @@ public abstract class AbstractHibernatePersistence extends AbstractPersistence {
 	 * @param document The document whose scope should be restored.
 	 */
 	private void resetFilters(@Nonnull Document document) {
-		setFilters(document, getUserScope(document));
+		DocumentPermissionScope scope = user.getScope(document.getOwningModuleName(), document.getName());
+		setFilters(document, scope);
 	}
 	
 	/**
