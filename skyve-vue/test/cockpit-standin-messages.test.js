@@ -182,8 +182,8 @@ describe('messages', () => {
         expect((await post(`threads/${channel.id}/read`)).json).toEqual({});
         expect((await get('counts')).json.messages).toBe(6);
         expect(notification.read).not.toBeNull();
-        await vi.waitFor(() => expect(changed).toHaveBeenCalledWith({ type: 'c', what: 'messages', thread: channel.id }));
-        expect(changed).toHaveBeenCalledWith({ type: 'c', what: 'activity' });
+        await vi.waitFor(() => expect(changed).toHaveBeenCalledWith({ type: 'c', what: 'messages', thread: channel.id, spread: 10 }));
+        expect(changed).toHaveBeenCalledWith({ type: 'c', what: 'activity', spread: 10 });
     });
 
     it('posts to a thread: the others\' counters rise, the author\'s read time is the message\'s, and the thread is pushed', async () => {
@@ -196,7 +196,7 @@ describe('messages', () => {
         expect(result.json.thread).toMatchObject({ id: channel.id, unread: 0 });
         const after = standIn.server.members.filter((m) => m.threadId === channel.id).map((m) => m.unread);
         expect(after).toEqual(before.map((n, i) => ((standIn.server.members.filter((m) => m.threadId === channel.id)[i].userId === 'u1') ? 0 : n + 1)));
-        await vi.waitFor(() => expect(changed).toHaveBeenCalledWith({ type: 'c', what: 'messages', thread: channel.id }));
+        await vi.waitFor(() => expect(changed).toHaveBeenCalledWith({ type: 'c', what: 'messages', thread: channel.id, spread: 10 }));
     });
 
     it('makes a record\'s thread with its first post, the author a member, and the link\'s bizKey from the record', async () => {

@@ -67,7 +67,7 @@
  * - Paging is by (time, id) after before and beforeId, as for notifications, and times are whole
  *   seconds. The counts' messages is the sum of the user's counters of threads not muted; activity leaves out message
  *   and mention notifications, and "Mark all read" leaves them unread, so that they are counted once.
- * - A change pushes {type: "c", what: "messages", thread} (reading also pushes activity).
+ * - A change pushes {type: "c", what: "messages", thread, spread} (reading also pushes activity).
  *
  * Inbox (seeded by seedInbox below; the providers registered for the user's customer, in registration order):
  * - GET inbox answers 200 {groups}: one {provider, title, count, failed} for each provider, in order; a provider that
@@ -134,6 +134,8 @@ const TEXT = {
  * server answers it.
  */
 const DIRECT_FALLBACK_NAME = 'Direct message';
+/** A push item's spread: the server's for a push to one user (it is 10 for each, at most 10,000). */
+const SPREAD = 10;
 /** The page size when GET notifications has no limit, and its cap. */
 const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 100;
@@ -176,7 +178,7 @@ const server = {
 	sendToken: !new URLSearchParams(window.location.search).has('notoken'),
 	/** Resolves held GETs (?hold). */
 	release: null,
-	/** When true, a change made through the panel pushes {type: "c", what: "activity"}, as CockpitServlet does. */
+	/** When true, a change made through the panel pushes {type: "c", what: "activity", spread}, as CockpitServlet does. */
 	pushOnChange: true,
 	/**
 	 * The inbox providers, in registration order: {name, title, items, fails} (items as GET inbox/items answers them;
@@ -422,7 +424,7 @@ function counts() {
  */
 function push() {
 	if (server.pushOnChange) {
-		setTimeout(() => window.SKYVE.cockpit.changed({ type: 'c', what: 'activity' }), 0);
+		setTimeout(() => window.SKYVE.cockpit.changed({ type: 'c', what: 'activity', spread: SPREAD }), 0);
 	}
 }
 
@@ -733,7 +735,7 @@ function textLinks(messageText) {
 /** Tells the panel that a thread changed, as the server's push would after its commit. */
 function pushThread(threadId) {
 	if (server.pushOnChange) {
-		setTimeout(() => window.SKYVE.cockpit.changed({ type: 'c', what: 'messages', thread: threadId }), 0);
+		setTimeout(() => window.SKYVE.cockpit.changed({ type: 'c', what: 'messages', thread: threadId, spread: SPREAD }), 0);
 	}
 }
 
@@ -1469,7 +1471,7 @@ ROUTES.push(['GET', /^strings$/, (match, params) => strings(params)]);
  */
 function inboxChanged() {
 	server.inboxCount = null;
-	setTimeout(() => window.SKYVE.cockpit.changed({ type: 'c', what: 'inbox' }), 0);
+	setTimeout(() => window.SKYVE.cockpit.changed({ type: 'c', what: 'inbox', spread: SPREAD }), 0);
 }
 
 /** A user of the directory, by id. */

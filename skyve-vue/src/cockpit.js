@@ -18,15 +18,15 @@
  * - context({module, document, bizId, bizKey, webId, persisted} | null): records the open view (the Messages tab's "This
  *   record" and @this use it). persisted is false for a record not saved yet, which has its bizId already and offers no
  *   discussion; a context without it counts as saved.
- * - changed(item): a push item {type: "c", what, thread} changed something, or with no item the push stream has just
- *   (re)opened. Fetches the counts, except for "inbox" while the Inbox tab is on screen: after a random time (see
- *   refreshCountsSoon in cockpit/counts.js), or at once when the stream first opens. With no item or what
- *   "activity", also fetches the Activity tab's lists when they are on screen. With no item or what "messages", also
- *   fetches what the Messages tab shows when it is on screen: the open thread's newest messages when the item is about
- *   that thread (or there is no item), or the thread list when no thread is open. With no item or what "inbox", also
- *   fetches the Inbox tab's groups and items when they are on screen; their sum is then the inbox count (for "inbox" the
- *   providers are so asked once, not twice). What is on screen is fetched at once. With no item before mount(), it
- *   fetches nothing: the mount does.
+ * - changed(item): a push item {type: "c", what, thread, spread} changed something, or with no item the push stream has
+ *   just (re)opened. Fetches the counts, except for "inbox" while the Inbox tab is on screen: after a random time, up to
+ *   the item's spread in milliseconds (see refreshCountsSoon in cockpit/counts.js), or at once when the stream first
+ *   opens. With no item or what "activity", also fetches the Activity tab's lists when they are on screen. With no item
+ *   or what "messages", also fetches what the Messages tab shows when it is on screen: the open thread's newest messages
+ *   when the item is about that thread (or there is no item), or the thread list when no thread is open. With no item or
+ *   what "inbox", also fetches the Inbox tab's groups and items when they are on screen; their sum is then the inbox
+ *   count (for "inbox" the providers are so asked once, not twice). What is on screen is fetched at once. With no item
+ *   before mount(), it fetches nothing: the mount does.
  * - open(), close(): open or close the panel, remembered in localStorage. The open state the last page stored is
  *   restored on mount on a wide window only (a sheet over every page as it loads would hide it). Before mount() they
  *   set the state that the mounted panel shows, whatever order a replayed queue holds them in.
@@ -156,7 +156,7 @@ const cockpit = {
 		}
 		// an inbox item changes no other count, and the Inbox tab's refresh sets that one
 		if ((item?.what !== 'inbox') || !inboxShown()) {
-			refreshCountsSoon();
+			refreshCountsSoon(item?.spread);
 		}
 		refreshShown(item);
 	},

@@ -3,13 +3,18 @@ import { call } from './server.js';
 import { attemptInBackground, refresh, serial } from './attempt.js';
 
 /**
- * The longest that a push's counts fetch waits, in milliseconds: each tab waits a random time up to it, so that a push
- * to many tabs (or their streams reopening when the server restarts) is not answered by all of them at once.
+ * The longest that the counts fetch of the stream reopening waits, in milliseconds (a push says its own, its spread):
+ * each tab waits a random time up to it, so that the streams of many tabs reopening when the server restarts, or a push
+ * to many, is not answered by all of them at once.
  */
 const COUNTS_DELAY = 2000;
+/** The most that a push's spread counts for, in milliseconds. */
+const MAX_SPREAD = 10000;
 
 /** The timer of the counts fetch that waits, or null when none does. */
 let waiting = null;
+/** When the fetch that waits is due (by performance.now()), meaningful only while one does. */
+let due = 0;
 
 /**
  * Whether the Inbox tab has set the inbox count since the counts were last asked for: its groups' sum then stands when
@@ -53,15 +58,27 @@ export function refreshCounts() {
 }
 
 /**
- * Fetches the counts after a random time up to COUNTS_DELAY. Calls made while a fetch waits share it: the time is not
- * extended.
+ * Fetches the counts after a random time up to a push item's spread, in milliseconds (it grows with how many users the
+ * push went to), or up to COUNTS_DELAY when there is none, or what is given is not a finite number of 0 or more. Calls
+ * made while a fetch waits share it: it is never made later, and is made earlier when a call's own time is sooner, so
+ * that a push to a few users is not held behind one to many.
  */
-export function refreshCountsSoon() {
+export function refreshCountsSoon(spread) {
+	const longest = (Number.isFinite(spread) && (spread >= 0)) ? Math.min(spread, MAX_SPREAD) : COUNTS_DELAY;
+	const delay = Math.random() * longest; // NOSONAR javascript:S2245 it only spreads the tabs' fetches out: nothing secret rests on it
+	const at = performance.now() + delay;
 	if (waiting === null) {
 		inboxSummed = false;
-		waiting = setTimeout(() => {
-			waiting = null;
-			fetchCounts();
-		}, Math.random() * COUNTS_DELAY); // NOSONAR javascript:S2245 it only spreads the tabs' fetches out: nothing secret rests on it
 	}
+	else if (at < due) {
+		clearTimeout(waiting);
+	}
+	else {
+		return;
+	}
+	due = at;
+	waiting = setTimeout(() => {
+		waiting = null;
+		fetchCounts();
+	}, delay);
 }

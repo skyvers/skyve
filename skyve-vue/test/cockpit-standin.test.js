@@ -174,7 +174,7 @@ describe('notifications', () => {
         expect((await get('counts')).json.activity).toBe(0);
         await post('notifications/read', {});
         await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(2));
-        expect(changed).toHaveBeenCalledWith({ type: 'c', what: 'activity' });
+        expect(changed).toHaveBeenCalledWith({ type: 'c', what: 'activity', spread: 10 });
     });
 
     it('marks one read with 200 {}, again with the same answer, and an unknown one is 404', async () => {
