@@ -210,13 +210,19 @@ public class CockpitJob implements Job {
 
 	/**
 	 * Rolls back what the last transaction holds, which is nothing meant to be kept, and closes the thread's
-	 * persistence, removing it from the thread.
+	 * persistence, removing it from the thread. {@code rollback()} and not {@code setRollbackOnly()}, as committing a
+	 * rollback-only transaction warns of lost work, and every run ends here. A transaction that a failure left
+	 * rollback-only, which {@code rollback()} leaves active, is ended by the commit, with that warning.
 	 *
 	 * @param persistence	The thread's persistence.
 	 */
 	private static void end(@Nonnull AbstractPersistence persistence) {
-		persistence.setRollbackOnly();
-		persistence.commit(true);
+		try {
+			persistence.rollback();
+		}
+		finally {
+			persistence.commit(true);
+		}
 	}
 
 	/**
@@ -402,14 +408,15 @@ public class CockpitJob implements Job {
 	}
 
 	/**
-	 * Ends a failed transaction, whatever its state (rolling back an active or rollback-only transaction alike),
-	 * forgets the beans it loaded, so the next transaction cannot flush their changes, and begins the next.
+	 * Ends a transaction that is not to be kept, whatever its state (rolling back an active or rollback-only transaction
+	 * alike, as {@link #end(AbstractPersistence)} does), forgets the beans it loaded, so the next transaction cannot flush
+	 * their changes, and begins the next.
 	 * Package-private, for the digest's transaction per recipient ({@link CockpitDigest}).
 	 *
 	 * @param persistence	The thread's persistence.
 	 */
 	static void abandon(@Nonnull AbstractPersistence persistence) {
-		persistence.setRollbackOnly();
+		persistence.rollback();
 		persistence.commit(false);
 		persistence.evictAllCached();
 		persistence.begin();
