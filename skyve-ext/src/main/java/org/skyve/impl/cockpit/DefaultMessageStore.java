@@ -6,7 +6,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Optional;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 
 import org.apache.lucene.search.Sort;
@@ -38,7 +38,8 @@ import jakarta.annotation.Nullable;
  * by every customer. It searches the fields that skyve-war's message converter indexes: {@code bizId},
  * {@code bizCustomer}, {@code threadId}, {@code authorUserId}, {@code createdTime} and {@code text}, sorting by
  * {@code createdTime_sort} and {@code bizId_sort}. The archive is asked for the rows the database did not give, so a
- * row in both stores is taken from the database.
+ * row in both stores is taken from the database. A thread's page that the database fills with recent messages is not
+ * looked for in the archive at all: see {@link #page(String, String, Timestamp, String, int)}.
  *
  * <p>Thread-safe: holds no state.
  */
@@ -96,6 +97,12 @@ class DefaultMessageStore implements MessageStore {
 																				.reversed();
 
 	/**
+	 * The margin, in days, taken off the archive's retention, as the servers that create, export, delete and read a
+	 * message may not agree on the time.
+	 */
+	private static final int CLOCK_MARGIN_DAYS = 1;
+
+	/**
 	 * Creates the store, which holds no state, so making one costs nothing.
 	 */
 	DefaultMessageStore() {
@@ -105,8 +112,20 @@ class DefaultMessageStore implements MessageStore {
 	/**
 	 * {@inheritDoc}
 	 *
-	 * <p>Cost: one query of at most {@code limit} rows and, with an archive, one Lucene search of at most {@code limit}
-	 * hits, each read from its archive file (through the archive's cache).
+	 * <p>The archive is not searched when the database filled the page ({@code limit} rows) and the last of those rows
+	 * was created less than {@code retainDeletedDocumentsDays - 1} days ago. The archive job deletes a row no sooner than
+	 * {@code retainDeletedDocumentsDays} after it exported it, and exports it after it is created, so a row that is only
+	 * in the archive is older than the retention, and so older than every row of the page, whatever order rows were
+	 * exported and deleted in. The day less is a margin for servers whose clocks, time zones included, are less than a
+	 * day apart. A retention of one day or less leaves nothing inside the margin, so the archive is then always searched.
+	 *
+	 * <p>Limits: a row inside the retention that the database lost in another way is not shown on a page that the
+	 * database fills, until it is older than the retention less the margin. That is so when the database was restored
+	 * from an older backup, when the retention was raised after rows had been deleted, and when rows are deleted sooner
+	 * by a second {@code archive.documents} entry for {@code admin.Message}, or by another node, with a shorter retention.
+	 *
+	 * <p>Cost: one query of at most {@code limit} rows and, with an archive that may hold a row of the page, one Lucene
+	 * search of at most {@code limit} hits, each read from its archive file (through the archive's cache).
 	 */
 	@Override
 	public @Nonnull List<MessageRow> page(@Nonnull String customerName,
@@ -121,10 +140,15 @@ class DefaultMessageStore implements MessageStore {
 							.putParameter(THREAD_ID, threadId);
 			return rows(after(query, before, beforeId).setMaxResults(limit).beanResults());
 		});
+		ArchiveDocConfig archive = archive();
+		if ((archive == null) ||
+				((stored.size() == limit) && isTooRecentForArchiveAlone(archive, stored.get(limit - 1).createdTime()))) {
+			return stored;
+		}
 
 		LuceneFilter filter = archiveFilter(customerName, before, beforeId, stored);
 		filter.addEquals(THREAD_ID, threadId);
-		return merge(stored, archived(filter, limit), limit);
+		return merge(stored, archived(archive, filter, limit), limit);
 	}
 
 	/**
@@ -133,7 +157,8 @@ class DefaultMessageStore implements MessageStore {
 	 * <p>Text is matched ignoring case, by the database's {@code lower} and the archive's lower-cased terms. A member
 	 * criterion is resolved to the ids of the member's threads first; a member of no thread matches nothing.
 	 *
-	 * <p>Cost: as {@link #page}, with one more query for a member criterion. The database's "contains" is a
+	 * <p>Cost: one query of at most {@code limit} rows, one more for a member criterion and, with an archive, always one
+	 * Lucene search of at most {@code limit} hits, each read as {@link #page}'s are. The database's "contains" is a
 	 * {@code like} that no index serves, and the archive's a wildcard scan of whole-message terms.
 	 */
 	@Override
@@ -173,6 +198,10 @@ class DefaultMessageStore implements MessageStore {
 			}
 			return rows(after(query, before, beforeId).setMaxResults(limit).beanResults());
 		});
+		ArchiveDocConfig archive = archive();
+		if (archive == null) {
+			return stored;
+		}
 
 		LuceneFilter filter = archiveFilter(customerName, before, beforeId, stored);
 		String authorUserId = criteria.authorUserId();
@@ -197,7 +226,7 @@ class DefaultMessageStore implements MessageStore {
 		if (containing != null) {
 			filter.addContains(TEXT, containing);
 		}
-		return merge(stored, archived(filter, limit), limit);
+		return merge(stored, archived(archive, filter, limit), limit);
 	}
 
 	/**
@@ -222,7 +251,8 @@ class DefaultMessageStore implements MessageStore {
 		if (stored != null) {
 			return row(stored, stored.getArchiveTimestamp() != null);
 		}
-		if (Util.getArchiveConfig().findArchiveDocConfig(AppConstants.ADMIN_MODULE_NAME, AppConstants.MESSAGE_DOCUMENT_NAME).isEmpty()) {
+		ArchiveDocConfig archive = archive();
+		if (archive == null) {
 			return null;
 		}
 		List<String> threadIds = elevated(p -> p.newBizQL(MEMBER_THREAD_IDS)
@@ -237,7 +267,7 @@ class DefaultMessageStore implements MessageStore {
 		filter.addEquals(Bean.DOCUMENT_ID, messageId);
 		filter.addEquals(AUTHOR_USER_ID, authorUserId);
 		filter.addIn(THREAD_ID, threadIds.toArray());
-		List<MessageRow> archived = archived(filter, 1);
+		List<MessageRow> archived = archived(archive, filter, 1);
 		return archived.isEmpty() ? null : archived.get(0);
 	}
 
@@ -381,20 +411,41 @@ class DefaultMessageStore implements MessageStore {
 	}
 
 	/**
+	 * Returns the archive of {@code admin.Message}.
+	 *
+	 * @return	Its configuration, or {@code null} when none is configured.
+	 */
+	private static @Nullable ArchiveDocConfig archive() {
+		return Util.getArchiveConfig()
+					.findArchiveDocConfig(AppConstants.ADMIN_MODULE_NAME, AppConstants.MESSAGE_DOCUMENT_NAME)
+					.orElse(null);
+	}
+
+	/**
+	 * Tells whether a message created at a time, or later, is too recent to be in the archive alone, for the reason that
+	 * {@link #page(String, String, Timestamp, String, int)} gives.
+	 *
+	 * @param archive	The archive's configuration.
+	 * @param createdTime	The time.
+	 * @return	{@code true} when the retention is longer than {@link #CLOCK_MARGIN_DAYS} and the time is less than the
+	 * 			retention less that margin ago.
+	 */
+	private static boolean isTooRecentForArchiveAlone(@Nonnull ArchiveDocConfig archive, @Nonnull Timestamp createdTime) {
+		int retainedDays = archive.retainDeletedDocumentsDays();
+		return (retainedDays > CLOCK_MARGIN_DAYS) &&
+				(createdTime.getTime() > (System.currentTimeMillis() - TimeUnit.DAYS.toMillis((long) retainedDays - CLOCK_MARGIN_DAYS)));
+	}
+
+	/**
 	 * Searches the archive of {@code admin.Message}, newest first.
 	 *
+	 * @param archive	The archive's configuration.
 	 * @param filter	The filter, which names the customer.
 	 * @param limit	The most rows to return.
-	 * @return	A new mutable list of the rows, marked archived; empty when no archive is configured for
-	 * 			{@code admin.Message} or it has no index yet.
+	 * @return	A new mutable list of the rows, marked archived; empty when the archive has no index yet.
 	 */
-	private static @Nonnull List<MessageRow> archived(@Nonnull LuceneFilter filter, int limit) {
-		Optional<ArchiveDocConfig> docConfig = Util.getArchiveConfig().findArchiveDocConfig(AppConstants.ADMIN_MODULE_NAME,
-																								AppConstants.MESSAGE_DOCUMENT_NAME);
-		if (docConfig.isEmpty()) {
-			return new ArrayList<>(0);
-		}
-		List<Message> messages = ArchiveRetriever.getInstance().retrieveAll(docConfig.get(), filter, ARCHIVE_NEWEST_FIRST, limit);
+	private static @Nonnull List<MessageRow> archived(@Nonnull ArchiveDocConfig archive, @Nonnull LuceneFilter filter, int limit) {
+		List<Message> messages = ArchiveRetriever.getInstance().retrieveAll(archive, filter, ARCHIVE_NEWEST_FIRST, limit);
 		List<MessageRow> result = new ArrayList<>(messages.size());
 		for (Message message : messages) {
 			result.add(row(message, true));

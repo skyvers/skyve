@@ -20,9 +20,13 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 
+import org.apache.lucene.store.Directory;
+import org.apache.lucene.store.FilterDirectory;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -40,9 +44,13 @@ import org.skyve.impl.archive.list.ArchivedDocumentListModel;
 import org.skyve.impl.archive.list.LuceneFilter;
 import org.skyve.impl.archive.support.ArchiveRetriever;
 import org.skyve.impl.archive.support.ArchiveLuceneIndexerSingleton;
+import org.skyve.impl.archive.support.ArchiveLuceneIndexerSingleton.LuceneConfig;
 import org.skyve.impl.archive.support.ArchiveUtils;
 import org.skyve.impl.metadata.customer.CustomerImpl;
+import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
+import org.skyve.impl.metadata.user.RoleImpl;
 import org.skyve.impl.metadata.user.SuperUser;
+import org.skyve.impl.metadata.user.UserImpl;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.impl.util.UtilImpl.ArchiveConfig;
@@ -69,13 +77,16 @@ import util.AbstractH2TestTruncate;
  * one at 21 goes) and a batch fills with exportable rows however many young ones there are; then the real
  * {@link IndexArchivesJob} indexes the files, and {@link DefaultMessageStore} reads a thread across the database and
  * the archive newest first, with no gaps and no duplicates, also when the database lacks rows in the middle that the
- * archive has, and never another customer's line, though the archive file and index are shared. Through the messaging service, edits and deletes reach the archive as their window says.
+ * archive has, and never another customer's line, though the archive file and index are shared. A page that the
+ * database fills with messages inside the retention, less a day, is read without searching the archive; every other
+ * page searches it. Through the messaging service, edits and deletes reach the archive as their window says.
  */
 @SuppressWarnings({"java:S5960", "static-method"}) // assertions are test-only; tests are instance methods
 class MessageArchiveH2Test extends AbstractH2TestTruncate {
 	private static final String OTHER_CUSTOMER = "test2";
 	private static final int BATCH_SIZE = 2;
-	private static final ArchiveDocConfig MESSAGE_CONFIG = new ArchiveDocConfig(AdminDocument.MESSAGE, "message-archive", 7);
+	private static final int RETAINED_DAYS = 7;
+	private static final ArchiveDocConfig MESSAGE_CONFIG = new ArchiveDocConfig(AdminDocument.MESSAGE, "message-archive", RETAINED_DAYS);
 
 	private ArchiveConfig originalConfig;
 	private final DefaultMessageStore store = new DefaultMessageStore();
@@ -83,15 +94,22 @@ class MessageArchiveH2Test extends AbstractH2TestTruncate {
 	@BeforeEach
 	void configureTheMessageArchive() {
 		originalConfig = UtilImpl.ARCHIVE_CONFIG;
-		UtilImpl.ARCHIVE_CONFIG = new ArchiveConfig(120, BATCH_SIZE, List.of(MESSAGE_CONFIG), ArchivedDocumentCacheConfig.DEFAULT,
+		configureTheMessageArchive(RETAINED_DAYS);
+	}
+
+	/**
+	 * Configures the message archive with a retention, to be called before {@link #index()} registers the index.
+	 */
+	private static void configureTheMessageArchive(int retainDeletedDocumentsDays) {
+		ArchiveDocConfig config = new ArchiveDocConfig(AdminDocument.MESSAGE, MESSAGE_CONFIG.directory(), retainDeletedDocumentsDays);
+		UtilImpl.ARCHIVE_CONFIG = new ArchiveConfig(120, BATCH_SIZE, List.of(config), ArchivedDocumentCacheConfig.DEFAULT,
 														new ArchiveSchedule("", CUSTOMER, "archiveJob"));
 	}
 
 	@AfterEach
 	void removeTheMessageArchive() throws Exception {
 		ArchiveLuceneIndexerSingleton.getInstance().shutdown();
-		// the cache keys on file and offset, which the next test's files reuse
-		EXT.getCaching().getEHCache(ArchivedDocumentCacheConfig.CACHE_NAME, Serializable.class, Bean.class).clear();
+		clearTheArchiveCache();
 		UtilImpl.ARCHIVE_CONFIG = originalConfig;
 		File archive = Path.of(UtilImpl.CONTENT_DIRECTORY, "archive").toFile();
 		if (archive.exists()) {
@@ -101,6 +119,16 @@ class MessageArchiveH2Test extends AbstractH2TestTruncate {
 		Persistence p = CORE.getPersistence();
 		p.newSQL("delete from ADM_Message where bizCustomer = '" + OTHER_CUSTOMER + "'").execute();
 		commit();
+	}
+
+	/**
+	 * Clears the cache of archived beans, which keys on file and offset, which the next files reuse. The first bean read
+	 * from the archive makes it.
+	 */
+	private static void clearTheArchiveCache() {
+		if (EXT.getCaching().isEHCache(ArchivedDocumentCacheConfig.CACHE_NAME)) {
+			EXT.getCaching().getEHCache(ArchivedDocumentCacheConfig.CACHE_NAME, Serializable.class, Bean.class).clear();
+		}
 	}
 
 	@Test
@@ -130,8 +158,8 @@ class MessageArchiveH2Test extends AbstractH2TestTruncate {
 
 	/**
 	 * A thread of 8 messages: 3 young ones only in the database, 5 exported, of which the retention delete (here by SQL)
-	 * removed the 2nd and 4th from the database, which no longer holds a contiguous run of the thread. Paged 2 at a time,
-	 * it reads every message once, newest first.
+	 * removed the 2nd and 4th, past the retention, from the database, which no longer holds a contiguous run of the
+	 * thread. Paged 2 at a time, it reads every message once, newest first.
 	 */
 	@Test
 	void aThreadReadsAcrossBothStoresInOrderWithNoGapsOrDuplicates() throws Exception {
@@ -142,7 +170,7 @@ class MessageArchiveH2Test extends AbstractH2TestTruncate {
 		}
 		List<String> exported = new ArrayList<>();
 		for (int i = 1; i <= 5; i++) {
-			exported.add(message(threadId, "old " + i, minutesAgo(30L + i)).getBizId());
+			exported.add(message(threadId, "old " + i, daysAgo(RETAINED_DAYS + i)).getBizId());
 		}
 		expected.addAll(exported);
 		commit();
@@ -169,12 +197,12 @@ class MessageArchiveH2Test extends AbstractH2TestTruncate {
 
 	/**
 	 * Equal created times across the database and the archive: the database's and the archive's halves of a run of one
-	 * second interleave by bizId.
+	 * second, past the retention, interleave by bizId.
 	 */
 	@Test
 	void equalTimesAcrossBothStoresInterleaveByBizId() throws Exception {
 		String threadId = id();
-		Timestamp tied = minutesAgo(30);
+		Timestamp tied = daysAgo(RETAINED_DAYS + 1);
 		List<String> ids = new ArrayList<>();
 		for (int i = 0; i < 6; i++) {
 			ids.add(message(threadId, "tied " + i, tied).getBizId());
@@ -197,6 +225,234 @@ class MessageArchiveH2Test extends AbstractH2TestTruncate {
 		}
 
 		assertEquals(ids, paged);
+	}
+
+	/**
+	 * A thread whose rows were exported late and early, and deleted by the real retention delete, so that the database
+	 * lacks some of the messages past the retention and holds others older than them: whatever the size of the page,
+	 * and so wherever pages end around the retention and the day's margin, every message is read once, newest first.
+	 */
+	@Test
+	void rowsExportedAndDeletedOutOfOrderAroundTheRetentionReadWithNoGapOrRepeat() throws Exception {
+		String threadId = id();
+		// none is within a test's running time of the retention (7 days) or of the margin inside it (6)
+		double[] ages = {0.1, 1.5, 5.5, 5.9, 6.1, 6.5, 6.9, 7.1, 7.4, 7.6, 7.9, 8.1, 8.5, 9.5, 10.5};
+		Set<Double> deleted = Set.of(Double.valueOf(7.1), Double.valueOf(7.6), Double.valueOf(7.9), Double.valueOf(8.5), Double.valueOf(9.5));
+		List<String> expected = new ArrayList<>();
+		Map<Double, String> idsByAge = new HashMap<>();
+		for (double age : ages) {
+			String messageId = message(threadId, age + " days old", daysAgo(age)).getBizId();
+			expected.add(messageId);
+			idsByAge.put(Double.valueOf(age), messageId);
+		}
+		commit();
+		runExport();
+		for (Double age : deleted) {
+			// exported an hour after it was created; the others were exported just now
+			exportedAt(idsByAge.get(age), daysAgo(age.doubleValue() - (1.0 / 24)));
+		}
+		runExport();
+		index();
+		for (double age : ages) {
+			Double key = Double.valueOf(age);
+			assertEquals(Boolean.valueOf(deleted.contains(key)), Boolean.valueOf(! isStored(idsByAge.get(key))), age + " days old");
+		}
+
+		for (int limit = 1; limit <= (ages.length + 1); limit++) {
+			assertEquals(expected, paged(threadId, limit), "pages of " + limit);
+		}
+	}
+
+	/**
+	 * A thread's pages of 2: the newest two, which the database fills with recent messages, do not search the archive,
+	 * though it holds copies of them; the one that the last recent message and the first past the margin share, and the
+	 * one after it, do, and so does one page of the whole thread, which starts recent.
+	 */
+	@Test
+	void onlyPagesThatReachPastTheMarginSearchTheArchive() throws Exception {
+		String threadId = id();
+		List<String> ids = new ArrayList<>();
+		for (double age : new double[] {1.0, 2.0, 3.0, 4.0, 5.0, 8.0, 9.0}) {
+			ids.add(message(threadId, age + " days old", daysAgo(age)).getBizId());
+		}
+		commit();
+		runExport();
+		sql("delete from ADM_Message where bizId = '" + ids.get(5) + "'");
+		index();
+		AtomicBoolean searched = observeSearches();
+
+		List<String> paged = new ArrayList<>();
+		List<Boolean> searches = new ArrayList<>();
+		MessageRow last = null;
+		for (int page = 0; page < 4; page++) {
+			searched.set(false);
+			List<MessageRow> rows = (last == null) ?
+										store.page(CUSTOMER, threadId, null, null, 2) :
+										store.page(CUSTOMER, threadId, last.createdTime(), last.bizId(), 2);
+			searches.add(Boolean.valueOf(searched.get()));
+			for (MessageRow row : rows) {
+				paged.add(row.bizId());
+			}
+			last = rows.get(rows.size() - 1);
+		}
+		searched.set(false);
+		List<MessageRow> whole = store.page(CUSTOMER, threadId, null, null, 7);
+
+		assertAll(() -> assertEquals(ids, paged),
+					() -> assertEquals(List.of(Boolean.FALSE, Boolean.FALSE, Boolean.TRUE, Boolean.TRUE), searches),
+					() -> assertEquals(ids, whole.stream().map(MessageRow::bizId).toList(), "a page that starts recent and reaches past the cutoff"),
+					() -> assertTrue(searched.get()));
+	}
+
+	/**
+	 * A page whose last message was created a day less than the retention ago, to the second, searches the archive, as
+	 * does one a little older, which is inside the retention; one a little younger does not. The margin is a day.
+	 */
+	@Test
+	void thePageSkipsTheArchiveOnlyWhenItsLastMessageIsADayInsideTheRetention() throws Exception {
+		index();
+		AtomicBoolean searched = observeSearches();
+		long boundary = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(RETAINED_DAYS - 1L);
+
+		assertAll(() -> assertTrue(pageSearches(searched, new Timestamp(boundary)), "at the boundary"),
+					() -> assertTrue(pageSearches(searched, new Timestamp(boundary - 60_000L)), "past the boundary, inside the retention"),
+					() -> assertTrue(pageSearches(searched, new Timestamp(boundary - TimeUnit.DAYS.toMillis(1) - 60_000L)), "past the retention"),
+					// younger by more than the test takes
+					() -> assertFalse(pageSearches(searched, new Timestamp(boundary + 600_000L)), "inside the boundary"));
+	}
+
+	/**
+	 * A page that the database does not fill searches the archive, however recent its messages, and gives the archive's
+	 * rows that belong on it; so does one that the database holds nothing of.
+	 */
+	@Test
+	void aPageTheDatabaseDoesNotFillSearchesTheArchive() throws Exception {
+		String threadId = id();
+		String recent = message(threadId, "recent", minutesAgo(1)).getBizId();
+		String old = message(threadId, "old", daysAgo(RETAINED_DAYS + 1)).getBizId();
+		commit();
+		runExport();
+		sql("delete from ADM_Message where bizId = '" + old + "'");
+		index();
+		AtomicBoolean searched = observeSearches();
+
+		List<MessageRow> shortPage = store.page(CUSTOMER, threadId, null, null, 2);
+		boolean shortPageSearched = searched.getAndSet(false);
+		MessageRow first = shortPage.get(0);
+		List<MessageRow> next = store.page(CUSTOMER, threadId, first.createdTime(), first.bizId(), 2);
+
+		assertAll(() -> assertEquals(List.of(recent, old), shortPage.stream().map(MessageRow::bizId).toList()),
+					() -> assertTrue(shortPageSearched),
+					() -> assertEquals(List.of(old), next.stream().map(MessageRow::bizId).toList()),
+					() -> assertTrue(searched.get()));
+	}
+
+	/**
+	 * A retention of a day or less, however short, always searches the archive, even for messages that a wrong clock
+	 * dated in the future; one of two days does not for a recent page, nor does the longest, whose time does not overflow.
+	 */
+	@Test
+	void aRetentionOfADayOrLessAlwaysSearchesTheArchive() throws Exception {
+		Timestamp future = daysAgo(-3);
+		Timestamp hourAgo = minutesAgo(60);
+		for (int days : new int[] {1, 0, -1, Integer.MIN_VALUE}) {
+			configureTheMessageArchive(days);
+			index();
+			AtomicBoolean searched = observeSearches();
+			assertTrue(pageSearches(searched, hourAgo), days + " days");
+			assertTrue(pageSearches(searched, future), days + " days, dated in the future");
+			ArchiveLuceneIndexerSingleton.getInstance().shutdown();
+		}
+		for (int days : new int[] {2, Integer.MAX_VALUE}) {
+			configureTheMessageArchive(days);
+			index();
+			AtomicBoolean searched = observeSearches();
+			assertFalse(pageSearches(searched, hourAgo), days + " days");
+			ArchiveLuceneIndexerSingleton.getInstance().shutdown();
+		}
+	}
+
+	/**
+	 * With a retention of 0, a recent row leaves the database as soon as the job runs again, and one of a day leaves a
+	 * day after its export; a page that the database fills with an older row, exported later, still has it.
+	 */
+	@Test
+	void aRetentionOfADayOrLessReadsWhatLeftTheDatabaseWithNoGap() throws Exception {
+		for (int days : new int[] {0, 1}) {
+			configureTheMessageArchive(days);
+			String threadId = id();
+			String newest = message(threadId, "newest", minutesAgo(5)).getBizId();
+			String gone = message(threadId, "gone", daysAgo(days + 0.1)).getBizId();
+			commit();
+			runExport();
+			exportedAt(gone, daysAgo(days + 0.05));
+			runExport();
+			String older = message(threadId, "older, saved since", daysAgo(days + 0.2)).getBizId();
+			commit();
+			index();
+			assertFalse(isStored(gone), "the retention delete removed it");
+
+			assertEquals(List.of(newest, gone, older), paged(threadId, 1), days + " days");
+			assertEquals(List.of(newest, gone, older), paged(threadId, 2), days + " days");
+			ArchiveLuceneIndexerSingleton.getInstance().shutdown();
+			clearTheArchiveCache();
+		}
+	}
+
+	/**
+	 * The auditors' search reads both stores, however recent the messages that fill its page.
+	 */
+	@Test
+	void theAuditSearchAlwaysSearchesTheArchive() throws Exception {
+		String threadId = id();
+		message(threadId, "recent", minutesAgo(1));
+		index();
+		AtomicBoolean searched = observeSearches();
+
+		List<MessageRow> rows = store.search(CUSTOMER, new MessageAuditService.Criteria(null, null, threadId, null, null, null), null, null, 1);
+
+		assertEquals(1, rows.size());
+		assertTrue(searched.get());
+	}
+
+	/**
+	 * An auditor who opens a thread reads both stores, however recent the messages that fill each page, which are in
+	 * order and continue after the last one shown.
+	 */
+	@Test
+	void anAuditorOpeningAThreadAlwaysSearchesTheArchive() throws Exception {
+		String threadId = id();
+		String newer = message(threadId, "newer", minutesAgo(1)).getBizId();
+		String older = message(threadId, "older", minutesAgo(2)).getBizId();
+		message(id(), "another thread", minutesAgo(1));
+		commit();
+		index();
+		AtomicBoolean searched = observeSearches();
+		UserImpl auditor = new UserImpl();
+		auditor.setCustomerName(CUSTOMER);
+		auditor.setName("auditor");
+		auditor.setId(id());
+		auditor.setContactName("Ada Auditor");
+		auditor.addRole((RoleImpl) Objects.requireNonNull(CORE.getCustomer().getModule("admin").getRole("MessageAuditor")));
+		Objects.requireNonNull(ProvidedRepositoryFactory.get()).resetMenus(auditor);
+		MessageAuditServiceImpl audit = new MessageAuditServiceImpl(auditor);
+		AbstractPersistence persistence = AbstractPersistence.get();
+		User superUser = persistence.getUser();
+		persistence.setUser(auditor);
+		try {
+			List<MessageRow> first = audit.openThread(threadId, null, null, 1);
+			boolean firstSearched = searched.getAndSet(false);
+			MessageRow last = first.get(0);
+			List<MessageRow> second = audit.openThread(threadId, last.createdTime(), last.bizId(), 1);
+
+			assertAll(() -> assertEquals(List.of(newer), first.stream().map(MessageRow::bizId).toList()),
+						() -> assertTrue(firstSearched),
+						() -> assertEquals(List.of(older), second.stream().map(MessageRow::bizId).toList()),
+						() -> assertTrue(searched.get(), "the page after it"));
+		}
+		finally {
+			persistence.setUser(superUser);
+		}
 	}
 
 	@Test
@@ -529,6 +785,80 @@ class MessageArchiveH2Test extends AbstractH2TestTruncate {
 	}
 
 	/**
+	 * Watches for searches of the message archive's index, which {@link #index()} registered: a search opens a reader
+	 * over the index's directory, and nothing else lists it until the next indexing.
+	 *
+	 * @return	A flag that each search sets.
+	 */
+	@SuppressWarnings("resource") // the indexer closes what is registered with it when it shuts down
+	private static AtomicBoolean observeSearches() {
+		AtomicBoolean result = new AtomicBoolean();
+		ArchiveDocConfig config = UtilImpl.ARCHIVE_CONFIG.findArchiveDocConfig(AdminDocument.MESSAGE).orElseThrow();
+		ArchiveLuceneIndexerSingleton.getInstance().getLuceneConfigs().computeIfPresent(config, (c, registered) -> {
+			Directory observed = new FilterDirectory(registered.indexDirectory()) {
+				@Override
+				public String[] listAll() throws IOException {
+					result.set(true);
+					return super.listAll();
+				}
+			};
+			return new LuceneConfig(registered.indexWriter(), observed);
+		});
+		return result;
+	}
+
+	/**
+	 * Reads a page that the database fills, with one message of a thread of its own, and tells whether the read
+	 * searched the archive.
+	 */
+	private boolean pageSearches(AtomicBoolean searched, Timestamp created) {
+		String threadId = id();
+		String messageId = message(threadId, "the last on the page", created).getBizId();
+		searched.set(false);
+		assertEquals(List.of(messageId), store.page(CUSTOMER, threadId, null, null, 1).stream().map(MessageRow::bizId).toList());
+		return searched.get();
+	}
+
+	/**
+	 * Reads a whole thread, page by page.
+	 *
+	 * @return	The bizIds, in the order read.
+	 */
+	private List<String> paged(String threadId, int limit) {
+		List<String> result = new ArrayList<>();
+		List<MessageRow> page = store.page(CUSTOMER, threadId, null, null, limit);
+		while (! page.isEmpty()) {
+			for (MessageRow row : page) {
+				result.add(row.bizId());
+			}
+			MessageRow last = page.get(page.size() - 1);
+			page = store.page(CUSTOMER, threadId, last.createdTime(), last.bizId(), limit);
+		}
+		return result;
+	}
+
+	/**
+	 * Dates a row's export, so that the job's retention delete removes the row or keeps it.
+	 */
+	private static void exportedAt(String messageId, Timestamp time) {
+		CORE.getPersistence().newSQL("update ADM_Message set archiveTimestamp = :time where bizId = :id")
+								.putParameter("time", time)
+								.putParameter("id", messageId, false)
+								.execute();
+		commit();
+	}
+
+	/**
+	 * Whether the database has a message's row.
+	 */
+	private static boolean isStored(String messageId) {
+		return ! CORE.getPersistence().newSQL("select bizId from ADM_Message where bizId = :id")
+										.putParameter("id", messageId, false)
+										.scalarResults(String.class)
+										.isEmpty();
+	}
+
+	/**
 	 * Saves a message of a thread in the persistence user's customer, not yet exported.
 	 */
 	private static Message message(String threadId, String text, Timestamp created) {
@@ -601,6 +931,10 @@ class MessageArchiveH2Test extends AbstractH2TestTruncate {
 
 	private static Timestamp minutesAgo(long minutes) {
 		return new Timestamp(System.currentTimeMillis() - (minutes * 60_000L));
+	}
+
+	private static Timestamp daysAgo(double days) {
+		return new Timestamp(System.currentTimeMillis() - Math.round(days * TimeUnit.DAYS.toMillis(1)));
 	}
 
 	/**
