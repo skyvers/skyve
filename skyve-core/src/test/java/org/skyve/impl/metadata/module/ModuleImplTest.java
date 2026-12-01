@@ -571,6 +571,35 @@ class ModuleImplTest {
 		}
 	}
 
+	/** The document is one of another module, which is asked for the document it extends. */
+	@Test
+	@SuppressWarnings("boxing")
+	void getDocumentDefaultQueryThrowsForADocumentExtendedInAModuleThatDoesNotExist() {
+		ModuleImpl m = newModule("M");
+		org.skyve.metadata.module.Module.DocumentRef ref = new org.skyve.metadata.module.Module.DocumentRef();
+		m.getDocumentRefs().put("Invoice", ref);
+		Extends inherits = new Extends();
+		inherits.setDocumentName("BaseInvoice");
+
+		ProvidedRepository originalRepository = getRepository();
+		ProvidedRepository repository = mock(ProvidedRepository.class);
+		Document document = mock(Document.class);
+		when(repository.getDocument(null, m, "Invoice")).thenReturn(document);
+		doReturn(true).when(document).isPersistable();
+		when(document.getLocalisedPluralAlias()).thenReturn("Invoices");
+		when(document.getOwningModuleName()).thenReturn("gone");
+		when(document.getExtends()).thenReturn(inherits);
+		setRepository(repository);
+		try {
+			org.skyve.metadata.MetaDataException e = assertThrows(org.skyve.metadata.MetaDataException.class,
+					() -> m.getDocumentDefaultQuery(null, "Invoice", true));
+			assertEquals("Owning module gone was not found", e.getMessage());
+		}
+		finally {
+			setRepository(originalRepository);
+		}
+	}
+
 	@Test
 	@SuppressWarnings("boxing")
 	void getDocumentDefaultQueryBuildsColumnsForFieldContentAndAssociation() {
@@ -618,6 +647,7 @@ class ModuleImplTest {
 		when(repository.getDocument(customer, m, "BaseInvoice")).thenReturn(baseDocument);
 		doReturn(true).when(document).isPersistable();
 		when(document.getLocalisedPluralAlias()).thenReturn("Invoices");
+		when(document.getOwningModuleName()).thenReturn("M");
 		when(document.getExtends()).thenReturn(inherits);
 		List<Attribute> documentAttributes = List.of(text, content, embeddedAssociation, association);
 		doReturn(documentAttributes).when(document).getAttributes();

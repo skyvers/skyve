@@ -103,11 +103,13 @@ public abstract class ModelImpl extends AbstractMetaDataMap implements Model {
 		List<Attribute> result = new ArrayList<>(attributes);
 		Extends currentInherits = inherits;
 		if (currentInherits != null) {
+			String currentModuleName = getOwningModuleName();
 			while (currentInherits != null) {
-				Module module = customer.getModule(getOwningModuleName());
+				Module module = customer.getModule(currentModuleName);
 				Document baseDocument = module.getDocument(customer, currentInherits.getDocumentName());
 				result.addAll(baseDocument.getAttributes());
 				currentInherits = baseDocument.getExtends();
+				currentModuleName = baseDocument.getOwningModuleName();
 			}
 		}
 		
@@ -120,11 +122,13 @@ public abstract class ModelImpl extends AbstractMetaDataMap implements Model {
 		if (result == null) {
 			Extends currentInherits = inherits;
 			if (currentInherits != null) {
+				String currentModuleName = getOwningModuleName();
 				while ((result == null) && (currentInherits != null)) {
-					Module module = customer.getModule(getOwningModuleName());
+					Module module = customer.getModule(currentModuleName);
 					Document baseDocument = module.getDocument(customer, currentInherits.getDocumentName());
 					result = baseDocument.getAttribute(name);
 					currentInherits = baseDocument.getExtends();
+					currentModuleName = baseDocument.getOwningModuleName();
 				}
 			}
 		}

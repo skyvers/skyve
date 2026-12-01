@@ -4634,10 +4634,9 @@ class BindUtilTest {
 
 	@Test
 	@SuppressWarnings("static-method")
-	void resolveParentDocumentNameUsesExtendsChain() throws Exception {
-		Method method = BindUtil.class.getDeclaredMethod("resolveParentDocumentName",
+	void resolveChildDocumentUsesExtendsChain() throws Exception {
+		Method method = BindUtil.class.getDeclaredMethod("resolveChildDocument",
 				org.skyve.metadata.customer.Customer.class,
-				Module.class,
 				Document.class,
 				String.class,
 				String.class);
@@ -4654,27 +4653,25 @@ class BindUtilTest {
 		when(document.getParentDocumentName()).thenReturn(null);
 		when(document.getExtends()).thenReturn(base);
 		when(base.getDocumentName()).thenReturn("Order");
+		when(customer.getModule("sales")).thenReturn(module);
 		when(module.getDocument(customer, "Order")).thenReturn(baseDocument);
 		when(baseDocument.getParentDocumentName()).thenReturn("Customer");
 		when(baseDocument.getExtends()).thenReturn(null);
 
-		String parent = (String) method.invoke(null, customer, module, document, ChildBean.PARENT_NAME, "sales.OrderItem.parent");
-		assertEquals("Customer", parent);
+		assertSame(baseDocument, method.invoke(null, customer, document, ChildBean.PARENT_NAME, "sales.OrderItem.parent"));
 	}
 
 	@Test
 	@SuppressWarnings("static-method")
-	void resolveParentDocumentNameThrowsWhenNoParentDocument() throws Exception {
-		Method method = BindUtil.class.getDeclaredMethod("resolveParentDocumentName",
+	void resolveChildDocumentThrowsWhenNoParentDocument() throws Exception {
+		Method method = BindUtil.class.getDeclaredMethod("resolveChildDocument",
 				org.skyve.metadata.customer.Customer.class,
-				Module.class,
 				Document.class,
 				String.class,
 				String.class);
 		method.setAccessible(true);
 
 		org.skyve.metadata.customer.Customer customer = mock(org.skyve.metadata.customer.Customer.class);
-		Module module = mock(Module.class);
 		Document document = mock(Document.class);
 
 		when(document.getOwningModuleName()).thenReturn("sales");
@@ -4683,7 +4680,7 @@ class BindUtilTest {
 		when(document.getExtends()).thenReturn(null);
 
 		InvocationTargetException ex = assertThrows(InvocationTargetException.class, () -> {
-			method.invoke(null, customer, module, document, ChildBean.PARENT_NAME, "sales.OrderItem.parent");
+			method.invoke(null, customer, document, ChildBean.PARENT_NAME, "sales.OrderItem.parent");
 		});
 		assertTrue(ex.getCause() instanceof MetaDataException);
 	}
@@ -4696,7 +4693,7 @@ class BindUtilTest {
 				Module.class,
 				Document.class,
 				String.class,
-				String.class,
+				Document.class,
 				org.skyve.metadata.model.Attribute.class,
 				String.class);
 		method.setAccessible(true);
@@ -4706,14 +4703,14 @@ class BindUtilTest {
 		Document navigatingDocument = mock(Document.class);
 		Document parentDocument = mock(Document.class);
 
-		when(module.getDocument(customer, "Customer")).thenReturn(parentDocument);
+		when(navigatingDocument.getParentDocument(customer)).thenReturn(parentDocument);
 
 		Object result = method.invoke(null,
 				customer,
 				module,
 				navigatingDocument,
 				ChildBean.PARENT_NAME,
-				"Customer",
+				navigatingDocument,
 				null,
 				"sales.OrderItem.parent");
 		assertSame(parentDocument, result);
@@ -4727,7 +4724,7 @@ class BindUtilTest {
 				Module.class,
 				Document.class,
 				String.class,
-				String.class,
+				Document.class,
 				org.skyve.metadata.model.Attribute.class,
 				String.class);
 		method.setAccessible(true);
@@ -4852,13 +4849,14 @@ class BindUtilTest {
 		Extends inherits = mock(Extends.class);
 		Attribute name = mock(Attribute.class);
 
+		when(childDocument.getOwningModuleName()).thenReturn("sales");
 		when(childDocument.getParentDocumentName()).thenReturn(null);
 		when(childDocument.getExtends()).thenReturn(inherits);
 		when(inherits.getDocumentName()).thenReturn("BaseChild");
 		when(module.getDocument(customer, "BaseChild")).thenReturn(baseDocument);
 		when(baseDocument.getParentDocumentName()).thenReturn("Parent");
 		when(baseDocument.getExtends()).thenReturn(null);
-		when(module.getDocument(customer, "Parent")).thenReturn(parentDocument);
+		when(baseDocument.getParentDocument(customer)).thenReturn(parentDocument);
 		when(parentDocument.getOwningModuleName()).thenReturn("sales");
 		when(customer.getModule("sales")).thenReturn(module);
 		when(parentDocument.getAttribute("name")).thenReturn(name);

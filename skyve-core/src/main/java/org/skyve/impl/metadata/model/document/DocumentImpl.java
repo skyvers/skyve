@@ -672,7 +672,8 @@ public class DocumentImpl extends ModelImpl implements Document {
 
 	/**
 	 * Resolves the related document for the named relation, searching up the document
-	 * inheritance hierarchy when necessary.
+	 * inheritance hierarchy when necessary. Each document's base document and relations are
+	 * resolved through the module that owns it.
 	 *
 	 * @param customer the customer context used for document resolution.
 	 * @param relationName the relation field name.
@@ -684,12 +685,13 @@ public class DocumentImpl extends ModelImpl implements Document {
 		Relation relation = relationsByFieldNames.get(relationName);
 
 		// Find the relation up the document extension hierarchy
+		DocumentImpl currentDocument = this;
 		Extends currentExtends = getExtends();
 		while ((relation == null) && (currentExtends != null)) {
-			Module module = customer.getModule(getOwningModuleName());
-			DocumentImpl baseDocument = (DocumentImpl) module.getDocument(customer, currentExtends.getDocumentName());
-			relation = baseDocument.relationsByFieldNames.get(relationName);
-			currentExtends = baseDocument.getExtends();
+			Module module = customer.getModule(currentDocument.getOwningModuleName());
+			currentDocument = (DocumentImpl) module.getDocument(customer, currentExtends.getDocumentName());
+			relation = currentDocument.relationsByFieldNames.get(relationName);
+			currentExtends = currentDocument.getExtends();
 		}
 		
 		if (relation == null) {
@@ -703,7 +705,8 @@ public class DocumentImpl extends ModelImpl implements Document {
 			throw new IllegalStateException("Document has no related document defined for " + relationName);
 		}
 
-		return customer.getModule(getOwningModuleName()).getDocument(customer, relatedDocumentName);
+		// the relation names a document within the module of the document that declares it
+		return customer.getModule(currentDocument.getOwningModuleName()).getDocument(customer, relatedDocumentName);
 	}
 
 	/**

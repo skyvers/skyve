@@ -1,0 +1,305 @@
+package org.skyve.impl.metadata;
+
+import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.List;
+import java.util.Objects;
+import java.util.stream.Stream;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.ThrowingConsumer;
+import org.skyve.domain.Bean;
+import org.skyve.impl.bind.BindUtil;
+import org.skyve.impl.metadata.repository.DefaultRepository;
+import org.skyve.impl.metadata.repository.LocalDataStoreRepository;
+import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
+import org.skyve.metadata.SortDirection;
+import org.skyve.metadata.customer.Customer;
+import org.skyve.metadata.model.Attribute;
+import org.skyve.metadata.model.Persistent.ExtensionStrategy;
+import org.skyve.metadata.model.document.Association.AssociationType;
+import org.skyve.metadata.model.document.Document;
+import org.skyve.metadata.model.document.fluent.FluentAssociation;
+import org.skyve.metadata.model.document.fluent.FluentDocument;
+import org.skyve.metadata.model.document.fluent.FluentParentDocument;
+import org.skyve.metadata.model.document.fluent.FluentPersistent;
+import org.skyve.metadata.model.document.fluent.FluentText;
+import org.skyve.metadata.module.Module;
+import org.skyve.metadata.module.Module.DocumentRef;
+import org.skyve.metadata.module.query.MetaDataQueryColumn;
+import org.skyve.metadata.repository.ProvidedRepository;
+import org.skyve.util.Binder.TargetMetaData;
+
+import util.AbstractH2Test;
+
+/**
+ * Tests a hierarchy of documents over three modules: {@code test.HierarchyBottom} extends {@code kitchensink.HierarchyMiddle},
+ * which extends {@code admin.HierarchyTop}. Each module refers to the document that its own document extends, and no further.
+ * The documents and the references are put into the repository of each test.
+ */
+class DocumentHierarchyModulesH2Test extends AbstractH2Test {
+	private static final String BOTTOM = "HierarchyBottom";
+	private static final String MIDDLE = "HierarchyMiddle";
+	private static final String TOP = "HierarchyTop";
+	private static final String TARGET = "HierarchyTarget";
+	private static final String PARENT = "HierarchyParent";
+
+	/** What a module makes of the names of documents further up the hierarchy than the one its own document extends. */
+	private enum Names {
+		/** It knows none of them. */
+		UNKNOWN,
+		/** It has documents of its own of those names, which are other documents. */
+		ITS_OWN,
+		/** It refers to the documents of the hierarchy too, as an application had to for some of this to work. */
+		REFERRED_TO
+	}
+
+	private ProvidedRepository original;
+	private LocalDataStoreRepository repository;
+	private Customer customer;
+	private Module test;
+	private Module kitchensink;
+	private Module admin;
+	private Document bottom;
+
+	@BeforeEach
+	void keepTheRepository() {
+		original = ProvidedRepositoryFactory.getNullSafe();
+	}
+
+	@AfterEach
+	void restore() {
+		ProvidedRepositoryFactory.set(original);
+	}
+
+	/** Makes a new repository, whose modules know nothing of the hierarchy, the repository in use. */
+	private void makeTheRepository() {
+		repository = new LocalDataStoreRepository();
+		DefaultRepository chain = new DefaultRepository();
+		chain.removeDelegate(1);
+		chain.addDelegate(repository);
+		ProvidedRepositoryFactory.set(chain);
+
+		customer = Objects.requireNonNull(chain.getCustomer(CUSTOMER));
+		test = customer.getModule("test");
+		kitchensink = customer.getModule("kitchensink");
+		admin = customer.getModule("admin");
+	}
+
+	/** Makes the checks for each of the things a module can make of the names, in a new repository. */
+	private void withEachOfTheNames(ThrowingConsumer<Names> checks) {
+		assertAll(Stream.of(Names.values()).map(names -> () -> assertAll(names.name(), () -> {
+			makeTheRepository();
+			checks.accept(names);
+		})));
+	}
+
+	@Test
+	void allAttributesAreThoseOfTheHierarchy() {
+		withEachOfTheNames(names -> {
+			hierarchy(names);
+
+			assertEquals(List.of("bottomText", "middleText", "topText", "topLink"),
+							bottom.getAllAttributes(customer).stream().map(Attribute::getName).toList());
+		});
+	}
+
+	@Test
+	void aPolymorphicAttributeIsThatOfTheHierarchy() {
+		withEachOfTheNames(names -> {
+			hierarchy(names);
+
+			assertNotNull(bottom.getPolymorphicAttribute(customer, "middleText"));
+			assertNotNull(bottom.getPolymorphicAttribute(customer, "topText"));
+			assertNull(bottom.getPolymorphicAttribute(customer, "ownText"));
+			assertNull(bottom.getPolymorphicAttribute(customer, "missing"));
+		});
+	}
+
+	/** A customer's version of a document is used at each step. */
+	@Test
+	void theAttributesAreThoseOfTheCustomersVersions() {
+		withEachOfTheNames(names -> {
+			hierarchy(names);
+			repository.putDocument(customer, kitchensink, text(document(MIDDLE, "KIT").extendsDocument(TOP), "customerMiddleText").get());
+			repository.putDocument(customer, admin, text(document(TOP, "ADM"), "customerTopText").get());
+
+			assertEquals(List.of("bottomText", "customerMiddleText", "customerTopText"),
+							bottom.getAllAttributes(customer).stream().map(Attribute::getName).toList());
+			assertNotNull(bottom.getPolymorphicAttribute(customer, "customerTopText"));
+			assertNull(bottom.getPolymorphicAttribute(customer, "topText"));
+			assertNotNull(BindUtil.getMetaDataForBinding(customer, test, bottom, "customerTopText").getAttribute());
+			assertNotNull(BindUtil.getMetaDataForBinding(null, test, bottom, "topText").getAttribute());
+			assertTrue(columns(test).contains("customerTopText"));
+		});
+	}
+
+	/** Whether a document has anything dynamic is determined once and kept. */
+	@Test
+	void aDynamicAttributeOfTheDocumentAtTheTopIsFound() {
+		withEachOfTheNames(names -> {
+			hierarchy(names);
+			repository.putDocument(admin, document(TOP, "ADM").addText(textAttribute("topText").dynamic(true)).get());
+
+			assertTrue(bottom.hasDynamic());
+			assertTrue(bottom.hasDynamic());
+		});
+	}
+
+	/** An inherited relation names a document within the module of the document that declares it. */
+	@Test
+	void aRelatedDocumentIsThatOfTheInheritedRelation() {
+		withEachOfTheNames(names -> {
+			hierarchy(names);
+
+			Document related = bottom.getRelatedDocument(customer, "topLink");
+
+			assertEquals("admin", related.getOwningModuleName());
+			assertEquals(TARGET, related.getName());
+		});
+	}
+
+	@Test
+	void aBindingResolvesThroughTheHierarchy() {
+		withEachOfTheNames(names -> {
+			hierarchy(names);
+
+			// with no customer, as for vanilla metadata, too
+			for (Customer c : new Customer[] {customer, null}) {
+				TargetMetaData target = BindUtil.getMetaDataForBinding(c, test, bottom, "topText");
+				assertEquals("topText", Objects.requireNonNull(target.getAttribute()).getName());
+				assertEquals(BOTTOM, target.getDocument().getName());
+				// not an attribute of any of the documents
+				assertEquals(String.class, BindUtil.getMetaDataForBinding(c, test, bottom, Bean.BIZ_KEY).getType());
+			}
+		});
+	}
+
+	@Test
+	void anInheritedParentIsThatOfTheDocumentThatDeclaresIt() {
+		withEachOfTheNames(names -> {
+			hierarchy(names);
+
+			for (Customer c : new Customer[] {customer, null}) {
+				TargetMetaData target = BindUtil.getMetaDataForBinding(c, test, bottom, "parent.parentText");
+
+				assertEquals("admin", target.getDocument().getOwningModuleName());
+				assertEquals("parentText", Objects.requireNonNull(target.getAttribute()).getName());
+				assertEquals(Bean.class, BindUtil.getMetaDataForBinding(c, test, bottom, "parent").getType());
+			}
+		});
+	}
+
+	/** A module refers to a document of another module, but not to the document that it extends, or to its parent. */
+	@Test
+	void aBindingInAModuleThatRefersToTheDocumentResolvesThroughTheHierarchy() {
+		makeTheRepository();
+		hierarchy(Names.UNKNOWN);
+		repository.putDocument(test, text(document("HierarchyChild", "TEST").parentDocument(new FluentParentDocument().parentDocumentName(BOTTOM)), "childText").get());
+		refer(test, "HierarchyChild", null);
+		refer(admin, BOTTOM, "test");
+		refer(admin, "HierarchyChild", "test");
+		Document child = admin.getDocument(customer, "HierarchyChild");
+		admin.getDocumentRefs().remove(BOTTOM);
+
+		for (Customer c : new Customer[] {customer, null}) {
+			assertEquals(String.class, BindUtil.getMetaDataForBinding(c, admin, bottom, Bean.BIZ_KEY).getType());
+			assertNotNull(BindUtil.getMetaDataForBinding(c, admin, bottom, "topText").getAttribute());
+			assertNotNull(BindUtil.getMetaDataForBinding(c, admin, bottom, "parent.parentText").getAttribute());
+			assertEquals("bottomText",
+							Objects.requireNonNull(BindUtil.getMetaDataForBinding(c, admin, child, "parent.bottomText").getAttribute()).getName());
+		}
+	}
+
+	@Test
+	void aDefaultQueryHasTheColumnsOfTheHierarchy() {
+		withEachOfTheNames(names -> {
+			hierarchy(names);
+
+			assertEquals(List.of("topText", "topLink.bizKey", "middleText", "bottomText"), columns(test));
+			List<MetaDataQueryColumn> columns = test.getDocumentDefaultQuery(null, BOTTOM, false).getColumns();
+			assertEquals(List.of("topText", "middleText", "bottomText"), columns.stream().map(MetaDataQueryColumn::getBinding).toList());
+			assertEquals(SortDirection.ascending, columns.get(0).getSortOrder());
+		});
+	}
+
+	/** A module refers to a document of another module, but not to the document that it extends. */
+	@Test
+	void aDefaultQueryOfADocumentReferredToHasTheColumnsOfTheHierarchy() {
+		withEachOfTheNames(names -> {
+			hierarchy(Names.UNKNOWN);
+			refer(admin, BOTTOM, "test");
+			know(names, admin, MIDDLE, "kitchensink");
+
+			assertEquals(List.of("topText", "topLink.bizKey", "middleText", "bottomText"), columns(admin));
+		});
+	}
+
+	private List<String> columns(Module module) {
+		return module.getDocumentDefaultQuery(customer, BOTTOM, true).getColumns().stream().map(MetaDataQueryColumn::getBinding).toList();
+	}
+
+	/** Puts the hierarchy into the repository. */
+	private void hierarchy(Names names) {
+		repository.putDocument(admin, text(document(PARENT, "ADM"), "parentText").get());
+		refer(admin, PARENT, null);
+		repository.putDocument(admin, text(document(TARGET, "ADM"), "targetText").get());
+		refer(admin, TARGET, null);
+		repository.putDocument(admin, text(document(TOP, "ADM").parentDocument(new FluentParentDocument().parentDocumentName(PARENT)), "topText").addAssociation(
+				new FluentAssociation().name("topLink").displayName("Top Link").documentName(TARGET).type(AssociationType.aggregation)).get());
+		refer(admin, TOP, null);
+
+		repository.putDocument(kitchensink, text(document(MIDDLE, "KIT").extendsDocument(TOP), "middleText").get());
+		refer(kitchensink, MIDDLE, null);
+		refer(kitchensink, TOP, "admin");
+
+		bottom = repository.putDocument(test, text(document(BOTTOM, "TEST").extendsDocument(MIDDLE), "bottomText").get());
+		refer(test, BOTTOM, null);
+		refer(test, MIDDLE, "kitchensink");
+
+		for (String documentName : new String[] {TOP, TARGET, PARENT}) {
+			know(names, test, documentName, "admin");
+		}
+	}
+
+	/** Makes the name of a document of another module known in a module, or not. */
+	private void know(Names names, Module module, String documentName, String owningModuleName) {
+		if (names == Names.ITS_OWN) {
+			repository.putDocument(module, text(document(documentName, "OWN"), "ownText").get());
+			refer(module, documentName, null);
+		}
+		else if (names == Names.REFERRED_TO) {
+			refer(module, documentName, owningModuleName);
+		}
+	}
+
+	/** Refers to a document in a module: one of its own, or another module's. */
+	private static void refer(Module module, String documentName, String referencedModuleName) {
+		DocumentRef ref = new DocumentRef();
+		ref.setReferencedModuleName(referencedModuleName);
+		ref.setOwningModuleName((referencedModuleName == null) ? module.getName() : referencedModuleName);
+		module.getDocumentRefs().put(documentName, ref);
+	}
+
+	private static FluentDocument document(String name, String tablePrefix) {
+		return new FluentDocument().name(name)
+									.singularAlias(name)
+									.pluralAlias(name)
+									.bizKeyExpression(name)
+									.persistent(new FluentPersistent().name(tablePrefix + '_' + name).strategy(ExtensionStrategy.joined));
+	}
+
+	private static FluentDocument text(FluentDocument document, String name) {
+		return document.addText(textAttribute(name));
+	}
+
+	private static FluentText textAttribute(String name) {
+		return new FluentText().name(name).displayName(name).length(10);
+	}
+}
