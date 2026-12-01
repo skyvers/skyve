@@ -526,10 +526,10 @@ the providers and the cache. `DefaultCockpit` delegates the three reading method
 ### The `/cockpit` calls
 
 C3 adds two `GET`s. The rules of C1 and C2 apply: `GET` and `POST` only; every call refuses a public user and a user
-without `canUseCockpit()` before anything else; the JSON is written with Skyve's `JSON` utility; nothing is cached; an
-`error` answer is the text of an i18n key in the user's language and carries no user data. C3 has no `POST`. A `POST` to
-`/cockpit/inbox` or `/cockpit/inbox/items` is checked for the CSRF token first, as every `POST` is, and then answers 404
-like any unknown call.
+without `canUseCockpit()` before anything else; the JSON is written with Skyve's `JSON` utility; nothing is
+cached (but `GET strings` at the hash of its strings, in C1's table); an `error` answer is the text of an i18n key in the
+user's language and carries no user data. C3 has no `POST`. A `POST` to `/cockpit/inbox` or `/cockpit/inbox/items` is
+checked for the CSRF token first, as every `POST` is, and then answers 404 like any unknown call.
 
 | Call | Does |
 |---|---|

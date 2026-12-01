@@ -113,7 +113,9 @@ scheduled. C3 and C4 are outlined.
     docked panel needs a visible toggle. A keyboard shortcut opens it too.
 22. **The client fetches counts whenever the SSE stream opens or reopens**, because a reconnect does not replay missed
     pushes. A page's first fetch is the one the stream's opening makes; the mount makes it only when the stream has not
-    opened within 2 seconds, or had opened already (Mike, 1 December 2026).
+    opened within 2 seconds, or had opened already (Mike, 1 December 2026). A reopening's counts fetch waits a random 0
+    to 2,000 ms, and a push's, up to the push item's `spread` (perf plan P8, P8a); what is on screen is fetched at once.
+    (The perf plan is `plan_cockpit_perf.md`.)
 23. **The user directory for `@` mentions is the poster's customer**, and the poster's data group when they have one,
     limited to users who can use the cockpit. It does not need permission on `admin.User`, which most users do not
     have.
@@ -268,19 +270,24 @@ scheduled. C3 and C4 are outlined.
     `skyve.json`, and applied by the reminder job's purge alongside the read-notification purge (decision 24).
 
 60. **The fixed-name entries keep the year-long cache** (Mike, 27 November 2026): `listgrid.js` and `cockpit.js` are cached
-    for a year under `?v=WEB_RESOURCE_FILE_VERSION` as the bundles are (their stylesheets, under the same `?v=`, are
-    only `Cache-Control: public` and revalidated), so **every release that changes
+    for a year under `?v=WEB_RESOURCE_FILE_VERSION` as the bundles are (so are their stylesheets, under the same `?v=`:
+    `web.xml` maps `*.css` to `NeverExpiresFilter`, since 961c22a890), so **every release that changes
     skyve-vue's output must bump `WEB_RESOURCE_FILE_VERSION`**: the build deletes the old hashed chunks, and a browser
-    holding an old entry would ask for chunks that are gone. Mike bumps it at release; `docs/skyve-12-changes.md` says so.
+    holding an old entry would ask for chunks that are gone. For the cockpit that is the panel's lazy chunk
+    (`cockpitPanel-<hash>.js`), asked for when the panel is first opened: the panel then shows its load alert
+    (`cockpit.error.load`, perf plan P3), and a reload may not help until the version is bumped. Mike bumps it at
+    release; `docs/skyve-12-changes.md` says so.
 61. **SmartClient's view context carries the bizKey** (Mike): the edit response gains `_bizKey` from
     `ViewJSONManipulator`, and `isc.BizUtil.cockpitContext()` passes it, as PrimeFaces' context already does (C2's
     `@this` needs it).
 62. **An SSE stream evicted by the per-user cap is closed** (Mike): `SseClientHandler.evictExcessHandlers` ends the
     evicted stream's response, so its tab sees the stream close and reconnects (fetching counts, decision 22) instead of
     silently receiving nothing. The stream's own thread ends it, so the worker thread is freed at once, with a last
-    event `retry: 20000` and `data: []` (no id): the tab waits 20 seconds before reconnecting, and every
-    `onPushMessage` handler, the cockpit's included, must ignore an empty array. SmartClient's growls and modal windows
-    stay above the panel (Mike).
+    event `data: []` (no id) that carries the stream's own `retry`, picked at random for each stream from 0.5 to 1.5
+    times the keep-alive interval (10 to 30 seconds by default; it was a fixed 20 seconds until the perf plan's P12): the
+    tab waits that long before reconnecting, and every `onPushMessage` handler, the cockpit's included, must ignore an
+    empty array (the first event of every stream is one too). SmartClient's growls and modal windows stay above the panel
+    (Mike).
 63. **Notifications page by `(created, id)`** (orchestrator, 27 November 2026, from the C1 phase correctness review):
     `Timestamp` drops milliseconds and reminders fall due on whole minutes, so more than a page of notifications can
     share one `created` time, and the inclusive `before` then returned the same page for ever. `notifications` takes
@@ -453,10 +460,13 @@ Read on 26 November 2026 at `21317dcb3e`.
 - `SseClientHandler` (`skyve-web`, `/sse/stream`) registers one receiver per open stream in `PushMessage.RECEIVERS`,
   which is in memory. Its queue is bounded and drops the oldest message when full. A reconnect's `Last-Event-ID` keeps
   event ids increasing but does not replay missed messages. There are caps per user (the oldest stream is ended with an
-  empty push and a 20-second retry, decision 62) and in total.
-- The client is `sse/connect.xhtml`, a composite component that opens an `EventSource` and passes each message to
+  empty push and its own random retry of 10 to 30 seconds, decision 62 and perf plan P12) and in total.
+- The client is `sse/connect.xhtml`, a composite component that calls `SKYVE.connectPush(onMessage, onOpen)`
+  (`skyve-web/src/js/common/util.js`). That opens the `EventSource`, passes each message to
   `isc.BizUtil.onPushMessage` (`skyve-web/src/js/desktop/util.js`) or `SKYVE.PF.onPushMessage`
-  (`skyve-web/src/js/prime/pf.js`). It has no open or error hook.
+  (`skyve-web/src/js/prime/pf.js`), calls `onOpen` each time the stream opens, closes the stream at `pagehide`, and,
+  when the browser has ended it for good (a proxy's 502 or 503, say), asks `OPTIONS /sse/stream` whether it may be opened
+  again (perf plan P13). (As first read, it opened the `EventSource` itself and had no open or error hook.)
 - Rerender `r` rerenders the current view in every tab the user has open. There is no way to target one conversation.
 
 ### The badge
@@ -546,7 +556,9 @@ Read on 26 November 2026 at `21317dcb3e`.
 **From one IIFE bundle to ES modules** (decision 33).
 
 - **Entry modules.** Vite builds several entries in one ES-module build:
-  - `cockpit.js`: the panel. Loaded on every signed-in page in both renderers, so it stays small.
+  - `cockpit.js`: the cockpit's button, badge, shortcut, counts, push handling and the room the panel takes. Loaded on
+    every signed-in page in both renderers, so it stays small. The panel itself (`cockpitPanel-<hash>.js`, with its tabs)
+    is loaded with `import()`, and its strings are fetched, the first time it is opened (perf plan P1, P2, P7).
   - `listgrid.js`: the list grid, as today's `window.SKYVE.listgrid`. Loaded by PrimeFaces views that have a Vue list
     grid, and only when the Vue list grid is turned on.
   - The calendars, the image component and the snapshot picker are used only inside the grid, so they stay in
@@ -554,7 +566,7 @@ Read on 26 November 2026 at `21317dcb3e`.
   - Later, the Forms and Flows designers and the form filler (decision 34), each loaded only where it is used.
 - **Shared chunks.** Vite puts what entries share (Vue, PrimeVue's base, Skyve's support code) into chunks that every
   entry imports, so one Vue runtime serves them all and the browser downloads it once. Inside an entry, rarely used
-  parts load with `import()` on first use: the column filter calendars.
+  parts load with `import()` on first use: the column filter calendars, and the cockpit's panel.
 - **Privacy.** Module scope keeps minified names away from SmartClient and PrimeFaces scripts, which is what the IIFE
   was for. Entries still publish their functions on `window.SKYVE` (`SKYVE.listgrid`, `SKYVE.cockpit`), as now.
 - **Loading.** A plain `<script type="module" src="skyve/vue/<entry>.js?v=...">`, not `h:outputScript`. A module's
@@ -568,8 +580,8 @@ Read on 26 November 2026 at `21317dcb3e`.
   the queue when it runs.
 - **Dev page.** `index.html` stays the dev page for `npm run dev`, importing the `listgrid.js` entry; the build's
   inputs are the entry files, not `index.html`.
-- **CSS per entry.** Each entry imports its own CSS; shared modules import none, so that each entry's CSS file holds
-  all of its styles.
+- **CSS per entry.** Each entry imports its own CSS; shared modules import none, and neither does a lazy part (the build
+  fails when one does), so that each entry's CSS file holds all of its styles.
 - **Caching.** Vite names chunks by content hash, so a browser keeps them until they change. Entry files keep fixed
   names and the `?v=#{bean.webResourceFileVersion}` version, which also clears the 7-day caching that has caught us
   before. A version change must reach the chunks too: the entry imports its chunks by hashed name, so a new entry
@@ -672,7 +684,9 @@ Checked on 27 November 2026: PrimeFaces' script, style and SVG are compressed; i
 - **Dark mode.** Follows editorial's (system setting or forced) through the variables. On other templates and in
   SmartClient the cockpit is light, as they give it no dark values.
 - **Mock-up.** A look to start from is the mock-up at https://claude.ai/artifact/74SV885JWdYonAu4hi1arW.
-- **Strings.** All text comes from Skyve's i18n bundles, passed to the component when it mounts.
+- **Strings.** All text comes from Skyve's i18n bundles. The page passes the nine texts needed before the panel has loaded
+  (`strings`) and the URL of all of them (`stringsUrl`, `cockpit/strings?v=<hash>`) when it mounts; the panel fetches the
+  rest when it is first opened (perf plan P5 to P7).
 - **Context.** Both renderers tell the panel which view is open, through `SKYVE.cockpit.context({module, document,
   bizId, bizKey, webId})` on every render, and clear it on a list or the home page. C1 records it. C2 uses it for `@this`
   and record threads, and C4 for the Assistant.
@@ -685,12 +699,13 @@ the SmartClient servlets do:
 - **The token.** `StateUtil.getSessionToken(session)` issues the session's one token (it stays the same for the
   session's life and is replaced when the session id changes at sign in); `StateUtil.checkSessionToken(session,
   token)` compares in constant time and rejects every token when the session has none.
-- **`CockpitServlet`** sets `X-CSRF-TOKEN` from `getSessionToken` on every response, and checks the request's
+- **`CockpitServlet`** sets `X-CSRF-TOKEN` from `getSessionToken` on every response but a successful
+  `GET /cockpit/strings` (a browser may keep that answer, and a kept token would be an old one), and checks the request's
   `X-CSRF-TOKEN` header with `checkSessionToken` on every `POST`, before anything else. A failure answers 403 with
   the `error` shape and does not sign the user out.
-- **The panel** keeps the token from the `X-CSRF-TOKEN` header of the last response (the first call it makes is
-  `GET /cockpit/counts`) and sends it as `X-CSRF-TOKEN` on every `POST`, in `call()` only. A `POST` waits for a token if
-  none has arrived yet.
+- **The panel** keeps the token from the `X-CSRF-TOKEN` header of the last response that has one (the first call it makes
+  is `GET /cockpit/counts`; its strings fetch does not go through `call()` and takes none) and sends it as `X-CSRF-TOKEN`
+  on every `POST`, in `call()` only. A `POST` waits for a token if none has arrived yet.
 
 ### Server endpoints
 
@@ -708,8 +723,8 @@ It follows `SmartClientSnapServlet`:
   (decision 15), so a failed commit pushes nothing;
 - it answers JSON written with Skyve's `JSON` utility;
 - every `POST` is CSRF-checked with Skyve's per-session token (decision 46): `X-CSRF-TOKEN` set on every response
-  from `StateUtil.getSessionToken` and checked on every `POST` with `StateUtil.checkSessionToken`; a failed check
-  answers 403 with the `error` shape;
+  but a successful `GET strings` from `StateUtil.getSessionToken` and checked on every `POST` with
+  `StateUtil.checkSessionToken`; a failed check answers 403 with the `error` shape;
 - it uses only `GET` and `POST`. `SpringSecurityConfig` gets `.requestMatchers("/cockpit/**").authenticated()` with
   the other servlets, before the catch-all `GET` rule, so no call is open to an anonymous request; any other method
   would be denied by the configuration's final rule.
@@ -725,6 +740,7 @@ C1:
 | `POST /cockpit/reminders` | Create or update a reminder (with `id` to update) |
 | `POST /cockpit/reminders/{id}/delete` | Delete a reminder |
 | `POST /cockpit/notifications/{id}/remind` | "Remind me again" from a `reminder` notification: `{"due"}` makes a new reminder (decision 54) |
+| `GET /cockpit/strings?v=<hash>` | Every string of the panel in the user's language: `{"strings": {key: text}}`. With `v` the hash of those strings: `Cache-Control: private, max-age=31536000, immutable` (no-store when the response starts the session) and no `X-CSRF-TOKEN`. With no `v`, or another: the current strings, no-store, no token. The same access checks as every call (perf plan P6) |
 
 The paths and methods are the servlet's own routing; no JAX-RS is involved.
 
@@ -754,10 +770,11 @@ C2 adds threads, messages, members and the user directory.
 
 - `PushMessage.cockpit(what)` adds an item of type `c` with `what` = `activity`, `messages` (with the thread id) or
   `inbox`. Both push handlers pass it to `SKYVE.cockpit.changed(item)`.
-- On `activity` or `inbox` the client fetches counts. On `messages` it fetches counts, and the thread's new messages if
-  that thread is open.
-- `sse/connect.xhtml` gains an optional `onOpen` attribute (empty by default, and only called when set, so the four
-  templates and `home.xhtml` that do not pass it stay valid). The client fetches counts each time the stream opens.
+- On `activity` or `inbox` the client fetches counts, after a random time up to the item's `spread` (2 seconds when it has
+  none); on `messages` it fetches counts the same way, and the thread's new messages at once if that thread is open.
+- `sse/connect.xhtml` gains an optional `onOpen` attribute (`SKYVE.connectPush` calls it, perf plan P13; empty by default,
+  and only called when set, so the four templates and `home.xhtml` that do not pass it stay valid). The client fetches
+  counts each time the stream opens, the first time at once and later ones after a random 0 to 2,000 ms.
 - The push handlers call `SKYVE.cockpit.changed(item)`; before the cockpit entry has loaded, the stub from
   `common/util.js` queues it.
 - **A cockpit push always names its users.** `EXT.push` broadcasts when a message names none, so the cockpit's push
@@ -1022,11 +1039,13 @@ and Mike settle the next phases (Q&A track below), so that C2 and C3 are ready t
   replaces the stub with the real function or object, and replays the queue in order, each call on its own so that
   one that throws does not stop the rest. An entry still works when no stub exists
   (the dev page), creating `window.SKYVE` if need be.
-- `SKYVE.cockpit`: `mount(element, {strings, user: {id, name}, renderer: "sc" | "pf"})`; `attachButton(element)` (the
-  cockpit keeps the badge inside it current and toggles the panel on click); `context({module, document, bizId,
-  bizKey, webId} | null)`; `changed(item)`; `open()`, `close()`.
-  - `changed(item)` takes the push item `{type: "c", what: "activity" | "messages" | "inbox", thread}` (`thread` only
-    with `messages`); `changed()` with no item means the stream has just opened, and fetches counts.
+- `SKYVE.cockpit`: `mount(element, {strings, stringsUrl, user: {id, name}, renderer: "sc" | "pf"})`;
+  `attachButton(element)` (the cockpit keeps the badge inside it current and toggles the panel on click);
+  `context({module, document, bizId, bizKey, webId} | null)`; `changed(item)`; `open()`, `close()`.
+  - `changed(item)` takes the push item `{type: "c", what: "activity" | "messages" | "inbox", thread, spread}` (`thread`
+    only with `messages`; `spread`, whole milliseconds, the window over which the counts fetch is spread, absent when the
+    server names no users); `changed()` with no item means the stream has just opened, and fetches counts (at once the
+    first time, and after a random 0 to 2,000 ms from then on).
   - Making room: the host places the mount element (a fixed column in editorial, a canvas in SmartClient's layout).
     The cockpit owns open or closed, the width (dragged, with a minimum and maximum) and `localStorage`, and below
     960 pixels shows itself as a full-screen sheet whatever the host does. While it is open and docked it puts the
@@ -1039,8 +1058,9 @@ and Mike settle the next phases (Q&A track below), so that C2 and C3 are ready t
     dismisses it or takes their next action; nothing in the background (a push-driven fetch, opening the panel, a
     later background failure) clears or replaces it. A background fetch's error clears on a successful
     background fetch that began after the failure, or when the panel opens.
-  - `strings` is a map of i18n key to text. The cockpit's keys are listed in one file in `src/cockpit/`, with English
-    text used only on the dev page.
+  - `strings` is a map of i18n key to text for the nine keys needed before the panel has loaded; `stringsUrl`, relative to
+    the context root, is where the whole map is (`GET /cockpit/strings`). The cockpit's keys are listed in one file in
+    `src/cockpit/` (and in `CockpitStrings.KEYS`), with English text used only on the dev page.
 - The renderers' flag: `isc.BizUtil.canUseCockpit` (SmartClient) and `HarnessView.isCanUseCockpit()` (PrimeFaces).
 - The `/cockpit` calls and JSON shapes in [Server endpoints](#server-endpoints).
 - The push item on the wire: `PushMessage.cockpit(what)` and `cockpit(what, thread)` add `{"type": "c", "what": ...,

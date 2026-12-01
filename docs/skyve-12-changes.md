@@ -357,13 +357,15 @@ URL. Each template's `view.xhtml` loads it with plain tags, not `h:outputScript`
 
 The entry modules (`listgrid.js`, and `cockpit.js`
 where the cockpit is on) keep fixed names and are loaded under
-`?v=#{bean.webResourceFileVersion}`, as Skyve's other bundles are, and cached for a year. Their
-stylesheets are loaded under the same `?v=` and sent `Cache-Control: public`, so the browser
-checks them again. The hashed chunks the entries import are cached for a year: a chunk's name
-changes whenever its content does. So **every release that changes skyve-vue's output must
-bump `WEB_RESOURCE_FILE_VERSION`**. The build deletes the old chunks, and a browser still
-holding an old entry asks for chunks that are gone, so the grid does not mount. An application
-that rebuilds skyve-vue itself and serves the result must bump the version too (it is
+`?v=#{bean.webResourceFileVersion}`, as Skyve's other bundles are, and cached for a year. So are
+their stylesheets, which are loaded under the same `?v=`. The hashed chunks the entries import, or
+load when they are first needed (the cockpit's panel, when it is first opened), are cached for a
+year too: a chunk's name changes whenever its content does. So **every release that changes
+skyve-vue's output must bump `WEB_RESOURCE_FILE_VERSION`**. The build deletes the old chunks, and a
+browser still holding an old entry asks for chunks that are gone, so the grid does not mount, and
+the cockpit's panel shows "The cockpit could not be loaded. Try again, or reload the page." when it
+is first opened (a reload may not help until the version is bumped). An application that rebuilds
+skyve-vue itself and serves the result must bump the version too (it is
 `UtilImpl.WEB_RESOURCE_FILE_VERSION`, so in its own build of Skyve).
 
 ### Gzip
@@ -456,8 +458,9 @@ must be an `org.skyve.impl.cockpit.InternalCockpit`.
    - `desktop/home.xhtml`, for SmartClient. With an older copy SmartClient shows no cockpit.
    - The editorial template's `template.xhtml` and `head-resources.xhtml`, together. An older
      copy shows no cockpit.
-   - The i18n bundles (`resources/i18n*.properties`): the panel's `cockpit.*` keys and the
-     `admin.notification.*` and `admin.reminder.*` keys.
+   - The i18n bundles (`resources/i18n*.properties`): the panel's `cockpit.*` keys
+     (`cockpit.error.load` is what the panel says when it could not be loaded; without the key it
+     says the key itself) and the `admin.notification.*` and `admin.reminder.*` keys.
    - `customer.xsd`, if your project keeps a copy of the schemas: `<cockpitRoles>` is new and
      optional, so existing customer files stay valid.
 2. List the roles whose users get the cockpit in the customer XML, after `<switchModeRoles>`:
@@ -472,6 +475,15 @@ must be an `org.skyve.impl.cockpit.InternalCockpit`.
    first cockpit roles needs a restart before its reminders fire. A customer that loses all its roles
    is still worked until the restart: its notifications are purged, and its due reminders are marked
    fired without a notification, as its users can no longer use the cockpit.
+
+**The panel loads when it is first opened.** A page carries only the nine texts that are needed
+before the panel has loaded: the button's, the panel's title and Close, and the loading and failure
+messages. The panel's code and all its texts (`GET /cockpit/strings?v=<hash>`, in the user's
+language) are fetched the first time the user opens it. The browser keeps the texts for a year at
+that URL, and the hash is of the texts, so a change to a text, one of your own bundles included,
+reaches users without a bump of `WEB_RESOURCE_FILE_VERSION`. The call is a `GET` under `/cockpit/**`,
+so your `SpringSecurityConfig` needs nothing more than the two lines above. A script of your own that
+reads texts from `HarnessView.getCockpitMount()` finds only the nine.
 
 #### Changes to the cockpit with messages
 
@@ -643,9 +655,17 @@ it, commented out):
 The archive job exports a message once it is 20 minutes old, after its edit window, and a
 conversation then reads across the database and the archive, in order. A row stays in the database for
 `retainDeletedDocumentsDays` after its export; 30 keeps most reading out of the archive, as a full page
-of messages inside that time is read from the database alone. At about 1 KB a message, 200
-people posting 100 messages a day make about 7 GB a year. Archive files are not backed up by
-Skyve's backup.
+of messages inside that time is read from the database alone. The cost is rows in `ADM_Message`: with
+200 people posting 100 messages a day, 30 days hold about 600,000 (about 600 MB, at about 1 KB a
+message), where 7 days would hold about 140,000. The archive of the same 200 people grows by about
+7 GB a year. Archive files are not backed up by Skyve's backup.
+
+A page that the database fills with messages younger than `retainDeletedDocumentsDays` less one day
+is not looked for in the archive. So after you restore the database from an earlier backup, or raise
+`retainDeletedDocumentsDays`, a message inside that time that the archive holds and the database no
+longer does is missing from a full page until it is older than that, and so is one that a second
+`archive.documents` entry for `admin.Message` with a shorter retention has deleted. The message audit
+always reads both.
 
 #### The archive and customers
 
@@ -865,7 +885,8 @@ session its Skyve user.
 
 The page asks with `OPTIONS /sse/stream`, which Skyve answers 200 or 403. If your project's
 `SpringSecurityConfig` differs from Skyve's, `/sse/**` must let a signed-in user's `OPTIONS`
-through; if it does not, streams that end for good stay closed, as before.
+through; if it does not, streams that end for good stay closed, as before. A proxy or firewall in
+front of Skyve must pass `OPTIONS` to `/sse/*` too; if it refuses it, they stay closed all the same.
 
 The stream is closed when the page is left (`pagehide`), not when leaving is first asked for
 (`beforeunload`). Before, following a `mailto:` link, downloading a file by setting `location`, or
@@ -885,8 +906,9 @@ that does not gets no pushes. Browsers fetch it once `WEB_RESOURCE_FILE_VERSION`
 - The first event of a stream is an empty push, `[]`, as the last event of a closed one is: ignore
   it. Do not read the first item of a push without checking that there is one.
 - A cockpit item (`"type": "c"`) also has `spread`: the milliseconds within which, at a time picked
-  at random, the client should fetch the cockpit's counts. It grows with the number of users the
-  push is for.
+  at random, the client should fetch the cockpit's counts. It is 10 milliseconds for each user the
+  push names, at most 10,000; a push that names none has none, and a client should then use a window
+  of its own.
 - The reconnection delay (`retry`) is sent with the first event, and is picked at random for each
   stream, from half to one and a half times `push.keepAliveTimeInSeconds` (10 to 30 seconds by
   default), so that the streams a restart ends do not all come back at once. It was the keep-alive

@@ -17,6 +17,11 @@ the decisions leave something open, this plan chooses and marks the choice **Pro
 Where the code contradicts the governing plan, the plan says so in [Current state observed](#current-state-observed) and
 in [Open questions](#open-questions).
 
+**Changed since** (the text below is as it was built): the panel's keys, `HarnessView.COCKPIT_STRING_KEYS` below, are now
+`CockpitStrings.KEYS` (skyve-web, `org.skyve.impl.web`), and `HarnessView.COCKPIT_INLINE_STRING_KEYS` holds the nine that
+a page carries (`plan_cockpit_perf.md`, P5). The sample's `retainDeletedDocumentsDays` for messages, 7 below, is now 30
+(P14 there).
+
 | Deliverable | Where |
 |---|---|
 | The export rule as a query filter on `DocumentConverter`, and export for every customer | skyve-ext |
