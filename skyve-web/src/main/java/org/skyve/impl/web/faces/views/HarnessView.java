@@ -2,6 +2,7 @@ package org.skyve.impl.web.faces.views;
 
 import java.io.File;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 import org.skyve.CORE;
@@ -12,6 +13,7 @@ import org.skyve.impl.metadata.user.UserImpl;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.impl.web.AbstractWebContext;
+import org.skyve.impl.web.CockpitStrings;
 import org.skyve.impl.web.WebUtil;
 import org.skyve.metadata.MetaDataException;
 import org.skyve.metadata.customer.Customer;
@@ -44,44 +46,12 @@ public abstract class HarnessView extends LocalisableView {
 	private static final long serialVersionUID = 2805839690076647L;
 
 	/**
-	 * The cockpit's i18n keys: the keys of skyve-vue's {@code src/cockpit/strings.js}, which the panel reads from the
-	 * strings it is mounted with (see {@link #getCockpitMount()}). {@code CockpitStringsTest} keeps the two lists and
-	 * the bundles the same.
+	 * The keys of the cockpit's strings that the page itself carries, as they are needed before the panel or without it;
+	 * the panel fetches them all when it is first opened (see {@link #getCockpitMount()}).
 	 */
-	private static final String[] COCKPIT_STRING_KEYS = {
-		"cockpit.title", "cockpit.close", "cockpit.button", "cockpit.button.unread", "cockpit.resize", "cockpit.tabs",
-		"cockpit.tab.assistant", "cockpit.tab.messages", "cockpit.tab.inbox", "cockpit.tab.activity", "cockpit.tab.unread",
-		"cockpit.tab.attention", "cockpit.coming", "cockpit.loading", "cockpit.error.network", "cockpit.error.server",
-		"cockpit.error.unexpected", "cockpit.error.dismiss", "cockpit.separator", "cockpit.record", "cockpit.link.elsewhere",
-		"cockpit.link.nowhere", "cockpit.notifications", "cockpit.notifications.none", "cockpit.notifications.more",
-		"cockpit.notifications.markAllRead",
-		"cockpit.notifications.markRead", "cockpit.notifications.unread", "cockpit.reminders", "cockpit.reminders.new",
-		"cockpit.reminders.edit", "cockpit.reminders.delete", "cockpit.reminders.due", "cockpit.reminders.overdue",
-		"cockpit.reminders.when", "cockpit.reminders.text", "cockpit.reminders.save", "cockpit.reminders.cancel",
-		"cockpit.reminders.required", "cockpit.reminders.savedUnlisted", "cockpit.remindAgain", "cockpit.remindAgain.hour",
-		"cockpit.remindAgain.tomorrow", "cockpit.remindAgain.nextWeek", "cockpit.remindAgain.choose",
-		"cockpit.remindAgain.when", "cockpit.remindAgain.required", "cockpit.remindAgain.past",
-		"cockpit.messages.threads", "cockpit.messages.search", "cockpit.messages.new", "cockpit.messages.new.direct",
-		"cockpit.messages.new.channel", "cockpit.messages.new.person", "cockpit.messages.new.name",
-		"cockpit.messages.new.nameRequired", "cockpit.messages.new.members", "cockpit.messages.new.create",
-		"cockpit.messages.cancel", "cockpit.messages.people.none", "cockpit.messages.people.remove",
-		"cockpit.messages.reason.notMember", "cockpit.messages.reason.cannotRead", "cockpit.messages.thisRecord",
-		"cockpit.messages.startDiscussion", "cockpit.messages.none", "cockpit.messages.noMatch",
-		"cockpit.messages.more", "cockpit.messages.kind.direct", "cockpit.messages.kind.channel",
-		"cockpit.messages.kind.record", "cockpit.messages.deletedRecord", "cockpit.messages.muted",
-		"cockpit.messages.digest", "cockpit.messages.back", "cockpit.messages.memberCount", "cockpit.messages.menu",
-		"cockpit.messages.mute", "cockpit.messages.notifyAll", "cockpit.messages.follow", "cockpit.messages.members",
-		"cockpit.messages.leave", "cockpit.messages.recordDeleted", "cockpit.messages.owner",
-		"cockpit.messages.members.handOver", "cockpit.messages.members.add", "cockpit.messages.members.done",
-		"cockpit.messages.empty", "cockpit.messages.newLine", "cockpit.messages.deleted", "cockpit.messages.edited",
-		"cockpit.messages.edit", "cockpit.messages.delete", "cockpit.messages.save",
-		"cockpit.messages.dropped.notMember", "cockpit.messages.dropped.cannotRead", "cockpit.messages.dropped.direct",
-		"cockpit.messages.dropped.limit", "cockpit.messages.dropped.ineligible", "cockpit.messages.composer",
-		"cockpit.messages.send", "cockpit.messages.mentions", "cockpit.messages.thisMention",
-		"cockpit.messages.thisUnsaved", "cockpit.messages.left", "cockpit.messages.over", "cockpit.messages.cannotMention",
-		"cockpit.messages.someone", "cockpit.inbox.none", "cockpit.inbox.group", "cockpit.inbox.count",
-		"cockpit.inbox.failed", "cockpit.inbox.retry", "cockpit.inbox.more", "cockpit.inbox.due", "cockpit.inbox.overdue",
-		"cockpit.inbox.truncated"
+	private static final String[] COCKPIT_INLINE_STRING_KEYS = {
+		"cockpit.title", "cockpit.close", "cockpit.button", "cockpit.button.unread", "cockpit.loading", "cockpit.error.load",
+		"cockpit.error.network", "cockpit.error.server", "cockpit.error.unexpected"
 	};
 
 	private String logoRelativeFileNameUrl;
@@ -600,12 +570,15 @@ public abstract class HarnessView extends LocalisableView {
 
 	/**
 	 * Returns what the page passes to {@code SKYVE.cockpit.mount(element, options)} besides the renderer, as a
-	 * JavaScript object literal for a script block: {@code {strings: {key: text, ...}, user: {id, name}}}, with the
-	 * cockpit's strings in the session user's locale (as {@link Util#nullSafeI18n(String, Locale, String...)} gives
-	 * them: in English when the user has no locale or a string has no translation) and the user's id and contact name.
-	 * Every value is escaped with {@link OWASP#escapeJsString(String)}.
+	 * JavaScript object literal for a script block:
+	 * {@code {strings: {key: text, ...}, stringsUrl: 'cockpit/strings?v=<hash>', user: {id, name}}}, with the strings
+	 * that are needed before the panel or without it, the URL, relative to the context root, that {@code /cockpit}
+	 * answers all of them at, and the user's id and contact name. The strings are in the session user's locale (see
+	 * {@link CockpitStrings#get(Locale)}), and the URL's hash is of all of them in that language.
+	 * Every value is escaped with {@link OWASP#escapeJsString(String)}, but the hash, which is hexadecimal digits.
 	 *
-	 * <p>Complexity: one bundle lookup per cockpit key; call it once per page, where {@link #isCanUseCockpit()} is true.
+	 * <p>Complexity: a few map lookups, after the first time for a language ({@link CockpitStrings#get(Locale)}); call it
+	 * once per page, where {@link #isCanUseCockpit()} is true.
 	 *
 	 * @return the options, or {@code null} when there is no session user
 	 */
@@ -614,18 +587,19 @@ public abstract class HarnessView extends LocalisableView {
 		if (u == null) {
 			return null;
 		}
-		Locale locale = u.getLocale();
-		StringBuilder result = new StringBuilder(4096);
+		CockpitStrings cockpitStrings = CockpitStrings.get(u.getLocale());
+		Map<String, String> strings = cockpitStrings.getStrings();
+		StringBuilder result = new StringBuilder(1024);
 		result.append("{strings:{");
-		for (int i = 0; i < COCKPIT_STRING_KEYS.length; i++) {
-			String key = COCKPIT_STRING_KEYS[i];
+		for (int i = 0; i < COCKPIT_INLINE_STRING_KEYS.length; i++) {
+			String key = COCKPIT_INLINE_STRING_KEYS[i];
 			if (i > 0) {
 				result.append(',');
 			}
 			result.append('\'').append(key).append("':");
-			appendJsString(result, Util.nullSafeI18n(key, locale));
+			appendJsString(result, strings.get(key));
 		}
-		result.append("},user:{id:");
+		result.append("},stringsUrl:'cockpit/strings?v=").append(cockpitStrings.getHash()).append("',user:{id:");
 		appendJsString(result, u.getId());
 		result.append(",name:");
 		appendJsString(result, u.getContactName());

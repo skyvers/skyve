@@ -26,6 +26,7 @@ export const ENGLISH = Object.freeze({
 	'cockpit.tab.attention': 'Needs your attention: {0}',
 	'cockpit.coming': 'Coming in a later release.',
 	'cockpit.loading': 'Loading',
+	'cockpit.error.load': 'The cockpit could not be loaded. Try again, or reload the page.',
 	'cockpit.error.network': 'The cockpit could not reach the server.',
 	'cockpit.error.server': 'The server could not do that (status {0}).',
 	'cockpit.error.unexpected': 'The server answered something the cockpit did not expect.',

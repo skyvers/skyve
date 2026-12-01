@@ -21,6 +21,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -49,6 +50,7 @@ import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.user.UserImpl;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.util.UtilImpl;
+import org.skyve.impl.web.CockpitStrings;
 import org.skyve.impl.web.UserAgent;
 import org.skyve.metadata.repository.ProvidedRepository;
 import org.skyve.metadata.user.User;
@@ -427,7 +429,7 @@ class CockpitServletH2Test extends AbstractCockpitServletH2Test {
 	}
 
 	@Test
-	void everyResponseCarriesTheSessionsCsrfToken() throws Exception {
+	void everyResponseButTheStringsCarriesTheSessionsCsrfToken() throws Exception {
 		List<Answer> answers = new ArrayList<>();
 		for (Call call : everyCall("n1", "r1")) {
 			answers.add(new Request(call.method(), call.path()).as(alice).body(call.body()).send());
@@ -441,6 +443,75 @@ class CockpitServletH2Test extends AbstractCockpitServletH2Test {
 			assertNotNull(answer.sessionToken);
 			assertEquals(answer.sessionToken, answer.headers.get("X-CSRF-TOKEN"), answer.status + " " + answer.body);
 			assertEquals("private,no-cache,no-store", answer.headers.get("Cache-control"), answer.status + " " + answer.body);
+		}
+	}
+
+	/**
+	 * The strings, at the URL that the page gives the panel, are for the browser to keep, so they carry no CSRF token:
+	 * the panel sends back the token of the last answer that has one. In the user's language, all of them.
+	 */
+	@Test
+	void theStringsAtTheirHashAreCachedAndCarryNoToken() throws Exception {
+		alice.setLanguageTag("de");
+		CockpitStrings german = CockpitStrings.get(Locale.GERMAN);
+
+		Answer answer = new Request("GET", "/strings?v=" + german.getHash()).as(alice).send();
+
+		assertEquals(200, answer.status, answer.body);
+		assertEquals(JSON_TYPE, answer.contentType);
+		assertEquals(Map.of("strings", german.getStrings()), json(answer));
+		assertEquals("Cockpit schlie\u00DFen", ((Map<?, ?>) json(answer).get("strings")).get("cockpit.close"));
+		assertEquals("private, max-age=31536000, immutable", answer.headers.get("Cache-control"));
+		assertNull(answer.headers.get("X-CSRF-TOKEN"));
+	}
+
+	/**
+	 * Without the hash of the strings (none, a page's from before a redeploy, another language's) the answer is the
+	 * user's strings as they are now, not cached, and with no token either.
+	 */
+	@Test
+	void theStringsAtAnythingElseAreTheCurrentOnesAndNotCached() throws Exception {
+		CockpitStrings english = CockpitStrings.get(Locale.ENGLISH);
+
+		for (String path : List.of("/strings", "/strings?v=", "/strings?v=0123456789abcdef", "/strings?v=" + CockpitStrings.get(Locale.GERMAN).getHash())) {
+			Answer answer = new Request("GET", path).as(alice).send();
+
+			assertEquals(200, answer.status, path + " " + answer.body);
+			assertEquals(Map.of("strings", english.getStrings()), json(answer), path);
+			assertEquals("private,no-cache,no-store", answer.headers.get("Cache-control"), path);
+			assertNull(answer.headers.get("X-CSRF-TOKEN"), path);
+		}
+	}
+
+	/**
+	 * Whoever is refused every other call is refused the strings as well, at their hash too, and no refusal, failure or
+	 * other call under {@code strings} is cached.
+	 */
+	@Test
+	void theStringsAreRefusedAsAnyCallIsAndARefusalIsNotCached() throws Exception {
+		String path = "/strings?v=" + CockpitStrings.get(Locale.ENGLISH).getHash();
+		UserImpl carol = user("carol", null, false);
+		UserImpl publicUser = user("public." + System.nanoTime(), null, true);
+		makePublicUser(publicUser.getName());
+
+		Answer noPrincipal = new Request("GET", path).session(alice).send();
+		Answer noRole = new Request("GET", path).as(carol).send();
+		Answer thePublicUser = new Request("GET", path).as(publicUser).send();
+		Answer unregistered = new Request("GET", path).as(alice).unregistered().send();
+		Answer head = new Request("HEAD", path).as(alice).send();
+		Answer post = new Request("POST", path).as(alice).json("{}").send();
+		Answer under = new Request("GET", "/strings/more").as(alice).send();
+
+		assertRefused(noPrincipal, "no principal");
+		assertRefused(noRole, "no cockpit role");
+		assertRefused(thePublicUser, "the public user");
+		assertRefused(unregistered, "an unregistered session");
+		assertEquals(405, head.status);
+		assertEquals(404, post.status);
+		assertEquals(404, under.status);
+		for (Answer answer : List.of(noPrincipal, noRole, thePublicUser, unregistered, head, post, under)) {
+			assertEquals("private,no-cache,no-store", answer.headers.get("Cache-control"), answer.status + " " + answer.body);
+			assertEquals(answer.sessionToken, answer.headers.get("X-CSRF-TOKEN"), answer.status + " " + answer.body);
 		}
 	}
 

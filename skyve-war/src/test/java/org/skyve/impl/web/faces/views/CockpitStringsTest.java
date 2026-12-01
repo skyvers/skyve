@@ -3,7 +3,10 @@ package org.skyve.impl.web.faces.views;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -24,10 +27,13 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
+import org.apache.commons.codec.digest.DigestUtils;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
+import org.skyve.impl.web.CockpitStrings;
 import org.skyve.metadata.user.User;
+import org.skyve.util.JSON;
 import org.skyve.util.OWASP;
 import org.skyve.web.WebContext;
 
@@ -35,8 +41,9 @@ import jakarta.faces.context.ExternalContext;
 import jakarta.faces.context.FacesContext;
 
 /**
- * The cockpit's strings: the panel's list of keys (skyve-vue's {@code src/cockpit/strings.js}), the keys the pages
- * mount it with ({@link HarnessView#getCockpitMount()}) and Skyve's bundles stay the same. Every bundle that
+ * The cockpit's strings: the panel's list of keys (skyve-vue's {@code src/cockpit/strings.js}), the keys that
+ * {@link CockpitStrings} answers and Skyve's bundles stay the same, and the pages carry the few that are needed without
+ * the panel and the URL of them all ({@link HarnessView#getCockpitMount()}). Every bundle that
  * translates the admin module translates every cockpit key, the English bundle has the panel's English, every
  * language with the panel's strings has CockpitServlet's messages, and no value depends on spaces at its ends.
  */
@@ -50,6 +57,10 @@ class CockpitStringsTest {
 	private static final List<Path> SERVER_SOURCES = List.of(Path.of("../skyve-web/src/main/java/org/skyve/impl/web/service/CockpitServlet.java"),
 																Path.of("../skyve-ext/src/main/java/org/skyve/impl/cockpit/DefaultCockpit.java"),
 																Path.of("../skyve-ext/src/main/java/org/skyve/impl/cockpit/DefaultCockpitMessages.java"));
+	/** The strings needed before the panel or without it, which the pages carry (plan_cockpit_perf.md, P5). */
+	private static final List<String> INLINE = List.of("cockpit.title", "cockpit.close", "cockpit.button",
+														"cockpit.button.unread", "cockpit.loading", "cockpit.error.load",
+														"cockpit.error.network", "cockpit.error.server", "cockpit.error.unexpected");
 	private static final Pattern SERVLET_KEY = Pattern.compile("\"(cockpit\\.server\\.[A-Za-z]+)\"");
 
 	private abstract static class FacesContextBridge extends FacesContext {
@@ -141,16 +152,80 @@ class CockpitStringsTest {
 	}
 
 	/**
-	 * The page mounts the panel with exactly the panel's keys, in the user's language from the bundles.
+	 * The page carries only the strings needed before the panel or without it, in the user's language from the bundles,
+	 * and the URL of them all, which changes with the language. SmartClient's header.js reads {@code cockpit.button}.
 	 */
 	@Test
-	void thePageMountsThePanelWithItsKeysInTheUsersLanguage() throws IOException {
+	void thePageMountsThePanelWithTheInlineStringsAndTheUrlOfThemAllInTheUsersLanguage() throws IOException {
+		Properties german = load(BUNDLES.resolve("i18n_de.properties"));
+
+		String mount = mount(Locale.GERMAN);
+
+		List<String> mounted = new ArrayList<>(INLINE.size());
+		Matcher matcher = MOUNTED_KEY.matcher(mount);
+		while (matcher.find()) {
+			mounted.add(matcher.group(1));
+		}
+		assertEquals(INLINE, mounted);
+		List<Executable> checks = new ArrayList<>(INLINE.size() + 2);
+		for (String key : INLINE) {
+			String text = "'" + key + "':'" + OWASP.escapeJsString(german.getProperty(key)) + "'";
+			checks.add(() -> assertTrue(mount.contains(text), text));
+		}
+		String germanUrl = ",stringsUrl:'cockpit/strings?v=" + CockpitStrings.get(Locale.GERMAN).getHash() + "',";
+		checks.add(() -> assertTrue(mount.contains(germanUrl), mount));
+		checks.add(() -> assertFalse(mount(Locale.ENGLISH).contains(germanUrl), "the URL changes with the language"));
+		assertAll(checks.stream());
+	}
+
+	/**
+	 * The resource has exactly the panel's keys, in the language's text from the bundles, in English where the language
+	 * has none (Arabic has no cockpit strings).
+	 */
+	@Test
+	void theResourceHasThePanelsKeysInTheLanguage() throws IOException {
 		Map<String, String> panel = panelStrings();
 		Properties german = load(BUNDLES.resolve("i18n_de.properties"));
+		Map<String, String> expected = new LinkedHashMap<>();
+		for (String key : panel.keySet()) {
+			expected.put(key, german.getProperty(key));
+		}
+
+		Map<String, String> strings = CockpitStrings.get(Locale.GERMANY).getStrings();
+
+		assertEquals(expected, strings);
+		assertEquals(List.copyOf(panel.keySet()), List.copyOf(strings.keySet()), "in the panel's order");
+		assertEquals(panel, CockpitStrings.get(null).getStrings(), "English with no locale");
+		assertEquals(panel, CockpitStrings.get(Locale.forLanguageTag("ar")).getStrings(), "English with no translation");
+		assertThrows(UnsupportedOperationException.class, () -> strings.put("cockpit.title", "Changed"), "every request shares them");
+	}
+
+	/**
+	 * The hash is of the strings alone, whichever JVM made it: the same for the same strings, another for another
+	 * language's, and the same strings and hash are kept for a language's every locale.
+	 */
+	@Test
+	void theHashIsOfTheStringsAlone() throws IOException {
+		CockpitStrings english = CockpitStrings.get(Locale.ENGLISH);
+		CockpitStrings german = CockpitStrings.get(Locale.GERMAN);
+
+		// the SHA-256 of their JSON, which reads the bundle again, so nothing of this JVM's is in it
+		assertEquals(DigestUtils.sha256Hex(JSON.marshall(panelStrings())), english.getHash());
+		assertTrue(german.getHash().matches("[0-9a-f]{64}"), german.getHash());
+		assertNotEquals(english.getHash(), german.getHash());
+		assertEquals(english.getHash(), CockpitStrings.get(Locale.forLanguageTag("ar")).getHash(), "the same strings");
+		assertSame(german, CockpitStrings.get(Locale.GERMANY), "worked out once per language");
+		assertSame(english, CockpitStrings.get(null), "worked out once per language");
+	}
+
+	/**
+	 * The mount options of a page of a user with this locale.
+	 */
+	private static String mount(Locale locale) {
 		User user = mock(User.class);
 		when(user.getId()).thenReturn("user1");
 		when(user.getContactName()).thenReturn("Anna");
-		when(user.getLocale()).thenReturn(Locale.GERMAN);
+		when(user.getLocale()).thenReturn(locale);
 		Map<String, Object> sessionMap = new HashMap<>();
 		sessionMap.put(WebContext.USER_SESSION_ATTRIBUTE_NAME, user);
 		FacesContext facesContext = mock(FacesContext.class);
@@ -161,21 +236,7 @@ class CockpitStringsTest {
 		HarnessView view = new HarnessView() {
 			private static final long serialVersionUID = 1L;
 		};
-
-		String mount = Objects.requireNonNull(view.getCockpitMount());
-
-		List<String> mounted = new ArrayList<>(panel.size());
-		Matcher matcher = MOUNTED_KEY.matcher(mount);
-		while (matcher.find()) {
-			mounted.add(matcher.group(1));
-		}
-		assertEquals(List.copyOf(panel.keySet()), mounted);
-		List<Executable> checks = new ArrayList<>(panel.size());
-		for (String key : panel.keySet()) {
-			String text = "'" + key + "':'" + OWASP.escapeJsString(german.getProperty(key)) + "'";
-			checks.add(() -> assertTrue(mount.contains(text), text));
-		}
-		assertAll(checks.stream());
+		return Objects.requireNonNull(view.getCockpitMount());
 	}
 
 	/**
