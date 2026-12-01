@@ -162,6 +162,11 @@ Work through this list. Each item links to the detail.
     `UxUiSelector` say what it can switch to.** Until then a refused record goes to the error page, as it
     did, and so does a refused list, which rendered without its rows. See
     [Refused links](#refused-links).
+26. **Skyve does not start, and does not evict its metadata, when it cannot read every module's
+    directory.** Before, it carried on with the modules it could read, and users could see rows
+    they must not. Check that the operating system user that Skyve runs as can read everything in
+    the deployed `modules` directory. See
+    [Modules that cannot be read](#modules-that-cannot-be-read).
 
 `skyve:assemble` does items 5 and 6 and most of 11, but it does not merge: it deletes and
 replaces the Skyve files in your project, among them everything under `WEB-INF/pages` (your own
@@ -1184,3 +1189,40 @@ its reference. The refusal is logged as a warning, not an error.
 
 Without the init parameter a refused page goes to the error page with a reference. Without the keys the
 message of a refused request is in English.
+
+### Modules that cannot be read
+
+This fixes a data security fault in every earlier version. Upgrade if you run one.
+
+**What was exposed.** Skyve keeps users to the rows their document permission scopes allow with
+filters that it sets for each module's documents, each time a user is set on a persistence. To find
+the modules it listed the deployed `modules` directory every time. When that directory could not be
+listed while Skyve was running, Skyve took it that there were no modules, set no filters, and reported
+nothing. While that lasted, a signed-in user's lists and queries could return rows of other users and,
+in a multi-tenant installation, of other customers. When only one module's directory could not be
+listed, the same was true of that module's documents alone. Work that code runs with wider scopes
+(`withDocumentPermissionScopes`) could also leave them wider afterwards.
+
+**When.** The directory has to become unreadable or disappear under a running server: for example, the
+process runs out of open files, the deployed files are deleted or moved, or their permissions or
+the file system change. Skyve logged nothing when this happened, so its own logs do not show whether it
+did. Look in the server's and the operating system's logs for these causes, such as "Too many open files".
+
+**What changed.**
+
+- The modules are listed when Skyve starts and when its metadata is evicted, not for every user. A
+  running server no longer depends on the directory for this. This also makes every request cheaper.
+- A module directory that is there but cannot be read is now an error, not an absent module.
+
+**At startup**, Skyve does not deploy when `modules`, or any directory in it whose name does not start
+with a dot, cannot be read. The exception names the directory. Let the operating system user that Skyve
+runs as read it, or remove it if it is not a module's (the `lost+found` of a mounted disk, for
+example). Maven goals and tools that read the modules, domain generation included, fail in the same way.
+
+**When you evict the metadata** (the Control Panel), the modules are listed first. If they cannot be, or
+there are none any more, the eviction fails with that message, and the server carries on with the
+metadata it had.
+
+**Adding a module to a running server** still needs a restart or redeployment. Before, every request
+failed from when its directory was there. Now the server carries on without the new module until it is
+restarted, but do not evict the metadata before then: the eviction fails, and so do requests after it.

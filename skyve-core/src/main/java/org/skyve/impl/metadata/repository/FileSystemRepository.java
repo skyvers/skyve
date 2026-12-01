@@ -2,12 +2,19 @@ package org.skyve.impl.metadata.repository;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.NotDirectoryException;
+import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Stream;
 
 import org.skyve.domain.Bean;
 import org.skyve.domain.messages.SkyveException;
@@ -83,12 +90,11 @@ public abstract class FileSystemRepository extends MutableCachedRepository {
 	private ConcurrentHashMap<String, Class<?>> classes = new ConcurrentHashMap<>();
 
 	/**
-	 * The vanilla module names listed when the keys were last populated, or {@code null} when none are remembered: while
-	 * the metadata is being evicted, and after an eviction that failed before it populated the keys. Never modified: a
+	 * The vanilla module names listed when the keys were last populated, or when an eviction started. Never modified: a
 	 * new list replaces it.
 	 */
 	@SuppressWarnings("java:S3077") // the list is never modified and is replaced whole, so volatile publishes it safely
-	private volatile @Nullable List<String> vanillaModuleNames = null;
+	private volatile @Nonnull List<String> vanillaModuleNames = List.of();
 	
 	/**
 	 * Absolute path constructor
@@ -159,6 +165,8 @@ public abstract class FileSystemRepository extends MutableCachedRepository {
 	 * document-level companions such as bizlets, extensions, and factories.
 	 *
 	 * <p>Side effects: lists the vanilla modules and remembers their names for {@link #getAllVanillaModuleNames()}.
+	 *
+	 * @throws MetaDataException when the modules cannot all be listed
 	 */
 	@Override
 	public void populateKeys() {
@@ -590,56 +598,107 @@ public abstract class FileSystemRepository extends MutableCachedRepository {
 	 * a user is set or document permission scopes are applied or reset, to set the filters that keep users to the rows
 	 * they may see, and a name missing from the list leaves that module's documents with no filters, or with those of an
 	 * elevation or of the last user. Remembering them keeps a modules directory that is removed, or cannot be listed,
-	 * while the application runs from emptying the list.
+	 * while the application runs from emptying the list, and a listing that cannot read all of them fails rather than
+	 * being remembered, so the list is always a whole one.
 	 *
-	 * <p>During {@link #evictCachedMetaData(Customer)}, and after one that failed before it populated the keys, nothing
-	 * is remembered, so each call lists the module namespace.
+	 * <p>{@link #evictCachedMetaData(Customer)} lists them again before it evicts anything, and fails without evicting
+	 * when they cannot all be listed or there are none any more.
 	 *
-	 * <p>Complexity: O(m) in the number of modules; also a scan of every module's directory when nothing is remembered.
+	 * <p>Complexity: O(m) in the number of modules.
 	 *
 	 * @return valid vanilla module names, in a new list that the caller may change
 	 */
 	@Override
 	public @Nonnull List<String> getAllVanillaModuleNames() {
-		List<String> result = vanillaModuleNames;
-		// not remembered here, as the modules could change between this listing and the next populateKeys()
-		return (result == null) ? listVanillaModuleNames() : new ArrayList<>(result);
+		return new ArrayList<>(vanillaModuleNames);
 	}
 
 	/**
 	 * Lists vanilla module names from the module namespace.
 	 *
 	 * <p>A module is considered valid only when its directory contains a module XML file
-	 * named after that module.
+	 * named after that module. A modules directory or a module that is not there, or that is removed meanwhile, has no
+	 * names, but one that is there and cannot be read fails the listing: a list that silently lacked a module would leave
+	 * the rows of its documents unrestricted (see {@link #getAllVanillaModuleNames()}).
 	 *
 	 * @return valid vanilla module names, in a new list
+	 * @throws MetaDataException when the modules directory, or a directory in it whose name does not start with a dot,
+	 * 			cannot be read
 	 */
-	@SuppressWarnings("java:S3776") // Complexity OK
 	private @Nonnull List<String> listVanillaModuleNames() {
 		List<String> result = new ArrayList<>();
-
-		File modulesDirectory = new File(absolutePath + MODULES_NAMESPACE);
-		if (modulesDirectory.exists() && modulesDirectory.isDirectory()) {
-			File[] moduleDirectories = modulesDirectory.listFiles();
-			if (moduleDirectories != null) {
-				for (File moduleDirectory : moduleDirectories) {
-					if (moduleDirectory.isDirectory() && (moduleDirectory.getName().charAt(0) != '.')) {
-						// make sure there is a module.xml with the same name as the module directory to cater for deleted modules
-						File[] moduleChildren = moduleDirectory.listFiles();
-						if (moduleChildren != null) {
-							for (File moduleChild : moduleChildren) {
-								if (moduleChild.getName().equals(moduleDirectory.getName() + XML_SUFFIX)) {
-									result.add(moduleDirectory.getName());
-									break;
-								}
-							}
-						}
-					}
+		for (Path moduleDirectory : list(new File(absolutePath + MODULES_NAMESPACE).toPath())) { // not Path.of(), for Windows' /C:/
+			String moduleName = fileName(moduleDirectory);
+			if ((moduleName.charAt(0) != '.') && isDirectory(moduleDirectory)) {
+				// make sure there is a module.xml with the same name as the module directory to cater for deleted modules
+				String moduleFileName = moduleName + XML_SUFFIX;
+				if (list(moduleDirectory).stream().anyMatch(child -> moduleFileName.equals(fileName(child)))) {
+					result.add(moduleName);
 				}
 			}
 		}
-
 		return result;
+	}
+
+	/**
+	 * Lists a directory.
+	 *
+	 * @param directory the directory
+	 * @return its entries, none when there is no such directory
+	 * @throws MetaDataException when the directory is there and cannot be read
+	 */
+	private static @Nonnull List<Path> list(@Nonnull Path directory) {
+		try (Stream<Path> entries = Files.list(directory)) {
+			return entries.toList();
+		}
+		catch (@SuppressWarnings("unused") NoSuchFileException | NotDirectoryException e) {
+			return List.of();
+		}
+		catch (IOException | UncheckedIOException e) {
+			throw newUnreadableException(directory, e);
+		}
+	}
+
+	/**
+	 * Returns the name of an entry of a directory.
+	 *
+	 * @param entry the entry
+	 * @return its name
+	 */
+	private static @Nonnull String fileName(@Nonnull Path entry) {
+		return entry.getFileName().toString();
+	}
+
+	/**
+	 * Determines whether an entry of the modules directory is a directory, or a link to one.
+	 *
+	 * @param entry the entry
+	 * @return {@code true} for a directory; {@code false} for anything else, and when there is no such entry
+	 * @throws MetaDataException when the entry is there and its attributes cannot be read
+	 */
+	private static boolean isDirectory(@Nonnull Path entry) {
+		try {
+			return Files.readAttributes(entry, BasicFileAttributes.class).isDirectory();
+		}
+		catch (@SuppressWarnings("unused") NoSuchFileException e) {
+			return false;
+		}
+		catch (IOException e) {
+			throw newUnreadableException(entry, e);
+		}
+	}
+
+	/**
+	 * Creates the exception, for the caller to throw, of a path in the module namespace that cannot be read.
+	 *
+	 * @param path the path
+	 * @param cause the failure
+	 * @return the exception, whose message names the path and says what to do about it
+	 */
+	private static @Nonnull MetaDataException newUnreadableException(@Nonnull Path path, @Nonnull Exception cause) {
+		return new MetaDataException("Cannot read " + path + ", so Skyve cannot tell which modules there are. " +
+										"Let the operating system user that Skyve runs as read it, check that the process has not run out of open files, " +
+										"or remove it if it is not a module's.", cause);
 	}
 
 	private @Nonnull String customerPath(@Nonnull String customerName) {
@@ -1376,17 +1435,25 @@ public abstract class FileSystemRepository extends MutableCachedRepository {
 	/**
 	 * Evicts cached metadata and resets persistence state after cache invalidation.
 	 *
-	 * <p>Side effects: forgets the remembered vanilla module names, disposes persistence
+	 * <p>Side effects: lists and remembers the vanilla module names, disposes persistence
 	 * instances when {@code customer} is {@code null}, restores the calling user on the new
 	 * persistence context, clears Java class caches, and delegates metadata cache eviction to
-	 * the superclass, which remembers the names again as it populates the keys.
+	 * the superclass, which lists the names again as it populates the keys.
 	 *
 	 * @param customer the customer whose metadata should be evicted, or {@code null} to evict all
+	 * @throws MetaDataException when the modules cannot all be listed, or there are none any more; nothing has then been
+	 * 			evicted, unless they could no longer be listed when the keys were populated
 	 */
 	@Override
 	public void evictCachedMetaData(@Nullable Customer customer) {
-		// first, as the persistence maps the modules there are now when it is disposed, before the keys are populated
-		vanillaModuleNames = null;
+		// first, as the persistence maps the modules there are now when it is disposed, before the keys are populated,
+		// and as a failure must leave the metadata, the persistence and the names as they are
+		List<String> moduleNames = listVanillaModuleNames();
+		if (moduleNames.isEmpty() && (! vanillaModuleNames.isEmpty())) {
+			throw new MetaDataException("There are no modules in " + absolutePath + MODULES_NAMESPACE +
+											" any more, so no metadata was evicted. Put the directory back, or restart Skyve to run without modules.");
+		}
+		vanillaModuleNames = moduleNames;
 
 		AbstractPersistence persistence = AbstractPersistence.get();
 		User user = persistence.getUser();
