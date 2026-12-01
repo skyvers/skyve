@@ -33,8 +33,9 @@ class CockpitTemplateStructureTest {
 		String connect = Files.readString(WEB_RESOURCES.resolve("sse/connect.xhtml"));
 
 		assertAll(() -> assertTrue(connect.contains("<cc:attribute name=\"onOpen\" default=\"\" />"), connect),
-					() -> assertTrue(connect.contains("#{empty cc.attrs.onOpen ? '' :"), "written only when given"),
-					() -> assertEquals(1, occurrences(connect, "source.onopen"), connect));
+					() -> assertTrue(connect.contains("SKYVE.connectPush((data) => #{cc.attrs.onMessage}(data)#{empty cc.attrs.onOpen ? '' : ', () => '.concat(cc.attrs.onOpen).concat('()')});"),
+										"written only when given, and both looked up when they are called"),
+					() -> assertTrue(connect.contains("window.addEventListener('load', "), "at load, when the page's scripts are there"));
 	}
 
 	@Test

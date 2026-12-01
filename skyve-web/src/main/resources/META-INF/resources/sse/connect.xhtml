@@ -9,90 +9,11 @@
 		<cc:attribute name="onOpen" default="" />
 	</cc:interface>
 	
-	<!-- The browser itself reopens a stream that is dropped, but ends one for good (CLOSED) when it is answered with
-		an error or with anything that is not a stream, as a proxy does while the server is down or being deployed.
-		So when the stream has ended for good, the server is asked, after a wait, whether the stream may be opened:
-		- It may: the stream is opened again. If that ends without opening, the server refuses it (the limit on
-			receivers, or a session with no Skyve user), and it is left closed, as asking on would keep the session alive.
-		- The server is still down (no answer, 404 while it is not deployed, or a proxy's 502, 503 or 504): it is asked
-			again, after a longer wait. None of these reaches a session.
-		- Anything else, such as the redirect to sign in (which is not followed): it is left closed.
-		The question is OPTIONS, which is answered without opening a stream. Its Accept header is the stream's, so that
-		Spring Security does not save it as the request to go to after the next sign in.
-		The waits are random, from half to one and a half times 10 seconds, then 20 and so on to 2 minutes, so that the
-		pages of a server that was down do not all ask together. A shorter first wait would find most restarts and
-		deployments unfinished; a longer last one would leave a page without pushes long after an outage. -->
+	<!-- SKYVE.connectPush is in common/util.js, which is in both renderers' skyve-min.js -->
 	<cc:implementation>
 		<h:outputScript>
 			window.addEventListener('load', function() {
-				const FIRST_WAIT = 10000;
-				const LONGEST_WAIT = 120000;
-				let source = null;
-				let wait = FIRST_WAIT;
-				let timer = null;
-				let asking = null;
-				let allowed = false;
-
-				function open() {
-					<!-- URL is defined in SseApplication/SseClientHandler -->
-					source = new EventSource("sse/stream");
-
-					source.onmessage = (msg) => {
-						let data = JSON.parse(msg.data);
-						#{cc.attrs.onMessage}(data);
-					};
-					source.onopen = () => {
-						wait = FIRST_WAIT;
-						allowed = false;
-						#{empty cc.attrs.onOpen ? '' : cc.attrs.onOpen.concat('();')}
-					};
-					source.onerror = () => {
-						if (source.readyState !== EventSource.CLOSED) {
-							<!-- the browser is reopening it -->
-							allowed = false;
-						}
-						else if (! allowed) {
-							askLater();
-						}
-					};
-				}
-
-				function askLater() {
-					timer = setTimeout(ask, wait * (0.5 + Math.random()));
-					wait = Math.min(wait * 2, LONGEST_WAIT);
-				}
-
-				function ask() {
-					const asked = new AbortController();
-					asking = asked;
-					fetch("sse/stream", {method: "OPTIONS", headers: {Accept: "text/event-stream"}, redirect: "manual", signal: asked.signal}).then(
-						(response) => {
-							if (asked.signal.aborted) {
-								return;
-							}
-							if (response.ok) {
-								allowed = true;
-								open();
-							}
-							else if ((response.status === 404) || (response.status > 500)) {
-								askLater();
-							}
-						},
-						() => {
-							if (! asked.signal.aborted) {
-								askLater();
-							}
-						}
-					);
-				}
-
-				open();
-
-				window.addEventListener('beforeunload', () => {
-					source.close();
-					clearTimeout(timer);
-					asking?.abort();
-				});
+				SKYVE.connectPush((data) => #{cc.attrs.onMessage}(data)#{empty cc.attrs.onOpen ? '' : ', () => '.concat(cc.attrs.onOpen).concat('()')});
 			});
 
 		</h:outputScript>

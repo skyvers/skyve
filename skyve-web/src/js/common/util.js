@@ -52,6 +52,108 @@ if (!window.SKYVE) {
 	});
 })();
 
+/**
+ * Opens the page's push stream (SseClientHandler's, at sse/stream), keeps it open, and closes it as the page is left.
+ * Called once per page, by the sse:connect composite. There is never more than one stream.
+ *
+ * The browser itself reopens a stream that is dropped, but ends one for good (CLOSED) when it is answered with an error
+ * or with anything that is not a stream, as a proxy does while the server is down or being deployed. So when the stream
+ * has ended for good, the server is asked, after a wait, whether it may be opened (OPTIONS, see SseClientHandler):
+ * - It may (2xx): it is opened again. If it ends without opening, the server is asked again after the next wait, at most
+ *   UNOPENED_LIMIT times in a row; it is then left closed, as the server (its limit on receivers, for example) or
+ *   something in front of it refuses it, and asking on would keep the session alive.
+ * - The server is down (404 while it is not deployed, a proxy's 502, 503 or 504, or no answer within ANSWER_LIMIT): it is
+ *   asked again after the next wait, for as long as that is so. None of these is an answer of Skyve's.
+ * - Anything else, such as 403 or the redirect to sign in, which is not followed: it is left closed, as the user is not
+ *   signed in, and asking on would keep a session alive.
+ * The question has the stream's Accept header, which keeps Spring Security from saving it as the request to go to after
+ * the next sign in.
+ *
+ * The waits are random, from half to one and a half times FIRST_WAIT, then twice that and so on to LONGEST_WAIT, so that
+ * the pages of a server that was down do not all ask together. A shorter first wait would find most restarts and
+ * deployments unfinished; a longer last one would leave a page without pushes long after an outage. They start again
+ * from FIRST_WAIT when the stream opens.
+ *
+ * @param {Function} onMessage - called with each push's items (an array, empty for the stream's own events).
+ * @param {Function} [onOpen] - called with no arguments each time the stream opens, at first and after each reopening.
+ */
+SKYVE.connectPush = function (onMessage, onOpen) {
+	const STREAM = "sse/stream";
+	const FIRST_WAIT = 10000;
+	const LONGEST_WAIT = 120000;
+	const ANSWER_LIMIT = 30000;
+	const UNOPENED_LIMIT = 3;
+	const DOWN = [404, 502, 503, 504];
+
+	let source = null;
+	// the wait for the next question, or for the answer to one
+	let timer = null;
+	let wait = FIRST_WAIT;
+	let question = null;
+	// how many times the server has allowed the stream since it last opened
+	let allowed = 0;
+
+	const open = () => {
+		source = new EventSource(STREAM);
+		source.onmessage = (event) => onMessage(JSON.parse(event.data));
+		source.onopen = () => {
+			wait = FIRST_WAIT;
+			allowed = 0;
+			onOpen?.();
+		};
+		source.onerror = () => {
+			if ((source.readyState === EventSource.CLOSED) && (allowed <= UNOPENED_LIMIT)) {
+				askLater();
+			}
+		};
+	};
+
+	const askLater = () => {
+		timer = setTimeout(ask, wait * (0.5 + Math.random()));
+		wait = Math.min(wait * 2, LONGEST_WAIT);
+	};
+
+	const ask = () => {
+		const asked = new AbortController();
+		const unanswered = () => {
+			// already aborted as the page is left, or because it is to be asked again
+			if (!asked.signal.aborted) {
+				asked.abort();
+				askLater();
+			}
+		};
+		question = asked;
+		timer = setTimeout(unanswered, ANSWER_LIMIT);
+		fetch(STREAM, {
+			method: "OPTIONS",
+			headers: { Accept: "text/event-stream" },
+			redirect: "manual",
+			signal: asked.signal,
+		}).then((response) => {
+			if (asked.signal.aborted) {
+				return;
+			}
+			if (DOWN.includes(response.status)) {
+				unanswered();
+				return;
+			}
+			clearTimeout(timer);
+			if (response.ok) {
+				allowed++;
+				open();
+			}
+		}, unanswered);
+	};
+
+	open();
+
+	window.addEventListener("beforeunload", () => {
+		source.close();
+		clearTimeout(timer);
+		question?.abort();
+	});
+};
+
 SKYVE.Util = (function () {
 	const context = `${window.location}`.substring(
 		0,
