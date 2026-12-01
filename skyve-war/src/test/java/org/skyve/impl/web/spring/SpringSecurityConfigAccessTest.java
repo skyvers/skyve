@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -201,6 +202,36 @@ class SpringSecurityConfigAccessTest {
 			assertFalse(signedIn.reachedTheApplication, method);
 			assertEquals(403, signedIn.response.getStatus(), method);
 		}
+	}
+
+	/**
+	 * The push stream's client relies on this to ask whether it may open its stream again (SseClientHandler.streamAllowed).
+	 */
+	@Test
+	void theStreamCanBeAskedForByASignedInUserOnly() throws Exception {
+		assertTrue(get("OPTIONS", "/sse/stream", signedInSession()).reachedTheApplication, "signed in");
+
+		Outcome anonymous = get("OPTIONS", "/sse/stream", null);
+		assertFalse(anonymous.reachedTheApplication, "anonymous");
+		assertEquals("http://localhost/login", anonymous.response.getRedirectedUrl());
+	}
+
+	/**
+	 * With Spring Security's CSRF protection off, as here, requests of every method are saved, but not one that accepts
+	 * an event stream.
+	 */
+	@Test
+	void askingForTheStreamIsNotWhereTheNextSignInGoes() throws Exception {
+		MockHttpSession session = new MockHttpSession();
+		MockHttpServletRequest request = new MockHttpServletRequest("OPTIONS", "/sse/stream");
+		request.setServletPath("/sse/stream");
+		request.setSession(session);
+		request.addHeader("Accept", "text/event-stream");
+		proxy.doFilter(request, new MockHttpServletResponse(), new MockFilterChain());
+		assertNull(session.getAttribute("SPRING_SECURITY_SAVED_REQUEST"), "with the stream's Accept header");
+
+		get("OPTIONS", "/sse/stream", session);
+		assertNotNull(session.getAttribute("SPRING_SECURITY_SAVED_REQUEST"), "without it");
 	}
 
 	@Test

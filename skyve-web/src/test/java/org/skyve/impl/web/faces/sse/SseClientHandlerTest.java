@@ -486,6 +486,15 @@ class SseClientHandlerTest extends JerseyTest {
 	}
 
 	/**
+	 * A cockpit push that names no users (which EXT.push refuses) has no spread, as 0 would be no delay for everyone.
+	 */
+	@Test
+	@SuppressWarnings("static-method")
+	void testACockpitItemForNoNamedUsersHasNoSpread() throws Exception {
+		assertEquals("[{\"type\":\"c\",\"what\":\"inbox\"}]", sentData(toUsers(0).cockpit("inbox")));
+	}
+
+	/**
 	 * A push's items are shared by every receiver, so sending one leaves them as they were, and a second stream
 	 * sends the same.
 	 */
@@ -562,6 +571,21 @@ class SseClientHandlerTest extends JerseyTest {
 
 		assertTrue(delays.stream().anyMatch(delay -> delay < keepAliveMillis * 0.7), () -> "some are short: " + delays);
 		assertTrue(delays.stream().anyMatch(delay -> delay > keepAliveMillis * 1.3), () -> "some are long: " + delays);
+	}
+
+	/**
+	 * A signed-in client may ask whether to open its stream, whatever it accepts: it is answered at once, with no stream
+	 * opened and no receiver registered.
+	 */
+	@Test
+	void testASignedInClientIsToldItMayOpenTheStream() {
+		for (String accept : List.of("text/event-stream", "*/*", "application/json")) {
+			try (Response response = target("stream").request().header("Accept", accept).options()) {
+				assertEquals(200, response.getStatus(), accept);
+				assertFalse(response.hasEntity(), accept);
+			}
+			assertEquals(0, org.skyve.util.PushMessage.RECEIVERS.size(), accept);
+		}
 	}
 
 	@Test

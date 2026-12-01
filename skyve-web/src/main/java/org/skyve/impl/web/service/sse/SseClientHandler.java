@@ -31,10 +31,12 @@ import jakarta.enterprise.context.RequestScoped;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.HeaderParam;
+import jakarta.ws.rs.OPTIONS;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.core.Context;
 import jakarta.ws.rs.core.MediaType;
+import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.sse.OutboundSseEvent;
 import jakarta.ws.rs.sse.Sse;
 import jakarta.ws.rs.sse.SseEventSink;
@@ -83,6 +85,11 @@ import jakarta.ws.rs.sse.SseEventSink;
  * <p><strong>Reconnection:</strong> each stream picks its reconnection delay once, at random, and keeps it
  * ({@link #reconnectDelayMillis}), so that the streams that end together (a restart, or a proxy that
  * drops them all) do not all reconnect together.
+ *
+ * <p><a id="allowed"><strong>Asking for the stream:</strong></a> a browser ends a stream for good when its request is
+ * answered with an error, as by a proxy while the server is down, and cannot say what the answer was. The client
+ * ({@code SKYVE.connectPush} in {@code common/util.js}) then asks with {@code OPTIONS /stream}
+ * ({@link #streamAllowed}) whether to open the stream again.
  *
  * <p><strong>Thread safety:</strong> {@link #sendMessage(PushMessage)} may be called
  * from any thread. {@link #close()} is idempotent and safe to call concurrently.
@@ -247,6 +254,34 @@ public class SseClientHandler implements PushMessageReceiver {
 			LOGGER.debug("Closing stream to {}", userName);
 		}
 
+	}
+
+	/**
+	 * Tells a client whose stream has ended for good whether it may open it again
+	 * (see <a href="#allowed">asking for the stream</a>).
+	 *
+	 * <p>The client relies on the following.
+	 * <ul>
+	 *   <li>200 means that the request's user may open the stream, though {@link #streamEvents} may still refuse it
+	 *       (the global connection cap). 403 means that there is no such user, so that the client stops asking.</li>
+	 *   <li>No stream is opened, no receiver is registered and no session is created. An existing session is touched, as
+	 *       by any request, and one that is no longer valid for its user is invalidated
+	 *       ({@link WebUtil#getValidatedSessionUser}).</li>
+	 *   <li>The answer does not depend on the {@code Accept} header.</li>
+	 *   <li>The security configuration lets {@code OPTIONS} on {@code /sse/**} through for a signed-in user, and answers
+	 *       anyone else with a redirect, 401 or 403. An application whose configuration refuses it has no reopening.</li>
+	 *   <li>Skyve itself never answers it with 404, 502, 503 or 504, which the client takes for a server that is down.</li>
+	 * </ul>
+	 *
+	 * @param request the current HTTP servlet request (used to read the session)
+	 * @return an empty response: 200 when the request has a validated session user, otherwise 403
+	 */
+	@OPTIONS
+	@Path("/stream")
+	@SuppressWarnings("static-method") // JAX-RS resource methods are instance methods
+	public @Nonnull Response streamAllowed(@Context @Nonnull HttpServletRequest request) {
+		Response.Status status = (WebUtil.getValidatedSessionUser(request) == null) ? Response.Status.FORBIDDEN : Response.Status.OK;
+		return Response.status(status).build();
 	}
 
 	/**
@@ -501,20 +536,22 @@ public class SseClientHandler implements PushMessageReceiver {
 	/**
 	 * Returns a push's items as they are sent: each cockpit item with {@code spread}, the whole milliseconds the client
 	 * may take, at random, before it fetches its counts, so that a push to many users is not answered by all of them
-	 * at once. The spread says roughly how many users the push names.
+	 * at once. The spread says roughly how many users the push names; with none named there is no spread, and the
+	 * client uses its own.
 	 *
 	 * <p>Threading: the message and its items are shared by every receiver, and may be written to several streams at
 	 * once, so they are not changed: a cockpit item is copied. Other items are returned as they are.
 	 *
 	 * @param msg the push message
-	 * @return the message's own list when it has no cockpit item, otherwise a new list
+	 * @return the message's own list when it names no users or has no cockpit item, otherwise a new list
 	 */
 	private static @Nonnull List<Map<String, Object>> itemsToSend(@Nonnull PushMessage msg) {
-		if (! msg.hasCockpitItem()) {
+		int users = msg.getUserIds().size();
+		if ((users == 0) || (! msg.hasCockpitItem())) {
 			return msg.getItems();
 		}
 
-		Integer spread = Integer.valueOf(spreadMillis(msg.getUserIds().size()));
+		Integer spread = Integer.valueOf(spreadMillis(users));
 		List<Map<String, Object>> result = new ArrayList<>(msg.getItems().size());
 		for (Map<String, Object> item : msg.getItems()) {
 			if (COCKPIT_ITEM_TYPE.equals(item.get("type"))) {
