@@ -1504,7 +1504,7 @@ class FileSystemRepositoryTest {
 
 	/** A link to itself cannot be read by any user, so needs no permissions. */
 	@Test
-	void aRepositoryIsNotCreatedWhenTheModulesDirectoryIsALinkToItself() throws Exception {
+	void aRepositoryIsNotCreatedWhenTheModulesDirectoryIsALinkToItself() {
 		linkToItself(tempDir.resolve("modules"));
 
 		assertThrows(MetaDataException.class, () -> new LocalDesignRepository(basePath));
