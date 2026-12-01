@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 // cockpit.js, the cockpit's entry module, replaces the SKYVE.cockpit stub (common/util.js) and replays the calls the
 // page made before it ran, in call order, whatever that order: a page's calls to open() or close() before mount()
-// win over the open state the last page stored. fetch is stubbed with a server that answers the counts and lists.
+// win over the open state the last page stored. The first mount's fetch waits for the push stream to open (changed()
+// with no item), or 2 seconds. fetch is stubbed with a server that answers the counts and lists.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ENGLISH } from '../src/cockpit/strings.js';
 import { answer } from './support/server.js';
@@ -33,6 +34,8 @@ const button = () => document.getElementById('cockpit-button');
 const options = { strings: ENGLISH, user: { id: 'u1', name: 'U' }, renderer: 'pf' };
 
 beforeEach(() => {
+    // the first mount's wait for the push stream ends only when a test says, and never in another test
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     delete window.SKYVE;
     localStorage.clear();
     // wide, so the panel docks rather than becoming a sheet
@@ -48,6 +51,8 @@ beforeEach(() => {
 afterEach(() => {
     // the panel's own app (and the Activity tab's minute ticker with it)
     element()?.__vue_app__?.unmount();
+    vi.useRealTimers();
+    window.history.replaceState(null, '', '/');
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
 });
@@ -62,9 +67,9 @@ describe('the cockpit entry', () => {
         expect(window.SKYVE.Util).toBe('kept');
         expect(state.mounted).toBe(true);
         expect(state.context).toEqual(context);
-        // mount and changed() both ask for the counts: one fetch, the second sharing it or following it
+        // the stream opened as the panel was mounted: the counts are fetched at once, once
         await vi.waitFor(() => expect(button().querySelector('.skyve-cockpit-badge').textContent).toBe('3'));
-        expect(requests.every((url) => url === '/cockpit/counts')).toBe(true);
+        expect(requests).toEqual(['/cockpit/counts']);
         expect(button().getAttribute('aria-label')).toBe('Cockpit needs your attention: 3');
         expect(button().getAttribute('title')).toBe('Cockpit needs your attention: 3');
         expect(button().getAttribute('aria-pressed')).toBe('false');
@@ -132,5 +137,166 @@ describe('the cockpit entry', () => {
         expect(state.context).toBeNull();
         window.SKYVE.cockpit.context();
         expect(state.context).toBeNull();
+    });
+});
+
+describe('the first mount\'s fetch', () => {
+    const COUNTS = '/cockpit/counts';
+    const ACTIVITY = ['/cockpit/notifications?limit=20', '/cockpit/reminders'];
+    /** What has been fetched, in an order of its own, as the order of the calls is not the point. */
+    const fetched = () => requests.toSorted();
+    const once = [COUNTS, ...ACTIVITY];
+
+    /** Lets every fetch asked for, and what its answer starts, run: setImmediate is not faked, the timeout is. */
+    async function settle() {
+        for (let i = 0; i < 5; i++) {
+            await new Promise((resolve) => {
+                setImmediate(resolve);
+            });
+        }
+    }
+
+    /** Runs the entry on a page whose stream has not opened, the panel restored open or closed, and lets it settle. */
+    async function page(open) {
+        localStorage.setItem('skyve.cockpit.open', String(open));
+        window.SKYVE = { cockpit: stub(['attachButton', button()], ['mount', element(), options], ['context', null]) };
+        const state = await runEntry();
+        await settle();
+        return state;
+    }
+
+    it('waits for the stream to open, then is made once: the counts, the panel closed', async () => {
+        await page(false);
+        expect(requests).toEqual([]);
+        window.SKYVE.cockpit.changed();
+        await settle();
+        expect(requests).toEqual([COUNTS]);
+        expect(button().querySelector('.skyve-cockpit-badge').textContent).toBe('3');
+        vi.advanceTimersByTime(60000);
+        await settle();
+        expect(requests).toEqual([COUNTS]);
+    });
+
+    it('waits for the stream to open, then is made once: the counts and the tab, the panel restored open', async () => {
+        await page(true);
+        expect(requests).toEqual([]);
+        window.SKYVE.cockpit.changed();
+        await settle();
+        expect(fetched()).toEqual(once);
+        expect(element().querySelector('output')).toBeNull();
+        expect(element().querySelector('.skyve-cockpit-empty').textContent).toBe('No notifications');
+        vi.advanceTimersByTime(60000);
+        await settle();
+        expect(fetched()).toEqual(once);
+    });
+
+    it('is shown as loading while it waits, with the tab\'s buttons, and never as nothing here', async () => {
+        await page(true);
+        expect(element().querySelector('output').textContent).toBe('Loading');
+        expect(element().textContent).not.toContain('No notifications');
+        expect(document.getElementById('skyve-cockpit-new-reminder')).not.toBeNull();
+    });
+
+    it('is made after 2 seconds when no stream has opened, and again when one opens later', async () => {
+        await page(true);
+        vi.advanceTimersByTime(1999);
+        await settle();
+        expect(requests).toEqual([]);
+        vi.advanceTimersByTime(1);
+        await settle();
+        expect(fetched()).toEqual(once);
+        window.SKYVE.cockpit.changed();
+        await settle();
+        expect(fetched()).toEqual([...once, ...once].toSorted());
+    });
+
+    it('is made again whenever the stream reopens (plan decision 22)', async () => {
+        await page(true);
+        window.SKYVE.cockpit.changed();
+        await settle();
+        window.SKYVE.cockpit.changed();
+        await settle();
+        expect(fetched()).toEqual([...once, ...once].toSorted());
+    });
+
+    it.each([
+        ['in the queue', async () => {
+            window.SKYVE = { cockpit: stub(['changed'], ['attachButton', button()], ['mount', element(), options]) };
+            await runEntry();
+        }],
+        ['before the host drew the panel', async () => {
+            await runEntry();
+            window.SKYVE.cockpit.changed();
+            await settle();
+            window.SKYVE.cockpit.mount(element(), options);
+        }]
+    ])('is made at once, once, when the stream opened before the mount, %s', async (when, run) => {
+        localStorage.setItem('skyve.cockpit.open', 'true');
+        await run();
+        await settle();
+        expect(fetched()).toEqual(once);
+        vi.advanceTimersByTime(60000);
+        await settle();
+        expect(fetched()).toEqual(once);
+    });
+
+    it('does not hold a push\'s fetch while it waits, and is still made when the stream opens', async () => {
+        await page(false);
+        window.SKYVE.cockpit.changed({ type: 'c', what: 'activity' });
+        await settle();
+        expect(requests).toEqual([COUNTS]);
+        window.SKYVE.cockpit.changed();
+        await settle();
+        expect(requests).toEqual([COUNTS, COUNTS]);
+    });
+
+    it('does not hold what the user opens while it waits: the tab is fetched at once', async () => {
+        await page(false);
+        button().click();
+        await settle();
+        expect(fetched()).toEqual(ACTIVITY);
+        document.getElementById('skyve-cockpit-tab-messages').click();
+        await settle();
+        expect(fetched()).toEqual([...ACTIVITY, '/cockpit/preferences', '/cockpit/threads?limit=20'].toSorted());
+    });
+
+    it('does not hold a POST the user makes while it waits: the token is asked for at once', async () => {
+        await page(true);
+        [...element().querySelectorAll('button')].find((b) => b.textContent.includes('Mark all read')).click();
+        await settle();
+        // the GET that brings the token, the POST, and the counts as after every mark read
+        expect(requests).toEqual([COUNTS, '/cockpit/notifications/read', COUNTS]);
+    });
+
+    it('is the page\'s first only: a second mount fetches at once', async () => {
+        await page(true);
+        window.SKYVE.cockpit.changed();
+        await settle();
+        requests.length = 0;
+        window.SKYVE.cockpit.mount(element(), options);
+        await settle();
+        expect(fetched()).toEqual(once);
+    });
+
+    it('is the page\'s first only, while it waits too: the second mount\'s is made at once, and the stream\'s once', async () => {
+        await page(true);
+        window.SKYVE.cockpit.mount(element(), options);
+        await settle();
+        expect(fetched()).toEqual(once);
+        window.SKYVE.cockpit.changed();
+        await settle();
+        vi.advanceTimersByTime(60000);
+        await settle();
+        expect(fetched()).toEqual([...once, ...once].toSorted());
+    });
+
+    it('does not hold the thread a ?t= link opens, and never fetches the Activity tab it replaces', async () => {
+        window.history.replaceState(null, '', '/?t=t1');
+        await page(true);
+        expect(requests).toContain('/cockpit/threads/t1');
+        expect(requests.filter((url) => ACTIVITY.includes(url) || (url === COUNTS))).toEqual([]);
+        window.SKYVE.cockpit.changed();
+        await settle();
+        expect(requests.filter((url) => url === COUNTS)).toEqual([COUNTS]);
     });
 });

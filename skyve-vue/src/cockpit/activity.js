@@ -18,8 +18,8 @@ export const activity = reactive({
 	more: false,
 	/** Whether the first page has arrived. */
 	loaded: false,
-	/** Whether the first page is being fetched (false again if that failed, so "Loading" does not stay). */
-	loading: false,
+	/** Whether the first page is being fetched or waited for (false if that failed, so "Loading" does not stay). */
+	loading: true,
 	/** Whether an older page is being fetched. */
 	loadingMore: false,
 	/** The user's reminders that have not fired, due first (a fired one is a notification). */

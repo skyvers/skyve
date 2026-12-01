@@ -7,7 +7,9 @@
  * Its styles go into cockpit.css (see the CSS rule and STYLED_ENTRIES in vite.config.js).
  *
  * SKYVE.cockpit:
- * - mount(element, {strings, user, renderer}): puts the panel in the element (see mountPanel in cockpit/panel.js).
+ * - mount(element, {strings, user, renderer}): puts the panel in the element (see mountPanel in cockpit/panel.js). The
+ *   first mount fetches the counts, and the Activity tab's lists when it is restored open, when the push stream opens
+ *   (changed() with no item), or after STREAM_WAIT when it has not; at once when it has opened already.
  * - attachButton(element): makes a host button the cockpit's toggle and badge (see attachButton in cockpit/panel.js).
  * - context({module, document, bizId, bizKey, webId, persisted} | null): records the open view (the Messages tab's "This
  *   record" and @this use it). persisted is false for a record not saved yet, which has its bizId already and offers no
@@ -18,7 +20,7 @@
  *   fetches what the Messages tab shows when it is on screen: the open thread's newest messages when the item is about
  *   that thread (or there is no item), or the thread list when no thread is open. With no item or what "inbox", also
  *   fetches the Inbox tab's groups and items when they are on screen; for "inbox" their sum is then the inbox count,
- *   so the providers are asked once, not twice.
+ *   so the providers are asked once, not twice. With no item before mount(), it fetches nothing: the mount does.
  * - open(), close(): open or close the panel, remembered in localStorage. The open state the last page stored is
  *   restored on mount on a wide window only (a sheet over every page as it loads would hide it). Before mount() they
  *   set the state that the mounted panel shows, whatever order a replayed queue holds them in.
@@ -103,12 +105,33 @@ function openLinkedThread() {
 	}
 }
 
+/**
+ * How long the first mount's fetch waits for the push stream to open, in milliseconds. The stream opens 20 to 200 ms
+ * after the mount, so a page's first fetch is the one its opening makes, which cannot miss a change. Ten times that
+ * leaves room for a loaded server, and is short enough for the badge of a page whose stream is refused or late.
+ */
+const STREAM_WAIT = 2000;
+
+/** Whether the push stream has opened, or the first mount has stopped waiting for it. */
+let streamOpened = false;
+/** The timer of the first mount's wait for the push stream. */
+let streamWait = null;
+
 /** window.SKYVE.cockpit (see the header) */
 const cockpit = {
 	mount(element, options) {
+		const first = !state.mounted;
 		mountPanel(element, options);
 		if (element) {
 			openLinkedThread();
+		}
+		if (first && state.mounted) {
+			if (streamOpened) {
+				cockpit.changed();
+			}
+			else {
+				streamWait = setTimeout(() => cockpit.changed(), STREAM_WAIT);
+			}
 		}
 	},
 	attachButton,
@@ -116,6 +139,13 @@ const cockpit = {
 		state.context = context ?? null;
 	},
 	changed(item) {
+		if (!item) {
+			streamOpened = true;
+			clearTimeout(streamWait);
+			if (!state.mounted) {
+				return;
+			}
+		}
 		const inboxItem = item?.what === 'inbox';
 		// the Inbox tab's refresh sets the inbox count, and the other counts are unchanged by an inbox item
 		const counted = (!inboxItem || !inboxShown()) ? refreshCounts() : Promise.resolve();
