@@ -16,6 +16,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.ThrowingConsumer;
 import org.skyve.domain.Bean;
 import org.skyve.impl.bind.BindUtil;
+import org.skyve.impl.generate.ViewGenerator;
+import org.skyve.impl.metadata.model.document.field.Enumeration;
+import org.skyve.impl.metadata.module.ModuleImpl;
 import org.skyve.impl.metadata.repository.DefaultRepository;
 import org.skyve.impl.metadata.repository.LocalDataStoreRepository;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
@@ -24,9 +27,15 @@ import org.skyve.metadata.customer.Customer;
 import org.skyve.metadata.model.Attribute;
 import org.skyve.metadata.model.Persistent.ExtensionStrategy;
 import org.skyve.metadata.model.document.Association.AssociationType;
+import org.skyve.metadata.model.document.Collection.CollectionType;
 import org.skyve.metadata.model.document.Document;
 import org.skyve.metadata.model.document.fluent.FluentAssociation;
+import org.skyve.metadata.model.document.fluent.FluentAttribute;
+import org.skyve.metadata.model.document.fluent.FluentCollection;
 import org.skyve.metadata.model.document.fluent.FluentDocument;
+import org.skyve.metadata.model.document.fluent.FluentEnumeratedValue;
+import org.skyve.metadata.model.document.fluent.FluentEnumeration;
+import org.skyve.metadata.model.document.fluent.FluentInverseMany;
 import org.skyve.metadata.model.document.fluent.FluentParentDocument;
 import org.skyve.metadata.model.document.fluent.FluentPersistent;
 import org.skyve.metadata.model.document.fluent.FluentText;
@@ -241,8 +250,79 @@ class DocumentHierarchyModulesH2Test extends AbstractH2Test {
 		});
 	}
 
+	@Test
+	void aGeneratedViewHasTheAttributesOfTheHierarchy() {
+		withEachOfTheNames(names -> {
+			hierarchy(names);
+
+			String view = new ViewGenerator(ProvidedRepositoryFactory.getNullSafe()).generateEditViewXML(customer, bottom, false, false);
+
+			assertBindings(view, "topText", "topLink", "middleText", "bottomText");
+		});
+	}
+
+	/** The grids are of the documents that the inherited relations name within the module of the document that declares them. */
+	@Test
+	void aGeneratedViewHasTheGridsOfTheHierarchy() {
+		withEachOfTheNames(names -> {
+			hierarchy(names);
+			FluentInverseMany inverse = new FluentInverseMany().documentName(TARGET);
+			inverse.get().setReferenceName("top");
+			FluentCollection collection = new FluentCollection().documentName(TARGET).type(CollectionType.composition).minCardinality(0);
+			for (FluentAttribute<?> relation : new FluentAttribute<?>[] {collection, inverse}) {
+				repository.putDocument(admin, document(TOP, "ADM").addAttribute(relation.name("topLinks").displayName("Top Links")).get());
+
+				String view = new ViewGenerator(ProvidedRepositoryFactory.getNullSafe()).generateEditViewXML(customer, bottom, false, false);
+
+				assertBindings(view, "topLinks", "targetText", "middleText", "bottomText");
+			}
+		});
+	}
+
+	/** The columns of a grid are the attributes of the hierarchy of a document of another module. */
+	@Test
+	void aGeneratedGridHasTheAttributesOfTheHierarchy() {
+		withEachOfTheNames(names -> {
+			hierarchy(Names.UNKNOWN);
+			// the grid is of a document whose hierarchy has no relations
+			repository.putDocument(admin, text(document(TOP, "ADM"), "topText").get());
+			refer(admin, BOTTOM, "test");
+			know(names, admin, MIDDLE, "kitchensink");
+			repository.putDocument(admin, document("HierarchyOwner", "ADM").addCollection(
+					new FluentCollection().name("bottoms").displayName("Bottoms").documentName(BOTTOM).type(CollectionType.composition).minCardinality(0)).get());
+			refer(admin, "HierarchyOwner", null);
+
+			String view = new ViewGenerator(ProvidedRepositoryFactory.getNullSafe())
+								.generateEditViewXML(customer, admin.getDocument(customer, "HierarchyOwner"), false, false);
+
+			assertBindings(view, "bottoms", "topText", "middleText", "bottomText");
+		});
+	}
+
+	/** The constant domain values found while a view is generated are kept for the document that they are of. */
+	@Test
+	void aGeneratedViewDoesNotKeepDomainValuesForADocumentOfTheSameName() throws Exception {
+		makeTheRepository();
+		hierarchy(Names.ITS_OWN);
+		((ModuleImpl) test).setPrototype(true);
+		repository.putDocument(admin, document(TOP, "ADM").addEnumeration(enumeration("top")).get());
+		repository.putDocument(test, document(TOP, "TEST").addEnumeration(enumeration("own")).get());
+
+		String view = new ViewGenerator(ProvidedRepositoryFactory.getNullSafe()).generateEditViewXML(customer, bottom, false, false);
+
+		assertTrue(view.contains("radio binding=\"choice\""), view);
+		Enumeration own = (Enumeration) Objects.requireNonNull(test.getDocument(customer, TOP).getAttribute("choice"));
+		assertEquals("own", customer.getConstantDomainValues(null, "test", TOP, own).get(0).getCode());
+	}
+
 	private List<String> columns(Module module) {
 		return module.getDocumentDefaultQuery(customer, BOTTOM, true).getColumns().stream().map(MetaDataQueryColumn::getBinding).toList();
+	}
+
+	private static void assertBindings(String view, String... bindings) {
+		for (String binding : bindings) {
+			assertTrue(view.contains("binding=\"" + binding + '"'), binding + " in " + view);
+		}
 	}
 
 	/** Puts the hierarchy into the repository. */
@@ -301,5 +381,13 @@ class DocumentHierarchyModulesH2Test extends AbstractH2Test {
 
 	private static FluentText textAttribute(String name) {
 		return new FluentText().name(name).displayName(name).length(10);
+	}
+
+	private static FluentEnumeration enumeration(String code) {
+		return new FluentEnumeration().name("choice")
+										.displayName("Choice")
+										.required(true)
+										.dynamic(true)
+										.addValue(new FluentEnumeratedValue().code(code).name(code));
 	}
 }

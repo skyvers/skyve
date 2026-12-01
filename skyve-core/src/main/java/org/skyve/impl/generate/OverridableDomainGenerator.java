@@ -5517,12 +5517,13 @@ public final class OverridableDomainGenerator extends DomainGenerator {
 		List<Attribute> result = new ArrayList<>(document.getAttributes());
 		Extends currentInherits = document.getExtends();
 		if (currentInherits != null) {
+			Document baseDocument = document;
 			while (currentInherits != null) {
-				Module module = repository.getModule(null, document.getOwningModuleName());
+				Module module = repository.getModule(null, baseDocument.getOwningModuleName());
 				if (module == null) {
-					throw new MetaDataException("Owning module " + document.getOwningModuleName() + " was not found");
+					throw new MetaDataException("Owning module " + baseDocument.getOwningModuleName() + " was not found");
 				}
-				Document baseDocument = module.getDocument(null, currentInherits.getDocumentName());
+				baseDocument = module.getDocument(null, currentInherits.getDocumentName());
 				result.addAll(baseDocument.getAttributes());
 				currentInherits = baseDocument.getExtends();
 			}
