@@ -314,12 +314,10 @@ public class UserAccess implements Serializable, Comparable<UserAccess> {
 	}
 	
 	/**
-	 * For a {@link #isSingular() singular} access, walks the document inheritance chain
-	 * to find the base (non-extending) document and returns a singular access for it.
+	 * For a {@link #isSingular() singular} access, returns a singular access for the document that its document
+	 * extends, which is looked up in the module that owns the access's document.
 	 *
-	 * <p>Returns {@code null} if the document does not extend another document.
-	 *
-	 * @return a singular access for the base document, or {@code null} if none
+	 * @return a singular access for the document extended, or {@code null} if the document extends none
 	 */
 	public @Nullable UserAccess determineSingularBaseDocument() {
 		Customer c = CORE.getCustomer();
@@ -331,8 +329,7 @@ public class UserAccess implements Serializable, Comparable<UserAccess> {
 		}
 		String baseDocumentName = e.getDocumentName();
 		// NB The base document is known to the document's module, not necessarily to one that references the document
-		m = c.getModule(d.getOwningModuleName());
-		d = m.getDocument(c, baseDocumentName);
+		d = c.getModule(d.getOwningModuleName()).getDocument(c, baseDocumentName);
 		return UserAccess.singular(d.getOwningModuleName(), baseDocumentName);
 	}
 	

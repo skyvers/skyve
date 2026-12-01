@@ -164,7 +164,8 @@ class ReportDesignGeneratorTest {
 	@Test
 	void addFieldsForJoinedDocumentAddsBizKeyJoinToBaseDocument() throws Exception {
 		Customer customer = mock(Customer.class);
-		Module module = mock(Module.class);
+		Module module = mock(Module.class); // the design's, which refers to the document
+		Module owningModule = mock(Module.class);
 		Document document = mock(Document.class);
 		Document baseDocument = document("BaseOrder", "BASE_ORDER");
 		Extends inherits = new Extends();
@@ -175,11 +176,11 @@ class ReportDesignGeneratorTest {
 		when(document.getPersistent()).thenReturn(persistent);
 		when(document.getExtends()).thenReturn(inherits);
 		when(document.getOwningModuleName()).thenReturn("sales");
-		when(customer.getModule("sales")).thenReturn(module);
-		when(module.getDocument(customer, "BaseOrder")).thenReturn(baseDocument);
+		when(customer.getModule("sales")).thenReturn(owningModule);
+		when(owningModule.getDocument(customer, "BaseOrder")).thenReturn(baseDocument);
 
 		DesignSpecification design = new FixedMetadataDesignSpecification(module, document);
-		design.setModuleName("sales");
+		design.setModuleName("marketing");
 		design.setDocumentName("SpecialOrder");
 		design.setReportType(DesignSpecification.ReportType.report);
 		design.setMode(DesignSpecification.Mode.sql);
@@ -825,7 +826,8 @@ class ReportDesignGeneratorTest {
 	@Test
 	void addFieldsForJoinedDocumentThrowsWhenTheJoinAliasesAreMissingAfterAddingAJoin() throws Exception {
 		Customer customer = mock(Customer.class);
-		Module module = mock(Module.class);
+		Module module = mock(Module.class); // the design's, which refers to the document
+		Module owningModule = mock(Module.class);
 		Document document = mock(Document.class);
 		Document baseDocument = document("BaseOrder", "BASE_ORDER");
 		Extends inherits = new Extends();
@@ -836,12 +838,12 @@ class ReportDesignGeneratorTest {
 		when(document.getPersistent()).thenReturn(persistent);
 		when(document.getExtends()).thenReturn(inherits);
 		when(document.getOwningModuleName()).thenReturn("sales");
-		when(customer.getModule("sales")).thenReturn(module);
-		when(module.getDocument(customer, "BaseOrder")).thenReturn(baseDocument);
+		when(customer.getModule("sales")).thenReturn(owningModule);
+		when(owningModule.getDocument(customer, "BaseOrder")).thenReturn(baseDocument);
 
 		DesignSpecification design = new NoJoinAliasDesignSpecification(module, document);
 		design.setName("SpecialOrders");
-		design.setModuleName("sales");
+		design.setModuleName("marketing");
 		design.setDocumentName("SpecialOrder");
 		design.setReportType(DesignSpecification.ReportType.report);
 		design.setMode(DesignSpecification.Mode.sql);

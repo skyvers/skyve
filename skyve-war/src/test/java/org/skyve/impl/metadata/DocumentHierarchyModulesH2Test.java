@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 import java.util.stream.Stream;
@@ -26,9 +27,12 @@ import org.skyve.impl.generate.jasperreports.JasperReportRenderer;
 import org.skyve.impl.generate.jasperreports.Renderer;
 import org.skyve.impl.metadata.model.document.field.Enumeration;
 import org.skyve.impl.metadata.module.ModuleImpl;
+import org.skyve.impl.metadata.module.menu.MenuImpl;
 import org.skyve.impl.metadata.repository.DefaultRepository;
 import org.skyve.impl.metadata.repository.LocalDataStoreRepository;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
+import org.skyve.impl.metadata.user.RoleImpl;
+import org.skyve.impl.metadata.user.UserImpl;
 import org.skyve.metadata.SortDirection;
 import org.skyve.metadata.customer.Customer;
 import org.skyve.metadata.model.Attribute;
@@ -107,6 +111,7 @@ class DocumentHierarchyModulesH2Test extends AbstractH2Test {
 		ProvidedRepositoryFactory.set(chain);
 
 		customer = Objects.requireNonNull(chain.getCustomer(CUSTOMER));
+		chain.getRouter(); // loads every customer, some of which have not the modules of the hierarchy
 		test = customer.getModule("test");
 		kitchensink = customer.getModule("kitchensink");
 		admin = customer.getModule("admin");
@@ -436,6 +441,38 @@ class DocumentHierarchyModulesH2Test extends AbstractH2Test {
 		});
 	}
 
+	/** A user with access to the document extended can open the document that extends it, through a module that refers to it. */
+	@Test
+	void theAccessOfTheDocumentExtendedOpensADocumentReferredTo() {
+		withEachOfTheNames(names -> {
+			hierarchy(Names.UNKNOWN);
+			refer(admin, BOTTOM, "test");
+			know(names, admin, MIDDLE, "kitchensink");
+
+			UserImpl user = userWithAccess(UserAccess.singular("kitchensink", MIDDLE));
+			assertTrue(user.canAccess(UserAccess.singular("admin", BOTTOM)));
+			assertTrue(user.canAccess(UserAccess.singular("test", BOTTOM)));
+			user = userWithAccess(UserAccess.singular("admin", TOP));
+			assertTrue(user.canAccess(UserAccess.singular("admin", BOTTOM)));
+			assertTrue(user.canAccess(UserAccess.singular("test", BOTTOM)));
+		});
+	}
+
+	/** A user with access to a document of the name of the one extended cannot open the document that extends the other. */
+	@Test
+	void theAccessOfADocumentOfTheNameOfTheOneExtendedDoesNotOpenADocument() {
+		makeTheRepository();
+		hierarchy(Names.UNKNOWN);
+		refer(admin, BOTTOM, "test");
+		know(Names.ITS_OWN, admin, MIDDLE, "kitchensink");
+
+		UserImpl user = userWithAccess(UserAccess.singular("admin", MIDDLE));
+
+		assertTrue(user.canAccess(UserAccess.singular("admin", MIDDLE)));
+		assertFalse(user.canAccess(UserAccess.singular("admin", BOTTOM)));
+		assertFalse(user.canAccess(UserAccess.singular("test", BOTTOM)));
+	}
+
 	/** A sub-report's document is named within the module of the document that has the collection. */
 	@Test
 	void aReportJoinsToTheTableOfTheDocumentExtended() {
@@ -443,6 +480,8 @@ class DocumentHierarchyModulesH2Test extends AbstractH2Test {
 			hierarchy(Names.UNKNOWN);
 			refer(admin, BOTTOM, "test");
 			know(names, admin, MIDDLE, "kitchensink");
+			repository.putDocument(kitchensink, text(document(MIDDLE, "KIT").extendsDocument(TOP)
+					.persistent(new FluentPersistent().catalog("cat").schema("sch").name("KIT_HierarchyMiddle").strategy(ExtensionStrategy.joined)), "middleText").get());
 			DesignSpecification design = new DesignSpecification();
 			design.setName("hierarchy");
 			design.setModuleName("admin");
@@ -453,10 +492,10 @@ class DocumentHierarchyModulesH2Test extends AbstractH2Test {
 
 			new DocumentReportDesignGenerator().populateDesign(design);
 
-			assertTrue(Objects.requireNonNull(design.getJoins()).containsValue(" join KIT_HierarchyMiddle b on a.bizId = b.bizId"),
+			assertTrue(Objects.requireNonNull(design.getJoins()).containsValue(" join cat.sch.KIT_HierarchyMiddle b on a.bizId = b.bizId"),
 						String.valueOf(design.getJoins()));
-			assertTrue(Renderer.renderDesign(design).contains(" join KIT_HierarchyMiddle b on "));
-			assertTrue(new JasperReportRenderer(design).getJrxml().contains(" join KIT_HierarchyMiddle b on "));
+			assertTrue(Renderer.renderDesign(design).contains(" join cat.sch.KIT_HierarchyMiddle b on "));
+			assertTrue(new JasperReportRenderer(design).getJrxml().contains(" join cat.sch.KIT_HierarchyMiddle b on "));
 		});
 	}
 
@@ -502,6 +541,22 @@ class DocumentHierarchyModulesH2Test extends AbstractH2Test {
 		else if (names == Names.REFERRED_TO) {
 			refer(module, documentName, owningModuleName);
 		}
+	}
+
+	/** Makes a user with a role of the admin module that has an access. */
+	private UserImpl userWithAccess(UserAccess access) {
+		RoleImpl role = new RoleImpl();
+		role.setName("Hierarchy " + access);
+		role.setOwningModule(admin);
+		role.getAccesses().put(access, Collections.emptySet());
+		((ModuleImpl) admin).putRole(role);
+		UserImpl result = new UserImpl();
+		result.setCustomerName(CUSTOMER);
+		result.setName("fred");
+		result.setId("fred");
+		result.addRole(role);
+		result.putModuleMenu(admin, new MenuImpl());
+		return result;
 	}
 
 	/** Refers to a document in a module: one of its own, or another module's. */
