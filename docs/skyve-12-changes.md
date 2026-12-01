@@ -164,8 +164,10 @@ Work through this list. Each item links to the detail.
     [Refused links](#refused-links).
 26. **Texts no longer follow the server's default locale.** A language with no `i18n` bundle, English
     included, now gets the root bundle's English. It got the bundle of the JVM's default locale where
-    there is one, so a server in German showed English users German. If you relied on that for users
-    whose language has no bundle, set their language.
+    there is one, so a server in German showed English users German. If you relied on that, add a bundle
+    for the users' language. If your own English is in a country's bundle, such as `i18n_en_AU`, put it
+    in `i18n.properties` or `i18n_en.properties`: plain English no longer finds it through the server's
+    locale.
 
 `skyve:assemble` does items 5 and 6 and most of 11, but it does not merge: it deletes and
 replaces the Skyve files in your project, among them everything under `WEB-INF/pages` (your own
