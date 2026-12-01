@@ -5,9 +5,9 @@
 // loading states, the keyboard, opening the tab reading fresh, and the button's label and tooltip.
 // fetch is stubbed with a server of providers, as CockpitServlet answers GET inbox and GET inbox/items.
 import { readFileSync } from 'node:fs';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { answer, held } from './support/server.js';
-import { OPTIONS, stringsAnswer } from './support/mount.js';
+import { OPTIONS, panelCode, stringsAnswer, warmPanel } from './support/mount.js';
 
 const HOUR = 3600000;
 const MARKUP = '<img src=x onerror="window.inboxXss = 1"> **bold** <b>tag</b>';
@@ -40,6 +40,8 @@ function timesheets() {
     all[4] = item('t5', 6, { link: { ...LINKS.list, href: 'javascript:window.inboxXss=1' } });
     return all;
 }
+
+beforeAll(warmPanel);
 
 beforeEach(() => {
     vi.resetModules();
@@ -113,6 +115,7 @@ async function openInbox() {
     window.SKYVE.cockpit.mount(element(), OPTIONS);
     window.SKYVE.cockpit.attachButton(document.getElementById('cockpit-button'));
     window.SKYVE.cockpit.open();
+    await panelCode();
     await vi.waitFor(() => expect(section('Timesheets')?.querySelectorAll('.skyve-cockpit-inbox-item')).toHaveLength(20));
     return state;
 }
@@ -157,6 +160,7 @@ describe('the groups', () => {
         window.SKYVE.cockpit.mount(element(), OPTIONS);
         window.SKYVE.cockpit.attachButton(document.getElementById('cockpit-button'));
         window.SKYVE.cockpit.open();
+        await panelCode();
         await vi.waitFor(() => expect($('.skyve-cockpit-inbox .skyve-cockpit-empty')?.textContent).toBe('Nothing is waiting for you.'));
         expect(sections()).toHaveLength(0);
         const button = document.getElementById('cockpit-button');
@@ -172,6 +176,7 @@ describe('the groups', () => {
         window.SKYVE.cockpit.changed(); // the push stream is open, so the mount's fetch does not wait for it
         window.SKYVE.cockpit.mount(element(), OPTIONS);
         window.SKYVE.cockpit.open();
+        await panelCode();
         await vi.waitFor(() => expect($('.skyve-cockpit-inbox .skyve-cockpit-empty')?.textContent).toBe('Nothing is waiting for you.'));
         expect($('.skyve-cockpit-coming')).toBeNull();
         // the tab's content is reached with Tab itself, so the tab panel is no tab stop
@@ -189,6 +194,7 @@ describe('the groups', () => {
         window.SKYVE.cockpit.changed(); // the push stream is open, so the mount's fetch does not wait for it
         window.SKYVE.cockpit.mount(element(), OPTIONS);
         window.SKYVE.cockpit.open();
+        await panelCode();
         await vi.waitFor(() => expect($('.skyve-cockpit-inbox > output')?.textContent).toBe('Loading'));
         expect($('.skyve-cockpit-inbox .skyve-cockpit-empty:not(output)')).toBeNull();
         groups.release();

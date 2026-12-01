@@ -12,8 +12,9 @@
  * SKYVE.cockpit:
  * - mount(element, {strings, stringsUrl, user, renderer}): puts the panel in the element (see mountPanel in
  *   cockpit/panel.js). strings holds the texts needed before the panel has loaded, and stringsUrl is where all of them
- *   are. The first mount fetches the counts, and the Activity tab's lists when it is restored open, when the push stream
- *   opens (changed() with no item), or after STREAM_WAIT when it has not; at once when it has opened already.
+ *   are. The first mount fetches the counts when the push stream opens (changed() with no item), or after STREAM_WAIT when
+ *   it has not; at once when it has opened already. A panel restored open has its Activity tab's lists fetched then too,
+ *   or as the panel arrives when it is still loading then.
  * - attachButton(element): makes a host button the cockpit's toggle and badge (see attachButton in cockpit/panel.js).
  * - context({module, document, bizId, bizKey, webId, persisted} | null): records the open view (the Messages tab's "This
  *   record" and @this use it). persisted is false for a record not saved yet, which has its bizId already and offers no
@@ -24,8 +25,8 @@
  *   opens. With no item or what "activity", also fetches the Activity tab's lists when they are on screen. With no item
  *   or what "messages", also fetches what the Messages tab shows when it is on screen: the open thread's newest messages
  *   when the item is about that thread (or there is no item), or the thread list when no thread is open. With no item or
- *   what "inbox", also fetches the Inbox tab's groups and items when they are on screen; their sum is then the inbox
- *   count (for "inbox" the providers are so asked once, not twice). What is on screen is fetched at once. With no item
+ *   what "inbox", also fetches the Inbox tab's groups and items when they are on screen; for "inbox" their sum is then
+ *   the inbox count, so the providers are asked once, not twice. What is on screen is fetched at once. With no item
  *   before mount(), it fetches nothing: the mount does.
  * - open(), close(): open or close the panel, remembered in localStorage. The open state the last page stored is
  *   restored on mount on a wide window only (a sheet over every page as it loads would hide it). Before mount() they

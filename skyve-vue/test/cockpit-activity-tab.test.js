@@ -2,9 +2,9 @@
 // The Activity tab in the mounted panel, src/cockpit/ActivityTab.vue with activity.js: the push that the user's own
 // action brings back to their tab (every change pushes activity to all the user's tabs) keeps the pages that "Show
 // more" loaded, the row acted on and the focus on it. fetch is stubbed with a server of 70 notifications.
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { answer } from './support/server.js';
-import { OPTIONS, stringsAnswer } from './support/mount.js';
+import { OPTIONS, panelCode, stringsAnswer, warmPanel } from './support/mount.js';
 
 let requests;
 /** The reminders the server lists. */
@@ -25,6 +25,8 @@ function page(query) {
 
 const element = () => document.getElementById('mount');
 const rows = () => [...element().querySelectorAll('.skyve-cockpit-notification')];
+
+beforeAll(warmPanel);
 
 beforeEach(() => {
     delete window.SKYVE;
@@ -76,6 +78,7 @@ describe('the Activity tab', () => {
         window.SKYVE.cockpit.changed(); // the push stream is open, so the mount's fetch does not wait for it
         window.SKYVE.cockpit.mount(element(), OPTIONS);
         window.SKYVE.cockpit.open();
+        await panelCode();
         await vi.waitFor(() => expect(rows()).toHaveLength(20));
         for (const shown of [40, 60]) {
             element().querySelector('.skyve-cockpit-more').click();
@@ -109,6 +112,7 @@ describe('the Activity tab', () => {
         await import('../src/cockpit.js');
         window.SKYVE.cockpit.mount(element(), OPTIONS);
         window.SKYVE.cockpit.open();
+        await panelCode();
         await vi.waitFor(() => expect(rows()).toHaveLength(20));
         const mains = rows().slice(0, 3).map((row) => row.querySelector('[data-skyve-cockpit-row]'));
         const reminderRows = [...element().querySelectorAll('.skyve-cockpit-reminder')];
@@ -144,6 +148,7 @@ describe('the Activity tab', () => {
         window.SKYVE.cockpit.changed(); // the push stream is open, so the mount's fetch does not wait for it
         window.SKYVE.cockpit.mount(element(), OPTIONS);
         window.SKYVE.cockpit.open();
+        await panelCode();
         await vi.waitFor(() => expect(rows()).toHaveLength(20));
         element().querySelector('#skyve-cockpit-new-reminder').click();
         await vi.waitFor(() => expect(element().querySelector('#skyve-cockpit-reminder-due')).not.toBeNull());

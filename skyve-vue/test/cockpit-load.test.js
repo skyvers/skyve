@@ -3,10 +3,10 @@
 // whatever opens it, and never before. Until then its place (src/cockpit/shell.js) is a panel with its title, Close and
 // "Loading", or the alert that it could not be loaded. What is asked for while it loads is what it then shows. The code
 // and the strings are held back, or fail, when a test says; fetch is stubbed with a server of empty lists.
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ENGLISH } from '../src/cockpit/strings.js';
 import { answer, held } from './support/server.js';
-import { INLINE, OPTIONS, STRINGS_URL, stringsAnswer } from './support/mount.js';
+import { INLINE, OPTIONS, STRINGS_URL, panelCode, stringsAnswer, warmPanel } from './support/mount.js';
 
 const CODE = '../src/cockpit/cockpitPanel.js';
 
@@ -42,7 +42,7 @@ async function settle() {
 /** Lets the panel load as far as it can: the first evaluation of its code, when it is not held back, takes a while. */
 async function load() {
     await settle();
-    await vi.dynamicImportSettled();
+    await panelCode();
     await settle();
 }
 
@@ -81,6 +81,8 @@ function key(name, extra = {}, target = document.activeElement) {
 const onLayout = (event) => layouts.push(event.detail);
 /** The listeners that a test's entry put on window, which are taken off again for the next test's. */
 let listeners;
+
+beforeAll(warmPanel);
 
 beforeEach(() => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
@@ -155,6 +157,35 @@ describe('a closed panel', () => {
         expect(element().childElementCount).toBe(0);
         expect(button().querySelector('.skyve-cockpit-badge').textContent).toBe('3');
         expect(button().getAttribute('title')).toBe('Cockpit needs your attention: 3');
+    });
+});
+
+describe('before there is an element', () => {
+    it('open() loads nothing, and the mount then loads the panel', async () => {
+        await import('../src/cockpit.js');
+        window.SKYVE.cockpit.open();
+        await load();
+        expect([codeImports, stringsRequests.length]).toEqual([0, 0]);
+        expect(console.error).not.toHaveBeenCalled();
+        window.SKYVE.cockpit.mount(element(), OPTIONS);
+        await load();
+        expect(tab('activity')).not.toBeNull();
+    });
+
+    it('a mount with none is not the page\'s first: it fetches nothing, and the next one waits for the stream', async () => {
+        await import('../src/cockpit.js');
+        window.SKYVE.cockpit.mount(null, OPTIONS);
+        expect(console.error).toHaveBeenCalledWith('SKYVE.cockpit.mount: no element to mount into');
+        vi.advanceTimersByTime(2000);
+        await settle();
+        expect(requests).toEqual([]);
+        window.SKYVE.cockpit.mount(element(), OPTIONS);
+        vi.advanceTimersByTime(1999);
+        await settle();
+        expect(requests).toEqual([]);
+        vi.advanceTimersByTime(1);
+        await settle();
+        expect(requests).toEqual(['/cockpit/counts']);
     });
 });
 
@@ -364,6 +395,21 @@ describe('while it loads', () => {
         expect(layouts).toHaveLength(1);
     });
 
+    it('a second mount into its own element, whose content the host has replaced, puts its place back', async () => {
+        await page();
+        const release = holdStrings();
+        button().click();
+        await settle();
+        element().innerHTML = '';
+        window.SKYVE.cockpit.mount(element(), OPTIONS);
+        await settle();
+        expect(loadingText()).toBe('Loading');
+        release();
+        await load();
+        expect(element().contains(tab('activity'))).toBe(true);
+        expect(document.querySelectorAll('#skyve-cockpit')).toHaveLength(1);
+    });
+
     it('the context set is the one it shows, and a push fetches the counts only, and what it shows once it is there', async () => {
         vi.spyOn(Math, 'random').mockReturnValue(0);
         await page();
@@ -509,6 +555,43 @@ describe('a mount with other strings', () => {
         expect(requests.filter((url) => url === '/cockpit/reminders')).toHaveLength(1);
     });
 
+    it('and back again while it loads is not failed by the first load, which it did not share', async () => {
+        await page();
+        const first = Promise.withResolvers();
+        stringsAnswers.push(first);
+        holdStrings(stringsAnswer(FRENCH));
+        const third = holdStrings();
+        button().click();
+        await settle();
+        window.SKYVE.cockpit.mount(element(), OTHER);
+        await settle();
+        window.SKYVE.cockpit.mount(element(), OPTIONS);
+        await settle();
+        first.reject(new TypeError('Failed to fetch'));
+        await load();
+        expect(alertText()).toBeUndefined();
+        expect(loadingText()).toBe('Loading');
+        third();
+        await load();
+        expect(tab('messages').textContent).toBe('Messages');
+    });
+
+    it('and closed as it loads does not show the panel with the strings it had, when they arrive', async () => {
+        await page();
+        const first = holdStrings();
+        button().click();
+        await settle();
+        button().click();
+        window.SKYVE.cockpit.mount(element(), OTHER);
+        first();
+        await load();
+        expect(state.loaded).toBe(false);
+        stringsAnswers.push(stringsAnswer(FRENCH));
+        button().click();
+        await load();
+        expect(tab('messages').textContent).toBe('Autres messages');
+    });
+
     it('once it has loaded loads them, in place of the panel, when it is open', async () => {
         await page();
         button().click();
@@ -633,6 +716,59 @@ describe('focus', () => {
         await load();
         expect(state.loaded).toBe(true);
         expect(document.activeElement).toBe($(selector));
+    });
+
+    it.each([
+        ['a second mount', () => window.SKYVE.cockpit.mount(element(), OPTIONS)],
+        ['the host\'s open()', () => window.SKYVE.cockpit.open()]
+    ])('does not move when %s loads the panel that failed as the user opened it, and goes back there on close', async (what, again) => {
+        await page();
+        failCode();
+        $('#page-input').focus();
+        key('.', { ctrlKey: true });
+        await load();
+        expect(alertText()).not.toBeUndefined();
+        // the user goes on typing
+        again();
+        await load();
+        expect(tab('activity')).not.toBeNull();
+        expect(document.activeElement).toBe($('#page-input'));
+        tab('activity').focus();
+        closeButton().click();
+        expect(document.activeElement).toBe($('#page-input'));
+    });
+
+    it('does not move when other strings load, once it has gone into the panel', async () => {
+        await page();
+        button().focus();
+        button().click();
+        await load();
+        expect(document.activeElement).toBe(tab('activity'));
+        button().focus();
+        window.SKYVE.cockpit.mount(element(), { ...OPTIONS, stringsUrl: 'cockpit/strings?v=2' });
+        await load();
+        expect(tab('activity')).not.toBeNull();
+        expect(document.activeElement).toBe(button());
+    });
+
+    it('stays on Close when a second mount moves the docked place', async () => {
+        await page();
+        holdStrings();
+        button().click();
+        await settle();
+        closeButton().focus();
+        window.SKYVE.cockpit.mount(document.getElementById('mount2'), OPTIONS);
+        await settle();
+        expect(document.getElementById('mount2').contains(panel())).toBe(true);
+        expect(document.activeElement).toBe(closeButton());
+    });
+
+    it('does not move when the host opened it with focus on nothing', async () => {
+        await page();
+        window.SKYVE.cockpit.open();
+        await load();
+        expect(tab('activity')).not.toBeNull();
+        expect(document.activeElement).toBe(document.body);
     });
 
     it('does not move when a mount puts the loaded panel in its element again', async () => {
@@ -874,6 +1010,27 @@ describe('when it cannot be loaded', () => {
         await load();
         expect(alertText()).toBe(FAILED);
         expect(document.activeElement).toBe(closeButton());
+    });
+
+    it('says so when the mount gave no stringsUrl, asks for nothing, and logs why', async () => {
+        await page({ options: { ...OPTIONS, stringsUrl: undefined } });
+        button().click();
+        await load();
+        expect(alertText()).toBe(FAILED);
+        expect(stringsRequests).toEqual([]);
+        expect(requests).toEqual([]);
+        expect(console.error.mock.calls.at(-1)[1].message).toBe('SKYVE.cockpit.mount: no stringsUrl');
+    });
+
+    it('logs it once for a load that several opens share', async () => {
+        await page();
+        failCode();
+        button().click();
+        window.SKYVE.cockpit.open();
+        window.SKYVE.cockpit.open();
+        await load();
+        expect(alertText()).toBe(FAILED);
+        expect(console.error).toHaveBeenCalledTimes(1);
     });
 
     it('says so when the panel itself cannot start', async () => {

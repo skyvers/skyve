@@ -53,6 +53,11 @@ export const state = reactive({
 	 * was open when it was mounted: the tab that the panel first shows then does not fetch as well.
 	 */
 	firstFetchDue: false,
+	/**
+	 * Whether the user opened the panel and focus is to go into it when it has loaded (see focusFollows in visibility.js):
+	 * not once it has loaded, nor once that has failed, when the user goes on with something else.
+	 */
+	focusOwed: false,
 	/** Whether the panel is open (kept in localStorage, and restored by restoreOpen() when mounted). */
 	open: false,
 	/** The width the user chose, in pixels (kept in localStorage); see width below for the width shown. */

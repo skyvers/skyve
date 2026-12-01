@@ -218,7 +218,7 @@ function showOpen(thread) {
 
 /** Whether the thread with this id is on screen: the panel open on the Messages tab, showing it. */
 function onScreen(id) {
-	return state.mounted && state.open && (state.tab === 'messages') && (state.thread?.id === id);
+	return state.loaded && state.open && (state.tab === 'messages') && (state.thread?.id === id);
 }
 
 /** The start of a GET threads query for a search: q, when there is one. */

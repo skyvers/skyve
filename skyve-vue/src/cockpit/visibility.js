@@ -25,13 +25,13 @@ export function focusPanel() {
 }
 
 /**
- * Whether focus goes into the panel now that it has loaded: focus is in its place already, or the user opened it, has
- * not closed it and has not moved focus since (the element that had it may have left the page, and focus with it).
+ * Whether focus goes into the panel now that it has loaded: focus is in its place already, or it is owed to the user who
+ * opened it, who has not moved it since (the element that had it may have left the page, and focus with it).
  */
 export function focusFollows() {
 	const focused = document.activeElement;
 	return Boolean(document.getElementById(PANEL_ID)?.contains(focused)) ||
-			((opener !== null) && (opener.isConnected ? (focused === opener) : (focused === document.body)));
+			(state.focusOwed && (opener?.isConnected ? (focused === opener) : (focused === document.body)));
 }
 
 /**
@@ -42,6 +42,7 @@ export function focusFollows() {
 export function openPanel(focus) {
 	if (!state.open) {
 		opener = focus ? document.activeElement : null;
+		state.focusOwed = focus;
 		// a background fetch's message is stale by now (the next fetch reports anything still wrong); a user action's
 		// stays (the rule at state.error)
 		if (!userErrorShown()) {

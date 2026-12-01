@@ -17,8 +17,8 @@ let waiting = null;
 let due = 0;
 
 /**
- * Whether the Inbox tab has set the inbox count since the counts were last asked for: its groups' sum then stands when
- * they arrive, so that the badge says what the tab's headings do.
+ * Whether the Inbox tab has set the inbox count since the counts fetch in flight was sent: its groups' sum is the newer,
+ * so it stands when the counts arrive. A counts fetch sent after the sum is newer than it, and its inbox count stands.
  */
 let inboxSummed = false;
 
@@ -35,6 +35,7 @@ export function setInboxCount(sum) {
  * Activity tab's refresh.
  */
 const fetchCounts = refresh(serial(), () => attemptInBackground(async () => {
+	inboxSummed = false;
 	const counts = await call('counts');
 	if (!counts) {
 		throw new TypeError('GET cockpit/counts: no body');
@@ -47,13 +48,8 @@ const fetchCounts = refresh(serial(), () => attemptInBackground(async () => {
  * Fetches the counts at once, in place of a fetch that waits (see refreshCountsSoon).
  */
 export function refreshCounts() {
-	if (waiting === null) {
-		inboxSummed = false;
-	}
-	else {
-		clearTimeout(waiting);
-		waiting = null;
-	}
+	clearTimeout(waiting);
+	waiting = null;
 	return fetchCounts();
 }
 
@@ -67,18 +63,12 @@ export function refreshCountsSoon(spread) {
 	const longest = (Number.isFinite(spread) && (spread >= 0)) ? Math.min(spread, MAX_SPREAD) : COUNTS_DELAY;
 	const delay = Math.random() * longest; // NOSONAR javascript:S2245 it only spreads the tabs' fetches out: nothing secret rests on it
 	const at = performance.now() + delay;
-	if (waiting === null) {
-		inboxSummed = false;
-	}
-	else if (at < due) {
+	if ((waiting === null) || (at < due)) {
 		clearTimeout(waiting);
+		due = at;
+		waiting = setTimeout(() => {
+			waiting = null;
+			fetchCounts();
+		}, delay);
 	}
-	else {
-		return;
-	}
-	due = at;
-	waiting = setTimeout(() => {
-		waiting = null;
-		fetchCounts();
-	}, delay);
 }

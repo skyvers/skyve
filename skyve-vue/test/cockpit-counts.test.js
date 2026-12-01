@@ -200,7 +200,7 @@ describe('the inbox count', () => {
         vi.spyOn(Math, 'random').mockReturnValue(0.5);
     });
 
-    it('is the counts\' when the Inbox tab has set none since they were asked for', async () => {
+    it('is the counts\', sent after the Inbox tab\'s sum was set, at once or after the delay', async () => {
         counts.setInboxCount(28);
         expect(state.counts.inbox).toBe(28);
         counts.refreshCountsSoon();
@@ -211,27 +211,38 @@ describe('the inbox count', () => {
         expect(state.counts.inbox).toBe(5);
     });
 
-    it('is the Inbox tab\'s sum when it arrives while the counts wait to be fetched', async () => {
+    it('is the counts\' when the sum was set while they waited: they were sent after it, and the server has a newer count', async () => {
         counts.refreshCountsSoon();
         await pass(500);
         counts.setInboxCount(28);
-        // a push that shares the wait leaves it so
+        next = answer(200, { activity: 2, messages: 1, inbox: 31 });
+        // a push that shares the wait
         counts.refreshCountsSoon();
         await pass(500);
         expect(fetched()).toBe(1);
-        expect(state.counts).toEqual({ activity: 2, messages: 1, inbox: 28 });
+        expect(state.counts).toEqual({ activity: 2, messages: 1, inbox: 31 });
     });
 
-    it('is still the sum when a push moves the fetch that waited for it earlier', async () => {
+    it('is the counts\' when a push moved the fetch that waited as the sum was set earlier', async () => {
         counts.refreshCountsSoon(10000);
         counts.setInboxCount(28);
+        next = answer(200, { activity: 2, messages: 1, inbox: 31 });
         counts.refreshCountsSoon(10);
         await pass(5);
         expect(fetched()).toBe(1);
-        expect(state.counts.inbox).toBe(28);
+        expect(state.counts.inbox).toBe(31);
     });
 
-    it('is the Inbox tab\'s sum when it arrives while the counts are being fetched', async () => {
+    it('is the counts\' when a user action\'s fetch took the place of the one that waited as the sum was set', async () => {
+        counts.refreshCountsSoon(10000);
+        counts.setInboxCount(28);
+        next = answer(200, { activity: 2, messages: 1, inbox: 31 });
+        counts.refreshCountsSoon(10000);
+        await counts.refreshCounts();
+        expect(state.counts.inbox).toBe(31);
+    });
+
+    it('is the Inbox tab\'s sum when it is set while the counts are being fetched', async () => {
         next = held(answer(200, { activity: 2, messages: 1, inbox: 5 }));
         const { release } = next;
         const done = counts.refreshCounts();
@@ -239,14 +250,22 @@ describe('the inbox count', () => {
         counts.setInboxCount(28);
         release();
         await done;
-        expect(state.counts.inbox).toBe(28);
+        expect(state.counts).toEqual({ activity: 2, messages: 1, inbox: 28 });
     });
 
-    it('is still the sum when a fetch at once takes the place of the one that waited for it', async () => {
-        counts.refreshCountsSoon();
+    it('is the second fetch\'s when that was sent after the sum that stood against the first', async () => {
+        next = held(answer(200, { activity: 2, messages: 1, inbox: 5 }));
+        const { release } = next;
+        counts.refreshCounts();
+        await settle();
         counts.setInboxCount(28);
-        await counts.refreshCounts();
-        expect(state.counts.inbox).toBe(28);
+        // asked for while the first is in flight, it is sent when that has been answered
+        const second = counts.refreshCounts();
+        release();
+        await settle();
+        await second;
+        expect(fetched()).toBe(2);
+        expect(state.counts.inbox).toBe(5);
     });
 });
 

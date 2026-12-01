@@ -80,10 +80,12 @@ watchEffect(() => {
 	close.setAttribute('aria-label', closeText);
 	close.setAttribute('title', closeText);
 	showBody(state.loadFailed);
+	// a sheet takes focus, and a move would drop the focus a docked one has
+	const focused = sheet || root.contains(document.activeElement);
 	if (root.parentNode !== state.element) {
 		state.element.replaceChildren(root);
 	}
-	if (sheet && !root.contains(document.activeElement)) {
+	if (focused && !root.contains(document.activeElement)) {
 		close.focus();
 	}
 });

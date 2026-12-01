@@ -129,6 +129,9 @@ async function jsonOf(response) {
  * Rejects when the strings could not be fetched or the answer has none.
  */
 export async function fetchStrings(url) {
+	if (!url) {
+		throw new TypeError('SKYVE.cockpit.mount: no stringsUrl');
+	}
 	const answer = await jsonOf(await fetch(`${contextRoot}${url}`, { headers: { Accept: 'application/json' } }));
 	if (!answer?.strings) {
 		throw new TypeError(`GET ${url}: no strings`);

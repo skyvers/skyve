@@ -6,8 +6,8 @@
 // Messages tab"), the Activity tab's route to a thread, and the ?t= link (plan decision 49).
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { OPTIONS } from './support/mount.js';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { OPTIONS, panelCode, warmPanel } from './support/mount.js';
 
 const realFetch = window.fetch;
 let standIn;
@@ -50,11 +50,13 @@ async function start({ width = 1280, query = '', context = { module: 'time', doc
     window.SKYVE.cockpit.mount(element(), { ...OPTIONS, user: { id: 'u1', name: 'Mike Sands' } });
     window.SKYVE.cockpit.context(context);
     state = (await import('../src/cockpit/state.js')).state;
+    await panelCode();
 }
 
 /** Opens the panel on the Messages tab, with the list loaded. */
 async function messagesTab() {
     window.SKYVE.cockpit.open();
+    await panelCode();
     await vi.waitFor(() => expect($('#skyve-cockpit-tab-messages')).not.toBeNull());
     $('#skyve-cockpit-tab-messages').click();
     await vi.waitFor(() => expect($$('.skyve-cockpit-messages [data-skyve-cockpit-thread]').length).toBeGreaterThan(5));
@@ -94,6 +96,8 @@ function interceptNextPost({ fail = false } = {}) {
     return resolve;
 }
 
+beforeAll(warmPanel);
+
 beforeEach(() => {
     vi.resetModules();
     delete window.SKYVE;
@@ -105,7 +109,12 @@ beforeEach(() => {
     document.body.innerHTML = '<div id="mount"></div>';
 });
 
-afterEach(() => {
+afterEach(async () => {
+    // no push of this test reaches the next one's panel: none more are made, and those made already run now
+    standIn.server.pushOnChange = false;
+    await new Promise((resolve) => {
+        setTimeout(resolve);
+    });
     element()?.__vue_app__?.unmount();
     window.fetch = realFetch;
     window.history.replaceState(null, '', '/');
@@ -773,6 +782,7 @@ describe('the Activity tab', () => {
     it('opens a message notification\'s thread in the Messages tab, and marks the notification read', async () => {
         await start();
         window.SKYVE.cockpit.open();
+        await panelCode();
         await vi.waitFor(() => expect($$('.skyve-cockpit-notification').length).toBeGreaterThan(0));
         const notification = standIn.notifyMessage(threadTitled('Release planning').id);
         await vi.waitFor(() => expect($$('.skyve-cockpit-notification')[0].textContent).toContain('Release planning'));

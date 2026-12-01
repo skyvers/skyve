@@ -3,9 +3,9 @@
 // page made before it ran, in call order, whatever that order: a page's calls to open() or close() before mount()
 // win over the open state the last page stored. The first mount's fetch waits for the push stream to open (changed()
 // with no item), or 2 seconds. fetch is stubbed with a server that answers the counts and lists.
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { answer } from './support/server.js';
-import { OPTIONS, STRINGS_URL, stringsAnswer } from './support/mount.js';
+import { OPTIONS, STRINGS_URL, panelCode, stringsAnswer, warmPanel } from './support/mount.js';
 
 let requests;
 
@@ -32,6 +32,8 @@ async function runEntry() {
 const element = () => document.getElementById('mount');
 const button = () => document.getElementById('cockpit-button');
 const options = OPTIONS;
+
+beforeAll(warmPanel);
 
 beforeEach(() => {
     // the first mount's wait for the push stream ends only when a test says, and never in another test
@@ -83,6 +85,7 @@ describe('the cockpit entry', () => {
         window.SKYVE = { cockpit: stub(['open'], ['mount', element(), options], ['attachButton', button()]) };
         const state = await runEntry();
         expect(state.open).toBe(true);
+        await panelCode();
         await vi.waitFor(() => expect(document.getElementById('skyve-cockpit-tab-activity')).not.toBeNull());
         expect(button().getAttribute('aria-pressed')).toBe('true');
         expect(document.body.classList.contains('skyve-cockpit-docked')).toBe(true);
@@ -109,6 +112,7 @@ describe('the cockpit entry', () => {
         window.SKYVE = { cockpit: stub(['open'], ['mount', element(), options]) };
         const state = await runEntry();
         expect(state.open).toBe(true);
+        await panelCode();
         await vi.waitFor(() => expect(element().querySelector('#skyve-cockpit.skyve-cockpit-sheet [role="tab"]')).not.toBeNull());
     });
 
@@ -152,7 +156,7 @@ describe('the first mount\'s fetch', () => {
 
     /** Lets the panel load, and every fetch asked for and what its answer starts run: setImmediate is not faked. */
     async function settle() {
-        await vi.dynamicImportSettled();
+        await panelCode();
         for (let i = 0; i < 5; i++) {
             await new Promise((resolve) => {
                 setImmediate(resolve);
