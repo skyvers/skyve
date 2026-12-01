@@ -167,6 +167,10 @@ Work through this list. Each item links to the detail.
     they must not. Check that the operating system user that Skyve runs as can read everything in
     the deployed `modules` directory. See
     [Modules that cannot be read](#modules-that-cannot-be-read).
+27. **If a customer's override of a module declares documents that the module does not have, or makes
+    one persistent, some users now read fewer of their rows**: those with nothing in the module's
+    menu. Code of yours that reads such a document as one of them must have the privilege, or
+    elevate. See [Documents that only a customer declares](#documents-that-only-a-customer-declares).
 
 `skyve:assemble` does items 5 and 6 and most of 11, but it does not merge: it deletes and
 replaces the Skyve files in your project, among them everything under `WEB-INF/pages` (your own
@@ -1226,3 +1230,35 @@ metadata it had.
 **Adding a module to a running server** still needs a restart or redeployment. Before, every request
 failed from when its directory was there. Now the server carries on without the new module until it is
 restarted, but do not evict the metadata before then: the eviction fails, and so do requests after it.
+
+### Documents that only a customer declares
+
+This also fixes a data security fault in every earlier version. It affects you only if a customer of
+yours overrides a module (`customers/<customer>/modules/<module>/<module>.xml`) and its version declares
+a document that the module does not have, makes one persistent, or leaves one out.
+
+**What was exposed.** Document permission scopes were set for the customer's version of a module only when
+the user had something in that module's menu, and otherwise for the module itself. So a user with nothing in
+the menu had no scope on a document that only the customer's version declares: their queries of it
+returned every row, whatever their privileges. A user of another module that refers to the document is the
+likely case. An elevation to a narrower scope had no effect on it either.
+
+**What changed.** The scopes no longer depend on the menus. They are set for every document of the customer's
+version of each module that the customer has, and for the module's documents that the customer's version
+leaves out.
+
+**Who now reads fewer rows.** Users with nothing in the module's menu: without a privilege on the document,
+none of its rows; with one, the rows in its scope. That includes the public user, REST users and people who are
+registering themselves. Code of yours that reads such a document as one of them without elevating, in a
+Bizlet, an action or a list model for example, and a query that joins to it, now get only those rows. Jobs
+run as super users, and read what they did. Nothing changes for a user with something in the menu, or
+for a super user, except that a document the customer's version leaves out, which has no metadata and so
+only Hibernate's own session can read, is now scoped for them too.
+
+**What to do.** Look for code and queries that read these documents. Where the user should see the rows, give a
+role of theirs the privilege in the scope they should have. Where the code should see them whoever the user is,
+elevate on purpose, for that read alone, with `withDocumentPermissionScopes`.
+
+**In development mode**, a change to a customer's version of a module, or of one of its documents, that does not
+load now fails every request of that customer's users, not only of those with something in the module's
+menu.

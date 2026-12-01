@@ -58,6 +58,7 @@ import org.skyve.domain.PersistentBean;
 import org.skyve.domain.app.AppConstants;
 import org.skyve.domain.messages.DomainException;
 import org.skyve.domain.messages.NoResultsException;
+import org.skyve.impl.metadata.customer.CustomerImpl;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.persistence.hibernate.dialect.H2SpatialDialect;
@@ -1000,12 +1001,13 @@ class AbstractHibernatePersistenceTest {
 	}
 
 
-	/** Create a User mock safe for {@link AbstractHibernatePersistence#setUser} — empty accessible module names
-	 * means {@code resetDocumentPermissionScopes()} iterates nothing and does not touch document metadata. */
+	/** Create a User mock safe for {@link AbstractHibernatePersistence#setUser} — its customer has no modules and the
+	 * vanilla module has no documents, so {@code resetDocumentPermissionScopes()} applies no filters. */
 	static User createTestUser() {
 		User user = mock(User.class);
+		CustomerImpl customer = mock(CustomerImpl.class);
 		when(user.getCustomerName()).thenReturn("");
-		when(user.getAccessibleModuleNames()).thenReturn(Collections.emptySet());
+		when(user.getCustomer()).thenReturn(customer);
 		return user;
 	}
 
@@ -1252,16 +1254,23 @@ class AbstractHibernatePersistenceTest {
 	}
 
 	/** Create a {@link org.skyve.impl.metadata.user.UserImpl} instance safe for {@link AbstractHibernatePersistence#withDocumentPermissionScopes}
-	 * — its empty module menu map means {@code getAccessibleModuleNames()} returns an empty set,
-	 * so {@code setDocumentPermissionScopes} iterates the module list but never calls {@code getCustomer()}. */
+	 * — its customer has no modules and the vanilla module has no documents, so {@code setDocumentPermissionScopes} applies no filters. */
 	static org.skyve.impl.metadata.user.UserImpl createTestUserImpl() {
-		org.skyve.impl.metadata.user.UserImpl u = new org.skyve.impl.metadata.user.UserImpl();
+		CustomerImpl customer = mock(CustomerImpl.class);
+		org.skyve.impl.metadata.user.UserImpl u = new org.skyve.impl.metadata.user.UserImpl() {
+			private static final long serialVersionUID = 1L;
+
+			@Override
+			public Customer getCustomer() {
+				return customer;
+			}
+		};
 		u.setCustomerName("");
 		return u;
 	}
 
 	private static User userForModule(Module module) {
-		Customer customer = mock(Customer.class);
+		CustomerImpl customer = mock(CustomerImpl.class);
 		when(customer.getModule("admin")).thenReturn(module);
 		User user = createTestUser();
 		when(user.getCustomer()).thenReturn(customer);
@@ -1275,13 +1284,12 @@ class AbstractHibernatePersistenceTest {
 			// newDocumentQuery(String, String) looks up module/document via customer, which needs a mocked customer
 			User user = mock(User.class);
 			when(user.getCustomerName()).thenReturn("");
-			when(user.getAccessibleModuleNames()).thenReturn(Collections.emptySet());
 			Document doc = mock(Document.class);
 			when(doc.getOwningModuleName()).thenReturn("admin");
 			when(doc.getName()).thenReturn("Contact");
 			Module module = mock(Module.class);
 			when(module.getDocument(any(), anyString())).thenReturn(doc);
-			Customer customer = mock(Customer.class);
+			Customer customer = mock(CustomerImpl.class);
 			when(customer.getModule(anyString())).thenReturn(module);
 			when(user.getCustomer()).thenReturn(customer);
 			persistence.setUser(user);
