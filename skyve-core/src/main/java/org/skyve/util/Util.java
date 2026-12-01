@@ -156,6 +156,13 @@ public class Util {
 	
 	/**
 	 * Internationalises a string for a particular locale and performs message formatting on tokens like {0}, {1} etc.
+	 * The string is in the locale's language if there is a bundle for it that has the key, and otherwise in English
+	 * (the root bundle), whatever the JVM's default locale is.
+	 *
+	 * @param key	The i18n key.
+	 * @param locale	The locale, or {@code null} for English.
+	 * @param values	The values of the tokens.
+	 * @return	The string, or the key if no bundle has it.
 	 */
 	@SuppressWarnings("java:S3776") // complexity OK
 	public static @Nonnull String nullSafeI18n(@Nonnull String key, @Nullable Locale locale, @Nullable String... values) {
@@ -169,7 +176,12 @@ public class Util {
 				synchronized (I18N_PROPERTIES_LOCK) {
 					properties = I18N_PROPERTIES.get(lang);
 					if (properties == null) {
-						ResourceBundle bundle = ResourceBundle.getBundle("resources.i18n", l, Thread.currentThread().getContextClassLoader());
+						// Without a fallback, a language that has no bundle gets the root bundle (English);
+						// with it, the language would get the bundle of the JVM's default locale if there is one
+						ResourceBundle bundle = ResourceBundle.getBundle("resources.i18n",
+																			l,
+																			Thread.currentThread().getContextClassLoader(),
+																			ResourceBundle.Control.getNoFallbackControl(ResourceBundle.Control.FORMAT_DEFAULT));
 						properties = new TreeMap<>();
 						for (String bundleKey : bundle.keySet()) {
 							properties.put(bundleKey, bundle.getString(bundleKey));

@@ -162,6 +162,10 @@ Work through this list. Each item links to the detail.
     `UxUiSelector` say what it can switch to.** Until then a refused record goes to the error page, as it
     did, and so does a refused list, which rendered without its rows. See
     [Refused links](#refused-links).
+26. **Texts no longer follow the server's default locale.** A language with no `i18n` bundle, English
+    included, now gets the root bundle's English. It got the bundle of the JVM's default locale where
+    there is one, so a server in German showed English users German. If you relied on that for users
+    whose language has no bundle, set their language.
 
 `skyve:assemble` does items 5 and 6 and most of 11, but it does not merge: it deletes and
 replaces the Skyve files in your project, among them everything under `WEB-INF/pages` (your own
