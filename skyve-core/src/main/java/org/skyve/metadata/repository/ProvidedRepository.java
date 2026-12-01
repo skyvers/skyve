@@ -94,6 +94,8 @@ public interface ProvidedRepository extends CachedRepository {
 	/**
 	 * Return all module names defined in the modules area (excluding customer overrides).
 	 *
+	 * <p>An implementation may answer with those that it last found there, rather than look again.
+	 *
 	 * @return non-null list of base module names (may be empty)
 	 */
 	@Nonnull List<String> getAllVanillaModuleNames();

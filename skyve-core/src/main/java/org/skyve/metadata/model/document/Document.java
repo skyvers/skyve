@@ -118,7 +118,8 @@ public interface Document extends Model, PersistentMetaData, ReloadableMetaData,
 	}
 
 	/**
-	 * Retrieves the document that is related through the specified relation.
+	 * Retrieves the document that is related through the specified relation, which this document declares or inherits.
+	 * The relation names it within the module of the document that declares the relation.
 	 * 
 	 * @param customer The customer context
 	 * @param relationName The name of the relation

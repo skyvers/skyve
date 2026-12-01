@@ -82,7 +82,7 @@ public abstract class FileSystemRepository extends MutableCachedRepository {
 	private static final String NAME_ATTRIBUTE_MISMATCH = " but the name attribute is ";
 	private static final String TRACE_ARROW = " -> ";
 	private static final String XML_SUFFIX = ".xml";
-	// the directory of a UX/UI's views in those of a document in a module
+	// How far below a module's directory metadata is read: <module>/<document>/views/<UX/UI>
 	private static final int MAX_DOCUMENT_DEPTH = 3;
 
 	protected String absolutePath;
@@ -170,7 +170,7 @@ public abstract class FileSystemRepository extends MutableCachedRepository {
 	 * <p>Side effects: lists the modules and the customers' versions of them, and remembers them for
 	 * {@link #getAllVanillaModuleNames()} and for the next listing.
 	 *
-	 * A subclass that overrides this must call it: the repository names no module otherwise. One that calls it again for
+	 * <p>A subclass that overrides this must call it: the repository names no module otherwise. One that calls it again for
 	 * another path must have every module there that it had before.
 	 *
 	 * @throws MetaDataException when the modules, or anything in them, cannot all be listed, or a module or a customer's
@@ -251,8 +251,8 @@ public abstract class FileSystemRepository extends MutableCachedRepository {
 	private void populateDocumentLocations(@Nonnull String key) {
 		StringBuilder sb = new StringBuilder(256);
 
-		checkReadable(new File(absolutePath + key).toPath(), MAX_DOCUMENT_DEPTH);
 		File moduleDirectory = new File(absolutePath + key);
+		checkReadable(moduleDirectory.toPath(), MAX_DOCUMENT_DEPTH);
 		if (moduleDirectory.exists() && moduleDirectory.isDirectory()) {
 			File[] moduleFiles = moduleDirectory.listFiles();
 			if (moduleFiles != null) {
