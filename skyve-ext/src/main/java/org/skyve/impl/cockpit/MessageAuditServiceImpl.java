@@ -134,7 +134,8 @@ class MessageAuditServiceImpl implements MessageAuditService {
 	 * {@code {"thread", "before", "beforeId", "limit"}}.
 	 *
 	 * <p>The thread is read as a search of it, as {@link MessageStore#search} always reads both stores, where
-	 * {@link MessageStore#page} need not.
+	 * {@link MessageStore#page} need not; so, with an archive, each call makes one Lucene search, however recent the
+	 * messages.
 	 */
 	@Override
 	public @Nonnull List<MessageRow> openThread(@Nonnull String threadId,

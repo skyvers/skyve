@@ -109,10 +109,7 @@ class MessageArchiveH2Test extends AbstractH2TestTruncate {
 	@AfterEach
 	void removeTheMessageArchive() throws Exception {
 		ArchiveLuceneIndexerSingleton.getInstance().shutdown();
-		// the cache keys on file and offset, which the next test's files reuse; the first bean read from the archive makes it
-		if (EXT.getCaching().isEHCache(ArchivedDocumentCacheConfig.CACHE_NAME)) {
-			EXT.getCaching().getEHCache(ArchivedDocumentCacheConfig.CACHE_NAME, Serializable.class, Bean.class).clear();
-		}
+		clearTheArchiveCache();
 		UtilImpl.ARCHIVE_CONFIG = originalConfig;
 		File archive = Path.of(UtilImpl.CONTENT_DIRECTORY, "archive").toFile();
 		if (archive.exists()) {
@@ -122,6 +119,16 @@ class MessageArchiveH2Test extends AbstractH2TestTruncate {
 		Persistence p = CORE.getPersistence();
 		p.newSQL("delete from ADM_Message where bizCustomer = '" + OTHER_CUSTOMER + "'").execute();
 		commit();
+	}
+
+	/**
+	 * Clears the cache of archived beans, which keys on file and offset, which the next files reuse. The first bean read
+	 * from the archive makes it.
+	 */
+	private static void clearTheArchiveCache() {
+		if (EXT.getCaching().isEHCache(ArchivedDocumentCacheConfig.CACHE_NAME)) {
+			EXT.getCaching().getEHCache(ArchivedDocumentCacheConfig.CACHE_NAME, Serializable.class, Bean.class).clear();
+		}
 	}
 
 	@Test
@@ -341,8 +348,8 @@ class MessageArchiveH2Test extends AbstractH2TestTruncate {
 	}
 
 	/**
-	 * A retention of a day or less always searches the archive, even for messages that a wrong clock dated in the
-	 * future; the longest retention does not overflow, nor does the shortest.
+	 * A retention of a day or less, however short, always searches the archive, even for messages that a wrong clock
+	 * dated in the future; one of two days does not for a recent page, nor does the longest, whose time does not overflow.
 	 */
 	@Test
 	void aRetentionOfADayOrLessAlwaysSearchesTheArchive() throws Exception {
@@ -388,7 +395,7 @@ class MessageArchiveH2Test extends AbstractH2TestTruncate {
 			assertEquals(List.of(newest, gone, older), paged(threadId, 1), days + " days");
 			assertEquals(List.of(newest, gone, older), paged(threadId, 2), days + " days");
 			ArchiveLuceneIndexerSingleton.getInstance().shutdown();
-			EXT.getCaching().getEHCache(ArchivedDocumentCacheConfig.CACHE_NAME, Serializable.class, Bean.class).clear();
+			clearTheArchiveCache();
 		}
 	}
 
