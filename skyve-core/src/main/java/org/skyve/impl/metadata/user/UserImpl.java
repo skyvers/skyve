@@ -127,6 +127,7 @@ public class UserImpl implements User {
 	 * Empty until canAccess() first needs it, and replaced - never added to - once every access has been determined,
 	 * so that the many threads of a session can never see it part-built.
 	 */
+	@SuppressWarnings("java:S3077") // the map is thread-safe and not changed once it is in place
 	private volatile ConcurrentHashMap<String, Set<String>> accesses = new ConcurrentHashMap<>();
 	
 	/**

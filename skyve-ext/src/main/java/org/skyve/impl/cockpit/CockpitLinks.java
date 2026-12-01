@@ -177,7 +177,7 @@ public final class CockpitLinks {
 				if (! records) {
 					return documentList(customer, module, documentName);
 				}
-				return record(moduleName, document);
+				return documentRecords(moduleName, document);
 			}
 			if ((queryName != null) && (documentName == null) && (! records)) {
 				MetaDataQueryDefinition query = module.getMetaDataQuery(queryName);
@@ -201,7 +201,7 @@ public final class CockpitLinks {
 	 * @param document	The document.
 	 * @return	What the link comes to.
 	 */
-	private @Nonnull Checked record(@Nonnull String moduleName, @Nonnull Document document) {
+	private @Nonnull Checked documentRecords(@Nonnull String moduleName, @Nonnull Document document) {
 		String documentName = document.getName();
 		boolean permitted = user.canAccessDocument(document);
 		String opened = document.getOwningModuleName();

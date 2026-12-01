@@ -1205,7 +1205,8 @@ class UserImplTest {
 		});
 		ProvidedRepository repository = mock(ProvidedRepository.class);
 		when(repository.getCustomer("acme")).thenReturn(customer);
-		when(repository.getRouter()).thenReturn(mock(Router.class));
+		Router router = mock(Router.class);
+		when(repository.getRouter()).thenReturn(router);
 		ProvidedRepository previousRepository = ProvidedRepositoryFactory.get();
 		boolean accessControl = UtilImpl.ACCESS_CONTROL;
 		ProvidedRepositoryFactory.set(repository);

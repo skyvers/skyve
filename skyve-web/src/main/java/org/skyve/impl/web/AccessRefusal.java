@@ -202,14 +202,8 @@ public final class AccessRefusal {
 				if (documentName != null) {
 					module.getDocument(customer, documentName).getListModel(customer, queryName, false); // throws if there is none
 				}
-				else {
-					MetaDataQueryDefinition query = module.getMetaDataQuery(queryName);
-					Document drivingDocument = (query == null) ?
-												module.getDocument(customer, queryName) : // throws if there is none
-												query.getDocumentModule(customer).getDocument(customer, query.getDocumentName());
-					if (! user.canReadDocument(drivingDocument)) { // the fetch refuses it in every UX/UI
-						return null;
-					}
+				else if (! user.canReadDocument(drivingDocument(customer, module, queryName))) {
+					return null; // the fetch refuses it in every UX/UI
 				}
 				result = WebUtil.listAccess(module, documentName, queryName);
 				keep(action, moduleName, documentName, queryName, null);
@@ -219,6 +213,18 @@ public final class AccessRefusal {
 			// The parameters name no metadata, so no record or list
 		}
 		return result;
+	}
+
+	/**
+	 * Returns the document that a query, or a document's default query, lists.
+	 *
+	 * @throws MetaDataException	if there is no such query or document
+	 */
+	private static @Nonnull Document drivingDocument(@Nonnull Customer customer, @Nonnull Module module, @Nonnull String queryName) {
+		MetaDataQueryDefinition query = module.getMetaDataQuery(queryName);
+		return (query == null) ?
+				module.getDocument(customer, queryName) :
+				query.getDocumentModule(customer).getDocument(customer, query.getDocumentName());
 	}
 
 	/**
