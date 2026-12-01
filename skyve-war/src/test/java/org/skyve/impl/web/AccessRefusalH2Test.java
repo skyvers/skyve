@@ -162,6 +162,22 @@ class AccessRefusalH2Test extends AbstractH2Test {
 	}
 
 	@Test
+	void doesNotOfferASwitchWithoutARouter() {
+		UserImpl user = user(AdminRole.BASIC_USER);
+		MockHttpServletRequest request = get(EXTERNAL, "a", "l", "m", "admin", "q", "qTags");
+		ProvidedRepository repository = ProvidedRepositoryFactory.getNullSafe();
+		ProvidedRepository withoutRouter = spy(repository);
+		doReturn(null).when(withoutRouter).getRouter();
+		ProvidedRepositoryFactory.set(withoutRouter);
+		try {
+			assertEquals(NONE, offered(request, user));
+		}
+		finally {
+			ProvidedRepositoryFactory.set(repository);
+		}
+	}
+
+	@Test
 	void doesNotOfferASwitchWhenTheSelectorHasNone() {
 		boolean showSetup = UtilImpl.SHOW_SETUP;
 		UtilImpl.SHOW_SETUP = true;
