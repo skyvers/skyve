@@ -1209,6 +1209,7 @@ class UserImplTest {
 		withDefaultQuery.putModuleMenu(module("a"), menu);
 		withListHomes(module -> { /* nothing to see */ }, Map.of("Contact", new DocumentRef(), "User", ref), () -> {
 			assertTrue(withDefaultQuery.canAccess(model, "desktop"));
+			assertTrue(withDefaultQuery.canAccess(UserAccess.queryAggregate("a", "qUsers"), "desktop"), "kept");
 			assertFalse(withDefaultQuery.canAccess(list, "desktop"));
 		});
 	}

@@ -58,7 +58,7 @@ class SailLanguageCoverageTest {
 			// the test server's data and configuration
 			Map.entry("login@customer", "the test server has a default customer, so its sign in page has no customer field"),
 			// list models: ModelLookupFixture's view shows one, and a menu item lists ConvertersNumbersModel
-			Map.entry("listGridNew@model", "ModelLookupFixture's list model grid has showAdd=\"false\", and the converters fixtures that the menu's model lists are made from their query's list"),
+			Map.entry("listGridNew@model", "ModelLookupFixture's list model grid has showAdd=\"false\", and the scripts make converters fixtures from their queries' lists"),
 			Map.entry("navigateCalendar@model", "the kitchen sink's calendar is of a document; its menu item of a list model is a list"),
 			Map.entry("navigateMap@model", "the kitchen sink's map is of a document; its menu item of a list model is a list"),
 			Map.entry("navigateTree@model", "the kitchen sink's tree is of a query; its menu item of a list model is a list"),

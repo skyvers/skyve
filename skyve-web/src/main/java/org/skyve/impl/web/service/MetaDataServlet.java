@@ -532,7 +532,7 @@ public class MetaDataServlet extends HttpServlet {
 			private void addQueryDataSource(@Nonnull MetaDataQueryDefinition query) {
 				Document drivingDocument = query.getDocumentModule(customer).getDocument(customer, query.getDocumentName());
 				String dataSourceName = new StringBuilder(32).append(query.getOwningModule().getName()).append('_').append(query.getName()).toString();
-				addDataSource(dataSourceName, drivingDocument, query.isAggregate(), query.getLocalisedDescription(), query.getColumns());
+				appendDataSource(dataSourceName, drivingDocument, query.isAggregate(), query.getLocalisedDescription(), query.getColumns());
 			}
 
 			private void addModelDataSource(@Nonnull Module menuModule, @Nonnull Document itemDocument, @Nonnull String modelName) {
@@ -543,10 +543,10 @@ public class MetaDataServlet extends HttpServlet {
 					throw new MetaDataException("List Model " + model + " has no driving document defined and JSON clients can not support dynamic/late list grid generation");
 				}
 				String dataSourceName = new StringBuilder(64).append(menuModule.getName()).append('_').append(itemDocument.getName()).append("__").append(modelName).toString();
-				addDataSource(dataSourceName, drivingDocument, false, model.getLocalisedDescription(), model.getColumns());
+				appendDataSource(dataSourceName, drivingDocument, false, model.getLocalisedDescription(), model.getColumns());
 			}
 
-			private void addDataSource(@Nonnull String dataSourceName,
+			private void appendDataSource(@Nonnull String dataSourceName,
 										@Nonnull Document drivingDocument,
 										boolean aggregate,
 										@Nullable String description,
@@ -570,7 +570,7 @@ public class MetaDataServlet extends HttpServlet {
 				dataSourceJson.append(",\"canUpdate\":").append(user.canUpdateDocument(drivingDocument));
 				dataSourceJson.append(",\"canDelete\":").append(user.canDeleteDocument(drivingDocument));
 				dataSourceJson.append(",\"title\":\"");
-				dataSourceJson.append(OWASP.escapeJsonString(description));
+				dataSourceJson.append((description == null) ? "" : OWASP.escapeJsonString(description));
 				dataSourceJson.append("\",\"fields\":[");
 
 				if (drivingDocumentName.equals(drivingDocument.getParentDocumentName())) { // hierarchical
@@ -640,7 +640,9 @@ public class MetaDataServlet extends HttpServlet {
 */
 				}
 
-				dataSourceJson.setLength(dataSourceJson.length() - 1); // remove the last field comma
+				if (dataSourceJson.charAt(dataSourceJson.length() - 1) == ',') { // a list model can have no columns
+					dataSourceJson.setLength(dataSourceJson.length() - 1); // remove the last field comma
+				}
 				dataSourceJson.append("]");
 				
 				// Add cellHeight if applicable
