@@ -2543,6 +2543,99 @@ class OverridableDomainGeneratorMoreTest {
 		assertTrue(java.contains("@navhas"), "Should have @navhas UML comment for aggregation");
 	}
 
+	/**
+	 * The inverse of an association can be declared by a document up the hierarchy of the one it references, which is
+	 * known to the module of the document that extends it. The first document's module may have another document of its
+	 * name, or none.
+	 */
+	@Test
+	void generateJavaSetsTheInverseInheritedOverThreeModules() throws Exception {
+		for (DocumentImpl sameName : new DocumentImpl[] {null, hierarchyDocument("bottom", "Top", null)}) {
+			DocumentImpl top = hierarchyDocument("top", "Top", null);
+			org.skyve.impl.metadata.model.document.InverseOne inverse = new org.skyve.impl.metadata.model.document.InverseOne();
+			inverse.setName("owner");
+			inverse.setDisplayName("Owner");
+			inverse.setDocumentName("Owner");
+			inverse.setReferenceName("bottom");
+			top.putRelation(inverse);
+			DocumentImpl bottom = hierarchyDocument("bottom", "Bottom", "Middle");
+			DocumentImpl owner = hierarchyDocument("bottom", "Owner", null);
+			org.skyve.impl.metadata.model.document.AssociationImpl association = new org.skyve.impl.metadata.model.document.AssociationImpl();
+			association.setName("bottom");
+			association.setDisplayName("Bottom");
+			association.setDocumentName("Bottom");
+			association.setType(org.skyve.metadata.model.document.Association.AssociationType.aggregation);
+			owner.putRelation(association);
+
+			Module bottomModule = mock(Module.class);
+			when(bottomModule.getName()).thenReturn("bottom");
+			when(bottomModule.getDocument(null, "Bottom")).thenReturn(bottom);
+			when(bottomModule.getDocument(null, "Middle")).thenReturn(hierarchyDocument("middle", "Middle", "Top"));
+			if (sameName == null) {
+				when(bottomModule.getDocument(null, "Top")).thenThrow(new MetaDataException("not in the bottom module"));
+			}
+			else {
+				when(bottomModule.getDocument(null, "Top")).thenReturn(sameName);
+			}
+			Module middleModule = mock(Module.class);
+			when(middleModule.getDocument(null, "Top")).thenReturn(top);
+			ProvidedRepository repo = mock(ProvidedRepository.class);
+			when(repo.getModule(null, "bottom")).thenReturn(bottomModule);
+			when(repo.getModule(null, "middle")).thenReturn(middleModule);
+
+			OverridableDomainGenerator gen = generator();
+			gen.repository = repo;
+			java.lang.reflect.Constructor<?> domainClassConstructor =
+					Class.forName("org.skyve.impl.generate.OverridableDomainGenerator$DomainClass").getDeclaredConstructor();
+			domainClassConstructor.setAccessible(true);
+			Field vanillaClasses = OverridableDomainGenerator.class.getDeclaredField("moduleDocumentVanillaClasses");
+			vanillaClasses.setAccessible(true);
+			@SuppressWarnings("unchecked")
+			TreeMap<String, TreeMap<String, Object>> classes = (TreeMap<String, TreeMap<String, Object>>) vanillaClasses.get(gen);
+			classes.put("bottom", new TreeMap<>(java.util.Map.of("Bottom", domainClassConstructor.newInstance())));
+
+			StringBuilder contents = new StringBuilder();
+			declaredMethod("generateJava",
+					org.skyve.metadata.customer.Customer.class,
+					Module.class, Document.class, StringBuilder.class,
+					String.class, String.class, String.class, boolean.class)
+					.invoke(gen, null, bottomModule, owner, contents, "modules.bottom.domain", "Owner", null, Boolean.FALSE);
+
+			assertTrue(contents.toString().contains("bottom.setOwner(this);"), contents.toString());
+		}
+	}
+
+	@Test
+	void theAttributesOfAHierarchyWhoseModuleDoesNotExistAreRefused() throws Exception {
+		Module bottomModule = mock(Module.class);
+		when(bottomModule.getDocument(null, "Middle")).thenReturn(hierarchyDocument("gone", "Middle", "Top"));
+		ProvidedRepository repo = mock(ProvidedRepository.class);
+		when(repo.getModule(null, "bottom")).thenReturn(bottomModule);
+		OverridableDomainGenerator gen = generator();
+		gen.repository = repo;
+		Method getAllAttributes = declaredMethod("getAllAttributes", Document.class);
+
+		InvocationTargetException e = assertThrows(InvocationTargetException.class,
+				() -> getAllAttributes.invoke(gen, hierarchyDocument("bottom", "Bottom", "Middle")));
+
+		assertEquals("Owning module gone was not found", e.getCause().getMessage());
+	}
+
+	/**
+	 * Creates a document of a module that extends another, or none if the name is null.
+	 */
+	private static DocumentImpl hierarchyDocument(String moduleName, String name, String baseDocumentName) {
+		DocumentImpl result = newDocument();
+		result.setOwningModuleName(moduleName);
+		result.setName(name);
+		if (baseDocumentName != null) {
+			Extends inherits = new Extends();
+			inherits.setDocumentName(baseDocumentName);
+			result.setExtends(inherits);
+		}
+		return result;
+	}
+
 	// ----- generateJava with child collection (covers addReference + UML) --
 
 	@Test

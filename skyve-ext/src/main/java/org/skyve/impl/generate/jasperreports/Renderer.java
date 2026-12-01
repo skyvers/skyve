@@ -756,15 +756,10 @@ public class Renderer {
 				String sqlName = null;
 				Extends e = document.getExtends();
 				if (e != null) {
-					String extDocumentName = e.getDocumentName();
-					Document extDocument = null;
 					Persistent persistent = document.getPersistent();
 					if ((persistent != null) && ExtensionStrategy.joined.equals(persistent.getStrategy())) {
-						extDocument = module.getDocument(customer, extDocumentName);
 						design.setAlias(design.getAlias() + 1);
-					}
-					if (extDocument != null) {
-						sqlName = extDocument.getName();
+						sqlName = e.getDocumentName();
 					}
 				}
 

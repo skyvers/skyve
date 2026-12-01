@@ -4649,6 +4649,7 @@ class BindUtilTest {
 		Document baseDocument = mock(Document.class);
 		Extends base = mock(Extends.class);
 
+		when(module.getName()).thenReturn("sales");
 		when(document.getOwningModuleName()).thenReturn("sales");
 		when(document.getName()).thenReturn("OrderItem");
 		when(document.getParentDocumentName()).thenReturn(null);

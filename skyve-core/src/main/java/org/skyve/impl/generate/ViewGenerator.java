@@ -284,6 +284,16 @@ public class ViewGenerator {
 		return result;
 	}
 */
+	/**
+	 * Adds the attributes of a document and of those up its hierarchy to a view, the top one's first.
+	 *
+	 * @param customer	The customer to do this for.
+	 * @param module	The module of the document at the bottom of the hierarchy, which determines whether this is a prototype.
+	 * @param document	The document; the documents it names are found in its own module.
+	 * @param form	The form to add to.
+	 * @param details	The details to add to.
+	 * @param bindingPrefix	The prefix of the bindings of an embedded document's attributes, or {@code null}.
+	 */
 	@SuppressWarnings("java:S3776") // Complexity OK
 	private void processAttributes(@Nonnull Customer customer, 
 									@Nonnull Module module, 
@@ -291,14 +301,15 @@ public class ViewGenerator {
 									@Nonnull Form form,
 									@Nonnull List<Detail> details,
 									@Nullable String bindingPrefix) {
+		String moduleName = document.getOwningModuleName();
+		Module owningModule = customer.getModule(moduleName);
 		Extends inherits = document.getExtends();
 		if (inherits != null) {
-			Document baseDocument = module.getDocument(customer, inherits.getDocumentName());
+			Document baseDocument = owningModule.getDocument(customer, inherits.getDocumentName());
 			processAttributes(customer, module, baseDocument, form, details, bindingPrefix);
 		}
 
 		Bizlet<Bean> bizlet = null;
-		String moduleName = module.getName();
 		String documentName = document.getName();
 		
 		for (Attribute attribute : document.getAttributes()) {
@@ -350,10 +361,10 @@ public class ViewGenerator {
 					form.getRows().add(row);
 				}
 				else if (attribute instanceof Collection collection) {
-					Document detailDocument = module.getDocument(customer, collection.getDocumentName());
+					Document detailDocument = owningModule.getDocument(customer, collection.getDocumentName());
 	
 					List<String> propertyNames = new ArrayList<>();
-					populatePropertyNames(customer, module, detailDocument, propertyNames);
+					populatePropertyNames(customer, detailDocument, propertyNames);
 					
 					if (collection.getDomainType() == null) {
 						Detail detail = new Detail();
@@ -379,10 +390,10 @@ public class ViewGenerator {
 				}
 				else if ((attribute instanceof Inverse inverse) && 
 							InverseCardinality.many.equals(inverse.getCardinality())) {
-					Document detailDocument = module.getDocument(customer, inverse.getDocumentName());
+					Document detailDocument = owningModule.getDocument(customer, inverse.getDocumentName());
 	
 					List<String> propertyNames = new ArrayList<>();
-					populatePropertyNames(customer, module, detailDocument, propertyNames);
+					populatePropertyNames(customer, detailDocument, propertyNames);
 					
 					Detail detail = new Detail();
 					detail.title = attribute.getLocalisedDisplayName();
@@ -395,7 +406,7 @@ public class ViewGenerator {
 					details.add(detail);
 				}
 				else if (attribute instanceof Association association) {
-					Document associationDocument = module.getDocument(customer, association.getDocumentName());
+					Document associationDocument = owningModule.getDocument(customer, association.getDocumentName());
 					if (AssociationType.embedded.equals(association.getType())) {
 						Module associationModule = customer.getModule(associationDocument.getOwningModuleName());
 						processAttributes(customer, associationModule, associationDocument, form, details, binding + '.');
@@ -451,15 +462,22 @@ public class ViewGenerator {
 		}
 	}
 	
+	/**
+	 * Adds the names of the scalar attributes of a document and of those up its hierarchy, the top one's first.
+	 *
+	 * @param customer	The customer to do this for.
+	 * @param document	The document.
+	 * @param propertyNames	The names to add to.
+	 */
 	private static void populatePropertyNames(@Nonnull Customer customer,
-												@Nonnull Module module,
 												@Nonnull Document document,
 												@Nonnull List<String> propertyNames) {
 		Extends inherits = document.getExtends();
 		if (inherits != null) {
 			String inheritedDocumentName = inherits.getDocumentName();
+			Module module = customer.getModule(document.getOwningModuleName());
 			Document inheritedDocument = module.getDocument(customer, inheritedDocumentName);
-			populatePropertyNames(customer, module, inheritedDocument, propertyNames);
+			populatePropertyNames(customer, inheritedDocument, propertyNames);
 		}
 		for (Attribute detailAttribute : document.getAttributes()) {
 			if ((! (detailAttribute instanceof Collection)) && (! (detailAttribute instanceof Inverse)) && // only scalars
