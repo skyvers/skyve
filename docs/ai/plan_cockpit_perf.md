@@ -57,6 +57,22 @@ the fetches of hidden tabs.
   and so is the page's first fetch. A counts fetch the user's own action asks for is not delayed, and cancels a waiting
   one. Where the Inbox tab's refresh follows the counts, it still does not wait: on screen comes first, and its sum stands
   as the inbox count afterwards (the badge must end at the groups' sum, as today). One named constant.
+- **P8a. The window scales with the audience** (Mike, 1 December 2026; amends P8's 2,000 ms). A cockpit push item carries
+  `spread`, whole milliseconds: 10 for each user the push names, at most 10,000. `SseClientHandler` adds it as it writes
+  the event, from `PushMessage.getUserIds().size()`, so no caller and no public API changes. A counts fetch that a push
+  asks for is delayed by a random time of 0 to `spread`; with no `spread` (the stream reopening) it is 0 to 2,000 ms.
+  Pushes that share a waiting fetch do not move it. Mike accepted that a push now says roughly how many users it went to.
+  What is on screen is still fetched at once.
+- **P12. Reconnects are random** (Mike, 1 December 2026). Each stream picks its reconnection delay once, at random, from
+  0.5 to 1.5 times the keep-alive interval (10 to 30 seconds by default), keeps it for its life, and sends it as it opens,
+  with an empty push (`[]`), as the JAX-RS writers write a delay only on an event with data. Every event that carries
+  a delay carries the same one.
+- **P13. A stream that ends for good** (Mike, 1 December 2026). By the HTML standard an `EventSource` stops for good on an
+  HTTP error or an answer that is not an event stream. First shown, in a browser against a deployed server, for a 502 or
+  503 from a proxy in front, a restart that loses sessions, and a sign-in redirect. Only if it is real: `sse:connect`
+  notices the closed state and reopens after a random, growing, capped delay, so that neither a down server nor a
+  signed-out tab is asked often, and P12 covers only what the browser itself retries. It must not make requests that
+  keep a session alive that would have expired, nor change where a user lands after signing in.
 - **P9. Skipping the archive.** `DefaultMessageStore.page` does not search the archive when the database filled the page
   (`limit` rows) and the last of those rows was created after `now - retainDeletedDocumentsDays`, less a margin of one day
   for clocks. **Why it is safe:** a row leaves the database only when `archiveTimestamp <= now - retainDeletedDocumentsDays`
@@ -94,6 +110,8 @@ Rules: `~/skyve-sail-work/cockpit/STREAM-RULES.md` and its changes. ECJ baseline
   `cockpitMount.strings["cockpit.button"]`, which stays inline.
 - **cockpit-perf-client** (A, B's client, C; then E): `skyve-vue/src/cockpit.js`, `skyve-vue/src/cockpit/**` but
   `strings.js`, `skyve-vue/test/cockpit-*`, `vite.config.js`, the dev page and its stand-in.
+- **cockpit-perf-push** (P8a's server half, P12, P13): `SseClientHandler`, `sse/connect.xhtml`, their tests. P8a's client
+  half goes to cockpit-perf-client once it has reported.
 - **Measuring**: its own rig, outside the repository.
 
 Merge order: archive, strings, client (A–C), then the SAIL suites on the merged tree (Cockpit, Messages and Inbox, each
@@ -108,7 +126,8 @@ PrimeFaces and SmartClient half by itself), the measurements, and last E.
 - [ ] The strings answer is served from the browser's cache on the next page, carries no CSRF token, and changes URL with
       the language.
 - [ ] A cached strings answer followed by a POST works (the token is the current one).
-- [ ] A burst of pushes makes one counts fetch within 2 seconds; what is on screen is fetched at once.
+- [ ] A burst of pushes makes one counts fetch, within the first push's `spread`; what is on screen is fetched at once.
+- [ ] A stream sends its own random reconnection delay as it opens; what P13 shows, and its fix if it is real.
 - [ ] A recent full page makes no archive search; a page that is short, or reaches past the cutoff, does, and no message is
       missing or repeated whatever order rows were exported and deleted in.
 - [ ] Vitest, the unit suite, changed-line coverage, Sonar, Eclipse analysis and the six SAIL halves pass.
