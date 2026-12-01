@@ -1,7 +1,9 @@
 import { reactive } from 'vue';
 import { state, t } from './state.js';
 import { call } from './server.js';
-import { attemptByUser, attemptInBackground, items, refresh, refreshCounts, serial } from './activity.js';
+import { attemptByUser, attemptInBackground, refresh, serial } from './attempt.js';
+import { refreshCounts } from './counts.js';
+import { items } from './activity.js';
 
 /**
  * Why a person cannot be mentioned or chosen, as text: the directory's reason, "not_member" (not a member of the
@@ -216,7 +218,7 @@ function showOpen(thread) {
 
 /** Whether the thread with this id is on screen: the panel open on the Messages tab, showing it. */
 function onScreen(id) {
-	return state.mounted && state.open && (state.tab === 'messages') && (state.thread?.id === id);
+	return state.loaded && state.open && (state.tab === 'messages') && (state.thread?.id === id);
 }
 
 /** The start of a GET threads query for a search: q, when there is one. */

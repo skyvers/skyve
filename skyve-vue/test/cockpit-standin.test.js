@@ -52,13 +52,27 @@ describe('every call', () => {
         expectError(await post('counts', {}), 404, 'There is no such cockpit call.');
     });
 
-    it('carries the session token and Cache-control on every answer, errors included', async () => {
+    it('carries the session token and Cache-control on every answer but the strings, errors included', async () => {
         const answers = [await get('counts'), await get('nothing'), await call('PUT', 'counts'), await post('reminders', {}),
             await call('POST', 'notifications/read', {}, { token: 'wrong' })];
         for (const result of answers) {
             expect(result.headers.get('X-CSRF-TOKEN')).toBe('csrf-1');
             expect(result.headers.get('Cache-control')).toBe('private,no-cache,no-store');
         }
+    });
+
+    it('answers strings with no token, to be kept when v is the current hash and not otherwise', async () => {
+        const kept = await get('strings?v=dev');
+        expect(kept.status).toBe(200);
+        expect(kept.json.strings['cockpit.title']).toBe('Cockpit');
+        expect(kept.headers.get('Cache-Control')).toBe('private, max-age=31536000, immutable');
+        for (const path of ['strings', 'strings?v=old']) {
+            const current = await get(path);
+            expect(current.json).toEqual(kept.json);
+            expect(current.headers.get('Cache-Control')).toBe('private,no-cache,no-store');
+            expect(current.headers.has('X-CSRF-TOKEN')).toBe(false);
+        }
+        expect(kept.headers.has('X-CSRF-TOKEN')).toBe(false);
     });
 
     it('refuses a POST without the session token first, whatever else is wrong with it', async () => {
@@ -160,7 +174,7 @@ describe('notifications', () => {
         expect((await get('counts')).json.activity).toBe(0);
         await post('notifications/read', {});
         await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(2));
-        expect(changed).toHaveBeenCalledWith({ type: 'c', what: 'activity' });
+        expect(changed).toHaveBeenCalledWith({ type: 'c', what: 'activity', spread: 10 });
     });
 
     it('marks one read with 200 {}, again with the same answer, and an unknown one is 404', async () => {

@@ -4,11 +4,11 @@
  *
  * window.cockpitStandIn exposes its data and switches to the dev page and the browser checks. With ?ties in the page's
  * URL, the 19th to 22nd newest notifications share one created time (across the first page's end); with ?hold, GETs
- * are not answered until cockpitStandIn.release(); with ?notoken, no answer carries a CSRF token.
+ * but strings are not answered until cockpitStandIn.release(); with ?notoken, no answer carries a CSRF token.
  *
  * What it does, as the real server does (CockpitServlet and DefaultCockpit, merged), so the panel meets the same answers:
  * - Only GET and POST are answered; any other method is 405 {"error"} with an Allow: GET, POST header. An unknown call
- *   (GET or POST) is 404 {"error"}. Every answer, errors included, has Cache-control: private,no-cache,no-store and
+ *   (GET or POST) is 404 {"error"}. Every answer but strings, errors included, has Cache-control: private,no-cache,no-store and
  *   carries the session's CSRF token in an X-CSRF-TOKEN header.
  * - A POST whose X-CSRF-TOKEN header is missing or not the session's token is refused with 403 {"error"}, before
  *   anything else (an unknown call, a body that is not JSON), and the user stays signed in.
@@ -17,6 +17,8 @@
  * - Every failure is {"error": "a message for the user"} with a 4xx or 5xx status; the message is shown as it is, and
  *   the texts are the server's English ones (cockpit.server.* in i18n.properties). A refused call changes nothing and
  *   pushes nothing.
+ * - GET strings?v=<hash> answers 200 {strings}, the panel's texts (key to text). It alone carries no CSRF token (nor the
+ *   no-store headers when v is the current hash, "dev" here: it is then private,max-age=31536000,immutable).
  * - GET counts answers 200 {activity, messages, inbox}, all numbers, never an empty body.
  * - GET notifications?before=&beforeId=&limit= answers 200 {items, more}: newest first, then by id descending for equal
  *   created times (so one order from call to call), at most limit, more a boolean. before and beforeId are the created
@@ -65,7 +67,7 @@
  * - Paging is by (time, id) after before and beforeId, as for notifications, and times are whole
  *   seconds. The counts' messages is the sum of the user's counters of threads not muted; activity leaves out message
  *   and mention notifications, and "Mark all read" leaves them unread, so that they are counted once.
- * - A change pushes {type: "c", what: "messages", thread} (reading also pushes activity).
+ * - A change pushes {type: "c", what: "messages", thread, spread} (reading also pushes activity).
  *
  * Inbox (seeded by seedInbox below; the providers registered for the user's customer, in registration order):
  * - GET inbox answers 200 {groups}: one {provider, title, count, failed} for each provider, in order; a provider that
@@ -91,6 +93,8 @@
  *   open elsewhere and the payrolls nowhere (see ACCESS).
  * - There is no inbox POST: one is 404 "There is no such cockpit call.", after the CSRF check.
  */
+import { ENGLISH } from './strings.js';
+
 const MINUTE = 60000;
 /** The user signed in (the dev page mounts the panel as this user). */
 const ME = { id: 'u1', name: 'Mike Sands' };
@@ -130,6 +134,8 @@ const TEXT = {
  * server answers it.
  */
 const DIRECT_FALLBACK_NAME = 'Direct message';
+/** A push item's spread: the server's for a push to one user (it is 10 for each, at most 10,000). */
+const SPREAD = 10;
 /** The page size when GET notifications has no limit, and its cap. */
 const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 100;
@@ -172,7 +178,7 @@ const server = {
 	sendToken: !new URLSearchParams(window.location.search).has('notoken'),
 	/** Resolves held GETs (?hold). */
 	release: null,
-	/** When true, a change made through the panel pushes {type: "c", what: "activity"}, as CockpitServlet does. */
+	/** When true, a change made through the panel pushes {type: "c", what: "activity", spread}, as CockpitServlet does. */
 	pushOnChange: true,
 	/**
 	 * The inbox providers, in registration order: {name, title, items, fails} (items as GET inbox/items answers them;
@@ -418,7 +424,7 @@ function counts() {
  */
 function push() {
 	if (server.pushOnChange) {
-		setTimeout(() => window.SKYVE.cockpit.changed({ type: 'c', what: 'activity' }), 0);
+		setTimeout(() => window.SKYVE.cockpit.changed({ type: 'c', what: 'activity', spread: SPREAD }), 0);
 	}
 }
 
@@ -729,7 +735,7 @@ function textLinks(messageText) {
 /** Tells the panel that a thread changed, as the server's push would after its commit. */
 function pushThread(threadId) {
 	if (server.pushOnChange) {
-		setTimeout(() => window.SKYVE.cockpit.changed({ type: 'c', what: 'messages', thread: threadId }), 0);
+		setTimeout(() => window.SKYVE.cockpit.changed({ type: 'c', what: 'messages', thread: threadId, spread: SPREAD }), 0);
 	}
 }
 
@@ -1447,12 +1453,25 @@ const INBOX_ROUTES = [
 ];
 ROUTES.push(...INBOX_ROUTES);
 
+/** The hash of the panel's texts, as the dev page's stringsUrl has it. */
+const STRINGS_HASH = 'dev';
+
+/**
+ * GET /cockpit/strings?v=: the panel's texts, which a browser may keep when v is their hash, and never a CSRF token (a
+ * kept one would be an old one).
+ */
+function strings(params) {
+	const kept = (params.get('v') === STRINGS_HASH) ? 'private, max-age=31536000, immutable' : 'private,no-cache,no-store';
+	return new Response(JSON.stringify({ strings: ENGLISH }), { headers: { 'Content-Type': 'application/json', 'Cache-Control': kept } });
+}
+ROUTES.push(['GET', /^strings$/, (match, params) => strings(params)]);
+
 /**
  * Forgets the cached inbox count and pushes inbox, as EXT.getCockpit().inboxChanged(user) does.
  */
 function inboxChanged() {
 	server.inboxCount = null;
-	setTimeout(() => window.SKYVE.cockpit.changed({ type: 'c', what: 'inbox' }), 0);
+	setTimeout(() => window.SKYVE.cockpit.changed({ type: 'c', what: 'inbox', spread: SPREAD }), 0);
 }
 
 /** A user of the directory, by id. */
@@ -1525,7 +1544,7 @@ window.fetch = async (input, init = {}) => {
 	server.failNext = false;
 	// answer on a later task, as a server would
 	await new Promise((resolve) => setTimeout(resolve, 0));
-	if ((method === 'GET') && held) {
+	if ((method === 'GET') && (path !== 'strings')) {
 		await held;
 	}
 	if ((method === 'POST') && (csrf !== server.token)) {

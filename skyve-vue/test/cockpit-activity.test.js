@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// The cockpit's data and its rules, src/cockpit/activity.js: the counts and the Activity tab's lists, fetched one at a
-// time per queue with the "once more" rule; paging after the last shown, by its created time and id, and a refresh
+// The cockpit's data and its rules, src/cockpit/attempt.js, counts.js and activity.js: the counts and the Activity tab's
+// lists, fetched one at a time per queue with the "once more" rule; paging after the last shown, by its created time and id, and a refresh
 // that fetches as many as are shown; the
 // Errors rule (a user action's message stays until the user dismisses it or acts again, a background fetch's clears
 // on a later background success that began after it, or on opening); and the outcomes of "Remind me again". fetch is
@@ -11,6 +11,7 @@ import { answer, held } from './support/server.js';
 
 let state;
 let activity;
+let counts;
 let visibility;
 let requests;
 let routes;
@@ -56,6 +57,7 @@ beforeEach(async () => {
     ({ state } = await import('../src/cockpit/state.js'));
     state.strings = ENGLISH;
     activity = await import('../src/cockpit/activity.js');
+    counts = await import('../src/cockpit/counts.js');
     visibility = await import('../src/cockpit/visibility.js');
     requests = [];
     vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -69,24 +71,24 @@ afterEach(() => {
 /** Fetches the counts once, as mount does, so that the POSTs need not wait for a first answer. */
 async function signedIn() {
     routes['GET counts'] = answer(200, { activity: 0, messages: 0, inbox: 0 });
-    await activity.refreshCounts();
+    await counts.refreshCounts();
     requests = [];
 }
 
 describe('the counts', () => {
     it('are fetched into the state, a missing tab as 0', async () => {
         serve({ 'GET counts': answer(200, { activity: 2, messages: 1 }) });
-        await activity.refreshCounts();
+        await counts.refreshCounts();
         expect(state.counts).toEqual({ activity: 2, messages: 1, inbox: 0 });
     });
 
     it('are fetched one at a time: calls while one runs share one more fetch, which ends with the last answer', async () => {
         const first = held(answer(200, { activity: 1, messages: 0, inbox: 0 }));
         serve({ 'GET counts': [first, answer(200, { activity: 5, messages: 0, inbox: 0 })] });
-        const one = activity.refreshCounts();
+        const one = counts.refreshCounts();
         await vi.waitFor(() => expect(requests).toHaveLength(1));
-        const two = activity.refreshCounts();
-        const three = activity.refreshCounts();
+        const two = counts.refreshCounts();
+        const three = counts.refreshCounts();
         expect(three).toBe(two);
         expect(two).not.toBe(one);
         first.release();
@@ -97,7 +99,7 @@ describe('the counts', () => {
 
     it('show a general message, and log the detail, when the answer has no body', async () => {
         serve({ 'GET counts': answer(200) });
-        await activity.refreshCounts();
+        await counts.refreshCounts();
         expect(state.error).toBe('The server answered something the cockpit did not expect.');
         expect(console.error).toHaveBeenCalledWith('SKYVE.cockpit', new TypeError('GET cockpit/counts: no body'));
     });
@@ -248,10 +250,10 @@ describe('the Activity tab\'s lists', () => {
 describe('the Errors rule', () => {
     it('a background failure shows, and a later background success clears it', async () => {
         serve({ 'GET counts': [answer(500), answer(200, { activity: 0, messages: 0, inbox: 0 })] });
-        await activity.refreshCounts();
+        await counts.refreshCounts();
         expect(state.error).toBe('The server could not do that (status 500).');
         expect(state.errorByUser).toBe(false);
-        await activity.refreshCounts();
+        await counts.refreshCounts();
         expect(state.error).toBeNull();
     });
 
@@ -264,11 +266,11 @@ describe('the Errors rule', () => {
         });
         const refreshed = activity.refreshActivity();
         await vi.waitFor(() => expect(paths()).toContain('GET notifications?limit=20'));
-        await activity.refreshCounts();
+        await counts.refreshCounts();
         lists.release();
         await refreshed;
         expect(state.error).toBe('The server could not do that (status 500).');
-        await activity.refreshCounts();
+        await counts.refreshCounts();
         expect(state.error).toBeNull();
     });
 
@@ -280,8 +282,8 @@ describe('the Errors rule', () => {
         await activity.markAllRead();
         expect(state.error).toBe('The security token did not match.');
         expect(state.errorByUser).toBe(true);
-        await activity.refreshCounts();
-        await activity.refreshCounts();
+        await counts.refreshCounts();
+        await counts.refreshCounts();
         expect(state.error).toBe('The security token did not match.');
         visibility.openPanel(false);
         expect(state.error).toBe('The security token did not match.');
@@ -303,7 +305,7 @@ describe('the Errors rule', () => {
         routes[route] = answer(400, { error: `The ${label} failed.` });
         await act();
         expect(state.error).toBe(`The ${label} failed.`);
-        await activity.refreshCounts();
+        await counts.refreshCounts();
         await activity.refreshActivity();
         expect(paths().slice(-3)).toEqual(['GET counts', 'GET notifications?limit=20', 'GET reminders']);
         expect(state.error).toBe(`The ${label} failed.`);
@@ -323,7 +325,7 @@ describe('the Errors rule', () => {
 
     it('opening the panel clears a background fetch\'s message', async () => {
         serve({ 'GET counts': answer(500) });
-        await activity.refreshCounts();
+        await counts.refreshCounts();
         expect(state.error).not.toBeNull();
         visibility.openPanel(false);
         expect(state.error).toBeNull();

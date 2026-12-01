@@ -248,7 +248,7 @@ describe('a background refresh of the open thread', () => {
             'POST threads/t1/read': ok({}),
             'GET counts': ok({ activity: 0, messages: 0, inbox: 0 })
         });
-        Object.assign(state, { mounted: true, open: true, tab: 'messages', thread: { id: 't1' } });
+        Object.assign(state, { mounted: true, loaded: true, open: true, tab: 'messages', thread: { id: 't1' } });
         await messages.loadThread();
         requests = [];
     }
@@ -267,9 +267,13 @@ describe('a background refresh of the open thread', () => {
         expect(paths()).toEqual(['GET threads/t1', 'GET threads/t1/messages?limit=30']);
     });
 
-    it('does not mark it read when the thread is not on screen', async () => {
+    it.each([
+        ['the panel is closed', { open: false }],
+        ['another tab shows', { tab: 'activity' }],
+        ['the panel is being loaded again, with other strings', { loaded: false }]
+    ])('does not mark it read when the thread is not on screen, as %s', async (what, change) => {
         await opened();
-        state.open = false;
+        Object.assign(state, change);
         routes['GET threads/t1/messages?limit=30'] = ok(page([message('m3', 1), message('m2', 5), message('m1', 10)]));
         await messages.refreshThread();
         expect(ids()).toEqual(['m1', 'm2', 'm3']);

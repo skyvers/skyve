@@ -3,9 +3,9 @@
 // page made before it ran, in call order, whatever that order: a page's calls to open() or close() before mount()
 // win over the open state the last page stored. The first mount's fetch waits for the push stream to open (changed()
 // with no item), or 2 seconds. fetch is stubbed with a server that answers the counts and lists.
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ENGLISH } from '../src/cockpit/strings.js';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { answer } from './support/server.js';
+import { OPTIONS, STRINGS_URL, panelCode, stringsAnswer, warmPanel } from './support/mount.js';
 
 let requests;
 
@@ -31,7 +31,9 @@ async function runEntry() {
 
 const element = () => document.getElementById('mount');
 const button = () => document.getElementById('cockpit-button');
-const options = { strings: ENGLISH, user: { id: 'u1', name: 'U' }, renderer: 'pf' };
+const options = OPTIONS;
+
+beforeAll(warmPanel);
 
 beforeEach(() => {
     // the first mount's wait for the push stream ends only when a test says, and never in another test
@@ -43,6 +45,9 @@ beforeEach(() => {
     document.body.innerHTML = '<button id="cockpit-button" type="button">C</button><div id="mount"></div>';
     requests = [];
     vi.stubGlobal('fetch', vi.fn(async (url) => {
+        if (url === `/${STRINGS_URL}`) {
+            return stringsAnswer();
+        }
         requests.push(url);
         return answer(200, url.endsWith('/counts') ? { activity: 2, messages: 0, inbox: 1 } : { items: [], more: false }, 'token');
     }));
@@ -80,7 +85,8 @@ describe('the cockpit entry', () => {
         window.SKYVE = { cockpit: stub(['open'], ['mount', element(), options], ['attachButton', button()]) };
         const state = await runEntry();
         expect(state.open).toBe(true);
-        await vi.waitFor(() => expect(element().querySelector('#skyve-cockpit')).not.toBeNull());
+        await panelCode();
+        await vi.waitFor(() => expect(document.getElementById('skyve-cockpit-tab-activity')).not.toBeNull());
         expect(button().getAttribute('aria-pressed')).toBe('true');
         expect(document.body.classList.contains('skyve-cockpit-docked')).toBe(true);
     });
@@ -106,7 +112,8 @@ describe('the cockpit entry', () => {
         window.SKYVE = { cockpit: stub(['open'], ['mount', element(), options]) };
         const state = await runEntry();
         expect(state.open).toBe(true);
-        await vi.waitFor(() => expect(element().querySelector('#skyve-cockpit.skyve-cockpit-sheet')).not.toBeNull());
+        await panelCode();
+        await vi.waitFor(() => expect(element().querySelector('#skyve-cockpit.skyve-cockpit-sheet [role="tab"]')).not.toBeNull());
     });
 
     it('does not restore it on a narrow window, where the panel would be a sheet over the page', async () => {
@@ -147,8 +154,9 @@ describe('the first mount\'s fetch', () => {
     const fetched = () => requests.toSorted();
     const once = [COUNTS, ...ACTIVITY];
 
-    /** Lets every fetch asked for, and what its answer starts, run: setImmediate is not faked, the timeout is. */
+    /** Lets the panel load, and every fetch asked for and what its answer starts run: setImmediate is not faked. */
     async function settle() {
+        await panelCode();
         for (let i = 0; i < 5; i++) {
             await new Promise((resolve) => {
                 setImmediate(resolve);
@@ -216,6 +224,10 @@ describe('the first mount\'s fetch', () => {
         await settle();
         window.SKYVE.cockpit.changed();
         await settle();
+        // what is on screen at once, the counts after their delay
+        expect(fetched()).toEqual([...once, ...ACTIVITY].toSorted());
+        vi.advanceTimersByTime(2000);
+        await settle();
         expect(fetched()).toEqual([...once, ...once].toSorted());
     });
 
@@ -240,9 +252,11 @@ describe('the first mount\'s fetch', () => {
         expect(fetched()).toEqual(once);
     });
 
-    it('does not hold a push\'s fetch while it waits, and is still made when the stream opens', async () => {
+    it('does not hold a push\'s fetch while it waits (but for its delay), and is still made when the stream opens', async () => {
+        vi.spyOn(Math, 'random').mockReturnValue(0.5);
         await page(false);
         window.SKYVE.cockpit.changed({ type: 'c', what: 'activity' });
+        vi.advanceTimersByTime(1000);
         await settle();
         expect(requests).toEqual([COUNTS]);
         window.SKYVE.cockpit.changed();

@@ -81,7 +81,7 @@ describe('the counts\' inbox', () => {
 
     it('pushes inbox, with no content, from inboxChanged', async () => {
         standIn.inboxArrives();
-        await vi.waitFor(() => expect(changed).toHaveBeenCalledWith({ type: 'c', what: 'inbox' }));
+        await vi.waitFor(() => expect(changed).toHaveBeenCalledWith({ type: 'c', what: 'inbox', spread: 10 }));
         expect((await items('Purchase orders')).json.items[0].title).toMatch(/^Purchase order PO-/);
     });
 });
@@ -129,7 +129,7 @@ describe('GET inbox/items', () => {
 
     it('drops an item with a blank id or title from its page, which can then be short and still have more', async () => {
         standIn.blankItems();
-        await vi.waitFor(() => expect(changed).toHaveBeenCalledWith({ type: 'c', what: 'inbox' }));
+        await vi.waitFor(() => expect(changed).toHaveBeenCalledWith({ type: 'c', what: 'inbox', spread: 10 }));
         const first = (await items('Timesheets to approve')).json;
         expect(first.items).toHaveLength(18);
         expect(first.more).toBe(true);

@@ -1,5 +1,8 @@
 /**
- * The cockpit's entry module: the panel and window.SKYVE.cockpit.
+ * The cockpit's entry module: window.SKYVE.cockpit, and what a page with a closed panel needs (the button and badge, the
+ * shortcut, the counts, the pushes and the room the panel takes). The panel itself is loaded, with its strings, the
+ * first time it is opened, whatever opens it (see cockpit/load.js). Until it has loaded its place says so, or that it
+ * could not be loaded (see cockpit/shell.js); what is asked for while it loads is what it then shows.
  *
  * Pages load this as a module, so it runs after their inline scripts. Calls they make before then go to the stub that
  * skyve-web's common/util.js defines, which queues them as [methodName, argumentsArray] in SKYVE.cockpit.queue; this
@@ -7,20 +10,24 @@
  * Its styles go into cockpit.css (see the CSS rule and STYLED_ENTRIES in vite.config.js).
  *
  * SKYVE.cockpit:
- * - mount(element, {strings, user, renderer}): puts the panel in the element (see mountPanel in cockpit/panel.js). The
- *   first mount fetches the counts, and the Activity tab's lists when it is restored open, when the push stream opens
- *   (changed() with no item), or after STREAM_WAIT when it has not; at once when it has opened already.
+ * - mount(element, {strings, stringsUrl, user, renderer}): puts the panel in the element (see mountPanel in
+ *   cockpit/panel.js). strings holds the texts needed before the panel has loaded, and stringsUrl is where all of them
+ *   are. The first mount fetches the counts when the push stream opens (changed() with no item), or after STREAM_WAIT when
+ *   it has not; at once when it has opened already. A panel restored open has its Activity tab's lists fetched then too,
+ *   or as the panel arrives when it is still loading then.
  * - attachButton(element): makes a host button the cockpit's toggle and badge (see attachButton in cockpit/panel.js).
  * - context({module, document, bizId, bizKey, webId, persisted} | null): records the open view (the Messages tab's "This
  *   record" and @this use it). persisted is false for a record not saved yet, which has its bizId already and offers no
  *   discussion; a context without it counts as saved.
- * - changed(item): a push item {type: "c", what, thread} changed something, or with no item the push stream has just
- *   (re)opened. Fetches the counts, except for "inbox" while the Inbox tab is on screen. With no item or what
- *   "activity", also fetches the Activity tab's lists when they are on screen. With no item or what "messages", also
- *   fetches what the Messages tab shows when it is on screen: the open thread's newest messages when the item is about
- *   that thread (or there is no item), or the thread list when no thread is open. With no item or what "inbox", also
- *   fetches the Inbox tab's groups and items when they are on screen; for "inbox" their sum is then the inbox count,
- *   so the providers are asked once, not twice. With no item before mount(), it fetches nothing: the mount does.
+ * - changed(item): a push item {type: "c", what, thread, spread} changed something, or with no item the push stream has
+ *   just (re)opened. Fetches the counts, except for "inbox" while the Inbox tab is on screen: after a random time, up to
+ *   the item's spread in milliseconds (see refreshCountsSoon in cockpit/counts.js), or at once when the stream first
+ *   opens. With no item or what "activity", also fetches the Activity tab's lists when they are on screen. With no item
+ *   or what "messages", also fetches what the Messages tab shows when it is on screen: the open thread's newest messages
+ *   when the item is about that thread (or there is no item), or the thread list when no thread is open. With no item or
+ *   what "inbox", also fetches the Inbox tab's groups and items when they are on screen; for "inbox" their sum is then
+ *   the inbox count, so the providers are asked once, not twice. What is on screen is fetched at once. With no item
+ *   before mount(), it fetches nothing: the mount does.
  * - open(), close(): open or close the panel, remembered in localStorage. The open state the last page stored is
  *   restored on mount on a wide window only (a sheet over every page as it loads would hide it). Before mount() they
  *   set the state that the mounted panel shows, whatever order a replayed queue holds them in.
@@ -51,13 +58,13 @@
  *   is the host's ([aria-pressed="true"]).
  */
 import './cockpit/cockpit.css';
+import './cockpit/shell.js';
 import { state } from './cockpit/state.js';
 import { setContextRoot } from './cockpit/server.js';
 import { mountPanel, attachButton } from './cockpit/panel.js';
 import { openPanel, closePanel } from './cockpit/visibility.js';
-import { refreshCounts, refreshActivity } from './cockpit/activity.js';
-import { refreshMessages } from './cockpit/messages.js';
-import { refreshInbox } from './cockpit/inbox.js';
+import { refreshShown } from './cockpit/load.js';
+import { refreshCounts, refreshCountsSoon } from './cockpit/counts.js';
 
 // This module is served at <context root>/skyve/vue/cockpit.js, so the context root is its path up to skyve/vue/.
 // (Not new URL('../../', import.meta.url): Vite would take that for an asset to bundle.) The dev page serves it
@@ -67,24 +74,10 @@ const skyveVue = entryPath.lastIndexOf('/skyve/vue/');
 setContextRoot((skyveVue < 0) ? '/' : entryPath.substring(0, skyveVue + 1));
 
 /**
- * Whether the Activity tab is on screen, so that a change to it is shown at once.
- */
-function activityShown() {
-	return state.mounted && state.open && (state.tab === 'activity');
-}
-
-/**
- * Whether the Messages tab is on screen, so that a change to it is shown at once.
- */
-function messagesShown() {
-	return state.mounted && state.open && (state.tab === 'messages');
-}
-
-/**
- * Whether the Inbox tab is on screen, so that a change to it is shown at once.
+ * Whether the Inbox tab is on screen: its refresh then sets the inbox count.
  */
 function inboxShown() {
-	return state.mounted && state.open && (state.tab === 'inbox');
+	return state.loaded && state.open && (state.tab === 'inbox');
 }
 
 /** The thread that the page's address names (t=<thread id>), until the panel has been mounted and opened on it. */
@@ -112,10 +105,20 @@ function openLinkedThread() {
  */
 const STREAM_WAIT = 2000;
 
-/** Whether the push stream has opened, or the first mount has stopped waiting for it. */
+/** Whether the push stream has opened. */
 let streamOpened = false;
 /** The timer of the first mount's wait for the push stream. */
 let streamWait = null;
+
+/**
+ * Fetches the counts, and what the panel shows, at once: the page's first fetch, made when the push stream first opens
+ * (or, when it had not opened in time, after STREAM_WAIT, and then again as it opens).
+ */
+function fetchFirst() {
+	state.firstFetchDue = false;
+	refreshCounts();
+	refreshShown();
+}
 
 /** window.SKYVE.cockpit (see the header) */
 const cockpit = {
@@ -127,10 +130,11 @@ const cockpit = {
 		}
 		if (first && state.mounted) {
 			if (streamOpened) {
-				cockpit.changed();
+				fetchFirst();
 			}
 			else {
-				streamWait = setTimeout(() => cockpit.changed(), STREAM_WAIT);
+				state.firstFetchDue = true;
+				streamWait = setTimeout(fetchFirst, STREAM_WAIT);
 			}
 		}
 	},
@@ -139,27 +143,23 @@ const cockpit = {
 		state.context = context ?? null;
 	},
 	changed(item) {
+		const reopened = streamOpened;
 		if (!item) {
 			streamOpened = true;
 			clearTimeout(streamWait);
 			if (!state.mounted) {
 				return;
 			}
+			if (!reopened) {
+				fetchFirst();
+				return;
+			}
 		}
-		const inboxItem = item?.what === 'inbox';
-		// the Inbox tab's refresh sets the inbox count, and the other counts are unchanged by an inbox item
-		const counted = (!inboxItem || !inboxShown()) ? refreshCounts() : Promise.resolve();
-		if ((!item || (item.what === 'activity')) && activityShown()) {
-			refreshActivity();
+		// an inbox item changes no other count, and the Inbox tab's refresh sets that one
+		if ((item?.what !== 'inbox') || !inboxShown()) {
+			refreshCountsSoon(item?.spread);
 		}
-		if ((!item || (item.what === 'messages')) && messagesShown()) {
-			refreshMessages(item?.thread);
-		}
-		if ((!item || inboxItem) && inboxShown()) {
-			// after the counts when they are fetched too (the stream opened), so that the badge's inbox count is the
-			// groups' sum, as the tab's headings are
-			counted.then(() => refreshInbox());
-		}
+		refreshShown(item);
 	},
 	open() {
 		openPanel(false);

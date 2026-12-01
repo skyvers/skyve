@@ -1,11 +1,8 @@
-import { createApp, watchEffect } from 'vue';
-import Cockpit from './Cockpit.vue';
+import { watchEffect } from 'vue';
 import { state, t, restoreOpen } from './state.js';
-import { refreshCounts } from './activity.js';
+import { refreshCounts } from './counts.js';
+import { placePanel } from './load.js';
 import { buttons, togglePanel } from './visibility.js';
-
-/** The mounted Vue app, or null before mount(). */
-let app = null;
 
 /**
  * Whether a key press is the cockpit's shortcut, Control and full stop (Control on macOS too, not Command).
@@ -27,24 +24,25 @@ function onShortcut(event) {
 }
 
 /**
- * Mounts the panel into the element the host placed for it. On the first mount it also restores the open state from
- * the last page (see restoreOpen) and starts listening for the shortcut and for the window's width. A second mount
- * unmounts the panel and mounts it again, into the element given, with the new strings, and fetches the counts (the
- * entry's mount makes the first mount's fetch).
+ * Mounts the panel into the element the host placed for it: the panel itself is loaded the first time it is open (see
+ * load.js). On the first mount it also restores the open state from the last page (see restoreOpen) and starts
+ * listening for the shortcut and for the window's width. A second mount moves the panel to the element given, or mounts
+ * it again there if it has loaded, with the strings given (loading them, when the panel is open, if their URL has
+ * changed), and fetches the counts (the entry's mount makes the first mount's fetch).
  * @param {HTMLElement} element where the panel goes.
- * @param {{strings: Object<string, string>, user: {id: string, name: string}, renderer: string}} options
- *        strings is the i18n key to text map (keys in strings.js). user is the user signed in (the Messages tab keys
- *        drafts by its id). renderer ("sc" or "pf") is accepted for the contract but not used until C4.
+ * @param {{strings: Object<string, string>, stringsUrl: string, user: {id: string, name: string}, renderer: string}} options
+ *        strings holds the i18n texts (key to text, keys in strings.js) that are needed before the panel has loaded or
+ *        without it, and stringsUrl is where all of them are, relative to the context root. user is the user signed in
+ *        (the Messages tab keys drafts by its id). renderer ("sc" or "pf") is accepted for the contract but not used
+ *        until C4.
  */
-export function mountPanel(element, { strings = {}, user = null } = {}) {
+export function mountPanel(element, { strings = {}, stringsUrl, user = null } = {}) {
 	if (!element) {
 		console.error('SKYVE.cockpit.mount: no element to mount into');
 		return;
 	}
-	state.strings = strings;
 	state.user = user;
-	if (app) {
-		app.unmount();
+	if (state.mounted) {
 		refreshCounts();
 	}
 	else {
@@ -55,9 +53,8 @@ export function mountPanel(element, { strings = {}, user = null } = {}) {
 		state.windowWidth = window.innerWidth;
 		restoreOpen();
 	}
-	app = createApp(Cockpit);
-	app.mount(element);
 	state.mounted = true;
+	placePanel(element, strings, stringsUrl);
 }
 
 /**

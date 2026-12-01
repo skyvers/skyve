@@ -22,8 +22,8 @@ const editing = ref(null);
 let editorOpener = null;
 
 onMounted(() => {
-	// shown by the panel's first mount, it is fetched with the counts (see mount in cockpit.js)
-	if (state.mounted) {
+	// shown as the panel is restored open, it is fetched with the page's first fetch (see mount in cockpit.js)
+	if (!state.firstFetchDue) {
 		refreshActivity();
 	}
 });

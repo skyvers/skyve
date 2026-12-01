@@ -12,7 +12,8 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { state, t } from './state.js';
 import { messages, loadThread, loadOlder, editMessage, deleteMessage, changeSettings, join, leave, loadMembers, changeMembers, handOver } from './messages.js';
 import { openRecord, browserClick } from './activity.js';
-import { PANEL_ID, useMenu } from './visibility.js';
+import { PANEL_ID } from './visibility.js';
+import { useMenu } from './menu.js';
 import { recordUrl } from './server.js';
 import { accessNote, isNowhere } from './access.js';
 import { dateTime, day, time } from './format.js';

@@ -5,9 +5,10 @@
 // own group (no banner), the panel's error rule for the groups fetch itself, links followed only through the two
 // events or a checked href, and changed() asking for the counts only when the Inbox tab is not what shows them.
 // fetch is stubbed with a small server of providers, as CockpitServlet answers GET inbox and GET inbox/items.
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ENGLISH } from '../src/cockpit/strings.js';
 import { answer, held } from './support/server.js';
+import { OPTIONS, panelCode, stringsAnswer, warmPanel } from './support/mount.js';
 
 let state;
 let inbox;
@@ -19,6 +20,8 @@ let providers;
  * answer or an Error.
  */
 let overrides;
+/** The inbox count that the server's counts answer. */
+let inboxCount;
 
 /** An item as the server sends it, linking to a timesheet record. */
 function item(id, extra = {}) {
@@ -48,10 +51,12 @@ function serverAnswer(path, query) {
         return answer(200, { items: asked.slice(0, limit), more: (asked.length > limit) && (offset + limit <= 1000), failed: false });
     }
     if (path === 'counts') {
-        return answer(200, { activity: 0, messages: 0, inbox: 99 });
+        return answer(200, { activity: 0, messages: 0, inbox: inboxCount });
     }
     return answer(404, { error: 'There is no such cockpit call.' });
 }
+
+beforeAll(warmPanel);
 
 beforeEach(async () => {
     vi.resetModules();
@@ -62,10 +67,14 @@ beforeEach(async () => {
     inbox = await import('../src/cockpit/inbox.js');
     requests = [];
     overrides = {};
+    inboxCount = 99;
     providers = new Map([['Timesheets', { items: many('t', 25) }], ['Orders', { items: many('o', 3) }], ['Empty', { items: [] }]]);
     vi.stubGlobal('fetch', vi.fn(async (url) => {
         const { pathname, searchParams, search } = new URL(url, 'http://localhost');
         const path = pathname.substring('/cockpit/'.length);
+        if (path === 'strings') {
+            return stringsAnswer();
+        }
         requests.push(`${path}${search}`);
         const given = overrides[`${path}${search}`];
         const next = Array.isArray(given) ? given.shift() : given;
@@ -544,63 +553,151 @@ describe('links', () => {
 });
 
 describe('changed() in the entry', () => {
-    /**
-     * Runs the entry, with the panel taken as mounted and open on a tab (or closed). Nothing is mounted, so nothing
-     * has been fetched yet.
-     */
-    async function entry(tab, open = true) {
+    beforeEach(() => {
+        // the counts' delay passes only when a test says
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        vi.spyOn(Math, 'random').mockReturnValue(0.5);
+        localStorage.clear();
+        document.body.innerHTML = '<div id="mount"></div>';
+    });
+
+    afterEach(() => {
+        document.getElementById('mount').__vue_app__?.unmount();
+        vi.useRealTimers();
+    });
+
+    /** Lets the panel load, and every fetch asked for and what its answer starts run: setImmediate is not faked. */
+    async function settle() {
+        await panelCode();
+        for (let i = 0; i < 10; i++) {
+            await new Promise((resolve) => {
+                setImmediate(resolve);
+            });
+        }
+    }
+
+    /** Passes the counts' delay, and lets the fetch run. */
+    async function passDelay() {
+        vi.advanceTimersByTime(2000);
+        await settle();
+    }
+
+    /** Runs the entry and opens the panel on a tab (or leaves it closed), its first fetches made unless the stream has not opened. */
+    async function entry(tab, { open = true, streamOpen = true } = {}) {
         await import('../src/cockpit.js');
-        state.mounted = true;
-        state.open = open;
         state.tab = tab;
-        expect(requests).toEqual([]);
+        window.SKYVE.cockpit.mount(document.getElementById('mount'), OPTIONS);
+        if (streamOpen) {
+            window.SKYVE.cockpit.changed();
+        }
+        if (open) {
+            window.SKYVE.cockpit.open();
+        }
+        await settle();
+        expect(state.loaded).toBe(open);
+        requests = [];
     }
 
     it('fetches the inbox and not the counts for an inbox push while the Inbox tab shows: the providers are asked once', async () => {
         await entry('inbox');
+        state.counts.inbox = 0;
         window.SKYVE.cockpit.changed({ type: 'c', what: 'inbox' });
-        await vi.waitFor(() => expect(requests).toContain('inbox'));
-        await vi.waitFor(() => expect(state.counts.inbox).toBe(28));
+        await settle();
+        expect(requests.filter((r) => r === 'inbox')).toEqual(['inbox']);
+        expect(state.counts.inbox).toBe(28);
+        await passDelay();
         expect(requests).not.toContain('counts');
     });
 
     it.each([
         ['another tab', 'activity', true],
         ['the closed panel', 'inbox', false]
-    ])('fetches only the counts for an inbox push while %s shows', async (what, tab, open) => {
-        await entry(tab, open);
+    ])('fetches only the counts, after their delay, for an inbox push while %s shows', async (what, tab, open) => {
+        await entry(tab, { open });
         window.SKYVE.cockpit.changed({ type: 'c', what: 'inbox' });
-        await vi.waitFor(() => expect(requests).toContain('counts'));
-        expect(requests.filter((r) => !r.startsWith('notifications') && (r !== 'reminders'))).toEqual(['counts']);
-    });
-
-    it('fetches the counts and the inbox when the stream opens with the Inbox tab shown', async () => {
-        await entry('inbox');
-        window.SKYVE.cockpit.changed();
-        await vi.waitFor(() => expect(requests).toEqual(expect.arrayContaining(['counts', 'inbox'])));
-    });
-
-    it('fetches the inbox after the counts when the stream opens with the Inbox tab shown, so the badge takes the groups\' sum', async () => {
-        const counts = held(answer(200, { activity: 0, messages: 0, inbox: 99 }));
-        overrides.counts = counts;
-        await entry('inbox');
-        window.SKYVE.cockpit.changed();
-        await vi.waitFor(() => expect(requests).toContain('counts'));
-        // a macrotask, in which a groups fetch already asked for would have been sent
-        await new Promise((resolve) => {
-            setTimeout(resolve);
-        });
+        await settle();
+        expect(requests).toEqual([]);
+        await passDelay();
         expect(requests).toEqual(['counts']);
+    });
+
+    it('fetches the counts and the inbox at once when the stream first opens with the Inbox tab shown, and the sum stands', async () => {
+        await entry('inbox', { streamOpen: false });
+        const counts = held(answer(200, { activity: 4, messages: 0, inbox: 99 }));
+        overrides.counts = counts;
+        window.SKYVE.cockpit.changed();
+        await settle();
+        expect(requests).toEqual(expect.arrayContaining(['counts', 'inbox']));
         counts.release();
-        await vi.waitFor(() => expect(requests).toContain('inbox'));
-        await vi.waitFor(() => expect(inbox.inbox.loaded).toBe(true));
+        await settle();
+        expect(state.counts).toEqual({ activity: 4, messages: 0, inbox: 28 });
+    });
+
+    it('fetches the inbox at once and the counts after their delay when the stream reopens with the Inbox tab shown, whose count is newer', async () => {
+        await entry('inbox');
+        window.SKYVE.cockpit.changed();
+        await settle();
+        expect(requests).toContain('inbox');
+        expect(requests).not.toContain('counts');
         expect(state.counts.inbox).toBe(28);
+        // more arrive before the counts are sent
+        overrides.counts = answer(200, { activity: 4, messages: 0, inbox: 31 });
+        await passDelay();
+        expect(requests.filter((r) => r === 'counts')).toEqual(['counts']);
+        expect(state.counts).toEqual({ activity: 4, messages: 0, inbox: 31 });
+    });
+
+    it.each([
+        ['an inbox push', { type: 'c', what: 'inbox', spread: 10 }],
+        ['the stream reopening, which may have missed one', undefined]
+    ])('takes the server\'s count after %s while the Inbox tab is not shown, in a wait that began before its sum', async (what, item) => {
+        await entry('activity');
+        window.SKYVE.cockpit.changed({ type: 'c', what: 'messages', thread: 'big', spread: 10000 });
+        document.getElementById('skyve-cockpit-tab-inbox').click();
+        await settle();
+        expect(state.counts.inbox).toBe(28);
+        window.SKYVE.cockpit.close();
+        inboxCount = 40;
+        window.SKYVE.cockpit.changed(item);
+        vi.advanceTimersByTime(10000);
+        await settle();
+        expect(requests.filter((r) => r === 'counts')).toEqual(['counts']);
+        expect(state.counts.inbox).toBe(40);
+        vi.advanceTimersByTime(60000);
+        await settle();
+        expect(state.counts.inbox).toBe(40);
+    });
+
+    it('takes the server\'s count after an inbox push, over a sum fetched before it and answered while the counts wait', async () => {
+        await entry('activity');
+        const groups = held(answer(200, { groups: [{ provider: 'Timesheets', title: 'T', count: 25, failed: false }] }));
+        overrides.inbox = groups;
+        document.getElementById('skyve-cockpit-tab-inbox').click();
+        await settle();
+        expect(requests).toContain('inbox');
+        window.SKYVE.cockpit.close();
+        inboxCount = 40;
+        window.SKYVE.cockpit.changed({ type: 'c', what: 'inbox', spread: 2000 });
+        groups.release();
+        await settle();
+        expect(state.counts.inbox).toBe(25);
+        await passDelay();
+        expect(state.counts.inbox).toBe(40);
+    });
+
+    it('leaves the counts\' inbox when the stream reopens and the groups cannot be fetched', async () => {
+        await entry('inbox');
+        overrides.inbox = answer(500, { error: 'No groups.' });
+        window.SKYVE.cockpit.changed();
+        await settle();
+        await passDelay();
+        expect(state.counts.inbox).toBe(99);
     });
 
     it('does not fetch the inbox for another push while the Inbox tab shows', async () => {
         await entry('inbox');
         window.SKYVE.cockpit.changed({ type: 'c', what: 'activity' });
-        await vi.waitFor(() => expect(requests).toContain('counts'));
+        await passDelay();
         expect(requests).toEqual(['counts']);
     });
 });
