@@ -1,6 +1,7 @@
 package org.skyve.impl.web.faces.sse;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.glassfish.jersey.server.ResourceConfig;
 import org.glassfish.jersey.servlet.ServletContainer;
@@ -92,5 +93,19 @@ class SseClientHandlerNoUserTest extends JerseyTest {
 
 		assertEquals(0, PushMessage.RECEIVERS.size(),
 				"Unauthenticated request must not register a push receiver");
+	}
+
+	/**
+	 * Verifies that a client with no user is refused when it asks whether to open the stream, with no session
+	 * created and no receiver registered.
+	 */
+	@Test
+	void testAClientWithNoUserIsToldNotToOpenTheStream() {
+		try (Response response = target("stream").request().header("Accept", "text/event-stream").options()) {
+			assertEquals(403, response.getStatus());
+			assertTrue(response.getCookies().isEmpty(), "no session cookie");
+		}
+
+		assertEquals(0, PushMessage.RECEIVERS.size());
 	}
 }

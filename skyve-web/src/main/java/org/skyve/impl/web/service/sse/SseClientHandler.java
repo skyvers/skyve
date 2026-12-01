@@ -3,9 +3,12 @@ package org.skyve.impl.web.service.sse;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 import java.util.concurrent.BlockingDeque;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.LinkedBlockingDeque;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -30,10 +33,12 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.HeaderParam;
+import jakarta.ws.rs.OPTIONS;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.core.Context;
 import jakarta.ws.rs.core.MediaType;
+import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.sse.OutboundSseEvent;
 import jakarta.ws.rs.sse.Sse;
 import jakarta.ws.rs.sse.SseEventSink;
@@ -80,7 +85,8 @@ import jakarta.ws.rs.sse.SseEventSink;
  *
  * <p>A stream never establishes the session's user from the request's principal, as a page's request does: the
  * reconnections of an idle page would keep its user signed in for ever. So after a session expires, a page whose user
- * is still signed in by Remember me or container SSO gets no pushes until it is reloaded.
+ * is still signed in by Remember me or container SSO gets no pushes until the user comes back to it after another
+ * request of theirs has signed them in, or it is reloaded.
  *
  * <p><strong>Backpressure:</strong> inbound messages are placed onto a bounded
  * {@link LinkedBlockingDeque} (capacity {@link UtilImpl#PUSH_MESSAGE_QUEUE_SIZE}).
@@ -92,10 +98,20 @@ import jakarta.ws.rs.sse.SseEventSink;
  *       handlers for that user are evicted before this one is registered. An evicted stream
  *       ends, so its {@code EventSource} reconnects after the reconnection delay and becomes
  *       the newest stream, evicting the next oldest in turn: with one more tab than the cap,
- *       the tabs take turns, one reconnecting at a time, one reconnection delay apart.</li>
+ *       the tabs take turns, one reconnecting at a time, its own reconnection delay after it
+ *       was evicted.</li>
  *   <li>Global: if {@link UtilImpl#PUSH_MAX_RECEIVERS_TOTAL} &gt; 0, the request is
  *       rejected when the limit is already reached.</li>
  * </ul>
+ *
+ * <p><strong>Reconnection:</strong> each stream picks its reconnection delay once, at random, and keeps it
+ * ({@link #reconnectDelayMillis}), so that the streams that end together (a restart, or a proxy that
+ * drops them all) do not all reconnect together.
+ *
+ * <p><a id="allowed"><strong>Asking for the stream:</strong></a> a browser ends a stream for good when its request is
+ * answered with an error, as by a proxy while the server is down, and cannot say what the answer was. The client
+ * ({@code SKYVE.connectPush} in {@code common/util.js}) then asks with {@code OPTIONS /stream}
+ * ({@link #streamAllowed}) whether to open the stream again.
  *
  * <p><strong>Thread safety:</strong> {@link #sendMessage(PushMessage)} may be called
  * from any thread. {@link #close()} is idempotent and safe to call concurrently.
@@ -112,9 +128,24 @@ public class SseClientHandler implements PushMessageReceiver {
 	private static final PushMessage WAKE = new PushMessage();
 
 	/**
-	 * The data of the event that ends a stream closed by another thread: a push with no items.
+	 * The data of the events that open a stream and end one closed by another thread: a push with no items.
 	 */
 	private static final String NO_ITEMS = "[]";
+
+	/**
+	 * The type of a cockpit item (see {@link PushMessage#cockpit(String)}), as its "type" key holds it.
+	 */
+	private static final String COCKPIT_ITEM_TYPE = "c";
+
+	/**
+	 * The milliseconds that each user a push names adds to the window its clients spread their counts fetches over.
+	 */
+	private static final int SPREAD_MILLIS_PER_USER = 10;
+
+	/**
+	 * The most users counted in {@link #spreadMillis}, so that the window is at most 10 seconds.
+	 */
+	private static final int SPREAD_MAX_USERS = 1000;
 
 	private final BlockingDeque<PushMessage> messageQueue = new LinkedBlockingDeque<>(UtilImpl.PUSH_MESSAGE_QUEUE_SIZE);
 
@@ -123,6 +154,12 @@ public class SseClientHandler implements PushMessageReceiver {
 	 * client reconnection via the SSE {@code Last-Event-ID} header.
 	 */
 	private final AtomicLong eventIdSequence = new AtomicLong(0);
+
+	/**
+	 * The stream's reconnection delay, sent with every event that has data: from 0.5 to 1.5 times the keep-alive
+	 * interval ({@link UtilImpl#PUSH_KEEP_ALIVE_TIME_IN_SECONDS}), picked at random and kept for the stream's life.
+	 */
+	private final long reconnectDelayMillis = randomReconnectDelayMillis();
 
 	/**
 	 * Epoch millis of the last successful send (message or keep-alive).
@@ -248,6 +285,34 @@ public class SseClientHandler implements PushMessageReceiver {
 			LOGGER.debug("Closing stream to {}", userName);
 		}
 
+	}
+
+	/**
+	 * Tells a client whose stream has ended for good whether it may open it again
+	 * (see <a href="#allowed">asking for the stream</a>).
+	 *
+	 * <p>The client relies on the following.
+	 * <ul>
+	 *   <li>200 means that the request's user may open the stream, though {@link #streamEvents} may still refuse it
+	 *       (the global connection cap). 403 means that there is no such user, so that the client stops asking.</li>
+	 *   <li>This method opens no stream, registers no receiver and creates no session (what is in front of it may, as
+	 *       Remember me does for any request). An existing session is touched, as by any request, and one that is no
+	 *       longer valid for its user is invalidated ({@link WebUtil#getValidatedSessionUser}).</li>
+	 *   <li>The answer does not depend on the {@code Accept} header.</li>
+	 *   <li>The security configuration lets {@code OPTIONS} on {@code /sse/**} through for a signed-in user, and answers
+	 *       anyone else with a redirect, 401 or 403. An application whose configuration refuses it has no reopening.</li>
+	 *   <li>Skyve itself never answers it with 404, 502, 503 or 504, which the client takes for a server that is down.</li>
+	 * </ul>
+	 *
+	 * @param request the current HTTP servlet request (used to read the session)
+	 * @return an empty response: 200 when the request has a validated session user, otherwise 403
+	 */
+	@OPTIONS
+	@Path("/stream")
+	@SuppressWarnings({"static-method", "resource"}) // JAX-RS calls an instance method, and closes its response
+	public @Nonnull Response streamAllowed(@Context @Nonnull HttpServletRequest request) {
+		Response.Status status = (WebUtil.getValidatedSessionUser(request) == null) ? Response.Status.FORBIDDEN : Response.Status.OK;
+		return Response.status(status).build();
 	}
 
 	/**
@@ -390,8 +455,8 @@ public class SseClientHandler implements PushMessageReceiver {
 	/**
 	 * Blocks and streams events until the connection is terminated.
 	 *
-	 * <p>On entry a keep-alive comment is sent immediately to flush the HTTP response
-	 * headers to the client. The loop then waits up to
+	 * <p>On entry the opening event ({@link #createOpening()}) is sent immediately, which gives the
+	 * client its reconnection delay and flushes the HTTP response headers. The loop then waits up to
 	 * {@link UtilImpl#PUSH_KEEP_ALIVE_TIME_IN_SECONDS} seconds for a message to appear
 	 * on {@link #messageQueue}. If the wait times out a keep-alive comment is sent
 	 * instead so the connection is not silently dropped by intermediate proxies.
@@ -413,8 +478,8 @@ public class SseClientHandler implements PushMessageReceiver {
 	 */
 	@SuppressWarnings("resource") // The sink is closed by try-with-resources in streamEvents once this method returns
 	private void sendMessageLoop(@Nonnull SseEventSink sink) throws InterruptedException {
-		// Immediately send a keep-alive to flush the headers to the client
-		if (!sendEvent(sink, createKeepAlive())) {
+		// Immediately send the reconnection delay, which flushes the headers to the client
+		if (!sendEvent(sink, createOpening())) {
 			return;
 		}
 
@@ -523,37 +588,59 @@ public class SseClientHandler implements PushMessageReceiver {
 	}
 
 	/**
+	 * Builds the first event of a stream, which gives the client the stream's reconnection delay before any push does.
+	 *
+	 * @return an {@link OutboundSseEvent} with a comment, the reconnection delay and an empty push
+	 */
+	private @Nonnull OutboundSseEvent createOpening() {
+		return createReconnectDelay("opened");
+	}
+
+	/**
 	 * Builds the last event of a stream closed by another thread (an eviction or the reaper), or whose session has ended.
 	 *
-	 * <p>It carries the data events' reconnection delay, so the client waits that long before it
-	 * reconnects even if it has had no data event (a browser's default is a few seconds). Its data is
-	 * an empty push, which every push handler loops over to no effect: the JAX-RS writers write a
-	 * reconnection delay only on an event with data, and an empty data line would reach the handlers
-	 * as an empty string, which is not JSON. It has no event ID, so the client's {@code Last-Event-ID}
-	 * stays that of the last real push.
-	 *
-	 * @return an {@link OutboundSseEvent} with a comment, a reconnection delay and an empty push
+	 * @return an {@link OutboundSseEvent} with a comment, the reconnection delay and an empty push
 	 */
 	private @Nonnull OutboundSseEvent createClosing() {
+		return createReconnectDelay("closed");
+	}
+
+	/**
+	 * Builds an event that carries the stream's reconnection delay and nothing else to act on, so the client waits that
+	 * long before it reconnects even if it has had no push (a browser's default is a few seconds).
+	 *
+	 * <p>Its data is an empty push, which every push handler loops over to no effect: the JAX-RS writers write a
+	 * reconnection delay only on an event with data, and an empty data line would reach the handlers as an empty
+	 * string, which is not JSON. It has no event ID, so the client's {@code Last-Event-ID} stays that of the last
+	 * real push.
+	 *
+	 * @param comment the event's comment, for whoever reads the stream
+	 * @return an {@link OutboundSseEvent} with the comment, the reconnection delay and an empty push
+	 */
+	private @Nonnull OutboundSseEvent createReconnectDelay(@Nonnull String comment) {
 		return sse.newEventBuilder()
-				.comment("closed")
-				.reconnectDelay(reconnectDelayMillis())
+				.comment(comment)
+				.reconnectDelay(reconnectDelayMillis)
 				.data(NO_ITEMS)
 				.mediaType(MediaType.APPLICATION_JSON_TYPE)
 				.build();
 	}
 
 	/**
-	 * @return the reconnection delay sent with data events and the last event: the keep-alive interval
+	 * Picks a stream's reconnection delay.
+	 *
+	 * @return a random number of milliseconds, from 0.5 to 1.5 times the keep-alive interval
 	 */
-	private static long reconnectDelayMillis() {
-		return UtilImpl.PUSH_KEEP_ALIVE_TIME_IN_SECONDS * 1000L;
+	private static long randomReconnectDelayMillis() {
+		long keepAliveMillis = UtilImpl.PUSH_KEEP_ALIVE_TIME_IN_SECONDS * 1000L;
+		return ThreadLocalRandom.current().nextLong(keepAliveMillis / 2, (keepAliveMillis * 3 / 2) + 1);
 	}
 
 	/**
 	 * Builds a data {@link OutboundSseEvent} from a {@link PushMessage}.
 	 *
-	 * <p>The message's items are serialised to a JSON array and sent as the event data.
+	 * <p>The message's items are serialised to a JSON array and sent as the event data,
+	 * a cockpit item with its {@code spread} (see {@link #itemsToSend}).
 	 * Each event is assigned a monotonically increasing ID from {@link #eventIdSequence}
 	 * so that reconnecting clients can supply it in the {@code Last-Event-ID} header and
 	 * resume from the correct position in the stream.
@@ -562,15 +649,58 @@ public class SseClientHandler implements PushMessageReceiver {
 	 * @return an {@link OutboundSseEvent} carrying the serialised JSON payload
 	 */
 	private @Nonnull OutboundSseEvent createEvent(@Nonnull PushMessage msg) {
-		String msgString = JSON.marshall(msg.getItems());
+		String msgString = JSON.marshall(itemsToSend(msg));
 		long eventId = eventIdSequence.incrementAndGet();
 
 		return sse.newEventBuilder()
 				.id(String.valueOf(eventId))
-				.reconnectDelay(reconnectDelayMillis())
+				.reconnectDelay(reconnectDelayMillis)
 				.data(msgString)
 				.mediaType(MediaType.APPLICATION_JSON_TYPE)
 				.build();
+	}
+
+	/**
+	 * Returns a push's items as they are sent: each cockpit item with {@code spread}, the whole milliseconds the client
+	 * may take, at random, before it fetches its counts, so that a push to many users is not answered by all of them
+	 * at once. The spread says roughly how many users the push names; with none named there is no spread, and the
+	 * client uses its own.
+	 *
+	 * <p>Threading: the message and its items are shared by every receiver, and may be written to several streams at
+	 * once, so they are not changed: a cockpit item is copied. Other items are returned as they are.
+	 *
+	 * @param msg the push message
+	 * @return the message's own list when it names no users or has no cockpit item, otherwise a new list
+	 */
+	private static @Nonnull List<Map<String, Object>> itemsToSend(@Nonnull PushMessage msg) {
+		int users = msg.getUserIds().size();
+		if ((users == 0) || (! msg.hasCockpitItem())) {
+			return msg.getItems();
+		}
+
+		Integer spread = Integer.valueOf(spreadMillis(users));
+		List<Map<String, Object>> result = new ArrayList<>(msg.getItems().size());
+		for (Map<String, Object> item : msg.getItems()) {
+			if (COCKPIT_ITEM_TYPE.equals(item.get("type"))) {
+				Map<String, Object> spreadItem = new TreeMap<>(item);
+				spreadItem.put("spread", spread);
+				result.add(spreadItem);
+			}
+			else {
+				result.add(item);
+			}
+		}
+		return result;
+	}
+
+	/**
+	 * Returns the window, in milliseconds, that the clients of a push spread their counts fetches over.
+	 *
+	 * @param users the number of users the push names
+	 * @return {@value #SPREAD_MILLIS_PER_USER} for each user, for at most {@value #SPREAD_MAX_USERS} users
+	 */
+	private static int spreadMillis(int users) {
+		return Math.min(users, SPREAD_MAX_USERS) * SPREAD_MILLIS_PER_USER;
 	}
 
 	/**

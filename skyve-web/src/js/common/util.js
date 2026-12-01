@@ -52,6 +52,173 @@ if (!window.SKYVE) {
 	});
 })();
 
+/**
+ * Opens the page's push stream (SseClientHandler's, at sse/stream), keeps it open, closes it as the page is left, and
+ * opens it again, as at first, when the browser restores the page from its back-forward cache. Called once per page, by
+ * the sse:connect composite. There is never more than one stream.
+ *
+ * The page is left at pagehide, not beforeunload, which is also fired by a mailto link, a download and a leave prompt
+ * that the user answers with Stay, after which the page is still there and needs its stream. Where that starts a request,
+ * Firefox ends the stream for good, and WebKit kills it without saying so (it stays OPEN). So after a beforeunload
+ * nothing is asked for about LEAVING_WAIT, which is longer than a page takes to go away; if the page is still there, the
+ * server is asked then, and the stream is opened again in place of the one there was.
+ *
+ * The browser itself reopens a stream that is dropped, but ends one for good (CLOSED) when it is answered with an error
+ * or with anything that is not a stream, as a proxy does while the server is down or being deployed. So when the stream
+ * has ended for good, the server is asked, after a wait, whether it may be opened (OPTIONS, see SseClientHandler):
+ * - It may (2xx): it is opened again. If it ends without opening, the server is asked again after the next wait, at most
+ *   UNOPENED_LIMIT times in a row; it is then left closed, as the server (its limit on receivers, for example) or
+ *   something in front of it refuses it, and asking on would keep the session alive.
+ * - The server is down (404 where there is no application, a proxy's 502, 503 or 504, or no answer within ANSWER_LIMIT):
+ *   it is asked again after the next wait, for as long as that is so. None of these is an answer of Skyve's.
+ * - Anything else: it is left closed, as asking on would keep a session alive. That is 403 or the redirect to sign in
+ *   (which is not followed) when the user is not signed in; it is also any other answer, such as the 405 of WildFly's
+ *   welcome content while the application is being redeployed, which loses the sessions anyway.
+ * The question has the stream's Accept header, which keeps Spring Security from saving it as the request to go to after
+ * the next sign in. As any request does, it signs in a user whose Remember me cookie is still valid.
+ *
+ * A stream that is left closed is asked for in two cases only: after a beforeunload, as above, and once each time the
+ * user comes back to the page (it becomes visible, or its window is focused after another was; RETURN_GAP apart at least),
+ * as they may have signed in again in another tab. So a page that nobody uses keeps no session alive. Unless the answer to
+ * a return is 2xx, the stream stays left closed until the next one.
+ *
+ * The waits are random, from half to one and a half times FIRST_WAIT, then twice that and so on up to LONGEST_WAIT (so at
+ * most 3 minutes), so that the pages of a server that was down do not all ask together. A shorter first wait would find
+ * most restarts and deployments unfinished; a longer last one would leave a page without pushes long after an outage. The
+ * waits, and the count of times the stream was allowed, start again when the stream opens and when the page is restored.
+ *
+ * @param {Function} onMessage - called with each push's items (an array, empty for the stream's own events).
+ * @param {Function} [onOpen] - called with no arguments each time the stream opens, at first and after each reopening.
+ */
+SKYVE.connectPush = function (onMessage, onOpen) {
+	const STREAM = "sse/stream";
+	const FIRST_WAIT = 10000;
+	const LONGEST_WAIT = 120000;
+	const LEAVING_WAIT = 60000;
+	const ANSWER_LIMIT = 30000;
+	const UNOPENED_LIMIT = 3;
+	const RETURN_GAP = 10000;
+	const DOWN = new Set([404, 502, 503, 504]);
+
+	let source = null;
+	// the wait for the next question, or for the answer to one; null when nothing is to be asked
+	let timer = null;
+	let wait = FIRST_WAIT;
+	let question = null;
+	// how many times the server has allowed the stream since it last opened
+	let allowed = 0;
+	// from pagehide until the page is restored
+	let pageLeft = false;
+	// whether the focus has gone to another window or application
+	let away = false;
+	// when the stream was last asked for because the user came back
+	let lastReturn = -RETURN_GAP;
+
+	const open = () => {
+		source?.close();
+		source = new EventSource(STREAM);
+		source.onmessage = (event) => onMessage(JSON.parse(event.data));
+		source.onopen = () => {
+			wait = FIRST_WAIT;
+			allowed = 0;
+			onOpen?.();
+		};
+		source.onerror = () => {
+			// a question that is waiting or out already, after a beforeunload, is the next one
+			if ((source.readyState === EventSource.CLOSED) && (allowed <= UNOPENED_LIMIT) && (timer === null)) {
+				askLater();
+			}
+		};
+	};
+
+	const askAfter = (middle) => {
+		timer = setTimeout(() => ask(askLater), middle * (0.5 + Math.random())); // NOSONAR javascript:S2245 it only spreads the pages' questions out: nothing secret rests on it
+	};
+
+	const askLater = () => {
+		askAfter(wait);
+		wait = Math.min(wait * 2, LONGEST_WAIT);
+	};
+
+	// whenDown, if given, is called when there is no answer or the server is down
+	const ask = (whenDown) => {
+		question = new AbortController();
+		const { signal } = question;
+		// with no response when there is none; too late when the question has been stopped
+		const answered = (response) => {
+			if (signal.aborted) {
+				return;
+			}
+			stopAsking();
+			if ((!response) || DOWN.has(response.status)) {
+				whenDown?.();
+			}
+			else if (response.ok) {
+				allowed++;
+				open();
+			}
+		};
+		timer = setTimeout(() => answered(), ANSWER_LIMIT);
+		fetch(STREAM, {
+			method: "OPTIONS",
+			headers: { Accept: "text/event-stream" },
+			redirect: "manual",
+			signal,
+		}).then(answered, () => answered());
+	};
+
+	const stopAsking = () => {
+		clearTimeout(timer);
+		timer = null;
+		question?.abort();
+	};
+
+	const close = () => {
+		source.close();
+		stopAsking();
+	};
+
+	const userReturned = () => {
+		const givenUp = (source.readyState === EventSource.CLOSED) && (timer === null) && (!pageLeft);
+		const now = performance.now();
+		if (givenUp && (document.visibilityState === "visible") && (now - lastReturn >= RETURN_GAP)) {
+			lastReturn = now;
+			ask();
+		}
+	};
+
+	open();
+
+	window.addEventListener("beforeunload", () => {
+		stopAsking();
+		askAfter(LEAVING_WAIT);
+	});
+	document.addEventListener("visibilitychange", userReturned);
+	// the window is also blurred and focused as the focus goes into and out of an iframe of the page
+	window.addEventListener("blur", () => {
+		away = !document.hasFocus();
+	});
+	window.addEventListener("focus", () => {
+		if (away) {
+			away = false;
+			userReturned();
+		}
+	});
+	window.addEventListener("pagehide", () => {
+		pageLeft = true;
+		close();
+	});
+	window.addEventListener("pageshow", (event) => {
+		if (event.persisted) {
+			pageLeft = false;
+			close();
+			wait = FIRST_WAIT;
+			allowed = 0;
+			open();
+		}
+	});
+};
+
 SKYVE.Util = (function () {
 	const context = `${window.location}`.substring(
 		0,

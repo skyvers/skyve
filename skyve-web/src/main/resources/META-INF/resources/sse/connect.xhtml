@@ -9,20 +9,11 @@
 		<cc:attribute name="onOpen" default="" />
 	</cc:interface>
 	
+	<!-- SKYVE.connectPush is in common/util.js, which is in both renderers' skyve-min.js -->
 	<cc:implementation>
 		<h:outputScript>
 			window.addEventListener('load', function() {
-
-				<!-- URL is defined in SseApplication/SseClientHandler -->
-				let source = new EventSource("sse/stream");
-
-				source.onmessage = (msg) => {
-					let data = JSON.parse(msg.data);
-					#{cc.attrs.onMessage}(data);
-				}
-				#{empty cc.attrs.onOpen ? '' : 'source.onopen = () => '.concat(cc.attrs.onOpen).concat('();')}
-
-				window.addEventListener('beforeunload', () => source.close());
+				SKYVE.connectPush((data) => #{cc.attrs.onMessage}(data)#{empty cc.attrs.onOpen ? '' : ', () => '.concat(cc.attrs.onOpen).concat('()')});
 			});
 
 		</h:outputScript>
