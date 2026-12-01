@@ -1,15 +1,19 @@
 package org.skyve.impl.persistence.hibernate;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.lang.reflect.Method;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
 import java.util.function.Consumer;
+import java.util.function.Function;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -21,15 +25,23 @@ import org.skyve.domain.app.AppConstants;
 import org.skyve.impl.metadata.customer.CustomerImpl;
 import org.skyve.impl.metadata.module.menu.ListItem;
 import org.skyve.impl.metadata.module.menu.MenuGroupImpl;
+import org.skyve.impl.metadata.repository.DefaultRepository;
+import org.skyve.impl.metadata.repository.LocalDataStoreRepository;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
+import org.skyve.impl.metadata.repository.document.DocumentMetaData;
 import org.skyve.impl.metadata.user.DocumentPrivilege;
 import org.skyve.impl.metadata.user.RoleImpl;
 import org.skyve.impl.metadata.user.SuperUser;
 import org.skyve.impl.metadata.user.UserImpl;
 import org.skyve.impl.persistence.AbstractPersistence;
+import org.skyve.impl.util.XMLMetaData;
 import org.skyve.metadata.customer.Customer;
+import org.skyve.metadata.model.Dynamic;
+import org.skyve.metadata.model.Extends;
+import org.skyve.metadata.model.document.Document;
 import org.skyve.metadata.module.Module;
 import org.skyve.metadata.module.Module.DocumentRef;
+import org.skyve.metadata.repository.ProvidedRepository;
 import org.skyve.metadata.user.DocumentPermission;
 import org.skyve.metadata.user.DocumentPermissionScope;
 import org.skyve.metadata.user.User;
@@ -40,14 +52,16 @@ import util.AbstractH2Test;
 /**
  * Tests the rows that users of the test customer read of documents that differ between a module and the customer's
  * override of it: {@code test.OverrideCustomerOnly}, which only the override declares, and
- * {@code test.DeleteDuringPostDelete}, which the override leaves out; and of a module the customer does not have. The
- * user's menus must not decide it.
+ * {@code test.DeleteDuringPostDelete}, which the override leaves out; {@code test.OverrideLinkTarget}, of which the tests
+ * put an override into the repository; and of a module the customer does not have. The user's menus must not decide it.
  */
 @SuppressWarnings("static-method")
 class CustomerDocumentScopesH2Test extends AbstractH2Test {
 	private static final String TEST_CUSTOMER = "test";
 	private static final String CUSTOMER_ONLY = "OverrideCustomerOnly";
 
+	private ProvidedRepository original;
+	private RecordingRepository repository;
 	private User superUser;
 	private Customer customer;
 	private Module module;
@@ -56,6 +70,13 @@ class CustomerDocumentScopesH2Test extends AbstractH2Test {
 
 	@BeforeEach
 	void makeRows() {
+		original = ProvidedRepositoryFactory.getNullSafe();
+		repository = new RecordingRepository();
+		DefaultRepository chain = new DefaultRepository();
+		chain.removeDelegate(1);
+		chain.addDelegate(repository);
+		ProvidedRepositoryFactory.set(chain);
+
 		superUser = CORE.getPersistence().getUser();
 		customer = Objects.requireNonNull(ProvidedRepositoryFactory.getNullSafe().getCustomer(TEST_CUSTOMER));
 		module = customer.getModule("test");
@@ -64,7 +85,8 @@ class CustomerDocumentScopesH2Test extends AbstractH2Test {
 	}
 
 	@AfterEach
-	void restoreTheUser() {
+	void restore() {
+		ProvidedRepositoryFactory.set(original);
 		AbstractPersistence.get().setUser(superUser);
 	}
 
@@ -117,7 +139,7 @@ class CustomerDocumentScopesH2Test extends AbstractH2Test {
 		assertEquals(Set.of(), elevated);
 	}
 
-	// ======== a document that the customer's override leaves out, and so reads with no metadata ========
+	// ======== a document that the customer's override leaves out, whose entity BizQL still reads ========
 
 	@Test
 	void aUserWithNoMenuReadsNoRowsOfADocumentTheOverrideLeavesOut() {
@@ -148,6 +170,98 @@ class CustomerDocumentScopesH2Test extends AbstractH2Test {
 		});
 	}
 
+	@Test
+	void anElevationToNoScopeReadsNoRowsOfADocumentTheOverrideLeavesOut() {
+		row("TEST_DeleteDuringPostDelete", "bob");
+		newSession(new SuperUser(user()));
+
+		assertEquals(0, elevatedRemoved(DocumentPermissionScope.none));
+		assertEquals(1, removed(), "a super user's own scope");
+	}
+
+	@Test
+	void anElevationReadsTheRowsOfADocumentTheOverrideLeavesOutAndTheUserNoneAfterwards() {
+		row("TEST_DeleteDuringPostDelete", "bob");
+		newSession(user());
+
+		assertEquals(1, elevatedRemoved(DocumentPermissionScope.customer));
+		assertEquals(0, removed());
+	}
+
+	// ======== a document that the customer's override makes transient or dynamic, whose vanilla entity stays mapped ========
+
+	@Test
+	void aUserReadsNoRowsOfADocumentTheOverrideMakesTransient() {
+		rowOfAnotherCustomer();
+		overrideLinkTarget(document -> document.setPersistent(null));
+
+		newSession(user());
+
+		assertNoLinkTargets();
+	}
+
+	@Test
+	void aUserReadsNoRowsOfADocumentTheOverrideMakesDynamic() {
+		rowOfAnotherCustomer();
+		overrideLinkTarget(document -> document.setDynamic(new Dynamic()));
+
+		newSession(user());
+
+		assertNoLinkTargets();
+	}
+
+	@Test
+	void aUserWithAMenuReadsNoRowsOfADocumentTheOverrideMakesTransient() {
+		rowOfAnotherCustomer();
+		overrideLinkTarget(document -> document.setPersistent(null));
+		UserImpl alice = user();
+		giveMenu(alice);
+
+		newSession(alice);
+
+		assertNoLinkTargets();
+	}
+
+	@Test
+	void aSuperUserReadsNoRowsOfAnotherCustomersOfADocumentTheOverrideMakesTransient() {
+		rowOfAnotherCustomer();
+		overrideLinkTarget(document -> document.setPersistent(null));
+
+		newSession(new SuperUser(user()));
+
+		assertNoLinkTargets();
+	}
+
+	// ======== which version of a document is looked up ========
+
+	/** The document the override declares is looked up as the customer has it, and so is the one it extends. */
+	@Test
+	void aDocumentThatExtendsACustomersOwnIsLookedUpAsTheCustomerHasIt() throws Exception {
+		Document extending = overrideLinkTarget(document -> {
+			Extends inherits = new Extends();
+			inherits.setDocumentName(CUSTOMER_ONLY);
+			document.setExtends(inherits);
+		});
+		UserImpl alice = user();
+
+		assertDoesNotThrow(() -> newSession(alice));
+
+		Method setFilters = AbstractHibernatePersistence.class.getDeclaredMethod("setFilters", Document.class, DocumentPermissionScope.class);
+		setFilters.setAccessible(true);
+		setFilters.invoke(AbstractPersistence.get(), extending, DocumentPermissionScope.global);
+		assertEquals(Set.of(own, others), customerOnly(), "the filters are those of the document it extends");
+	}
+
+	@Test
+	void aVanillaDocumentIsLookedUpOnlyWhenTheCustomersVersionAppliedNothing() {
+		repository.vanillaLookups.clear();
+
+		newSession(user());
+
+		assertTrue(repository.vanillaLookups.contains("DeleteDuringPostDelete"));
+		assertFalse(repository.vanillaLookups.contains("OverrideAdds"));
+	}
+
 	// ======== a customer's own document that another module refers to ========
 
 	@Test
@@ -174,7 +288,7 @@ class CustomerDocumentScopesH2Test extends AbstractH2Test {
 
 		newSession(user());
 
-		assertEquals(0, rows("whosinOffice"));
+		assertEquals(0, rows("whosin", "Office"));
 	}
 
 	/** Jobs run as super users too. */
@@ -191,6 +305,7 @@ class CustomerDocumentScopesH2Test extends AbstractH2Test {
 	@Test
 	void aSuperUserOfAnotherCustomerReadsNoneOfTheCustomersRows() {
 		row("TEST_DeleteDuringPostDelete", "bob");
+
 		newSession(superUser);
 
 		assertEquals(0, removed());
@@ -264,11 +379,16 @@ class CustomerDocumentScopesH2Test extends AbstractH2Test {
 
 	/** Inserts a row of the test customer's and returns its bizId. */
 	private static String row(String table, String userId) {
+		return row(table, userId, TEST_CUSTOMER);
+	}
+
+	/** Inserts a row of a customer's and returns its bizId. */
+	private static String row(String table, String userId, String customerName) {
 		String result = UUID.randomUUID().toString();
 		CORE.getPersistence().newSQL("insert into " + table + " (bizId, bizVersion, bizLock, bizKey, bizCustomer, bizUserId) " +
 										"values (:id, 0, '20200101000000000x', 'k', :customer, :user)")
 								.putParameter("id", result, false)
-								.putParameter("customer", TEST_CUSTOMER, false)
+								.putParameter("customer", customerName, false)
 								.putParameter("user", userId, false)
 								.execute();
 		return result;
@@ -288,15 +408,63 @@ class CustomerDocumentScopesH2Test extends AbstractH2Test {
 		return result;
 	}
 
-	/** Counts the rows of the document that the override leaves out, which has no metadata for the customer. */
-	private static int removed() {
-		return rows("testDeleteDuringPostDelete");
+	/** Inserts a row of another customer's of the document that the tests override. */
+	private static void rowOfAnotherCustomer() {
+		row("TEST_OverrideLinkTarget", "bob", "test2");
 	}
 
-	/** Counts the rows of a Hibernate entity that the persistence's user reads. */
-	@SuppressWarnings("resource") // the persistence owns the session
-	private static int rows(String entityName) {
-		return ((AbstractHibernatePersistence) AbstractPersistence.get()).getSession()
-					.createQuery("select bean.bizId from " + entityName + " as bean").list().size();
+	/**
+	 * Puts an override of the document into the repository for the test customer, which has none of it, and returns it.
+	 */
+	private Document overrideLinkTarget(Consumer<DocumentMetaData> change) {
+		DocumentMetaData document = XMLMetaData.unmarshalDocumentFile(repository.path() + "modules/test/OverrideLinkTarget/OverrideLinkTarget.xml");
+		change.accept(document);
+		return repository.putDocument(customer, module, document);
+	}
+
+	/** Asserts that the persistence's user reads no row of the document that the tests override, however they query it. */
+	private static void assertNoLinkTargets() {
+		Persistence p = CORE.getPersistence();
+		assertAll(() -> assertEquals(0, rows("OverrideLinkTarget"), "BizQL"),
+					() -> assertEquals(0, p.newDocumentQuery("test", "OverrideLinkTarget").<PersistentBean>beanResults().size(), "document query"));
+	}
+
+	/** Counts the rows of the document that the override leaves out that an elevation to the scope reads. */
+	private static int elevatedRemoved(DocumentPermissionScope scope) {
+		Function<Persistence, Integer> read = p -> Integer.valueOf(removed());
+		return CORE.getPersistence().withDocumentPermissionScopes(scope, read).intValue();
+	}
+
+	/** Counts the rows of the document that the override leaves out that the persistence's user reads. */
+	private static int removed() {
+		return rows("DeleteDuringPostDelete");
+	}
+
+	/** Counts the rows of a document of the test module that the persistence's user reads with BizQL, which looks up no metadata. */
+	private static int rows(String documentName) {
+		return rows("test", documentName);
+	}
+
+	/** Counts the rows of a document that the persistence's user reads with BizQL, which looks up no metadata. */
+	private static int rows(String moduleName, String documentName) {
+		return CORE.getPersistence().newBizQL("select bean.bizId from {" + moduleName + '.' + documentName + "} as bean")
+									.scalarResults(String.class).size();
+	}
+
+	/** The repository of an application, with the names of the documents it looks up for no customer. */
+	private static final class RecordingRepository extends LocalDataStoreRepository {
+		private final Set<String> vanillaLookups = new TreeSet<>();
+
+		@Override
+		public Document getDocument(Customer forCustomer, Module inModule, String documentName) {
+			if ((forCustomer == null) && (vanillaLookups != null)) { // null in the constructor
+				vanillaLookups.add(documentName);
+			}
+			return super.getDocument(forCustomer, inModule, documentName);
+		}
+
+		private String path() {
+			return absolutePath;
+		}
 	}
 }

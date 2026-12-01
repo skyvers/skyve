@@ -162,15 +162,14 @@ Work through this list. Each item links to the detail.
     `UxUiSelector` say what it can switch to.** Until then a refused record goes to the error page, as it
     did, and so does a refused list, which rendered without its rows. See
     [Refused links](#refused-links).
-26. **Skyve does not start, and does not evict its metadata, when it cannot read every module's
-    directory.** Before, it carried on with the modules it could read, and users could see rows
-    they must not. Check that the operating system user that Skyve runs as can read everything in
-    the deployed `modules` directory. See
+26. **Skyve does not start, and does not evict its metadata, when it cannot read every module, and
+    does not evict it when a module has been removed.** Check that the operating system user that Skyve
+    runs as can read everything in the deployed `modules` directory, and restart to remove a module. See
     [Modules that cannot be read](#modules-that-cannot-be-read).
-27. **If a customer's override of a module declares documents that the module does not have, or makes
-    one persistent, some users now read fewer of their rows**: those with nothing in the module's
-    menu. Code of yours that reads such a document as one of them must have the privilege, or
-    elevate. See [Documents that only a customer declares](#documents-that-only-a-customer-declares).
+27. **Document permission scopes now cover every document of a customer's version of a module.** If a
+    customer of yours overrides a module, code of yours that reads a document that its version adds,
+    leaves out, or makes persistent, transient or dynamic can read fewer rows. See
+    [Documents that a customer's module changes](#documents-that-a-customers-module-changes).
 
 `skyve:assemble` does items 5 and 6 and most of 11, but it does not merge: it deletes and
 replaces the Skyve files in your project, among them everything under `WEB-INF/pages` (your own
@@ -1196,69 +1195,54 @@ message of a refused request is in English.
 
 ### Modules that cannot be read
 
-This fixes a data security fault in every earlier version. Upgrade if you run one.
+This fixes a data security fault in every earlier version: in some conditions on the server, users were
+not kept to the rows that their document permission scopes allow. Upgrade.
 
-**What was exposed.** Skyve keeps users to the rows their document permission scopes allow with
-filters that it sets for each module's documents, each time a user is set on a persistence. To find
-the modules it listed the deployed `modules` directory every time. When that directory could not be
-listed while Skyve was running, Skyve took it that there were no modules, set no filters, and reported
-nothing. While that lasted, a signed-in user's lists and queries could return rows of other users and,
-in a multi-tenant installation, of other customers. When only one module's directory could not be
-listed, the same was true of that module's documents alone. Work that code runs with wider scopes
-(`withDocumentPermissionScopes`) could also leave them wider afterwards.
+**What changed.** Skyve lists the deployed modules when it starts and when its metadata is evicted, rather
+than for every user, so a running server no longer depends on the `modules` directory for document
+permission scopes. Requests are also cheaper. A module that is there but cannot be read is now an error.
 
-**When.** The directory has to become unreadable or disappear under a running server: for example, the
-process runs out of open files, the deployed files are deleted or moved, or their permissions or
-the file system change. Skyve logged nothing when this happened, so its own logs do not show whether it
-did. Look in the server's and the operating system's logs for these causes, such as "Too many open files".
+**At startup**, Skyve does not deploy when it cannot read `modules`, a directory in it whose name does not
+start with a dot, or a module's XML file. The exception names what it could not read. Let the operating
+system user that Skyve runs as read it, or remove it if it is not a module's (the `lost+found` of a mounted
+disk, for example). Maven goals and tools that read the modules, domain generation included, fail in the
+same way.
 
-**What changed.**
+**When you evict the metadata** (the Control Panel), the modules are listed first. If one cannot be read, or
+one that Skyve has is no longer there, the eviction is refused with a message that names it, and the
+application's metadata is as it was (the dynamic metadata that an application keeps for your session, if
+it does, has been evicted). They are listed again as the metadata is read back. If that fails,
+the evicted metadata is gone, requests that need it fail, and Skyve must be restarted.
 
-- The modules are listed when Skyve starts and when its metadata is evicted, not for every user. A
-  running server no longer depends on the directory for this. This also makes every request cheaper.
-- A module directory that is there but cannot be read is now an error, not an absent module.
+**To add or remove a module, restart or redeploy.** A module removed from a running server stays until then,
+and no metadata can be evicted. One added to it is not there until then; do not evict the metadata before
+the restart, as the eviction fails and so do requests after it.
 
-**At startup**, Skyve does not deploy when `modules`, or any directory in it whose name does not start
-with a dot, cannot be read. The exception names the directory. Let the operating system user that Skyve
-runs as read it, or remove it if it is not a module's (the `lost+found` of a mounted disk, for
-example). Maven goals and tools that read the modules, domain generation included, fail in the same way.
+**If you have your own repository** that extends `FileSystemRepository` and overrides `populateKeys()`, it must
+call `super.populateKeys()`. Otherwise the repository names no modules and Skyve does not start.
 
-**When you evict the metadata** (the Control Panel), the modules are listed first. If they cannot be, or
-there are none any more, the eviction fails with that message, and the server carries on with the
-metadata it had.
+### Documents that a customer's module changes
 
-**Adding a module to a running server** still needs a restart or redeployment. Before, every request
-failed from when its directory was there. Now the server carries on without the new module until it is
-restarted, but do not evict the metadata before then: the eviction fails, and so do requests after it.
+This fixes another data security fault in every earlier version. It affects you only if a customer of
+yours overrides a module (`customers/<customer>/modules/<module>/<module>.xml`), or one of its documents, and
+its version declares a document that the module does not, makes one persistent, transient or dynamic, or
+leaves one out.
 
-### Documents that only a customer declares
+**What changed.** Document permission scopes are now set, for every user, for every document of the customer's
+version of each module that the customer has, and for the module's own version of a document that the
+customer's version leaves out, or makes transient or dynamic.
 
-This also fixes a data security fault in every earlier version. It affects you only if a customer of
-yours overrides a module (`customers/<customer>/modules/<module>/<module>.xml`) and its version declares
-a document that the module does not have, makes one persistent, or leaves one out.
+**Who must act.** An application with such a customer, if code of its own reads one of these documents without
+elevating, as any user: an ordinary user, the public user, a REST user, someone who is registering themselves,
+or the super user that a job runs as. It now gets the rows in the scope of the privilege that the user has on
+the document, and none without one. A super user gets the customer's. A query that joins to the document by
+its name is affected too.
 
-**What was exposed.** Document permission scopes were set for the customer's version of a module only when
-the user had something in that module's menu, and otherwise for the module itself. So a user with nothing in
-the menu had no scope on a document that only the customer's version declares: their queries of it
-returned every row, whatever their privileges. A user of another module that refers to the document is the
-likely case. An elevation to a narrower scope had no effect on it either.
+**What to do.** Look for code and queries that read these documents, in a Bizlet, an action or a list model for
+example. Where the user should see the rows, give a role of theirs the privilege, in the scope that they should
+have. Where the code should see them whoever the user is, elevate on purpose, for that read alone, with
+`withDocumentPermissionScopes`.
 
-**What changed.** The scopes no longer depend on the menus. They are set for every document of the customer's
-version of each module that the customer has, and for the module's documents that the customer's version
-leaves out.
-
-**Who now reads fewer rows.** Users with nothing in the module's menu: without a privilege on the document,
-none of its rows; with one, the rows in its scope. That includes the public user, REST users and people who are
-registering themselves. Code of yours that reads such a document as one of them without elevating, in a
-Bizlet, an action or a list model for example, and a query that joins to it, now get only those rows. Jobs
-run as super users, and read what they did. Nothing changes for a user with something in the menu, or
-for a super user, except that a document the customer's version leaves out, which has no metadata and so
-only Hibernate's own session can read, is now scoped for them too.
-
-**What to do.** Look for code and queries that read these documents. Where the user should see the rows, give a
-role of theirs the privilege in the scope they should have. Where the code should see them whoever the user is,
-elevate on purpose, for that read alone, with `withDocumentPermissionScopes`.
-
-**In development mode**, a change to a customer's version of a module, or of one of its documents, that does not
-load now fails every request of that customer's users, not only of those with something in the module's
-menu.
+**In development mode**, a change to a customer's version of a module, to one of its documents, or to a document
+of the module that the customer's version leaves out, that does not load now fails every request of that
+customer's users.

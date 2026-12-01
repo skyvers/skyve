@@ -1021,11 +1021,12 @@ public abstract class AbstractHibernatePersistence extends AbstractPersistence {
 	}
 
 	/**
-	 * Apply Hibernate filters to every document that has them, in every module.
+	 * Apply Hibernate filters to every document, as the customer has it, in every module.
 	 * A document left out here is not filtered at all, so what is applied depends on the modules that the user's customer
-	 * has, and never on the user's menus or privileges: the documents of the customer's version of each module that it has
-	 * and, as its override of the module can leave some out, the vanilla documents that it does not declare; and the
-	 * vanilla documents of each module that it does not have.
+	 * has, and never on the user's menus or privileges. Of each module that the customer has, these are the documents of
+	 * the customer's version of it and, as a vanilla document stays mapped when that version leaves it out, refers to
+	 * another module's by its name, or makes it transient or dynamic, the vanilla documents for which nothing was applied.
+	 * Of each module that it does not have, they are the vanilla documents.
 	 *
 	 * @param scopeOf Answers the scope to apply to each document.
 	 */
@@ -1034,16 +1035,15 @@ public abstract class AbstractHibernatePersistence extends AbstractPersistence {
 		Customer customer = user.getCustomer();
 
 		for (String moduleName : repository.getAllVanillaModuleNames()) {
-			Map<String, DocumentRef> customerRefs = Collections.emptyMap();
+			Set<String> applied = new HashSet<>();
 			Module customerModule = hasModule(customer, moduleName) ? repository.getModule(customer, moduleName) : null;
 			if (customerModule != null) {
-				customerRefs = customerModule.getDocumentRefs();
-				applyFilters(repository, customer, customerModule, moduleName, Collections.emptyMap(), scopeOf);
+				applyFilters(repository, customer, customerModule, moduleName, applied, scopeOf);
 			}
 
 			Module vanillaModule = repository.getModule(null, moduleName);
 			if (vanillaModule != null) {
-				applyFilters(repository, null, vanillaModule, moduleName, customerRefs, scopeOf);
+				applyFilters(repository, null, vanillaModule, moduleName, applied, scopeOf);
 			}
 		}
 	}
@@ -1060,44 +1060,32 @@ public abstract class AbstractHibernatePersistence extends AbstractPersistence {
 	}
 
 	/**
-	 * Determines whether a module declares a document of its own, rather than refers to another module's.
-	 *
-	 * @param documentRefs The module's document references.
-	 * @param moduleName The module name.
-	 * @param documentName The document name.
-	 * @return <code>true</code> if the document belongs to the module.
-	 */
-	private static boolean declares(@Nonnull Map<String, DocumentRef> documentRefs,
-										@Nonnull String moduleName,
-										@Nonnull String documentName) {
-		DocumentRef ref = documentRefs.get(documentName);
-		return (ref != null) && moduleName.equals(ref.getOwningModuleName());
-	}
-
-	/**
-	 * Apply Hibernate filters to the documents that a module declares, except those that another version of it does.
+	 * Apply Hibernate filters to the persistent documents that a version of a module declares, except those already applied.
 	 *
 	 * @param repository The repository.
 	 * @param customer The customer whose version of the module it is, or <code>null</code> for the vanilla module.
 	 * @param module The module.
 	 * @param moduleName The module name.
-	 * @param exceptRefs The document references of the other version of the module, if any.
+	 * @param applied The names of the documents applied, to which those applied here are added. ORM sub-classes are among
+	 * 		them, as their filters are those of the document at the top of their hierarchy.
 	 * @param scopeOf Answers the scope to apply to each document.
 	 */
 	private void applyFilters(@Nonnull ProvidedRepository repository,
 								@Nullable Customer customer,
 								@Nonnull Module module,
 								@Nonnull String moduleName,
-								@Nonnull Map<String, DocumentRef> exceptRefs,
+								@Nonnull Set<String> applied,
 								@Nonnull Function<Document, DocumentPermissionScope> scopeOf) {
-		Map<String, DocumentRef> refs = module.getDocumentRefs();
-		for (String documentName : refs.keySet()) {
-			if (declares(refs, moduleName, documentName) && (! declares(exceptRefs, moduleName, documentName))) {
+		for (Entry<String, DocumentRef> ref : module.getDocumentRefs().entrySet()) {
+			String documentName = ref.getKey();
+			if (moduleName.equals(ref.getValue().getOwningModuleName()) && // document belongs to this module
+					(! applied.contains(documentName))) {
 				Document document = module.getDocument(customer, documentName);
-				if ((! document.isDynamic()) && // is not dynamic
-						document.isPersistable() && // is persistent document
-						(repository.findNearestPersistentSingleOrJoinedSuperDocument(customer, module, document) == null)) { // not an ORM sub-class (which don't have filters)
-					applyFilters(document, scopeOf.apply(document));
+				if ((! document.isDynamic()) && document.isPersistable()) {
+					applied.add(documentName);
+					if (repository.findNearestPersistentSingleOrJoinedSuperDocument(customer, module, document) == null) { // not an ORM sub-class (which don't have filters)
+						applyFilters(document, scopeOf.apply(document));
+					}
 				}
 			}
 		}

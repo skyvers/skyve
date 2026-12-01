@@ -3,8 +3,13 @@ package org.skyve.impl.persistence.hibernate;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assumptions.abort;
 
+import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Objects;
@@ -22,12 +27,14 @@ import org.skyve.CORE;
 import org.skyve.domain.Bean;
 import org.skyve.domain.PersistentBean;
 import org.skyve.domain.app.AppConstants;
+import org.skyve.impl.metadata.customer.CustomerImpl;
 import org.skyve.impl.metadata.repository.DefaultRepository;
 import org.skyve.impl.metadata.repository.LocalDataStoreRepository;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.user.RoleImpl;
 import org.skyve.impl.metadata.user.UserImpl;
 import org.skyve.impl.persistence.AbstractPersistence;
+import org.skyve.metadata.MetaDataException;
 import org.skyve.metadata.repository.ProvidedRepository;
 import org.skyve.metadata.user.DocumentPermissionScope;
 import org.skyve.metadata.user.User;
@@ -104,6 +111,7 @@ class DocumentPermissionScopesH2Test extends AbstractH2TestTruncate {
 		repository.findModules();
 		ProvidedRepositoryFactory.set(original);
 		newPersistence(superUser);
+		CORE.getPersistence().newSQL("delete from WHO_Office").execute();
 		CORE.getPersistence().newSQL("delete from ADM_Tag where bizCustomer = :customer")
 								.putParameter("customer", OTHER_CUSTOMER, false)
 								.execute();
@@ -232,6 +240,82 @@ class DocumentPermissionScopesH2Test extends AbstractH2TestTruncate {
 		assertEquals(Set.of(bobs), tags());
 	}
 
+	// ======== evicting metadata ========
+
+	@Test
+	void anEvictionOfACustomersMetadataLeavesAUserTheirOwnRows() {
+		newPersistence(superUser);
+		repository.evictCachedMetaData(superUser.getCustomer());
+
+		newPersistence(alice);
+
+		assertAll(() -> assertEquals(Set.of(alices), tags(), "their own tags only"),
+					() -> assertEquals(0, dataGroups(), "no privilege on data groups"));
+	}
+
+	/**
+	 * In a multi-tenant installation an eviction is of one customer's metadata, so a module that only other customers have
+	 * keeps its metadata and its mapping.
+	 */
+	@Test
+	void anEvictionWithAModuleMissingIsRefusedAndAUserOfAnotherCustomerReadsNoRowsOfIt() throws IOException {
+		insertOffice();
+		UserImpl demo = new UserImpl();
+		demo.setCustomerName("demo");
+		demo.setName("demo");
+		demo.setId("demo");
+		newPersistence(demo);
+		assertEquals(0, offices());
+		newPersistence(superUser);
+		assertFalse(((CustomerImpl) superUser.getCustomer()).getModuleEntries().containsKey("whosin"));
+		repository.loseModule("whosin");
+
+		MetaDataException refused = null;
+		try {
+			repository.evictCachedMetaData(superUser.getCustomer());
+		}
+		catch (MetaDataException e) {
+			refused = e;
+		}
+		newPersistence(demo);
+
+		MetaDataException thrown = refused;
+		assertAll(() -> assertEquals(0, offices(), "rows of another customer's"),
+					() -> assertNotNull(thrown, "the eviction was refused"));
+	}
+
+	@Test
+	void anEvictionOfAllMetadataWithTheModulesMissingIsRefusedAndLeavesThePersistence() {
+		newPersistence(alice);
+		repository.loseModules();
+
+		assertThrows(MetaDataException.class, () -> repository.evictCachedMetaData(null));
+
+		assertEquals(Set.of(alices), tags(), "on the same persistence");
+		newPersistence(bob);
+		assertEquals(Set.of(bobs), tags(), "and on a new one");
+	}
+
+	/**
+	 * Inserts and commits a row of the module that the harness customer does not have.
+	 */
+	private static void insertOffice() {
+		newPersistence(AbstractPersistence.get().getUser());
+		CORE.getPersistence().newSQL("insert into WHO_Office (bizId, bizVersion, bizLock, bizKey, bizCustomer, bizUserId) " +
+										"values (:id, 0, '20200101000000000x', 'k', :customer, 'bob')")
+								.putParameter("id", UUID.randomUUID().toString(), false)
+								.putParameter("customer", CUSTOMER, false)
+								.execute();
+		CORE.getPersistence().commit(false);
+	}
+
+	/**
+	 * Counts the offices that the thread persistence's user reads.
+	 */
+	private static int offices() {
+		return CORE.getPersistence().newDocumentQuery("whosin", "Office").<PersistentBean>beanResults().size();
+	}
+
 	/**
 	 * Commits and closes the thread's persistence and starts one for the user, as a request does.
 	 */
@@ -302,6 +386,23 @@ class DocumentPermissionScopesH2Test extends AbstractH2TestTruncate {
 		/** Reads from a directory with no modules directory, as though it had been removed or could not be listed. */
 		void loseModules() {
 			absolutePath = empty.toString() + '/';
+		}
+
+		/** Reads from a directory with links to the application's own metadata, but for one module's. */
+		void loseModule(String moduleName) throws IOException {
+			try {
+				Path modules = Files.createDirectory(empty.resolve("modules"));
+				for (File module : Objects.requireNonNull(new File(path + "modules").listFiles())) {
+					if (! moduleName.equals(module.getName())) {
+						Files.createSymbolicLink(modules.resolve(module.getName()), module.toPath());
+					}
+				}
+				Files.createSymbolicLink(empty.resolve("customers"), new File(path + "customers").toPath());
+			}
+			catch (@SuppressWarnings("unused") UnsupportedOperationException e) {
+				abort("no symbolic links on this file system");
+			}
+			loseModules();
 		}
 
 		/** Reads from the application's own directory again. */
