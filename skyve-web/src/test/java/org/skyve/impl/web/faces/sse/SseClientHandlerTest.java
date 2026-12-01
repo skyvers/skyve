@@ -4,10 +4,13 @@ import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.CoreMatchers.not;
 import static org.hamcrest.CoreMatchers.nullValue;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.allOf;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.greaterThan;
+import static org.hamcrest.Matchers.greaterThanOrEqualTo;
 import static org.hamcrest.Matchers.hasItems;
+import static org.hamcrest.Matchers.lessThanOrEqualTo;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -251,13 +254,13 @@ class SseClientHandlerTest extends JerseyTest {
 			// Should have received at least one event
 			assertThat(events.size(), greaterThan(1));
 
-			// Data events should carry an event ID for Last-Event-ID reconnection support
+			// Pushes should carry an event ID for Last-Event-ID reconnection support
 			InboundSseEvent dataEvent = events.stream()
-					.filter(e -> e.readData() != null && !e.readData().isEmpty())
+					.filter(SseClientHandlerTest::isPush)
 					.findFirst()
 					.orElse(null);
-			assertThat("Expected at least one data event", dataEvent, is(not(nullValue())));
-			assertThat("Data events should have an ID", dataEvent.getId(), is(not(nullValue())));
+			assertThat("Expected at least one push", dataEvent, is(not(nullValue())));
+			assertThat("Pushes should have an ID", dataEvent.getId(), is(not(nullValue())));
 
 			// SseClientHandler should have unregistered itself
 			assertEquals(0, org.skyve.util.PushMessage.RECEIVERS.size());
@@ -269,7 +272,7 @@ class SseClientHandlerTest extends JerseyTest {
 	/**
 	 * close() from another thread deregisters the receiver and drops queued messages, and the request thread ends
 	 * the stream: it sends the last event and closes the sink as streamEvents returns. The request runs on the test
-	 * thread; the close comes in during its first keep-alive.
+	 * thread; the close comes in during its opening event.
 	 */
 	@Test
 	@SuppressWarnings("static-method")
@@ -289,8 +292,8 @@ class SseClientHandlerTest extends JerseyTest {
 		serve(handler, sink);
 
 		assertTrue(sink.isClosed(), "the request thread closes the sink");
-		assertEquals(2, sink.sent.size(), "the keep-alive and the last event, not the dropped message");
-		assertClosingEvent(sink.sent.get(1));
+		assertEquals(2, sink.sent.size(), "the opening event and the last event, not the dropped message");
+		assertClosingEvent(sink);
 
 		// Ensure idempotency
 		handler.close();
@@ -331,7 +334,7 @@ class SseClientHandlerTest extends JerseyTest {
 	}
 
 	/**
-	 * F1's registration window: close() comes in while the first keep-alive is being written, before the loop's
+	 * F1's registration window: close() comes in while the opening event is being written, before the loop's
 	 * first check. The last event is still sent.
 	 */
 	@Test
@@ -344,8 +347,8 @@ class SseClientHandlerTest extends JerseyTest {
 		serve(handler, sink);
 
 		assertEquals(2, sink.sent.size());
-		assertEquals("keep-alive", sink.sent.get(0).getComment());
-		assertClosingEvent(sink.sent.get(1));
+		assertEquals("opened", sink.sent.get(0).getComment());
+		assertClosingEvent(sink);
 	}
 
 	/**
@@ -364,7 +367,7 @@ class SseClientHandlerTest extends JerseyTest {
 
 		assertEquals(3, sink.sent.size());
 		assertThat(String.valueOf(sink.sent.get(1).getData()), containsString("\"push\""));
-		assertClosingEvent(sink.sent.get(2));
+		assertClosingEvent(sink);
 	}
 
 	/**
@@ -391,8 +394,8 @@ class SseClientHandlerTest extends JerseyTest {
 
 			serve(handler, sink);
 
-			assertEquals(2, sink.sent.size(), "the keep-alive and the last event");
-			assertClosingEvent(sink.sent.get(1));
+			assertEquals(2, sink.sent.size(), "the opening event and the last event");
+			assertClosingEvent(sink);
 		}
 		finally {
 			UtilImpl.PUSH_MESSAGE_QUEUE_SIZE = originalQueueSize;
@@ -498,6 +501,67 @@ class SseClientHandlerTest extends JerseyTest {
 		assertSame(cockpitItem, push.getItems().get(0));
 		assertEquals(Map.of("type", "c", "what", "messages", "thread", "t1"), cockpitItem);
 		assertEquals(first, sentData(push), "a second stream");
+	}
+
+	/**
+	 * A stream opens with its reconnection delay, in an empty push with no event ID, before any push; every event
+	 * that carries a delay carries that one; keep-alives carry none.
+	 */
+	@Test
+	@SuppressWarnings("static-method")
+	void testAStreamOpensWithItsReconnectionDelayAndKeepsIt() throws Exception {
+		int originalKeepAlive = UtilImpl.PUSH_KEEP_ALIVE_TIME_IN_SECONDS;
+		UtilImpl.PUSH_KEEP_ALIVE_TIME_IN_SECONDS = 1;
+		try {
+			SseClientHandler handler = new SseClientHandler();
+			RecordingSink sink = new RecordingSink();
+			org.skyve.util.PushMessage push = new org.skyve.util.PushMessage().growl(MessageSeverity.info, "push");
+			sink.onSend(0, () -> handler.sendMessage(push));
+			sink.onSend(1, () -> handler.sendMessage(push));
+			// nothing is queued by the second push, so a keep-alive follows it
+			sink.onSend(3, handler::close);
+
+			serve(handler, sink);
+
+			assertEquals(5, sink.sent.size(), "the opening event, two pushes, a keep-alive and the last event");
+			OutboundSseEvent opening = sink.sent.get(0);
+			assertEquals("opened", opening.getComment());
+			assertEquals("[]", opening.getData());
+			assertThat("no event ID", opening.getId(), is(nullValue()));
+			assertReconnectDelay(opening.getReconnectDelay());
+			assertEquals(opening.getReconnectDelay(), sink.sent.get(1).getReconnectDelay(), "the first push");
+			assertEquals(opening.getReconnectDelay(), sink.sent.get(2).getReconnectDelay(), "the second push");
+			assertEquals("keep-alive", sink.sent.get(3).getComment());
+			assertFalse(sink.sent.get(3).isReconnectDelaySet(), "the keep-alive");
+			assertClosingEvent(sink);
+		}
+		finally {
+			UtilImpl.PUSH_KEEP_ALIVE_TIME_IN_SECONDS = originalKeepAlive;
+		}
+	}
+
+	/**
+	 * Streams pick their own delays, over the whole range from 0.5 to 1.5 times the keep-alive. Each of the 200 delays
+	 * is as likely to be in any part of the range as in another of its size, so that none is in the lowest or the highest fifth
+	 * is too unlikely to happen (0.8 to the power of 200 for each).
+	 */
+	@Test
+	@SuppressWarnings("static-method")
+	void testStreamsPickTheirReconnectionDelaysAtRandomOverTheRange() throws Exception {
+		long keepAliveMillis = UtilImpl.PUSH_KEEP_ALIVE_TIME_IN_SECONDS * 1000L;
+		List<Long> delays = new ArrayList<>();
+		for (int i = 0; i < 200; i++) {
+			SseClientHandler handler = new SseClientHandler();
+			RecordingSink sink = new RecordingSink();
+			sink.onSend(0, handler::close);
+			serve(handler, sink);
+			long delay = sink.sent.get(0).getReconnectDelay();
+			assertReconnectDelay(delay);
+			delays.add(delay);
+		}
+
+		assertTrue(delays.stream().anyMatch(delay -> delay < keepAliveMillis * 0.7), () -> "some are short: " + delays);
+		assertTrue(delays.stream().anyMatch(delay -> delay > keepAliveMillis * 1.3), () -> "some are long: " + delays);
 	}
 
 	@Test
@@ -683,7 +747,7 @@ class SseClientHandlerTest extends JerseyTest {
 
 			assertTrue(within(oldest.served), "the evicted stream's request returned, so its worker thread is free");
 			assertTrue(within(oldest.ended), "the evicted stream's response ends");
-			assertThat(oldest.lines(), hasItems(": closed", "retry: 60000", "data: []"));
+			assertEnded(oldest, "the evicted stream");
 			assertTrue(oldest.lines().stream().noneMatch(line -> line.startsWith("id:")), "the last event has no ID");
 			assertFalse(org.skyve.util.PushMessage.RECEIVERS.contains(evicted), "the evicted receiver is gone");
 			assertEquals(1, org.skyve.util.PushMessage.RECEIVERS.size(), "the cap holds");
@@ -902,7 +966,7 @@ class SseClientHandlerTest extends JerseyTest {
 			}
 
 			InboundSseEvent dataEvent = events.stream()
-					.filter(e -> e.readData() != null && !e.readData().isEmpty())
+					.filter(SseClientHandlerTest::isPush)
 					.findFirst()
 					.orElse(null);
 
@@ -949,7 +1013,7 @@ class SseClientHandlerTest extends JerseyTest {
 			}
 
 			InboundSseEvent dataEvent = events.stream()
-					.filter(e -> e.readData() != null && !e.readData().isEmpty())
+					.filter(SseClientHandlerTest::isPush)
 					.findFirst()
 					.orElse(null);
 
@@ -966,7 +1030,16 @@ class SseClientHandlerTest extends JerseyTest {
 	}
 
 	/**
-	 * Opens a stream to the endpoint and waits for its first keep-alive, which the server sends once the
+	 * @param event	an event a client received
+	 * @return whether it is a push, not a keep-alive (no data) or the opening event (no items)
+	 */
+	private static boolean isPush(InboundSseEvent event) {
+		String data = event.readData();
+		return (data != null) && (! data.isEmpty()) && (! "[]".equals(data));
+	}
+
+	/**
+	 * Opens a stream to the endpoint and waits for its opening event, which the server sends once the
 	 * stream's receiver is registered (and so once any eviction it caused is done).
 	 *
 	 * @param streams	the test's open streams, which the new one is added to
@@ -975,7 +1048,7 @@ class SseClientHandlerTest extends JerseyTest {
 	private RawStream open(List<RawStream> streams) throws IOException {
 		RawStream stream = new RawStream(getBaseUri().resolve("stream").toURL());
 		streams.add(stream);
-		assertTrue(within(stream.line(": keep-alive")), "stream " + (streams.size() - 1) + " opened without waiting");
+		assertTrue(within(stream.line(": opened")), "stream " + (streams.size() - 1) + " opened without waiting");
 		return stream;
 	}
 
@@ -988,7 +1061,33 @@ class SseClientHandlerTest extends JerseyTest {
 	private static void assertEvicted(RawStream stream, String which) {
 		assertTrue(within(stream.served), which + " is evicted and its request returned");
 		assertTrue(within(stream.ended), which + "'s response ended");
-		assertThat(which + " ended with the last event", stream.lines(), hasItems(": closed", "retry: 60000", "data: []"));
+		assertEnded(stream, which);
+	}
+
+	/**
+	 * Asserts that a stream with no pushes was sent only an opening event and the last event, with the same
+	 * reconnection delay, in the range for the one-minute keep-alive.
+	 *
+	 * @param stream	the stream, which has ended
+	 * @param which	the stream, for the messages
+	 */
+	private static void assertEnded(RawStream stream, String which) {
+		List<String> lines = stream.lines().stream().filter(line -> ! line.isEmpty()).toList();
+		List<String> retries = lines.stream().filter(line -> line.startsWith("retry: ")).toList();
+		assertEquals(2, retries.size(), () -> which + " was sent its delay as it opened and as it ended: " + lines);
+		assertEquals(retries.get(0), retries.get(1), which + " keeps its delay");
+		assertReconnectDelay(Long.parseLong(retries.get(0).substring("retry: ".length())));
+		assertThat(which + " ended with the last event", lines, hasItems(": opened", ": closed", "data: []"));
+	}
+
+	/**
+	 * Asserts that a reconnection delay is from 0.5 to 1.5 times the keep-alive interval.
+	 *
+	 * @param millis	the delay
+	 */
+	private static void assertReconnectDelay(long millis) {
+		long keepAliveMillis = UtilImpl.PUSH_KEEP_ALIVE_TIME_IN_SECONDS * 1000L;
+		assertThat(millis, allOf(greaterThanOrEqualTo(keepAliveMillis / 2), lessThanOrEqualTo(keepAliveMillis * 3 / 2)));
 	}
 
 	/**
@@ -1082,13 +1181,15 @@ class SseClientHandlerTest extends JerseyTest {
 	}
 
 	/**
-	 * Asserts that an event is the last event of a stream closed by another thread.
+	 * Asserts that the last event sent is that of a stream closed by another thread, with the delay the stream opened with.
 	 *
-	 * @param event	the event
+	 * @param sink	what the stream sent
 	 */
-	private static void assertClosingEvent(OutboundSseEvent event) {
+	private static void assertClosingEvent(RecordingSink sink) {
+		OutboundSseEvent event = sink.sent.get(sink.sent.size() - 1);
 		assertEquals("closed", event.getComment());
-		assertEquals(UtilImpl.PUSH_KEEP_ALIVE_TIME_IN_SECONDS * 1000L, event.getReconnectDelay());
+		assertReconnectDelay(event.getReconnectDelay());
+		assertEquals(sink.sent.get(0).getReconnectDelay(), event.getReconnectDelay(), "the delay the stream opened with");
 		assertEquals("[]", event.getData());
 		assertThat("no event ID", event.getId(), is(nullValue()));
 	}

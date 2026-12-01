@@ -8,6 +8,7 @@ import java.util.TreeMap;
 import java.util.concurrent.BlockingDeque;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.LinkedBlockingDeque;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -73,10 +74,15 @@ import jakarta.ws.rs.sse.SseEventSink;
  *       handlers for that user are evicted before this one is registered. An evicted stream
  *       ends, so its {@code EventSource} reconnects after the reconnection delay and becomes
  *       the newest stream, evicting the next oldest in turn: with one more tab than the cap,
- *       the tabs take turns, one reconnecting at a time, one reconnection delay apart.</li>
+ *       the tabs take turns, one reconnecting at a time, its own reconnection delay after it
+ *       was evicted.</li>
  *   <li>Global: if {@link UtilImpl#PUSH_MAX_RECEIVERS_TOTAL} &gt; 0, the request is
  *       rejected when the limit is already reached.</li>
  * </ul>
+ *
+ * <p><strong>Reconnection:</strong> each stream picks its reconnection delay once, at random, and keeps it
+ * ({@link #reconnectDelayMillis}), so that the streams that end together (a restart, or a proxy that
+ * drops them all) do not all reconnect together.
  *
  * <p><strong>Thread safety:</strong> {@link #sendMessage(PushMessage)} may be called
  * from any thread. {@link #close()} is idempotent and safe to call concurrently.
@@ -93,7 +99,7 @@ public class SseClientHandler implements PushMessageReceiver {
 	private static final PushMessage WAKE = new PushMessage();
 
 	/**
-	 * The data of the event that ends a stream closed by another thread: a push with no items.
+	 * The data of the events that open a stream and end one closed by another thread: a push with no items.
 	 */
 	private static final String NO_ITEMS = "[]";
 
@@ -119,6 +125,12 @@ public class SseClientHandler implements PushMessageReceiver {
 	 * client reconnection via the SSE {@code Last-Event-ID} header.
 	 */
 	private final AtomicLong eventIdSequence = new AtomicLong(0);
+
+	/**
+	 * The stream's reconnection delay, sent with every event that has data: from 0.5 to 1.5 times the keep-alive
+	 * interval ({@link UtilImpl#PUSH_KEEP_ALIVE_TIME_IN_SECONDS}), picked at random and kept for the stream's life.
+	 */
+	private final long reconnectDelayMillis = randomReconnectDelayMillis();
 
 	/**
 	 * Epoch millis of the last successful send (message or keep-alive).
@@ -307,8 +319,8 @@ public class SseClientHandler implements PushMessageReceiver {
 	/**
 	 * Blocks and streams events until the connection is terminated.
 	 *
-	 * <p>On entry a keep-alive comment is sent immediately to flush the HTTP response
-	 * headers to the client. The loop then waits up to
+	 * <p>On entry the opening event ({@link #createOpening()}) is sent immediately, which gives the
+	 * client its reconnection delay and flushes the HTTP response headers. The loop then waits up to
 	 * {@link UtilImpl#PUSH_KEEP_ALIVE_TIME_IN_SECONDS} seconds for a message to appear
 	 * on {@link #messageQueue}. If the wait times out a keep-alive comment is sent
 	 * instead so the connection is not silently dropped by intermediate proxies.
@@ -329,8 +341,8 @@ public class SseClientHandler implements PushMessageReceiver {
 	 */
 	@SuppressWarnings("resource") // The sink is closed by try-with-resources in streamEvents once this method returns
 	private void sendMessageLoop(@Nonnull SseEventSink sink) throws InterruptedException {
-		// Immediately send a keep-alive to flush the headers to the client
-		if (!sendEvent(sink, createKeepAlive())) {
+		// Immediately send the reconnection delay, which flushes the headers to the client
+		if (!sendEvent(sink, createOpening())) {
 			return;
 		}
 
@@ -414,31 +426,52 @@ public class SseClientHandler implements PushMessageReceiver {
 	}
 
 	/**
+	 * Builds the first event of a stream, which gives the client the stream's reconnection delay before any push does.
+	 *
+	 * @return an {@link OutboundSseEvent} with a comment, the reconnection delay and an empty push
+	 */
+	private @Nonnull OutboundSseEvent createOpening() {
+		return createReconnectDelay("opened");
+	}
+
+	/**
 	 * Builds the last event of a stream closed by another thread (an eviction or the reaper).
 	 *
-	 * <p>It carries the data events' reconnection delay, so the client waits that long before it
-	 * reconnects even if it has had no data event (a browser's default is a few seconds). Its data is
-	 * an empty push, which every push handler loops over to no effect: the JAX-RS writers write a
-	 * reconnection delay only on an event with data, and an empty data line would reach the handlers
-	 * as an empty string, which is not JSON. It has no event ID, so the client's {@code Last-Event-ID}
-	 * stays that of the last real push.
-	 *
-	 * @return an {@link OutboundSseEvent} with a comment, a reconnection delay and an empty push
+	 * @return an {@link OutboundSseEvent} with a comment, the reconnection delay and an empty push
 	 */
 	private @Nonnull OutboundSseEvent createClosing() {
+		return createReconnectDelay("closed");
+	}
+
+	/**
+	 * Builds an event that carries the stream's reconnection delay and nothing else to act on, so the client waits that
+	 * long before it reconnects even if it has had no push (a browser's default is a few seconds).
+	 *
+	 * <p>Its data is an empty push, which every push handler loops over to no effect: the JAX-RS writers write a
+	 * reconnection delay only on an event with data, and an empty data line would reach the handlers as an empty
+	 * string, which is not JSON. It has no event ID, so the client's {@code Last-Event-ID} stays that of the last
+	 * real push.
+	 *
+	 * @param comment the event's comment, for whoever reads the stream
+	 * @return an {@link OutboundSseEvent} with the comment, the reconnection delay and an empty push
+	 */
+	private @Nonnull OutboundSseEvent createReconnectDelay(@Nonnull String comment) {
 		return sse.newEventBuilder()
-				.comment("closed")
-				.reconnectDelay(reconnectDelayMillis())
+				.comment(comment)
+				.reconnectDelay(reconnectDelayMillis)
 				.data(NO_ITEMS)
 				.mediaType(MediaType.APPLICATION_JSON_TYPE)
 				.build();
 	}
 
 	/**
-	 * @return the reconnection delay sent with data events and the last event: the keep-alive interval
+	 * Picks a stream's reconnection delay.
+	 *
+	 * @return a random number of milliseconds, from 0.5 to 1.5 times the keep-alive interval
 	 */
-	private static long reconnectDelayMillis() {
-		return UtilImpl.PUSH_KEEP_ALIVE_TIME_IN_SECONDS * 1000L;
+	private static long randomReconnectDelayMillis() {
+		long keepAliveMillis = UtilImpl.PUSH_KEEP_ALIVE_TIME_IN_SECONDS * 1000L;
+		return ThreadLocalRandom.current().nextLong(keepAliveMillis / 2, (keepAliveMillis * 3 / 2) + 1);
 	}
 
 	/**
@@ -459,7 +492,7 @@ public class SseClientHandler implements PushMessageReceiver {
 
 		return sse.newEventBuilder()
 				.id(String.valueOf(eventId))
-				.reconnectDelay(reconnectDelayMillis())
+				.reconnectDelay(reconnectDelayMillis)
 				.data(msgString)
 				.mediaType(MediaType.APPLICATION_JSON_TYPE)
 				.build();
