@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.skyve.impl.persistence.hibernate.DocumentFilterChecks.newSession;
 
 import java.lang.reflect.Method;
 import java.util.Map;
@@ -468,16 +469,6 @@ class CustomerDocumentScopesH2Test extends AbstractH2Test {
 				refs.put(documentName, original);
 			}
 		}
-	}
-
-	/** Sets the user on the thread's persistence with no filter left on it, as a new one has. */
-	@SuppressWarnings("resource") // the persistence owns the session, and the session factory is the application's
-	private static void newSession(User user) {
-		org.hibernate.Session session = ((AbstractHibernatePersistence) AbstractPersistence.get()).getSession();
-		for (Object name : session.getSessionFactory().getDefinedFilterNames()) {
-			session.disableFilter((String) name);
-		}
-		AbstractPersistence.get().setUser(user);
 	}
 
 	/** Inserts a row of the test customer's and returns its bizId. */

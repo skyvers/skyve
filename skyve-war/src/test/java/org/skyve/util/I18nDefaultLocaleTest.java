@@ -61,8 +61,10 @@ class I18nDefaultLocaleTest {
 
 	@Test
 	void aTextThatABundleLacksIsEnglish() {
-		// the Arabic bundle has no cockpit texts
-		assertEquals(ENGLISH, Util.nullSafeI18n(KEY, Locale.forLanguageTag("ar")));
+		// the Esperanto bundle is one of the tests, with one text only
+		Locale esperanto = Locale.forLanguageTag("eo");
+		assertEquals("Nur en Esperanto", Util.nullSafeI18n("test.esperanto", esperanto));
+		assertEquals(ENGLISH, Util.nullSafeI18n(KEY, esperanto));
 	}
 
 	@Test

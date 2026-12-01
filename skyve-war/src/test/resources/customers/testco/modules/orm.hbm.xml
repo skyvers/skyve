@@ -20,6 +20,7 @@
 		<filter name="testcotestOverrideLinkTargetUserIdFilter" condition="bizUserId=:userIdParam"/>
 	</class>
 
+	<!-- acme's class, on purpose: testco's crm module is like acme's, and one class mapped twice does for both customers -->
 	<class name="customers.acme.modules.crm.domain.Lead" table="TESTCO_Lead" entity-name="testcocrmLead">
 		<id name="bizId" length="36" />
 		<version name="bizVersion" unsaved-value="null" />
