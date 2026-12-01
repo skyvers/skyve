@@ -712,8 +712,7 @@ the SmartClient servlets do:
 A servlet, `CockpitServlet`, declared in `web.xml` and mapped to `/cockpit/*`, like Skyve's other services
 (decision 31). Commenting out its `<servlet>` and `<servlet-mapping>` removes the endpoint; the button and panel stay, and
 their calls answer 404. The
-`<cockpitRoles>` feature roles stay the normal per-customer switch, and the `web.xml` entry is the hard off switch for
-an installation.
+`<cockpitRoles>` feature roles are the only switch (decision 67).
 
 It follows `SmartClientSnapServlet`:
 - it calls `persistence.begin()` and then `WebUtil.processUserPrincipalForRequest(...)`, which sets the persistence's

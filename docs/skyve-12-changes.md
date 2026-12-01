@@ -175,7 +175,8 @@ Work through this list. Each item links to the detail.
     default locale.
 25. **Security: a push stream ends with its session** (every installation). It went on after the user signed out or
     the session expired, and still got their pushes. A page whose user is signed in again by Remember me
-    or container SSO gets none until the user comes back to it, or it is reloaded. See
+    or container SSO gets none until another request of theirs has signed them in and they come back to it,
+    or it is reloaded. See
     [Push streams and sessions](#push-streams-and-sessions).
 26. **Security: Skyve now refuses to start, and refuses to evict its metadata, if it cannot read every
     module and every customer's version of one.** It also refuses to evict it if one has been removed.
@@ -940,7 +941,7 @@ session is only unregistered, as by signing out everywhere or on the other devic
 keep-alive interval (`push.keepAliveTimeInSeconds`), and nothing pushed meanwhile is sent. A push that is
 being written as the session ends is the last one, and pushes still queued are dropped.
 
-The page asks for the stream again, is refused, and stops asking.
+The page asks for the stream again, is refused, and stops asking until the user comes back to it.
 
 - **After a session expires, a page of a user who is still signed in by Remember me or container SSO gets
   no pushes until another request of theirs has signed them in and they come back to the page, or it is
