@@ -3,8 +3,15 @@ package org.skyve.impl.web.service;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.when;
 
 import java.io.PrintWriter;
 import java.io.StringWriter;
@@ -37,8 +44,13 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.concurrent.Callable;
 
 import modules.test.AbstractSkyveTest;
+import org.apache.commons.lang3.exception.ExceptionUtils;
+import org.skyve.domain.Bean;
+import org.skyve.metadata.repository.ProvidedRepository;
+import org.skyve.metadata.view.model.list.ListModel;
 
 /**
  * Renders fixture metadata through {@code MetaDataServlet} and parses the result with a strict JSON parser.
@@ -341,6 +353,58 @@ class MetaDataServletJsonValidityH2Test extends AbstractSkyveTest {
 		// The menu renderer puts the context URL before a relative href.
 		String href = text(menuItem("link", link.getName()), "href");
 		assertTrue(href.endsWith("/fixture?q=" + NASTY), href);
+	}
+
+	/**
+	 * The kitchen sink's menu item of a list model: the model's data source is JSON, by the name the list servlet takes.
+	 */
+	@Test
+	void aMenuItemOfAModelHasTheModelsDataSource() throws Exception {
+		JsonNode item = menuItem("list", "Converters Numbers Model");
+		assertEquals("ConvertersFixture", text(item, "document"));
+		assertEquals("ConvertersNumbersModel", text(item, "model"));
+
+		JsonNode dataSource = parse(renderMetadata()).get("dataSources").get("kitchensink_ConvertersFixture__ConvertersNumbersModel");
+		assertEquals("kitchensink", text(dataSource, "module"));
+		assertEquals("ConvertersFixture", text(dataSource, "document"));
+		assertEquals("name", text(dataSource.get("fields").get(0), "name"));
+	}
+
+	@Test
+	void aMenuItemOfAModelWithNoColumnsOrDescriptionIsStillJson() throws Exception {
+		ListModel<Bean> model = mock(ListModel.class);
+		when(model.getDrivingDocument()).thenReturn(document(LIST_DOCUMENT_NAME));
+		when(model.getColumns()).thenReturn(List.of());
+
+		JsonNode dataSource = withListModel(model, () -> parse(renderMetadata())).get("dataSources").get("kitchensink_ConvertersFixture__ConvertersNumbersModel");
+
+		assertEquals("", text(dataSource, "title"));
+		assertEquals(0, dataSource.get("fields").size());
+	}
+
+	@Test
+	void aMenuItemOfAModelWithNoDrivingDocumentIsRefused() {
+		ListModel<Bean> model = mock(ListModel.class);
+
+		Exception e = assertThrows(Exception.class, () -> withListModel(model, this::renderMetadata));
+
+		assertTrue(ExceptionUtils.getStackTrace(e).contains("has no driving document defined"), e::toString);
+	}
+
+	/**
+	 * Calls with every list model of the repository being the given one.
+	 */
+	private static <T> T withListModel(ListModel<Bean> model, Callable<T> call) throws Exception {
+		ProvidedRepository repository = ProvidedRepositoryFactory.getNullSafe();
+		ProvidedRepository spied = spy(repository);
+		doReturn(model).when(spied).getListModel(any(), any(), any(), anyBoolean());
+		ProvidedRepositoryFactory.set(spied);
+		try {
+			return call.call();
+		}
+		finally {
+			ProvidedRepositoryFactory.set(repository);
+		}
 	}
 
 	@Test

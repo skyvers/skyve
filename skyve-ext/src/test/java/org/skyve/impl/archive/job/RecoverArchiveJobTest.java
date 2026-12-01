@@ -18,11 +18,24 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Collection;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 
+import org.apache.lucene.analysis.core.KeywordAnalyzer;
+import org.apache.lucene.document.Document;
+import org.apache.lucene.document.Field.Store;
+import org.apache.lucene.document.StringField;
+import org.apache.lucene.index.DirectoryReader;
 import org.apache.lucene.index.IndexWriter;
+import org.apache.lucene.index.IndexWriterConfig;
+import org.apache.lucene.index.Term;
+import org.apache.lucene.search.IndexSearcher;
 import org.apache.lucene.search.Query;
+import org.apache.lucene.search.TermQuery;
+import org.apache.lucene.store.ByteBuffersDirectory;
 import org.apache.lucene.store.Directory;
+import org.apache.lucene.store.FilterDirectory;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -225,24 +238,83 @@ class RecoverArchiveJobTest {
 		verify(persistence).commit(false);
 	}
 
+	/**
+	 * A search reads the index's last commit, so the corrupt file's entries must be gone from it before the file is
+	 * renamed: one still found would be loaded from a file that is not there. Entries of other files stay.
+	 */
 	@Test
-	@SuppressWarnings("resource")
-	void deleteIndexReferencesRemovesArchiveAndProgressEntries() throws Exception {
+	void deleteIndexReferencesIsSeenByTheNextSearch() throws Exception {
 		RecoverArchiveJob job = new RecoverArchiveJob();
 		ArchiveDocConfig config = new ArchiveDocConfig("admin", "Audit", "audit", 30);
-		IndexWriter writer = mock(IndexWriter.class);
-		Directory directory = mock(Directory.class);
-		ArchiveLuceneIndexerSingleton.getInstance()
-										.addIndexWriter(config, writer, directory);
-		try {
-			invokeDeleteIndexReferences(job, config, "audit.archive");
-
-			verify(writer).deleteDocuments(any(Query.class), any(Query.class));
-		}
-		finally {
+		try (Directory directory = new ByteBuffersDirectory();
+				KeywordAnalyzer analyzer = new KeywordAnalyzer();
+				IndexWriter writer = new IndexWriter(directory, new IndexWriterConfig(analyzer))) {
+			for (String filename : List.of("corrupt.archive", "good.archive")) {
+				writer.addDocument(indexEntry(IndexArchivesJob.FILENAME_FIELD, filename));
+				writer.addDocument(indexEntry(IndexArchivesJob.PROGRESS_FILENAME_FIELD, filename));
+			}
+			writer.commit();
 			ArchiveLuceneIndexerSingleton.getInstance()
-											.getLuceneConfigs()
-											.remove(config);
+											.addIndexWriter(config, writer, directory);
+			try {
+				invokeDeleteIndexReferences(job, config, "corrupt.archive");
+
+				try (DirectoryReader reader = DirectoryReader.open(directory)) {
+					IndexSearcher searcher = new IndexSearcher(reader);
+					assertEquals(0, countEntries(searcher, IndexArchivesJob.FILENAME_FIELD, "corrupt.archive"));
+					assertEquals(0, countEntries(searcher, IndexArchivesJob.PROGRESS_FILENAME_FIELD, "corrupt.archive"));
+					assertEquals(1, countEntries(searcher, IndexArchivesJob.FILENAME_FIELD, "good.archive"));
+					assertEquals(1, countEntries(searcher, IndexArchivesJob.PROGRESS_FILENAME_FIELD, "good.archive"));
+				}
+			}
+			finally {
+				ArchiveLuceneIndexerSingleton.getInstance()
+												.getLuceneConfigs()
+												.remove(config);
+			}
+		}
+	}
+
+	@Test
+	void deleteIndexReferencesWrapsACommitsIOException() throws Exception {
+		RecoverArchiveJob job = new RecoverArchiveJob();
+		ArchiveDocConfig config = new ArchiveDocConfig("admin", "Audit", "audit", 30);
+		AtomicBoolean diskFull = new AtomicBoolean();
+		try (Directory memory = new ByteBuffersDirectory();
+				Directory directory = new FilterDirectory(memory) {
+					@Override
+					public void sync(Collection<String> names) throws IOException {
+						if (diskFull.get()) {
+							throw new IOException("disk full");
+						}
+						super.sync(names);
+					}
+				};
+				KeywordAnalyzer analyzer = new KeywordAnalyzer();
+				IndexWriter writer = new IndexWriter(directory, new IndexWriterConfig(analyzer))) {
+			writer.addDocument(indexEntry(IndexArchivesJob.FILENAME_FIELD, "audit.archive"));
+			writer.addDocument(indexEntry(IndexArchivesJob.FILENAME_FIELD, "good.archive"));
+			writer.commit();
+			ArchiveLuceneIndexerSingleton.getInstance()
+											.addIndexWriter(config, writer, directory);
+			diskFull.set(true);
+			try {
+				InvocationTargetException thrown = assertThrows(InvocationTargetException.class,
+						() -> deleteIndexReferencesMethod().invoke(job, config, "audit.archive"));
+
+				assertSame(recoveryExceptionClass(), thrown.getCause().getClass());
+				assertEquals("Encountered an error interacting with index", thrown.getCause().getMessage());
+				assertEquals("disk full", thrown.getCause()
+												.getCause()
+												.getMessage());
+			}
+			finally {
+				// so that closing the writer, which commits, works
+				diskFull.set(false);
+				ArchiveLuceneIndexerSingleton.getInstance()
+												.getLuceneConfigs()
+												.remove(config);
+			}
 		}
 	}
 
@@ -271,6 +343,16 @@ class RecoverArchiveJobTest {
 											.getLuceneConfigs()
 											.remove(config);
 		}
+	}
+
+	private static Document indexEntry(String field, String filename) {
+		Document result = new Document();
+		result.add(new StringField(field, filename, Store.YES));
+		return result;
+	}
+
+	private static int countEntries(IndexSearcher searcher, String field, String filename) throws IOException {
+		return searcher.count(new TermQuery(new Term(field, filename)));
 	}
 
 	private static String invokeUndoSoftDeleteSQL(RecoverArchiveJob job, String tableName) throws Exception {

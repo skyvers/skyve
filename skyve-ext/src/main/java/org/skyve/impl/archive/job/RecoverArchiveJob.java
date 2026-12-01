@@ -234,8 +234,15 @@ public class RecoverArchiveJob extends CancellableJob {
     }
 
     /**
-     * Delete references in the lucene index. Both the progress entry, and
+     * Delete references in the lucene index, and commit. Both the progress entry, and
      * any document references which refer to the given filename.
+     * 
+     * Searches read the index's last commit, so without one they would go on finding
+     * the entries after the file they refer to has been renamed.
+     * 
+     * @param config The archived document type whose index to change.
+     * @param filename The corrupt archive's file name.
+     * @throws RecoveryException If the index cannot be changed or committed.
      */
     private void deleteIndexReferences(@Nonnull ArchiveDocConfig config, @Nonnull String filename) {
         Query archiveContents = new TermQuery(new Term(IndexArchivesJob.FILENAME_FIELD, filename));
@@ -248,6 +255,7 @@ public class RecoverArchiveJob extends CancellableJob {
         	@SuppressWarnings("resource")
 			IndexWriter writer = archiveLuceneIndexerSingleton.getIndexWriter(config);
             writer.deleteDocuments(archiveContents, progressContents);
+            writer.commit();
         } catch (
 
         IOException e) {

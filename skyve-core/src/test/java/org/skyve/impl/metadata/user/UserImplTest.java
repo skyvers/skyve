@@ -1188,7 +1188,7 @@ class UserImplTest {
 
 	@Test
 	@SuppressWarnings("static-method")
-	void aMenuItemOfAModelDoesNotGiveTheListOfItsDocument() {
+	void aMenuItemOfAModelGivesTheModelAndNotTheListOfItsDocument() {
 		ListItem item = new ListItem();
 		item.setDocumentName("User");
 		item.setModelName("model");
@@ -1197,17 +1197,21 @@ class UserImplTest {
 		DocumentRef ref = new DocumentRef();
 		ref.setDefaultQueryName("qUsers");
 		UserAccess list = UserAccess.documentAggregate("a", "User");
+		UserAccess model = UserAccess.modelAggregate("a", "User", "model");
 
 		UserImpl withoutDefaultQuery = userWithListHomes("a");
 		withoutDefaultQuery.putModuleMenu(module("a"), menu);
 		withListHomes(module -> { /* nothing to see */ }, () -> {
-			assertTrue(withoutDefaultQuery.canAccess(UserAccess.modelAggregate("a", "User", "model"), "desktop"));
+			assertTrue(withoutDefaultQuery.canAccess(model, "desktop"));
 			assertFalse(withoutDefaultQuery.canAccess(list, "desktop"));
 		});
 		UserImpl withDefaultQuery = userWithListHomes("a");
 		withDefaultQuery.putModuleMenu(module("a"), menu);
-		withListHomes(module -> { /* nothing to see */ }, Map.of("Contact", new DocumentRef(), "User", ref),
-						() -> assertFalse(withDefaultQuery.canAccess(list, "desktop")));
+		withListHomes(module -> { /* nothing to see */ }, Map.of("Contact", new DocumentRef(), "User", ref), () -> {
+			assertTrue(withDefaultQuery.canAccess(model, "desktop"));
+			assertTrue(withDefaultQuery.canAccess(UserAccess.queryAggregate("a", "qUsers"), "desktop"), "kept");
+			assertFalse(withDefaultQuery.canAccess(list, "desktop"));
+		});
 	}
 
 	@Test

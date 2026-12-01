@@ -130,7 +130,7 @@ class AccessProcessor {
 					documentName = aggregate.getDocumentName();
 					DocumentRef ref = module.getDocumentRefs().get(documentName);
 					queryName = ref.getDefaultQueryName();
-					if (queryName != null) {
+					if (queryName != null) { // for a model's menu item too, as it always has been
 						addAccessForUxUis(UserAccess.queryAggregate(moduleName, queryName), uxuis);
 					}
 					String modelName = aggregate.getModelName();
@@ -138,7 +138,7 @@ class AccessProcessor {
 						// the list by the name of the document, which is the default query's when there is one
 						addAccessForUxUis(UserAccess.documentAggregate(moduleName, documentName), uxuis);
 					}
-					else if (queryName == null) {
+					else {
 						addAccessForUxUis(UserAccess.modelAggregate(moduleName, documentName, modelName), uxuis);
 					}
 				}

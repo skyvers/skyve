@@ -1109,6 +1109,12 @@ queued and running work to finish; it does not wait once the work is done, so an
 nothing. After the wait, running work is interrupted and the rest is dropped, and the number lost
 is logged at WARN. 0 does not wait.
 
+### JSON metadata of list model menu items
+
+A menu item of a list model made `MetaDataServlet`'s response invalid JSON, as the
+model's data source was written as SmartClient script. It is now JSON, as a query's is, named
+`<menu module>_<document>__<model>`.
+
 ### Refused links
 
 With access control on, a user can be refused a list or record for one of two reasons: they have the
@@ -1144,7 +1150,9 @@ such a list still renders.
 **A document's list by its name.** A menu item of a document that has a default query now also gives
 access to the list by the document's name (`a=l&m=<module>&q=<document>`), in the menu item's UX/UIs.
 It lists the same query. Before, PrimeFaces refused it, with only the query's name (`q=<query>`)
-allowed. A menu item of a query gives the query only, as before.
+allowed. A menu item of a query gives the query only, as before. A menu item (list, tree, map or
+calendar) of a model now gives access to the model when its document has a default query as well; before, it gave the query's access and not
+the model's, so the list was refused.
 
 **Requests that are refused after the page has opened** (a list's rows, a SmartClient view or record) get
 "You don't have access to this, or it isn't available in this view." in place of the unexpected error and

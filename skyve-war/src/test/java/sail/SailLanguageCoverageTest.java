@@ -57,13 +57,12 @@ class SailLanguageCoverageTest {
 			Map.entry("setUp@requires", "each set-up requires the earlier ones without naming them; no shipped set-up needs more"),
 			// the test server's data and configuration
 			Map.entry("login@customer", "the test server has a default customer, so its sign in page has no customer field"),
-			// list models: no kitchen sink or admin menu item lists a model; ModelLookupFixture's view shows one
-			Map.entry("listGridNew@model", "the kitchen sink's only list model grid (ModelLookupFixture) has showAdd=\"false\""),
-			Map.entry("navigateCalendar@model", "the kitchen sink's calendar is of a document; no menu item lists a list model"),
-			Map.entry("navigateMap@model", "the kitchen sink's map is of a document; no menu item lists a list model"),
-			Map.entry("navigateTree@model", "the kitchen sink's tree is of a query; no menu item lists a list model"),
-			Map.entry("navigateList@model", "no menu item of the kitchen sink or admin lists a list model"),
-			Map.entry("pushListContext@model", "no menu item lists a list model"),
+			// list models: ModelLookupFixture's view shows one, and a menu item lists ConvertersNumbersModel
+			Map.entry("listGridNew@model", "ModelLookupFixture's list model grid has showAdd=\"false\", and the scripts make converters fixtures from their queries' lists"),
+			Map.entry("navigateCalendar@model", "the kitchen sink's calendar is of a document; its menu item of a list model is a list"),
+			Map.entry("navigateMap@model", "the kitchen sink's map is of a document; its menu item of a list model is a list"),
+			Map.entry("navigateTree@model", "the kitchen sink's tree is of a query; its menu item of a list model is a list"),
+			Map.entry("pushListContext@model", "a shipped script's context of the list model comes from its navigate steps"),
 			// other ways of naming what the shipped scripts name another way
 			Map.entry("navigateCalendar@query", "the kitchen sink's calendar menu item is of a document"),
 			Map.entry("navigateMap@query", "the kitchen sink's map menu item is of a document"),
@@ -76,7 +75,7 @@ class SailLanguageCoverageTest {
 			Map.entry("pushListContext@userAgentType", "a pushed context takes the automation's user agent unless a generated script says otherwise"),
 			Map.entry("navigateMap@refreshTimeInSeconds", "no executor reads it; kept for older scripts"),
 			Map.entry("navigateMap@showRefreshControls", "no executor reads it; kept for older scripts"),
-			Map.entry("listGridTool@model", "the kitchen sink's only list model grid lists values that do not change while a script runs, so a refresh has nothing to check"),
+			Map.entry("listGridTool@model", "the kitchen sink's list model grids list values that do not change while a script shows them, so a refresh has nothing to check"),
 			Map.entry("dataEnter@navigateToWidget", "no executor reads it (the interpreted ones find the widget wherever it is); kept for older scripts"),
 			// defaults that the kitchen sink has no reason to state
 			Map.entry("save@confirm", "the kitchen sink's only confirming Save (EscapingFixture's) sits after the default Save that <defaults/> adds, and <save/> presses the first"),

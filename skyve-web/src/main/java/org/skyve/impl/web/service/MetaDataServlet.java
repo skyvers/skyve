@@ -12,6 +12,7 @@ import java.util.TreeSet;
 
 import org.skyve.EXT;
 import org.skyve.content.MimeType;
+import org.skyve.domain.Bean;
 import org.skyve.domain.messages.SessionEndedException;
 import org.skyve.domain.types.converters.Format.TextCase;
 import org.skyve.impl.bind.BindUtil;
@@ -164,6 +165,7 @@ import org.skyve.impl.web.service.smartclient.SmartClientViewRenderer;
 import org.skyve.metadata.ConverterName;
 import org.skyve.metadata.DecoratedMetaData;
 import org.skyve.metadata.FilterOperator;
+import org.skyve.metadata.MetaDataException;
 import org.skyve.metadata.SortDirection;
 import org.skyve.metadata.controller.ImplicitActionName;
 import org.skyve.metadata.customer.Customer;
@@ -197,6 +199,7 @@ import org.skyve.metadata.view.View;
 import org.skyve.metadata.view.View.ViewParameter;
 import org.skyve.metadata.view.View.ViewType;
 import org.skyve.metadata.view.model.chart.Bucket;
+import org.skyve.metadata.view.model.list.ListModel;
 import org.skyve.metadata.view.widget.FilterParameter;
 import org.skyve.metadata.view.widget.bound.Bound;
 import org.skyve.metadata.view.widget.bound.Parameter;
@@ -517,15 +520,7 @@ public class MetaDataServlet extends HttpServlet {
 				}
 				else {
 					if (modelName != null) { // its a model
-						SmartClientViewRenderer.appendDataSourceDefinition(user, 
-																			customer, 
-																			menuModule, 
-																			itemDocument,
-																			modelName,
-																			uxui,
-																			true,
-																			dataSourceJson, 
-																			visitedDataSourceNames);
+						addModelDataSource(menuModule, itemDocument, modelName);
 					}
 					else {
 						MetaDataQueryDefinition query = menuModule.getDocumentDefaultQuery(customer, documentName);
@@ -535,15 +530,31 @@ public class MetaDataServlet extends HttpServlet {
 			}
 			
 			private void addQueryDataSource(@Nonnull MetaDataQueryDefinition query) {
-				String documentName = query.getDocumentName();
-				Module documentModule = query.getDocumentModule(customer);
-				Module owningModule = query.getOwningModule();
-				Document drivingDocument = documentModule.getDocument(customer, documentName);
+				Document drivingDocument = query.getDocumentModule(customer).getDocument(customer, query.getDocumentName());
+				String dataSourceName = new StringBuilder(32).append(query.getOwningModule().getName()).append('_').append(query.getName()).toString();
+				appendDataSource(dataSourceName, drivingDocument, query.isAggregate(), query.getLocalisedDescription(), query.getColumns());
+			}
+
+			private void addModelDataSource(@Nonnull Module menuModule, @Nonnull Document itemDocument, @Nonnull String modelName) {
+				ListModel<Bean> model = itemDocument.getListModel(customer, modelName, true);
+				// Note we cannot set the bean on the model here as we are only generating out the UI.
+				Document drivingDocument = model.getDrivingDocument();
+				if (drivingDocument == null) {
+					throw new MetaDataException("List Model " + model + " has no driving document defined and JSON clients can not support dynamic/late list grid generation");
+				}
+				String dataSourceName = new StringBuilder(64).append(menuModule.getName()).append('_').append(itemDocument.getName()).append("__").append(modelName).toString();
+				appendDataSource(dataSourceName, drivingDocument, false, model.getLocalisedDescription(), model.getColumns());
+			}
+
+			private void appendDataSource(@Nonnull String dataSourceName,
+										@Nonnull Document drivingDocument,
+										boolean aggregate,
+										@Nullable String description,
+										@Nonnull List<MetaDataQueryColumn> columns) {
 				String drivingDocumentName = drivingDocument.getName();
 				String drivingDocumentModuleName = drivingDocument.getOwningModuleName();
 				Module drivingDocumentModule = customer.getModule(drivingDocumentModuleName);
-				
-				String dataSourceName = new StringBuilder(32).append(owningModule.getName()).append('_').append(query.getName()).toString();
+
 				if (visitedDataSourceNames.contains(dataSourceName)) {
 					return;
 				}
@@ -554,12 +565,12 @@ public class MetaDataServlet extends HttpServlet {
 
 				ResolvedIcon icon = MetadataIconResolver.resolve(drivingDocument, null);
 				appendDataSourceIcon(dataSourceJson, icon);
-				dataSourceJson.append("\",\"aggregate\":").append(query.isAggregate());
+				dataSourceJson.append("\",\"aggregate\":").append(aggregate);
 				dataSourceJson.append(",\"canCreate\":").append(user.canCreateDocument(drivingDocument));
 				dataSourceJson.append(",\"canUpdate\":").append(user.canUpdateDocument(drivingDocument));
 				dataSourceJson.append(",\"canDelete\":").append(user.canDeleteDocument(drivingDocument));
 				dataSourceJson.append(",\"title\":\"");
-				dataSourceJson.append(OWASP.escapeJsonString(query.getLocalisedDescription()));
+				dataSourceJson.append((description == null) ? "" : OWASP.escapeJsonString(description));
 				dataSourceJson.append("\",\"fields\":[");
 
 				if (drivingDocumentName.equals(drivingDocument.getParentDocumentName())) { // hierarchical
@@ -568,7 +579,7 @@ public class MetaDataServlet extends HttpServlet {
 				
 				int cellHeight = 0; // fixed cell height of list grid (defined in data source)
 				
-				for (MetaDataQueryColumn column : query.getColumns()) {
+				for (MetaDataQueryColumn column : columns) {
 					if ((column instanceof MetaDataQueryProjectedColumn projected) && 
 							(! projected.isProjected())) {
 						continue;
@@ -629,7 +640,9 @@ public class MetaDataServlet extends HttpServlet {
 */
 				}
 
-				dataSourceJson.setLength(dataSourceJson.length() - 1); // remove the last field comma
+				if (dataSourceJson.charAt(dataSourceJson.length() - 1) == ',') { // a list model can have no columns
+					dataSourceJson.setLength(dataSourceJson.length() - 1); // remove the last field comma
+				}
 				dataSourceJson.append("]");
 				
 				// Add cellHeight if applicable
@@ -641,20 +654,6 @@ public class MetaDataServlet extends HttpServlet {
 				visitedDataSourceNames.add(dataSourceName);
 			}
 
-/*
-			private void addModelDataSource(Document itemDocument, String modelName) {
-				ListModel<Bean> model = itemDocument.getListModel(customer, modelName, true);
-				// Note we cannot set the bean on the model here as we are only generating out the UI.
-				Document drivingDocument = model.getDrivingDocument();
-				if (drivingDocument == null) {
-					throw new MetaDataException("List Model" + model + " has no driving document defined and JSON clients can not support dynamic/late list grid generation");
-				}
-				String drivingDocumentModuleName = drivingDocument.getOwningModuleName();
-				Module drivingDocumentModule = customer.getModule(drivingDocumentModuleName);
-
-				String dataSourceName = new StringBuilder(32).append(drivingDocumentModuleName).append('_').append(itemDocument.getName()).append("__").append(modelName).toString();
-			}
-*/
 /*			
 			private void addDataSource() {
 				String documentName = query.getDocumentName();
