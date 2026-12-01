@@ -603,9 +603,9 @@ public abstract class FileSystemRepository extends MutableCachedRepository {
 	 * eviction started.
 	 *
 	 * <p>A module is named here for as long as its metadata can be looked up, whatever becomes of its files. The
-	 * persistence walks these names to set the filters that keep users to the rows they may see, so a listing that does
-	 * not have every module that was here, or cannot read one, fails and is not remembered. A module removed from the
-	 * module namespace stays here until the application is restarted.
+	 * persistence walks these names for every user, and the rows of a module that is not among them cannot be read, so a
+	 * listing that does not have every module that was here, or cannot read one, fails and is not remembered. A module
+	 * removed from the module namespace stays here until the application is restarted.
 	 *
 	 * <p>Complexity: O(m) in the number of modules and customers' versions of them.
 	 *
@@ -627,18 +627,21 @@ public abstract class FileSystemRepository extends MutableCachedRepository {
 	 *
 	 * <p>A module is considered valid only when its directory contains a module XML file
 	 * named after that module. One that is not there is left out, but one that is there and cannot be read
-	 * fails the listing, as does one that was there before: without its module's filters, a document's rows are not
-	 * restricted, and without a customer's version, the module's own roles can give its users more.
+	 * fails the listing, as does one that was there before: without a module its rows cannot be read, and without a
+	 * customer's version of one the module's own roles can give its users more.
 	 *
 	 * @return the keys, in a new list
 	 * @throws MetaDataException when a module or a customer's version of one is no longer there, or when a directory of
-	 * 			them, the directory of one whose name does not start with a dot, or its XML file cannot be read
+	 * 			them, the directory of one, or its XML file cannot be read; but for those whose names start with a dot
 	 */
 	private @Nonnull List<String> listModuleKeys() {
 		List<String> result = new ArrayList<>();
 		addModuleKeys(MODULES_NAMESPACE, result);
 		for (Path customerDirectory : list(new File(absolutePath + CUSTOMERS_NAMESPACE).toPath())) {
-			addModuleKeys(CUSTOMERS_NAMESPACE + customerDirectory.getFileName() + '/' + MODULES_NAMESPACE, result);
+			String customerName = customerDirectory.getFileName().toString();
+			if (customerName.charAt(0) != '.') {
+				addModuleKeys(CUSTOMERS_NAMESPACE + customerName + '/' + MODULES_NAMESPACE, result);
+			}
 		}
 
 		List<String> removed = new ArrayList<>(moduleKeys);

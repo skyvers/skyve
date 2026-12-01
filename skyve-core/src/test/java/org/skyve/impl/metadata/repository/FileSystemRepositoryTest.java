@@ -1573,6 +1573,15 @@ class FileSystemRepositoryTest {
 	}
 
 	@Test
+	void aCustomersDirectoryWhoseNameStartsWithADotNeedNotBeRead() throws Exception {
+		createVanillaModule("modA");
+		Path hidden = Files.createDirectories(tempDir.resolve("customers/.hidden"));
+		linkToItself(tempDir.resolve("customers/.link"));
+
+		whileUnreadable(hidden, () -> assertEquals(List.of("modA"), new LocalDesignRepository(basePath).getAllVanillaModuleNames()));
+	}
+
+	@Test
 	void aRepositoryIsNotCreatedWhenACustomersModulesCannotBeRead() throws Exception {
 		createVanillaModule("modA");
 		Path modules = Files.createDirectories(tempDir.resolve("customers/acme/modules"));

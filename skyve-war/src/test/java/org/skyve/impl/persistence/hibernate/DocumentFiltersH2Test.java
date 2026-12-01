@@ -2,31 +2,20 @@ package org.skyve.impl.persistence.hibernate;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.skyve.impl.persistence.hibernate.DocumentFilterChecks.check;
+import static org.skyve.impl.persistence.hibernate.DocumentFilterChecks.checksOf;
+import static org.skyve.impl.persistence.hibernate.DocumentFilterChecks.newSession;
+import static org.skyve.impl.persistence.hibernate.DocumentFilterChecks.user;
 
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.List;
-import java.util.Map;
-import java.util.Map.Entry;
 import java.util.Objects;
-import java.util.Set;
-import java.util.TreeMap;
-import java.util.TreeSet;
 import java.util.UUID;
-import java.util.function.BiFunction;
 import java.util.function.Consumer;
 
-import org.hibernate.Filter;
-import org.hibernate.Session;
-import org.hibernate.engine.spi.SessionFactoryImplementor;
-import org.hibernate.engine.spi.SharedSessionContractImplementor;
-import org.hibernate.internal.FilterImpl;
-import org.hibernate.persister.entity.AbstractEntityPersister;
-import org.hibernate.persister.entity.EntityPersister;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -38,13 +27,10 @@ import org.skyve.domain.messages.DomainException;
 import org.skyve.domain.messages.UniqueConstraintViolationException;
 import org.skyve.impl.metadata.customer.CustomerImpl;
 import org.skyve.impl.metadata.model.document.AssociationImpl;
-import org.skyve.impl.metadata.module.menu.ListItem;
-import org.skyve.impl.metadata.module.menu.MenuGroupImpl;
 import org.skyve.impl.metadata.repository.DefaultRepository;
 import org.skyve.impl.metadata.repository.LocalDataStoreRepository;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.repository.document.DocumentMetaData;
-import org.skyve.impl.metadata.user.SuperUser;
 import org.skyve.impl.metadata.user.UserImpl;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.util.UtilImpl;
@@ -75,40 +61,19 @@ import modules.test.domain.UniqueConstraintPersistent;
 import util.AbstractH2Test;
 
 /**
- * Compares the filters that a session has enabled with those that the session factory defines: at any point, every entity
- * that a user's customer can reach must have exactly the filters of its document's scope, whatever an override of the
- * customer's makes of the document or of the one it extends.
- *
- * <p>A customer reaches a document's entity by the document's name, as {@code getDocumentEntityName()} resolves it: the
- * customer's own entity when there is one, and otherwise the vanilla entity. Every other entity that the mapping has,
- * vanilla or the customer's own, must have no rows in any state. Only those of other customers are not checked.
+ * Compares the filters that a session has enabled with those that it should have, by {@link DocumentFilterChecks}, for every
+ * customer and kind of user, after saves and deletes, and whatever an override of the customer's makes of a document or of
+ * the one it extends.
  *
  * <p>The overrides that the repository's customers do not have are put into the repository of the test. The mapping is the
  * one that was generated without them, as it is for any metadata that the generator takes another way.
  */
-@SuppressWarnings({"static-method",
-					"resource", // the persistence owns the session, and the application the session factory
-					"java:S5976"}) // a test of each shape of override is named for the shape, and the shapes are not all made the same way
+@SuppressWarnings({"static-method", "java:S5976"}) // a test of each shape of override is named for the shape, and the shapes are not all made the same way
 class DocumentFiltersH2Test extends AbstractH2Test {
-	private static final String NONE = "NoneFilter";
-	private static final String CUSTOMER_FILTER = "CustomerFilter";
-	private static final String DATA_GROUP = "DataGroupIdFilter";
-	private static final String USER_ID = "UserIdFilter";
 	private static final String TEST = "test";
 	private static final String UNIQUE_BASE = "MappedExtensionUniqueJoinedStrategy";
 	private static final String UNIQUE_SUB = "MappedSubclassedUniqueJoinedStrategy";
 	private static final String UNIQUE_TABLE = "TEST_MappedExtensionUniqueJoinedStrategy";
-
-	/** An entity's document. */
-	private record Doc(String moduleName, String documentName) {
-		/** Returns the name of the vanilla entity. */
-		String entityName() {
-			return moduleName + documentName;
-		}
-	}
-
-	/** The metadata as the mapping was generated from it. */
-	private static ProvidedRepository generated;
 
 	private ProvidedRepository original;
 	private OverridingRepository repository;
@@ -117,7 +82,6 @@ class DocumentFiltersH2Test extends AbstractH2Test {
 	@BeforeEach
 	void makeTheRepository() {
 		original = ProvidedRepositoryFactory.getNullSafe();
-		generated = original;
 		superUser = CORE.getPersistence().getUser();
 		repository = new OverridingRepository();
 		DefaultRepository chain = new DefaultRepository();
@@ -153,6 +117,18 @@ class DocumentFiltersH2Test extends AbstractH2Test {
 				AbstractPersistence.get().setUser(user);
 				check(second + " after " + first, user, user::getScope);
 			}
+		}
+	}
+
+	/** A single customer's installation applies no customer filters. */
+	@Test
+	void theUsersOfASingleCustomerHaveTheFiltersOfTheirScopes() {
+		UtilImpl.CUSTOMER = TEST;
+		try {
+			assertAll(checksOf(TEST));
+		}
+		finally {
+			UtilImpl.CUSTOMER = null;
 		}
 	}
 
@@ -461,7 +437,7 @@ class DocumentFiltersH2Test extends AbstractH2Test {
 	@Test
 	void aCustomersOwnDocumentLeftOut() {
 		testModule().getDocumentRefs().remove("OverrideCustomerOnly");
-		assertAll(checksOf(TEST));
+		assertAll(checksOf(TEST, "test.OverrideCustomerOnly"));
 	}
 
 	@Test
@@ -469,13 +445,13 @@ class DocumentFiltersH2Test extends AbstractH2Test {
 		testModule(); // loaded with the customer
 		repository.vanillaTestModule = true;
 		assertEquals(repository.getModule(null, TEST), testModule());
-		assertAll(checksOf(TEST));
+		assertAll(checksOf(TEST, "test.OverrideCustomerOnly"));
 	}
 
 	@Test
 	void aModuleThatTheCustomerNoLongerHas() {
 		((CustomerImpl) Objects.requireNonNull(repository.getCustomer(TEST))).getModuleEntries().remove(TEST);
-		assertAll(checksOf(TEST));
+		assertAll(checksOf(TEST, "test.OverrideCustomerOnly"));
 	}
 
 	/** The rest of the walk, and the entities that no document names, are left with no rows. */
@@ -498,205 +474,6 @@ class DocumentFiltersH2Test extends AbstractH2Test {
 	private static boolean isBeforeTestModule(String moduleName) {
 		List<String> names = ProvidedRepositoryFactory.getNullSafe().getAllVanillaModuleNames();
 		return names.indexOf(moduleName) < names.indexOf(TEST);
-	}
-
-	// ======== the check ========
-
-	/** Returns the checks of a customer's users: with no menu, with menus, and a super user. */
-	private static List<Executable> checksOf(String customerName) {
-		UserImpl menus = user(customerName);
-		Customer customer = menus.getCustomer();
-		for (Module module : customer.getModules()) {
-			MenuGroupImpl menu = new MenuGroupImpl();
-			menu.getItems().add(new ListItem());
-			menus.putModuleMenu(module, menu);
-		}
-		assertFalse(menus.getAccessibleModuleNames().isEmpty());
-		return List.of(() -> check(customerName + " no menu", user(customerName)),
-						() -> check(customerName + " menus", menus),
-						() -> check(customerName + " super user", new SuperUser(user(customerName))));
-	}
-
-	/** Checks a user once they are set, inside an elevation to each scope, nested in another, and after each. */
-	private static void check(String name, User user) {
-		newSession(user);
-		check(name + " set", user, user::getScope);
-		for (DocumentPermissionScope scope : DocumentPermissionScope.values()) {
-			CORE.getPersistence().withDocumentPermissionScopes(scope, (Consumer<Persistence>) p -> {
-				check(name + " in " + scope, user, (m, d) -> scope);
-				p.withDocumentPermissionScopes(DocumentPermissionScope.global,
-												(Consumer<Persistence>) q -> check(name + " in global in " + scope, user, (m, d) -> DocumentPermissionScope.global));
-				check(name + " in " + scope + " after global", user, user::getScope);
-			});
-			check(name + " after " + scope, user, user::getScope);
-		}
-	}
-
-	/** Checks every filter of the session's now against the scope that each document should have. */
-	private static void check(String state, User user, BiFunction<String, String, DocumentPermissionScope> scopeOf) {
-		Map<String, EntityPersister> persisters = sessionFactory().getMetamodel().entityPersisters();
-		Map<String, Doc> reachable = reachable(user.getCustomer(), persisters.keySet());
-		Set<String> defined = filteredEntities();
-
-		Map<String, String> expected = new TreeMap<>();
-		List<Executable> checks = new ArrayList<>();
-		for (Entry<String, Doc> entity : reachable.entrySet()) {
-			String entityName = entity.getKey();
-			if (defined.contains(entityName)) {
-				Doc doc = entity.getValue();
-				expected.putAll(filters(entityName, user, scopeOf.apply(doc.moduleName(), doc.documentName())));
-			}
-			else {
-				String root = ((AbstractEntityPersister) Objects.requireNonNull(persisters.get(entityName))).getRootEntityName();
-				checks.add(() -> assertTrue(reachable.containsKey(root) && defined.contains(root), state + ": " + entityName + " is filtered by " + root));
-			}
-		}
-		for (String entityName : defined) {
-			if ((! reachable.containsKey(entityName)) && (! isOtherCustomers(entityName, user.getCustomer()))) {
-				expected.putAll(filters(entityName, user, DocumentPermissionScope.none));
-			}
-		}
-
-		Map<String, String> enabled = new TreeMap<>();
-		for (Entry<String, Filter> filter : ((SharedSessionContractImplementor) session()).getLoadQueryInfluencers().getEnabledFilters().entrySet()) {
-			if (! isOtherCustomers(entityName(filter.getKey()), user.getCustomer())) {
-				enabled.put(filter.getKey(), String.valueOf(((FilterImpl) filter.getValue()).getParameters()));
-			}
-		}
-		checks.add(() -> assertEquals(expected, enabled, state));
-		assertAll(state, checks);
-	}
-
-	/** Returns the entities that a customer reaches by the names of the documents that it and the modules declare. */
-	private static Map<String, Doc> reachable(Customer customer, Collection<String> entityNames) {
-		Map<String, Doc> result = new TreeMap<>();
-		for (Doc doc : docs(ProvidedRepositoryFactory.getNullSafe(), customer)) {
-			String own = customer.getName() + doc.entityName();
-			String entityName = entityNames.contains(own) ? own : doc.entityName();
-			if (entityNames.contains(entityName)) {
-				assertEquals(null, result.put(entityName, doc), entityName + " is of one document");
-			}
-		}
-		return result;
-	}
-
-	/** Returns the documents of the customer's versions of the modules and of the modules themselves. */
-	private static Set<Doc> docs(ProvidedRepository repository, Customer customer) {
-		Set<Doc> result = new TreeSet<>((a, b) -> (a.moduleName() + '.' + a.documentName()).compareTo(b.moduleName() + '.' + b.documentName()));
-		for (String moduleName : repository.getAllVanillaModuleNames()) {
-			List<Module> versions = new ArrayList<>();
-			versions.add(repository.getModule(null, moduleName));
-			if (((CustomerImpl) customer).getModuleEntries().containsKey(moduleName)) {
-				versions.add(repository.getModule(customer, moduleName));
-			}
-			for (Module version : versions) {
-				for (Entry<String, DocumentRef> ref : Objects.requireNonNull(version).getDocumentRefs().entrySet()) {
-					if (moduleName.equals(ref.getValue().getOwningModuleName())) {
-						result.add(new Doc(moduleName, ref.getKey()));
-					}
-				}
-			}
-		}
-		return result;
-	}
-
-	/** Determines whether an entity is another customer's: a document of that customer's, as it was generated. */
-	private static boolean isOtherCustomers(String entityName, Customer customer) {
-		ProvidedRepository repository = ProvidedRepositoryFactory.getNullSafe();
-		for (String otherName : repository.getAllCustomerNames()) {
-			if ((! otherName.equals(customer.getName())) && entityName.startsWith(otherName)) {
-				Customer other = Objects.requireNonNull(generated.getCustomer(otherName));
-				if (docs(generated, other).stream().anyMatch(doc -> entityName.equals(otherName + doc.entityName()))) {
-					return true;
-				}
-			}
-		}
-		return false;
-	}
-
-	/** Returns the names of the entities that the session factory defines filters of, each with all four. */
-	private static Set<String> filteredEntities() {
-		Set<String> result = new TreeSet<>();
-		Set<String> names = filterNames();
-		for (String name : names) {
-			String entityName = entityName(name);
-			assertTrue(names.containsAll(Set.of(entityName + NONE, entityName + CUSTOMER_FILTER, entityName + DATA_GROUP, entityName + USER_ID)), entityName);
-			result.add(entityName);
-		}
-		assertFalse(result.isEmpty());
-		return result;
-	}
-
-	/** Returns the name of a filter's entity. */
-	private static String entityName(String filterName) {
-		for (String suffix : List.of(NONE, CUSTOMER_FILTER, DATA_GROUP, USER_ID)) {
-			if (filterName.endsWith(suffix)) {
-				return filterName.substring(0, filterName.length() - suffix.length());
-			}
-		}
-		throw new IllegalStateException(filterName);
-	}
-
-	/** Returns the filters, with their parameters, that a scope needs of an entity. */
-	private static Map<String, String> filters(String entityName, User user, DocumentPermissionScope scope) {
-		assertEquals(null, UtilImpl.CUSTOMER, "the harness is multi-tenant");
-		Map<String, String> result = new TreeMap<>();
-		if (scope == DocumentPermissionScope.none) {
-			result.put(entityName + NONE, "{}");
-		}
-		else if (scope != DocumentPermissionScope.global) {
-			result.put(entityName + CUSTOMER_FILTER, "{customerParam=" + user.getCustomer().getName() + '}');
-			if ((scope != DocumentPermissionScope.customer) && (user.getDataGroupId() != null)) {
-				result.put(entityName + DATA_GROUP, "{dataGroupIdParam=" + user.getDataGroupId() + '}');
-			}
-			if (scope == DocumentPermissionScope.user) {
-				result.put(entityName + USER_ID, "{userIdParam=" + user.getId() + '}');
-			}
-		}
-		return result;
-	}
-
-	/** Makes a user of a customer's with no menu, whose scopes differ from document to document. */
-	private static UserImpl user(String customerName) {
-		UserImpl result = new UserImpl() {
-			private static final long serialVersionUID = 1L;
-
-			@Override
-			public DocumentPermissionScope getScope(String moduleName, String documentName) {
-				DocumentPermissionScope[] scopes = DocumentPermissionScope.values();
-				return scopes[Math.floorMod((moduleName + '.' + documentName).hashCode(), scopes.length)];
-			}
-		};
-		result.setCustomerName(customerName);
-		result.setName(customerName + " user");
-		result.setId(customerName + " id");
-		result.setDataGroupId(customerName + " group");
-		return result;
-	}
-
-	/** Sets the user on the thread's persistence with no filter left on it, as a new one has. */
-	private static void newSession(User user) {
-		for (String name : filterNames()) {
-			session().disableFilter(name);
-		}
-		AbstractPersistence.get().setUser(user);
-	}
-
-	/** Returns the names of the filters that the session factory defines. */
-	private static Set<String> filterNames() {
-		Set<String> result = new TreeSet<>();
-		for (Object name : sessionFactory().getDefinedFilterNames()) {
-			result.add((String) name);
-		}
-		return result;
-	}
-
-	private static Session session() {
-		return ((AbstractHibernatePersistence) AbstractPersistence.get()).getSession();
-	}
-
-	private static SessionFactoryImplementor sessionFactory() {
-		return (SessionFactoryImplementor) session().getSessionFactory();
 	}
 
 	/** Returns the test customer's version of the test module. */

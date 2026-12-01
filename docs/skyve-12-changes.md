@@ -1207,11 +1207,13 @@ its metadata is evicted, rather than for every user, so a running server no long
 directory for document permission scopes. Requests are also cheaper. A module, or a customer's version of one,
 that is there but cannot be read is now an error, and so is one that has gone since.
 
-**At startup**, Skyve does not deploy when it cannot read `modules`, a customer's `modules`, a directory in one of
-them whose name does not start with a dot, or a module's XML file. The exception names what it could not read. Let
-the operating system user that Skyve runs as read it, or remove it if it is not a module's (the `lost+found` of a
-mounted disk, for example). Maven goals and tools that read the modules, domain generation included, fail in the
-same way.
+**At startup**, Skyve does not deploy when it cannot read `modules`, a customer's `modules`, the directory of a module
+or of a customer's version of one, the module's XML file, or a directory in it, down to three levels below the
+module's (those of a document's views for a UX/UI). That includes a link that cannot be followed because it leads to
+itself. Anything whose name starts with a dot is left alone, and so is a link to something that is not there. The
+exception names what it could not read. Let the operating system user that Skyve runs as read it, or remove it if it
+is not a module's (the `lost+found` of a mounted disk, or a `node_modules`, for example). Maven goals and tools that
+read the modules, domain generation included, fail in the same way.
 
 **When you evict the metadata** (the Control Panel), the modules and the customers' versions of them are listed
 first. If one cannot be read, or one that Skyve has is no longer there, the eviction is refused with a message that
@@ -1231,13 +1233,13 @@ call `super.populateKeys()`. Otherwise the repository names no modules and Skyve
 This fixes another data security fault in every earlier version. It affects you only if a customer of
 yours overrides a module (`customers/<customer>/modules/<module>/<module>.xml`), or one of its documents, and
 its version declares a document that the module does not, makes one persistent, transient or dynamic, or
-leaves one out, or if you change such a version while Skyve runs.
+leaves one out, if a customer of yours has a module of its own, or if you change such a version while Skyve runs.
 
 **What changed.** Document permission scopes are now set, for every user, for every document of the customer's
 version of each module that the customer has, and for the module's own version of a document that the
-customer's version leaves out, or makes transient or dynamic. A table that is mapped but that no document of the
-customer's, or of the module, names any more has no rows in BizQL and document queries, for super users too and
-whatever the elevation. SQL is not affected.
+customer's version leaves out, or makes transient or dynamic. That includes a module that only the customer has.
+Any other entity that is mapped has no rows in BizQL and document queries, for super users too and whatever the
+elevation: one that no document names any more, or another customer's. SQL is not affected.
 
 **Who must act.** An application with such a customer, if code of its own reads one of these documents without
 elevating, as any user: an ordinary user, the public user, a REST user, someone who is registering themselves,

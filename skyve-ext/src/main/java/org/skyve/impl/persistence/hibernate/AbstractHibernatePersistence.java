@@ -13,6 +13,7 @@ import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
@@ -204,6 +205,7 @@ public abstract class AbstractHibernatePersistence extends AbstractPersistence {
 	private static final String CONFIG_FALSE = "false";
 	private static final String FROM_BEAN = " from bean ";
 	private static final String TYPE_COLUMN_SUFFIX = "_type";
+	private static final String NONE_FILTER = "NoneFilter";
 	private static final String VALUES_SQL = ") values (:";
 	private static final String WHERE_SQL = " where ";
 
@@ -221,9 +223,10 @@ public abstract class AbstractHibernatePersistence extends AbstractPersistence {
 	private static SessionFactory sf = null;
 
 	/**
-	 * The entities of the session factory that have the filters of document permission scopes, replaced with it.
+	 * The names of the entities that the session factory has filters of document permission scopes of: those at the top of
+	 * each hierarchy, whoever's they are. Never modified: a new list replaces it, with the session factory.
 	 */
-	private static FilteredEntities filteredEntities = null;
+	private static List<String> filteredEntityNames = List.of();
 	
 	/**
 	 * Hibernate metadata assembled from Skyve repository mappings.
@@ -494,8 +497,7 @@ public abstract class AbstractHibernatePersistence extends AbstractPersistence {
 		ProvidedRepository repository = ProvidedRepositoryFactory.getNullSafe();
 		StringBuilder sb = new StringBuilder(64);
 
-		List<String> moduleNames = repository.getAllVanillaModuleNames();
-		for (String moduleName : moduleNames) {
+		for (String moduleName : repository.getAllVanillaModuleNames()) {
 			// repository.REPOSITORY_DIRECTORY
 			sb.setLength(0);
 			sb.append(ProvidedRepository.MODULES_NAME).append('/');
@@ -529,12 +531,13 @@ public abstract class AbstractHibernatePersistence extends AbstractPersistence {
 		bizKeyLength = ((Column) metadata.getEntityBinding(AppConstants.ADMIN_MODULE_NAME + AppConstants.CONTACT_DOCUMENT_NAME).getProperty(Bean.BIZ_KEY).getValue().getColumnIterator().next()).getLength();
 		
 		try {
-			sf = sessionFactoryBuilder.build();
+			SessionFactory sessionFactory = sessionFactoryBuilder.build();
+			filteredEntityNames = getFilteredEntityNames(sessionFactory);
+			sf = sessionFactory;
 		}
 		catch (CacheException e) {
 			throw new IllegalStateException("A cache definition is missing from the json that is referenced in a document - see the hibernate exception below for the cache name in []", e);
 		}
-		filteredEntities = new FilteredEntities(sf.getDefinedFilterNames(), moduleNames);
 
 		if (UtilImpl.DDL_SYNC) {
 			try {
@@ -546,6 +549,23 @@ public abstract class AbstractHibernatePersistence extends AbstractPersistence {
 		}
 
 		warnUnlessReadCommitted();
+	}
+
+	/**
+	 * Returns the names of the entities that a session factory has filters of document permission scopes of.
+	 *
+	 * @param sessionFactory The session factory.
+	 * @return The entity names, in an unmodifiable list.
+	 */
+	private static @Nonnull List<String> getFilteredEntityNames(@Nonnull SessionFactory sessionFactory) {
+		List<String> result = new ArrayList<>();
+		for (Object filterName : sessionFactory.getDefinedFilterNames()) {
+			String name = (String) filterName;
+			if (name.endsWith(NONE_FILTER)) {
+				result.add(name.substring(0, name.length() - NONE_FILTER.length()));
+			}
+		}
+		return Collections.unmodifiableList(result);
 	}
 
 	/**
@@ -1038,39 +1058,46 @@ public abstract class AbstractHibernatePersistence extends AbstractPersistence {
 	}
 
 	/**
-	 * Apply Hibernate filters to every document's mapped entity, in every module.
-	 * An entity left out here is not filtered at all, so the metadata says only which documents there are - those that the
-	 * customer's version of the module declares, if the customer has the module, and those that the module itself does, as
-	 * an entity stays mapped when the customer's version leaves its document out - and the mapping says which of them have
+	 * Apply Hibernate filters to every entity that has them.
+	 * The metadata says only which documents there are: those that the customer's version of each module that it has
+	 * declares, whether or not there is a vanilla module of the name, and those that each vanilla module does, as an entity
+	 * stays mapped when the customer's version leaves its document out. The mapping says which of their entities have
 	 * filters, whatever either version makes of a document or of the one it extends. The user's menus play no part.
-	 * Then every other entity that can be the customer's, or is vanilla, is left with no rows in any scope, super users'
-	 * included: one whose document nothing declares any more, the vanilla entity of a document that the customer has its
-	 * own of and, when this throws, what it did not get to.
+	 * Every entity that this does not get to, whoever's it is, is left with no rows in any scope, super users' included:
+	 * another customer's, one whose document nothing declares any more, the vanilla entity of a document that the customer
+	 * has its own of and, when this throws, the rest.
+	 *
+	 * <p>Complexity: O(d + e) in the numbers of documents declared and of entities with filters.
 	 *
 	 * @param scopeOf Answers the scope to apply to a document of a module.
 	 */
 	private void applyDocumentPermissionScopes(@Nonnull BiFunction<String, String, DocumentPermissionScope> scopeOf) {
-		ProvidedRepository repository = ProvidedRepositoryFactory.getNullSafe();
-		Customer customer = user.getCustomer();
 		Map<String, ScopedDocument> documents = new HashMap<>();
 		scopedDocuments = documents;
 
 		try {
-			for (String moduleName : repository.getAllVanillaModuleNames()) {
+			ProvidedRepository repository = ProvidedRepositoryFactory.getNullSafe();
+			Customer customer = user.getCustomer();
+			List<String> vanillaModuleNames = repository.getAllVanillaModuleNames();
+			Set<String> moduleNames = new LinkedHashSet<>(vanillaModuleNames);
+			moduleNames.addAll(((CustomerImpl) customer).getModuleEntries().keySet());
+
+			for (String moduleName : moduleNames) {
+				boolean vanilla = vanillaModuleNames.contains(moduleName);
 				Set<String> documentNames = new HashSet<>();
 				Module customerModule = hasModule(customer, moduleName) ? repository.getModule(customer, moduleName) : null;
 				if (customerModule != null) {
-					applyFilters(customer, customerModule, moduleName, documentNames, documents, scopeOf);
+					applyFilters(customer, customerModule, moduleName, vanilla, documentNames, documents, scopeOf);
 				}
 
-				Module vanillaModule = repository.getModule(null, moduleName);
+				Module vanillaModule = vanilla ? repository.getModule(null, moduleName) : null;
 				if (vanillaModule != null) {
-					applyFilters(null, vanillaModule, moduleName, documentNames, documents, scopeOf);
+					applyFilters(null, vanillaModule, moduleName, vanilla, documentNames, documents, scopeOf);
 				}
 			}
 		}
 		finally {
-			for (String entityName : filteredEntities.getEntityNames(customer.getName())) {
+			for (String entityName : filteredEntityNames) {
 				if (! documents.containsKey(entityName)) {
 					applyFilters(entityName, DocumentPermissionScope.none);
 				}
@@ -1095,6 +1122,7 @@ public abstract class AbstractHibernatePersistence extends AbstractPersistence {
 	 * @param customer The customer whose version of the module it is, or <code>null</code> for the vanilla module.
 	 * @param module The module.
 	 * @param moduleName The module name.
+	 * @param vanilla Whether there is a vanilla module of the name.
 	 * @param documentNames The names of the documents done, to which those done here are added.
 	 * @param documents The documents whose scopes were applied, by entity name, to which those applied here are added.
 	 * @param scopeOf Answers the scope to apply to a document of a module.
@@ -1102,6 +1130,7 @@ public abstract class AbstractHibernatePersistence extends AbstractPersistence {
 	private void applyFilters(@Nullable Customer customer,
 								@Nonnull Module module,
 								@Nonnull String moduleName,
+								boolean vanilla,
 								@Nonnull Set<String> documentNames,
 								@Nonnull Map<String, ScopedDocument> documents,
 								@Nonnull BiFunction<String, String, DocumentPermissionScope> scopeOf) {
@@ -1110,7 +1139,9 @@ public abstract class AbstractHibernatePersistence extends AbstractPersistence {
 			if (moduleName.equals(ref.getValue().getOwningModuleName()) && // document belongs to this module
 					documentNames.add(documentName)) {
 				String entityName = getDocumentEntityName(moduleName, documentName);
-				if (hasFilters(customer, module, entityName, documentName)) {
+				if (isMapped(entityName) ?
+						entityName.equals(getRootEntityName(entityName)) : // an ORM sub-class has the filters of the top of its hierarchy
+						(vanilla && shouldBeMapped(customer, module, documentName))) { // so that applying them reports that it is not
 					applyFilters(entityName, scopeOf.apply(moduleName, documentName));
 					documents.put(entityName, new ScopedDocument(moduleName, documentName));
 				}
@@ -1119,24 +1150,15 @@ public abstract class AbstractHibernatePersistence extends AbstractPersistence {
 	}
 
 	/**
-	 * Determines whether a document's entity has filters of its own. That of an ORM sub-class does not, as its filters are
-	 * those of the entity at the top of its hierarchy. A document that is not mapped, but whose metadata says that it
-	 * should be, is said to have them, so that applying them reports that it is not.
+	 * Determines whether the metadata says that a document has an entity with filters. The domain generator maps every
+	 * such document of a vanilla module, but not always one of a module that only a customer has.
 	 *
 	 * @param customer The customer whose version of the module it is, or <code>null</code> for the vanilla module.
 	 * @param module The module.
-	 * @param entityName The name of the document's entity.
 	 * @param documentName The name of a document that belongs to the module.
-	 * @return <code>true</code> if filters are to be applied.
+	 * @return <code>true</code> if it should be mapped.
 	 */
-	private static boolean hasFilters(@Nullable Customer customer,
-										@Nonnull Module module,
-										@Nonnull String entityName,
-										@Nonnull String documentName) {
-		if (isMapped(entityName)) {
-			return entityName.equals(getRootEntityName(entityName));
-		}
-
+	private static boolean shouldBeMapped(@Nullable Customer customer, @Nonnull Module module, @Nonnull String documentName) {
 		Document document = module.getDocument(customer, documentName);
 		return (! document.isDynamic()) &&
 				document.isPersistable() &&
@@ -1187,7 +1209,7 @@ public abstract class AbstractHibernatePersistence extends AbstractPersistence {
 		
 		// Catch HibernateException here which may mean that gen domain needs to be run.
 		try {
-			String noneFilterName = new StringBuilder(32).append(entityName).append(FilteredEntities.NONE_FILTER).toString();
+			String noneFilterName = new StringBuilder(32).append(entityName).append(NONE_FILTER).toString();
 			String customerFilterName = new StringBuilder(32).append(entityName).append("CustomerFilter").toString();
 			String dataGroupIdFilterName = new StringBuilder(32).append(entityName).append("DataGroupIdFilter").toString();
 			String userIdFilterName = new StringBuilder(32).append(entityName).append("UserIdFilter").toString();

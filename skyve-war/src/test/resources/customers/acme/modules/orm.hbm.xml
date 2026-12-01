@@ -1,0 +1,60 @@
+<?xml version="1.0"?>
+<!DOCTYPE hibernate-mapping PUBLIC "-//Hibernate/Hibernate Mapping DTD 3.0//EN" "http://www.hibernate.org/dtd/hibernate-mapping-3.0.dtd">
+<hibernate-mapping default-access="field">
+
+	<typedef name="OptimisticLock" class="org.skyve.impl.domain.types.OptimisticLockUserType" />
+
+	<class name="modules.test.domain.OverrideLinkTarget" table="TEST_OverrideLinkTarget" entity-name="acmetestOverrideLinkTarget">
+		<id name="bizId" length="36" />
+		<version name="bizVersion" unsaved-value="null" />
+		<property name="bizLock" type="OptimisticLock" length="271" not-null="true" />
+		<property name="bizKey" length="1024" not-null="true" />
+		<property name="bizCustomer" length="50" not-null="true" />
+		<property name="bizFlagComment" length="1024" />
+		<property name="bizDataGroupId" length="36" />
+		<property name="bizUserId" length="36" not-null="true" />
+		<property name="text" length="100" />
+		<filter name="acmetestOverrideLinkTargetNoneFilter" condition="1=0"/>
+		<filter name="acmetestOverrideLinkTargetCustomerFilter" condition="bizCustomer=:customerParam"/>
+		<filter name="acmetestOverrideLinkTargetDataGroupIdFilter" condition="bizDataGroupId=:dataGroupIdParam"/>
+		<filter name="acmetestOverrideLinkTargetUserIdFilter" condition="bizUserId=:userIdParam"/>
+	</class>
+
+	<class name="customers.acme.modules.crm.domain.Lead" table="ACME_Lead" entity-name="acmecrmLead">
+		<id name="bizId" length="36" />
+		<version name="bizVersion" unsaved-value="null" />
+		<property name="bizLock" type="OptimisticLock" length="271" not-null="true" />
+		<property name="bizKey" length="1024" not-null="true" />
+		<property name="bizCustomer" length="50" not-null="true" />
+		<property name="bizFlagComment" length="1024" />
+		<property name="bizDataGroupId" length="36" />
+		<property name="bizUserId" length="36" not-null="true" />
+		<property name="text" length="100" />
+		<many-to-one name="target" entity-name="acmetestOverrideLinkTarget" column="target_id"/>
+		<filter name="acmecrmLeadNoneFilter" condition="1=0"/>
+		<filter name="acmecrmLeadCustomerFilter" condition="bizCustomer=:customerParam"/>
+		<filter name="acmecrmLeadDataGroupIdFilter" condition="bizDataGroupId=:dataGroupIdParam"/>
+		<filter name="acmecrmLeadUserIdFilter" condition="bizUserId=:userIdParam"/>
+	</class>
+
+	<filter-def name="acmetestOverrideLinkTargetNoneFilter" />
+	<filter-def name="acmetestOverrideLinkTargetCustomerFilter">
+		<filter-param name="customerParam" type="string"/>
+	</filter-def>
+	<filter-def name="acmetestOverrideLinkTargetDataGroupIdFilter">
+		<filter-param name="dataGroupIdParam" type="string"/>
+	</filter-def>
+	<filter-def name="acmetestOverrideLinkTargetUserIdFilter">
+		<filter-param name="userIdParam" type="string"/>
+	</filter-def>
+	<filter-def name="acmecrmLeadNoneFilter" />
+	<filter-def name="acmecrmLeadCustomerFilter">
+		<filter-param name="customerParam" type="string"/>
+	</filter-def>
+	<filter-def name="acmecrmLeadDataGroupIdFilter">
+		<filter-param name="dataGroupIdParam" type="string"/>
+	</filter-def>
+	<filter-def name="acmecrmLeadUserIdFilter">
+		<filter-param name="userIdParam" type="string"/>
+	</filter-def>
+</hibernate-mapping>
