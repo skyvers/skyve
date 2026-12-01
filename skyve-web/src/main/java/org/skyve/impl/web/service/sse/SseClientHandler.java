@@ -264,9 +264,9 @@ public class SseClientHandler implements PushMessageReceiver {
 	 * <ul>
 	 *   <li>200 means that the request's user may open the stream, though {@link #streamEvents} may still refuse it
 	 *       (the global connection cap). 403 means that there is no such user, so that the client stops asking.</li>
-	 *   <li>No stream is opened, no receiver is registered and no session is created. An existing session is touched, as
-	 *       by any request, and one that is no longer valid for its user is invalidated
-	 *       ({@link WebUtil#getValidatedSessionUser}).</li>
+	 *   <li>This method opens no stream, registers no receiver and creates no session (what is in front of it may, as
+	 *       Remember me does for any request). An existing session is touched, as by any request, and one that is no
+	 *       longer valid for its user is invalidated ({@link WebUtil#getValidatedSessionUser}).</li>
 	 *   <li>The answer does not depend on the {@code Accept} header.</li>
 	 *   <li>The security configuration lets {@code OPTIONS} on {@code /sse/**} through for a signed-in user, and answers
 	 *       anyone else with a redirect, 401 or 403. An application whose configuration refuses it has no reopening.</li>

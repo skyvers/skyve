@@ -71,21 +71,21 @@ if (!window.SKYVE) {
  *   something in front of it refuses it, and asking on would keep the session alive.
  * - The server is down (404 where there is no application, a proxy's 502, 503 or 504, or no answer within ANSWER_LIMIT):
  *   it is asked again after the next wait, for as long as that is so. None of these is an answer of Skyve's.
- * - Anything else, such as 403 or the redirect to sign in, which is not followed: it is left closed, as the user is not
- *   signed in, and asking on would keep a session alive. So is 405, which WildFly's welcome content answers while the
- *   application is being redeployed, as that loses the sessions.
- * A stream that is left closed is asked for once each time the user comes back to the page (it becomes visible, or its
- * window is focused after another was; RETURN_GAP apart at least), as they may have signed in again in another tab. If it may be opened, it
- * is, as at first; whatever else the answer, it stays left closed until they come back again. But for the
- * question after a beforeunload, nothing else asks for it, so that a page nobody uses keeps no session alive.
- *
+ * - Anything else: it is left closed, as asking on would keep a session alive. That is 403 or the redirect to sign in
+ *   (which is not followed) when the user is not signed in; it is also any other answer, such as the 405 of WildFly's
+ *   welcome content while the application is being redeployed, which loses the sessions anyway.
  * The question has the stream's Accept header, which keeps Spring Security from saving it as the request to go to after
- * the next sign in.
+ * the next sign in. As any request does, it signs in a user whose Remember me cookie is still valid.
  *
- * The waits are random, from half to one and a half times FIRST_WAIT, then twice that and so on to LONGEST_WAIT, so that
- * the pages of a server that was down do not all ask together. A shorter first wait would find most restarts and
- * deployments unfinished; a longer last one would leave a page without pushes long after an outage. They start again
- * from FIRST_WAIT when the stream opens.
+ * A stream that is left closed is asked for in two cases only: after a beforeunload, as above, and once each time the
+ * user comes back to the page (it becomes visible, or its window is focused after another was; RETURN_GAP apart at least),
+ * as they may have signed in again in another tab. So a page that nobody uses keeps no session alive. Unless the answer to
+ * a return is 2xx, the stream stays left closed until the next one.
+ *
+ * The waits are random, from half to one and a half times FIRST_WAIT, then twice that and so on up to LONGEST_WAIT (so at
+ * most 3 minutes), so that the pages of a server that was down do not all ask together. A shorter first wait would find
+ * most restarts and deployments unfinished; a longer last one would leave a page without pushes long after an outage. The
+ * waits, and the count of times the stream was allowed, start again when the stream opens and when the page is restored.
  *
  * @param {Function} onMessage - called with each push's items (an array, empty for the stream's own events).
  * @param {Function} [onOpen] - called with no arguments each time the stream opens, at first and after each reopening.
@@ -107,8 +107,8 @@ SKYVE.connectPush = function (onMessage, onOpen) {
 	let question = null;
 	// how many times the server has allowed the stream since it last opened
 	let allowed = 0;
-	// whether the page has been left (pagehide) and not restored
-	let left = false;
+	// from pagehide until the page is restored
+	let pageLeft = false;
 	// whether the focus has gone to another window or application
 	let away = false;
 	// when the stream was last asked for because the user came back
@@ -140,37 +140,31 @@ SKYVE.connectPush = function (onMessage, onOpen) {
 		wait = Math.min(wait * 2, LONGEST_WAIT);
 	};
 
-	// asksAgain is called when there is no answer, or the server is down
-	const ask = (asksAgain) => {
-		const asked = new AbortController();
-		const unanswered = () => {
-			// already aborted as the page is left, or because it is to be asked again
-			if (!asked.signal.aborted) {
-				asked.abort();
-				asksAgain();
+	// whenDown, if given, is called when there is no answer or the server is down
+	const ask = (whenDown) => {
+		question = new AbortController();
+		const { signal } = question;
+		// with no response when there is none; too late when the question has been stopped
+		const answered = (response) => {
+			if (signal.aborted) {
+				return;
+			}
+			stopAsking();
+			if ((!response) || DOWN.has(response.status)) {
+				whenDown?.();
+			}
+			else if (response.ok) {
+				allowed++;
+				open();
 			}
 		};
-		question = asked;
-		timer = setTimeout(unanswered, ANSWER_LIMIT);
+		timer = setTimeout(() => answered(), ANSWER_LIMIT);
 		fetch(STREAM, {
 			method: "OPTIONS",
 			headers: { Accept: "text/event-stream" },
 			redirect: "manual",
-			signal: asked.signal,
-		}).then((response) => {
-			if (asked.signal.aborted) {
-				return;
-			}
-			if (DOWN.has(response.status)) {
-				unanswered();
-				return;
-			}
-			stopAsking();
-			if (response.ok) {
-				allowed++;
-				open();
-			}
-		}, unanswered);
+			signal,
+		}).then(answered, () => answered());
 	};
 
 	const stopAsking = () => {
@@ -185,13 +179,11 @@ SKYVE.connectPush = function (onMessage, onOpen) {
 	};
 
 	const userReturned = () => {
-		const leftClosed = (source.readyState === EventSource.CLOSED) && (timer === null) && (!left);
+		const givenUp = (source.readyState === EventSource.CLOSED) && (timer === null) && (!pageLeft);
 		const now = performance.now();
-		if (leftClosed && (document.visibilityState === "visible") && (now - lastReturn >= RETURN_GAP)) {
+		if (givenUp && (document.visibilityState === "visible") && (now - lastReturn >= RETURN_GAP)) {
 			lastReturn = now;
-			wait = FIRST_WAIT;
-			allowed = 0;
-			ask(stopAsking);
+			ask();
 		}
 	};
 
@@ -213,12 +205,12 @@ SKYVE.connectPush = function (onMessage, onOpen) {
 		}
 	});
 	window.addEventListener("pagehide", () => {
-		left = true;
+		pageLeft = true;
 		close();
 	});
 	window.addEventListener("pageshow", (event) => {
 		if (event.persisted) {
-			left = false;
+			pageLeft = false;
 			close();
 			wait = FIRST_WAIT;
 			allowed = 0;

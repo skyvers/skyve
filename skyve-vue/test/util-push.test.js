@@ -16,6 +16,8 @@ const MIDDLE = 0.5;
 let streams;
 /** Each question asked, in order: { url, options, answer(status), answerOpaqueRedirect(), fail() }. */
 let questions;
+/** The page's timers that are waiting (jsdom has its own). */
+let timers;
 let random;
 let visibility;
 let focused;
@@ -97,7 +99,7 @@ async function expectLeftClosed() {
     expect(streams, 'no more streams').toHaveLength(made);
     expect(questions, 'no more questions').toHaveLength(asked);
     expect(lastStream().readyState).toBe(CLOSED);
-    expect(vi.getTimerCount(), 'nothing is waiting').toBe(0);
+    expect(timers.size, 'nothing is waiting').toBe(0);
 }
 
 /** Dispatches an event, on the window unless told otherwise, whose listeners must not throw. */
@@ -151,8 +153,8 @@ async function expectOneStream(made) {
     expect(questions).toHaveLength(asked);
 }
 
-beforeEach(() => {
-    vi.useFakeTimers();
+/** Loads util.js into a new page and connects it. */
+function connect() {
     streams = [];
     questions = [];
     random = MIDDLE;
@@ -162,8 +164,19 @@ beforeEach(() => {
     onOpen = vi.fn();
     ({ window } = new JSDOM('<!doctype html><html><head></head><body></body></html>',
                             { url: 'http://localhost/skyve/', runScripts: 'outside-only' }));
-    window.setTimeout = (callback, wait) => setTimeout(callback, wait);
-    window.clearTimeout = (timer) => clearTimeout(timer);
+    timers = new Set();
+    window.setTimeout = (callback, wait) => {
+        const timer = setTimeout(() => {
+            timers.delete(timer);
+            callback();
+        }, wait);
+        timers.add(timer);
+        return timer;
+    };
+    window.clearTimeout = (timer) => {
+        timers.delete(timer);
+        clearTimeout(timer);
+    };
     window.EventSource = StreamStandIn;
     window.fetch = fetchStandIn;
     window.Math.random = () => random;
@@ -172,6 +185,11 @@ beforeEach(() => {
     window.document.hasFocus = () => focused;
     window.eval(UTIL);
     window.SKYVE.connectPush(onMessage, onOpen);
+}
+
+beforeEach(() => {
+    vi.useFakeTimers();
+    connect();
 });
 
 afterEach(() => {
@@ -855,7 +873,7 @@ describe.each(RETURNS)('a page whose stream is left closed, when %s', (_, comeBa
         expect(lastQuestion().options.signal.aborted).toBe(true);
     });
 
-    it('asks when the questions are used up, and then has its waits and its three more questions again', async () => {
+    it('asks once when its questions are used up, and opens the stream if it may and does', async () => {
         lastStream().ends();
         for (const wait of [10000, 20000, 40000, 80000]) {
             await advance(wait);
@@ -864,18 +882,44 @@ describe.each(RETURNS)('a page whose stream is left closed, when %s', (_, comeBa
             lastStream().ends();
         }
         await expectLeftClosed();
+        for (const asked of [5, 6]) {
+            comeBack();
+            lastQuestion().answer(200);
+            await settle();
+            expect(streams, 'it may').toHaveLength(asked + 1);
+            lastStream().ends();
+            await expectLeftClosed();
+            expect(questions, 'one for each return').toHaveLength(asked);
+        }
+        comeBack();
+        lastQuestion().answer(200);
+        await settle();
+        lastStream().opens();
+        await expectOneStream(8);
+        lastStream().ends();
+        await expectQuestionAfter(10000);
+    });
+
+    it('has what is left of its three more questions when it gave up before', async () => {
+        lastStream().ends();
+        await advance(10000);
+        lastQuestion().answer(200);
+        await settle();
+        lastStream().ends();
+        await advance(20000);
+        lastQuestion().answer(403);
+        await expectLeftClosed();
         comeBack();
         lastQuestion().answer(200);
         await settle();
         lastStream().ends();
-        for (const wait of [10000, 20000, 40000]) {
+        for (const wait of [40000, 80000]) {
             await expectQuestionAfter(wait);
             lastQuestion().answer(200);
             await settle();
             lastStream().ends();
         }
         await expectLeftClosed();
-        expect(questions).toHaveLength(8);
     });
 
     it('has its waits from the first again when the stream has been open', async () => {
@@ -1037,5 +1081,125 @@ describe('what is not the user coming back', () => {
         dispatch('focus', {}, field);
         await expectLeftClosed();
         expect(questions).toHaveLength(1);
+    });
+});
+
+describe('whatever happens, in whatever order,', () => {
+    const PAGES = 80;
+    const EVENTS = 60;
+    const FIRST_SEED = 20261202;
+    const WAITS = [1, 500, 5000, 9999, 10000, 30000, 59000, 61000, 120000, 3600000];
+
+    /** A repeatable Math.random (mulberry32). */
+    function seeded(seed) {
+        let state = seed;
+        return () => {
+            state = (state + 0x6D2B79F5) | 0;
+            let t = Math.imul(state ^ (state >>> 15), state | 1);
+            t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+            return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+    }
+
+    /** Lets the promises that are ready run, without the timers (settle() is slow for so many events). */
+    async function promises() {
+        for (let i = 0; i < 10; i++) {
+            await null;
+        }
+    }
+
+    const live = () => streams.filter((stream) => stream.readyState !== CLOSED);
+    const waiting = () => questions.filter((question) => (!question.options.signal.aborted) && (!question.finished));
+
+    /** Finishes the last question, if it is not finished, whether or not the page still waits for it. */
+    function finish(how) {
+        const question = lastQuestion();
+        if (question && (!question.finished)) {
+            question.finished = true;
+            how(question);
+        }
+    }
+
+    /** Asserts what must hold after every event. */
+    function check(pageLeft) {
+        expect(live().length, 'streams').toBeLessThanOrEqual(pageLeft ? 0 : 1);
+        expect(waiting().length, 'questions out').toBeLessThanOrEqual(pageLeft ? 0 : 1);
+        expect(timers.size, 'timers').toBeLessThanOrEqual(pageLeft ? 0 : 1);
+    }
+
+    /** Puts a page through random events, then lets it settle. */
+    async function putThrough(pick) {
+        let pageLeft = false;
+        const onLive = (change) => () => live().forEach(change);
+        const whileLeft = {
+            wait: () => advance(pick(WAITS)),
+            200: () => finish((question) => question.answer(200)),
+            403: () => finish((question) => question.answer(403)),
+            502: () => finish((question) => question.answer(502)),
+            redirect: () => finish((question) => question.answerOpaqueRedirect()),
+            fail: () => finish((question) => question.fail()),
+            visible: () => become('visible'),
+            focus,
+            restore: () => {
+                pageLeft = false;
+                restore();
+            }
+        };
+        const events = {
+            ...whileLeft,
+            opens: onLive((stream) => stream.readyState === CONNECTING && stream.opens()),
+            drops: onLive((stream) => stream.drops()),
+            ends: onLive((stream) => stream.ends()),
+            beforeunload: () => dispatch('beforeunload'),
+            leave: () => {
+                pageLeft = true;
+                leave();
+            },
+            hidden: () => become('hidden'),
+            blurred: () => blur('window'),
+            intoIframe: () => blur('iframe'),
+            outOfIframe: () => dispatch('focus')
+        };
+        const log = [];
+        try {
+            for (let i = 0; i < EVENTS; i++) {
+                // the events that take a page further are the likelier ones
+                const name = pick([...Object.keys(pageLeft ? whileLeft : events), ...(pageLeft ? ['restore'] : ['opens', 'opens', 'wait', 'wait', 'wait', '200', '200'])]);
+                log.push(name);
+                await (pageLeft ? whileLeft : events)[name]();
+                await promises();
+                check(pageLeft);
+            }
+            log.push('then nothing more');
+            // every question is refused from here, so that soon nothing is left to do
+            const asked = questions.length;
+            while (timers.size > 0) {
+                await vi.advanceTimersToNextTimerAsync();
+                finish((question) => question.answer(403));
+                await promises();
+                check(pageLeft);
+                expect(questions.length, 'it stops asking').toBeLessThanOrEqual(asked + 2);
+            }
+            await advance(48 * 60 * 60 * 1000);
+            check(pageLeft);
+        }
+        catch (error) {
+            throw new Error(`${error.message}\nafter ${log.join(', ')}`, { cause: error });
+        }
+    }
+
+    it('a page has at most one stream, one question and one timer, none of them once it is left, and it stops asking', async () => {
+        for (let seed = FIRST_SEED; seed < FIRST_SEED + PAGES; seed++) {
+            const next = seeded(seed);
+            vi.clearAllTimers();
+            connect();
+            window.Math.random = next;
+            try {
+                await putThrough((list) => list[Math.floor(next() * list.length)]);
+            }
+            catch (error) {
+                throw new Error(`seed ${seed}: ${error.message}`, { cause: error });
+            }
+        }
     });
 });

@@ -154,7 +154,8 @@ public class SpringSecurityConfig {
 				.requestMatchers("/map").authenticated()
 				// Secure the Bizport Export Servlet
 				.requestMatchers("/bizexport.*").authenticated()
-				// Secure the Server-sent event stream; see SseApplication
+				// Secure the Server-sent event stream; see SseApplication.
+				// Any method, as the stream's client also sends OPTIONS: see SpringSecurityConfigAccessTest.theStreamCanBeAskedForByASignedInUserOnly
 				.requestMatchers("/sse/**").authenticated()
 				// Secure the cockpit servlet, which answers GET and POST only; other methods fall to denyAll below
 				.requestMatchers(HttpMethod.GET, "/cockpit/**").authenticated()
