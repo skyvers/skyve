@@ -61,7 +61,8 @@ the fetches of hidden tabs.
   `spread`, whole milliseconds: 10 for each user the push names, at most 10,000. `SseClientHandler` adds it as it writes
   the event, from `PushMessage.getUserIds().size()`, so no caller and no public API changes. A counts fetch that a push
   asks for is delayed by a random time of 0 to `spread`; with no `spread` (the stream reopening) it is 0 to 2,000 ms.
-  Pushes that share a waiting fetch do not move it. Mike accepted that a push now says roughly how many users it went to.
+  A push that shares a waiting fetch never makes it later, and makes it earlier when its own random time is sooner, so that
+  a direct message is not held behind a large channel's wait. Mike accepted that a push now says roughly how many users it went to.
   What is on screen is still fetched at once.
 - **P12. Reconnects are random** (Mike, 1 December 2026). Each stream picks its reconnection delay once, at random, from
   0.5 to 1.5 times the keep-alive interval (10 to 30 seconds by default), keeps it for its life, and sends it as it opens,
