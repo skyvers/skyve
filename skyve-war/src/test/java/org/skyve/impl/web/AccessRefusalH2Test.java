@@ -76,6 +76,15 @@ class AccessRefusalH2Test extends AbstractH2Test {
 	}
 
 	@Test
+	void doesNotOfferASwitchOnAPhone() {
+		MockHttpServletRequest request = get(PHONE, "a", "l", "m", "admin", "q", "DataGroup");
+		request.setAttribute(UserAgent.class.getName() + ".selection",
+								new RequestUxUiSelection(UserAgentType.phone, false, UxUi.newPrimeFaces(PHONE, "editorial", "skyve")));
+
+		assertEquals(NONE, offered(request, user(AdminRole.SECURITY_ADMINISTRATOR)));
+	}
+
+	@Test
 	void offersARecordsUxUi() {
 		AccessRefusal refusal = new AccessRefusal(get(EXTERNAL, "a", "e", "m", "admin", "d", "Snapshots", "i", "some-id"), user(AdminRole.BASIC_USER));
 

@@ -169,7 +169,6 @@ class FacesActionsCoverageTest {
 		when(listModel.getDrivingDocument()).thenReturn(drivingDocument);
 		when(module.getName()).thenReturn("admin");
 		when(user.canAccess(any(UserAccess.class), eq("desktop"))).thenReturn(Boolean.TRUE);
-		when(user.canReadDocument(any(Document.class))).thenReturn(Boolean.TRUE);
 
 		FacesView facesView = mock(FacesView.class);
 		when(facesView.getBizModuleParameter()).thenReturn("admin");
@@ -205,7 +204,6 @@ class FacesActionsCoverageTest {
 		when(documentModule.getDocument(customer, "Contact")).thenReturn(document);
 		when(module.getName()).thenReturn("admin");
 		when(user.canAccess(any(UserAccess.class), eq("desktop"))).thenReturn(Boolean.TRUE);
-		when(user.canReadDocument(any(Document.class))).thenReturn(Boolean.TRUE);
 
 		FacesView facesView = mock(FacesView.class);
 		when(facesView.getBizModuleParameter()).thenReturn("admin");

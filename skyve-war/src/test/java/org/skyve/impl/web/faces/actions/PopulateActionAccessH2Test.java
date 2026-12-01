@@ -1,7 +1,6 @@
 package org.skyve.impl.web.faces.actions;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -18,7 +17,6 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.skyve.domain.messages.AccessException;
-import org.skyve.domain.messages.SecurityException;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.user.RoleImpl;
 import org.skyve.impl.metadata.user.UserImpl;
@@ -39,7 +37,7 @@ import modules.admin.domain.AdminRole;
 import modules.test.AbstractSkyveTest;
 
 /**
- * A PrimeFaces list is refused before it renders, as its rows would be, for a query, a document's default query and a
+ * A PrimeFaces list is refused before it renders, by access, for a query, a document's default query and a
  * model: the admin module's Tags list is for the desktop UX/UI only, and its Data Groups list for every UX/UI but phone.
  */
 @SuppressWarnings("java:S5960") // assertions are test-only
@@ -119,15 +117,22 @@ class PopulateActionAccessH2Test extends AbstractSkyveTest {
 		assertRefused(view("MessageChannelList", "MessageChannelListModel"), EXTERNAL, user(AdminRole.BASIC_USER));
 	}
 
+	/**
+	 * Not refused here, or a user who cannot read their home list would be locked out of the menu: each fetch of the
+	 * rows refuses (see SmartClientListServletH2Test).
+	 */
 	@Test
-	void aListWhoseDocumentTheUserCannotReadIsRefusedAsItsRowsAre() {
+	void aListWhoseDocumentTheUserCannotReadStillRenders() throws Exception {
 		UserImpl user = spy(user(AdminRole.SECURITY_ADMINISTRATOR));
 		doReturn(Boolean.FALSE).when(user).canReadDocument(any(Document.class));
 
-		for (FacesView view : new FacesView[] {view(null, "DataGroup"), view("MessageChannelList", "MessageChannelListModel")}) {
-			SecurityException e = assertThrows(SecurityException.class, () -> populate(view, EXTERNAL, user));
-			assertFalse(e instanceof AccessException, "a privilege, not an access");
-		}
+		FacesView list = view(null, "DataGroup");
+		populate(list, EXTERNAL, user);
+		assertEquals("DataGroup", list.getBizDocumentParameter());
+
+		FacesView modelList = view("MessageChannelList", "MessageChannelListModel");
+		populate(modelList, EXTERNAL, user);
+		assertEquals("MessageChannelListModel", modelList.getModelName());
 	}
 
 	@Test

@@ -247,7 +247,12 @@ class DefaultUxUiSelectorTest {
 	@Test
 	void switchableIsDesktopAndExternalForASignedInUser() {
 		assertEquals(List.of("desktop", "external"), selector.switchable(UserAgentType.desktop, signedInRequest(null)));
-		assertEquals(List.of("desktop", "external"), selector.switchable(UserAgentType.phone, signedInRequest(mock(HttpSession.class))));
+		assertEquals(List.of("desktop", "external"), selector.switchable(UserAgentType.tablet, signedInRequest(mock(HttpSession.class))));
+	}
+
+	@Test
+	void switchableIsNoneOnAPhone() {
+		assertEquals(List.of(), selector.switchable(UserAgentType.phone, signedInRequest(null)));
 	}
 
 	@Test

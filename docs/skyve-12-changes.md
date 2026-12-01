@@ -1115,13 +1115,13 @@ token, checked again on the server, and it sets the same session preference as S
 no switch until it overrides it. Return the names of the UX/UIs your `select` chooses when they are the
 session's preference; leave out one that `select` can still override (as the startup page does), and
 return none for a request with no principal. Skyve's `DefaultUxUiSelector` returns `desktop` and
-`external`.
+`external`, and none on a phone, where its templates do not show Switch mode.
 
-**What is refused when.** A PrimeFaces list (`a=l`) is refused before it renders, as records were: by
-access to its query, document or model, and by permission to read its driving document. SmartClient's
-page is refused before it renders when the record or list its URL opens is; before, SmartClient loaded
-and then showed an error. Without permission to read the document (a `SecurityException` that is not an
-`AccessException`) the request goes to the error page, as before.
+**What is refused when.** A PrimeFaces list (`a=l`) is refused before it renders, as records were, when
+the user does not have access to its query, document or model in the UX/UI in use. SmartClient's page is
+refused before it renders when the record or list its URL opens is; before, SmartClient loaded and then
+showed an error. Permission to read a list's document is checked by the fetch of its rows, as before, so
+such a list still renders.
 
 **Requests that are refused after the page has opened** (a list's rows, a SmartClient view or record) get
 "You don't have access to this, or it isn't available in this view." in place of the unexpected error and

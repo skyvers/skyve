@@ -3,7 +3,6 @@ package org.skyve.impl.web.faces.actions;
 import org.skyve.CORE;
 import org.skyve.EXT;
 import org.skyve.domain.Bean;
-import org.skyve.domain.messages.SecurityException;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.impl.web.UserAgent;
 import org.skyve.impl.web.WebUtil;
@@ -44,8 +43,9 @@ public class PopulateAction extends FacesAction<Void> {
 	/**
 	 * Initialises the list view metadata state for the current request.
 	 *
-	 * <p>The list is refused before it renders when its rows would be: the user needs access to the list in the UX/UI in
-	 * use and permission to read its driving document, as each fetch of the rows checks.
+	 * <p>The list is refused before it renders when the user does not have access to it in the UX/UI in use. Permission to
+	 * read its driving document is left to each fetch of the rows: a home list the user cannot read still renders, with
+	 * the menu to leave it by.
 	 *
 	 * <p>If both document and query parameters are present, this resolves the list model
 	 * from the document and applies its localised description to the view title. Otherwise,
@@ -54,7 +54,6 @@ public class PopulateAction extends FacesAction<Void> {
 	 *
 	 * @return always {@code null} because this action mutates view state only
 	 * @throws org.skyve.domain.messages.AccessException if the user cannot access the list in the UX/UI in use
-	 * @throws SecurityException if the user cannot read the list's driving document
 	 * @throws Exception if metadata resolution fails while loading module, document, or query details
 	 */
 	@Override
@@ -85,7 +84,6 @@ public class PopulateAction extends FacesAction<Void> {
 			if (drivingDocument == null) {
 				throw new IllegalStateException("List model " + queryName + " of document " + bizModule + '.' + bizDocument + " has no driving document");
 			}
-			checkRead(user, drivingDocument);
 			facesView.setTitleIcon(drivingDocument, null);
 			facesView.setModelName(queryName);
 			facesView.setQueryNameParameter(null);
@@ -97,23 +95,9 @@ public class PopulateAction extends FacesAction<Void> {
 			facesView.setTitle(query.getLocalisedDescription());
 			Module documentModule = query.getDocumentModule(c);
 			Document document = documentModule.getDocument(c, documentName);
-			checkRead(user, document);
 			facesView.setTitleIcon(document, null);
 		}
 		
 		return null;
-	}
-
-	/**
-	 * Refuses a list of a document that the user cannot read.
-	 *
-	 * @param user the current user
-	 * @param drivingDocument the list's driving document
-	 * @throws SecurityException if the user cannot read it
-	 */
-	private static void checkRead(@Nonnull User user, @Nonnull Document drivingDocument) {
-		if (! user.canReadDocument(drivingDocument)) {
-			throw new SecurityException(drivingDocument.getName() + " in module " + drivingDocument.getOwningModuleName(), user.getName());
-		}
 	}
 }

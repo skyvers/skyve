@@ -124,7 +124,7 @@ public class DefaultUxUiSelector implements UxUiSelector {
 
 	/**
 	 * Returns the UX/UIs that {@link #select} honours a preference for, which are none for a public page and while the
-	 * startup page is shown.
+	 * startup page is shown. None is offered on a phone, as the templates do not show "Switch mode" there.
 	 *
 	 * @param userAgentType the detected user-agent category
 	 * @param request the current servlet request
@@ -132,7 +132,7 @@ public class DefaultUxUiSelector implements UxUiSelector {
 	 */
 	@Override
 	public @Nonnull List<String> switchable(@Nonnull UserAgentType userAgentType, @Nonnull HttpServletRequest request) {
-		if ((request.getUserPrincipal() == null) || isStartup(request.getSession(false))) {
+		if ((userAgentType == UserAgentType.phone) || (request.getUserPrincipal() == null) || isStartup(request.getSession(false))) {
 			return Collections.emptyList();
 		}
 		return SWITCHABLE;
