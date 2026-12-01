@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 
 import org.apache.lucene.search.Sort;
@@ -38,7 +39,8 @@ import jakarta.annotation.Nullable;
  * by every customer. It searches the fields that skyve-war's message converter indexes: {@code bizId},
  * {@code bizCustomer}, {@code threadId}, {@code authorUserId}, {@code createdTime} and {@code text}, sorting by
  * {@code createdTime_sort} and {@code bizId_sort}. The archive is asked for the rows the database did not give, so a
- * row in both stores is taken from the database.
+ * row in both stores is taken from the database. A thread's page that the database fills with recent messages is not
+ * looked for in the archive at all: see {@link #page(String, String, Timestamp, String, int)}.
  *
  * <p>Thread-safe: holds no state.
  */
@@ -96,6 +98,12 @@ class DefaultMessageStore implements MessageStore {
 																				.reversed();
 
 	/**
+	 * The days that a message must be younger than the archive's retention for {@link #isInDatabase(Timestamp)} to
+	 * rely on it, as the servers that create, export, delete and read it may not agree on the time.
+	 */
+	private static final int CLOCK_MARGIN_DAYS = 1;
+
+	/**
 	 * Creates the store, which holds no state, so making one costs nothing.
 	 */
 	DefaultMessageStore() {
@@ -105,8 +113,19 @@ class DefaultMessageStore implements MessageStore {
 	/**
 	 * {@inheritDoc}
 	 *
-	 * <p>Cost: one query of at most {@code limit} rows and, with an archive, one Lucene search of at most {@code limit}
-	 * hits, each read from its archive file (through the archive's cache).
+	 * <p>The archive is not searched when the database filled the page ({@code limit} rows) and the last of those rows
+	 * was created less than {@code retainDeletedDocumentsDays - 1} days ago. A row leaves the database
+	 * {@code retainDeletedDocumentsDays} after its export, and it is exported after it is created, so a row that is only
+	 * in the archive is older than the retention, and so older than every row of the page, whatever order rows were
+	 * exported and deleted in. The day less is a margin for servers whose clocks differ. A retention of one day or less
+	 * leaves nothing inside the margin, so the archive is then always searched.
+	 *
+	 * <p>Limits: a row inside the retention that the database lost in another way (it was restored from an older backup,
+	 * or the retention was raised after rows had been deleted) is not shown on a page that the database fills, until it
+	 * is older than the retention less the margin.
+	 *
+	 * <p>Cost: one query of at most {@code limit} rows and, with an archive that may hold a row of the page, one Lucene
+	 * search of at most {@code limit} hits, each read from its archive file (through the archive's cache).
 	 */
 	@Override
 	public @Nonnull List<MessageRow> page(@Nonnull String customerName,
@@ -121,6 +140,9 @@ class DefaultMessageStore implements MessageStore {
 							.putParameter(THREAD_ID, threadId);
 			return rows(after(query, before, beforeId).setMaxResults(limit).beanResults());
 		});
+		if ((stored.size() == limit) && isInDatabase(stored.get(limit - 1).createdTime())) {
+			return stored;
+		}
 
 		LuceneFilter filter = archiveFilter(customerName, before, beforeId, stored);
 		filter.addEquals(THREAD_ID, threadId);
@@ -133,7 +155,8 @@ class DefaultMessageStore implements MessageStore {
 	 * <p>Text is matched ignoring case, by the database's {@code lower} and the archive's lower-cased terms. A member
 	 * criterion is resolved to the ids of the member's threads first; a member of no thread matches nothing.
 	 *
-	 * <p>Cost: as {@link #page}, with one more query for a member criterion. The database's "contains" is a
+	 * <p>Cost: one query of at most {@code limit} rows, one more for a member criterion and, with an archive, always one
+	 * Lucene search of at most {@code limit} hits, each read as {@link #page}'s are. The database's "contains" is a
 	 * {@code like} that no index serves, and the archive's a wildcard scan of whole-message terms.
 	 */
 	@Override
@@ -378,6 +401,26 @@ class DefaultMessageStore implements MessageStore {
 			result.addNotIn(Bean.DOCUMENT_ID, ids);
 		}
 		return result;
+	}
+
+	/**
+	 * Tells whether every message created since a time is in the database, so that the archive alone can hold none of
+	 * them: the archive job deletes a row {@code retainDeletedDocumentsDays} after it exported it, never earlier.
+	 *
+	 * @param createdTime	The time.
+	 * @return	{@code true} when the time is after now less the archive's retention and {@link #CLOCK_MARGIN_DAYS} later;
+	 * 			{@code false} when it is not, when the retention is no longer than the margin, or when no archive is
+	 * 			configured for {@code admin.Message}, whose search costs nothing.
+	 */
+	private static boolean isInDatabase(@Nonnull Timestamp createdTime) {
+		Optional<ArchiveDocConfig> docConfig = Util.getArchiveConfig().findArchiveDocConfig(AppConstants.ADMIN_MODULE_NAME,
+																								AppConstants.MESSAGE_DOCUMENT_NAME);
+		if (docConfig.isEmpty()) {
+			return false;
+		}
+		int retainedDays = docConfig.get().retainDeletedDocumentsDays();
+		return (retainedDays > CLOCK_MARGIN_DAYS) &&
+				(createdTime.getTime() > (System.currentTimeMillis() - TimeUnit.DAYS.toMillis((long) retainedDays - CLOCK_MARGIN_DAYS)));
 	}
 
 	/**
