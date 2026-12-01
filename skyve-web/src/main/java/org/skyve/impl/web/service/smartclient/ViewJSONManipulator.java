@@ -1930,7 +1930,7 @@ public class ViewJSONManipulator extends ViewVisitor {
 			    if (targetRelation == null) { // should never happen
 			    	throw new MetaDataException("No target relation for data grid/repeater binding " + gridBinding);
 			    }
-			    Document relatedDocument = module.getDocument(customer, targetRelation.getDocumentName());
+			    Document relatedDocument = BindUtil.getRelatedDocument(customer, module, target.getDocument(), targetRelation);
 		        currentBindings = currentBindings.putOrGetChild(gridBinding, relatedDocument);
 		        dataWidgetDocument = relatedDocument;
 
@@ -2127,7 +2127,7 @@ public class ViewJSONManipulator extends ViewVisitor {
 				    if (reference == null) { // should never happen
 				    	throw new MetaDataException("No target reference for checkMembership binding " + binding);
 				    }
-				    Document referenceDocument = module.getDocument(customer, reference.getDocumentName());
+				    Document referenceDocument = BindUtil.getRelatedDocument(customer, module, target.getDocument(), reference);
 				    currentBindings = currentBindings.putOrGetChild(binding, referenceDocument);
 				}
 	
@@ -2275,7 +2275,7 @@ public class ViewJSONManipulator extends ViewVisitor {
 				    if (relation == null) { // should never happen
 				    	throw new MetaDataException("No target relation for listMembership binding " + binding);
 				    }
-				    Document referenceDocument = module.getDocument(customer, relation.getDocumentName());
+				    Document referenceDocument = BindUtil.getRelatedDocument(customer, module, target.getDocument(), relation);
 				    currentBindings = currentBindings.putOrGetChild(binding, referenceDocument);
 				}
 	

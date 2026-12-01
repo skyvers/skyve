@@ -225,7 +225,7 @@ public class RDBMSDynamicPersistence implements DynamicPersistence {
 			}
 			else if (a instanceof Reference  r) {
 				if (! dynamicAttribute) {
-					dynamicAttribute = BindUtil.isDynamic(c, m, r);
+					dynamicAttribute = BindUtil.isDynamic(c, m, d, r);
 				}
 				if (dynamicAttribute) {
 					dynamicReferences.put(r.getName(), Boolean.valueOf(r.getType() == AssociationType.embedded));
@@ -703,7 +703,7 @@ public class RDBMSDynamicPersistence implements DynamicPersistence {
 			}
 			else if (a instanceof Reference r) {
 				if (! dynamicAttribute) {
-					dynamicAttribute = BindUtil.isDynamic(c, m, r);
+					dynamicAttribute = BindUtil.isDynamic(c, m, d, r);
 				}
 				if (dynamicAttribute) {
 					dynamicReferenceNames.add(r.getName());

@@ -897,22 +897,6 @@ class ReportDesignGeneratorTest {
 		assertEquals("Report design Orders has no joins", e.getMessage());
 	}
 
-	@Test
-	void addJoinForAssociationThrowsWhenTheDesignHasNoModuleName() {
-		DesignSpecification spec = new DesignSpecification();
-		spec.setName("Orders");
-		spec.setJoins(new HashMap<>());
-		Customer customer = mock(Customer.class);
-		Document document = mock(Document.class);
-		AssociationImpl association = association("customer", "Customer", true);
-		StringBuilder join = new StringBuilder();
-
-		IllegalStateException e = assertThrows(IllegalStateException.class,
-												() -> ReportDesignGenerator.addJoinForAssociation(join, customer, spec, document, association, "customer"));
-
-		assertEquals("Report design Orders has no module name", e.getMessage());
-	}
-
 	private static DesignSpecification designWithJoinState() {
 		DesignSpecification spec = new DesignSpecification();
 		spec.setModuleName("mod");

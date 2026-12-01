@@ -83,7 +83,7 @@ public class SmartClientDataGridFieldDefinition extends SmartClientAttributeDefi
         	lookup = new SmartClientLookupDefinition(dataGridBindingOverride != null,
         												user,
         												customer,
-        												(lookupDescription.getQuery() == null) ?
+        												((lookupDescription.getQuery() == null) && (lookupDescription.getModelName() == null)) ?
         													BindUtil.getLookupModule(customer, module, target.getDocument(), relation) :
         													module,
 														(lookupDescription.getModelName() == null) ? document : owningDocument,

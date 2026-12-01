@@ -478,7 +478,7 @@ public class RDBMSDynamicPersistenceListModel<T extends Bean> extends InMemoryLi
 					}
 
 					// Add dynamic relation left join, if applicable
-					if (simpleBindingDocument.isDynamic() || relatedDocument.isDynamic()) {
+					if (Binder.isDynamic(customer, simpleBindingModule, simpleBindingDocument, a)) {
 						info.dynamicRelationTableAliasNumber = Integer.valueOf(tableAliasNumber);
 						joinedTables.append(LEFT_JOIN).append(dynamicRelationPersistentIdentifier).append(" t").append(tableAliasNumber);
 						joinedTables.append(ON_TABLE_ALIAS).append(tableAliasNumber).append('.').append(ChildBean.CHILD_PARENT_ID).append(JOIN_EQUALS_TABLE_ALIAS).append(ownerInfo.dynamicEntityTableAliasNumber.intValue()).append('.').append(Bean.DOCUMENT_ID);

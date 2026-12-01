@@ -90,10 +90,7 @@ class DocumentHierarchyRowsH2Test extends AbstractDocumentHierarchyH2Test {
 	void theItemsToSelectAreRowsOfTheQueryOfTheRelation() {
 		withEachOfTheNames(names -> {
 			contacts(names, QUERY);
-			if (names == Names.ITS_OWN) { // another query of the name
-				query("AllAttributesPersistent");
-			}
-			else if (names == Names.REFERRED_TO) { // another query of the document related, which is the one used
+			if (names != Names.UNKNOWN) { // another query of the name, of the other document or of the one related
 				query(RELATED);
 			}
 

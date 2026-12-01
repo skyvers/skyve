@@ -436,14 +436,10 @@ public abstract class ReportDesignGenerator {
     protected static @Nonnull StringBuilder addJoinForAssociation(@Nonnull StringBuilder sJoin, @Nonnull Customer customer, @Nonnull DesignSpecification bean,
                                                                   @Nonnull Document document, @Nonnull Attribute a, @Nonnull String uniqueJoinIdentifier) {
 
-        // populateDesign() initialises the joins and requires a module name
+        // populateDesign() initialises the joins
         final Map<String, String> joins = bean.getJoins();
         if (joins == null) {
             throw new IllegalStateException("Report design " + bean.getName() + " has no joins");
-        }
-        final String moduleName = bean.getModuleName();
-        if (moduleName == null) {
-            throw new IllegalStateException("Report design " + bean.getName() + " has no module name");
         }
         if (!joins.containsKey(document.getName())) {
             // get the next alias

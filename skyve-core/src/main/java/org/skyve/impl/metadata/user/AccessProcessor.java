@@ -140,6 +140,11 @@ class AccessProcessor {
 					if (modelName == null) {
 						// the list by the name of the document, which is the default query's when there is one
 						addAccessForUxUis(UserAccess.documentAggregate(moduleName, documentName), uxuis);
+						// the default query can be imported, and then be of another document of the name
+						MetaDataQueryDefinition query = (queryName == null) ? null : module.getMetaDataQuery(queryName);
+						if ((query != null) && documentName.equals(query.getDocumentName())) {
+							documentModule = query.getDocumentModule(customer);
+						}
 					}
 					else {
 						addAccessForUxUis(UserAccess.modelAggregate(moduleName, documentName, modelName), uxuis);
