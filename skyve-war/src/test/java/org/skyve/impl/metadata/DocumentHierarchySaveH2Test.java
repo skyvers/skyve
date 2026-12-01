@@ -118,11 +118,6 @@ class DocumentHierarchySaveH2Test extends AbstractH2Test {
 	@Test
 	void aBeanWithAnInheritedAssociationIsSaved() {
 		withEachOfTheNames((names, staff) -> {
-			// BindUtil.isDynamic() looks the name up in the module, so what is merged cannot be prepared
-			if (names == Names.UNKNOWN) {
-				return;
-			}
-
 			Staff saved = persistence.save(document, staff);
 			persistence.evictAllCached();
 

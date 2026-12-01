@@ -182,7 +182,7 @@ public class MapServlet extends HttpServlet {
 		}
 
 		// Check document permissions
-		Document drivingDocument = module.getDocument(customer, query.getDocumentName());
+		Document drivingDocument = query.getDocumentModule(customer).getDocument(customer, query.getDocumentName());
 		if (! user.canReadDocument(drivingDocument)) {
 			throw new SecurityException("read this data", user.getName());
 		}

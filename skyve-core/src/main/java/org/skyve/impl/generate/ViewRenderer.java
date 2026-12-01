@@ -2477,12 +2477,15 @@ public abstract class ViewRenderer extends ViewVisitor {
 		if ((queryName == null) && (targetAttribute instanceof Reference reference)) {
 			queryName = reference.getQueryName();
 		}
+		Module lookupModule = ((widgetQueryName == null) && (targetAttribute instanceof Relation relation)) ?
+								BindUtil.getLookupModule(customer, module, target.getDocument(), relation) :
+								module;
 		// Use the default query if none is defined, else get the named query.
 		if ((queryName == null) && (targetAttribute instanceof Relation relation)) {
-			currentLookupQuery = module.getDocumentDefaultQuery(customer, relation.getDocumentName());
+			currentLookupQuery = lookupModule.getDocumentDefaultQuery(customer, relation.getDocumentName());
 		}
 		else if (queryName != null) {
-			currentLookupQuery = module.getMetaDataQuery(queryName);
+			currentLookupQuery = lookupModule.getMetaDataQuery(queryName);
 		}
 
 		MetaDataQueryDefinition lookupQuery = currentLookupQuery;
@@ -2490,7 +2493,7 @@ public abstract class ViewRenderer extends ViewVisitor {
 			throw new MetaDataException("Lookup widget " + binding + " has no query to use.");
 		}
 		
-		Document queryDocument = module.getDocument(customer, lookupQuery.getDocumentName());
+		Document queryDocument = lookupQuery.getDocumentModule(customer).getDocument(customer, lookupQuery.getDocumentName());
 		currentLookupCanCreate = user.canCreateDocument(queryDocument);
 		currentLookupCanUpdate = user.canUpdateDocument(queryDocument);
 	}

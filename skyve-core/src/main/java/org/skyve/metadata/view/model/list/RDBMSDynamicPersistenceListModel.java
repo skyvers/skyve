@@ -470,7 +470,7 @@ public class RDBMSDynamicPersistenceListModel<T extends Bean> extends InMemoryLi
 					TableInfo info = new TableInfo();
 
 					// Add the related document in - it had better be persistent
-					Document relatedDocument = simpleBindingModule.getDocument(customer, relation.getDocumentName());
+					Document relatedDocument = BindUtil.getRelatedDocument(customer, simpleBindingModule, simpleBindingDocument, relation);
 					info.relatedDocument = relatedDocument;
 					Persistent persistent = relatedDocument.getPersistent();
 					if (persistent == null) {
@@ -530,8 +530,7 @@ public class RDBMSDynamicPersistenceListModel<T extends Bean> extends InMemoryLi
 				}
 
 				// Walk the module name and document name across this relation binding
-				String documentName = relation.getDocumentName();
-				simpleBindingDocument = simpleBindingModule.getDocument(customer, documentName);
+				simpleBindingDocument = BindUtil.getRelatedDocument(customer, simpleBindingModule, simpleBindingDocument, relation);
 				simpleBindingModule = customer.getModule(simpleBindingDocument.getOwningModuleName());
 			}
 			else if (a != null) { // last attribute is a scalar field (not implicit)

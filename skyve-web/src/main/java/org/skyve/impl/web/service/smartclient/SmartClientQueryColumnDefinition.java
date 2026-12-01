@@ -1,5 +1,6 @@
 package org.skyve.impl.web.service.smartclient;
 
+import org.skyve.impl.bind.BindUtil;
 import org.skyve.impl.metadata.model.document.field.Text;
 import org.skyve.impl.metadata.repository.module.MetaDataQueryContentColumnMetaData.DisplayType;
 import org.skyve.impl.metadata.view.HorizontalAlignment;
@@ -9,7 +10,6 @@ import org.skyve.metadata.model.Attribute.AttributeType;
 import org.skyve.metadata.model.document.Association;
 import org.skyve.metadata.model.document.Document;
 import org.skyve.metadata.model.document.DomainType;
-import org.skyve.metadata.model.document.Relation;
 import org.skyve.metadata.module.Module;
 import org.skyve.metadata.module.query.MetaDataQueryColumn;
 import org.skyve.metadata.module.query.MetaDataQueryContentColumn;
@@ -132,17 +132,16 @@ public class SmartClientQueryColumnDefinition extends SmartClientAttributeDefini
 				// Bindings directly to an association with no domain values
 				// work similarly to a lookupDescription with editable="false"
 				if (attribute instanceof Association association) {
-					String targetDocumentName = association.getDocumentName();
-					Document targetDocument = module.getDocument(customer, targetDocumentName);
+					Document targetDocument = BindUtil.getRelatedDocument(customer, module, target.getDocument(), association);
 					if (targetDocument.isPersistable()) { // this is a persistent target document - not a mapped document
 						type = TEXT_TYPE;
 						editorType = "comboBox";
 						lookup = new SmartClientLookupDefinition(false,
 																	user,
 																	customer,
-																	module,
+																	BindUtil.getLookupModule(customer, module, target.getDocument(), association),
 																	document,
-																	(Relation) attribute,
+																	association,
 																	null,
 																	runtime,
 																	uxui);

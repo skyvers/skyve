@@ -5,6 +5,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 
@@ -119,15 +120,17 @@ class AccessProcessor {
 			}
 			else if (item instanceof AbstractDocumentOrQueryOrModelMenuItem aggregate) {
 				String documentName = null;
+				Module documentModule = module;
 				String queryName = aggregate.getQueryName();
 				Set<String> uxuis = aggregate.getUxUis();
 				if (queryName != null) {
 					addAccessForUxUis(UserAccess.queryAggregate(moduleName, queryName), uxuis);
 					MetaDataQueryDefinition query = module.getNullSafeMetaDataQuery(queryName);
 					documentName = query.getDocumentName();
+					documentModule = query.getDocumentModule(customer);
 				}
 				else {
-					documentName = aggregate.getDocumentName();
+					documentName = Objects.requireNonNull(aggregate.getDocumentName()); // validated when the module is loaded
 					DocumentRef ref = module.getDocumentRefs().get(documentName);
 					queryName = ref.getDefaultQueryName();
 					if (queryName != null) { // for a model's menu item too, as it always has been
@@ -137,13 +140,18 @@ class AccessProcessor {
 					if (modelName == null) {
 						// the list by the name of the document, which is the default query's when there is one
 						addAccessForUxUis(UserAccess.documentAggregate(moduleName, documentName), uxuis);
+						// the default query can be imported, and then be of another document of the name
+						MetaDataQueryDefinition query = (queryName == null) ? null : module.getMetaDataQuery(queryName);
+						if ((query != null) && documentName.equals(query.getDocumentName())) {
+							documentModule = query.getDocumentModule(customer);
+						}
 					}
 					else {
 						addAccessForUxUis(UserAccess.modelAggregate(moduleName, documentName, modelName), uxuis);
 					}
 				}
 				
-				Document document = module.getDocument(customer, documentName);
+				Document document = documentModule.getDocument(customer, documentName);
 				addAccessForUxUis(UserAccess.singular(document.getOwningModuleName(), documentName), uxuis);
 				processViews(document);
 			}
@@ -194,7 +202,6 @@ class AccessProcessor {
 	
 	private void processView(@Nonnull Document document, @Nonnull ViewImpl view, @Nullable String uxui) {
 		final String overriddenUxUi = view.getOverriddenUxUiName();
-		final Module module = customer.getModule(document.getOwningModuleName());
 		
 		Set<UserAccess> viewAccesses = view.getAccesses(customer, document, uxui);
 		if (viewAccesses != null) { // can be null when access control is turned off
@@ -203,6 +210,7 @@ class AccessProcessor {
 					boolean has = hasViewAccess(viewAccess);
 					addAccessForUxUi(viewAccess, overriddenUxUi);
 					if (! has) {
+						Module module = customer.getModule(viewAccess.getModuleName());
 						processViews(module.getDocument(customer, viewAccess.getDocumentName()));
 					}
 				}

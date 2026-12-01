@@ -1307,6 +1307,7 @@ class UserImplTest {
 		when(result.getHomeDocumentName()).thenReturn("Contact");
 		MetaDataQueryDefinition query = mock(MetaDataQueryDefinition.class);
 		when(query.getDocumentName()).thenReturn("User");
+		when(query.getDocumentModule(any())).thenReturn(result);
 		when(result.getNullSafeMetaDataQuery("qUsers")).thenReturn(query);
 		Document document = mock(Document.class);
 		when(document.getOwningModuleName()).thenReturn(name);

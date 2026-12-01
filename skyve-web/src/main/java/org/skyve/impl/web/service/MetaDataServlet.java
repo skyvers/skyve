@@ -1400,7 +1400,7 @@ public class MetaDataServlet extends HttpServlet {
 							.append("__").append(lookup.getModelName());
 				}
 				else if (query != null) {
-					result.append(query.getOwningModule().getName()).append('_').append(query.getDocumentName());
+					result.append(query.getOwningModule().getName()).append('_').append(query.getName());
 				}
 				result.append('"');
 				result.append(",\"canCreate\":").append(canCreate);

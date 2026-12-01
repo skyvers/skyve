@@ -1570,12 +1570,13 @@ class ViewValidator extends ViewVisitor {
 				if (relation == null) {
 					throw new MetaDataException(fullBinding + " doesn't point to an attribute from document " + document.getName());
 				}
+				Module lookupModule = BindUtil.getLookupModule(customer, module, target.getDocument(), relation);
 				queryName = (relation instanceof Reference reference) ? reference.getQueryName() : null;
 				if (queryName != null) {
-					query = module.getNullSafeMetaDataQuery(queryName);
+					query = lookupModule.getNullSafeMetaDataQuery(queryName);
 				}
 				else {
-					query = module.getDocumentDefaultQuery(customer, relation.getDocumentName());
+					query = lookupModule.getDocumentDefaultQuery(customer, relation.getDocumentName());
 				}
 			}
 

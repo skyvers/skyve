@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -45,7 +46,6 @@ import org.skyve.metadata.model.document.Document;
 import org.skyve.metadata.model.document.Reference;
 import org.skyve.metadata.model.document.Relation;
 import org.skyve.metadata.module.Module;
-import org.skyve.metadata.module.Module.DocumentRef;
 import org.skyve.metadata.module.query.MetaDataQueryDefinition;
 import org.skyve.metadata.user.UserAccess;
 import org.skyve.metadata.view.Action;
@@ -111,6 +111,15 @@ public class ViewImpl extends Container implements View {
 	
 	// Accesses for this view only (not component fragments)
 	private transient Set<UserAccess> accesses = null;
+
+	// The lookups of this view only (not component fragments) that name no query or model.
+	// What they list is determined by the module that they are rendered in, which for a component is that of the view it is in.
+	private transient Set<Lookup> lookups = new LinkedHashSet<>();
+
+	/** A lookup on a relation of a document. These are names, as the view is shared by customers. */
+	private static record Lookup(@Nonnull String moduleName, @Nonnull String documentName, @Nonnull String relationName) {
+		// nothing more to see here
+	}
 	
 	/**
 	 * Returns the {@code refreshIf} condition as authored, which controls whether the view auto-refreshes; it has no opposite attribute.
@@ -519,15 +528,37 @@ public class ViewImpl extends Container implements View {
 	 * @return the effective access set for this view and its component fragments,
 	 *         or {@code null} if access control has not been enabled and accesses have not been generated
 	 */
-	@SuppressWarnings("java:S3776") // Complexity OK
 	public @Nullable Set<UserAccess> getAccesses(@Nonnull CustomerImpl customer, @Nonnull Document document, @Nonnull String uxui) {
+		Set<UserAccess> result = getAccessesWithoutLookups(customer, document, uxui);
+		if (result != null) { // accesses were declared or generated
+			Set<UserAccess> lookupAccesses = new TreeSet<>();
+			addLookupAccesses(customer, customer.getModule(document.getOwningModuleName()), uxui, lookupAccesses);
+			if (! lookupAccesses.isEmpty()) {
+				lookupAccesses.addAll(result);
+				result = lookupAccesses;
+			}
+		}
+		return result;
+	}
+
+	/**
+	 * Returns the accesses of this view and its components, but for those to the lists of the lookups that name no query or
+	 * model (see {@link #addLookupAccesses(CustomerImpl, Module, String, Set)}).
+	 *
+	 * @param customer the resolved customer used to load component fragments
+	 * @param document the owning document context for translation of component accesses
+	 * @param uxui the active UX/UI profile used to resolve component variants
+	 * @return the accesses, or {@code null} if access control has not been enabled and accesses have not been generated
+	 */
+	@SuppressWarnings("java:S3776") // Complexity OK
+	private @Nullable Set<UserAccess> getAccessesWithoutLookups(@Nonnull CustomerImpl customer, @Nonnull Document document, @Nonnull String uxui) {
 		Set<UserAccess> result = accesses;
 		if ((result != null) && (! components.isEmpty())) { // accesses were generated, and there are fragments to add those of
 			result = new TreeSet<>(result);
 			for (Component component : components) {
 				String componentBinding = component.getBinding();
 				ViewImpl fragment = component.getFragment(customer, uxui);
-				Set<UserAccess> componentAccesses = fragment.getAccesses(customer, document, uxui);
+				Set<UserAccess> componentAccesses = fragment.getAccessesWithoutLookups(customer, document, uxui);
 				if (componentAccesses == null) { // the fragment's accesses were neither declared nor generated so there are none to add
 					continue;
 				}
@@ -591,6 +622,36 @@ public class ViewImpl extends Container implements View {
 		}
 
 		return result;
+	}
+
+	/**
+	 * Adds the accesses to the lists of the lookups in this view, and in its components, that name no query or model. These
+	 * are rendered in the module of the view that the components are used in, which is what determines the list.
+	 *
+	 * @param customer the customer to resolve the lookups' documents for
+	 * @param module the module of the view that the components are used in
+	 * @param uxui the active UX/UI profile used to resolve component variants
+	 * @param result the accesses to add to
+	 */
+	private void addLookupAccesses(@Nonnull CustomerImpl customer, @Nonnull Module module, @Nonnull String uxui, @Nonnull Set<UserAccess> result) {
+		for (Lookup lookup : lookups) {
+			Document document = customer.getModule(lookup.moduleName()).getDocument(customer, lookup.documentName());
+			if (document.getPolymorphicAttribute(customer, lookup.relationName()) instanceof Relation relation) {
+				Module lookupModule = BindUtil.getLookupModule(customer, module, document, relation);
+				String queryName = (relation instanceof Reference reference) ? reference.getQueryName() : null;
+				// Look for the default query for the relation document name
+				if (queryName == null) {
+					queryName = lookupModule.getDocumentRefs().get(relation.getDocumentName()).getDefaultQueryName();
+				}
+				// add the query aggregate or a document aggregate
+				result.add((queryName == null) ?
+							UserAccess.documentAggregate(lookupModule.getName(), relation.getDocumentName()) :
+							UserAccess.queryAggregate(lookupModule.getName(), queryName));
+			}
+		}
+		for (Component component : components) {
+			component.getFragment(customer, uxui).addLookupAccesses(customer, module, uxui, result);
+		}
 	}
 
 	/**
@@ -865,6 +926,7 @@ public class ViewImpl extends Container implements View {
 					if (targetRelation == null) {
 						throw new MetaDataException(binding + " does not point anywhere from context document " + document.getName());
 					}
+					Document targetDocument = target.getDocument();
 					String targetDocumentName = targetRelation.getDocumentName();
 	
 					String modelName = lookup.getModelName();
@@ -872,23 +934,9 @@ public class ViewImpl extends Container implements View {
 						accesses.add(UserAccess.modelAggregate(moduleName, documentName, modelName));
 					}
 					else {
-						// Check lookup query
 						String queryName = lookup.getQuery();
-						// Maybe the relation is a reference and has a query
 						if (queryName == null) {
-							if (targetRelation instanceof Reference reference) {
-								queryName = reference.getQueryName();
-							}
-						}
-						// Look for the default query for the relation document name
-						if (queryName == null) {
-							DocumentRef ref = module.getDocumentRefs().get(targetDocumentName);
-							queryName = ref.getDefaultQueryName();
-						}
-
-						// add the query aggregate or a document aggregate
-						if (queryName == null) {
-							accesses.add(UserAccess.documentAggregate(moduleName, targetDocumentName));
+							lookups.add(new Lookup(targetDocument.getOwningModuleName(), targetDocument.getName(), targetRelation.getName()));
 						}
 						else {
 							accesses.add(UserAccess.queryAggregate(moduleName, queryName));
@@ -897,9 +945,8 @@ public class ViewImpl extends Container implements View {
 
 					// If not in a grid and is editable, add the zoom in access
 					if ((dataGridBinding == null) && (! Boolean.FALSE.equals(lookup.getEditable()))) {
-						Document targetDocument = module.getDocument(customer, targetDocumentName);
-						String targetModuleName = targetDocument.getOwningModuleName();
-						accesses.add(UserAccess.singular(targetModuleName, targetDocumentName));
+						Document relatedDocument = BindUtil.getRelatedDocument(customer, module, targetDocument, targetRelation);
+						accesses.add(UserAccess.singular(relatedDocument.getOwningModuleName(), targetDocumentName));
 					}
 				}
 			}
@@ -968,8 +1015,7 @@ public class ViewImpl extends Container implements View {
 					if (targetRelation == null) {
 						throw new MetaDataException(binding + " does not point anywhere from context document " + document.getName());
 					}
-					String relatedDocumentName = targetRelation.getDocumentName();
-					relatedDocument = module.getDocument(customer, relatedDocumentName);
+					relatedDocument = BindUtil.getRelatedDocument(customer, module, target.getDocument(), targetRelation);
 				}
 				String relatedModuleName = relatedDocument.getOwningModuleName();
 				accesses.add(UserAccess.singular(relatedModuleName, relatedDocument.getName()));
@@ -1015,6 +1061,7 @@ public class ViewImpl extends Container implements View {
 		inlineModels = new TreeMap<>();
 		fragments = new ComponentFragments(this);
 		components = new HashSet<>();
+		lookups = new LinkedHashSet<>();
 
 		return this;
 	}

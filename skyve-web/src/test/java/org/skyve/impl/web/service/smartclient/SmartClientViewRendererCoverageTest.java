@@ -595,6 +595,7 @@ class SmartClientViewRendererCoverageTest {
 		MetaDataQueryDefinition defaultQuery = mock(MetaDataQueryDefinition.class);
 		when(defaultQuery.getName()).thenReturn("qContacts");
 		when(defaultQuery.getDocumentName()).thenReturn("Contact");
+		when(defaultQuery.getDocumentModule(customer)).thenReturn(module);
 		when(module.getDocumentDefaultQuery(customer, "Contact")).thenReturn(defaultQuery);
 		SmartClientViewRenderer renderer = rendererWithOpenForm();
 		LookupDescription lookup = new LookupDescription();

@@ -7,6 +7,7 @@ import java.util.List;
 import org.skyve.CORE;
 import org.skyve.domain.Bean;
 import org.skyve.domain.types.converters.Converter;
+import org.skyve.impl.bind.BindUtil;
 import org.skyve.impl.metadata.customer.CustomerImpl;
 import org.skyve.impl.metadata.model.document.AssociationImpl;
 import org.skyve.impl.metadata.model.document.DocumentImpl;
@@ -146,8 +147,7 @@ public class GetSelectItemsAction extends FacesAction<List<SelectItem>> {
             	else if (targetAttribute instanceof AssociationImpl targetAssociation) {
                		Persistence p = CORE.getPersistence();
                		Customer c = p.getUser().getCustomer();
-               		Module m = c.getModule(targetDocument.getOwningModuleName());
-               		Document d = m.getDocument(c, targetAssociation.getDocumentName());
+               		Document d = BindUtil.getRelatedDocument(c, module, targetDocument, targetAssociation);
                	 	value = WebUtil.findReferencedBean(d, code, p, bean, webContext);
             	}
             	else {

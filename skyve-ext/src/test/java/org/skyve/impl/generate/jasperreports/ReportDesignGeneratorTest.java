@@ -492,7 +492,8 @@ class ReportDesignGeneratorTest {
 		when(document.getName()).thenReturn("Order");
 		when(document.getAttribute("customer")).thenReturn(association);
 		when(document.getAttribute("name")).thenReturn(name);
-		when(customer.getModule("mod")).thenReturn(module);
+		when(document.getOwningModuleName()).thenReturn("owner"); // which is not the design's module
+		when(customer.getModule("owner")).thenReturn(module);
 		when(module.getDocument(customer, "Customer")).thenReturn(associatedDocument);
 
 		ReportField result = ReportDesignGenerator.fieldFromBinding(spec, customer, document, "customer.name");
@@ -514,7 +515,8 @@ class ReportDesignGeneratorTest {
 		AssociationImpl association = association("address", "Address", false);
 
 		when(document.getName()).thenReturn("Person");
-		when(customer.getModule("mod")).thenReturn(module);
+		when(document.getOwningModuleName()).thenReturn("owner"); // which is not the design's module
+		when(customer.getModule("owner")).thenReturn(module);
 		when(module.getDocument(customer, "Address")).thenReturn(associatedDocument);
 
 		ReportField result = ReportDesignGenerator.fieldFromAttribute(spec, customer, document, association, new StringBuilder(), new StringBuilder());
@@ -537,7 +539,8 @@ class ReportDesignGeneratorTest {
 		AssociationImpl association = association("customer", "Customer", true);
 
 		when(document.getName()).thenReturn("Order");
-		when(customer.getModule("mod")).thenReturn(module);
+		when(document.getOwningModuleName()).thenReturn("owner"); // which is not the design's module
+		when(customer.getModule("owner")).thenReturn(module);
 		when(module.getDocument(customer, "Customer")).thenReturn(associatedDocument);
 
 		ReportField result = ReportDesignGenerator.fieldFromAttribute(spec, customer, document, association, new StringBuilder(), new StringBuilder());
@@ -892,22 +895,6 @@ class ReportDesignGeneratorTest {
 												() -> ReportDesignGenerator.addJoinForAssociation(join, customer, spec, document, association, "customer"));
 
 		assertEquals("Report design Orders has no joins", e.getMessage());
-	}
-
-	@Test
-	void addJoinForAssociationThrowsWhenTheDesignHasNoModuleName() {
-		DesignSpecification spec = new DesignSpecification();
-		spec.setName("Orders");
-		spec.setJoins(new HashMap<>());
-		Customer customer = mock(Customer.class);
-		Document document = mock(Document.class);
-		AssociationImpl association = association("customer", "Customer", true);
-		StringBuilder join = new StringBuilder();
-
-		IllegalStateException e = assertThrows(IllegalStateException.class,
-												() -> ReportDesignGenerator.addJoinForAssociation(join, customer, spec, document, association, "customer"));
-
-		assertEquals("Report design Orders has no module name", e.getMessage());
 	}
 
 	private static DesignSpecification designWithJoinState() {

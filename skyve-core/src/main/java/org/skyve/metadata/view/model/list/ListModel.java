@@ -351,9 +351,7 @@ public abstract class ListModel<T extends Bean> implements ViewModel {
 						}
 						else {
 							if (newValue instanceof String newString) {
-								Document targetDocument = target.getDocument();
-								Module m = customer.getModule(targetDocument.getOwningModuleName());
-								Document d = m.getDocument(customer, association.getDocumentName());
+								Document d = BindUtil.getRelatedDocument(customer, module, target.getDocument(), association);
 								newValue = CORE.getPersistence().retrieve(d, newString);
 							}
 							else if (! (newValue instanceof Bean)) {

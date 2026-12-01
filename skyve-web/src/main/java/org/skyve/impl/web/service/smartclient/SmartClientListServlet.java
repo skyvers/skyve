@@ -59,6 +59,7 @@ import org.skyve.metadata.model.document.Association;
 import org.skyve.metadata.model.document.Document;
 import org.skyve.metadata.model.document.DomainType;
 import org.skyve.metadata.module.Module;
+import org.skyve.metadata.module.Module.DocumentRef;
 import org.skyve.metadata.module.query.MetaDataQueryColumn;
 import org.skyve.metadata.module.query.MetaDataQueryDefinition;
 import org.skyve.metadata.module.query.MetaDataQueryProjectedColumn;
@@ -241,7 +242,7 @@ public class SmartClientListServlet extends HttpServlet {
 								key = RequestKey.queryListModel(moduleName, documentOrQueryName);
 							}
 							model = EXT.newListModel(query);
-							drivingDocument = module.getDocument(customer, query.getDocumentName());
+							drivingDocument = query.getDocumentModule(customer).getDocument(customer, query.getDocumentName());
 						}
 					}
 					else {
@@ -873,8 +874,7 @@ public class SmartClientListServlet extends HttpServlet {
 					else if (attribute instanceof Association association) {
 						if (parameter) {
 							if (value instanceof String string) {
-								Module m = customer.getModule(targetDocument.getOwningModuleName());
-								Document d = m.getDocument(customer, association.getDocumentName());
+								Document d = BindUtil.getRelatedDocument(customer, module, targetDocument, association);
 								value = CORE.getPersistence().retrieve(d, string);
 							}
 							else if (value != null) {
@@ -1205,8 +1205,7 @@ public class SmartClientListServlet extends HttpServlet {
 				else if (attribute instanceof Association association) {
 					if (parameter) {
 						if (valueString != null) {
-							Module m = customer.getModule(targetDocument.getOwningModuleName());
-							Document d = m.getDocument(customer, association.getDocumentName());
+							Document d = BindUtil.getRelatedDocument(customer, module, targetDocument, association);
 							value = CORE.getPersistence().retrieve(d, valueString);
 						}
 					}
@@ -1798,8 +1797,7 @@ public class SmartClientListServlet extends HttpServlet {
 					}
 					else {
 						properties.put(columnBinding,
-										persistence.retrieve(module.getName(),
-																association.getDocumentName(),
+										persistence.retrieve(BindUtil.getRelatedDocument(customer, module, target.getDocument(), association),
 																associationId));
 					}
 				}
@@ -1816,6 +1814,20 @@ public class SmartClientListServlet extends HttpServlet {
 		Util.chunkCharsToWriter(returnUpdatedMessage(user, customer, module, document, model, bean, rowIsTagged), pw);
 	}
 
+	/**
+	 * Returns the name of the module that a row's document is tagged by: the list's, unless what that has of the name is
+	 * another document, or nothing.
+	 *
+	 * @param module	The module of the list.
+	 * @param drivingDocument	The document of its rows.
+	 * @return	The module's name.
+	 */
+	private static @Nonnull String taggedModuleName(@Nonnull Module module, @Nonnull Document drivingDocument) {
+		DocumentRef ref = module.getDocumentRefs().get(drivingDocument.getName());
+		String owningModuleName = drivingDocument.getOwningModuleName();
+		return ((ref != null) && owningModuleName.equals(ref.getOwningModuleName())) ? module.getName() : owningModuleName;
+	}
+
 	private static void tag(@Nonnull User user,
 								@Nonnull Customer customer,
 								@Nonnull Module module,
@@ -1825,7 +1837,7 @@ public class SmartClientListServlet extends HttpServlet {
 								@Nonnull PrintWriter pw)
 	throws Exception {
 		String bizId = (String) parameters.get(Bean.DOCUMENT_ID);
-		EXT.getTagManager().tag(tagId, module.getName(), getDrivingDocument(model).getName(), bizId);
+		EXT.getTagManager().tag(tagId, taggedModuleName(module, getDrivingDocument(model)), getDrivingDocument(model).getName(), bizId);
 
 		// return the updated row
 		Util.chunkCharsToWriter(returnTagUpdateMessage(user, customer, parameters, module, model, true), pw);
@@ -1840,7 +1852,7 @@ public class SmartClientListServlet extends HttpServlet {
 								@Nonnull PrintWriter pw)
 	throws Exception {
 		String bizId = (String) parameters.get(Bean.DOCUMENT_ID);
-		EXT.getTagManager().untag(tagId, module.getName(), getDrivingDocument(model).getName(), bizId);
+		EXT.getTagManager().untag(tagId, taggedModuleName(module, getDrivingDocument(model)), getDrivingDocument(model).getName(), bizId);
 
 		// return the updated row
 		Util.chunkCharsToWriter(returnTagUpdateMessage(user, customer, parameters, module, model, false), pw);

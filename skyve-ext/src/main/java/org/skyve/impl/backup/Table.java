@@ -10,6 +10,7 @@ import org.skyve.domain.Bean;
 import org.skyve.domain.ChildBean;
 import org.skyve.domain.HierarchicalBean;
 import org.skyve.domain.PersistentBean;
+import org.skyve.impl.bind.BindUtil;
 import org.skyve.impl.metadata.model.document.field.Field;
 import org.skyve.impl.metadata.model.document.field.Field.IndexType;
 import org.skyve.impl.metadata.model.document.field.LengthField;
@@ -179,7 +180,8 @@ class Table {
 				if (attributeType == AttributeType.association) {
 					// Check if this is an arc and add the "type" field if so
 					Association association = (Association) attribute;
-					Document referencedDocument = customer.getModule(document.getOwningModuleName()).getDocument(customer, association.getDocumentName());
+					Module module = customer.getModule(document.getOwningModuleName());
+					Document referencedDocument = BindUtil.getRelatedDocument(customer, module, document, association);
 					if (! referencedDocument.isDynamic()) {
 						if (association.getType() == AssociationType.embedded) {
 							processAttributes(false, association.getEmbeddedColumnsPrefix(), customer, referencedDocument);
