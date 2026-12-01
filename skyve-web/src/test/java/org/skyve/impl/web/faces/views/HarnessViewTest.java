@@ -21,6 +21,7 @@ import org.junit.jupiter.api.Test;
 import org.skyve.domain.messages.DomainException;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.web.AbstractWebContext;
+import org.skyve.impl.web.CockpitStrings;
 import org.skyve.metadata.repository.ProvidedRepository;
 import org.skyve.metadata.router.UxUi;
 import org.skyve.metadata.user.User;
@@ -187,12 +188,12 @@ class HarnessViewTest {
 	}
 
 	/**
-	 * The mount options carry every cockpit string and the session user, as a script literal that a value cannot break
-	 * out of. This module's test bundle has no cockpit keys, so each string is its key; {@code CockpitStringsTest}
-	 * (skyve-war) checks the texts and the keys against the panel's list.
+	 * The mount options carry the inline cockpit strings, the URL of them all and the session user, as a script literal
+	 * that a value cannot break out of. This module's test bundle has no cockpit keys, so each string is its key;
+	 * {@code CockpitStringsTest} (skyve-war) checks the texts and the keys.
 	 */
 	@Test
-	void cockpitMountGivesTheStringsAndTheUserEscapedForAScript() {
+	void cockpitMountGivesTheInlineStringsTheirUrlAndTheUserEscapedForAScript() {
 		User user = mock(User.class);
 		when(user.getId()).thenReturn("user'1");
 		when(user.getContactName()).thenReturn("O'Brien </script><script>alert(1)</script>");
@@ -206,11 +207,10 @@ class HarnessViewTest {
 		String mount = Objects.requireNonNull(view.getCockpitMount());
 
 		assertTrue(mount.startsWith("{strings:{'cockpit.title':'cockpit.title','cockpit.close':'cockpit.close',"), mount);
-		assertTrue(mount.contains(",'cockpit.remindAgain.past':'cockpit.remindAgain.past','cockpit.messages.threads':"), mount);
-		assertTrue(mount.contains(",'cockpit.tab.unread':'cockpit.tab.unread','cockpit.tab.attention':'cockpit.tab.attention',"), mount);
-		assertTrue(mount.contains(",'cockpit.messages.someone':'cockpit.messages.someone','cockpit.inbox.none':"), mount);
-		assertTrue(mount.contains(",'cockpit.record':'cockpit.record','cockpit.link.elsewhere':'cockpit.link.elsewhere','cockpit.link.nowhere':"), mount);
-		assertTrue(mount.contains(",'cockpit.inbox.truncated':'cockpit.inbox.truncated'},user:{"), mount);
+		assertTrue(mount.contains(",'cockpit.loading':'cockpit.loading','cockpit.error.load':'cockpit.error.load',"), mount);
+		assertTrue(mount.contains(",'cockpit.error.unexpected':'cockpit.error.unexpected'},stringsUrl:'cockpit/strings?v="
+									+ CockpitStrings.get(null).getHash() + "',user:{"), mount);
+		assertFalse(mount.contains("cockpit.inbox.truncated"), "the panel's own strings are not in the page: " + mount);
 		assertTrue(mount.endsWith("user:{id:'" + OWASP.escapeJsString("user'1") + "',name:'"
 									+ OWASP.escapeJsString("O'Brien </script><script>alert(1)</script>") + "'}}"), mount);
 		assertFalse(mount.contains("</script>"), mount);

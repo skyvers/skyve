@@ -46,6 +46,7 @@ import org.skyve.impl.cockpit.MessageLimits;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.user.UserImpl;
 import org.skyve.impl.persistence.AbstractPersistence;
+import org.skyve.impl.web.CockpitStrings;
 import org.skyve.impl.web.UserAgent;
 import org.skyve.impl.web.WebErrorUtil;
 import org.skyve.impl.web.WebUtil;
@@ -70,7 +71,8 @@ import jakarta.servlet.http.HttpSession;
  *
  * <p>Calls, chosen by the method and the path after {@code /cockpit/}:
  * {@code GET counts}, {@code GET notifications?before=&beforeId=&limit=}, {@code GET reminders},
- * {@code GET inbox}, {@code GET inbox/items?provider=&offset=&limit=}, {@code POST notifications/read},
+ * {@code GET inbox}, {@code GET inbox/items?provider=&offset=&limit=}, {@code GET strings?v=},
+ * {@code POST notifications/read},
  * {@code POST notifications/{id}/read}, {@code POST notifications/{id}/remind}, {@code POST reminders} and
  * {@code POST reminders/{id}/delete}; and the messages' calls, which
  * {@link org.skyve.impl.cockpit.CockpitMessages} answers: {@code GET threads?q=&before=&beforeId=&limit=},
@@ -99,6 +101,9 @@ import jakarta.servlet.http.HttpSession;
  * fails is answered as a group that did not load, never as a failed request. A customer's {@code <cockpitRoles>} is
  * the only switch: a customer that lists none has no cockpit, and its users are refused.
  *
+ * <p>{@code GET strings} answers the panel's strings in the user's language ({@link CockpitStrings}), and is the only
+ * answer that a browser may keep: for good, when {@code v} is their hash.
+ *
  * <p>Every link to a record or a list in an answer says where the user can open it: {@code "access"} is
  * {@code "here"}, in the request's UX/UI, {@code "elsewhere"}, only in some other, or {@code "nowhere"}, in none (see
  * {@link CockpitLinks}, which reads no record). So does each record link in a message's text, by its document. Only a
@@ -112,7 +117,7 @@ public class CockpitServlet extends HttpServlet {
 	private static final String GET = "GET";
 	private static final String POST = "POST";
 	private static final String JSON_CONTENT_TYPE = "application/json";
-	/** The header that carries the session's CSRF token, in every response and back in every {@code POST}. */
+	/** The header that carries the session's CSRF token, in every response but the strings and back in every {@code POST}. */
 	private static final String CSRF_TOKEN_HEADER = "X-CSRF-TOKEN";
 	private static final String NOTIFICATIONS = "notifications";
 	private static final String REMINDERS = "reminders";
@@ -150,6 +155,9 @@ public class CockpitServlet extends HttpServlet {
 	private static final String PROVIDER = "provider";
 	private static final String TITLE = "title";
 	private static final String FAILED = "failed";
+	private static final String STRINGS = "strings";
+	/** The parameter of {@code GET strings} that holds the hash of the strings the page asks for. */
+	private static final String VERSION = "v";
 	private static final String ITEMS = "items";
 
 	/** The page size when a {@code GET notifications} gives no limit. */
@@ -179,13 +187,37 @@ public class CockpitServlet extends HttpServlet {
 	private static final String NO_SUCH_INBOX = "cockpit.server.noSuchInbox";
 
 	/**
+	 * Whether a response carries the session's CSRF token and whether the user's browser may keep it: never both.
+	 */
+	private enum Caching {
+		/** Carries the token, so is never kept. */
+		TOKEN,
+		/** Carries no token and is not kept. */
+		NO_STORE,
+		/** Carries no token and is kept for a year without asking again, as its URL changes with its content. */
+		IMMUTABLE
+	}
+
+	/**
 	 * An answer to a request.
 	 *
 	 * @param status	The HTTP status.
 	 * @param body	The JSON body, as maps, lists and values.
 	 * @param pushes	The pushes to send after the request's commit, in order; none for a failure.
+	 * @param caching	Whether it carries the session's CSRF token, may be kept, or neither.
 	 */
-	private record Answer(int status, @Nonnull Object body, @Nonnull List<PushMessage> pushes) {
+	private record Answer(int status, @Nonnull Object body, @Nonnull List<PushMessage> pushes, @Nonnull Caching caching) {
+		/**
+		 * Creates an answer that carries the session's CSRF token and is not cached.
+		 *
+		 * @param status	The HTTP status.
+		 * @param body	The JSON body.
+		 * @param pushes	The pushes to send after the request's commit.
+		 */
+		Answer(int status, @Nonnull Object body, @Nonnull List<PushMessage> pushes) {
+			this(status, body, pushes, Caching.TOKEN);
+		}
+
 		/**
 		 * Creates a 200 answer that pushes nothing.
 		 *
@@ -243,8 +275,11 @@ public class CockpitServlet extends HttpServlet {
 	 *
 	 * <p>A {@code POST} is refused (403) before anything else unless its {@code X-CSRF-TOKEN} header is the session's
 	 * per-session CSRF token ({@link StateUtil#checkSessionToken(HttpSession, String)}); the user is not signed out.
-	 * Every response to a request with a session carries that token in its {@code X-CSRF-TOKEN} header, issuing it
-	 * the first time, for the panel to send back. No response may be cached.
+	 * Every response to a request with a session, but a {@code GET strings} that succeeds, carries that token in its
+	 * {@code X-CSRF-TOKEN} header, issuing it the first time, for the panel to send back, and may not be cached. A
+	 * {@code GET strings} that succeeds carries none, as the panel keeps the token of the last answer that has one, so an
+	 * answer from the browser's cache must never carry one. It may be cached only when its {@code v} is the current hash
+	 * and the browser already had its session: the response that starts a session sets its cookie.
 	 *
 	 * @param request	The request.
 	 * @param response	The response.
@@ -257,6 +292,9 @@ public class CockpitServlet extends HttpServlet {
 	throws IOException {
 		String method = request.getMethod();
 		boolean post = POST.equals(method);
+		// before the request, as signing in from the principal can make the session; the filters before it can too
+		HttpSession session = request.getSession(false);
+		boolean sessionStarts = (session == null) || session.isNew();
 		Answer answer;
 		if (post && (! StateUtil.checkSessionToken(request.getSession(false), request.getHeader(CSRF_TOKEN_HEADER)))) {
 			// before anything else; the user stays signed in, and no session id is logged
@@ -270,10 +308,15 @@ public class CockpitServlet extends HttpServlet {
 			response.setHeader("Allow", GET + ", " + POST);
 			answer = Answer.error(HttpServletResponse.SC_METHOD_NOT_ALLOWED, sessionText(request, NO_SUCH_CALL));
 		}
-		// after the request, as signing in from the principal can make the session
-		StateUtil.setCsrfTokenHeader(request, response);
-		// never cached: per-user data and the session's token
-		response.addHeader("Cache-control", "private,no-cache,no-store");
+		Caching caching = answer.caching();
+		if (caching == Caching.TOKEN) {
+			// after the request, as signing in from the principal can make the session
+			StateUtil.setCsrfTokenHeader(request, response);
+		}
+		response.addHeader("Cache-control",
+							((caching == Caching.IMMUTABLE) && (! sessionStarts)) ?
+									"private, max-age=31536000, immutable" :
+									"private,no-cache,no-store");
 		write(response, answer);
 	}
 
@@ -451,6 +494,8 @@ public class CockpitServlet extends HttpServlet {
 					return users(request, messages, user);
 				case PREFERENCES:
 					return Answer.of(messages.preferences(user));
+				case STRINGS:
+					return strings(request, user);
 				default:
 					break;
 			}
@@ -469,6 +514,24 @@ public class CockpitServlet extends HttpServlet {
 			return answerGetThread(request, messages, user, path[1], path[2]);
 		}
 		return Answer.error(HttpServletResponse.SC_NOT_FOUND, Util.nullSafeI18n(NO_SUCH_CALL));
+	}
+
+	/**
+	 * Answers {@code GET strings}: every string of the panel in the user's language. A page gives the panel the URL with
+	 * the hash that its strings had then ({@link org.skyve.impl.web.faces.views.HarnessView#getCockpitMount()}). The
+	 * answer is for the browser to keep when that is still their hash, and not when the bundles have changed since (or
+	 * the URL has no hash), as it is then not what the URL names.
+	 *
+	 * @param request	The request.
+	 * @param user	The signed-in user.
+	 * @return	{@code {"strings": {key: text}}}, with no CSRF token.
+	 */
+	private static @Nonnull Answer strings(@Nonnull HttpServletRequest request, @Nonnull User user) {
+		CockpitStrings cockpitStrings = CockpitStrings.get(user.getLocale());
+		return new Answer(HttpServletResponse.SC_OK,
+							Map.of(STRINGS, cockpitStrings.getStrings()),
+							List.of(),
+							cockpitStrings.getHash().equals(request.getParameter(VERSION)) ? Caching.IMMUTABLE : Caching.NO_STORE);
 	}
 
 	/**
