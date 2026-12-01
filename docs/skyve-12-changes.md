@@ -166,6 +166,18 @@ Work through this list. Each item links to the detail.
     the session expired, and still got their pushes. A page whose user is signed in again by Remember me
     or container SSO gets none until it is reloaded. See
     [Push streams and sessions](#push-streams-and-sessions).
+26. **Skyve does not start, and does not evict its metadata, when it cannot read every module and every
+    customer's version of one, and does not evict it when one has been removed.** Check that the
+    operating system user that Skyve runs as can read everything in the deployed `modules` and
+    `customers` directories, and restart to remove a module or a customer's version of one. See
+    [Modules that cannot be read](#modules-that-cannot-be-read).
+27. **Document permission scopes now cover every document of a customer's version of a module.** If a
+    customer of yours overrides a module, or has one of its own, code of yours that reads a document that its version adds,
+    leaves out, or makes persistent, transient or dynamic can read fewer rows. See
+    [Documents that a customer's module changes](#documents-that-a-customers-module-changes).
+28. **Saving a bean no longer changes the scope of the document that its document extends**, so code of
+    yours that reads that document after the save can read other rows than it did. See
+    [Scopes after a save or a delete](#scopes-after-a-save-or-a-delete).
 
 `skyve:assemble` does items 5 and 6 and most of 11, but it does not merge: it deletes and
 replaces the Skyve files in your project, among them everything under `WEB-INF/pages` (your own
@@ -1189,3 +1201,80 @@ its reference. The refusal is logged as a warning, not an error.
 
 Without the init parameter a refused page goes to the error page with a reference. Without the keys the
 message of a refused request is in English.
+
+### Modules that cannot be read
+
+This fixes a data security fault in every earlier version: in some conditions on the server, users were
+not kept to the rows that their document permission scopes allow. Upgrade.
+
+**What changed.** Skyve lists the deployed modules, and the customers' versions of them, when it starts and when
+its metadata is evicted, rather than for every user, so a running server no longer depends on the `modules`
+directory for document permission scopes. A module, or a customer's version of one,
+that is there but cannot be read is now an error, and so is one that has gone since.
+
+**At startup**, Skyve does not deploy when it cannot read `modules`, a customer's `modules`, the directory of a module
+or of a customer's version of one, the module's XML file, or a directory in it, down to three levels below the
+module's (those of a document's views for a UX/UI). That includes a link that cannot be followed because it leads to
+itself. Anything whose name starts with a dot is left alone, and so is a link to something that is not there. The
+exception names what it could not read. Let the operating system user that Skyve runs as read it, or remove it if it
+is not a module's (the `lost+found` of a mounted disk, or a `node_modules`, for example). Maven goals and tools that
+read the modules, domain generation included, fail in the same way.
+
+**When you evict the metadata** (the Control Panel), the modules and the customers' versions of them are listed
+first. If one cannot be read, or one that Skyve has is no longer there, the eviction is refused with a message that
+names it, and the application's metadata is as it was (the dynamic metadata that an application keeps for your
+session, if it does, has been evicted). They are listed again, with everything in them, as the metadata is read
+back. If that fails, the evicted metadata is gone, requests that need it fail, and Skyve must be restarted.
+
+**To add or remove a module, or a customer's version of one, restart or redeploy.** One removed from a running server
+stays until then, and no metadata can be evicted. A module added to it is not there until then; do not evict the
+metadata before the restart, as the eviction fails and so do requests after it.
+
+**If you have your own repository** that extends `FileSystemRepository` and overrides `populateKeys()`, it must
+call `super.populateKeys()`. Otherwise the repository names no modules and Skyve does not start.
+
+### Documents that a customer's module changes
+
+This fixes another data security fault in every earlier version. It affects you only if a customer of
+yours overrides a module (`customers/<customer>/modules/<module>/<module>.xml`), or one of its documents, and
+its version declares a document that the module does not, makes one persistent, transient or dynamic, or
+leaves one out, if a customer of yours has a module of its own, or if you change such a version while Skyve runs.
+
+**What changed.** Document permission scopes are now set, for every user, for every document of the customer's
+version of each module that the customer has, and for the module's own version of a document that the
+customer's version leaves out, or makes transient or dynamic. That includes a module that only the customer has.
+Any other entity that is mapped has no rows in BizQL and document queries, for super users too and whatever the
+elevation: one that no document names any more, or another customer's. SQL is not affected.
+
+**Who must act.** An application with such a customer, if code of its own reads one of these documents without
+elevating, as any user: an ordinary user, the public user, a REST user, someone who is registering themselves,
+or the super user that a job runs as. It now gets the rows in the scope of the privilege that the user has on
+the document, and none without one. A super user gets the customer's. A query that joins to the document by
+its name is affected too.
+
+**What to do.** Look for code and queries that read these documents, in a Bizlet, an action or a list model for
+example. Where the user should see the rows, give a role of theirs the privilege, in the scope that they should
+have. Where the code should see them whoever the user is, elevate on purpose, for that read alone, with
+`withDocumentPermissionScopes`.
+
+**In development mode**, a change to a module, to a customer's version of it, or to a document of either that has no
+table, that does not load now fails every request of that customer's users.
+
+**A document removed from a module, or from a customer's version of one, while Skyve runs** has no rows in
+BizQL and document queries from the next eviction, or in development mode from its next reload, until Skyve is
+restarted.
+
+### Scopes after a save or a delete
+
+This fixes a data security fault in every earlier version. It affects you if a document extends another with
+the joined or single strategy, and a role has different scopes on the two.
+
+**What changed.** The unique constraint and referential integrity checks of a save or a delete read every row
+that they must, and then put back the document permission scope. For a document that extends another they now
+put back the scope of the document at the top of the hierarchy, whose rows they are, as it is when the user is
+set. They do so whether the check passes, fails or throws.
+
+**Who must act.** An application whose code saves a bean of such a document, or deletes one that such a document
+refers to, and then reads the document at the top in the same request or job. It now gets the rows in the scope
+of the privilege on the document at the top. Where it should get others, give the privilege in the scope that it
+needs, or elevate for that read with `withDocumentPermissionScopes`.

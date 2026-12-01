@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<module name="crm" title="CRM"
+			xmlns="http://www.skyve.org/xml/module"
+			xsi:schemaLocation="http://www.skyve.org/xml/module ../../../../schemas/module.xsd"
+			xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<homeRef>list</homeRef>
+	<homeDocument>Lead</homeDocument>
+	<documents>
+		<document ref="Lead" />
+		<document ref="Draft" />
+		<document ref="OverrideLinkTarget" moduleRef="test" />
+	</documents>
+	<roles>
+		<role name="LeadUser">
+			<description>Uses leads</description>
+			<privileges>
+				<document name="Lead" permission="CRUDU" />
+			</privileges>
+		</role>
+	</roles>
+	<menu />
+</module>
