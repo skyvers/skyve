@@ -1118,6 +1118,7 @@ public abstract class AbstractHibernatePersistence extends AbstractPersistence {
 																								tempFilterDocument);
 			if (tempFilterDocument != null) { // ORM Subclass
 				filterDocument = tempFilterDocument;
+				moduleName = tempFilterDocument.getOwningModuleName();
 			}
 		}
 
@@ -3768,10 +3769,11 @@ public void doWorkOnConnection(Session session) {
 		// Get all attributes that are required for the table backing this document
 		// including any single or mapped inheritance
 		List<Attribute> attributes = new ArrayList<>(document.getAttributes());
+		Document baseDocument = document;
 		Extends inherits = document.getExtends();
 		while (inherits != null) {
-			Module baseModule = customer.getModule(document.getOwningModuleName());
-			Document baseDocument = baseModule.getDocument(customer, inherits.getDocumentName());
+			Module baseModule = customer.getModule(baseDocument.getOwningModuleName());
+			baseDocument = baseModule.getDocument(customer, inherits.getDocumentName());
 			Persistent basePersistent = baseDocument.getPersistent();
 			if (basePersistent != null) {
 				ExtensionStrategy baseStrategy = basePersistent.getStrategy();
