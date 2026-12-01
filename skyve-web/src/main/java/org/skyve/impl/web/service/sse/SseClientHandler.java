@@ -11,6 +11,7 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
+import org.skyve.impl.cache.StateUtil;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.impl.web.WebUtil;
 import org.skyve.metadata.user.User;
@@ -26,6 +27,7 @@ import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
 import jakarta.enterprise.context.RequestScoped;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpSession;
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.HeaderParam;
 import jakarta.ws.rs.Path;
@@ -49,6 +51,7 @@ import jakarta.ws.rs.sse.SseEventSink;
  *   <li>{@link #close()} is called from another thread: by a newer stream for the same user
  *       that evicts this one, or by the stale-receiver reaper because no successful send
  *       has occurred within {@link UtilImpl#PUSH_STALE_RECEIVER_TIMEOUT_IN_SECONDS}.</li>
+ *   <li>The HTTP session it was opened in ends (see <a href="#session">the stream's session</a>).</li>
  * </ul>
  *
  * <p><a id="closing"><strong>Closing from another thread:</strong></a> {@link #close()} never
@@ -60,6 +63,20 @@ import jakarta.ws.rs.sse.SseEventSink;
  * A thread waiting for a message does this at once; a thread in a write does it when that write
  * ends, within {@link UtilImpl#PUSH_SEND_TIMEOUT_IN_SECONDS}, and the last event's own write is
  * bounded by the same limit (the reaper's case, where writes have stopped succeeding).
+ *
+ * <p><a id="session"><strong>The stream's session:</strong></a> a stream ends with the HTTP session it was opened in;
+ * the user's streams in other sessions go on. Only the session's id is held.
+ * <ul>
+ *   <li>Signed out, expired or invalidated for any reason: {@link org.skyve.impl.web.SkyveSessionListener} calls
+ *       {@link #sessionEnded(String)}, which closes the session's streams at once.</li>
+ *   <li>No longer registered for the user ({@link StateUtil#checkSession}), as when the user is signed out everywhere
+ *       or changes their password in another session: the request thread sees it before it sends anything, so within
+ *       a keep-alive interval.</li>
+ *   <li>Given another id, as at sign in: {@link #sessionIdChanged(String, String)} gives its streams the new id. They
+ *       go on if the new id is registered for the same user by the time they next look.</li>
+ * </ul>
+ * Nothing pushed after the session has ended is sent, nor anything still queued then. A push that is being written as
+ * the session ends is not cut short: it was pushed before the end, and it is the last one.
  *
  * <p><strong>Backpressure:</strong> inbound messages are placed onto a bounded
  * {@link LinkedBlockingDeque} (capacity {@link UtilImpl#PUSH_MESSAGE_QUEUE_SIZE}).
@@ -131,6 +148,13 @@ public class SseClientHandler implements PushMessageReceiver {
 	private String userId;
 	private String userName;
 
+	/**
+	 * The id of the HTTP session that the stream was opened in, or {@code null} until the stream has joined it
+	 * ({@link #joinSession}). Volatile because it is written by the request thread and by the thread that changes
+	 * the session's id, and read by those and by the thread that ends the session.
+	 */
+	private volatile String sessionId;
+
 	@Context
 	private Sse sse;
 
@@ -149,8 +173,8 @@ public class SseClientHandler implements PushMessageReceiver {
 	 *       cap before registering.</li>
 	 *   <li>Checks the global connection cap and rejects the request if it is
 	 *       already reached.</li>
-	 *   <li>Registers this handler in {@link PushMessage#RECEIVERS} and enters
-	 *       {@link #sendMessageLoop}.</li>
+	 *   <li>Registers this handler in {@link PushMessage#RECEIVERS}, joins the HTTP session
+	 *       ({@link #joinSession}) and enters {@link #sendMessageLoop}.</li>
 	 *   <li>Calls {@link #cleanupAndClose()} in a {@code finally} block regardless
 	 *       of how the loop exits.</li>
 	 * </ol>
@@ -209,8 +233,10 @@ public class SseClientHandler implements PushMessageReceiver {
 			// Register this handler
 			PushMessage.RECEIVERS.add(this);
 
-			// Loop and send
-			sendMessageLoop(sink);
+			// Loop and send, unless the session ended before this handler was registered
+			if (joinSession(request)) {
+				sendMessageLoop(sink);
+			}
 		} catch (IOException e) {
 			logSendFailure(e);
 		} finally {
@@ -271,6 +297,74 @@ public class SseClientHandler implements PushMessageReceiver {
 	}
 
 	/**
+	 * Joins the request's HTTP session, so that the stream ends with it. Called once this handler is registered: a
+	 * session that ended, or changed its id, before that was not seen by {@link #sessionEnded} or
+	 * {@link #sessionIdChanged}, so it is looked at again here.
+	 *
+	 * @param request the stream's request
+	 * @return {@code true} if the session is still that of the user the stream is for; {@code false} if it has ended
+	 */
+	private boolean joinSession(@Nonnull HttpServletRequest request) {
+		try {
+			User user = WebUtil.getValidatedSessionUser(request);
+			HttpSession session = request.getSession(false);
+			if ((user == null) || (session == null) || (! userId.equals(user.getId()))) {
+				return false;
+			}
+
+			// Until the id is still the same once it can be seen by the thread that changes it
+			String id = null;
+			do {
+				id = session.getId();
+				sessionId = id;
+			} while (! id.equals(session.getId()));
+			return true;
+		}
+		catch (@SuppressWarnings("unused") IllegalStateException e) {
+			// The session was invalidated during the check
+			return false;
+		}
+	}
+
+	/**
+	 * Ends the streams that were opened in an HTTP session, which is ending.
+	 *
+	 * <p>Precondition: the session is no longer registered for its user ({@link StateUtil#removeSession}), so that a
+	 * stream that is opening now finds it so when it joins the session.
+	 *
+	 * <p>Threading: may be called on any thread. It returns at once, as {@link #close()} does.
+	 *
+	 * <p>Complexity: O(r) time where r is the number of receivers.
+	 *
+	 * @param sessionId the session's id
+	 */
+	public static void sessionEnded(@Nonnull String sessionId) {
+		for (PushMessageReceiver receiver : PushMessage.RECEIVERS) {
+			if (receiver instanceof SseClientHandler handler && sessionId.equals(handler.sessionId)) {
+				handler.close();
+			}
+		}
+	}
+
+	/**
+	 * Gives the streams that were opened in an HTTP session the session's new id.
+	 *
+	 * <p>Threading: may be called on any thread. It returns at once.
+	 *
+	 * <p>Complexity: O(r) time where r is the number of receivers.
+	 *
+	 * @param oldSessionId the session's id before the change
+	 * @param newSessionId the session's id now
+	 */
+	public static void sessionIdChanged(@Nonnull String oldSessionId, @Nonnull String newSessionId) {
+		for (PushMessageReceiver receiver : PushMessage.RECEIVERS) {
+			if (receiver instanceof SseClientHandler handler && oldSessionId.equals(handler.sessionId)) {
+				handler.sessionId = newSessionId;
+			}
+		}
+	}
+
+	/**
 	 * Returns {@code true} if another receiver may be registered without exceeding the
 	 * global connection cap ({@link UtilImpl#PUSH_MAX_RECEIVERS_TOTAL}).
 	 *
@@ -299,8 +393,9 @@ public class SseClientHandler implements PushMessageReceiver {
 	 * <p>The loop exits when any of the following is true:
 	 * <ul>
 	 *   <li>{@code sink.isClosed()} — the client has disconnected.</li>
-	 *   <li>{@link #closed} — {@link #close()} was called on another thread (an eviction or
-	 *       the reaper), seen at the loop's check or by taking {@link #WAKE} from the queue.
+	 *   <li>{@link #closed} — {@link #close()} was called on another thread (an eviction, the
+	 *       reaper or the end of the session), seen at the loop's check or by taking {@link #WAKE}
+	 *       from the queue, or the loop's check found the session no longer registered ({@link #ended()}).
 	 *       The last event ({@link #createClosing()}) is then sent, however the loop saw it:
 	 *       while registering, during a send, or with the wake-up lost to a full queue.</li>
 	 *   <li>A send attempt fails, times out, or is interrupted. The sink is then closed
@@ -317,17 +412,17 @@ public class SseClientHandler implements PushMessageReceiver {
 			return;
 		}
 
-		while (!sink.isClosed() && !closed.get()) {
-			// Wait for a new PushMessage to be sent
-			PushMessage msg = messageQueue.poll(UtilImpl.PUSH_KEEP_ALIVE_TIME_IN_SECONDS, TimeUnit.SECONDS);
-
+		// Each time round, wait for a new PushMessage to be sent, then check before sending it
+		for (PushMessage msg = WAKE;
+				!sink.isClosed() && !ended();
+				msg = messageQueue.poll(UtilImpl.PUSH_KEEP_ALIVE_TIME_IN_SECONDS, TimeUnit.SECONDS)) {
 			if (msg == null) {
 				// Send a keep alive message to the client instead
 				if (!sendEvent(sink, createKeepAlive())) {
 					return;
 				}
 			}
-			// WAKE only ends the wait: the loop's check then sees closed
+			// WAKE only ends the wait: the loop's check sees closed
 			else if (msg != WAKE) {
 				LOGGER.trace("Sending message '{}' to {}", msg, userName);
 
@@ -337,11 +432,27 @@ public class SseClientHandler implements PushMessageReceiver {
 			}
 		}
 
-		// Until streamEvents' finally runs, only close() on another thread sets closed.
+		// Until streamEvents' finally runs, only close() on another thread and ended() set closed.
 		if (closed.get() && !sink.isClosed()) {
-			LOGGER.debug("Ending the stream to {}: closed by another thread", userName);
+			LOGGER.debug("Ending the stream to {}: closed by another thread, or its session has ended", userName);
 			sendEvent(sink, createClosing());
 		}
+	}
+
+	/**
+	 * Determines whether the stream has been closed, and closes it when its HTTP session is no longer registered for
+	 * its user.
+	 *
+	 * <p>Side effects: the look-up counts as a use of the user's entry in the session cache, for that cache's idle
+	 * expiry. It does not touch the HTTP session.
+	 *
+	 * @return {@code true} if nothing more may be sent but the last event
+	 */
+	private boolean ended() {
+		if ((! closed.get()) && (! StateUtil.getSessions(userId).contains(sessionId))) {
+			cleanupAndClose();
+		}
+		return closed.get();
 	}
 
 	/**
