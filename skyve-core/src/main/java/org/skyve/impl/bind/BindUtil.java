@@ -2795,13 +2795,13 @@ public final class BindUtil {
 		while (tokenizer.hasMoreTokens()) {
 			String attributeName = normaliseBindingToken(tokenizer.nextToken());
 			Document declaringDocument = resolveDeclaringDocument(customer, navigatingModule, navigatingDocument, attributeName);
-			String parentDocumentName = resolveParentDocumentName(customer,
-																 navigatingModule,
+			String parentDocumentName = resolveParentDocumentName(declaringDocument,
 																 navigatingDocument,
 																 attributeName,
 																 binding);
 			attribute = declaringDocument.getAttribute(attributeName);
-			// NB There is no need to climb again for a document that extends another
+			// NB DocumentImpl never answers here: the document extends nothing, so this is getAttribute() again.
+			// It is for an application's tests, whose mocked Document answers getPolymorphicAttribute() and not getAttribute().
 			if ((attribute == null) && (customer != null) && (navigatingDocument.getExtends() == null)) {
 				attribute = navigatingDocument.getPolymorphicAttribute(customer, attributeName);
 			}
@@ -2893,16 +2893,14 @@ public final class BindUtil {
 	/**
 	 * Resolves the name of the parent document that a [parent] token navigates to.
 	 *
-	 * @param customer	The customer to do this for, or {@code null} for vanilla metadata.
-	 * @param navigatingModule	The module that the navigating document was found in.
+	 * @param declaringDocument	The document that declares the token; the one the token is on if none does.
 	 * @param navigatingDocument	The document the token is on.
 	 * @param attributeName	The token.
 	 * @param binding	The whole binding expression, for the exception.
 	 * @return	The name, or {@code null} if the token is not [parent].
 	 * @throws MetaDataException	if the token is [parent] and the document is not a child document.
 	 */
-	private static @Nullable String resolveParentDocumentName(@Nullable Customer customer,
-														  @Nonnull Module navigatingModule,
+	private static @Nullable String resolveParentDocumentName(@Nonnull Document declaringDocument,
 														  @Nonnull Document navigatingDocument,
 														  @Nonnull String attributeName,
 														  @Nonnull String binding) {
@@ -2910,7 +2908,7 @@ public final class BindUtil {
 			return null;
 		}
 
-		String parentDocumentName = resolveDeclaringDocument(customer, navigatingModule, navigatingDocument, attributeName).getParentDocumentName();
+		String parentDocumentName = declaringDocument.getParentDocumentName();
 		if (parentDocumentName == null) {
 			throw new MetaDataException(navigatingDocument.getOwningModuleName() + '.' +
 						navigatingDocument.getName() + VALIDATION_LOCATION_SEPARATOR + binding +
