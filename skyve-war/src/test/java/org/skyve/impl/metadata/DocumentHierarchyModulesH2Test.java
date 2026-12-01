@@ -7,9 +7,12 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.TreeMap;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.AfterEach;
@@ -17,6 +20,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.ThrowingConsumer;
 import org.skyve.domain.Bean;
+import org.skyve.domain.DynamicBean;
 import org.skyve.impl.bind.BindUtil;
 import org.skyve.impl.generate.ViewGenerator;
 import org.skyve.impl.generate.jasperreports.DesignSpecification;
@@ -40,6 +44,7 @@ import org.skyve.metadata.model.Persistent.ExtensionStrategy;
 import org.skyve.metadata.model.document.Association.AssociationType;
 import org.skyve.metadata.model.document.Collection.CollectionType;
 import org.skyve.metadata.model.document.Document;
+import org.skyve.metadata.model.document.Relation;
 import org.skyve.metadata.model.document.fluent.FluentAssociation;
 import org.skyve.metadata.model.document.fluent.FluentAttribute;
 import org.skyve.metadata.model.document.fluent.FluentCollection;
@@ -58,6 +63,7 @@ import org.skyve.metadata.module.query.MetaDataQueryColumn;
 import org.skyve.metadata.repository.ProvidedRepository;
 import org.skyve.metadata.user.UserAccess;
 import org.skyve.util.Binder.TargetMetaData;
+import org.skyve.util.NullableBeanVisitor;
 
 import modules.admin.Group.GroupExtension;
 import util.AbstractH2Test;
@@ -230,6 +236,45 @@ class DocumentHierarchyModulesH2Test extends AbstractH2Test {
 
 			assertEquals("admin", related.getOwningModuleName());
 			assertEquals(TARGET, related.getName());
+		});
+	}
+
+	/** A visit is to the document that each inherited relation names, whether there is a bean there or not. */
+	@Test
+	void aVisitIsToTheDocumentOfTheInheritedRelation() {
+		withEachOfTheNames(names -> {
+			hierarchy(names);
+			repository.putDocument(admin, relations(text(document(TOP, "ADM"), "topText"), TARGET).get());
+			List<String> visited = new ArrayList<>();
+			NullableBeanVisitor visitor = new NullableBeanVisitor(true, true) {
+				@Override
+				protected boolean acceptNulls(String binding,
+												Document document,
+												Document owningDocument,
+												Relation owningRelation,
+												Bean bean) {
+					visited.add(binding + ' ' + document.getOwningModuleName() + '.' + document.getName());
+					return true;
+				}
+			};
+			List<String> expected = List.of(" test." + BOTTOM,
+												"topLink admin." + TARGET,
+												"topLinks admin." + TARGET,
+												"topInverse admin." + TARGET,
+												"topInverses admin." + TARGET);
+
+			visitor.visit(bottom, null, customer);
+			assertEquals(expected, visited);
+
+			visited.clear();
+			Map<String, Object> values = new TreeMap<>();
+			values.put("topLinks", new ArrayList<>());
+			values.put("topInverses", new ArrayList<>());
+			values.put("topLink", null);
+			values.put("topInverse", null);
+			values.put(Bean.DOCUMENT_ID, BOTTOM);
+			visitor.visit(bottom, new DynamicBean("test", BOTTOM, values), customer);
+			assertEquals(expected, visited);
 		});
 	}
 
