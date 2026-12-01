@@ -43,7 +43,7 @@
 			<testSuccess />
 			<switchMode />
 			<navigateMenu module="admin" item="Password" />
-			<comment>The cockpit module loads after the page, and fetches the counts when it mounts</comment>
+			<comment>The cockpit module loads after the page, and fetches the counts as the push stream opens</comment>
 			<waitFor timeoutMillis="20000"><![CDATA[
 				return (! ('queue' in SKYVE.cockpit)) && [...document.querySelectorAll('.skyveCockpitButton')].some((b) => (b.offsetParent !== null) && /^Cockpit( needs your attention: \d+)?$/.test(b.getAttribute('aria-label')));
 			]]></waitFor>
@@ -237,7 +237,7 @@
 			<testSuccess />
 			<switchMode />
 			<navigateMenu module="admin" item="Password" />
-			<comment>The cockpit module loads after the page, and fetches the counts when it mounts: one in the channel and two direct</comment>
+			<comment>The cockpit module loads after the page, and fetches the counts as the push stream opens: one in the channel and two direct</comment>
 			<waitFor timeoutMillis="20000"><![CDATA[
 				return (! ('queue' in SKYVE.cockpit)) && [...document.querySelectorAll('.skyveCockpitButton')].some((b) => (b.offsetParent !== null) && (b.getAttribute('aria-label') === 'Cockpit needs your attention: 3'));
 			]]></waitFor>

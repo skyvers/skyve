@@ -112,7 +112,8 @@ scheduled. C3 and C4 are outlined.
     should be one click, not two; a badge on the avatar promises something that the user menu does not show; and a
     docked panel needs a visible toggle. A keyboard shortcut opens it too.
 22. **The client fetches counts whenever the SSE stream opens or reopens**, because a reconnect does not replay missed
-    pushes.
+    pushes. A page's first fetch is the one the stream's opening makes; the mount makes it only when the stream has not
+    opened within 2 seconds, or had opened already (Mike, 1 December 2026).
 23. **The user directory for `@` mentions is the poster's customer**, and the poster's data group when they have one,
     limited to users who can use the cockpit. It does not need permission on `admin.User`, which most users do not
     have.

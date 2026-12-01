@@ -19,7 +19,7 @@
 			<login user="sailada" password="SailMessages1" />
 			<testSuccess />
 			<navigateMenu module="admin" item="Password" />
-			<comment>The cockpit module loads after the page, and fetches the counts when it mounts</comment>
+			<comment>The cockpit module loads after the page, and fetches the counts as the push stream opens</comment>
 			<waitFor timeoutMillis="20000"><![CDATA[
 				return (! ('queue' in SKYVE.cockpit)) && [...document.querySelectorAll('#cockpitButton')].some((b) => (b.offsetParent !== null) && /^Cockpit( needs your attention: \d+)?$/.test(b.getAttribute('aria-label')));
 			]]></waitFor>

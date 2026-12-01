@@ -32,7 +32,7 @@
 		<description>Runs Notify Me on the Kitchen Sink and checks the cockpit's button says one unread notification, on the same page.</description>
 		<method>
 			<navigateEdit module="kitchensink" document="KitchenSink" />
-			<comment>The cockpit module loads after the page, and fetches the counts when it mounts</comment>
+			<comment>The cockpit module loads after the page, and fetches the counts as the push stream opens</comment>
 			<waitFor timeoutMillis="20000"><![CDATA[
 				return (! ('queue' in SKYVE.cockpit)) && [...document.querySelectorAll('.skyveCockpitButton')].some((b) => b.getAttribute('aria-label') === 'Cockpit');
 			]]></waitFor>

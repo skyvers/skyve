@@ -548,7 +548,9 @@ counts:      {"activity": 2, "messages": 0, "inbox": 25}                      (t
 inboxGroup:  {"provider": "Timesheets to approve", "title": "Timesheets to approve", "count": 25, "failed": false}
 inbox:       {"groups": [inboxGroup...]}
 inboxLink:   {"module", "document": string | null, "query": string | null, "bizId": string | null,
-              "defaultQuery": string | null, "href": "?a=e&m=..."}
+              "defaultQuery": string | null, "href": "?a=e&m=...", "access": "here" | "elsewhere" | "nowhere"}
+             module: for a record, the module that owns the document, whichever the item's link names
+             access: where the user can open it (plan_access_refusals.md, decision 6)
              defaultQuery: only on a document's list, the name of the document's default query in the link's module
              (Mike, 29 November 2026, FOR-MIKE 19 (a)); null otherwise
 inboxItem:   {"id", "title", "subtitle": string | null, "due": ISO timestamp | null, "link": inboxLink | null}
@@ -572,8 +574,8 @@ metadata, as the router does for a URL (`HarnessView.java:398-427`), and the biz
 
 | Link | Valid when | `href` |
 |---|---|---|
-| Record, `module`, `document`, `bizId` | The module exists in the user's customer, it has the document (its own or referenced), and `isId(bizId)` | `?a=e&m=<module>&d=<document>&i=<bizId>` |
-| List of a document, `module`, `document` | The module exists and has the document, and the document has a default query (it is persistent; a transient document's list is not sent, as the router could not open it) | `?a=l&m=<module>&q=<document>` |
+| Record, `module`, `document`, `bizId` | The module exists in the user's customer, it has the document (its own or referenced), and `isId(bizId)` | `?a=e&m=<owning module>&d=<document>&i=<bizId>` |
+| List of a document, `module`, `document` | The module exists and has the document, and the document has a default query (it is persistent; a transient document's list is not sent, as the router could not open it) | `?a=l&m=<module>&q=<default query>`, or `q=<document>` when only that opens, or opens in the UX/UI in use |
 | List of a query, `module`, `query` | The module exists and `getMetaDataQuery(query)` is not null | `?a=l&m=<module>&q=<query>` |
 
 - A link must have exactly one of those shapes (a record link has no query, a query link no document or bizId, and so
@@ -587,7 +589,9 @@ metadata, as the router does for a URL (`HarnessView.java:398-427`), and the biz
   The choice was between dropping the item and showing it without a link. Dropping would hide work that waits for the
   user and leave the group's count disagreeing with its list. Showing it makes the fault visible to the provider's
   author at once, in the panel and in the log, and the count stays true. The panel shows such a row as plain text.
-- A link to a target the user may not open is sent. The router and the view apply Skyve's security, as for any URL.
+- A link to a target the user may not open is sent, and its `access` says where the user can open it (Mike, 1 December
+  2026, plan_access_refusals.md): the panel keeps a link that another UX/UI opens, with a note, and shows one that no
+  UX/UI opens as text. The router and the view apply Skyve's security, as for any URL.
 - `HarnessView` resolves `q=<name>` as a query first and a document second. A module that has a query and a document of
   the same name opens the query.
 
@@ -642,10 +646,10 @@ there removes the endpoint" (line 88), is corrected: `<cockpitRoles>` is the onl
   customer's metadata and whose bizId passes `isId`. The server builds the `href`, encoding each name. The panel goes
   only to an `href` that starts `?a=e&` or `?a=l&`, and shows anything else as plain text. So no `javascript:` or other
   URL can come out of a provider.
-- **What the cockpit does not check.** It does not check that the user can read the linked record or open the list. The
-  item is the provider's own statement about the user, and a check for each item would cost more than the list. The
-  target opens through the router and the view, which apply Skyve's security, and a user who may not sees the normal
-  refusal. A provider's text is its own responsibility: it should not put a record's text in a title that the user may
+- **What the cockpit does not check.** It checks where the user can open the target (the access map and the document's
+  permission, in memory; plan_access_refusals.md, 1 December 2026), and never that the user can read the linked record,
+  which would cost a query for each item. The target opens through the router and the view, which apply Skyve's security,
+  and a user who may not sees the refusal. A provider's text is its own responsibility: it should not put a record's text in a title that the user may
   not see.
 - **Eligibility.** C2's rule is that a call that picks, notifies or mails a person uses `CockpitEligibility`. C3 does
   none of these. `inboxChanged` pushes a content-free item to open streams, and a stream exists only for a signed-in

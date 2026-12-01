@@ -40,7 +40,7 @@
 			<login user="sailben" password="SailMessages1" />
 			<testSuccess />
 			<navigateMenu module="admin" item="Password" />
-			<comment>The cockpit module loads after the page, and fetches the counts when it mounts</comment>
+			<comment>The cockpit module loads after the page, and fetches the counts as the push stream opens</comment>
 			<waitFor timeoutMillis="20000"><![CDATA[
 				return (! ('queue' in SKYVE.cockpit)) && [...document.querySelectorAll('#cockpitButton')].some((b) => (b.offsetParent !== null) && /^Cockpit( needs your attention: \d+)?$/.test(b.getAttribute('aria-label')));
 			]]></waitFor>
@@ -105,7 +105,7 @@
 			<login user="sailada" password="SailMessages1" />
 			<testSuccess />
 			<navigateMenu module="admin" item="Password" />
-			<comment>The cockpit module loads after the page, and fetches the counts when it mounts</comment>
+			<comment>The cockpit module loads after the page, and fetches the counts as the push stream opens</comment>
 			<waitFor timeoutMillis="20000"><![CDATA[
 				return (! ('queue' in SKYVE.cockpit)) && [...document.querySelectorAll('#cockpitButton')].some((b) => (b.offsetParent !== null) && (b.getAttribute('aria-label') === 'Cockpit needs your attention: 1'));
 			]]></waitFor>
@@ -121,7 +121,7 @@
 				<parameter name="action" value="open" />
 				<parameter name="url" value="?a=e&amp;m=admin&amp;d=ChangePassword" />
 			</call>
-			<comment>The second tab loads the page; its cockpit module loads after it, and fetches the counts when it mounts</comment>
+			<comment>The second tab loads the page; its cockpit module loads after it, and fetches the counts as the push stream opens</comment>
 			<waitFor timeoutMillis="20000"><![CDATA[
 				return (document.readyState === 'complete') && (window.SKYVE?.cockpit !== undefined) && (! ('queue' in SKYVE.cockpit)) &&
 						[...document.querySelectorAll('#cockpitButton')].some((b) => (b.offsetParent !== null) && (b.getAttribute('aria-label') === 'Cockpit needs your attention: 1'));
