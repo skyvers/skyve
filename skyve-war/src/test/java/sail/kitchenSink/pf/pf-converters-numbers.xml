@@ -1385,6 +1385,15 @@
 			<listGridClearFilter module="kitchensink" query="qConvertersNumbers" />
 		</method>
 	</interaction>
+	<interaction name="Numbers: the menu's list of a list model, whose document has a default query">
+		<description>Opens the Converters Numbers Model menu item, which lists a list model of a document that has a default query, and checks that the model's list opens with record a. Then opens the same list by its address.</description>
+		<method>
+			<navigateMenu module="kitchensink" item="Converters Numbers Model" />
+			<testGridRows module="kitchensink" document="ConvertersFixture" model="ConvertersNumbersModel" rowContaining="SAIL numbers {run} a" minRows="1" maxRows="1" />
+			<navigateList module="kitchensink" document="ConvertersFixture" model="ConvertersNumbersModel" />
+			<testGridRows module="kitchensink" document="ConvertersFixture" model="ConvertersNumbersModel" rowContaining="SAIL numbers {run} a" minRows="1" maxRows="1" />
+		</method>
+	</interaction>
 	<after>
 		<logout />
 	</after>

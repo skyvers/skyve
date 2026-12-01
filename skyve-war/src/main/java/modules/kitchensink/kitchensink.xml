@@ -197,6 +197,10 @@
 		<list name="Converters Fixtures" document="ConvertersFixture">
 			<role name="dev" />
 		</list>
+		<!-- A list model of a document that has a default query: the menu item lists the model -->
+		<list name="Converters Numbers Model" document="ConvertersFixture" model="ConvertersNumbersModel">
+			<role name="dev" />
+		</list>
 		<edit name="Converters Data Tables" document="ConvertersDataTables">
 			<role name="dev" />
 		</edit>

@@ -138,7 +138,7 @@ class AccessProcessor {
 						// the list by the name of the document, which is the default query's when there is one
 						addAccessForUxUis(UserAccess.documentAggregate(moduleName, documentName), uxuis);
 					}
-					else if (queryName == null) {
+					else {
 						addAccessForUxUis(UserAccess.modelAggregate(moduleName, documentName, modelName), uxuis);
 					}
 				}

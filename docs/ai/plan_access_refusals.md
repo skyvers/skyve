@@ -23,7 +23,7 @@ The cockpit does not filter a provider's items: `count()` and the paging come fr
 8. **What is checked**: the access map, and the document permission that the target's page checks. Never the record itself: no query per link. Row-level security and deleted records are left to the page. Each distinct target is checked once per request (in dev mode a refusal rebuilds the user's access map).
 9. **Wait**: a second, fallback link on an inbox item.
 10. The kitchen sink keeps its Tags item as the test case, and at least one SAIL run is with access control on.
-11. **A menu item of a document gives its default query's list by the document's name too** (Mike, 1 December 2026): `?a=l&m=&q=<document>` opens that same query, and was refused in PrimeFaces to a user with the menu item. `AccessProcessor` adds the `documentAggregate` beside the `queryAggregate`, in the menu item's UX/UIs. A menu item of a query gives the query only.
+11. **A menu item of a document gives its default query's list by the document's name too** (Mike, 1 December 2026): `?a=l&m=&q=<document>` opens that same query, and was refused in PrimeFaces to a user with the menu item. `AccessProcessor` adds the `documentAggregate` beside the `queryAggregate`, in the menu item's UX/UIs. A menu item of a query gives the query only, and one of a model gives the model, also when its document has a default query (it gave only that query; kitchen sink: Converters Numbers Model).
 
 ## Streams
 

@@ -112,6 +112,23 @@ class PopulateActionAccessH2Test extends AbstractSkyveTest {
 		assertNull(view.getQueryNameParameter());
 	}
 
+	/**
+	 * The kitchen sink's menu item of a list model, whose document has a default query.
+	 */
+	@Test
+	void aModelListIsPopulatedWhenTheMenuItemsDocumentHasADefaultQuery() throws Exception {
+		assertNotNull(c.getModule("kitchensink").getDocumentRefs().get("ConvertersFixture").getDefaultQueryName());
+		FacesView view = view("ConvertersFixture", "ConvertersNumbersModel");
+		view.setBizModuleParameter("kitchensink");
+		UserImpl user = user(AdminRole.BASIC_USER);
+		user.addRole((RoleImpl) Objects.requireNonNull(c.getModule("kitchensink").getRole("dev")));
+		ProvidedRepositoryFactory.getNullSafe().resetMenus(user);
+
+		populate(view, EXTERNAL, user);
+
+		assertEquals("ConvertersNumbersModel", view.getModelName());
+	}
+
 	@Test
 	void aModelListIsRefusedWhenTheUserDoesNotHaveTheAccess() {
 		assertRefused(view("MessageChannelList", "MessageChannelListModel"), EXTERNAL, user(AdminRole.BASIC_USER));

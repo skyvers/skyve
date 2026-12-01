@@ -343,6 +343,21 @@ class MetaDataServletJsonValidityH2Test extends AbstractSkyveTest {
 		assertTrue(href.endsWith("/fixture?q=" + NASTY), href);
 	}
 
+	/**
+	 * The kitchen sink's menu item of a list model: the model's data source is JSON, by the name the list servlet takes.
+	 */
+	@Test
+	void aMenuItemOfAModelHasTheModelsDataSource() throws Exception {
+		JsonNode item = menuItem("list", "Converters Numbers Model");
+		assertEquals("ConvertersFixture", text(item, "document"));
+		assertEquals("ConvertersNumbersModel", text(item, "model"));
+
+		JsonNode dataSource = parse(renderMetadata()).get("dataSources").get("kitchensink_ConvertersFixture__ConvertersNumbersModel");
+		assertEquals("kitchensink", text(dataSource, "module"));
+		assertEquals("ConvertersFixture", text(dataSource, "document"));
+		assertEquals("name", text(dataSource.get("fields").get(0), "name"));
+	}
+
 	@Test
 	void menuItemFontIconIsEscapedForEveryItemType() throws Exception {
 		addTreeMapAndCalendarItems();
