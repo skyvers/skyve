@@ -219,6 +219,11 @@ public abstract class AbstractHibernatePersistence extends AbstractPersistence {
      */
 	@SuppressWarnings("resource") // static lifecycle is controlled by configure()/shutdown hooks
 	private static SessionFactory sf = null;
+
+	/**
+	 * The entities of the session factory that have the filters of document permission scopes, replaced with it.
+	 */
+	private static FilteredEntities filteredEntities = null;
 	
 	/**
 	 * Hibernate metadata assembled from Skyve repository mappings.
@@ -489,7 +494,8 @@ public abstract class AbstractHibernatePersistence extends AbstractPersistence {
 		ProvidedRepository repository = ProvidedRepositoryFactory.getNullSafe();
 		StringBuilder sb = new StringBuilder(64);
 
-		for (String moduleName : repository.getAllVanillaModuleNames()) {
+		List<String> moduleNames = repository.getAllVanillaModuleNames();
+		for (String moduleName : moduleNames) {
 			// repository.REPOSITORY_DIRECTORY
 			sb.setLength(0);
 			sb.append(ProvidedRepository.MODULES_NAME).append('/');
@@ -528,6 +534,7 @@ public abstract class AbstractHibernatePersistence extends AbstractPersistence {
 		catch (CacheException e) {
 			throw new IllegalStateException("A cache definition is missing from the json that is referenced in a document - see the hibernate exception below for the cache name in []", e);
 		}
+		filteredEntities = new FilteredEntities(sf.getDefinedFilterNames(), moduleNames);
 
 		if (UtilImpl.DDL_SYNC) {
 			try {
@@ -1036,6 +1043,9 @@ public abstract class AbstractHibernatePersistence extends AbstractPersistence {
 	 * customer's version of the module declares, if the customer has the module, and those that the module itself does, as
 	 * an entity stays mapped when the customer's version leaves its document out - and the mapping says which of them have
 	 * filters, whatever either version makes of a document or of the one it extends. The user's menus play no part.
+	 * Then every other entity that can be the customer's, or is vanilla, is left with no rows in any scope, super users'
+	 * included: one whose document nothing declares any more, the vanilla entity of a document that the customer has its
+	 * own of and, when this throws, what it did not get to.
 	 *
 	 * @param scopeOf Answers the scope to apply to a document of a module.
 	 */
@@ -1045,16 +1055,25 @@ public abstract class AbstractHibernatePersistence extends AbstractPersistence {
 		Map<String, ScopedDocument> documents = new HashMap<>();
 		scopedDocuments = documents;
 
-		for (String moduleName : repository.getAllVanillaModuleNames()) {
-			Set<String> documentNames = new HashSet<>();
-			Module customerModule = hasModule(customer, moduleName) ? repository.getModule(customer, moduleName) : null;
-			if (customerModule != null) {
-				applyFilters(customer, customerModule, moduleName, documentNames, documents, scopeOf);
-			}
+		try {
+			for (String moduleName : repository.getAllVanillaModuleNames()) {
+				Set<String> documentNames = new HashSet<>();
+				Module customerModule = hasModule(customer, moduleName) ? repository.getModule(customer, moduleName) : null;
+				if (customerModule != null) {
+					applyFilters(customer, customerModule, moduleName, documentNames, documents, scopeOf);
+				}
 
-			Module vanillaModule = repository.getModule(null, moduleName);
-			if (vanillaModule != null) {
-				applyFilters(null, vanillaModule, moduleName, documentNames, documents, scopeOf);
+				Module vanillaModule = repository.getModule(null, moduleName);
+				if (vanillaModule != null) {
+					applyFilters(null, vanillaModule, moduleName, documentNames, documents, scopeOf);
+				}
+			}
+		}
+		finally {
+			for (String entityName : filteredEntities.getEntityNames(customer.getName())) {
+				if (! documents.containsKey(entityName)) {
+					applyFilters(entityName, DocumentPermissionScope.none);
+				}
 			}
 		}
 	}
@@ -1168,7 +1187,7 @@ public abstract class AbstractHibernatePersistence extends AbstractPersistence {
 		
 		// Catch HibernateException here which may mean that gen domain needs to be run.
 		try {
-			String noneFilterName = new StringBuilder(32).append(entityName).append("NoneFilter").toString();
+			String noneFilterName = new StringBuilder(32).append(entityName).append(FilteredEntities.NONE_FILTER).toString();
 			String customerFilterName = new StringBuilder(32).append(entityName).append("CustomerFilter").toString();
 			String dataGroupIdFilterName = new StringBuilder(32).append(entityName).append("DataGroupIdFilter").toString();
 			String userIdFilterName = new StringBuilder(32).append(entityName).append("UserIdFilter").toString();

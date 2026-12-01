@@ -250,9 +250,7 @@ class CustomerDocumentScopesH2Test extends AbstractH2Test {
 		newSession(user());
 		assertNoLinkTargets();
 
-		Method setFilters = AbstractHibernatePersistence.class.getDeclaredMethod("setFilters", Document.class, DocumentPermissionScope.class);
-		setFilters.setAccessible(true);
-		setFilters.invoke(AbstractPersistence.get(), extending, DocumentPermissionScope.global);
+		setFilters(extending, DocumentPermissionScope.global);
 
 		assertEquals(1, rows("OverrideLinkTarget"));
 		assertEquals(Set.of(), customerOnly(), "the filters of the document it extends are another entity's");
@@ -297,6 +295,51 @@ class CustomerDocumentScopesH2Test extends AbstractH2Test {
 		});
 
 		assertNoMappedSubs();
+	}
+
+	// ======== a document of the customer's that nothing declares any more, whose entity stays mapped ========
+
+	@Test
+	void aUserReadsNoRowsOfADocumentThatIsNoLongerDeclared() {
+		module.getDocumentRefs().remove(CUSTOMER_ONLY);
+
+		newSession(user());
+
+		assertEquals(0, rows(CUSTOMER_ONLY));
+	}
+
+	@Test
+	void aSuperUserReadsNoRowsOfADocumentThatIsNoLongerDeclared() {
+		module.getDocumentRefs().remove(CUSTOMER_ONLY);
+
+		newSession(new SuperUser(user()));
+
+		assertEquals(0, rows(CUSTOMER_ONLY));
+	}
+
+	@Test
+	void anElevationReadsNoRowsOfADocumentThatIsNoLongerDeclared() {
+		module.getDocumentRefs().remove(CUSTOMER_ONLY);
+		newSession(user());
+		Function<Persistence, Integer> read = p -> Integer.valueOf(rows(CUSTOMER_ONLY));
+
+		assertEquals(0, CORE.getPersistence().withDocumentPermissionScopes(DocumentPermissionScope.global, read).intValue());
+	}
+
+	/** A check that set its filters puts back no rows. */
+	@Test
+	void aCheckOfADocumentThatIsNoLongerDeclaredLeavesNoRows() throws Exception {
+		Document document = module.getDocument(customer, CUSTOMER_ONLY);
+		module.getDocumentRefs().remove(CUSTOMER_ONLY);
+		newSession(user());
+
+		setFilters(document, DocumentPermissionScope.global);
+		assertEquals(2, rows(CUSTOMER_ONLY));
+		Method resetFilters = AbstractHibernatePersistence.class.getDeclaredMethod("resetFilters", Document.class);
+		resetFilters.setAccessible(true);
+		resetFilters.invoke(AbstractPersistence.get(), document);
+
+		assertEquals(0, rows(CUSTOMER_ONLY));
 	}
 
 	// ======== a document that is not mapped ========
@@ -466,6 +509,13 @@ class CustomerDocumentScopesH2Test extends AbstractH2Test {
 			result.add(bean.getBizId());
 		}
 		return result;
+	}
+
+	/** Sets the filters of a document as a check does. */
+	private static void setFilters(Document document, DocumentPermissionScope scope) throws Exception {
+		Method setFilters = AbstractHibernatePersistence.class.getDeclaredMethod("setFilters", Document.class, DocumentPermissionScope.class);
+		setFilters.setAccessible(true);
+		setFilters.invoke(AbstractPersistence.get(), document, scope);
 	}
 
 	/** Inserts a row of another customer's of the document that the tests override. */

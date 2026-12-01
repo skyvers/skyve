@@ -80,8 +80,8 @@ import util.AbstractH2Test;
  * customer's makes of the document or of the one it extends.
  *
  * <p>A customer reaches a document's entity by the document's name, as {@code getDocumentEntityName()} resolves it: the
- * customer's own entity when there is one, and otherwise the vanilla entity. So these entities are not checked: those of
- * other customers, and the vanilla entity of a document for which the customer has its own. Any other is.
+ * customer's own entity when there is one, and otherwise the vanilla entity. Every other entity that the mapping has,
+ * vanilla or the customer's own, must have no rows in any state. Only those of other customers are not checked.
  *
  * <p>The overrides that the repository's customers do not have are put into the repository of the test. The mapping is the
  * one that was generated without them, as it is for any metadata that the generator takes another way.
@@ -107,6 +107,9 @@ class DocumentFiltersH2Test extends AbstractH2Test {
 		}
 	}
 
+	/** The metadata as the mapping was generated from it. */
+	private static ProvidedRepository generated;
+
 	private ProvidedRepository original;
 	private OverridingRepository repository;
 	private User superUser;
@@ -114,6 +117,7 @@ class DocumentFiltersH2Test extends AbstractH2Test {
 	@BeforeEach
 	void makeTheRepository() {
 		original = ProvidedRepositoryFactory.getNullSafe();
+		generated = original;
 		superUser = CORE.getPersistence().getUser();
 		repository = new OverridingRepository();
 		DefaultRepository chain = new DefaultRepository();
@@ -453,6 +457,49 @@ class DocumentFiltersH2Test extends AbstractH2Test {
 		assertAll(checksOf(TEST));
 	}
 
+	/** Nothing declares its entity's document any more, as when the customer's version of the module has gone. */
+	@Test
+	void aCustomersOwnDocumentLeftOut() {
+		testModule().getDocumentRefs().remove("OverrideCustomerOnly");
+		assertAll(checksOf(TEST));
+	}
+
+	@Test
+	void aModuleThatTheCustomerNoLongerOverrides() {
+		testModule(); // loaded with the customer
+		repository.vanillaTestModule = true;
+		assertEquals(repository.getModule(null, TEST), testModule());
+		assertAll(checksOf(TEST));
+	}
+
+	@Test
+	void aModuleThatTheCustomerNoLongerHas() {
+		((CustomerImpl) Objects.requireNonNull(repository.getCustomer(TEST))).getModuleEntries().remove(TEST);
+		assertAll(checksOf(TEST));
+	}
+
+	/** The rest of the walk, and the entities that no document names, are left with no rows. */
+	@Test
+	void aWalkThatThrowsLeavesNoRowsOfWhatItDidNotReach() {
+		User user = user(TEST);
+		newSession(user);
+		repository.failingModule = TEST;
+
+		AbstractPersistence persistence = AbstractPersistence.get();
+		assertThrows(IllegalStateException.class, () -> persistence.setUser(user));
+		repository.failingModule = null;
+
+		check("after a walk that threw",
+				user,
+				(m, d) -> isBeforeTestModule(m) ? user.getScope(m, d) : DocumentPermissionScope.none);
+	}
+
+	/** Determines whether the walk reaches a module before the test module. */
+	private static boolean isBeforeTestModule(String moduleName) {
+		List<String> names = ProvidedRepositoryFactory.getNullSafe().getAllVanillaModuleNames();
+		return names.indexOf(moduleName) < names.indexOf(TEST);
+	}
+
 	// ======== the check ========
 
 	/** Returns the checks of a customer's users: with no menu, with menus, and a super user. */
@@ -505,14 +552,14 @@ class DocumentFiltersH2Test extends AbstractH2Test {
 			}
 		}
 		for (String entityName : defined) {
-			checks.add(() -> assertTrue(reachable.containsKey(entityName) || isExcluded(entityName, user.getCustomer(), persisters.keySet()),
-											state + ": " + entityName + " is checked or excluded"));
+			if ((! reachable.containsKey(entityName)) && (! isOtherCustomers(entityName, user.getCustomer()))) {
+				expected.putAll(filters(entityName, user, DocumentPermissionScope.none));
+			}
 		}
 
 		Map<String, String> enabled = new TreeMap<>();
 		for (Entry<String, Filter> filter : ((SharedSessionContractImplementor) session()).getLoadQueryInfluencers().getEnabledFilters().entrySet()) {
-			String entityName = entityName(filter.getKey());
-			if (reachable.containsKey(entityName)) {
+			if (! isOtherCustomers(entityName(filter.getKey()), user.getCustomer())) {
 				enabled.put(filter.getKey(), String.valueOf(((FilterImpl) filter.getValue()).getParameters()));
 			}
 		}
@@ -523,7 +570,7 @@ class DocumentFiltersH2Test extends AbstractH2Test {
 	/** Returns the entities that a customer reaches by the names of the documents that it and the modules declare. */
 	private static Map<String, Doc> reachable(Customer customer, Collection<String> entityNames) {
 		Map<String, Doc> result = new TreeMap<>();
-		for (Doc doc : docs(customer)) {
+		for (Doc doc : docs(ProvidedRepositoryFactory.getNullSafe(), customer)) {
 			String own = customer.getName() + doc.entityName();
 			String entityName = entityNames.contains(own) ? own : doc.entityName();
 			if (entityNames.contains(entityName)) {
@@ -534,8 +581,7 @@ class DocumentFiltersH2Test extends AbstractH2Test {
 	}
 
 	/** Returns the documents of the customer's versions of the modules and of the modules themselves. */
-	private static Set<Doc> docs(Customer customer) {
-		ProvidedRepository repository = ProvidedRepositoryFactory.getNullSafe();
+	private static Set<Doc> docs(ProvidedRepository repository, Customer customer) {
 		Set<Doc> result = new TreeSet<>((a, b) -> (a.moduleName() + '.' + a.documentName()).compareTo(b.moduleName() + '.' + b.documentName()));
 		for (String moduleName : repository.getAllVanillaModuleNames()) {
 			List<Module> versions = new ArrayList<>();
@@ -554,16 +600,13 @@ class DocumentFiltersH2Test extends AbstractH2Test {
 		return result;
 	}
 
-	/** Determines whether an entity is another customer's, or a vanilla one that the customer has its own of. */
-	private static boolean isExcluded(String entityName, Customer customer, Collection<String> entityNames) {
-		if (entityNames.contains(customer.getName() + entityName)) {
-			return true;
-		}
+	/** Determines whether an entity is another customer's: a document of that customer's, as it was generated. */
+	private static boolean isOtherCustomers(String entityName, Customer customer) {
 		ProvidedRepository repository = ProvidedRepositoryFactory.getNullSafe();
 		for (String otherName : repository.getAllCustomerNames()) {
 			if ((! otherName.equals(customer.getName())) && entityName.startsWith(otherName)) {
-				Customer other = Objects.requireNonNull(repository.getCustomer(otherName));
-				if (docs(other).stream().anyMatch(doc -> entityName.equals(otherName + doc.entityName()))) {
+				Customer other = Objects.requireNonNull(generated.getCustomer(otherName));
+				if (docs(generated, other).stream().anyMatch(doc -> entityName.equals(otherName + doc.entityName()))) {
 					return true;
 				}
 			}
@@ -715,6 +758,16 @@ class DocumentFiltersH2Test extends AbstractH2Test {
 	/** The application's repository, of this test only. */
 	private static final class OverridingRepository extends LocalDataStoreRepository {
 		private EventBizlet bizlet;
+		private boolean vanillaTestModule;
+		private String failingModule;
+
+		@Override
+		public Module getModule(Customer customer, String moduleName) {
+			if (moduleName.equals(failingModule)) {
+				throw new IllegalStateException("the walk failed");
+			}
+			return super.getModule((vanillaTestModule && TEST.equals(moduleName)) ? null : customer, moduleName);
+		}
 
 		private String path() {
 			return absolutePath;

@@ -1006,6 +1006,7 @@ class AbstractHibernatePersistenceTest {
 	static User createTestUser() {
 		User user = mock(User.class);
 		CustomerImpl customer = mock(CustomerImpl.class);
+		when(customer.getName()).thenReturn("");
 		when(user.getCustomerName()).thenReturn("");
 		when(user.getCustomer()).thenReturn(customer);
 		return user;
@@ -1257,6 +1258,7 @@ class AbstractHibernatePersistenceTest {
 	 * — its customer has no modules and the vanilla module has no documents, so {@code setDocumentPermissionScopes} applies no filters. */
 	static org.skyve.impl.metadata.user.UserImpl createTestUserImpl() {
 		CustomerImpl customer = mock(CustomerImpl.class);
+		when(customer.getName()).thenReturn("");
 		org.skyve.impl.metadata.user.UserImpl u = new org.skyve.impl.metadata.user.UserImpl() {
 			private static final long serialVersionUID = 1L;
 
@@ -1271,6 +1273,7 @@ class AbstractHibernatePersistenceTest {
 
 	private static User userForModule(Module module) {
 		CustomerImpl customer = mock(CustomerImpl.class);
+		when(customer.getName()).thenReturn("");
 		when(customer.getModule("admin")).thenReturn(module);
 		User user = createTestUser();
 		when(user.getCustomer()).thenReturn(customer);
@@ -1290,6 +1293,7 @@ class AbstractHibernatePersistenceTest {
 			Module module = mock(Module.class);
 			when(module.getDocument(any(), anyString())).thenReturn(doc);
 			Customer customer = mock(CustomerImpl.class);
+			when(customer.getName()).thenReturn("");
 			when(customer.getModule(anyString())).thenReturn(module);
 			when(user.getCustomer()).thenReturn(customer);
 			persistence.setUser(user);

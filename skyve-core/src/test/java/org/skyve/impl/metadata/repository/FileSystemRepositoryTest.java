@@ -1376,8 +1376,8 @@ class FileSystemRepositoryTest {
 
 		withThreadPersistence(persistence, () -> {
 			MetaDataException e = assertThrows(MetaDataException.class, () -> repo.evictCachedMetaData(withoutIt));
-			assertEquals("The modules [modB] are no longer in " + tempDir.resolve("modules") +
-							". Put them back, or restart Skyve to run without them.", e.getMessage());
+			assertEquals("The modules [modules/modB] are no longer in " + tempDir +
+							"/. Put them back, or restart Skyve to run without them.", e.getMessage());
 			assertThrows(MetaDataException.class, () -> repo.evictCachedMetaData(null));
 		});
 
@@ -1519,6 +1519,68 @@ class FileSystemRepositoryTest {
 		linkToItself(tempDir.resolve("modules"));
 
 		assertThrows(MetaDataException.class, () -> new LocalDesignRepository(basePath));
+	}
+
+	@Test
+	void aRepositoryIsNotCreatedWhenADirectoryOfAModulesIsALinkToItself() throws Exception {
+		createVanillaModule("modA");
+		Path document = Files.createDirectories(tempDir.resolve("modules/modA/Doc"));
+		linkToItself(document.resolve("views"));
+
+		assertThrows(MetaDataException.class, () -> new LocalDesignRepository(basePath));
+	}
+
+	@Test
+	void aRepositoryIsNotCreatedWhenADirectoryOfAModulesCannotBeRead() throws Exception {
+		createVanillaModule("modA");
+		Path actions = Files.createDirectories(tempDir.resolve("modules/modA/Doc/actions"));
+		Path views = Files.createDirectories(tempDir.resolve("modules/modA/Doc/views/desktop"));
+
+		for (Path directory : new Path[] {actions, views, tempDir.resolve("modules/modA/Doc")}) {
+			whileUnreadable(directory, () -> {
+				MetaDataException e = assertThrows(MetaDataException.class, () -> new LocalDesignRepository(basePath));
+				assertTrue(String.valueOf(e.getMessage()).startsWith("Cannot read " + directory), e.getMessage());
+			});
+		}
+	}
+
+	@Test
+	void aRepositoryIsNotCreatedWhenADirectoryOfAModulesCannotBeSearched() throws Exception {
+		createVanillaModule("modA");
+		Path views = Files.createDirectories(tempDir.resolve("modules/modA/Doc/views"));
+		Files.createDirectory(views.resolve("desktop"));
+
+		whilePermitted(views, "r--------", () -> assertThrows(MetaDataException.class, () -> new LocalDesignRepository(basePath)));
+	}
+
+	@Test
+	void aDirectoryOfAModulesNeedNotBeReadWhenItsNameStartsWithADotOrItIsNotThere() throws Exception {
+		createVanillaModule("modA");
+		Path hidden = Files.createDirectories(tempDir.resolve("modules/modA/.hidden"));
+		link(tempDir.resolve("modules/modA/cycle"), tempDir.resolve("modules/modA"));
+		link(tempDir.resolve("modules/modA/nowhere"), tempDir.resolve("gone"));
+
+		whileUnreadable(hidden, () -> assertEquals(List.of("modA"), new LocalDesignRepository(basePath).getAllVanillaModuleNames()));
+	}
+
+	/** It is read, and fails, when it is needed. */
+	@Test
+	void aFileOfAModulesNeedNotBeReadUntilItIsNeeded() throws Exception {
+		createVanillaModule("modA");
+		Path view = Files.createFile(Files.createDirectories(tempDir.resolve("modules/modA/Doc/views")).resolve("edit.xml"));
+
+		whileUnreadable(view, () -> assertEquals(List.of("modA"), new LocalDesignRepository(basePath).getAllVanillaModuleNames()));
+	}
+
+	@Test
+	void aRepositoryIsNotCreatedWhenACustomersModulesCannotBeRead() throws Exception {
+		createVanillaModule("modA");
+		Path modules = Files.createDirectories(tempDir.resolve("customers/acme/modules"));
+
+		whileUnreadable(modules, () -> {
+			MetaDataException e = assertThrows(MetaDataException.class, () -> new LocalDesignRepository(basePath));
+			assertTrue(String.valueOf(e.getMessage()).startsWith("Cannot read " + modules), e.getMessage());
+		});
 	}
 
 	@Test
