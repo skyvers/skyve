@@ -98,11 +98,25 @@ async function expectLeftClosed() {
     expect(vi.getTimerCount(), 'nothing is waiting').toBe(0);
 }
 
-function leave() {
+/** Dispatches a window event, whose listeners must not throw. */
+function dispatch(type, values) {
     const failed = vi.fn();
     window.addEventListener('error', failed);
-    window.dispatchEvent(new window.Event('beforeunload'));
-    expect(failed, 'leaving throws nothing').not.toHaveBeenCalled();
+    window.dispatchEvent(Object.assign(new window.Event(type), values));
+    expect(failed, `${type} throws nothing`).not.toHaveBeenCalled();
+}
+
+const leave = () => dispatch('pagehide', { persisted: true });
+const restore = () => dispatch('pageshow', { persisted: true });
+
+/** Asserts that one stream is open or opening, and that nothing but it is at work. */
+async function expectOneStream(made) {
+    expect(streams).toHaveLength(made);
+    expect(streams.filter((stream) => stream.readyState !== CLOSED)).toEqual([lastStream()]);
+    const asked = questions.length;
+    await advance(24 * 60 * 60 * 1000);
+    expect(streams).toHaveLength(made);
+    expect(questions).toHaveLength(asked);
 }
 
 beforeEach(() => {
@@ -457,5 +471,301 @@ describe('leaving the page', () => {
         leave();
         await expectLeftClosed();
         expect(streams).toHaveLength(2);
+    });
+});
+
+describe('a page that beforeunload is fired on, and that stays', () => {
+    /** Asserts that the question after a beforeunload opens the stream again in place of the one there was. */
+    async function expectReopenedAfter(milliseconds) {
+        const made = streams.length;
+        const before = lastStream();
+        const state = before.readyState;
+        await expectQuestionAfter(milliseconds);
+        expect(before.readyState, 'it is kept until then').toBe(state);
+        lastQuestion().answer(200);
+        await settle();
+        expect(before.readyState).toBe(CLOSED);
+        lastStream().opens();
+        await expectOneStream(made + 1);
+    }
+
+    it('keeps its stream, and opens it again after half to one and a half minutes, as the browser may have killed it', async () => {
+        lastStream().opens();
+        for (const [value, wait] of [[0, 30000], [MIDDLE, 60000], [0.9999, 89994]]) {
+            random = value;
+            dispatch('beforeunload');
+            lastStream().onmessage({ data: '[]' });
+            await expectReopenedAfter(wait);
+        }
+        expect(onMessage).toHaveBeenCalledTimes(3);
+        expect(onOpen).toHaveBeenCalledTimes(4);
+    });
+
+    it('does so once, after the last of several', async () => {
+        lastStream().opens();
+        dispatch('beforeunload');
+        await advance(59000);
+        dispatch('beforeunload');
+        await advance(59000);
+        dispatch('beforeunload');
+        await expectReopenedAfter(60000);
+        expect(questions).toHaveLength(1);
+    });
+
+    it('does so when the browser ends the stream for good, at once or later, and not before', async () => {
+        for (const later of [0, 59000]) {
+            lastStream().opens();
+            dispatch('beforeunload');
+            await advance(later);
+            lastStream().ends();
+            await expectReopenedAfter(60000 - later);
+        }
+    });
+
+    it('does so when the browser ends the stream for good while the question is out', async () => {
+        lastStream().opens();
+        dispatch('beforeunload');
+        await expectQuestionAfter(60000);
+        lastStream().ends();
+        lastQuestion().answer(200);
+        await settle();
+        lastStream().opens();
+        await expectOneStream(2);
+        expect(questions).toHaveLength(1);
+    });
+
+    it('does so when the browser is reopening the stream', async () => {
+        lastStream().opens();
+        dispatch('beforeunload');
+        lastStream().drops();
+        await expectReopenedAfter(60000);
+    });
+
+    it('puts off a wait that was going on, whose next ones then go on growing', async () => {
+        lastStream().ends();
+        await advance(9999);
+        dispatch('beforeunload');
+        await expectQuestionAfter(60000);
+        lastQuestion().answer(503);
+        await settle();
+        await expectQuestionAfter(20000);
+    });
+
+    it('drops a question that was out, whatever becomes of it, and asks again', async () => {
+        for (const finish of [() => lastQuestion().answer(200), () => lastQuestion().answer(502), () => lastQuestion().fail(), () => {}]) {
+            const made = streams.length;
+            lastStream().ends();
+            await advance(10000);
+            dispatch('beforeunload');
+            expect(lastQuestion().options.signal.aborted).toBe(true);
+            finish();
+            await settle();
+            expect(streams).toHaveLength(made);
+            await expectReopenedAfter(60000);
+        }
+    });
+
+    it('asks again when the server is down then, and keeps the stream meanwhile', async () => {
+        lastStream().opens();
+        dispatch('beforeunload');
+        await expectQuestionAfter(60000);
+        lastQuestion().answer(502);
+        await settle();
+        expect(lastStream().readyState).toBe(OPEN);
+        await expectReopenedAfter(10000);
+    });
+
+    it('keeps the stream when it may not be opened again', async () => {
+        lastStream().opens();
+        dispatch('beforeunload');
+        await expectQuestionAfter(60000);
+        lastQuestion().answerOpaqueRedirect();
+        await settle();
+        await expectOneStream(1);
+        lastStream().ends();
+        await expectQuestionAfter(10000);
+    });
+
+    it('asks once when the stream had been left closed, and leaves it so', async () => {
+        lastStream().ends();
+        await advance(10000);
+        lastQuestion().answer(403);
+        await expectLeftClosed();
+        dispatch('beforeunload');
+        await expectQuestionAfter(60000);
+        lastQuestion().answer(403);
+        await expectLeftClosed();
+        expect(questions).toHaveLength(2);
+    });
+});
+
+describe('a page that beforeunload is fired on, and that goes away', () => {
+    it.each(['open', 'ended by the browser', 'being reopened'])('asks nothing, its stream %s', async (state) => {
+        random = 0;
+        lastStream().opens();
+        dispatch('beforeunload');
+        if (state === 'ended by the browser') {
+            lastStream().ends();
+        }
+        else if (state === 'being reopened') {
+            lastStream().drops();
+        }
+        await advance(29999);
+        leave();
+        await expectLeftClosed();
+        expect(questions).toEqual([]);
+    });
+
+    it('asks nothing once it has been restored, but for what ends then', async () => {
+        lastStream().opens();
+        dispatch('beforeunload');
+        leave();
+        restore();
+        lastStream().opens();
+        await expectOneStream(2);
+        lastStream().ends();
+        await expectQuestionAfter(10000);
+    });
+
+    it('asks nothing, restored without a pagehide', async () => {
+        lastStream().opens();
+        dispatch('beforeunload');
+        restore();
+        lastStream().opens();
+        await expectOneStream(2);
+    });
+});
+
+describe('the page\'s first pageshow', () => {
+    it.each(['before', 'after'])('%s the stream opens, changes nothing', async (when) => {
+        if (when === 'after') {
+            lastStream().opens();
+        }
+        dispatch('pageshow', { persisted: false });
+        await expectOneStream(1);
+    });
+});
+
+describe('a page restored from the back-forward cache', () => {
+    it('opens its stream again, gives its pushes and calls onOpen as at any opening', async () => {
+        lastStream().opens();
+        leave();
+        restore();
+        expect(onOpen, 'not before it opens').toHaveBeenCalledTimes(1);
+        lastStream().opens();
+        lastStream().onmessage({ data: '[{"type":"r"}]' });
+        expect(onOpen.mock.calls).toEqual([[], []]);
+        expect(onMessage.mock.calls).toEqual([[[{ type: 'r' }]]]);
+        await expectOneStream(2);
+    });
+
+    it('opens it again each time', async () => {
+        for (const made of [2, 3, 4]) {
+            lastStream().opens();
+            leave();
+            restore();
+            expect(streams).toHaveLength(made);
+        }
+        leave();
+        await expectLeftClosed();
+    });
+
+    it('opens it again when it had been left closed', async () => {
+        lastStream().ends();
+        await advance(10000);
+        lastQuestion().answer(403);
+        await expectLeftClosed();
+        leave();
+        restore();
+        lastStream().opens();
+        await expectOneStream(2);
+    });
+
+    it('has its waits, and its three more questions, again', async () => {
+        lastStream().ends();
+        for (const wait of [10000, 20000, 40000]) {
+            await expectQuestionAfter(wait);
+            lastQuestion().answer(200);
+            await settle();
+            lastStream().ends();
+        }
+        leave();
+        restore();
+        lastStream().ends();
+        for (const wait of [10000, 20000, 40000, 80000]) {
+            await expectQuestionAfter(wait);
+            lastQuestion().answer(200);
+            await settle();
+            lastStream().ends();
+        }
+        await expectLeftClosed();
+    });
+
+    it('has one stream without a pagehide before it', async () => {
+        lastStream().opens();
+        restore();
+        lastStream().opens();
+        await expectOneStream(2);
+    });
+
+    it('has one stream after two pageshows', async () => {
+        lastStream().opens();
+        leave();
+        restore();
+        restore();
+        lastStream().opens();
+        await expectOneStream(3);
+    });
+
+    it('has one stream after two pagehides', async () => {
+        lastStream().opens();
+        leave();
+        leave();
+        restore();
+        lastStream().opens();
+        await expectOneStream(2);
+    });
+
+    it('has one stream when the wait before a question was going on, with or without a pagehide', async () => {
+        lastStream().ends();
+        await advance(5000);
+        leave();
+        restore();
+        lastStream().opens();
+        await expectOneStream(2);
+        lastStream().ends();
+        await advance(5000);
+        restore();
+        lastStream().opens();
+        await expectOneStream(3);
+        expect(questions).toEqual([]);
+    });
+
+    it.each(['leaving', 'no pagehide'])('has one stream when a question was out (%s), whatever becomes of it', async (how) => {
+        for (const finish of [() => lastQuestion().answer(200), () => lastQuestion().answer(502), () => lastQuestion().fail(), () => {}]) {
+            const made = streams.length;
+            lastStream().ends();
+            await advance(10000);
+            if (how === 'leaving') {
+                leave();
+            }
+            restore();
+            expect(lastQuestion().options.signal.aborted).toBe(true);
+            finish();
+            await settle();
+            lastStream().opens();
+            await expectOneStream(made + 1);
+        }
+    });
+
+    it.each([200, 502])('has one stream when the answer %i had come but had not been read', async (status) => {
+        lastStream().ends();
+        await advance(10000);
+        lastQuestion().answer(status);
+        leave();
+        restore();
+        await settle();
+        lastStream().opens();
+        await expectOneStream(2);
     });
 });

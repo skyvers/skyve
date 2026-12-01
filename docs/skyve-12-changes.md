@@ -105,7 +105,10 @@ Work through this list. Each item links to the detail.
 8. **If you rebuild skyve-vue yourself, bump `WEB_RESOURCE_FILE_VERSION`.** See
    [Caching the Vue list grid](#caching-the-vue-list-grid-and-bumping-the-version).
 9. **A user's push streams over the cap now take turns** (every installation). See
-   [Push streams over the cap](#push-streams-over-the-cap).
+   [Push streams over the cap](#push-streams-over-the-cap). **A page of yours that uses
+   `sse:connect` must load Skyve's current `skyve-min.js`**, and a client of yours that reads the
+   push stream sees an empty push first. See
+   [Push streams that end](#push-streams-that-end).
 10. **Two new tables, `ADM_Notification` and `ADM_Reminder`.** With `ddlSync` on they are made
     at startup; otherwise create them before you start. See [The cockpit](#the-cockpit).
 11. **To switch the cockpit on, re-copy its files first, then add `<cockpitRoles>`.** Without
@@ -849,10 +852,52 @@ above) change, so browsers fetch the new files once `WEB_RESOURCE_FILE_VERSION` 
 
 A user can have `push.maxReceiversPerUser` push streams open (5 by default in `skyve.json`).
 Before, a stream over the cap silently stopped receiving pushes. Now the oldest stream is closed,
-and its tab connects again after 20 seconds, which closes the next oldest. So a user with a sixth
-tab open has the tabs take turns: each is without pushes for 20 seconds in each round. Raise the
-cap if your users keep more tabs open. The last event of a closed stream is an empty array, `[]`:
-an `onPushMessage` handler of your own must ignore it.
+and its tab connects again after 10 to 30 seconds (see
+[Push streams that end](#push-streams-that-end)), which closes the next oldest. So a user with a
+sixth tab open has the tabs take turns: each is without pushes for that long in each round. Raise
+the cap if your users keep more tabs open. The last event of a closed stream is an empty array,
+`[]`: an `onPushMessage` handler of your own must ignore it.
+
+### Push streams that end
+
+**Reopening.** A browser reopens a push stream that is dropped, but gives up for good on one that is
+answered with an error, so a page that met a proxy's 502 or 503 had no pushes until it was reloaded.
+Now:
+
+| The stream's request is answered with | The page |
+|---|---|
+| 502, 503, 504 or 404, or nothing | asks the server whether it may open the stream, after 5 to 15 seconds and then at growing waits of up to 3 minutes, and opens it when it may |
+| A redirect to sign in (signed out, session expired or lost in a restart), or a session with no Skyve user | asks once, and leaves it closed until the page is reloaded |
+| Nothing to stream, because `push.maxReceiversTotal` is reached | asks four times, and then leaves it closed |
+
+The page asks with `OPTIONS /sse/stream`, which Skyve answers 200 or 403. If your project's
+`SpringSecurityConfig` differs from Skyve's, `/sse/**` must let a signed-in user's `OPTIONS`
+through; if it does not, streams that end for good stay closed, as before.
+
+The stream is closed when the page is left (`pagehide`), not when leaving is first asked for
+(`beforeunload`). Before, following a `mailto:` link, downloading a file by setting `location`, or
+answering a leave prompt with Stay ended the page's pushes until it was reloaded. Now the page keeps
+its stream, and opens it again 30 to 90 seconds later if it is still there, as Firefox and Safari
+themselves end the stream when a download starts. A push sent to the page in between is then lost,
+as it is whenever a stream is down; the cockpit fetches what it missed when the stream opens.
+
+**Pages with `sse:connect`.** The composite now calls `SKYVE.connectPush(onMessage, onOpen)`, which
+is in both renderers' `skyve-min.js`. Its attributes are unchanged. A page of your own that uses
+`sse:connect` must load the current `skyve-min.js` (either one) before the window's load event; one
+that does not gets no pushes. Browsers fetch it once `WEB_RESOURCE_FILE_VERSION` is bumped (see
+[Caching the Vue list grid](#caching-the-vue-list-grid-and-bumping-the-version)).
+
+**Clients of your own that read the stream.**
+
+- The first event of a stream is an empty push, `[]`, as the last event of a closed one is: ignore
+  it. Do not read the first item of a push without checking that there is one.
+- A cockpit item (`"type": "c"`) also has `spread`: the milliseconds within which, at a time picked
+  at random, the client should fetch the cockpit's counts. It grows with the number of users the
+  push is for.
+- The reconnection delay (`retry`) is sent with the first event, and is picked at random for each
+  stream, from half to one and a half times `push.keepAliveTimeInSeconds` (10 to 30 seconds by
+  default), so that the streams a restart ends do not all come back at once. It was the keep-alive
+  time itself, sent with the first push.
 
 ### The public user is cached
 

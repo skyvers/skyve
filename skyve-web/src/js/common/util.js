@@ -53,8 +53,15 @@ if (!window.SKYVE) {
 })();
 
 /**
- * Opens the page's push stream (SseClientHandler's, at sse/stream), keeps it open, and closes it as the page is left.
- * Called once per page, by the sse:connect composite. There is never more than one stream.
+ * Opens the page's push stream (SseClientHandler's, at sse/stream), keeps it open, closes it as the page is left, and
+ * opens it again, as at first, when the browser restores the page from its back-forward cache. Called once per page, by
+ * the sse:connect composite. There is never more than one stream.
+ *
+ * The page is left at pagehide, not beforeunload, which is also fired by a mailto link, a download and a leave prompt
+ * that the user answers with Stay, after which the page is still there and needs its stream. Where that starts a request,
+ * Firefox ends the stream for good, and WebKit kills it without saying so (it stays OPEN). So after a beforeunload
+ * nothing is asked for about LEAVING_WAIT, which is longer than a page takes to go away; if the page is still there, the
+ * server is asked then, and the stream is opened again in place of the one there was.
  *
  * The browser itself reopens a stream that is dropped, but ends one for good (CLOSED) when it is answered with an error
  * or with anything that is not a stream, as a proxy does while the server is down or being deployed. So when the stream
@@ -82,12 +89,13 @@ SKYVE.connectPush = function (onMessage, onOpen) {
 	const STREAM = "sse/stream";
 	const FIRST_WAIT = 10000;
 	const LONGEST_WAIT = 120000;
+	const LEAVING_WAIT = 60000;
 	const ANSWER_LIMIT = 30000;
 	const UNOPENED_LIMIT = 3;
 	const DOWN = new Set([404, 502, 503, 504]);
 
 	let source = null;
-	// the wait for the next question, or for the answer to one
+	// the wait for the next question, or for the answer to one; null when nothing is to be asked
 	let timer = null;
 	let wait = FIRST_WAIT;
 	let question = null;
@@ -95,6 +103,7 @@ SKYVE.connectPush = function (onMessage, onOpen) {
 	let allowed = 0;
 
 	const open = () => {
+		source?.close();
 		source = new EventSource(STREAM);
 		source.onmessage = (event) => onMessage(JSON.parse(event.data));
 		source.onopen = () => {
@@ -103,14 +112,19 @@ SKYVE.connectPush = function (onMessage, onOpen) {
 			onOpen?.();
 		};
 		source.onerror = () => {
-			if ((source.readyState === EventSource.CLOSED) && (allowed <= UNOPENED_LIMIT)) {
+			// a question that is waiting or out already, after a beforeunload, is the next one
+			if ((source.readyState === EventSource.CLOSED) && (allowed <= UNOPENED_LIMIT) && (timer === null)) {
 				askLater();
 			}
 		};
 	};
 
+	const askAfter = (middle) => {
+		timer = setTimeout(ask, middle * (0.5 + Math.random())); // NOSONAR javascript:S2245 it only spreads the pages' questions out: nothing secret rests on it
+	};
+
 	const askLater = () => {
-		timer = setTimeout(ask, wait * (0.5 + Math.random())); // NOSONAR javascript:S2245 it only spreads the pages' questions out: nothing secret rests on it
+		askAfter(wait);
 		wait = Math.min(wait * 2, LONGEST_WAIT);
 	};
 
@@ -138,7 +152,7 @@ SKYVE.connectPush = function (onMessage, onOpen) {
 				unanswered();
 				return;
 			}
-			clearTimeout(timer);
+			stopAsking();
 			if (response.ok) {
 				allowed++;
 				open();
@@ -146,12 +160,31 @@ SKYVE.connectPush = function (onMessage, onOpen) {
 		}, unanswered);
 	};
 
+	const stopAsking = () => {
+		clearTimeout(timer);
+		timer = null;
+		question?.abort();
+	};
+
+	const close = () => {
+		source.close();
+		stopAsking();
+	};
+
 	open();
 
 	window.addEventListener("beforeunload", () => {
-		source.close();
-		clearTimeout(timer);
-		question?.abort();
+		stopAsking();
+		askAfter(LEAVING_WAIT);
+	});
+	window.addEventListener("pagehide", close);
+	window.addEventListener("pageshow", (event) => {
+		if (event.persisted) {
+			close();
+			wait = FIRST_WAIT;
+			allowed = 0;
+			open();
+		}
 	});
 };
 
