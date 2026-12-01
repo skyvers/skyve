@@ -73,7 +73,9 @@ import util.AbstractH2Test;
  * <p>The overrides that the repository's customers do not have are put into the repository of the test. The mapping is the
  * one that was generated without them, as it is for any metadata that the generator takes another way.
  */
-@SuppressWarnings({"static-method", "resource"}) // the persistence owns the session, and the application the session factory
+@SuppressWarnings({"static-method",
+					"resource", // the persistence owns the session, and the application the session factory
+					"java:S5976"}) // a test of each shape of override is named for the shape, and the shapes are not all made the same way
 class DocumentFiltersH2Test extends AbstractH2Test {
 	private static final String NONE = "NoneFilter";
 	private static final String CUSTOMER_FILTER = "CustomerFilter";
