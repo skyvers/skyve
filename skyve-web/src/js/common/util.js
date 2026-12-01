@@ -83,7 +83,7 @@ SKYVE.connectPush = function (onMessage, onOpen) {
 	const LONGEST_WAIT = 120000;
 	const ANSWER_LIMIT = 30000;
 	const UNOPENED_LIMIT = 3;
-	const DOWN = [404, 502, 503, 504];
+	const DOWN = new Set([404, 502, 503, 504]);
 
 	let source = null;
 	// the wait for the next question, or for the answer to one
@@ -109,7 +109,7 @@ SKYVE.connectPush = function (onMessage, onOpen) {
 	};
 
 	const askLater = () => {
-		timer = setTimeout(ask, wait * (0.5 + Math.random()));
+		timer = setTimeout(ask, wait * (0.5 + Math.random())); // NOSONAR javascript:S2245 it only spreads the pages' questions out: nothing secret rests on it
 		wait = Math.min(wait * 2, LONGEST_WAIT);
 	};
 
@@ -133,7 +133,7 @@ SKYVE.connectPush = function (onMessage, onOpen) {
 			if (asked.signal.aborted) {
 				return;
 			}
-			if (DOWN.includes(response.status)) {
+			if (DOWN.has(response.status)) {
 				unanswered();
 				return;
 			}
