@@ -892,7 +892,8 @@ failed; a view over such a relation now renders. When it has another document of
 was used. This is who is affected: an application in which two modules each have a document of one name,
 and one of them has an inherited relation to, a component over, or an imported query of, the other's. If the
 module refers to the other's document (`<document ref="..." moduleRef="...">`), nothing changes, but for
-the accesses of components' lookups.
+the accesses of components' lookups. The JSON data source of a lookup that has a query changes in every application
+(see [JSON metadata of list model menu items](#json-metadata-of-list-model-menu-items)).
 
 - **An imported query (`<queryImport>`)** is of the document in the module it is imported from. To list,
   export, chart, map, report and tag its rows, and to create, change and delete them, a user needs the
@@ -1310,7 +1311,7 @@ have. Where the code should see them whoever the user is, elevate on purpose, fo
 [`Persistence`](../skyve-core/src/main/java/org/skyve/persistence/Persistence.java)).
 
 **In development mode**, every request of a customer's users now fails while Skyve cannot load a module that you have
-changed, the customer's version of it, or a document with no table in either.
+changed, the customer's version of it, or a document that either declares as persistent and that has no table.
 
 **A document removed from a module, or from a customer's version of one, while Skyve runs** has no rows in
 BizQL and document queries from the next eviction, or in development mode from its next reload, until Skyve is
@@ -1334,6 +1335,6 @@ needs, or elevate for that read with `withDocumentPermissionScopes` (see its Jav
 [`Persistence`](../skyve-core/src/main/java/org/skyve/persistence/Persistence.java)).
 
 **A save inside an elevation puts the user's own scope back for the document of each bean saved**, whether or not it
-extends another, until the elevation is over. A delete does for the documents that refer to the one deleted. It always
+extends another, until the elevation is over. A delete puts it back for the documents that refer to the one deleted. It always
 did, and the document at the top of the hierarchy is now the one put back. So elevate for a read after the save, and not
 around both.
