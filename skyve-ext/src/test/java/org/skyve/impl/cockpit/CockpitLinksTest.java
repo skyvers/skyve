@@ -60,6 +60,7 @@ class CockpitLinksTest {
 		doReturn(module).when(customer).getModule("time");
 		when(module.getName()).thenReturn("time");
 		when(timesheet.getOwningModuleName()).thenReturn("time");
+		when(timesheet.getName()).thenReturn("Timesheet");
 		// a module that only references Timesheet
 		doReturn(flows).when(customer).getModule("flows");
 		when(flows.getName()).thenReturn("flows");
@@ -91,14 +92,12 @@ class CockpitLinksTest {
 	}
 
 	/**
-	 * Only the owning module's record page is in the accesses that menus and views give.
+	 * The accesses that menus and views work out are of the owning module; a role or a view can declare the other's.
 	 */
 	@Test
 	void aRecordThatItsModuleOnlyReferencesOpensByTheModuleThatOwnsItsDocument() {
 		InboxLink link = InboxLink.edit("flows", "Timesheet", "t1");
 		String href = "?a=e&m=time&d=Timesheet&i=t1";
-		// what the page of the referencing module would ask is not what opens
-		give(UserAccess.singular("flows", "Timesheet"), UXUI);
 		assertEquals(new Checked(Access.NOWHERE, "time", null, href), check(link));
 		give(RECORD);
 		assertEquals(new Checked(Access.ELSEWHERE, "time", null, href), check(link));
@@ -106,6 +105,21 @@ class CockpitLinksTest {
 		give(RECORD, UXUI);
 		assertEquals(new Checked(Access.HERE, "time", null, href), check(link));
 		assertEquals(check(InboxLink.edit("time", "Timesheet", "t1")), check(link), "as the owning module's link");
+	}
+
+	@Test
+	void aRecordOpensByTheModuleTheLinkNamesWhereOnlyAnAccessDeclaredThereOpensIt() {
+		InboxLink link = InboxLink.edit("flows", "Timesheet", "t1");
+		UserAccess declared = UserAccess.singular("flows", "Timesheet");
+		give(declared);
+		assertEquals(new Checked(Access.ELSEWHERE, "flows", null, "?a=e&m=flows&d=Timesheet&i=t1"), check(link));
+		give(RECORD);
+		assertEquals(new Checked(Access.ELSEWHERE, "time", null, "?a=e&m=time&d=Timesheet&i=t1"), check(link), "the owner on a tie");
+		give(declared, UXUI);
+		assertEquals(new Checked(Access.HERE, "flows", null, "?a=e&m=flows&d=Timesheet&i=t1"), check(link));
+
+		when(Boolean.valueOf(user.canAccessDocument(timesheet))).thenReturn(Boolean.FALSE);
+		assertEquals(Access.NOWHERE, access(link));
 	}
 
 	/**
@@ -198,6 +212,27 @@ class CockpitLinksTest {
 
 		when(Boolean.valueOf(user.canReadDocument(other))).thenReturn(Boolean.TRUE);
 		assertEquals(new Checked(Access.HERE, "time", "qTimesheets", "?a=l&m=time&q=Timesheet"), check(LIST));
+	}
+
+	/**
+	 * With no default query declared, the query made for the document has its name, and the router opens the module's own.
+	 */
+	@Test
+	void aQueryNamedLikeADocumentWithNoDefaultQueryIsTheOneWhoseDocumentIsRead() {
+		Document other = mock(Document.class);
+		MetaDataQueryDefinition named = mock(MetaDataQueryDefinition.class);
+		when(named.getDocumentModule(customer)).thenReturn(module);
+		when(named.getDocumentName()).thenReturn("Other");
+		doReturn(other).when(module).getDocument(customer, "Other");
+		when(module.getMetaDataQuery("Timesheet")).thenReturn(named);
+		MetaDataQueryDefinition made = query("Timesheet");
+		when(module.getDocumentDefaultQuery(customer, "Timesheet")).thenReturn(made);
+		give(UserAccess.queryAggregate("time", "Timesheet"), UXUI);
+		assertEquals(Access.NOWHERE, access(LIST), "Timesheet can be read, and Other cannot");
+
+		when(Boolean.valueOf(user.canReadDocument(other))).thenReturn(Boolean.TRUE);
+		when(Boolean.valueOf(user.canReadDocument(timesheet))).thenReturn(Boolean.FALSE);
+		assertEquals(Access.HERE, access(LIST));
 	}
 
 	@Test

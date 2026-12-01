@@ -549,7 +549,8 @@ inboxGroup:  {"provider": "Timesheets to approve", "title": "Timesheets to appro
 inbox:       {"groups": [inboxGroup...]}
 inboxLink:   {"module", "document": string | null, "query": string | null, "bizId": string | null,
               "defaultQuery": string | null, "href": "?a=e&m=...", "access": "here" | "elsewhere" | "nowhere"}
-             module: for a record, the module that owns the document, whichever the item's link names
+             module: the one the link opens by: for a record, the module that owns the document, or the link's module when
+             only an access declared there opens it, or opens it in the UX/UI in use
              access: where the user can open it (plan_access_refusals.md, decision 6)
              defaultQuery: only on a document's list, the name of the document's default query in the link's module
              (Mike, 29 November 2026, FOR-MIKE 19 (a)); null otherwise
@@ -574,7 +575,7 @@ metadata, as the router does for a URL (`HarnessView.java:398-427`), and the biz
 
 | Link | Valid when | `href` |
 |---|---|---|
-| Record, `module`, `document`, `bizId` | The module exists in the user's customer, it has the document (its own or referenced), and `isId(bizId)` | `?a=e&m=<owning module>&d=<document>&i=<bizId>` |
+| Record, `module`, `document`, `bizId` | The module exists in the user's customer, it has the document (its own or referenced), and `isId(bizId)` | `?a=e&m=<module it opens by>&d=<document>&i=<bizId>` |
 | List of a document, `module`, `document` | The module exists and has the document, and the document has a default query (it is persistent; a transient document's list is not sent, as the router could not open it) | `?a=l&m=<module>&q=<default query>`, or `q=<document>` when only that opens, or opens in the UX/UI in use |
 | List of a query, `module`, `query` | The module exists and `getMetaDataQuery(query)` is not null | `?a=l&m=<module>&q=<query>` |
 

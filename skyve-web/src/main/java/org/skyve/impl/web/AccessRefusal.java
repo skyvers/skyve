@@ -14,7 +14,9 @@ import org.skyve.impl.cache.StateUtil;
 import org.skyve.impl.metadata.repository.router.Router;
 import org.skyve.metadata.MetaDataException;
 import org.skyve.metadata.customer.Customer;
+import org.skyve.metadata.model.document.Document;
 import org.skyve.metadata.module.Module;
+import org.skyve.metadata.module.query.MetaDataQueryDefinition;
 import org.skyve.metadata.router.UxUiSelector;
 import org.skyve.metadata.user.User;
 import org.skyve.metadata.user.UserAccess;
@@ -169,7 +171,8 @@ public final class AccessRefusal {
 	 *
 	 * @param request	the request
 	 * @param user	the request's user
-	 * @return	the access, or {@code null} if the parameters name no record or list
+	 * @return	the access, or {@code null} if the parameters name no record or list, or one of a document that the user
+	 * 			has no permission on (a model's list is not asked for its document)
 	 */
 	private @Nullable UserAccess determineAccess(@Nonnull HttpServletRequest request, @Nonnull User user) {
 		String moduleName = parameter(request, "m");
@@ -188,7 +191,10 @@ public final class AccessRefusal {
 			Customer customer = user.getCustomer();
 			Module module = customer.getModule(moduleName);
 			if (WebAction.e.toString().equals(action) && (documentName != null)) {
-				module.getDocument(customer, documentName); // throws if there is none
+				Document document = module.getDocument(customer, documentName); // throws if there is none
+				if (! user.canAccessDocument(document)) { // the page refuses it in every UX/UI
+					return null;
+				}
 				result = UserAccess.singular(moduleName, documentName);
 				keep(action, moduleName, documentName, null, parameter(request, "i"));
 			}
@@ -196,8 +202,14 @@ public final class AccessRefusal {
 				if (documentName != null) {
 					module.getDocument(customer, documentName).getListModel(customer, queryName, false); // throws if there is none
 				}
-				else if (module.getMetaDataQuery(queryName) == null) {
-					module.getDocument(customer, queryName); // throws if there is none
+				else {
+					MetaDataQueryDefinition query = module.getMetaDataQuery(queryName);
+					Document drivingDocument = (query == null) ?
+												module.getDocument(customer, queryName) : // throws if there is none
+												query.getDocumentModule(customer).getDocument(customer, query.getDocumentName());
+					if (! user.canReadDocument(drivingDocument)) { // the fetch refuses it in every UX/UI
+						return null;
+					}
 				}
 				result = WebUtil.listAccess(module, documentName, queryName);
 				keep(action, moduleName, documentName, queryName, null);

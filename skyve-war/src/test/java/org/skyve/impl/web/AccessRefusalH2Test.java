@@ -3,6 +3,7 @@ package org.skyve.impl.web;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.spy;
 
@@ -122,6 +123,17 @@ class AccessRefusalH2Test extends AbstractH2Test {
 	@Test
 	void doesNotOfferAUxUiWithoutTheAccess() {
 		assertEquals(NONE, offered(get(EXTERNAL, "a", "l", "m", "admin", "q", "qLoginHistory"), user(AdminRole.BASIC_USER)));
+	}
+
+	@Test
+	void doesNotOfferASwitchToWhatTheUserHasNoPermissionOn() {
+		UserImpl user = user(AdminRole.BASIC_USER);
+		doReturn(Boolean.FALSE).when(user).canReadDocument(any());
+		assertEquals(NONE, offered(get(EXTERNAL, "a", "l", "m", "admin", "q", "qTags"), user));
+
+		user = user(AdminRole.BASIC_USER);
+		doReturn(Boolean.FALSE).when(user).canAccessDocument(any());
+		assertEquals(NONE, offered(get(EXTERNAL, "a", "e", "m", "admin", "d", "Snapshots"), user));
 	}
 
 	@Test

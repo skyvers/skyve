@@ -29,8 +29,8 @@ import jakarta.annotation.Nullable;
  * document (access to a record's, read of a list's driving document). Never the record itself: a link to a record that
  * is gone, or that the user's scope leaves out, is answered as the document's. Nothing is read from the database.
  *
- * <p>A record opens by the module that owns its document, whichever module the link names: the access that menus and
- * views give to a record's page is of that module. A list opens by the module the link names.
+ * <p>A record opens by the module that owns its document, unless the user can open it in a better place by the module
+ * the link names. A list opens by the module the link names.
  *
  * <p>Each distinct target (a document, or a list) is checked once by an instance, so that a page of links to one
  * document costs one check; in dev mode a refusal determines the user's accesses again.
@@ -81,7 +81,7 @@ public final class CockpitLinks {
 	 * Holds what a valid link comes to.
 	 *
 	 * @param access	Where the user can open it.
-	 * @param module	The module it opens by: for a record, the one that owns the document.
+	 * @param module	The module it opens by.
 	 * @param defaultQuery	For a document's list, the name of the document's default query as the link's module
 	 * 						resolves it; {@code null} for any other link.
 	 * @param href	The router's URL, relative to the context root, with each name URL-encoded.
@@ -177,9 +177,7 @@ public final class CockpitLinks {
 				if (! records) {
 					return documentList(customer, module, documentName);
 				}
-				String owner = document.getOwningModuleName();
-				Access access = access(UserAccess.singular(owner, documentName), user.canAccessDocument(document));
-				return new Checked(access, owner, null, "?a=e&m=" + encode(owner) + "&d=" + encode(documentName) + "&i=");
+				return record(moduleName, document);
 			}
 			if ((queryName != null) && (documentName == null) && (! records)) {
 				MetaDataQueryDefinition query = module.getMetaDataQuery(queryName);
@@ -192,6 +190,30 @@ public final class CockpitLinks {
 		catch (@SuppressWarnings("unused") MetaDataException | DomainException e) {
 			return null;
 		}
+	}
+
+	/**
+	 * Checks a document's records. The access that menus and views work out is of the module that owns the document, and a
+	 * role or a view can declare one of a module that only references it. So a record opens by the owning module, unless
+	 * the user can open it by the link's module in a better place.
+	 *
+	 * @param moduleName	The link's module, which has the document.
+	 * @param document	The document.
+	 * @return	What the link comes to.
+	 */
+	private @Nonnull Checked record(@Nonnull String moduleName, @Nonnull Document document) {
+		String documentName = document.getName();
+		boolean permitted = user.canAccessDocument(document);
+		String opened = document.getOwningModuleName();
+		Access result = access(UserAccess.singular(opened, documentName), permitted);
+		if ((result != Access.HERE) && (! opened.equals(moduleName))) {
+			Access byLink = access(UserAccess.singular(moduleName, documentName), permitted);
+			if (byLink.compareTo(result) < 0) {
+				opened = moduleName;
+				result = byLink;
+			}
+		}
+		return new Checked(result, opened, null, "?a=e&m=" + encode(opened) + "&d=" + encode(documentName) + "&i=");
 	}
 
 	/**
@@ -212,7 +234,9 @@ public final class CockpitLinks {
 		// the query the document ref declares, or else the one the module makes, named for the document
 		String defaultQueryName = defaultQuery.getName();
 		String opened = defaultQueryName;
-		Access result = list(customer, moduleName, defaultQueryName, defaultQuery, module.getMetaDataQuery(defaultQueryName) != null);
+		// a made query is named for the document, and the router opens the module's own query of that name instead
+		MetaDataQueryDefinition declared = module.getMetaDataQuery(defaultQueryName);
+		Access result = list(customer, moduleName, defaultQueryName, (declared == null) ? defaultQuery : declared, declared != null);
 		if ((result != Access.HERE) && (! defaultQueryName.equals(documentName))) {
 			MetaDataQueryDefinition named = module.getMetaDataQuery(documentName);
 			Access byDocument = list(customer, moduleName, documentName, (named == null) ? defaultQuery : named, named != null);
@@ -245,7 +269,8 @@ public final class CockpitLinks {
 	}
 
 	/**
-	 * Says where the user has an access, asking once for each. Asked of any UX/UI first, so that a user with no access is asked for once: in
+	 * Says where the user has an access, asking once for each. Asked of any UX/UI first, so that a user with no access is
+	 * asked for once: in
 	 * dev mode each refusal determines the user's accesses again.
 	 *
 	 * @param access	The access that the target's page checks.

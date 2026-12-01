@@ -538,6 +538,23 @@ class CockpitServletH2Test extends AbstractCockpitServletH2Test {
 	}
 
 	/**
+	 * A record that the user can open nowhere is sent as it is stored, saying nothing of which module owns its document.
+	 */
+	@Test
+	void aRecordTheUserCanOpenNowhereIsSentByTheModuleItWasStoredBy() throws Exception {
+		UtilImpl.ACCESS_CONTROL = true;
+		give(alice, "BasicUser");
+		Notification notification = notification(alice, Kind.reminder, "Configuration", minutesAgo(5), null);
+		notification.setLinkModuleName("kitchensink");
+		notification.setLinkDocumentName("Configuration");
+		notification.setLinkBizId("c1");
+		commit(notification);
+
+		reference("Configuration", () -> assertEquals(Map.of("module", "kitchensink", "document", "Configuration", "bizId", "c1", "access", "nowhere"),
+														items(new Request("GET", "/notifications").as(alice).uxui("desktop").send()).get(0).get("link")));
+	}
+
+	/**
 	 * A saved reminder is answered as the list answers it.
 	 */
 	@Test

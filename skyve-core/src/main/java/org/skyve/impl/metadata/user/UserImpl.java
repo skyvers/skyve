@@ -601,12 +601,13 @@ public class UserImpl implements User {
 	}
 
 	/**
-	 * Put a menu in place for a given module
+	 * Put a menu in place for a given module, so that the accesses are determined again when next needed
 	 * @param moduleName the module
 	 * @param menu the menu for that module
 	 */
 	public void putModuleMenu(@Nonnull Module module, @Nonnull Menu menu) {
 		moduleMenuMap.put(module.getName(), menu);
+		accesses = new ConcurrentHashMap<>(); // any determined from the menus so far are out of date
 	}
 
 	/**

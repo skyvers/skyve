@@ -1109,15 +1109,32 @@ class UserImplTest {
 
 	@Test
 	@SuppressWarnings("static-method")
-	void canAccessInDevModeDeterminesTheAccessesAgainBeforeRefusing() {
+	void canAccessDoesNotKeepAccessesDeterminedWhileTheMenusAreBeingPut() {
 		UserImpl user = userWithListHomes("a");
+		UserAccess access = UserAccess.documentAggregate("b", "Contact");
+
+		withListHomes(module -> { /* nothing to see */ }, () -> {
+			assertFalse(user.canAccess(access, "desktop"));
+			user.putModuleMenu(module("b"), menu());
+			assertTrue(user.canAccess(access, "desktop"));
+		});
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void canAccessInDevModeDeterminesTheAccessesAgainBeforeRefusing() {
+		List<MenuItem> items = new ArrayList<>(); // none to start with
+		Menu menu = mock(Menu.class);
+		when(menu.getItems()).thenReturn(items);
+		UserImpl user = userWithListHomes("a");
+		user.putModuleMenu(module("b"), menu);
 		UserAccess access = UserAccess.documentAggregate("b", "Contact");
 		boolean devMode = UtilImpl.DEV_MODE;
 		UtilImpl.DEV_MODE = true;
 		try {
 			withListHomes(module -> { /* nothing to see */ }, () -> {
 				assertFalse(user.canAccess(access, "desktop"));
-				user.putModuleMenu(module("b"), menu());
+				items.add(mock(MenuItem.class)); // a change of metadata
 				assertTrue(user.canAccess(access, "desktop"));
 			});
 		}

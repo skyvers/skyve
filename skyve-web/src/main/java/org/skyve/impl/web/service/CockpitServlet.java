@@ -950,8 +950,7 @@ public class CockpitServlet extends HttpServlet {
 	 * @param item	The item.
 	 * @param links	Checks the request's links.
 	 * @return	{@code {"module", "document", "query", "bizId", "defaultQuery", "href", "access"}}, defaultQuery
-	 * 			{@code null} but for a document's list, module the one the link opens by (a record's document's owner,
-	 * 			whichever the item names), and access {@code "here"}, {@code "elsewhere"} or
+	 * 			{@code null} but for a document's list, module the one the link opens by, whichever the item names, and access {@code "here"}, {@code "elsewhere"} or
 	 * 			{@code "nowhere"}; or {@code null} when the link is not valid.
 	 */
 	private static @Nullable Map<String, Object> inboxLink(@Nonnull String provider, @Nonnull InboxItem item, @Nonnull CockpitLinks links) {
@@ -993,7 +992,7 @@ public class CockpitServlet extends HttpServlet {
 	 * Adds to an answer where the user can open the records it links to (see {@link CockpitLinks#records(String, String)}):
 	 * to each record that it links to or is about, a map under {@code link} or {@code about} that has a module, its
 	 * {@code access}, {@code "here"}, {@code "elsewhere"} or {@code "nowhere"}, and for its {@code module} the one that it
-	 * opens by, which is the one that owns the document, whichever was stored (an inbox item's link has both already); and
+	 * opens by, whichever was stored (an inbox item's link has both already; nowhere leaves the stored one); and
 	 * to each message its {@code links}, {@code {"module", "document", "access"}}, the same, for each document that a
 	 * record link in its text names, by {@code "<module>.<document>"} as the text names it, at most
 	 * {@value #MAX_TEXT_LINKS} of them. The request's UX/UI is asked for only when there is such a record.
@@ -1011,10 +1010,11 @@ public class CockpitServlet extends HttpServlet {
 		CockpitLinks links = links(request, user);
 		for (Map<String, Object> linked : records) {
 			Checked checked = links.records((String) linked.get(MODULE), (String) linked.get(DOCUMENT));
-			if (checked != null) {
+			Access access = (checked == null) ? Access.NOWHERE : checked.access();
+			if ((checked != null) && (access != Access.NOWHERE)) { // nothing of a record's that the user can open nowhere
 				linked.put(MODULE, checked.module());
 			}
-			linked.put(ACCESS, ((checked == null) ? Access.NOWHERE : checked.access()).toCode());
+			linked.put(ACCESS, access.toCode());
 		}
 	}
 
