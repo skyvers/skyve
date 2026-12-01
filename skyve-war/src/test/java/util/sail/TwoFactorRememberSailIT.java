@@ -133,10 +133,11 @@ class TwoFactorRememberSailIT extends AbstractPrimeFacesInterpretedSail {
 		for (int i = 0; i < code.length(); i++) {
 			$("#tfaCode" + (i + 1)).setValue(String.valueOf(code.charAt(i)));
 		}
+		String codePage = selenium.markDocument();
 		$("input[type=\"submit\"]").click();
-		// the page is replaced by home (signed in), or by the code page again (a bad code)
-		selenium.waitFor("the code to be checked", d -> (! $("#tfaCode1").exists() || $(".ui.error.message").exists()) ? Boolean.TRUE : null);
-		selenium.waitFor(d -> "complete".equals(((org.openqa.selenium.JavascriptExecutor) d).executeScript("return document.readyState")) ? Boolean.TRUE : null);
+		// The page is replaced by home (signed in), or by another code page (a bad code), once the server has checked the code.
+		// What a page shows does not tell that: every code page has an .ui.error.message, for its form's own validation.
+		selenium.waitFor("the page after the code to load", d -> Boolean.valueOf(Selenide.anotherDocument(d, codePage, null)));
 	}
 
 	/** Remember me, ticked at the password step, is still ticked on the code page. */

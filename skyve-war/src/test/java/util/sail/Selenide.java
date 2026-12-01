@@ -471,7 +471,7 @@ public abstract class Selenide<
 	 *
 	 * @return the token
 	 */
-	private @Nonnull String markDocument() {
+	@Nonnull String markDocument() {
 		String token = java.util.UUID.randomUUID().toString();
 		((JavascriptExecutor) driver).executeScript("window.__sailDocument = arguments[0];", token);
 		return token;
@@ -486,7 +486,7 @@ public abstract class Selenide<
 	 * @param url	the URL the marked document had, or null to ignore the URL
 	 * @return true when the window shows another document, or the same one at another URL; false between pages
 	 */
-	private static boolean anotherDocument(@Nonnull org.openqa.selenium.WebDriver driver, @Nonnull String token, @Nullable String url) {
+	static boolean anotherDocument(@Nonnull org.openqa.selenium.WebDriver driver, @Nonnull String token, @Nullable String url) {
 		try {
 			return Boolean.TRUE.equals(((JavascriptExecutor) driver).executeScript(
 					"return (document.readyState === 'complete') && " +
