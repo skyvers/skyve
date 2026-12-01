@@ -16,6 +16,9 @@ import jakarta.annotation.Nullable;
  * of those shapes: any other mix of values is invalid. A link that does not check out is not sent: the item is shown
  * without a link, and a warning names the provider and the item.
  *
+ * <p>A record opens by the module that owns its document, whichever module the link names, as a menu item of the
+ * document does.
+ *
  * <p>A document's list opens as a menu item of the document does: by the default query that the module declares for the
  * document ({@code ?a=l&m=<module>&q=<query>}). When it declares none, or the user can open the document's list but not
  * that query's in the UX/UI in use, it opens as the router opens {@code ?a=l&m=<module>&q=<document>}: the module's

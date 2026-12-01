@@ -86,8 +86,9 @@
  *   name encoded: ?a=e&m=&d=&i= for a record, ?a=l&m=&q= for a list, a document's by its default query.
  * - access, on an inbox item's link and on every other record an answer links to or is about (a notification's link, a
  *   reminder's, a thread's and a message's about), is where the user can open it: "here", "elsewhere" (only in another
- *   UX/UI) or "nowhere". A message's links are the same for the documents that the record links in its text name, by
- *   "<module>.<document>", at most 20. Here the tags open elsewhere and the payrolls nowhere (see ACCESS).
+ *   UX/UI) or "nowhere". A message's links are {module, document, access} for the documents that the record links in its
+ *   text name, by "<module>.<document>", at most 20. A record's module is the one that owns its document. Here the tags
+ *   open elsewhere and the payrolls nowhere (see ACCESS).
  * - There is no inbox POST: one is 404 "There is no such cockpit call.", after the CSRF check.
  */
 const MINUTE = 60000;
@@ -719,7 +720,7 @@ function textLinks(messageText) {
 	const result = {};
 	for (const [, module, document] of messageText.matchAll(/\(\?a=e&m=(\w+)&d=(\w+)&i=[\w-]{1,36}\)/g)) {
 		if (Object.keys(result).length < 20) {
-			result[`${module}.${document}`] = accessOf(module, document);
+			result[`${module}.${document}`] = { module, document, access: accessOf(module, document) };
 		}
 	}
 	return result;

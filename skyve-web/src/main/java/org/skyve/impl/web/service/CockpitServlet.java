@@ -950,7 +950,8 @@ public class CockpitServlet extends HttpServlet {
 	 * @param item	The item.
 	 * @param links	Checks the request's links.
 	 * @return	{@code {"module", "document", "query", "bizId", "defaultQuery", "href", "access"}}, defaultQuery
-	 * 			{@code null} but for a document's list, and access {@code "here"}, {@code "elsewhere"} or
+	 * 			{@code null} but for a document's list, module the one the link opens by (a record's document's owner,
+	 * 			whichever the item names), and access {@code "here"}, {@code "elsewhere"} or
 	 * 			{@code "nowhere"}; or {@code null} when the link is not valid.
 	 */
 	private static @Nullable Map<String, Object> inboxLink(@Nonnull String provider, @Nonnull InboxItem item, @Nonnull CockpitLinks links) {
@@ -967,7 +968,7 @@ public class CockpitServlet extends HttpServlet {
 							provider, item.id());
 		}
 		Map<String, Object> result = new LinkedHashMap<>(16);
-		result.put(MODULE, link.module());
+		result.put(MODULE, checked.module());
 		result.put(DOCUMENT, link.document());
 		result.put("query", link.query());
 		result.put(BIZ_ID, link.bizId());
@@ -991,10 +992,11 @@ public class CockpitServlet extends HttpServlet {
 	/**
 	 * Adds to an answer where the user can open the records it links to (see {@link CockpitLinks#records(String, String)}):
 	 * to each record that it links to or is about, a map under {@code link} or {@code about} that has a module, its
-	 * {@code access}, {@code "here"}, {@code "elsewhere"} or {@code "nowhere"} (an inbox item's link has its own
-	 * already); and to each message its {@code links}, the same for each document that a record link in its text names,
-	 * by {@code "<module>.<document>"}, at most {@value #MAX_TEXT_LINKS} of them. The request's UX/UI is asked for only
-	 * when there is such a record.
+	 * {@code access}, {@code "here"}, {@code "elsewhere"} or {@code "nowhere"}, and for its {@code module} the one that it
+	 * opens by, which is the one that owns the document, whichever was stored (an inbox item's link has both already); and
+	 * to each message its {@code links}, {@code {"module", "document", "access"}}, the same, for each document that a
+	 * record link in its text names, by {@code "<module>.<document>"} as the text names it, at most
+	 * {@value #MAX_TEXT_LINKS} of them. The request's UX/UI is asked for only when there is such a record.
 	 *
 	 * @param body	The answer's body, whose record and message maps are changed.
 	 * @param request	The request.
@@ -1002,39 +1004,31 @@ public class CockpitServlet extends HttpServlet {
 	 */
 	private static void putAccess(@Nonnull Object body, @Nonnull HttpServletRequest request, @Nonnull User user) {
 		List<Map<String, Object>> records = new ArrayList<>();
-		List<Map<String, Object>> textLinks = new ArrayList<>();
-		collectRecords(body, records, textLinks);
-		if (records.isEmpty() && textLinks.isEmpty()) {
+		collectRecords(body, records);
+		if (records.isEmpty()) {
 			return;
 		}
 		CockpitLinks links = links(request, user);
 		for (Map<String, Object> linked : records) {
-			linked.put(ACCESS, links.records((String) linked.get(MODULE), (String) linked.get(DOCUMENT)).toCode());
-		}
-		for (Map<String, Object> textLink : textLinks) {
-			for (Map.Entry<String, Object> entry : textLink.entrySet()) {
-				String name = entry.getKey();
-				int dot = name.indexOf('.');
-				entry.setValue(links.records(name.substring(0, dot), name.substring(dot + 1)).toCode());
+			Checked checked = links.records((String) linked.get(MODULE), (String) linked.get(DOCUMENT));
+			if (checked != null) {
+				linked.put(MODULE, checked.module());
 			}
+			linked.put(ACCESS, ((checked == null) ? Access.NOWHERE : checked.access()).toCode());
 		}
 	}
 
 	/**
-	 * Collects the records that an answer links to (see {@link #putAccess}), adding to each message its {@code links},
-	 * with no values yet.
+	 * Collects the records that an answer links to (see {@link #putAccess}), adding to each message its {@code links}.
 	 *
 	 * @param value	The answer's body, or a value in it.
 	 * @param records	The list to add the records' maps to.
-	 * @param textLinks	The list to add the messages' {@code links} to, those that are not empty.
 	 */
 	@SuppressWarnings("unchecked") // the answers' maps are Map<String, Object>
-	private static void collectRecords(@Nullable Object value,
-										@Nonnull List<Map<String, Object>> records,
-										@Nonnull List<Map<String, Object>> textLinks) {
+	private static void collectRecords(@Nullable Object value, @Nonnull List<Map<String, Object>> records) {
 		if (value instanceof List<?> list) {
 			for (Object element : list) {
-				collectRecords(element, records, textLinks);
+				collectRecords(element, records);
 			}
 		}
 		else if (value instanceof Map<?, ?> map) {
@@ -1044,15 +1038,13 @@ public class CockpitServlet extends HttpServlet {
 					records.add((Map<String, Object>) entryValue);
 				}
 				else {
-					collectRecords(entryValue, records, textLinks);
+					collectRecords(entryValue, records);
 				}
 			}
 			if (map.containsKey(MENTIONS)) { // a message
-				Map<String, Object> links = textLinks((String) map.get(TEXT));
+				Map<String, Map<String, Object>> links = textLinks((String) map.get(TEXT));
 				((Map<String, Object>) map).put("links", links);
-				if (! links.isEmpty()) {
-					textLinks.add(links);
-				}
+				records.addAll(links.values());
 			}
 		}
 	}
@@ -1073,15 +1065,19 @@ public class CockpitServlet extends HttpServlet {
 	 * Finds the documents that the record links in a message's text name, as the panel reads them (markdown.js).
 	 *
 	 * @param text	The text, or {@code null} for a deleted message.
-	 * @return	A new map, in the text's order, of each {@code "<module>.<document>"} to {@code null}; at most
-	 * 			{@value #MAX_TEXT_LINKS}, as the text is any member's and each distinct name costs a check.
+	 * @return	A new map, in the text's order, of each {@code "<module>.<document>"} to a new
+	 * 			{@code {"module", "document"}}; at most {@value #MAX_TEXT_LINKS}, as the text is any member's and each
+	 * 			distinct name costs a check.
 	 */
-	private static @Nonnull Map<String, Object> textLinks(@Nullable String text) {
-		Map<String, Object> result = new LinkedHashMap<>();
+	private static @Nonnull Map<String, Map<String, Object>> textLinks(@Nullable String text) {
+		Map<String, Map<String, Object>> result = new LinkedHashMap<>();
 		if (text != null) {
 			Matcher matcher = RECORD_LINK.matcher(text);
 			while ((result.size() < MAX_TEXT_LINKS) && matcher.find()) {
-				result.put(matcher.group(1) + '.' + matcher.group(2), null);
+				Map<String, Object> linked = new LinkedHashMap<>(4);
+				linked.put(MODULE, matcher.group(1));
+				linked.put(DOCUMENT, matcher.group(2));
+				result.put(matcher.group(1) + '.' + matcher.group(2), linked);
 			}
 		}
 		return result;

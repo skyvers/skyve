@@ -45,6 +45,7 @@ class CockpitLinksTest {
 	private final User user = mock(User.class);
 	private final Customer customer = mock(Customer.class);
 	private final Module module = mock(Module.class);
+	private final Module flows = mock(Module.class);
 	private final Document timesheet = mock(Document.class);
 	private final CockpitLinks links = new CockpitLinks(user, UXUI);
 
@@ -58,6 +59,11 @@ class CockpitLinksTest {
 		when(customer.getModule(anyString())).thenThrow(new NoResultsException());
 		doReturn(module).when(customer).getModule("time");
 		when(module.getName()).thenReturn("time");
+		when(timesheet.getOwningModuleName()).thenReturn("time");
+		// a module that only references Timesheet
+		doReturn(flows).when(customer).getModule("flows");
+		when(flows.getName()).thenReturn("flows");
+		when(flows.getDocument(customer, "Timesheet")).thenReturn(timesheet);
 		when(module.getDocument(any(), anyString())).thenThrow(new MetaDataException("no such document"));
 		doReturn(timesheet).when(module).getDocument(customer, "Timesheet");
 		MetaDataQueryDefinition query = query("qTimesheets");
@@ -84,14 +90,44 @@ class CockpitLinksTest {
 		assertEquals(Access.NOWHERE, access(InboxLink.edit("time", "Timesheet", "t1")));
 	}
 
+	/**
+	 * Only the owning module's record page is in the accesses that menus and views give.
+	 */
+	@Test
+	void aRecordThatItsModuleOnlyReferencesOpensByTheModuleThatOwnsItsDocument() {
+		InboxLink link = InboxLink.edit("flows", "Timesheet", "t1");
+		String href = "?a=e&m=time&d=Timesheet&i=t1";
+		// what the page of the referencing module would ask is not what opens
+		give(UserAccess.singular("flows", "Timesheet"), UXUI);
+		assertEquals(new Checked(Access.NOWHERE, "time", null, href), check(link));
+		give(RECORD);
+		assertEquals(new Checked(Access.ELSEWHERE, "time", null, href), check(link));
+		assertEquals(new Checked(Access.ELSEWHERE, "time", null, "?a=e&m=time&d=Timesheet&i="), new CockpitLinks(user, UXUI).records("flows", "Timesheet"));
+		give(RECORD, UXUI);
+		assertEquals(new Checked(Access.HERE, "time", null, href), check(link));
+		assertEquals(check(InboxLink.edit("time", "Timesheet", "t1")), check(link), "as the owning module's link");
+	}
+
+	/**
+	 * A list is the list of the module that the link names, whose default query it is.
+	 */
+	@Test
+	void aListThatItsModuleOnlyReferencesTheDocumentOfOpensByTheModuleItNames() {
+		MetaDataQueryDefinition made = query("Timesheet");
+		when(flows.getDocumentDefaultQuery(customer, "Timesheet")).thenReturn(made);
+		give(UserAccess.documentAggregate("flows", "Timesheet"), UXUI);
+
+		assertEquals(new Checked(Access.HERE, "flows", "Timesheet", "?a=l&m=flows&q=Timesheet"), check(InboxLink.list("flows", "Timesheet")));
+	}
+
 	@Test
 	void aQuerysListOpensByTheQuerysAccessAndReadOfItsDrivingDocument() {
 		InboxLink link = InboxLink.query("time", "qTimesheets");
 		assertEquals(Access.NOWHERE, access(link));
 		give(QUERY);
-		assertEquals(new Checked(Access.ELSEWHERE, null, "?a=l&m=time&q=qTimesheets"), check(link));
+		assertEquals(new Checked(Access.ELSEWHERE, "time", null, "?a=l&m=time&q=qTimesheets"), check(link));
 		give(QUERY, UXUI);
-		assertEquals(new Checked(Access.HERE, null, "?a=l&m=time&q=qTimesheets"), check(link));
+		assertEquals(new Checked(Access.HERE, "time", null, "?a=l&m=time&q=qTimesheets"), check(link));
 
 		when(Boolean.valueOf(user.canReadDocument(timesheet))).thenReturn(Boolean.FALSE);
 		assertEquals(Access.NOWHERE, access(link));
@@ -100,7 +136,7 @@ class CockpitLinksTest {
 	@Test
 	void aDocumentsListOpensByItsDefaultQueryWhereAMenuItemOfTheDocumentDoes() {
 		give(QUERY, UXUI);
-		assertEquals(new Checked(Access.HERE, "qTimesheets", "?a=l&m=time&q=qTimesheets"), check(LIST));
+		assertEquals(new Checked(Access.HERE, "time", "qTimesheets", "?a=l&m=time&q=qTimesheets"), check(LIST));
 		verify(user, never()).canAccess(DOCUMENT);
 	}
 
@@ -108,22 +144,22 @@ class CockpitLinksTest {
 	void aDocumentsListOpensByTheQueryThatOpensInTheBestPlace() {
 		// the query elsewhere, the document nowhere
 		give(QUERY);
-		assertEquals(new Checked(Access.ELSEWHERE, "qTimesheets", "?a=l&m=time&q=qTimesheets"), check(LIST));
+		assertEquals(new Checked(Access.ELSEWHERE, "time", "qTimesheets", "?a=l&m=time&q=qTimesheets"), check(LIST));
 		// both elsewhere: the query
 		give(DOCUMENT);
-		assertEquals(new Checked(Access.ELSEWHERE, "qTimesheets", "?a=l&m=time&q=qTimesheets"), check(LIST));
+		assertEquals(new Checked(Access.ELSEWHERE, "time", "qTimesheets", "?a=l&m=time&q=qTimesheets"), check(LIST));
 		// the query elsewhere, the document here
 		give(DOCUMENT, UXUI);
-		assertEquals(new Checked(Access.HERE, "qTimesheets", "?a=l&m=time&q=Timesheet"), check(LIST));
+		assertEquals(new Checked(Access.HERE, "time", "qTimesheets", "?a=l&m=time&q=Timesheet"), check(LIST));
 		// both here: the query
 		give(QUERY, UXUI);
-		assertEquals(new Checked(Access.HERE, "qTimesheets", "?a=l&m=time&q=qTimesheets"), check(LIST));
+		assertEquals(new Checked(Access.HERE, "time", "qTimesheets", "?a=l&m=time&q=qTimesheets"), check(LIST));
 	}
 
 	@Test
 	void aDocumentsListOpensByTheDocumentWhenTheUserHasThatAccessAlone() {
 		give(DOCUMENT);
-		assertEquals(new Checked(Access.ELSEWHERE, "qTimesheets", "?a=l&m=time&q=Timesheet"), check(LIST));
+		assertEquals(new Checked(Access.ELSEWHERE, "time", "qTimesheets", "?a=l&m=time&q=Timesheet"), check(LIST));
 	}
 
 	@Test
@@ -141,7 +177,7 @@ class CockpitLinksTest {
 		when(module.getDocumentDefaultQuery(customer, "Timesheet")).thenReturn(made);
 		give(DOCUMENT, UXUI);
 
-		assertEquals(new Checked(Access.HERE, "Timesheet", "?a=l&m=time&q=Timesheet"), check(LIST));
+		assertEquals(new Checked(Access.HERE, "time", "Timesheet", "?a=l&m=time&q=Timesheet"), check(LIST));
 		verify(user, never()).canAccess(UserAccess.queryAggregate("time", "Timesheet"));
 	}
 
@@ -161,16 +197,16 @@ class CockpitLinksTest {
 		assertEquals(Access.NOWHERE, access(LIST), "the query's driving document cannot be read");
 
 		when(Boolean.valueOf(user.canReadDocument(other))).thenReturn(Boolean.TRUE);
-		assertEquals(new Checked(Access.HERE, "qTimesheets", "?a=l&m=time&q=Timesheet"), check(LIST));
+		assertEquals(new Checked(Access.HERE, "time", "qTimesheets", "?a=l&m=time&q=Timesheet"), check(LIST));
 	}
 
 	@Test
 	void eachTargetIsCheckedOnce() {
 		give(RECORD, UXUI);
 		for (int i = 0; i < 100; i++) {
-			assertEquals(new Checked(Access.HERE, null, "?a=e&m=time&d=Timesheet&i=t" + i),
+			assertEquals(new Checked(Access.HERE, "time", null, "?a=e&m=time&d=Timesheet&i=t" + i),
 							links.check(InboxLink.edit("time", "Timesheet", "t" + i)));
-			assertEquals(Access.HERE, links.records("time", "Timesheet"));
+			assertEquals(Access.HERE, Objects.requireNonNull(links.records("time", "Timesheet")).access());
 			assertEquals(Access.NOWHERE, Objects.requireNonNull(links.check(InboxLink.query("time", "qTimesheets"))).access());
 			assertNull(links.check(InboxLink.edit("nosuch", "Timesheet", "t" + i)));
 		}
@@ -183,21 +219,33 @@ class CockpitLinksTest {
 	}
 
 	@Test
+	void linksThatNameTheOwningAndAReferencingModuleAreOneTarget() {
+		give(RECORD, UXUI);
+		for (int i = 0; i < 10; i++) {
+			assertEquals(links.check(InboxLink.edit("time", "Timesheet", "t" + i)), links.check(InboxLink.edit("flows", "Timesheet", "t" + i)));
+		}
+
+		verify(user, times(1)).canAccess(RECORD);
+		verify(user, times(1)).canAccess(RECORD, UXUI);
+		verify(user, never()).canAccess(UserAccess.singular("flows", "Timesheet"));
+	}
+
+	@Test
 	void withNoUxUiATargetOpensHereWhereverItOpens() {
 		CockpitLinks anywhere = new CockpitLinks(user, null);
 		give(RECORD);
 
-		assertEquals(Access.HERE, anywhere.records("time", "Timesheet"));
+		assertEquals(Access.HERE, Objects.requireNonNull(anywhere.records("time", "Timesheet")).access());
 		assertEquals(Access.NOWHERE, Objects.requireNonNull(anywhere.check(LIST)).access());
 		verify(user, never()).canAccess(any(), anyString());
 	}
 
 	@Test
-	void aRecordOfNoDocumentOfTheCustomersOpensNowhere() {
-		assertEquals(Access.NOWHERE, links.records(null, null));
-		assertEquals(Access.NOWHERE, links.records("time", null));
-		assertEquals(Access.NOWHERE, links.records("nosuch", "Timesheet"));
-		assertEquals(Access.NOWHERE, links.records("time", "NoSuch"));
+	void thereAreNoRecordsOfADocumentTheCustomerHasNot() {
+		assertNull(links.records(null, null));
+		assertNull(links.records("time", null));
+		assertNull(links.records("nosuch", "Timesheet"));
+		assertNull(links.records("time", "NoSuch"));
 		verify(user, never()).canAccess(any());
 	}
 
@@ -230,8 +278,11 @@ class CockpitLinksTest {
 		DefaultCockpit cockpit = new DefaultCockpit();
 		InboxLink link = InboxLink.edit("time", "Timesheet", "any");
 
+		InboxLink referenced = InboxLink.edit("flows", "Timesheet", "any");
 		assertFalse(cockpit.canOpen(user, link), "in none");
+		assertFalse(cockpit.canOpen(user, referenced), "in none, by a module that references it");
 		give(RECORD);
+		assertTrue(cockpit.canOpen(user, referenced), "in some, by a module that references it");
 		assertTrue(cockpit.canOpen(user, link), "in some");
 		assertFalse(cockpit.canOpen(user, InboxLink.edit("nosuch", "Timesheet", "any")), "not valid");
 		verify(user, never()).canAccess(any(), anyString());

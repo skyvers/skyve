@@ -550,10 +550,14 @@ class CockpitMessagesServletH2Test extends AbstractCockpitServletH2Test {
 
 		Map<String, Object> posted = json(new Request("POST", "/messages").as(alice).uxui("external").json(message(threadId, text)).send());
 
-		assertEquals(Map.of("admin.Tag", "elsewhere", "admin.Configuration", "nowhere", "nosuch.Tag", "nowhere"),
+		assertEquals(Map.of("admin.Tag", textLink("admin", "Tag", "elsewhere"),
+									"admin.Configuration", textLink("admin", "Configuration", "nowhere"),
+									"nosuch.Tag", textLink("nosuch", "Tag", "nowhere")),
 						((Map<?, ?>) posted.get("message")).get("links"));
 		String path = "/threads/" + threadId + "/messages";
-		assertEquals(Map.of("admin.Tag", "here", "admin.Configuration", "nowhere", "nosuch.Tag", "nowhere"),
+		assertEquals(Map.of("admin.Tag", textLink("admin", "Tag", "here"),
+									"admin.Configuration", textLink("admin", "Configuration", "nowhere"),
+									"nosuch.Tag", textLink("nosuch", "Tag", "nowhere")),
 						items(new Request("GET", path).as(alice).uxui("desktop").send()).get(0).get("links"));
 
 		StringBuilder many = new StringBuilder();
@@ -567,6 +571,29 @@ class CockpitMessagesServletH2Test extends AbstractCockpitServletH2Test {
 
 		post(alice, "/messages", message(threadId, "no link"));
 		assertEquals(Map.of(), items(new Request("GET", path).as(alice).send()).get(0).get("links"));
+	}
+
+	/**
+	 * A record link in a message's text that names a module which only references the document is sent with the module
+	 * that owns it, by the name that the text gives.
+	 */
+	@Test
+	void aTextLinkByAReferencingModuleOpensByTheModuleThatOwnsItsDocument() throws Exception {
+		UtilImpl.ACCESS_CONTROL = true;
+		give(alice, "BasicUser");
+		String threadId = threadId(post(alice, "/threads", "{\"kind\":\"channel\",\"title\":\"Team\",\"members\":[]}"));
+		post(alice, "/messages", message(threadId, "[tag](?a=e&m=kitchensink&d=Tag&i=t1)"));
+
+		reference("Tag", () -> {
+			for (String[] expected : new String[][] {{"external", "elsewhere"}, {"desktop", "here"}}) {
+				assertEquals(Map.of("kitchensink.Tag", textLink("admin", "Tag", expected[1])),
+								items(new Request("GET", "/threads/" + threadId + "/messages").as(alice).uxui(expected[0]).send()).get(0).get("links"));
+			}
+		});
+	}
+
+	private static Map<String, String> textLink(String module, String document, String access) {
+		return Map.of("module", module, "document", document, "access", access);
 	}
 
 	private static Object accessOf(Map<?, ?> threadOrMessage) {

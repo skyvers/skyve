@@ -1,6 +1,7 @@
 package util;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
@@ -47,6 +48,7 @@ import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.impl.web.AbstractWebContext;
 import org.skyve.impl.web.service.CockpitServlet;
+import org.skyve.metadata.module.Module.DocumentRef;
 import org.skyve.metadata.user.User;
 import org.skyve.persistence.DocumentQuery;
 import org.skyve.persistence.DocumentQuery.AggregateFunction;
@@ -298,6 +300,32 @@ public abstract class AbstractCockpitServletH2Test extends AbstractH2TestTruncat
 	protected void give(UserImpl user, String adminRoleName) {
 		user.addRole((RoleImpl) Objects.requireNonNull(superUser.getCustomer().getModule(AppConstants.ADMIN_MODULE_NAME).getRole(adminRoleName)));
 		Objects.requireNonNull(ProvidedRepositoryFactory.get()).resetMenus(user);
+	}
+
+	/** Something a test does, which may throw. */
+	@FunctionalInterface
+	protected interface Doing {
+		/** Does it. */
+		void run() throws Exception;
+	}
+
+	/**
+	 * Does something while the kitchen sink references a document of admin's, as whosin references admin's Contact: no
+	 * harness module references another's document.
+	 */
+	protected void reference(String adminDocument, Doing doing) throws Exception {
+		Map<String, DocumentRef> refs = superUser.getCustomer().getModule("kitchensink").getDocumentRefs();
+		assertNull(refs.get(adminDocument), "the kitchen sink has none of its own");
+		DocumentRef ref = new DocumentRef();
+		ref.setOwningModuleName(AppConstants.ADMIN_MODULE_NAME);
+		ref.setReferencedModuleName(AppConstants.ADMIN_MODULE_NAME);
+		refs.put(adminDocument, ref);
+		try {
+			doing.run();
+		}
+		finally {
+			refs.remove(adminDocument);
+		}
 	}
 
 	/**

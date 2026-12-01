@@ -5,12 +5,12 @@ import { openRecord, browserClick } from './activity.js';
 import { accessNote, isNowhere } from './access.js';
 
 /**
- * A record link's nodes: its router URL, opened as the Activity tab opens a record (the cancellable
- * skyve-cockpit-open-record event), or, for a document whose records the user can open nowhere, its text; and after it,
- * in brackets, what accessNote says of it.
+ * A record link's nodes: its router URL, by the module that the server says it opens by (link, when the server says),
+ * opened as the Activity tab opens a record (the cancellable skyve-cockpit-open-record event), or, for a document whose
+ * records the user can open nowhere, its text; and after it, in brackets, what accessNote says of it.
  */
-function renderRecord(record, access, children) {
-	const link = { access };
+function renderRecord(typed, link, children) {
+	const record = { ...typed, module: link?.module ?? typed.module };
 	const note = accessNote(link);
 	const shown = isNowhere(link) ? h('span', children) : h('a', {
 		class: 'skyve-cockpit-record',
@@ -63,6 +63,6 @@ export default function MessageText(props) {
 MessageText.props = {
 	/** The text as typed. */
 	text: { type: String, required: true },
-	/** Where the user can open the records its links name: the server's access, by "<module>.<document>". */
+	/** The records its links name, by the "<module>.<document>" typed: the server's {module, document, access}. */
 	links: { type: Object, default: () => ({}) }
 };

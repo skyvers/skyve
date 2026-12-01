@@ -23,6 +23,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.InOrder;
 import org.skyve.CORE;
+import org.skyve.EXT;
 import org.skyve.cockpit.InboxItem;
 import org.skyve.cockpit.InboxLink;
 import org.skyve.cockpit.InboxPage;
@@ -34,7 +35,6 @@ import org.skyve.impl.metadata.user.UserImpl;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.metadata.customer.Customer;
 import org.skyve.metadata.module.Module;
-import org.skyve.metadata.module.Module.DocumentRef;
 import org.skyve.metadata.user.UserAccess;
 
 import util.AbstractCockpitServletH2Test;
@@ -279,33 +279,23 @@ class CockpitInboxServletH2Test extends AbstractCockpitServletH2Test {
 	}
 
 	/**
-	 * A record and a list of a document that the module only references get their router URLs, and the module resolves
-	 * the list's default query itself: the kitchen sink's reference to admin's Contact names no query, so the list is
-	 * the one the kitchen sink makes, named Contact, and not admin's qContacts.
+	 * A list of a document that the module only references gets the module's own URL, and the module resolves its default
+	 * query itself: the kitchen sink's reference to admin's Contact names no query, so the list is the one the kitchen
+	 * sink makes, named Contact, and not admin's qContacts. A record of it opens by the module that owns the document.
 	 */
 	@Test
-	void aRecordAndAListOfADocumentTheModuleOnlyReferencesGetTheModulesOwnUrlAndDefaultQuery() throws Exception {
+	void aListOfADocumentTheModuleOnlyReferencesIsTheModulesOwnAndARecordIsTheOwners() throws Exception {
 		UtilImpl.ACCESS_CONTROL = false;
-		// no harness module references another's document, so the kitchen sink is given admin's Contact, as whosin has it
-		Map<String, DocumentRef> refs = customer.getModule("kitchensink").getDocumentRefs();
-		assertNull(refs.get("Contact"), "the kitchen sink has no Contact of its own");
-		DocumentRef ref = new DocumentRef();
-		ref.setOwningModuleName("admin");
-		ref.setReferencedModuleName("admin");
-		refs.put("Contact", ref);
-		try {
+		reference("Contact", () -> {
 			String bizId = UUID.randomUUID().toString();
 			register(provider("Referenced", u -> 1, (u, page) -> List.of(item("record", InboxLink.edit("kitchensink", "Contact", bizId)),
 																			item("list", InboxLink.list("kitchensink", "Contact")))));
 
 			List<Map<String, Object>> items = items(new Request("GET", "/inbox/items?provider=Referenced").as(alice).send());
 
-			assertEquals(link("kitchensink", "Contact", null, bizId, null, "?a=e&m=kitchensink&d=Contact&i=" + bizId, "here"), items.get(0).get("link"));
+			assertEquals(link("admin", "Contact", null, bizId, null, "?a=e&m=admin&d=Contact&i=" + bizId, "here"), items.get(0).get("link"));
 			assertEquals(link("kitchensink", "Contact", null, null, "Contact", "?a=l&m=kitchensink&q=Contact", "here"), items.get(1).get("link"));
-		}
-		finally {
-			refs.remove("Contact");
-		}
+		});
 	}
 
 	@Test
@@ -366,6 +356,32 @@ class CockpitInboxServletH2Test extends AbstractCockpitServletH2Test {
 		UtilImpl.ACCESS_CONTROL = false;
 		assertEquals(List.of(tagRecord + " here", tagList + " here", tagList + " here", reports + " here", configuration + " here"),
 						hrefsAndAccess(new Request("GET", "/inbox/items?provider=Links").as(alice).uxui("external").send()));
+	}
+
+	/**
+	 * The accesses that menus give to a record's page are of the module that owns the document, so a record link whose
+	 * module only references it opens by the owner: here, elsewhere or nowhere as the owner's own link, and the same for
+	 * canOpen.
+	 */
+	@Test
+	void aRecordThatTheLinksModuleOnlyReferencesOpensByTheModuleThatOwnsItsDocument() throws Exception {
+		UtilImpl.ACCESS_CONTROL = true;
+		give(alice, "BasicUser");
+		reference("Tag", () -> reference("Configuration", () -> {
+			InboxLink tag = InboxLink.edit("kitchensink", "Tag", "t1");
+			InboxLink configuration = InboxLink.edit("kitchensink", "Configuration", "c1");
+			register(provider("Referenced", u -> 3, (u, page) -> List.of(item("tag", tag),
+																			item("the owner's tag", InboxLink.edit("admin", "Tag", "t1")),
+																			item("configuration", configuration))));
+			Map<String, Object> elsewhere = link("admin", "Tag", null, "t1", null, "?a=e&m=admin&d=Tag&i=t1", "elsewhere");
+			Map<String, Object> here = link("admin", "Tag", null, "t1", null, "?a=e&m=admin&d=Tag&i=t1", "here");
+			Map<String, Object> nowhere = link("admin", "Configuration", null, "c1", null, "?a=e&m=admin&d=Configuration&i=c1", "nowhere");
+
+			assertEquals(List.of(elsewhere, elsewhere, nowhere), links(new Request("GET", "/inbox/items?provider=Referenced").as(alice).uxui("external").send()));
+			assertEquals(List.of(here, here, nowhere), links(new Request("GET", "/inbox/items?provider=Referenced").as(alice).uxui("desktop").send()));
+			assertTrue(EXT.getCockpit().canOpen(alice, tag));
+			assertFalse(EXT.getCockpit().canOpen(alice, configuration));
+		}));
 	}
 
 	/**
@@ -561,6 +577,17 @@ class CockpitInboxServletH2Test extends AbstractCockpitServletH2Test {
 	 */
 	private static InboxItem item(String text, InboxLink link) {
 		return new InboxItem(text, text, null, null, link);
+	}
+
+	/**
+	 * Reads each item's link from a 200 answer.
+	 */
+	private static List<Object> links(Answer answer) throws Exception {
+		List<Object> result = new ArrayList<>();
+		for (Map<String, Object> item : items(answer)) {
+			result.add(item.get("link"));
+		}
+		return result;
 	}
 
 	/**

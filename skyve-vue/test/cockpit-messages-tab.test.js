@@ -377,6 +377,33 @@ describe('a link in a message', () => {
         expect([...article('Links:').querySelectorAll('a')].map((a) => a.textContent)).toContain('the timesheet');
     });
 
+    it('in its text goes by the module that the server says it opens by', async () => {
+        const message = standIn.server.messages.find((m) => m.text?.startsWith('Records:'));
+        message.text = '[a contact](?a=e&m=sales&d=Contact&i=c1) and [another](?a=e&m=other&d=Contact&i=c2)';
+        const standInFetch = window.fetch;
+        window.fetch = async (url, init) => {
+            const answer = await standInFetch(url, init);
+            if (!url.includes('/messages?')) {
+                return answer;
+            }
+            const json = await answer.json();
+            json.items.find((m) => m.id === message.id).links = { 'sales.Contact': { module: 'admin', document: 'Contact', access: 'here' } };
+            return new Response(JSON.stringify(json), { status: 200, headers: answer.headers });
+        };
+        $('.skyve-cockpit-thread-header button').click();
+        await vi.waitFor(() => expect($('.skyve-cockpit-thread')).toBeNull());
+        await open('Release planning');
+        await vi.waitFor(() => expect(article('a contact')).toBeDefined());
+        // the second is not in the server's links, so it goes as typed
+        expect([...article('a contact').querySelectorAll('a')].map((a) => a.getAttribute('href')))
+            .toEqual(['/?a=e&m=admin&d=Contact&i=c1', '/?a=e&m=other&d=Contact&i=c2']);
+        const take = vi.fn((event) => event.preventDefault());
+        window.addEventListener('skyve-cockpit-open-record', take);
+        article('a contact').querySelector('a').click();
+        window.removeEventListener('skyve-cockpit-open-record', take);
+        expect(take.mock.calls[0][0].detail).toEqual({ module: 'admin', document: 'Contact', bizId: 'c1' });
+    });
+
     it('to its record shows the same way, after the text', () => {
         const elsewhere = article('Shall we ship');
         expect([...elsewhere.querySelectorAll('a')].map((a) => [a.textContent, a.getAttribute('href')])).toEqual([['Release 12', '/?a=e&m=admin&d=Tag&i=t1']]);

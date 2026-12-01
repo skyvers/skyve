@@ -506,6 +506,38 @@ class CockpitServletH2Test extends AbstractCockpitServletH2Test {
 	}
 
 	/**
+	 * A record stored by a module that only references its document is sent by the module that owns the document, which
+	 * is the one that opens it and that its access is of; what is stored stays.
+	 */
+	@Test
+	void aRecordStoredByAReferencingModuleIsSentByTheModuleThatOwnsItsDocument() throws Exception {
+		UtilImpl.ACCESS_CONTROL = true;
+		give(alice, "BasicUser");
+		Notification notification = notification(alice, Kind.reminder, "Tag", minutesAgo(5), null);
+		notification.setLinkModuleName("kitchensink");
+		notification.setLinkDocumentName("Tag");
+		notification.setLinkBizId("t1");
+		String notificationId = commit(notification).getBizId();
+		Reminder reminder = reminder(alice, "Tag", minutesAgo(-60));
+		reminder.setAboutModuleName("kitchensink");
+		reminder.setAboutDocumentName("Tag");
+		reminder.setAboutBizId("t1");
+		reminder.setAboutBizKey("K");
+		commit(reminder);
+
+		reference("Tag", () -> {
+			for (String[] expected : new String[][] {{"external", "elsewhere"}, {"desktop", "here"}}) {
+				assertEquals(Map.of("module", "admin", "document", "Tag", "bizId", "t1", "access", expected[1]),
+								items(new Request("GET", "/notifications").as(alice).uxui(expected[0]).send()).get(0).get("link"));
+				assertEquals(Map.of("module", "admin", "document", "Tag", "bizId", "t1", "bizKey", "K", "access", expected[1]),
+								items(new Request("GET", "/reminders").as(alice).uxui(expected[0]).send()).get(0).get("about"));
+			}
+		});
+		assertEquals("kitchensink", CORE.getPersistence().newSQL("select linkModuleName from ADM_Notification where bizId = :id")
+											.putParameter("id", notificationId, false).scalarResult(String.class));
+	}
+
+	/**
 	 * A saved reminder is answered as the list answers it.
 	 */
 	@Test

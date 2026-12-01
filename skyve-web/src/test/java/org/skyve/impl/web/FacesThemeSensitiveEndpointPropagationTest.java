@@ -107,7 +107,7 @@ class FacesThemeSensitiveEndpointPropagationTest {
 		String links = Files.readString(Path.of("../skyve-ext/src/main/java/org/skyve/impl/cockpit/CockpitLinks.java"));
 
 		assertTrue(source.contains("new CockpitLinks(user, UserAgent.getSelection(request).getUxUi().getName())"), source);
-		assertTrue(links.contains("user.canAccess(access, uxui)"), links);
+		assertTrue(links.contains("user.canAccess(a, uxui)"), links);
 	}
 
 	@Test

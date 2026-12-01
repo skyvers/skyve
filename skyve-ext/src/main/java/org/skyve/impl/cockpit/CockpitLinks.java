@@ -29,6 +29,9 @@ import jakarta.annotation.Nullable;
  * document (access to a record's, read of a list's driving document). Never the record itself: a link to a record that
  * is gone, or that the user's scope leaves out, is answered as the document's. Nothing is read from the database.
  *
+ * <p>A record opens by the module that owns its document, whichever module the link names: the access that menus and
+ * views give to a record's page is of that module. A list opens by the module the link names.
+ *
  * <p>Each distinct target (a document, or a list) is checked once by an instance, so that a page of links to one
  * document costs one check; in dev mode a refusal determines the user's accesses again.
  *
@@ -78,11 +81,12 @@ public final class CockpitLinks {
 	 * Holds what a valid link comes to.
 	 *
 	 * @param access	Where the user can open it.
+	 * @param module	The module it opens by: for a record, the one that owns the document.
 	 * @param defaultQuery	For a document's list, the name of the document's default query as the link's module
 	 * 						resolves it; {@code null} for any other link.
 	 * @param href	The router's URL, relative to the context root, with each name URL-encoded.
 	 */
-	public record Checked(@Nonnull Access access, @Nullable String defaultQuery, @Nonnull String href) {
+	public record Checked(@Nonnull Access access, @Nonnull String module, @Nullable String defaultQuery, @Nonnull String href) {
 		// the values only
 	}
 
@@ -90,6 +94,8 @@ public final class CockpitLinks {
 	private final String uxui;
 	/** What each target checked so far came to (a record's target has no bizId), empty for one that is not valid. */
 	private final Map<InboxLink, Optional<Checked>> targets = new HashMap<>();
+	/** Where the user has each access asked for so far, as links that name different modules can come to one access. */
+	private final Map<UserAccess, Access> accesses = new HashMap<>();
 
 	/**
 	 * Creates a checker that has checked nothing.
@@ -123,22 +129,19 @@ public final class CockpitLinks {
 		}
 		Checked checked = target(new InboxLink(link.module(), link.document(), link.query(), ANY_RECORD));
 		// the id needs no encoding
-		return (checked == null) ? null : new Checked(checked.access(), null, checked.href() + bizId);
+		return (checked == null) ? null : new Checked(checked.access(), checked.module(), null, checked.href() + bizId);
 	}
 
 	/**
-	 * Checks where the user can open the records of a document.
+	 * Checks where, and by which module, the user can open the records of a document.
 	 *
 	 * @param moduleName	The module's name, or {@code null}.
 	 * @param documentName	The document's name, or {@code null}.
-	 * @return	Where; {@link Access#NOWHERE} when the customer has no such document.
+	 * @return	What a link to one comes to, its {@code href} ending where the bizId goes; {@code null} when the customer
+	 * 			has no such document.
 	 */
-	public @Nonnull Access records(@Nullable String moduleName, @Nullable String documentName) {
-		if ((moduleName == null) || (documentName == null)) {
-			return Access.NOWHERE;
-		}
-		Checked result = target(InboxLink.edit(moduleName, documentName, ANY_RECORD));
-		return (result == null) ? Access.NOWHERE : result.access();
+	public @Nullable Checked records(@Nullable String moduleName, @Nullable String documentName) {
+		return ((moduleName == null) || (documentName == null)) ? null : target(InboxLink.edit(moduleName, documentName, ANY_RECORD));
 	}
 
 	/**
@@ -174,12 +177,15 @@ public final class CockpitLinks {
 				if (! records) {
 					return documentList(customer, module, documentName);
 				}
-				Access access = access(UserAccess.singular(moduleName, documentName), user.canAccessDocument(document));
-				return new Checked(access, null, "?a=e&m=" + encode(moduleName) + "&d=" + encode(documentName) + "&i=");
+				String owner = document.getOwningModuleName();
+				Access access = access(UserAccess.singular(owner, documentName), user.canAccessDocument(document));
+				return new Checked(access, owner, null, "?a=e&m=" + encode(owner) + "&d=" + encode(documentName) + "&i=");
 			}
 			if ((queryName != null) && (documentName == null) && (! records)) {
 				MetaDataQueryDefinition query = module.getMetaDataQuery(queryName);
-				return (query == null) ? null : new Checked(list(customer, moduleName, queryName, query, true), null, listHref(moduleName, queryName));
+				return (query == null) ?
+						null :
+						new Checked(list(customer, moduleName, queryName, query, true), moduleName, null, listHref(moduleName, queryName));
 			}
 			return null;
 		}
@@ -215,7 +221,7 @@ public final class CockpitLinks {
 				result = byDocument;
 			}
 		}
-		return new Checked(result, defaultQueryName, listHref(moduleName, opened));
+		return new Checked(result, moduleName, defaultQueryName, listHref(moduleName, opened));
 	}
 
 	/**
@@ -239,7 +245,7 @@ public final class CockpitLinks {
 	}
 
 	/**
-	 * Says where the user has an access. Asked of any UX/UI first, so that a user with no access is asked for once: in
+	 * Says where the user has an access, asking once for each. Asked of any UX/UI first, so that a user with no access is asked for once: in
 	 * dev mode each refusal determines the user's accesses again.
 	 *
 	 * @param access	The access that the target's page checks.
@@ -247,10 +253,12 @@ public final class CockpitLinks {
 	 * @return	Where.
 	 */
 	private @Nonnull Access access(@Nonnull UserAccess access, boolean permitted) {
-		if (! (permitted && user.canAccess(access))) {
-			return Access.NOWHERE;
-		}
-		return ((uxui == null) || user.canAccess(access, uxui)) ? Access.HERE : Access.ELSEWHERE;
+		return accesses.computeIfAbsent(access, a -> {
+			if (! (permitted && user.canAccess(a))) {
+				return Access.NOWHERE;
+			}
+			return ((uxui == null) || user.canAccess(a, uxui)) ? Access.HERE : Access.ELSEWHERE;
+		});
 	}
 
 	/**
