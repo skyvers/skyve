@@ -20,8 +20,10 @@ import jakarta.annotation.Nullable;
  * <p>The strings of each language are worked out once, the first time they are asked for, and kept for the life of the
  * JVM, as {@link Util} keeps the bundles they come from, and under the same key: the locale's language.
  *
- * <p>The hash is of the strings alone, so every JVM and every node with the same bundles gives a language the same one.
- * It changes with the language and with any change to a string, in an application's bundles too.
+ * <p>The hash is of the strings alone: the same strings have the same hash in every JVM and on every node, and any change
+ * to a string, in an application's bundles too, changes it. Two nodes with the same bundles can still give a language
+ * different strings, and so different hashes, as {@link Util} can: a language with no bundle of its own takes the bundle
+ * of the JVM's default locale, and a language's first locale asked for decides its bundle.
  *
  * <p>Thread-safe: immutable.
  */
@@ -78,7 +80,7 @@ public final class CockpitStrings {
 	 * @param locale	A locale of the language.
 	 */
 	private CockpitStrings(@Nonnull Locale locale) {
-		Map<String, String> map = new LinkedHashMap<>(KEYS.length * 4 / 3 + 1);
+		Map<String, String> map = new LinkedHashMap<>();
 		for (String key : KEYS) {
 			map.put(key, Util.nullSafeI18n(key, locale));
 		}

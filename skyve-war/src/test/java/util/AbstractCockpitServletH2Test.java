@@ -538,6 +538,7 @@ public abstract class AbstractCockpitServletH2Test extends AbstractH2TestTruncat
 		private User otherUser;
 		private boolean registered = true;
 		private boolean hasSession = true;
+		private boolean newSession;
 		private String uxui;
 		private long contentLength = -1L;
 		private String charset;
@@ -606,6 +607,12 @@ public abstract class AbstractCockpitServletH2Test extends AbstractH2TestTruncat
 			return this;
 		}
 
+		/** Makes the session new, as when a filter before the servlet made it for this request. */
+		public Request newSession() {
+			newSession = true;
+			return this;
+		}
+
 		/** Chooses this UX/UI in the session, as switching modes does; without it, a request's is external. */
 		public Request uxui(String name) {
 			uxui = name;
@@ -666,6 +673,7 @@ public abstract class AbstractCockpitServletH2Test extends AbstractH2TestTruncat
 		public Answer send() throws IOException {
 			HttpSession session = mock(HttpSession.class);
 			when(session.getId()).thenReturn("cockpit-session-" + UUID.randomUUID());
+			when(Boolean.valueOf(session.isNew())).thenReturn(Boolean.valueOf(newSession));
 			Map<String, Object> attributes = new HashMap<>();
 			User inSession = otherSessionUser ? otherUser : user;
 			if (inSession != null) {

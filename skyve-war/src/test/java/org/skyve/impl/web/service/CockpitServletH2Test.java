@@ -444,6 +444,9 @@ class CockpitServletH2Test extends AbstractCockpitServletH2Test {
 			assertEquals(answer.sessionToken, answer.headers.get("X-CSRF-TOKEN"), answer.status + " " + answer.body);
 			assertEquals("private,no-cache,no-store", answer.headers.get("Cache-control"), answer.status + " " + answer.body);
 		}
+		Answer strings = new Request("GET", "/strings").as(alice).send();
+		assertNotNull(strings.sessionToken);
+		assertNull(strings.headers.get("X-CSRF-TOKEN"), strings.status + " " + strings.body);
 	}
 
 	/**
@@ -512,6 +515,62 @@ class CockpitServletH2Test extends AbstractCockpitServletH2Test {
 		for (Answer answer : List.of(noPrincipal, noRole, thePublicUser, unregistered, head, post, under)) {
 			assertEquals("private,no-cache,no-store", answer.headers.get("Cache-control"), answer.status + " " + answer.body);
 			assertEquals(answer.sessionToken, answer.headers.get("X-CSRF-TOKEN"), answer.status + " " + answer.body);
+		}
+	}
+
+	/**
+	 * The response that starts a session sets its cookie, so it is not cached, whether the servlet made the session from
+	 * the principal or a filter before it did.
+	 */
+	@Test
+	void theStringsThatStartASessionAreNotCachedAndCarryNoToken() throws Exception {
+		persist(alice);
+		CockpitStrings english = CockpitStrings.get(Locale.ENGLISH);
+		String path = "/strings?v=" + english.getHash();
+
+		Answer noSession = new Request("GET", path).as(alice).noSession().send();
+		Answer newSession = new Request("GET", path).as(alice).newSession().send();
+
+		verify(noSession.request).getSession(true);
+		for (Answer answer : List.of(noSession, newSession)) {
+			assertEquals(200, answer.status, answer.body);
+			assertEquals(Map.of("strings", english.getStrings()), json(answer));
+			assertEquals("private,no-cache,no-store", answer.headers.get("Cache-control"));
+			assertNull(answer.headers.get("X-CSRF-TOKEN"));
+		}
+	}
+
+	/**
+	 * A strings request that fails, or whose transaction something made rollback-only, answers as any call's failure
+	 * does: 500, not cached, with the token.
+	 */
+	@Test
+	void theStringsThatFailOrAreRolledBackAreNotCachedAndCarryTheToken() throws Exception {
+		String path = "/strings?v=" + CockpitStrings.get(Locale.ENGLISH).getHash();
+		ProvidedRepository original = ProvidedRepositoryFactory.getNullSafe();
+		ProvidedRepository failing = spy(original);
+		doThrow(new DomainException("The public user query failed")).when(failing).retrievePublicUserName(CUSTOMER);
+		ProvidedRepository rollingBack = spy(original);
+		doAnswer(invocation -> {
+			AbstractPersistence.get().setRollbackOnly();
+			return null;
+		}).when(rollingBack).retrievePublicUserName(CUSTOMER);
+		List<Answer> answers = new ArrayList<>();
+		try {
+			for (ProvidedRepository repository : List.of(failing, rollingBack)) {
+				ProvidedRepositoryFactory.set(repository);
+				answers.add(new Request("GET", path).as(alice).send());
+			}
+		}
+		finally {
+			ProvidedRepositoryFactory.set(original);
+		}
+
+		for (Answer answer : answers) {
+			assertEquals(500, answer.status, answer.body);
+			assertNotNull(answer.sessionToken);
+			assertEquals(answer.sessionToken, answer.headers.get("X-CSRF-TOKEN"));
+			assertEquals("private,no-cache,no-store", answer.headers.get("Cache-control"));
 		}
 	}
 

@@ -119,10 +119,6 @@ public class CockpitServlet extends HttpServlet {
 	private static final String JSON_CONTENT_TYPE = "application/json";
 	/** The header that carries the session's CSRF token, in every response but the strings and back in every {@code POST}. */
 	private static final String CSRF_TOKEN_HEADER = "X-CSRF-TOKEN";
-	/** Never cached: per-user data and the session's token. */
-	private static final String NO_STORE = "private,no-cache,no-store";
-	/** Kept for a year by the user's browser, and not asked for again: what a URL that changes with its content answers. */
-	private static final String IMMUTABLE = "private, max-age=31536000, immutable";
 	private static final String NOTIFICATIONS = "notifications";
 	private static final String REMINDERS = "reminders";
 	private static final String THREADS = "threads";
@@ -160,6 +156,8 @@ public class CockpitServlet extends HttpServlet {
 	private static final String TITLE = "title";
 	private static final String FAILED = "failed";
 	private static final String STRINGS = "strings";
+	/** The parameter of {@code GET strings} that holds the hash of the strings the page asks for. */
+	private static final String VERSION = "v";
 	private static final String ITEMS = "items";
 
 	/** The page size when a {@code GET notifications} gives no limit. */
@@ -189,19 +187,26 @@ public class CockpitServlet extends HttpServlet {
 	private static final String NO_SUCH_INBOX = "cockpit.server.noSuchInbox";
 
 	/**
+	 * Whether a response carries the session's CSRF token and whether the user's browser may keep it: never both.
+	 */
+	private enum Caching {
+		/** Carries the token, so is never kept. */
+		TOKEN,
+		/** Carries no token and is not kept. */
+		NO_STORE,
+		/** Carries no token and is kept for a year without asking again, as its URL changes with its content. */
+		IMMUTABLE
+	}
+
+	/**
 	 * An answer to a request.
 	 *
 	 * @param status	The HTTP status.
 	 * @param body	The JSON body, as maps, lists and values.
 	 * @param pushes	The pushes to send after the request's commit, in order; none for a failure.
-	 * @param csrfToken	Whether the response carries the session's CSRF token.
-	 * @param cacheControl	The {@code Cache-Control} header, {@link #NO_STORE} for a response with the token.
+	 * @param caching	Whether it carries the session's CSRF token, may be kept, or neither.
 	 */
-	private record Answer(int status,
-							@Nonnull Object body,
-							@Nonnull List<PushMessage> pushes,
-							boolean csrfToken,
-							@Nonnull String cacheControl) {
+	private record Answer(int status, @Nonnull Object body, @Nonnull List<PushMessage> pushes, @Nonnull Caching caching) {
 		/**
 		 * Creates an answer that carries the session's CSRF token and is not cached.
 		 *
@@ -210,7 +215,7 @@ public class CockpitServlet extends HttpServlet {
 		 * @param pushes	The pushes to send after the request's commit.
 		 */
 		Answer(int status, @Nonnull Object body, @Nonnull List<PushMessage> pushes) {
-			this(status, body, pushes, true, NO_STORE);
+			this(status, body, pushes, Caching.TOKEN);
 		}
 
 		/**
@@ -270,10 +275,11 @@ public class CockpitServlet extends HttpServlet {
 	 *
 	 * <p>A {@code POST} is refused (403) before anything else unless its {@code X-CSRF-TOKEN} header is the session's
 	 * per-session CSRF token ({@link StateUtil#checkSessionToken(HttpSession, String)}); the user is not signed out.
-	 * Every response to a request with a session carries that token in its {@code X-CSRF-TOKEN} header, issuing it
-	 * the first time, for the panel to send back, and none of those may be cached. The one response without it is a
-	 * {@code GET strings} that succeeds, which may be: the panel keeps the token of the last answer that has one, so an
-	 * answer from the browser's cache must never carry one.
+	 * Every response to a request with a session, but a {@code GET strings} that succeeds, carries that token in its
+	 * {@code X-CSRF-TOKEN} header, issuing it the first time, for the panel to send back, and may not be cached. A
+	 * {@code GET strings} that succeeds carries none, as the panel keeps the token of the last answer that has one, so an
+	 * answer from the browser's cache must never carry one. It may be cached only when its {@code v} is the current hash
+	 * and the browser already had its session: the response that starts a session sets its cookie.
 	 *
 	 * @param request	The request.
 	 * @param response	The response.
@@ -286,6 +292,9 @@ public class CockpitServlet extends HttpServlet {
 	throws IOException {
 		String method = request.getMethod();
 		boolean post = POST.equals(method);
+		// before the request, as signing in from the principal can make the session; the filters before it can too
+		HttpSession session = request.getSession(false);
+		boolean sessionStarts = (session == null) || session.isNew();
 		Answer answer;
 		if (post && (! StateUtil.checkSessionToken(request.getSession(false), request.getHeader(CSRF_TOKEN_HEADER)))) {
 			// before anything else; the user stays signed in, and no session id is logged
@@ -299,11 +308,15 @@ public class CockpitServlet extends HttpServlet {
 			response.setHeader("Allow", GET + ", " + POST);
 			answer = Answer.error(HttpServletResponse.SC_METHOD_NOT_ALLOWED, sessionText(request, NO_SUCH_CALL));
 		}
-		if (answer.csrfToken()) {
+		Caching caching = answer.caching();
+		if (caching == Caching.TOKEN) {
 			// after the request, as signing in from the principal can make the session
 			StateUtil.setCsrfTokenHeader(request, response);
 		}
-		response.addHeader("Cache-control", answer.cacheControl());
+		response.addHeader("Cache-control",
+							((caching == Caching.IMMUTABLE) && (! sessionStarts)) ?
+									"private, max-age=31536000, immutable" :
+									"private,no-cache,no-store");
 		write(response, answer);
 	}
 
@@ -514,12 +527,11 @@ public class CockpitServlet extends HttpServlet {
 	 * @return	{@code {"strings": {key: text}}}, with no CSRF token.
 	 */
 	private static @Nonnull Answer strings(@Nonnull HttpServletRequest request, @Nonnull User user) {
-		CockpitStrings strings = CockpitStrings.get(user.getLocale());
+		CockpitStrings cockpitStrings = CockpitStrings.get(user.getLocale());
 		return new Answer(HttpServletResponse.SC_OK,
-							Map.of(STRINGS, strings.getStrings()),
+							Map.of(STRINGS, cockpitStrings.getStrings()),
 							List.of(),
-							false,
-							strings.getHash().equals(request.getParameter("v")) ? IMMUTABLE : NO_STORE);
+							cockpitStrings.getHash().equals(request.getParameter(VERSION)) ? Caching.IMMUTABLE : Caching.NO_STORE);
 	}
 
 	/**

@@ -29,6 +29,7 @@ import java.util.stream.Stream;
 
 import org.apache.commons.codec.digest.DigestUtils;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 import org.skyve.impl.web.CockpitStrings;
@@ -69,9 +70,22 @@ class CockpitStringsTest {
 		}
 	}
 
+	private Locale defaultLocale;
+
+	/**
+	 * Pins the JVM's default locale: a language with no bundle of its own, as English, takes the default locale's bundle
+	 * before the root one.
+	 */
+	@BeforeEach
+	void pinTheDefaultLocale() {
+		defaultLocale = Locale.getDefault();
+		Locale.setDefault(Locale.ENGLISH);
+	}
+
 	@AfterEach
-	void clearFacesContext() {
+	void clearFacesContextAndRestoreTheDefaultLocale() {
 		FacesContextBridge.setCurrent(null);
+		Locale.setDefault(defaultLocale);
 	}
 
 	@Test
@@ -167,6 +181,7 @@ class CockpitStringsTest {
 			mounted.add(matcher.group(1));
 		}
 		assertEquals(INLINE, mounted);
+		assertTrue(CockpitStrings.get(Locale.GERMAN).getStrings().keySet().containsAll(mounted), "each is one of the panel's");
 		List<Executable> checks = new ArrayList<>(INLINE.size() + 2);
 		for (String key : INLINE) {
 			String text = "'" + key + "':'" + OWASP.escapeJsString(german.getProperty(key)) + "'";
@@ -180,7 +195,7 @@ class CockpitStringsTest {
 
 	/**
 	 * The resource has exactly the panel's keys, in the language's text from the bundles, in English where the language
-	 * has none (Arabic has no cockpit strings).
+	 * has none (Arabic has a bundle, with no cockpit strings).
 	 */
 	@Test
 	void theResourceHasThePanelsKeysInTheLanguage() throws IOException {
