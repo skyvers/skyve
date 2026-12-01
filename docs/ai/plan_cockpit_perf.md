@@ -106,8 +106,10 @@ deferring the fetches of hidden tabs.
     questions in all), and the stream is then left closed. The count starts again only when the stream opens (and for a
     restored page).
   - A page whose stream is left closed asks once each time its user comes back to it (Mike): it becomes visible, or its
-    window is focused after another was, at least 10 seconds after the last such question. 2xx opens the stream, and
-    anything else, a server that is down included, leaves it closed; a return resets no count.
+    window is focused after another was. Such questions are at least 10 seconds apart: a sooner return is asked for when
+    the 10 seconds are over, and one while a question is out when that is refused, as the user may have signed in again
+    since it was asked. 2xx opens the stream, and anything else, a server that is down included, leaves it closed; a
+    return resets no count.
   - A question signs in a user whose Remember me cookie is still valid, as any request does, and establishes no Skyve user.
 - **P14. Archive reading, for after the timings** (Mike, 1 December 2026: "go with your plan"). The sample keeps exported
   messages in the database for 30 days. The rig then splits an archive read into opening the reader, searching, and

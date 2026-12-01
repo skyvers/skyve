@@ -932,31 +932,188 @@ describe.each(RETURNS)('a page whose stream is left closed, when %s', (_, comeBa
         await expectQuestionAfter(10000);
     });
 
-    it('asks once for returns less than 10 seconds apart, and again after', async () => {
-        await giveUp();
-        comeBack();
-        become('visible');
-        focus();
-        expect(questions, 'while it is out').toHaveLength(2);
+    it('asks at once for the first return, however new the page is', async () => {
+        random = 0;
+        lastStream().ends();
+        await advance(5000);
         lastQuestion().answer(403);
         await settle();
+        comeBack();
+        expect(questions).toHaveLength(2);
+    });
+
+    it('asks at once for a return 10 seconds after the question for the last one', async () => {
+        await giveUp();
+        comeBack();
+        lastQuestion().answer(403);
+        await settle();
+        await advance(10000);
+        comeBack();
+        expect(questions).toHaveLength(3);
+    });
+
+    it('asks for a sooner return when the 10 seconds are over, and once for more than one', async () => {
+        await giveUp();
+        comeBack();
+        lastQuestion().answer(403);
+        await settle();
+        await advance(4000);
+        comeBack();
+        await advance(3000);
         become('visible');
         focus();
-        await advance(9999);
-        become('visible');
-        focus();
+        await advance(2999);
         expect(questions, 'before 10 seconds').toHaveLength(2);
         await advance(1);
-        comeBack();
-        expect(questions, 'after 10 seconds').toHaveLength(3);
+        expect(questions, 'at 10 seconds').toHaveLength(3);
         lastQuestion().answer(403);
         await settle();
         await advance(9999);
         comeBack();
         expect(questions, 'counted from the last question').toHaveLength(3);
         await advance(1);
-        comeBack();
         expect(questions).toHaveLength(4);
+        expect(lastQuestion().options.method).toBe('OPTIONS');
+        lastQuestion().answer(200);
+        await settle();
+        lastStream().opens();
+        await expectOneStream(2);
+    });
+
+    it('asks for a sooner return as for any: nothing after it is refused or the server is down', async () => {
+        for (const status of [403, 502]) {
+            await giveUp();
+            comeBack();
+            lastQuestion().answer(403);
+            await settle();
+            await advance(4000);
+            comeBack();
+            await advance(6000);
+            lastQuestion().answer(status);
+            await expectLeftClosed();
+            expect(questions).toHaveLength(3);
+            connect();
+        }
+    });
+
+    it('does not ask for a sooner return when the page is left, or after a beforeunload asks for it then', async () => {
+        await giveUp();
+        comeBack();
+        lastQuestion().answer(403);
+        await settle();
+        await advance(4000);
+        comeBack();
+        dispatch('beforeunload');
+        await expectQuestionAfter(60000);
+        lastQuestion().answer(403);
+        await settle();
+        comeBack();
+        lastQuestion().answer(403);
+        await settle();
+        await advance(4000);
+        comeBack();
+        leave();
+        await expectLeftClosed();
+    });
+
+    it('takes the events of one return, within a second, as one', async () => {
+        await giveUp();
+        comeBack();
+        become('visible');
+        focus();
+        lastQuestion().answer(403);
+        await settle();
+        become('visible');
+        focus();
+        await advance(999);
+        become('visible');
+        focus();
+        await expectLeftClosed();
+        expect(questions).toHaveLength(2);
+    });
+
+    it('takes an event a second later as another return', async () => {
+        await giveUp();
+        comeBack();
+        lastQuestion().answer(403);
+        await settle();
+        await advance(1000);
+        comeBack();
+        await expectQuestionAfter(9000);
+    });
+
+    it.each([['refused', () => lastQuestion().answer(403)], ['answered by a server that is down', () => lastQuestion().answer(502)], ['not answered', () => lastQuestion().fail()]])(
+        'asks once more, 10 seconds after a question that it comes back during and that is %s', async (__, answer) => {
+            await giveUp();
+            comeBack();
+            await advance(2000);
+            become('visible');
+            focus();
+            await advance(1000);
+            await answer();
+            await settle();
+            await expectQuestionAfter(7000);
+            lastQuestion().answer(403);
+            await expectLeftClosed();
+            expect(questions).toHaveLength(3);
+        });
+
+    it('asks once more at once when the question that it comes back during is out for 10 seconds or more', async () => {
+        await giveUp();
+        comeBack();
+        await advance(5000);
+        comeBack();
+        await advance(24999);
+        expect(questions).toHaveLength(2);
+        await advance(1);
+        expect(questions, 'not answered within 30 seconds').toHaveLength(3);
+        lastQuestion().answer(200);
+        await settle();
+        lastStream().opens();
+        await expectOneStream(2);
+    });
+
+    it('asks no more when the question that it comes back during opens the stream', async () => {
+        await giveUp();
+        comeBack();
+        await advance(2000);
+        comeBack();
+        lastQuestion().answer(200);
+        await settle();
+        expect(timers.size).toBe(0);
+        lastStream().opens();
+        await expectOneStream(2);
+        await giveUp();
+        expect(questions, 'it is not for a later question').toHaveLength(3);
+    });
+
+    it('asks no more when the page is hidden by the time the question that it comes back during is refused', async () => {
+        await giveUp();
+        comeBack();
+        await advance(2000);
+        comeBack();
+        become('hidden');
+        lastQuestion().answer(403);
+        await expectLeftClosed();
+        expect(questions).toHaveLength(2);
+    });
+
+    it('forgets that it came back during a question when the page is left, or a beforeunload drops the question', async () => {
+        await giveUp();
+        comeBack();
+        await advance(2000);
+        comeBack();
+        leave();
+        restore();
+        await giveUp();
+        expect(questions).toHaveLength(3);
+        comeBack();
+        await advance(2000);
+        comeBack();
+        dispatch('beforeunload');
+        await expectQuestionAfter(60000);
+        lastQuestion().answer(403);
+        await expectLeftClosed();
     });
 
     it('asks nothing once the page has been left, until it is restored, which opens it', async () => {
@@ -1024,6 +1181,52 @@ describe.each(RETURNS)('a page whose stream is not left closed, when %s', (_, co
         comeBack();
         expect(questions).toHaveLength(1);
         await expectQuestionAfter(20000);
+    });
+
+    it('asks once more, at once, when the question it comes back during, its own, is refused', async () => {
+        lastStream().ends();
+        await advance(10000);
+        become('visible');
+        focus();
+        expect(questions).toHaveLength(1);
+        lastQuestion().answer(403);
+        await settle();
+        expect(questions).toHaveLength(2);
+        lastQuestion().answer(403);
+        await expectLeftClosed();
+        expect(questions).toHaveLength(2);
+    });
+
+    it('asks only at the next wait when the server is down for the question it comes back during', async () => {
+        lastStream().ends();
+        await advance(10000);
+        comeBack();
+        lastQuestion().answer(502);
+        await settle();
+        await expectQuestionAfter(20000);
+        lastQuestion().answer(403);
+        await expectLeftClosed();
+    });
+
+    it('asks nothing more when it came back while a question was waiting and that is refused', async () => {
+        lastStream().ends();
+        await advance(5000);
+        comeBack();
+        await advance(5000);
+        lastQuestion().answer(403);
+        await expectLeftClosed();
+        expect(questions).toHaveLength(1);
+    });
+
+    it('asks nothing more when it came back with the stream open and the question after a beforeunload is refused as it ends', async () => {
+        lastStream().opens();
+        dispatch('beforeunload');
+        await advance(60000);
+        comeBack();
+        lastStream().ends();
+        lastQuestion().answer(403);
+        await expectLeftClosed();
+        expect(questions).toHaveLength(1);
     });
 
     it('asks nothing when the question after a beforeunload is refused but the stream is open', async () => {

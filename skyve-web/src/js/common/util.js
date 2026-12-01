@@ -78,9 +78,11 @@ if (!window.SKYVE) {
  * the next sign in. As any request does, it signs in a user whose Remember me cookie is still valid.
  *
  * A stream that is left closed is asked for in two cases only: after a beforeunload, as above, and once each time the
- * user comes back to the page (it becomes visible, or its window is focused after another was; RETURN_GAP apart at least),
- * as they may have signed in again in another tab. So a page that nobody uses keeps no session alive. Unless the answer to
- * a return is 2xx, the stream stays left closed until the next one.
+ * user comes back to the page (it becomes visible, or its window is focused after another was), as they may have signed in
+ * again in another tab. So a page that nobody uses keeps no session alive. Unless the answer to a return is 2xx, the stream
+ * stays left closed until the next one. The questions for returns are RETURN_GAP apart at least: a return before then is
+ * asked for when the gap is over, and so is a return while a question is out, once that is answered, if the stream is then
+ * left closed. The events of one return (both, when a tab of another window is chosen) are within SAME_RETURN.
  *
  * The waits are random, from half to one and a half times FIRST_WAIT, then twice that and so on up to LONGEST_WAIT (so at
  * most 3 minutes), so that the pages of a server that was down do not all ask together. A shorter first wait would find
@@ -98,6 +100,7 @@ SKYVE.connectPush = function (onMessage, onOpen) {
 	const ANSWER_LIMIT = 30000;
 	const UNOPENED_LIMIT = 3;
 	const RETURN_GAP = 10000;
+	const SAME_RETURN = 1000;
 	const DOWN = new Set([404, 502, 503, 504]);
 
 	let source = null;
@@ -113,6 +116,8 @@ SKYVE.connectPush = function (onMessage, onOpen) {
 	let away = false;
 	// when the stream was last asked for because the user came back
 	let lastReturn = -RETURN_GAP;
+	// whether the user has come back while a question is out
+	let returnedMeanwhile = false;
 
 	const open = () => {
 		source?.close();
@@ -149,6 +154,7 @@ SKYVE.connectPush = function (onMessage, onOpen) {
 			if (signal.aborted) {
 				return;
 			}
+			const again = returnedMeanwhile;
 			stopAsking();
 			if ((!response) || DOWN.has(response.status)) {
 				whenDown?.();
@@ -156,6 +162,9 @@ SKYVE.connectPush = function (onMessage, onOpen) {
 			else if (response.ok) {
 				allowed++;
 				open();
+			}
+			if (again) {
+				userReturned();
 			}
 		};
 		timer = setTimeout(() => answered(), ANSWER_LIMIT);
@@ -171,6 +180,7 @@ SKYVE.connectPush = function (onMessage, onOpen) {
 		clearTimeout(timer);
 		timer = null;
 		question?.abort();
+		returnedMeanwhile = false;
 	};
 
 	const close = () => {
@@ -178,12 +188,26 @@ SKYVE.connectPush = function (onMessage, onOpen) {
 		stopAsking();
 	};
 
+	const askForReturn = () => {
+		lastReturn = performance.now();
+		ask();
+	};
+
 	const userReturned = () => {
-		const givenUp = (source.readyState === EventSource.CLOSED) && (timer === null) && (!pageLeft);
-		const now = performance.now();
-		if (givenUp && (document.visibilityState === "visible") && (now - lastReturn >= RETURN_GAP)) {
-			lastReturn = now;
-			ask();
+		const sinceAsked = performance.now() - lastReturn;
+		const closed = (source.readyState === EventSource.CLOSED) && (!pageLeft);
+		if ((!closed) || (document.visibilityState !== "visible") || (sinceAsked < SAME_RETURN)) {
+			return;
+		}
+		if (timer !== null) {
+			// an answered or dropped question is aborted
+			returnedMeanwhile = (question?.signal.aborted === false);
+		}
+		else if (sinceAsked < RETURN_GAP) {
+			timer = setTimeout(askForReturn, RETURN_GAP - sinceAsked);
+		}
+		else {
+			askForReturn();
 		}
 	};
 

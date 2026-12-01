@@ -901,9 +901,9 @@ Now:
 | Nothing to stream, because `push.maxReceiversTotal` is reached | asks four times, and then leaves it closed |
 
 A page whose stream is left closed, for whatever reason, asks once each time the user comes back to
-it (the page becomes visible, or its window is focused after another was, at most every 10 seconds),
-and opens it when it may. So a
-page gets its pushes back, without being reloaded, when its user has signed in again in another tab,
+it (the page becomes visible, or its window is focused after another was), and opens it when it may.
+It asks at most every 10 seconds: a return sooner than that is asked for when they are over. So a page
+gets its pushes back, without being reloaded, when its user has signed in again in another tab,
 or has used another page since Remember me or container SSO signed them in again. As any request
 does, a question signs in a user whose Remember me cookie is still valid, but it does not give such a
 session its Skyve user.
