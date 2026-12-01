@@ -83,6 +83,10 @@ the fetches of hidden tabs.
 - **P10. Accepted limits of P9**, documented in the Javadoc: after a restore of an older database backup, or after the
   retention is raised, archived rows inside the window that the database lost are not shown on a page that the database
   fills, until they are older than the window.
+- **P14. Archive reading, for after the timings** (Mike, 1 December 2026: "go with your plan"). The sample keeps exported
+  messages in the database for 30 days. The rig then splits an archive read into opening the reader, searching, and
+  loading the rows, before either of these is chosen: keeping one reader open, and a cache for archived messages of their
+  own (memory only: no disk or off-heap). Neither is built before Mike has seen the split.
 - **P11. Keeping Vue out of the closed state (E)** is decided on numbers. Built after A to C are final, in its own commits,
   so that it can be left out. Measured against A to C on the same rig. The stream and the orchestrator recommend; Mike decides.
 

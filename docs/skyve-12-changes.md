@@ -630,11 +630,13 @@ way. To archive them, add `admin.Message` to `archive.documents` in `skyve.json`
 it, commented out):
 
 ```json
-{"module": "admin", "document": "Message", "directory": "message-archive", "retainDeletedDocumentsDays": 7}
+{"module": "admin", "document": "Message", "directory": "message-archive", "retainDeletedDocumentsDays": 30}
 ```
 
 The archive job exports a message once it is 20 minutes old, after its edit window, and a
-conversation then reads across the database and the archive, in order. At about 1 KB a message, 200
+conversation then reads across the database and the archive, in order. A row stays in the database for
+`retainDeletedDocumentsDays` after its export; 30 keeps most reading out of the archive, as a full page
+of messages inside that time is read from the database alone. At about 1 KB a message, 200
 people posting 100 messages a day make about 7 GB a year. Archive files are not backed up by
 Skyve's backup.
 

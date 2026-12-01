@@ -112,7 +112,7 @@
 //				// Directory within ${content.directory}/archive/ to store archived documents
 //				"directory": "message-archive",
 //				// How long to retain exported (soft-deleted) documents
-//				"retainDeletedDocumentsDays": 7
+//				"retainDeletedDocumentsDays": 30
 //			}
 //		]
 //	},
