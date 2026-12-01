@@ -67,8 +67,8 @@ if (!window.SKYVE) {
  * or with anything that is not a stream, as a proxy does while the server is down or being deployed. So when the stream
  * has ended for good, the server is asked, after a wait, whether it may be opened (OPTIONS, see SseClientHandler):
  * - It may (2xx): it is opened again. If it ends without opening, the server is asked again after the next wait, at most
- *   UNOPENED_LIMIT times in a row; it is then left closed, as the server (its limit on receivers, for example) or
- *   something in front of it refuses it, and asking on would keep the session alive.
+ *   UNOPENED_LIMIT times in a row (four questions in all); it is then left closed, as the server (its limit on receivers,
+ *   for example) or something in front of it refuses it, and asking on would keep the session alive.
  * - The server is down (404 where there is no application, a proxy's 502, 503 or 504, or no answer within ANSWER_LIMIT):
  *   it is asked again after the next wait, for as long as that is so. None of these is an answer of Skyve's.
  * - Anything else: it is left closed, as asking on would keep a session alive. That is 403 or the redirect to sign in

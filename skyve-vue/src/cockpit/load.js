@@ -20,7 +20,10 @@ function stringsAt(url) {
 		const promise = fetchStrings(url);
 		strings = { url, promise };
 		promise.catch(() => {
-			strings = null;
+			// not others asked for since
+			if (strings?.promise === promise) {
+				strings = null;
+			}
 		});
 	}
 	return strings.promise;

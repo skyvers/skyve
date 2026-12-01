@@ -576,6 +576,31 @@ describe('a mount with other strings', () => {
         expect(tab('messages').textContent).toBe('Messages');
     });
 
+    it('and back again while it loads asks for nothing more when the loads they overtook fail, and the panel is opened again', async () => {
+        await page();
+        const first = Promise.withResolvers();
+        const second = Promise.withResolvers();
+        stringsAnswers.push(first, second);
+        const third = holdStrings();
+        button().click();
+        await settle();
+        window.SKYVE.cockpit.mount(element(), OTHER);
+        await settle();
+        window.SKYVE.cockpit.mount(element(), OPTIONS);
+        await settle();
+        first.reject(new TypeError('Failed to fetch'));
+        second.reject(new TypeError('Failed to fetch'));
+        await settle();
+        button().click();
+        button().click();
+        await settle();
+        expect(stringsRequests).toEqual([`/${STRINGS_URL}`, '/cockpit/strings?v=2', `/${STRINGS_URL}`]);
+        third();
+        await load();
+        expect(tab('messages').textContent).toBe('Messages');
+        expect(stringsRequests).toHaveLength(3);
+    });
+
     it('and closed as it loads does not show the panel with the strings it had, when they arrive', async () => {
         await page();
         const first = holdStrings();
@@ -749,6 +774,36 @@ describe('focus', () => {
         await load();
         expect(tab('activity')).not.toBeNull();
         expect(document.activeElement).toBe(button());
+    });
+
+    it('does not move when other strings load, after the user opened the loaded panel and went back to the button', async () => {
+        await page();
+        window.SKYVE.cockpit.open();
+        await load();
+        window.SKYVE.cockpit.close();
+        button().focus();
+        button().click();
+        await settle();
+        expect(document.activeElement).toBe(tab('activity'));
+        button().focus();
+        window.SKYVE.cockpit.mount(element(), { ...OPTIONS, stringsUrl: 'cockpit/strings?v=2' });
+        await load();
+        expect(tab('activity')).not.toBeNull();
+        expect(document.activeElement).toBe(button());
+    });
+
+    it('is no longer owed to the panel once the user has closed it as it loads', async () => {
+        await page();
+        const release = holdStrings();
+        key('.', { ctrlKey: true }, document.body);
+        await settle();
+        expect(state.focusOwed).toBe(true);
+        key('.', { ctrlKey: true }, document.body);
+        expect(state.focusOwed).toBe(false);
+        release();
+        await load();
+        expect(state.loaded).toBe(true);
+        expect(document.activeElement).toBe(document.body);
     });
 
     it('stays on Close when a second mount moves the docked place', async () => {

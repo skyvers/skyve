@@ -42,7 +42,7 @@ export function focusFollows() {
 export function openPanel(focus) {
 	if (!state.open) {
 		opener = focus ? document.activeElement : null;
-		state.focusOwed = focus;
+		state.focusOwed = focus && !state.loaded;
 		// a background fetch's message is stale by now (the next fetch reports anything still wrong); a user action's
 		// stays (the rule at state.error)
 		if (!userErrorShown()) {
@@ -72,6 +72,7 @@ export function closePanel() {
 		back?.focus();
 	}
 	opener = null;
+	state.focusOwed = false;
 }
 
 /**

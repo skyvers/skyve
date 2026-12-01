@@ -112,8 +112,9 @@ class DefaultMessageStore implements MessageStore {
 	/**
 	 * {@inheritDoc}
 	 *
-	 * <p>The archive is not searched when the database filled the page ({@code limit} rows) and the last of those rows
-	 * was created less than {@code retainDeletedDocumentsDays - 1} days ago. The archive job deletes a row no sooner than
+	 * <p>The archive is not searched when none is configured for {@code admin.Message}, nor when the database filled the
+	 * page ({@code limit} rows) and the last of those rows was created less than {@code retainDeletedDocumentsDays - 1}
+	 * days ago. The archive job deletes a row no sooner than
 	 * {@code retainDeletedDocumentsDays} after it exported it, and exports it after it is created, so a row that is only
 	 * in the archive is older than the retention, and so older than every row of the page, whatever order rows were
 	 * exported and deleted in. The day less is a margin for servers whose clocks, time zones included, are less than a
@@ -140,15 +141,15 @@ class DefaultMessageStore implements MessageStore {
 							.putParameter(THREAD_ID, threadId);
 			return rows(after(query, before, beforeId).setMaxResults(limit).beanResults());
 		});
-		ArchiveDocConfig archive = archive();
-		if ((archive == null) ||
-				((stored.size() == limit) && isTooRecentForArchiveAlone(archive, stored.get(limit - 1).createdTime()))) {
+		ArchiveDocConfig docConfig = archive();
+		if ((docConfig == null) ||
+				((stored.size() == limit) && isTooRecentForArchiveAlone(docConfig, stored.get(limit - 1).createdTime()))) {
 			return stored;
 		}
 
 		LuceneFilter filter = archiveFilter(customerName, before, beforeId, stored);
 		filter.addEquals(THREAD_ID, threadId);
-		return merge(stored, archived(archive, filter, limit), limit);
+		return merge(stored, archived(docConfig, filter, limit), limit);
 	}
 
 	/**
@@ -198,8 +199,8 @@ class DefaultMessageStore implements MessageStore {
 			}
 			return rows(after(query, before, beforeId).setMaxResults(limit).beanResults());
 		});
-		ArchiveDocConfig archive = archive();
-		if (archive == null) {
+		ArchiveDocConfig docConfig = archive();
+		if (docConfig == null) {
 			return stored;
 		}
 
@@ -226,7 +227,7 @@ class DefaultMessageStore implements MessageStore {
 		if (containing != null) {
 			filter.addContains(TEXT, containing);
 		}
-		return merge(stored, archived(archive, filter, limit), limit);
+		return merge(stored, archived(docConfig, filter, limit), limit);
 	}
 
 	/**
@@ -251,8 +252,8 @@ class DefaultMessageStore implements MessageStore {
 		if (stored != null) {
 			return row(stored, stored.getArchiveTimestamp() != null);
 		}
-		ArchiveDocConfig archive = archive();
-		if (archive == null) {
+		ArchiveDocConfig docConfig = archive();
+		if (docConfig == null) {
 			return null;
 		}
 		List<String> threadIds = elevated(p -> p.newBizQL(MEMBER_THREAD_IDS)
@@ -267,7 +268,7 @@ class DefaultMessageStore implements MessageStore {
 		filter.addEquals(Bean.DOCUMENT_ID, messageId);
 		filter.addEquals(AUTHOR_USER_ID, authorUserId);
 		filter.addIn(THREAD_ID, threadIds.toArray());
-		List<MessageRow> archived = archived(archive, filter, 1);
+		List<MessageRow> archived = archived(docConfig, filter, 1);
 		return archived.isEmpty() ? null : archived.get(0);
 	}
 
@@ -425,13 +426,13 @@ class DefaultMessageStore implements MessageStore {
 	 * Tells whether a message created at a time, or later, is too recent to be in the archive alone, for the reason that
 	 * {@link #page(String, String, Timestamp, String, int)} gives.
 	 *
-	 * @param archive	The archive's configuration.
+	 * @param docConfig	The archive's configuration.
 	 * @param createdTime	The time.
 	 * @return	{@code true} when the retention is longer than {@link #CLOCK_MARGIN_DAYS} and the time is less than the
 	 * 			retention less that margin ago.
 	 */
-	private static boolean isTooRecentForArchiveAlone(@Nonnull ArchiveDocConfig archive, @Nonnull Timestamp createdTime) {
-		int retainedDays = archive.retainDeletedDocumentsDays();
+	private static boolean isTooRecentForArchiveAlone(@Nonnull ArchiveDocConfig docConfig, @Nonnull Timestamp createdTime) {
+		int retainedDays = docConfig.retainDeletedDocumentsDays();
 		return (retainedDays > CLOCK_MARGIN_DAYS) &&
 				(createdTime.getTime() > (System.currentTimeMillis() - TimeUnit.DAYS.toMillis((long) retainedDays - CLOCK_MARGIN_DAYS)));
 	}
@@ -439,13 +440,13 @@ class DefaultMessageStore implements MessageStore {
 	/**
 	 * Searches the archive of {@code admin.Message}, newest first.
 	 *
-	 * @param archive	The archive's configuration.
+	 * @param docConfig	The archive's configuration.
 	 * @param filter	The filter, which names the customer.
 	 * @param limit	The most rows to return.
 	 * @return	A new mutable list of the rows, marked archived; empty when the archive has no index yet.
 	 */
-	private static @Nonnull List<MessageRow> archived(@Nonnull ArchiveDocConfig archive, @Nonnull LuceneFilter filter, int limit) {
-		List<Message> messages = ArchiveRetriever.getInstance().retrieveAll(archive, filter, ARCHIVE_NEWEST_FIRST, limit);
+	private static @Nonnull List<MessageRow> archived(@Nonnull ArchiveDocConfig docConfig, @Nonnull LuceneFilter filter, int limit) {
+		List<Message> messages = ArchiveRetriever.getInstance().retrieveAll(docConfig, filter, ARCHIVE_NEWEST_FIRST, limit);
 		List<MessageRow> result = new ArrayList<>(messages.size());
 		for (Message message : messages) {
 			result.add(row(message, true));

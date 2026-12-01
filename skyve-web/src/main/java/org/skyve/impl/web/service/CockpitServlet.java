@@ -117,7 +117,10 @@ public class CockpitServlet extends HttpServlet {
 	private static final String GET = "GET";
 	private static final String POST = "POST";
 	private static final String JSON_CONTENT_TYPE = "application/json";
-	/** The header that carries the session's CSRF token, in every response but the strings and back in every {@code POST}. */
+	/**
+	 * The header that carries the session's CSRF token: in every response but a {@code GET strings} that succeeds, and back
+	 * in every {@code POST}.
+	 */
 	private static final String CSRF_TOKEN_HEADER = "X-CSRF-TOKEN";
 	private static final String NOTIFICATIONS = "notifications";
 	private static final String REMINDERS = "reminders";
@@ -195,7 +198,26 @@ public class CockpitServlet extends HttpServlet {
 		/** Carries no token and is not kept. */
 		NO_STORE,
 		/** Carries no token and is kept for a year without asking again, as its URL changes with its content. */
-		IMMUTABLE
+		IMMUTABLE("private, max-age=31536000, immutable");
+
+		/** The response's {@code Cache-Control} header. */
+		private final String cacheControl;
+
+		/**
+		 * Creates a caching whose response is not kept.
+		 */
+		Caching() {
+			this("private,no-cache,no-store");
+		}
+
+		/**
+		 * Creates a caching.
+		 *
+		 * @param cacheControl	The response's {@code Cache-Control} header.
+		 */
+		Caching(@Nonnull String cacheControl) {
+			this.cacheControl = cacheControl;
+		}
 	}
 
 	/**
@@ -296,7 +318,7 @@ public class CockpitServlet extends HttpServlet {
 		HttpSession session = request.getSession(false);
 		boolean sessionStarts = (session == null) || session.isNew();
 		Answer answer;
-		if (post && (! StateUtil.checkSessionToken(request.getSession(false), request.getHeader(CSRF_TOKEN_HEADER)))) {
+		if (post && (! StateUtil.checkSessionToken(session, request.getHeader(CSRF_TOKEN_HEADER)))) {
 			// before anything else; the user stays signed in, and no session id is logged
 			LOGGER.warn("Cockpit POST refused: its CSRF token was missing or not its session's");
 			answer = Answer.error(HttpServletResponse.SC_FORBIDDEN, sessionText(request, CSRF_REFUSED));
@@ -308,15 +330,13 @@ public class CockpitServlet extends HttpServlet {
 			response.setHeader("Allow", GET + ", " + POST);
 			answer = Answer.error(HttpServletResponse.SC_METHOD_NOT_ALLOWED, sessionText(request, NO_SUCH_CALL));
 		}
-		Caching caching = answer.caching();
+		// the response that starts a session sets its cookie, so it is not kept
+		Caching caching = (sessionStarts && (answer.caching() == Caching.IMMUTABLE)) ? Caching.NO_STORE : answer.caching();
 		if (caching == Caching.TOKEN) {
 			// after the request, as signing in from the principal can make the session
 			StateUtil.setCsrfTokenHeader(request, response);
 		}
-		response.addHeader("Cache-control",
-							((caching == Caching.IMMUTABLE) && (! sessionStarts)) ?
-									"private, max-age=31536000, immutable" :
-									"private,no-cache,no-store");
+		response.addHeader("Cache-control", caching.cacheControl);
 		write(response, answer);
 	}
 

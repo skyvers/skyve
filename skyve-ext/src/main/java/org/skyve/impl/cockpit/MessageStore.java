@@ -27,9 +27,11 @@ import jakarta.annotation.Nullable;
  * strictly after that point, takes the union without duplicates (a row in both stores is taken from the database) and
  * keeps the first {@code limit}, so a page has no gaps even where the database lacks rows that the archive holds. A
  * thread's page ({@link #page}) need not ask the archive when the database fills it with messages that the archive
- * job cannot have deleted yet, and has no gaps within the limits that
- * {@link DefaultMessageStore#page(String, String, Timestamp, String, int)} states; a search ({@link #search}) always
- * asks both, so an auditor's reads are searches. To find out whether there are more, ask for one row more than a page.
+ * job cannot have deleted yet. It then lacks a message of that age that the database lost in another way, as when it was
+ * restored from an older backup, the archive's retention was raised after messages had been deleted, or a second archive
+ * of messages has a shorter retention; the message is missing until it is too old for the archive to be left out. A search
+ * ({@link #search}) always asks both, so an auditor's reads are searches. To find out whether there are more, ask for one
+ * row more than a page.
  *
  * <p>Reads run on the calling thread's persistence ({@link org.skyve.CORE#getPersistence()}), in its transaction,
  * with customer-wide document permission scopes, and write nothing.

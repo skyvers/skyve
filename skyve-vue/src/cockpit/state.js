@@ -54,8 +54,9 @@ export const state = reactive({
 	 */
 	firstFetchDue: false,
 	/**
-	 * Whether the user opened the panel and focus is to go into it when it has loaded (see focusFollows in visibility.js):
-	 * not once it has loaded, nor once that has failed, when the user goes on with something else.
+	 * Whether the user opened the panel before it had loaded and focus is to go into it when it has (see focusFollows in
+	 * visibility.js): not once it has loaded, nor once that has failed or the user has closed it, when the user goes on
+	 * with something else.
 	 */
 	focusOwed: false,
 	/** Whether the panel is open (kept in localStorage, and restored by restoreOpen() when mounted). */

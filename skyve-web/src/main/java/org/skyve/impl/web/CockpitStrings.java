@@ -22,8 +22,8 @@ import jakarta.annotation.Nullable;
  *
  * <p>The hash is of the strings alone: the same strings have the same hash in every JVM and on every node, and any change
  * to a string, in an application's bundles too, changes it. Two nodes with the same bundles can still give a language
- * different strings, and so different hashes, as {@link Util} can: a language with no bundle of its own takes the bundle
- * of the JVM's default locale, and a language's first locale asked for decides its bundle.
+ * different strings, and so different hashes, as {@link Util} can: a language's first locale asked for decides its bundle,
+ * where a country of the language has a bundle of its own.
  *
  * <p>Thread-safe: immutable.
  */
