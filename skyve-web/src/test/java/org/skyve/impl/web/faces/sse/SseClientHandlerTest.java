@@ -1028,8 +1028,8 @@ class SseClientHandlerTest extends JerseyTest {
 			@Override
 			public String getId() {
 				String result = super.getId();
-				// The first read is the registration check's, the second the stream's own
-				if (org.skyve.util.PushMessage.RECEIVERS.contains(handler) && (++reads[0] == 2)) {
+				// The first read once the receiver is registered is the one the stream keeps
+				if (org.skyve.util.PushMessage.RECEIVERS.contains(handler) && (++reads[0] == 1)) {
 					changeId(this);
 					StateUtil.addSession(TEST_USER_ID, this);
 				}
@@ -1039,7 +1039,7 @@ class SseClientHandlerTest extends JerseyTest {
 		signIn(session, s -> { /* nothing happens before the receiver is registered */ });
 		RecordingSink sink = new RecordingSink();
 		sink.onSend(0, () -> {
-			assertTrue(reads[0] > 2, "the id changed and was read again");
+			assertTrue(reads[0] > 1, "the id changed and was read again");
 			destroy(session);
 			handler.sendMessage(growl("after"));
 		});
@@ -1048,6 +1048,109 @@ class SseClientHandlerTest extends JerseyTest {
 		serve(handler, sink, session);
 
 		assertEnded(sink, 2);
+	}
+
+	/**
+	 * The session ends once the receiver is registered, but before the stream's id can be seen by the thread that ends
+	 * it, which so passes over the stream. The stream finds the session no longer registered, and sends nothing.
+	 */
+	@Test
+	@SuppressWarnings("static-method")
+	void testNoStreamOpensInASessionThatEndsBeforeTheStreamHasItsId() throws Exception {
+		SseClientHandler handler = new SseClientHandler();
+		MockHttpSession session = endingAtRead(1, handler, s -> {
+			destroying(s);
+			assertTrue(org.skyve.util.PushMessage.RECEIVERS.contains(handler), "passed over");
+		});
+		RecordingSink sink = new RecordingSink();
+		sink.onSend(1, handler::close);
+
+		serve(handler, sink, session);
+
+		assertEquals(0, sink.sent.size(), "nothing is sent");
+		assertTrue(sink.isClosed());
+		assertFalse(org.skyve.util.PushMessage.RECEIVERS.contains(handler));
+	}
+
+	/**
+	 * The login page takes the user out of the session and then the session ends, so that it stays registered, at each
+	 * of the times the stream reads the session's id as it joins it: before the thread that ends the session can see
+	 * the id, once it can, and once the stream has read the user. Nothing pushed after is sent.
+	 */
+	@Test
+	@SuppressWarnings("static-method")
+	void testNothingIsSentInASessionWithNoUserThatEndsAsTheStreamJoinsIt() throws Exception {
+		for (int read = 1; read <= 3; read++) {
+			SseClientHandler handler = new SseClientHandler();
+			boolean[] ended = new boolean[1];
+			MockHttpSession session = endingAtRead(read, handler, s -> {
+				s.removeAttribute(WebContext.USER_SESSION_ATTRIBUTE_NAME);
+				destroying(s);
+				ended[0] = true;
+			});
+			RecordingSink sink = new RecordingSink();
+			sink.onSend(0, () -> handler.sendMessage(growl("after")));
+			sink.onSend(1, handler::close);
+
+			serve(handler, sink, session);
+
+			assertTrue(ended[0], "the session ended at read " + read);
+			assertTrue(sink.sent.stream().noneMatch(event -> String.valueOf(event.getData()).contains("after")), "read " + read);
+			assertTrue(sink.isClosed());
+			assertFalse(org.skyve.util.PushMessage.RECEIVERS.contains(handler));
+		}
+	}
+
+	/**
+	 * A stream that outlives the caches at shutdown can't check its session, so it ends, with no exception.
+	 */
+	@Test
+	@SuppressWarnings("static-method")
+	void testAStreamEndsQuietlyOnceTheCachesAreShutDown() throws Exception {
+		SseClientHandler handler = new SseClientHandler();
+		MockHttpSession session = signIn();
+		RecordingSink sink = new RecordingSink();
+		sink.onSend(0, () -> {
+			handler.sendMessage(growl("queued"));
+			DefaultCaching.get().shutdown();
+		});
+		try {
+			serve(handler, sink, session);
+
+			assertEnded(sink, 2);
+			assertFalse(org.skyve.util.PushMessage.RECEIVERS.contains(handler));
+		}
+		finally {
+			DefaultCaching.get().startup();
+		}
+	}
+
+	/**
+	 * Signs the test user in to a session to which something happens as its id is read, once a stream's receiver is
+	 * registered.
+	 *
+	 * @param read	the read of the id at which it happens, from 1
+	 * @param handler	the stream
+	 * @param happens	what happens
+	 * @return	the session
+	 */
+	private static MockHttpSession endingAtRead(int read, SseClientHandler handler, ThrowingConsumer<MockHttpSession> happens) {
+		int[] reads = new int[1];
+		MockHttpSession result = new MockHttpSession() {
+			@Override
+			public String getId() {
+				if (org.skyve.util.PushMessage.RECEIVERS.contains(handler) && (++reads[0] == read)) {
+					try {
+						happens.accept(this);
+					}
+					catch (Exception e) {
+						throw new IllegalArgumentException(e);
+					}
+				}
+				return super.getId();
+			}
+		};
+		return signIn(result, s -> { /* nothing happens before the receiver is registered */ });
 	}
 
 	/**

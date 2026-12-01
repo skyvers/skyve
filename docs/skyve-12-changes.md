@@ -169,8 +169,8 @@ Work through this list. Each item links to the detail.
     in `i18n.properties` or `i18n_en.properties`: plain English no longer finds it through the server's
     locale.
 27. **A push stream ends with its session** (every installation). It went on after the user signed out or
-    the session expired, and still got their pushes. There is nothing to change, but a page that stays
-    open no longer gets pushes once its session has ended. See
+    the session expired, and still got their pushes. A page whose user is signed in again by Remember me
+    or container SSO gets none until it is reloaded. See
     [Push streams and sessions](#push-streams-and-sessions).
 
 `skyve:assemble` does items 5 and 6 and most of 11, but it does not merge: it deletes and
@@ -869,11 +869,22 @@ an `onPushMessage` handler of your own must ignore it.
 A push stream (`/sse/stream`) ends with the HTTP session it was opened in, and the user's streams in
 their other sessions go on. Sign-out, expiry and any other invalidation end it at once. When the
 session is only unregistered, as by signing out everywhere or on the other devices, it ends within the
-keep-alive interval (20 seconds by default), and nothing pushed meanwhile is sent. A push that is being
-written as the session ends is the last one, and pushes still queued are dropped.
+keep-alive interval (`push.keepAliveTimeInSeconds`), and nothing pushed meanwhile is sent. A push that is
+being written as the session ends is the last one, and pushes still queued are dropped.
 
-The browser asks for the stream again once, 20 seconds later, is refused, and stops. A
-`PushMessageReceiver` of your own is not affected: it has to end with its session itself.
+The page asks for the stream again, is refused, and stops asking.
+
+- **After a session expires, a page of a user who is still signed in by Remember me or container SSO gets
+  no pushes until it is reloaded.** A stream does not sign its user in to a new session, as an idle page
+  would then stay signed in for ever.
+- **A page left open when someone else signs in to the same browser** loses the first user's stream. It
+  reconnects as the second user, so it gets their pushes until it is reloaded.
+- **A user with more tabs open than `push.maxReceiversPerUser` does not time out.** Their tabs take turns
+  ([Push streams over the cap](#push-streams-over-the-cap)), and each reconnection keeps the session alive.
+- **An open stream keeps its user registered in the session cache** (`state.sessions`), so a user with a
+  page open is no longer signed out by that cache's `expiryTimeMinutes`, only by the session's own timeout.
+
+A `PushMessageReceiver` of your own is not affected: it has to end with its session itself.
 
 ### The public user is cached
 

@@ -69,7 +69,7 @@ import jakarta.ws.rs.sse.SseEventSink;
  * <ul>
  *   <li>Signed out, expired or invalidated for any reason: {@link org.skyve.impl.web.SkyveSessionListener} calls
  *       {@link #sessionEnded(String)}, which closes the session's streams at once.</li>
- *   <li>No longer registered for the user ({@link StateUtil#checkSession}), as when the user is signed out everywhere
+ *   <li>No longer registered for the user ({@link StateUtil#getSessions(String)}), as when the user is signed out everywhere
  *       or changes their password in another session: the request thread sees it before it sends anything, so within
  *       a keep-alive interval.</li>
  *   <li>Given another id, as at sign in: {@link #sessionIdChanged(String, String)} gives its streams the new id. They
@@ -77,6 +77,10 @@ import jakarta.ws.rs.sse.SseEventSink;
  * </ul>
  * Nothing pushed after the session has ended is sent, nor anything still queued then. A push that is being written as
  * the session ends is not cut short: it was pushed before the end, and it is the last one.
+ *
+ * <p>A stream never establishes the session's user from the request's principal, as a page's request does: the
+ * reconnections of an idle page would keep its user signed in for ever. So after a session expires, a page whose user
+ * is still signed in by Remember me or container SSO gets no pushes until it is reloaded.
  *
  * <p><strong>Backpressure:</strong> inbound messages are placed onto a bounded
  * {@link LinkedBlockingDeque} (capacity {@link UtilImpl#PUSH_MESSAGE_QUEUE_SIZE}).
@@ -297,28 +301,30 @@ public class SseClientHandler implements PushMessageReceiver {
 	}
 
 	/**
-	 * Joins the request's HTTP session, so that the stream ends with it. Called once this handler is registered: a
-	 * session that ended, or changed its id, before that was not seen by {@link #sessionEnded} or
-	 * {@link #sessionIdChanged}, so it is looked at again here.
+	 * Joins the request's HTTP session, so that the stream ends with it. Called once this handler is registered.
+	 *
+	 * <p>The id is made visible to {@link #sessionEnded} and {@link #sessionIdChanged} before the session is validated
+	 * again, so that a session that ends at any time is seen by one or the other.
 	 *
 	 * @param request the stream's request
 	 * @return {@code true} if the session is still that of the user the stream is for; {@code false} if it has ended
 	 */
 	private boolean joinSession(@Nonnull HttpServletRequest request) {
 		try {
-			User user = WebUtil.getValidatedSessionUser(request);
 			HttpSession session = request.getSession(false);
-			if ((user == null) || (session == null) || (! userId.equals(user.getId()))) {
+			if (session == null) {
 				return false;
 			}
 
-			// Until the id is still the same once it can be seen by the thread that changes it
-			String id = null;
+			// Read the id again once it is visible, as sessionIdChanged can't have seen it before
+			String id;
 			do {
 				id = session.getId();
 				sessionId = id;
 			} while (! id.equals(session.getId()));
-			return true;
+
+			User user = WebUtil.getValidatedSessionUser(request);
+			return (user != null) && userId.equals(user.getId());
 		}
 		catch (@SuppressWarnings("unused") IllegalStateException e) {
 			// The session was invalidated during the check
@@ -441,7 +447,7 @@ public class SseClientHandler implements PushMessageReceiver {
 
 	/**
 	 * Determines whether the stream has been closed, and closes it when its HTTP session is no longer registered for
-	 * its user.
+	 * its user, or that can't be found out (the caches are shut down before the last streams end).
 	 *
 	 * <p>Side effects: the look-up counts as a use of the user's entry in the session cache, for that cache's idle
 	 * expiry. It does not touch the HTTP session.
@@ -449,8 +455,17 @@ public class SseClientHandler implements PushMessageReceiver {
 	 * @return {@code true} if nothing more may be sent but the last event
 	 */
 	private boolean ended() {
-		if ((! closed.get()) && (! StateUtil.getSessions(userId).contains(sessionId))) {
-			cleanupAndClose();
+		if (! closed.get()) {
+			boolean registered = false;
+			try {
+				registered = StateUtil.getSessions(userId).contains(sessionId);
+			}
+			catch (RuntimeException e) {
+				LOGGER.debug("Could not check the session of the stream to {}, so ending it", userName, e);
+			}
+			if (! registered) {
+				cleanupAndClose();
+			}
 		}
 		return closed.get();
 	}
@@ -508,7 +523,7 @@ public class SseClientHandler implements PushMessageReceiver {
 	}
 
 	/**
-	 * Builds the last event of a stream closed by another thread (an eviction or the reaper).
+	 * Builds the last event of a stream closed by another thread (an eviction or the reaper), or whose session has ended.
 	 *
 	 * <p>It carries the data events' reconnection delay, so the client waits that long before it
 	 * reconnects even if it has had no data event (a browser's default is a few seconds). Its data is
