@@ -219,14 +219,18 @@ public abstract class AbstractHibernatePersistence extends AbstractPersistence {
     /**
      * Shared Hibernate session factory for all persistence instances.
      */
-	@SuppressWarnings("resource") // static lifecycle is controlled by configure()/shutdown hooks
-	private static SessionFactory sf = null;
+	// static lifecycle is controlled by configure()/shutdown hooks
+	// a session factory is thread-safe and is replaced whole, so volatile publishes it safely
+	@SuppressWarnings({"resource", "java:S3077"})
+	private static volatile SessionFactory sf = null;
 
 	/**
 	 * The names of the entities that the session factory has filters of document permission scopes of: those at the top of
-	 * each hierarchy, whoever's they are. Never modified: a new list replaces it, with the session factory.
+	 * each hierarchy, whoever's they are. Never modified: a new list replaces it, just before the session factory, so that
+	 * whoever has a session of the new one has the new list.
 	 */
-	private static List<String> filteredEntityNames = List.of();
+	@SuppressWarnings("java:S3077") // the list is never modified and is replaced whole, so volatile publishes it safely
+	private static volatile List<String> filteredEntityNames = List.of();
 	
 	/**
 	 * Hibernate metadata assembled from Skyve repository mappings.
@@ -1080,12 +1084,13 @@ public abstract class AbstractHibernatePersistence extends AbstractPersistence {
 			Customer customer = user.getCustomer();
 			List<String> vanillaModuleNames = repository.getAllVanillaModuleNames();
 			Set<String> moduleNames = new LinkedHashSet<>(vanillaModuleNames);
-			moduleNames.addAll(((CustomerImpl) customer).getModuleEntries().keySet());
+			Set<String> customerModuleNames = ((CustomerImpl) customer).getModuleEntries().keySet();
+			moduleNames.addAll(customerModuleNames);
 
 			for (String moduleName : moduleNames) {
 				boolean vanilla = vanillaModuleNames.contains(moduleName);
 				Set<String> documentNames = new HashSet<>();
-				Module customerModule = hasModule(customer, moduleName) ? repository.getModule(customer, moduleName) : null;
+				Module customerModule = customerModuleNames.contains(moduleName) ? repository.getModule(customer, moduleName) : null;
 				if (customerModule != null) {
 					applyFilters(customer, customerModule, moduleName, vanilla, documentNames, documents, scopeOf);
 				}
@@ -1103,17 +1108,6 @@ public abstract class AbstractHibernatePersistence extends AbstractPersistence {
 				}
 			}
 		}
-	}
-
-	/**
-	 * Determines whether a customer has a module, whether or not its users have anything in the module's menu.
-	 *
-	 * @param customer The customer.
-	 * @param moduleName The module name.
-	 * @return <code>true</code> if the customer's metadata lists the module.
-	 */
-	private static boolean hasModule(@Nonnull Customer customer, @Nonnull String moduleName) {
-		return ((CustomerImpl) customer).getModuleEntries().containsKey(moduleName);
 	}
 
 	/**
