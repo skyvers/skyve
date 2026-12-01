@@ -10,7 +10,7 @@ the cockpit does, only when and how it loads and fetches.
 | B | The panel's strings leave the page: a cacheable resource fetched with the panel | `cockpit-perf-strings` (server), `cockpit-perf-client` |
 | C | A push's badge fetch is delayed at random, so that a push to many tabs is not answered by all of them at once | `cockpit-perf-client` |
 | D | A thread's page is not looked for in the archive when nothing archived can belong on it | `cockpit-perf-archive` |
-| E | No Vue while the panel is closed: built last, in commits of its own, and kept only if it measures well | `cockpit-perf-client` |
+| E | No Vue while the panel is closed: dropped (P11) | |
 
 Already done and not part of this: one counts fetch per page load (`146f36773a`). Not possible: a composite index on
 `admin.Message` (Skyve metadata cannot declare one). Not part of this: EHCache, keeping the Lucene reader open, deferring
@@ -84,13 +84,14 @@ the fetches of hidden tabs.
   `search` (the message audit) and `find` are unchanged: an audit always reads both.
 - **P10. Accepted limits of P9**, documented in the Javadoc: after a restore of an older database backup, or after the
   retention is raised, archived rows inside the window that the database lost are not shown on a page that the database
-  fills, until they are older than the window.
+  fills, until they are older than the window. Nor is one that `archive.documents` deletes sooner through a second entry for
+  `admin.Message` with a shorter retention, which is a misconfiguration that loses messages already.
 - **P14. Archive reading, for after the timings** (Mike, 1 December 2026: "go with your plan"). The sample keeps exported
   messages in the database for 30 days. The rig then splits an archive read into opening the reader, searching, and
   loading the rows, before either of these is chosen: keeping one reader open, and a cache for archived messages of their
   own (memory only: no disk or off-heap). Neither is built before Mike has seen the split.
-- **P11. Keeping Vue out of the closed state (E)** is decided on numbers. Built after A to C are final, in its own commits,
-  so that it can be left out. Measured against A to C on the same rig. The stream and the orchestrator recommend; Mike decides.
+- **P11. Keeping Vue out of the closed state (E) is dropped** (Mike, 1 December 2026, on the base measurements: Vue costs 4 to
+  10 ms at a 4x slowdown on a page with no grid, and the PrimeFaces home, list and edit pages load it anyway).
 
 ## Measuring
 
