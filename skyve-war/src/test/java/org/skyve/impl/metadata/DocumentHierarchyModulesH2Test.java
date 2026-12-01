@@ -43,6 +43,7 @@ import org.skyve.metadata.module.Module;
 import org.skyve.metadata.module.Module.DocumentRef;
 import org.skyve.metadata.module.query.MetaDataQueryColumn;
 import org.skyve.metadata.repository.ProvidedRepository;
+import org.skyve.metadata.user.UserAccess;
 import org.skyve.util.Binder.TargetMetaData;
 
 import util.AbstractH2Test;
@@ -313,6 +314,32 @@ class DocumentHierarchyModulesH2Test extends AbstractH2Test {
 		assertTrue(view.contains("radio binding=\"choice\""), view);
 		Enumeration own = (Enumeration) Objects.requireNonNull(test.getDocument(customer, TOP).getAttribute("choice"));
 		assertEquals("own", customer.getConstantDomainValues(null, "test", TOP, own).get(0).getCode());
+	}
+
+	/** Access to a document is access to the documents that extend it. */
+	@Test
+	void theAccessesOfTheHierarchyAreDetermined() {
+		withEachOfTheNames(names -> {
+			hierarchy(names);
+
+			UserAccess middle = Objects.requireNonNull(UserAccess.singular("test", BOTTOM).determineSingularBaseDocument());
+			assertEquals(UserAccess.singular("kitchensink", MIDDLE), middle);
+			UserAccess top = Objects.requireNonNull(middle.determineSingularBaseDocument());
+			assertEquals(UserAccess.singular("admin", TOP), top);
+			assertNull(top.determineSingularBaseDocument());
+		});
+	}
+
+	/** The access is to a document in a module that refers to it, as a request can be. */
+	@Test
+	void theAccessOfADocumentReferredToIsToTheDocumentItExtends() {
+		withEachOfTheNames(names -> {
+			hierarchy(Names.UNKNOWN);
+			refer(admin, BOTTOM, "test");
+			know(names, admin, MIDDLE, "kitchensink");
+
+			assertEquals(UserAccess.singular("kitchensink", MIDDLE), UserAccess.singular("admin", BOTTOM).determineSingularBaseDocument());
+		});
 	}
 
 	private List<String> columns(Module module) {

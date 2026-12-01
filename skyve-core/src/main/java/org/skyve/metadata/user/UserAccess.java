@@ -330,6 +330,8 @@ public class UserAccess implements Serializable, Comparable<UserAccess> {
 			return null;
 		}
 		String baseDocumentName = e.getDocumentName();
+		// NB The base document is known to the document's module, not necessarily to one that references the document
+		m = c.getModule(d.getOwningModuleName());
 		d = m.getDocument(c, baseDocumentName);
 		return UserAccess.singular(d.getOwningModuleName(), baseDocumentName);
 	}
