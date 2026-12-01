@@ -233,7 +233,7 @@ public class SkyveDualListModelMap extends TreeMap<String, DualListModel<DomainV
 					if (r == null) { // should never happen
 						throw new MetaDataException(binding + " does not point to a relation");
 					}
-					Document rd = m.getDocument(c, r.getDocumentName());
+					Document rd = BindUtil.getRelatedDocument(c, m, tmd.getDocument(), r);
 
 					// process the existing beans applying the changes and ordering from the model target
 					int newIndex = 0;

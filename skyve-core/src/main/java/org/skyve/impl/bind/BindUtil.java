@@ -75,6 +75,8 @@ import org.skyve.metadata.model.document.Inverse;
 import org.skyve.metadata.model.document.Reference;
 import org.skyve.metadata.model.document.Relation;
 import org.skyve.metadata.module.Module;
+import org.skyve.metadata.module.Module.DocumentRef;
+import org.skyve.metadata.module.query.MetaDataQueryDefinition;
 import org.skyve.metadata.user.User;
 import org.skyve.util.Binder.TargetMetaData;
 import org.skyve.util.ExpressionEvaluator;
@@ -2944,6 +2946,74 @@ public final class BindUtil {
 		throw new MetaDataException(navigatingDocument.getOwningModuleName() + '.' +
 					navigatingDocument.getName() + VALIDATION_LOCATION_SEPARATOR + binding +
 					" does not exist (token [" + attributeName + "] doesn't check out)");
+	}
+
+	/**
+	 * Resolves the document that a relation names, within the module of the document that declares the relation, as
+	 * {@link Document#getRelatedDocument(Customer, String)} does, and for vanilla metadata too.
+	 *
+	 * @param customer	The customer to do this for, or {@code null} for vanilla metadata.
+	 * @param module	The module that the document was found in.
+	 * @param document	The document that has the relation, or inherits it.
+	 * @param relation	The relation.
+	 * @return	The related document.
+	 * @throws MetaDataException	if the document cannot be resolved.
+	 */
+	public static @Nonnull Document getRelatedDocument(@Nullable Customer customer,
+														@Nonnull Module module,
+														@Nonnull Document document,
+														@Nonnull Relation relation) {
+		Document declaringDocument = resolveDeclaringDocument(customer, module, document, relation.getName());
+		return resolveOwningModule(customer, module, declaringDocument).getDocument(customer, relation.getDocumentName());
+	}
+
+	/**
+	 * Resolves the module whose query, or default query, a lookup on a relation lists, where the lookup names no query.
+	 *
+	 * <p>That is the module that the lookup is in, if what it has of the name lists the document related; and otherwise the
+	 * module of the document that declares the relation, as the relation names its document and its query within that.
+	 *
+	 * @param customer	The customer to do this for, or {@code null} for vanilla metadata.
+	 * @param module	The module that the lookup is in.
+	 * @param document	The document that has the relation, or inherits it.
+	 * @param relation	The relation.
+	 * @return	The module.
+	 * @throws MetaDataException	if the relation's document or query cannot be resolved.
+	 */
+	public static @Nonnull Module getLookupModule(@Nullable Customer customer,
+													@Nonnull Module module,
+													@Nonnull Document document,
+													@Nonnull Relation relation) {
+		Document declaringDocument = resolveDeclaringDocument(customer, module, document, relation.getName());
+		Module declaringModule = resolveOwningModule(customer, module, declaringDocument);
+		if (declaringModule == module) {
+			return module;
+		}
+
+		Document relatedDocument = declaringModule.getDocument(customer, relation.getDocumentName());
+		String queryName = (relation instanceof Reference reference) ? reference.getQueryName() : null;
+		if (queryName == null) {
+			DocumentRef ref = module.getDocumentRefs().get(relatedDocument.getName());
+			return ((ref != null) && relatedDocument.getOwningModuleName().equals(ref.getOwningModuleName())) ? module : declaringModule;
+		}
+
+		MetaDataQueryDefinition query = module.getMetaDataQuery(queryName);
+		if (query == null) {
+			return declaringModule;
+		}
+		// The module's own query can be of a document that extends the one related
+		Module queryModule = query.getDocumentModule((customer == null) ? CORE.getCustomer() : customer);
+		Document queryDocument = queryModule.getDocument(customer, query.getDocumentName());
+		while (! (queryDocument.getName().equals(relatedDocument.getName()) &&
+					queryDocument.getOwningModuleName().equals(relatedDocument.getOwningModuleName()))) {
+			Extends inherits = queryDocument.getExtends();
+			if (inherits == null) {
+				return declaringModule;
+			}
+			queryModule = resolveOwningModule(customer, queryModule, queryDocument);
+			queryDocument = queryModule.getDocument(customer, inherits.getDocumentName());
+		}
+		return module;
 	}
 
 	/**

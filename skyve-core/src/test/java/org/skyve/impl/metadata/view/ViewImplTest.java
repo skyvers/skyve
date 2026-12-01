@@ -10,6 +10,7 @@ import static org.mockito.Mockito.when;
 
 import java.lang.reflect.Field;
 import java.util.Collection;
+import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 
@@ -24,6 +25,8 @@ import org.skyve.impl.metadata.view.widget.bound.input.TextField;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.metadata.MetaDataException;
 import org.skyve.metadata.model.document.Document;
+import org.skyve.metadata.module.Module;
+import org.skyve.metadata.module.Module.DocumentRef;
 import org.skyve.metadata.user.UserAccess;
 
 /**
@@ -294,6 +297,15 @@ class ViewImplTest {
 		ViewImpl fragment = new ViewImpl();
 		accessesField.set(fragment, fragmentAccesses);
 		CustomerImpl customer = mock(CustomerImpl.class);
+		// admin refers to the other module's document
+		DocumentRef ref = new DocumentRef();
+		ref.setReferencedModuleName("other");
+		ref.setOwningModuleName("other");
+		for (String moduleName : new String[] {"admin", "other"}) {
+			Module module = mock(Module.class);
+			when(module.getDocumentRefs()).thenReturn(Map.of("Contact", ref));
+			when(customer.getModule(moduleName)).thenReturn(module);
+		}
 		Component component = mock(Component.class);
 		when(component.getFragment(customer, "desktop")).thenReturn(fragment);
 		Field componentsField = ViewImpl.class.getDeclaredField("components");

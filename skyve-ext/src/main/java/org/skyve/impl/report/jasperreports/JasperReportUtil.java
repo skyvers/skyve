@@ -484,7 +484,7 @@ public final class JasperReportUtil {
 			EXT.checkAccess(user, UserAccess.queryAggregate(moduleName, documentOrQueryName), uxui);
 		}
 
-        final Document drivingDocument = module.getDocument(customer, query.getDocumentName());
+        final Document drivingDocument = query.getDocumentModule(customer).getDocument(customer, query.getDocumentName());
 		if (! user.canReadDocument(drivingDocument)) {
 			throw new SecurityException(READ_DATA_PERMISSION, user.getName());
 		}

@@ -537,11 +537,16 @@ public class ViewImpl extends Container implements View {
 					if (componentAccess.isQueryAggregate()) {
 						if (! document.getOwningModuleName().equals(componentAccess.getModuleName())) {
 							result.add(UserAccess.queryAggregate(document.getOwningModuleName(), accessComponent(componentAccess)));
-							continue;
+							// A lookup on a relation with a query lists that query, unless the importing module's lists the same document
+							if (importsQuery(customer, document, componentAccess)) {
+								continue;
+							}
 						}
 					}
 					else if (componentAccess.isDocumentAggregate()) {
-						if (! document.getOwningModuleName().equals(componentAccess.getModuleName())) {
+						// NB not another document of the name
+						if ((! document.getOwningModuleName().equals(componentAccess.getModuleName())) &&
+								importsDocument(customer, document, componentAccess)) {
 							result.add(UserAccess.documentAggregate(document.getOwningModuleName(), accessComponent(componentAccess)));
 							continue;
 						}
@@ -591,6 +596,42 @@ public class ViewImpl extends Container implements View {
 		}
 
 		return result;
+	}
+
+	/**
+	 * Determines whether the module of the document that a component is used in refers to the document listed.
+	 *
+	 * @param customer the customer
+	 * @param document the document of the view that the component is in
+	 * @param componentAccess the component's access to the list of a document
+	 * @return {@code true} if what the module has of the name is the document that the component's module has
+	 */
+	private static boolean importsDocument(@Nonnull Customer customer, @Nonnull Document document, @Nonnull UserAccess componentAccess) {
+		String listedDocumentName = accessComponent(componentAccess);
+		DocumentRef ref = customer.getModule(document.getOwningModuleName()).getDocumentRefs().get(listedDocumentName);
+		DocumentRef componentRef = customer.getModule(componentAccess.getModuleName()).getDocumentRefs().get(listedDocumentName);
+		return (ref != null) && (componentRef != null) && ref.getOwningModuleName().equals(componentRef.getOwningModuleName());
+	}
+
+	/**
+	 * Determines whether the module of the document that a component is used in has a query that lists the same document as
+	 * the component's module's query of that name.
+	 *
+	 * @param customer the customer
+	 * @param document the document of the view that the component is in
+	 * @param componentAccess the component's access to the list of a query
+	 * @return {@code true} if both list the same document, or if the component's module has no such query
+	 */
+	private static boolean importsQuery(@Nonnull Customer customer, @Nonnull Document document, @Nonnull UserAccess componentAccess) {
+		String queryName = accessComponent(componentAccess);
+		MetaDataQueryDefinition componentQuery = customer.getModule(componentAccess.getModuleName()).getMetaDataQuery(queryName);
+		if (componentQuery == null) {
+			return true;
+		}
+		MetaDataQueryDefinition query = customer.getModule(document.getOwningModuleName()).getMetaDataQuery(queryName);
+		return (query != null) &&
+				query.getDocumentName().equals(componentQuery.getDocumentName()) &&
+				query.getDocumentModule(customer).getName().equals(componentQuery.getDocumentModule(customer).getName());
 	}
 
 	/**
@@ -865,6 +906,7 @@ public class ViewImpl extends Container implements View {
 					if (targetRelation == null) {
 						throw new MetaDataException(binding + " does not point anywhere from context document " + document.getName());
 					}
+					Document targetDocument = target.getDocument();
 					String targetDocumentName = targetRelation.getDocumentName();
 	
 					String modelName = lookup.getModelName();
@@ -874,6 +916,9 @@ public class ViewImpl extends Container implements View {
 					else {
 						// Check lookup query
 						String queryName = lookup.getQuery();
+						Module lookupModule = (queryName == null) ?
+												BindUtil.getLookupModule(customer, module, targetDocument, targetRelation) :
+												module;
 						// Maybe the relation is a reference and has a query
 						if (queryName == null) {
 							if (targetRelation instanceof Reference reference) {
@@ -882,24 +927,23 @@ public class ViewImpl extends Container implements View {
 						}
 						// Look for the default query for the relation document name
 						if (queryName == null) {
-							DocumentRef ref = module.getDocumentRefs().get(targetDocumentName);
+							DocumentRef ref = lookupModule.getDocumentRefs().get(targetDocumentName);
 							queryName = ref.getDefaultQueryName();
 						}
 
 						// add the query aggregate or a document aggregate
 						if (queryName == null) {
-							accesses.add(UserAccess.documentAggregate(moduleName, targetDocumentName));
+							accesses.add(UserAccess.documentAggregate(lookupModule.getName(), targetDocumentName));
 						}
 						else {
-							accesses.add(UserAccess.queryAggregate(moduleName, queryName));
+							accesses.add(UserAccess.queryAggregate(lookupModule.getName(), queryName));
 						}
 					}
 
 					// If not in a grid and is editable, add the zoom in access
 					if ((dataGridBinding == null) && (! Boolean.FALSE.equals(lookup.getEditable()))) {
-						Document targetDocument = module.getDocument(customer, targetDocumentName);
-						String targetModuleName = targetDocument.getOwningModuleName();
-						accesses.add(UserAccess.singular(targetModuleName, targetDocumentName));
+						Document relatedDocument = BindUtil.getRelatedDocument(customer, module, targetDocument, targetRelation);
+						accesses.add(UserAccess.singular(relatedDocument.getOwningModuleName(), targetDocumentName));
 					}
 				}
 			}
@@ -968,8 +1012,7 @@ public class ViewImpl extends Container implements View {
 					if (targetRelation == null) {
 						throw new MetaDataException(binding + " does not point anywhere from context document " + document.getName());
 					}
-					String relatedDocumentName = targetRelation.getDocumentName();
-					relatedDocument = module.getDocument(customer, relatedDocumentName);
+					relatedDocument = BindUtil.getRelatedDocument(customer, module, target.getDocument(), targetRelation);
 				}
 				String relatedModuleName = relatedDocument.getOwningModuleName();
 				accesses.add(UserAccess.singular(relatedModuleName, relatedDocument.getName()));

@@ -260,7 +260,7 @@ public class Component extends AbstractBound implements NamedMetaData, Decorated
 				if (a == null) { // should never be
 					throw new MetaDataException(binding + " doesn't point to an association");
 				}
-				d = (DocumentImpl) owningModule.getDocument(customer, a.getDocumentName());
+				d = (DocumentImpl) BindUtil.getRelatedDocument(customer, owningModule, targetMetaData.getDocument(), a);
 				m = (ModuleImpl) customer.getModule(d.getOwningModuleName());
 			}
 			catch (Exception e) {

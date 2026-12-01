@@ -360,7 +360,7 @@ public class SmartClientTagServlet extends HttpServlet {
 			else {
 				EXT.checkAccess(user, UserAccess.queryAggregate(moduleName, documentOrQueryOrModelName), uxui.getName());
 			}
-			drivingDocument = module.getDocument(customer, query.getDocumentName());
+			drivingDocument = query.getDocumentModule(customer).getDocument(customer, query.getDocumentName());
 			model = EXT.newListModel(query);
 		}
 

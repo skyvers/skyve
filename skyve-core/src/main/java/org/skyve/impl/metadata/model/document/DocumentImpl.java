@@ -1225,7 +1225,7 @@ public class DocumentImpl extends ModelImpl implements Document {
 				AbstractDocumentQuery referenceQuery = null;
 				String queryName = reference.getQueryName();
 				if (queryName != null) {
-					Module module = customer.getModule(getOwningModuleName());
+					Module module = BindUtil.getLookupModule(customer, customer.getModule(getOwningModuleName()), this, reference);
 					MetaDataQueryDefinition query = module.getNullSafeMetaDataQuery(queryName);
 					referenceQuery = (AbstractDocumentQuery) query.constructDocumentQuery(null, null);
 					referenceQuery.clearProjections();

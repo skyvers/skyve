@@ -45,6 +45,7 @@ class SmartClientLookupDefinitionTest {
 		when(module.getNullSafeMetaDataQuery("ordersByCustomer")).thenReturn(query);
 		when(query.getName()).thenReturn("ordersByCustomer");
 		when(query.getDocumentName()).thenReturn("Contact");
+		when(query.getDocumentModule(customer)).thenReturn(module);
 		when(module.getDocument(customer, "Contact")).thenReturn(queryDocument);
 
 		SmartClientLookupDefinition definition = new SmartClientLookupDefinition(false,
@@ -88,6 +89,7 @@ class SmartClientLookupDefinitionTest {
 		when(module.getDocumentDefaultQuery(customer, "Contact")).thenReturn(query);
 		when(query.getName()).thenReturn("contactDefault");
 		when(query.getDocumentName()).thenReturn("Contact");
+		when(query.getDocumentModule(customer)).thenReturn(module);
 		when(module.getDocument(customer, "Contact")).thenReturn(queryDocument);
 		when(user.canCreateDocument(queryDocument)).thenReturn(false);
 		when(user.canUpdateDocument(queryDocument)).thenReturn(true);
@@ -132,6 +134,7 @@ class SmartClientLookupDefinitionTest {
 		when(module.getNullSafeMetaDataQuery("customerQuery")).thenReturn(query);
 		when(query.getName()).thenReturn("customerQuery");
 		when(query.getDocumentName()).thenReturn("Contact");
+		when(query.getDocumentModule(customer)).thenReturn(module);
 		when(query.getColumns()).thenReturn(Collections.emptyList());
 		when(module.getDocument(customer, "Contact")).thenReturn(queryDocument);
 
@@ -169,6 +172,7 @@ class SmartClientLookupDefinitionTest {
 		when(module.getNullSafeMetaDataQuery("customerQuery")).thenReturn(query);
 		when(query.getName()).thenReturn("customerQuery");
 		when(query.getDocumentName()).thenReturn("Contact");
+		when(query.getDocumentModule(customer)).thenReturn(module);
 		when(module.getDocument(customer, "Contact")).thenReturn(queryDocument);
 
 		SmartClientLookupDefinition definition = new SmartClientLookupDefinition(false,
@@ -202,6 +206,7 @@ class SmartClientLookupDefinitionTest {
 		when(module.getDocumentDefaultQuery(customer, "Contact")).thenReturn(query);
 		when(query.getName()).thenReturn("defaultQuery");
 		when(query.getDocumentName()).thenReturn("Contact");
+		when(query.getDocumentModule(customer)).thenReturn(module);
 		when(module.getDocument(customer, "Contact")).thenReturn(queryDocument);
 
 		SmartClientLookupDefinition definition = new SmartClientLookupDefinition(false,
@@ -295,6 +300,7 @@ class SmartClientLookupDefinitionTest {
 		when(module.getNullSafeMetaDataQuery("customerQuery")).thenReturn(query);
 		when(query.getName()).thenReturn("customerQuery");
 		when(query.getDocumentName()).thenReturn("Contact");
+		when(query.getDocumentModule(customer)).thenReturn(module);
 		when(query.getColumns()).thenReturn(List.of(column));
 		Document contactDocument = mock(Document.class);
 		when(module.getDocument(customer, "Contact")).thenReturn(contactDocument);

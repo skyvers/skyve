@@ -735,7 +735,7 @@ public class ViewJSONManipulator extends ViewVisitor {
 		    if (relation == null) { // should never happen
 		    	throw new MetaDataException("No target relation for binding " + childBindingPrefix);
 		    }
-			Document relatedDocument = module.getDocument(customer, relation.getDocumentName());
+			Document relatedDocument = BindUtil.getRelatedDocument(customer, module, target.getDocument(), relation);
 			if (List.class.equals(relation.getImplementingType())) { // relation is a collection (or many to many inverse)
 				// We get the JSON list and apply all elements to the existing elements
 				// in the persisted list.
@@ -965,8 +965,7 @@ public class ViewJSONManipulator extends ViewVisitor {
 																	binding);
 			Attribute attribute = target.getAttribute();
 			if ((attribute instanceof Association) || (attribute instanceof InverseOne)) {
-				String documentName = ((Relation) attribute).getDocumentName();
-				Document relatedDocument = module.getDocument(customer, documentName);
+				Document relatedDocument = BindUtil.getRelatedDocument(customer, module, target.getDocument(), (Relation) attribute);
 
 				Bean oldRelatedBean = (Bean) BindUtil.get(targetBean, binding);
 				Bean newRelatedBean = null;

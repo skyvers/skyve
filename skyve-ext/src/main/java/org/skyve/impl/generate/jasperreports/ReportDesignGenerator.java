@@ -450,7 +450,7 @@ public abstract class ReportDesignGenerator {
             bean.setAlias(bean.getAlias() + 1);
         }
 
-        Module fMod = customer.getModule(moduleName);
+        Module fMod = customer.getModule(document.getOwningModuleName());
         Association assoc = (Association) a;
         Document fDoc = fMod.getDocument(customer, assoc.getDocumentName());
         if (!a.isRequired()) {
