@@ -42,6 +42,17 @@ function store(key, value) {
 export const state = reactive({
 	/** Whether mount() has put the panel on the page. */
 	mounted: false,
+	/** The element of the last mount(), where the panel goes, or null before it. */
+	element: null,
+	/** Whether the panel is on the page: its code and strings have loaded (see load.js), whether it is open or not. */
+	loaded: false,
+	/** Whether the panel could not be loaded the last time it was asked for; opening it again tries again. */
+	loadFailed: false,
+	/**
+	 * Whether the page's first fetch (see mount in cockpit.js) is still to come and will fetch what the panel shows, as it
+	 * was open when it was mounted: the tab that the panel first shows then does not fetch as well.
+	 */
+	firstFetchDue: false,
 	/** Whether the panel is open (kept in localStorage, and restored by restoreOpen() when mounted). */
 	open: false,
 	/** The width the user chose, in pixels (kept in localStorage); see width below for the width shown. */
@@ -63,13 +74,13 @@ export const state = reactive({
 	 * makes the thread. See messages.js.
 	 */
 	thread: null,
-	/** i18n key to text, from mount(). */
+	/** i18n key to text: those mount() gave, then all of them once the panel has loaded. */
 	strings: {},
 	/** The user signed in, {id, name}, from mount(); the Messages tab keys drafts by the id. */
 	user: null,
 	/**
 	 * The message of the last failed call, or null. The rule, kept by attemptByUser and
-	 * attemptInBackground in activity.js and by openPanel:
+	 * attemptInBackground in attempt.js and by openPanel:
 	 * - A failed user action's message (mark read, mark all read, save, delete, Show more, Remind me again) stays until
 	 *   the user dismisses it or takes their next action. Nothing in the background clears or replaces it: not a
 	 *   background fetch's success or failure, nor opening the panel.

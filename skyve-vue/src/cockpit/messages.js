@@ -1,7 +1,9 @@
 import { reactive } from 'vue';
 import { state, t } from './state.js';
 import { call } from './server.js';
-import { attemptByUser, attemptInBackground, items, refresh, refreshCounts, serial } from './activity.js';
+import { attemptByUser, attemptInBackground, refresh, serial } from './attempt.js';
+import { refreshCounts } from './counts.js';
+import { items } from './activity.js';
 
 /**
  * Why a person cannot be mentioned or chosen, as text: the directory's reason, "not_member" (not a member of the

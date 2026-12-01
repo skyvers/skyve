@@ -11,7 +11,7 @@ import { nextTick, ref } from 'vue';
 import { t } from './state.js';
 import { remindAgain } from './activity.js';
 import { toLocalInput, fromLocalInput, nextHour } from './format.js';
-import { useMenu } from './visibility.js';
+import { useMenu } from './menu.js';
 
 const props = defineProps({
 	/** The notification of a fired reminder (kind "reminder"). */

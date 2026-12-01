@@ -6,8 +6,8 @@
 // fetch is stubbed with a server of providers, as CockpitServlet answers GET inbox and GET inbox/items.
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ENGLISH } from '../src/cockpit/strings.js';
 import { answer, held } from './support/server.js';
+import { OPTIONS, stringsAnswer } from './support/mount.js';
 
 const HOUR = 3600000;
 const MARKUP = '<img src=x onerror="window.inboxXss = 1"> **bold** <b>tag</b>';
@@ -49,12 +49,17 @@ beforeEach(() => {
     // wide, so the panel docks rather than becoming a sheet
     window.innerWidth = 1280;
     document.body.innerHTML = '<button id="cockpit-button" type="button">C</button><div id="mount"></div>';
+    // a push's counts fetch waits no time (the delay has its own tests, in cockpit-counts.test.js)
+    vi.spyOn(Math, 'random').mockReturnValue(0);
     requests = [];
     overrides = {};
     providers = new Map([['Timesheets', { items: timesheets() }], ['Orders', { items: [item('o1', 48), item('o2', 72)] }], ['Flow', { items: [item('f1', 1)], fails: true }]]);
     vi.stubGlobal('fetch', vi.fn(async (url) => {
         const { pathname, searchParams, search } = new URL(url, 'http://localhost');
         const path = pathname.substring(pathname.indexOf('/cockpit/') + '/cockpit/'.length);
+        if (path === 'strings') {
+            return stringsAnswer();
+        }
         requests.push(`${path}${search}`);
         const given = overrides[`${path}${search}`];
         delete overrides[`${path}${search}`];
@@ -105,7 +110,7 @@ async function openInbox() {
     (await import('../src/cockpit/server.js')).setContextRoot('/skyve/');
     state.tab = 'inbox';
     window.SKYVE.cockpit.changed(); // the push stream is open, so the mount's fetch does not wait for it
-    window.SKYVE.cockpit.mount(element(), { strings: ENGLISH, user: { id: 'u1', name: 'U' }, renderer: 'pf' });
+    window.SKYVE.cockpit.mount(element(), OPTIONS);
     window.SKYVE.cockpit.attachButton(document.getElementById('cockpit-button'));
     window.SKYVE.cockpit.open();
     await vi.waitFor(() => expect(section('Timesheets')?.querySelectorAll('.skyve-cockpit-inbox-item')).toHaveLength(20));
@@ -149,7 +154,7 @@ describe('the groups', () => {
         state.tab = 'inbox';
         overrides.counts = answer(200, { activity: 0, messages: 0, inbox: 0 }, 'token');
         window.SKYVE.cockpit.changed(); // the push stream is open, so the mount's fetch does not wait for it
-        window.SKYVE.cockpit.mount(element(), { strings: ENGLISH, user: { id: 'u1', name: 'U' }, renderer: 'pf' });
+        window.SKYVE.cockpit.mount(element(), OPTIONS);
         window.SKYVE.cockpit.attachButton(document.getElementById('cockpit-button'));
         window.SKYVE.cockpit.open();
         await vi.waitFor(() => expect($('.skyve-cockpit-inbox .skyve-cockpit-empty')?.textContent).toBe('Nothing is waiting for you.'));
@@ -165,7 +170,7 @@ describe('the groups', () => {
         const { state } = await import('../src/cockpit/state.js');
         state.tab = 'inbox';
         window.SKYVE.cockpit.changed(); // the push stream is open, so the mount's fetch does not wait for it
-        window.SKYVE.cockpit.mount(element(), { strings: ENGLISH, user: { id: 'u1', name: 'U' }, renderer: 'pf' });
+        window.SKYVE.cockpit.mount(element(), OPTIONS);
         window.SKYVE.cockpit.open();
         await vi.waitFor(() => expect($('.skyve-cockpit-inbox .skyve-cockpit-empty')?.textContent).toBe('Nothing is waiting for you.'));
         expect($('.skyve-cockpit-coming')).toBeNull();
@@ -182,7 +187,7 @@ describe('the groups', () => {
         const { state } = await import('../src/cockpit/state.js');
         state.tab = 'inbox';
         window.SKYVE.cockpit.changed(); // the push stream is open, so the mount's fetch does not wait for it
-        window.SKYVE.cockpit.mount(element(), { strings: ENGLISH, user: { id: 'u1', name: 'U' }, renderer: 'pf' });
+        window.SKYVE.cockpit.mount(element(), OPTIONS);
         window.SKYVE.cockpit.open();
         await vi.waitFor(() => expect($('.skyve-cockpit-inbox > output')?.textContent).toBe('Loading'));
         expect($('.skyve-cockpit-inbox .skyve-cockpit-empty:not(output)')).toBeNull();

@@ -1,14 +1,18 @@
-import { nextTick, ref } from 'vue';
-import { state, setOpen, userErrorShown } from './state.js';
+import { nextTick } from 'vue';
+import { state, setOpen, userErrorShown, wide } from './state.js';
+import { loadPanel } from './load.js';
 
 /** The panel's root element's id. */
 export const PANEL_ID = 'skyve-cockpit';
 
 /**
  * The host buttons that toggle the panel and carry the badge (see attachButton in panel.js). Held here rather than in
- * panel.js so that closePanel can return focus to one without panel.js and the components importing each other.
+ * panel.js so that closePanel can return focus to one without the two importing each other.
  */
 export const buttons = new Set();
+
+/** The elements Tab reaches in a sheet (not a menu's items, which are reached with the arrow keys). */
+const FOCUSABLE = ':is(a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), [tabindex]):not([tabindex="-1"])';
 
 /** The element that had focus when the user opened the panel, to return to on close. */
 let opener = null;
@@ -21,8 +25,19 @@ export function focusPanel() {
 }
 
 /**
- * Opens the panel. When focus is true (the user opened it from the button or the shortcut), focus moves into the panel
- * and the element that had it is remembered for closePanel. A sheet takes focus whatever opened it (see Cockpit.vue).
+ * Whether focus goes into the panel now that it has loaded: focus is in its place already, or the user opened it, has
+ * not closed it and has not moved focus since (the element that had it may have left the page, and focus with it).
+ */
+export function focusFollows() {
+	const focused = document.activeElement;
+	return Boolean(document.getElementById(PANEL_ID)?.contains(focused)) ||
+			((opener !== null) && (opener.isConnected ? (focused === opener) : (focused === document.body)));
+}
+
+/**
+ * Opens the panel, and loads it when it has not loaded. When focus is true (the user opened it from the button or the
+ * shortcut), focus moves into the panel (once it has loaded, see focusFollows) and the element that had it is
+ * remembered for closePanel. A sheet takes focus whatever opened it (see Cockpit.vue, and shell.js while it loads).
  */
 export function openPanel(focus) {
 	if (!state.open) {
@@ -32,8 +47,11 @@ export function openPanel(focus) {
 		if (!userErrorShown()) {
 			state.error = null;
 		}
+		// what is opened is fetched at once, not with the page's first fetch
+		state.firstFetchDue = false;
 		setOpen(true);
 	}
+	loadPanel();
 	if (focus) {
 		nextTick(focusPanel);
 	}
@@ -69,70 +87,27 @@ export function togglePanel() {
 }
 
 /**
- * A menu button's menu, as the panel's menus (the thread's menu, "Remind me again") share it: the menu button pattern.
- * Opened, focus goes to its first or last item. In the menu the arrow keys move (and wrap), Home and End go to the
- * ends, and Escape closes it, putting focus back on the button; keys handled there go no further, so a list around the
- * menu does not also move between its rows. Tab closes it and puts focus on the button first, so that Tab moves on
- * from there (and a sheet's Tab trap, which knows the button and not the items, keeps it inside). Focus leaving the
- * button and the menu (a click elsewhere, or Tab) closes it.
- *
- * button and menu are the template refs of the button and of the element with role "menu"; its items are the elements
- * whose role starts with "menuitem". Returns { expanded, items, open(last), close(refocus), toggle, keyMenu, focusOut }:
- * bind keyMenu to the menu's keydown and focusOut to the focusout of an element that holds both.
+ * A sheet's keydown handler: keeps Tab inside the sheet, and closes the sheet on Escape.
  */
-export function useMenu(button, menu) {
-	const expanded = ref(false);
-
-	function items() {
-		return [...(menu.value?.querySelectorAll('[role^="menuitem"]') ?? [])];
+export function keySheet(event) {
+	if (wide.value) {
+		return;
 	}
-
-	async function open(last) {
-		expanded.value = true;
-		await nextTick();
-		items().at(last ? -1 : 0)?.focus();
+	if (event.key === 'Escape') {
+		event.preventDefault();
+		closePanel();
 	}
-
-	function close(refocus) {
-		expanded.value = false;
-		if (refocus) {
-			button.value?.focus();
-		}
-	}
-
-	function toggle() {
-		if (expanded.value) {
-			close(true);
-		}
-		else {
-			open(false);
-		}
-	}
-
-	function keyMenu(event) {
-		const all = items();
-		const i = all.indexOf(document.activeElement);
-		const to = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: all.length - 1 }[event.key];
-		if (to !== undefined) {
+	else if (event.key === 'Tab') {
+		const focusable = [...event.currentTarget.querySelectorAll(FOCUSABLE)];
+		const first = focusable[0];
+		const last = focusable.at(-1);
+		if (event.shiftKey && (document.activeElement === first)) {
 			event.preventDefault();
-			event.stopPropagation();
-			all[(to + all.length) % all.length].focus();
+			last.focus();
 		}
-		else if (event.key === 'Escape') {
+		else if (!event.shiftKey && (document.activeElement === last)) {
 			event.preventDefault();
-			event.stopPropagation();
-			close(true);
-		}
-		else if (event.key === 'Tab') {
-			close(true);
+			first.focus();
 		}
 	}
-
-	function focusOut(event) {
-		if (!event.currentTarget.contains(event.relatedTarget)) {
-			close(false);
-		}
-	}
-
-	return { expanded, items, open, close, toggle, keyMenu, focusOut };
 }

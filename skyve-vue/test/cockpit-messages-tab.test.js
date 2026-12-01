@@ -7,7 +7,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ENGLISH } from '../src/cockpit/strings.js';
+import { OPTIONS } from './support/mount.js';
 
 const realFetch = window.fetch;
 let standIn;
@@ -47,7 +47,7 @@ async function start({ width = 1280, query = '', context = { module: 'time', doc
     before?.();
     await import('../src/cockpit.js');
     window.SKYVE.cockpit.changed(); // the push stream is open, so the mount's fetch does not wait for it
-    window.SKYVE.cockpit.mount(element(), { strings: ENGLISH, user: { id: 'u1', name: 'Mike Sands' }, renderer: 'pf' });
+    window.SKYVE.cockpit.mount(element(), { ...OPTIONS, user: { id: 'u1', name: 'Mike Sands' } });
     window.SKYVE.cockpit.context(context);
     state = (await import('../src/cockpit/state.js')).state;
 }
@@ -55,7 +55,7 @@ async function start({ width = 1280, query = '', context = { module: 'time', doc
 /** Opens the panel on the Messages tab, with the list loaded. */
 async function messagesTab() {
     window.SKYVE.cockpit.open();
-    await vi.waitFor(() => expect(panel()).not.toBeNull());
+    await vi.waitFor(() => expect($('#skyve-cockpit-tab-messages')).not.toBeNull());
     $('#skyve-cockpit-tab-messages').click();
     await vi.waitFor(() => expect($$('.skyve-cockpit-messages [data-skyve-cockpit-thread]').length).toBeGreaterThan(5));
 }
@@ -65,6 +65,8 @@ async function open(title) {
     $$('[data-skyve-cockpit-thread]').find((row) => row.textContent.includes(title)).click();
     await vi.waitFor(() => expect($('.skyve-cockpit-thread-name')?.textContent).toBe(title));
     await vi.waitFor(() => expect($$('.skyve-cockpit-message').length).toBeGreaterThan(0));
+    // opening ends with focus in the composer, once the thread is marked read: a menu opened before then would lose it
+    await vi.waitFor(() => expect(document.activeElement).toBe(composer()));
 }
 
 /** The composer's text box. */
@@ -97,6 +99,8 @@ beforeEach(() => {
     delete window.SKYVE;
     delete window.cockpitStandIn;
     localStorage.clear();
+    // a push's counts fetch waits no time (the delay has its own tests, in cockpit-counts.test.js)
+    vi.spyOn(Math, 'random').mockReturnValue(0);
     sessionStorage.clear();
     document.body.innerHTML = '<div id="mount"></div>';
 });
@@ -475,7 +479,7 @@ describe('the composer', () => {
         await open('Release planning');
         type(composer(), 'Not for anyone else');
         // another user signs in in this tab: the host mounts the panel again with them
-        window.SKYVE.cockpit.mount(element(), { strings: ENGLISH, user: { id: 'u9', name: 'Someone Else' }, renderer: 'pf' });
+        window.SKYVE.cockpit.mount(element(), { ...OPTIONS, user: { id: 'u9', name: 'Someone Else' } });
         await vi.waitFor(() => expect($('.skyve-cockpit-thread-name')?.textContent).toBe('Release planning'));
         expect(composer().value).toBe('');
         expect(draftText(threadTitled('Release planning').id)).toBe('Not for anyone else');

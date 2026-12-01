@@ -185,3 +185,58 @@ describe('the CSRF token', () => {
         expect(requests.map((r) => r.headers['X-CSRF-TOKEN'])).toEqual([undefined, 'old', 'new']);
     });
 });
+
+describe('the strings', () => {
+    it('are GOT from the URL the mount gave, under the context root, as the map they hold', async () => {
+        server.setContextRoot('/skyve/');
+        respond(answer(200, { strings: { a: 'A' } }));
+        await expect(server.fetchStrings('cockpit/strings?v=1')).resolves.toEqual({ a: 'A' });
+        expect(requests).toEqual([{ url: '/skyve/cockpit/strings?v=1', method: 'GET', headers: { Accept: 'application/json' }, body: undefined, keepalive: undefined }]);
+    });
+
+    it('never give the panel a CSRF token, whatever their answer carries (a kept one would be an old one)', async () => {
+        respond(answer(200, {}, 'current'), answer(200, { strings: {} }, 'stale'), answer(204));
+        await server.call('counts');
+        await server.fetchStrings('cockpit/strings?v=1');
+        await server.call('notifications/read', {});
+        expect(requests[2].headers['X-CSRF-TOKEN']).toBe('current');
+    });
+
+    it('are not the first answer a POST waits for: it asks for the counts, and goes with their token', async () => {
+        respond(answer(200, { strings: {} }, 'stale'), answer(200, {}, 'current'), answer(204));
+        await server.fetchStrings('cockpit/strings?v=1');
+        await server.call('notifications/read', {});
+        expect(requests.map((r) => [r.url, r.headers['X-CSRF-TOKEN']])).toEqual([
+            ['/cockpit/strings?v=1', undefined],
+            ['/cockpit/counts', undefined],
+            ['/cockpit/notifications/read', 'current']
+        ]);
+    });
+
+    it('do not let a POST go that waits for the first answer, arrived or failed', async () => {
+        const counts = held(answer(200, {}, 'current'));
+        respond(counts, answer(200, { strings: {} }), new TypeError('Failed to fetch'), answer(204));
+        const gotCounts = server.call('counts');
+        const marked = server.call('notifications/read', {});
+        await server.fetchStrings('cockpit/strings?v=1');
+        await expect(server.fetchStrings('cockpit/strings?v=1')).rejects.toThrow('Failed to fetch');
+        await new Promise((resolve) => {
+            setTimeout(resolve, 0);
+        });
+        expect(requests).toHaveLength(3);
+        counts.release();
+        await gotCounts;
+        await marked;
+        expect(requests[3].headers['X-CSRF-TOKEN']).toBe('current');
+    });
+
+    it.each([
+        ['a refusal', () => answer(403, { error: 'No.' })],
+        ['a page that is not JSON', () => answer(200, '<html>')],
+        ['an empty answer', () => answer(204)],
+        ['no map', () => answer(200, { items: [] })]
+    ])('reject on %s', async (what, given) => {
+        respond(given());
+        await expect(server.fetchStrings('cockpit/strings?v=1')).rejects.toThrow();
+    });
+});

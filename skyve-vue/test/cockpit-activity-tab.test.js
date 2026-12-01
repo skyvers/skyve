@@ -3,8 +3,8 @@
 // action brings back to their tab (every change pushes activity to all the user's tabs) keeps the pages that "Show
 // more" loaded, the row acted on and the focus on it. fetch is stubbed with a server of 70 notifications.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ENGLISH } from '../src/cockpit/strings.js';
 import { answer } from './support/server.js';
+import { OPTIONS, stringsAnswer } from './support/mount.js';
 
 let requests;
 /** The reminders the server lists. */
@@ -32,6 +32,8 @@ beforeEach(() => {
     // wide, so the panel docks rather than becoming a sheet
     window.innerWidth = 1280;
     document.body.innerHTML = '<div id="mount"></div>';
+    // a push's counts fetch waits no time (the delay has its own tests, in cockpit-counts.test.js)
+    vi.spyOn(Math, 'random').mockReturnValue(0);
     requests = [];
     reminders = [];
     for (const n of all) {
@@ -41,6 +43,9 @@ beforeEach(() => {
     vi.stubGlobal('fetch', vi.fn(async (url, init = {}) => {
         const { pathname, searchParams } = new URL(url, 'http://localhost');
         const path = pathname.substring('/cockpit/'.length);
+        if (path === 'strings') {
+            return stringsAnswer();
+        }
         requests.push(`${init.method ?? 'GET'} ${path}${url.includes('?') ? url.substring(url.indexOf('?')) : ''}`);
         const read = /^notifications\/([^/]+)\/read$/.exec(path);
         if (read) {
@@ -69,7 +74,7 @@ describe('the Activity tab', () => {
         vi.resetModules();
         await import('../src/cockpit.js');
         window.SKYVE.cockpit.changed(); // the push stream is open, so the mount's fetch does not wait for it
-        window.SKYVE.cockpit.mount(element(), { strings: ENGLISH, user: { id: 'u1', name: 'U' }, renderer: 'pf' });
+        window.SKYVE.cockpit.mount(element(), OPTIONS);
         window.SKYVE.cockpit.open();
         await vi.waitFor(() => expect(rows()).toHaveLength(20));
         for (const shown of [40, 60]) {
@@ -102,7 +107,7 @@ describe('the Activity tab', () => {
         });
         vi.resetModules();
         await import('../src/cockpit.js');
-        window.SKYVE.cockpit.mount(element(), { strings: ENGLISH, user: { id: 'u1', name: 'U' }, renderer: 'pf' });
+        window.SKYVE.cockpit.mount(element(), OPTIONS);
         window.SKYVE.cockpit.open();
         await vi.waitFor(() => expect(rows()).toHaveLength(20));
         const mains = rows().slice(0, 3).map((row) => row.querySelector('[data-skyve-cockpit-row]'));
@@ -137,7 +142,7 @@ describe('the Activity tab', () => {
         vi.resetModules();
         await import('../src/cockpit.js');
         window.SKYVE.cockpit.changed(); // the push stream is open, so the mount's fetch does not wait for it
-        window.SKYVE.cockpit.mount(element(), { strings: ENGLISH, user: { id: 'u1', name: 'U' }, renderer: 'pf' });
+        window.SKYVE.cockpit.mount(element(), OPTIONS);
         window.SKYVE.cockpit.open();
         await vi.waitFor(() => expect(rows()).toHaveLength(20));
         element().querySelector('#skyve-cockpit-new-reminder').click();

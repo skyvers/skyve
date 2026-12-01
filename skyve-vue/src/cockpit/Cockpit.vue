@@ -1,12 +1,13 @@
 <script setup>
 /**
- * The cockpit panel: a header, the four tabs and the selected tab's content. Docked beside the page on a wide window,
- * with a drag handle on its left edge to change its width; a full-screen sheet (a modal dialog) on a narrow one.
+ * The cockpit panel, once it has loaded (see load.js; shell.js stands in its place until then): a header, the four tabs
+ * and the selected tab's content. Docked beside the page on a wide window, with a drag handle on its left edge to
+ * change its width; a full-screen sheet (a modal dialog) on a narrow one.
  * The handle is a button (dragged, or moved with the arrow keys) whose label says the width.
  */
 import { nextTick, watch } from 'vue';
 import { state, t, wide, width, maxWidth, clampWidth, saveWidth, MIN_WIDTH } from './state.js';
-import { closePanel, focusPanel, PANEL_ID } from './visibility.js';
+import { closePanel, focusPanel, keySheet, PANEL_ID } from './visibility.js';
 import ActivityTab from './ActivityTab.vue';
 import MessagesTab from './MessagesTab.vue';
 import InboxTab from './InboxTab.vue';
@@ -15,8 +16,6 @@ import InboxTab from './InboxTab.vue';
 const TABS = ['assistant', 'messages', 'inbox', 'activity'];
 /** How far an arrow key moves the drag handle, in pixels. */
 const KEY_STEP = 16;
-/** The elements Tab reaches in a sheet (not a menu's items, which are reached with the arrow keys). */
-const FOCUSABLE = ':is(a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), [tabindex]):not([tabindex="-1"])';
 
 /**
  * A sheet is modal, so it takes focus whenever it appears: opened by the host's open(), restored by a replayed queue,
@@ -57,32 +56,6 @@ function keyTabs(event) {
 	if (to !== undefined) {
 		event.preventDefault();
 		selectTab(TABS[(to + TABS.length) % TABS.length]);
-	}
-}
-
-/**
- * Keeps Tab inside the sheet, and closes the sheet on Escape.
- */
-function keyPanel(event) {
-	if (wide.value) {
-		return;
-	}
-	if (event.key === 'Escape') {
-		event.preventDefault();
-		closePanel();
-	}
-	else if (event.key === 'Tab') {
-		const focusable = [...event.currentTarget.querySelectorAll(FOCUSABLE)];
-		const first = focusable[0];
-		const last = focusable.at(-1);
-		if (event.shiftKey && (document.activeElement === first)) {
-			event.preventDefault();
-			last.focus();
-		}
-		else if (!event.shiftKey && (document.activeElement === last)) {
-			event.preventDefault();
-			first.focus();
-		}
 	}
 }
 
@@ -140,7 +113,7 @@ function keyResize(event) {
 		:role="wide ? null : 'dialog'"
 		:aria-modal="wide ? null : 'true'"
 		aria-labelledby="skyve-cockpit-title"
-		@keydown="keyPanel"
+		@keydown="keySheet"
 	>
 		<button
 			v-if="wide"

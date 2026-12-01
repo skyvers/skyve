@@ -44,9 +44,18 @@ function stub() {
 	}
 }
 
+/** The texts a page gives the panel itself: those needed before it has loaded, or without it. */
+const INLINE = ['cockpit.title', 'cockpit.close', 'cockpit.button', 'cockpit.button.unread', 'cockpit.loading', 'cockpit.error.load',
+	'cockpit.error.network', 'cockpit.error.server', 'cockpit.error.unexpected'];
+
 /** What the host page does once its frame is drawn: mount the panel, attach the button, record the view. */
 function host() {
-	window.SKYVE.cockpit.mount($('dev-cockpit'), { strings: ENGLISH, user: { id: 'u1', name: 'Mike Sands' }, renderer: 'pf' });
+	window.SKYVE.cockpit.mount($('dev-cockpit'), {
+		strings: Object.fromEntries(INLINE.map((key) => [key, ENGLISH[key]])),
+		stringsUrl: 'cockpit/strings?v=dev',
+		user: { id: 'u1', name: 'Mike Sands' },
+		renderer: 'pf'
+	});
 	window.SKYVE.cockpit.attachButton($('dev-cockpit-button'));
 	window.SKYVE.cockpit.context({ module: 'time', document: 'Timesheet', bizId: 'ts1', bizKey: 'Week ending 22 Nov', webId: 'w1', persisted: true });
 	window.SKYVE.cockpit.changed();

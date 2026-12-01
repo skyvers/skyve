@@ -1,9 +1,9 @@
 import { reactive } from 'vue';
-import { state } from './state.js';
 import { call, routerUrl, ServerError } from './server.js';
 import { isNowhere } from './access.js';
-import { attemptByUser, attemptInBackground, items, openInPage, openRecord, refresh, serial, PAGE, MAX_LIMIT }
-	from './activity.js';
+import { attemptByUser, attemptInBackground, refresh, serial } from './attempt.js';
+import { setInboxCount } from './counts.js';
+import { items, openInPage, openRecord, PAGE, MAX_LIMIT } from './activity.js';
 
 /** HTTP's not found, which an items fetch answers when the group's provider has gone. */
 const NOT_FOUND = 404;
@@ -152,7 +152,7 @@ async function loadGroups(attempt) {
 			}
 		}
 		inbox.loaded = true;
-		state.counts.inbox = inbox.groups.reduce((sum, group) => sum + (group.failed ? 0 : group.count), 0);
+		setInboxCount(inbox.groups.reduce((sum, group) => sum + (group.failed ? 0 : group.count), 0));
 		for (const group of inbox.groups) {
 			if ((group.count > 0) && !group.failed) {
 				queueOf(group).refresh();

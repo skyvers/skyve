@@ -29,7 +29,7 @@ export function routerUrl(href) {
 /**
  * A failed call, with a message for the user, and the answer's HTTP status (0 when there was no answer, or the failure
  * was not the answer's). Errors of any other kind are the panel's own and are not shown as they are (see messageOf() in
- * activity.js).
+ * attempt.js).
  */
 export class ServerError extends Error {
 	constructor(message, status = 0) {
@@ -55,8 +55,8 @@ const firstAnswer = new Promise((resolve) => {
 
 /**
  * Calls the cockpit server: a GET when there is no body, otherwise a POST of the body as JSON. Same origin, so the
- * session cookie goes with it. Every request the panel makes goes through here, and so does Skyve's per-session CSRF
- * token: it is kept from the X-CSRF-TOKEN header of every answer
+ * session cookie goes with it. Every request the panel makes but the one for its strings (fetchStrings) goes through
+ * here, and so does Skyve's per-session CSRF token: it is kept from the X-CSRF-TOKEN header of every answer
  * that has one (the last wins, error answers included) and sent in that header on every POST. A POST made before any
  * answer has arrived waits for the first, asking for the counts itself when nothing has been asked yet (the first
  * mount's fetch waits for the push stream, a POST does not); if that brought no token, or the first call
@@ -98,6 +98,13 @@ export async function call(path, body, { keepalive = false } = {}) {
 	}
 	csrfToken = response.headers.get(CSRF_HEADER) ?? csrfToken;
 	firstAnswered();
+	return jsonOf(response);
+}
+
+/**
+ * The JSON an answer holds (null for an empty answer), or a ServerError whose message is for the user (see call).
+ */
+async function jsonOf(response) {
 	const text = await response.text();
 	let json = null;
 	try {
@@ -113,4 +120,18 @@ export async function call(path, body, { keepalive = false } = {}) {
 		throw new ServerError(t('cockpit.error.server', response.status), response.status);
 	}
 	return json;
+}
+
+/**
+ * GETs the panel's strings, i18n key to text, from where mount() said they are (stringsUrl, relative to the context
+ * root). The browser may keep the answer for as long as its URL stands, so unlike call() this takes no CSRF token from
+ * it, as a kept one would be an old one, and it is not the first answer that POSTs wait for.
+ * Rejects when the strings could not be fetched or the answer has none.
+ */
+export async function fetchStrings(url) {
+	const answer = await jsonOf(await fetch(`${contextRoot}${url}`, { headers: { Accept: 'application/json' } }));
+	if (!answer?.strings) {
+		throw new TypeError(`GET ${url}: no strings`);
+	}
+	return answer.strings;
 }

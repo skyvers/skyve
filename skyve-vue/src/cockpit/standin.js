@@ -4,11 +4,11 @@
  *
  * window.cockpitStandIn exposes its data and switches to the dev page and the browser checks. With ?ties in the page's
  * URL, the 19th to 22nd newest notifications share one created time (across the first page's end); with ?hold, GETs
- * are not answered until cockpitStandIn.release(); with ?notoken, no answer carries a CSRF token.
+ * but strings are not answered until cockpitStandIn.release(); with ?notoken, no answer carries a CSRF token.
  *
  * What it does, as the real server does (CockpitServlet and DefaultCockpit, merged), so the panel meets the same answers:
  * - Only GET and POST are answered; any other method is 405 {"error"} with an Allow: GET, POST header. An unknown call
- *   (GET or POST) is 404 {"error"}. Every answer, errors included, has Cache-control: private,no-cache,no-store and
+ *   (GET or POST) is 404 {"error"}. Every answer but strings, errors included, has Cache-control: private,no-cache,no-store and
  *   carries the session's CSRF token in an X-CSRF-TOKEN header.
  * - A POST whose X-CSRF-TOKEN header is missing or not the session's token is refused with 403 {"error"}, before
  *   anything else (an unknown call, a body that is not JSON), and the user stays signed in.
@@ -17,6 +17,8 @@
  * - Every failure is {"error": "a message for the user"} with a 4xx or 5xx status; the message is shown as it is, and
  *   the texts are the server's English ones (cockpit.server.* in i18n.properties). A refused call changes nothing and
  *   pushes nothing.
+ * - GET strings?v=<hash> answers 200 {strings}, the panel's texts (key to text). It alone carries no CSRF token (nor the
+ *   no-store headers when v is the current hash, "dev" here: it is then private,max-age=31536000,immutable).
  * - GET counts answers 200 {activity, messages, inbox}, all numbers, never an empty body.
  * - GET notifications?before=&beforeId=&limit= answers 200 {items, more}: newest first, then by id descending for equal
  *   created times (so one order from call to call), at most limit, more a boolean. before and beforeId are the created
@@ -91,6 +93,8 @@
  *   open elsewhere and the payrolls nowhere (see ACCESS).
  * - There is no inbox POST: one is 404 "There is no such cockpit call.", after the CSRF check.
  */
+import { ENGLISH } from './strings.js';
+
 const MINUTE = 60000;
 /** The user signed in (the dev page mounts the panel as this user). */
 const ME = { id: 'u1', name: 'Mike Sands' };
@@ -1447,6 +1451,19 @@ const INBOX_ROUTES = [
 ];
 ROUTES.push(...INBOX_ROUTES);
 
+/** The hash of the panel's texts, as the dev page's stringsUrl has it. */
+const STRINGS_HASH = 'dev';
+
+/**
+ * GET /cockpit/strings?v=: the panel's texts, which a browser may keep when v is their hash, and never a CSRF token (a
+ * kept one would be an old one).
+ */
+function strings(params) {
+	const kept = (params.get('v') === STRINGS_HASH) ? 'private, max-age=31536000, immutable' : 'private,no-cache,no-store';
+	return new Response(JSON.stringify({ strings: ENGLISH }), { headers: { 'Content-Type': 'application/json', 'Cache-Control': kept } });
+}
+ROUTES.push(['GET', /^strings$/, (match, params) => strings(params)]);
+
 /**
  * Forgets the cached inbox count and pushes inbox, as EXT.getCockpit().inboxChanged(user) does.
  */
@@ -1525,7 +1542,7 @@ window.fetch = async (input, init = {}) => {
 	server.failNext = false;
 	// answer on a later task, as a server would
 	await new Promise((resolve) => setTimeout(resolve, 0));
-	if ((method === 'GET') && held) {
+	if ((method === 'GET') && (path !== 'strings')) {
 		await held;
 	}
 	if ((method === 'POST') && (csrf !== server.token)) {
