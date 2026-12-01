@@ -55,8 +55,9 @@ the fetches of hidden tabs.
   delayed: by a random time of 0 to 2,000 ms. Pushes that arrive while one waits share it (no second timer, and the time
   is not extended). What is on screen (the Activity, Inbox or Messages tab, or the open thread) is fetched at once as now,
   and so is the page's first fetch. A counts fetch the user's own action asks for is not delayed, and cancels a waiting
-  one. Where the Inbox tab's refresh follows the counts, it still does not wait: on screen comes first, and its sum stands
-  as the inbox count afterwards (the badge must end at the groups' sum, as today). One named constant.
+  one. The Inbox tab's refresh does not wait for
+  a delayed counts fetch. Its sum beats a counts answer only when that counts request was sent before the sum was set; one
+  sent later is newer, and its inbox count stands (from the review: a joined wait kept a sum older than the push). One named constant.
 - **P8a. The window scales with the audience** (Mike, 1 December 2026; amends P8's 2,000 ms). A cockpit push item carries
   `spread`, whole milliseconds: 10 for each user the push names, at most 10,000. `SseClientHandler` adds it as it writes
   the event, from `PushMessage.getUserIds().size()`, so no caller and no public API changes. A counts fetch that a push
