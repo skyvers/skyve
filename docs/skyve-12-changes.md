@@ -649,10 +649,7 @@ customer, and a multi-tenant archive read would be restricted to the reader's cu
 installation with a `customer` in `skyve.json` exports and reads as it did, and its archive indexes
 need no rebuild.
 
-**Converters of your own.** A `DocumentConverter` of yours needs no `bizCustomer` field for this:
-the index job adds the customer to every row itself, under a field of its own (`_customer`), and
-every read is restricted on that. Index `bizCustomer` only if your own filters use it; as a
-`TextField` it is lower-cased, as your other text fields are.
+A `DocumentConverter` of yours needs no change: the index job adds the customer to each row itself.
 
 ### The inbox
 
