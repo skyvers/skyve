@@ -2,6 +2,7 @@ package org.skyve.impl.metadata;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -39,9 +40,11 @@ import org.skyve.metadata.model.document.fluent.FluentAssociation;
 import org.skyve.metadata.model.document.fluent.FluentAttribute;
 import org.skyve.metadata.model.document.fluent.FluentCollection;
 import org.skyve.metadata.model.document.fluent.FluentDocument;
+import org.skyve.metadata.model.document.fluent.FluentDynamic;
 import org.skyve.metadata.model.document.fluent.FluentEnumeratedValue;
 import org.skyve.metadata.model.document.fluent.FluentEnumeration;
 import org.skyve.metadata.model.document.fluent.FluentInverseMany;
+import org.skyve.metadata.model.document.fluent.FluentInverseOne;
 import org.skyve.metadata.model.document.fluent.FluentParentDocument;
 import org.skyve.metadata.model.document.fluent.FluentPersistent;
 import org.skyve.metadata.model.document.fluent.FluentText;
@@ -52,6 +55,7 @@ import org.skyve.metadata.repository.ProvidedRepository;
 import org.skyve.metadata.user.UserAccess;
 import org.skyve.util.Binder.TargetMetaData;
 
+import modules.admin.Group.GroupExtension;
 import util.AbstractH2Test;
 
 /**
@@ -168,6 +172,49 @@ class DocumentHierarchyModulesH2Test extends AbstractH2Test {
 		});
 	}
 
+	/** The dynamic attribute is one of the document that an inherited relation names. */
+	@Test
+	void aDynamicAttributeOfTheDocumentRelatedToTheOneAtTheTopIsFound() {
+		withEachOfTheNames(names -> {
+			hierarchy(names);
+			repository.putDocument(admin, document(TARGET, "ADM").addText(textAttribute("targetText").dynamic(true)).get());
+
+			assertTrue(bottom.hasDynamic());
+		});
+	}
+
+	/** Another document of the name of the one that an inherited relation names is dynamic, or has dynamic attributes. */
+	@Test
+	void nothingDynamicOfADocumentOfTheNameOfTheOneRelatedIsFound() {
+		withEachOfTheNames(names -> {
+			hierarchy(names);
+			if (names == Names.ITS_OWN) {
+				repository.putDocument(test, document(TARGET, "OWN").addText(textAttribute("ownText").dynamic(true)).get());
+			}
+
+			assertFalse(bottom.hasDynamic());
+		});
+		withEachOfTheNames(names -> {
+			hierarchy(names);
+			if (names == Names.ITS_OWN) {
+				repository.putDocument(test, text(document(TARGET, "OWN").dynamic(new FluentDynamic()), "ownText").get());
+			}
+
+			assertFalse(bottom.hasDynamic());
+		});
+	}
+
+	/** An inherited relation to a dynamic document. */
+	@Test
+	void aDynamicDocumentRelatedToTheOneAtTheTopIsFound() {
+		withEachOfTheNames(names -> {
+			hierarchy(names);
+			repository.putDocument(admin, text(document(TARGET, "ADM").dynamic(new FluentDynamic()), "targetText").get());
+
+			assertTrue(bottom.hasDynamic());
+		});
+	}
+
 	/** An inherited relation names a document within the module of the document that declares it. */
 	@Test
 	void aRelatedDocumentIsThatOfTheInheritedRelation() {
@@ -208,6 +255,47 @@ class DocumentHierarchyModulesH2Test extends AbstractH2Test {
 				assertEquals("admin", target.getDocument().getOwningModuleName());
 				assertEquals("parentText", Objects.requireNonNull(target.getAttribute()).getName());
 				assertEquals(Bean.class, BindUtil.getMetaDataForBinding(c, test, bottom, "parent").getType());
+			}
+		});
+	}
+
+	/** Each inherited relation in a binding is of the document at the top, and so is that of the document it leads back to. */
+	@Test
+	void aBindingThroughInheritedRelationsResolvesThroughTheHierarchy() {
+		withEachOfTheNames(names -> {
+			hierarchy(names);
+			repository.putDocument(admin, relations(text(document(TOP, "ADM"), "topText"), TARGET).get());
+			repository.putDocument(admin, text(document(TARGET, "ADM"), "targetText").addAssociation(
+					new FluentAssociation().name("back").displayName("Back").documentName(BOTTOM).type(AssociationType.aggregation)).get());
+			refer(admin, BOTTOM, "test");
+
+			for (Customer c : new Customer[] {customer, null}) {
+				for (String relation : new String[] {"topLink", "topLinks[0]", "topLinksElementById(1)", "topInverse", "topInverses[0]"}) {
+					TargetMetaData target = BindUtil.getMetaDataForBinding(c, test, bottom, relation + ".targetText");
+					assertEquals("admin", target.getDocument().getOwningModuleName(), relation);
+					assertEquals("targetText", Objects.requireNonNull(target.getAttribute()).getName(), relation);
+
+					target = BindUtil.getMetaDataForBinding(c, test, bottom, relation + ".back." + relation + ".back.topText");
+					assertEquals("test", target.getDocument().getOwningModuleName(), relation);
+					assertEquals("topText", Objects.requireNonNull(target.getAttribute()).getName(), relation);
+				}
+			}
+		});
+	}
+
+	/** The type of an inherited relation is the class of the document it names within the module of the one that declares it. */
+	@Test
+	void aBindingToAnInheritedRelationHasTheClassOfTheDocumentRelated() {
+		withEachOfTheNames(names -> {
+			hierarchy(names);
+			repository.putDocument(admin, relations(document(TOP, "ADM"), "Group").get());
+			know(names, test, "Group", "admin");
+
+			for (Customer c : new Customer[] {customer, null}) {
+				assertEquals(GroupExtension.class, BindUtil.getMetaDataForBinding(c, test, bottom, "topLink").getType());
+				assertEquals(GroupExtension.class, BindUtil.getMetaDataForBinding(c, test, bottom, "topInverse").getType());
+				assertEquals(List.class, BindUtil.getMetaDataForBinding(c, test, bottom, "topLinks").getType());
+				assertEquals(List.class, BindUtil.getMetaDataForBinding(c, test, bottom, "topInverses").getType());
 			}
 		});
 	}
@@ -430,6 +518,25 @@ class DocumentHierarchyModulesH2Test extends AbstractH2Test {
 									.pluralAlias(name)
 									.bizKeyExpression(name)
 									.persistent(new FluentPersistent().name(tablePrefix + '_' + name).strategy(ExtensionStrategy.joined));
+	}
+
+	/** Adds a relation of each kind to a document. */
+	private static FluentDocument relations(FluentDocument document, String relatedDocumentName) {
+		FluentInverseOne inverseOne = new FluentInverseOne().name("topInverse").documentName(relatedDocumentName);
+		inverseOne.get().setReferenceName("top");
+		FluentInverseMany inverseMany = new FluentInverseMany().name("topInverses").documentName(relatedDocumentName);
+		inverseMany.get().setReferenceName("top");
+		return document.addAssociation(new FluentAssociation().name("topLink")
+																.displayName("Top Link")
+																.documentName(relatedDocumentName)
+																.type(AssociationType.aggregation))
+						.addCollection(new FluentCollection().name("topLinks")
+																.displayName("Top Links")
+																.documentName(relatedDocumentName)
+																.type(CollectionType.aggregation)
+																.minCardinality(0))
+						.addInverseOne(inverseOne.displayName("Top Inverse"))
+						.addInverseMany(inverseMany.displayName("Top Inverses"));
 	}
 
 	private static FluentDocument text(FluentDocument document, String name) {
