@@ -132,21 +132,15 @@ Work through this list. Each item links to the detail.
     create them before you start. See [Messages](#messages).
 17. **A customer override of `admin.User` must add the `cockpit` association.** See
     [Overriding admin.User](#overriding-adminuser).
-18. **A multi-tenant installation with an archive must rebuild its archive indexes once**, or
-    archived audits and mail logs indexed before the upgrade drop out of every list and read. See
-    [Archive indexes in a multi-tenant installation](#archive-indexes-in-a-multi-tenant-installation).
-19. **The archive job now exports every customer** of a multi-tenant installation, not only its
-    schedule's customer, so its first run after the upgrade takes on the other customers' backlog.
-    See [Export for every customer](#export-for-every-customer).
-20. **With `smtp.logBodyExcerpt` on, the start of each message digest is kept in the mail log**,
+18. **With `smtp.logBodyExcerpt` on, the start of each message digest is kept in the mail log**,
     which administrators can read. See [The email digest](#the-email-digest).
-21. **H2 index names now include their table**, so an H2 database gets its indexes again under the
+19. **H2 index names now include their table**, so an H2 database gets its indexes again under the
     new names at its next DDL update; the old ones stay until you drop them. See
     [Messages](#messages).
-22. **A class of yours that implements `Persistence` directly, or extends `AbstractPersistence`,
+20. **A class of yours that implements `Persistence` directly, or extends `AbstractPersistence`,
     must add `addAfterCommit`.** One that extends `AbstractHibernatePersistence` needs nothing. A
-    custom `MailService` still compiles (its new methods have defaults), but see item 23.
-23. **Password reset, two-factor code and security log mails are sent off the request thread.**
+    custom `MailService` still compiles (its new methods have defaults), but see item 21.
+21. **Password reset, two-factor code and security log mails are sent off the request thread.**
     A failure to send one is in the mail log and the server log, not on the page. The password
     reset mail is sent once the reset token is committed, so a failed send no longer rolls the
     token back: the user asks again. **A custom `MailService` is now called on the `skyve-async-n`
@@ -155,14 +149,14 @@ Work through this list. Each item links to the detail.
     also runs with the user's persistence bound but no transaction, so it must not write to the
     database through that persistence. See
     [After-commit actions, async work and async mail](#after-commit-actions-async-work-and-async-mail).
-24. **A class of yours that implements `User` directly must add `canAccess(UserAccess)`.** One that
+22. **A class of yours that implements `User` directly must add `canAccess(UserAccess)`.** One that
     extends `UserImpl` or `SuperUser` needs nothing, and nor does a mock. See
     [Refused links](#refused-links).
-25. **To get the refusal page, take `pages/refused.jsp`, `web.xml` and the i18n keys, and let your
+23. **To get the refusal page, take `pages/refused.jsp`, `web.xml` and the i18n keys, and let your
     `UxUiSelector` say what it can switch to.** Until then a refused record goes to the error page, as it
     did, and so does a refused list, which rendered without its rows. See
     [Refused links](#refused-links).
-26. **Texts no longer follow the server's default locale.** A language with no `i18n` bundle, English
+24. **Texts no longer follow the server's default locale.** A language with no `i18n` bundle, English
     included, now gets the root bundle's English. It got the bundle of the JVM's default locale where
     there is one, so a server in German showed English users German. If you relied on that, add a bundle
     for the users' language. If your own English is in a country's bundle, such as `i18n_en_AU`, put it
@@ -644,32 +638,14 @@ conversation then reads across the database and the archive, in order. At about 
 people posting 100 messages a day make about 7 GB a year. Archive files are not backed up by
 Skyve's backup.
 
-#### Export for every customer
+#### The archive and customers
 
-`ArchiveJob` exported only the customer of its schedule's user, so in a multi-tenant installation
-the other customers' audits and mail logs were never archived or deleted. It now exports every
-customer, whoever runs it: a customer's administrator who runs the job by hand exports every
-customer too, and its `admin.Job` row shows the counts for the whole installation (its log lines
-repeat once per customer and name none). The customers are exported in a fixed order under the one
-`exportRuntimeSec` limit, so one customer's large backlog can hold back the customers after it
-until it is cleared; the first run after the upgrade takes on every customer's backlog, a limit at
-a time. A configured document that a customer does not have is skipped for that customer, with a
-warning. A single-customer installation (a `customer` in `skyve.json`) is unchanged, and still fails
-the job for a configured document its customer lacks.
-
-#### Archive indexes in a multi-tenant installation
-
-Every archived row is now indexed with its customer, exactly as the customer is named (case
-included), and in a multi-tenant installation (no `customer` in `skyve.json`) every archive read is
-restricted to the reader's customer: the archived audit and mail log lists, audit history, archived
-mail log retrieval and archived messages; customers whose names differ only by case never read each
-other's rows. Rows
-indexed before the upgrade carry no customer, so they drop out of those lists and reads until the
-index is rebuilt. To rebuild a document's index, stop the server (or make sure the archive job is
-not running), delete `content/archive/<directory>/index` for each document in `archive.documents`,
-and start again: `IndexArchivesJob` finds no index progress and indexes every archive file of that
-document again at its next run. The archive files themselves are unchanged. A single-customer
-installation needs nothing.
+Skyve does not start with an archive configured on a multi-tenant installation (no `customer` in
+`skyve.json`), as before, so there is nothing to do for this. The archive now keeps customers apart
+all the same: the export job exports each customer in turn, every archived row is indexed with its
+customer, and a multi-tenant archive read would be restricted to the reader's customer. An
+installation with a `customer` in `skyve.json` exports and reads as it did, and its archive indexes
+need no rebuild.
 
 **Converters of your own.** A `DocumentConverter` of yours needs no `bizCustomer` field for this:
 the index job adds the customer to every row itself, under a field of its own (`_customer`), and
