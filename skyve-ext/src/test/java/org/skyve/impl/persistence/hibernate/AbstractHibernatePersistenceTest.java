@@ -10,10 +10,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
-import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -68,16 +66,11 @@ import org.skyve.impl.persistence.hibernate.dialect.SkyveDialect;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.job.IteratingJob;
 import org.skyve.metadata.model.document.Document;
-import org.skyve.metadata.MetaDataException;
 import org.skyve.metadata.customer.Customer;
-import org.skyve.metadata.model.Extends;
-import org.skyve.metadata.model.Persistent;
-import org.skyve.metadata.model.Persistent.ExtensionStrategy;
 import org.skyve.metadata.module.Module;
 import org.skyve.metadata.module.query.BizQLDefinition;
 import org.skyve.metadata.module.query.MetaDataQueryDefinition;
 import org.skyve.metadata.module.query.SQLDefinition;
-import org.skyve.metadata.repository.NoOpProvidedRepository;
 import org.skyve.metadata.repository.ProvidedRepository;
 import org.skyve.metadata.user.DocumentPermissionScope;
 import org.skyve.metadata.user.User;
@@ -1274,63 +1267,6 @@ class AbstractHibernatePersistenceTest {
 		};
 		u.setCustomerName("");
 		return u;
-	}
-
-	/**
-	 * A document's filters are those of the document at the top of its hierarchy, which can be in the module of the
-	 * document it extends, and not be known in its own.
-	 */
-	@Test
-	void testSetFiltersClimbsAHierarchyThroughTheModuleOfEachDocument() throws Exception {
-		ProvidedRepository original = getRepository();
-		Module bottomModule = mock(Module.class);
-		Module middleModule = mock(Module.class);
-		Document bottom = extending("bottom", "Bottom", "Middle");
-		Document middle = extending("middle", "Middle", "Contact");
-		Document top = mock(Document.class);
-		when(top.getOwningModuleName()).thenReturn("admin");
-		when(top.getName()).thenReturn("Contact");
-		when(top.getPersistent()).thenReturn(joined("ADM_Contact"));
-		when(bottomModule.getDocument(any(), anyString())).thenThrow(new MetaDataException("not in the bottom module"));
-		doReturn(middle).when(bottomModule).getDocument(any(), eq("Middle"));
-		doReturn(top).when(middleModule).getDocument(any(), eq("Contact"));
-		Map<String, Module> modules = Map.of("bottom", bottomModule, "middle", middleModule, "admin", mock(Module.class));
-		setRepository(new NoOpProvidedRepository() {
-			@Override
-			public Module getModule(Customer customer, String moduleName) {
-				return modules.get(moduleName);
-			}
-		});
-		TestHibernatePersistence persistence = new TestHibernatePersistence();
-		try {
-			persistence.setUser(createTestUser());
-			Method setFilters = AbstractHibernatePersistence.class.getDeclaredMethod("setFilters", Document.class, org.skyve.metadata.user.DocumentPermissionScope.class);
-			setFilters.setAccessible(true);
-
-			assertDoesNotThrow(() -> setFilters.invoke(persistence, bottom, org.skyve.metadata.user.DocumentPermissionScope.global));
-		}
-		finally {
-			setRepository(original);
-			persistence.close();
-		}
-	}
-
-	private static Document extending(String moduleName, String documentName, String baseDocumentName) {
-		Document result = mock(Document.class);
-		Extends inherits = mock(Extends.class);
-		when(inherits.getDocumentName()).thenReturn(baseDocumentName);
-		when(result.getExtends()).thenReturn(inherits);
-		when(result.getOwningModuleName()).thenReturn(moduleName);
-		when(result.getName()).thenReturn(documentName);
-		when(result.getPersistent()).thenReturn(joined(documentName));
-		return result;
-	}
-
-	private static Persistent joined(String name) {
-		Persistent result = new Persistent();
-		result.setName(name);
-		result.setStrategy(ExtensionStrategy.joined);
-		return result;
 	}
 
 	private static User userForModule(Module module) {

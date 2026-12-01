@@ -10,6 +10,7 @@ import java.util.Collections;
 import java.util.Date;
 import java.util.Deque;
 import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -257,6 +258,23 @@ public abstract class AbstractHibernatePersistence extends AbstractPersistence {
 	 * conversation is cached between requests, after its transaction has ended.
 	 */
 	private transient List<PendingAction> afterCommitActions = null;
+
+	/**
+	 * The document whose scope each entity that has filters has, by entity name, as last found when document permission
+	 * scopes were applied, or {@code null} before they have been. Transient, as the user is set on a conversation's
+	 * persistence each time it is used.
+	 */
+	private transient Map<String, ScopedDocument> scopedDocuments = null;
+
+	/**
+	 * A document whose scope an entity's filters have.
+	 *
+	 * @param moduleName The name of the module that owns the document.
+	 * @param documentName The document name.
+	 */
+	private record ScopedDocument(@Nonnull String moduleName, @Nonnull String documentName) {
+		// a value
+	}
 	
 	/**
 	 * Create a new persistence instance with a manual-flush Hibernate session.
@@ -1024,17 +1042,19 @@ public abstract class AbstractHibernatePersistence extends AbstractPersistence {
 	private void applyDocumentPermissionScopes(@Nonnull BiFunction<String, String, DocumentPermissionScope> scopeOf) {
 		ProvidedRepository repository = ProvidedRepositoryFactory.getNullSafe();
 		Customer customer = user.getCustomer();
+		Map<String, ScopedDocument> documents = new HashMap<>();
+		scopedDocuments = documents;
 
 		for (String moduleName : repository.getAllVanillaModuleNames()) {
 			Set<String> documentNames = new HashSet<>();
 			Module customerModule = hasModule(customer, moduleName) ? repository.getModule(customer, moduleName) : null;
 			if (customerModule != null) {
-				applyFilters(customer, customerModule, moduleName, documentNames, scopeOf);
+				applyFilters(customer, customerModule, moduleName, documentNames, documents, scopeOf);
 			}
 
 			Module vanillaModule = repository.getModule(null, moduleName);
 			if (vanillaModule != null) {
-				applyFilters(null, vanillaModule, moduleName, documentNames, scopeOf);
+				applyFilters(null, vanillaModule, moduleName, documentNames, documents, scopeOf);
 			}
 		}
 	}
@@ -1057,19 +1077,24 @@ public abstract class AbstractHibernatePersistence extends AbstractPersistence {
 	 * @param module The module.
 	 * @param moduleName The module name.
 	 * @param documentNames The names of the documents done, to which those done here are added.
+	 * @param documents The documents whose scopes were applied, by entity name, to which those applied here are added.
 	 * @param scopeOf Answers the scope to apply to a document of a module.
 	 */
 	private void applyFilters(@Nullable Customer customer,
 								@Nonnull Module module,
 								@Nonnull String moduleName,
 								@Nonnull Set<String> documentNames,
+								@Nonnull Map<String, ScopedDocument> documents,
 								@Nonnull BiFunction<String, String, DocumentPermissionScope> scopeOf) {
 		for (Entry<String, DocumentRef> ref : module.getDocumentRefs().entrySet()) {
 			String documentName = ref.getKey();
 			if (moduleName.equals(ref.getValue().getOwningModuleName()) && // document belongs to this module
-					documentNames.add(documentName) &&
-					hasFilters(customer, module, moduleName, documentName)) {
-				applyFilters(moduleName, documentName, scopeOf.apply(moduleName, documentName));
+					documentNames.add(documentName)) {
+				String entityName = getDocumentEntityName(moduleName, documentName);
+				if (hasFilters(customer, module, entityName, documentName)) {
+					applyFilters(entityName, scopeOf.apply(moduleName, documentName));
+					documents.put(entityName, new ScopedDocument(moduleName, documentName));
+				}
 			}
 		}
 	}
@@ -1081,17 +1106,16 @@ public abstract class AbstractHibernatePersistence extends AbstractPersistence {
 	 *
 	 * @param customer The customer whose version of the module it is, or <code>null</code> for the vanilla module.
 	 * @param module The module.
-	 * @param moduleName The module name.
+	 * @param entityName The name of the document's entity.
 	 * @param documentName The name of a document that belongs to the module.
 	 * @return <code>true</code> if filters are to be applied.
 	 */
-	private boolean hasFilters(@Nullable Customer customer,
-								@Nonnull Module module,
-								@Nonnull String moduleName,
-								@Nonnull String documentName) {
-		EntityPersister persister = ((SessionFactoryImplementor) sf).getMetamodel().entityPersisters().get(getDocumentEntityName(moduleName, documentName));
-		if (persister != null) {
-			return (persister.getEntityMetamodel().getSuperclass() == null);
+	private static boolean hasFilters(@Nullable Customer customer,
+										@Nonnull Module module,
+										@Nonnull String entityName,
+										@Nonnull String documentName) {
+		if (isMapped(entityName)) {
+			return entityName.equals(getRootEntityName(entityName));
 		}
 
 		Document document = module.getDocument(customer, documentName);
@@ -1101,50 +1125,46 @@ public abstract class AbstractHibernatePersistence extends AbstractPersistence {
 	}
 
 	/**
+	 * Determines whether an entity is mapped.
+	 *
+	 * @param entityName The entity name.
+	 * @return <code>true</code> if it is.
+	 */
+	private static boolean isMapped(@Nonnull String entityName) {
+		return ((SessionFactoryImplementor) sf).getMetamodel().entityPersisters().containsKey(entityName);
+	}
+
+	/**
+	 * Returns the name of the entity at the top of an entity's hierarchy, which has the filters of them all.
+	 *
+	 * @param entityName The entity name.
+	 * @return The name of the entity at the top, which is this one's when it is at the top, or is not mapped.
+	 */
+	private static @Nonnull String getRootEntityName(@Nonnull String entityName) {
+		EntityPersister persister = ((SessionFactoryImplementor) sf).getMetamodel().entityPersisters().get(entityName);
+		return (persister == null) ? entityName : persister.getEntityMetamodel().getRootName();
+	}
+
+	/**
 	 * Configure Hibernate filters for a specific document and scope.
-	 * The filters of an ORM sub-class are those of the document at the top of its hierarchy.
+	 * The filters of an ORM sub-class are those of the entity at the top of its hierarchy.
 	 *
 	 * @param document The document to apply filters to.
 	 * @param scope The permission scope.
 	 */
 	private void setFilters(@Nonnull Document document, @Nonnull DocumentPermissionScope scope) {
-		ProvidedRepository repository = ProvidedRepositoryFactory.getNullSafe();
-		Customer customer = user.getCustomer();
-		String moduleName = document.getOwningModuleName();
-		
-		Document filterDocument = document;
-		Document tempFilterDocument = document;
-
-		while (tempFilterDocument != null) {
-			Customer moduleCustomer = (hasModule(customer, moduleName) ? customer : null);
-			Module module = repository.getModule(moduleCustomer, moduleName);
-			if (module == null) {
-				break;
-			}
-
-			tempFilterDocument = repository.findNearestPersistentSingleOrJoinedSuperDocument(moduleCustomer, 
-																								module,
-																								tempFilterDocument);
-			if (tempFilterDocument != null) { // ORM Subclass
-				filterDocument = tempFilterDocument;
-				moduleName = tempFilterDocument.getOwningModuleName();
-			}
-		}
-
-		applyFilters(filterDocument.getOwningModuleName(), filterDocument.getName(), scope);
+		applyFilters(getRootEntityName(getDocumentEntityName(document.getOwningModuleName(), document.getName())), scope);
 	}
 
 	/**
-	 * Enable the Hibernate filters of a document that a scope needs, and disable its others.
+	 * Enable the Hibernate filters of an entity that a scope needs, and disable its others.
 	 *
-	 * @param moduleName The name of the module that owns the document.
-	 * @param documentName The name of the document that has the filters, so not an ORM sub-class.
+	 * @param entityName The name of the entity that has the filters, so not of an ORM sub-class.
 	 * @param scope The permission scope.
 	 */
 	@SuppressWarnings("java:S3776") // Complexity OK
-	private void applyFilters(@Nonnull String moduleName, @Nonnull String documentName, @Nonnull DocumentPermissionScope scope) {
+	private void applyFilters(@Nonnull String entityName, @Nonnull DocumentPermissionScope scope) {
 		String userDataGroupId = user.getDataGroupId();
-		String entityName = getDocumentEntityName(moduleName, documentName);
 		
 		// Catch HibernateException here which may mean that gen domain needs to be run.
 		try {
@@ -1189,13 +1209,17 @@ public abstract class AbstractHibernatePersistence extends AbstractPersistence {
 	}
 	
 	/**
-	 * Reset filters to the document's default scope.
+	 * Reset the filters that {@link #setFilters(Document, DocumentPermissionScope)} set for the document to the user's own
+	 * scope, as they are once the user is set. That of an ORM sub-class is the scope of the document at the top of its
+	 * hierarchy, whose filters they are, and not its own. No rows can be read when no document is known to have them.
 	 *
 	 * @param document The document whose scope should be restored.
 	 */
 	private void resetFilters(@Nonnull Document document) {
-		DocumentPermissionScope scope = user.getScope(document.getOwningModuleName(), document.getName());
-		setFilters(document, scope);
+		String entityName = getRootEntityName(getDocumentEntityName(document.getOwningModuleName(), document.getName()));
+		ScopedDocument scoped = (scopedDocuments == null) ? null : scopedDocuments.get(entityName);
+		applyFilters(entityName,
+						(scoped == null) ? DocumentPermissionScope.none : user.getScope(scoped.moduleName(), scoped.documentName()));
 	}
 	
 	/**
@@ -3052,8 +3076,9 @@ if (document.isDynamic()) return;
 												@Nonnull ExportedReference exportedReference,
 												@Nonnull Document referenceDocument,
 												@Nullable Set<Bean> beansToBeExcluded) {
-		setFilters(referenceDocument, DocumentPermissionScope.global);
 		try {
+			setFilters(referenceDocument, DocumentPermissionScope.global);
+
 			StringBuilder queryString = new StringBuilder(64);
 			queryString.append("select bean from ");
 			queryString.append(getDocumentEntityName(referenceDocument.getOwningModuleName(), referenceDocument.getName()));

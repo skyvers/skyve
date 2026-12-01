@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
@@ -15,6 +16,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.UUID;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 
@@ -30,7 +32,12 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 import org.skyve.CORE;
+import org.skyve.domain.Bean;
+import org.skyve.domain.PersistentBean;
+import org.skyve.domain.messages.DomainException;
+import org.skyve.domain.messages.UniqueConstraintViolationException;
 import org.skyve.impl.metadata.customer.CustomerImpl;
+import org.skyve.impl.metadata.model.document.AssociationImpl;
 import org.skyve.impl.metadata.module.menu.ListItem;
 import org.skyve.impl.metadata.module.menu.MenuGroupImpl;
 import org.skyve.impl.metadata.repository.DefaultRepository;
@@ -47,6 +54,9 @@ import org.skyve.metadata.model.Dynamic;
 import org.skyve.metadata.model.Extends;
 import org.skyve.metadata.model.Persistent;
 import org.skyve.metadata.model.Persistent.ExtensionStrategy;
+import org.skyve.metadata.model.document.Association.AssociationType;
+import org.skyve.metadata.model.document.Bizlet;
+import org.skyve.metadata.model.document.Document;
 import org.skyve.metadata.module.Module;
 import org.skyve.metadata.module.Module.DocumentRef;
 import org.skyve.metadata.repository.ProvidedRepository;
@@ -57,6 +67,9 @@ import org.skyve.util.DataBuilder;
 import org.skyve.util.test.SkyveFixture.FixtureType;
 
 import modules.test.domain.AllAttributesPersistent;
+import modules.test.domain.MappedExtensionUniqueJoinedStrategy;
+import modules.test.domain.MappedSubclassedUniqueJoinedStrategy;
+import modules.test.domain.OverrideLinkTarget;
 import modules.test.domain.TestDocument;
 import modules.test.domain.UniqueConstraintPersistent;
 import util.AbstractH2Test;
@@ -82,6 +95,9 @@ class DocumentFiltersH2Test extends AbstractH2Test {
 	private static final String DATA_GROUP = "DataGroupIdFilter";
 	private static final String USER_ID = "UserIdFilter";
 	private static final String TEST = "test";
+	private static final String UNIQUE_BASE = "MappedExtensionUniqueJoinedStrategy";
+	private static final String UNIQUE_SUB = "MappedSubclassedUniqueJoinedStrategy";
+	private static final String UNIQUE_TABLE = "TEST_MappedExtensionUniqueJoinedStrategy";
 
 	/** An entity's document. */
 	private record Doc(String moduleName, String documentName) {
@@ -160,6 +176,208 @@ class DocumentFiltersH2Test extends AbstractH2Test {
 		CORE.getPersistence().delete(bean);
 
 		check("after a delete", user, user::getScope);
+	}
+
+	@Test
+	void aSaveOfASubclassWiderThanTheDocumentItExtendsLeavesTheFiltersOfTheUsersScopes() {
+		assertAll(() -> saveASubclass(CUSTOMER, DocumentPermissionScope.none, DocumentPermissionScope.global),
+					() -> saveASubclass(TEST, DocumentPermissionScope.user, DocumentPermissionScope.customer));
+	}
+
+	@Test
+	void aSaveOfASubclassNarrowerThanTheDocumentItExtendsLeavesTheFiltersOfTheUsersScopes() {
+		assertAll(() -> saveASubclass(CUSTOMER, DocumentPermissionScope.customer, DocumentPermissionScope.none),
+					() -> saveASubclass(TEST, DocumentPermissionScope.global, DocumentPermissionScope.user));
+	}
+
+	/** The check is of the constraints of the sub-class and of the document it extends. */
+	@Test
+	void aSaveThatViolatesAUniqueConstraintLeavesTheFiltersOfTheUsersScopes() {
+		User user = subclassUser(CUSTOMER, UNIQUE_BASE, DocumentPermissionScope.none, UNIQUE_SUB, DocumentPermissionScope.global);
+		uniqueRow("taken");
+		newSession(user);
+		MappedSubclassedUniqueJoinedStrategy bean = unique("taken");
+		Persistence p = CORE.getPersistence();
+
+		assertThrows(UniqueConstraintViolationException.class, () -> p.save(bean));
+
+		check("after a violation", user, user::getScope);
+	}
+
+	/** The reference is put into the metadata, and not mapped, so the check's query fails too. */
+	@Test
+	void aDeleteOfABeanThatASubclassRefersToLeavesTheFiltersOfTheUsersScopes() {
+		UserImpl user = subclassUser(CUSTOMER, "OverrideJoinedBase", DocumentPermissionScope.none, "OverrideJoinedSub", DocumentPermissionScope.global);
+		Customer customer = user.getCustomer();
+		override(customer, "OverrideJoinedSub", document -> {
+			AssociationImpl association = new AssociationImpl();
+			association.setName("linked");
+			association.setDisplayName("Linked");
+			association.setType(AssociationType.aggregation);
+			association.setDocumentName("OverrideLinkTarget");
+			document.getAttributes().add(association);
+		});
+		((CustomerImpl) customer).determineDependencies();
+		newSession(user);
+		OverrideLinkTarget bean = CORE.getPersistence().save(OverrideLinkTarget.newInstance());
+		check("after a save", user, user::getScope);
+		Persistence p = CORE.getPersistence();
+
+		assertThrows(DomainException.class, () -> p.delete(bean));
+
+		check("after a failed delete", user, user::getScope);
+	}
+
+	@Test
+	void aSaveThatLosesItsOptimisticLockLeavesTheFiltersOfTheUsersScopes() {
+		User user = subclassUser(CUSTOMER, UNIQUE_BASE, DocumentPermissionScope.none, UNIQUE_SUB, DocumentPermissionScope.global);
+		newSession(user);
+		Persistence p = CORE.getPersistence();
+		MappedSubclassedUniqueJoinedStrategy bean = p.save(unique("locked"));
+		p.newSQL("update " + UNIQUE_TABLE + " set bizVersion = 7 where bizId = :id").putParameter("id", bean.getBizId(), false).execute();
+		bean.setText("stale");
+
+		assertThrows(DomainException.class, () -> p.save(bean));
+
+		check("after a lost lock", user, user::getScope);
+	}
+
+	/** A save resets the document it saves to the user's own scope, inside an elevation as well. */
+	@Test
+	void aSaveInAnElevationLeavesTheOthersElevatedAndTheUsersScopesAfterIt() {
+		User user = subclassUser(CUSTOMER, UNIQUE_BASE, DocumentPermissionScope.none, UNIQUE_SUB, DocumentPermissionScope.global);
+		newSession(user);
+
+		CORE.getPersistence().withDocumentPermissionScopes(DocumentPermissionScope.customer, (Consumer<Persistence>) p -> {
+			p.save(unique("elevated"));
+			check("in an elevation after a save",
+					user,
+					(m, d) -> UNIQUE_BASE.equals(d) ? user.getScope(m, d) : DocumentPermissionScope.customer);
+		});
+
+		check("after the elevation", user, user::getScope);
+	}
+
+	@Test
+	void aBizletThatThrowsLeavesTheFiltersOfTheUsersScopes() {
+		checkBizlet(x -> {
+			throw new DomainException("refused");
+		});
+	}
+
+	@Test
+	void aBizletThatElevatesLeavesTheFiltersOfTheUsersScopes() {
+		checkBizlet(x -> CORE.getPersistence().withDocumentPermissionScopes(DocumentPermissionScope.global,
+																				(Consumer<Persistence>) p -> p.newDocumentQuery(TEST, UNIQUE_BASE).beanResults()));
+	}
+
+	@Test
+	void aBizletThatElevatesAndThrowsLeavesTheFiltersOfTheUsersScopes() {
+		checkBizlet(x -> CORE.getPersistence().withDocumentPermissionScopes(DocumentPermissionScope.global, (Consumer<Persistence>) p -> {
+			throw new DomainException("refused");
+		}));
+	}
+
+	@Test
+	void aBizletThatSavesAndDeletesLeavesTheFiltersOfTheUsersScopes() {
+		checkBizlet(x -> {
+			Persistence p = CORE.getPersistence();
+			OverrideLinkTarget other = p.save(OverrideLinkTarget.newInstance());
+			p.delete(other);
+		});
+	}
+
+	@Test
+	void aBizletThatSavesABeanOfTheDocumentItExtendsLeavesTheFiltersOfTheUsersScopes() {
+		checkBizlet(x -> {
+			MappedExtensionUniqueJoinedStrategy other = new DataBuilder().fixture(FixtureType.crud).build(TestDocument.MAPPED_EXTENSION_UNIQUE_JOINED_STRATEGY);
+			other.setText("other " + System.nanoTime());
+			CORE.getPersistence().save(other);
+		});
+	}
+
+	/** Runs something as a bean of an ORM sub-class is about to be saved, has been saved, and is loaded in the unique check. */
+	private void checkBizlet(Consumer<Object> work) {
+		User user = subclassUser(CUSTOMER, UNIQUE_BASE, DocumentPermissionScope.none, UNIQUE_SUB, DocumentPermissionScope.global);
+		uniqueRow("in the way");
+		for (String event : List.of("preSave", "postSave", "postLoad")) {
+			CORE.getPersistence().evictAllCached(); // so that the row in the way is loaded
+			newSession(user);
+			boolean[] called = new boolean[1];
+			repository.bizlet = new EventBizlet(event, x -> {
+				called[0] = true;
+				work.accept(x);
+			});
+			try {
+				CORE.getPersistence().save(unique("postLoad".equals(event) ? "in the way" : event));
+			}
+			catch (@SuppressWarnings("unused") DomainException e) {
+				// the Bizlet threw, or the row was in the way
+			}
+			finally {
+				repository.bizlet = null;
+			}
+
+			assertTrue(called[0], event);
+			check("after " + event, user, user::getScope);
+		}
+	}
+
+	/** Inserts a row of the harness customer's of the sub-class that has unique constraints, with this text. */
+	private static void uniqueRow(String text) {
+		String id = UUID.randomUUID().toString();
+		CORE.getPersistence().newSQL("insert into " + UNIQUE_TABLE + " (bizId, bizVersion, bizLock, bizKey, bizCustomer, bizUserId, text) " +
+										"values (:id, 0, '20200101000000000x', 'k', :customer, 'bob', :text)")
+								.putParameter("id", id, false)
+								.putParameter("customer", CUSTOMER, false)
+								.putParameter("text", text, false)
+								.execute();
+		CORE.getPersistence().newSQL("insert into TEST_MappedSubclassedUniqueJoinedStrategy (bizId) values (:id)")
+								.putParameter("id", id, false)
+								.execute();
+	}
+
+	/** Makes a bean of the sub-class that has unique constraints. */
+	private static MappedSubclassedUniqueJoinedStrategy unique(String text) {
+		MappedSubclassedUniqueJoinedStrategy result = new DataBuilder().fixture(FixtureType.crud).build(TestDocument.MAPPED_SUBCLASSED_UNIQUE_JOINED_STRATEGY);
+		result.setText(text);
+		return result;
+	}
+
+	/** Saves a bean of an ORM sub-class, as a user with these scopes, and checks them after. */
+	private static void saveASubclass(String customerName, DocumentPermissionScope base, DocumentPermissionScope sub) throws Exception {
+		User user = subclassUser(customerName, "OverrideJoinedBase", base, "OverrideJoinedSub", sub);
+		newSession(user);
+		PersistentBean bean = user.getCustomer().getModule(TEST).getDocument(user.getCustomer(), "OverrideJoinedSub").newInstance(user);
+
+		CORE.getPersistence().save(bean);
+
+		check(customerName + " after a save", user, user::getScope);
+	}
+
+	/** Makes a user with these scopes of a document of the test module and of one that extends it. */
+	private static UserImpl subclassUser(String customerName,
+											String baseName,
+											DocumentPermissionScope base,
+											String subName,
+											DocumentPermissionScope sub) {
+		UserImpl scopes = user(customerName);
+		UserImpl result = new UserImpl() {
+			private static final long serialVersionUID = 1L;
+
+			@Override
+			public DocumentPermissionScope getScope(String moduleName, String documentName) {
+				if (baseName.equals(documentName)) {
+					return base;
+				}
+				return subName.equals(documentName) ? sub : scopes.getScope(moduleName, documentName);
+			}
+		};
+		result.setCustomerName(customerName);
+		result.setName(scopes.getName());
+		result.setId(scopes.getId());
+		result.setDataGroupId(scopes.getDataGroupId());
+		return result;
 	}
 
 	// ======== the overrides that they do not have ========
@@ -445,10 +663,14 @@ class DocumentFiltersH2Test extends AbstractH2Test {
 
 	/** Puts an override of a document of the test module's into the repository for the test customer. */
 	private void override(String documentName, Consumer<DocumentMetaData> change) {
-		Customer customer = Objects.requireNonNull(repository.getCustomer(TEST));
+		override(Objects.requireNonNull(repository.getCustomer(TEST)), documentName, change);
+	}
+
+	/** Puts an override of a document of the test module's into the repository for a customer. */
+	private void override(Customer customer, String documentName, Consumer<DocumentMetaData> change) {
 		DocumentMetaData document = XMLMetaData.unmarshalDocumentFile(repository.path() + "modules/test/" + documentName + '/' + documentName + ".xml");
 		change.accept(document);
-		assertNotNull(repository.putDocument(customer, testModule(), document));
+		assertNotNull(repository.putDocument(customer, customer.getModule(TEST), document));
 	}
 
 	private static Persistent persistent(String name, ExtensionStrategy strategy) {
@@ -458,10 +680,52 @@ class DocumentFiltersH2Test extends AbstractH2Test {
 		return result;
 	}
 
+	/** A Bizlet of the sub-class that has unique constraints, which does something at one event. */
+	private static final class EventBizlet extends Bizlet<Bean> {
+		private final String event;
+		private final Consumer<Object> work;
+
+		private EventBizlet(String event, Consumer<Object> work) {
+			this.event = event;
+			this.work = work;
+		}
+
+		@Override
+		public void preSave(Bean bean) {
+			on("preSave", bean);
+		}
+
+		@Override
+		public void postSave(Bean bean) {
+			on("postSave", bean);
+		}
+
+		@Override
+		public void postLoad(Bean bean) {
+			on("postLoad", bean);
+		}
+
+		private void on(String name, Bean bean) {
+			if (event.equals(name)) {
+				work.accept(bean);
+			}
+		}
+	}
+
 	/** The application's repository, of this test only. */
 	private static final class OverridingRepository extends LocalDataStoreRepository {
+		private EventBizlet bizlet;
+
 		private String path() {
 			return absolutePath;
+		}
+
+		@Override
+		@SuppressWarnings("unchecked")
+		public <T extends Bean> Bizlet<T> getBizlet(Customer customer, Document document, boolean runtime) {
+			return ((bizlet != null) && UNIQUE_SUB.equals(document.getName())) ?
+						(Bizlet<T>) bizlet :
+						super.getBizlet(customer, document, runtime);
 		}
 	}
 }

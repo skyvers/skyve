@@ -170,6 +170,9 @@ Work through this list. Each item links to the detail.
     customer of yours overrides a module, code of yours that reads a document that its version adds,
     leaves out, or makes persistent, transient or dynamic can read fewer rows. See
     [Documents that a customer's module changes](#documents-that-a-customers-module-changes).
+28. **Saving a bean no longer changes the scope of the document that its document extends**, so code of
+    yours that reads that document after the save can read other rows than it did. See
+    [Scopes after a save or a delete](#scopes-after-a-save-or-a-delete).
 
 `skyve:assemble` does items 5 and 6 and most of 11, but it does not merge: it deletes and
 replaces the Skyve files in your project, among them everything under `WEB-INF/pages` (your own
@@ -1245,3 +1248,18 @@ have. Where the code should see them whoever the user is, elevate on purpose, fo
 
 **In development mode**, a change to a module, to a customer's version of it, or to a document of either that has no
 table, that does not load now fails every request of that customer's users.
+
+### Scopes after a save or a delete
+
+This fixes a data security fault in every earlier version. It affects you if a document extends another with
+the joined or single strategy, and a role has different scopes on the two.
+
+**What changed.** The unique constraint and referential integrity checks of a save or a delete read every row
+that they must, and then put back the document permission scope. For a document that extends another they now
+put back the scope of the document at the top of the hierarchy, whose rows they are, as it is when the user is
+set. They do so whether the check passes, fails or throws.
+
+**Who must act.** An application whose code saves a bean of such a document, or deletes one that such a document
+refers to, and then reads the document at the top in the same request or job. It now gets the rows in the scope
+of the privilege on the document at the top. Where it should get others, give the privilege in the scope that it
+needs, or elevate for that read with `withDocumentPermissionScopes`.

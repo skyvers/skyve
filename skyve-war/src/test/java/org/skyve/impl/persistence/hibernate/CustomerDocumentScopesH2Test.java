@@ -236,24 +236,26 @@ class CustomerDocumentScopesH2Test extends AbstractH2Test {
 		assertNoLinkTargets();
 	}
 
-	// ======== which version of a document is looked up ========
+	// ======== a document that the customer's override makes extend another ========
 
-	/** The document the override declares is looked up as the customer has it, and so is the one it extends. */
+	/** The document's entity is the vanilla one, at the top of its own hierarchy, whatever the override makes it extend. */
 	@Test
-	void aDocumentThatExtendsACustomersOwnIsLookedUpAsTheCustomerHasIt() throws Exception {
+	void aDocumentThatTheOverrideMakesExtendAnotherKeepsItsOwnFilters() throws Exception {
+		rowOfAnotherCustomer();
 		Document extending = overrideLinkTarget(document -> {
 			Extends inherits = new Extends();
 			inherits.setDocumentName(CUSTOMER_ONLY);
 			document.setExtends(inherits);
 		});
-		UserImpl alice = user();
-
-		assertDoesNotThrow(() -> newSession(alice));
+		newSession(user());
+		assertNoLinkTargets();
 
 		Method setFilters = AbstractHibernatePersistence.class.getDeclaredMethod("setFilters", Document.class, DocumentPermissionScope.class);
 		setFilters.setAccessible(true);
 		setFilters.invoke(AbstractPersistence.get(), extending, DocumentPermissionScope.global);
-		assertEquals(Set.of(own, others), customerOnly(), "the filters are those of the document it extends");
+
+		assertEquals(1, rows("OverrideLinkTarget"));
+		assertEquals(Set.of(), customerOnly(), "the filters of the document it extends are another entity's");
 	}
 
 	// ======== a document that extends a mapped one that the customer's override makes persistent ========
