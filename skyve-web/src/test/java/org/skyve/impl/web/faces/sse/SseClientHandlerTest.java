@@ -10,10 +10,9 @@ import static org.hamcrest.Matchers.greaterThan;
 import static org.hamcrest.Matchers.hasItems;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
 
 import java.io.BufferedReader;
 import java.io.File;
@@ -58,8 +57,11 @@ import org.skyve.impl.cache.DefaultCaching;
 import org.skyve.impl.cache.StateUtil;
 import org.skyve.impl.metadata.user.UserImpl;
 import org.skyve.impl.util.UtilImpl;
+import org.skyve.impl.web.SkyveSessionListener;
 import org.skyve.impl.web.service.sse.SseClientHandler;
 import org.skyve.web.WebContext;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpSession;
 
 import jakarta.servlet.Filter;
 import jakarta.servlet.FilterChain;
@@ -68,6 +70,7 @@ import jakarta.servlet.ServletRequest;
 import jakarta.servlet.ServletResponse;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
+import jakarta.servlet.http.HttpSessionEvent;
 import jakarta.ws.rs.client.Client;
 import jakarta.ws.rs.client.ClientBuilder;
 import jakarta.ws.rs.client.ClientRequestFilter;
@@ -153,6 +156,7 @@ class SseClientHandlerTest extends JerseyTest {
 		org.skyve.util.PushMessage.stopReaper();
 		org.skyve.util.PushMessage.RECEIVERS.clear();
 		SessionInjectionServletFilter.SERVED.clear();
+		SessionInjectionServletFilter.SESSIONS.clear();
 		stopCaching();
 	}
 
@@ -673,6 +677,520 @@ class SseClientHandlerTest extends JerseyTest {
 		}
 	}
 
+	/**
+	 * A user signs out in one of two browsers: that browser's stream ends at once and gets nothing more, and the
+	 * other's goes on. The keep-alive is a minute, so nothing here waits for one.
+	 */
+	@Test
+	void testAStreamEndsAtOnceWithItsSessionAndOtherSessionsGoOn() throws Exception {
+		int originalKeepAlive = UtilImpl.PUSH_KEEP_ALIVE_TIME_IN_SECONDS;
+		UtilImpl.PUSH_KEEP_ALIVE_TIME_IN_SECONDS = 60;
+		List<RawStream> streams = new ArrayList<>();
+		try {
+			RawStream signedOut = open(streams);
+			RawStream signedIn = open(streams);
+
+			destroy(SessionInjectionServletFilter.SESSIONS.get(signedOut.tag));
+
+			assertTrue(within(signedOut.ended), "the signed-out session's stream ends");
+			assertTrue(within(signedOut.served), "and frees its thread");
+			assertEquals(1, org.skyve.util.PushMessage.RECEIVERS.size(), "only the other session's receiver is left");
+
+			EXT.push(new org.skyve.util.PushMessage().user(TEST_USER_ID).growl(MessageSeverity.info, "after sign-out"));
+			assertTrue(within(signedIn.line("\"after sign-out\"")), "the other session gets the push");
+			assertTrue(signedOut.lines().stream().noneMatch(line -> line.contains("after sign-out")), "the signed-out session does not");
+		}
+		finally {
+			closeAll(streams);
+			UtilImpl.PUSH_KEEP_ALIVE_TIME_IN_SECONDS = originalKeepAlive;
+		}
+	}
+
+	/**
+	 * A push that is queued as the session ends is dropped, as is one that comes after.
+	 */
+	@Test
+	@SuppressWarnings("static-method")
+	void testNothingQueuedIsSentOnceTheSessionHasEnded() throws Exception {
+		SseClientHandler handler = new SseClientHandler();
+		MockHttpSession session = signIn();
+		RecordingSink sink = new RecordingSink();
+		sink.onSend(0, () -> {
+			handler.sendMessage(growl("queued"));
+			destroy(session);
+			handler.sendMessage(growl("after"));
+			assertFalse(org.skyve.util.PushMessage.RECEIVERS.contains(handler), "deregistered by the thread that ends the session");
+			assertFalse(sink.isClosed(), "which leaves the sink to the request thread");
+		});
+		sink.onSend(1, handler::close);
+
+		serve(handler, sink, session);
+
+		assertEnded(sink, 2);
+	}
+
+	/**
+	 * A push that is being written as the session ends is the last one.
+	 */
+	@Test
+	@SuppressWarnings("static-method")
+	void testAPushBeingWrittenAsTheSessionEndsIsTheLast() throws Exception {
+		SseClientHandler handler = new SseClientHandler();
+		MockHttpSession session = signIn();
+		RecordingSink sink = new RecordingSink();
+		sink.onSend(0, () -> {
+			handler.sendMessage(growl("being written"));
+			handler.sendMessage(growl("queued"));
+		});
+		sink.onSend(1, () -> destroy(session));
+		sink.onSend(2, handler::close);
+
+		serve(handler, sink, session);
+
+		assertEnded(sink, 3);
+		assertThat(String.valueOf(sink.sent.get(1).getData()), containsString("\"being written\""));
+	}
+
+	/**
+	 * The login page takes the user out of a session without ending it. When it does end, its streams do too.
+	 */
+	@Test
+	@SuppressWarnings("static-method")
+	void testAStreamEndsWithASessionThatHasNoUserAnyMore() throws Exception {
+		SseClientHandler handler = new SseClientHandler();
+		MockHttpSession session = signIn();
+		RecordingSink sink = new RecordingSink();
+		sink.onSend(0, () -> {
+			session.removeAttribute(WebContext.USER_SESSION_ATTRIBUTE_NAME);
+			handler.sendMessage(growl("at the login page"));
+		});
+		sink.onSend(1, () -> {
+			destroy(session);
+			handler.sendMessage(growl("after"));
+		});
+		sink.onSend(2, handler::close);
+
+		serve(handler, sink, session);
+
+		assertEnded(sink, 3);
+		assertThat(String.valueOf(sink.sent.get(1).getData()), containsString("\"at the login page\""));
+	}
+
+	/**
+	 * A session that ends at shutdown after the caches have gone can't be unregistered, but its streams still end.
+	 */
+	@Test
+	@SuppressWarnings("static-method")
+	void testAStreamEndsWithItsSessionOnceTheCachesAreShutDown() throws Exception {
+		SseClientHandler handler = new SseClientHandler();
+		MockHttpSession session = signIn();
+		RecordingSink sink = new RecordingSink();
+		sink.onSend(0, () -> {
+			handler.sendMessage(growl("queued"));
+			DefaultCaching.get().shutdown();
+			assertThrows(RuntimeException.class, () -> destroying(session));
+		});
+		sink.onSend(1, handler::close);
+		try {
+			serve(handler, sink, session);
+
+			assertEnded(sink, 2);
+		}
+		finally {
+			DefaultCaching.get().startup();
+		}
+	}
+
+	/**
+	 * A session that is no longer registered for its user (signed out everywhere) is not destroyed until its next
+	 * request, but its stream sends nothing more.
+	 */
+	@Test
+	@SuppressWarnings("static-method")
+	void testNothingIsSentOnceTheSessionIsNoLongerRegistered() throws Exception {
+		SseClientHandler handler = new SseClientHandler();
+		MockHttpSession session = signIn();
+		RecordingSink sink = new RecordingSink();
+		sink.onSend(0, () -> {
+			StateUtil.removeSessions(TEST_USER_ID);
+			handler.sendMessage(growl("after"));
+		});
+		sink.onSend(1, handler::close);
+
+		serve(handler, sink, session);
+
+		assertEnded(sink, 2);
+		assertFalse(org.skyve.util.PushMessage.RECEIVERS.contains(handler));
+	}
+
+	/**
+	 * With no push to send, the stream of a session that is no longer registered ends at the next keep-alive.
+	 * The keep-alive interval is 0 so that one is due at once.
+	 */
+	@Test
+	@SuppressWarnings("static-method")
+	void testAStreamEndsAtTheKeepAliveOnceTheSessionIsNoLongerRegistered() throws Exception {
+		int originalKeepAlive = UtilImpl.PUSH_KEEP_ALIVE_TIME_IN_SECONDS;
+		UtilImpl.PUSH_KEEP_ALIVE_TIME_IN_SECONDS = 0;
+		try {
+			SseClientHandler handler = new SseClientHandler();
+			MockHttpSession session = signIn();
+			RecordingSink sink = new RecordingSink();
+			sink.onSend(1, () -> StateUtil.removeSessions(TEST_USER_ID));
+			sink.onSend(2, handler::close);
+
+			serve(handler, sink, session);
+
+			assertEnded(sink, 3);
+			assertEquals("keep-alive", sink.sent.get(1).getComment());
+		}
+		finally {
+			UtilImpl.PUSH_KEEP_ALIVE_TIME_IN_SECONDS = originalKeepAlive;
+		}
+	}
+
+	/**
+	 * Signing out the other devices keeps this session registered, so its stream goes on.
+	 */
+	@Test
+	@SuppressWarnings("static-method")
+	void testAStreamGoesOnWhenTheUsersOtherSessionsEnd() throws Exception {
+		SseClientHandler handler = new SseClientHandler();
+		MockHttpSession session = signIn();
+		MockHttpSession other = signIn();
+		RecordingSink sink = new RecordingSink();
+		sink.onSend(0, () -> {
+			assertEquals(1, StateUtil.removeOtherSessions(TEST_USER_ID, session));
+			destroy(other);
+			handler.sendMessage(growl("still here"));
+		});
+		sink.onSend(1, handler::close);
+
+		serve(handler, sink, session);
+
+		assertEquals(3, sink.sent.size());
+		assertThat(String.valueOf(sink.sent.get(1).getData()), containsString("\"still here\""));
+	}
+
+	/**
+	 * A session that is given another id, and is registered under it for the same user, keeps its stream, which then
+	 * ends with it.
+	 */
+	@Test
+	@SuppressWarnings("static-method")
+	void testAStreamFollowsItsSessionToANewId() throws Exception {
+		SseClientHandler handler = new SseClientHandler();
+		MockHttpSession session = signIn();
+		RecordingSink sink = new RecordingSink();
+		sink.onSend(0, () -> {
+			changeId(session);
+			StateUtil.removeSessions(TEST_USER_ID);
+			StateUtil.addSession(TEST_USER_ID, session);
+			handler.sendMessage(growl("under the new id"));
+		});
+		sink.onSend(1, () -> {
+			destroy(session);
+			handler.sendMessage(growl("after"));
+		});
+		sink.onSend(2, handler::close);
+
+		serve(handler, sink, session);
+
+		assertEnded(sink, 3);
+		assertThat(String.valueOf(sink.sent.get(1).getData()), containsString("\"under the new id\""));
+	}
+
+	/**
+	 * Someone else signs in, in the same session: it has a new id, which is registered for them and not for the
+	 * stream's user. The stream's user's old id is still registered, as nothing removes it.
+	 */
+	@Test
+	@SuppressWarnings("static-method")
+	void testAStreamEndsWhenSomeoneElseSignsInToItsSession() throws Exception {
+		SseClientHandler handler = new SseClientHandler();
+		MockHttpSession session = signIn();
+		RecordingSink sink = new RecordingSink();
+		sink.onSend(0, () -> {
+			session.removeAttribute(WebContext.USER_SESSION_ATTRIBUTE_NAME);
+			changeId(session);
+			StateUtil.addSession("someone-else", session);
+			handler.sendMessage(growl("for the first user"));
+		});
+		sink.onSend(1, handler::close);
+
+		serve(handler, sink, session);
+
+		assertEnded(sink, 2);
+		StateUtil.removeSessions("someone-else");
+	}
+
+	/**
+	 * The session ends after the request's user is checked and before its receiver is registered, so the thread that
+	 * ends it finds no stream to close. (The session is ended as {@link UserImpl#getName()} is called, which is in
+	 * between.) A session the container is ending is still readable then; its registration is gone.
+	 */
+	@Test
+	@SuppressWarnings("static-method")
+	void testNoStreamOpensInASessionThatEndsBeforeTheReceiverIsRegistered() throws Exception {
+		assertNoStreamOpens(SseClientHandlerTest::destroying);
+	}
+
+	/**
+	 * The same, when the session has fully ended by the time the stream joins it.
+	 */
+	@Test
+	@SuppressWarnings("static-method")
+	void testNoStreamOpensInASessionThatIsGoneBeforeTheReceiverIsRegistered() throws Exception {
+		assertNoStreamOpens(SseClientHandlerTest::destroy);
+	}
+
+	/**
+	 * The same, when the login page has taken the user out of the session, so that it ends still registered.
+	 */
+	@Test
+	@SuppressWarnings("static-method")
+	void testNoStreamOpensInASessionWithNoUserThatEndsBeforeTheReceiverIsRegistered() throws Exception {
+		assertNoStreamOpens(session -> {
+			session.removeAttribute(WebContext.USER_SESSION_ATTRIBUTE_NAME);
+			destroying(session);
+			assertTrue(StateUtil.checkSession(TEST_USER_ID, session), "still registered");
+		});
+	}
+
+	/**
+	 * The same, when someone else has signed in to the session by the time the stream joins it.
+	 */
+	@Test
+	@SuppressWarnings("static-method")
+	void testNoStreamOpensInASessionThatIsSomeoneElsesBeforeTheReceiverIsRegistered() throws Exception {
+		assertNoStreamOpens(session -> {
+			UserImpl someoneElse = new UserImpl();
+			someoneElse.setId("someone-else");
+			session.setAttribute(WebContext.USER_SESSION_ATTRIBUTE_NAME, someoneElse);
+			StateUtil.addSession("someone-else", session);
+		});
+		StateUtil.removeSessions("someone-else");
+	}
+
+	/**
+	 * The same, when the session ends while the stream is joining it, so that its attributes can no longer be read.
+	 */
+	@Test
+	@SuppressWarnings("static-method")
+	void testNoStreamOpensInASessionThatEndsAsTheStreamJoinsIt() throws Exception {
+		boolean[] ended = new boolean[1];
+		MockHttpSession session = new MockHttpSession() {
+			@Override
+			public Object getAttribute(String name) {
+				if (ended[0]) {
+					throw new IllegalStateException("The session has already been invalidated");
+				}
+				return super.getAttribute(name);
+			}
+		};
+		assertNoStreamOpens(session, s -> ended[0] = true);
+	}
+
+	/**
+	 * The session is given another id after the request's user is checked and before its receiver is registered, so
+	 * the thread that changes it finds no stream to give the new id to. The stream still ends with the session.
+	 */
+	@Test
+	@SuppressWarnings("static-method")
+	void testAStreamEndsWithASessionWhoseIdChangedBeforeTheReceiverWasRegistered() throws Exception {
+		SseClientHandler handler = new SseClientHandler();
+		MockHttpSession session = signIn(new MockHttpSession(), s -> {
+			changeId(s);
+			StateUtil.addSession(TEST_USER_ID, s);
+		});
+		RecordingSink sink = new RecordingSink();
+		sink.onSend(0, () -> {
+			destroy(session);
+			handler.sendMessage(growl("after"));
+		});
+		sink.onSend(1, handler::close);
+
+		serve(handler, sink, session);
+
+		assertEnded(sink, 2);
+	}
+
+	/**
+	 * The same, when the id changes just after the stream has read it: after the receiver is registered, but before
+	 * it has the id for the thread that changes it to see.
+	 */
+	@Test
+	@SuppressWarnings("static-method")
+	void testAStreamEndsWithASessionWhoseIdChangesAsTheStreamReadsIt() throws Exception {
+		SseClientHandler handler = new SseClientHandler();
+		int[] reads = new int[1];
+		MockHttpSession session = new MockHttpSession() {
+			@Override
+			public String getId() {
+				String result = super.getId();
+				// The first read once the receiver is registered is the one the stream keeps
+				if (org.skyve.util.PushMessage.RECEIVERS.contains(handler) && (++reads[0] == 1)) {
+					changeId(this);
+					StateUtil.addSession(TEST_USER_ID, this);
+				}
+				return result;
+			}
+		};
+		signIn(session, s -> { /* nothing happens before the receiver is registered */ });
+		RecordingSink sink = new RecordingSink();
+		sink.onSend(0, () -> {
+			assertTrue(reads[0] > 1, "the id changed and was read again");
+			destroy(session);
+			handler.sendMessage(growl("after"));
+		});
+		sink.onSend(1, handler::close);
+
+		serve(handler, sink, session);
+
+		assertEnded(sink, 2);
+	}
+
+	/**
+	 * The session ends once the receiver is registered, but before the stream's id can be seen by the thread that ends
+	 * it, which so passes over the stream. The stream finds the session no longer registered, and sends nothing.
+	 */
+	@Test
+	@SuppressWarnings("static-method")
+	void testNoStreamOpensInASessionThatEndsBeforeTheStreamHasItsId() throws Exception {
+		SseClientHandler handler = new SseClientHandler();
+		MockHttpSession session = endingAtRead(1, handler, s -> {
+			destroying(s);
+			assertTrue(org.skyve.util.PushMessage.RECEIVERS.contains(handler), "passed over");
+		});
+		RecordingSink sink = new RecordingSink();
+		sink.onSend(1, handler::close);
+
+		serve(handler, sink, session);
+
+		assertEquals(0, sink.sent.size(), "nothing is sent");
+		assertTrue(sink.isClosed());
+		assertFalse(org.skyve.util.PushMessage.RECEIVERS.contains(handler));
+	}
+
+	/**
+	 * The login page takes the user out of the session and then the session ends, so that it stays registered, at each
+	 * of the times the stream reads the session's id as it joins it: before the thread that ends the session can see
+	 * the id, once it can, and once the stream has read the user. Nothing pushed after is sent.
+	 */
+	@Test
+	@SuppressWarnings("static-method")
+	void testNothingIsSentInASessionWithNoUserThatEndsAsTheStreamJoinsIt() throws Exception {
+		for (int read = 1; read <= 3; read++) {
+			SseClientHandler handler = new SseClientHandler();
+			boolean[] ended = new boolean[1];
+			MockHttpSession session = endingAtRead(read, handler, s -> {
+				s.removeAttribute(WebContext.USER_SESSION_ATTRIBUTE_NAME);
+				destroying(s);
+				ended[0] = true;
+			});
+			RecordingSink sink = new RecordingSink();
+			sink.onSend(0, () -> handler.sendMessage(growl("after")));
+			sink.onSend(1, handler::close);
+
+			serve(handler, sink, session);
+
+			assertTrue(ended[0], "the session ended at read " + read);
+			assertTrue(sink.sent.stream().noneMatch(event -> String.valueOf(event.getData()).contains("after")), "read " + read);
+			assertTrue(sink.isClosed());
+			assertFalse(org.skyve.util.PushMessage.RECEIVERS.contains(handler));
+		}
+	}
+
+	/**
+	 * A stream that outlives the caches at shutdown can't check its session, so it ends, with no exception.
+	 */
+	@Test
+	@SuppressWarnings("static-method")
+	void testAStreamEndsQuietlyOnceTheCachesAreShutDown() throws Exception {
+		SseClientHandler handler = new SseClientHandler();
+		MockHttpSession session = signIn();
+		RecordingSink sink = new RecordingSink();
+		sink.onSend(0, () -> {
+			handler.sendMessage(growl("queued"));
+			DefaultCaching.get().shutdown();
+		});
+		try {
+			serve(handler, sink, session);
+
+			assertEnded(sink, 2);
+			assertFalse(org.skyve.util.PushMessage.RECEIVERS.contains(handler));
+		}
+		finally {
+			DefaultCaching.get().startup();
+		}
+	}
+
+	/**
+	 * Signs the test user in to a session to which something happens as its id is read, once a stream's receiver is
+	 * registered.
+	 *
+	 * @param read	the read of the id at which it happens, from 1
+	 * @param handler	the stream
+	 * @param happens	what happens
+	 * @return	the session
+	 */
+	private static MockHttpSession endingAtRead(int read, SseClientHandler handler, ThrowingConsumer<MockHttpSession> happens) {
+		int[] reads = new int[1];
+		MockHttpSession result = new MockHttpSession() {
+			@Override
+			public String getId() {
+				if (org.skyve.util.PushMessage.RECEIVERS.contains(handler) && (++reads[0] == read)) {
+					try {
+						happens.accept(this);
+					}
+					catch (Exception e) {
+						throw new IllegalArgumentException(e);
+					}
+				}
+				return super.getId();
+			}
+		};
+		return signIn(result, s -> { /* nothing happens before the receiver is registered */ });
+	}
+
+	/**
+	 * Asserts that a stream does not open, and leaves no receiver, when something happens to its session between the
+	 * check of its user and the registration of its receiver.
+	 *
+	 * @param happens	what happens to the session
+	 */
+	private static void assertNoStreamOpens(ThrowingConsumer<MockHttpSession> happens) throws Exception {
+		assertNoStreamOpens(new MockHttpSession(), happens);
+	}
+
+	/**
+	 * Asserts that a stream does not open, and leaves no receiver, when something happens to its session between the
+	 * check of its user and the registration of its receiver. The keep-alive interval is 0, so that a stream that did
+	 * open would send one at once, and end.
+	 *
+	 * @param session	the session
+	 * @param happens	what happens to it
+	 */
+	private static void assertNoStreamOpens(MockHttpSession session, ThrowingConsumer<MockHttpSession> happens) throws Exception {
+		int originalKeepAlive = UtilImpl.PUSH_KEEP_ALIVE_TIME_IN_SECONDS;
+		UtilImpl.PUSH_KEEP_ALIVE_TIME_IN_SECONDS = 0;
+		try {
+			SseClientHandler handler = new SseClientHandler();
+			signIn(session, happens);
+			RecordingSink sink = new RecordingSink();
+			sink.onSend(1, handler::close);
+
+			serve(handler, sink, session);
+
+			assertEquals(0, sink.sent.size(), "nothing is sent");
+			assertTrue(sink.isClosed());
+			assertFalse(org.skyve.util.PushMessage.RECEIVERS.contains(handler));
+		}
+		finally {
+			UtilImpl.PUSH_KEEP_ALIVE_TIME_IN_SECONDS = originalKeepAlive;
+		}
+	}
+
 	@Test
 	@SuppressWarnings("static-method")
 	void testReaperRemovesStaleReceivers() throws Exception {
@@ -965,15 +1483,19 @@ class SseClientHandlerTest extends JerseyTest {
 	 * @param sink	the sink
 	 */
 	private static void serve(SseClientHandler handler, SseEventSink sink) throws Exception {
-		UserImpl user = new UserImpl();
-		user.setId(TEST_USER_ID);
-		user.setName("test-user");
-		HttpSession session = mock(HttpSession.class);
-		when(session.getId()).thenReturn("served-on-the-test-thread");
-		when(session.getAttribute(WebContext.USER_SESSION_ATTRIBUTE_NAME)).thenReturn(user);
-		StateUtil.addSession(TEST_USER_ID, session);
-		HttpServletRequest request = mock(HttpServletRequest.class);
-		when(request.getSession(false)).thenReturn(session);
+		serve(handler, sink, signIn());
+	}
+
+	/**
+	 * Runs a stream's request on the test thread, in a given session.
+	 *
+	 * @param handler	the handler
+	 * @param sink	the sink
+	 * @param session	the session
+	 */
+	private static void serve(SseClientHandler handler, SseEventSink sink, MockHttpSession session) throws Exception {
+		MockHttpServletRequest request = new MockHttpServletRequest();
+		request.setSession(session);
 		Field field = SseClientHandler.class.getDeclaredField("sse");
 		field.setAccessible(true);
 		field.set(handler, new TestSse());
@@ -991,6 +1513,94 @@ class SseClientHandlerTest extends JerseyTest {
 		assertEquals(UtilImpl.PUSH_KEEP_ALIVE_TIME_IN_SECONDS * 1000L, event.getReconnectDelay());
 		assertEquals("[]", event.getData());
 		assertThat("no event ID", event.getId(), is(nullValue()));
+	}
+
+	/**
+	 * @return a new session that the test user is signed in to
+	 */
+	private static MockHttpSession signIn() {
+		return signIn(new MockHttpSession(), session -> { /* nothing happens to it */ });
+	}
+
+	/**
+	 * Signs the test user in to a session.
+	 *
+	 * @param session	the session
+	 * @param afterCheck	what happens to the session once a stream's request has checked its user
+	 * @return the session
+	 */
+	private static MockHttpSession signIn(MockHttpSession session, ThrowingConsumer<MockHttpSession> afterCheck) {
+		UserImpl user = new UserImpl() {
+			private static final long serialVersionUID = 1L;
+
+			@Override
+			public String getName() {
+				try {
+					afterCheck.accept(session);
+				}
+				catch (Exception e) {
+					throw new IllegalStateException(e);
+				}
+				return super.getName();
+			}
+		};
+		user.setId(TEST_USER_ID);
+		user.setName("test-user");
+		session.setAttribute(WebContext.USER_SESSION_ATTRIBUTE_NAME, user);
+		StateUtil.addSession(TEST_USER_ID, session);
+		return session;
+	}
+
+	/**
+	 * Ends a session, as a container does: its listener runs, and then it is invalid.
+	 *
+	 * @param session	the session
+	 */
+	private static void destroy(HttpSession session) {
+		destroying(session);
+		session.invalidate();
+	}
+
+	/**
+	 * The first half of {@link #destroy(HttpSession)}: the session's listener has run, but it is not invalid yet.
+	 *
+	 * @param session	the session
+	 */
+	private static void destroying(HttpSession session) {
+		new SkyveSessionListener().sessionDestroyed(new HttpSessionEvent(session));
+	}
+
+	/**
+	 * Gives a session another id, as a container does at sign in.
+	 *
+	 * @param session	the session
+	 */
+	private static void changeId(MockHttpSession session) {
+		String oldId = session.getId();
+		session.changeSessionId();
+		new SkyveSessionListener().sessionIdChanged(new HttpSessionEvent(session), oldId);
+	}
+
+	/**
+	 * Asserts that a stream ended with its last event.
+	 *
+	 * @param sink	the stream's sink
+	 * @param sends	the number of events it should have sent, the last event included
+	 */
+	private static void assertEnded(RecordingSink sink, int sends) {
+		assertEquals(sends, sink.sent.size());
+		OutboundSseEvent last = sink.sent.get(sends - 1);
+		assertEquals("closed", last.getComment());
+		assertEquals("[]", last.getData());
+		assertTrue(sink.isClosed());
+	}
+
+	/**
+	 * @param text	the growl's text
+	 * @return a push with a growl
+	 */
+	private static org.skyve.util.PushMessage growl(String text) {
+		return new org.skyve.util.PushMessage().growl(MessageSeverity.info, text);
 	}
 
 	/**
@@ -1036,6 +1646,7 @@ class SseClientHandlerTest extends JerseyTest {
 		private final Map<String, CompletableFuture<Void>> waiting = new HashMap<>();
 		private final CompletableFuture<Void> ended = new CompletableFuture<>();
 		private final CompletableFuture<Void> served = new CompletableFuture<>();
+		private final String tag = UUID.randomUUID().toString();
 
 		/**
 		 * Connects and starts reading.
@@ -1043,7 +1654,6 @@ class SseClientHandlerTest extends JerseyTest {
 		 * @param url	the endpoint
 		 */
 		RawStream(URL url) throws IOException {
-			String tag = UUID.randomUUID().toString();
 			SessionInjectionServletFilter.SERVED.put(tag, served);
 			connection = (HttpURLConnection) url.openConnection();
 			connection.setRequestProperty("Accept", "text/event-stream");
@@ -1162,6 +1772,19 @@ class SseClientHandlerTest extends JerseyTest {
 	}
 
 	/**
+	 * A consumer that may throw.
+	 */
+	@FunctionalInterface
+	private interface ThrowingConsumer<T> {
+		/**
+		 * Consumes.
+		 *
+		 * @param value	what to consume
+		 */
+		void accept(T value) throws Exception;
+	}
+
+	/**
 	 * Stands in for the container's {@link Sse}: Jersey's own event builder.
 	 */
 	private static final class TestSse implements Sse {
@@ -1224,6 +1847,11 @@ class SseClientHandlerTest extends JerseyTest {
 		 */
 		static final Map<String, CompletableFuture<Void>> SERVED = new ConcurrentHashMap<>();
 
+		/**
+		 * Sessions by tag, of the tagged requests.
+		 */
+		static final Map<String, HttpSession> SESSIONS = new ConcurrentHashMap<>();
+
 		@Override
 		public void doFilter(ServletRequest request, ServletResponse response, FilterChain chain)
 				throws IOException, ServletException {
@@ -1238,6 +1866,9 @@ class SseClientHandlerTest extends JerseyTest {
 			StateUtil.addSession(TEST_USER_ID, session);
 
 			String tag = hsr.getHeader(TAG_HEADER);
+			if (tag != null) {
+				SESSIONS.put(tag, session);
+			}
 			try {
 				chain.doFilter(request, response);
 			}

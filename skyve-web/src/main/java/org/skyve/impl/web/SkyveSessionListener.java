@@ -4,6 +4,7 @@ import org.skyve.impl.cache.StateUtil;
 import org.skyve.impl.metadata.customer.CustomerImpl;
 import org.skyve.impl.metadata.repository.DefaultRepository;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
+import org.skyve.impl.web.service.sse.SseClientHandler;
 import org.skyve.metadata.repository.ProvidedRepository;
 import org.skyve.metadata.user.User;
 import org.skyve.web.WebContext;
@@ -21,7 +22,7 @@ import jakarta.servlet.http.HttpSessionListener;
  * Used to count the active sessions on a server.
  * The session count is on StateUtil as this is in skyve-ext, not skyve-web 
  * and so is available to all application tiers.
- * Also notifies customers through Observers that a user session has ended,
+ * Also notifies customers through Observers that a user session has ended, ends the session's push streams,
  * and drops a session's CSRF token when its id changes.
  * 
  * @author mike
@@ -40,7 +41,7 @@ public class SkyveSessionListener implements HttpSessionListener, HttpSessionIdL
 	}
 
 	/**
-	 * Drops the session's CSRF token, so that a new one is issued.
+	 * Drops the session's CSRF token, so that a new one is issued, and gives the session's push streams its new id.
 	 * The id changes at sign in (Spring Security's session fixation protection), and a token seen before
 	 * sign in must not work after it.
 	 *
@@ -50,11 +51,13 @@ public class SkyveSessionListener implements HttpSessionListener, HttpSessionIdL
 	@Override
 	public void sessionIdChanged(@SuppressWarnings("null") @Nonnull HttpSessionEvent se,
 									@SuppressWarnings("null") @Nonnull String oldSessionId) {
-		StateUtil.removeSessionToken(se.getSession());
+		HttpSession session = se.getSession();
+		StateUtil.removeSessionToken(session);
+		SseClientHandler.sessionIdChanged(oldSessionId, session.getId());
 	}
 
 	/**
-	 * Decrement the session count, 
+	 * Decrement the session count, end the session's push streams,
 	 * and if a logged in user exists, notify the customer that they have logged out,
 	 * and remove the session repository if it exists.
 	 *
@@ -67,10 +70,19 @@ public class SkyveSessionListener implements HttpSessionListener, HttpSessionIdL
 		
 		HttpSession session = se.getSession();
 		User user = (User) session.getAttribute(WebContext.USER_SESSION_ATTRIBUTE_NAME);
-		if (user != null) { // a Skyve user was present
-			// Remove the session from the session cache
-			StateUtil.removeSession(user.getId(), session);
-			
+		try {
+			if (user != null) { // a Skyve user was present
+				// Remove the session from the session cache
+				StateUtil.removeSession(user.getId(), session);
+			}
+		}
+		finally {
+			// After the removal, so that a stream that is opening now sees it.
+			// There can be streams with no user in the session, as the login page removes it.
+			SseClientHandler.sessionEnded(session.getId());
+		}
+
+		if (user != null) {
 			try {
 				ServletContext servletContext = session.getServletContext();
 				boolean shuttingDown = (servletContext != null) &&
