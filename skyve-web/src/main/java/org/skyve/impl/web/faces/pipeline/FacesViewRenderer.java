@@ -1847,7 +1847,7 @@ public class FacesViewRenderer extends ViewRenderer {
 		if (target != null) {
 			Relation targetRelation = (Relation) target.getAttribute();
 			if (targetRelation != null) {
-				final Document targetDocument = module.getDocument(customer, targetRelation.getDocumentName());
+				final Document targetDocument = BindUtil.getRelatedDocument(customer, module, target.getDocument(), targetRelation);
 				alias = targetDocument.getLocalisedSingularAlias();
 				canCreate = user.canCreateDocument(targetDocument);
 				canDelete = user.canDeleteDocument(targetDocument);

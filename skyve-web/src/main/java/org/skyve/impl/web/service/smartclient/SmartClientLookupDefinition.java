@@ -94,7 +94,7 @@ public class SmartClientLookupDefinition {
 														.append(queryName).append('_')
 														.append(document.getName()).append('_')
 														.append(relation.getName()).toString();
-			queryDocument = module.getDocument(customer, query.getDocumentName());
+			queryDocument = query.getDocumentModule(customer).getDocument(customer, query.getDocumentName());
 			columns = query.getColumns();
 		}
 

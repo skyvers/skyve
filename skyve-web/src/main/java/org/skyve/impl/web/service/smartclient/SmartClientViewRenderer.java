@@ -1866,13 +1866,13 @@ public class SmartClientViewRenderer extends ViewRenderer {
 	 */
 	private void renderDataWidget(@Nonnull AbstractDataWidget widget) {
 		dataWidgetBinding = widget.getBinding();
-		Relation relation = (Relation) Objects.requireNonNull(getCurrentTarget()).getAttribute();
+		TargetMetaData target = Objects.requireNonNull(getCurrentTarget());
+		Relation relation = (Relation) target.getAttribute();
 		if (relation == null) { // should never happen
 			throw new MetaDataException(dataWidgetBinding + " does not point to a relation");
 		}
-		String documentName = relation.getDocumentName();
 
-		dataWidgetDocument = module.getDocument(customer, documentName);
+		dataWidgetDocument = BindUtil.getRelatedDocument(customer, module, target.getDocument(), relation);
 		dataWidgetVariable = "v" + variableCounter++;
 		code.append("var ").append(dataWidgetVariable).append("=isc.BizDataGrid.create({_mod:'");
 		code.append(dataWidgetDocument.getOwningModuleName());

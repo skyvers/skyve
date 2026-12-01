@@ -187,6 +187,12 @@ Work through this list. Each item links to the detail.
     at the top of the hierarchy**, so code of yours that reads that document after the save can read other
     rows than it did. See
     [Scopes after a save or a delete](#scopes-after-a-save-or-a-delete).
+29. **Security: with documents of one name in two modules, accesses, privileges and lists can change.** Where a view
+    has a relation inherited from another module's document, or is another module's component, or a query
+    is imported, Skyve now uses the document that the relation or the query names. Where a name is of the
+    one document in every module that uses it, only the accesses of components' lookups can change, and the
+    JSON data source of a lookup that has a query. See
+    [Documents of one name in two modules](#documents-of-one-name-in-two-modules).
 
 `skyve:assemble` does items 5 and 6 and most of 11, but it does not merge: it deletes and
 replaces the Skyve files in your project, among them everything under `WEB-INF/pages` (your own
@@ -877,6 +883,40 @@ The page asks for the stream again, is refused, and stops asking.
 
 A `PushMessageReceiver` of your own is not affected: it has to end with its session itself.
 
+### Documents of one name in two modules
+
+The name in a relation is a name in the module of the document that declares the relation, and the name in
+a query is one in the module of the query. In some places Skyve looked it up in the module of the view, or
+of the first document of a hierarchy, or of the menu. When that module does not know the name, the lookup
+failed; a view over such a relation now renders. When it has another document of the name, that document
+was used. This is who is affected: an application in which two modules each have a document of one name,
+and one of them has an inherited relation to, a component over, or an imported query of, the other's. If the
+module refers to the other's document (`<document ref="..." moduleRef="...">`), nothing changes, but for
+the accesses of components' lookups.
+
+- **An imported query (`<queryImport>`)** is of the document in the module it is imported from. To list,
+  export, chart, map, report and tag its rows, and to create, change and delete them, a user needs the
+  privileges on that document, and not on the importing module's document of the name. A menu item with the
+  query, or of a document whose default query it is, opens that document, and so gives access to it. Give
+  the roles that use the list the privileges on the query's document.
+- **A view with a relation inherited from another module's document** lists, opens and, in a grid, creates
+  and deletes the document that the relation is to, by the privileges on that document. The accesses that
+  Skyve works out for the view follow. A lookup that names no query or model lists the one in the module
+  that declares the relation, if the view's module has none or has one of another document of the name.
+- **A component of another module** gives the view that it is in the access to what its lookups list there.
+  It gave the access to the list in the component's module, or to the view's module's list of the document
+  where a default query was listed. What it zooms in to is the document that the relation is to.
+- **A view that declares its own accesses (`<accesses generate="false">`)** still has only those. They name
+  the lists of the view's own module, so if a lookup of the view now lists another module's, a
+  `<documentAggregateAccess>` or a `<queryAggregateAccess>` in a role of that other module gives it. Or let
+  Skyve generate the view's accesses (`generate="true"`).
+- **Rows tagged from the list of an imported query** are tagged as of the query's document. A tag on
+  such a row from before has the importing module's name, so untagging the row does not remove it. Clear the
+  tag and tag the rows again.
+
+If an application depended on the document of the same name, name the one that it wants: declare the
+relation's document, the query or the menu item in the module that has it.
+
 ### The public user is cached
 
 Skyve asks for a customer's public user (the user its configuration names for public pages) for
@@ -1135,6 +1175,9 @@ is logged at WARN. 0 does not wait.
 A menu item of a list model made `MetaDataServlet`'s response invalid JSON, as the
 model's data source was written as SmartClient script. It is now JSON, as a query's is, named
 `<menu module>_<document>__<model>`.
+
+The data source of a lookup whose widget or relation names a query is now that query, `<module>_<query>`, as
+its access is. It was the query's document.
 
 ### Refused links
 

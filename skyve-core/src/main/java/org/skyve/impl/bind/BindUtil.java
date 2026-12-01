@@ -75,6 +75,8 @@ import org.skyve.metadata.model.document.Inverse;
 import org.skyve.metadata.model.document.Reference;
 import org.skyve.metadata.model.document.Relation;
 import org.skyve.metadata.module.Module;
+import org.skyve.metadata.module.Module.DocumentRef;
+import org.skyve.metadata.module.query.MetaDataQueryDefinition;
 import org.skyve.metadata.user.User;
 import org.skyve.util.Binder.TargetMetaData;
 import org.skyve.util.ExpressionEvaluator;
@@ -347,8 +349,7 @@ public final class BindUtil {
 		TargetMetaData target = resolvePenultimateBinding(customer, module, document, penultimateBinding);
 		Attribute relation = target.getAttribute();
 		if (relation instanceof Relation r) {
-			Module owningModule = customer.getModule(target.getDocument().getOwningModuleName());
-			return owningModule.getDocument(customer, r.getDocumentName());
+			return getRelatedDocument(customer, module, target.getDocument(), r);
 		}
 		if (ChildBean.PARENT_NAME.equals(penultimateBinding) || penultimateBinding.endsWith(ChildBean.CHILD_PARENT_NAME_SUFFIX)) {
 			Document parentDocument = target.getDocument().getParentDocument(customer);
@@ -2423,7 +2424,9 @@ public final class BindUtil {
 										@Nullable Attribute attribute) {
 		boolean result = document.isDynamic();
 		if (! result) {
-			result = isDynamic(customer, module, attribute);
+			result = (attribute instanceof Relation relation) ?
+						getRelatedDocument(customer, module, document, relation).isDynamic() :
+						isDynamic(customer, module, attribute);
 		}
 		return result;
 	}
@@ -2945,6 +2948,81 @@ public final class BindUtil {
 	}
 
 	/**
+	 * Resolves the document that a relation names, within the module of the document that declares the relation, as
+	 * {@link Document#getRelatedDocument(Customer, String)} does, and for vanilla metadata too.
+	 *
+	 * @param customer	The customer to do this for, or {@code null} for vanilla metadata.
+	 * @param module	The module that the document was found in.
+	 * @param document	The document that has the relation, or inherits it.
+	 * @param relation	The relation.
+	 * @return	The related document.
+	 * @throws MetaDataException	if the document cannot be resolved.
+	 */
+	public static @Nonnull Document getRelatedDocument(@Nullable Customer customer,
+														@Nonnull Module module,
+														@Nonnull Document document,
+														@Nonnull Relation relation) {
+		Document declaringDocument = resolveDeclaringDocument(customer, module, document, relation.getName());
+		return resolveOwningModule(customer, module, declaringDocument).getDocument(customer, relation.getDocumentName());
+	}
+
+	/**
+	 * Resolves the module whose query, or default query, a lookup on a relation lists, where the lookup names no query.
+	 *
+	 * <p>That is the module that the lookup is in, unless it has nothing of the name, or what it has lists another document
+	 * of the name of the one related; and then it is the module of the document that declares the relation, as the relation
+	 * names its document and its query within that.
+	 *
+	 * @param customer	The customer to do this for, or {@code null} for vanilla metadata.
+	 * @param module	The module that the lookup is in.
+	 * @param document	The document that has the relation, or inherits it.
+	 * @param relation	The relation.
+	 * @return	The module.
+	 * @throws MetaDataException	if the relation's document or query cannot be resolved.
+	 */
+	public static @Nonnull Module getLookupModule(@Nullable Customer customer,
+													@Nonnull Module module,
+													@Nonnull Document document,
+													@Nonnull Relation relation) {
+		Document declaringDocument = resolveDeclaringDocument(customer, module, document, relation.getName());
+		Module declaringModule = resolveOwningModule(customer, module, declaringDocument);
+		if (declaringModule == module) {
+			return module;
+		}
+
+		Document relatedDocument = declaringModule.getDocument(customer, relation.getDocumentName());
+		String queryName = (relation instanceof Reference reference) ? reference.getQueryName() : null;
+		Module otherModule = module; // where the module's query is of neither the document related nor another of its name
+		if (queryName == null) {
+			DocumentRef ref = module.getDocumentRefs().get(relatedDocument.getName());
+			if ((ref != null) && relatedDocument.getOwningModuleName().equals(ref.getOwningModuleName())) {
+				return module;
+			}
+			// The default query of another document of the name can be imported, and be of the document related
+			queryName = (ref == null) ? null : ref.getDefaultQueryName();
+			otherModule = declaringModule;
+		}
+
+		MetaDataQueryDefinition query = (queryName == null) ? null : module.getMetaDataQuery(queryName);
+		if (query == null) {
+			return declaringModule;
+		}
+		// The module's own query can be of the document related, of one that extends it, or of one of another name altogether
+		// NB an imported query's module needs a customer, which is the user's for vanilla metadata
+		Module queryModule = query.getDocumentModule((customer == null) ? CORE.getCustomer() : customer);
+		Document queryDocument = queryModule.getDocument(customer, query.getDocumentName());
+		while (! queryDocument.getName().equals(relatedDocument.getName())) {
+			Extends inherits = queryDocument.getExtends();
+			if (inherits == null) {
+				return otherModule;
+			}
+			queryModule = resolveOwningModule(customer, queryModule, queryDocument);
+			queryDocument = queryModule.getDocument(customer, inherits.getDocumentName());
+		}
+		return queryDocument.getOwningModuleName().equals(relatedDocument.getOwningModuleName()) ? module : declaringModule;
+	}
+
+	/**
 	 * Resolves the module that owns a document.
 	 *
 	 * @param customer	The customer to do this for, or {@code null} for vanilla metadata.
@@ -2955,6 +3033,7 @@ public final class BindUtil {
 	private static @Nonnull Module resolveOwningModule(@Nullable Customer customer,
 														@Nonnull Module module,
 														@Nonnull Document document) {
+		// NB mocked metadata can have no names
 		return Objects.equals(document.getOwningModuleName(), module.getName())
 				? module
 				: resolveNavigatingModule(customer, document);
@@ -3107,7 +3186,7 @@ public final class BindUtil {
 			throw new MetaDataException(binding + " does not exist (token " + badToken + " doesn't check out)");
 		}
 
-		Document targetDocument = module.getDocument(customer, relation.getDocumentName());
+		Document targetDocument = getRelatedDocument(customer, module, navigatingDocument, relation);
 		return new ImmutablePair<>(targetDocument, attribute);
 	}
 

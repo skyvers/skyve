@@ -1,6 +1,5 @@
 package org.skyve.impl.metadata;
 
-import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -15,10 +14,7 @@ import java.util.Objects;
 import java.util.TreeMap;
 import java.util.stream.Stream;
 
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.function.ThrowingConsumer;
 import org.skyve.domain.Bean;
 import org.skyve.domain.DynamicBean;
 import org.skyve.impl.bind.BindUtil;
@@ -32,8 +28,6 @@ import org.skyve.impl.generate.jasperreports.Renderer;
 import org.skyve.impl.metadata.model.document.field.Enumeration;
 import org.skyve.impl.metadata.module.ModuleImpl;
 import org.skyve.impl.metadata.module.menu.MenuImpl;
-import org.skyve.impl.metadata.repository.DefaultRepository;
-import org.skyve.impl.metadata.repository.LocalDataStoreRepository;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.user.RoleImpl;
 import org.skyve.impl.metadata.user.UserImpl;
@@ -48,89 +42,24 @@ import org.skyve.metadata.model.document.Relation;
 import org.skyve.metadata.model.document.fluent.FluentAssociation;
 import org.skyve.metadata.model.document.fluent.FluentAttribute;
 import org.skyve.metadata.model.document.fluent.FluentCollection;
-import org.skyve.metadata.model.document.fluent.FluentDocument;
 import org.skyve.metadata.model.document.fluent.FluentDynamic;
 import org.skyve.metadata.model.document.fluent.FluentEnumeratedValue;
 import org.skyve.metadata.model.document.fluent.FluentEnumeration;
 import org.skyve.metadata.model.document.fluent.FluentInverseMany;
-import org.skyve.metadata.model.document.fluent.FluentInverseOne;
 import org.skyve.metadata.model.document.fluent.FluentParentDocument;
 import org.skyve.metadata.model.document.fluent.FluentPersistent;
-import org.skyve.metadata.model.document.fluent.FluentText;
 import org.skyve.metadata.module.Module;
-import org.skyve.metadata.module.Module.DocumentRef;
 import org.skyve.metadata.module.query.MetaDataQueryColumn;
-import org.skyve.metadata.repository.ProvidedRepository;
 import org.skyve.metadata.user.UserAccess;
 import org.skyve.util.Binder.TargetMetaData;
 import org.skyve.util.NullableBeanVisitor;
 
 import modules.admin.Group.GroupExtension;
-import util.AbstractH2Test;
 
 /**
- * Tests a hierarchy of documents over three modules: {@code test.HierarchyBottom} extends {@code kitchensink.HierarchyMiddle},
- * which extends {@code admin.HierarchyTop}. Each module refers to the document that its own document extends, and no further.
- * The documents and the references are put into the repository of each test.
+ * Tests that a hierarchy of documents over three modules is climbed through the module of each document.
  */
-class DocumentHierarchyModulesH2Test extends AbstractH2Test {
-	private static final String BOTTOM = "HierarchyBottom";
-	private static final String MIDDLE = "HierarchyMiddle";
-	private static final String TOP = "HierarchyTop";
-	private static final String TARGET = "HierarchyTarget";
-	private static final String PARENT = "HierarchyParent";
-
-	/** What a module makes of the names of documents further up the hierarchy than the one its own document extends. */
-	private enum Names {
-		/** It knows none of them. */
-		UNKNOWN,
-		/** It has documents of its own of those names, which are other documents. */
-		ITS_OWN,
-		/** It refers to the documents of the hierarchy too, as an application had to for some of this to work. */
-		REFERRED_TO
-	}
-
-	private ProvidedRepository original;
-	private LocalDataStoreRepository repository;
-	private Customer customer;
-	private Module test;
-	private Module kitchensink;
-	private Module admin;
-	private Document bottom;
-
-	@BeforeEach
-	void keepTheRepository() {
-		original = ProvidedRepositoryFactory.getNullSafe();
-	}
-
-	@AfterEach
-	void restore() {
-		ProvidedRepositoryFactory.set(original);
-	}
-
-	/** Makes a new repository, whose modules know nothing of the hierarchy, the repository in use. */
-	private void makeTheRepository() {
-		repository = new LocalDataStoreRepository();
-		DefaultRepository chain = new DefaultRepository();
-		chain.removeDelegate(1);
-		chain.addDelegate(repository);
-		ProvidedRepositoryFactory.set(chain);
-
-		customer = Objects.requireNonNull(chain.getCustomer(CUSTOMER));
-		chain.getRouter(); // loads every customer, some of which have not the modules of the hierarchy
-		test = customer.getModule("test");
-		kitchensink = customer.getModule("kitchensink");
-		admin = customer.getModule("admin");
-	}
-
-	/** Makes the checks for each of the things a module can make of the names, in a new repository. */
-	private void withEachOfTheNames(ThrowingConsumer<Names> checks) {
-		assertAll(Stream.of(Names.values()).map(names -> () -> assertAll(names.name(), () -> {
-			makeTheRepository();
-			checks.accept(names);
-		})));
-	}
-
+class DocumentHierarchyModulesH2Test extends AbstractDocumentHierarchyH2Test {
 	@Test
 	void allAttributesAreThoseOfTheHierarchy() {
 		withEachOfTheNames(names -> {
@@ -554,40 +483,6 @@ class DocumentHierarchyModulesH2Test extends AbstractH2Test {
 		}
 	}
 
-	/** Puts the hierarchy into the repository. */
-	private void hierarchy(Names names) {
-		repository.putDocument(admin, text(document(PARENT, "ADM"), "parentText").get());
-		refer(admin, PARENT, null);
-		repository.putDocument(admin, text(document(TARGET, "ADM"), "targetText").get());
-		refer(admin, TARGET, null);
-		repository.putDocument(admin, text(document(TOP, "ADM").parentDocument(new FluentParentDocument().parentDocumentName(PARENT)), "topText").addAssociation(
-				new FluentAssociation().name("topLink").displayName("Top Link").documentName(TARGET).type(AssociationType.aggregation)).get());
-		refer(admin, TOP, null);
-
-		repository.putDocument(kitchensink, text(document(MIDDLE, "KIT").extendsDocument(TOP), "middleText").get());
-		refer(kitchensink, MIDDLE, null);
-		refer(kitchensink, TOP, "admin");
-
-		bottom = repository.putDocument(test, text(document(BOTTOM, "TEST").extendsDocument(MIDDLE), "bottomText").get());
-		refer(test, BOTTOM, null);
-		refer(test, MIDDLE, "kitchensink");
-
-		for (String documentName : new String[] {TOP, TARGET, PARENT}) {
-			know(names, test, documentName, "admin");
-		}
-	}
-
-	/** Makes the name of a document of another module known in a module, or not. */
-	private void know(Names names, Module module, String documentName, String owningModuleName) {
-		if (names == Names.ITS_OWN) {
-			repository.putDocument(module, text(document(documentName, "OWN"), "ownText").get());
-			refer(module, documentName, null);
-		}
-		else if (names == Names.REFERRED_TO) {
-			refer(module, documentName, owningModuleName);
-		}
-	}
-
 	/** Makes a user with a role of the admin module that has an access. */
 	private UserImpl userWithAccess(UserAccess access) {
 		RoleImpl role = new RoleImpl();
@@ -602,49 +497,6 @@ class DocumentHierarchyModulesH2Test extends AbstractH2Test {
 		result.addRole(role);
 		result.putModuleMenu(admin, new MenuImpl());
 		return result;
-	}
-
-	/** Refers to a document in a module: one of its own, or another module's. */
-	private static void refer(Module module, String documentName, String referencedModuleName) {
-		DocumentRef ref = new DocumentRef();
-		ref.setReferencedModuleName(referencedModuleName);
-		ref.setOwningModuleName((referencedModuleName == null) ? module.getName() : referencedModuleName);
-		module.getDocumentRefs().put(documentName, ref);
-	}
-
-	private static FluentDocument document(String name, String tablePrefix) {
-		return new FluentDocument().name(name)
-									.singularAlias(name)
-									.pluralAlias(name)
-									.bizKeyExpression(name)
-									.persistent(new FluentPersistent().name(tablePrefix + '_' + name).strategy(ExtensionStrategy.joined));
-	}
-
-	/** Adds a relation of each kind to a document. */
-	private static FluentDocument relations(FluentDocument document, String relatedDocumentName) {
-		FluentInverseOne inverseOne = new FluentInverseOne().name("topInverse").documentName(relatedDocumentName);
-		inverseOne.get().setReferenceName("top");
-		FluentInverseMany inverseMany = new FluentInverseMany().name("topInverses").documentName(relatedDocumentName);
-		inverseMany.get().setReferenceName("top");
-		return document.addAssociation(new FluentAssociation().name("topLink")
-																.displayName("Top Link")
-																.documentName(relatedDocumentName)
-																.type(AssociationType.aggregation))
-						.addCollection(new FluentCollection().name("topLinks")
-																.displayName("Top Links")
-																.documentName(relatedDocumentName)
-																.type(CollectionType.aggregation)
-																.minCardinality(0))
-						.addInverseOne(inverseOne.displayName("Top Inverse"))
-						.addInverseMany(inverseMany.displayName("Top Inverses"));
-	}
-
-	private static FluentDocument text(FluentDocument document, String name) {
-		return document.addText(textAttribute(name));
-	}
-
-	private static FluentText textAttribute(String name) {
-		return new FluentText().name(name).displayName(name).length(10);
 	}
 
 	private static FluentEnumeration enumeration(String code) {

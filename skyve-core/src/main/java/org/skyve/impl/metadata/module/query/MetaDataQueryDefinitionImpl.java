@@ -305,7 +305,7 @@ public class MetaDataQueryDefinitionImpl extends QueryDefinitionImpl implements 
 							}
 						}
 						else if (attribute instanceof Relation relation) {
-							Document relatedDocument = owningModule.getDocument(customer, relation.getDocumentName());
+							Document relatedDocument = BindUtil.getRelatedDocument(customer, owningModule, target.getDocument(), relation);
 
 							// dynamic relation
 							if (relatedDocument.isDynamic()) {
@@ -394,7 +394,7 @@ public class MetaDataQueryDefinitionImpl extends QueryDefinitionImpl implements 
 							}
 						}
 						else if (attribute instanceof Relation relation) {
-							Document relatedDocument = owningModule.getDocument(customer, relation.getDocumentName());
+							Document relatedDocument = BindUtil.getRelatedDocument(customer, owningModule, target.getDocument(), relation);
 
 							// dynamic relation
 							if (relatedDocument.isDynamic()) {
