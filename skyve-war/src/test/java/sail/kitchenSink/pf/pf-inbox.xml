@@ -121,15 +121,30 @@
 		</method>
 	</interaction>
 	<interaction name="Links">
-		<description>Checks that task 5, whose link names a module that does not exist, has no link, and that tasks 1, 3 and 4 link to the contact, the contacts list and the tags list. Opens task 1 (the contact, by a page load, with the cockpit still open), then task 3 (the contacts list, by a page load).</description>
+		<description>Checks that task 5, whose link names a module that does not exist, has no link, and that tasks 1, 3 and 4 link to the contact, the contacts list and the tags list. Checks that task 6, which no role opens, says the user has no access to it, and that task 4, which only the desktop opens when access control is on, then says it may not be available. Opens task 1 (the contact, by a page load, with the cockpit still open), then task 3 (the contacts list, by a page load).</description>
 		<method>
 			<testScript message="Task 5 is plain text, and tasks 1, 3 and 4 link to the contact, the contacts list and the tags list"><![CDATA[
 				const rows = [...document.querySelectorAll('#skyve-cockpit-tabpanel section li')];
 				const href = (row) => row.querySelector('a')?.getAttribute('href') ?? '';
 				return (rows[4].querySelector('a') === null) &&
 						/\?a=e&m=admin&d=Contact&i=[0-9A-Za-z_-]+$/.test(href(rows[0])) &&
-						href(rows[2]).endsWith('?a=l&m=admin&q=Contact') &&
+						href(rows[2]).endsWith('?a=l&m=admin&q=qContacts') &&
 						href(rows[3]).endsWith('?a=l&m=admin&q=qTags');
+			]]></testScript>
+			<comment>What the server says of the links: only the desktop's menu has the tags list, so with access control on task 4 opens elsewhere, and with it off here; the row is checked against the answer, so that this runs either way</comment>
+			<executeAsync><![CDATA[
+				const answer = await fetch('cockpit/inbox/items?provider=Kitchen%20sink%20inbox');
+				if (! answer.ok) throw new Error(`GET cockpit/inbox/items answered ${answer.status}`);
+				window.sailInboxAccess = (await answer.json()).items.map((item) => item.link?.access);
+			]]></executeAsync>
+			<testScript message="Task 4 opens here or elsewhere by the server's answer, and its row says so only when elsewhere; task 6 opens nowhere, and its row says so and is no link; the rest open here and say nothing"><![CDATA[
+				const rows = [...document.querySelectorAll('#skyve-cockpit-tabpanel section li')];
+				const elsewhere = (row) => row.textContent.includes('May not be available in this view');
+				const nowhere = (row) => row.textContent.includes('You don\'t have access to this');
+				const access = window.sailInboxAccess;
+				return ['here', 'elsewhere'].includes(access[3]) && (elsewhere(rows[3]) === (access[3] === 'elsewhere')) && (! nowhere(rows[3])) &&
+						(access[5] === 'nowhere') && nowhere(rows[5]) && (! elsewhere(rows[5])) && (rows[5].querySelector('a') === null) &&
+						rows.every((row, i) => [3, 5].includes(i) || (! elsewhere(row) && ! nowhere(row)));
 			]]></testScript>
 			<execute><![CDATA[
 				document.querySelectorAll('#skyve-cockpit-tabpanel section li')[0].querySelector('a').click();
@@ -157,7 +172,7 @@
 			<comment>The list opens by a page load, and the cockpit module loads after it</comment>
 			<waitFor timeoutMillis="20000"><![CDATA[
 				const address = new URLSearchParams(location.search);
-				return (address.get('a') === 'l') && (address.get('m') === 'admin') && (address.get('q') === 'Contact') &&
+				return (address.get('a') === 'l') && (address.get('m') === 'admin') && (address.get('q') === 'qContacts') &&
 						(document.readyState === 'complete') && (window.SKYVE?.cockpit !== undefined) && (! ('queue' in SKYVE.cockpit));
 			]]></waitFor>
 			<pushListContext module="admin" document="Contact" />

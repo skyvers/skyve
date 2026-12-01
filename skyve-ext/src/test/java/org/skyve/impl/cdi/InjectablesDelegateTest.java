@@ -1,6 +1,8 @@
 package org.skyve.impl.cdi;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -20,6 +22,7 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.pf4j.PluginManager;
 import org.skyve.cockpit.Cockpit;
+import org.skyve.cockpit.InboxLink;
 import org.skyve.cockpit.InboxProvider;
 import org.skyve.domain.Bean;
 import org.skyve.domain.number.NumberGenerator;
@@ -135,11 +138,17 @@ class InjectablesDelegateTest {
 			injectable.removeInboxProvider(customer, "Timesheets");
 			injectable.inboxChanged(user);
 			injectable.inboxChanged(userIds);
+			InboxLink link = InboxLink.list("time", "Timesheet");
+			when(Boolean.valueOf(cockpit.canOpen(user, link))).thenReturn(Boolean.TRUE);
+			assertTrue(injectable.canOpen(user, link));
+			assertFalse(injectable.canOpen(user, InboxLink.list("time", "Other")));
 
 			verify(cockpit).addInboxProvider(customer, provider);
 			verify(cockpit).removeInboxProvider(customer, "Timesheets");
 			verify(cockpit).inboxChanged(user);
 			verify(cockpit).inboxChanged(userIds);
+			verify(cockpit).canOpen(user, link);
+			verify(cockpit).canOpen(user, InboxLink.list("time", "Other"));
 			verifyNoMoreInteractions(cockpit);
 		}
 		finally {

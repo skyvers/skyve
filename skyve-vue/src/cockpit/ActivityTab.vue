@@ -8,6 +8,7 @@ import { nextTick, onMounted, ref } from 'vue';
 import { state, t } from './state.js';
 import { activity, refreshActivity, loadMore, markRead, markAllRead, deleteReminder, openRecord, browserClick } from './activity.js';
 import { recordUrl } from './server.js';
+import { accessNote, isNowhere } from './access.js';
 import { ago, dateTime } from './format.js';
 import ReminderEditor from './ReminderEditor.vue';
 import RemindAgain from './RemindAgain.vue';
@@ -58,10 +59,10 @@ function detail(notification) {
 }
 
 /**
- * The record a notification links to, or null.
+ * The record a notification links to, or null when it links to none, or to one the user can open nowhere.
  */
 function recordLink(notification) {
-	return notification.link?.bizId ? notification.link : null;
+	return (notification.link?.bizId && !isNowhere(notification.link)) ? notification.link : null;
 }
 
 /**
@@ -196,9 +197,11 @@ async function remove(event, reminder) {
 						<span class="skyve-cockpit-row-detail">
 							<time :datetime="reminder.due">{{ reminderWhen(reminder) }}</time>
 							<template v-if="reminder.about">
-								{{ separator() }}<a class="skyve-cockpit-record" :href="recordUrl(reminder.about)" @click="openAbout($event, reminder.about)">{{ reminder.about.bizKey || t('cockpit.record') }}</a>
+								{{ separator() }}<span v-if="isNowhere(reminder.about)">{{ reminder.about.bizKey || t('cockpit.record') }}</span>
+								<a v-else class="skyve-cockpit-record" :href="recordUrl(reminder.about)" @click="openAbout($event, reminder.about)">{{ reminder.about.bizKey || t('cockpit.record') }}</a>
 							</template>
 						</span>
+						<span v-if="accessNote(reminder.about)" class="skyve-cockpit-row-detail">{{ accessNote(reminder.about) }}</span>
 					</span>
 					<button
 						type="button"
@@ -247,6 +250,7 @@ async function remove(event, reminder) {
 								{{ notification.title }}<span v-if="!notification.read" class="skyve-cockpit-sr">{{ t('cockpit.notifications.unread') }}</span>
 							</span>
 							<span v-if="detail(notification)" class="skyve-cockpit-row-detail">{{ detail(notification) }}</span>
+							<span v-if="accessNote(notification.link)" class="skyve-cockpit-row-detail">{{ accessNote(notification.link) }}</span>
 						</span>
 						<time class="skyve-cockpit-time" :datetime="notification.created" :title="dateTime(notification.created)">
 							{{ ago(notification.created, now) }}

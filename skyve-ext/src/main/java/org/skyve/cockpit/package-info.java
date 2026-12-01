@@ -26,7 +26,10 @@
  * <p>The provider counts a user's items ({@link org.skyve.cockpit.InboxProvider#count(org.skyve.metadata.user.User)})
  * and returns them a page at a time ({@link org.skyve.cockpit.InboxPage}) as {@link org.skyve.cockpit.InboxItem}s of
  * plain text, each with an {@link org.skyve.cockpit.InboxLink} to the record or list where it is actioned. It runs as
- * the signed-in user, with that user's own permissions, and must be thread-safe, quick and read-only. When a user's
+ * the signed-in user, with that user's own permissions, and must be thread-safe, quick and read-only. It leaves out what
+ * the user can open in no UX/UI, which
+ * {@link org.skyve.cockpit.Cockpit#canOpen(org.skyve.metadata.user.User, org.skyve.cockpit.InboxLink)} tells it, in both
+ * the count and the items; the UX/UI in use never decides whose work an item is. When a user's
  * items change, the application calls
  * {@link org.skyve.cockpit.Cockpit#inboxChanged(org.skyve.metadata.user.User)}, which forgets the user's cached count
  * and pushes to their panel once the change commits.

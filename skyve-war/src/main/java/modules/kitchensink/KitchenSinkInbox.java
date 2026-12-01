@@ -22,7 +22,9 @@ import jakarta.annotation.Nonnull;
  * visible too.
  *
  * <p>A real provider would count and list with a query, such as
- * {@code CORE.getPersistence().newDocumentQuery(...)}, which runs with the signed-in user's own permissions.
+ * {@code CORE.getPersistence().newDocumentQuery(...)}, which runs with the signed-in user's own permissions, and would
+ * leave out what the user can open in no UX/UI ({@link org.skyve.cockpit.Cockpit#canOpen(User,
+ * org.skyve.cockpit.InboxLink)}) in both; this one keeps such an item, to show how the panel shows it.
  *
  * <p>Thread-safe: each user's state is an immutable value, replaced whole in a {@link ConcurrentHashMap}.
  */

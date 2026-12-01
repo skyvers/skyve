@@ -287,13 +287,12 @@ built-in endpoints, so their ordinary URLs need no emulation parameter:
 | `/meta`, `/resources`, `/images/resources`, `/content` | Authenticated requests use the same session selection; no endpoint accepts a UX/UI name. |
 | `/smartlist`, `/smartedit`, `/smartsearch`, `/smartcomplete` | Data-source requests use their ordinary URLs and browser session. |
 | `/smartgen`, `/smartsnap`, `/smarttag`, `/map`, `/chart` | RPC requests use their ordinary URLs and browser session. |
+| `/cockpit/*` | Requests use their ordinary URLs and browser session. Only a request whose answer links to a record or a list reads the selection, to say whether the user can open it in the UX/UI in use. |
 | Faces background loads, Upload, action Upload, and Biz Import | Popup, iframe, and background requests use their ordinary URLs and browser session. |
 
 The unassembled `src/js/react/View.js` prototype is not a built-in runtime producer. Logout,
 login-expiry, deliberately external destinations, and downloads whose targets do not consult UX/UI
-applicability remain reviewed exclusions. So does `/cockpit/*` (`CockpitServlet`): it reads and writes only
-the signed-in user's own notifications and reminders, so nothing it answers depends on the UX/UI, and
-`FacesThemeSensitiveEndpointPropagationTest` asserts that it never consults the selection.
+applicability remain reviewed exclusions.
 
 ## Security Contract
 

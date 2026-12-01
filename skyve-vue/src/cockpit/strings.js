@@ -32,6 +32,9 @@ export const ENGLISH = Object.freeze({
 	'cockpit.error.dismiss': 'Dismiss',
 	'cockpit.separator': '·',
 	'cockpit.record': 'The record',
+	// under a link that only another UX/UI opens, and in place of one that none does
+	'cockpit.link.elsewhere': 'May not be available in this view',
+	'cockpit.link.nowhere': 'You don\'t have access to this',
 	'cockpit.notifications': 'Notifications',
 	'cockpit.notifications.none': 'No notifications',
 	'cockpit.notifications.more': 'Show more',

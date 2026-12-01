@@ -445,6 +445,20 @@ describe('links', () => {
         expect(inbox.linkOf({ link: query })).toEqual({ url: '/skyve/?a=l&m=admin&q=qTags', record: false });
     });
 
+    it('take a document\'s list that the href opens by its default query, and no other query', () => {
+        const byQuery = { ...list, href: '?a=l&m=admin&q=qContacts' };
+        expect(inbox.linkOf({ link: byQuery })).toEqual({ url: '/skyve/?a=l&m=admin&q=qContacts', record: false });
+        expect(inbox.linkOf({ link: { ...byQuery, defaultQuery: 'qOther' } })).toBeNull();
+        // a query's list is the list of that query alone
+        expect(inbox.linkOf({ link: { ...byQuery, document: null, query: 'qOther' } })).toBeNull();
+    });
+
+    it('are followed when the user can open them here or elsewhere, or when the server does not say', () => {
+        for (const access of ['here', 'elsewhere', undefined]) {
+            expect(inbox.linkOf({ link: { ...record, access } })).toEqual({ url: '/skyve/?a=e&m=admin&d=Contact&i=c1', record: true });
+        }
+    });
+
     it('take fields that say what an href encodes says', () => {
         const encoded = { module: 'time', document: 'Timesheet', query: null, bizId: 'a&b=c', href: '?a=e&m=time&d=Timesheet&i=a%26b%3Dc' };
         expect(inbox.linkOf({ link: encoded })).toEqual({ url: '/skyve/?a=e&m=time&d=Timesheet&i=a%26b%3Dc', record: true });
@@ -466,6 +480,8 @@ describe('links', () => {
         ['a list with both a document and a query', { ...query, document: 'Contact' }],
         ['a list with neither a document nor a query', { ...list, document: null }],
         ['a list that also names a bizId', { ...list, bizId: 'c1' }],
+        ['a record the user can open nowhere', { ...record, access: 'nowhere' }],
+        ['a list the user can open nowhere', { ...list, access: 'nowhere' }],
         ['a list href of a record', { ...record, href: '?a=l&m=admin&q=Contact' }]
     ])('are not followed for %s: the item is plain text and opening it does nothing', (what, link) => {
         const events = vi.fn();

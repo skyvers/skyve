@@ -12,6 +12,7 @@ import org.apache.commons.lang3.StringUtils;
 import org.skyve.CORE;
 import org.skyve.EXT;
 import org.skyve.cockpit.Cockpit;
+import org.skyve.cockpit.InboxLink;
 import org.skyve.cockpit.InboxProvider;
 import org.skyve.domain.Bean;
 import org.skyve.domain.app.AppConstants;
@@ -229,6 +230,15 @@ public class DefaultCockpit implements InternalCockpit {
 				pushInboxChanged(ids);
 			}
 		}
+	}
+
+	/**
+	 * {@inheritDoc}
+	 */
+	@Override
+	public boolean canOpen(@Nonnull User user, @Nonnull InboxLink link) {
+		CockpitLinks.Checked checked = new CockpitLinks(user, null).check(link);
+		return (checked != null) && (checked.access() != CockpitLinks.Access.NOWHERE);
 	}
 
 	/**

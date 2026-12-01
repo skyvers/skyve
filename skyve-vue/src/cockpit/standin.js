@@ -81,9 +81,14 @@
  *   then an offset that is not a whole number, is negative or is over 1,000 (it defaults to 0), then a limit as for
  *   notifications, each 400; then a provider not registered, 404 "That list was not found.".
  * - An item is {id, title, subtitle, due, link}, subtitle, due and link null when absent; a link is {module, document,
- *   query, bizId, defaultQuery, href}, the parts it does not have null, defaultQuery only on a document's list (the
- *   name of the document's default query in the module), href the router URL relative to the context root with each
- *   name encoded: ?a=e&m=&d=&i= for a record, ?a=l&m=&q= for a document's or a query's list.
+ *   query, bizId, defaultQuery, href, access}, the parts it does not have null, defaultQuery only on a document's list
+ *   (the name of the document's default query in the module), href the router URL relative to the context root with each
+ *   name encoded: ?a=e&m=&d=&i= for a record, ?a=l&m=&q= for a list, a document's by its default query.
+ * - access, on an inbox item's link and on every other record an answer links to or is about (a notification's link, a
+ *   reminder's, a thread's and a message's about), is where the user can open it: "here", "elsewhere" (only in another
+ *   UX/UI) or "nowhere". A message's links are {module, document, access} for the documents that the record links in its
+ *   text name, by "<module>.<document>", at most 20. A record's module is the one that owns its document. Here the tags
+ *   open elsewhere and the payrolls nowhere (see ACCESS).
  * - There is no inbox POST: one is 404 "There is no such cockpit call.", after the CSRF check.
  */
 const MINUTE = 60000;
@@ -204,7 +209,20 @@ function kindOf(i) {
 }
 
 /**
- * A new notification. Every fifth links to nothing; every seventh and the reminder have no sender.
+ * The record the notification numbered i links to: none for every fifth, a tag (which opens elsewhere) for 44, a payroll
+ * (which opens nowhere) for 42, and otherwise a timesheet.
+ */
+function linkOf(i) {
+	if (i % 5 === 0) {
+		return null;
+	}
+	const bizId = `ts${i}`;
+	return { 44: { module: 'admin', document: 'Tag', bizId }, 42: { module: 'payroll', document: 'Payroll', bizId } }[i] ??
+		{ module: 'time', document: 'Timesheet', bizId };
+}
+
+/**
+ * A new notification. Every seventh and the reminder have no sender.
  */
 function notification(i, minutesAgo, read) {
 	const created = iso(Date.now() - (minutesAgo * MINUTE));
@@ -213,7 +231,7 @@ function notification(i, minutesAgo, read) {
 		kind: kindOf(i),
 		title: `Notification ${i}`,
 		text: `Timesheet for week ${i}`,
-		link: (i % 5 === 0) ? null : { module: 'time', document: 'Timesheet', bizId: `ts${i}` },
+		link: linkOf(i),
 		// from someone, except every seventh and the fired reminder's
 		from: ((i % 7 !== 0) && (i !== 43)) ? { id: 'u2', name: 'Priya Shah' } : null,
 		created,
@@ -223,7 +241,7 @@ function notification(i, minutesAgo, read) {
 
 /**
  * Seeds 45 notifications (the newest 3 unread, one of them a fired reminder's) and three reminders: one due, one
- * overdue and one fired (which GET reminders leaves out).
+ * overdue (about a payroll, which opens nowhere) and one fired (which GET reminders leaves out).
  */
 function seed() {
 	const ties = new URLSearchParams(window.location.search).has('ties');
@@ -234,7 +252,7 @@ function seed() {
 	const at = (minutes) => iso(Date.now() + (minutes * MINUTE));
 	server.reminders.push(
 		{ id: `r${server.nextId++}`, due: at(90), text: 'Chase the invoice', about: { module: 'admin', document: 'Contact', bizId: 'c1', bizKey: 'INV-2291' }, fired: null },
-		{ id: `r${server.nextId++}`, due: at(-3), text: 'Call the bank', about: null, fired: null },
+		{ id: `r${server.nextId++}`, due: at(-3), text: 'Call the bank', about: { module: 'payroll', document: 'Payroll', bizId: 'p1', bizKey: 'November payroll' }, fired: null },
 		{ id: `r${server.nextId++}`, due: at(-120), text: 'Submit the timesheet', about: null, fired: at(-119) }
 	);
 }
@@ -246,6 +264,21 @@ function iso(ms) {
 	return new Date(ms).toISOString().replace('.000Z', 'Z');
 }
 
+/** Where the user can open a module's document or query, when not here (see accessOf). */
+const ACCESS = { 'admin.Tag': 'elsewhere', 'admin.qTags': 'elsewhere', 'payroll.Payroll': 'nowhere' };
+
+/** Where the user can open a module's document (its records) or query. */
+function accessOf(module, name) {
+	return ACCESS[`${module}.${name}`] ?? 'here';
+}
+
+/** Adds its access to a record that an answer links to or is about, as the server does (an inbox link has its own). */
+function withAccess(key, value) {
+	return (((key === 'link') || (key === 'about')) && value?.module && !value.access) ?
+		{ ...value, access: accessOf(value.module, value.document) } :
+		value;
+}
+
 /**
  * A JSON answer, with the headers every answer has (and any more given).
  */
@@ -254,7 +287,7 @@ function answer(status, body, more) {
 	if (server.sendToken) {
 		headers['X-CSRF-TOKEN'] = server.token;
 	}
-	return new Response((body === undefined) ? null : JSON.stringify(body), { status, headers });
+	return new Response((body === undefined) ? null : JSON.stringify(body, withAccess), { status, headers });
 }
 
 /**
@@ -677,8 +710,20 @@ function messageJson(message) {
 		created: iso(message.created),
 		edited: (message.edited === null) ? null : iso(message.edited),
 		deleted: message.deleted,
-		editableUntil: ((message.author.id === ME.id) && !message.deleted && (Date.now() < until)) ? iso(until) : null
+		editableUntil: ((message.author.id === ME.id) && !message.deleted && (Date.now() < until)) ? iso(until) : null,
+		links: textLinks(message.deleted ? '' : message.text)
 	};
+}
+
+/** Where the user can open each document that a record link in a text names, by "<module>.<document>" (at most 20). */
+function textLinks(messageText) {
+	const result = {};
+	for (const [, module, document] of messageText.matchAll(/\(\?a=e&m=(\w+)&d=(\w+)&i=[\w-]{1,36}\)/g)) {
+		if (Object.keys(result).length < 20) {
+			result[`${module}.${document}`] = { module, document, access: accessOf(module, document) };
+		}
+	}
+	return result;
 }
 
 /** Tells the panel that a thread changed, as the server's push would after its commit. */
@@ -1198,6 +1243,7 @@ const FIXTURES = [
 	'**Bold**, *italic*, _also italic_, and **bold with *italic* inside**; snake_case_names stay as they are.',
 	'<script>alert("not run")</script> and a bare <b>tag</b> show as typed.',
 	'Links: [the docs](https://skyve.org), https://example.com/a?b=c, and [the timesheet](?a=e&m=time&d=Timesheet&i=ts1).',
+	'Records: [the release tag](?a=e&m=admin&d=Tag&i=t1) and [the payroll](?a=e&m=payroll&d=Payroll&i=p1).',
 	'Refused: [click me](javascript:alert(1)), [data](data:text/html,<b>x</b>) and [vbscript](vbscript:msgbox) stay as text.',
 	'A list:\n- one with `code`\n- two with **bold**\n\n1. first\n2. second',
 	'&lt;b&gt; and &amp; show as typed, not as markup.'
@@ -1205,7 +1251,8 @@ const FIXTURES = [
 
 /**
  * Seeds the directory and the threads: a direct thread with two unread, a channel the user owns holding the
- * renderer's fixtures and an editable message of theirs, the dev page's record thread, a deleted record's thread, a
+ * renderer's fixtures, messages that link to a tag (which opens elsewhere) and to a payroll (which opens nowhere), and an
+ * editable message of theirs, the dev page's record thread, a deleted record's thread, a
  * long channel over three days (for paging, with ties across a page's end), a muted channel, an empty channel, and
  * enough other channels to page the list.
  */
@@ -1241,14 +1288,14 @@ function seedMessages() {
 
 	const channel = thread({ kind: 'channel', title: 'Release planning', ownerUserId: ME.id }, [ME.id, 'u2', 'u3'], 8);
 	FIXTURES.forEach((fixture, i) => say(channel, (i % 2) ? 'u3' : 'u2', 60 - (i * 2), fixture));
-	say(channel, ME.id, 20, 'Shall we ship on Friday?', { edited: at(19) });
+	say(channel, ME.id, 20, 'Shall we ship on Friday?', { edited: at(19), about: { module: 'admin', document: 'Tag', bizId: 't1', bizKey: 'Release 12' } });
 	say(channel, 'u2', 6, 'Friday works for me. @Mike Sands can you check the notes?', { mentions: [{ id: ME.id, name: ME.name }] });
-	say(channel, ME.id, 3, 'I will look this afternoon.');
+	say(channel, ME.id, 3, 'I will look this afternoon.', { about: { module: 'payroll', document: 'Payroll', bizId: 'p1', bizKey: 'November payroll' } });
 	say(channel, 'u3', 2, 'This one was deleted.', { deleted: true });
 	unread(channel, 1);
 
 	const record = thread({ kind: 'record', about: { module: 'time', document: 'Timesheet', bizId: 'ts1', bizKey: 'Week ending 22 Nov' } }, [ME.id, 'u3'], 120);
-	say(record, 'u3', 200, 'The Tuesday hours look high.');
+	say(record, 'u3', 200, 'The Tuesday hours look high.', { about: { module: 'time', document: 'Timesheet', bizId: 'ts1', bizKey: 'Week ending 22 Nov' } });
 	say(record, ME.id, 190, 'Overtime for the release; approved.');
 
 	const gone = thread({ kind: 'record', about: { module: 'time', document: 'Timesheet', bizId: 'ts0', bizKey: 'Week ending 15 Nov' } }, [ME.id], 4000);
@@ -1298,14 +1345,16 @@ function cacheInboxCount() {
 }
 
 /**
- * A link as the server answers it, with its href built from the parts given: a record's edit view (document and
- * bizId), a document's list (document, and defaultQuery when the module names one for the document, as admin does
- * qContacts for Contact; else the document's own name, as for the query the server makes) or a query's list (query).
+ * A link as the server answers it, with its href and access from the parts given: a record's edit view (document and
+ * bizId), a document's list, by its default query (document, and defaultQuery when the module names one for the
+ * document, as admin does qContacts for Contact; else the document's own name, as for the query the server makes) or a
+ * query's list (query).
  */
 function inboxLink(module, { document = null, query = null, bizId = null, defaultQuery = null }) {
 	const q = encodeURIComponent;
-	const href = bizId ? `?a=e&m=${q(module)}&d=${q(document)}&i=${q(bizId)}` : `?a=l&m=${q(module)}&q=${q(query ?? document)}`;
-	return { module, document, query, bizId, defaultQuery: (document && !bizId) ? (defaultQuery ?? document) : null, href };
+	const listQuery = (document && !bizId) ? (defaultQuery ?? document) : null;
+	const href = bizId ? `?a=e&m=${q(module)}&d=${q(document)}&i=${q(bizId)}` : `?a=l&m=${q(module)}&q=${q(query ?? listQuery)}`;
+	return { module, document, query, bizId, defaultQuery: listQuery, href, access: accessOf(module, query ?? document) };
 }
 
 /**
@@ -1329,8 +1378,8 @@ function addInboxItems(name, n) {
 
 /**
  * Seeds three providers: "Timesheets to approve" with 25 items (the first three overdue, the second's title holding
- * markup, a record link, a document's list, a query's list and one with no link among them), "Purchase orders" with 3
- * and "Flow tasks", which fails.
+ * markup, a record link, a document's list, a query's list, which opens elsewhere, one with no link and one whose link
+ * opens nowhere among them), "Purchase orders" with 3 and "Flow tasks", which fails.
  */
 function seedInbox() {
 	server.providers = [
@@ -1348,6 +1397,7 @@ function seedInbox() {
 		inboxLink('admin', { query: 'qTags' }));
 	timesheets[3] = inboxItem('ts-no-link', 'A timesheet with no link', 'Its link did not check out', 45, null);
 	timesheets[4] = inboxItem('ts-no-due', 'A timesheet with no due time', null, null, inboxLink('time', { document: 'Timesheet', bizId: 'ts5' }));
+	timesheets[6] = inboxItem('ts-nowhere', 'A payroll to check', 'November', 50, inboxLink('payroll', { document: 'Payroll', bizId: 'p1' }));
 	server.providers[1].items = [1, 2, 3].map((i) => inboxItem(`po${i}`, `Purchase order PO-10${i}`, 'Waiting for approval', (i * 24 * 60),
 		inboxLink('admin', { document: 'Contact', bizId: `c${i}` })));
 }

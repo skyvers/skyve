@@ -25,6 +25,7 @@ import org.skyve.impl.cockpit.CockpitStaticSingleton;
 import org.skyve.impl.cockpit.InternalCockpit;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.user.UserImpl;
+import org.skyve.impl.util.UtilImpl;
 import org.skyve.metadata.repository.ProvidedRepository;
 import org.skyve.persistence.Persistence;
 import org.skyve.util.DataBuilder;
@@ -158,6 +159,36 @@ class CockpitMessagesServletH2Test extends AbstractCockpitServletH2Test {
 		assertAll(() -> assertTrue(keyAfter.contains("Acme Renamed"), keyAfter),
 					() -> assertFalse(keyBefore.contains("Acme Renamed"), keyBefore),
 					() -> assertEquals(before.replace(keyBefore, keyAfter), state(), "only the derived record state changed"));
+	}
+
+	/**
+	 * A thread's record, and the record a message links to, say where the user can open them, in every answer that holds
+	 * a thread or a message: a basic user's menu has tags in the desktop alone.
+	 */
+	@Test
+	void aThreadsAndAMessagesRecordSayWhereTheUserCanOpenThem() throws Exception {
+		UtilImpl.ACCESS_CONTROL = true;
+		give(alice, "BasicUser");
+		Tag tag = tag(alice);
+		String body = "{\"thread\":null,\"about\":" + about(tag) + ",\"text\":\"Hi\",\"mentions\":[],\"link\":" + about(tag) + "}";
+
+		Map<String, Object> posted = json(new Request("POST", "/messages").as(alice).uxui("external").json(body).send());
+		Map<?, ?> thread = (Map<?, ?>) posted.get("thread");
+		Map<?, ?> message = (Map<?, ?>) posted.get("message");
+		assertEquals("elsewhere", accessOf(thread));
+		assertEquals("elsewhere", accessOf(message));
+		String path = "/threads/" + thread.get("id");
+		for (String[] expected : new String[][] {{"external", "elsewhere"}, {"desktop", "here"}}) {
+			String uxui = expected[0];
+			String access = expected[1];
+			assertAll(() -> assertEquals(access, accessOf(items(new Request("GET", "/threads").as(alice).uxui(uxui).send()).get(0)), "threads"),
+						() -> assertEquals(access, accessOf(json(new Request("GET", path).as(alice).uxui(uxui).send())), "thread"),
+						() -> assertEquals(access, accessOf((Map<?, ?>) json(new Request("GET", "/threads/record?module=admin&document=Tag&bizId=" + tag.getBizId())
+																				.as(alice).uxui(uxui).send()).get("thread")), "a record's thread"),
+						() -> assertEquals(access, accessOf(items(new Request("GET", path + "/messages").as(alice).uxui(uxui).send()).get(0)), "messages"),
+						() -> assertEquals(access, accessOf(json(new Request("POST", "/messages/" + message.get("id") + "/edit").as(alice).uxui(uxui)
+																	.json("{\"text\":\"Again\"}").send())), "an edited message"));
+		}
 	}
 
 	// ======== the same 404 for everyone who may not see a thread ========
@@ -331,7 +362,7 @@ class CockpitMessagesServletH2Test extends AbstractCockpitServletH2Test {
 					() -> assertEquals("[id, kind, name, members, member, owner, unread, muted, notifyAll, last, about]",
 										((Map<?, ?>) ((List<?>) threads.get("items")).get(0)).keySet().toString()),
 					() -> assertEquals("[items, more, readUpTo]", messages.keySet().toString()),
-					() -> assertEquals("[id, thread, author, text, mentions, about, created, edited, deleted, editableUntil]",
+					() -> assertEquals("[id, thread, author, text, mentions, about, created, edited, deleted, editableUntil, links]",
 										((Map<?, ?>) ((List<?>) messages.get("items")).get(0)).keySet().toString()),
 					() -> assertEquals("[id, name, owner]", ((Map<?, ?>) ((List<?>) members.get("items")).get(0)).keySet().toString()),
 					() -> assertEquals(List.of(Map.of("id", carol.getId(), "name", "carol Contact", "canMention", Boolean.FALSE, "reason", "not_member")),
@@ -503,6 +534,70 @@ class CockpitMessagesServletH2Test extends AbstractCockpitServletH2Test {
 
 	private static String message(String threadId, String text) {
 		return "{\"thread\":\"" + threadId + "\",\"about\":null,\"text\":\"" + text + "\",\"mentions\":[],\"link\":null}";
+	}
+
+	/**
+	 * A message says where the user can open each document that a record link in its text names, once for each, as the
+	 * panel reads such a link: any other text is no link, and only the first documents of a text are checked.
+	 */
+	@Test
+	void aMessageSaysWhereTheUserCanOpenTheRecordsThatItsTextLinksTo() throws Exception {
+		UtilImpl.ACCESS_CONTROL = true;
+		give(alice, "BasicUser");
+		String threadId = threadId(post(alice, "/threads", "{\"kind\":\"channel\",\"title\":\"Team\",\"members\":[]}"));
+		String text = "[tag](?a=e&m=admin&d=Tag&i=t1), [again](?a=e&m=admin&d=Tag&i=t2), [setup](?a=e&m=admin&d=Configuration&i=c1), " +
+						"[none](?a=e&m=nosuch&d=Tag&i=t1), ?a=e&m=admin&d=Contact&i=c1 and [list](?a=l&m=admin&q=qTags)";
+
+		Map<String, Object> posted = json(new Request("POST", "/messages").as(alice).uxui("external").json(message(threadId, text)).send());
+
+		assertEquals(Map.of("admin.Tag", textLink("admin", "Tag", "elsewhere"),
+									"admin.Configuration", textLink("admin", "Configuration", "nowhere"),
+									"nosuch.Tag", textLink("nosuch", "Tag", "nowhere")),
+						((Map<?, ?>) posted.get("message")).get("links"));
+		String path = "/threads/" + threadId + "/messages";
+		assertEquals(Map.of("admin.Tag", textLink("admin", "Tag", "here"),
+									"admin.Configuration", textLink("admin", "Configuration", "nowhere"),
+									"nosuch.Tag", textLink("nosuch", "Tag", "nowhere")),
+						items(new Request("GET", path).as(alice).uxui("desktop").send()).get(0).get("links"));
+
+		StringBuilder many = new StringBuilder();
+		for (int i = 0; i < 30; i++) {
+			many.append("[x](?a=e&m=admin&d=D").append(i).append("&i=1)");
+		}
+		post(alice, "/messages", message(threadId, many.toString()));
+		Map<?, ?> links = (Map<?, ?>) items(new Request("GET", path).as(alice).send()).get(0).get("links");
+		assertEquals(20, links.size());
+		assertTrue(links.containsKey("admin.D19"), links.toString());
+
+		post(alice, "/messages", message(threadId, "no link"));
+		assertEquals(Map.of(), items(new Request("GET", path).as(alice).send()).get(0).get("links"));
+	}
+
+	/**
+	 * A record link in a message's text that names a module which only references the document is sent with the module
+	 * that owns it, by the name that the text gives.
+	 */
+	@Test
+	void aTextLinkByAReferencingModuleOpensByTheModuleThatOwnsItsDocument() throws Exception {
+		UtilImpl.ACCESS_CONTROL = true;
+		give(alice, "BasicUser");
+		String threadId = threadId(post(alice, "/threads", "{\"kind\":\"channel\",\"title\":\"Team\",\"members\":[]}"));
+		post(alice, "/messages", message(threadId, "[tag](?a=e&m=kitchensink&d=Tag&i=t1)"));
+
+		reference("Tag", () -> {
+			for (String[] expected : new String[][] {{"external", "elsewhere"}, {"desktop", "here"}}) {
+				assertEquals(Map.of("kitchensink.Tag", textLink("admin", "Tag", expected[1])),
+								items(new Request("GET", "/threads/" + threadId + "/messages").as(alice).uxui(expected[0]).send()).get(0).get("links"));
+			}
+		});
+	}
+
+	private static Map<String, String> textLink(String module, String document, String access) {
+		return Map.of("module", module, "document", document, "access", access);
+	}
+
+	private static Object accessOf(Map<?, ?> threadOrMessage) {
+		return ((Map<?, ?>) threadOrMessage.get("about")).get("access");
 	}
 
 	private static String about(org.skyve.domain.Bean bean) {

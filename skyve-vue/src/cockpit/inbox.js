@@ -1,6 +1,7 @@
 import { reactive } from 'vue';
 import { state } from './state.js';
 import { call, routerUrl, ServerError } from './server.js';
+import { isNowhere } from './access.js';
 import { attemptByUser, attemptInBackground, items, openInPage, openRecord, refresh, serial, PAGE, MAX_LIMIT }
 	from './activity.js';
 
@@ -212,20 +213,20 @@ export function loadMoreItems(group) {
 
 /**
  * Where an item's link goes: {url, record}, the router URL the server's href makes and whether it opens a record's
- * edit view (which has a bizId); or null when the item has no link, an href the panel does not follow, or fields that
- * do not say what the href says. Such an item shows as plain text.
+ * edit view (which has a bizId); or null when the item has no link, one the user can open nowhere, an href the panel
+ * does not follow, or fields that do not say what the href says. Such an item shows as plain text.
  */
 export function linkOf(item) {
 	const url = routerUrl(item.link?.href);
-	return (url && agrees(item.link)) ? { url, record: item.link.href.startsWith('?a=e&') } : null;
+	return (url && !isNowhere(item.link) && agrees(item.link)) ? { url, record: item.link.href.startsWith('?a=e&') } : null;
 }
 
 /**
  * Whether a link's fields say what its href says, so that a click (which opens by the fields) and the browser (which
  * follows the href) go to the same place: a record's a=e, m, d and i, or a list's a=l, m and q (its query, or else its
- * document), with no other kind's field.
+ * document or that document's default query), with no other kind's field.
  */
-function agrees({ href, module, document, query, bizId }) {
+function agrees({ href, module, document, query, bizId, defaultQuery }) {
 	const params = new URLSearchParams(href.substring(1));
 	if (params.get('m') !== module) {
 		return false;
@@ -233,7 +234,8 @@ function agrees({ href, module, document, query, bizId }) {
 	if (params.get('a') === 'e') {
 		return Boolean(bizId) && !query && (params.get('d') === document) && (params.get('i') === bizId);
 	}
-	return !bizId && (Boolean(document) !== Boolean(query)) && (params.get('q') === (query ?? document));
+	const q = params.get('q');
+	return !bizId && (Boolean(document) !== Boolean(query)) && ((q === (query ?? document)) || (Boolean(document) && (q === defaultQuery)));
 }
 
 /**
@@ -242,7 +244,7 @@ function agrees({ href, module, document, query, bizId }) {
  * document, query, defaultQuery} (document for a document's list, query for a metadata query's, the other null;
  * defaultQuery, for a document's list, the name of the document's default query in the module, the query its menu
  * item lists, and otherwise null): a host that shows lists in place (SmartClient) cancels it and opens the list itself;
- * otherwise the page goes to the list's router URL (see openInPage). The href does not say defaultQuery, so it is
+ * otherwise the page goes to the list's router URL (see openInPage). The href need not say defaultQuery, so it is
  * passed only as text, for a document's list, and the host checks it as it checks the other names.
  */
 export function openItem(item) {

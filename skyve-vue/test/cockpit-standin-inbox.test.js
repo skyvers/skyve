@@ -107,16 +107,17 @@ describe('GET inbox/items', () => {
         for (const item of all) {
             expect(Object.keys(item)).toEqual(['id', 'title', 'subtitle', 'due', 'link']);
             if (item.link) {
-                expect(Object.keys(item.link)).toEqual(['module', 'document', 'query', 'bizId', 'defaultQuery', 'href']);
+                expect(Object.keys(item.link)).toEqual(['module', 'document', 'query', 'bizId', 'defaultQuery', 'href', 'access']);
             }
             if (item.due) {
                 expect(item.due).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{3})?Z$/);
             }
         }
         const byId = Object.fromEntries(all.map((i) => [i.id, i]));
-        expect(byId['ts-overdue-1'].link).toEqual({ module: 'time', document: 'Timesheet', query: null, bizId: 'ts1', defaultQuery: null, href: '?a=e&m=time&d=Timesheet&i=ts1' });
-        expect(byId['ts-markup'].link).toEqual({ module: 'admin', document: 'Contact', query: null, bizId: null, defaultQuery: 'qContacts', href: '?a=l&m=admin&q=Contact' });
-        expect(byId['ts-overdue-3'].link).toEqual({ module: 'admin', document: null, query: 'qTags', bizId: null, defaultQuery: null, href: '?a=l&m=admin&q=qTags' });
+        expect(byId['ts-overdue-1'].link).toEqual({ module: 'time', document: 'Timesheet', query: null, bizId: 'ts1', defaultQuery: null, href: '?a=e&m=time&d=Timesheet&i=ts1', access: 'here' });
+        expect(byId['ts-markup'].link).toEqual({ module: 'admin', document: 'Contact', query: null, bizId: null, defaultQuery: 'qContacts', href: '?a=l&m=admin&q=qContacts', access: 'here' });
+        expect(byId['ts-overdue-3'].link).toEqual({ module: 'admin', document: null, query: 'qTags', bizId: null, defaultQuery: null, href: '?a=l&m=admin&q=qTags', access: 'elsewhere' });
+        expect(byId['ts-nowhere'].link).toMatchObject({ module: 'payroll', document: 'Payroll', access: 'nowhere' });
         expect(byId['ts-no-link'].link).toBeNull();
         expect(byId['ts-no-due']).toMatchObject({ subtitle: null, due: null });
         expect(byId['ts-markup'].title).toContain('<img');

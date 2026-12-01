@@ -1,6 +1,7 @@
 package util;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
@@ -40,10 +41,14 @@ import org.skyve.domain.types.Timestamp;
 import org.skyve.impl.cache.StateUtil;
 import org.skyve.impl.cockpit.CockpitStaticSingleton;
 import org.skyve.impl.metadata.customer.CustomerImpl;
+import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.user.RoleImpl;
 import org.skyve.impl.metadata.user.UserImpl;
 import org.skyve.impl.persistence.AbstractPersistence;
+import org.skyve.impl.util.UtilImpl;
+import org.skyve.impl.web.AbstractWebContext;
 import org.skyve.impl.web.service.CockpitServlet;
+import org.skyve.metadata.module.Module.DocumentRef;
 import org.skyve.metadata.user.User;
 import org.skyve.persistence.DocumentQuery;
 import org.skyve.persistence.DocumentQuery.AggregateFunction;
@@ -88,6 +93,7 @@ public abstract class AbstractCockpitServletH2Test extends AbstractH2TestTruncat
 	/** The harness customer's cockpit roles, which the test may change. */
 	protected Set<String> cockpitRoles;
 	private boolean addedCockpitRole;
+	private boolean accessControl;
 
 	/**
 	 * Turns the cockpit on for the harness customer and forgets every push receiver.
@@ -98,16 +104,18 @@ public abstract class AbstractCockpitServletH2Test extends AbstractH2TestTruncat
 		cockpitRoles = ((CustomerImpl) superUser.getCustomer()).getCockpitRoles();
 		addedCockpitRole = cockpitRoles.add(COCKPIT_ROLE);
 		PushMessage.RECEIVERS.clear();
+		accessControl = UtilImpl.ACCESS_CONTROL;
 	}
 
 	/**
-	 * Turns the cockpit off again, restores the cockpit service and the thread's persistence.
+	 * Turns the cockpit off again, restores access control, the cockpit service and the thread's persistence.
 	 */
 	@AfterEach
 	void switchTheCockpitOffForTheHarness() {
 		if (addedCockpitRole) {
 			cockpitRoles.remove(COCKPIT_ROLE);
 		}
+		UtilImpl.ACCESS_CONTROL = accessControl;
 		CockpitStaticSingleton.setDefault();
 		PushMessage.RECEIVERS.clear();
 		reopen();
@@ -284,6 +292,40 @@ public abstract class AbstractCockpitServletH2Test extends AbstractH2TestTruncat
 			result.addRole((RoleImpl) Objects.requireNonNull(superUser.getCustomer().getModule(AppConstants.ADMIN_MODULE_NAME).getRole("BasicUser")));
 		}
 		return result;
+	}
+
+	/**
+	 * Gives a user of the harness customer an admin role and the menus of their roles, which their accesses come from.
+	 */
+	protected void give(UserImpl user, String adminRoleName) {
+		user.addRole((RoleImpl) Objects.requireNonNull(superUser.getCustomer().getModule(AppConstants.ADMIN_MODULE_NAME).getRole(adminRoleName)));
+		Objects.requireNonNull(ProvidedRepositoryFactory.get()).resetMenus(user);
+	}
+
+	/** Something a test does, which may throw. */
+	@FunctionalInterface
+	protected interface Doing {
+		/** Does it. */
+		void run() throws Exception;
+	}
+
+	/**
+	 * Does something while the kitchen sink references a document of admin's, as whosin references admin's Contact: no
+	 * harness module references another's document.
+	 */
+	protected void reference(String adminDocument, Doing doing) throws Exception {
+		Map<String, DocumentRef> refs = superUser.getCustomer().getModule("kitchensink").getDocumentRefs();
+		assertNull(refs.get(adminDocument), "the kitchen sink has none of its own");
+		DocumentRef ref = new DocumentRef();
+		ref.setOwningModuleName(AppConstants.ADMIN_MODULE_NAME);
+		ref.setReferencedModuleName(AppConstants.ADMIN_MODULE_NAME);
+		refs.put(adminDocument, ref);
+		try {
+			doing.run();
+		}
+		finally {
+			refs.remove(adminDocument);
+		}
 	}
 
 	/**
@@ -496,6 +538,7 @@ public abstract class AbstractCockpitServletH2Test extends AbstractH2TestTruncat
 		private User otherUser;
 		private boolean registered = true;
 		private boolean hasSession = true;
+		private String uxui;
 		private long contentLength = -1L;
 		private String charset;
 		/** The X-CSRF-TOKEN header to send: the session's token unless told otherwise. */
@@ -563,6 +606,12 @@ public abstract class AbstractCockpitServletH2Test extends AbstractH2TestTruncat
 			return this;
 		}
 
+		/** Chooses this UX/UI in the session, as switching modes does; without it, a request's is external. */
+		public Request uxui(String name) {
+			uxui = name;
+			return this;
+		}
+
 		/** Names this charset in the Content-Type. */
 		public Request charset(String name) {
 			charset = name;
@@ -621,6 +670,9 @@ public abstract class AbstractCockpitServletH2Test extends AbstractH2TestTruncat
 			User inSession = otherSessionUser ? otherUser : user;
 			if (inSession != null) {
 				attributes.put(WebContext.USER_SESSION_ATTRIBUTE_NAME, inSession);
+			}
+			if (uxui != null) {
+				attributes.put(AbstractWebContext.UXUI_SESSION_ATTRIBUTE_NAME, uxui);
 			}
 			when(session.getAttribute(org.mockito.ArgumentMatchers.anyString())).thenAnswer(invocation -> attributes.get(invocation.getArgument(0)));
 			doAnswer(invocation -> attributes.put(invocation.getArgument(0), invocation.getArgument(1)))

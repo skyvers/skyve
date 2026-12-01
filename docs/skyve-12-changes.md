@@ -271,10 +271,10 @@ unsaved changes on it are lost. Other clients see a failed request.
   applications: nothing is added to `Cockpit` for messages.
 - Added for the inbox: `org.skyve.cockpit.InboxProvider`, `InboxItem`, `InboxLink` and
   `InboxPage`; `Cockpit.addInboxProvider(Customer, InboxProvider)`,
-  `removeInboxProvider(Customer, String)`, `inboxChanged(User)` and `inboxChanged(Collection<String>)`.
-  `Cockpit` has four more abstract methods, so an implementation of your own must add them. What
-  the panel reads is Skyve's own (`InternalCockpit`), not for applications. See
-  [The inbox](#the-inbox).
+  `removeInboxProvider(Customer, String)`, `inboxChanged(User)`, `inboxChanged(Collection<String>)`
+  and `canOpen(User, InboxLink)`. `Cockpit` has five more abstract methods, so an implementation of
+  your own must add them. What the panel reads is Skyve's own (`InternalCockpit`), not for
+  applications. See [The inbox](#the-inbox).
 
 ### Sanitised values
 
@@ -766,12 +766,26 @@ its place. A blank name throws an `IllegalArgumentException`, which stops the ap
   `<b>` shows as typed. A title is cut to 200 characters and a subtitle to 300; an item with a blank
   id or title, or an id longer than 36 characters (a bizId's length), is dropped and logged. The link is `InboxLink.edit(module, document, bizId)`, a
   record's edit view, `InboxLink.list(module, document)`, a document's list, or
-  `InboxLink.query(module, query)`, a query's list. A document's list opens the module's query of
-  that name when it has one, otherwise the document's default query. SmartClient opens the
-  document's default query in place when the desktop has its list, and otherwise loads the page. The
+  `InboxLink.query(module, query)`, a query's list. A record opens by the module that owns
+  its document, whichever module the link names. A document's list opens by the document's default
+  query when the module declares one, as a menu item of the document does (see
+  `InboxLink`). SmartClient opens the default query in place when the desktop has its list, and
+  otherwise loads the page. The
   cockpit checks it against the customer's metadata and builds the URL itself; a link that does not check out is not sent, the item is shown
-  without one, and a warning names the provider and the item. The cockpit does not check that the
-  user may open the target: the view does, as for any URL.
+  without one, and a warning names the provider and the item.
+- **It leaves out what the user can open in no UX/UI.** The user's roles decide whose work an item
+  is, and the UX/UI in use never does. `EXT.getCockpit().canOpen(user, link)` says whether the link
+  is valid and the user can open its target in some UX/UI. Ask it once for each distinct target (a
+  document or a query), never for each row, and put the answer in the SQL of both `count` and
+  `items`, or the badge and the list disagree. It checks the user's accesses and the permission on
+  the target's document, and never the record: rows and data scope are the query's job.
+
+**Where the user can open a link.** The cockpit checks every link it sends to a record or a list,
+those of notifications, reminders and messages as well as inbox items, by the same accesses and
+document permission that the target's page checks, and reads no record to do so. A link that the
+UX/UI in use opens is a link. One that only another UX/UI opens is still a link, with the note "May
+not be available in this view". One that no UX/UI opens is plain text with "You don't have access to
+this"; for an inbox item that is the provider's fault, and a warning names the provider and the item.
 
 **When a provider fails.** A provider that throws (or whose class fails to load) shows "This list
 could not be loaded." in its group, with Try again, and the other groups carry on; the error is
@@ -823,7 +837,8 @@ load.
 
 **What does not change.** No table, no setting and no `web.xml` change. A customer with no
 provider is unchanged on the server. `skyve:assemble` takes the bundles' new keys
-(`cockpit.inbox.*`, `cockpit.tab.attention` and `cockpit.server.noSuchInbox`) and the changed
+(`cockpit.inbox.*`, `cockpit.link.*`, `cockpit.tab.attention` and
+`cockpit.server.noSuchInbox`) and the changed
 `cockpit.button.unread`. Skyve's vue output and the desktop `skyve-min.js` (for the open-list event
 above) change, so browsers fetch the new files once `WEB_RESOURCE_FILE_VERSION` is bumped (see
 [Caching the Vue list grid](#caching-the-vue-list-grid-and-bumping-the-version)). The PrimeFaces
