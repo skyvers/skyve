@@ -4634,45 +4634,41 @@ class BindUtilTest {
 
 	@Test
 	@SuppressWarnings("static-method")
-	void resolveParentDocumentNameUsesExtendsChain() throws Exception {
-		Method method = BindUtil.class.getDeclaredMethod("resolveParentDocumentName",
-				org.skyve.metadata.customer.Customer.class,
-				Module.class,
-				Document.class,
-				String.class,
-				String.class);
-		method.setAccessible(true);
-
+	void aParentIsThatOfTheDocumentUpTheHierarchyThatDeclaresIt() {
 		org.skyve.metadata.customer.Customer customer = mock(org.skyve.metadata.customer.Customer.class);
 		Module module = mock(Module.class);
 		Document document = mock(Document.class);
 		Document baseDocument = mock(Document.class);
+		Document parentDocument = mock(Document.class);
 		Extends base = mock(Extends.class);
+		org.skyve.metadata.model.Attribute attribute = mock(org.skyve.metadata.model.Attribute.class);
 
+		when(customer.getModule("sales")).thenReturn(module);
+		when(module.getName()).thenReturn("sales");
 		when(document.getOwningModuleName()).thenReturn("sales");
 		when(document.getName()).thenReturn("OrderItem");
 		when(document.getParentDocumentName()).thenReturn(null);
 		when(document.getExtends()).thenReturn(base);
 		when(base.getDocumentName()).thenReturn("Order");
 		when(module.getDocument(customer, "Order")).thenReturn(baseDocument);
+		when(baseDocument.getOwningModuleName()).thenReturn("sales");
 		when(baseDocument.getParentDocumentName()).thenReturn("Customer");
-		when(baseDocument.getExtends()).thenReturn(null);
+		when(module.getDocument(customer, "Customer")).thenReturn(parentDocument);
+		when(parentDocument.getOwningModuleName()).thenReturn("sales");
+		when(parentDocument.getAttribute("code")).thenReturn(attribute);
+		doReturn(String.class).when(attribute).getImplementingType();
 
-		String parent = (String) method.invoke(null, customer, module, document, ChildBean.PARENT_NAME, "sales.OrderItem.parent");
-		assertEquals("Customer", parent);
+		TargetMetaData target = BindUtil.getMetaDataForBinding(customer, module, document, "parent.code");
+
+		assertEquals(parentDocument, target.getDocument());
+		assertEquals(attribute, target.getAttribute());
+		// the one climb
+		verify(module).getDocument(customer, "Order");
 	}
 
 	@Test
 	@SuppressWarnings("static-method")
-	void resolveParentDocumentNameThrowsWhenNoParentDocument() throws Exception {
-		Method method = BindUtil.class.getDeclaredMethod("resolveParentDocumentName",
-				org.skyve.metadata.customer.Customer.class,
-				Module.class,
-				Document.class,
-				String.class,
-				String.class);
-		method.setAccessible(true);
-
+	void aParentOfADocumentThatIsNotAChildIsRefused() {
 		org.skyve.metadata.customer.Customer customer = mock(org.skyve.metadata.customer.Customer.class);
 		Module module = mock(Module.class);
 		Document document = mock(Document.class);
@@ -4682,10 +4678,8 @@ class BindUtilTest {
 		when(document.getParentDocumentName()).thenReturn(null);
 		when(document.getExtends()).thenReturn(null);
 
-		InvocationTargetException ex = assertThrows(InvocationTargetException.class, () -> {
-			method.invoke(null, customer, module, document, ChildBean.PARENT_NAME, "sales.OrderItem.parent");
-		});
-		assertTrue(ex.getCause() instanceof MetaDataException);
+		MetaDataException e = assertThrows(MetaDataException.class, () -> BindUtil.getMetaDataForBinding(customer, module, document, "parent.code"));
+		assertTrue(e.getMessage().contains("OrderItem is not a child document"), e.getMessage());
 	}
 
 	@Test

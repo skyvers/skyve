@@ -103,11 +103,13 @@ public abstract class ModelImpl extends AbstractMetaDataMap implements Model {
 		List<Attribute> result = new ArrayList<>(attributes);
 		Extends currentInherits = inherits;
 		if (currentInherits != null) {
+			String currentModuleName = getOwningModuleName();
 			while (currentInherits != null) {
-				Module module = customer.getModule(getOwningModuleName());
+				Module module = customer.getModule(currentModuleName);
 				Document baseDocument = module.getDocument(customer, currentInherits.getDocumentName());
 				result.addAll(baseDocument.getAttributes());
 				currentInherits = baseDocument.getExtends();
+				currentModuleName = baseDocument.getOwningModuleName();
 			}
 		}
 		
@@ -120,11 +122,13 @@ public abstract class ModelImpl extends AbstractMetaDataMap implements Model {
 		if (result == null) {
 			Extends currentInherits = inherits;
 			if (currentInherits != null) {
+				String currentModuleName = getOwningModuleName();
 				while ((result == null) && (currentInherits != null)) {
-					Module module = customer.getModule(getOwningModuleName());
+					Module module = customer.getModule(currentModuleName);
 					Document baseDocument = module.getDocument(customer, currentInherits.getDocumentName());
 					result = baseDocument.getAttribute(name);
 					currentInherits = baseDocument.getExtends();
+					currentModuleName = baseDocument.getOwningModuleName();
 				}
 			}
 		}
@@ -203,7 +207,12 @@ public abstract class ModelImpl extends AbstractMetaDataMap implements Model {
 		hasDynamic = null;
 	}
 	
-	@SuppressWarnings("java:S3776") // Complexity OK
+	/**
+	 * Determines and keeps whether this document has anything dynamic: itself, an attribute of its own or of a document
+	 * up its hierarchy, or a document that one of those relates to.
+	 *
+	 * @param modoc	The qualified names of the documents visited so far, added to.
+	 */
 	private void determineHasDynamic(@Nonnull Set<String> modoc) {
 		Customer c = CORE.getCustomer();
 		String omn = getOwningModuleName();
@@ -214,28 +223,52 @@ public abstract class ModelImpl extends AbstractMetaDataMap implements Model {
 			return;
 		}
 
-		Module m = c.getModule(omn);
-		for (Attribute a : getAllAttributes(c)) {
-			if (BindUtil.isDynamic(c, m, a)) {
-				hasDynamic = Boolean.TRUE;
-				return;
+		// NB A relation names a document within the module of the document that declares it
+		Module module = c.getModule(omn);
+		boolean result = determineHasDynamic(c, module, attributes, modoc);
+		Extends currentInherits = inherits;
+		while ((! result) && (currentInherits != null)) {
+			Document baseDocument = module.getDocument(c, currentInherits.getDocumentName());
+			module = c.getModule(baseDocument.getOwningModuleName());
+			result = determineHasDynamic(c, module, baseDocument.getAttributes(), modoc);
+			currentInherits = baseDocument.getExtends();
+		}
+		hasDynamic = Boolean.valueOf(result);
+	}
+
+	/**
+	 * Determines whether any of the attributes that a document declares is dynamic, or a relation to a document that
+	 * has anything dynamic.
+	 *
+	 * @param customer	The customer to do this for.
+	 * @param module	The module that owns the document that declares the attributes.
+	 * @param declaredAttributes	The attributes.
+	 * @param modoc	The qualified names of the documents visited so far, added to.
+	 * @return	{@code true} if there is anything dynamic.
+	 */
+	@SuppressWarnings("java:S3776") // Complexity OK
+	private static boolean determineHasDynamic(@Nonnull Customer customer,
+												@Nonnull Module module,
+												@Nonnull List<? extends Attribute> declaredAttributes,
+												@Nonnull Set<String> modoc) {
+		for (Attribute a : declaredAttributes) {
+			if (BindUtil.isDynamic(customer, module, a)) {
+				return true;
 			}
 			if (a instanceof Relation relation) {
 				String dn = relation.getDocumentName();
-				ModelImpl rd = (ModelImpl) m.getDocument(c, dn);
+				ModelImpl rd = (ModelImpl) module.getDocument(customer, dn);
 				if (modoc.add(rd.getOwningModuleName() + "." + dn)) {
 					if (rd.hasDynamic == null) {
 						rd.determineHasDynamic(modoc);
 					}
 					if (rd.hasDynamic.booleanValue()) {
-						hasDynamic = Boolean.TRUE;
-						return;
+						return true;
 					}
 				}
 			}
 		}
-
-		hasDynamic = Boolean.FALSE;
+		return false;
 	}
 	
 	@Override

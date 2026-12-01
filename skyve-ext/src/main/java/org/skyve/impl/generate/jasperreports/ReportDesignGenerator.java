@@ -138,7 +138,8 @@ public abstract class ReportDesignGenerator {
 	    			extDocumentName != null && 
 	    			persistent != null && 
 	    			Persistent.ExtensionStrategy.joined.equals(persistent.getStrategy())) {
-                extDocument = module.getDocument(customer, extDocumentName);
+                // NB The base document is known to the document's module, which is not the design's if the document is referenced
+                extDocument = customer.getModule(document.getOwningModuleName()).getDocument(customer, extDocumentName);
 
                 design.setAlias(design.getAlias() + 1);
                 StringBuilder sJoin = new StringBuilder();

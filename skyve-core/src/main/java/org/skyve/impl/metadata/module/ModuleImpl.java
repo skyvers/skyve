@@ -210,6 +210,17 @@ public class ModuleImpl extends AbstractMetaDataMap implements Module {
 		return result;
 	}
 
+	/**
+	 * Adds the columns for the persistent attributes of a document and of those up its hierarchy, the top one's first.
+	 *
+	 * @param customer	The customer to do this for, or {@code null} for vanilla metadata.
+	 * @param document	The document, which this module may reference from another.
+	 * @param columns	The columns to add to.
+	 * @param includeAssociationBizKeys	Whether to add a column for each association that is not embedded.
+	 * @param orderNotApplied	Whether no column is sorted yet, set to {@code false} by the first that can be.
+	 * @param columnIndex	The number of columns added so far; those past the eighth are hidden.
+	 * @throws MetaDataException	if the hierarchy cannot be resolved.
+	 */
 	@SuppressWarnings("java:S3776") // Complexity OK
 	private void processColumns(@Nullable Customer customer,
 									@Nonnull Document document,
@@ -222,7 +233,16 @@ public class ModuleImpl extends AbstractMetaDataMap implements Module {
 		// the domain generator and there is no Persistence set in there.
 		Extends inherits = document.getExtends();
 		if (inherits != null) {
-			Document baseDocument = getDocument(customer, inherits.getDocumentName());
+			// NB The base document is known to the document's module, which is not this one if the document is referenced
+			String owningModuleName = document.getOwningModuleName();
+			Module owningModule = this;
+			if (! name.equals(owningModuleName)) {
+				owningModule = ProvidedRepositoryFactory.getNullSafe().getModule(customer, owningModuleName);
+				if (owningModule == null) {
+					throw new MetaDataException("Owning module " + owningModuleName + " was not found");
+				}
+			}
+			Document baseDocument = owningModule.getDocument(customer, inherits.getDocumentName());
 			processColumns(customer, baseDocument, columns, includeAssociationBizKeys, orderNotApplied, columnIndex);
 		}
 

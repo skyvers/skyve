@@ -512,6 +512,8 @@ public interface Persistence extends Serializable {
 	/**
 	 * Sets all document scopes for this persistence instance and applies the function.
 	 * It is guaranteed that the document scopes are reset at the end of the method call.
+	 * Whatever the scope, a document query or BizQL reads no rows of an entity that is mapped but that no document names any
+	 * more, of another customer's, or of a module's own document that the customer has an entity of its own for.
 	 * @param scope	The scope to use for ALL documents.
 	 * @param function	The function to apply.
 	 * @return The value returned by the function.
@@ -522,6 +524,8 @@ public interface Persistence extends Serializable {
 	/**
 	 * Sets all document scopes for this persistence instance and accepts the consumer.
 	 * It is guaranteed that the document scopes are reset at the end of the method call.
+	 * Whatever the scope, a document query or BizQL reads no rows of an entity that is mapped but that no document names any
+	 * more, of another customer's, or of a module's own document that the customer has an entity of its own for.
 	 * @param scope The scope to use for ALL documents.
 	 * @param consumer The consumer to accept.
 	 */

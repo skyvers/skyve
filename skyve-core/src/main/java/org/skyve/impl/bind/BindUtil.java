@@ -14,6 +14,7 @@ import java.util.Collections;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.SortedMap;
 import java.util.StringTokenizer;
 import java.util.function.Consumer;
@@ -2793,15 +2794,24 @@ public final class BindUtil {
 		StringTokenizer tokenizer = new StringTokenizer(binding, ".");
 		while (tokenizer.hasMoreTokens()) {
 			String attributeName = normaliseBindingToken(tokenizer.nextToken());
-			String parentDocumentName = resolveParentDocumentName(customer,
-																 navigatingModule,
+			Document declaringDocument = resolveDeclaringDocument(customer, navigatingModule, navigatingDocument, attributeName);
+			String parentDocumentName = resolveParentDocumentName(declaringDocument,
 																 navigatingDocument,
 																 attributeName,
 																 binding);
-			attribute = resolveInheritedAttribute(customer, navigatingModule, navigatingDocument, attributeName);
+			attribute = declaringDocument.getAttribute(attributeName);
+			// NB DocumentImpl never answers here: the document extends nothing, so this is getAttribute() again.
+			// It is for an application's tests, whose mocked Document answers getPolymorphicAttribute() and not getAttribute().
+			if ((attribute == null) && (customer != null) && (navigatingDocument.getExtends() == null)) {
+				attribute = navigatingDocument.getPolymorphicAttribute(customer, attributeName);
+			}
+			// A parent or a relation names a document within the module of the document that declares it
+			Module declaringModule = ((parentDocumentName != null) || (attribute instanceof Relation))
+										? resolveOwningModule(customer, navigatingModule, declaringDocument)
+										: navigatingModule;
 			if (tokenizer.hasMoreTokens()) {
 				navigatingDocument = resolveNextNavigatingDocument(customer,
-																	 navigatingModule,
+																	 declaringModule,
 																	 navigatingDocument,
 																	 attributeName,
 																	 parentDocumentName,
@@ -2811,7 +2821,7 @@ public final class BindUtil {
 			}
 			else {
 				type = resolveTerminalBindingType(customer,
-													 navigatingModule,
+													 declaringModule,
 													 navigatingDocument,
 													 binding,
 													 attributeName,
@@ -2840,8 +2850,57 @@ public final class BindUtil {
 		return result;
 	}
 
-	private static @Nullable String resolveParentDocumentName(@Nullable Customer customer,
-														  @Nonnull Module navigatingModule,
+	/**
+	 * Resolves the document that declares a token: the navigating document, or the nearest one up its hierarchy, each
+	 * looked up in the module that owns the document that extends it.
+	 *
+	 * @param customer	The customer to do this for, or {@code null} for vanilla metadata.
+	 * @param navigatingModule	The module that the navigating document was found in.
+	 * @param navigatingDocument	The document to start at.
+	 * @param attributeName	The token: the name of an attribute, or [parent].
+	 * @return	The document that has the attribute, or the parent; the navigating document if none has.
+	 */
+	private static @Nonnull Document resolveDeclaringDocument(@Nullable Customer customer,
+																@Nonnull Module navigatingModule,
+																@Nonnull Document navigatingDocument,
+																@Nonnull String attributeName) {
+		Module module = navigatingModule;
+		Document document = navigatingDocument;
+		while (! declares(document, attributeName)) {
+			Extends inherits = document.getExtends();
+			if (inherits == null) {
+				return navigatingDocument;
+			}
+			module = resolveOwningModule(customer, module, document);
+			document = module.getDocument(customer, inherits.getDocumentName());
+		}
+		return document;
+	}
+
+	/**
+	 * Determines whether a document itself declares a token.
+	 *
+	 * @param document	The document.
+	 * @param attributeName	The token: the name of an attribute, or [parent].
+	 * @return	{@code true} if the document has the attribute, or the parent.
+	 */
+	private static boolean declares(@Nonnull Document document, @Nonnull String attributeName) {
+		return ChildBean.PARENT_NAME.equals(attributeName)
+				? (document.getParentDocumentName() != null)
+				: (document.getAttribute(attributeName) != null);
+	}
+
+	/**
+	 * Resolves the name of the parent document that a [parent] token navigates to.
+	 *
+	 * @param declaringDocument	The document that declares the token; the one the token is on if none does.
+	 * @param navigatingDocument	The document the token is on.
+	 * @param attributeName	The token.
+	 * @param binding	The whole binding expression, for the exception.
+	 * @return	The name, or {@code null} if the token is not [parent].
+	 * @throws MetaDataException	if the token is [parent] and the document is not a child document.
+	 */
+	private static @Nullable String resolveParentDocumentName(@Nonnull Document declaringDocument,
 														  @Nonnull Document navigatingDocument,
 														  @Nonnull String attributeName,
 														  @Nonnull String binding) {
@@ -2849,13 +2908,7 @@ public final class BindUtil {
 			return null;
 		}
 
-		String parentDocumentName = navigatingDocument.getParentDocumentName();
-		Extends inherits = navigatingDocument.getExtends();
-		while ((parentDocumentName == null) && (inherits != null)) {
-			Document baseDocument = navigatingModule.getDocument(customer, inherits.getDocumentName());
-			parentDocumentName = baseDocument.getParentDocumentName();
-			inherits = baseDocument.getExtends();
-		}
+		String parentDocumentName = declaringDocument.getParentDocumentName();
 		if (parentDocumentName == null) {
 			throw new MetaDataException(navigatingDocument.getOwningModuleName() + '.' +
 						navigatingDocument.getName() + VALIDATION_LOCATION_SEPARATOR + binding +
@@ -2864,27 +2917,6 @@ public final class BindUtil {
 		}
 
 		return parentDocumentName;
-	}
-
-	private static @Nullable Attribute resolveInheritedAttribute(@Nullable Customer customer,
-														   @Nonnull Module navigatingModule,
-														   @Nonnull Document navigatingDocument,
-														   @Nonnull String attributeName) {
-		Attribute attribute = navigatingDocument.getAttribute(attributeName);
-		if ((attribute == null) && (customer != null)) {
-			attribute = navigatingDocument.getPolymorphicAttribute(customer, attributeName);
-		}
-		Extends inherits = navigatingDocument.getExtends();
-		while ((attribute == null) && (inherits != null)) {
-			Document baseDocument = navigatingModule.getDocument(customer, inherits.getDocumentName());
-			attribute = baseDocument.getAttribute(attributeName);
-			if ((attribute == null) && (customer != null)) {
-				attribute = baseDocument.getPolymorphicAttribute(customer, attributeName);
-			}
-			inherits = baseDocument.getExtends();
-		}
-
-		return attribute;
 	}
 
 	private static @Nonnull Document resolveNextNavigatingDocument(@Nullable Customer customer,
@@ -2910,6 +2942,22 @@ public final class BindUtil {
 		throw new MetaDataException(navigatingDocument.getOwningModuleName() + '.' +
 					navigatingDocument.getName() + VALIDATION_LOCATION_SEPARATOR + binding +
 					" does not exist (token [" + attributeName + "] doesn't check out)");
+	}
+
+	/**
+	 * Resolves the module that owns a document.
+	 *
+	 * @param customer	The customer to do this for, or {@code null} for vanilla metadata.
+	 * @param module	A module to use if it is the one, which needs no lookup.
+	 * @param document	The document.
+	 * @return	The module.
+	 */
+	private static @Nonnull Module resolveOwningModule(@Nullable Customer customer,
+														@Nonnull Module module,
+														@Nonnull Document document) {
+		return Objects.equals(document.getOwningModuleName(), module.getName())
+				? module
+				: resolveNavigatingModule(customer, document);
 	}
 
 	private static @Nonnull Module resolveNavigatingModule(@Nullable Customer customer,

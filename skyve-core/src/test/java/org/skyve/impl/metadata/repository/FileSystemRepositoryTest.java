@@ -7,12 +7,21 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.abort;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import org.skyve.impl.metadata.customer.CustomerImpl;
+import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.metadata.MetaDataException;
 import org.skyve.metadata.controller.BizExportAction;
@@ -40,14 +49,19 @@ import org.skyve.metadata.view.model.map.MapResult;
 import org.skyve.web.WebContext;
 
 import java.awt.image.BufferedImage;
+import java.io.IOException;
 import java.lang.reflect.Field;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermission;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.Objects;
 import java.util.List;
+import java.util.Set;
 import java.util.SortedMap;
+import java.util.TreeSet;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -159,6 +173,61 @@ class FileSystemRepositoryTest {
 		assertTrue(names.contains("modA"));
 		assertTrue(names.contains("modB"));
 		assertTrue(names.contains("modC"));
+	}
+
+	@Test
+	void getAllVanillaModuleNamesAreRememberedWhenTheModulesDirectoryIsRemoved() throws Exception {
+		createVanillaModule("modA");
+		LocalDesignRepository repo = new LocalDesignRepository(basePath);
+
+		Files.move(tempDir.resolve("modules"), tempDir.resolve("gone"));
+
+		assertEquals(List.of("modA"), repo.getAllVanillaModuleNames());
+	}
+
+	@Test
+	void getAllVanillaModuleNamesFollowTheKeysNotTheFileSystem() throws Exception {
+		createVanillaModule("modA");
+		LocalDesignRepository repo = new LocalDesignRepository(basePath);
+
+		createVanillaModule("modB");
+
+		assertEquals(List.of("modA"), repo.getAllVanillaModuleNames());
+		assertNull(repo.vtable(null, "modules/modB"), "a module with no key has no metadata");
+
+		repo.populateKeys();
+
+		assertEquals(Set.of("modA", "modB"), Set.copyOf(repo.getAllVanillaModuleNames()));
+		assertEquals("modules/modB", repo.vtable(null, "modules/modB"));
+	}
+
+	@Test
+	void getAllVanillaModuleNamesReturnsAListOfTheCallersOwn() throws Exception {
+		createVanillaModule("modA");
+		LocalDesignRepository repo = new LocalDesignRepository(basePath);
+
+		repo.getAllVanillaModuleNames().clear();
+
+		assertEquals(List.of("modA"), repo.getAllVanillaModuleNames());
+	}
+
+	@Test
+	void populateKeysStillAsksAnOverrideForTheModuleNames() throws Exception {
+		createVanillaModule("modA");
+		createVanillaModule("modB");
+
+		LocalDesignRepository repo = new LocalDesignRepository(basePath) {
+			@Override
+			public List<String> getAllVanillaModuleNames() {
+				List<String> result = super.getAllVanillaModuleNames();
+				result.remove("modB");
+				return result;
+			}
+		};
+
+		assertEquals(List.of("modA"), repo.getAllVanillaModuleNames());
+		assertEquals("modules/modA", repo.vtable(null, "modules/modA"));
+		assertNull(repo.vtable(null, "modules/modB"));
 	}
 
 	// ---- vtable / populateKeys (called during construction) ----
@@ -1229,30 +1298,395 @@ class FileSystemRepositoryTest {
 	}
 
 	@Test
-	@SuppressWarnings("unchecked")
 	void evictCachedMetaDataUsesExistingThreadPersistence() throws Exception {
-		org.skyve.impl.persistence.AbstractPersistence persistence = mock(org.skyve.impl.persistence.AbstractPersistence.class);
-		org.skyve.metadata.user.User user = mock(org.skyve.metadata.user.User.class);
+		AbstractPersistence persistence = mock(AbstractPersistence.class);
+		User user = mock(User.class);
 		when(persistence.getUser()).thenReturn(user);
+		LocalDesignRepository repo = new LocalDesignRepository(basePath);
 
-		Field threadLocalField = org.skyve.impl.persistence.AbstractPersistence.class.getDeclaredField("threadLocalPersistence");
-		threadLocalField.setAccessible(true);
-		ThreadLocal<?> threadLocal = (ThreadLocal<?>) threadLocalField.get(null);
-		Object previous = threadLocal.get();
+		withThreadPersistence(persistence, () -> repo.evictCachedMetaData(null));
 
+		verify(persistence).disposeAllPersistenceInstances();
+		verify(persistence).setUser(user);
+	}
+
+	@Test
+	void evictCachedMetaDataListsTheModuleNamesBeforeThePersistenceIsDisposedAndRemembersThem() throws Exception {
+		createVanillaModule("modA");
+		LocalDesignRepository repo = new LocalDesignRepository(basePath);
+		createVanillaModule("modB");
+		AbstractPersistence persistence = mock(AbstractPersistence.class);
+		Set<String> namesMapped = new TreeSet<>();
+		Set<String> namesOnSetUser = new TreeSet<>();
+		doAnswer(i -> {
+			namesMapped.addAll(repo.getAllVanillaModuleNames());
+			return null;
+		}).when(persistence).disposeAllPersistenceInstances();
+		doAnswer(i -> {
+			namesOnSetUser.addAll(repo.getAllVanillaModuleNames());
+			return null;
+		}).when(persistence).setUser(any());
+
+		withThreadPersistence(persistence, () -> repo.evictCachedMetaData(null));
+		Files.move(tempDir.resolve("modules"), tempDir.resolve("gone"));
+
+		Set<String> both = Set.of("modA", "modB");
+		assertEquals(both, namesMapped);
+		assertEquals(both, namesOnSetUser);
+		assertEquals(both, Set.copyOf(repo.getAllVanillaModuleNames()), "remembered again");
+	}
+
+	@Test
+	void evictCachedMetaDataOfACustomerRemembersTheModulesThereAreNow() throws Exception {
+		createVanillaModule("modA");
+		LocalDesignRepository repo = new LocalDesignRepository(basePath);
+		createVanillaModule("modB");
+		CustomerImpl customer = mock(CustomerImpl.class);
+		when(customer.getName()).thenReturn("acme");
+
+		withThreadPersistence(mock(AbstractPersistence.class), () -> repo.evictCachedMetaData(customer));
+		Files.move(tempDir.resolve("modules"), tempDir.resolve("gone"));
+
+		assertEquals(Set.of("modA", "modB"), Set.copyOf(repo.getAllVanillaModuleNames()));
+	}
+
+	@Test
+	void evictCachedMetaDataThatFailsBeforeTheKeysRemembersTheModulesThereAreNow() throws Exception {
+		createVanillaModule("modA");
+		LocalDesignRepository repo = new LocalDesignRepository(basePath);
+		createVanillaModule("modB");
+		AbstractPersistence persistence = mock(AbstractPersistence.class);
+		doThrow(new MetaDataException("no such module")).when(persistence).setUser(any());
+
+		withThreadPersistence(persistence, () -> assertThrows(MetaDataException.class, () -> repo.evictCachedMetaData(null)));
+		Files.move(tempDir.resolve("modules"), tempDir.resolve("gone"));
+
+		assertEquals(Set.of("modA", "modB"), Set.copyOf(repo.getAllVanillaModuleNames()));
+	}
+
+	@Test
+	void evictCachedMetaDataFailsWithoutEvictingWhenAModuleIsRemoved() throws Exception {
+		createVanillaModule("modA");
+		createVanillaModule("modB");
+		LocalDesignRepository repo = new LocalDesignRepository(basePath);
+		Files.move(tempDir.resolve("modules/modB"), tempDir.resolve("gone"));
+		CustomerImpl withoutIt = mock(CustomerImpl.class);
+		when(withoutIt.getName()).thenReturn("acme");
+		AbstractPersistence persistence = mock(AbstractPersistence.class);
+
+		withThreadPersistence(persistence, () -> {
+			MetaDataException e = assertThrows(MetaDataException.class, () -> repo.evictCachedMetaData(withoutIt));
+			assertEquals("The modules [modules/modB] are no longer in " + tempDir +
+							"/. Put them back, or restart Skyve to run without them.", e.getMessage());
+			assertThrows(MetaDataException.class, () -> repo.evictCachedMetaData(null));
+		});
+
+		verify(persistence, never()).disposeAllPersistenceInstances();
+		verify(persistence, never()).setUser(any());
+		assertEquals(Set.of("modA", "modB"), Set.copyOf(repo.getAllVanillaModuleNames()));
+		assertEquals("modules/modB", repo.vtable(null, "modules/modB"));
+	}
+
+	@Test
+	void evictCachedMetaDataFailsWithoutEvictingWhenAModulesFileIsRemoved() throws Exception {
+		createVanillaModule("modA");
+		LocalDesignRepository repo = new LocalDesignRepository(basePath);
+		Files.delete(tempDir.resolve("modules/modA/modA.xml"));
+		AbstractPersistence persistence = mock(AbstractPersistence.class);
+
+		withThreadPersistence(persistence, () -> assertThrows(MetaDataException.class, () -> repo.evictCachedMetaData(null)));
+
+		assertNothingEvicted(persistence, repo);
+	}
+
+	/** The names stay, so that the rows stay restricted, while the keys, and so the metadata, have gone. */
+	@Test
+	void evictCachedMetaDataKeepsTheModuleNamesWhenAModuleIsRemovedBeforeTheKeysArePopulated() throws Exception {
+		createVanillaModule("modA");
+		createVanillaModule("modB");
+		LocalDesignRepository repo = new LocalDesignRepository(basePath);
+		AbstractPersistence persistence = mock(AbstractPersistence.class);
+		doAnswer(i -> Files.move(tempDir.resolve("modules/modB"), tempDir.resolve("gone"))).when(persistence).setUser(any());
+
+		withThreadPersistence(persistence, () -> assertThrows(MetaDataException.class, () -> repo.evictCachedMetaData(null)));
+
+		assertEquals(Set.of("modA", "modB"), Set.copyOf(repo.getAllVanillaModuleNames()));
+		assertNull(repo.vtable(null, "modules/modA"));
+	}
+
+	/** A link to itself cannot be read by any user, so needs no permissions. */
+	@Test
+	void evictCachedMetaDataFailsWithoutEvictingWhenAModuleIsALinkToItself() throws Exception {
+		createVanillaModule("modA");
+		LocalDesignRepository repo = new LocalDesignRepository(basePath);
+		linkToItself(tempDir.resolve("modules/modB"));
+		AbstractPersistence persistence = mock(AbstractPersistence.class);
+
+		withThreadPersistence(persistence, () -> assertThrows(MetaDataException.class, () -> repo.evictCachedMetaData(null)));
+
+		assertNothingEvicted(persistence, repo);
+	}
+
+	@Test
+	void evictCachedMetaDataFailsWithoutEvictingWhenTheModulesDirectoryIsRemoved() throws Exception {
+		createVanillaModule("modA");
+		LocalDesignRepository repo = new LocalDesignRepository(basePath);
+		Files.move(tempDir.resolve("modules"), tempDir.resolve("gone"));
+		AbstractPersistence persistence = mock(AbstractPersistence.class);
+
+		withThreadPersistence(persistence, () -> assertThrows(MetaDataException.class, () -> repo.evictCachedMetaData(null)));
+
+		assertNothingEvicted(persistence, repo);
+	}
+
+	@Test
+	void evictCachedMetaDataFailsWithoutEvictingWhenTheModulesDirectoryCannotBeRead() throws Exception {
+		createVanillaModule("modA");
+		LocalDesignRepository repo = new LocalDesignRepository(basePath);
+		AbstractPersistence persistence = mock(AbstractPersistence.class);
+
+		whileUnreadable(tempDir.resolve("modules"),
+						() -> withThreadPersistence(persistence, () -> assertThrows(MetaDataException.class, () -> repo.evictCachedMetaData(null))));
+
+		assertNothingEvicted(persistence, repo);
+	}
+
+	/** Asserts that an eviction that failed disposed nothing and left modA, its key and its name. */
+	private static void assertNothingEvicted(AbstractPersistence persistence, LocalDesignRepository repo) {
+		verify(persistence, never()).disposeAllPersistenceInstances();
+		verify(persistence, never()).setUser(any());
+		assertEquals(List.of("modA"), repo.getAllVanillaModuleNames());
+		assertEquals("modules/modA", repo.vtable(null, "modules/modA"));
+	}
+
+	@Test
+	void aRepositoryIsNotCreatedWhenTheModulesDirectoryCannotBeRead() throws Exception {
+		createVanillaModule("modA");
+
+		whileUnreadable(tempDir.resolve("modules"),
+						() -> assertThrows(MetaDataException.class, () -> new LocalDesignRepository(basePath)));
+	}
+
+	@Test
+	void aRepositoryIsNotCreatedWithoutAModuleWhoseDirectoryCannotBeRead() throws Exception {
+		createVanillaModule("modA");
+		createVanillaModule("modB");
+
+		Path unreadable = tempDir.resolve("modules/modB");
+		whileUnreadable(unreadable, () -> {
+			MetaDataException e = assertThrows(MetaDataException.class, () -> new LocalDesignRepository(basePath));
+			assertEquals("Cannot read " + unreadable + ", so Skyve cannot tell which modules there are. " +
+							"Let the operating system user that Skyve runs as read it, or remove it if it is not a module's.",
+							e.getMessage());
+		});
+	}
+
+	@Test
+	void aRepositoryIsNotCreatedWhenTheModulesInTheDirectoryCannotBeExamined() throws Exception {
+		createVanillaModule("modA");
+
+		// listed, as it can be read, but nothing in it can be opened
+		whilePermitted(tempDir.resolve("modules"),
+						"r--------",
+						() -> assertThrows(MetaDataException.class, () -> new LocalDesignRepository(basePath)));
+	}
+
+	@Test
+	void aRepositoryIsNotCreatedWithoutAModuleWhoseDirectoryCannotBeSearched() throws Exception {
+		createVanillaModule("modA");
+		createVanillaModule("modB");
+
+		// its file is listed, as it can be read, but cannot be opened
+		whilePermitted(tempDir.resolve("modules/modB"),
+						"r--------",
+						() -> assertThrows(MetaDataException.class, () -> new LocalDesignRepository(basePath)));
+	}
+
+	@Test
+	void aRepositoryIsNotCreatedWhenAModulesFileCannotBeRead() throws Exception {
+		createVanillaModule("modA");
+		Path unreadable = tempDir.resolve("modules/modA/modA.xml");
+
+		whileUnreadable(unreadable, () -> {
+			MetaDataException e = assertThrows(MetaDataException.class, () -> new LocalDesignRepository(basePath));
+			assertTrue(String.valueOf(e.getMessage()).startsWith("Cannot read " + unreadable), e.getMessage());
+		});
+	}
+
+	/** A link to itself cannot be read by any user, so needs no permissions. */
+	@Test
+	void aRepositoryIsNotCreatedWhenTheModulesDirectoryIsALinkToItself() {
+		linkToItself(tempDir.resolve("modules"));
+
+		assertThrows(MetaDataException.class, () -> new LocalDesignRepository(basePath));
+	}
+
+	@Test
+	void aRepositoryIsNotCreatedWhenADirectoryOfAModulesIsALinkToItself() throws Exception {
+		createVanillaModule("modA");
+		Path document = Files.createDirectories(tempDir.resolve("modules/modA/Doc"));
+		linkToItself(document.resolve("views"));
+
+		assertThrows(MetaDataException.class, () -> new LocalDesignRepository(basePath));
+	}
+
+	@Test
+	void aRepositoryIsNotCreatedWhenADirectoryOfAModulesCannotBeRead() throws Exception {
+		createVanillaModule("modA");
+		Path actions = Files.createDirectories(tempDir.resolve("modules/modA/Doc/actions"));
+		Path views = Files.createDirectories(tempDir.resolve("modules/modA/Doc/views/desktop"));
+
+		for (Path directory : new Path[] {actions, views, tempDir.resolve("modules/modA/Doc")}) {
+			whileUnreadable(directory, () -> {
+				MetaDataException e = assertThrows(MetaDataException.class, () -> new LocalDesignRepository(basePath));
+				assertTrue(String.valueOf(e.getMessage()).startsWith("Cannot read " + directory), e.getMessage());
+			});
+		}
+	}
+
+	@Test
+	void aRepositoryIsNotCreatedWhenADirectoryOfAModulesCannotBeSearched() throws Exception {
+		createVanillaModule("modA");
+		Path views = Files.createDirectories(tempDir.resolve("modules/modA/Doc/views"));
+		Files.createDirectory(views.resolve("desktop"));
+
+		whilePermitted(views, "r--------", () -> assertThrows(MetaDataException.class, () -> new LocalDesignRepository(basePath)));
+	}
+
+	@Test
+	void aDirectoryOfAModulesNeedNotBeReadWhenItsNameStartsWithADotOrItIsNotThere() throws Exception {
+		createVanillaModule("modA");
+		Path hidden = Files.createDirectories(tempDir.resolve("modules/modA/.hidden"));
+		link(tempDir.resolve("modules/modA/cycle"), tempDir.resolve("modules/modA"));
+		link(tempDir.resolve("modules/modA/nowhere"), tempDir.resolve("gone"));
+
+		whileUnreadable(hidden, () -> assertEquals(List.of("modA"), new LocalDesignRepository(basePath).getAllVanillaModuleNames()));
+	}
+
+	/** It is read, and fails, when it is needed. */
+	@Test
+	void aFileOfAModulesNeedNotBeReadUntilItIsNeeded() throws Exception {
+		createVanillaModule("modA");
+		Path view = Files.createFile(Files.createDirectories(tempDir.resolve("modules/modA/Doc/views")).resolve("edit.xml"));
+
+		whileUnreadable(view, () -> assertEquals(List.of("modA"), new LocalDesignRepository(basePath).getAllVanillaModuleNames()));
+	}
+
+	@Test
+	void aCustomersDirectoryWhoseNameStartsWithADotNeedNotBeRead() throws Exception {
+		createVanillaModule("modA");
+		Path hidden = Files.createDirectories(tempDir.resolve("customers/.hidden"));
+		linkToItself(tempDir.resolve("customers/.link"));
+
+		whileUnreadable(hidden, () -> assertEquals(List.of("modA"), new LocalDesignRepository(basePath).getAllVanillaModuleNames()));
+	}
+
+	@Test
+	void aRepositoryIsNotCreatedWhenACustomersModulesCannotBeRead() throws Exception {
+		createVanillaModule("modA");
+		Path modules = Files.createDirectories(tempDir.resolve("customers/acme/modules"));
+
+		whileUnreadable(modules, () -> {
+			MetaDataException e = assertThrows(MetaDataException.class, () -> new LocalDesignRepository(basePath));
+			assertTrue(String.valueOf(e.getMessage()).startsWith("Cannot read " + modules), e.getMessage());
+		});
+	}
+
+	@Test
+	void aRepositoryIsNotCreatedWhenAModuleIsALinkToItself() throws Exception {
+		createVanillaModule("modA");
+		linkToItself(tempDir.resolve("modules/modB"));
+
+		assertThrows(MetaDataException.class, () -> new LocalDesignRepository(basePath));
+	}
+
+	@Test
+	void aRepositoryIsNotCreatedWhenAModulesFileIsALinkToItself() throws Exception {
+		createVanillaModule("modA");
+		Files.createDirectory(tempDir.resolve("modules/modB"));
+		linkToItself(tempDir.resolve("modules/modB/modB.xml"));
+
+		assertThrows(MetaDataException.class, () -> new LocalDesignRepository(basePath));
+	}
+
+	@Test
+	void getAllVanillaModuleNamesLeavesOutWhatIsNotAModule() throws Exception {
+		createVanillaModule("modA");
+		Files.createFile(tempDir.resolve("modules/aFile"));
+		Files.createDirectories(tempDir.resolve("modules/xmlIsADirectory/xmlIsADirectory.xml"));
+		Files.createDirectory(tempDir.resolve("modules/xmlIsMissing"));
+		link(tempDir.resolve("modules/nowhere"), tempDir.resolve("gone"));
+		link(tempDir.resolve("modules/xmlIsMissing/xmlIsMissing.xml"), tempDir.resolve("gone"));
+
+		assertEquals(List.of("modA"), new LocalDesignRepository(basePath).getAllVanillaModuleNames());
+	}
+
+	@Test
+	void getAllVanillaModuleNamesIsEmptyWhenModulesIsAFile() throws Exception {
+		Files.createFile(tempDir.resolve("modules"));
+
+		assertEquals(List.of(), new LocalDesignRepository(basePath).getAllVanillaModuleNames());
+	}
+
+	/** Something a test does, which may throw. */
+	@FunctionalInterface
+	private interface Doing {
+		/** Does it. */
+		void run() throws Exception;
+	}
+
+	/** Links a path to itself; skips the test where there are no symbolic links. */
+	private static void linkToItself(Path path) {
+		link(path, path);
+	}
+
+	/** Links a path to a target; skips the test where there are no symbolic links. */
+	private static void link(Path path, Path target) {
 		try {
-			((ThreadLocal<org.skyve.impl.persistence.AbstractPersistence>) threadLocal).set(persistence);
-			LocalDesignRepository repo = new LocalDesignRepository(basePath);
-			repo.evictCachedMetaData(null);
-			verify(persistence).disposeAllPersistenceInstances();
-			verify(persistence).setUser(user);
+			Files.createSymbolicLink(path, target);
+		}
+		catch (@SuppressWarnings("unused") UnsupportedOperationException | IOException e) {
+			abort("no symbolic links on this file system");
+		}
+	}
+
+	/** Does something while a directory or file cannot be read; skips the test where permissions do not stop it, as for root. */
+	private static void whileUnreadable(Path path, Doing doing) throws Exception {
+		whilePermitted(path, "---------", doing);
+	}
+
+	/** Does something while a directory has the permissions; skips the test where permissions do not stop it, as for root. */
+	private static void whilePermitted(Path directory, String permissions, Doing doing) throws Exception {
+		assumeTrue(Files.getFileStore(directory).supportsFileAttributeView("posix"), "POSIX permissions");
+		Set<PosixFilePermission> original = Files.getPosixFilePermissions(directory);
+		Files.setPosixFilePermissions(directory, PosixFilePermissions.fromString(permissions));
+		try {
+			assumeFalse((! permissions.startsWith("r")) && Files.isReadable(directory), "the permissions stop this user reading");
+			assumeFalse(Files.isDirectory(directory) && Files.isExecutable(directory), "the permissions stop this user searching");
+			doing.run();
+		}
+		finally {
+			Files.setPosixFilePermissions(directory, original);
+		}
+	}
+
+	/** Runs work with a persistence bound to the thread, and puts back the one there was. */
+	@SuppressWarnings("unchecked")
+	private static void withThreadPersistence(AbstractPersistence persistence, Doing work) throws Exception {
+		Field threadLocalField = AbstractPersistence.class.getDeclaredField("threadLocalPersistence");
+		threadLocalField.setAccessible(true);
+		ThreadLocal<Object> threadLocal = (ThreadLocal<Object>) threadLocalField.get(null);
+		Object previous = threadLocal.get();
+		threadLocal.set(persistence);
+		try {
+			work.run();
 		}
 		finally {
 			if (previous == null) {
 				threadLocal.remove();
 			}
 			else {
-				((ThreadLocal<Object>) threadLocal).set(previous);
+				threadLocal.set(previous);
 			}
 		}
 	}

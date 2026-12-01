@@ -1,0 +1,61 @@
+<?xml version="1.0"?>
+<!DOCTYPE hibernate-mapping PUBLIC "-//Hibernate/Hibernate Mapping DTD 3.0//EN" "http://www.hibernate.org/dtd/hibernate-mapping-3.0.dtd">
+<hibernate-mapping default-access="field">
+
+	<typedef name="OptimisticLock" class="org.skyve.impl.domain.types.OptimisticLockUserType" />
+
+	<class name="modules.test.domain.OverrideLinkTarget" table="TEST_OverrideLinkTarget" entity-name="testcotestOverrideLinkTarget">
+		<id name="bizId" length="36" />
+		<version name="bizVersion" unsaved-value="null" />
+		<property name="bizLock" type="OptimisticLock" length="271" not-null="true" />
+		<property name="bizKey" length="1024" not-null="true" />
+		<property name="bizCustomer" length="50" not-null="true" />
+		<property name="bizFlagComment" length="1024" />
+		<property name="bizDataGroupId" length="36" />
+		<property name="bizUserId" length="36" not-null="true" />
+		<property name="text" length="100" />
+		<filter name="testcotestOverrideLinkTargetNoneFilter" condition="1=0"/>
+		<filter name="testcotestOverrideLinkTargetCustomerFilter" condition="bizCustomer=:customerParam"/>
+		<filter name="testcotestOverrideLinkTargetDataGroupIdFilter" condition="bizDataGroupId=:dataGroupIdParam"/>
+		<filter name="testcotestOverrideLinkTargetUserIdFilter" condition="bizUserId=:userIdParam"/>
+	</class>
+
+	<!-- acme's class, on purpose: testco's crm module is like acme's, and one class mapped twice does for both customers -->
+	<class name="customers.acme.modules.crm.domain.Lead" table="TESTCO_Lead" entity-name="testcocrmLead">
+		<id name="bizId" length="36" />
+		<version name="bizVersion" unsaved-value="null" />
+		<property name="bizLock" type="OptimisticLock" length="271" not-null="true" />
+		<property name="bizKey" length="1024" not-null="true" />
+		<property name="bizCustomer" length="50" not-null="true" />
+		<property name="bizFlagComment" length="1024" />
+		<property name="bizDataGroupId" length="36" />
+		<property name="bizUserId" length="36" not-null="true" />
+		<property name="text" length="100" />
+		<many-to-one name="target" entity-name="testcotestOverrideLinkTarget" column="target_id"/>
+		<filter name="testcocrmLeadNoneFilter" condition="1=0"/>
+		<filter name="testcocrmLeadCustomerFilter" condition="bizCustomer=:customerParam"/>
+		<filter name="testcocrmLeadDataGroupIdFilter" condition="bizDataGroupId=:dataGroupIdParam"/>
+		<filter name="testcocrmLeadUserIdFilter" condition="bizUserId=:userIdParam"/>
+	</class>
+
+	<filter-def name="testcotestOverrideLinkTargetNoneFilter" />
+	<filter-def name="testcotestOverrideLinkTargetCustomerFilter">
+		<filter-param name="customerParam" type="string"/>
+	</filter-def>
+	<filter-def name="testcotestOverrideLinkTargetDataGroupIdFilter">
+		<filter-param name="dataGroupIdParam" type="string"/>
+	</filter-def>
+	<filter-def name="testcotestOverrideLinkTargetUserIdFilter">
+		<filter-param name="userIdParam" type="string"/>
+	</filter-def>
+	<filter-def name="testcocrmLeadNoneFilter" />
+	<filter-def name="testcocrmLeadCustomerFilter">
+		<filter-param name="customerParam" type="string"/>
+	</filter-def>
+	<filter-def name="testcocrmLeadDataGroupIdFilter">
+		<filter-param name="dataGroupIdParam" type="string"/>
+	</filter-def>
+	<filter-def name="testcocrmLeadUserIdFilter">
+		<filter-param name="userIdParam" type="string"/>
+	</filter-def>
+</hibernate-mapping>

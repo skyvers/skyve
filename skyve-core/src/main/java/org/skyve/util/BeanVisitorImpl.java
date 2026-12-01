@@ -173,7 +173,10 @@ abstract class BeanVisitorImpl {
 						}
 
 						String relationName = attribute.getName();
-						Document relatedDocument = owningModule.getDocument(customer, relation.getDocumentName());
+						// NB An inherited relation names a document within the module of the document that declares it
+						Document relatedDocument = ((document.getExtends() == null) || (document.getAttribute(relationName) != null)) ?
+														owningModule.getDocument(customer, relation.getDocumentName()) :
+														document.getRelatedDocument(customer, relationName);
 						Relation childRelation = relation;
 						// association or one to one inverse
 						if ((childRelation instanceof Association) ||

@@ -20,7 +20,7 @@
 (function () {
 	"use strict";
 
-	var VERSION = 14;
+	var VERSION = 15;
 	if (window._sail && window._sail.version === VERSION) {
 		return;
 	}
@@ -277,6 +277,13 @@
 			.trim();
 	}
 
+	/** The text that markup shows: a message's values are escaped, so its markup holds entities (eg &#39;). */
+	function shownText(html) {
+		var area = document.createElement("textarea");
+		area.innerHTML = strip(html);
+		return area.value;
+	}
+
 	function items(view, name) {
 		var result = [];
 		owned(view, function (c) {
@@ -390,7 +397,7 @@
 		var titles = d.toolbar ? d.toolbar.getMembers().map(function (b) {
 			return strip(b.getTitle ? b.getTitle() : b.title);
 		}) : [];
-		return { kind: kind, title: strip(d.title), message: strip(d.message), buttons: titles };
+		return { kind: kind, title: strip(d.title), message: shownText(d.message), buttons: titles };
 	};
 
 	/**

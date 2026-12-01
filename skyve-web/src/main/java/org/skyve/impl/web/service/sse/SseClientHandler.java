@@ -515,7 +515,7 @@ public class SseClientHandler implements PushMessageReceiver {
 	 * its user, or that can't be found out (the caches are shut down before the last streams end).
 	 *
 	 * <p>Side effects: the look-up counts as a use of the user's entry in the session cache, for that cache's idle
-	 * expiry. It does not touch the HTTP session.
+	 * expiry. It does not touch the HTTP session. Logs a warning when it fails.
 	 *
 	 * @return {@code true} if nothing more may be sent but the last event
 	 */
@@ -526,7 +526,9 @@ public class SseClientHandler implements PushMessageReceiver {
 				registered = StateUtil.getSessions(userId).contains(sessionId);
 			}
 			catch (RuntimeException e) {
-				LOGGER.debug("Could not check the session of the stream to {}, so ending it", userName, e);
+				// Once for each stream, as it ends; the stack is at debug, as this is expected at shutdown
+				LOGGER.warn("Could not check the session of the stream to {}, so ending it: {}", userName, e.getMessage());
+				LOGGER.debug("The session of the stream to {} could not be checked", userName, e);
 			}
 			if (! registered) {
 				cleanupAndClose();

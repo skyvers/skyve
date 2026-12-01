@@ -853,16 +853,11 @@ public class JasperReportRenderer {
 			String sqlName = null;
 			final Extends inherits = document.getExtends();
 			if (inherits != null) {
-				Document extDocument = null;
 				Persistent persistent = document.getPersistent();
-				final String extDocumentName = inherits.getDocumentName();
 				if ((persistent != null) &&
 						Persistent.ExtensionStrategy.joined.equals(persistent.getStrategy())) {
-					extDocument = module.getDocument(customer, extDocumentName);
 					designSpecification.setAlias(designSpecification.getAlias() + 1);
-				}
-				if (extDocument != null) {
-					sqlName = extDocument.getName();
+					sqlName = inherits.getDocumentName();
 				}
 			}
 
