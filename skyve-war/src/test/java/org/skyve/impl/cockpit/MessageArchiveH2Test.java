@@ -47,7 +47,10 @@ import org.skyve.impl.archive.support.ArchiveLuceneIndexerSingleton;
 import org.skyve.impl.archive.support.ArchiveLuceneIndexerSingleton.LuceneConfig;
 import org.skyve.impl.archive.support.ArchiveUtils;
 import org.skyve.impl.metadata.customer.CustomerImpl;
+import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
+import org.skyve.impl.metadata.user.RoleImpl;
 import org.skyve.impl.metadata.user.SuperUser;
+import org.skyve.impl.metadata.user.UserImpl;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.impl.util.UtilImpl.ArchiveConfig;
@@ -106,8 +109,10 @@ class MessageArchiveH2Test extends AbstractH2TestTruncate {
 	@AfterEach
 	void removeTheMessageArchive() throws Exception {
 		ArchiveLuceneIndexerSingleton.getInstance().shutdown();
-		// the cache keys on file and offset, which the next test's files reuse
-		EXT.getCaching().getEHCache(ArchivedDocumentCacheConfig.CACHE_NAME, Serializable.class, Bean.class).clear();
+		// the cache keys on file and offset, which the next test's files reuse; the first bean read from the archive makes it
+		if (EXT.getCaching().isEHCache(ArchivedDocumentCacheConfig.CACHE_NAME)) {
+			EXT.getCaching().getEHCache(ArchivedDocumentCacheConfig.CACHE_NAME, Serializable.class, Bean.class).clear();
+		}
 		UtilImpl.ARCHIVE_CONFIG = originalConfig;
 		File archive = Path.of(UtilImpl.CONTENT_DIRECTORY, "archive").toFile();
 		if (archive.exists()) {
@@ -401,6 +406,46 @@ class MessageArchiveH2Test extends AbstractH2TestTruncate {
 
 		assertEquals(1, rows.size());
 		assertTrue(searched.get());
+	}
+
+	/**
+	 * An auditor who opens a thread reads both stores, however recent the messages that fill each page, which are in
+	 * order and continue after the last one shown.
+	 */
+	@Test
+	void anAuditorOpeningAThreadAlwaysSearchesTheArchive() throws Exception {
+		String threadId = id();
+		String newer = message(threadId, "newer", minutesAgo(1)).getBizId();
+		String older = message(threadId, "older", minutesAgo(2)).getBizId();
+		message(id(), "another thread", minutesAgo(1));
+		commit();
+		index();
+		AtomicBoolean searched = observeSearches();
+		UserImpl auditor = new UserImpl();
+		auditor.setCustomerName(CUSTOMER);
+		auditor.setName("auditor");
+		auditor.setId(id());
+		auditor.setContactName("Ada Auditor");
+		auditor.addRole((RoleImpl) Objects.requireNonNull(CORE.getCustomer().getModule("admin").getRole("MessageAuditor")));
+		Objects.requireNonNull(ProvidedRepositoryFactory.get()).resetMenus(auditor);
+		MessageAuditServiceImpl audit = new MessageAuditServiceImpl(auditor);
+		AbstractPersistence persistence = AbstractPersistence.get();
+		User superUser = persistence.getUser();
+		persistence.setUser(auditor);
+		try {
+			List<MessageRow> first = audit.openThread(threadId, null, null, 1);
+			boolean firstSearched = searched.getAndSet(false);
+			MessageRow last = first.get(0);
+			List<MessageRow> second = audit.openThread(threadId, last.createdTime(), last.bizId(), 1);
+
+			assertAll(() -> assertEquals(List.of(newer), first.stream().map(MessageRow::bizId).toList()),
+						() -> assertTrue(firstSearched),
+						() -> assertEquals(List.of(older), second.stream().map(MessageRow::bizId).toList()),
+						() -> assertTrue(searched.get(), "the page after it"));
+		}
+		finally {
+			persistence.setUser(superUser);
+		}
 	}
 
 	@Test

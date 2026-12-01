@@ -132,7 +132,10 @@ class MessageAuditServiceImplH2Test extends AbstractH2TestTruncate {
 		List<MessageRow> rows = service(user("MessageAuditor"), store).openThread(THREAD_ID, before, "m9", 30);
 
 		assertEquals(1, rows.size());
-		assertEquals(List.of("page " + CUSTOMER + " " + THREAD_ID + " 30"), store.calls);
+		assertEquals(List.of("search " + CUSTOMER + " 30"), store.calls, "a search, which always reads both stores");
+		assertEquals(new MessageAuditService.Criteria(null, null, THREAD_ID, null, null, null), store.criteria, "of the thread only");
+		assertEquals(before, store.searchedBefore);
+		assertEquals("m9", store.searchedBeforeId);
 		MessageAuditLog log = onlyLogRow();
 		assertEquals(Action.openThread, log.getAction());
 		assertEquals(THREAD_ID, log.getThreadId());
@@ -141,6 +144,8 @@ class MessageAuditServiceImplH2Test extends AbstractH2TestTruncate {
 		assertEquals(THREAD_ID, logged.get("thread"));
 		assertEquals("2023-11-14T22:13:20Z", logged.get("before"));
 		assertEquals("m9", logged.get("beforeId"));
+		assertEquals(30, ((Number) logged.get("limit")).intValue());
+		assertEquals(4, logged.size(), "no criteria of the search it reads by");
 	}
 
 	@Test
@@ -219,7 +224,7 @@ class MessageAuditServiceImplH2Test extends AbstractH2TestTruncate {
 			SelfRecordingPersistence.last = null;
 		}
 
-		assertEquals(List.of("page " + CUSTOMER + " " + THREAD_ID + " 30"), store.calls);
+		assertEquals(List.of("search " + CUSTOMER + " 30"), store.calls);
 		assertEquals(List.of(), logRows());
 	}
 
@@ -482,6 +487,8 @@ class MessageAuditServiceImplH2Test extends AbstractH2TestTruncate {
 		private RuntimeException failure;
 		private Error error;
 		private MessageAuditService.Criteria criteria;
+		private Timestamp searchedBefore;
+		private String searchedBeforeId;
 		private Integer committedLogRowsDuringTheRead;
 		/** Runs inside the read, before it answers, when set. */
 		private Runnable duringTheRead;
@@ -500,6 +507,8 @@ class MessageAuditServiceImplH2Test extends AbstractH2TestTruncate {
 										int limit) {
 			calls.add("search " + customerName + " " + limit);
 			criteria = searchCriteria;
+			searchedBefore = before;
+			searchedBeforeId = beforeId;
 			return answer();
 		}
 
