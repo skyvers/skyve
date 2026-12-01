@@ -278,7 +278,7 @@ public class SseClientHandler implements PushMessageReceiver {
 	 */
 	@OPTIONS
 	@Path("/stream")
-	@SuppressWarnings("static-method") // JAX-RS resource methods are instance methods
+	@SuppressWarnings({"static-method", "resource"}) // JAX-RS calls an instance method, and closes its response
 	public @Nonnull Response streamAllowed(@Context @Nonnull HttpServletRequest request) {
 		Response.Status status = (WebUtil.getValidatedSessionUser(request) == null) ? Response.Status.FORBIDDEN : Response.Status.OK;
 		return Response.status(status).build();
