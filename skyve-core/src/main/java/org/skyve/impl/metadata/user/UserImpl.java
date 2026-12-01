@@ -608,7 +608,7 @@ public class UserImpl implements User {
 	 */
 	public void putModuleMenu(@Nonnull Module module, @Nonnull Menu menu) {
 		moduleMenuMap.put(module.getName(), menu);
-		accesses = new ConcurrentHashMap<>(); // any determined from the menus so far are out of date
+		clearAccesses(); // any determined from the menus so far are out of date
 	}
 
 	/**
@@ -616,7 +616,7 @@ public class UserImpl implements User {
 	 */
 	public void clearModuleMenus() {
 		moduleMenuMap.clear();
-		accesses = new ConcurrentHashMap<>();
+		clearAccesses();
 	}
 
 	/**
@@ -1022,7 +1022,7 @@ public class UserImpl implements User {
 		// If no access and we're in dev mode and the ACL was established before this call,
 		// clear the ACL and retry just in case there was a UI, menu or router change that is picked up.
 		if (UtilImpl.DEV_MODE && aclCreated && (! result)) { // dev mode and established ACL and no access
-			accesses = new ConcurrentHashMap<>(); // clear the ACL
+			clearAccesses(); // clear the ACL
 			result = canAccessWithDevMode(access, test); // retry
 		}
 
@@ -1087,12 +1087,31 @@ public class UserImpl implements User {
 		if (result.isEmpty()) {
 			ConcurrentHashMap<String, Set<String>> determined = new ConcurrentHashMap<>();
 			new AccessProcessor(this, moduleMenuMap, determined).process();
-			if (accesses == result) { // not cleared meanwhile
-				accesses = determined;
-			}
+			keepAccesses(result, determined);
 			result = determined;
 		}
 		return result;
+	}
+
+	/**
+	 * Puts an access-control map in place, unless the one that it was determined in place of has been cleared meanwhile.
+	 * With {@link #clearAccesses()}, synchronized so that a clear cannot come between the two.
+	 *
+	 * @param replaced	The empty map that was in place when it was determined.
+	 * @param determined	The complete map.
+	 */
+	private synchronized void keepAccesses(@Nonnull ConcurrentHashMap<String, Set<String>> replaced,
+											@Nonnull ConcurrentHashMap<String, Set<String>> determined) {
+		if (accesses == replaced) {
+			accesses = determined;
+		}
+	}
+
+	/**
+	 * Clears the access-control map, so that it is determined again when next needed.
+	 */
+	private synchronized void clearAccesses() {
+		accesses = new ConcurrentHashMap<>();
 	}
 
 	/**
@@ -1142,7 +1161,7 @@ public class UserImpl implements User {
 		contentRestrictions.clear();
 		contentPermissions.clear();
 		moduleMenuMap.clear();
-		accesses = new ConcurrentHashMap<>();
+		clearAccesses();
 	}
 
 	/**

@@ -129,6 +129,7 @@ public class CockpitServlet extends HttpServlet {
 	private static final String THREAD = "thread";
 	private static final String ABOUT = "about";
 	private static final String LINK = "link";
+	private static final String LINKS = "links";
 	private static final String ACCESS = "access";
 	private static final String MENTIONS = "mentions";
 	/** A record link in a message's text, as the panel's markdown.js takes one: its module and document. */
@@ -907,11 +908,13 @@ public class CockpitServlet extends HttpServlet {
 			// the same for another customer's provider, so a name cannot be probed
 			return Answer.error(HttpServletResponse.SC_NOT_FOUND, Util.nullSafeI18n(NO_SUCH_INBOX));
 		}
-		CockpitLinks links = links(request, user);
 		List<InboxItem> items = page.items();
 		List<Object> answer = new ArrayList<>(items.size());
-		for (InboxItem item : items) {
-			answer.add(inboxItem(provider, item, links));
+		if (! items.isEmpty()) {
+			CockpitLinks links = links(request, user);
+			for (InboxItem item : items) {
+				answer.add(inboxItem(provider, item, links));
+			}
 		}
 		Map<String, Object> result = new LinkedHashMap<>(4);
 		result.put(ITEMS, answer);
@@ -1003,7 +1006,7 @@ public class CockpitServlet extends HttpServlet {
 	 */
 	private static void putAccess(@Nonnull Object body, @Nonnull HttpServletRequest request, @Nonnull User user) {
 		List<Map<String, Object>> records = new ArrayList<>();
-		collectRecords(body, records);
+		putLinksAndCollectRecords(body, records);
 		if (records.isEmpty()) {
 			return;
 		}
@@ -1025,10 +1028,10 @@ public class CockpitServlet extends HttpServlet {
 	 * @param records	The list to add the records' maps to.
 	 */
 	@SuppressWarnings("unchecked") // the answers' maps are Map<String, Object>
-	private static void collectRecords(@Nullable Object value, @Nonnull List<Map<String, Object>> records) {
+	private static void putLinksAndCollectRecords(@Nullable Object value, @Nonnull List<Map<String, Object>> records) {
 		if (value instanceof List<?> list) {
 			for (Object element : list) {
-				collectRecords(element, records);
+				putLinksAndCollectRecords(element, records);
 			}
 		}
 		else if (value instanceof Map<?, ?> map) {
@@ -1038,12 +1041,12 @@ public class CockpitServlet extends HttpServlet {
 					records.add((Map<String, Object>) entryValue);
 				}
 				else {
-					collectRecords(entryValue, records);
+					putLinksAndCollectRecords(entryValue, records);
 				}
 			}
 			if (map.containsKey(MENTIONS)) { // a message
 				Map<String, Map<String, Object>> links = textLinks((String) map.get(TEXT));
-				((Map<String, Object>) map).put("links", links);
+				((Map<String, Object>) map).put(LINKS, links);
 				records.addAll(links.values());
 			}
 		}

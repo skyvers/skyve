@@ -661,7 +661,7 @@ public class SmartClientEditServlet extends HttpServlet {
                 pw.append("\"startRow\":0,\"endRow\":0,\"totalRows\":0,");
             }
             pw.append("\"data\":\"");
-            String message = null;
+            String message;
             if (t instanceof AccessException) {
             	message = WebErrorUtil.accessRefusedMessage();
             }

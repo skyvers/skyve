@@ -87,7 +87,6 @@ public final class CockpitLinks {
 	 * @param href	The router's URL, relative to the context root, with each name URL-encoded.
 	 */
 	public record Checked(@Nonnull Access access, @Nonnull String module, @Nullable String defaultQuery, @Nonnull String href) {
-		// the values only
 	}
 
 	private final User user;
@@ -270,8 +269,7 @@ public final class CockpitLinks {
 
 	/**
 	 * Says where the user has an access, asking once for each. Asked of any UX/UI first, so that a user with no access is
-	 * asked for once: in
-	 * dev mode each refusal determines the user's accesses again.
+	 * asked for once: in dev mode each refusal determines the user's accesses again.
 	 *
 	 * @param access	The access that the target's page checks.
 	 * @param permitted	Whether the user has the permission on the document that the target's page checks.

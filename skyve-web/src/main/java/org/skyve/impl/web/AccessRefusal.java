@@ -143,9 +143,12 @@ public final class AccessRefusal {
 		if ((request.getUserPrincipal() == null) || (! user.canSwitchMode())) {
 			return Collections.emptyList();
 		}
-		RequestUxUiSelection selection = UserAgent.getSelection(request);
 		Router router = CORE.getRepository().getRouter();
-		if (selection.isEmulated() || (router == null)) { // a device preview takes no notice of the preference
+		if (router == null) {
+			return Collections.emptyList();
+		}
+		RequestUxUiSelection selection = UserAgent.getSelection(request);
+		if (selection.isEmulated()) { // a device preview takes no notice of the preference
 			return Collections.emptyList();
 		}
 		UserAccess access = determineAccess(request, user);
@@ -200,7 +203,8 @@ public final class AccessRefusal {
 			}
 			else if (WebAction.l.toString().equals(action) && (queryName != null)) {
 				if (documentName != null) {
-					module.getDocument(customer, documentName).getListModel(customer, queryName, false); // throws if there is none
+					// throws if there is none; a name that is no model of it is in no user's accesses, and is not loaded to see
+					module.getDocument(customer, documentName);
 				}
 				else if (! user.canReadDocument(drivingDocument(customer, module, queryName))) {
 					return null; // the fetch refuses it in every UX/UI

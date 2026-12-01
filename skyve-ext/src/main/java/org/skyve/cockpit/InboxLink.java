@@ -29,9 +29,8 @@ import jakarta.annotation.Nullable;
  * <p>The cockpit checks where the user can open the target, by the user's accesses and the permission on the target's
  * document, as the target's page does, and never by the record. When only a UX/UI that is not in use opens it, the item
  * is shown with its link and a note that it may not be available in this view. When no UX/UI does, the item is shown
- * without the link, saying that the user has no access to it, and a warning names the provider and the item: a provider
- * asks {@link Cockpit#canOpen(org.skyve.metadata.user.User, InboxLink)} and leaves such an item out. Whether the user
- * may see the record itself is for the provider's query, and the view applies Skyve's security when it opens.
+ * without the link, saying that the user has no access to it, and a warning names the provider and the item (see
+ * {@link InboxProvider}). The view applies Skyve's security when it opens.
  *
  * @param module	The module's name.
  * @param document	The document's name, for a record or a document's list; {@code null} for a query's list.

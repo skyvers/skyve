@@ -437,6 +437,7 @@ public interface User extends NamedMetaData {
 	 * @param access The user access to test.
 	 * 
 	 * @return	true if the user is able to access the application in this way in at least one UX/UI.
+	 * @since 12.0
 	 */
 	boolean canAccess(@Nonnull UserAccess access);
 	

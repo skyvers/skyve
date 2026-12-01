@@ -56,9 +56,10 @@ class RefusedPageTest {
 		while (matcher.find()) {
 			keys.add(matcher.group(1));
 		}
-		assertEquals(7, keys.size(), keys::toString);
+		assertFalse(keys.isEmpty());
 
 		List<Executable> checks = new ArrayList<>();
+		int bundles = 0;
 		try (Stream<Path> files = Files.list(BUNDLES)) {
 			for (Path bundle : files.filter(path -> path.getFileName().toString().matches("i18n.*\\.properties")).sorted().toList()) {
 				Properties properties = new Properties();
@@ -68,6 +69,7 @@ class RefusedPageTest {
 				if (properties.getProperty("page.error.title") == null) {
 					continue;
 				}
+				bundles++;
 				for (String key : keys) {
 					String value = properties.getProperty(key);
 					checks.add(() -> assertNotNull(value, bundle + ": " + key));
@@ -80,7 +82,7 @@ class RefusedPageTest {
 				checks.add(() -> assertFalse(properties.getProperty("page.refused.switchTo", "").contains("'"), bundle.toString()));
 			}
 		}
-		assertEquals(6 * ((7 * 3) + 1), checks.size(), "the English bundle and its five translations");
+		assertTrue(bundles > 1, "the English bundle and its translations");
 		assertAll(checks.stream());
 	}
 

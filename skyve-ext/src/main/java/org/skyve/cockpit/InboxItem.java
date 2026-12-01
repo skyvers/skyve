@@ -14,8 +14,7 @@ import jakarta.annotation.Nullable;
  *
  * <p>The cockpit checks the {@code link} against the customer's metadata and builds the URL itself. A link that does
  * not check out is not sent: the item is shown without a link, and a warning names the provider and the item. Nor is
- * the item a link when the user can open its target in no UX/UI: a provider leaves such an item out (see
- * {@link InboxProvider}).
+ * the item a link when the user can open its target in no UX/UI (see {@link InboxProvider}).
  *
  * <p>The panel shows a provider's text to the user it was made for: a provider should not put a record's text in a
  * title when the user may not see that record.

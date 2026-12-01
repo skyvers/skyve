@@ -233,7 +233,6 @@ class AccessRefusalH2Test extends AbstractH2Test {
 				{"a", "l", "m", "nope", "q", "qTags"},
 				{"a", "l", "m", "admin", "q", "nope"},
 				{"a", "l", "m", "admin", "d", "nope", "q", "qTags"},
-				{"a", "l", "m", "admin", "d", "Tag", "q", "nope"},
 				{"a", "e", "m", "admin"},
 				{"a", "e", "m", "admin", "d", "nope"},
 				{"a", "m", "m", "admin", "q", "qTags"}, // a map needs its geometry binding
@@ -242,6 +241,16 @@ class AccessRefusalH2Test extends AbstractH2Test {
 			assertEquals(NONE, refusal.getUxUis(), String.join(" ", parameters));
 			assertTrue(refusal.getParameters().isEmpty(), String.join(" ", parameters));
 		}
+	}
+
+	/**
+	 * The model is the URL's, so it is not loaded to see whether there is one.
+	 */
+	@Test
+	void offersNothingForAModelThatIsInNoAccess() {
+		assertEquals(NONE, offered(get(EXTERNAL, "a", "l", "m", "admin", "d", "Tag", "q", "nope"), user(AdminRole.BASIC_USER)));
+		assertEquals(NONE, offered(get(EXTERNAL, "a", "l", "m", "admin", "d", "MessageChannelList", "q", "MessageChannelListModel"),
+									user(AdminRole.BASIC_USER)));
 	}
 
 	// ----- the switch -----

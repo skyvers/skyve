@@ -7,6 +7,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.net.URLEncoder;
@@ -33,6 +35,7 @@ import org.skyve.impl.cockpit.CockpitStaticSingleton;
 import org.skyve.impl.cockpit.InternalCockpit;
 import org.skyve.impl.metadata.user.UserImpl;
 import org.skyve.impl.util.UtilImpl;
+import org.skyve.impl.web.UserAgent;
 import org.skyve.metadata.customer.Customer;
 import org.skyve.metadata.module.Module;
 import org.skyve.metadata.user.UserAccess;
@@ -382,6 +385,16 @@ class CockpitInboxServletH2Test extends AbstractCockpitServletH2Test {
 			assertTrue(EXT.getCockpit().canOpen(alice, tag));
 			assertFalse(EXT.getCockpit().canOpen(alice, configuration));
 		}));
+	}
+
+	@Test
+	void aPageWithNoItemsDoesNotConsultTheUxUiSelection() throws Exception {
+		register(provider("Nothing", u -> 0, (u, page) -> List.of()));
+
+		Answer answer = new Request("GET", "/inbox/items?provider=Nothing").as(alice).send();
+
+		assertEquals(200, answer.status);
+		verify(answer.request, never()).getAttribute(UserAgent.class.getName() + ".selection");
 	}
 
 	/**

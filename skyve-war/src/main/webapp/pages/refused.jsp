@@ -6,7 +6,6 @@
 <%@page import="jakarta.servlet.http.HttpServletResponse"%>
 <%@page import="org.skyve.domain.messages.SkyveException"%>
 <%@page import="org.skyve.impl.cache.StateUtil"%>
-<%@page import="org.skyve.impl.util.UtilImpl"%>
 <%@page import="org.skyve.impl.web.AccessRefusal"%>
 <%@page import="org.skyve.impl.web.UserAgent"%>
 <%@page import="org.skyve.impl.web.WebUtil"%>

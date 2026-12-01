@@ -522,7 +522,7 @@ public class ViewImpl extends Container implements View {
 	@SuppressWarnings("java:S3776") // Complexity OK
 	public @Nullable Set<UserAccess> getAccesses(@Nonnull CustomerImpl customer, @Nonnull Document document, @Nonnull String uxui) {
 		Set<UserAccess> result = accesses;
-		if ((result != null) && (! components.isEmpty())) { // accesses were generated and there are fragments' to add
+		if ((result != null) && (! components.isEmpty())) { // accesses were generated, and there are fragments to add those of
 			result = new TreeSet<>(result);
 			for (Component component : components) {
 				String componentBinding = component.getBinding();

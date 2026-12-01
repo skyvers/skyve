@@ -7,9 +7,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -56,9 +58,12 @@ class EXTCheckAccessH2Test extends AbstractSkyveTest {
 	private String sender;
 	private String notificationAddress;
 	private UserImpl user;
+	/** The ids of what was logged before the test, as a security log is committed and another class's can be left. */
+	private Set<String> loggedBefore;
 
 	@BeforeEach
 	void emailRefusals() {
+		loggedBefore = allSecurityLogs().stream().map(SecurityLog::getBizId).collect(Collectors.toSet());
 		accessControl = UtilImpl.ACCESS_CONTROL;
 		accessNotifications = UtilImpl.ACCESS_EXCEPTION_NOTIFICATIONS;
 		securityNotifications = UtilImpl.SECURITY_EXCEPTION_NOTIFICATIONS;
@@ -147,7 +152,14 @@ class EXTCheckAccessH2Test extends AbstractSkyveTest {
 		assertTrue((mail != null) && Objects.requireNonNull(mail.getBody()).contains(message), () -> "No mail, or " + mail);
 	}
 
+	/**
+	 * What the test has logged.
+	 */
 	private List<SecurityLog> securityLogs() {
+		return allSecurityLogs().stream().filter(log -> ! loggedBefore.contains(log.getBizId())).toList();
+	}
+
+	private List<SecurityLog> allSecurityLogs() {
 		return p.newDocumentQuery(AdminDocument.SECURITY_LOG).beanResults();
 	}
 }
