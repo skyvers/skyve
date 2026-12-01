@@ -7,12 +7,17 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import org.skyve.impl.metadata.customer.CustomerImpl;
+import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.metadata.MetaDataException;
 import org.skyve.metadata.controller.BizExportAction;
@@ -47,7 +52,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Objects;
 import java.util.List;
+import java.util.Set;
 import java.util.SortedMap;
+import java.util.TreeSet;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -159,6 +166,61 @@ class FileSystemRepositoryTest {
 		assertTrue(names.contains("modA"));
 		assertTrue(names.contains("modB"));
 		assertTrue(names.contains("modC"));
+	}
+
+	@Test
+	void getAllVanillaModuleNamesAreRememberedWhenTheModulesDirectoryIsRemoved() throws Exception {
+		createVanillaModule("modA");
+		LocalDesignRepository repo = new LocalDesignRepository(basePath);
+
+		Files.move(tempDir.resolve("modules"), tempDir.resolve("gone"));
+
+		assertEquals(List.of("modA"), repo.getAllVanillaModuleNames());
+	}
+
+	@Test
+	void getAllVanillaModuleNamesFollowTheKeysNotTheFileSystem() throws Exception {
+		createVanillaModule("modA");
+		LocalDesignRepository repo = new LocalDesignRepository(basePath);
+
+		createVanillaModule("modB");
+
+		assertEquals(List.of("modA"), repo.getAllVanillaModuleNames());
+		assertNull(repo.vtable(null, "modules/modB"), "a module with no key has no metadata");
+
+		repo.populateKeys();
+
+		assertEquals(Set.of("modA", "modB"), Set.copyOf(repo.getAllVanillaModuleNames()));
+		assertEquals("modules/modB", repo.vtable(null, "modules/modB"));
+	}
+
+	@Test
+	void getAllVanillaModuleNamesReturnsAListOfTheCallersOwn() throws Exception {
+		createVanillaModule("modA");
+		LocalDesignRepository repo = new LocalDesignRepository(basePath);
+
+		repo.getAllVanillaModuleNames().clear();
+
+		assertEquals(List.of("modA"), repo.getAllVanillaModuleNames());
+	}
+
+	@Test
+	void populateKeysStillAsksAnOverrideForTheModuleNames() throws Exception {
+		createVanillaModule("modA");
+		createVanillaModule("modB");
+
+		LocalDesignRepository repo = new LocalDesignRepository(basePath) {
+			@Override
+			public List<String> getAllVanillaModuleNames() {
+				List<String> result = super.getAllVanillaModuleNames();
+				result.remove("modB");
+				return result;
+			}
+		};
+
+		assertEquals(List.of("modA"), repo.getAllVanillaModuleNames());
+		assertEquals("modules/modA", repo.vtable(null, "modules/modA"));
+		assertNull(repo.vtable(null, "modules/modB"));
 	}
 
 	// ---- vtable / populateKeys (called during construction) ----
@@ -1229,30 +1291,90 @@ class FileSystemRepositoryTest {
 	}
 
 	@Test
-	@SuppressWarnings("unchecked")
 	void evictCachedMetaDataUsesExistingThreadPersistence() throws Exception {
-		org.skyve.impl.persistence.AbstractPersistence persistence = mock(org.skyve.impl.persistence.AbstractPersistence.class);
-		org.skyve.metadata.user.User user = mock(org.skyve.metadata.user.User.class);
+		AbstractPersistence persistence = mock(AbstractPersistence.class);
+		User user = mock(User.class);
 		when(persistence.getUser()).thenReturn(user);
+		LocalDesignRepository repo = new LocalDesignRepository(basePath);
 
-		Field threadLocalField = org.skyve.impl.persistence.AbstractPersistence.class.getDeclaredField("threadLocalPersistence");
+		withThreadPersistence(persistence, () -> repo.evictCachedMetaData(null));
+
+		verify(persistence).disposeAllPersistenceInstances();
+		verify(persistence).setUser(user);
+	}
+
+	@Test
+	void evictCachedMetaDataForgetsTheModuleNamesBeforeThePersistenceIsDisposedAndRemembersThemAfter() throws Exception {
+		createVanillaModule("modA");
+		LocalDesignRepository repo = new LocalDesignRepository(basePath);
+		createVanillaModule("modB");
+		AbstractPersistence persistence = mock(AbstractPersistence.class);
+		Set<String> namesMapped = new TreeSet<>();
+		Set<String> namesOnSetUser = new TreeSet<>();
+		doAnswer(i -> {
+			namesMapped.addAll(repo.getAllVanillaModuleNames());
+			return null;
+		}).when(persistence).disposeAllPersistenceInstances();
+		doAnswer(i -> {
+			namesOnSetUser.addAll(repo.getAllVanillaModuleNames());
+			return null;
+		}).when(persistence).setUser(any());
+
+		withThreadPersistence(persistence, () -> repo.evictCachedMetaData(null));
+		Files.move(tempDir.resolve("modules"), tempDir.resolve("gone"));
+
+		Set<String> both = Set.of("modA", "modB");
+		assertEquals(both, namesMapped);
+		assertEquals(both, namesOnSetUser);
+		assertEquals(both, Set.copyOf(repo.getAllVanillaModuleNames()), "remembered again");
+	}
+
+	@Test
+	void evictCachedMetaDataOfACustomerRemembersTheModulesThereAreNow() throws Exception {
+		createVanillaModule("modA");
+		LocalDesignRepository repo = new LocalDesignRepository(basePath);
+		createVanillaModule("modB");
+		CustomerImpl customer = mock(CustomerImpl.class);
+		when(customer.getName()).thenReturn("acme");
+
+		withThreadPersistence(mock(AbstractPersistence.class), () -> repo.evictCachedMetaData(customer));
+		Files.move(tempDir.resolve("modules"), tempDir.resolve("gone"));
+
+		assertEquals(Set.of("modA", "modB"), Set.copyOf(repo.getAllVanillaModuleNames()));
+	}
+
+	@Test
+	void evictCachedMetaDataThatFailsBeforeTheKeysLeavesTheModuleNamesListedOnEachCall() throws Exception {
+		createVanillaModule("modA");
+		LocalDesignRepository repo = new LocalDesignRepository(basePath);
+		AbstractPersistence persistence = mock(AbstractPersistence.class);
+		doThrow(new MetaDataException("no such module")).when(persistence).setUser(any());
+
+		withThreadPersistence(persistence, () -> assertThrows(MetaDataException.class, () -> repo.evictCachedMetaData(null)));
+		List<String> before = repo.getAllVanillaModuleNames();
+		createVanillaModule("modB");
+
+		assertEquals(List.of("modA"), before);
+		assertEquals(Set.of("modA", "modB"), Set.copyOf(repo.getAllVanillaModuleNames()));
+	}
+
+	/** Runs work with a persistence bound to the thread, and puts back the one there was. */
+	@SuppressWarnings("unchecked")
+	private static void withThreadPersistence(AbstractPersistence persistence, Runnable work) throws Exception {
+		Field threadLocalField = AbstractPersistence.class.getDeclaredField("threadLocalPersistence");
 		threadLocalField.setAccessible(true);
-		ThreadLocal<?> threadLocal = (ThreadLocal<?>) threadLocalField.get(null);
+		ThreadLocal<Object> threadLocal = (ThreadLocal<Object>) threadLocalField.get(null);
 		Object previous = threadLocal.get();
-
+		threadLocal.set(persistence);
 		try {
-			((ThreadLocal<org.skyve.impl.persistence.AbstractPersistence>) threadLocal).set(persistence);
-			LocalDesignRepository repo = new LocalDesignRepository(basePath);
-			repo.evictCachedMetaData(null);
-			verify(persistence).disposeAllPersistenceInstances();
-			verify(persistence).setUser(user);
+			work.run();
 		}
 		finally {
 			if (previous == null) {
 				threadLocal.remove();
 			}
 			else {
-				((ThreadLocal<Object>) threadLocal).set(previous);
+				threadLocal.set(previous);
 			}
 		}
 	}

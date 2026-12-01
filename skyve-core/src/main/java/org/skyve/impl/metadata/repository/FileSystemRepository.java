@@ -81,6 +81,13 @@ public abstract class FileSystemRepository extends MutableCachedRepository {
 	protected boolean loadClasses = true;
 	// class maps
 	private ConcurrentHashMap<String, Class<?>> classes = new ConcurrentHashMap<>();
+
+	/**
+	 * The vanilla module names listed when the keys were last populated, or {@code null} when none are remembered: while
+	 * the metadata is being evicted, and after an eviction that failed before it populated the keys. Never modified: a
+	 * new list replaces it.
+	 */
+	private volatile @Nullable List<String> vanillaModuleNames = null;
 	
 	/**
 	 * Absolute path constructor
@@ -149,9 +156,13 @@ public abstract class FileSystemRepository extends MutableCachedRepository {
 	 *
 	 * <p>This indexes modules, documents, actions, images, models, reports, views, and
 	 * document-level companions such as bizlets, extensions, and factories.
+	 *
+	 * <p>Side effects: lists the vanilla modules and remembers their names for {@link #getAllVanillaModuleNames()}.
 	 */
 	@Override
 	public void populateKeys() {
+		vanillaModuleNames = listVanillaModuleNames();
+
 		// Add router key
 		addKey(ROUTER_KEY);
 		
@@ -570,16 +581,40 @@ public abstract class FileSystemRepository extends MutableCachedRepository {
 	}
 
 	/**
+	 * Returns the vanilla module names that were in the module namespace when the keys were last populated.
+	 *
+	 * <p>The names are remembered with the keys because a module's metadata can be looked up only by its key: a module
+	 * added to the file system has no metadata, so is not named here either, until {@link #populateKeys()} runs again,
+	 * and one removed is named for as long as its metadata can be looked up. The persistence walks these names, each time
+	 * a user is set or document permission scopes are applied or reset, to set the filters that keep users to the rows
+	 * they may see, and a name missing from the list leaves that module's documents with no filters, or with those of an
+	 * elevation or of the last user. Remembering them keeps a modules directory that is removed, or cannot be listed,
+	 * while the application runs from emptying the list.
+	 *
+	 * <p>During {@link #evictCachedMetaData(Customer)}, and after one that failed before it populated the keys, nothing
+	 * is remembered, so each call lists the module namespace.
+	 *
+	 * <p>Complexity: O(m) in the number of modules; also a scan of every module's directory when nothing is remembered.
+	 *
+	 * @return valid vanilla module names, in a new list that the caller may change
+	 */
+	@Override
+	public @Nonnull List<String> getAllVanillaModuleNames() {
+		List<String> result = vanillaModuleNames;
+		// not remembered here, as the modules could change between this listing and the next populateKeys()
+		return (result == null) ? listVanillaModuleNames() : new ArrayList<>(result);
+	}
+
+	/**
 	 * Lists vanilla module names from the module namespace.
 	 *
 	 * <p>A module is considered valid only when its directory contains a module XML file
 	 * named after that module.
 	 *
-	 * @return valid vanilla module names
+	 * @return valid vanilla module names, in a new list
 	 */
-	@Override
 	@SuppressWarnings("java:S3776") // Complexity OK
-	public @Nonnull List<String> getAllVanillaModuleNames() {
+	private @Nonnull List<String> listVanillaModuleNames() {
 		List<String> result = new ArrayList<>();
 
 		File modulesDirectory = new File(absolutePath + MODULES_NAMESPACE);
@@ -1340,15 +1375,18 @@ public abstract class FileSystemRepository extends MutableCachedRepository {
 	/**
 	 * Evicts cached metadata and resets persistence state after cache invalidation.
 	 *
-	 * <p>Side effects: disposes persistence instances when {@code customer} is
-	 * {@code null}, restores the calling user on the new persistence context,
-	 * clears Java class caches, and delegates metadata cache eviction to the
-	 * superclass.
+	 * <p>Side effects: forgets the remembered vanilla module names, disposes persistence
+	 * instances when {@code customer} is {@code null}, restores the calling user on the new
+	 * persistence context, clears Java class caches, and delegates metadata cache eviction to
+	 * the superclass, which remembers the names again as it populates the keys.
 	 *
 	 * @param customer the customer whose metadata should be evicted, or {@code null} to evict all
 	 */
 	@Override
 	public void evictCachedMetaData(@Nullable Customer customer) {
+		// first, as the persistence maps the modules there are now when it is disposed, before the keys are populated
+		vanillaModuleNames = null;
+
 		AbstractPersistence persistence = AbstractPersistence.get();
 		User user = persistence.getUser();
 		if (customer == null) {
