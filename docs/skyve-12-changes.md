@@ -1061,6 +1061,9 @@ the accesses of components' lookups. The JSON data source of a lookup that has a
     is to, with the labels of its attributes. It showed the names as audited, or the other document's labels.
   - `RouteCriteria.canonicalise` with a binding to an inherited relation, or to a relation of another module's
     document, sets the module and the document that the relation is to.
+  - `DataBuilder` and `Util.constructRandomInstance` (and so the generated domain tests, `SkyveDocumentExecuter`
+    and the Control Panel's test data) build beans of the document that an inherited association or collection
+    is to. They threw a `NullPointerException`, or built beans of the other document.
 
 If an application depended on the document of the same name, name the one that it wants: declare the
 relation's document, the query or the menu item in the module that has it.

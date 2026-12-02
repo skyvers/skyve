@@ -254,6 +254,19 @@ public class TestUtil {
 		return null;
 	}
 
+	/**
+	 * Makes an instance of a document bean with random values, and with instances of the documents that its associations and
+	 * collections name, each in the module of the document that declares it, to a depth.
+	 *
+	 * @param <T> The type of Document bean to produce.
+	 * @param user	The user to make them for.
+	 * @param module	The module that the document was found in.
+	 * @param document	The document (corresponds to type T).
+	 * @param currentDepth	The depth of this instance, from 1.
+	 * @param maxDepth	The depth that associations and collections are not followed at.
+	 * @return	The randomly constructed bean.
+	 * @throws Exception	if an instance cannot be made.
+	 */
 	@SuppressWarnings({"incomplete-switch", "java:S3776"}) // content type missing from switch statement; Complexity OK
 	private static @Nonnull <T extends Bean> T constructRandomInstance(@Nonnull User user,
 																		@Nonnull Module module,
@@ -271,12 +284,8 @@ public class TestUtil {
 				case association:
 					if (currentDepth < maxDepth) {
 						AssociationImpl association = (AssociationImpl) attribute;
-						Module associationModule = module;
-						String associationModuleRef = module.getDocumentRefs().get(association.getDocumentName()).getReferencedModuleName();
-						if (associationModuleRef != null) {
-							associationModule = customer.getModule(associationModuleRef);
-						}
-						Document associationDocument = associationModule.getDocument(customer, association.getDocumentName());
+						Document associationDocument = BindUtil.getRelatedDocument(customer, module, document, association);
+						Module associationModule = customer.getModule(associationDocument.getOwningModuleName());
 						Bean value = TestUtil.constructRandomInstance(user,
 																		associationModule,
 																		associationDocument,
@@ -293,13 +302,8 @@ public class TestUtil {
 				case collection:
 					if (currentDepth < maxDepth) {
 						Collection collection = (Collection) attribute;
-						Module collectionModule = module;
-						String collectionModuleRef = module.getDocumentRefs().get(collection.getDocumentName())
-								.getReferencedModuleName();
-						if (collectionModuleRef != null) {
-							collectionModule = customer.getModule(collectionModuleRef);
-						}
-						Document collectionDocument = collectionModule.getDocument(customer, collection.getDocumentName());
+						Document collectionDocument = BindUtil.getRelatedDocument(customer, module, document, collection);
+						Module collectionModule = customer.getModule(collectionDocument.getOwningModuleName());
 						Bean element = TestUtil.constructRandomInstance(user, collectionModule, collectionDocument,
 								currentDepth + 1, maxDepth);
 						BindUtil.addElementToCollection(result, name, element);

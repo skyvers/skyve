@@ -19,6 +19,7 @@ import org.skyve.CORE;
 import org.skyve.domain.Bean;
 import org.skyve.domain.DynamicBean;
 import org.skyve.domain.PersistentBean;
+import org.skyve.impl.bind.BindUtil;
 import org.skyve.impl.generate.ViewGenerator;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.repository.router.RouteCriteria;
@@ -38,6 +39,8 @@ import org.skyve.metadata.user.User;
 import org.skyve.metadata.view.View;
 import org.skyve.metadata.view.model.comparison.ComparisonComposite;
 import org.skyve.metadata.view.model.comparison.ComparisonProperty;
+import org.skyve.util.DataBuilder;
+import org.skyve.util.test.TestUtil;
 
 import modules.admin.Audit.models.AuditComparisonModel;
 import modules.admin.domain.Audit;
@@ -169,6 +172,31 @@ class DocumentHierarchyRelatedH2Test extends AbstractDocumentHierarchyH2Test {
 
 				assertEquals("admin." + binding.getValue(), criteria.getModuleName() + '.' + criteria.getDocumentName(), binding.getKey());
 			}));
+		});
+	}
+
+	/** Data built for tests has beans of the documents that inherited relations are to, and that their relations are to. */
+	@Test
+	void dataIsBuiltOfTheDocumentRelated() {
+		withEachOfTheNames(names -> {
+			related(names);
+			FluentDynamic dynamic = new FluentDynamic();
+			repository.putDocument(admin, text(document(TOP, "ADM").dynamic(dynamic), "topText").addAssociation(association("topLink", TARGET))
+					.addCollection(new FluentCollection().name("topLinks").displayName("Top Links").documentName(TARGET)
+											.type(CollectionType.aggregation).minCardinality(0)).get());
+			repository.putDocument(kitchensink, text(document(MIDDLE, "KIT").extendsDocument(TOP).dynamic(dynamic), "middleText").get());
+			bottom = repository.putDocument(test, text(document(BOTTOM, "TEST").extendsDocument(MIDDLE).dynamic(dynamic), "bottomText").get());
+
+			assertAll(() -> assertOfTheDocumentsRelated(new DataBuilder().optional(true).depth(3).build(test, bottom)),
+						() -> assertOfTheDocumentsRelated(TestUtil.constructRandomInstance(CORE.getUser(), test, bottom, 3)));
+		});
+	}
+
+	private static void assertOfTheDocumentsRelated(Bean bean) {
+		Map<String, String> bindings = Map.of("topLink", TARGET, "topLink.deepLink", DEEP, "topLinks[0]", TARGET);
+		bindings.forEach((binding, documentName) -> {
+			Bean related = (Bean) Objects.requireNonNull(BindUtil.get(bean, binding), binding);
+			assertEquals("admin." + documentName, related.getBizModule() + '.' + related.getBizDocument(), binding);
 		});
 	}
 
