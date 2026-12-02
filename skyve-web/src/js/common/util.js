@@ -81,8 +81,9 @@ if (!window.SKYVE) {
  * user comes back to the page (it becomes visible, or its window is focused after another was), as they may have signed in
  * again in another tab. So a page that nobody uses keeps no session alive. Unless the answer to a return is 2xx, the stream
  * stays left closed until the next one. The questions for returns are RETURN_GAP apart at least: a return before then is
- * asked for when the gap is over, and so is a return while a question is out, once that is answered, if the stream is then
- * left closed. The events of one return (both, when a tab of another window is chosen) are within SAME_RETURN.
+ * asked for when the gap is over, and a return while a question is out once that leaves the stream closed; in both cases
+ * only if the page is then visible. The events of one return (both, when a tab of another window is chosen) are within
+ * SAME_RETURN.
  *
  * Nothing is asked for and nothing reopened while the user is idle: when nobody has done anything in any of the browser's
  * pages (tabs) for IDLE_LIMIT, as each request restarts the session's timeout. Otherwise a user with more tabs than

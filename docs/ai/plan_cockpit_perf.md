@@ -107,8 +107,8 @@ deferring the fetches of hidden tabs.
     restored page).
   - A page whose stream is left closed asks once each time its user comes back to it (Mike): it becomes visible, or its
     window is focused after another was. Such questions are at least 10 seconds apart: a sooner return is asked for when
-    the 10 seconds are over, if the page is still visible, and one while a question is out when that leaves the stream
-    closed, as the user may have signed in again since it was asked. Events within a second of the question for a return
+    the 10 seconds are over, and one while a question is out when that leaves the stream closed, as the user may have
+    signed in again since it was asked; in both cases only if the page is still visible. Events within a second of the question for a return
     are the same return. 2xx opens the stream, and anything else, a server that is down included, leaves it closed; a
     return resets no count.
   - A question signs in a user whose Remember me cookie is still valid, as any request does, and establishes no Skyve user.

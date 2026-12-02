@@ -908,8 +908,9 @@ Now, while the user is active (see [An idle page](#an-idle-page)):
 
 A page whose stream is left closed, for whatever reason, asks once each time the user comes back to
 it (the page becomes visible, or its window is focused after another was), and opens it when it may.
-Its questions for returns are at least 10 seconds apart: a return sooner than that is asked for when they are over, if the
-page is still visible, and one while a question is out is asked for when that is refused. So a page
+Its questions for returns are at least 10 seconds apart: a return sooner than that is asked for when the 10 seconds are
+over, and one while a question is out when that leaves the stream closed; in both cases only if the page is still
+visible. So a page
 gets its pushes back, without being reloaded, when its user has signed in again in another tab,
 or has used another page since Remember me or container SSO signed them in again. As any request
 does, a question signs in a user whose Remember me cookie is still valid, but it does not give such a
