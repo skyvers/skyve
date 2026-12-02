@@ -1031,6 +1031,8 @@ the accesses of components' lookups. The JSON data source of a lookup that has a
   failed; where it had another document of the name, they used that one:
   - an element added to an inherited collection of a dynamic document, or read into one, gets the bean as its
     parent, if it is a child of the document that declares the collection. It was left without its parent.
+  - an inherited embedded association with a value is kept on load, and nulled when the document that it is to
+    has no value in it. A load threw, or the association could be nulled by the other document's attributes.
 
 If an application depended on the document of the same name, name the one that it wants: declare the
 relation's document, the query or the menu item in the module that has it.

@@ -41,6 +41,7 @@ import org.skyve.impl.metadata.view.widget.bound.tabular.DataGrid;
 import org.skyve.impl.metadata.view.widget.bound.tabular.DataGridBoundColumn;
 import org.skyve.impl.persistence.AbstractDocumentQuery;
 import org.skyve.impl.persistence.RDBMSDynamicPersistence;
+import org.skyve.impl.persistence.hibernate.AbstractHibernatePersistence;
 import org.skyve.impl.web.service.smartclient.ViewBindings;
 import org.skyve.impl.web.service.smartclient.ViewJSONManipulator;
 import org.skyve.metadata.SerializableMetaData;
@@ -190,6 +191,35 @@ class DocumentHierarchyStoreH2Test extends AbstractDocumentHierarchyH2Test {
 			for (String binding : new String[] {"topLink", "topLink.deepLink"}) {
 				String query = query(binding).toQueryString();
 				assertFalse(query.contains("LEFT OUTER JOIN"), query);
+			}
+		});
+	}
+
+	/** An inherited embedded association is nulled on load when the document that it is to has no value in it, and kept when it has. */
+	@Test
+	void anInheritedEmbeddedAssociationIsNulledOnLoadByTheDocumentRelated() {
+		withEachOfTheNames(names -> {
+			hierarchy(names);
+			repository.putDocument(admin, text(document(TOP, "ADM"), "topText").addAssociation(new FluentAssociation().name("topEmbedded")
+																														.displayName("Top Embedded")
+																														.documentName(TARGET)
+																														.type(AssociationType.embedded)).get());
+			AbstractHibernatePersistence persistence = (AbstractHibernatePersistence) CORE.getPersistence();
+
+			for (String targetText : new String[] {"text", null}) {
+				Map<String, Object> embeddedValues = new TreeMap<>();
+				embeddedValues.put("targetText", targetText);
+				DynamicPersistentBean bean = bean("test", BOTTOM);
+				bean.putDynamic("topEmbedded", new DynamicBean("admin", TARGET, embeddedValues));
+
+				persistence.postLoad(bean);
+
+				if (targetText == null) {
+					assertNull(bean.getDynamic("topEmbedded"));
+				}
+				else {
+					assertNotNull(bean.getDynamic("topEmbedded"));
+				}
 			}
 		});
 	}

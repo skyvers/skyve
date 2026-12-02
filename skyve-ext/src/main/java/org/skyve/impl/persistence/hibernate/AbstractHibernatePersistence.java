@@ -3430,7 +3430,7 @@ if (document.isDynamic()) return;
 					String embeddedName = association.getName();
 					Bean embeddedBean = (Bean) BindUtil.get(loadedBean, embeddedName);
 					if (embeddedBean != null) {
-						Document embeddedDocument = module.getDocument(customer, association.getDocumentName());
+						Document embeddedDocument = BindUtil.getRelatedDocument(customer, module, document, association);
 						boolean empty = true;
 						for (Attribute embeddedAttribute : embeddedDocument.getAllAttributes(customer)) {
 							// ignore inverses since they are stored directly in the data store
