@@ -263,21 +263,43 @@ class DocumentHierarchyStoreH2Test extends AbstractDocumentHierarchyH2Test {
 			related(names, false, false);
 			repository.putDocument(admin, text(document(TARGET, "ADM")
 					.persistent(new FluentPersistent().strategy(ExtensionStrategy.mapped)), "targetText").get());
-			sql("create table TEST_HierarchyBottom (bizId varchar(36) primary key, bizVersion integer, bizLock varchar(271), " +
-					"bizKey varchar(1024), bizFlagComment varchar(1024), bizCustomer varchar(50), bizDataGroupId varchar(36), " +
-					"bizUserId varchar(36), topLink_id varchar(36), topLink_type varchar(500), topText varchar(10), " +
-					"middleText varchar(10), bottomText varchar(10))");
+			createTable(", topLink_type varchar(500)");
 			try {
 				AbstractHibernatePersistence persistence = (AbstractHibernatePersistence) CORE.getPersistence();
 				DynamicPersistentBean bean = bean("test", BOTTOM);
 				bean.putDynamic("topLink", bean("admin", TARGET));
 
 				persistence.upsertBeanTuple(bean);
-				assertEquals("admin." + TARGET, type(bean));
+				assertEquals("admin." + TARGET, column(bean, "topLink_type"));
 
 				bean.putDynamic("topLink", null);
 				persistence.upsertBeanTuple(bean);
-				assertNull(type(bean));
+				assertNull(column(bean, "topLink_type"));
+			}
+			finally {
+				sql("drop table TEST_HierarchyBottom");
+			}
+		});
+	}
+
+	/** A row is written by SQL without a type for an inherited association that is no arc, though another document of the name is one. */
+	@Test
+	void aRowIsWrittenWithoutATypeWhereTheDocumentRelatedIsNoArc() {
+		withEachOfTheNames(names -> {
+			related(names, false, false);
+			if (names == Names.ITS_OWN) {
+				repository.putDocument(test, text(document(TARGET, "OWN")
+						.persistent(new FluentPersistent().strategy(ExtensionStrategy.mapped)), "ownText").get());
+			}
+			createTable("");
+			try {
+				DynamicPersistentBean target = bean("admin", TARGET);
+				DynamicPersistentBean bean = bean("test", BOTTOM);
+				bean.putDynamic("topLink", target);
+
+				((AbstractHibernatePersistence) CORE.getPersistence()).upsertBeanTuple(bean);
+
+				assertEquals(target.getBizId(), column(bean, "topLink_id"));
 			}
 			finally {
 				sql("drop table TEST_HierarchyBottom");
@@ -487,9 +509,17 @@ class DocumentHierarchyStoreH2Test extends AbstractDocumentHierarchyH2Test {
 									.size();
 	}
 
-	/** Reads the type of the arc of a bean's row. */
-	private static String type(Bean bean) {
-		return CORE.getPersistence().newSQL("select topLink_type from TEST_HierarchyBottom where bizId = :id")
+	/** Creates the table of the document at the bottom, with the columns of its own and its mapped bases' attributes, and the type column given, if any. */
+	private static void createTable(String typeColumn) {
+		sql("create table TEST_HierarchyBottom (bizId varchar(36) primary key, bizVersion integer, bizLock varchar(271), " +
+				"bizKey varchar(1024), bizFlagComment varchar(1024), bizCustomer varchar(50), bizDataGroupId varchar(36), " +
+				"bizUserId varchar(36), topLink_id varchar(36)" + typeColumn + ", topText varchar(10), " +
+				"middleText varchar(10), bottomText varchar(10))");
+	}
+
+	/** Reads a column of the arc of a bean's row. */
+	private static String column(Bean bean, String columnName) {
+		return CORE.getPersistence().newSQL("select " + columnName + " from TEST_HierarchyBottom where bizId = :id")
 									.putParameter("id", bean.getBizId(), false)
 									.scalarResult(String.class);
 	}
