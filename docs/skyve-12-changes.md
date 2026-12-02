@@ -1067,6 +1067,9 @@ the accesses of components' lookups. The JSON data source of a lookup that has a
   - domain generation validates a grid's or a repeater's message expressions and its links to actions, and a
     lookup's model, against the document that an inherited relation, or a relation of another module's
     document, is to. It failed, or validated them against the other document.
+  - the completion of an expression (`ExpressionEvaluator.completeExpression`, which a Bizlet's `complete` can
+    offer) through an inherited relation offers the attributes of the document that the relation is to. It
+    offered malformed bindings, or the other document's attributes.
 
 If an application depended on the document of the same name, name the one that it wants: declare the
 relation's document, the query or the menu item in the module that has it.

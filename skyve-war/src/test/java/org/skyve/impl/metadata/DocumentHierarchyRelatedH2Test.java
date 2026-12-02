@@ -23,6 +23,7 @@ import org.skyve.domain.Bean;
 import org.skyve.domain.DynamicBean;
 import org.skyve.domain.PersistentBean;
 import org.skyve.impl.bind.BindUtil;
+import org.skyve.impl.bind.BindingExpressionEvaluator;
 import org.skyve.impl.generate.ViewGenerator;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.repository.router.RouteCriteria;
@@ -324,6 +325,22 @@ class DocumentHierarchyRelatedH2Test extends AbstractDocumentHierarchyH2Test {
 		public void remove(String bizId) {
 			throw new UnsupportedOperationException();
 		}
+	}
+
+	/** The completion of a binding through an inherited relation offers the attributes of the document related. */
+	@Test
+	void aBindingIsCompletedWithTheAttributesOfTheDocumentRelated() {
+		withEachOfTheNames(names -> {
+			related(names);
+			if (names == Names.ITS_OWN) {
+				repository.putDocument(test, text(document(TARGET, "OWN").dynamic(new FluentDynamic()), "ownText").get());
+			}
+
+			List<String> completions = new BindingExpressionEvaluator().completeWithoutPrefixOrSuffix("topLink.", customer, test, bottom);
+
+			assertTrue(completions.contains("topLink.targetText"), completions::toString);
+			assertFalse(completions.contains("topLink.ownText"), completions::toString);
+		});
 	}
 
 	/** Makes an audit of the document at the bottom, compared with another, or not. */
