@@ -697,8 +697,19 @@ message), where 7 days would hold about 140,000. The archive of the same 200 peo
 The job finds the messages to export (`archiveTimestamp` is null) and the ones to delete (`archiveTimestamp`
 before the retention) through an index on `ADM_Message.archiveTimestamp`, so neither reads the whole table.
 It is named `IDX_ADM_Message_archiveTimestamp` (`IDX_archiveTimestamp` on MySQL). A DDL update (`ddlSync`)
-makes it in a database whose `ADM_Message` was made before it; without one, make it by hand:
-`create index IDX_ADM_Message_archiveTimestamp on ADM_Message (archiveTimestamp);`.
+makes it in a database whose `ADM_Message` was made before it; without one, make it by hand under the name
+Skyve uses, so that a later DDL update does not add a second one. On H2, PostgreSQL and SQL Server, which keep
+index names per schema:
+
+```sql
+create index IDX_ADM_Message_archiveTimestamp on ADM_Message (archiveTimestamp);
+```
+
+On MySQL, which keeps them per table:
+
+```sql
+create index IDX_archiveTimestamp on ADM_Message (archiveTimestamp);
+```
 
 A page that the database fills with messages younger than `retainDeletedDocumentsDays` less one day
 is not looked for in the archive. So after you restore the database from an earlier backup, or raise
