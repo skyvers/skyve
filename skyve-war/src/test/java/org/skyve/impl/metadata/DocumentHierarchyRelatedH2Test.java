@@ -1,6 +1,8 @@
 package org.skyve.impl.metadata;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.reflect.Constructor;
@@ -16,13 +18,17 @@ import org.skyve.CORE;
 import org.skyve.domain.Bean;
 import org.skyve.domain.DynamicBean;
 import org.skyve.domain.PersistentBean;
+import org.skyve.impl.generate.ViewGenerator;
+import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.repository.view.Actions;
 import org.skyve.impl.metadata.repository.view.ViewMetaData;
 import org.skyve.impl.web.service.smartclient.ViewBindings;
 import org.skyve.impl.web.service.smartclient.ViewJSONManipulator;
 import org.skyve.metadata.model.document.Association.AssociationType;
+import org.skyve.metadata.model.document.Collection.CollectionType;
 import org.skyve.metadata.model.document.Document;
 import org.skyve.metadata.model.document.fluent.FluentAssociation;
+import org.skyve.metadata.model.document.fluent.FluentCollection;
 import org.skyve.metadata.model.document.fluent.FluentDocument;
 import org.skyve.metadata.model.document.fluent.FluentDynamic;
 import org.skyve.metadata.module.Module;
@@ -38,6 +44,7 @@ import org.skyve.metadata.view.model.comparison.ComparisonProperty;
  */
 class DocumentHierarchyRelatedH2Test extends AbstractDocumentHierarchyH2Test {
 	private static final String DEEP = "HierarchyDeep";
+	private static final String OWNER = "HierarchyOwner";
 	private static final String UXUI = "desktop";
 
 	/**
@@ -74,6 +81,44 @@ class DocumentHierarchyRelatedH2Test extends AbstractDocumentHierarchyH2Test {
 			assertTrue(deepBindings.getBindings().contains(PersistentBean.LOCK_NAME), deepBindings.getBindings()::toString);
 			assertEquals("topLink.deepLink", deepBindings.getFullyQualifiedBindingPrefix());
 		});
+	}
+
+	/**
+	 * The column of an association in a generated grid is of the document that the association is to: one inherited by the
+	 * grid's document, and one of a document of another module than the view's.
+	 */
+	@Test
+	void aGeneratedGridHasTheColumnsOfTheDocumentRelated() {
+		withEachOfTheNames(names -> {
+			related(names);
+			refer(kitchensink, TARGET, "admin");
+			know(names, kitchensink, DEEP, "admin");
+			if (names == Names.ITS_OWN) {
+				own(kitchensink, DEEP);
+			}
+			Document inherits = owner(test, "bottoms", BOTTOM);
+			Document reaches = owner(kitchensink, "targets", TARGET);
+
+			assertAll(() -> assertColumnOfTheDocumentRelated(inherits, "topLink"), () -> assertColumnOfTheDocumentRelated(reaches, "deepLink"));
+		});
+	}
+
+	/** The column of an association is the association, not the business key of a document that is not persistent, which is not editable. */
+	private void assertColumnOfTheDocumentRelated(Document document, String associationName) {
+		String view = new ViewGenerator(ProvidedRepositoryFactory.getNullSafe()).generateEditViewXML(customer, document, false, false);
+		assertTrue(view.contains("binding=\"" + associationName + '"'), view);
+		assertFalse(view.contains(associationName + '.' + Bean.BIZ_KEY), view);
+	}
+
+	/** Puts a document with a grid of a document into a module. */
+	private Document owner(Module module, String collectionName, String documentName) {
+		Document result = repository.putDocument(module, document(OWNER, "OWN").addCollection(new FluentCollection().name(collectionName)
+																											.displayName(collectionName)
+																											.documentName(documentName)
+																											.type(CollectionType.composition)
+																											.minCardinality(0)).get());
+		refer(module, OWNER, null);
+		return result;
 	}
 
 	/** Makes a comparison node of a relation, or the root's, with one property. */
@@ -113,8 +158,7 @@ class DocumentHierarchyRelatedH2Test extends AbstractDocumentHierarchyH2Test {
 
 	/**
 	 * Puts the hierarchy into the repository, with an association at the top to a dynamic document that has one to another,
-	 * both persistent. The other documents of their names, for {@link Names#ITS_OWN}, have the same attributes and are not
-	 * persistent.
+	 * both persistent, and, for {@link Names#ITS_OWN}, the test module's own documents of their names.
 	 */
 	private void related(Names names) {
 		hierarchy(names);
@@ -124,16 +168,23 @@ class DocumentHierarchyRelatedH2Test extends AbstractDocumentHierarchyH2Test {
 				.addAssociation(association("deepLink", DEEP)).get());
 		know(names, test, DEEP, "admin");
 		if (names == Names.ITS_OWN) {
-			for (String name : new String[] {TARGET, DEEP}) {
-				// of the same attributes, as otherwise the binding would not check out
-				FluentDocument own = text(document(name, "OWN").dynamic(new FluentDynamic()), "targetText").addText(textAttribute("deepText"));
-				if (TARGET.equals(name)) {
-					own.addAssociation(association("deepLink", DEEP));
-				}
-				own.get().setPersistent(null);
-				repository.putDocument(test, own.get());
-			}
+			own(test, TARGET);
+			own(test, DEEP);
 		}
+	}
+
+	/**
+	 * Puts another document of the name of a document related into a module: of the same attributes, so that the bindings
+	 * check out, but not persistent.
+	 */
+	private void own(Module module, String name) {
+		FluentDocument result = text(document(name, "OWN").dynamic(new FluentDynamic()), "targetText").addText(textAttribute("deepText"));
+		if (TARGET.equals(name)) {
+			result.addAssociation(association("deepLink", DEEP));
+		}
+		result.get().setPersistent(null);
+		repository.putDocument(module, result.get());
+		refer(module, name, null);
 	}
 
 	private static FluentAssociation association(String name, String documentName) {

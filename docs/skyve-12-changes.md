@@ -1053,6 +1053,10 @@ the accesses of components' lookups. The JSON data source of a lookup that has a
     of a relation of another module's document, as of the document that the relation is to. The optimistic
     lock of a node was not applied when the other document was not persistent, and an apply failed when its
     attributes differed.
+  - a view that Skyve generates, for a document that has none or with `skyve:generateEditView`, has an editable
+    column in a grid for an association to a persistent document, where the association is inherited or the
+    grid is of another module's document. The column was the business key, not editable, when the other
+    document was not persistent.
 
 If an application depended on the document of the same name, name the one that it wants: declare the
 relation's document, the query or the menu item in the module that has it.
