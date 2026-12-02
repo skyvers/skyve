@@ -655,8 +655,8 @@ public final class POISheet implements BizPortSheet {
         if (currentRow == null) {
             currentRow = sheet.createRow(nextRow);
         }
-        nextRow++;
 		indices.put(buildRowKey(rowKey), Integer.valueOf(nextRow));
+        nextRow++;
 	}
 
 	/**

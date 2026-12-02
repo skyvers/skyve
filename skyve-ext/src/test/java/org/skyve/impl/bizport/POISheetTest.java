@@ -320,6 +320,27 @@ class POISheetTest {
 	}
 
 	@Test
+	void moveToRowGoesBackToTheRowThatWasAddedWithTheKey() throws Exception {
+		POISheet sheet = new POISheet("TestSheet");
+		sheet.addColumn("name", new BizPortColumn("Name", null));
+		try (XSSFWorkbook wb = materialize(sheet)) {
+			sheet.addRow("first");
+			sheet.setValue("name", "one");
+			sheet.addRow("second");
+			sheet.setValue("name", "two");
+
+			assertTrue(sheet.moveToRow("first"));
+			@SuppressWarnings("null") // passes null on purpose
+			String first = sheet.getValue("name", AttributeType.text, null);
+			assertEquals("one", first);
+			assertTrue(sheet.moveToRow("second"));
+			@SuppressWarnings("null") // passes null on purpose
+			String second = sheet.getValue("name", AttributeType.text, null);
+			assertEquals("two", second);
+		}
+	}
+
+	@Test
 	void nextRowReturnsFalseOnEmptySheet() throws Exception {
 		POISheet sheet = new POISheet("TestSheet");
 		try (XSSFWorkbook wb = materialize(sheet)) {
