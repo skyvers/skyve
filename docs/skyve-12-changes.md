@@ -1049,6 +1049,10 @@ the accesses of components' lookups. The JSON data source of a lookup that has a
   - a BizPort import (`EXT.standardBizImport`, `StandardLoader`) links an inherited association, and the
     elements of an inherited collection, to the rows of the sheet of the document that it is to. They were
     left unlinked with a warning that the sheet is missing, or an error that the row does not exist.
+  - a SmartClient comparison editor (`<comparison>`) applies the values of a node of an inherited relation, or
+    of a relation of another module's document, as of the document that the relation is to. The optimistic
+    lock of a node was not applied when the other document was not persistent, and an apply failed when its
+    attributes differed.
 
 If an application depended on the document of the same name, name the one that it wants: declare the
 relation's document, the query or the menu item in the module that has it.

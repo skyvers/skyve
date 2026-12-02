@@ -2348,6 +2348,14 @@ public class ViewJSONManipulator extends ViewVisitor {
 		}
 	}
 	
+	/**
+	 * Adds the bindings of a comparison node, and of its children, to the bindings to apply, each child of the document that
+	 * its relation names in the module of the document that declares it.
+	 *
+	 * @param node	The comparison node.
+	 * @param nodeDocument	The document of the node.
+	 * @throws MetaDataException	if a child has no reference name, or it is not a relation.
+	 */
 	private void addComparisonBindingsForApply(@Nonnull ComparisonComposite node, @Nonnull Document nodeDocument) {
         String nodeReferenceName = node.getReferenceName();
         if (nodeReferenceName != null) {
@@ -2372,7 +2380,7 @@ public class ViewJSONManipulator extends ViewVisitor {
 		    if (childRelation == null) { // should never happen
 		    	throw new MetaDataException("No target relation for comparison binding " + childReferenceName);
 		    }
-            Document childDocument = module.getDocument(customer, childRelation.getDocumentName());
+            Document childDocument = BindUtil.getRelatedDocument(customer, module, target.getDocument(), childRelation);
             addComparisonBindingsForApply(child, childDocument);
         }
         

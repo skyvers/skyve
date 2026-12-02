@@ -1,0 +1,150 @@
+package org.skyve.impl.metadata;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.Map;
+import java.util.TreeMap;
+
+import org.junit.jupiter.api.Test;
+import org.skyve.CORE;
+import org.skyve.domain.Bean;
+import org.skyve.domain.DynamicBean;
+import org.skyve.domain.PersistentBean;
+import org.skyve.impl.metadata.repository.view.Actions;
+import org.skyve.impl.metadata.repository.view.ViewMetaData;
+import org.skyve.impl.web.service.smartclient.ViewBindings;
+import org.skyve.impl.web.service.smartclient.ViewJSONManipulator;
+import org.skyve.metadata.model.document.Association.AssociationType;
+import org.skyve.metadata.model.document.Document;
+import org.skyve.metadata.model.document.fluent.FluentAssociation;
+import org.skyve.metadata.model.document.fluent.FluentDocument;
+import org.skyve.metadata.model.document.fluent.FluentDynamic;
+import org.skyve.metadata.module.Module;
+import org.skyve.metadata.user.User;
+import org.skyve.metadata.view.View;
+import org.skyve.metadata.view.model.comparison.ComparisonComposite;
+import org.skyve.metadata.view.model.comparison.ComparisonProperty;
+
+/**
+ * Tests that what views, audits, routes and tools make of a relation inherited from another module's document, or of a relation of
+ * another module's document reached from a view, is of the document that the relation names within the module of the document
+ * that declares it.
+ */
+class DocumentHierarchyRelatedH2Test extends AbstractDocumentHierarchyH2Test {
+	private static final String DEEP = "HierarchyDeep";
+	private static final String UXUI = "desktop";
+
+	/**
+	 * The bindings that a SmartClient comparison applies are of the document that each relation is to: one inherited by the
+	 * document at the bottom, and one of the document related, which is of another module than the view's.
+	 */
+	@Test
+	void aComparisonIsAppliedToTheDocumentRelated() {
+		withEachOfTheNames(names -> {
+			related(names);
+			ComparisonComposite deep = node("deepLink", "deepText");
+			ComparisonComposite target = node("topLink", "targetText");
+			target.getChildren().add(deep);
+			ComparisonComposite root = node(null, "bottomText");
+			root.getChildren().add(target);
+			ViewJSONManipulator manipulator = manipulator();
+
+			Method apply = ViewJSONManipulator.class.getDeclaredMethod("addComparisonBindingsForApply", ComparisonComposite.class, Document.class);
+			apply.setAccessible(true);
+			try {
+				apply.invoke(manipulator, root, bottom);
+			}
+			catch (InvocationTargetException e) {
+				throw e.getCause();
+			}
+
+			Field tree = ViewJSONManipulator.class.getDeclaredField("bindingTree");
+			tree.setAccessible(true);
+			ViewBindings targetBindings = ((ViewBindings) tree.get(manipulator)).putOrGetChild("topLink", null);
+			// the lock is bound only for a persistent document, which the other document of the name is not
+			assertTrue(targetBindings.getBindings().contains(PersistentBean.LOCK_NAME), targetBindings.getBindings()::toString);
+			assertTrue(targetBindings.getBindings().contains("targetText"), targetBindings.getBindings()::toString);
+			ViewBindings deepBindings = targetBindings.putOrGetChild("deepLink", null);
+			assertTrue(deepBindings.getBindings().contains(PersistentBean.LOCK_NAME), deepBindings.getBindings()::toString);
+			assertEquals("topLink.deepLink", deepBindings.getFullyQualifiedBindingPrefix());
+		});
+	}
+
+	/** Makes a comparison node of a relation, or the root's, with one property. */
+	private static ComparisonComposite node(String referenceName, String propertyName) {
+		ComparisonComposite result = new ComparisonComposite();
+		result.setReferenceName(referenceName);
+		ComparisonProperty property = new ComparisonProperty();
+		property.setName(propertyName);
+		result.getProperties().add(property);
+		return result;
+	}
+
+	/** Makes a SmartClient manipulator of the edit view of the document at the bottom, to apply values. */
+	private ViewJSONManipulator manipulator() throws Exception {
+		repository.putView(customer, bottom, view("edit"));
+		Constructor<ViewJSONManipulator> constructor = ViewJSONManipulator.class.getDeclaredConstructor(User.class,
+																										Module.class,
+																										Document.class,
+																										View.class,
+																										String.class,
+																										Bean.class,
+																										int.class,
+																										int.class,
+																										boolean.class);
+		constructor.setAccessible(true);
+		DynamicBean bean = new DynamicBean("test", BOTTOM, new TreeMap<>(Map.of("topLinks", new ArrayList<>())));
+		return constructor.newInstance(CORE.getUser(),
+										test,
+										bottom,
+										bottom.getView(UXUI, customer, "edit"),
+										UXUI,
+										bean,
+										Integer.valueOf(0),
+										Integer.valueOf(0),
+										Boolean.TRUE);
+	}
+
+	/**
+	 * Puts the hierarchy into the repository, with an association at the top to a dynamic document that has one to another,
+	 * both persistent. The other documents of their names, for {@link Names#ITS_OWN}, have the same attributes and are not
+	 * persistent.
+	 */
+	private void related(Names names) {
+		hierarchy(names);
+		repository.putDocument(admin, text(document(DEEP, "ADM").dynamic(new FluentDynamic()), "deepText").get());
+		refer(admin, DEEP, null);
+		repository.putDocument(admin, text(document(TARGET, "ADM").dynamic(new FluentDynamic()), "targetText")
+				.addAssociation(association("deepLink", DEEP)).get());
+		know(names, test, DEEP, "admin");
+		if (names == Names.ITS_OWN) {
+			for (String name : new String[] {TARGET, DEEP}) {
+				// of the same attributes, as otherwise the binding would not check out
+				FluentDocument own = text(document(name, "OWN").dynamic(new FluentDynamic()), "targetText").addText(textAttribute("deepText"));
+				if (TARGET.equals(name)) {
+					own.addAssociation(association("deepLink", DEEP));
+				}
+				own.get().setPersistent(null);
+				repository.putDocument(test, own.get());
+			}
+		}
+	}
+
+	private static FluentAssociation association(String name, String documentName) {
+		return new FluentAssociation().name(name).displayName(name).documentName(documentName).type(AssociationType.aggregation);
+	}
+
+	private static ViewMetaData view(String name) {
+		ViewMetaData result = new ViewMetaData();
+		result.setName(name);
+		result.setTitle(name);
+		result.setActions(new Actions());
+		return result;
+	}
+}
