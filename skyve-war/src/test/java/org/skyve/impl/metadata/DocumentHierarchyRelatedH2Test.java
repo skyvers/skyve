@@ -11,6 +11,7 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Map;
+import java.util.Objects;
 import java.util.TreeMap;
 
 import org.junit.jupiter.api.Test;
@@ -37,6 +38,10 @@ import org.skyve.metadata.view.View;
 import org.skyve.metadata.view.model.comparison.ComparisonComposite;
 import org.skyve.metadata.view.model.comparison.ComparisonProperty;
 
+import modules.admin.Audit.models.AuditComparisonModel;
+import modules.admin.domain.Audit;
+import modules.admin.domain.Audit.Operation;
+
 /**
  * Tests that what views, audits, routes and tools make of a relation inherited from another module's document, or of a relation of
  * another module's document reached from a view, is of the document that the relation names within the module of the document
@@ -45,6 +50,7 @@ import org.skyve.metadata.view.model.comparison.ComparisonProperty;
 class DocumentHierarchyRelatedH2Test extends AbstractDocumentHierarchyH2Test {
 	private static final String DEEP = "HierarchyDeep";
 	private static final String OWNER = "HierarchyOwner";
+	private static final String TARGET_TEXT = "Target Text";
 	private static final String UXUI = "desktop";
 
 	/**
@@ -118,6 +124,48 @@ class DocumentHierarchyRelatedH2Test extends AbstractDocumentHierarchyH2Test {
 																											.type(CollectionType.composition)
 																											.minCardinality(0)).get());
 		refer(module, OWNER, null);
+		return result;
+	}
+
+	/** The node of an audit comparison of an inherited relation is of the document related, and labelled by it. */
+	@Test
+	void anAuditComparisonIsLabelledByTheDocumentRelated() {
+		withEachOfTheNames(names -> {
+			related(names);
+			repository.putDocument(admin, document(TARGET, "ADM").dynamic(new FluentDynamic())
+																.addText(textAttribute("targetText").displayName(TARGET_TEXT))
+																.addAssociation(association("deepLink", DEEP)).get());
+			String root = "\"\":{\"bizId\":\"bottom\",\"bottomText\":\"text\"}";
+			String link = "\"topLink\":{\"bizId\":\"target\",\"targetText\":\"text\"}";
+			AuditComparisonModel model = new AuditComparisonModel();
+
+			// in the version audited, and only in the version it is compared with
+			for (Audit audit : new Audit[] {audit('{' + root + ',' + link + '}', null), audit('{' + root + '}', '{' + root + ',' + link + '}')}) {
+				ComparisonComposite node = Objects.requireNonNull(model.getComparisonComposite(audit)).getChildren().get(0);
+
+				assertEquals("topLink", node.getReferenceName());
+				assertEquals(TARGET_TEXT, node.getProperties().get(0).getTitle());
+				assertEquals("admin", Objects.requireNonNull(node.getDocument()).getOwningModuleName());
+			}
+		});
+	}
+
+	/** Makes an audit of the document at the bottom, compared with another, or not. */
+	private static Audit audit(String detail, String comparedDetail) {
+		Audit result = Audit.newInstance();
+		result.setSourceVersion(version(detail, (comparedDetail == null) ? Operation.insert : Operation.update));
+		if (comparedDetail != null) {
+			result.setComparisonVersion(version(comparedDetail, Operation.update));
+		}
+		return result;
+	}
+
+	private static Audit version(String detail, Operation operation) {
+		Audit result = Audit.newInstance();
+		result.setAuditModuleName("test");
+		result.setAuditDocumentName(BOTTOM);
+		result.setOperation(operation);
+		result.setAuditDetail(detail);
 		return result;
 	}
 

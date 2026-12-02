@@ -1057,6 +1057,8 @@ the accesses of components' lookups. The JSON data source of a lookup that has a
     column in a grid for an association to a persistent document, where the association is inherited or the
     grid is of another module's document. The column was the business key, not editable, when the other
     document was not persistent.
+  - the admin module's audit comparison shows the node of an inherited relation as of the document that it
+    is to, with the labels of its attributes. It showed the names as audited, or the other document's labels.
 
 If an application depended on the document of the same name, name the one that it wants: declare the
 relation's document, the query or the menu item in the module that has it.
