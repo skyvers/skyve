@@ -54,9 +54,9 @@ import util.AbstractH2TestTruncate;
 
 /**
  * Runs the real {@link RecoverArchiveJob} over H2, as the harness user and injected as {@code ArchiveJob} injects it.
- * A Corrupt Archive Error's file name is data that a DevOps user can enter, so the job acts only on a plain
- * {@code .archive} file name in the document's archive directory. Any other name fails the error, and no file, archive
- * mark or index entry is touched.
+ * A Corrupt Archive Error's file name is data that a user with create or update on the document can enter (DevOps
+ * could before Skyve 12), so the job acts only on a plain {@code .archive} file name in the document's archive
+ * directory. Any other name fails the error, and no file, archive mark or index entry is touched.
  */
 @SuppressWarnings("static-method")
 class RecoverArchiveJobH2Test extends AbstractH2TestTruncate {
@@ -310,7 +310,7 @@ class RecoverArchiveJobH2Test extends AbstractH2TestTruncate {
 	}
 
 	/**
-	 * Saves an unresolved Corrupt Archive Error of an audit archive file, as a DevOps user can.
+	 * Saves an unresolved Corrupt Archive Error of an audit archive file, as a user with create on the document can.
 	 *
 	 * @return	The error's bizId.
 	 */
@@ -319,7 +319,7 @@ class RecoverArchiveJobH2Test extends AbstractH2TestTruncate {
 	}
 
 	/**
-	 * Saves an unresolved Corrupt Archive Error of the given document's archive file, as a DevOps user can.
+	 * Saves an unresolved Corrupt Archive Error of the given document's archive file, as a user with create on the document can.
 	 *
 	 * @return	The error's bizId.
 	 */

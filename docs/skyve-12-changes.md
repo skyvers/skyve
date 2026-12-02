@@ -216,8 +216,8 @@ Work through this list. Each item links to the detail.
     or change the vanilla document, and generate again. See
     [Overrides in an inheritance hierarchy](typed-metadata-references.md#overrides-in-an-inheritance-hierarchy).
 31. **Security: a Corrupt Archive Error whose file name is not a plain `.archive` name in its document's archive
-    directory now fails** instead of being acted on. See
-    [Recovering a corrupt archive](#recovering-a-corrupt-archive).
+    directory now fails** instead of being acted on, and DevOps can no longer create or change one, only read and
+    delete it. See [Recovering a corrupt archive](#recovering-a-corrupt-archive).
 
 `skyve:assemble` does items 5 and 6 and most of 11, but it does not merge: it deletes and
 replaces the Skyve files in your project, among them everything under `WEB-INF/pages` (your own
@@ -758,7 +758,7 @@ A `DocumentConverter` of yours needs no change: the index job adds the customer 
 
 #### Recovering a corrupt archive
 
-This fixes a security fault in every earlier version. A DevOps user may create a Corrupt Archive Error
+This fixes a security fault in every earlier version. A DevOps user could create a Corrupt Archive Error
 (`admin.CorruptArchiveError`), and the archive job's recovery then renamed the file that the error named, cleared
 the archive marks of the rows archived under that name and deleted its index entries. The name was not checked, so
 one such as `../../x` or an absolute path had any file that the server could write renamed.
@@ -768,8 +768,12 @@ lists exactly, which must be a document in `archive.documents`, as before. For a
 of another kind of file, or differing in case or Unicode form from the file's (which Windows and macOS would find),
 the error is marked failed, and no file, row or index entry is touched. The job's log says why. The recovery job's
 log now shows any control characters, line separators and bidirectional controls in what it logs, such as an error's
-file name, module and document, as `_`. The errors that the archive job records itself always have such a name, so
-there is nothing to do unless you create errors by hand: name the file exactly as the archive directory lists it.
+file name, module and document, as `_`. The errors that the archive job records itself always have such a name.
+
+DevOps now reads and deletes Corrupt Archive Errors, and no longer creates or changes them (`_R_DC`): only the archive
+job does. So a failed error can no longer be set back to unresolved by hand. A role of yours that grants create or
+update on `admin.CorruptArchiveError` gives its users what DevOps had; the checks above still apply to what they
+enter, so name the file exactly as the archive directory lists it.
 
 A symbolic link in the archive directory is renamed itself, and the file that it points to is left as it is.
 

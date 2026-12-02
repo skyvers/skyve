@@ -21,7 +21,8 @@ import util.AbstractH2Test;
 /**
  * Who holds the privileges that decide account security in the admin module, read from its roles: only a
  * security administrator creates, deletes, generates passwords for or signs out everywhere other people's
- * users; only DevOps can swap customer (the one place a session user changes customer).
+ * users; only DevOps can swap customer (the one place a session user changes customer); no one enters a Corrupt
+ * Archive Error (the archive job's recovery renames the file it names).
  */
 @SuppressWarnings("static-method")
 class AdminSecurityPrivilegesH2Test extends AbstractH2Test {
@@ -53,6 +54,17 @@ class AdminSecurityPrivilegesH2Test extends AbstractH2Test {
 						role + " on " + document);
 			}
 		}
+	}
+
+	@Test
+	void noRoleCreatesOrUpdatesACorruptArchiveErrorAndDevOpsReadsAndDeletesThem() {
+		Document d = document("CorruptArchiveError");
+		for (String role : adminRoleNames()) {
+			UserImpl user = userWith(role);
+			assertEquals(Boolean.FALSE, Boolean.valueOf(user.canCreateDocument(d) || user.canUpdateDocument(d)), role);
+		}
+		UserImpl devOps = userWith("DevOps");
+		assertEquals(Boolean.TRUE, Boolean.valueOf(devOps.canReadDocument(d) && devOps.canDeleteDocument(d)));
 	}
 
 	private static List<String> rolesExecuting(String documentName, String actionName) {
