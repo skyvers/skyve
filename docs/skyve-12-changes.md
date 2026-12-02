@@ -1040,6 +1040,12 @@ the accesses of components' lookups. The JSON data source of a lookup that has a
   - the type of a dynamic bean's inherited relation that is null (`Binder.getPropertyType`, which a value set
     through a compound binding is converted to) is the bean class of the document that the relation is to.
     It threw, or was the class of the other document.
+- **An export, an import, a view or a tool over a relation inherited from another module's document** works
+  with the document that the relation is to. Where the module of the bean's or the view's document did not know
+  that name, these failed; where it had another document of the name, they used that one:
+  - a BizPort export (`EXT.standardBizExport`, `StandardGenerator`) has the columns and the values of an
+    inherited embedded association, and the column of an inherited association refers to the sheet of the
+    document that it is to. The embedded values were left out.
 
 If an application depended on the document of the same name, name the one that it wants: declare the
 relation's document, the query or the menu item in the module that has it.
