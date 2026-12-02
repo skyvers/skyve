@@ -169,6 +169,36 @@ class DocumentHierarchyRelatedH2Test extends AbstractDocumentHierarchyH2Test {
 		});
 	}
 
+	/**
+	 * The column of an association in a generated grid is the business key, which is not editable, where the document that the
+	 * association is to is not persistent, though another document of its name is.
+	 */
+	@Test
+	void aGeneratedGridHasTheBusinessKeyOfADocumentRelatedThatIsNotPersistent() {
+		withEachOfTheNames(names -> {
+			related(names);
+			FluentDocument transientDeep = text(document(DEEP, "ADM").dynamic(new FluentDynamic()), "deepText");
+			transientDeep.get().setPersistent(null);
+			repository.putDocument(admin, transientDeep.get());
+			FluentDocument transientTarget = text(document(TARGET, "ADM").dynamic(new FluentDynamic()), "targetText").addAssociation(association("deepLink", DEEP));
+			transientTarget.get().setPersistent(null);
+			repository.putDocument(admin, transientTarget.get());
+			refer(kitchensink, TARGET, "admin");
+			// persistent other documents of the names, for ITS_OWN
+			know(names, kitchensink, DEEP, "admin");
+			know(names, test, TARGET, "admin");
+			Document inherits = owner(test, "bottoms", BOTTOM);
+			Document reaches = owner(kitchensink, "targets", TARGET);
+
+			assertAll(() -> assertBusinessKeyColumn(inherits, "topLink"), () -> assertBusinessKeyColumn(reaches, "deepLink"));
+		});
+	}
+
+	private void assertBusinessKeyColumn(Document document, String associationName) {
+		String view = new ViewGenerator(ProvidedRepositoryFactory.getNullSafe()).generateEditViewXML(customer, document, false, false);
+		assertTrue(view.contains("binding=\"" + associationName + '.' + Bean.BIZ_KEY + "\" editable=\"false\""), view);
+	}
+
 	/** The column of an association is the association, not the business key of a document that is not persistent, which is not editable. */
 	private void assertColumnOfTheDocumentRelated(Document document, String associationName) {
 		String view = new ViewGenerator(ProvidedRepositoryFactory.getNullSafe()).generateEditViewXML(customer, document, false, false);
@@ -386,18 +416,41 @@ class DocumentHierarchyRelatedH2Test extends AbstractDocumentHierarchyH2Test {
 	void aQueryIsValidatedByThePersistenceOfTheDocumentRelated() {
 		withEachOfTheNames(names -> {
 			related(names);
-			MetaDataQueryDefinitionImpl query = new MetaDataQueryDefinitionImpl();
-			query.setName("qHierarchy");
-			query.setDescription("qHierarchy");
-			query.setDocumentName(BOTTOM);
-			query.setOwningModule(test);
-			MetaDataQueryProjectedColumnImpl column = new MetaDataQueryProjectedColumnImpl();
-			column.setBinding("topLink.deepLink.deepText");
-			query.getColumns().add(column);
-			((ModuleImpl) test).putQuery(query);
+			putQuery();
 
 			repository.validateModuleForGenerateDomain(customer, test);
 		});
+	}
+
+	/** A sortable column of a query is not valid through a document related that is not persistent, though another of its name is. */
+	@Test
+	void aQueryThroughADocumentRelatedThatIsNotPersistentIsNotValid() {
+		withEachOfTheNames(names -> {
+			related(names);
+			FluentDocument transientTarget = text(document(TARGET, "ADM").dynamic(new FluentDynamic()), "targetText").addAssociation(association("deepLink", DEEP));
+			transientTarget.get().setPersistent(null);
+			repository.putDocument(admin, transientTarget.get());
+			if (names == Names.ITS_OWN) {
+				repository.putDocument(test, text(document(TARGET, "OWN").dynamic(new FluentDynamic()), "targetText").addAssociation(association("deepLink", DEEP)).get());
+			}
+			putQuery();
+
+			MetaDataException e = assertThrows(MetaDataException.class, () -> repository.validateModuleForGenerateDomain(customer, test));
+			assertTrue(e.getMessage().contains("transient"), e::getMessage);
+		});
+	}
+
+	/** Puts a query of the document at the bottom, with a sortable column through its inherited association and the one of the document related, into the test module. */
+	private void putQuery() {
+		MetaDataQueryDefinitionImpl query = new MetaDataQueryDefinitionImpl();
+		query.setName("qHierarchy");
+		query.setDescription("qHierarchy");
+		query.setDocumentName(BOTTOM);
+		query.setOwningModule(test);
+		MetaDataQueryProjectedColumnImpl column = new MetaDataQueryProjectedColumnImpl();
+		column.setBinding("topLink.deepLink.deepText");
+		query.getColumns().add(column);
+		((ModuleImpl) test).putQuery(query);
 	}
 
 	/**
@@ -455,7 +508,7 @@ class DocumentHierarchyRelatedH2Test extends AbstractDocumentHierarchyH2Test {
 
 	/**
 	 * A SAIL script generated for a view has a new row in the grid of an inherited collection when the user can create the
-	 * document related, which the other document of its name does not decide.
+	 * document related, and not when the user can create only the other document of its name.
 	 */
 	@Test
 	void aSAILNewRowIsGeneratedByThePrivilegesOnTheDocumentRelated() {
@@ -466,35 +519,43 @@ class DocumentHierarchyRelatedH2Test extends AbstractDocumentHierarchyH2Test {
 			grid.setBinding("topLinks");
 			view.getContained().add(grid);
 			repository.putView(customer, bottom, view);
-			DocumentPrivilege privilege = new DocumentPrivilege();
-			privilege.setName(TARGET);
-			privilege.setPermission(DocumentPermission.CRUDC);
-			RoleImpl role = new RoleImpl();
-			role.setName("Hierarchy");
-			role.setOwningModule(admin);
-			role.getPrivileges().add(privilege);
-			UserImpl user = new UserImpl();
-			user.setCustomerName(CUSTOMER);
-			user.setName("fred");
-			user.setId("fred");
-			user.addRole(role);
-			Class<?> type = Class.forName("org.skyve.impl.generate.sail.GenerateViewVisitor");
-			Constructor<?> constructor = type.getDeclaredConstructor(User.class, Customer.class, Module.class, Document.class, String.class);
-			constructor.setAccessible(true);
-			ViewVisitor visitor = (ViewVisitor) constructor.newInstance(user, customer, test, bottom, UXUI);
 
-			visitor.visit();
-
-			Method steps = type.getDeclaredMethod("getPopulateSteps");
-			steps.setAccessible(true);
-			List<String> news = new ArrayList<>();
-			for (Object step : (List<?>) steps.invoke(visitor)) {
-				if (step instanceof DataGridNew nu) {
-					news.add(nu.getBinding());
-				}
-			}
-			assertEquals(List.of("topLinks"), news);
+			assertAll(() -> assertEquals(List.of("topLinks"), newRows(admin)),
+						// not by a privilege on another document of the name, or on none
+						() -> assertEquals(List.of(), newRows(test)));
 		});
+	}
+
+	/** Generates the populate steps of the edit view of the document at the bottom for a user who can create documents of the name related in a module, and names the grids that have a New. */
+	private List<String> newRows(Module privilegeModule) throws Exception {
+		DocumentPrivilege privilege = new DocumentPrivilege();
+		privilege.setName(TARGET);
+		privilege.setPermission(DocumentPermission.CRUDC);
+		RoleImpl role = new RoleImpl();
+		role.setName("Hierarchy");
+		role.setOwningModule(privilegeModule);
+		role.getPrivileges().add(privilege);
+		UserImpl user = new UserImpl();
+		user.setCustomerName(CUSTOMER);
+		user.setName("fred");
+		user.setId("fred");
+		user.addRole(role);
+		Class<?> type = Class.forName("org.skyve.impl.generate.sail.GenerateViewVisitor");
+		Constructor<?> constructor = type.getDeclaredConstructor(User.class, Customer.class, Module.class, Document.class, String.class);
+		constructor.setAccessible(true);
+		ViewVisitor visitor = (ViewVisitor) constructor.newInstance(user, customer, test, bottom, UXUI);
+
+		visitor.visit();
+
+		Method steps = type.getDeclaredMethod("getPopulateSteps");
+		steps.setAccessible(true);
+		List<String> result = new ArrayList<>();
+		for (Object step : (List<?>) steps.invoke(visitor)) {
+			if (step instanceof DataGridNew nu) {
+				result.add(nu.getBinding());
+			}
+		}
+		return result;
 	}
 
 	/**
