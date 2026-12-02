@@ -32,6 +32,7 @@ import org.skyve.cache.GeoIPCacheConfig;
 import org.skyve.cache.HibernateCacheConfig;
 import org.skyve.cache.JCacheConfig;
 import org.skyve.cache.SessionCacheConfig;
+import org.skyve.content.ContentManager;
 import org.skyve.domain.number.NumberGenerator;
 import org.skyve.impl.archive.support.ArchiveLuceneIndexerSingleton;
 import org.skyve.impl.content.AbstractContentManager;
@@ -99,6 +100,10 @@ public class SkyveContextListener implements ServletContextListener {
 				p.begin();
 				// If this is not prod and we have a bootstrap stanza
 				if ((UtilImpl.ENVIRONMENT_IDENTIFIER != null) && (UtilImpl.BOOTSTRAP_CUSTOMER != null)) {
+					// Updated 2 December 2026: initialise indexing before bootstrap persists searchable records.
+					try (ContentManager cm = EXT.newContentManager()) {
+						cm.startup();
+					}
 					SuperUser u = new SuperUser();
 					u.setCustomerName(UtilImpl.BOOTSTRAP_CUSTOMER);
 					u.setContactName(UtilImpl.BOOTSTRAP_USER);
