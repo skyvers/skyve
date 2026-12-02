@@ -99,7 +99,9 @@ import jakarta.ws.rs.sse.SseEventSink;
  *       ends, so its {@code EventSource} reconnects after the reconnection delay and becomes
  *       the newest stream, evicting the next oldest in turn: with one more tab than the cap,
  *       the tabs take turns, one reconnecting at a time, its own reconnection delay after it
- *       was evicted.</li>
+ *       was evicted. They do so only while the user is active: a page whose user is idle does not
+ *       reopen its stream ({@code SKYVE.connectPush} in {@code common/util.js}), as each reconnection
+ *       restarts the session's timeout.</li>
  *   <li>Global: if {@link UtilImpl#PUSH_MAX_RECEIVERS_TOTAL} &gt; 0, the request is
  *       rejected when the limit is already reached.</li>
  * </ul>

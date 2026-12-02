@@ -1,6 +1,7 @@
 // SKYVE.connectPush in skyve-web's common/util.js: the page's push stream, reopened when the browser has ended it for
-// good. util.js runs in a jsdom window (as in util-stubs.test.js) with a stand-in EventSource and fetch, Vitest's fake
-// timers and a Math.random of the test's.
+// good. util.js runs in a jsdom window (as in util-stubs.test.js) with a stand-in EventSource, fetch and localStorage,
+// Vitest's fake timers (for Date.now too) and a Math.random of the test's. Unless a test says otherwise, the user is doing
+// something in another of the browser's pages all the time, so that the page is never idle.
 import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -11,6 +12,12 @@ const OPEN = 1;
 const CLOSED = 2;
 /** What Math.random answers unless a test says otherwise: each wait is then its middle value, 10 s, 20 s and so on. */
 const MIDDLE = 0.5;
+/** The localStorage key of when the user last did something. */
+const USED_KEY = 'skyve.push.used /skyve/sse/stream';
+/** How long the user does nothing before the page is idle. */
+const IDLE_LIMIT = 300000;
+/** The longest a question can take to be asked and given up on: the longest wait and the answer limit. */
+const LONGEST_QUESTION = 180000 + 30000;
 
 /** Each EventSource made, in order. */
 let streams;
@@ -24,6 +31,36 @@ let focused;
 let window;
 let onMessage;
 let onOpen;
+/** What the page's localStorage holds. */
+let stored;
+/** Each setItem of the page's localStorage, as [key, value]. */
+let writes;
+/** Whether the user is doing something in another of the browser's pages all the time. */
+let activeElsewhere;
+/** Whether the page's localStorage throws, as when the browser forbids it. */
+let storageFails;
+
+/** A localStorage that the test can read and break. */
+const storageStandIn = {
+    getItem(key) {
+        if (storageFails) {
+            throw new window.DOMException('The operation is insecure.', 'SecurityError');
+        }
+        if (activeElsewhere && (key === USED_KEY)) {
+            return String(Date.now());
+        }
+        return stored.has(key) ? stored.get(key) : null;
+    },
+    setItem: setItemStandIn
+};
+
+function setItemStandIn(key, value) {
+    if (storageFails) {
+        throw new window.DOMException('The operation is insecure.', 'SecurityError');
+    }
+    writes.push([key, String(value)]);
+    stored.set(key, String(value));
+}
 
 /** An EventSource whose life the test drives. */
 class StreamStandIn {
@@ -153,10 +190,15 @@ async function expectOneStream(made) {
     expect(questions).toHaveLength(asked);
 }
 
-/** Loads util.js into a new page and connects it. */
-function connect() {
+/** Loads util.js into a new page and connects it; with storageFails, its localStorage throws from the start. */
+function connect(options = {}) {
     streams = [];
     questions = [];
+    stored = new Map();
+    writes = [];
+    activeElsewhere = true;
+    storageFails = options.storageFails ?? false;
+    storageStandIn.setItem = setItemStandIn;
     random = MIDDLE;
     visibility = 'visible';
     focused = true;
@@ -181,6 +223,8 @@ function connect() {
     window.fetch = fetchStandIn;
     window.Math.random = () => random;
     window.performance.now = () => performance.now();
+    window.Date.now = () => Date.now();
+    Object.defineProperty(window, 'localStorage', { get: () => storageStandIn });
     Object.defineProperty(window.document, 'visibilityState', { get: () => visibility });
     window.document.hasFocus = () => focused;
     window.eval(UTIL);
@@ -1301,6 +1345,467 @@ describe('what is not the user coming back', () => {
     });
 });
 
+describe('a page whose user is idle', () => {
+    /** The user stops doing anything elsewhere, and the page is idle once IDLE_LIMIT is over. */
+    async function goIdle() {
+        activeElsewhere = false;
+        await advance(IDLE_LIMIT);
+    }
+
+    /** The stream ends while the user is idle, so the page is paused. */
+    async function pause() {
+        await goIdle();
+        lastStream().drops();
+        expect(lastStream().readyState).toBe(CLOSED);
+    }
+
+    /** The user does something in another of the browser's pages, which writes it down there. */
+    function usedElsewhere() {
+        stored.set(USED_KEY, String(Date.now()));
+        dispatch('storage', { key: USED_KEY });
+    }
+
+    /** Asserts that nothing is asked for and nothing reopened, however long the page stays. */
+    async function expectPaused() {
+        const made = streams.length;
+        const asked = questions.length;
+        expect(lastStream().readyState).toBe(CLOSED);
+        expect(timers.size, 'nothing is waiting').toBe(0);
+        await advance(24 * 60 * 60 * 1000);
+        expect(streams, 'no more streams').toHaveLength(made);
+        expect(questions, 'no more questions').toHaveLength(asked);
+    }
+
+    it('is idle 5 minutes after it was loaded, and not before', async () => {
+        activeElsewhere = false;
+        await advance(IDLE_LIMIT - 1);
+        lastStream().drops();
+        expect(lastStream().readyState, 'left to the browser').toBe(CONNECTING);
+        lastStream().opens();
+        await advance(1);
+        lastStream().drops();
+        await expectPaused();
+    });
+
+    it('closes a stream that the browser is reopening, and asks nothing', async () => {
+        lastStream().opens();
+        await pause();
+        await expectPaused();
+        expect(onOpen).toHaveBeenCalledTimes(1);
+    });
+
+    it('closes a stream that the browser ends for good, and asks nothing', async () => {
+        await goIdle();
+        lastStream().ends();
+        await expectPaused();
+        expect(questions).toHaveLength(0);
+    });
+
+    it('does not ask a question that falls due after it becomes idle', async () => {
+        activeElsewhere = false;
+        await advance(IDLE_LIMIT - 5000);
+        lastStream().ends();
+        await advance(15000);
+        await expectPaused();
+        expect(questions).toHaveLength(0);
+    });
+
+    it('is resumed by another page\'s use after a question that fell due paused it', async () => {
+        activeElsewhere = false;
+        await advance(IDLE_LIMIT - 5000);
+        lastStream().ends();
+        await advance(15000);
+        expect(timers.size).toBe(0);
+        usedElsewhere();
+        await expectQuestionAfter(10000);
+    });
+
+    it('does not ask the question after a beforeunload once it is idle', async () => {
+        activeElsewhere = false;
+        await advance(IDLE_LIMIT - 30000);
+        dispatch('beforeunload');
+        await advance(60000);
+        expect(questions).toHaveLength(0);
+        await expectPaused();
+    });
+
+    it('does not ask again for a server that is down once it is idle', async () => {
+        lastStream().ends();
+        await advance(10000);
+        activeElsewhere = false;
+        lastQuestion().answer(502);
+        await expectQuestionAfter(20000);
+        await advance(IDLE_LIMIT - 30000);
+        const asked = questions.length;
+        await advance(LONGEST_QUESTION);
+        await expectPaused();
+        expect(questions).toHaveLength(asked);
+    });
+
+    it('leaves a stream that is left closed alone: it is not paused, and using the page asks nothing', async () => {
+        lastStream().ends();
+        await advance(10000);
+        for (let i = 0; i < 3; i++) {
+            lastQuestion().answer(200);
+            await settle();
+            lastStream().ends();
+            await advance(10000 * (2 ** (i + 1)));
+        }
+        lastQuestion().answer(200);
+        await settle();
+        await goIdle();
+        lastStream().ends();
+        expect(questions).toHaveLength(4);
+        dispatch('pointerdown');
+        dispatch('keydown');
+        await expectPaused();
+        expect(questions).toHaveLength(4);
+    });
+
+    it.each([
+        ['a pointer down', () => dispatch('pointerdown')],
+        ['a key', () => dispatch('keydown')],
+        ['the wheel', () => dispatch('wheel')],
+        ['the page becoming visible', () => become('visible')],
+        ['its window being focused after another was', focus]
+    ])('is used by %s, which puts off being idle', async (_, use) => {
+        activeElsewhere = false;
+        await advance(IDLE_LIMIT - 1000);
+        use();
+        await advance(IDLE_LIMIT - 1);
+        lastStream().drops();
+        expect(lastStream().readyState).toBe(CONNECTING);
+    });
+
+    it.each([
+        ['the pointer moving', () => dispatch('mousemove')],
+        ['a field being focused', () => window.document.body.appendChild(window.document.createElement('input')).focus()],
+        ['the focus going into and out of an iframe', () => {
+            blur('iframe');
+            dispatch('focus');
+        }],
+        ['the page being hidden', () => become('hidden')],
+        ['the window losing the focus', () => blur('window')]
+    ])('is not used by %s', async (_, notUse) => {
+        activeElsewhere = false;
+        await advance(IDLE_LIMIT - 1000);
+        notUse();
+        await advance(1000);
+        lastStream().drops();
+        expect(lastStream().readyState).toBe(CLOSED);
+    });
+
+    it.each([
+        ['a pointer down', () => dispatch('pointerdown')],
+        ['a key', () => dispatch('keydown')],
+        ['the wheel', () => dispatch('wheel')]
+    ])('asks at once when paused and used by %s, and opens the stream when it may', async (_, use) => {
+        await pause();
+        use();
+        expect(questions).toHaveLength(1);
+        expect(lastQuestion().options.method).toBe('OPTIONS');
+        lastQuestion().answer(200);
+        await settle();
+        expect(streams).toHaveLength(2);
+        lastStream().opens();
+        expect(onOpen).toHaveBeenCalledTimes(1);
+        await expectOneStream(2);
+    });
+
+    it('asks once for many uses, and leaves the stream closed when it may not be opened, whatever the user does then', async () => {
+        await pause();
+        dispatch('pointerdown');
+        dispatch('keydown');
+        await advance(5000);
+        dispatch('pointerdown');
+        expect(questions).toHaveLength(1);
+        lastQuestion().answerOpaqueRedirect();
+        await settle();
+        for (const type of ['pointerdown', 'keydown', 'wheel']) {
+            await advance(20000);
+            dispatch(type);
+        }
+        await expectLeftClosed();
+        expect(questions).toHaveLength(1);
+    });
+
+    it('asks on, at the waits from the first, when the server is down for the question that using it asks', async () => {
+        lastStream().ends();
+        await advance(10000);
+        lastQuestion().answer(502);
+        await pause();
+        dispatch('pointerdown');
+        lastQuestion().answer(502);
+        await expectQuestionAfter(10000);
+        lastQuestion().answer(502);
+        await expectQuestionAfter(20000);
+    });
+
+    it.each(RETURNS)('asks at once when paused and %s, and asks on while the server is down', async (how, comeBack) => {
+        if (how === RETURNS[0][0]) {
+            become('hidden');
+        }
+        else {
+            blur('window');
+        }
+        await pause();
+        comeBack();
+        expect(questions).toHaveLength(1);
+        lastQuestion().answer(503);
+        await expectQuestionAfter(10000);
+        lastQuestion().answer(200);
+        await settle();
+        lastStream().opens();
+        await expectOneStream(2);
+    });
+
+    it('asks after the first wait when the user does something in another page, and opens the stream when it may', async () => {
+        await pause();
+        usedElsewhere();
+        await expectQuestionAfter(10000);
+        lastQuestion().answer(200);
+        await settle();
+        lastStream().opens();
+        await expectOneStream(2);
+    });
+
+    it('asks once when the user does many things in other pages', async () => {
+        await pause();
+        usedElsewhere();
+        await advance(5000);
+        usedElsewhere();
+        await advance(4999);
+        usedElsewhere();
+        expect(questions).toHaveLength(0);
+        await advance(1);
+        expect(questions).toHaveLength(1);
+        lastQuestion().answer(200);
+        await settle();
+        lastStream().opens();
+        await expectOneStream(2);
+    });
+
+    it.each([
+        ['used', () => dispatch('pointerdown')],
+        ...RETURNS.map(([how, comeBack]) => [`one that ${how.replace('its', 'the')}`, comeBack])
+    ])('asks at once, and once, when it is %s while it waits after another page was used', async (_, use) => {
+        become('hidden');
+        blur('window');
+        await pause();
+        usedElsewhere();
+        await advance(3000);
+        visibility = 'visible';
+        use();
+        expect(questions).toHaveLength(1);
+        expect(timers.size, 'only the answer is waited for').toBe(1);
+        await advance(20000);
+        expect(questions).toHaveLength(1);
+    });
+
+    it('keeps its wait after another page was used when it is hidden, or used while it is not paused', async () => {
+        await pause();
+        usedElsewhere();
+        await advance(3000);
+        become('hidden');
+        await advance(7000);
+        expect(questions).toHaveLength(1);
+    });
+
+    it('takes no notice of another key in localStorage, or of other pages while it is not paused or has been left', async () => {
+        await pause();
+        // as another page's change would be seen if this key's were not told apart
+        stored.set(USED_KEY, String(Date.now()));
+        dispatch('storage', { key: 'something.else' });
+        await advance(60000);
+        expect(questions).toHaveLength(0);
+        dispatch('pointerdown');
+        lastQuestion().answer(200);
+        await settle();
+        lastStream().opens();
+        usedElsewhere();
+        await advance(60000);
+        expect(questions, 'not paused: the stream is open').toHaveLength(1);
+        activeElsewhere = false;
+        await advance(IDLE_LIMIT);
+        lastStream().drops();
+        leave();
+        usedElsewhere();
+        await advance(60000);
+        expect(questions).toHaveLength(1);
+    });
+
+    it('opens its stream once when it is restored, and is not paused then', async () => {
+        await pause();
+        leave();
+        restore();
+        expect(streams).toHaveLength(2);
+        lastStream().opens();
+        dispatch('pointerdown');
+        usedElsewhere();
+        await advance(60000);
+        expect(questions).toHaveLength(0);
+        await expectOneStream(2);
+    });
+
+    it('asks only the question after a beforeunload when the user does something in another page meanwhile', async () => {
+        await pause();
+        dispatch('beforeunload');
+        usedElsewhere();
+        expect(timers.size).toBe(1);
+        await advance(90000);
+        expect(questions).toHaveLength(1);
+    });
+
+    it('has its three more questions again once it has been paused', async () => {
+        lastStream().ends();
+        await advance(10000);
+        for (let i = 0; i < 3; i++) {
+            lastQuestion().answer(200);
+            await settle();
+            if (i < 2) {
+                lastStream().ends();
+                await advance(10000 * (2 ** (i + 1)));
+            }
+        }
+        await pause();
+        dispatch('pointerdown');
+        lastQuestion().answer(200);
+        await settle();
+        lastStream().ends();
+        await expectQuestionAfter(10000);
+    });
+
+    it('is used when it is restored', async () => {
+        await goIdle();
+        leave();
+        restore();
+        lastStream().opens();
+        await advance(IDLE_LIMIT - 1);
+        lastStream().drops();
+        expect(lastStream().readyState).toBe(CONNECTING);
+    });
+
+    it('is paused again by a beforeunload while it is paused', async () => {
+        await pause();
+        dispatch('beforeunload');
+        await advance(90000);
+        expect(questions).toHaveLength(0);
+        await expectPaused();
+    });
+
+    it('writes down that the user did something at most once in 30 seconds', async () => {
+        activeElsewhere = false;
+        expect(writes).toEqual([[USED_KEY, String(Date.now())]]);
+        dispatch('keydown');
+        expect(writes, 'not again in the same millisecond').toHaveLength(1);
+        await advance(10000);
+        // another page wrote at this very moment
+        stored.set(USED_KEY, String(Date.now()));
+        dispatch('pointerdown');
+        await advance(19999);
+        dispatch('keydown');
+        expect(writes).toHaveLength(1);
+        await advance(1);
+        dispatch('wheel');
+        expect(writes).toEqual([[USED_KEY, String(Date.now() - 30000)], [USED_KEY, String(Date.now())]]);
+    });
+
+    it('goes by when the user last did something in any page', async () => {
+        activeElsewhere = false;
+        await advance(IDLE_LIMIT - 1000);
+        stored.set(USED_KEY, String(Date.now()));
+        await advance(IDLE_LIMIT - 1);
+        lastStream().drops();
+        expect(lastStream().readyState).toBe(CONNECTING);
+    });
+
+    it.each([['rubbish', 'yesterday'], ['nothing', null]])('goes by its own time when localStorage holds %s', async (_, value) => {
+        activeElsewhere = false;
+        stored.delete(USED_KEY);
+        if (value !== null) {
+            stored.set(USED_KEY, value);
+        }
+        await advance(IDLE_LIMIT - 1);
+        lastStream().drops();
+        expect(lastStream().readyState).toBe(CONNECTING);
+        lastStream().opens();
+        await advance(1);
+        lastStream().drops();
+        expect(lastStream().readyState).toBe(CLOSED);
+    });
+
+    it('does not believe a time written down that is in the future, and goes by its own', async () => {
+        activeElsewhere = false;
+        stored.set(USED_KEY, String(Date.now() + 3600000));
+        await advance(IDLE_LIMIT - 1);
+        lastStream().drops();
+        expect(lastStream().readyState).toBe(CONNECTING);
+        lastStream().opens();
+        await advance(1);
+        lastStream().drops();
+        expect(lastStream().readyState).toBe(CLOSED);
+    });
+
+    it('is resumed by another page\'s use after the clock went back', async () => {
+        activeElsewhere = false;
+        await pause();
+        const now = Date.now;
+        Date.now = () => now() - 3600000;
+        try {
+            usedElsewhere();
+            await expectQuestionAfter(10000);
+        }
+        finally {
+            Date.now = now;
+        }
+    });
+
+    it('is used, and resumes, when localStorage holds a time in the future and cannot be written', async () => {
+        activeElsewhere = false;
+        await pause();
+        stored.set(USED_KEY, String(Date.now() + 3600000));
+        storageStandIn.setItem = () => {
+            throw new window.DOMException('The quota has been exceeded.', 'QuotaExceededError');
+        };
+        dispatch('pointerdown');
+        expect(questions).toHaveLength(1);
+    });
+
+    it('does not believe its own time written down in the future either, and writes the time down at the next use', async () => {
+        activeElsewhere = false;
+        const now = Date.now;
+        Date.now = () => now() - 3600000;
+        try {
+            await advance(1000);
+            lastStream().drops();
+            expect(lastStream().readyState, 'the clock went back').toBe(CLOSED);
+            dispatch('pointerdown');
+            expect(stored.get(USED_KEY)).toBe(String(Date.now()));
+            expect(questions).toHaveLength(1);
+        }
+        finally {
+            Date.now = now;
+        }
+    });
+
+    it('goes by its own time, and works, when localStorage throws', async () => {
+        vi.clearAllTimers();
+        connect({ storageFails: true });
+        activeElsewhere = false;
+        await advance(IDLE_LIMIT - 1000);
+        dispatch('pointerdown');
+        await advance(IDLE_LIMIT - 1);
+        lastStream().drops();
+        expect(lastStream().readyState).toBe(CONNECTING);
+        lastStream().opens();
+        await advance(1);
+        lastStream().drops();
+        expect(lastStream().readyState).toBe(CLOSED);
+        dispatch('keydown');
+        expect(questions).toHaveLength(1);
+    });
+});
+
 describe('whatever happens, in whatever order,', () => {
     const PAGES = 80;
     const EVENTS = 60;
@@ -1357,6 +1862,14 @@ describe('whatever happens, in whatever order,', () => {
             fail: () => finish((question) => question.fail()),
             visible: () => become('visible'),
             focus,
+            idle: () => {
+                activeElsewhere = false;
+            },
+            busy: () => {
+                activeElsewhere = true;
+                dispatch('storage', { key: USED_KEY });
+            },
+            input: () => dispatch('pointerdown'),
             restore: () => {
                 pageLeft = false;
                 restore();

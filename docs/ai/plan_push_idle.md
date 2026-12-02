@@ -47,15 +47,15 @@ idle limit in the page. Chromium, Firefox and WebKit gave the same results. Not 
 
 Script and output: `~/skyve-sail-work/cockpit/push-idle-work/`.
 
-## Decisions for Mike
+## Decisions (Mike, 2 December 2026)
 
-| | Decision | Recommended |
-|---|---|---|
-| D1 | The browser-side rule above, rather than either option first considered | yes |
-| D2 | The idle limit: a constant, 5 minutes. Shorter ends the session sooner; longer costs a user who is waiting without touching anything, whose dropped stream stays closed | 5 minutes |
-| D3 | The rule covers every reopening (evictions, drops, restarts), not just evictions. Cost: an unattended screen, such as a wallboard, whose stream drops gets no pushes until it is touched | every reopening |
-| D4 | Fetches that a push causes (see Limits, 1): left for later, or part of this | later |
-| D5 | Built once `cockpit-perf-push` has reached `cockpit` (see Order of work) | yes |
+| | Decision | Recommended | Mike |
+|---|---|---|---|
+| D1 | The browser-side rule above, rather than either option first considered | yes | yes |
+| D2 | The idle limit: a constant, 5 minutes. Shorter ends the session sooner; longer costs a user who is waiting without touching anything, whose dropped stream stays closed | 5 minutes | yes |
+| D3 | The rule covers every reopening (evictions, drops, restarts), not just evictions. Cost: an unattended screen, such as a wallboard, whose stream drops gets no pushes until it is touched | every reopening | every reopening |
+| D4 | Fetches that a push causes (see Limits, 1): left for later, or part of this | later | no: documented as a limit only |
+| D5 | Built once `cockpit-perf-push` has reached `cockpit` (see Order of work) | yes | moot: `cockpit` had `cockpit-perf-push` already |
 
 ## Order of work
 
@@ -64,11 +64,9 @@ Script and output: `~/skyve-sail-work/cockpit/push-idle-work/`.
 1 December). That change and this one need the same listeners and the same "ask again", so building both at once, or
 building this on the old inline script, means writing it twice.
 
-1. `cockpit-perf-push` finishes, merges into `cockpit-perf`, and that reaches `cockpit`.
-2. Branch `cockpit-push-idle` off `cockpit`, in its own worktree and Maven mirror. One stream.
-3. Steps below, gates, then fast-forward `cockpit`. Nothing is pushed.
-
-If D5 is no, branch off `cockpit-perf-push` instead; it then reaches `cockpit` with that work.
+Done: `cockpit-perf-push` reached `cockpit` (3d8b523ae5) before this started. Branch `cockpit-push-idle` off it, worktree
+`~/skyve-cockpit-push-idle`, server and mirror `~/skyve-sail-work/cockpit/run-push-idle` (port offset 460), work files
+`~/skyve-sail-work/cockpit/push-idle-work`. Steps below, gates, then fast-forward `cockpit`. Nothing is pushed.
 
 ## Steps
 
@@ -161,3 +159,26 @@ Unit, Vitest, ECJ, local Sonar on changed lines, one combined review, then the f
 
 One stream shared by a browser's tabs (Web Locks and `BroadcastChannel`) would stop the turn-taking itself. It needs a secure context and does not help
 one user on several devices, so this rule would still be needed.
+
+## As built (2 December 2026)
+
+- Steps 1 to 4, 6 and 7 done. Vitest 198 in `util-push.test.js` (953 in all); the 47 mutants of the new lines in
+  `push-idle-work/mutants.py` all fail a test. Sonar JS: 0 issues on changed lines. Eclipse analysis: 0 new problems.
+  One combined Opus review: no blocker or major; its minors fixed (using or coming back to a page that waits after
+  another page's use asks at once; a time in the future, stored or the page's own, is not believed; the key is the
+  application's own, `skyve.push.used <stream path>`; notes corrected).
+- Step 5, on WildFly 42 with a 30 second session timeout and the clocks moved on 400 seconds to make the user idle
+  (`push-idle-work/idle.mjs`, `results-r1.out`, `results-r2*.out`, `results.out`):
+
+| Case | Base | Built |
+|---|---|---|
+| 6 tabs, idle (cockpit on) | alive after 200 s (Chromium PF and SC) | ended after 38 to 55 s (Chromium PF and SC, Firefox, WebKit) |
+| 1 tab, stream cut every 15 s, idle | alive after 150 s (Chromium PF) | ended after 30 s (all four) |
+| 5 tabs, idle | | ended after 31 s (Chromium PF) |
+| 6 tabs, a key in one every 15 s | | alive after 150 s, every tab got pushes, never more than 5 streams (all four) |
+| idle, a key in another tab, then in the paused tab | | reopened after 9 to 15 s and got the next push; then one question and open at once (all four) |
+| idle until the session ended, then a key | | one OPTIONS per tab, each a redirect; no session made; nothing more (all four) |
+
+  Not run: a real server restart while idle (a cut stream while idle stands for it). The browser check found one fault
+  of its own script: a clock skew put back to 0 is a clock that goes back, after which a write less than 30 seconds
+  old is not repeated.

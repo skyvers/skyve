@@ -84,6 +84,18 @@ if (!window.SKYVE) {
  * asked for when the gap is over, and so is a return while a question is out, once that is answered, if the stream is then
  * left closed. The events of one return (both, when a tab of another window is chosen) are within SAME_RETURN.
  *
+ * Nothing is asked for and nothing reopened while the user is idle: when nobody has done anything in any of the browser's
+ * pages (tabs) for IDLE_LIMIT, as each request restarts the session's timeout. Otherwise a user with more tabs than
+ * push.maxReceiversPerUser, whose streams take turns, or whose stream a proxy cuts now and then, would never time out.
+ * A stream that ends, or that would be asked for, while the user is idle is closed instead (the browser does not then
+ * reopen it), and the page is paused. That is so even for a stream that is open when the question after a beforeunload
+ * falls due, as it may have been killed. The user's other tabs keep their open streams and their pushes. The stream is
+ * asked for again at once when the user comes back to the page or uses it (a pointer down, a key or the wheel), as for
+ * a return, or after the first wait when they use another of the browser's pages. When the user last did something
+ * (loading, restoring or using a page, or coming back to it) is kept in localStorage under a key of the application's
+ * own, written at most once in USED_WRITE_GAP, so that its pages share it; without localStorage each page has its own.
+ * A time that is in the future (the clock went back) is not believed.
+ *
  * The waits are random, from half to one and a half times FIRST_WAIT, then twice that and so on up to LONGEST_WAIT (so at
  * most 3 minutes), so that the pages of a server that was down do not all ask together. A shorter first wait would find
  * most restarts and deployments unfinished; a longer last one would leave a page without pushes long after an outage. The
@@ -102,6 +114,10 @@ SKYVE.connectPush = function (onMessage, onOpen) {
 	const RETURN_GAP = 10000;
 	const SAME_RETURN = 1000;
 	const DOWN = new Set([404, 502, 503, 504]);
+	const IDLE_LIMIT = 300000;
+	const USED_WRITE_GAP = 30000;
+	// one application's pages share it, not those of every application on the host: each page's base is its context root
+	const USED_KEY = `skyve.push.used ${new URL(STREAM, document.baseURI).pathname}`;
 
 	let source = null;
 	// the wait for the next question, or for the answer to one; null when nothing is to be asked
@@ -118,6 +134,38 @@ SKYVE.connectPush = function (onMessage, onOpen) {
 	let lastReturn = -RETURN_GAP;
 	// whether the user has come back while a question is out
 	let returnedMeanwhile = false;
+	// whether the stream was closed because the user is idle, until it is next asked for
+	let paused = false;
+	// when this page last wrote down that the user did something (Date.now())
+	let lastUsed = 0;
+
+	// when the user last did something in any of the browser's pages, as far as it was written down; a time in the
+	// future (the clock went back) is not believed
+	const usedAt = () => {
+		let stored = 0;
+		try {
+			stored = Number(localStorage.getItem(USED_KEY));
+		} catch {
+			// no localStorage: this page's own time only
+		}
+		const now = Date.now();
+		// neither (-Infinity): never; rubbish, as NaN, is left out as well
+		return Math.max(...[lastUsed, stored].filter((time) => time <= now));
+	};
+
+	const idle = () => Date.now() - usedAt() >= IDLE_LIMIT;
+
+	const used = () => {
+		const now = Date.now();
+		if ((now - lastUsed >= USED_WRITE_GAP) || (lastUsed > now)) {
+			lastUsed = now;
+			try {
+				localStorage.setItem(USED_KEY, String(now));
+			} catch {
+				// no localStorage: lastUsed is this page's own time
+			}
+		}
+	};
 
 	const open = () => {
 		source?.close();
@@ -129,8 +177,13 @@ SKYVE.connectPush = function (onMessage, onOpen) {
 			onOpen?.();
 		};
 		source.onerror = () => {
+			const closed = (source.readyState === EventSource.CLOSED);
+			// a stream left closed is not paused, so that it is not asked for each time the user does something
+			if (idle() && !(closed && (allowed > UNOPENED_LIMIT))) {
+				pause();
+			}
 			// a question that is waiting or out already, after a beforeunload, is the next one
-			if ((source.readyState === EventSource.CLOSED) && (allowed <= UNOPENED_LIMIT) && (timer === null)) {
+			else if (closed && (allowed <= UNOPENED_LIMIT) && (timer === null)) {
 				askLater();
 			}
 		};
@@ -147,6 +200,11 @@ SKYVE.connectPush = function (onMessage, onOpen) {
 
 	// whenDown, if given, is called when there is no answer or the server is down
 	const ask = (whenDown) => {
+		if (idle()) {
+			pause();
+			return;
+		}
+		paused = false;
 		question = new AbortController();
 		const { signal } = question;
 		// with no response when there is none; too late when the question has been stopped
@@ -188,11 +246,23 @@ SKYVE.connectPush = function (onMessage, onOpen) {
 		stopAsking();
 	};
 
+	// the waits and the count of times allowed start again, as nothing was asked for while the user was away
+	const pause = () => {
+		close();
+		paused = true;
+		wait = FIRST_WAIT;
+		allowed = 0;
+	};
+
 	const userReturned = () => {
 		const sinceAsked = performance.now() - lastReturn;
 		const closed = (source.readyState === EventSource.CLOSED) && (!pageLeft);
 		if ((!closed) || (document.visibilityState !== "visible") || (sinceAsked < SAME_RETURN)) {
 			return;
+		}
+		// what a paused page waits for is another page's use: this one is used now
+		if (paused) {
+			stopAsking();
 		}
 		if (timer !== null) {
 			// an answered or dropped question is aborted
@@ -207,17 +277,40 @@ SKYVE.connectPush = function (onMessage, onOpen) {
 		}
 		else {
 			lastReturn = performance.now();
-			ask();
+			// a paused page asks on while the server is down, as it would have if the user had not been idle
+			ask(paused ? askLater : undefined);
 		}
 	};
 
+	const input = () => {
+		used();
+		if (paused) {
+			userReturned();
+		}
+	};
+
+	used();
 	open();
 
 	window.addEventListener("beforeunload", () => {
 		stopAsking();
 		askAfter(LEAVING_WAIT);
 	});
-	document.addEventListener("visibilitychange", userReturned);
+	document.addEventListener("visibilitychange", () => {
+		if (document.visibilityState === "visible") {
+			used();
+		}
+		userReturned();
+	});
+	for (const type of ["pointerdown", "keydown", "wheel"]) {
+		window.addEventListener(type, input, { capture: true, passive: true });
+	}
+	// the user did something in another of the browser's pages
+	window.addEventListener("storage", (event) => {
+		if ((event.key === USED_KEY) && paused && (!pageLeft) && (timer === null)) {
+			askLater();
+		}
+	});
 	// the window is also blurred and focused as the focus goes into and out of an iframe of the page
 	window.addEventListener("blur", () => {
 		away = !document.hasFocus();
@@ -225,6 +318,7 @@ SKYVE.connectPush = function (onMessage, onOpen) {
 	window.addEventListener("focus", () => {
 		if (away) {
 			away = false;
+			used();
 			userReturned();
 		}
 	});
@@ -235,6 +329,8 @@ SKYVE.connectPush = function (onMessage, onOpen) {
 	window.addEventListener("pageshow", (event) => {
 		if (event.persisted) {
 			pageLeft = false;
+			paused = false;
+			used();
 			close();
 			wait = FIRST_WAIT;
 			allowed = 0;

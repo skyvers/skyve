@@ -111,7 +111,7 @@ Work through this list. Each item links to the detail.
    on another PrimeFlex 3 class (`grid`, `col-6`, `align-items-center`, ...) loses it.
 8. **If you rebuild skyve-vue yourself, bump `WEB_RESOURCE_FILE_VERSION`.** See
    [Caching the Vue list grid](#caching-the-vue-list-grid-and-bumping-the-version).
-9. **A user's push streams over the cap now take turns** (every installation). See
+9. **A user's push streams over the cap now take turns while the user is active** (every installation). See
    [Push streams over the cap](#push-streams-over-the-cap). **A page of yours that uses
    `sse:connect` must load Skyve's current `skyve-min.js`**, and a client of yours that reads the
    push stream sees an empty push first. See
@@ -888,11 +888,17 @@ sixth tab open has the tabs take turns: each is without pushes for that long in 
 the cap if your users keep more tabs open. The last event of a closed stream is an empty array,
 `[]`: an `onPushMessage` handler of your own must ignore it.
 
+The tabs take turns only while the user is active. Once nobody has used any of the application's pages
+in the browser for 5 minutes, the tab whose stream was closed waits until the user is back (see
+[An idle page](#an-idle-page)): with the default cap, one tab of six is then without pushes, and the
+session times out as it would with five. Where one account is used on more screens than the cap, as on wallboards, raise the
+cap: after 5 minutes without input the screens over it get no pushes until someone uses them.
+
 ### Push streams that end
 
 **Reopening.** A browser reopens a push stream that is dropped, but gives up for good on one that is
 answered with an error, so a page that met a proxy's 502 or 503 had no pushes until it was reloaded.
-Now:
+Now, while the user is active (see [An idle page](#an-idle-page)):
 
 | The stream's request is answered with | The page |
 |---|---|
@@ -940,6 +946,20 @@ that does not gets no pushes. Browsers fetch it once `WEB_RESOURCE_FILE_VERSION`
   default), so that the streams a restart ends do not all come back at once. It was the keep-alive
   time itself, sent with the first push.
 
+#### An idle page
+
+No stream is reopened and nothing asked for while the user is idle: when nobody has opened, pressed a
+key, a pointer or the wheel in, or come back to any of the application's pages in the browser for 5
+minutes (4½ to 5 minutes after the last input, as the time is written down at most every 30 seconds). Each
+request, a stream's or a question's, restarts the session's timeout, so a page that reopened its stream
+by itself for ever would keep its user signed in for ever. So a stream that ends while the user is idle,
+however it ends, is closed and left so. The page asks for it at once when the user next uses it or comes
+back to it, and after 5 to 15 seconds when they use another of the browser's pages. A page that nobody
+uses therefore misses pushes after a dropped connection or a restart until someone uses it, and the
+cockpit then fetches what it missed. When the user last did something is kept in the browser's
+`localStorage`, under `skyve.push.used` followed by the stream's path (`/skyve/sse/stream`), so that
+each application on a host has its own.
+
 ### Push streams and sessions
 
 A push stream (`/sse/stream`) ends with the HTTP session it was opened in, and the user's streams in
@@ -948,7 +968,9 @@ session is only unregistered, as by signing out everywhere or on the other devic
 keep-alive interval (`push.keepAliveTimeInSeconds`), and nothing pushed meanwhile is sent. A push that is
 being written as the session ends is the last one, and pushes still queued are dropped.
 
-The page asks for the stream again, is refused, and stops asking until the user comes back to it.
+The page asks for the stream again, is refused, and stops asking until the user comes back to it. If the
+user has been idle for 5 minutes by then, as when the session times out, the page asks nothing until they
+use it or come back to it (see [An idle page](#an-idle-page)), and is refused then.
 
 - **After a session expires, a page of a user who is still signed in by Remember me or container SSO gets
   no pushes until another request of theirs has signed them in and they come back to the page, or it is
@@ -956,8 +978,17 @@ The page asks for the stream again, is refused, and stops asking until the user 
   would then stay signed in for ever.
 - **A page left open when someone else signs in to the same browser** loses the first user's stream. It
   reconnects as the second user, so it gets their pushes until it is reloaded.
-- **A user with more tabs open than `push.maxReceiversPerUser` does not time out.** Their tabs take turns
-  ([Push streams over the cap](#push-streams-over-the-cap)), and each reconnection keeps the session alive.
+- **A session can last up to about 5½ minutes longer than its timeout** (with the default
+  `push.keepAliveTimeInSeconds`) when the user's pages have been
+  reopening their streams: more tabs than `push.maxReceiversPerUser`, which take turns
+  ([Push streams over the cap](#push-streams-over-the-cap)), or a proxy that cuts long responses. Each
+  reconnection restarts the timeout, and the pages stop reconnecting once the user has been idle for 5
+  minutes, plus at most one reconnection delay ([An idle page](#an-idle-page)).
+- **A push whose handling sends a request restarts the timeout, however many tabs are open**: the cockpit's
+  counts fetch after a cockpit push, a rerender, or a function of yours. So does a map with a refresh time.
+  A user whose cockpit is pushed to more often than the session timeout does not time out.
+- **A client of yours that reads `/sse/stream` with an `EventSource` of its own**, or a page still running
+  an older `skyve-min.js`, reopens its stream as before, and keeps the session alive as before.
 - **An open stream keeps its user registered in the session cache** (`state.sessions`), so a user with a
   page open is no longer signed out by that cache's `expiryTimeMinutes`, only by the session's own timeout.
 
