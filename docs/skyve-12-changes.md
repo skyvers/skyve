@@ -686,7 +686,14 @@ conversation then reads across the database and the archive, in order. A row sta
 of messages inside that time is read from the database alone. The cost is rows in `ADM_Message`: with
 200 people posting 100 messages a day, 30 days hold about 600,000 (about 600 MB, at about 1 KB a
 message), where 7 days would hold about 140,000. The archive of the same 200 people grows by about
-7 GB a year. Archive files are not backed up by Skyve's backup.
+7 GB a year.
+
+**Back up the archive yourself.** Skyve's backup (Data Maintenance's backup and its job) holds the
+tables and, when asked, the content files, but not the archive (`<content.directory>/archive/`, its
+files and their index). A message is deleted from the database `retainDeletedDocumentsDays` after its
+export, so from then on the archive holds the only copy of it: without a backup of that directory, a
+lost disk loses every message older than that. Back the directory up with the rest of the content
+directory.
 
 A page that the database fills with messages younger than `retainDeletedDocumentsDays` less one day
 is not looked for in the archive. So after you restore the database from an earlier backup, or raise

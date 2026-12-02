@@ -66,6 +66,8 @@
 		"restoreMaxExtractSizeMB": 500
 	},
 	// Archive process settings - uncomment to enable
+	// Skyve's backup does not include the archive: back up ${content.directory}/archive/ yourself. Once a document is
+	// older than its retainDeletedDocumentsDays after export, the archive holds the only copy of it.
 //	"archive": {
 //		// Preferred limit on how long the export sub-process should run for each time
 //		"exportRuntimeSec": 300,
