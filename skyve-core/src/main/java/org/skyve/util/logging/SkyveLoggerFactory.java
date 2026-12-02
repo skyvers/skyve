@@ -19,9 +19,10 @@ import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
 
 /**
- * Factory for sanitising {@link Logger} wrappers that strip CR, LF, and other
- * ASCII control characters from log messages, {@link String} arguments and
- * {@link Throwable}s before delegating to the underlying SLF4J logger.
+ * Factory for sanitising {@link Logger} wrappers that strip CR, LF, and the other
+ * characters that {@link OWASP#sanitiseLog(String)} replaces from log messages,
+ * {@link String} arguments and {@link Throwable}s before delegating to the underlying
+ * SLF4J logger.
  *
  * <p>A throwable, whether passed explicitly, as the trailing varargs element or as
  * an ordinary {@code {}} argument, is forwarded as the same instance unless its
@@ -841,22 +842,13 @@ public final class SkyveLoggerFactory {
 		}
 
 		/**
-		 * Tests whether {@code value} contains a character that
-		 * {@link OWASP#sanitiseLog(String)} replaces: U+0000 to U+001F, or U+007F.
+		 * Tests whether {@code value} contains a character that {@link OWASP#sanitiseLog(String)} replaces.
 		 *
 		 * @param value the text to check; may be {@code null}
 		 * @return {@code true} when {@code value} contains such a character
 		 */
 		private static boolean containsControlCharacter(@Nullable String value) {
-			if (value != null) {
-				for (int i = 0, l = value.length(); i < l; i++) {
-					char c = value.charAt(i);
-					if ((c < 0x20) || (c == 0x7f)) {
-						return true;
-					}
-				}
-			}
-			return false;
+			return (value != null) && (! value.equals(OWASP.sanitiseLog(value)));
 		}
 
 		/**

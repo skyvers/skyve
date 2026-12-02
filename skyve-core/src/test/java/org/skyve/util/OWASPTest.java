@@ -535,19 +535,19 @@ class OWASPTest {
 	@Test
 	@SuppressWarnings("static-method")
 	void sanitiseLogReplacesLineAndParagraphSeparators() {
-		assertThat(OWASP.sanitiseLog("head INFO fake line"), is("head_INFO fake_line"));
+		assertThat(OWASP.sanitiseLog("head\u2028INFO fake\u2029line"), is("head_INFO fake_line"));
 	}
 
 	@Test
 	@SuppressWarnings("static-method")
 	void sanitiseLogReplacesBidirectionalControls() {
-		assertThat(OWASP.sanitiseLog("a‪b‮c⁦d⁩e"), is("a_b_c_d_e"));
+		assertThat(OWASP.sanitiseLog("a\u202ab\u202ec\u2066d\u2069e"), is("a_b_c_d_e"));
 	}
 
 	@Test
 	@SuppressWarnings("static-method")
 	void sanitiseLogKeepsTheCharactersNextToTheRanges() {
-		String kept = " é‧ ⁥⁪‎";
+		String kept = "\u00a0\u00e9\u2027\u202f\u2065\u206a\u200e";
 		assertThat(OWASP.sanitiseLog(kept), is(kept));
 	}
 

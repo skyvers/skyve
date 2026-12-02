@@ -327,6 +327,20 @@ class SkyveLoggerFactoryTest {
 
 	@Test
 	@SuppressWarnings("static-method")
+	void replacesThrowableWithANextLineLineSeparatorOrBidirectionalControlInMessage() {
+		IllegalStateException dirty = new IllegalStateException("a\u0085b\u2028c\u202ed");
+
+		forEachDelegate((log, delegate) -> {
+			log.error("Failed", dirty);
+			Throwable logged = delegate.loggedThrowable();
+			assertNotNull(logged);
+			assertNotSame(dirty, logged);
+			assertEquals("java.lang.IllegalStateException: a_b_c_d", logged.toString());
+		});
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
 	void replacesThrowableWithControlCharactersInLocalizedMessageOrToString() {
 		RuntimeException dirtyLocalized = new RuntimeException("clean") {
 			private static final long serialVersionUID = 1L;
