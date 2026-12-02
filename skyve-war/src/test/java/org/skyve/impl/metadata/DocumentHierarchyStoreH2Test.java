@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.reflect.Constructor;
@@ -20,10 +21,13 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.skyve.CORE;
 import org.skyve.domain.Bean;
+import org.skyve.domain.ChildBean;
 import org.skyve.domain.DynamicBean;
 import org.skyve.domain.DynamicPersistentBean;
+import org.skyve.domain.DynamicPersistentChildBean;
 import org.skyve.domain.PersistentBean;
 import org.skyve.impl.bind.BindUtil;
+import org.skyve.impl.metadata.customer.CustomerImpl;
 import org.skyve.impl.metadata.module.query.MetaDataQueryDefinitionImpl;
 import org.skyve.impl.metadata.module.query.MetaDataQueryProjectedColumnImpl;
 import org.skyve.impl.metadata.repository.view.Actions;
@@ -48,6 +52,7 @@ import org.skyve.metadata.model.document.Relation;
 import org.skyve.metadata.model.document.fluent.FluentAssociation;
 import org.skyve.metadata.model.document.fluent.FluentDocument;
 import org.skyve.metadata.model.document.fluent.FluentDynamic;
+import org.skyve.metadata.model.document.fluent.FluentParentDocument;
 import org.skyve.metadata.model.document.fluent.FluentPersistent;
 import org.skyve.metadata.module.Module;
 import org.skyve.metadata.user.User;
@@ -100,6 +105,52 @@ class DocumentHierarchyStoreH2Test extends AbstractDocumentHierarchyH2Test {
 
 			assertEquals(0, relations(bean));
 			assertFalse(BindUtil.isDynamic(customer, test, bottom, topLink()));
+		});
+	}
+
+	/** An element added to an inherited dynamic collection, whose document is a child of the one that declares it, has the bean as its parent. */
+	@Test
+	void anElementOfAnInheritedCollectionHasTheBeanAsItsParent() {
+		withEachOfTheNames(names -> {
+			children(names);
+			DynamicPersistentBean bean = bean("test", BOTTOM);
+			DynamicPersistentChildBean element = child();
+			DynamicPersistentChildBean other = child();
+
+			assertTrue(BindUtil.addElementToCollection(bean, "topLinks", element));
+			BindUtil.addElementToCollection(bean, "topLinks", 0, other);
+
+			assertSame(bean, element.getParent());
+			assertSame(bean, other.getParent());
+			assertTrue(BindUtil.removeElementFromCollection(bean, "topLinks", element));
+			assertSame(other, BindUtil.removeElementFromCollection(bean, "topLinks", 0));
+			assertNull(element.getParent());
+			assertNull(other.getParent());
+		});
+	}
+
+	/** An element of an inherited dynamic collection that is read has the bean read as its parent. */
+	@Test
+	void anElementOfAnInheritedCollectionReadHasTheBeanAsItsParent() {
+		withEachOfTheNames(names -> {
+			children(names);
+			Document target = admin.getDocument(customer, TARGET);
+			DynamicPersistentChildBean element = target.newInstance(CORE.getUser());
+			persist(target, element);
+			DynamicPersistentBean bean = bean("test", BOTTOM);
+			@SuppressWarnings("unchecked")
+			List<Bean> elements = (List<Bean>) Objects.requireNonNull(bean.getDynamic("topLinks"));
+			elements.add(element);
+			persist(bottom, bean);
+
+			DynamicPersistentBean read = bean("test", BOTTOM);
+			BindUtil.set(read, Bean.DOCUMENT_ID, bean.getBizId());
+			populate(read);
+
+			@SuppressWarnings("unchecked")
+			List<Bean> readElements = (List<Bean>) Objects.requireNonNull(read.getDynamic("topLinks"));
+			assertEquals(1, readElements.size());
+			assertSame(read, ((ChildBean<?>) readElements.get(0)).getParent());
 		});
 	}
 
@@ -252,6 +303,22 @@ class DocumentHierarchyStoreH2Test extends AbstractDocumentHierarchyH2Test {
 			Document own = repository.putDocument(test, related(TARGET, "OWN", ownDynamic).addAssociation(association("deepLink", DEEP)).get());
 			repository.putView(customer, own, view("edit", "OwnAction"));
 		}
+	}
+
+	/** Puts the hierarchy into the repository, with relations at the top to a dynamic document that is a child of the top; another of its name is dynamic and not a child. */
+	private void children(Names names) {
+		related(names, true, true);
+		repository.putDocument(admin, related(TARGET, "ADM", true).parentDocument(new FluentParentDocument().parentDocumentName(TOP)).get());
+		((CustomerImpl) customer).determineDependencies(); // as a customer's load does, for the documents put
+	}
+
+	/** Makes a new element of the child document. */
+	private static DynamicPersistentChildBean child() {
+		Map<String, Object> values = new TreeMap<>();
+		values.put(Bean.DOCUMENT_ID, UUID.randomUUID().toString());
+		values.put(ChildBean.PARENT_NAME, null);
+		values.put("targetText", null);
+		return new DynamicPersistentChildBean("admin", TARGET, values);
 	}
 
 	private static FluentDocument related(String name, String tablePrefix, boolean dynamic) {

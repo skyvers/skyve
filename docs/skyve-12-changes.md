@@ -1026,6 +1026,11 @@ the accesses of components' lookups. The JSON data source of a lookup that has a
 - **Rows tagged from the list of an imported query** are tagged as of the query's document. A tag on
   such a row from before has the importing module's name, so untagging the row does not remove it. Clear the
   tag and tag the rows again.
+- **A bean with a relation inherited from another module's document** is filled in, read and written as of
+  the document that the relation is to. Where the module of the bean's document did not know that name, these
+  failed; where it had another document of the name, they used that one:
+  - an element added to an inherited collection of a dynamic document, or read into one, gets the bean as its
+    parent, if it is a child of the document that declares the collection. It was left without its parent.
 
 If an application depended on the document of the same name, name the one that it wants: declare the
 relation's document, the query or the menu item in the module that has it.

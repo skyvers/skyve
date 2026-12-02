@@ -1387,7 +1387,7 @@ public final class BindUtil {
 			return;
 		}
 
-		Document parentDocument = getRelatedParentDocument(customer, module, relation);
+		Document parentDocument = getRelatedParentDocument(customer, module, document, relation);
 		if ((parentDocument != null) && canAssignParentDocument(customer, document, parentDocument)) {
 			@SuppressWarnings("unchecked")
 			ChildBean<Bean> uncheckedNewBean = (ChildBean<Bean>) element;
@@ -1395,10 +1395,21 @@ public final class BindUtil {
 		}
 	}
 
+	/**
+	 * Resolves the parent document of the document that a relation is to, which the relation names within the module of the
+	 * document that declares it.
+	 *
+	 * @param customer	The customer to do this for.
+	 * @param module	The module that the document was found in.
+	 * @param document	The document that has the relation, or inherits it.
+	 * @param relation	The relation.
+	 * @return	The parent document, or {@code null} if the related document is not a child document.
+	 */
 	private static @Nullable Document getRelatedParentDocument(@Nonnull Customer customer,
 													   @Nonnull Module module,
+													   @Nonnull Document document,
 													   @Nonnull Relation relation) {
-		Document relatedDocument = module.getDocument(customer, relation.getDocumentName());
+		Document relatedDocument = getRelatedDocument(customer, module, document, relation);
 		return relatedDocument.getParentDocument(customer);
 	}
 
