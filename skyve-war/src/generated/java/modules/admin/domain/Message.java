@@ -154,6 +154,8 @@ public class Message extends AbstractPersistentBean implements org.skyve.domain.
 
 	/**
 	 * Archived
+	 * <br/>
+	 * Set by the archive job when the message is exported. Indexed for the job's export (not yet exported) and delete (exported before the retention).
 	 **/
 	private Timestamp archiveTimestamp;
 

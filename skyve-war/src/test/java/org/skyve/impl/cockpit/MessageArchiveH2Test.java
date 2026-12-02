@@ -694,6 +694,28 @@ class MessageArchiveH2Test extends AbstractH2TestTruncate {
 	}
 
 	/**
+	 * The export job reads the messages not yet exported, and deletes those exported before the retention, both by
+	 * {@code archiveTimestamp}, so the column has its own index, and H2 plans the delete's range on it. (The export's
+	 * {@code is null} can use it too, but on a near-empty table H2 may as well choose the index of its other condition,
+	 * on {@code createdTime}.)
+	 */
+	@Test
+	void theArchiveTimestampHasAnIndexThatTheDeleteUses() {
+		Persistence p = CORE.getPersistence();
+		List<String> indexes = p.newSQL("select INDEX_NAME from INFORMATION_SCHEMA.INDEX_COLUMNS " +
+											"where upper(TABLE_NAME) = 'ADM_MESSAGE' and upper(COLUMN_NAME) = 'ARCHIVETIMESTAMP'")
+								.scalarResults(String.class);
+		String deletePlan = p.newSQL("explain select bizId from ADM_Message where bizCustomer = :customer " +
+										"and archiveTimestamp <= :cutoff")
+								.putParameter("customer", CUSTOMER, false)
+								.putParameter("cutoff", minutesAgo(20))
+								.scalarResult(String.class);
+
+		assertAll(() -> assertEquals(List.of("IDX_ADM_MESSAGE_ARCHIVETIMESTAMP"), indexes),
+					() -> assertTrue(Objects.requireNonNull(deletePlan).contains("IDX_ADM_MESSAGE_ARCHIVETIMESTAMP"), deletePlan));
+	}
+
+	/**
 	 * Reads a thread's archived message by id, by a filter on its thread, and through an archived list of messages,
 	 * as the persistence's user.
 	 *

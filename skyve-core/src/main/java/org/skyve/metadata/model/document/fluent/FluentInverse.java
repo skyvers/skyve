@@ -37,11 +37,16 @@ public abstract class FluentInverse<T extends FluentInverse<T>> extends FluentAt
 	}
 
 	/**
-	 * Updates metadata on this fluent builder.
+	 * Sets the name of the reference in the related document that this inverse is the other side of.
+	 *
+	 * <p>Side effects: sets the inverse's reference name; its document name is left as it is.
+	 *
+	 * @param referenceName the name of the association or collection in the related document
+	 * @return this builder
 	 */
 	@SuppressWarnings("unchecked")
 	public @Nonnull T referenceName(@Nonnull String referenceName) {
-		get().setDocumentName(referenceName);
+		get().setReferenceName(referenceName);
 		return (T) this;
 	}
 

@@ -101,19 +101,22 @@ public abstract class ReportDesignGenerator {
     /**
      * Adds baseline framework fields common to report designs.
      *
+     * <p>A bean-mode report gets {@code THIS}, typed as the domain class of the design's document in that
+     * document's own module (not the design's, which may only refer to it), and {@code USER}.
+     *
      * @param design The design receiving fields.
      */
     @SuppressWarnings("static-method") // overridable
 	protected void addFields(@Nonnull DesignSpecification design) {
         final Customer customer = CORE.getCustomer();
-        final Module module = design.getModule();
         final Document document = design.getDocument();
         if (DesignSpecification.ReportType.report.equals(design.getReportType())) {
             if (DesignSpecification.Mode.bean.equals(design.getMode())) {
                 ReportField fThis = new ReportField();
                 fThis.setParent(design);
                 fThis.setName("THIS");
-                fThis.setTypeClass("modules." + module.getName() + ".domain." + document.getName());
+                // NB The domain class is in the document's module, which is not the design's if the document is referenced
+                fThis.setTypeClass("modules." + document.getOwningModuleName() + ".domain." + document.getName());
                 fThis.setImplicit(Boolean.TRUE);
                 design.getFields().add(fThis);
 

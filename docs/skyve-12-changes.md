@@ -139,7 +139,9 @@ Work through this list. Each item links to the detail.
     `ADM_MessageThreadMember`, `ADM_Message`, `ADM_MessageDeletion` and `ADM_MessageAuditLog`; two
     nullable columns on `ADM_Notification` (`linkMessageId`, `digestedTime`) and one on
     `ADM_SecurityUser` (`cockpit_digest`). With `ddlSync` on they are made at startup; otherwise
-    create them before you start. See [Messages](#messages).
+    create them before you start, with their indexes. A database that already has `ADM_Message`, from
+    a pre-release of Skyve 12, needs its new index on `archiveTimestamp` (see
+    [Archiving messages](#archiving-messages)). See [Messages](#messages).
 17. **A customer override of `admin.User` must add the `cockpit` association.** See
     [Overriding admin.User](#overriding-adminuser).
 18. **With `smtp.logBodyExcerpt` on, the start of each message digest is kept in the mail log**,
@@ -326,6 +328,10 @@ unsaved changes on it are lost. Other clients see a failed request.
   and `canOpen(User, InboxLink)`. `Cockpit` has five more abstract methods, so an implementation of
   your own must add them. What the panel reads is Skyve's own (`InternalCockpit`), not for
   applications. See [The inbox](#the-inbox).
+- Fixed: `FluentInverseOne.referenceName(String)` and `FluentInverseMany.referenceName(String)` set the
+  inverse's reference name. They set its document name instead, so an inverse built with them named
+  the reference as its document and had no reference, and so did one copied with `from(...)`. Code of
+  yours that worked round it with `get().setReferenceName(...)` still works.
 
 ### Sanitised values
 
@@ -711,6 +717,23 @@ export, so from then on the archive holds the only copy of it: without a backup 
 lost disk loses every message older than that. Back the directory up with the rest of the content
 directory.
 
+The job finds the messages to export (`archiveTimestamp` is null) and the ones to delete (`archiveTimestamp`
+before the retention) through an index on `ADM_Message.archiveTimestamp`, so neither reads the whole table.
+It is named `IDX_ADM_Message_archiveTimestamp` (`IDX_archiveTimestamp` on MySQL). A DDL update (`ddlSync`)
+makes it in a database whose `ADM_Message` was made before it; without one, make it by hand under the name
+Skyve uses, so that a later DDL update does not add a second one. On H2, PostgreSQL and SQL Server, which keep
+index names per schema:
+
+```sql
+create index IDX_ADM_Message_archiveTimestamp on ADM_Message (archiveTimestamp);
+```
+
+On MySQL, which keeps them per table:
+
+```sql
+create index IDX_archiveTimestamp on ADM_Message (archiveTimestamp);
+```
+
 A page that the database fills with messages younger than `retainDeletedDocumentsDays` less one day
 is not looked for in the archive. So after you restore the database from an earlier backup, or raise
 `retainDeletedDocumentsDays`, a message inside that time that the archive holds and the database no
@@ -1068,6 +1091,13 @@ the accesses of components' lookups. The JSON data source of a lookup that has a
 
 If an application depended on the document of the same name, name the one that it wants: declare the
 relation's document, the query or the menu item in the module that has it.
+
+### Printing a document of another module
+
+The Print action of a view of a document that its module refers to (`<document ref="..." moduleRef="...">`)
+now prints. Its generated report typed the record as a class of the view's module
+(`modules.<viewModule>.domain.<Document>`), which does not exist, so the report failed to compile. It is now
+the document's own class, in the module that declares it. Nothing is needed to take this.
 
 ### The public user is cached
 

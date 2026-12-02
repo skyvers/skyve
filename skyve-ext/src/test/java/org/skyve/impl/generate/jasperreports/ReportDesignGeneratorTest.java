@@ -136,17 +136,17 @@ class ReportDesignGeneratorTest {
 	@Test
 	void addFieldsForBeanModeReportAddsImplicitThisUserAndBizKeyFields() throws Exception {
 		Customer customer = mock(Customer.class);
-		Module module = mock(Module.class);
+		Module module = mock(Module.class); // the design's, which refers to the document
 		Document document = mock(Document.class);
 		Persistent persistent = new Persistent();
 		persistent.setName("ORDER");
-		when(module.getName()).thenReturn("sales");
+		when(document.getOwningModuleName()).thenReturn("sales");
 		when(document.getName()).thenReturn("Order");
 		when(document.getPersistent()).thenReturn(persistent);
 		when(document.getExtends()).thenReturn(null);
 
 		DesignSpecification design = new FixedMetadataDesignSpecification(module, document);
-		design.setModuleName("sales");
+		design.setModuleName("marketing");
 		design.setDocumentName("Order");
 		design.setReportType(DesignSpecification.ReportType.report);
 

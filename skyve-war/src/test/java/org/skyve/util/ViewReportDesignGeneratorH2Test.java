@@ -3,14 +3,19 @@ package org.skyve.util;
 import static org.hamcrest.CoreMatchers.containsString;
 import static org.hamcrest.CoreMatchers.notNullValue;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
 import org.skyve.impl.generate.jasperreports.DesignSpecification;
 import org.skyve.impl.generate.jasperreports.JasperReportRenderer;
+import org.skyve.impl.generate.jasperreports.ReportField;
 import org.skyve.impl.generate.jasperreports.ViewReportDesignGenerator;
+import org.skyve.impl.metadata.user.UserImpl;
+import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.metadata.model.document.ModuleDocument;
+import org.skyve.metadata.user.User;
 
 import modules.admin.domain.AdminDocument;
 import modules.test.domain.TestDocument;
@@ -198,5 +203,32 @@ class ViewReportDesignGeneratorH2Test extends AbstractH2Test {
 		assertTrue(result.getBands().stream().anyMatch(b -> b.getBandType() != null
 				&& "pageFooter".equals(b.getBandType().toString())),
 				"expected a pageFooter band when includePageNumbers is true");
+	}
+
+	/**
+	 * The demo customer's whosin module refers to admin's Contact, so a print of Contact from whosin is a design
+	 * of one module for a document of another, and its THIS field must be the document's domain class.
+	 */
+	@Test
+	void aPrintOfADocumentThatTheDesignsModuleRefersToCompilesWithThisOfTheDocumentsModule() throws Exception {
+		AbstractPersistence persistence = AbstractPersistence.get();
+		User harnessUser = persistence.getUser();
+		UserImpl demo = new UserImpl();
+		demo.setCustomerName("demo");
+		demo.setName("demo");
+		demo.setId("demo");
+		persistence.setUser(demo);
+		try {
+			DesignSpecification spec = viewSpec(AdminDocument.CONTACT);
+			spec.setModuleName("whosin");
+			new ViewReportDesignGenerator().populateDesign(spec);
+
+			assertThat(new JasperReportRenderer(spec).getReport(), notNullValue());
+			ReportField fThis = spec.getFields().stream().filter(f -> "THIS".equals(f.getName())).findFirst().orElseThrow();
+			assertEquals("modules.admin.domain.Contact", fThis.getTypeClass());
+		}
+		finally {
+			persistence.setUser(harnessUser);
+		}
 	}
 }

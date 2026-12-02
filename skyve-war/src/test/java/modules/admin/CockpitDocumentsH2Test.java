@@ -159,7 +159,7 @@ class CockpitDocumentsH2Test extends AbstractH2Test {
 		expected.put("aboutBizKey", "optional 1024 null personal");
 		expected.put("createdTime", "required timestamp database none");
 		expected.put("editedTime", "optional timestamp null none");
-		expected.put("archiveTimestamp", "optional timestamp null none");
+		expected.put("archiveTimestamp", "optional timestamp database none");
 		expected.put("archiveFilename", "optional 500 null none");
 		assertEquals(expected, shape(message));
 	}

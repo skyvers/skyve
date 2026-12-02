@@ -132,7 +132,8 @@ class FluentDocumentAdditionalBuildersTest {
 
 		FluentInverseMany fluentInverse = new FluentInverseMany().from(inverse);
 		assertThat(fluentInverse.get().getCascade(), is(Boolean.TRUE));
-		assertThat(fluentInverse.get().getDocumentName(), is("customer"));
+		assertThat(fluentInverse.get().getDocumentName(), is("Invoice"));
+		assertThat(fluentInverse.get().getReferenceName(), is("customer"));
 	}
 
 	@Test
@@ -157,7 +158,8 @@ class FluentDocumentAdditionalBuildersTest {
 		inverse.setCascade(Boolean.TRUE);
 		FluentInverseOne fluentInverse = new FluentInverseOne().from(inverse);
 		assertThat(fluentInverse.get().getCascade(), is(Boolean.TRUE));
-		assertThat(fluentInverse.get().getDocumentName(), is("customer"));
+		assertThat(fluentInverse.get().getDocumentName(), is("Order"));
+		assertThat(fluentInverse.get().getReferenceName(), is("customer"));
 	}
 
 	@Test
