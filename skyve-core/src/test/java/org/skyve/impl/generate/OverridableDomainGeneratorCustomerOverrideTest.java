@@ -1810,6 +1810,30 @@ class OverridableDomainGeneratorCustomerOverrideTest {
 		assertRefused(hierarchy(ExtensionStrategy.mapped, true, true, true), "Customer acme overrides document sales.Base");
 	}
 
+	private static final String KEEP_PERSISTENCE = "The documents that extend it are mapped by the vanilla document's persistence";
+
+	@Test
+	void overridingAMappedBaseToMakeItPersistentIsRefused() {
+		assertRefused(hierarchy(ExtensionStrategy.mapped, false, false, false).acme(document("Base", "SALES_Base", null, null, "code")),
+						"Customer acme's override of document sales.Base makes it persistent, but other documents extend Base",
+						KEEP_PERSISTENCE,
+						"Keep it mapped in the override");
+	}
+
+	@Test
+	void overridingAMappedBaseToMakeItTransientIsRefused() {
+		assertRefused(hierarchy(ExtensionStrategy.mapped, false, false, false).acme(document("Base", null, null, null, "code")),
+						"Customer acme's override of document sales.Base makes it transient, but other documents extend Base",
+						"Keep it mapped in the override");
+	}
+
+	@Test
+	void overridingAJoinedBaseToMakeItMappedIsRefused() {
+		assertRefused(hierarchy(ExtensionStrategy.joined, false, false, false).acme(document("Base", null, ExtensionStrategy.mapped, null, "code")),
+						"Customer acme's override of document sales.Base makes it mapped, but other documents extend Base",
+						"Keep it persistent in the override");
+	}
+
 	@Test
 	void narrowingAJoinedBaseIsRefused() {
 		assertRefused(new Fixture()

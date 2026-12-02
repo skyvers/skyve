@@ -337,7 +337,49 @@ public final class OverridableDomainGenerator extends DomainGenerator {
 		for (CustomerOverride customerOverride : customerOverrides) {
 			checkOverrideProperties(customerOverride);
 			checkOverrideInverses(customerOverride);
+			checkOverridePersistence(customerOverride);
 		}
+	}
+
+	/**
+	 * Refuses an override that makes a document that other documents extend mapped, persistent or
+	 * transient when the vanilla document is not. The mappings of the documents that extend it follow the
+	 * vanilla document's persistence, in tables that every customer's mapping shares: a mapped document's
+	 * attributes are columns of their tables, and a persistent one's are in its own table, which theirs
+	 * join or share. So the customer's mapping cannot follow the change, and the base's attributes would
+	 * not be saved, or the mapping would not load.
+	 *
+	 * @param customerOverride	The customer's override.
+	 * @throws MetaDataException	if the override changes the persistence of a document that others extend.
+	 */
+	private void checkOverridePersistence(@Nonnull CustomerOverride customerOverride) {
+		Document vanillaDocument = customerOverride.vanillaDocument();
+		String documentName = vanillaDocument.getName();
+		if (modocDerivations.get(vanillaDocument.getOwningModuleName() + '.' + documentName) == null) {
+			return;
+		}
+		String vanillaPersistence = persistenceKind(vanillaDocument);
+		String overridePersistence = persistenceKind(customerOverride.document());
+		if (! vanillaPersistence.equals(overridePersistence)) {
+			throw new MetaDataException(customerOverride.description() + " makes it " + overridePersistence +
+											", but other documents extend " + documentName +
+											". The documents that extend it are mapped by the vanilla document's persistence, in tables every customer shares." +
+											" Keep it " + vanillaPersistence + " in the override.");
+		}
+	}
+
+	/**
+	 * Names how a document is persisted, for {@link #checkOverridePersistence(CustomerOverride)}.
+	 *
+	 * @param document	The document.
+	 * @return	"mapped", "persistent" for a document with a table of its own, or "transient".
+	 */
+	private static @Nonnull String persistenceKind(@Nonnull Document document) {
+		Persistent persistent = document.getPersistent();
+		if ((persistent != null) && ExtensionStrategy.mapped.equals(persistent.getStrategy())) {
+			return "mapped";
+		}
+		return document.isPersistable() ? "persistent" : "transient";
 	}
 
 	/**

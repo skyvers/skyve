@@ -197,6 +197,14 @@ Work through this list. Each item links to the detail.
     one document in every module that uses it, only the accesses of components' lookups can change, and the
     JSON data source of a lookup that has a query. See
     [Documents of one name in two modules](#documents-of-one-name-in-two-modules).
+30. **Domain generation now refuses a customer's override that makes a document that other documents extend
+    mapped, persistent or transient when the vanilla document is not**, such as an override of a mapped base
+    with `<persistent name="..."/>`. The documents that extend it are mapped by the vanilla document's
+    persistence, in tables that every customer shares, so the customer's mapping could not follow: the
+    base's attributes were not saved for that customer, or its `orm.hbm.xml` did not load. Generation now
+    stops, naming the customer and the document. Keep the vanilla document's persistence in the override
+    (keep a mapped base mapped), or change the vanilla document, and generate again. See
+    [Overrides in an inheritance hierarchy](typed-metadata-references.md#overrides-in-an-inheritance-hierarchy).
 
 `skyve:assemble` does items 5 and 6 and most of 11, but it does not merge: it deletes and
 replaces the Skyve files in your project, among them everything under `WEB-INF/pages` (your own
