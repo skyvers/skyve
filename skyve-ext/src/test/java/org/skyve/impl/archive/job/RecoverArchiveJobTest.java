@@ -1,5 +1,6 @@
 package org.skyve.impl.archive.job;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -17,7 +18,9 @@ import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.Collection;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -115,6 +118,24 @@ class RecoverArchiveJobTest {
 		assertTrue(job.getLog().get(0).contains("Renaming corrupted archive file"));
 	}
 
+	/**
+	 * A symbolic link in the archive directory is renamed itself, so the file it points to, which may be outside the
+	 * directory, is left as it is.
+	 */
+	@Test
+	void renameArchiveRenamesALinkAndLeavesTheFileItPointsTo() throws Exception {
+		RecoverArchiveJob job = new RecoverArchiveJob();
+		Path target = Files.writeString(tempDir.resolve("outside.txt"), "outside");
+		Path directory = Files.createDirectory(tempDir.resolve("archive"));
+		Path link = Files.createSymbolicLink(directory.resolve("audit.archive"), target);
+
+		invokeRenameArchive(job, link);
+
+		assertAll(() -> assertEquals("outside", Files.readString(target)),
+					() -> assertFalse(Files.exists(link, LinkOption.NOFOLLOW_LINKS)),
+					() -> assertEquals(target, Files.readSymbolicLink(directory.resolve("audit.archive.0.corrupt"))));
+	}
+
 	@Test
 	void assertFileExistsAcceptsRegularFileAndRejectsMissingPath() throws Exception {
 		RecoverArchiveJob job = new RecoverArchiveJob();
@@ -128,6 +149,30 @@ class RecoverArchiveJobTest {
 
 		assertTrue(thrown.getCause().getMessage().contains("Corrupt archive path"));
 		assertEquals(thrown.getCause().getMessage(), job.getLog().get(0));
+	}
+
+	/**
+	 * A file found in a directory that cannot be listed cannot be shown to have exactly its name there, so it fails.
+	 */
+	@Test
+	void assertFileExistsRejectsAFileWhoseDirectoryCannotBeListed() throws Exception {
+		RecoverArchiveJob job = new RecoverArchiveJob();
+		ArchiveDocConfig config = new ArchiveDocConfig("admin", "Audit", "audit", 30);
+		Path directory = Files.createDirectory(tempDir.resolve("archive"));
+		Path archive = Files.createFile(directory.resolve("audit.archive"));
+		// search but not read, so the file is found but its directory is not listed
+		Files.setPosixFilePermissions(directory, PosixFilePermissions.fromString("-wx------"));
+		try {
+			InvocationTargetException thrown = assertThrows(InvocationTargetException.class,
+					() -> assertFileExistsMethod().invoke(job, config, archive));
+
+			assertAll(() -> assertTrue(Files.isRegularFile(archive)),
+						() -> assertEquals("Unable to list the directory of " + archive, thrown.getCause().getMessage()),
+						() -> assertTrue(thrown.getCause().getCause() instanceof IOException));
+		}
+		finally {
+			Files.setPosixFilePermissions(directory, PosixFilePermissions.fromString("rwx------"));
+		}
 	}
 
 	@Test

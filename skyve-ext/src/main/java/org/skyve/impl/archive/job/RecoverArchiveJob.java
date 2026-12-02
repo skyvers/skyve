@@ -5,10 +5,12 @@ import static org.skyve.archive.support.ArchiveableBean.archiveTimestampProperty
 
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantReadWriteLock.WriteLock;
+import java.util.stream.Stream;
 
 import org.apache.lucene.index.IndexWriter;
 import org.apache.lucene.index.Term;
@@ -18,6 +20,7 @@ import org.skyve.CORE;
 import org.skyve.archive.support.CorruptArchiveError;
 import org.skyve.archive.support.CorruptArchiveError.Resolution;
 import org.skyve.impl.archive.support.ArchiveLuceneIndexerSingleton;
+import org.skyve.impl.archive.support.ArchiveUtils;
 import org.skyve.impl.archive.support.FileLockRepo;
 import org.skyve.impl.util.UtilImpl.ArchiveConfig.ArchiveDocConfig;
 import org.skyve.job.CancellableJob;
@@ -26,6 +29,7 @@ import org.skyve.metadata.model.document.Document;
 import org.skyve.persistence.DocumentQuery;
 import org.skyve.persistence.Persistence;
 import org.skyve.persistence.SQL;
+import org.skyve.util.OWASP;
 import org.skyve.util.Util;
 
 import jakarta.annotation.Nonnull;
@@ -69,7 +73,7 @@ public class RecoverArchiveJob extends CancellableJob {
                 LOGGER.atWarn()
                       .setCause(e)
                       .log(msg);
-                getLog().add(msg + " " + e);
+                getLog().add(OWASP.sanitiseLog(msg + " " + e));
 
                 error.setResolution(Resolution.failed);
                 persistence.save(error);
@@ -94,8 +98,7 @@ public class RecoverArchiveJob extends CancellableJob {
         ArchiveDocConfig config = findConfig(error);
 
         String filename = error.getFilename();
-        Path archivePath = config.getArchiveDirectory()
-                                 .resolve(filename);
+        Path archivePath = resolveArchivePath(config, filename);
 
         assertFileExists(config, archivePath);
 
@@ -105,7 +108,7 @@ public class RecoverArchiveJob extends CancellableJob {
             LOGGER.trace("Waiting for write lock on {}", archivePath);
             if (lock.tryLock(1, TimeUnit.MINUTES)) {
                 try {
-                    getLog().add("Starting recovery on " + filename);
+                    getLog().add("Starting recovery on " + OWASP.sanitiseLog(filename));
                     LOGGER.trace("Got write lock on {}", archivePath);
                     doRecovery(error, archivePath, config);
                     return;
@@ -119,8 +122,13 @@ public class RecoverArchiveJob extends CancellableJob {
         return;
     }
 
+    /**
+     * Add a line to the job's log, without its control characters, and log it on the server.
+     * 
+     * @param msg The line, which may hold a file name.
+     */
     private void log(@Nonnull String msg) {
-        getLog().add(msg);
+        getLog().add(OWASP.sanitiseLog(msg));
         LOGGER.debug(msg);
     }
 
@@ -264,18 +272,70 @@ public class RecoverArchiveJob extends CancellableJob {
     }
 
     /**
-     * Blow up if the .archive file doesn't exist, or isn't file.
+     * Blow up if the .archive file doesn't exist, or isn't file, or its directory does not list it under
+     * exactly its name. A file system that ignores case or Unicode normalisation finds a file by a variant
+     * of its name, which its rows' archive marks and index entries do not have.
      */
     private void assertFileExists(@Nonnull ArchiveDocConfig config, @Nonnull Path archivePath) {
-        if (!Files.isRegularFile(archivePath)) {
+        if (!Files.isRegularFile(archivePath) || !isListedByItsName(archivePath)) {
 
             String msg = String.format("Corrupt archive path '%s' is invalid, unable to continue; doc config: %s",
-                    archivePath, config);
+                    OWASP.sanitiseLog(archivePath.toString()), config);
 
             getLog().add(msg);
             LOGGER.warn(msg);
             throw new RecoveryException(msg);
         }
+    }
+
+    /**
+     * Whether the archive file's directory lists it under exactly its name.
+     * 
+     * @param archivePath The path of a regular file.
+     * @return true if an entry of its directory has exactly its file name.
+     * @throws RecoveryException If the directory cannot be listed.
+     */
+    private static boolean isListedByItsName(@Nonnull Path archivePath) {
+        String name = String.valueOf(archivePath.getFileName());
+        try (Stream<Path> files = Files.list(archivePath.toAbsolutePath()
+                                                        .getParent())) {
+            return files.anyMatch(file -> name.equals(String.valueOf(file.getFileName())));
+        } catch (IOException e) {
+            throw new RecoveryException("Unable to list the directory of " + archivePath, e);
+        }
+    }
+
+    /**
+     * Resolve the error's file name in the document's archive directory. Anyone who may create a
+     * corrupt archive error chooses this name, so it must be a plain <em>.archive</em> file name directly
+     * in that directory: no other file is renamed, and no other file's rows or index entries are changed.
+     * 
+     * @param config The archived document type whose directory to resolve in.
+     * @param filename The error's file name.
+     * @return The archive file's normalised path.
+     * @throws RecoveryException If the name is not a plain archive file name, as the log says.
+     */
+    private @Nonnull Path resolveArchivePath(@Nonnull ArchiveDocConfig config, @Nullable String filename) {
+        Path directory = config.getArchiveDirectory()
+                               .normalize();
+        InvalidPathException invalid = null;
+        if ((filename != null) && filename.endsWith(ArchiveUtils.ARCHIVE_FILE_SUFFIX)) {
+            try {
+                Path result = directory.resolve(filename)
+                                       .normalize();
+                if (directory.equals(result.getParent()) && filename.equals(String.valueOf(result.getFileName()))) {
+                    return result;
+                }
+            } catch (InvalidPathException e) {
+                invalid = e;
+            }
+        }
+
+        String msg = String.format("Corrupt archive file name '%s' is not an archive file name in %s, unable to continue",
+                OWASP.sanitiseLog(filename), directory);
+        getLog().add(msg);
+        LOGGER.warn(msg);
+        throw new RecoveryException(msg, invalid);
     }
 
     private @Nonnull ArchiveDocConfig findConfig(@Nonnull CorruptArchiveError error) {

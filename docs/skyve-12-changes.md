@@ -215,6 +215,9 @@ Work through this list. Each item links to the detail.
     Keep the vanilla document's persistence, strategy and table in the override (keep a mapped base mapped),
     or change the vanilla document, and generate again. See
     [Overrides in an inheritance hierarchy](typed-metadata-references.md#overrides-in-an-inheritance-hierarchy).
+31. **Security: a Corrupt Archive Error whose file name is not a plain `.archive` name in its document's archive
+    directory now fails** instead of being acted on. See
+    [Recovering a corrupt archive](#recovering-a-corrupt-archive).
 
 `skyve:assemble` does items 5 and 6 and most of 11, but it does not merge: it deletes and
 replaces the Skyve files in your project, among them everything under `WEB-INF/pages` (your own
@@ -748,6 +751,23 @@ Skyve does not start with an archive configured on a multi-tenant installation (
 `skyve.json` exports and reads as it did, and its archive indexes need no rebuild.
 
 A `DocumentConverter` of yours needs no change: the index job adds the customer to each row itself.
+
+#### Recovering a corrupt archive
+
+This fixes a security fault in every earlier version. A DevOps user may create a Corrupt Archive Error
+(`admin.CorruptArchiveError`), and the archive job's recovery then renamed the file that the error named, cleared
+the archive marks of the rows archived under that name and deleted its index entries. The name was not checked, so
+one such as `../../x` or an absolute path had any file that the server could write renamed.
+
+Recovery now acts only on a plain file name ending in `.archive` that the archive directory of the error's document
+lists exactly, which must be a document in `archive.documents`, as before. For any other name, one with a directory,
+of another kind of file, or differing in case or Unicode form from the file's (which Windows and macOS would find),
+the error is marked failed, and no file, row or index entry is touched. The job's log says why. The recovery job's
+log now shows any control characters in what it logs, such as an error's file name, module and document, as `_`. The
+errors that the archive job records itself always have such a name, so there is nothing to do unless you create
+errors by hand: name the file exactly as the archive directory lists it.
+
+A symbolic link in the archive directory is renamed itself, and the file that it points to is left as it is.
 
 ### The inbox
 
