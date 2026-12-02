@@ -3153,23 +3153,16 @@ public final class BindUtil {
 			if (openBraceIndex > -1) {
 				fieldName = fieldName.substring(0, openBraceIndex);
 			}
-			Pair<Document, Attribute> navigation = resolveInstantiationNavigation(customer,
-																			 module,
-																			 navigatingDocument,
-																			 fieldName,
-																			 binding,
-																			 tokenizer);
-			navigatingDocument = navigation.getLeft();
-			Attribute attribute = navigation.getRight();
+			navigatingDocument = resolveInstantiationNavigation(customer,
+																module,
+																navigatingDocument,
+																fieldName,
+																binding,
+																tokenizer);
 
 			try {
-				value = resolveExistingOrIndexedValue(user,
-														 module,
-														 customer,
-														 owner,
-														 bindingPart,
-														 openBraceIndex,
-														 attribute);
+				// NB an index past the end of a collection throws: BindUtil.get() wraps the IndexOutOfBoundsException
+				value = BindUtil.get(owner, bindingPart);
 				if (value == null) {
 					value = createAndAssociateNavigatingValue(user, navigatingDocument, owner, bindingPart);
 				}
@@ -3183,18 +3176,18 @@ public final class BindUtil {
 		return value;
 	}
 
-	private static @Nonnull Pair<Document, Attribute> resolveInstantiationNavigation(@Nonnull Customer customer,
-																			  @Nonnull Module module,
-																			  @Nonnull Document navigatingDocument,
-																			  @Nonnull String fieldName,
-																			  @Nonnull String binding,
-																			  @Nonnull StringTokenizer tokenizer) {
+	private static @Nonnull Document resolveInstantiationNavigation(@Nonnull Customer customer,
+																	@Nonnull Module module,
+																	@Nonnull Document navigatingDocument,
+																	@Nonnull String fieldName,
+																	@Nonnull String binding,
+																	@Nonnull StringTokenizer tokenizer) {
 		if (ChildBean.PARENT_NAME.equals(fieldName)) {
 			Document parentDocument = navigatingDocument.getParentDocument(customer);
 			if (parentDocument == null) {
 				throw new MetaDataException(binding + " should point to a parent document but parent document does not exist");
 			}
-			return new ImmutablePair<>(parentDocument, null);
+			return parentDocument;
 		}
 
 		TargetMetaData target = BindUtil.getMetaDataForBinding(customer, module, navigatingDocument, fieldName);
@@ -3208,46 +3201,7 @@ public final class BindUtil {
 			throw new MetaDataException(binding + " does not exist (token " + badToken + " doesn't check out)");
 		}
 
-		Document targetDocument = getRelatedDocument(customer, module, navigatingDocument, relation);
-		return new ImmutablePair<>(targetDocument, attribute);
-	}
-
-	@SuppressWarnings("unchecked")
-	private static @Nullable Object resolveExistingOrIndexedValue(@Nonnull User user,
-															   @Nonnull Module module,
-															   @Nonnull Customer customer,
-															   @Nonnull Object owner,
-															   @Nonnull String bindingPart,
-															   int openBraceIndex,
-															   @Nullable Attribute attribute) {
-		try {
-			return BindUtil.get(owner, bindingPart);
-		}
-		catch (@SuppressWarnings("unused") IndexOutOfBoundsException e) {
-			if ((attribute == null) || (openBraceIndex < 0)) {
-				return null;
-			}
-
-			Document collectionDocument = module.getDocument(customer, ((Relation) attribute).getDocumentName());
-			String collectionBinding = bindingPart.substring(0, openBraceIndex);
-			int collectionIndex = Integer.parseInt(bindingPart.substring(openBraceIndex + 1, bindingPart.length() - 1));
-			List<Bean> collection = (List<Bean>) BindUtil.get(owner, collectionBinding);
-			if (collection == null) {
-				return null;
-			}
-
-			while (collection.size() <= collectionIndex) {
-				try {
-					Bean fillerElement = collectionDocument.newInstance(user);
-					BindUtil.addElementToCollection((Bean) owner, collectionBinding, fillerElement);
-				}
-				catch (Exception exception) {
-					throw new MetaDataException(exception);
-				}
-			}
-
-			return collection.get(collectionIndex);
-		}
+		return getRelatedDocument(customer, module, navigatingDocument, relation);
 	}
 
 	private static @Nonnull Object createAndAssociateNavigatingValue(@Nonnull User user,
