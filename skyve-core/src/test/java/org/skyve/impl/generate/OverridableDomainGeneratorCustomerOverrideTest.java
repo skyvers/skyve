@@ -1815,9 +1815,9 @@ class OverridableDomainGeneratorCustomerOverrideTest {
 	@Test
 	void overridingAMappedBaseToMakeItPersistentIsRefused() {
 		assertRefused(hierarchy(ExtensionStrategy.mapped, false, false, false).acme(document("Base", "SALES_Base", null, null, "code")),
-						"Customer acme's override of document sales.Base makes it persistent, but other documents extend Base",
+						"Customer acme's override of document sales.Base makes it persistent, but other documents extend Base (sales.Sub)",
 						KEEP_PERSISTENCE,
-						"Keep it mapped in the override");
+						"Keep it mapped in the override, or change the vanilla document.");
 	}
 
 	@Test
@@ -1832,6 +1832,23 @@ class OverridableDomainGeneratorCustomerOverrideTest {
 		assertRefused(hierarchy(ExtensionStrategy.joined, false, false, false).acme(document("Base", null, ExtensionStrategy.mapped, null, "code")),
 						"Customer acme's override of document sales.Base makes it mapped, but other documents extend Base",
 						"Keep it persistent in the override");
+	}
+
+	@Test
+	void overridingADocumentNobodyExtendsToMakeItTransientIsNotRefused() throws Exception {
+		Map<String, String> files = assertConsistentMappings(new Fixture()
+				.vanilla(document("Order", "SALES_Order", null, null, "code"))
+				.acme(document("Order", null, null, null, "code")));
+		assertTrue(files.containsKey("modules/sales/domain/sales_orm.hbm.xml"), files.keySet().toString());
+	}
+
+	@Test
+	void overridingADocumentOnlyTransientDocumentsExtendToMakeItTransientIsNotRefused() throws Exception {
+		Map<String, String> files = assertConsistentMappings(new Fixture()
+				.vanilla(document("Base", "SALES_Base", ExtensionStrategy.joined, null, "code"))
+				.vanilla(document("Wizard", null, null, "Base", "step"))
+				.acme(document("Base", null, null, null, "code")));
+		assertTrue(files.containsKey("modules/sales/domain/sales_orm.hbm.xml"), files.keySet().toString());
 	}
 
 	@Test
