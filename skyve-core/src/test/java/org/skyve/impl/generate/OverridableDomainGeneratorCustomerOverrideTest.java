@@ -1835,6 +1835,38 @@ class OverridableDomainGeneratorCustomerOverrideTest {
 	}
 
 	@Test
+	void overridingAJoinedBaseToMakeItSingleIsRefused() {
+		assertRefused(hierarchy(ExtensionStrategy.joined, false, false, false).acme(document("Base", "SALES_Base", ExtensionStrategy.single, null, "code")),
+						"Customer acme's override of document sales.Base changes its strategy from joined to single, but other documents extend Base (sales.Sub)",
+						KEEP_PERSISTENCE,
+						"Keep its strategy joined in the override, or change the vanilla document.");
+	}
+
+	@Test
+	void overridingASingleBaseToMakeItJoinedIsRefused() {
+		assertRefused(hierarchy(ExtensionStrategy.single, false, false, false).acme(document("Base", "SALES_Base", ExtensionStrategy.joined, null, "code")),
+						"Customer acme's override of document sales.Base changes its strategy from single to joined, but other documents extend Base (sales.Sub)",
+						"Keep its strategy single in the override, or change the vanilla document.");
+	}
+
+	@Test
+	void overridingAJoinedBaseToRenameItsTableIsRefused() {
+		assertRefused(hierarchy(ExtensionStrategy.joined, false, false, false).acme(document("Base", "SALES_Renamed", ExtensionStrategy.joined, null, "code")),
+						"Customer acme's override of document sales.Base changes its table from SALES_Base to SALES_Renamed, but other documents extend Base (sales.Sub)",
+						"Keep SALES_Base in the override, or change the vanilla document.");
+	}
+
+	@Test
+	void overridingATransientSubclassToMakeItPersistentIsRefused() {
+		assertRefused(new Fixture()
+						.vanilla(document("Base", "SALES_Base", ExtensionStrategy.joined, null, "code"))
+						.vanilla(document("Wizard", null, null, "Base", "step"))
+						.acme(document("Wizard", "SALES_Wizard", ExtensionStrategy.joined, "Base", "step")),
+						"Customer acme's override of document sales.Wizard makes it persistent, but the vanilla document, which extends Base, is transient",
+						"Keep it transient in the override, or change the vanilla document.");
+	}
+
+	@Test
 	void overridingADocumentNobodyExtendsToMakeItTransientIsNotRefused() throws Exception {
 		Map<String, String> files = assertConsistentMappings(new Fixture()
 				.vanilla(document("Order", "SALES_Order", null, null, "code"))
