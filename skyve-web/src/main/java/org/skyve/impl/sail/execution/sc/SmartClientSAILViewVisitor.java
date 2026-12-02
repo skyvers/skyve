@@ -380,7 +380,8 @@ public class SmartClientSAILViewVisitor {
 	}
 
 	/**
-	 * Resolves the document of a data grid's rows.
+	 * Resolves the document of a data grid's rows: the one that its relation names in the module of the document that
+	 * declares it.
 	 *
 	 * @param grid the data grid
 	 * @return the row document, or {@code null} if the binding is not a relation
@@ -392,7 +393,7 @@ public class SmartClientSAILViewVisitor {
 		}
 		TargetMetaData target = BindUtil.getMetaDataForBinding(customer, module, document, binding);
 		if (target.getAttribute() instanceof Relation relation) {
-			return module.getDocument(customer, relation.getDocumentName());
+			return BindUtil.getRelatedDocument(customer, module, target.getDocument(), relation);
 		}
 		return null;
 	}

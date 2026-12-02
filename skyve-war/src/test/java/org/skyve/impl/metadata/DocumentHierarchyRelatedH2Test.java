@@ -38,6 +38,10 @@ import org.skyve.impl.metadata.repository.router.RouteCriteria;
 import org.skyve.impl.metadata.repository.view.Actions;
 import org.skyve.impl.metadata.repository.view.ViewMetaData;
 import org.skyve.impl.metadata.repository.view.actions.CustomAction;
+import org.skyve.impl.metadata.user.DocumentPrivilege;
+import org.skyve.impl.metadata.user.RoleImpl;
+import org.skyve.impl.metadata.user.UserImpl;
+import org.skyve.impl.metadata.view.ViewVisitor;
 import org.skyve.impl.metadata.view.container.form.Form;
 import org.skyve.impl.metadata.view.container.form.FormColumn;
 import org.skyve.impl.metadata.view.container.form.FormItem;
@@ -47,7 +51,12 @@ import org.skyve.impl.metadata.view.widget.Blurb;
 import org.skyve.impl.metadata.view.widget.Link;
 import org.skyve.impl.metadata.view.widget.bound.input.LookupDescription;
 import org.skyve.impl.metadata.view.widget.bound.tabular.DataGrid;
+import org.skyve.impl.metadata.view.widget.bound.tabular.DataGridBoundColumn;
 import org.skyve.impl.metadata.view.widget.bound.tabular.DataGridContainerColumn;
+import org.skyve.impl.sail.execution.sc.Locator.InputType;
+import org.skyve.impl.sail.execution.sc.Locator;
+import org.skyve.impl.sail.execution.sc.SmartClientAutomationContext;
+import org.skyve.impl.sail.execution.sc.SmartClientSAILViewVisitor;
 import org.skyve.impl.web.service.smartclient.ViewBindings;
 import org.skyve.impl.web.service.smartclient.ViewJSONManipulator;
 import org.skyve.metadata.MetaData;
@@ -58,11 +67,15 @@ import org.skyve.metadata.model.document.Association.AssociationType;
 import org.skyve.metadata.model.document.Collection.CollectionType;
 import org.skyve.metadata.model.document.Document;
 import org.skyve.metadata.model.document.fluent.FluentAssociation;
+import org.skyve.metadata.model.document.fluent.FluentBoolean;
 import org.skyve.metadata.model.document.fluent.FluentCollection;
+import org.skyve.metadata.model.document.fluent.FluentDate;
 import org.skyve.metadata.model.document.fluent.FluentDocument;
 import org.skyve.metadata.model.document.fluent.FluentDynamic;
 import org.skyve.metadata.module.Module;
 import org.skyve.metadata.module.query.MetaDataQueryColumn;
+import org.skyve.metadata.sail.language.step.interaction.grids.DataGridNew;
+import org.skyve.metadata.user.DocumentPermission;
 import org.skyve.metadata.user.User;
 import org.skyve.metadata.view.View;
 import org.skyve.metadata.view.model.comparison.ComparisonComposite;
@@ -85,6 +98,7 @@ class DocumentHierarchyRelatedH2Test extends AbstractDocumentHierarchyH2Test {
 	private static final String DEEP = "HierarchyDeep";
 	private static final String OTHER = "Other";
 	private static final String OWNER = "HierarchyOwner";
+	private static final String TARGET_DATE = "targetDate";
 	private static final String TARGET_TEXT = "Target Text";
 	private static final String UXUI = "desktop";
 
@@ -426,6 +440,83 @@ class DocumentHierarchyRelatedH2Test extends AbstractDocumentHierarchyH2Test {
 			layouts.setUserAgentType(UserAgentType.desktop);
 			setRenderers(components, layouts);
 		}
+	}
+
+	/**
+	 * A SAIL script generated for a view has a new row in the grid of an inherited collection when the user can create the
+	 * document related, which the other document of its name does not decide.
+	 */
+	@Test
+	void aSAILNewRowIsGeneratedByThePrivilegesOnTheDocumentRelated() {
+		withEachOfTheNames(names -> {
+			dynamicHierarchy(names, new FluentDynamic());
+			ViewMetaData view = view("edit");
+			DataGrid grid = new DataGrid();
+			grid.setBinding("topLinks");
+			view.getContained().add(grid);
+			repository.putView(customer, bottom, view);
+			DocumentPrivilege privilege = new DocumentPrivilege();
+			privilege.setName(TARGET);
+			privilege.setPermission(DocumentPermission.CRUDC);
+			RoleImpl role = new RoleImpl();
+			role.setName("Hierarchy");
+			role.setOwningModule(admin);
+			role.getPrivileges().add(privilege);
+			UserImpl user = new UserImpl();
+			user.setCustomerName(CUSTOMER);
+			user.setName("fred");
+			user.setId("fred");
+			user.addRole(role);
+			Class<?> type = Class.forName("org.skyve.impl.generate.sail.GenerateViewVisitor");
+			Constructor<?> constructor = type.getDeclaredConstructor(User.class, Customer.class, Module.class, Document.class, String.class);
+			constructor.setAccessible(true);
+			ViewVisitor visitor = (ViewVisitor) constructor.newInstance(user, customer, test, bottom, UXUI);
+
+			visitor.visit();
+
+			Method steps = type.getDeclaredMethod("getPopulateSteps");
+			steps.setAccessible(true);
+			List<String> news = new ArrayList<>();
+			for (Object step : (List<?>) steps.invoke(visitor)) {
+				if (step instanceof DataGridNew nu) {
+					news.add(nu.getBinding());
+				}
+			}
+			assertEquals(List.of("topLinks"), news);
+		});
+	}
+
+	/**
+	 * The SAIL locator of a cell of an inline grid of an inherited collection is of the attribute of the document related: a
+	 * date's text field, and not another document's attribute of the name.
+	 */
+	@Test
+	void aSAILCellIsOfTheAttributeOfTheDocumentRelated() {
+		withEachOfTheNames(names -> {
+			dynamicHierarchy(names, new FluentDynamic());
+			repository.putDocument(admin, text(document(TARGET, "ADM").dynamic(new FluentDynamic()), "targetText")
+					.addAttribute(new FluentDate().name(TARGET_DATE).displayName(TARGET_DATE)).get());
+			if (names == Names.ITS_OWN) {
+				repository.putDocument(test, document(TARGET, "OWN").dynamic(new FluentDynamic())
+												.addAttribute(new FluentBoolean().name(TARGET_DATE).displayName(TARGET_DATE)).get());
+			}
+			ViewMetaData metaData = view("edit");
+			DataGridBoundColumn column = new DataGridBoundColumn();
+			column.setBinding(TARGET_DATE);
+			DataGrid grid = new DataGrid();
+			grid.setBinding("topLinks");
+			grid.setInline(Boolean.TRUE);
+			grid.getColumns().add(column);
+			metaData.getContained().add(grid);
+			repository.putView(customer, bottom, metaData);
+			SmartClientAutomationContext context = new SmartClientAutomationContext();
+
+			new SmartClientSAILViewVisitor(CORE.getUser(), test, bottom, bottom.getView(UXUI, customer, "edit"), UXUI, context).visit();
+
+			List<Locator> locators = Objects.requireNonNull(context.getLocators("topLinks." + TARGET_DATE));
+			assertEquals(InputType.TEXT, locators.get(0).getInputType(), locators::toString);
+			assertTrue(locators.get(0).getLocator().contains("dateTextField"), locators::toString);
+		});
 	}
 
 	/** Makes an audit of the document at the bottom, compared with another, or not. */
