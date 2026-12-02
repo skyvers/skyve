@@ -179,17 +179,20 @@ public class QuartzJobScheduler implements JobScheduler {
 							.build();
 		JOB_SCHEDULER.scheduleJob(detail, trigger);
 
-		// Initialise the CMS in a 1 shot immediate job
-		detail = JobBuilder.newJob(ContentStartupJob.class)
-							.withIdentity("CMS Startup", INTERNAL_JOB_GROUP_NAME)
-							.storeDurably(false)
-							.build();
-		trigger = TriggerBuilder.newTrigger()
-									.forJob(detail)
-									.withIdentity("CMS Startup trigger", INTERNAL_JOB_GROUP_NAME)
-									.startNow()
-									.build();
-		JOB_SCHEDULER.scheduleJob(detail, trigger);
+		// Updated 2 December 2026: bootstrap already starts the CMS before saving its user.
+		if ((UtilImpl.ENVIRONMENT_IDENTIFIER == null) || (UtilImpl.BOOTSTRAP_CUSTOMER == null)) {
+			// Initialise the CMS in a 1 shot immediate job
+			detail = JobBuilder.newJob(ContentStartupJob.class)
+								.withIdentity("CMS Startup", INTERNAL_JOB_GROUP_NAME)
+								.storeDurably(false)
+								.build();
+			trigger = TriggerBuilder.newTrigger()
+										.forJob(detail)
+										.withIdentity("CMS Startup trigger", INTERNAL_JOB_GROUP_NAME)
+										.startNow()
+										.build();
+			JOB_SCHEDULER.scheduleJob(detail, trigger);
+		}
 
 		// Do CMS garbage collection as schedule in the CRON expression in the application properties file
 		// starting in 5 minutes time to ensure the system has settled down
