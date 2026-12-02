@@ -2967,6 +2967,7 @@ class BindUtilTest {
 		Bean parent = mock(Bean.class);
 
 		when(relation.getDocumentName()).thenReturn("ChildDoc");
+		when(module.getName()).thenReturn("sales");
 		when(module.getDocument(customer, "ChildDoc")).thenReturn(relatedDocument);
 		when(relatedDocument.getParentDocument(customer)).thenReturn(parentDocument);
 		when(parentDocument.getOwningModuleName()).thenReturn("sales");

@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.reflect.Constructor;
@@ -20,10 +21,13 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.skyve.CORE;
 import org.skyve.domain.Bean;
+import org.skyve.domain.ChildBean;
 import org.skyve.domain.DynamicBean;
 import org.skyve.domain.DynamicPersistentBean;
+import org.skyve.domain.DynamicPersistentChildBean;
 import org.skyve.domain.PersistentBean;
 import org.skyve.impl.bind.BindUtil;
+import org.skyve.impl.metadata.customer.CustomerImpl;
 import org.skyve.impl.metadata.module.query.MetaDataQueryDefinitionImpl;
 import org.skyve.impl.metadata.module.query.MetaDataQueryProjectedColumnImpl;
 import org.skyve.impl.metadata.repository.view.Actions;
@@ -37,6 +41,7 @@ import org.skyve.impl.metadata.view.widget.bound.tabular.DataGrid;
 import org.skyve.impl.metadata.view.widget.bound.tabular.DataGridBoundColumn;
 import org.skyve.impl.persistence.AbstractDocumentQuery;
 import org.skyve.impl.persistence.RDBMSDynamicPersistence;
+import org.skyve.impl.persistence.hibernate.AbstractHibernatePersistence;
 import org.skyve.impl.web.service.smartclient.ViewBindings;
 import org.skyve.impl.web.service.smartclient.ViewJSONManipulator;
 import org.skyve.metadata.SerializableMetaData;
@@ -48,19 +53,21 @@ import org.skyve.metadata.model.document.Relation;
 import org.skyve.metadata.model.document.fluent.FluentAssociation;
 import org.skyve.metadata.model.document.fluent.FluentDocument;
 import org.skyve.metadata.model.document.fluent.FluentDynamic;
+import org.skyve.metadata.model.document.fluent.FluentParentDocument;
 import org.skyve.metadata.model.document.fluent.FluentPersistent;
 import org.skyve.metadata.module.Module;
 import org.skyve.metadata.user.User;
 import org.skyve.metadata.view.Action;
 import org.skyve.metadata.view.View;
+import org.skyve.persistence.Persistence;
 import org.skyve.web.UserAgentType;
 
 import modules.admin.domain.Contact;
 import modules.test.domain.AllAttributesPersistent;
 
 /**
- * Tests that where an inherited relation is stored, what is made for it and what is rendered for its rows are of the document
- * that it names within the module of the document that declares it.
+ * Tests that where an inherited relation is stored, how it is read and typed, what is made for it and what is rendered for its
+ * rows are of the document that it names within the module of the document that declares it.
  */
 class DocumentHierarchyStoreH2Test extends AbstractDocumentHierarchyH2Test {
 	private static final String DEEP = "HierarchyDeep";
@@ -100,6 +107,63 @@ class DocumentHierarchyStoreH2Test extends AbstractDocumentHierarchyH2Test {
 
 			assertEquals(0, relations(bean));
 			assertFalse(BindUtil.isDynamic(customer, test, bottom, topLink()));
+		});
+	}
+
+	/** An element added to an inherited dynamic collection, whose document is a child of the one that declares it, has the bean as its parent. */
+	@Test
+	void anElementOfAnInheritedCollectionHasTheBeanAsItsParent() {
+		withEachOfTheNames(names -> {
+			children(names);
+			DynamicPersistentBean bean = bean("test", BOTTOM);
+			DynamicPersistentChildBean element = child();
+			DynamicPersistentChildBean other = child();
+
+			assertTrue(BindUtil.addElementToCollection(bean, "topLinks", element));
+			BindUtil.addElementToCollection(bean, "topLinks", 0, other);
+
+			assertSame(bean, element.getParent());
+			assertSame(bean, other.getParent());
+			assertTrue(BindUtil.removeElementFromCollection(bean, "topLinks", element));
+			assertSame(other, BindUtil.removeElementFromCollection(bean, "topLinks", 0));
+			assertNull(element.getParent());
+			assertNull(other.getParent());
+		});
+	}
+
+	/** An element of an inherited dynamic collection that is read has the bean read as its parent. */
+	@Test
+	void anElementOfAnInheritedCollectionReadHasTheBeanAsItsParent() {
+		withEachOfTheNames(names -> {
+			children(names);
+			Document target = admin.getDocument(customer, TARGET);
+			DynamicPersistentChildBean element = target.newInstance(CORE.getUser());
+			persist(target, element);
+			DynamicPersistentBean bean = bean("test", BOTTOM);
+			@SuppressWarnings("unchecked")
+			List<Bean> elements = (List<Bean>) Objects.requireNonNull(bean.getDynamic("topLinks"));
+			elements.add(element);
+			persist(bottom, bean);
+
+			DynamicPersistentBean read = bean("test", BOTTOM);
+			BindUtil.set(read, Bean.DOCUMENT_ID, bean.getBizId());
+			populate(read);
+
+			@SuppressWarnings("unchecked")
+			List<Bean> readElements = (List<Bean>) Objects.requireNonNull(read.getDynamic("topLinks"));
+			assertEquals(1, readElements.size());
+			assertSame(read, ((ChildBean<?>) readElements.get(0)).getParent());
+		});
+	}
+
+	/** The type of a dynamic bean's inherited relation that is null is the bean class of the document related. */
+	@Test
+	void theTypeOfANullInheritedRelationIsOfTheDocumentRelated() {
+		withEachOfTheNames(names -> {
+			children(names);
+			DynamicPersistentBean bean = bean("test", BOTTOM);
+
+			assertEquals(DynamicPersistentChildBean.class, BindUtil.getPropertyType(bean, "topLink"));
 		});
 	}
 
@@ -143,6 +207,35 @@ class DocumentHierarchyStoreH2Test extends AbstractDocumentHierarchyH2Test {
 		});
 	}
 
+	/** An inherited embedded association is nulled on load when the document that it is to has no value in it, and kept when it has. */
+	@Test
+	void anInheritedEmbeddedAssociationIsNulledOnLoadByTheDocumentRelated() {
+		withEachOfTheNames(names -> {
+			hierarchy(names);
+			repository.putDocument(admin, text(document(TOP, "ADM"), "topText").addAssociation(new FluentAssociation().name("topEmbedded")
+																														.displayName("Top Embedded")
+																														.documentName(TARGET)
+																														.type(AssociationType.embedded)).get());
+			AbstractHibernatePersistence persistence = (AbstractHibernatePersistence) CORE.getPersistence();
+
+			for (String targetText : new String[] {"text", null}) {
+				Map<String, Object> embeddedValues = new TreeMap<>();
+				embeddedValues.put("targetText", targetText);
+				DynamicPersistentBean bean = bean("test", BOTTOM);
+				bean.putDynamic("topEmbedded", new DynamicBean("admin", TARGET, embeddedValues));
+
+				persistence.postLoad(bean);
+
+				if (targetText == null) {
+					assertNull(bean.getDynamic("topEmbedded"));
+				}
+				else {
+					assertNotNull(bean.getDynamic("topEmbedded"));
+				}
+			}
+		});
+	}
+
 	/** A table is backed up with the columns of its associations to the documents related. */
 	@Test
 	void aTableHasTheColumnsOfItsAssociations() {
@@ -160,6 +253,57 @@ class DocumentHierarchyStoreH2Test extends AbstractDocumentHierarchyH2Test {
 			repository.putDocument(admin, text(document(TARGET, "ADM")
 					.persistent(new FluentPersistent().strategy(ExtensionStrategy.mapped)), "targetText").get());
 			assertEquals(Set.of("topLink_id", "topLink_type"), associationColumns());
+		});
+	}
+
+	/** A row is inserted and updated by SQL with the type of an inherited arc, which the document related decides. */
+	@Test
+	void aRowIsWrittenWithTheTypeOfAnInheritedArc() {
+		withEachOfTheNames(names -> {
+			related(names, false, false);
+			repository.putDocument(admin, text(document(TARGET, "ADM")
+					.persistent(new FluentPersistent().strategy(ExtensionStrategy.mapped)), "targetText").get());
+			createTable(", topLink_type varchar(500)");
+			try {
+				AbstractHibernatePersistence persistence = (AbstractHibernatePersistence) CORE.getPersistence();
+				DynamicPersistentBean bean = bean("test", BOTTOM);
+				bean.putDynamic("topLink", bean("admin", TARGET));
+
+				persistence.upsertBeanTuple(bean);
+				assertEquals("admin." + TARGET, column(bean, "topLink_type"));
+
+				bean.putDynamic("topLink", null);
+				persistence.upsertBeanTuple(bean);
+				assertNull(column(bean, "topLink_type"));
+			}
+			finally {
+				sql("drop table TEST_HierarchyBottom");
+			}
+		});
+	}
+
+	/** A row is written by SQL without a type for an inherited association that is no arc, though another document of the name is one. */
+	@Test
+	void aRowIsWrittenWithoutATypeWhereTheDocumentRelatedIsNoArc() {
+		withEachOfTheNames(names -> {
+			related(names, false, false);
+			if (names == Names.ITS_OWN) {
+				repository.putDocument(test, text(document(TARGET, "OWN")
+						.persistent(new FluentPersistent().strategy(ExtensionStrategy.mapped)), "ownText").get());
+			}
+			createTable("");
+			try {
+				DynamicPersistentBean target = bean("admin", TARGET);
+				DynamicPersistentBean bean = bean("test", BOTTOM);
+				bean.putDynamic("topLink", target);
+
+				((AbstractHibernatePersistence) CORE.getPersistence()).upsertBeanTuple(bean);
+
+				assertEquals(target.getBizId(), column(bean, "topLink_id"));
+			}
+			finally {
+				sql("drop table TEST_HierarchyBottom");
+			}
 		});
 	}
 
@@ -252,6 +396,22 @@ class DocumentHierarchyStoreH2Test extends AbstractDocumentHierarchyH2Test {
 			Document own = repository.putDocument(test, related(TARGET, "OWN", ownDynamic).addAssociation(association("deepLink", DEEP)).get());
 			repository.putView(customer, own, view("edit", "OwnAction"));
 		}
+	}
+
+	/** Puts the hierarchy into the repository, with relations at the top to a dynamic document that is a child of the top; another of its name is dynamic and not a child. */
+	private void children(Names names) {
+		related(names, true, true);
+		repository.putDocument(admin, related(TARGET, "ADM", true).parentDocument(new FluentParentDocument().parentDocumentName(TOP)).get());
+		((CustomerImpl) customer).determineDependencies(); // as a customer's load does, for the documents put
+	}
+
+	/** Makes a new element of the child document. */
+	private static DynamicPersistentChildBean child() {
+		Map<String, Object> values = new TreeMap<>();
+		values.put(Bean.DOCUMENT_ID, UUID.randomUUID().toString());
+		values.put(ChildBean.PARENT_NAME, null);
+		values.put("targetText", null);
+		return new DynamicPersistentChildBean("admin", TARGET, values);
 	}
 
 	private static FluentDocument related(String name, String tablePrefix, boolean dynamic) {
@@ -347,6 +507,30 @@ class DocumentHierarchyStoreH2Test extends AbstractDocumentHierarchyH2Test {
 									.putParameter("id", bean.getBizId(), false)
 									.scalarResults(String.class)
 									.size();
+	}
+
+	/** Creates the table of the document at the bottom, with the columns of its own and its mapped bases' attributes, and the type column given, if any. */
+	private static void createTable(String typeColumn) {
+		sql("create table TEST_HierarchyBottom (bizId varchar(36) primary key, bizVersion integer, bizLock varchar(271), " +
+				"bizKey varchar(1024), bizFlagComment varchar(1024), bizCustomer varchar(50), bizDataGroupId varchar(36), " +
+				"bizUserId varchar(36), topLink_id varchar(36)" + typeColumn + ", topText varchar(10), " +
+				"middleText varchar(10), bottomText varchar(10))");
+	}
+
+	/** Reads a column of the arc of a bean's row. */
+	private static String column(Bean bean, String columnName) {
+		return CORE.getPersistence().newSQL("select " + columnName + " from TEST_HierarchyBottom where bizId = :id")
+									.putParameter("id", bean.getBizId(), false)
+									.scalarResult(String.class);
+	}
+
+	/** Executes a statement, and commits it, as H2 commits DDL. */
+	private static void sql(String statement) {
+		Persistence persistence = CORE.getPersistence();
+		persistence.newSQL(statement).execute();
+		persistence.commit(false);
+		persistence.evictAllCached();
+		persistence.begin();
 	}
 
 	private AbstractDocumentQuery query(String binding) {

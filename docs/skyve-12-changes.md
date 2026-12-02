@@ -1034,6 +1034,21 @@ the accesses of components' lookups. The JSON data source of a lookup that has a
 - **Rows tagged from the list of an imported query** are tagged as of the query's document. A tag on
   such a row from before has the importing module's name, so untagging the row does not remove it. Clear the
   tag and tag the rows again.
+- **A bean with a relation inherited from another module's document** is filled in, read and written as of
+  the document that the relation is to. Where the module of the bean's document did not know that name, these
+  failed; where it had another document of the name, they used that one:
+  - an element added to an inherited collection of a dynamic document, or read into one, gets the bean as its
+    parent, if it is a child of the bean's document or of one that it extends. It threw where the bean's module
+    did not know the name, and was left without its parent where the module had another document of it.
+  - an inherited embedded association with a value is kept on load, and nulled when the document that it is to
+    has no value in it. A load threw, or the association could be nulled by the other document's attributes.
+  - a row written by `Persistence.upsertBeanTuple` (an application's own calls, and Refresh Document Tuples and
+    a tag's upsert action over its documents; Skyve's own documents have no such relation) has the type column
+    of an association inherited from a single or mapped document when the document that the association is to
+    is mapped polymorphically, and not otherwise. The column was left out, or named when the table had none.
+  - the type of a dynamic bean's inherited relation that is null (`Binder.getPropertyType`, which values set by
+    `Binder.convertAndSet` are converted to) is the bean class of the document that the relation is to. It
+    threw, or was the class of the other document.
 
 If an application depended on the document of the same name, name the one that it wants: declare the
 relation's document, the query or the menu item in the module that has it.

@@ -3430,7 +3430,7 @@ if (document.isDynamic()) return;
 					String embeddedName = association.getName();
 					Bean embeddedBean = (Bean) BindUtil.get(loadedBean, embeddedName);
 					if (embeddedBean != null) {
-						Document embeddedDocument = module.getDocument(customer, association.getDocumentName());
+						Document embeddedDocument = BindUtil.getRelatedDocument(customer, module, document, association);
 						boolean empty = true;
 						for (Attribute embeddedAttribute : embeddedDocument.getAllAttributes(customer)) {
 							// ignore inverses since they are stored directly in the data store
@@ -3890,8 +3890,7 @@ public void doWorkOnConnection(Session session) {
 						query.append(',').append(attributeName).append("_id=:").append(attributeName).append(ID_COLUMN_SUFFIX);
 
 						// If this is an arc, add the type column to the insert
-						String referencedDocumentName = association.getDocumentName();
-						Document referencedDocument = module.getDocument(customer, referencedDocumentName);
+						Document referencedDocument = BindUtil.getRelatedDocument(customer, module, document, association);
 						Persistent referencedPersistent = referencedDocument.getPersistent();
 						if ((referencedPersistent != null) && referencedPersistent.isPolymorphicallyMapped()) {
 							query.append(',').append(attributeName).append("_type=:").append(attributeName).append(TYPE_COLUMN_SUFFIX);
@@ -3958,8 +3957,7 @@ public void doWorkOnConnection(Session session) {
 						values.append(",:").append(attributeName).append(ID_COLUMN_SUFFIX);
 	
 						// If this is an arc, add the type column to the insert
-						String referencedDocumentName = association.getDocumentName();
-						Document referencedDocument = module.getDocument(customer, referencedDocumentName);
+						Document referencedDocument = BindUtil.getRelatedDocument(customer, module, document, association);
 						Persistent referencedPersistent = referencedDocument.getPersistent();
 						if ((referencedPersistent != null) && referencedPersistent.isPolymorphicallyMapped()) {
 							columns.append(',').append(attributeName).append(TYPE_COLUMN_SUFFIX);
@@ -4027,8 +4025,7 @@ public void doWorkOnConnection(Session session) {
 						sql.putParameter(columnName, (String) BindUtil.get(bean, binding), false);
 	
 						// If this is an arc, add the type column to the insert
-						String referencedDocumentName = association.getDocumentName();
-						Document referencedDocument = module.getDocument(customer, referencedDocumentName);
+						Document referencedDocument = BindUtil.getRelatedDocument(customer, module, document, association);
 						Persistent referencedPersistent = referencedDocument.getPersistent();
 						if ((referencedPersistent != null) && referencedPersistent.isPolymorphicallyMapped()) {
 							columnName = new StringBuilder(64).append(attributeName).append(TYPE_COLUMN_SUFFIX).toString();
