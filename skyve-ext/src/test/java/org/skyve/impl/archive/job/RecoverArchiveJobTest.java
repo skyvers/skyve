@@ -137,34 +137,25 @@ class RecoverArchiveJobTest {
 	}
 
 	@Test
-	void assertFileExistsAcceptsRegularFileAndRejectsMissingPath() throws Exception {
-		RecoverArchiveJob job = new RecoverArchiveJob();
-		ArchiveDocConfig config = new ArchiveDocConfig("admin", "Audit", "audit", 30);
-		Path archive = tempDir.resolve("audit.archive");
-		Files.createFile(archive);
+	void isArchiveFileTakesARegularFileAndNotAMissingOne() throws Exception {
+		Path archive = Files.createFile(tempDir.resolve("audit.archive"));
 
-		invokeAssertFileExists(job, config, archive);
-		InvocationTargetException thrown = assertThrows(InvocationTargetException.class,
-				() -> assertFileExistsMethod().invoke(job, config, tempDir.resolve("missing.archive")));
-
-		assertTrue(thrown.getCause().getMessage().contains("Corrupt archive path"));
-		assertEquals(thrown.getCause().getMessage(), job.getLog().get(0));
+		assertAll(() -> assertTrue(invokeIsArchiveFile(archive)),
+					() -> assertFalse(invokeIsArchiveFile(tempDir.resolve("missing.archive"))));
 	}
 
 	/**
 	 * A file found in a directory that cannot be listed cannot be shown to have exactly its name there, so it fails.
 	 */
 	@Test
-	void assertFileExistsRejectsAFileWhoseDirectoryCannotBeListed() throws Exception {
-		RecoverArchiveJob job = new RecoverArchiveJob();
-		ArchiveDocConfig config = new ArchiveDocConfig("admin", "Audit", "audit", 30);
+	void isArchiveFileRejectsAFileWhoseDirectoryCannotBeListed() throws Exception {
 		Path directory = Files.createDirectory(tempDir.resolve("archive"));
 		Path archive = Files.createFile(directory.resolve("audit.archive"));
 		// search but not read, so the file is found but its directory is not listed
 		Files.setPosixFilePermissions(directory, PosixFilePermissions.fromString("-wx------"));
 		try {
 			InvocationTargetException thrown = assertThrows(InvocationTargetException.class,
-					() -> assertFileExistsMethod().invoke(job, config, archive));
+					() -> isArchiveFileMethod().invoke(null, archive));
 
 			assertAll(() -> assertTrue(Files.isRegularFile(archive)),
 						() -> assertEquals("Unable to list the directory of " + archive, thrown.getCause().getMessage()),
@@ -173,6 +164,29 @@ class RecoverArchiveJobTest {
 		finally {
 			Files.setPosixFilePermissions(directory, PosixFilePermissions.fromString("rwx------"));
 		}
+	}
+
+	/**
+	 * Entries for a document that share a directory find the same file, which is that of the first of them.
+	 */
+	@Test
+	void findArchiveFileTakesAFileInADirectoryThatTwoEntriesShareAsTheFirstsFile() throws Exception {
+		RecoverArchiveJob job = new RecoverArchiveJob();
+		UtilImpl.CONTENT_DIRECTORY = tempDir.toString();
+		ArchiveDocConfig first = new ArchiveDocConfig("admin", "Audit", "audit", 30);
+		ArchiveDocConfig second = new ArchiveDocConfig("admin", "Audit", "audit", 7);
+		UtilImpl.ARCHIVE_CONFIG = new ArchiveConfig(10, 100, List.of(first, second), ArchiveConfig.DISABLED.cacheConfig(),
+				ArchiveConfig.DISABLED.schedule());
+		Path archive = Files.createDirectories(first.getArchiveDirectory()).resolve("audit-2026-01-01.archive");
+		Files.createFile(archive);
+		CorruptArchiveError error = mock(CorruptArchiveError.class);
+		when(error.getArchiveTypeModule()).thenReturn("admin");
+		when(error.getArchiveTypeDocument()).thenReturn("Audit");
+
+		Object found = findArchiveFileMethod().invoke(job, error, "audit-2026-01-01.archive");
+
+		assertAll(() -> assertEquals(first, recordComponent(found, "config")),
+					() -> assertEquals(archive.normalize(), recordComponent(found, "path")));
 	}
 
 	@Test
@@ -204,30 +218,34 @@ class RecoverArchiveJobTest {
 	}
 
 	@Test
-	void findConfigReturnsMatchingArchiveDocConfig() throws Exception {
-		RecoverArchiveJob job = new RecoverArchiveJob();
-		ArchiveDocConfig docConfig = new ArchiveDocConfig("admin", "Audit", "audit", 30);
-		UtilImpl.ARCHIVE_CONFIG = new ArchiveConfig(10, 100, List.of(docConfig), ArchiveConfig.DISABLED.cacheConfig(),
+	void findConfigsReturnsEveryEntryForTheDocumentInOrder() throws Exception {
+		ArchiveDocConfig audit = new ArchiveDocConfig("admin", "Audit", "audit", 30);
+		ArchiveDocConfig mailLog = new ArchiveDocConfig("admin", "MailLog", "mail", 30);
+		ArchiveDocConfig shortAudit = new ArchiveDocConfig("admin", "Audit", "audit-short", 7);
+		UtilImpl.ARCHIVE_CONFIG = new ArchiveConfig(10, 100, List.of(audit, mailLog, shortAudit), ArchiveConfig.DISABLED.cacheConfig(),
 				ArchiveConfig.DISABLED.schedule());
 		CorruptArchiveError error = mock(CorruptArchiveError.class);
 		when(error.getArchiveTypeModule()).thenReturn("admin");
 		when(error.getArchiveTypeDocument()).thenReturn("Audit");
 
-		assertEquals(docConfig, invokeFindConfig(job, error));
+		assertEquals(List.of(audit, shortAudit), invokeFindConfigs(error));
 	}
 
 	@Test
-	void findConfigThrowsWhenArchiveDocConfigIsMissing() {
-		RecoverArchiveJob job = new RecoverArchiveJob();
-		UtilImpl.ARCHIVE_CONFIG = ArchiveConfig.DISABLED;
+	void findConfigsThrowsWhenNoEntryIsForTheDocument() {
 		CorruptArchiveError error = mock(CorruptArchiveError.class);
 		when(error.getArchiveTypeModule()).thenReturn("admin");
 		when(error.getArchiveTypeDocument()).thenReturn("Audit");
 
-		InvocationTargetException thrown = assertThrows(InvocationTargetException.class,
-				() -> findConfigMethod().invoke(job, error));
+		for (ArchiveConfig config : new ArchiveConfig[] {ArchiveConfig.DISABLED,
+															new ArchiveConfig(10, 100, null, ArchiveConfig.DISABLED.cacheConfig(),
+																				ArchiveConfig.DISABLED.schedule())}) {
+			UtilImpl.ARCHIVE_CONFIG = config;
+			InvocationTargetException thrown = assertThrows(InvocationTargetException.class,
+					() -> findConfigsMethod().invoke(null, error));
 
-		assertEquals("Unable to find archive config for admin.Audit", thrown.getCause().getMessage());
+			assertEquals("Unable to find archive config for admin.Audit", thrown.getCause().getMessage());
+		}
 	}
 
 	@Test
@@ -422,14 +440,29 @@ class RecoverArchiveJobTest {
 		method.invoke(job, archive);
 	}
 
-	private static void invokeAssertFileExists(RecoverArchiveJob job, ArchiveDocConfig config, Path archive) throws Exception {
-		assertFileExistsMethod().invoke(job, config, archive);
+	private static boolean invokeIsArchiveFile(Path path) throws Exception {
+		return ((Boolean) isArchiveFileMethod().invoke(null, path)).booleanValue();
 	}
 
-	private static Method assertFileExistsMethod() throws Exception {
-		Method method = RecoverArchiveJob.class.getDeclaredMethod("assertFileExists", ArchiveDocConfig.class, Path.class);
+	private static Method isArchiveFileMethod() throws Exception {
+		Method method = RecoverArchiveJob.class.getDeclaredMethod("isArchiveFile", Path.class);
 		method.setAccessible(true);
 		return method;
+	}
+
+	private static Method findArchiveFileMethod() throws Exception {
+		Method method = RecoverArchiveJob.class.getDeclaredMethod("findArchiveFile", CorruptArchiveError.class, String.class);
+		method.setAccessible(true);
+		return method;
+	}
+
+	/**
+	 * Reads a component of a private record.
+	 */
+	private static Object recordComponent(Object record, String name) throws Exception {
+		Method accessor = record.getClass().getDeclaredMethod(name);
+		accessor.setAccessible(true);
+		return accessor.invoke(record);
 	}
 
 	private static RuntimeException newRecoveryException(String message) throws Exception {
@@ -463,12 +496,13 @@ class RecoverArchiveJobTest {
 		field.set(job, persistence);
 	}
 
-	private static ArchiveDocConfig invokeFindConfig(RecoverArchiveJob job, CorruptArchiveError error) throws Exception {
-		return (ArchiveDocConfig) findConfigMethod().invoke(job, error);
+	@SuppressWarnings("unchecked")
+	private static List<ArchiveDocConfig> invokeFindConfigs(CorruptArchiveError error) throws Exception {
+		return (List<ArchiveDocConfig>) findConfigsMethod().invoke(null, error);
 	}
 
-	private static Method findConfigMethod() throws Exception {
-		Method method = RecoverArchiveJob.class.getDeclaredMethod("findConfig", CorruptArchiveError.class);
+	private static Method findConfigsMethod() throws Exception {
+		Method method = RecoverArchiveJob.class.getDeclaredMethod("findConfigs", CorruptArchiveError.class);
 		method.setAccessible(true);
 		return method;
 	}
