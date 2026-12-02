@@ -528,6 +528,31 @@ class OWASPTest {
 
 	@Test
 	@SuppressWarnings("static-method")
+	void sanitiseLogReplacesC1ControlsIncludingNextLine() {
+		assertThat(OWASP.sanitiseLog("a\u0080b\u0085c\u009fd"), is("a_b_c_d"));
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void sanitiseLogReplacesLineAndParagraphSeparators() {
+		assertThat(OWASP.sanitiseLog("head INFO fake line"), is("head_INFO fake_line"));
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void sanitiseLogReplacesBidirectionalControls() {
+		assertThat(OWASP.sanitiseLog("a‪b‮c⁦d⁩e"), is("a_b_c_d_e"));
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void sanitiseLogKeepsTheCharactersNextToTheRanges() {
+		String kept = " é‧ ⁥⁪‎";
+		assertThat(OWASP.sanitiseLog(kept), is(kept));
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
 	void sanitiseLogDoesNotModifyCleanString() {
 		String clean = "A perfectly normal log message.";
 		assertThat(OWASP.sanitiseLog(clean), is(clean));

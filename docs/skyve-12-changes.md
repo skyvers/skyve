@@ -301,6 +301,10 @@ unsaved changes on it are lost. Other clients see a failed request.
 - Changed: `OWASP.sanitise` returns the sanitiser's HTML, and `OWASP.unescapeHtmlChars` decodes in
   one pass (`&amp;lt;` becomes `&lt;`, not `<`) and also decodes the sanitiser's references to
   characters outside the Basic Multilingual Plane (`&#x1f600;`). See [Sanitised values](#sanitised-values).
+- Changed: `OWASP.sanitiseLog` also replaces the C1 controls (U+0080–U+009F, NEL among them), the
+  line and paragraph separators U+2028 and U+2029, and the bidirectional controls U+202A–U+202E and
+  U+2066–U+2069 with `_`, as it did the ASCII control characters, so a value logged cannot start a
+  line or reorder one in a log viewer.
 - Changed signatures (code that extends SmartClient's view processing): `ViewBindings.putBinding`,
   the `ViewBinding` constructor and `ViewBinding.merge` take a last `boolean markup` (the client shows
   the value as markup, not text), and the protected `ViewJSONManipulator.addNamedFormat` takes one
@@ -763,9 +767,9 @@ Recovery now acts only on a plain file name ending in `.archive` that the archiv
 lists exactly, which must be a document in `archive.documents`, as before. For any other name, one with a directory,
 of another kind of file, or differing in case or Unicode form from the file's (which Windows and macOS would find),
 the error is marked failed, and no file, row or index entry is touched. The job's log says why. The recovery job's
-log now shows any control characters in what it logs, such as an error's file name, module and document, as `_`. The
-errors that the archive job records itself always have such a name, so there is nothing to do unless you create
-errors by hand: name the file exactly as the archive directory lists it.
+log now shows any control characters, line separators and bidirectional controls in what it logs, such as an error's
+file name, module and document, as `_`. The errors that the archive job records itself always have such a name, so
+there is nothing to do unless you create errors by hand: name the file exactly as the archive directory lists it.
 
 A symbolic link in the archive directory is renamed itself, and the file that it points to is left as it is.
 

@@ -41,6 +41,8 @@ public class OWASP {
 	private static final PolicyFactory MESSAGE_SANITIZER = SIMPLE_SANITIZER.and(Sanitizers.LINKS);
 	// A line break element in any form, for messageText()
 	private static final Pattern LINE_BREAK = Pattern.compile("<br\\s*/?>", Pattern.CASE_INSENSITIVE);
+	// The control characters, line separators and bidirectional controls that sanitiseLog() replaces
+	private static final Pattern LOG_UNSAFE = Pattern.compile("[\\x00-\\x1f\\x7f-\\x9f\\u2028\\u2029\\u202a-\\u202e\\u2066-\\u2069]");
 
 	// from https://github.com/OWASP/java-html-sanitizer/blob/main/src/main/java/org/owasp/html/Encoding.java
 	private static final Map<String, String> UNESCAPE_REPLACEMENTS = new TreeMap<>();
@@ -476,16 +478,19 @@ public class OWASP {
 	}
 
 	/**
-	 * Strips ASCII control characters from {@code value} to prevent log injection attacks.
+	 * Strips control characters from {@code value} to prevent log injection attacks.
 	 *
-	 * <p>Replaces each character in the ranges U+0000–U+001F and U+007F (DEL) with an
-	 * underscore ({@code _}). This covers CR, LF, tab, NUL, and all other ASCII control
-	 * codes that could be used to forge log entries.
+	 * <p>Replaces each character in the ranges U+0000–U+001F and U+007F–U+009F (DEL and the C1
+	 * controls, NEL among them), the line and paragraph separators U+2028 and U+2029, and the
+	 * bidirectional embeddings, overrides and isolates U+202A–U+202E and U+2066–U+2069 with an
+	 * underscore ({@code _}). This covers CR, LF, tab and NUL, the other characters that a log
+	 * viewer may take as the start of a line, and those that would show a line's text in another
+	 * order than it has, any of which could be used to forge log entries.
 	 *
 	 * @param value the string to sanitise; may be {@code null}
 	 * @return the sanitised string, or {@code null} if {@code value} was {@code null}
 	 */
 	public static @Nullable String sanitiseLog(@Nullable String value) {
-		return value == null ? null : value.replaceAll("[\u0000-\u001f\u007f]", "_");
+		return value == null ? null : LOG_UNSAFE.matcher(value).replaceAll("_");
 	}
 }
