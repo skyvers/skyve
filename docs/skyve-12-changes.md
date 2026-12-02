@@ -954,7 +954,7 @@ minutes (4½ to 5 minutes after the last input, as the time is written down at m
 request, a stream's or a question's, restarts the session's timeout, so a page that reopened its stream
 by itself for ever would keep its user signed in for ever. So a stream that ends while the user is idle,
 however it ends, is closed and left so. The page asks for it at once when the user next uses it or comes
-back to it, and after 5 to 15 seconds when they use another of the browser's pages. A page that nobody
+back to it, and after 5 to 15 seconds when they use another of the application's pages. A page that nobody
 uses therefore misses pushes after a dropped connection or a restart until someone uses it, and the
 cockpit then fetches what it missed. When the user last did something is kept in the browser's
 `localStorage`, under `skyve.push.used` followed by the stream's path (`/skyve/sse/stream`), so that
@@ -970,11 +970,12 @@ being written as the session ends is the last one, and pushes still queued are d
 
 The page asks for the stream again, is refused, and stops asking until the user comes back to it. If the
 user has been idle for 5 minutes by then, as when the session times out, the page asks nothing until they
-use it or come back to it (see [An idle page](#an-idle-page)), and is refused then.
+use it, come back to it or use another of the application's pages (see [An idle page](#an-idle-page)). It is
+refused then, unless they have signed in again meanwhile, when it opens the stream.
 
 - **After a session expires, a page of a user who is still signed in by Remember me or container SSO gets
-  no pushes until another request of theirs has signed them in and they come back to the page, or it is
-  reloaded.** A stream does not sign its user in to a new session, as an idle page
+  no pushes until another request of theirs has signed them in and they come back to the page or use
+  another of the application's pages, or it is reloaded.** A stream does not sign its user in to a new session, as an idle page
   would then stay signed in for ever.
 - **A page left open when someone else signs in to the same browser** loses the first user's stream. It
   reconnects as the second user, so it gets their pushes until it is reloaded.

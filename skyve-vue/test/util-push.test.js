@@ -190,7 +190,10 @@ async function expectOneStream(made) {
     expect(questions).toHaveLength(asked);
 }
 
-/** Loads util.js into a new page and connects it; with storageFails, its localStorage throws from the start. */
+/**
+ * Loads util.js into a new page and connects it; with storageFails, its localStorage throws from the start; with url,
+ * the page is there and not at /skyve/.
+ */
 function connect(options = {}) {
     streams = [];
     questions = [];
@@ -205,7 +208,7 @@ function connect(options = {}) {
     onMessage = vi.fn();
     onOpen = vi.fn();
     ({ window } = new JSDOM('<!doctype html><html><head></head><body></body></html>',
-                            { url: 'http://localhost/skyve/', runScripts: 'outside-only' }));
+                            { url: options.url ?? 'http://localhost/skyve/', runScripts: 'outside-only' }));
     timers = new Set();
     window.setTimeout = (callback, wait) => {
         const timer = setTimeout(() => {
@@ -1602,7 +1605,7 @@ describe('a page whose user is idle', () => {
         expect(questions).toHaveLength(1);
     });
 
-    it('keeps its wait after another page was used when it is hidden, or used while it is not paused', async () => {
+    it('keeps its wait after another page was used when it is hidden', async () => {
         await pause();
         usedElsewhere();
         await advance(3000);
@@ -1786,6 +1789,22 @@ describe('a page whose user is idle', () => {
         finally {
             Date.now = now;
         }
+    });
+
+    it('has a key of its application\'s own, and takes no notice of another application\'s', async () => {
+        vi.clearAllTimers();
+        connect({ url: 'http://localhost/other/' });
+        activeElsewhere = false;
+        const key = 'skyve.push.used /other/sse/stream';
+        expect(writes).toEqual([[key, String(Date.now())]]);
+        await pause();
+        stored.set(USED_KEY, String(Date.now()));
+        dispatch('storage', { key: USED_KEY });
+        await advance(60000);
+        expect(questions, 'the application at /skyve/ was used').toHaveLength(0);
+        stored.set(key, String(Date.now()));
+        dispatch('storage', { key });
+        await expectQuestionAfter(10000);
     });
 
     it('goes by its own time, and works, when localStorage throws', async () => {

@@ -75,8 +75,8 @@ Done: `cockpit-perf-push` reached `cockpit` (3d8b523ae5) before this started. Br
 - `IDLE_LIMIT = 300000`. When the user last did something is kept in `localStorage` (one key, a time in milliseconds), so that tabs share it.
   If `localStorage` throws, a variable of the page's own is used instead.
 - `idle()`: the recorded time is not within the last `IDLE_LIMIT`. A time in the future (the clock went back) or one that is not a
-  number counts as idle; the next input corrects it.
-- `used()`: records the time, at most once every 30 seconds, and resumes a paused page. Called by:
+  number is not believed: the page goes by its own time, or by none.
+- `used()`: records the time, at most once every 30 seconds; with input (`input`), a paused page is resumed. Called by:
   - the call of `connectPush` itself (a page was loaded), and `pageshow` with `persisted`;
   - `pointerdown`, `keydown` and `wheel` on `window`, in the capture phase and passive;
   - `focus` on `window`, **not** in the capture phase, so that a script focusing a field is not taken for the user;
@@ -91,7 +91,7 @@ Done: `cockpit-perf-push` reached `cockpit` (3d8b523ae5) before this started. Br
   session has ended gets 302 or 403 once and is left closed:
   - input in this tab: ask at once;
   - input in another tab (a `storage` event for the key): ask after the usual random first wait, so that tabs do not all ask together.
-- `pagehide` and a restored page clear `paused`; `beforeunload` keeps its wait as now.
+- A restored page clears `paused` (a page that has been left asks nothing, by `pageLeft`); `beforeunload` keeps its wait as now.
 - The "visible or focused" change is folded into this: one set of listeners, one way to ask again. What that change does for a
   stream left closed for good stays as it is built.
 
@@ -109,27 +109,27 @@ Rebuild both renderers' `skyve-min.js`. Do not bump `WEB_RESOURCE_FILE_VERSION`.
 
 `skyve-vue/test/util-push.test.js`, extended, with the existing mutants script over the new lines (none may survive):
 
-- [ ] active: a drop is left to the browser, and a stream ended for good is asked for, as now;
-- [ ] idle: `onerror` when CONNECTING and when CLOSED closes and asks nothing; a question that falls due while idle is not sent;
-- [ ] one case for each event that counts, and that a captured `focus` from a field and a change to hidden do not;
-- [ ] input in this tab asks at once, and once only; a `storage` event asks after a wait; another key's does not;
-- [ ] a paused page answered 302 or 403 stays closed on later input; one answered 200 opens, with `onOpen` called once;
-- [ ] a refused-for-good stream is not paused and not resumed;
-- [ ] `localStorage` that throws, holds rubbish, or holds a future time; writes at most once in 30 seconds;
-- [ ] `pagehide`, a restored page and `beforeunload` while paused: never more than one stream.
+- [x] active: a drop is left to the browser, and a stream ended for good is asked for, as now;
+- [x] idle: `onerror` when CONNECTING and when CLOSED closes and asks nothing; a question that falls due while idle is not sent;
+- [x] one case for each event that counts, and that a captured `focus` from a field and a change to hidden do not;
+- [x] input in this tab asks at once, and once only; a `storage` event asks after a wait; another key's does not;
+- [x] a paused page answered 302 or 403 stays closed on later input; one answered 200 opens, with `onOpen` called once;
+- [x] a refused-for-good stream is not paused and not resumed;
+- [x] `localStorage` that throws, holds rubbish, or holds a future time; writes at most once in 30 seconds;
+- [x] `pagehide`, a restored page and `beforeunload` while paused: never more than one stream.
 
 ### 5. In the browser, on WildFly 42, with the `perf-push-work` rig
 
 Red first on the base, then green. PrimeFaces and SmartClient in Chromium, PrimeFaces in Firefox and WebKit. The session timeout is 60 seconds
 and the idle limit is shortened in the page.
 
-- [ ] six tabs, cockpit on: the session expires, and the longest idle time is the timeout (base: never over 4 seconds);
-- [ ] the same with the cockpit off, and with five tabs (the control);
-- [ ] one tab behind a proxy that cuts the stream every 20 seconds: expires (base: never);
-- [ ] six tabs with input in one: the session stays, the tabs take turns and each gets pushes;
-- [ ] idle, then input before the session ends: the paused tab reopens and gets the next push;
-- [ ] idle until the session ends, then input: one `OPTIONS`, no session made, sign-in lands on `/skyve/`; with Remember me, one 403;
-- [ ] the server restarted while idle: no requests until input.
+- [x] six tabs, cockpit on: the session expires, and the longest idle time is the timeout (base: never over 4 seconds);
+- [x] the same with the cockpit off, and with five tabs (the control);
+- [x] one tab behind a proxy that cuts the stream every 20 seconds: expires (base: never);
+- [x] six tabs with input in one: the session stays, the tabs take turns and each gets pushes;
+- [x] idle, then input before the session ends: the paused tab reopens and gets the next push;
+- [x] idle until the session ends, then input: one `OPTIONS`, no session made, sign-in lands on `/skyve/`; with Remember me, one 403;
+- [ ] the server restarted while idle (not run; see As built): no requests until input.
 
 ### 6. Upgrade notes (`docs/skyve-12-changes.md`)
 

@@ -91,7 +91,7 @@ if (!window.SKYVE) {
  * reopen it), and the page is paused. That is so even for a stream that is open when the question after a beforeunload
  * falls due, as it may have been killed. The user's other tabs keep their open streams and their pushes. The stream is
  * asked for again at once when the user comes back to the page or uses it (a pointer down, a key or the wheel), as for
- * a return, or after the first wait when they use another of the browser's pages. When the user last did something
+ * a return, or after the first wait when they use another of the application's pages. When the user last did something
  * (loading, restoring or using a page, or coming back to it) is kept in localStorage under a key of the application's
  * own, written at most once in USED_WRITE_GAP, so that its pages share it; without localStorage each page has its own.
  * A time that is in the future (the clock went back) is not believed.
@@ -139,7 +139,7 @@ SKYVE.connectPush = function (onMessage, onOpen) {
 	// when this page last wrote down that the user did something (Date.now())
 	let lastUsed = 0;
 
-	// when the user last did something in any of the browser's pages, as far as it was written down; a time in the
+	// when the user last did something in any of the application's pages, as far as it was written down; a time in the
 	// future (the clock went back) is not believed
 	const usedAt = () => {
 		let stored = 0;
@@ -260,7 +260,8 @@ SKYVE.connectPush = function (onMessage, onOpen) {
 		if ((!closed) || (document.visibilityState !== "visible") || (sinceAsked < SAME_RETURN)) {
 			return;
 		}
-		// what a paused page waits for is another page's use: this one is used now
+		// what a paused page waits for (another page's use, or the question after a beforeunload) is put off no longer:
+		// this one is used now
 		if (paused) {
 			stopAsking();
 		}
@@ -305,7 +306,7 @@ SKYVE.connectPush = function (onMessage, onOpen) {
 	for (const type of ["pointerdown", "keydown", "wheel"]) {
 		window.addEventListener(type, input, { capture: true, passive: true });
 	}
-	// the user did something in another of the browser's pages
+	// the user did something in another of the application's pages
 	window.addEventListener("storage", (event) => {
 		if ((event.key === USED_KEY) && paused && (!pageLeft) && (timer === null)) {
 			askLater();
