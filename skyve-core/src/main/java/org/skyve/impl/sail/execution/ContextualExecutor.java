@@ -379,9 +379,9 @@ public abstract class ContextualExecutor<T extends AutomationContext> implements
 				q = m.getDocumentDefaultQuery(c, queryName);
 			}
 
-			m = q.getOwningModule();
-			newContext.setModuleName(m.getName());
-			newContext.setDocumentName(q.getDocumentName());
+			Document d = q.getDocumentModule(c).getDocument(c, q.getDocumentName());
+			newContext.setModuleName(d.getOwningModuleName());
+			newContext.setDocumentName(d.getName());
 		} else if (documentName != null) {
 			Document d = m.getDocument(c, documentName);
 			if (modelName != null) {

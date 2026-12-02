@@ -80,12 +80,14 @@ class ContextualExecutorTest {
 		Customer customer = bindCustomer();
 		Module module = bindModule(customer);
 		when(module.getMetaDataQuery("Contact")).thenReturn(null);
-		Module owningModule = mock(Module.class);
-		when(owningModule.getName()).thenReturn("admin");
 		MetaDataQueryDefinition defaultQuery = mock(MetaDataQueryDefinition.class);
-		when(defaultQuery.getOwningModule()).thenReturn(owningModule);
 		when(defaultQuery.getDocumentName()).thenReturn("Contact");
+		when(defaultQuery.getDocumentModule(customer)).thenReturn(module);
 		when(module.getDocumentDefaultQuery(customer, "Contact")).thenReturn(defaultQuery);
+		Document document = mock(Document.class);
+		when(document.getOwningModuleName()).thenReturn("admin");
+		when(document.getName()).thenReturn("Contact");
+		when(module.getDocument(customer, "Contact")).thenReturn(document);
 		PushListContext push = new PushListContext();
 		push.setModuleName("sales");
 		push.setQueryName("Contact");
@@ -128,6 +130,36 @@ class ContextualExecutorTest {
 		assertEquals("admin", context.getModuleName());
 		assertEquals("Contact", context.getDocumentName());
 		assertEquals(ViewType.list, context.getViewType());
+	}
+
+	/**
+	 * A list context of a query that the module imports is of the query's document, in the module that the query names it
+	 * in, as navigating to that list is.
+	 */
+	@Test
+	void newListContextForAnImportedQueryIsOfTheQuerysDocument() {
+		Customer customer = bindCustomer();
+		Module module = bindModule(customer);
+		Module admin = mock(Module.class);
+		MetaDataQueryDefinition imported = mock(MetaDataQueryDefinition.class);
+		when(imported.getOwningModule()).thenReturn(module);
+		when(imported.getDocumentName()).thenReturn("Contact");
+		when(imported.getDocumentModule(customer)).thenReturn(admin);
+		when(module.getMetaDataQuery("qContacts")).thenReturn(imported);
+		Document contact = mock(Document.class);
+		when(contact.getOwningModuleName()).thenReturn("admin");
+		when(contact.getName()).thenReturn("Contact");
+		when(admin.getDocument(customer, "Contact")).thenReturn(contact);
+		when(module.getName()).thenReturn("sales");
+		PushListContext push = new PushListContext();
+		push.setModuleName("sales");
+		push.setQueryName("qContacts");
+		ContextualExecutor<AutomationContext<GenerateListContext, GenerateEditContext>> executor = newExecutor();
+
+		AutomationContext<GenerateListContext, GenerateEditContext> result = executor.newContext(push, newContext());
+
+		assertEquals("admin", result.getModuleName());
+		assertEquals("Contact", result.getDocumentName());
 	}
 
 	/**
