@@ -72,7 +72,9 @@
 			<documentName>Audit</documentName>
 		</association>
 		<timestamp name="archiveTimestamp" >
+			<documentation>Set by the archive job when the audit is exported. Indexed for the job's export (not yet exported) and delete (exported before the retention).</documentation>
 			<displayName>admin.audit.archiveTimestamp.displayName</displayName>
+			<index>database</index>
 		</timestamp>
 		<text name="archiveFilename">
 			<displayName>admin.audit.archiveFilename.displayName</displayName>

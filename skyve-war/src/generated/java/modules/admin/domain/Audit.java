@@ -222,6 +222,8 @@ public class Audit extends AbstractPersistentBean implements org.skyve.archive.s
 
 	/**
 	 * Archive Timestamp
+	 * <br/>
+	 * Set by the archive job when the audit is exported. Indexed for the job's export (not yet exported) and delete (exported before the retention).
 	 **/
 	private Timestamp archiveTimestamp;
 

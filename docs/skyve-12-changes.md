@@ -218,6 +218,15 @@ Work through this list. Each item links to the detail.
 31. **Security: a Corrupt Archive Error whose file name is not a plain `.archive` name in its document's archive
     directory now fails** instead of being acted on, and DevOps can no longer create or change one, only read and
     delete it. See [Recovering a corrupt archive](#recovering-a-corrupt-archive).
+32. **`ADM_Audit`, `ADM_MailLog` and `ADM_MessageAuditLog` have a new index on `archiveTimestamp`**, as
+    `ADM_Message` has, through which the archive job finds the rows to export (`archiveTimestamp` is null) and the
+    ones to delete (before the retention) rather than by reading the table. They are named
+    `IDX_ADM_Audit_archiveTimestamp`, `IDX_ADM_MailLog_archiveTimestamp` and
+    `IDX_ADM_MessageAuditLog_archiveTimestamp` (`IDX_archiveTimestamp` on MySQL). A DDL update (`ddlSync`) makes them
+    at startup. On a large `ADM_Audit` that takes a while, and on PostgreSQL audited saves wait until it is done,
+    so you may rather make it before you upgrade (on PostgreSQL without holding saves:
+    `create index concurrently IDX_ADM_Audit_archiveTimestamp on ADM_Audit (archiveTimestamp);`). Without
+    `ddlSync`, make all three by hand.
 
 `skyve:assemble` does items 5 and 6 and most of 11, but it does not merge: it deletes and
 replaces the Skyve files in your project, among them everything under `WEB-INF/pages` (your own

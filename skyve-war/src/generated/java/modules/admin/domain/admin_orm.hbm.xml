@@ -33,7 +33,7 @@
 		<property name="millis" index="IDX_ADM_Audit_millis" />
 		<property name="userName" length="254" />
 		<property name="auditDetail" type="text" />
-		<property name="archiveTimestamp" type="Timestamp" />
+		<property name="archiveTimestamp" type="Timestamp" index="IDX_ADM_Audit_archiveTimestamp" />
 		<property name="archiveFilename" length="500" />
 		<filter name="adminAuditNoneFilter" condition="1=0"/>
 		<filter name="adminAuditCustomerFilter" condition="bizCustomer=:customerParam"/>
@@ -474,7 +474,7 @@
 		<property name="subjectVariantCount" />
 		<property name="hasMultipleBodies" />
 		<property name="bodyVariantCount" />
-		<property name="archiveTimestamp" type="Timestamp" />
+		<property name="archiveTimestamp" type="Timestamp" index="IDX_ADM_MailLog_archiveTimestamp" />
 		<property name="archiveFilename" length="500" />
 		<filter name="adminMailLogNoneFilter" condition="1=0"/>
 		<filter name="adminMailLogCustomerFilter" condition="bizCustomer=:customerParam"/>
@@ -530,7 +530,7 @@
 		<property name="criteria" type="text" />
 		<property name="threadId" length="36" />
 		<property name="resultCount" />
-		<property name="archiveTimestamp" type="Timestamp" />
+		<property name="archiveTimestamp" type="Timestamp" index="IDX_ADM_MessageAuditLog_archiveTimestamp" />
 		<property name="archiveFilename" length="500" />
 		<filter name="adminMessageAuditLogNoneFilter" condition="1=0"/>
 		<filter name="adminMessageAuditLogCustomerFilter" condition="bizCustomer=:customerParam"/>

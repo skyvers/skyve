@@ -117,6 +117,8 @@ public class MessageAuditLog extends AbstractPersistentBean implements org.skyve
 
 	/**
 	 * Archived
+	 * <br/>
+	 * Set by the archive job when the message audit log entry is exported. Indexed for the job's export (not yet exported) and delete (exported before the retention).
 	 **/
 	private Timestamp archiveTimestamp;
 

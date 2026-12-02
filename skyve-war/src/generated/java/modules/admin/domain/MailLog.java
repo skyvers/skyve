@@ -218,6 +218,8 @@ public class MailLog extends AbstractPersistentBean implements org.skyve.domain.
 
 	/**
 	 * Archive Timestamp
+	 * <br/>
+	 * Set by the archive job when the mail log is exported. Indexed for the job's export (not yet exported) and delete (exported before the retention).
 	 **/
 	private Timestamp archiveTimestamp;
 
