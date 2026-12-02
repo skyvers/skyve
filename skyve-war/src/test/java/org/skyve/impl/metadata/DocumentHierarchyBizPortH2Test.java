@@ -1,6 +1,7 @@
 package org.skyve.impl.metadata;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -18,6 +19,7 @@ import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.Workbook;
 import org.apache.poi.ss.usermodel.WorkbookFactory;
 import org.junit.jupiter.api.Test;
+import org.skyve.CORE;
 import org.skyve.bizport.BizPortColumn;
 import org.skyve.bizport.BizPortSheet;
 import org.skyve.bizport.SheetKey;
@@ -25,9 +27,13 @@ import org.skyve.domain.Bean;
 import org.skyve.domain.DynamicBean;
 import org.skyve.domain.DynamicPersistentBean;
 import org.skyve.domain.PersistentBean;
+import org.skyve.domain.messages.UploadException;
+import org.skyve.impl.bind.BindUtil;
 import org.skyve.impl.bizport.POIWorkbook;
 import org.skyve.impl.bizport.StandardGenerator;
+import org.skyve.impl.bizport.StandardLoader;
 import org.skyve.metadata.model.Attribute;
+import org.skyve.metadata.model.Attribute.AttributeType;
 import org.skyve.metadata.model.document.Association.AssociationType;
 import org.skyve.metadata.model.document.Collection;
 import org.skyve.metadata.model.document.Collection.CollectionType;
@@ -35,6 +41,8 @@ import org.skyve.metadata.model.document.Document;
 import org.skyve.metadata.model.document.fluent.FluentAssociation;
 import org.skyve.metadata.model.document.fluent.FluentCollection;
 import org.skyve.metadata.model.document.fluent.FluentDynamic;
+import org.skyve.metadata.user.User;
+import org.skyve.persistence.Persistence;
 
 /**
  * Tests that a BizPort export and import of a bean with relations inherited from another module's document are of the document
@@ -61,6 +69,35 @@ class DocumentHierarchyBizPortH2Test extends AbstractDocumentHierarchyH2Test {
 			BizPortSheet sheet = Objects.requireNonNull(workbook.getSheet(new SheetKey("test", BOTTOM)));
 			BizPortColumn column = Objects.requireNonNull(sheet.getColumn("topLink"));
 			assertEquals(new SheetKey("admin", TARGET), column.getReferencedSheet());
+		});
+	}
+
+	/** A workbook exported is imported with the relations of the bean at the bottom linked to the beans of the documents related. */
+	@Test
+	void anImportLinksTheRelationsToTheBeansOfTheDocumentRelated() {
+		withEachOfTheNames(names -> {
+			// what is exported does not depend on the names
+			related(Names.REFERRED_TO);
+			DynamicPersistentBean bean = exported();
+			byte[] exported = export(new POIWorkbook(true), bean);
+			makeTheRepository();
+			related(names);
+
+			UploadException problems = new UploadException();
+			List<Bean> imported;
+			try (Workbook file = WorkbookFactory.create(new ByteArrayInputStream(exported))) {
+				imported = new BeanMaker(new POIWorkbook(customer, file, problems), problems).populate(CORE.getPersistence());
+			}
+
+			assertFalse(problems.hasProblems(), () -> String.valueOf(problems.getErrors()) + problems.getWarnings());
+			assertEquals(1, imported.size());
+			DynamicBean read = (DynamicBean) imported.get(0);
+			Bean link = (Bean) Objects.requireNonNull(read.getDynamic("topLink"));
+			assertEquals(((Bean) Objects.requireNonNull(bean.getDynamic("topLink"))).getBizId(), link.getBizId());
+			assertEquals("admin", link.getBizModule());
+			List<?> links = (List<?>) Objects.requireNonNull(read.getDynamic("topLinks"));
+			assertEquals(1, links.size());
+			assertEquals(elements(bean).get(0).getBizId(), ((Bean) links.get(0)).getBizId());
 		});
 	}
 
@@ -148,5 +185,27 @@ class DocumentHierarchyBizPortH2Test extends AbstractDocumentHierarchyH2Test {
 														.documentName(TARGET)
 														.type(CollectionType.aggregation)
 														.minCardinality(0)).get());
+	}
+
+	/** A loader that makes the beans of the rows, as the hierarchy's documents have no tables to retrieve them from. */
+	private final class BeanMaker extends StandardLoader {
+		private final UploadException problems;
+
+		private BeanMaker(POIWorkbook workbook, UploadException problems) {
+			super(workbook, problems);
+			this.problems = problems;
+		}
+
+		@Override
+		@SuppressWarnings("unchecked")
+		protected <T extends Bean> T getBeanForRow(Persistence persistence, User user, Document document, BizPortSheet sheet) {
+			String id = sheet.getValue(Bean.DOCUMENT_ID, AttributeType.text, problems);
+			if (id == null) {
+				return null;
+			}
+			DynamicPersistentBean result = bean(document);
+			BindUtil.set(result, Bean.DOCUMENT_ID, id);
+			return (T) result;
+		}
 	}
 }

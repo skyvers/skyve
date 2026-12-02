@@ -1046,6 +1046,9 @@ the accesses of components' lookups. The JSON data source of a lookup that has a
   - a BizPort export (`EXT.standardBizExport`, `StandardGenerator`) has the columns and the values of an
     inherited embedded association, and the column of an inherited association refers to the sheet of the
     document that it is to. The embedded values were left out.
+  - a BizPort import (`EXT.standardBizImport`, `StandardLoader`) links an inherited association, and the
+    elements of an inherited collection, to the rows of the sheet of the document that it is to. They were
+    left unlinked with a warning that the sheet is missing, or an error that the row does not exist.
 
 If an application depended on the document of the same name, name the one that it wants: declare the
 relation's document, the query or the menu item in the module that has it.

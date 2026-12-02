@@ -154,7 +154,7 @@ public class StandardLoader {
 				}
 				Document owningDocument = target.getDocument();
 				Module owningModule = customer.getModule(owningDocument.getOwningModuleName());
-				Document elementDocument = owningModule.getDocument(customer, collection.getDocumentName());
+				Document elementDocument = BindUtil.getRelatedDocument(customer, owningModule, owningDocument, collection);
 				populateCollectionFromSheet(collectionBinding,
 												owningDocument, 
 												elementDocument, 
@@ -352,6 +352,7 @@ public class StandardLoader {
 						linkAssociationsFromRow(sheet,
 													customer,
 													module,
+													document,
 													beansBySheetKey.get(createSheetKey(document, masterSheetId)),
 													associations);
 					}
@@ -458,16 +459,20 @@ public class StandardLoader {
 	}
 
 	/**
-	 * Link/Populate all the associations present in the current row of the given sheet.
+	 * Link/Populate all the associations present in the current row of the given sheet,
+	 * each to a bean of the document that it names in the module of the document that declares it.
 	 * 
 	 * @param sheet	The sheet being processed.
+	 * @param customer	The pertinent customer.
+	 * @param module	The module of the sheet's document.
+	 * @param document	The sheet's document, which has the associations, or inherits them.
 	 * @param masterBean	The owning end of the relationship.
-	 * @param associationBindings	The bindings to check and link/populate.
-	 * @throws Exception
+	 * @param associations	The associations to check and link/populate.
 	 */
 	private void linkAssociationsFromRow(@Nonnull BizPortSheet sheet, 
 											@Nullable Customer customer,
 											@Nonnull Module module,
+											@Nonnull Document document,
 											@Nonnull Bean masterBean,
 											@Nonnull List<Association> associations) {
 		// for each association
@@ -498,7 +503,7 @@ public class StandardLoader {
 					continue;
 				}
 
-			Document associatedDocument = module.getDocument(customer, association.getDocumentName());
+			Document associatedDocument = BindUtil.getRelatedDocument(customer, module, document, association);
 			Bean foreignKeyBean = beansBySheetKey.get(createSheetKey(associatedDocument, foreignKeySheetId));
 			if (foreignKeyBean == null) {
 				sheet.addErrorAtCurrentRow(problems, 

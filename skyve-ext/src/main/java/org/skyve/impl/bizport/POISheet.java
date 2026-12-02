@@ -211,7 +211,7 @@ public final class POISheet implements BizPortSheet {
 					if (attribute instanceof Reference reference) {
 						Document owningDocument = target.getDocument();
 						Module owningModule = customer.getModule(owningDocument.getOwningModuleName());
-						Document referenceDocument = owningModule.getDocument(customer, reference.getDocumentName());
+						Document referenceDocument = BindUtil.getRelatedDocument(customer, owningModule, owningDocument, reference);
 						column.setReferencedSheet(new SheetKey(referenceDocument.getOwningModuleName(),
 																referenceDocument.getName()));
 					}
@@ -242,7 +242,7 @@ public final class POISheet implements BizPortSheet {
 					if (reference != null) { // should always be
 						Document owningDocument = target.getDocument();
 						Module owningModule = customer.getModule(owningDocument.getOwningModuleName());
-						Document referenceDocument = owningModule.getDocument(customer, reference.getDocumentName());
+						Document referenceDocument = BindUtil.getRelatedDocument(customer, owningModule, owningDocument, reference);
 						column.setReferencedSheet(new SheetKey(referenceDocument.getOwningModuleName(),
 																referenceDocument.getName()));
 					}
