@@ -228,7 +228,7 @@ public abstract class ContextualExecutor<T extends AutomationContext> implements
 				// As the list grid does, an undefined query name is the name of a document to use the default query of
 				q = m.getDocumentDefaultQuery(c, queryName);
 			}
-			drivingDocument = m.getDocument(c, q.getDocumentName());
+			drivingDocument = q.getDocumentModule(c).getDocument(c, q.getDocumentName());
 		} else if (documentName != null) {
 			drivingDocument = m.getDocument(c, documentName);
 			if (modelName != null) {

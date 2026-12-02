@@ -110,6 +110,7 @@ class ContextualExecutorTest {
 		when(module.getMetaDataQuery("Contact")).thenReturn(null);
 		MetaDataQueryDefinition defaultQuery = mock(MetaDataQueryDefinition.class);
 		when(defaultQuery.getDocumentName()).thenReturn("Contact");
+		when(defaultQuery.getDocumentModule(customer)).thenReturn(module);
 		when(module.getDocumentDefaultQuery(customer, "Contact")).thenReturn(defaultQuery);
 		Document document = mock(Document.class);
 		when(document.getOwningModuleName()).thenReturn("admin");
@@ -127,6 +128,40 @@ class ContextualExecutorTest {
 		assertEquals("admin", context.getModuleName());
 		assertEquals("Contact", context.getDocumentName());
 		assertEquals(ViewType.list, context.getViewType());
+	}
+
+	/**
+	 * Navigating to a list of a query that the module imports takes the query's document from the module that the query
+	 * names it in, not from the list's module, which may have another document of that name or none.
+	 */
+	@Test
+	void navigateListForAnImportedQueryTakesTheDocumentFromTheQuerysDocumentModule() {
+		Customer customer = bindCustomer();
+		Module module = bindModule(customer);
+		Module admin = mock(Module.class);
+		MetaDataQueryDefinition imported = mock(MetaDataQueryDefinition.class);
+		when(imported.getDocumentName()).thenReturn("Contact");
+		when(imported.getDocumentModule(customer)).thenReturn(admin);
+		when(module.getMetaDataQuery("qContacts")).thenReturn(imported);
+		Document contact = mock(Document.class);
+		when(contact.getOwningModuleName()).thenReturn("admin");
+		when(contact.getName()).thenReturn("Contact");
+		when(admin.getDocument(customer, "Contact")).thenReturn(contact);
+		Document salesContact = mock(Document.class);
+		when(salesContact.getOwningModuleName()).thenReturn("sales");
+		when(salesContact.getName()).thenReturn("Contact");
+		when(module.getDocument(customer, "Contact")).thenReturn(salesContact);
+		NavigateList list = new NavigateList();
+		list.setModuleName("sales");
+		list.setQueryName("qContacts");
+		ContextualExecutor<AutomationContext<GenerateListContext, GenerateEditContext>> executor = newExecutor();
+		AutomationContext<GenerateListContext, GenerateEditContext> context = newContext();
+		executor.push(context);
+
+		executor.executeNavigateList(list);
+
+		assertEquals("admin", context.getModuleName());
+		assertEquals("Contact", context.getDocumentName());
 	}
 
 	@Test
