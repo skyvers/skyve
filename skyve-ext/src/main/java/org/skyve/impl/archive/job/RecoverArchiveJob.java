@@ -10,6 +10,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantReadWriteLock.WriteLock;
+import java.util.stream.Stream;
 
 import org.apache.lucene.index.IndexWriter;
 import org.apache.lucene.index.Term;
@@ -72,7 +73,7 @@ public class RecoverArchiveJob extends CancellableJob {
                 LOGGER.atWarn()
                       .setCause(e)
                       .log(msg);
-                getLog().add(msg + " " + e);
+                getLog().add(OWASP.sanitiseLog(msg + " " + e));
 
                 error.setResolution(Resolution.failed);
                 persistence.save(error);
@@ -107,7 +108,7 @@ public class RecoverArchiveJob extends CancellableJob {
             LOGGER.trace("Waiting for write lock on {}", archivePath);
             if (lock.tryLock(1, TimeUnit.MINUTES)) {
                 try {
-                    getLog().add("Starting recovery on " + filename);
+                    getLog().add("Starting recovery on " + OWASP.sanitiseLog(filename));
                     LOGGER.trace("Got write lock on {}", archivePath);
                     doRecovery(error, archivePath, config);
                     return;
@@ -121,8 +122,13 @@ public class RecoverArchiveJob extends CancellableJob {
         return;
     }
 
+    /**
+     * Add a line to the job's log, without its control characters, and log it on the server.
+     * 
+     * @param msg The line, which may hold a file name.
+     */
     private void log(@Nonnull String msg) {
-        getLog().add(msg);
+        getLog().add(OWASP.sanitiseLog(msg));
         LOGGER.debug(msg);
     }
 
@@ -266,10 +272,12 @@ public class RecoverArchiveJob extends CancellableJob {
     }
 
     /**
-     * Blow up if the .archive file doesn't exist, or isn't file.
+     * Blow up if the .archive file doesn't exist, or isn't file, or its directory does not list it under
+     * exactly its name. A file system that ignores case or Unicode normalisation finds a file by a variant
+     * of its name, which its rows' archive marks and index entries do not have.
      */
     private void assertFileExists(@Nonnull ArchiveDocConfig config, @Nonnull Path archivePath) {
-        if (!Files.isRegularFile(archivePath)) {
+        if (!Files.isRegularFile(archivePath) || !isListedByItsName(archivePath)) {
 
             String msg = String.format("Corrupt archive path '%s' is invalid, unable to continue; doc config: %s",
                     OWASP.sanitiseLog(archivePath.toString()), config);
@@ -277,6 +285,23 @@ public class RecoverArchiveJob extends CancellableJob {
             getLog().add(msg);
             LOGGER.warn(msg);
             throw new RecoveryException(msg);
+        }
+    }
+
+    /**
+     * Whether the archive file's directory lists it under exactly its name.
+     * 
+     * @param archivePath The path of a regular file.
+     * @return true if an entry of its directory has exactly its file name.
+     * @throws RecoveryException If the directory cannot be listed.
+     */
+    private static boolean isListedByItsName(@Nonnull Path archivePath) {
+        String name = String.valueOf(archivePath.getFileName());
+        try (Stream<Path> files = Files.list(archivePath.toAbsolutePath()
+                                                        .getParent())) {
+            return files.anyMatch(file -> name.equals(String.valueOf(file.getFileName())));
+        } catch (IOException e) {
+            throw new RecoveryException("Unable to list the directory of " + archivePath, e);
         }
     }
 

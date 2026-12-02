@@ -16,6 +16,7 @@ import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 
 import org.apache.lucene.document.Document;
 import org.apache.lucene.document.Field.Store;
@@ -167,8 +168,42 @@ class RecoverArchiveJobH2Test extends AbstractH2TestTruncate {
 	}
 
 	/**
-	 * A name that is no path at all, and one that is an archive file name not in the directory, each fail their error,
-	 * and the job's log shows them without their control characters, so that they cannot forge a line of it.
+	 * A file system that ignores case, or Unicode normalisation (macOS's, by default), finds a file by a variant of its
+	 * name, which its rows' archive marks and index entries do not have. Such a variant fails its error, and the file,
+	 * its marks and its entries stay. On a file system that minds both, the variants name no file and fail as well.
+	 */
+	@Test
+	void aVariantOfARealFilesNameFailsAndTouchesNothing() throws Exception {
+		String name = "audit-2026-01-01.archive";
+		String composed = "audit-caf\u00e9-2026-01-01.archive";
+		Path directory = AUDIT_CONFIG.getArchiveDirectory();
+		Path file = file(directory.resolve(name));
+		Path composedFile = file(directory.resolve(composed));
+		String auditId = archivedAudit(name);
+		String composedAuditId = archivedAudit(composed);
+		String upperId = error("AUDIT-2026-01-01.archive");
+		String decomposedId = error("audit-cafe\u0301-2026-01-01.archive");
+		commit();
+
+		runJob();
+
+		assertAll(() -> assertEquals(LINES, Files.readString(file)),
+					() -> assertEquals(LINES, Files.readString(composedFile)),
+					() -> assertEquals(List.of(name, composed), fileNames(directory)),
+					() -> assertEquals(name, archiveFilename(auditId)),
+					() -> assertEquals(composed, archiveFilename(composedAuditId)),
+					() -> assertEquals(1, indexEntries(IndexArchivesJob.FILENAME_FIELD, name)),
+					() -> assertEquals(1, indexEntries(IndexArchivesJob.PROGRESS_FILENAME_FIELD, name)),
+					() -> assertEquals(1, indexEntries(IndexArchivesJob.FILENAME_FIELD, composed)),
+					() -> assertEquals(1, indexEntries(IndexArchivesJob.PROGRESS_FILENAME_FIELD, composed)),
+					() -> assertEquals(Resolution.failed.toCode(), resolution(upperId)),
+					() -> assertEquals(Resolution.failed.toCode(), resolution(decomposedId)));
+	}
+
+	/**
+	 * A name that is no path at all, one that is an archive file name not in the directory, and a module and document
+	 * that are not configured each fail their error, and the job's log shows them without their control characters, so
+	 * that they cannot forge a line of it.
 	 */
 	@Test
 	void aNameWithControlCharactersFailsAndIsLoggedWithoutThem() throws Exception {
@@ -176,17 +211,50 @@ class RecoverArchiveJobH2Test extends AbstractH2TestTruncate {
 		String forged = "missing\nRecovery done.archive";
 		String noPathId = error(noPath);
 		String forgedId = error(forged);
+		String forgedDocumentId = error("admin\nRecovery done", "Audit\r", "audit-2026-01-01.archive");
 		commit();
 
 		RecoverArchiveJob job = runJob();
 
 		assertAll(() -> assertEquals(Resolution.failed.toCode(), resolution(noPathId)),
 					() -> assertEquals(Resolution.failed.toCode(), resolution(forgedId)),
+					() -> assertEquals(Resolution.failed.toCode(), resolution(forgedDocumentId)),
+					() -> assertTrue(job.getLog().stream().anyMatch(l -> l.contains("admin_Recovery done.Audit_")),
+										job.getLog().toString()),
 					() -> assertTrue(job.getLog().stream().anyMatch(l -> l.contains("'no_path.archive' is not an archive file name")),
 										job.getLog().toString()),
 					() -> assertTrue(job.getLog().stream().anyMatch(l -> l.contains("missing_Recovery done.archive")),
 										job.getLog().toString()),
 					() -> assertTrue(job.getLog().stream().noneMatch(l -> l.matches("(?s).*\\p{Cntrl}.*")), job.getLog().toString()));
+	}
+
+	/**
+	 * A real archive file whose name has a control character is recovered, and the job's log shows its name without it.
+	 */
+	@Test
+	void aRecoveredNameIsLoggedWithoutItsControlCharacters() throws Exception {
+		String name = "audit\n2026-01-01.archive";
+		Path directory = AUDIT_CONFIG.getArchiveDirectory();
+		Path file = file(directory.resolve(name));
+		String errorId = error(name);
+		commit();
+
+		RecoverArchiveJob job = runJob();
+
+		assertAll(() -> assertFalse(Files.exists(file)),
+					() -> assertEquals(LINES, Files.readString(directory.resolve(name + ".0.corrupt"))),
+					() -> assertEquals(Resolution.resolved.toCode(), resolution(errorId)),
+					() -> assertTrue(job.getLog().contains("Starting recovery on audit_2026-01-01.archive"), job.getLog().toString()),
+					() -> assertTrue(job.getLog().stream().noneMatch(l -> l.matches("(?s).*\\p{Cntrl}.*")), job.getLog().toString()));
+	}
+
+	/**
+	 * The names of the files in a directory, in order.
+	 */
+	private static List<String> fileNames(Path directory) throws IOException {
+		try (Stream<Path> files = Files.list(directory)) {
+			return files.filter(Files::isRegularFile).map(f -> f.getFileName().toString()).sorted().toList();
+		}
 	}
 
 	/**
@@ -247,9 +315,18 @@ class RecoverArchiveJobH2Test extends AbstractH2TestTruncate {
 	 * @return	The error's bizId.
 	 */
 	private static String error(String filename) {
+		return error(AdminDocument.AUDIT.moduleName(), AdminDocument.AUDIT.documentName(), filename);
+	}
+
+	/**
+	 * Saves an unresolved Corrupt Archive Error of the given document's archive file, as a DevOps user can.
+	 *
+	 * @return	The error's bizId.
+	 */
+	private static String error(String module, String document, String filename) {
 		CorruptArchiveError error = CorruptArchiveError.newInstance();
-		error.setArchiveTypeModule(AdminDocument.AUDIT.moduleName());
-		error.setArchiveTypeDocument(AdminDocument.AUDIT.documentName());
+		error.setArchiveTypeModule(module);
+		error.setArchiveTypeDocument(document);
 		error.setFilename(filename);
 		error.setTimestamp(new Timestamp(new Date()));
 		error.setResolution(Resolution.unresolved);

@@ -713,12 +713,13 @@ This fixes a security fault in every earlier version. A DevOps user may create a
 the archive marks of the rows archived under that name and deleted its index entries. The name was not checked, so
 one such as `../../x` or an absolute path had any file that the server could write renamed.
 
-Recovery now acts only on a plain file name ending in `.archive` that lies directly in the archive directory of the
-error's document, which must be one in `archive.documents`, as before. For any other name, one with a directory or
-of another kind of file, the error is marked failed, and no file, row or index entry is touched. The job's log says
-why, with any control characters in the name shown as `_`. The errors that the archive job records itself always have
-such a name, so there is nothing to do unless you create errors by hand: name the file as the archive directory lists
-it.
+Recovery now acts only on a plain file name ending in `.archive` that the archive directory of the error's document
+lists exactly, which must be a document in `archive.documents`, as before. For any other name, one with a directory,
+of another kind of file, or differing in case or Unicode form from the file's (which Windows and macOS would find),
+the error is marked failed, and no file, row or index entry is touched. The job's log says why. The recovery job's
+log now shows any control characters in what it logs, such as an error's file name, module and document, as `_`. The
+errors that the archive job records itself always have such a name, so there is nothing to do unless you create
+errors by hand: name the file exactly as the archive directory lists it.
 
 A symbolic link in the archive directory is renamed itself, and the file that it points to is left as it is.
 
