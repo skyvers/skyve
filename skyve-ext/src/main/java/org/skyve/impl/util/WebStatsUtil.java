@@ -74,11 +74,15 @@ public class WebStatsUtil {
 	 * Records a monthly hit counter for a user/device/user-agent tuple.
 	 *
 	 * <p>Called from the web filter layer before normal servlet persistence setup.
-	 * The method opens its own persistence context, updates/creates a monthly row,
-	 * and commits in a {@code finally} block.
-	 * The user is set on that persistence before the lock that serialises every hit is taken, as the persistence is this
-	 * thread's own; the database work, from begin to commit, is done under the lock (see
-	 * {@link #writeHit(AbstractPersistence, User, String, UserAgentType)}).
+	 * The method sets the user on the thread's persistence, updates/creates a monthly row,
+	 * and, once the transaction has begun, commits in a {@code finally} block.
+	 *
+	 * <p>Side effects: gets the thread's persistence, creating and binding one when none is bound, and sets the user on it;
+	 * once the transaction has begun, {@code commit(true)} closes it and unbinds it from the thread, whether or not the
+	 * hit is recorded. If getting it, setting the user or beginning the transaction fails, it stays bound.
+	 *
+	 * <p>Threading: may be called concurrently. The user is set before the lock is taken, as the persistence is this
+	 * thread's own; the database work, from begin to commit, is serialised on this class's monitor.
 	 *
 	 * @param user Current user
 	 * @param userAgentHeader Raw user-agent header (truncated to 400 chars)
@@ -88,12 +92,14 @@ public class WebStatsUtil {
 	public static void recordHit(@Nonnull User user, @Nullable String userAgentHeader, @Nonnull UserAgentType userAgentType)
 	throws Exception {
 		AbstractPersistence persistence = AbstractPersistence.get();
-		persistence.setUser(user); // user has not been set as the servlet for this filter have not fired yet
+		persistence.setUser(user); // user has not been set as the servlets for this filter have not fired yet
 		writeHit(persistence, user, userAgentHeader, userAgentType);
 	}
 
 	/**
-	 * Updates or creates the monthly row for a hit, and commits and closes the persistence in a {@code finally} block.
+	 * Begins a transaction and updates or creates the monthly row for a hit. Once the transaction has begun, a failure
+	 * rolls it back, and the persistence is committed and closed (and unbound from the thread) in a {@code finally} block.
+	 * If {@code begin()} itself fails, nothing is rolled back or closed.
 	 * Synchronized on this class, so that hits are read and written one at a time and two hits of a new
 	 * user/device/user-agent tuple do not both insert a row.
 	 *
@@ -101,7 +107,8 @@ public class WebStatsUtil {
 	 * @param user Current user
 	 * @param userAgentHeader Raw user-agent header (truncated to 400 chars)
 	 * @param userAgentType Parsed user-agent category
-	 * @throws RuntimeException If hit recording fails, after the transaction is rolled back
+	 * @throws RuntimeException If beginning the transaction fails (nothing is rolled back or closed), or if hit
+	 *         recording fails (after the transaction is rolled back)
 	 */
 	private static synchronized void writeHit(@Nonnull AbstractPersistence persistence,
 												@Nonnull User user,

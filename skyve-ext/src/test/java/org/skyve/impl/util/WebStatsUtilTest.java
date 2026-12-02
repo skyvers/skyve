@@ -90,31 +90,86 @@ class WebStatsUtilTest {
 		verify(persistence).commit(true);
 	}
 
+	/**
+	 * A failed select is rolled back and the persistence still committed and closed, both under the lock that serialises
+	 * every hit.
+	 */
 	@Test
 	void recordHitRollsBackAndStillCommitsWhenSelectFails() throws Exception {
 		AbstractPersistence persistence = bindPersistence();
 		SQL select = sqlReturning(List.of());
 		when(select.scalarResults(String.class)).thenThrow(new IllegalStateException("boom"));
 		when(persistence.newSQL(anyString())).thenReturn(select);
+		List<String> calls = recordLockHeld(persistence);
 		User currentUser = user();
 
 		assertThrows(IllegalStateException.class, () -> WebStatsUtil.recordHit(currentUser, "agent", UserAgentType.other));
 
 		verify(select).putParameter("device", "O", false);
-		verify(persistence).rollback();
-		verify(persistence).commit(true);
+		assertEquals(List.of("setUser false", "begin true", "rollback true", "commit true"), calls);
 	}
 
 	/**
 	 * Setting the user applies the user's document permission scopes to the thread's own persistence, so it runs before
-	 * the lock that serialises every hit, and the database work, from begin to commit, runs under that lock.
+	 * the lock that serialises every hit, and the database work, from begin through the select and the update to commit,
+	 * runs under that lock.
 	 */
 	@Test
 	void recordHitSetsTheUserOutsideTheLockAndWritesUnderIt() throws Exception {
 		AbstractPersistence persistence = bindPersistence();
-		SQL select = sqlReturning(List.of("MONTHLY-1"));
+		SQL select = sqlReturning(List.of());
 		SQL update = sqlReturning(List.of());
 		when(persistence.newSQL(anyString())).thenReturn(select, update);
+		List<String> calls = recordLockHeld(persistence);
+		doAnswer(i -> {
+			calls.add("select " + Thread.holdsLock(WebStatsUtil.class));
+			return List.of("MONTHLY-1");
+		}).when(select).scalarResults(String.class);
+		doAnswer(i -> {
+			calls.add("update " + Thread.holdsLock(WebStatsUtil.class));
+			return Integer.valueOf(1);
+		}).when(update).execute();
+		User user = user();
+
+		WebStatsUtil.recordHit(user, "agent", UserAgentType.desktop);
+
+		assertEquals(List.of("setUser false", "begin true", "select true", "update true", "commit true"), calls);
+		verify(persistence).setUser(user);
+	}
+
+	/**
+	 * The select that finds no monthly row and the insert of a new one run under the same lock, so that two first hits of
+	 * a new user/device/user-agent tuple cannot both insert a row.
+	 */
+	@Test
+	void recordHitSelectsAndInsertsUnderTheLock() throws Exception {
+		AbstractPersistence persistence = bindPersistence();
+		SQL select = sqlReturning(List.of());
+		SQL insert = sqlReturning(List.of());
+		when(persistence.newSQL(anyString())).thenReturn(select, insert);
+		List<String> calls = recordLockHeld(persistence);
+		doAnswer(i -> {
+			calls.add("select " + Thread.holdsLock(WebStatsUtil.class));
+			return List.of();
+		}).when(select).scalarResults(String.class);
+		doAnswer(i -> {
+			calls.add("insert " + Thread.holdsLock(WebStatsUtil.class));
+			return Integer.valueOf(1);
+		}).when(insert).execute();
+
+		WebStatsUtil.recordHit(user(), "agent", UserAgentType.desktop);
+
+		assertEquals(List.of("setUser false", "begin true", "select true", "insert true", "commit true"), calls);
+	}
+
+	/**
+	 * Records, for each of the persistence's setUser, begin, rollback and commit calls, whether the calling thread holds
+	 * the lock that serialises hits (the monitor of {@link WebStatsUtil}).
+	 *
+	 * @param persistence The mocked persistence.
+	 * @return The calls in order, each as its name, a space and whether the lock was held.
+	 */
+	private static List<String> recordLockHeld(AbstractPersistence persistence) {
 		List<String> calls = new ArrayList<>();
 		doAnswer(i -> {
 			calls.add("setUser " + Thread.holdsLock(WebStatsUtil.class));
@@ -125,19 +180,14 @@ class WebStatsUtilTest {
 			return null;
 		}).when(persistence).begin();
 		doAnswer(i -> {
-			calls.add("execute " + Thread.holdsLock(WebStatsUtil.class));
-			return Integer.valueOf(1);
-		}).when(update).execute();
+			calls.add("rollback " + Thread.holdsLock(WebStatsUtil.class));
+			return null;
+		}).when(persistence).rollback();
 		doAnswer(i -> {
 			calls.add("commit " + Thread.holdsLock(WebStatsUtil.class));
 			return null;
 		}).when(persistence).commit(true);
-		User user = user();
-
-		WebStatsUtil.recordHit(user, "agent", UserAgentType.desktop);
-
-		assertEquals(List.of("setUser false", "begin true", "execute true", "commit true"), calls);
-		verify(persistence).setUser(user);
+		return calls;
 	}
 
 	@Test
