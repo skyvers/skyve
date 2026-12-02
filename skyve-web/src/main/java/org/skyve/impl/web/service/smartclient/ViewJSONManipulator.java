@@ -2354,7 +2354,7 @@ public class ViewJSONManipulator extends ViewVisitor {
 	 *
 	 * @param node	The comparison node.
 	 * @param nodeDocument	The document of the node.
-	 * @throws MetaDataException	if a child has no reference name, or it is not a relation.
+	 * @throws MetaDataException	if a child has no reference name, or its binding resolves to no attribute.
 	 */
 	private void addComparisonBindingsForApply(@Nonnull ComparisonComposite node, @Nonnull Document nodeDocument) {
         String nodeReferenceName = node.getReferenceName();

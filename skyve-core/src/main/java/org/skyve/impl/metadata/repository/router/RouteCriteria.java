@@ -240,7 +240,7 @@ public class RouteCriteria implements SerializableMetaData {
 				documentName = d.getName();
 				Attribute a = t.getAttribute();
 				if (a instanceof Relation relation) {
-					d = BindUtil.getRelatedDocument(c, Objects.requireNonNull(m), d, relation); // the binding resolved in it
+					d = BindUtil.getRelatedDocument(c, Objects.requireNonNull(m), d, relation); // m resolved the binding above, so it is not null
 					moduleName = d.getOwningModuleName();
 					documentName = d.getName();
 				}

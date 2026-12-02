@@ -1045,7 +1045,8 @@ the accesses of components' lookups. The JSON data source of a lookup that has a
   that name, these failed; where it had another document of the name, they used that one:
   - a BizPort export (`EXT.standardBizExport`, `StandardGenerator`) has the columns and the values of an
     inherited embedded association, and the column of an inherited association refers to the sheet of the
-    document that it is to. The embedded values were left out.
+    document that it is to. The embedded values were left out, or, for a document with a generated domain
+    class, the export failed.
   - a BizPort import (`EXT.standardBizImport`, `StandardLoader`) links an inherited association, and the
     elements of an inherited collection, to the rows of the sheet of the document that it is to. They were
     left unlinked with a warning that the sheet is missing, or an error that the row does not exist.
@@ -1056,7 +1057,9 @@ the accesses of components' lookups. The JSON data source of a lookup that has a
   - a view that Skyve generates, for a document that has none or with `skyve:generateEditView`, has an editable
     column in a grid for an association to a persistent document, where the association is inherited or the
     grid is of another module's document. The column was the business key, not editable, when the other
-    document was not persistent.
+    document was not persistent. The editable column is a lookup, so a view generated at run time (for a
+    document with no edit view) now gives the user the list of the document that the association is to; where
+    that document is not persistent and the other was, it no longer gives the other document's list.
   - the admin module's audit comparison shows the node of an inherited relation as of the document that it
     is to, with the labels of its attributes. It showed the names as audited, or the other document's labels.
   - `RouteCriteria.canonicalise` with a binding to an inherited relation, or to a relation of another module's
