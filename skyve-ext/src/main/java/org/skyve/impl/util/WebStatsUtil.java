@@ -76,16 +76,37 @@ public class WebStatsUtil {
 	 * <p>Called from the web filter layer before normal servlet persistence setup.
 	 * The method opens its own persistence context, updates/creates a monthly row,
 	 * and commits in a {@code finally} block.
+	 * The user is set on that persistence before the lock that serialises every hit is taken, as the persistence is this
+	 * thread's own; the database work, from begin to commit, is done under the lock (see
+	 * {@link #writeHit(AbstractPersistence, User, String, UserAgentType)}).
 	 *
 	 * @param user Current user
 	 * @param userAgentHeader Raw user-agent header (truncated to 400 chars)
 	 * @param userAgentType Parsed user-agent category
 	 * @throws Exception If hit recording fails
 	 */
-	public static synchronized void recordHit(@Nonnull User user, @Nullable String userAgentHeader, @Nonnull UserAgentType userAgentType)
+	public static void recordHit(@Nonnull User user, @Nullable String userAgentHeader, @Nonnull UserAgentType userAgentType)
 	throws Exception {
 		AbstractPersistence persistence = AbstractPersistence.get();
 		persistence.setUser(user); // user has not been set as the servlet for this filter have not fired yet
+		writeHit(persistence, user, userAgentHeader, userAgentType);
+	}
+
+	/**
+	 * Updates or creates the monthly row for a hit, and commits and closes the persistence in a {@code finally} block.
+	 * Synchronized on this class, so that hits are read and written one at a time and two hits of a new
+	 * user/device/user-agent tuple do not both insert a row.
+	 *
+	 * @param persistence The thread's persistence, with the user set
+	 * @param user Current user
+	 * @param userAgentHeader Raw user-agent header (truncated to 400 chars)
+	 * @param userAgentType Parsed user-agent category
+	 * @throws RuntimeException If hit recording fails, after the transaction is rolled back
+	 */
+	private static synchronized void writeHit(@Nonnull AbstractPersistence persistence,
+												@Nonnull User user,
+												@Nullable String userAgentHeader,
+												@Nonnull UserAgentType userAgentType) {
 		persistence.begin();
 
 		try {

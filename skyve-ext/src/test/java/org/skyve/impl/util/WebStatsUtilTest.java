@@ -7,12 +7,14 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.nullable;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.lang.reflect.Field;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 
@@ -101,6 +103,41 @@ class WebStatsUtilTest {
 		verify(select).putParameter("device", "O", false);
 		verify(persistence).rollback();
 		verify(persistence).commit(true);
+	}
+
+	/**
+	 * Setting the user applies the user's document permission scopes to the thread's own persistence, so it runs before
+	 * the lock that serialises every hit, and the database work, from begin to commit, runs under that lock.
+	 */
+	@Test
+	void recordHitSetsTheUserOutsideTheLockAndWritesUnderIt() throws Exception {
+		AbstractPersistence persistence = bindPersistence();
+		SQL select = sqlReturning(List.of("MONTHLY-1"));
+		SQL update = sqlReturning(List.of());
+		when(persistence.newSQL(anyString())).thenReturn(select, update);
+		List<String> calls = new ArrayList<>();
+		doAnswer(i -> {
+			calls.add("setUser " + Thread.holdsLock(WebStatsUtil.class));
+			return null;
+		}).when(persistence).setUser(any());
+		doAnswer(i -> {
+			calls.add("begin " + Thread.holdsLock(WebStatsUtil.class));
+			return null;
+		}).when(persistence).begin();
+		doAnswer(i -> {
+			calls.add("execute " + Thread.holdsLock(WebStatsUtil.class));
+			return Integer.valueOf(1);
+		}).when(update).execute();
+		doAnswer(i -> {
+			calls.add("commit " + Thread.holdsLock(WebStatsUtil.class));
+			return null;
+		}).when(persistence).commit(true);
+		User user = user();
+
+		WebStatsUtil.recordHit(user, "agent", UserAgentType.desktop);
+
+		assertEquals(List.of("setUser false", "begin true", "execute true", "commit true"), calls);
+		verify(persistence).setUser(user);
 	}
 
 	@Test
