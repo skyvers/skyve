@@ -1070,6 +1070,8 @@ the accesses of components' lookups. The JSON data source of a lookup that has a
   - the completion of an expression (`ExpressionEvaluator.completeExpression`, which a Bizlet's `complete` can
     offer) through an inherited relation offers the attributes of the document that the relation is to. It
     offered malformed bindings, or the other document's attributes.
+  - domain generation decides whether a sortable, filterable or editable query column through an inherited
+    relation is persistent by the document that the relation is to. It failed, or decided by the other document.
 
 If an application depended on the document of the same name, name the one that it wants: declare the
 relation's document, the query or the menu item in the module that has it.

@@ -25,6 +25,9 @@ import org.skyve.domain.PersistentBean;
 import org.skyve.impl.bind.BindUtil;
 import org.skyve.impl.bind.BindingExpressionEvaluator;
 import org.skyve.impl.generate.ViewGenerator;
+import org.skyve.impl.metadata.module.ModuleImpl;
+import org.skyve.impl.metadata.module.query.MetaDataQueryDefinitionImpl;
+import org.skyve.impl.metadata.module.query.MetaDataQueryProjectedColumnImpl;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.repository.router.RouteCriteria;
 import org.skyve.impl.metadata.repository.view.Actions;
@@ -340,6 +343,28 @@ class DocumentHierarchyRelatedH2Test extends AbstractDocumentHierarchyH2Test {
 
 			assertTrue(completions.contains("topLink.targetText"), completions::toString);
 			assertFalse(completions.contains("topLink.ownText"), completions::toString);
+		});
+	}
+
+	/**
+	 * A sortable column of a query, through an inherited relation, is validated by the persistence of the document related, as
+	 * a binding through a document that is not persistent cannot be sorted.
+	 */
+	@Test
+	void aQueryIsValidatedByThePersistenceOfTheDocumentRelated() {
+		withEachOfTheNames(names -> {
+			related(names);
+			MetaDataQueryDefinitionImpl query = new MetaDataQueryDefinitionImpl();
+			query.setName("qHierarchy");
+			query.setDescription("qHierarchy");
+			query.setDocumentName(BOTTOM);
+			query.setOwningModule(test);
+			MetaDataQueryProjectedColumnImpl column = new MetaDataQueryProjectedColumnImpl();
+			column.setBinding("topLink.deepLink.deepText");
+			query.getColumns().add(column);
+			((ModuleImpl) test).putQuery(query);
+
+			repository.validateModuleForGenerateDomain(customer, test);
 		});
 	}
 

@@ -526,7 +526,7 @@ public class LocalDesignRepository extends FileSystemRepository {
 												nonPersistent = true;
 												break;
 											}
-											owningDocument = owningModule.getDocument(customer, relationAttribute.getDocumentName());
+											owningDocument = BindUtil.getRelatedDocument(customer, owningModule, owningDocument, relationAttribute);
 										}
 										owningModule = customer.getModule(owningDocument.getOwningModuleName());
 									}
