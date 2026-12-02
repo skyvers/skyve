@@ -1877,6 +1877,30 @@ class OverridableDomainGeneratorCustomerOverrideTest {
 				() -> assertTrue(acmeMapping.contains("<joined-subclass name=\"modules.sales.domain.Sub\""), acmeMapping));
 	}
 
+	/** Base, Mid extends Base and Leaf extends Mid, all joined, with acme's override of Mid in the strategy. */
+	private static Fixture middleOfAHierarchy(ExtensionStrategy midStrategy) {
+		return new Fixture()
+				.vanilla(document("Base", "SALES_Base", ExtensionStrategy.joined, null, "code"))
+				.vanilla(document("Mid", "SALES_Mid", ExtensionStrategy.joined, "Base", "mid"))
+				.vanilla(document("Leaf", "SALES_Leaf", ExtensionStrategy.joined, "Mid", "leaf"))
+				.acme(document("Mid", "SALES_Mid", midStrategy, "Base", "mid"));
+	}
+
+	@Test
+	void overridingADocumentInTheMiddleOfAHierarchyToChangeItsStrategyIsRefused() {
+		assertRefused(middleOfAHierarchy(ExtensionStrategy.single),
+						"Customer acme's override of document sales.Mid changes its strategy from joined to single, but other documents extend Mid (sales.Leaf)",
+						KEEP_PERSISTENCE,
+						"Keep its strategy joined in the override, or change the vanilla document.");
+	}
+
+	@Test
+	void overridingADocumentInTheMiddleOfAHierarchyWithItsStrategyIsNotRefused() throws Exception {
+		Map<String, String> files = assertConsistentMappings(middleOfAHierarchy(ExtensionStrategy.joined));
+		String acmeMapping = files.get("customers/acme/modules/orm.hbm.xml");
+		assertTrue(acmeMapping.contains("<joined-subclass name=\"modules.sales.domain.Leaf\""), acmeMapping);
+	}
+
 	@Test
 	void overridingATransientSubclassToMakeItPersistentIsRefused() {
 		assertRefused(new Fixture()
