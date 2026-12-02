@@ -3,6 +3,7 @@ package org.skyve.impl.metadata;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.reflect.Constructor;
@@ -10,8 +11,10 @@ import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.SortedMap;
 import java.util.TreeMap;
 
 import org.junit.jupiter.api.Test;
@@ -25,8 +28,23 @@ import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.repository.router.RouteCriteria;
 import org.skyve.impl.metadata.repository.view.Actions;
 import org.skyve.impl.metadata.repository.view.ViewMetaData;
+import org.skyve.impl.metadata.repository.view.actions.CustomAction;
+import org.skyve.impl.metadata.view.container.form.Form;
+import org.skyve.impl.metadata.view.container.form.FormColumn;
+import org.skyve.impl.metadata.view.container.form.FormItem;
+import org.skyve.impl.metadata.view.container.form.FormRow;
+import org.skyve.impl.metadata.view.reference.ActionReference;
+import org.skyve.impl.metadata.view.widget.Blurb;
+import org.skyve.impl.metadata.view.widget.Link;
+import org.skyve.impl.metadata.view.widget.bound.input.LookupDescription;
+import org.skyve.impl.metadata.view.widget.bound.tabular.DataGrid;
+import org.skyve.impl.metadata.view.widget.bound.tabular.DataGridContainerColumn;
 import org.skyve.impl.web.service.smartclient.ViewBindings;
 import org.skyve.impl.web.service.smartclient.ViewJSONManipulator;
+import org.skyve.metadata.MetaData;
+import org.skyve.metadata.MetaDataException;
+import org.skyve.metadata.SerializableMetaData;
+import org.skyve.metadata.customer.Customer;
 import org.skyve.metadata.model.document.Association.AssociationType;
 import org.skyve.metadata.model.document.Collection.CollectionType;
 import org.skyve.metadata.model.document.Document;
@@ -35,10 +53,12 @@ import org.skyve.metadata.model.document.fluent.FluentCollection;
 import org.skyve.metadata.model.document.fluent.FluentDocument;
 import org.skyve.metadata.model.document.fluent.FluentDynamic;
 import org.skyve.metadata.module.Module;
+import org.skyve.metadata.module.query.MetaDataQueryColumn;
 import org.skyve.metadata.user.User;
 import org.skyve.metadata.view.View;
 import org.skyve.metadata.view.model.comparison.ComparisonComposite;
 import org.skyve.metadata.view.model.comparison.ComparisonProperty;
+import org.skyve.metadata.view.model.list.InMemoryListModel;
 import org.skyve.util.DataBuilder;
 import org.skyve.util.test.TestUtil;
 
@@ -179,13 +199,7 @@ class DocumentHierarchyRelatedH2Test extends AbstractDocumentHierarchyH2Test {
 	@Test
 	void dataIsBuiltOfTheDocumentRelated() {
 		withEachOfTheNames(names -> {
-			related(names);
-			FluentDynamic dynamic = new FluentDynamic();
-			repository.putDocument(admin, text(document(TOP, "ADM").dynamic(dynamic), "topText").addAssociation(association("topLink", TARGET))
-					.addCollection(new FluentCollection().name("topLinks").displayName("Top Links").documentName(TARGET)
-											.type(CollectionType.aggregation).minCardinality(0)).get());
-			repository.putDocument(kitchensink, text(document(MIDDLE, "KIT").extendsDocument(TOP).dynamic(dynamic), "middleText").get());
-			bottom = repository.putDocument(test, text(document(BOTTOM, "TEST").extendsDocument(MIDDLE).dynamic(dynamic), "bottomText").get());
+			dynamicHierarchy(names, new FluentDynamic());
 
 			assertAll(() -> assertOfTheDocumentsRelated(new DataBuilder().optional(true).depth(3).build(test, bottom)),
 						() -> assertOfTheDocumentsRelated(TestUtil.constructRandomInstance(CORE.getUser(), test, bottom, 3)));
@@ -198,6 +212,118 @@ class DocumentHierarchyRelatedH2Test extends AbstractDocumentHierarchyH2Test {
 			Bean related = (Bean) Objects.requireNonNull(BindUtil.get(bean, binding), binding);
 			assertEquals("admin." + documentName, related.getBizModule() + '.' + related.getBizDocument(), binding);
 		});
+	}
+
+	/**
+	 * A view is validated against the document that an inherited relation is to: an expression and an action of a grid's row, and
+	 * the model of a lookup.
+	 */
+	@Test
+	void aViewIsValidatedAgainstTheDocumentRelated() {
+		withEachOfTheNames(names -> {
+			dynamicHierarchy(names, new FluentDynamic().addModel("targets", TargetModel.class.getName()));
+			repository.putView(customer, admin.getDocument(customer, TARGET), view("edit", "RelatedAction"));
+			if (names == Names.ITS_OWN) {
+				Document own = repository.putDocument(test, text(document(TARGET, "OWN").dynamic(new FluentDynamic()), "ownText").get());
+				repository.putView(customer, own, view("edit", "OwnAction"));
+			}
+			LookupDescription lookup = new LookupDescription();
+			lookup.setBinding("topLink");
+			lookup.setDescriptionBinding(Bean.BIZ_KEY);
+			lookup.setModelName("targets");
+
+			assertAll(() -> assertValidation(true, grid(blurb("{targetText}"))),
+						() -> assertValidation(false, grid(blurb("{ownText}"))),
+						() -> assertValidation(true, grid(link("RelatedAction"))),
+						() -> assertValidation(false, grid(link("OwnAction"))),
+						() -> assertValidation(true, form(lookup)));
+		});
+	}
+
+	/** Validates the edit view of the document at the bottom, with a widget, for the generation of the domain. */
+	private void assertValidation(boolean valid, SerializableMetaData widget) {
+		ViewMetaData metaData = view("edit");
+		metaData.getContained().add(widget);
+		repository.putView(customer, bottom, metaData);
+		View view = bottom.getView(UXUI, customer, "edit");
+		if (valid) {
+			repository.validateViewForGenerateDomain(customer, bottom, view, UXUI);
+		}
+		else {
+			assertThrows(MetaDataException.class, () -> repository.validateViewForGenerateDomain(customer, bottom, view, UXUI));
+		}
+	}
+
+	/** Makes a grid of the inherited collection with a column of a widget. */
+	private static DataGrid grid(MetaData widget) {
+		DataGridContainerColumn column = new DataGridContainerColumn();
+		column.getWidgets().add(widget);
+		DataGrid result = new DataGrid();
+		result.setBinding("topLinks");
+		result.getColumns().add(column);
+		return result;
+	}
+
+	private static Blurb blurb(String markup) {
+		Blurb result = new Blurb();
+		result.setMarkup(markup);
+		return result;
+	}
+
+	/** Makes a link to an action of the edit view of a grid's row. */
+	private static Link link(String actionName) {
+		ActionReference reference = new ActionReference();
+		reference.setActionName(actionName);
+		Link result = new Link();
+		result.setValue(actionName);
+		result.setReference(reference);
+		return result;
+	}
+
+	private static Form form(LookupDescription lookup) {
+		FormItem item = new FormItem();
+		item.setWidget(lookup);
+		FormRow row = new FormRow();
+		row.getItems().add(item);
+		Form result = new Form();
+		result.getColumns().add(new FormColumn());
+		result.getRows().add(row);
+		return result;
+	}
+
+	/** A list model of the document related, that is no document's of the hierarchy. */
+	public static class TargetModel extends InMemoryListModel<Bean> {
+		@Override
+		public void postConstruct(Customer customer, boolean runtime) {
+			Module module = customer.getModule("admin");
+			setDrivingDocument(module, module.getDocument(customer, TARGET));
+			super.postConstruct(customer, runtime);
+		}
+
+		@Override
+		public List<Bean> getRows() {
+			return List.of();
+		}
+
+		@Override
+		public String getDescription() {
+			return TARGET;
+		}
+
+		@Override
+		public List<MetaDataQueryColumn> getColumns() {
+			return List.of();
+		}
+
+		@Override
+		public Bean update(String bizId, SortedMap<String, Object> properties) {
+			throw new UnsupportedOperationException();
+		}
+
+		@Override
+		public void remove(String bizId) {
+			throw new UnsupportedOperationException();
+		}
 	}
 
 	/** Makes an audit of the document at the bottom, compared with another, or not. */
@@ -271,6 +397,17 @@ class DocumentHierarchyRelatedH2Test extends AbstractDocumentHierarchyH2Test {
 		}
 	}
 
+	/** Puts the hierarchy into the repository as {@link #related(Names)} does, with its documents dynamic, and a collection too at the top. */
+	private void dynamicHierarchy(Names names, FluentDynamic bottomDynamic) {
+		related(names);
+		FluentDynamic dynamic = new FluentDynamic();
+		repository.putDocument(admin, text(document(TOP, "ADM").dynamic(dynamic), "topText").addAssociation(association("topLink", TARGET))
+				.addCollection(new FluentCollection().name("topLinks").displayName("Top Links").documentName(TARGET)
+										.type(CollectionType.aggregation).minCardinality(0)).get());
+		repository.putDocument(kitchensink, text(document(MIDDLE, "KIT").extendsDocument(TOP).dynamic(dynamic), "middleText").get());
+		bottom = repository.putDocument(test, text(document(BOTTOM, "TEST").extendsDocument(MIDDLE).dynamic(bottomDynamic), "bottomText").get());
+	}
+
 	/**
 	 * Puts another document of the name of a document related into a module: of the same attributes, so that the bindings
 	 * check out, but not persistent.
@@ -289,11 +426,19 @@ class DocumentHierarchyRelatedH2Test extends AbstractDocumentHierarchyH2Test {
 		return new FluentAssociation().name(name).displayName(name).documentName(documentName).type(AssociationType.aggregation);
 	}
 
-	private static ViewMetaData view(String name) {
+	/** Makes a view with custom actions. */
+	private static ViewMetaData view(String name, String... actionNames) {
 		ViewMetaData result = new ViewMetaData();
 		result.setName(name);
 		result.setTitle(name);
-		result.setActions(new Actions());
+		Actions actions = new Actions();
+		for (String actionName : actionNames) {
+			CustomAction action = new CustomAction();
+			action.setClassName(actionName);
+			action.setDisplayName(actionName);
+			actions.getActions().add(action);
+		}
+		result.setActions(actions);
 		return result;
 	}
 }

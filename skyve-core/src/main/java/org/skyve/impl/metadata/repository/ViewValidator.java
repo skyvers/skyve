@@ -427,6 +427,15 @@ class ViewValidator extends ViewVisitor {
 		}
 	}
 
+	/**
+	 * Validates the binding expressions in a message against the view's document, or, in a data widget, against the document
+	 * that its relation names in the module of the document that declares it.
+	 *
+	 * @param message	The message, or {@code null}.
+	 * @param widgetIdentifier	The widget, for the exception.
+	 * @param description	What the message is, for the exception.
+	 * @throws MetaDataException	if an expression is malformed.
+	 */
 	private void validateMessageExpressions(@Nullable String message,
 												@Nonnull String widgetIdentifier,
 												@Nonnull String description) {
@@ -437,7 +446,7 @@ class ViewValidator extends ViewVisitor {
 				Attribute targetAttribute = target.getAttribute();
 				// Collection and Inverse are appropriate here...
 				if (targetAttribute instanceof Relation relation) {
-					testDocument = module.getDocument(customer, relation.getDocumentName());
+					testDocument = BindUtil.getRelatedDocument(customer, module, target.getDocument(), relation);
 				}
 			}
 			String error = BindUtil.validateMessageExpressions(message, customer, testDocument);
@@ -1537,8 +1546,7 @@ class ViewValidator extends ViewVisitor {
 			}
 			TargetMetaData target = Binder.getMetaDataForBinding(customer, module, document, fullBinding);
 			Relation relation = (Relation) Objects.requireNonNull(target.getAttribute());
-			Document targetDocument = customer.getModule(target.getDocument().getOwningModuleName())
-					.getDocument(customer, relation.getDocumentName());
+			Document targetDocument = BindUtil.getRelatedDocument(customer, module, target.getDocument(), relation);
 			if ((! targetDocument.getName().equals(drivingDocument.getName())) ||
 					(! targetDocument.getOwningModuleName().equals(drivingDocument.getOwningModuleName()))) {
 				throw new MetaDataException(lookupIdentifier + IN + viewIdentifier + " model must drive the lookup target document.");
@@ -2096,11 +2104,7 @@ class ViewValidator extends ViewVisitor {
 						if (targetReference == null) {
 							throw new MetaDataException("Target Reference " + dataWidgetBinding + DNE);
 						}
-						ModuleImpl targetModule = (ModuleImpl) repository.getModule(customer, target.getDocument().getOwningModuleName());
-						if (targetModule == null) {
-							throw new MetaDataException("Target module " + target.getDocument().getOwningModuleName() + DNE);
-						}
-						DocumentImpl targetDocument = (DocumentImpl) targetModule.getDocument(customer, targetReference.getDocumentName());
+						DocumentImpl targetDocument = (DocumentImpl) BindUtil.getRelatedDocument(customer, module, target.getDocument(), targetReference);
 
 						// This is a container column of an existing row in a table/grid - so get the edit view
 						ViewImpl targetView = (ViewImpl) targetDocument.getView(currentUxUi, customer, ViewType.edit.toString());
