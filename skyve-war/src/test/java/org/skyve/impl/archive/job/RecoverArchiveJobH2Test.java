@@ -249,6 +249,73 @@ class RecoverArchiveJobH2Test extends AbstractH2TestTruncate {
 	}
 
 	/**
+	 * With a second {@code archive.documents} entry for audits, in a directory of its own, an error of a file that is
+	 * only in the second entry's directory is recovered there, rather than looked for in the first entry's only.
+	 */
+	@Test
+	@SuppressWarnings("resource") // the indexer owns the writer and its directory, and the test has it close them
+	void aFileInTheDirectoryOfASecondEntryForTheDocumentIsRecoveredThere() throws Exception {
+		String name = "audit-2026-01-01.archive";
+		ArchiveDocConfig second = new ArchiveDocConfig(AdminDocument.AUDIT, "audit-archive-2", 1);
+		UtilImpl.ARCHIVE_CONFIG = new ArchiveConfig(120, 100, List.of(AUDIT_CONFIG, second), ArchiveConfig.DISABLED.cacheConfig(),
+														ArchiveConfig.DISABLED.schedule());
+		Directory index = new ByteBuffersDirectory();
+		ArchiveLuceneIndexerSingleton.getInstance().addIndexWriter(second, new IndexWriter(index, new IndexWriterConfig()), index);
+		try {
+			Path file = file(second.getArchiveDirectory().resolve(name));
+			Files.createDirectories(AUDIT_CONFIG.getArchiveDirectory());
+			String auditId = archivedAudit(name);
+			String errorId = error(name);
+			commit();
+
+			runJob();
+
+			assertAll(() -> assertFalse(Files.exists(file)),
+						() -> assertEquals(LINES, Files.readString(second.getArchiveDirectory().resolve(name + ".0.corrupt"))),
+						() -> assertNull(archiveFilename(auditId)),
+						() -> assertEquals(Resolution.resolved.toCode(), resolution(errorId)));
+		}
+		finally {
+			ArchiveLuceneIndexerSingleton.getInstance().removeIndexWriter(second);
+		}
+	}
+
+	/**
+	 * A file name that is in the directories of two {@code archive.documents} entries for audits does not say which
+	 * file is corrupt, so its error fails, and both files, the rows archived under the name and its index entries stay.
+	 */
+	@Test
+	@SuppressWarnings("resource") // the indexer owns the writer and its directory, and the test has it close them
+	void aNameInTheDirectoriesOfTwoEntriesForTheDocumentFailsAndTouchesNothing() throws Exception {
+		String name = "audit-2026-01-01.archive";
+		ArchiveDocConfig second = new ArchiveDocConfig(AdminDocument.AUDIT, "audit-archive-2", 1);
+		UtilImpl.ARCHIVE_CONFIG = new ArchiveConfig(120, 100, List.of(AUDIT_CONFIG, second), ArchiveConfig.DISABLED.cacheConfig(),
+														ArchiveConfig.DISABLED.schedule());
+		Directory index = new ByteBuffersDirectory();
+		ArchiveLuceneIndexerSingleton.getInstance().addIndexWriter(second, new IndexWriter(index, new IndexWriterConfig()), index);
+		try {
+			Path first = file(AUDIT_CONFIG.getArchiveDirectory().resolve(name));
+			Path other = file(second.getArchiveDirectory().resolve(name));
+			String auditId = archivedAudit(name);
+			String errorId = error(name);
+			commit();
+
+			RecoverArchiveJob job = runJob();
+
+			assertAll(() -> assertTrue(Files.exists(first)),
+						() -> assertTrue(Files.exists(other)),
+						() -> assertEquals(name, archiveFilename(auditId)),
+						() -> assertEquals(1, indexEntries(IndexArchivesJob.FILENAME_FIELD, name)),
+						() -> assertEquals(Resolution.failed.toCode(), resolution(errorId)),
+						() -> assertTrue(job.getLog().stream().anyMatch(l -> l.contains("is in the archive directories of 2 entries")),
+											job.getLog().toString()));
+		}
+		finally {
+			ArchiveLuceneIndexerSingleton.getInstance().removeIndexWriter(second);
+		}
+	}
+
+	/**
 	 * The names of the files in a directory, in order.
 	 */
 	private static List<String> fileNames(Path directory) throws IOException {

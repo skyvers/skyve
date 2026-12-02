@@ -789,6 +789,10 @@ directory lists it.
 
 A symbolic link in the archive directory is renamed itself, and the file that it points to is left as it is.
 
+When `archive.documents` has more than one entry for the error's document, each with a directory of its own, recovery
+acts on the file in whichever of their directories lists it, where it used to look in the first entry's only. A name
+that more than one of their directories lists fails the error, as it does not say which file is corrupt.
+
 ### The inbox
 
 The cockpit's Inbox tab holds the things that wait for a user to act on, such as flow activities or

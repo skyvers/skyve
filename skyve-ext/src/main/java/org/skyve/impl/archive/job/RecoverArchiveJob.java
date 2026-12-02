@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantReadWriteLock.WriteLock;
@@ -95,12 +96,10 @@ public class RecoverArchiveJob extends CancellableJob {
         // safety check on age of error?
         // hard to do in a headless job...
 
-        ArchiveDocConfig config = findConfig(error);
-
         String filename = error.getFilename();
-        Path archivePath = resolveArchivePath(config, filename);
-
-        assertFileExists(config, archivePath);
+        ArchiveFile archive = findArchiveFile(error, filename);
+        ArchiveDocConfig config = archive.config();
+        Path archivePath = archive.path();
 
         WriteLock lock = repo.getLockFor(archivePath.toFile())
                              .writeLock();
@@ -272,20 +271,64 @@ public class RecoverArchiveJob extends CancellableJob {
     }
 
     /**
-     * Blow up if the .archive file doesn't exist, or isn't file, or its directory does not list it under
-     * exactly its name. A file system that ignores case or Unicode normalisation finds a file by a variant
-     * of its name, which its rows' archive marks and index entries do not have.
+     * An archive file, and the <em>archive.documents</em> entry whose directory it is in.
+     *
+     * @param config The entry.
+     * @param path The file's normalised path.
      */
-    private void assertFileExists(@Nonnull ArchiveDocConfig config, @Nonnull Path archivePath) {
-        if (!Files.isRegularFile(archivePath) || !isListedByItsName(archivePath)) {
+    private record ArchiveFile(@Nonnull ArchiveDocConfig config, @Nonnull Path path) {
+    }
 
-            String msg = String.format("Corrupt archive path '%s' is invalid, unable to continue; doc config: %s",
-                    OWASP.sanitiseLog(archivePath.toString()), config);
-
-            getLog().add(msg);
-            LOGGER.warn(msg);
-            throw new RecoveryException(msg);
+    /**
+     * Find the error's archive file in the directory of the <em>archive.documents</em> entry for its document that
+     * lists it. A document may have more than one entry, each with a directory of its own, and an archive file's
+     * name does not say which it is in, so the file must be in exactly one of their directories: otherwise the rows
+     * and index entries of another file of the name could be changed.
+     *
+     * @param error The error.
+     * @param filename The error's file name.
+     * @return The archive file.
+     * @throws RecoveryException If the name is not a plain archive file name, if no entry's directory lists it
+     * 		exactly, or if more than one entry's does, as the log says.
+     */
+    private @Nonnull ArchiveFile findArchiveFile(@Nonnull CorruptArchiveError error, @Nullable String filename) {
+        List<ArchiveDocConfig> configs = findConfigs(error);
+        List<ArchiveFile> found = new ArrayList<>(1);
+        for (ArchiveDocConfig config : configs) {
+            Path path = resolveArchivePath(config, filename);
+            // entries that share a directory find the same file
+            if (isArchiveFile(path) && found.stream().noneMatch(file -> file.path().equals(path))) {
+                found.add(new ArchiveFile(config, path));
+            }
         }
+        if (found.size() == 1) {
+            return found.get(0);
+        }
+
+        String msg;
+        if (found.isEmpty()) {
+            ArchiveDocConfig config = configs.get(0);
+            msg = String.format("Corrupt archive path '%s' is invalid, unable to continue; doc config: %s",
+                    OWASP.sanitiseLog(resolveArchivePath(config, filename).toString()), config);
+        } else {
+            msg = String.format("Corrupt archive file name '%s' is in the archive directories of %d entries for its document, unable to continue",
+                    OWASP.sanitiseLog(filename), Integer.valueOf(found.size()));
+        }
+        getLog().add(msg);
+        LOGGER.warn(msg);
+        throw new RecoveryException(msg);
+    }
+
+    /**
+     * Whether a path is a regular file that its directory lists under exactly its name. A file system that ignores
+     * case or Unicode normalisation finds a file by a variant of its name, which its rows' archive marks and index
+     * entries do not have.
+     *
+     * @param path The path.
+     * @return true if it is such a file.
+     */
+    private static boolean isArchiveFile(@Nonnull Path path) {
+        return Files.isRegularFile(path) && isListedByItsName(path);
     }
 
     /**
@@ -338,12 +381,27 @@ public class RecoverArchiveJob extends CancellableJob {
         throw new RecoveryException(msg, invalid);
     }
 
-    private @Nonnull ArchiveDocConfig findConfig(@Nonnull CorruptArchiveError error) {
+    /**
+     * The <em>archive.documents</em> entries for the error's document, in the order of the configuration.
+     *
+     * @param error The error.
+     * @return The entries; never empty.
+     * @throws RecoveryException If there is none.
+     */
+    private static @Nonnull List<ArchiveDocConfig> findConfigs(@Nonnull CorruptArchiveError error) {
         String module = error.getArchiveTypeModule();
         String document = error.getArchiveTypeDocument();
-        return Util.getArchiveConfig()
-                   .findArchiveDocConfig(module, document)
-                   .orElseThrow(() -> new RecoveryException("Unable to find archive config for " + module + "." + document));
+        List<ArchiveDocConfig> docConfigs = Util.getArchiveConfig()
+                                                .docConfigs();
+        List<ArchiveDocConfig> result = (docConfigs == null) ?
+                                            List.of() :
+                                            docConfigs.stream()
+                                                      .filter(c -> c.module().equals(module) && c.document().equals(document))
+                                                      .toList();
+        if (result.isEmpty()) {
+            throw new RecoveryException("Unable to find archive config for " + module + "." + document);
+        }
+        return result;
     }
 
     private @Nonnull List<CorruptArchiveError> listUnresolvedErrors() {
