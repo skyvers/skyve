@@ -310,6 +310,10 @@ unsaved changes on it are lost. Other clients see a failed request.
   and `canOpen(User, InboxLink)`. `Cockpit` has five more abstract methods, so an implementation of
   your own must add them. What the panel reads is Skyve's own (`InternalCockpit`), not for
   applications. See [The inbox](#the-inbox).
+- Fixed: `FluentInverseOne.referenceName(String)` and `FluentInverseMany.referenceName(String)` set the
+  inverse's reference name. They set its document name instead, so an inverse built with them named
+  the reference as its document and had no reference, and so did one copied with `from(...)`. Code of
+  yours that worked round it with `get().setReferenceName(...)` still works.
 
 ### Sanitised values
 
