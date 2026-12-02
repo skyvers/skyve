@@ -216,17 +216,18 @@ Work through this list. Each item links to the detail.
     or change the vanilla document, and generate again. See
     [Overrides in an inheritance hierarchy](typed-metadata-references.md#overrides-in-an-inheritance-hierarchy).
 31. **Security: a Corrupt Archive Error whose file name is not a plain `.archive` name in its document's archive
-    directory now fails** instead of being acted on, and DevOps can no longer create or change one, only read and
-    delete it. See [Recovering a corrupt archive](#recovering-a-corrupt-archive).
+    directory now fails** instead of being acted on, and DevOps can no longer create or change one in its views,
+    only read and delete it. See [Recovering a corrupt archive](#recovering-a-corrupt-archive).
 32. **`ADM_Audit`, `ADM_MailLog` and `ADM_MessageAuditLog` have a new index on `archiveTimestamp`**, as
     `ADM_Message` has, through which the archive job finds the rows to export (`archiveTimestamp` is null) and the
     ones to delete (before the retention) rather than by reading the table. They are named
     `IDX_ADM_Audit_archiveTimestamp`, `IDX_ADM_MailLog_archiveTimestamp` and
     `IDX_ADM_MessageAuditLog_archiveTimestamp` (`IDX_archiveTimestamp` on MySQL). A DDL update (`ddlSync`) makes them
-    at startup. On a large `ADM_Audit` that takes a while, and on PostgreSQL audited saves wait until it is done,
-    so you may rather make it before you upgrade (on PostgreSQL without holding saves:
-    `create index concurrently IDX_ADM_Audit_archiveTimestamp on ADM_Audit (archiveTimestamp);`). Without
-    `ddlSync`, make all three by hand.
+    at startup. On a large `ADM_Audit` that takes a while, and audited saves wait until it is done (except on
+    MySQL, which builds it while they go on), so you may rather make it before you upgrade (on PostgreSQL without
+    holding saves: `create index concurrently IDX_ADM_Audit_archiveTimestamp on ADM_Audit (archiveTimestamp);`).
+    Without `ddlSync`, make the first two by hand. `ADM_MessageAuditLog` is new (item 16), so only a database made
+    by a pre-release of Skyve 12 lacks its index.
 
 `skyve:assemble` does items 5 and 6 and most of 11, but it does not merge: it deletes and
 replaces the Skyve files in your project, among them everything under `WEB-INF/pages` (your own
@@ -779,10 +780,12 @@ the error is marked failed, and no file, row or index entry is touched. The job'
 log now shows any control characters, line separators and bidirectional controls in what it logs, such as an error's
 file name, module and document, as `_`. The errors that the archive job records itself always have such a name.
 
-DevOps now reads and deletes Corrupt Archive Errors, and no longer creates or changes them (`_R_DC`): only the archive
-job does. So a failed error can no longer be set back to unresolved by hand. A role of yours that grants create or
-update on `admin.CorruptArchiveError` gives its users what DevOps had; the checks above still apply to what they
-enter, so name the file exactly as the archive directory lists it.
+DevOps now reads and deletes Corrupt Archive Errors, and no longer creates or changes them in their views (`_R_DC`),
+so a failed error can no longer be set back to unresolved by hand. DevOps can still put rows into
+`ADM_CorruptArchiveError`, as into any admin table, through Import/Export and Data Maintenance's import and restore,
+which do not check document privileges; the checks above apply to those rows too. A role of yours that grants create
+or update on `admin.CorruptArchiveError` gives its users what DevOps had: name the file exactly as the archive
+directory lists it.
 
 A symbolic link in the archive directory is renamed itself, and the file that it points to is left as it is.
 
