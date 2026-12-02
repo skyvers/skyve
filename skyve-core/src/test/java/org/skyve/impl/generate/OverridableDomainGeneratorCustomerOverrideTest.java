@@ -1846,6 +1846,7 @@ class OverridableDomainGeneratorCustomerOverrideTest {
 	void overridingASingleBaseToMakeItJoinedIsRefused() {
 		assertRefused(hierarchy(ExtensionStrategy.single, false, false, false).acme(document("Base", "SALES_Base", ExtensionStrategy.joined, null, "code")),
 						"Customer acme's override of document sales.Base changes its strategy from single to joined, but other documents extend Base (sales.Sub)",
+						KEEP_PERSISTENCE,
 						"Keep its strategy single in the override, or change the vanilla document.");
 	}
 
@@ -1853,7 +1854,27 @@ class OverridableDomainGeneratorCustomerOverrideTest {
 	void overridingAJoinedBaseToRenameItsTableIsRefused() {
 		assertRefused(hierarchy(ExtensionStrategy.joined, false, false, false).acme(document("Base", "SALES_Renamed", ExtensionStrategy.joined, null, "code")),
 						"Customer acme's override of document sales.Base changes its table from SALES_Base to SALES_Renamed, but other documents extend Base (sales.Sub)",
+						KEEP_PERSISTENCE,
 						"Keep SALES_Base in the override, or change the vanilla document.");
+	}
+
+	@Test
+	void overridingAPolymorphicMappedBaseToGiveItATableIsRefused() {
+		assertRefused(hierarchy(ExtensionStrategy.mapped, false, false, false).acme(document("Base", "SALES_Base", ExtensionStrategy.mapped, null, "code")),
+						"Customer acme's override of document sales.Base changes its table from none to SALES_Base, but other documents extend Base (sales.Sub)",
+						KEEP_PERSISTENCE,
+						"Keep it without a table in the override, or change the vanilla document.");
+	}
+
+	/** A document that extends nothing is mapped the same with no strategy as joined. */
+	@Test
+	void overridingAJoinedRootWithNoStrategyIsNotRefused() throws Exception {
+		Map<String, String> files = assertConsistentMappings(hierarchy(ExtensionStrategy.joined, false, false, false)
+				.acme(document("Base", "SALES_Base", null, null, "code")));
+		String acmeMapping = files.get("customers/acme/modules/orm.hbm.xml");
+		assertAll(
+				() -> assertTrue(acmeMapping.contains("<class name=\"modules.sales.domain.Base\""), acmeMapping),
+				() -> assertTrue(acmeMapping.contains("<joined-subclass name=\"modules.sales.domain.Sub\""), acmeMapping));
 	}
 
 	@Test

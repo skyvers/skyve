@@ -199,15 +199,17 @@ Work through this list. Each item links to the detail.
     [Documents of one name in two modules](#documents-of-one-name-in-two-modules).
 30. **Domain generation now refuses a customer's override that makes a document that other persistent or
     mapped documents extend mapped, persistent or transient when the vanilla document is not, or changes its
-    strategy or table, or makes persistent a document that extends another and is transient in the vanilla
-    module**, such as an override of a mapped base with `<persistent name="..."/>`. The documents that extend
-    it are mapped by the vanilla document's persistence, in tables that every customer shares, so the
-    customer's mapping could not follow. A mapped base made persistent gave a customer `orm.hbm.xml` that did
-    not load when a document extended it with the joined strategy, and its attributes were not saved for that
-    customer when the extending document had no strategy. A joined base made single failed other customers'
-    saves of the documents that extend it, a single base made joined gave a mapping that did not load, a
-    base's table renamed failed the customer's saves of them, and a transient document made persistent could
-    not be saved. Generation now stops, naming the customer, the document and the documents that extend it.
+    strategy or table, or gives a mapped one a table or takes its table away, or makes persistent a document
+    that extends another and is transient in the vanilla module**, such as an override of a mapped base with
+    `<persistent name="..."/>`. The documents that extend it are mapped by the vanilla document's persistence,
+    in tables that every customer shares, so the customer's mapping could not follow. A mapped base made
+    persistent gave a customer `orm.hbm.xml` that did not load when a document extended it with the joined
+    strategy, and its attributes were not saved for that customer when the extending document had no strategy.
+    A joined base made single failed other customers' saves of the documents that extend it, a single base made
+    joined gave a mapping that did not load, a base's table renamed failed the customer's saves of them, a
+    mapped base without a table given one stopped generation with a `NullPointerException`, and a transient
+    document made persistent could not be saved. A document that extends nothing may leave out
+    `strategy="joined"`, or add it, as it maps the same. Generation now stops, naming the customer, the document and the documents that extend it.
     Keep the vanilla document's persistence, strategy and table in the override (keep a mapped base mapped),
     or change the vanilla document, and generate again. See
     [Overrides in an inheritance hierarchy](typed-metadata-references.md#overrides-in-an-inheritance-hierarchy).

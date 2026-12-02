@@ -348,9 +348,11 @@ public final class OverridableDomainGenerator extends DomainGenerator {
 	 * attributes are columns of their tables, and a persistent one's are in its own table, which theirs
 	 * join or share. So, for a document that other persistent or mapped documents extend, the override
 	 * cannot make it mapped, persistent or transient when the vanilla document is not, or, when both are
-	 * persistent, change its strategy or table: the base's attributes would not be saved, the mapping would
-	 * not load, or saves would fail, other customers' too. And the override of a transient document that
-	 * extends another cannot make it persistent, as no mapping of the hierarchy has it.
+	 * persistent, change its strategy (see {@link #strategyChanged(Document, ExtensionStrategy, ExtensionStrategy)})
+	 * or table, or, when both are mapped, give it a table or take its table away: the base's attributes would
+	 * not be saved, the mapping would not load or generate, or saves would fail, other customers' too. And
+	 * the override of a transient document that extends another cannot make it persistent, as no mapping of
+	 * the hierarchy has it.
 	 *
 	 * @param customerOverride	The customer's override.
 	 * @throws MetaDataException	if the override changes the persistence of a document in one of these ways.
@@ -380,16 +382,22 @@ public final class OverridableDomainGenerator extends DomainGenerator {
 			problem = " makes it " + overridePersistence;
 			keep = "it " + vanillaPersistence;
 		}
-		else if (PERSISTENT.equals(vanillaPersistence) && (vanillaPersistent != null) && (overridePersistent != null)) {
+		else if ((! TRANSIENT.equals(vanillaPersistence)) && (vanillaPersistent != null) && (overridePersistent != null)) {
+			ExtensionStrategy vanillaStrategy = vanillaPersistent.getStrategy();
+			ExtensionStrategy overrideStrategy = overridePersistent.getStrategy();
 			String vanillaIdentifier = vanillaPersistent.getPersistentIdentifier();
 			String overrideIdentifier = overridePersistent.getPersistentIdentifier();
-			if (vanillaPersistent.getStrategy() != overridePersistent.getStrategy()) {
-				problem = " changes its strategy from " + vanillaPersistent.getStrategy() + " to " + overridePersistent.getStrategy();
-				keep = "its strategy " + vanillaPersistent.getStrategy();
+			if (strategyChanged(vanillaDocument, vanillaStrategy, overrideStrategy)) {
+				problem = " changes its strategy from " + strategyName(vanillaStrategy) + " to " + strategyName(overrideStrategy);
+				keep = (vanillaStrategy == null) ? "no strategy" : "its strategy " + vanillaStrategy;
 			}
-			else if (! Objects.equals(vanillaIdentifier, overrideIdentifier)) {
-				problem = " changes its table from " + vanillaIdentifier + " to " + overrideIdentifier;
-				keep = vanillaIdentifier;
+			// a mapped document with a table maps it as a class of its own, one without has no mapping
+			else if (PERSISTENT.equals(vanillaPersistence) ?
+						(! Objects.equals(vanillaIdentifier, overrideIdentifier)) :
+						((vanillaIdentifier == null) != (overrideIdentifier == null))) {
+				problem = " changes its table from " + ((vanillaIdentifier == null) ? "none" : vanillaIdentifier) +
+							" to " + ((overrideIdentifier == null) ? "none" : overrideIdentifier);
+				keep = (vanillaIdentifier == null) ? "it without a table" : vanillaIdentifier;
 			}
 		}
 		if (problem != null) {
@@ -398,6 +406,33 @@ public final class OverridableDomainGenerator extends DomainGenerator {
 											"). The documents that extend it are mapped by the vanilla document's persistence, in tables every customer shares." +
 											" Keep " + keep + " in the override, or change the vanilla document.");
 		}
+	}
+
+	/**
+	 * Determines whether an override's strategy maps a document differently from the vanilla one. A
+	 * document that extends nothing is the root of its mapping, which is the same with no strategy as
+	 * joined: only single adds the discriminator. Any other change of strategy changes the mapping.
+	 *
+	 * @param vanillaDocument	The vanilla document.
+	 * @param from	The vanilla document's strategy.
+	 * @param to	The override's strategy.
+	 * @return	true if the mapping would change.
+	 */
+	private static boolean strategyChanged(@Nonnull Document vanillaDocument, @Nullable ExtensionStrategy from, @Nullable ExtensionStrategy to) {
+		if (vanillaDocument.getExtends() == null) {
+			return ExtensionStrategy.single.equals(from) != ExtensionStrategy.single.equals(to);
+		}
+		return from != to;
+	}
+
+	/**
+	 * Names a strategy for a refusal.
+	 *
+	 * @param strategy	The strategy, or null for none.
+	 * @return	the strategy's name, or "no strategy".
+	 */
+	private static @Nonnull String strategyName(@Nullable ExtensionStrategy strategy) {
+		return (strategy == null) ? "no strategy" : strategy.toString();
 	}
 
 	/** What {@link #persistenceKind(Document)} calls a document with a table of its own. */
