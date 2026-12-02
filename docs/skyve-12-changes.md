@@ -1034,6 +1034,13 @@ the accesses of components' lookups. The JSON data source of a lookup that has a
 If an application depended on the document of the same name, name the one that it wants: declare the
 relation's document, the query or the menu item in the module that has it.
 
+### Printing a document of another module
+
+The Print action of a view of a document that its module refers to (`<document ref="..." moduleRef="...">`)
+now prints. Its generated report typed the record as a class of the view's module
+(`modules.<viewModule>.domain.<Document>`), which does not exist, so the report failed to compile. It is now
+the document's own class, in the module that declares it. Nothing is needed to take this.
+
 ### The public user is cached
 
 Skyve asks for a customer's public user (the user its configuration names for public pages) for
