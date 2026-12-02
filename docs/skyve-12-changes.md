@@ -1037,6 +1037,9 @@ the accesses of components' lookups. The JSON data source of a lookup that has a
     mail and security logs and Refresh Document Tuples) has the type column of an inherited association of a
     single or mapped document when the document that it is to is mapped polymorphically. The column was left
     out, or named when it was not there.
+  - the type of a dynamic bean's inherited relation that is null (`Binder.getPropertyType`, which a value set
+    through a compound binding is converted to) is the bean class of the document that the relation is to.
+    It threw, or was the class of the other document.
 
 If an application depended on the document of the same name, name the one that it wants: declare the
 relation's document, the query or the menu item in the module that has it.

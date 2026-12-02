@@ -2277,12 +2277,22 @@ public final class BindUtil {
 		}
 	}
 
+	/**
+	 * Resolves the bean class of the document that a bean's relation is to, which the relation names within the module of
+	 * the document that declares it.
+	 *
+	 * @param bean	The bean that has the relation.
+	 * @param reference	The relation, which the bean's document has or inherits.
+	 * @return	The bean class.
+	 * @throws ClassNotFoundException	if the related document's bean class cannot be loaded.
+	 */
 	private static @Nonnull Class<?> resolveRelationBeanClass(@Nonnull Bean bean,
 													   @Nonnull Reference reference) throws ClassNotFoundException {
 		Customer customer = CORE.getCustomer();
 		Module module = customer.getModule(bean.getBizModule());
-		Document document = module.getDocument(customer, reference.getDocumentName());
-		return ((DocumentImpl) document).getBeanClass(customer);
+		Document document = module.getDocument(customer, bean.getBizDocument());
+		Document relatedDocument = getRelatedDocument(customer, module, document, reference);
+		return ((DocumentImpl) relatedDocument).getBeanClass(customer);
 	}
 
 	private static @Nonnull Class<?> resolveCompoundPropertyType(@Nonnull Object bean,

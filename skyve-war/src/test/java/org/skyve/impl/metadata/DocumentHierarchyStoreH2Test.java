@@ -66,8 +66,8 @@ import modules.admin.domain.Contact;
 import modules.test.domain.AllAttributesPersistent;
 
 /**
- * Tests that where an inherited relation is stored, what is made for it and what is rendered for its rows are of the document
- * that it names within the module of the document that declares it.
+ * Tests that where an inherited relation is stored, how it is read and typed, what is made for it and what is rendered for its
+ * rows are of the document that it names within the module of the document that declares it.
  */
 class DocumentHierarchyStoreH2Test extends AbstractDocumentHierarchyH2Test {
 	private static final String DEEP = "HierarchyDeep";
@@ -153,6 +153,17 @@ class DocumentHierarchyStoreH2Test extends AbstractDocumentHierarchyH2Test {
 			List<Bean> readElements = (List<Bean>) Objects.requireNonNull(read.getDynamic("topLinks"));
 			assertEquals(1, readElements.size());
 			assertSame(read, ((ChildBean<?>) readElements.get(0)).getParent());
+		});
+	}
+
+	/** The type of a dynamic bean's inherited relation that is null is the bean class of the document related. */
+	@Test
+	void theTypeOfANullInheritedRelationIsOfTheDocumentRelated() {
+		withEachOfTheNames(names -> {
+			children(names);
+			DynamicPersistentBean bean = bean("test", BOTTOM);
+
+			assertEquals(DynamicPersistentChildBean.class, BindUtil.getPropertyType(bean, "topLink"));
 		});
 	}
 
