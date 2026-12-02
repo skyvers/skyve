@@ -1072,6 +1072,9 @@ the accesses of components' lookups. The JSON data source of a lookup that has a
     offered malformed bindings, or the other document's attributes.
   - domain generation decides whether a sortable, filterable or editable query column through an inherited
     relation is persistent by the document that the relation is to. It failed, or decided by the other document.
+  - the Flutter and React generators generate a grid of an inherited relation, or of a relation of another
+    module's document. They failed. A `ComponentRenderer` of your own is given the alias of the document that
+    the relation is to for the grid's action column, not the other document's.
 
 If an application depended on the document of the same name, name the one that it wants: declare the
 relation's document, the query or the menu item in the module that has it.

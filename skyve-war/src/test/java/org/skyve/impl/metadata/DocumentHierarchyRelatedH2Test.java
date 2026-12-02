@@ -16,6 +16,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.SortedMap;
 import java.util.TreeMap;
+import java.util.TreeSet;
 
 import org.junit.jupiter.api.Test;
 import org.skyve.CORE;
@@ -25,6 +26,10 @@ import org.skyve.domain.PersistentBean;
 import org.skyve.impl.bind.BindUtil;
 import org.skyve.impl.bind.BindingExpressionEvaluator;
 import org.skyve.impl.generate.ViewGenerator;
+import org.skyve.impl.generate.client.ClientViewRenderer;
+import org.skyve.impl.generate.client.RenderedComponent;
+import org.skyve.impl.generate.client.flutter.FlutterComponentRenderer;
+import org.skyve.impl.generate.client.flutter.FlutterLayoutRenderer;
 import org.skyve.impl.metadata.module.ModuleImpl;
 import org.skyve.impl.metadata.module.query.MetaDataQueryDefinitionImpl;
 import org.skyve.impl.metadata.module.query.MetaDataQueryProjectedColumnImpl;
@@ -65,6 +70,7 @@ import org.skyve.metadata.view.model.comparison.ComparisonProperty;
 import org.skyve.metadata.view.model.list.InMemoryListModel;
 import org.skyve.util.DataBuilder;
 import org.skyve.util.test.TestUtil;
+import org.skyve.web.UserAgentType;
 
 import modules.admin.Audit.models.AuditComparisonModel;
 import modules.admin.domain.Audit;
@@ -77,6 +83,7 @@ import modules.admin.domain.Audit.Operation;
  */
 class DocumentHierarchyRelatedH2Test extends AbstractDocumentHierarchyH2Test {
 	private static final String DEEP = "HierarchyDeep";
+	private static final String OTHER = "Other";
 	private static final String OWNER = "HierarchyOwner";
 	private static final String TARGET_TEXT = "Target Text";
 	private static final String UXUI = "desktop";
@@ -368,6 +375,59 @@ class DocumentHierarchyRelatedH2Test extends AbstractDocumentHierarchyH2Test {
 		});
 	}
 
+	/**
+	 * The client generators' grids are of the documents that their relations are to: one inherited by the document at the bottom,
+	 * and one of a document of another module than the view's.
+	 */
+	@Test
+	void aClientGridIsOfTheDocumentRelated() {
+		withEachOfTheNames(names -> {
+			dynamicHierarchy(names, new FluentDynamic());
+			repository.putDocument(admin, text(document(TARGET, "ADM").dynamic(new FluentDynamic()), "targetText")
+					.addAssociation(association("deepLink", DEEP))
+					.addCollection(new FluentCollection().name("deepLinks").displayName("Deep Links").documentName(DEEP)
+											.type(CollectionType.aggregation).minCardinality(0)).get());
+			ViewMetaData view = view("edit");
+			for (String binding : new String[] {"topLinks", "topLink.deepLinks"}) {
+				DataGrid grid = new DataGrid();
+				grid.setBinding(binding);
+				view.getContained().add(grid);
+			}
+			repository.putView(customer, bottom, view);
+			AliasRenderer renderer = new AliasRenderer(this);
+
+			renderer.visit();
+
+			assertEquals(List.of(TARGET, DEEP), renderer.aliases);
+		});
+	}
+
+	/** A client renderer of the edit view of the document at the bottom that keeps the document alias of each grid. */
+	private static final class AliasRenderer extends ClientViewRenderer {
+		private final List<String> aliases = new ArrayList<>();
+
+		private AliasRenderer(DocumentHierarchyRelatedH2Test hierarchy) {
+			super(CORE.getUser(), hierarchy.test, hierarchy.bottom, hierarchy.bottom.getView(UXUI, hierarchy.customer, "edit"), UXUI);
+			FlutterComponentRenderer components = new FlutterComponentRenderer(new TreeSet<>(), "") {
+				@Override
+				public RenderedComponent addDataGridActionColumn(RenderedComponent component,
+																	RenderedComponent current,
+																	DataGrid grid,
+																	String dataWidgetVar,
+																	String gridColumnExpression,
+																	String singularDocumentAlias,
+																	boolean inline) {
+					aliases.add(singularDocumentAlias);
+					return current;
+				}
+			};
+			components.setUserAgentType(UserAgentType.desktop);
+			FlutterLayoutRenderer layouts = new FlutterLayoutRenderer(new TreeSet<>());
+			layouts.setUserAgentType(UserAgentType.desktop);
+			setRenderers(components, layouts);
+		}
+	}
+
 	/** Makes an audit of the document at the bottom, compared with another, or not. */
 	private static Audit audit(String detail, String comparedDetail) {
 		Audit result = Audit.newInstance();
@@ -452,10 +512,10 @@ class DocumentHierarchyRelatedH2Test extends AbstractDocumentHierarchyH2Test {
 
 	/**
 	 * Puts another document of the name of a document related into a module: of the same attributes, so that the bindings
-	 * check out, but not persistent.
+	 * check out, but not persistent, and of another alias.
 	 */
 	private void own(Module module, String name) {
-		FluentDocument result = text(document(name, "OWN").dynamic(new FluentDynamic()), "targetText").addText(textAttribute("deepText"));
+		FluentDocument result = text(document(name, "OWN").singularAlias(OTHER).dynamic(new FluentDynamic()), "targetText").addText(textAttribute("deepText"));
 		if (TARGET.equals(name)) {
 			result.addAssociation(association("deepLink", DEEP));
 		}
