@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 
 import org.skyve.domain.Bean;
+import org.skyve.impl.bind.BindUtil;
 import org.skyve.impl.metadata.model.document.DocumentImpl;
 import org.skyve.impl.metadata.model.document.InverseOne;
 import org.skyve.impl.metadata.model.document.field.Content;
@@ -487,6 +488,19 @@ public class ViewGenerator {
 		}
 	}
 
+	/**
+	 * Generates a data grid of a document: a lookup column for an aggregation, or a column of each property otherwise. The
+	 * column of an association is not editable if the document that it names, in the module of the document that declares it,
+	 * cannot be queried.
+	 *
+	 * @param collectionType	The type of the grid's collection, or composition for an inverse.
+	 * @param customer	The customer to do this for.
+	 * @param module	The module of the view.
+	 * @param document	The document of the grid's rows.
+	 * @param dataGridBinding	The grid's binding, or {@code null}.
+	 * @param propertyNames	The names of the document's properties to make columns of.
+	 * @return	The grid.
+	 */
 	@SuppressWarnings("java:S3776") // Complexity OK
 	private static @Nonnull DataGrid generateDataGrid(@Nonnull CollectionType collectionType,
 														@Nonnull Customer customer,
@@ -534,7 +548,7 @@ public class ViewGenerator {
 				// Set this field as non-editable coz the default widget (lookup description) 
 				// cannot query the document as its either an embedded association or not persistent
 				else if (attribute instanceof Association association) {
-					Document associationDocument = module.getDocument(customer, association.getDocumentName());
+					Document associationDocument = BindUtil.getRelatedDocument(customer, module, target.getDocument(), association);
 					if (AssociationType.embedded.equals(association.getType()) || // embedded
 							(! associationDocument.isPersistable())) { // not persistent document
 						column.setBinding(Binder.createCompoundBinding(propertyName, Bean.BIZ_KEY));

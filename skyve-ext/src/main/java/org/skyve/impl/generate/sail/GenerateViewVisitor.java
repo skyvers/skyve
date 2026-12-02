@@ -306,7 +306,7 @@ public class GenerateViewVisitor extends NoOpViewVisitor {
 
 		TargetMetaData target = BindUtil.getMetaDataForBinding(customer, module, document, binding);
 		Relation relation = (Relation) target.getAttribute();
-		Document gridDocument = (relation == null) ? null : module.getDocument(customer, relation.getDocumentName());
+		Document gridDocument = (relation == null) ? null : BindUtil.getRelatedDocument(customer, module, target.getDocument(), relation);
 		// The renderers show the grid's New only to a user who can create its document
 		if ((gridDocument != null) && (! user.canCreateDocument(gridDocument))) {
 			return;

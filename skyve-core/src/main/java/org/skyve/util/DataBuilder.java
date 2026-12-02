@@ -513,12 +513,8 @@ public class DataBuilder {
 							}
 		
 							AssociationImpl association = (AssociationImpl) attribute;
-							Module associationModule = module;
-							String associationModuleRef = module.getDocumentRefs().get(association.getDocumentName()).getReferencedModuleName();
-							if (associationModuleRef != null) {
-								associationModule = customer.getModule(associationModuleRef);
-							}
-							Document associationDocument = associationModule.getDocument(customer, association.getDocumentName());
+							Document associationDocument = BindUtil.getRelatedDocument(customer, module, document, association);
+							Module associationModule = customer.getModule(associationDocument.getOwningModuleName());
 							String newBinding = binding.isEmpty() ? name : BindUtil.createCompoundBinding(binding, name);
 							if (trace) {
 								trace(new StringBuilder(128).append("Set \"").append(newBinding).append("\" to new data"), currentDepth + 1);
@@ -539,11 +535,8 @@ public class DataBuilder {
 		
 							Collection collection = (Collection) attribute;
 							int minCardinality = collection.getMinCardinality();
-							Module collectionModule = module;
-							String collectionModuleRef = module.getDocumentRefs().get(collection.getDocumentName()).getReferencedModuleName();
-							if (collectionModuleRef != null) {
-								collectionModule = customer.getModule(collectionModuleRef);
-							}
+							Document collectionDocument = BindUtil.getRelatedDocument(customer, module, document, collection);
+							Module collectionModule = customer.getModule(collectionDocument.getOwningModuleName());
 							int cardinality = Math.max(minCardinality, 1); // default to a single element
 							
 							// check if there is a cardinality set by the build for this collection
@@ -554,7 +547,6 @@ public class DataBuilder {
 								}
 							}
 
-							Document collectionDocument = collectionModule.getDocument(customer, collection.getDocumentName());
 							for (int i = 0; i < cardinality; i++) {
 								String newBinding = binding.isEmpty() ? name : BindUtil.createIndexedBinding(BindUtil.createCompoundBinding(binding, name), i);
 								if (trace) {

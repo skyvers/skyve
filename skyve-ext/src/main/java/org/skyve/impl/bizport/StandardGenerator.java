@@ -292,6 +292,16 @@ public final class StandardGenerator {
 		}
 	}
 
+	/**
+	 * Sets the values of a bean's scalar attributes and the IDs of its associations in the current row of a sheet,
+	 * recursing into embedded associations, each of the document that it names in the module of the document that declares it.
+	 *
+	 * @param sheet	The sheet, at the bean's row.
+	 * @param columnBindings	The bindings of the sheet's columns.
+	 * @param currentDocument	The document of the bean, or of the embedded association.
+	 * @param bean	The bean the values are from.
+	 * @param embeddedAssociationName	If recursing an embedded association, its name.
+	 */
 	@SuppressWarnings("java:S3776") // Complexity OK
 	private void generateRowData(@Nonnull BizPortSheet sheet,
 									@Nonnull Set<String> columnBindings,
@@ -311,7 +321,7 @@ public final class StandardGenerator {
 			if ((! AttributeType.collection.equals(type)) && (! Bean.BIZ_KEY.equals(name))) {
 				if (attribute instanceof Association association) {
 					final Module owningModule = customer.getModule(currentDocument.getOwningModuleName());
-					final Document associationDocument = owningModule.getDocument(customer, association.getDocumentName());
+					final Document associationDocument = BindUtil.getRelatedDocument(customer, owningModule, currentDocument, association);
 
 					if (AssociationType.embedded.equals(association.getType())) { // embedded
 						generateRowData(sheet, columnBindings, associationDocument, bean, name);
@@ -426,7 +436,7 @@ public final class StandardGenerator {
 
 				if (attribute instanceof Association association) {
 					final Module owningModule = customer.getModule(currentDocumentOwningModuleName);
-					final Document associationDocument = owningModule.getDocument(customer, association.getDocumentName());
+					final Document associationDocument = BindUtil.getRelatedDocument(customer, owningModule, currentDocument, association);
 					final String displayName = attribute.getLocalisedDisplayName();
 
 					if (AssociationType.embedded.equals(association.getType())) { // embedded - just add compound bindings to the current sheet

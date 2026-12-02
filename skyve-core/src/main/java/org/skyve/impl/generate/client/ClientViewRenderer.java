@@ -1360,7 +1360,10 @@ public class ClientViewRenderer extends ViewRenderer {
 	}
 
 	/**
-	 * Finalises rendering for a data-grid style widget and clears row-scoped state.
+	 * Finalises rendering for a data-grid style widget and clears row-scoped state. The grid's document alias is of the
+	 * document that its relation names in the module of the document that declares it.
+	 *
+	 * @param widget	The data grid or repeater.
 	 */
 	private void renderedDataWidget(@Nonnull AbstractDataWidget widget) {
 		// Determine the document alias
@@ -1369,7 +1372,7 @@ public class ClientViewRenderer extends ViewRenderer {
 		if (target != null) {
 			Relation targetRelation = (Relation) target.getAttribute();
 			if (targetRelation != null) {
-				alias = module.getDocument(customer, targetRelation.getDocumentName()).getLocalisedSingularAlias();
+				alias = BindUtil.getRelatedDocument(customer, module, target.getDocument(), targetRelation).getLocalisedSingularAlias();
 			}
 		}
 

@@ -717,7 +717,8 @@ public class PrimeFacesInlineWebDriverExecutor extends WebDriverExecutor<PrimeFa
 	}
 
 	/**
-	 * Executes zoom-in and pushes a nested edit context for the resolved relation target.
+	 * Executes zoom-in and pushes a nested edit context for the document that the relation names in the module of the
+	 * document that declares it.
 	 *
 	 * @param zoom the zoom-in action step to execute
 	 */
@@ -742,14 +743,12 @@ public class PrimeFacesInlineWebDriverExecutor extends WebDriverExecutor<PrimeFa
 		TargetMetaData target = BindUtil.getMetaDataForBinding(c, m, d, binding);
 		Relation relation = (Relation) target.getAttribute();
 		if (relation != null) { // should always be
-			String newDocumentName = relation.getDocumentName();
-			d = m.getDocument(c, newDocumentName);
-			String newModuleName = d.getOwningModuleName();
+			d = BindUtil.getRelatedDocument(c, m, target.getDocument(), relation);
 			
 			// Push it
 			PushEditContext push = new PushEditContext();
-			push.setModuleName(newModuleName);
-			push.setDocumentName(newDocumentName);
+			push.setModuleName(d.getOwningModuleName());
+			push.setDocumentName(d.getName());
 			push.execute(this);
 		}
 	}
@@ -805,7 +804,8 @@ public class PrimeFacesInlineWebDriverExecutor extends WebDriverExecutor<PrimeFa
 	}
 
 	/**
-	 * Emits DataGrid gesture script and pushes nested edit context when navigation enters a related row.
+	 * Emits DataGrid gesture script and pushes nested edit context when navigation enters a related row, of the document
+	 * that the grid's relation names in the module of the document that declares it.
 	 *
 	 * @param step the originating data-grid step
 	 * @param binding the data-grid binding identifier
@@ -887,14 +887,12 @@ public class PrimeFacesInlineWebDriverExecutor extends WebDriverExecutor<PrimeFa
 			TargetMetaData target = BindUtil.getMetaDataForBinding(c, m, d, binding);
 			Relation relation = (Relation) target.getAttribute();
 			if (relation != null) { // should always be
-				String newDocumentName = relation.getDocumentName();
-				d = m.getDocument(c, newDocumentName);
-				String newModuleName = d.getOwningModuleName();
+				d = BindUtil.getRelatedDocument(c, m, target.getDocument(), relation);
 				
 				// Push it
 				PushEditContext push = new PushEditContext();
-				push.setModuleName(newModuleName);
-				push.setDocumentName(newDocumentName);
+				push.setModuleName(d.getOwningModuleName());
+				push.setDocumentName(d.getName());
 				push.execute(this);
 			}
 		}

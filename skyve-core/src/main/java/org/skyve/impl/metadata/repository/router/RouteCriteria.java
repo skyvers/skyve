@@ -1,5 +1,7 @@
 package org.skyve.impl.metadata.repository.router;
 
+import java.util.Objects;
+
 import org.skyve.impl.bind.BindUtil;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.util.UtilImpl;
@@ -205,7 +207,8 @@ public class RouteCriteria implements SerializableMetaData {
 	 *
 	 * <p>For non-map actions this resolves {@code binding} against the supplied or
 	 * configured customer metadata and rewrites {@code moduleName}/{@code documentName}
-	 * to the owning document of the resolved target.
+	 * to the owning document of the resolved target, or, where the binding is to a relation,
+	 * to the document that the relation names in the module of the document that declares it.
 	 *
 	 * @param customer optional customer context; when {@code null} the configured
 	 *        customer name is used
@@ -237,9 +240,9 @@ public class RouteCriteria implements SerializableMetaData {
 				documentName = d.getName();
 				Attribute a = t.getAttribute();
 				if (a instanceof Relation relation) {
-					documentName = relation.getDocumentName();
-					d = r.getDocument(c, m, documentName);
+					d = BindUtil.getRelatedDocument(c, Objects.requireNonNull(m), d, relation); // m resolved the binding above, so it is not null
 					moduleName = d.getOwningModuleName();
+					documentName = d.getName();
 				}
 			}
 		}

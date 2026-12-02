@@ -1108,6 +1108,48 @@ the accesses of components' lookups. The JSON data source of a lookup that has a
   - the type of a dynamic bean's inherited relation that is null (`Binder.getPropertyType`, which values set by
     `Binder.convertAndSet` are converted to) is the bean class of the document that the relation is to. It
     threw, or was the class of the other document.
+- **An export, an import, a view or a tool over a relation inherited from another module's document** works
+  with the document that the relation is to. Where the module of the bean's or the view's document did not know
+  that name, these failed; where it had another document of the name, they used that one:
+  - a BizPort export (`EXT.standardBizExport`, `StandardGenerator`) has the columns and the values of an
+    inherited embedded association, and the column of an inherited association refers to the sheet of the
+    document that it is to. The embedded values were left out, or, for a document with a generated domain
+    class, the export failed.
+  - a BizPort import (`EXT.standardBizImport`, `StandardLoader`) links an inherited association, and the
+    elements of an inherited collection, to the rows of the sheet of the document that it is to. They were
+    left unlinked with a warning that the sheet is missing, or an error that the row does not exist.
+  - a SmartClient comparison editor (`<comparison>`) applies the values of a node of an inherited relation, or
+    of a relation of another module's document, as of the document that the relation is to. The optimistic
+    lock of a node was not applied when the other document was not persistent, and an apply failed when its
+    attributes differed.
+  - a view that Skyve generates, for a document that has none or with `skyve:generateEditView`, has an editable
+    column in a grid for an association to a persistent document, where the association is inherited or the
+    grid is of another module's document. The column was the business key, not editable, when the other
+    document was not persistent. The editable column is a lookup, so a view generated at run time (for a
+    document with no edit view) now gives the user the list of the document that the association is to; where
+    that document is not persistent and the other was, it no longer gives the other document's list.
+  - the admin module's audit comparison shows the node of an inherited relation as of the document that it
+    is to, with the labels of its attributes. It showed the names as audited, or the other document's labels.
+  - `RouteCriteria.canonicalise` with a binding to an inherited relation, or to a relation of another module's
+    document, sets the module and the document that the relation is to.
+  - `DataBuilder` and `Util.constructRandomInstance` (and so the generated domain tests, `SkyveDocumentExecuter`
+    and the Control Panel's test data) build beans of the document that an inherited association or collection
+    is to. They threw a `NullPointerException`, or built beans of the other document.
+  - domain generation validates a grid's or a repeater's message expressions and its links to actions, and a
+    lookup's model, against the document that an inherited relation, or a relation of another module's
+    document, is to. It failed, or validated them against the other document.
+  - the completion of an expression (`ExpressionEvaluator.completeExpression`, which a Bizlet's `complete` can
+    offer) through an inherited relation offers the attributes of the document that the relation is to. It
+    offered malformed bindings, or the other document's attributes.
+  - domain generation decides whether a sortable, filterable or editable query column through an inherited
+    relation is persistent by the document that the relation is to. It failed, or decided by the other document.
+  - the Flutter and React generators generate a grid of an inherited relation, or of a relation of another
+    module's document. They failed. A `ComponentRenderer` of your own is given the alias of the document that
+    the relation is to for the grid's action column, not the other document's.
+  - SAIL generates a grid's New by the privileges on the document that an inherited relation is to,
+    SmartClient SAIL execution addresses an inline grid's cells by that document's attributes, and PrimeFaces
+    SAIL execution zooms in to, and makes a grid's new row as, that document, also for a relation of another
+    module's document. They failed, or went by the other document.
 
 If an application depended on the document of the same name, name the one that it wants: declare the
 relation's document, the query or the menu item in the module that has it.

@@ -113,9 +113,7 @@ abstract class MetaDataExpressionEvaluator extends ExpressionEvaluator {
 						targetDocument = target.getDocument();
 						Attribute targetAttribute = target.getAttribute();
 						if (targetAttribute instanceof Relation relation) {
-							Module owningModule = customer.getModule(targetDocument.getOwningModuleName());
-							String relatedDocumentName = relation.getDocumentName();
-							targetDocument = owningModule.getDocument(customer, relatedDocumentName);
+							targetDocument = BindUtil.getRelatedDocument(customer, module, targetDocument, relation);
 
 							if ((targetAttribute instanceof Collection) ||
 									(targetAttribute instanceof InverseMany)) {

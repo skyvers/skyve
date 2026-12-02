@@ -686,7 +686,7 @@ class StandardLoaderTest {
 		BizPortSheet sheet = associationSheet(problems, "customer", null);
 		Association association = association("customer", "Customer");
 
-		invokeLinkAssociationsFromRow(loader, sheet, mock(Customer.class), mock(Module.class), master, List.of(association));
+		invokeLinkAssociationsFromRow(loader, sheet, mock(Customer.class), mock(Module.class), document("sales", "Order"), master, List.of(association));
 
 		assertNull(BindUtil.get(master, "customer"));
 	}
@@ -699,7 +699,7 @@ class StandardLoaderTest {
 		BizPortSheet sheet = associationSheet(problems, "customer", "C1");
 		Association association = association("customer", "Customer");
 
-		invokeLinkAssociationsFromRow(loader, sheet, mock(Customer.class), mock(Module.class), master, List.of(association));
+		invokeLinkAssociationsFromRow(loader, sheet, mock(Customer.class), mock(Module.class), document("sales", "Order"), master, List.of(association));
 
 		assertNotNull(BindUtil.get(master, "customer"));
 	}
@@ -717,7 +717,7 @@ class StandardLoaderTest {
 		when(workbook.getSheet(customerKey)).thenReturn(null);
 		Association association = association("customer", "Customer");
 
-		invokeLinkAssociationsFromRow(loader, sheet, mock(Customer.class), mock(Module.class), mock(Bean.class), List.of(association));
+		invokeLinkAssociationsFromRow(loader, sheet, mock(Customer.class), mock(Module.class), document("sales", "Order"), mock(Bean.class), List.of(association));
 
 		verify(sheet).addWarningAtCurrentRow(eq(problems), eq(column), contains("referenced sheet for customer"));
 	}
@@ -737,11 +737,12 @@ class StandardLoaderTest {
 		when(workbook.getSheet(customerKey)).thenReturn(customerSheet);
 		Customer customer = mock(Customer.class);
 		Module module = mock(Module.class);
+		when(module.getName()).thenReturn("sales");
 		Document customerDocument = document("sales", "Customer");
 		when(module.getDocument(customer, "Customer")).thenReturn(customerDocument);
 		Association association = association("customer", "Customer");
 
-		invokeLinkAssociationsFromRow(loader, sheet, customer, module, mock(Bean.class), List.of(association));
+		invokeLinkAssociationsFromRow(loader, sheet, customer, module, document("sales", "Order"), mock(Bean.class), List.of(association));
 
 		verify(sheet).addErrorAtCurrentRow(eq(problems), eq(column), contains("referencedRowDoesNotExist"));
 	}
@@ -761,13 +762,14 @@ class StandardLoaderTest {
 		when(workbook.getSheet(customerKey)).thenReturn(customerSheet);
 		Customer customer = mock(Customer.class);
 		Module module = mock(Module.class);
+		when(module.getName()).thenReturn("sales");
 		Document customerDocument = document("sales", "Customer");
 		when(module.getDocument(customer, "Customer")).thenReturn(customerDocument);
 		DynamicBean customerBean = dynamicBean("sales", "Customer", "C1", Map.of());
 		putMappedBean(loader, customerDocument, "C1", customerBean);
 		Association association = association("customer", "Customer");
 
-		invokeLinkAssociationsFromRow(loader, sheet, customer, module, master, List.of(association));
+		invokeLinkAssociationsFromRow(loader, sheet, customer, module, document("sales", "Order"), master, List.of(association));
 
 		assertEquals(customerBean, BindUtil.get(master, "customer"));
 	}
@@ -780,6 +782,7 @@ class StandardLoaderTest {
 		StandardLoader loader = new StandardLoader(workbook, problems);
 		Customer customer = mock(Customer.class);
 		Module module = mock(Module.class);
+		when(module.getName()).thenReturn("sales");
 		Document orderDocument = document("sales", "Order");
 		Document customerDocument = document("sales", "Customer");
 		Association association = association("customer", "Customer");
@@ -958,7 +961,7 @@ class StandardLoaderTest {
 		when(sheet.getTitle()).thenReturn("Orders");
 		Association association = association("customer", "Customer");
 
-		Throwable cause = invocationFailure(() -> invokeLinkAssociationsFromRow(loader, sheet, mock(Customer.class), mock(Module.class), mock(Bean.class), List.of(association)));
+		Throwable cause = invocationFailure(() -> invokeLinkAssociationsFromRow(loader, sheet, mock(Customer.class), mock(Module.class), document("sales", "Order"), mock(Bean.class), List.of(association)));
 
 		assertTrue(cause instanceof IllegalStateException);
 		assertEquals("Sheet Orders has no customer column", cause.getMessage());
@@ -1151,11 +1154,12 @@ class StandardLoaderTest {
 														BizPortSheet sheet,
 														Customer customer,
 														Module module,
+														Document document,
 														Bean masterBean,
 														List<Association> associations) throws Exception {
-		Method method = StandardLoader.class.getDeclaredMethod("linkAssociationsFromRow", BizPortSheet.class, Customer.class, Module.class, Bean.class, List.class);
+		Method method = StandardLoader.class.getDeclaredMethod("linkAssociationsFromRow", BizPortSheet.class, Customer.class, Module.class, Document.class, Bean.class, List.class);
 		method.setAccessible(true);
-		method.invoke(loader, sheet, customer, module, masterBean, associations);
+		method.invoke(loader, sheet, customer, module, document, masterBean, associations);
 	}
 
 	private static void putMappedBean(StandardLoader loader, Document document, Object sheetId, Bean bean) throws Exception {

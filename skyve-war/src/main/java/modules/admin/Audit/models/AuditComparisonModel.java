@@ -89,8 +89,7 @@ public class AuditComparisonModel extends ComparisonModel<Audit, Audit> {
 					if ((am != null) && (ad != null)) {
 						TargetMetaData target = Binder.getMetaDataForBinding(c, am, ad, binding);
 						reference = (Reference) target.getAttribute();
-						Module targetModule = c.getModule(target.getDocument().getOwningModuleName());
-						referenceDocument = (reference == null) ? null : targetModule.getDocument(c, reference.getDocumentName());
+						referenceDocument = (reference == null) ? null : target.getDocument().getRelatedDocument(c, reference.getName());
 					}
 				}
 				catch (@SuppressWarnings("unused") MetaDataException e) {
@@ -127,8 +126,7 @@ public class AuditComparisonModel extends ComparisonModel<Audit, Audit> {
 									throw new MetaDataException("Can't create a new Audit node as binding " + binding + 
 																	" does not point to a reference.");
 								}
-								Module targetModule = c.getModule(target.getDocument().getOwningModuleName());
-								Document referenceDocument = targetModule.getDocument(c, reference.getDocumentName());
+								Document referenceDocument = target.getDocument().getRelatedDocument(c, reference.getName());
 								bindingToNodes.put(binding, createNode(c, reference, referenceDocument, compareValues, true));
 							}
 							else {

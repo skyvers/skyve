@@ -2973,7 +2973,8 @@ public final class BindUtil {
 	 * {@link Document#getRelatedDocument(Customer, String)} does, and for vanilla metadata too.
 	 *
 	 * @param customer	The customer to do this for, or {@code null} for vanilla metadata.
-	 * @param module	The module that the document was found in.
+	 * @param module	A module to start from: used only if it owns the document (or the one that declares the relation),
+	 * 					otherwise the owner is looked up.
 	 * @param document	The document that has the relation, or inherits it.
 	 * @param relation	The relation.
 	 * @return	The related document.
