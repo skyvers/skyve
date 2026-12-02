@@ -1059,6 +1059,8 @@ the accesses of components' lookups. The JSON data source of a lookup that has a
     document was not persistent.
   - the admin module's audit comparison shows the node of an inherited relation as of the document that it
     is to, with the labels of its attributes. It showed the names as audited, or the other document's labels.
+  - `RouteCriteria.canonicalise` with a binding to an inherited relation, or to a relation of another module's
+    document, sets the module and the document that the relation is to.
 
 If an application depended on the document of the same name, name the one that it wants: declare the
 relation's document, the query or the menu item in the module that has it.

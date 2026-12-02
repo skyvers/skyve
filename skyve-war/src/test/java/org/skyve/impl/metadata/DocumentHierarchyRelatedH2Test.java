@@ -21,6 +21,7 @@ import org.skyve.domain.DynamicBean;
 import org.skyve.domain.PersistentBean;
 import org.skyve.impl.generate.ViewGenerator;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
+import org.skyve.impl.metadata.repository.router.RouteCriteria;
 import org.skyve.impl.metadata.repository.view.Actions;
 import org.skyve.impl.metadata.repository.view.ViewMetaData;
 import org.skyve.impl.web.service.smartclient.ViewBindings;
@@ -147,6 +148,27 @@ class DocumentHierarchyRelatedH2Test extends AbstractDocumentHierarchyH2Test {
 				assertEquals(TARGET_TEXT, node.getProperties().get(0).getTitle());
 				assertEquals("admin", Objects.requireNonNull(node.getDocument()).getOwningModuleName());
 			}
+		});
+	}
+
+	/**
+	 * A route's criteria canonicalised by a binding are of the document that its relation is to: one inherited by the document
+	 * at the bottom, and one of the document related, which is of another module.
+	 */
+	@Test
+	void aRouteIsCanonicalisedToTheDocumentRelated() {
+		withEachOfTheNames(names -> {
+			related(names);
+			Map<String, String> bindings = Map.of("topLink", TARGET, "topLink.deepLink", DEEP);
+			assertAll(bindings.entrySet().stream().map(binding -> () -> {
+				RouteCriteria criteria = new RouteCriteria();
+				criteria.setModuleName("test");
+				criteria.setDocumentName(BOTTOM);
+
+				criteria.canonicalise(customer, binding.getKey());
+
+				assertEquals("admin." + binding.getValue(), criteria.getModuleName() + '.' + criteria.getDocumentName(), binding.getKey());
+			}));
 		});
 	}
 
