@@ -115,12 +115,28 @@ below; see [What the prototype showed](#what-the-prototype-showed).
     codified behaviour and state machines, defines interface boundaries and capabilities, adds nouns and verbs for
     subsystems and collaborations, and adds synonyms and business context for interpreting a prompt.
 
+### Decisions confirmed by Mike (1 December 2026)
+
+33. **Flows comes into Skyve now; Forms is integrated later.** Flows is the only one of the two that this work needs
+    (outcome of the meeting on 26 November).
+34. **Flows lands first, as it is, and is reshaped later.** F1 brings it across unchanged and gives the cockpit's inbox
+    a Flows provider. F2 reshapes it (metadata in two stores, role grants, hold or skip, parking, versions) after the
+    task language has settled in phase 3. F3 is where agents and tasks meet processes. See
+    [Implementation plan](#implementation-plan).
+35. **The cockpit is finished and merged back to `skyve12` first.** F1 then branches off `skyve12`.
+36. **Flows goes into the `admin` module, and so does behaviour.** They do not ship as modules of their own.
+37. **Both are condensed to as few tables as possible**, in a later phase (F2).
+38. **The behaviour editor's `Behaviour` document becomes `BehaviourEditor`** in F1. Both source modules have a
+    document called `Behaviour`, so one had to change. No other Flows document name clashes with `admin`.
+39. **F1 keeps the `FLOW_` table names.** F2 names the tables once, when it condenses them.
+40. **F1 keeps the vague document names** (`Action`, `Statement`, `Process`, `Settings`). F2 names them properly, when
+    the documents change anyway.
+41. **F2 is a condition of any release that advertises Flows.** F1 keeps two behaviours that decisions 11 and 13
+    change: automatic steps run as the saving user with no permission check, and an invalid process is silently
+    disabled. F1 is switched off by default and is for Skyve's own use until F2.
+
 ### Open decisions
 
-- **Skyve Flows and Skyve Forms in admin.** Mike has proposed making both available in the admin module. It is waiting
-  on a meeting on the afternoon of 26 November 2026. Until then, where the Skyve Flows editor and inbox live is not
-  decided: the model and the engine move into Skyve either way. Skyve Forms (`../skyve-forms`) has not been read for
-  this plan.
 - **A file process and a runtime process of the same name.** Whether the runtime one overrides, or must be a clone
   under a new name.
 - **Statement names.** Whether task steps use new domain-centric names only, or also accept SAIL step names. See
@@ -130,6 +146,9 @@ below; see [What the prototype showed](#what-the-prototype-showed).
 
 ### Out of scope
 
+- Skyve Forms. It is integrated later, under its own plan (decision 33).
+- The Vue rewrite of the Flows designer (cockpit plan, decision 34). F1 ports the existing Faces designer so that it
+  works, and no more.
 - A language model inside Skyve.
 - OWL or RDF authoring.
 - Replacing SAIL's browser executors. They remain the way to test what a user sees.
@@ -145,14 +164,17 @@ below; see [What the prototype showed](#what-the-prototype-showed).
 | `skyve-web` | The engine's web delivery (conversation handling beside `SmartClientEditServlet`), the agent service layer, MCP and REST transports, token authentication |
 | `skyve-war` | XSD copies, the `agent` UX/UI in the router, kitchen-sink fixtures, H2 tests, admin metadata for the audit additions and for role grants to processes and agents |
 | `skyve-maven-plugin` | Validation of task, process and ontology files in `generateDomain`; validation of exported runtime definitions; the mining goal |
-| `skyve-flows` (separate repository) | Upgraded to Skyve 10; its model and engine move into Skyve; what remains depends on the open decision above |
-| `skyve-forms` (separate repository) | In scope only if the admin proposal is accepted; not yet read. It may be where the generic UI for a task's inputs comes from, which is to be checked |
+| `skyve-flows` (separate repository) | The source for F1: its two modules, Faces pages and tests come into Skyve on the `skyve12` line. The repository is retired once they have |
+| `skyve-forms` (separate repository) | Out of scope (decision 33); not read. It may later be where the generic UI for a task's inputs comes from |
 | docs | A developer guide chapter, `docs/architecture-design.md`, this plan |
 
 ## Dependencies
 
-- **Skyve Flows** (`../skyve-flows`): on a Skyve 9 snapshot, last changed in June 2024. It must come up to Skyve 10
-  before its model moves.
+- **Skyve Flows** (`../skyve-flows`): on a Skyve 9 snapshot, last changed in June 2024. F1 brings it up to the
+  `skyve12` line.
+- **The cockpit** ([plan_cockpit.md](plan_cockpit.md)), built to C3 on the `cockpit` branch. F1 needs its
+  `InboxProvider`, and the after-commit hook and `EXT.runAsync` that came with it. F1 starts once the cockpit is merged
+  into `skyve12` (decision 35). The cockpit's assistant (its phase C4) waits on phases 0 to 2 here.
 - **Server-side questions** ([skyve-server-side-confirmation-spec.md](../skyve-server-side-confirmation-spec.md)).
   A question raised by `EXT.getDialogs().ask(...)` becomes a "question pending" result that the agent or the human
   answers. Phase 2 needs it; phases 0 and 1 do not.
@@ -173,6 +195,10 @@ Everything is additive and off by default.
   editor edits `if` and `set` only; it must still load an action that has other statements, or refuse it clearly.
 - A new `agent` UX/UI name must not collide with an application's own UX/UI names. Check the router of assembled
   applications before fixing the name.
+- **F1 adds nine tables to every application.** `admin` is assembled into every Skyve application, so each one gets
+  the Flows tables on its next schema update, whether or not it switches Flows on. F2 brings that down (decision 37).
+  An application that already has modules named `skyveFlows` or `behaviour` copied in must remove them when it takes
+  this version.
 - **Skyve Flows and Skyve Forms installations are not a compatibility concern** (Mike, 26 November 2026): there are
   very few. The model, the `FLOW_*` tables and the modules can change freely as they move into Skyve, and no migration
   path is planned. Two behaviours change, which those few sites should be told: an automatic step no longer runs as
@@ -228,6 +254,11 @@ Read on 26 November 2026 at `bb327aa`.
   Process links, and sets `enabled` to false on any that fail, with a log warning.
 - **Open flows are not covered.** A stale condition on an open flow throws inside `beforeSave`.
 - **Clone** copies a process and its activities, which is most of versioning.
+- **Nine tables.** Six documents (`FLOW_Process`, `FLOW_ProcessActivity`, `FLOW_Flow`, `FLOW_FlowActivity`,
+  `FLOW_DocumentTemplate`, `FLOW_Settings`) and three collection join tables (an activity's container activities and
+  roles to email; a flow activity's sub-flows). The `behaviour` module's documents are not persistent.
+- **The definition is rows, not XML.** A process and its activities are four of those tables. Only the behaviour
+  inside a Behaviour activity is XML, in the `behaviourXml` memo.
 - **Its own to-do list**: expiry, looping, delegation, non-scalar `set`, and re-triggering ("if I unauthorise a
   timesheet, I've just resubmitted it").
 
@@ -422,6 +453,17 @@ activity types. What this plan adds or changes:
 
 - **Two stores** (decision 9). A process loads from a metadata file or from the database. The runtime editor reads and
   writes the same model. The same applies to the behaviour inside a Behaviour activity.
+- **As few tables as possible** (decision 37; the steps below are proposed, for F2). Nine tables can become three: a
+  process definition, a flow and a flow activity.
+  - *The database store holds the XML.* A runtime process is one row per version holding the same XML a file would,
+    as `behaviourXml` does for a behaviour today. The editor's documents become non-persistent, as the behaviour
+    editor's already are. The definition goes from four tables (two documents and two join tables) to one.
+  - *Sub-flows by parent.* A flow activity already has a parent association, so the sub-flows join table can go, with
+    an ordinal for the order.
+  - *Settings into `Configuration`.* The settings document is two switches.
+  - *Templates into an existing `admin` template document*, if `CommunicationTemplate` or `ReportTemplate` fits a
+    Template activity. This one needs reading before it is promised.
+  - A flow activity stays a row of its own because the inbox queries it by owner and status.
 - **An agent as actor** (decision 10). An activity can be assigned to an agent as it is to a person. The agent sees it
   in its inbox and actions it through the view.
 - **An activity implemented by a task** (direction 31). The activity names a task. An agent actor runs it. A human
@@ -496,8 +538,9 @@ file. The prototype did this by hand: `UploadExpenseClaim` was written from the 
 ### Cockpit
 
 The cockpit's components (direction 26) are AI chat, in-app contextual messaging for teams, notifications and
-reminders, and the flow inbox. This plan designs the chat and the inbox. Messaging, notifications and reminders are
-listed, not designed here.
+reminders, and the flow inbox. Since this was first written they have their own plan, [plan_cockpit.md](plan_cockpit.md):
+the panel, notifications and reminders, messages and the inbox are built (its phases C0 to C3), and the assistant
+(C4) waits on phases 0 to 2 here. What follows is what the assistant needs from this plan.
 
 - **Chat on the user's own conversation.** The agent fills the form the user is looking at, and the user presses Save:
   an ad hoc request ends in a filled-out but unsaved view (direction 27). The server pushes a rerender to the client
@@ -519,21 +562,29 @@ Skyve is the MCP server; the model is an external service.
 
 ## Implementation plan
 
-Two tracks. The agent track is phases 0 to 3. The process track (P1 to P3) can start once Skyve Flows is on Skyve 10,
-and meets the agent track at P3.
+Two tracks. The agent track is phases 0 to 3. The Flows track is F1 to F3. F1 needs nothing from the agent track and
+the agent track's phases 0 to 2 need nothing from Flows, so they run side by side. The tracks meet at F2 and F3
+(decision 34).
 
-| Phase | Deliverable | Size |
-|---|---|---|
-| 0 | Spike: typed, view-guarded operations on one conversation, no browser | Small; carries the risk |
-| 1 | Engine contracts, service layer, read-only tools, MCP transport, token authentication for an agent acting for a user | Medium |
-| 2 | Full operation coverage: grids, zoom, lookups, content, questions; the `agent` UX/UI; browserless SAIL executor | Large |
-| 3 | Task metadata: XSD, loading from files and the database, validation, runner, preview and commit, the task catalogue, saving a session as a task; behaviour `forEach` | Medium to large |
-| P1 | Skyve Flows on Skyve 10; the process and behaviour model as Skyve metadata with two stores | Medium to large |
-| P2 | Process identity and role grants; the four-point validator; hold or skip; parking; versions | Medium |
-| P3 | An agent as the actor of an activity; the inbox as a tool; an activity implemented by a task; the generic UI that lets a person run a task (needs phases 1 and 3) | Medium to large |
-| 4 | Ontology: generated baseline, overlay XML, exposure as resources | Medium |
-| 5 | Mining tool, audit additions, replay evaluation | Medium |
-| 6 | Cockpit: chat on the user's conversation, guidance, inbox. Messaging, notifications and reminders need their own plan | Medium, plus the unplanned components |
+| Order | Phase | Deliverable | Needs | Size |
+|---|---|---|---|---|
+| First | F1 | Flows in Skyve's `admin` module, working as it does now, to be condensed in F2: the documents of its `skyveFlows` module and of the `behaviour` module that one depends on (the statement editor; not Forms), its Faces pages and tests, on the `skyve12` line; an inbox provider; off by default | The cockpit merged into `skyve12` | Medium |
+| Alongside F1 | 0 | Spike: typed, view-guarded operations on one conversation, no browser | Nothing | Small; carries the risk |
+| | 1 | Engine contracts, service layer, read-only tools, MCP transport, token authentication for an agent acting for a user | 0 | Medium |
+| | 2 | Full operation coverage: grids, zoom, lookups, content, questions; the `agent` UX/UI; browserless SAIL executor | 1 | Large |
+| | 3 | Task metadata: XSD, loading from files and the database, validation, runner, preview and commit, the task catalogue, saving a session as a task; behaviour `forEach` | 2 | Medium to large |
+| After 3 | F2 | Flows condensed and reshaped: the process and behaviour model as Skyve metadata with two stores; process identity and role grants; the four-point validator; hold or skip; parking; versions | F1, 3 | Large |
+| | F3 | An agent as the actor of an activity; the inbox as a tool; an activity implemented by a task; the generic UI that lets a person run a task | F2, 1, 3 | Medium to large |
+| Later | 4 | Ontology: generated baseline, overlay XML, exposure as resources | 3 | Medium |
+| | 5 | Mining tool, audit additions, replay evaluation | 3 | Medium |
+| | 6 | The cockpit's assistant (phase C4 of [plan_cockpit.md](plan_cockpit.md)): chat on the user's conversation, guidance, save as a task | 2 | Medium |
+
+**Why F1 first.** The cockpit's inbox is built and has only a kitchen-sink stand-in behind it. Flows gives it real
+content and lets Skyve's own team use Flows on real work before it is redesigned.
+
+**Why F2 waits for phase 3.** Phase 3 changes the behaviour language (typed `set`, `forEach`) that a Behaviour
+activity uses, and settles how a runtime definition is stored and validated. Reshaping Flows before that would mean
+doing it twice.
 
 ### Phase 0: the spike
 
@@ -567,10 +618,19 @@ Each gets its own plan. Notes for them:
 
 - **Phase 2 parity.** Run the same SAIL script through the browser executor and the engine and compare the saved
   beans. This is the regression test that keeps the two paths from drifting.
-- **P1 first step.** Before moving anything, read Skyve Flows against Skyve 10 and list what breaks, and decide the
-  open question of where its modules live.
-- **P1 freedom.** With no installations to protect, P1 can reshape the Skyve Flows model where the metadata form
-  wants it different, and need not keep the runtime tables as they are.
+- **F1 scope.** A move into `admin` (decision 36), with nothing from Forms and no change to how Flows works. Flows is
+  two source modules: `skyveFlows` (processes, flows, the inbox, templates and settings: all nine tables) and
+  `behaviour` (a non-persistent editor for the `if` and `set` statements of a Behaviour activity, which `skyveFlows`
+  references). Read Skyve Flows against the `skyve12` line and list what breaks; move the documents of both, their
+  roles and menu items into `admin`, with the one rename (decision 38) and the `FLOW_` table names kept (decision 39); bring the Faces pages and the
+  tests across; register the interceptor and the observer; add an
+  `InboxProvider` over the flow inbox and call `inboxChanged` when a user's activities change; put it behind a switch
+  that is off by default. One change is worth making on the way: send its notifications from the after-commit hook,
+  in place of the map the interceptor keeps until `afterPostSave`. Leave the user guide pages and the template
+  customisations behind unless they are needed to run it.
+- **F2 freedom.** With no installations to protect, F2 can reshape the Skyve Flows model where the metadata form
+  wants it different, and need not keep the runtime tables as they are. Its target is as few tables as possible
+  (decision 37): see [Processes](#processes).
 - **Phase 5 measurement.** One fixed set of jobs on one application, run three ways (stratum 1 only, plus tasks, plus
   ontology), comparing success rate, calls and tokens. Decide how far to take the ontology on that evidence.
 
@@ -584,6 +644,17 @@ Phase 0:
 - [ ] The Apps expense claim matches the browser run on the rig.
 - [ ] The five questions are answered in writing, with the code read cited.
 - [ ] A recommendation: proceed to phase 1 as planned, or extract a renderer-neutral core first.
+
+F1:
+
+- [ ] Flows' and behaviour's documents are in `admin`; it generates and compiles, and their tests pass, on the
+      `skyve12` line.
+- [ ] An application assembled from this Skyve generates and compiles with no Flows module of its own.
+- [ ] With the switch off, an application has no Flows menu, interceptor work or tables in use.
+- [ ] An approval process on a kitchen-sink document starts on save, and its activity shows in the approver's cockpit
+      inbox with the right count.
+- [ ] Approving or rejecting it in its view removes it from the inbox and advances the flow.
+- [ ] A notification is not sent when the triggering save rolls back.
 
 Programme (each phase's plan refines these):
 
@@ -623,8 +694,10 @@ Programme (each phase's plan refines these):
 - From phase 1: contract tests for the service layer; the transports tested against a real MCP client and with plain
   HTTP.
 - From phase 2: the SAIL parity run on the kitchen-sink and admin suites.
-- Process track: Skyve Flows' own tests carried across where the behaviour is kept, and rewritten where the model
-  changes; new tests for role grants, hold and skip, parking and versions, each shown failing first.
+- F1: Skyve Flows' own tests carried across and passing; one process (an approval on a kitchen-sink document) run end
+  to end in a deployed server, with the activity appearing in the cockpit's inbox and leaving it when actioned.
+- F2: the tests rewritten where the model changes; new tests for role grants, hold and skip, parking and versions,
+  each shown failing first.
 
 ## User validation suggestions
 
