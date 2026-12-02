@@ -123,6 +123,8 @@ deferring the fetches of hidden tabs.
 
 ## Measuring
 
+Done 2 December 2026: `~/skyve-sail-work/cockpit/perf-rig/REPORT-final.md`.
+
 Two builds, on one machine, interleaved, nothing else building: **base** (`9e4071fdeb`) and **A–D**. Two pages: a
 PrimeFaces edit page with no Vue grid, and a PrimeFaces list page with one; and the SmartClient desktop page. Each cold
 (empty cache) and warm (a second navigation), panel closed and panel open. At least 15 navigations of each, medians and
@@ -173,4 +175,5 @@ PrimeFaces and SmartClient (each `*-checks.json` lists its checks), and `r2/acce
       a5rs and a5rs9, a real restart; a7; `SseClientHandlerTest`, `util-push.test.js`)
 - [x] A recent full page makes no archive search; a page that is short, or reaches past the cutoff, does, and no message is
       missing or repeated whatever order rows were exported and deleted in. (`MessageArchiveH2Test` only)
-- [ ] Vitest, the unit suite, changed-line coverage, Sonar, Eclipse analysis and the six SAIL halves pass.
+- [x] Vitest, the unit suite, changed-line coverage, Sonar, Eclipse analysis and the six SAIL halves pass (gates/perf-sail/r5, r6;
+      the last client fix 7411fa686b by Vitest and Sonar JS only).
