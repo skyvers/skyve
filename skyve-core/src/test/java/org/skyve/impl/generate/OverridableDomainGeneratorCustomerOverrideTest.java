@@ -1810,6 +1810,100 @@ class OverridableDomainGeneratorCustomerOverrideTest {
 		assertRefused(hierarchy(ExtensionStrategy.mapped, true, true, true), "Customer acme overrides document sales.Base");
 	}
 
+	private static final String KEEP_PERSISTENCE = "The documents that extend it are mapped by the vanilla document's persistence";
+
+	@Test
+	void overridingAMappedBaseToMakeItPersistentIsRefused() {
+		assertRefused(hierarchy(ExtensionStrategy.mapped, false, false, false).acme(document("Base", "SALES_Base", null, null, "code")),
+						"Customer acme's override of document sales.Base makes it persistent, but other documents extend Base (sales.Sub)",
+						KEEP_PERSISTENCE,
+						"Keep it mapped in the override, or change the vanilla document.");
+	}
+
+	@Test
+	void overridingAMappedBaseToMakeItTransientIsRefused() {
+		assertRefused(hierarchy(ExtensionStrategy.mapped, false, false, false).acme(document("Base", null, null, null, "code")),
+						"Customer acme's override of document sales.Base makes it transient, but other documents extend Base",
+						"Keep it mapped in the override");
+	}
+
+	@Test
+	void overridingAJoinedBaseToMakeItMappedIsRefused() {
+		assertRefused(hierarchy(ExtensionStrategy.joined, false, false, false).acme(document("Base", null, ExtensionStrategy.mapped, null, "code")),
+						"Customer acme's override of document sales.Base makes it mapped, but other documents extend Base",
+						"Keep it persistent in the override");
+	}
+
+	@Test
+	void overridingAJoinedBaseToMakeItSingleIsRefused() {
+		assertRefused(hierarchy(ExtensionStrategy.joined, false, false, false).acme(document("Base", "SALES_Base", ExtensionStrategy.single, null, "code")),
+						"Customer acme's override of document sales.Base changes its strategy from joined to single, but other documents extend Base (sales.Sub)",
+						KEEP_PERSISTENCE,
+						"Keep its strategy joined in the override, or change the vanilla document.");
+	}
+
+	@Test
+	void overridingASingleBaseToMakeItJoinedIsRefused() {
+		assertRefused(hierarchy(ExtensionStrategy.single, false, false, false).acme(document("Base", "SALES_Base", ExtensionStrategy.joined, null, "code")),
+						"Customer acme's override of document sales.Base changes its strategy from single to joined, but other documents extend Base (sales.Sub)",
+						KEEP_PERSISTENCE,
+						"Keep its strategy single in the override, or change the vanilla document.");
+	}
+
+	@Test
+	void overridingAJoinedBaseToRenameItsTableIsRefused() {
+		assertRefused(hierarchy(ExtensionStrategy.joined, false, false, false).acme(document("Base", "SALES_Renamed", ExtensionStrategy.joined, null, "code")),
+						"Customer acme's override of document sales.Base changes its table from SALES_Base to SALES_Renamed, but other documents extend Base (sales.Sub)",
+						KEEP_PERSISTENCE,
+						"Keep SALES_Base in the override, or change the vanilla document.");
+	}
+
+	@Test
+	void overridingAPolymorphicMappedBaseToGiveItATableIsRefused() {
+		assertRefused(hierarchy(ExtensionStrategy.mapped, false, false, false).acme(document("Base", "SALES_Base", ExtensionStrategy.mapped, null, "code")),
+						"Customer acme's override of document sales.Base changes its table from none to SALES_Base, but other documents extend Base (sales.Sub)",
+						KEEP_PERSISTENCE,
+						"Keep it without a table in the override, or change the vanilla document.");
+	}
+
+	/** A document that extends nothing is mapped the same with no strategy as joined. */
+	@Test
+	void overridingAJoinedRootWithNoStrategyIsNotRefused() throws Exception {
+		Map<String, String> files = assertConsistentMappings(hierarchy(ExtensionStrategy.joined, false, false, false)
+				.acme(document("Base", "SALES_Base", null, null, "code")));
+		String acmeMapping = files.get("customers/acme/modules/orm.hbm.xml");
+		assertAll(
+				() -> assertTrue(acmeMapping.contains("<class name=\"modules.sales.domain.Base\""), acmeMapping),
+				() -> assertTrue(acmeMapping.contains("<joined-subclass name=\"modules.sales.domain.Sub\""), acmeMapping));
+	}
+
+	@Test
+	void overridingATransientSubclassToMakeItPersistentIsRefused() {
+		assertRefused(new Fixture()
+						.vanilla(document("Base", "SALES_Base", ExtensionStrategy.joined, null, "code"))
+						.vanilla(document("Wizard", null, null, "Base", "step"))
+						.acme(document("Wizard", "SALES_Wizard", ExtensionStrategy.joined, "Base", "step")),
+						"Customer acme's override of document sales.Wizard makes it persistent, but the vanilla document, which extends Base, is transient",
+						"Keep it transient in the override, or change the vanilla document.");
+	}
+
+	@Test
+	void overridingADocumentNobodyExtendsToMakeItTransientIsNotRefused() throws Exception {
+		Map<String, String> files = assertConsistentMappings(new Fixture()
+				.vanilla(document("Order", "SALES_Order", null, null, "code"))
+				.acme(document("Order", null, null, null, "code")));
+		assertTrue(files.containsKey("modules/sales/domain/sales_orm.hbm.xml"), files.keySet().toString());
+	}
+
+	@Test
+	void overridingADocumentOnlyTransientDocumentsExtendToMakeItTransientIsNotRefused() throws Exception {
+		Map<String, String> files = assertConsistentMappings(new Fixture()
+				.vanilla(document("Base", "SALES_Base", ExtensionStrategy.joined, null, "code"))
+				.vanilla(document("Wizard", null, null, "Base", "step"))
+				.acme(document("Base", null, null, null, "code")));
+		assertTrue(files.containsKey("modules/sales/domain/sales_orm.hbm.xml"), files.keySet().toString());
+	}
+
 	@Test
 	void narrowingAJoinedBaseIsRefused() {
 		assertRefused(new Fixture()

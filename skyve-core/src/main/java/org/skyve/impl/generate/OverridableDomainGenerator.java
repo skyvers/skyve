@@ -337,7 +337,122 @@ public final class OverridableDomainGenerator extends DomainGenerator {
 		for (CustomerOverride customerOverride : customerOverrides) {
 			checkOverrideProperties(customerOverride);
 			checkOverrideInverses(customerOverride);
+			checkOverridePersistence(customerOverride);
 		}
+	}
+
+	/**
+	 * Refuses an override that changes the persistence of a document in an inheritance hierarchy where the
+	 * customer's mapping cannot follow. The mappings of the documents that extend a document follow the
+	 * vanilla document's persistence, in tables that every customer's mapping shares: a mapped document's
+	 * attributes are columns of their tables, and a persistent one's are in its own table, which theirs
+	 * join or share. So, for a document that other persistent or mapped documents extend, the override
+	 * cannot make it mapped, persistent or transient when the vanilla document is not, or, when both are
+	 * persistent, change its strategy (see {@link #strategyChanged(Document, ExtensionStrategy, ExtensionStrategy)})
+	 * or table, or, when both are mapped, give it a table or take its table away: the base's attributes would
+	 * not be saved, the mapping would not load or generate, or saves would fail, other customers' too. And
+	 * the override of a transient document that extends another cannot make it persistent, as no mapping of
+	 * the hierarchy has it.
+	 *
+	 * @param customerOverride	The customer's override.
+	 * @throws MetaDataException	if the override changes the persistence of a document in one of these ways.
+	 */
+	private void checkOverridePersistence(@Nonnull CustomerOverride customerOverride) {
+		Document vanillaDocument = customerOverride.vanillaDocument();
+		Document overrideDocument = customerOverride.document();
+		String documentName = vanillaDocument.getName();
+		String vanillaPersistence = persistenceKind(vanillaDocument);
+		String overridePersistence = persistenceKind(overrideDocument);
+		Extends inherits = vanillaDocument.getExtends();
+		if ((inherits != null) && TRANSIENT.equals(vanillaPersistence) && PERSISTENT.equals(overridePersistence)) {
+			throw new MetaDataException(customerOverride.description() + " makes it persistent, but the vanilla document, which extends " +
+											inherits.getDocumentName() + ", is transient, so no mapping of its hierarchy has it." +
+											" Keep it transient in the override, or change the vanilla document.");
+		}
+
+		TreeMap<String, Document> derivations = modocDerivations.get(vanillaDocument.getOwningModuleName() + '.' + documentName);
+		if (derivations == null) {
+			return;
+		}
+		String problem = null;
+		String keep = null;
+		Persistent vanillaPersistent = vanillaDocument.getPersistent();
+		Persistent overridePersistent = overrideDocument.getPersistent();
+		if (! vanillaPersistence.equals(overridePersistence)) {
+			problem = " makes it " + overridePersistence;
+			keep = "it " + vanillaPersistence;
+		}
+		else if ((! TRANSIENT.equals(vanillaPersistence)) && (vanillaPersistent != null) && (overridePersistent != null)) {
+			ExtensionStrategy vanillaStrategy = vanillaPersistent.getStrategy();
+			ExtensionStrategy overrideStrategy = overridePersistent.getStrategy();
+			String vanillaIdentifier = vanillaPersistent.getPersistentIdentifier();
+			String overrideIdentifier = overridePersistent.getPersistentIdentifier();
+			if (strategyChanged(vanillaDocument, vanillaStrategy, overrideStrategy)) {
+				problem = " changes its strategy from " + strategyName(vanillaStrategy) + " to " + strategyName(overrideStrategy);
+				keep = (vanillaStrategy == null) ? "no strategy" : "its strategy " + vanillaStrategy;
+			}
+			// a mapped document with a table maps it as a class of its own, one without has no mapping
+			else if (PERSISTENT.equals(vanillaPersistence) ?
+						(! Objects.equals(vanillaIdentifier, overrideIdentifier)) :
+						((vanillaIdentifier == null) != (overrideIdentifier == null))) {
+				problem = " changes its table from " + ((vanillaIdentifier == null) ? "none" : vanillaIdentifier) +
+							" to " + ((overrideIdentifier == null) ? "none" : overrideIdentifier);
+				keep = (vanillaIdentifier == null) ? "it without a table" : vanillaIdentifier;
+			}
+		}
+		if (problem != null) {
+			throw new MetaDataException(customerOverride.description() + problem +
+											", but other documents extend " + documentName + " (" + String.join(", ", derivations.keySet()) +
+											"). The documents that extend it are mapped by the vanilla document's persistence, in tables every customer shares." +
+											" Keep " + keep + " in the override, or change the vanilla document.");
+		}
+	}
+
+	/**
+	 * Determines whether an override's strategy maps a document differently from the vanilla one. A
+	 * document that extends nothing is the root of its mapping, which is the same with no strategy as
+	 * joined: only single adds the discriminator. Any other change of strategy changes the mapping.
+	 *
+	 * @param vanillaDocument	The vanilla document.
+	 * @param from	The vanilla document's strategy.
+	 * @param to	The override's strategy.
+	 * @return	true if the mapping would change.
+	 */
+	private static boolean strategyChanged(@Nonnull Document vanillaDocument, @Nullable ExtensionStrategy from, @Nullable ExtensionStrategy to) {
+		if (vanillaDocument.getExtends() == null) {
+			return ExtensionStrategy.single.equals(from) != ExtensionStrategy.single.equals(to);
+		}
+		return from != to;
+	}
+
+	/**
+	 * Names a strategy for a refusal.
+	 *
+	 * @param strategy	The strategy, or null for none.
+	 * @return	the strategy's name, or "no strategy".
+	 */
+	private static @Nonnull String strategyName(@Nullable ExtensionStrategy strategy) {
+		return (strategy == null) ? "no strategy" : strategy.toString();
+	}
+
+	/** What {@link #persistenceKind(Document)} calls a document with a table of its own. */
+	private static final String PERSISTENT = "persistent";
+
+	/** What {@link #persistenceKind(Document)} calls a document that is neither mapped nor has a table. */
+	private static final String TRANSIENT = "transient";
+
+	/**
+	 * Names how a document is persisted, for {@link #checkOverridePersistence(CustomerOverride)}.
+	 *
+	 * @param document	The document.
+	 * @return	"mapped", {@link #PERSISTENT} or {@link #TRANSIENT}.
+	 */
+	private static @Nonnull String persistenceKind(@Nonnull Document document) {
+		Persistent persistent = document.getPersistent();
+		if ((persistent != null) && ExtensionStrategy.mapped.equals(persistent.getStrategy())) {
+			return "mapped";
+		}
+		return document.isPersistable() ? PERSISTENT : TRANSIENT;
 	}
 
 	/**
