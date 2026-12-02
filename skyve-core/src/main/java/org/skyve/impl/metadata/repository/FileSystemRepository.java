@@ -703,8 +703,30 @@ public abstract class FileSystemRepository extends MutableCachedRepository {
 		catch (@SuppressWarnings("unused") NoSuchFileException | NotDirectoryException e) {
 			return List.of();
 		}
+		catch (AccessDeniedException e) {
+			// Linux checks permissions before it checks for a directory, so an unreadable file ends up here
+			if (isThereAndNotADirectory(path)) {
+				return List.of();
+			}
+			throw newUnreadableException(path, e);
+		}
 		catch (IOException | UncheckedIOException e) {
 			throw newUnreadableException(path, e);
+		}
+	}
+
+	/**
+	 * Determines whether a path is there and is not a directory, without reading it.
+	 *
+	 * @param path the path
+	 * @return {@code true} for anything but a directory; {@code false} for a directory, and when the path cannot be looked at
+	 */
+	private static boolean isThereAndNotADirectory(@Nonnull Path path) {
+		try {
+			return ! Files.readAttributes(path, BasicFileAttributes.class).isDirectory();
+		}
+		catch (@SuppressWarnings("unused") IOException e) {
+			return false;
 		}
 	}
 
