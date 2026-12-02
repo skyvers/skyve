@@ -139,7 +139,9 @@ Work through this list. Each item links to the detail.
     `ADM_MessageThreadMember`, `ADM_Message`, `ADM_MessageDeletion` and `ADM_MessageAuditLog`; two
     nullable columns on `ADM_Notification` (`linkMessageId`, `digestedTime`) and one on
     `ADM_SecurityUser` (`cockpit_digest`). With `ddlSync` on they are made at startup; otherwise
-    create them before you start. See [Messages](#messages).
+    create them before you start, with their indexes. A database that already has `ADM_Message`, from
+    a pre-release of Skyve 12, needs its new index on `archiveTimestamp` (see
+    [Archiving messages](#archiving-messages)). See [Messages](#messages).
 17. **A customer override of `admin.User` must add the `cockpit` association.** See
     [Overriding admin.User](#overriding-adminuser).
 18. **With `smtp.logBodyExcerpt` on, the start of each message digest is kept in the mail log**,
@@ -691,6 +693,12 @@ of messages inside that time is read from the database alone. The cost is rows i
 200 people posting 100 messages a day, 30 days hold about 600,000 (about 600 MB, at about 1 KB a
 message), where 7 days would hold about 140,000. The archive of the same 200 people grows by about
 7 GB a year. Archive files are not backed up by Skyve's backup.
+
+The job finds the messages to export (`archiveTimestamp` is null) and the ones to delete (`archiveTimestamp`
+before the retention) through an index on `ADM_Message.archiveTimestamp`, so neither reads the whole table.
+It is named `IDX_ADM_Message_archiveTimestamp` (`IDX_archiveTimestamp` on MySQL). A DDL update (`ddlSync`)
+makes it in a database whose `ADM_Message` was made before it; without one, make it by hand:
+`create index IDX_ADM_Message_archiveTimestamp on ADM_Message (archiveTimestamp);`.
 
 A page that the database fills with messages younger than `retainDeletedDocumentsDays` less one day
 is not looked for in the archive. So after you restore the database from an earlier backup, or raise

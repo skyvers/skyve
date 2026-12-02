@@ -502,7 +502,7 @@
 		<property name="aboutBizKey" length="1024" />
 		<property name="createdTime" type="Timestamp" index="IDX_ADM_Message_createdTime" />
 		<property name="editedTime" type="Timestamp" />
-		<property name="archiveTimestamp" type="Timestamp" />
+		<property name="archiveTimestamp" type="Timestamp" index="IDX_ADM_Message_archiveTimestamp" />
 		<property name="archiveFilename" length="500" />
 		<filter name="adminMessageNoneFilter" condition="1=0"/>
 		<filter name="adminMessageCustomerFilter" condition="bizCustomer=:customerParam"/>

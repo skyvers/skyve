@@ -694,6 +694,34 @@ class MessageArchiveH2Test extends AbstractH2TestTruncate {
 	}
 
 	/**
+	 * The export job reads the messages not yet exported, and deletes those exported before the retention, both by
+	 * {@code archiveTimestamp}, so the column has its own index, and H2 plans both filters, as the job writes them,
+	 * on it.
+	 */
+	@Test
+	void theExportAndTheDeleteFilterOnTheIndexOfArchiveTimestamp() {
+		Persistence p = CORE.getPersistence();
+		Timestamp cutoff = minutesAgo(20);
+		String exportPlan = p.newSQL("explain select bizId from ADM_Message where bizCustomer = :customer " +
+										"and archiveTimestamp is null and createdTime < :cutoff")
+								.putParameter("customer", CUSTOMER, false)
+								.putParameter("cutoff", cutoff)
+								.scalarResult(String.class);
+		String deletePlan = p.newSQL("explain select bizId from ADM_Message where bizCustomer = :customer " +
+										"and archiveTimestamp <= :cutoff")
+								.putParameter("customer", CUSTOMER, false)
+								.putParameter("cutoff", cutoff)
+								.scalarResult(String.class);
+		List<String> indexes = p.newSQL("select INDEX_NAME from INFORMATION_SCHEMA.INDEX_COLUMNS " +
+											"where upper(TABLE_NAME) = 'ADM_MESSAGE' and upper(COLUMN_NAME) = 'ARCHIVETIMESTAMP'")
+								.scalarResults(String.class);
+
+		assertAll(() -> assertEquals(List.of("IDX_ADM_MESSAGE_ARCHIVETIMESTAMP"), indexes),
+					() -> assertTrue(Objects.requireNonNull(exportPlan).contains("IDX_ADM_MESSAGE_ARCHIVETIMESTAMP: ARCHIVETIMESTAMP IS NULL"), exportPlan),
+					() -> assertTrue(Objects.requireNonNull(deletePlan).contains("IDX_ADM_MESSAGE_ARCHIVETIMESTAMP: ARCHIVETIMESTAMP <="), deletePlan));
+	}
+
+	/**
 	 * Reads a thread's archived message by id, by a filter on its thread, and through an archived list of messages,
 	 * as the persistence's user.
 	 *
