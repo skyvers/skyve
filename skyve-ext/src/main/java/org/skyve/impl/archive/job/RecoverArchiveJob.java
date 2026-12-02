@@ -5,6 +5,7 @@ import static org.skyve.archive.support.ArchiveableBean.archiveTimestampProperty
 
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
@@ -18,6 +19,7 @@ import org.skyve.CORE;
 import org.skyve.archive.support.CorruptArchiveError;
 import org.skyve.archive.support.CorruptArchiveError.Resolution;
 import org.skyve.impl.archive.support.ArchiveLuceneIndexerSingleton;
+import org.skyve.impl.archive.support.ArchiveUtils;
 import org.skyve.impl.archive.support.FileLockRepo;
 import org.skyve.impl.util.UtilImpl.ArchiveConfig.ArchiveDocConfig;
 import org.skyve.job.CancellableJob;
@@ -26,6 +28,7 @@ import org.skyve.metadata.model.document.Document;
 import org.skyve.persistence.DocumentQuery;
 import org.skyve.persistence.Persistence;
 import org.skyve.persistence.SQL;
+import org.skyve.util.OWASP;
 import org.skyve.util.Util;
 
 import jakarta.annotation.Nonnull;
@@ -94,8 +97,7 @@ public class RecoverArchiveJob extends CancellableJob {
         ArchiveDocConfig config = findConfig(error);
 
         String filename = error.getFilename();
-        Path archivePath = config.getArchiveDirectory()
-                                 .resolve(filename);
+        Path archivePath = resolveArchivePath(config, filename);
 
         assertFileExists(config, archivePath);
 
@@ -270,12 +272,45 @@ public class RecoverArchiveJob extends CancellableJob {
         if (!Files.isRegularFile(archivePath)) {
 
             String msg = String.format("Corrupt archive path '%s' is invalid, unable to continue; doc config: %s",
-                    archivePath, config);
+                    OWASP.sanitiseLog(archivePath.toString()), config);
 
             getLog().add(msg);
             LOGGER.warn(msg);
             throw new RecoveryException(msg);
         }
+    }
+
+    /**
+     * Resolve the error's file name in the document's archive directory. Anyone who may create a
+     * corrupt archive error chooses this name, so it must be a plain <em>.archive</em> file name directly
+     * in that directory: no other file is renamed, and no other file's rows or index entries are changed.
+     * 
+     * @param config The archived document type whose directory to resolve in.
+     * @param filename The error's file name.
+     * @return The archive file's normalised path.
+     * @throws RecoveryException If the name is not a plain archive file name, as the log says.
+     */
+    private @Nonnull Path resolveArchivePath(@Nonnull ArchiveDocConfig config, @Nullable String filename) {
+        Path directory = config.getArchiveDirectory()
+                               .normalize();
+        InvalidPathException invalid = null;
+        if ((filename != null) && filename.endsWith(ArchiveUtils.ARCHIVE_FILE_SUFFIX)) {
+            try {
+                Path result = directory.resolve(filename)
+                                       .normalize();
+                if (directory.equals(result.getParent()) && filename.equals(String.valueOf(result.getFileName()))) {
+                    return result;
+                }
+            } catch (InvalidPathException e) {
+                invalid = e;
+            }
+        }
+
+        String msg = String.format("Corrupt archive file name '%s' is not an archive file name in %s, unable to continue",
+                OWASP.sanitiseLog(filename), directory);
+        getLog().add(msg);
+        LOGGER.warn(msg);
+        throw new RecoveryException(msg, invalid);
     }
 
     private @Nonnull ArchiveDocConfig findConfig(@Nonnull CorruptArchiveError error) {

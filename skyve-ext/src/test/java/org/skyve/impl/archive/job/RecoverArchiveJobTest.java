@@ -1,5 +1,6 @@
 package org.skyve.impl.archive.job;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -17,6 +18,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.Collection;
 import java.util.List;
@@ -113,6 +115,24 @@ class RecoverArchiveJobTest {
 		assertFalse(Files.exists(archive));
 		assertEquals("corrupt", Files.readString(tempDir.resolve("audit.archive.0.corrupt")));
 		assertTrue(job.getLog().get(0).contains("Renaming corrupted archive file"));
+	}
+
+	/**
+	 * A symbolic link in the archive directory is renamed itself, so the file it points to, which may be outside the
+	 * directory, is left as it is.
+	 */
+	@Test
+	void renameArchiveRenamesALinkAndLeavesTheFileItPointsTo() throws Exception {
+		RecoverArchiveJob job = new RecoverArchiveJob();
+		Path target = Files.writeString(tempDir.resolve("outside.txt"), "outside");
+		Path directory = Files.createDirectory(tempDir.resolve("archive"));
+		Path link = Files.createSymbolicLink(directory.resolve("audit.archive"), target);
+
+		invokeRenameArchive(job, link);
+
+		assertAll(() -> assertEquals("outside", Files.readString(target)),
+					() -> assertFalse(Files.exists(link, LinkOption.NOFOLLOW_LINKS)),
+					() -> assertEquals(target, Files.readSymbolicLink(directory.resolve("audit.archive.0.corrupt"))));
 	}
 
 	@Test
