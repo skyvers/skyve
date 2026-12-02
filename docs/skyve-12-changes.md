@@ -1033,6 +1033,10 @@ the accesses of components' lookups. The JSON data source of a lookup that has a
     parent, if it is a child of the document that declares the collection. It was left without its parent.
   - an inherited embedded association with a value is kept on load, and nulled when the document that it is to
     has no value in it. A load threw, or the association could be nulled by the other document's attributes.
+  - a row written by `Persistence.upsertBeanTuple` (yours, or Skyve's for audits, tags, document numbers, the
+    mail and security logs and Refresh Document Tuples) has the type column of an inherited association of a
+    single or mapped document when the document that it is to is mapped polymorphically. The column was left
+    out, or named when it was not there.
 
 If an application depended on the document of the same name, name the one that it wants: declare the
 relation's document, the query or the menu item in the module that has it.

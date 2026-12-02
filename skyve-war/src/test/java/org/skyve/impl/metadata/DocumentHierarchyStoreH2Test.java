@@ -59,6 +59,7 @@ import org.skyve.metadata.module.Module;
 import org.skyve.metadata.user.User;
 import org.skyve.metadata.view.Action;
 import org.skyve.metadata.view.View;
+import org.skyve.persistence.Persistence;
 import org.skyve.web.UserAgentType;
 
 import modules.admin.domain.Contact;
@@ -241,6 +242,35 @@ class DocumentHierarchyStoreH2Test extends AbstractDocumentHierarchyH2Test {
 			repository.putDocument(admin, text(document(TARGET, "ADM")
 					.persistent(new FluentPersistent().strategy(ExtensionStrategy.mapped)), "targetText").get());
 			assertEquals(Set.of("topLink_id", "topLink_type"), associationColumns());
+		});
+	}
+
+	/** A row is inserted and updated by SQL with the type of an inherited arc, which the document related decides. */
+	@Test
+	void aRowIsWrittenWithTheTypeOfAnInheritedArc() {
+		withEachOfTheNames(names -> {
+			related(names, false, false);
+			repository.putDocument(admin, text(document(TARGET, "ADM")
+					.persistent(new FluentPersistent().strategy(ExtensionStrategy.mapped)), "targetText").get());
+			sql("create table TEST_HierarchyBottom (bizId varchar(36) primary key, bizVersion integer, bizLock varchar(271), " +
+					"bizKey varchar(1024), bizFlagComment varchar(1024), bizCustomer varchar(50), bizDataGroupId varchar(36), " +
+					"bizUserId varchar(36), topLink_id varchar(36), topLink_type varchar(500), topText varchar(10), " +
+					"middleText varchar(10), bottomText varchar(10))");
+			try {
+				AbstractHibernatePersistence persistence = (AbstractHibernatePersistence) CORE.getPersistence();
+				DynamicPersistentBean bean = bean("test", BOTTOM);
+				bean.putDynamic("topLink", bean("admin", TARGET));
+
+				persistence.upsertBeanTuple(bean);
+				assertEquals("admin." + TARGET, type(bean));
+
+				bean.putDynamic("topLink", null);
+				persistence.upsertBeanTuple(bean);
+				assertNull(type(bean));
+			}
+			finally {
+				sql("drop table TEST_HierarchyBottom");
+			}
 		});
 	}
 
@@ -444,6 +474,22 @@ class DocumentHierarchyStoreH2Test extends AbstractDocumentHierarchyH2Test {
 									.putParameter("id", bean.getBizId(), false)
 									.scalarResults(String.class)
 									.size();
+	}
+
+	/** Reads the type of the arc of a bean's row. */
+	private static String type(Bean bean) {
+		return CORE.getPersistence().newSQL("select topLink_type from TEST_HierarchyBottom where bizId = :id")
+									.putParameter("id", bean.getBizId(), false)
+									.scalarResult(String.class);
+	}
+
+	/** Executes a statement, and commits it, as H2 commits DDL. */
+	private static void sql(String statement) {
+		Persistence persistence = CORE.getPersistence();
+		persistence.newSQL(statement).execute();
+		persistence.commit(false);
+		persistence.evictAllCached();
+		persistence.begin();
 	}
 
 	private AbstractDocumentQuery query(String binding) {
