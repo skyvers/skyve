@@ -1075,9 +1075,10 @@ the accesses of components' lookups. The JSON data source of a lookup that has a
   - the Flutter and React generators generate a grid of an inherited relation, or of a relation of another
     module's document. They failed. A `ComponentRenderer` of your own is given the alias of the document that
     the relation is to for the grid's action column, not the other document's.
-  - SAIL generates a grid's New by the privileges on the document that an inherited relation is to, and
-    SmartClient SAIL execution addresses an inline grid's cells by that document's attributes. They failed, or
-    went by the other document.
+  - SAIL generates a grid's New by the privileges on the document that an inherited relation is to,
+    SmartClient SAIL execution addresses an inline grid's cells by that document's attributes, and PrimeFaces
+    SAIL execution zooms in to, and makes a grid's new row as, that document, also for a relation of another
+    module's document. They failed, or went by the other document.
 
 If an application depended on the document of the same name, name the one that it wants: declare the
 relation's document, the query or the menu item in the module that has it.

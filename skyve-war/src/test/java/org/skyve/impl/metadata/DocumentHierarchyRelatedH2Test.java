@@ -5,12 +5,14 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
 
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -53,10 +55,14 @@ import org.skyve.impl.metadata.view.widget.bound.input.LookupDescription;
 import org.skyve.impl.metadata.view.widget.bound.tabular.DataGrid;
 import org.skyve.impl.metadata.view.widget.bound.tabular.DataGridBoundColumn;
 import org.skyve.impl.metadata.view.widget.bound.tabular.DataGridContainerColumn;
+import org.skyve.impl.sail.execution.pf.PrimeFacesAutomationContext;
+import org.skyve.impl.sail.execution.pf.PrimeFacesInlineWebDriverExecutor;
 import org.skyve.impl.sail.execution.sc.Locator.InputType;
 import org.skyve.impl.sail.execution.sc.Locator;
 import org.skyve.impl.sail.execution.sc.SmartClientAutomationContext;
 import org.skyve.impl.sail.execution.sc.SmartClientSAILViewVisitor;
+import org.skyve.impl.web.faces.pipeline.component.ComponentBuilder;
+import org.skyve.impl.web.faces.pipeline.layout.LayoutBuilder;
 import org.skyve.impl.web.service.smartclient.ViewBindings;
 import org.skyve.impl.web.service.smartclient.ViewJSONManipulator;
 import org.skyve.metadata.MetaData;
@@ -74,6 +80,9 @@ import org.skyve.metadata.model.document.fluent.FluentDocument;
 import org.skyve.metadata.model.document.fluent.FluentDynamic;
 import org.skyve.metadata.module.Module;
 import org.skyve.metadata.module.query.MetaDataQueryColumn;
+import org.skyve.metadata.sail.language.Step;
+import org.skyve.metadata.sail.language.step.context.PushEditContext;
+import org.skyve.metadata.sail.language.step.interaction.actions.ZoomIn;
 import org.skyve.metadata.sail.language.step.interaction.grids.DataGridNew;
 import org.skyve.metadata.user.DocumentPermission;
 import org.skyve.metadata.user.User;
@@ -84,6 +93,8 @@ import org.skyve.metadata.view.model.list.InMemoryListModel;
 import org.skyve.util.DataBuilder;
 import org.skyve.util.test.TestUtil;
 import org.skyve.web.UserAgentType;
+
+import jakarta.faces.component.UIComponent;
 
 import modules.admin.Audit.models.AuditComparisonModel;
 import modules.admin.domain.Audit;
@@ -517,6 +528,55 @@ class DocumentHierarchyRelatedH2Test extends AbstractDocumentHierarchyH2Test {
 			assertEquals(InputType.TEXT, locators.get(0).getInputType(), locators::toString);
 			assertTrue(locators.get(0).getLocator().contains("dateTextField"), locators::toString);
 		});
+	}
+
+	/**
+	 * PrimeFaces SAIL execution pushes the edit view of the document that a relation is to, for a zoom in and a grid's New:
+	 * one inherited by the document at the bottom, and one of the document related, which is of another module.
+	 */
+	@Test
+	void aPrimeFacesSAILStepPushesTheDocumentRelated() {
+		withEachOfTheNames(names -> {
+			dynamicHierarchy(names, new FluentDynamic());
+			Map<Step, String> steps = new LinkedHashMap<>();
+			for (String binding : new String[] {"topLink", "topLink.deepLink"}) {
+				ZoomIn zoom = new ZoomIn();
+				zoom.setBinding(binding);
+				steps.put(zoom, binding.endsWith("deepLink") ? DEEP : TARGET);
+			}
+			DataGridNew nu = new DataGridNew();
+			nu.setBinding("topLinks");
+			steps.put(nu, TARGET);
+
+			assertAll(steps.entrySet().stream().map(step -> () -> {
+				PushRecorder executor = new PushRecorder();
+				step.getKey().execute(executor);
+				assertEquals(List.of("admin." + step.getValue()), executor.pushes, step.getKey().getClass().getSimpleName());
+			}));
+		});
+	}
+
+	/** A PrimeFaces SAIL executor in the edit view of the document at the bottom, with no components, that keeps the edit views pushed. */
+	private static final class PushRecorder extends PrimeFacesInlineWebDriverExecutor {
+		private final List<String> pushes = new ArrayList<>();
+
+		private PushRecorder() {
+			super(mock(ComponentBuilder.class), mock(LayoutBuilder.class));
+			PrimeFacesAutomationContext context = new PrimeFacesAutomationContext() {
+				@Override
+				public List<UIComponent> getFacesComponents(String identifier) {
+					return List.of();
+				}
+			};
+			context.setModuleName("test");
+			context.setDocumentName(BOTTOM);
+			push(context);
+		}
+
+		@Override
+		public void executePushEditContext(PushEditContext push) {
+			pushes.add(push.getModuleName() + '.' + push.getDocumentName());
+		}
 	}
 
 	/** Makes an audit of the document at the bottom, compared with another, or not. */
