@@ -809,7 +809,8 @@ public class SmartClientListServlet extends HttpServlet {
 				target = BindUtil.getMetaDataForBinding(customer, module, document, binding);
 			}
 			catch (MetaDataException e) {
-				if (! parameter) {
+				// an expression column has no metadata and is compared as text
+				if (! (parameter || model.isFilterableExpression(binding))) {
 					throw e;
 				}
 			}
@@ -1057,7 +1058,8 @@ public class SmartClientListServlet extends HttpServlet {
 			target = BindUtil.getMetaDataForBinding(customer, module, document, binding);
 		}
 		catch (MetaDataException e) {
-			if (! parameter) {
+			// an expression column has no metadata and is compared as text
+			if (! (parameter || model.isFilterableExpression(binding))) {
 				throw e;
 			}
 		}
