@@ -125,6 +125,14 @@ public class DocumentQueryListModel <T extends Bean> extends ListModel<T> {
 		return projections.keySet();
 	}
 
+	/**
+	 * A projected expression is filterable, except in an aggregate query, as a where clause can't have an aggregate.
+	 */
+	@Override
+	public boolean isFilterableExpression(@Nonnull String name) {
+		return (! query.isAggregate()) && (projections.get(name) != null);
+	}
+
 	private DocumentQuery detailQuery;
 	private DocumentQuery summaryQuery;
 	private DocumentQueryFilter filter;
