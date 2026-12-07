@@ -34,7 +34,11 @@ import org.junit.jupiter.api.function.Executable;
  * {@code src/main} or {@code src/generated} has (such as {@code sail/kitchenSink} and {@code sail/admin}), as a
  * package or a path; a top level folder is replaced by its sub-folders, as {@code sail} is also the first word of the
  * settings' names;</li>
- * <li>every module of Skyve's other than {@code admin}, as a package or a path ({@code modules.test.}, {@code modules/test/}).</li>
+ * <li>every module of Skyve's other than {@code admin}, as a package or a path ({@code modules.test.}, {@code modules/test/});</li>
+ * <li>every class under {@code src/utilTest/java}, Skyve's own tests of the harness, by its simple name, as a harness file
+ * in the same package would name it;</li>
+ * <li>every folder of {@code src/utilTest/resources} that {@code src/test/resources} does not have (the harness tests'
+ * fixtures), as a path, also as the end of a longer one ({@code /util/sail/fixtures}).</li>
  * </ul>
  * Comments are not code: a mention in a comment or Javadoc passes. A reference in a string does not, because a path or a
  * class name in a string is a reference at run time.
@@ -43,6 +47,9 @@ class HarnessSelfContainedTest {
 	private static final Path SRC = Paths.get("src");
 	private static final Path TEST_JAVA = SRC.resolve("test/java");
 	private static final Path TEST_RESOURCES = SRC.resolve("test/resources");
+	/** Skyve's own tests of the harness, in the harness's packages, which assembly does not copy. */
+	private static final Path UTIL_TEST_JAVA = SRC.resolve("utilTest/java");
+	private static final Path UTIL_TEST_RESOURCES = SRC.resolve("utilTest/resources");
 	/** The sources that an application has beside its own tests: this module's, and those of the Skyve modules it depends on. */
 	private static final List<Path> SHARED = sharedSources();
 	private static final String HARNESS = "util";
@@ -121,6 +128,39 @@ class HarnessSelfContainedTest {
 		}
 		for (String module : modules) {
 			result.put("Skyve module " + module, folderPattern("modules/" + module));
+		}
+
+		// Skyve's own tests of the harness, by simple name (the harness shares their packages), and their fixtures' folders
+		for (Path java : files(UTIL_TEST_JAVA)) {
+			String name = java.getFileName().toString();
+			if (name.endsWith(".java")) {
+				name = name.substring(0, name.length() - ".java".length());
+				result.put("harness test " + name, Pattern.compile("(?<!\\w)" + Pattern.quote(name) + "(?!\\w)"));
+			}
+		}
+		for (Path folder : fixtureFolders()) {
+			String path = UTIL_TEST_RESOURCES.relativize(folder).toString();
+			result.put("harness test fixtures " + path, Pattern.compile("(?<![\\w.])" + Pattern.quote(path) + "(?!\\w)"));
+		}
+		return result;
+	}
+
+	/**
+	 * The shallowest folders of {@code src/utilTest/resources} that {@code src/test/resources} does not have.
+	 */
+	private static List<Path> fixtureFolders() throws IOException {
+		List<Path> result = new ArrayList<>();
+		if (! Files.isDirectory(UTIL_TEST_RESOURCES)) {
+			return result;
+		}
+		try (Stream<Path> walk = Files.walk(UTIL_TEST_RESOURCES)) {
+			List<Path> folders = walk.filter(Files::isDirectory).filter(f -> ! f.equals(UTIL_TEST_RESOURCES)).sorted().toList();
+			for (Path folder : folders) {
+				boolean unshared = ! Files.isDirectory(TEST_RESOURCES.resolve(UTIL_TEST_RESOURCES.relativize(folder)));
+				if (unshared && result.stream().noneMatch(folder::startsWith)) {
+					result.add(folder);
+				}
+			}
 		}
 		return result;
 	}

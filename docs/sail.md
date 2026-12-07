@@ -1746,7 +1746,9 @@ The harness is not a jar. It is test source in `skyve-war/src/test/java/util/**`
 and `skyve-war/src/test/resources/util/**`, and `skyve:assemble` copies both
 folders into the app's `src/test` tree with the rest of the Skyve template.
 Assemble also changes the customer in `util.InternalBaseH2Test` to the app's
-customer, so the views are built for it.
+customer, so the views are built for it. Skyve's own tests of the harness, and
+their fixtures, are in `skyve-war/src/utilTest/**` instead (the same packages),
+so they stay in Skyve and do not run in an app's build.
 
 - Do not edit the harness in an app. Assemble deletes the app's files under
   both `util` folders before it copies, so changes are lost. Fix the harness
@@ -2024,6 +2026,9 @@ Name the ITs explicitly there: a pattern such as `*Sail*` also runs browser
 ITs where you meant to run unit tests.
 
 ### The SAIL ITs
+
+The ITs marked `util/sail` test the harness itself. They are in that package, but in
+skyve-war's `src/utilTest/java`, so `skyve:assemble` does not copy them into an app.
 
 | IT | Script | Renderer | Tags |
 |---|---|---|---|
@@ -2459,7 +2464,8 @@ gives tests those controls, and `util.sail.call` has a library of
 slow network, a failing server, a lost response or a second tab without any Java.
 
 Both packages are test code in skyve-war, so `skyve:assemble` copies them into an
-app with the rest of `util/**`.
+app with the rest of `util/**`. Their tests (`*CallsTest`, `StandardCallsSailIT` and
+the browser control tests) are in skyve-war's `src/utilTest`, which it does not copy.
 
 ### Capabilities
 
@@ -3573,22 +3579,22 @@ that show it, relative to the repository root:
 | A workflow across files, sharing `{run}` and captured values | `skyve-war/src/test/java/sail/kitchenSink/workflow/KitchenSinkWorkflowSailIT.java` with `workflow-1-pf-create.xml`, `workflow-2-sc-change.xml`, `workflow-3-pf-delete.xml` |
 | A suite with a bracket: set-ups, a restore with `requires`, `viewRoles`, PF and SC members, a phone member | `skyve-war/src/test/java/sail/admin/admin.suite.xml`, run by `skyve-war/src/test/java/sail/admin/AdminSuiteSailIT.java` |
 | A suite without one: a `testStrategy` default, `evidence`, `lockTestStrategy` | `skyve-war/src/test/java/sail/kitchenSink/kitchensink.suite.xml`, run by `skyve-war/src/test/java/sail/kitchenSink/KitchenSinkSuiteSailIT.java` |
-| `requires`, skips, selection and locks | `skyve-war/src/test/java/util/sail/SailSuiteTest.java`; the model and its validation: `skyve-core/src/test/java/org/skyve/metadata/sail/language/SuiteTest.java` and `SuiteXmlTest.java` |
-| Settings from `-D`, the environment, code, the properties file, a browser configuration and the scripts | `skyve-war/src/test/java/util/sail/SailSettingsTest.java` |
+| `requires`, skips, selection and locks | `skyve-war/src/utilTest/java/util/sail/SailSuiteTest.java`; the model and its validation: `skyve-core/src/test/java/org/skyve/metadata/sail/language/SuiteTest.java` and `SuiteXmlTest.java` |
+| Settings from `-D`, the environment, code, the properties file, a browser configuration and the scripts | `skyve-war/src/utilTest/java/util/sail/SailSettingsTest.java` |
 | A variable supplied in code | `skyve-war/src/test/java/sail/kitchenSink/KitchenSinkSuiteSailIT.java` (`settings().variable(...)`) |
 | Refusing a test strategy override | `skyve-war/src/test/java/sail/kitchenSink/pf/PrimeFacesSailTestStrategyIT.java` (`refuseTestStrategyOverride`) |
 | A fixed browser configuration | `skyve-war/src/test/java/org/skyve/util/deployed/DeployedBrowser.java` (`fixed()`) |
 | The generic runner | `skyve-war/src/test/java/sail/SailRunIT.java` |
-| Tags | every `*SailIT` and `*IT` under `skyve-war/src/test/java/sail/`, for example `skyve-war/src/test/java/sail/admin/AdminSuiteSailIT.java`, and the two under `skyve-war/src/test/java/util/sail/`: `SelenideFocusProbeSailIT.java` and `PrimeFacesSelenideClickSailIT.java` |
+| Tags | every `*SailIT` and `*IT` under `skyve-war/src/test/java/sail/`, for example `skyve-war/src/test/java/sail/admin/AdminSuiteSailIT.java`, and the two under `skyve-war/src/utilTest/java/util/sail/`: `SelenideFocusProbeSailIT.java` and `PrimeFacesSelenideClickSailIT.java` |
 | The Maven profile | the `sail` profile in `pom.xml` |
-| Snapshots, the film strip, video, `keepMedia` and media units | `skyve-war/src/test/java/util/sail/SailMediaTest.java` |
-| The video player's controls, the list of runs' filters and the previous and next run buttons, in a browser | `skyve-war/src/test/java/util/sail/SailMediaPagesSailIT.java` |
-| The runs' order for the previous and next run buttons (`runs-order.js`): its order, deleted runs, separate snapshot and video directories | `skyve-war/src/test/java/util/sail/SailRunNavTest.java` |
+| Snapshots, the film strip, video, `keepMedia` and media units | `skyve-war/src/utilTest/java/util/sail/SailMediaTest.java` |
+| The video player's controls, the list of runs' filters and the previous and next run buttons, in a browser | `skyve-war/src/utilTest/java/util/sail/SailMediaPagesSailIT.java` |
+| The runs' order for the previous and next run buttons (`runs-order.js`): its order, deleted runs, separate snapshot and video directories | `skyve-war/src/utilTest/java/util/sail/SailRunNavTest.java` |
 | The media pages' CSS and JavaScript | `skyve-war/src/test/resources/util/sail/media/` |
-| A suite's browser lifecycle: handed on, stopped after a failure, closed at the end | `skyve-war/src/test/java/util/sail/SailWorkflowTest.java` |
-| A click on a covered element | `skyve-war/src/test/java/util/sail/PrimeFacesSelenideClickSailIT.java` |
-| A load run | `skyve-war/src/test/java/sail/load/KitchenSinkLoadSailIT.java`; the runner's shape, thresholds and stopping: `skyve-war/src/test/java/util/sail/SailLoadTest.java`; its statistics and report: `skyve-war/src/test/java/util/sail/SailLoadReportTest.java` |
-| Java from the Control Panel | `skyve-war/src/test/java/modules/admin/ControlPanel/actions/DownloadSAILH2Test.java` and `ExecuteSAILH2Test.java` (the generated source compiles against the harness), `DownloadSAILTest.java`, `ExecuteSAILTest.java`; the generator: `skyve-web/src/test/java/org/skyve/impl/sail/execution/pf/PrimeFacesInlineWebDriverExecutorTest.java`; the generated test's gestures: `skyve-war/src/test/java/util/sail/PrimeFacesSeleniumTest.java` |
+| A suite's browser lifecycle: handed on, stopped after a failure, closed at the end | `skyve-war/src/utilTest/java/util/sail/SailWorkflowTest.java` |
+| A click on a covered element | `skyve-war/src/utilTest/java/util/sail/PrimeFacesSelenideClickSailIT.java` |
+| A load run | `skyve-war/src/test/java/sail/load/KitchenSinkLoadSailIT.java`; the runner's shape, thresholds and stopping: `skyve-war/src/utilTest/java/util/sail/SailLoadTest.java`; its statistics and report: `skyve-war/src/utilTest/java/util/sail/SailLoadReportTest.java` |
+| Java from the Control Panel | `skyve-war/src/test/java/modules/admin/ControlPanel/actions/DownloadSAILH2Test.java` and `ExecuteSAILH2Test.java` (the generated source compiles against the harness), `DownloadSAILTest.java`, `ExecuteSAILTest.java`; the generator: `skyve-web/src/test/java/org/skyve/impl/sail/execution/pf/PrimeFacesInlineWebDriverExecutorTest.java`; the generated test's gestures: `skyve-war/src/utilTest/java/util/sail/PrimeFacesSeleniumTest.java` |
 | What generation leaves out, and the rollback | `skyve-ext/src/test/java/org/skyve/impl/generate/sail/GenerateViewVisitorTest.java`; `skyve-war/src/test/java/modules/admin/ControlPanel/actions/GenerateMenuSAILH2Test.java` and `GenerateSAILRollbackH2Test.java` |
 
 ## Synchronisation Rules
@@ -4370,6 +4376,10 @@ implements `Executor` directly is affected.
 - `skyve:assemble` now also copies `src/test/resources/util/**`, which holds
   the SmartClient helper. It deletes an app's own files under that folder, as
   it already did under `src/test/java/util`.
+- `skyve:assemble` no longer copies Skyve's own tests of the harness (such as
+  `SailSuiteTest` and `StandardCallsSailIT`) or their fixtures: they are in
+  skyve-war's `src/utilTest` now. Assembling again deletes the copies an app
+  already has, so they no longer run in its build.
 
 **The harness, suites and settings.** These changes keep existing ITs
 compiling and running:
@@ -4422,10 +4432,8 @@ Existing scripts are unchanged, but code outside the language is affected:
 - `RunState.variables()` is now public.
 - `InterpretedWebDriverExecutor.getDriver()` is new. It gives a `SailCall` the
   `WebDriver`. `getSelenide()` gives it the leg's Selenide.
-- The harness tests' `<call/>` fixture is `util.sail.EchoCall` (it was
-  `sail.kitchenSink.EchoCall`), and their suites are under
-  `src/test/resources/util/sail/fixtures/`, so an app that assembles `util/sail`
-  runs them without Skyve's kitchen sinks.
+- The `<call/>` example is `util.sail.EchoCall` (it was
+  `sail.kitchenSink.EchoCall`), so an app that assembles `util/sail` has it.
 - `PrimeFacesSelenide.runScript(String)` is now `runScript(Runnable)`: it runs
   the step (an `execute`, `executeAsync` or `call`), then waits for any
   request or page load the step started.

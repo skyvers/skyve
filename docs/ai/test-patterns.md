@@ -138,9 +138,12 @@ Quick decision rules:
 
 > **JUnit version policy**: All new tests must use JUnit 5 (`org.junit.jupiter.api.Test`, package-private class, no `public` on test methods). `skyve-ext` contains older JUnit 4 tests — do not add new JUnit 4 tests there. JUnit 4 tests in `skyve-ext` are legacy; prefer extending or adding to existing JUnit 5 test files, or creating new JUnit 5 files.
 
-`skyve-war/src/test/java/util/` is copied into downstream projects by `skyve:assemble`.
-Keep only reusable test scaffolding there; put framework tests and internal test support
-under `org/skyve/` (including `org/skyve/util/deployed/` for the deployed harness).
+`skyve-war/src/test/java/util/` and `src/test/resources/util/` are copied into downstream projects by
+`skyve:assemble`. Keep only reusable test scaffolding there (the H2 test bases and the SAIL harness). Tests of that
+scaffolding, and the fixtures only they use, go in `skyve-war/src/utilTest/java` and `src/utilTest/resources`, in the
+same packages, so they can use package-private hooks without being assembled. Put other framework tests and internal
+test support under `org/skyve/` (including `org/skyve/util/deployed/` for the deployed harness).
+`sail.HarnessSelfContainedTest` fails if anything under `util` uses what assembly leaves behind.
 
 ### Detecting whether H2 is required
 
