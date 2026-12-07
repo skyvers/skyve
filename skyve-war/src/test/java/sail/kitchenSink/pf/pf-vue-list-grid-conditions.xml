@@ -1,0 +1,237 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!--
+	PrimeFaces Vue list grid conditions and gestures, a member of vueListGrid.suite.xml: the Vue List Grid Fixture's four
+	list grids over 12 rows tagged vc{run} (see pf-vue-list-grid-tools.xml for the rows).
+	- "Rows with conditions" (qVueListGridEmbedded): disableAdd, disableZoom and disabled conditions, which the fixture's
+	  check boxes turn on and off (each rerenders the view); its context menu; New, which fills the new row's Id from
+	  the grid's filter parameter; and a load error.
+	- "Rows with a selected action" (qVueListGridSelection): a click selects a row and runs the CountSelection action, a
+	  second click on it unselects it and runs the action again, with no row.
+	- "Rows with no tools" (qVueListGridBare): a query parameter, every tool hidden, and no context menu (the grid
+	  continues the conversation).
+	- "Totals by Constant Enum" (qVueListGridTotals): an aggregate query.
+-->
+<automation uxui="tablet"
+			userAgentType="tablet"
+			xsi:schemaLocation="http://www.skyve.org/xml/sail ../../../../main/java/schemas/sail.xsd"
+			xmlns="http://www.skyve.org/xml/sail"
+			xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<description>Signs in as admin in PrimeFaces (tablet UX/UI), makes 12 rows with the Vue List Grid Fixture and checks its four list grids: the conditions that disable New and zooming, selecting and unselecting a row with a selected action, a grid with every tool hidden, an aggregate query, the row context menu, New from a grid with a filter parameter, and the dialog a grid shows when its rows fail to load. Deletes the rows at the end.</description>
+	<before>
+		<login user="admin" password="admin" />
+		<testSuccess />
+	</before>
+	<interaction name="Disable conditions">
+		<description>Turns each of the grid's conditions on and off with the fixture's check boxes: disableAdd disables New, disableZoom disables View Detail, the context menu and the row click, and disabled disables New.</description>
+		<method>
+			<navigateEdit module="kitchensink" document="VueListGridFixture" />
+			<dataEnter binding="tag" value="vc{run}" />
+			<action name="MakeRows" />
+			<testValue binding="outcome" value="Made 12 rows" />
+			<call className="util.sail.call.VueListGridCheck">
+				<parameter name="query" value="qVueListGridEmbedded" />
+				<parameter name="rows" value="12" />
+				<parameter name="newButton" value="enabled" />
+				<parameter name="zoom" value="enabled" />
+				<parameter name="rowClickZooms" value="true" />
+				<parameter name="fab" value="absent" />
+			</call>
+			<dataEnter binding="disableAdd" value="true" />
+			<call className="util.sail.call.VueListGridCheck">
+				<parameter name="query" value="qVueListGridEmbedded" />
+				<parameter name="newButton" value="disabled" />
+				<parameter name="zoom" value="enabled" />
+			</call>
+			<dataEnter binding="disableAdd" value="false" />
+			<dataEnter binding="disableZoom" value="true" />
+			<call className="util.sail.call.VueListGridCheck">
+				<parameter name="query" value="qVueListGridEmbedded" />
+				<parameter name="newButton" value="enabled" />
+				<parameter name="zoom" value="disabled" />
+				<parameter name="rowClickZooms" value="false" />
+			</call>
+			<call className="util.sail.call.VueListGridContextMenu">
+				<parameter name="query" value="qVueListGridEmbedded" />
+				<parameter name="row" value="0" />
+				<parameter name="expected" value="View Detail (disabled), Popout Detail (disabled)" />
+			</call>
+			<dataEnter binding="disableZoom" value="false" />
+			<dataEnter binding="disableGrid" value="true" />
+			<call className="util.sail.call.VueListGridCheck">
+				<parameter name="query" value="qVueListGridEmbedded" />
+				<parameter name="newButton" value="disabled" />
+				<parameter name="zoom" value="enabled" />
+			</call>
+			<dataEnter binding="disableGrid" value="false" />
+			<call className="util.sail.call.VueListGridCheck">
+				<parameter name="query" value="qVueListGridEmbedded" />
+				<parameter name="newButton" value="enabled" />
+				<parameter name="zoom" value="enabled" />
+				<parameter name="rowClickZooms" value="true" />
+				<parameter name="rows" value="12" />
+			</call>
+		</method>
+	</interaction>
+	<interaction name="Selected action">
+		<description>Selects a row of the grid with a selected action, which counts the selection and binds the row's id; a click on the selected row unselects it, counts again and clears the id.</description>
+		<method>
+			<comment>The grid is in a box 180 pixels wide: its toolbar stacks, and its paginator is compact (the page of the total, without page links)</comment>
+			<call className="util.sail.call.VueListGridCheck">
+				<parameter name="query" value="qVueListGridSelection" />
+				<parameter name="rowClickZooms" value="false" />
+				<parameter name="selected" value="none" />
+				<parameter name="toolbar" value="stacked" />
+				<parameter name="pager" value="compact" />
+				<parameter name="pages" value="1" />
+			</call>
+			<call className="util.sail.call.VueListGridPage">
+				<parameter name="query" value="qVueListGridSelection" />
+				<parameter name="rowsPerPage" value="5" />
+			</call>
+			<call className="util.sail.call.VueListGridCheck">
+				<parameter name="query" value="qVueListGridSelection" />
+				<parameter name="pager" value="compact" />
+				<parameter name="pages" value="3" />
+				<parameter name="page" value="1" />
+			</call>
+			<call className="util.sail.call.VueListGridPage">
+				<parameter name="query" value="qVueListGridSelection" />
+				<parameter name="page" value="next" />
+			</call>
+			<call className="util.sail.call.VueListGridCheck">
+				<parameter name="query" value="qVueListGridSelection" />
+				<parameter name="page" value="2" />
+				<parameter name="rows" value="5" />
+			</call>
+			<call className="util.sail.call.VueListGridPage">
+				<parameter name="query" value="qVueListGridSelection" />
+				<parameter name="rowsPerPage" value="50" />
+			</call>
+			<listGridSelect module="kitchensink" query="qVueListGridSelection" rowContaining="vc{run} 03" />
+			<testValue binding="selections" value="1" />
+			<captureValue binding="selectedRowId" variable="selectedId" />
+			<call className="util.sail.call.VueListGridCheck">
+				<parameter name="query" value="qVueListGridSelection" />
+				<parameter name="selected" value="vc{run} 03" />
+			</call>
+			<call className="util.sail.call.VueListGridUnselect" variable="unselected">
+				<parameter name="query" value="qVueListGridSelection" />
+			</call>
+			<testValue binding="selections" value="2" />
+			<testValue binding="selectedRowId" value="" />
+			<call className="util.sail.call.VueListGridCheck">
+				<parameter name="query" value="qVueListGridSelection" />
+				<parameter name="selected" value="none" />
+			</call>
+			<testScript message="The selected row's id should have been bound, and the row unselected should be row 03"><![CDATA[
+				return sail.vars.selectedId.length > 0 && sail.vars.unselected === 'vc' + sail.run + ' 03';
+			]]></testScript>
+		</method>
+	</interaction>
+	<interaction name="A grid with no tools, and an aggregate">
+		<description>Checks the grid whose query takes the tag as a parameter and that hides every tool and has no context menu, and the totals of the aggregate query by Constant Enum.</description>
+		<method>
+			<call className="util.sail.call.VueListGridCheck">
+				<parameter name="query" value="qVueListGridBare" />
+				<parameter name="rows" value="12" />
+				<parameter name="columns" value="Text, Normal Integer" />
+				<parameter name="filterable" value="none" />
+				<parameter name="newButton" value="absent" />
+				<parameter name="zoom" value="absent" />
+				<parameter name="absent" value="snapshot, operator, summary" />
+			</call>
+			<call className="util.sail.call.VueListGridContextMenu">
+				<parameter name="query" value="qVueListGridBare" />
+				<parameter name="row" value="0" />
+				<parameter name="expected" value="none" />
+			</call>
+			<call className="util.sail.call.VueListGridCheck">
+				<parameter name="query" value="qVueListGridTotals" />
+				<parameter name="rows" value="3" />
+				<parameter name="columns" value="Constant Enum, Rows, Total" />
+			</call>
+			<captureCell module="kitchensink" query="qVueListGridTotals" rowContaining="One" column="total" variable="one" />
+			<captureCell module="kitchensink" query="qVueListGridTotals" rowContaining="Two" column="total" variable="two" />
+			<captureCell module="kitchensink" query="qVueListGridTotals" rowContaining="Three" column="total" variable="three" />
+			<captureCell module="kitchensink" query="qVueListGridTotals" rowContaining="Two" column="rowCount" variable="rows" />
+			<testScript message="Rows 1, 4, 7 and 10 are One (22), 2, 5, 8 and 11 Two (26), 3, 6, 9 and 12 Three (30)"><![CDATA[
+				return sail.vars.one === '22' && sail.vars.two === '26' && sail.vars.three === '30' && sail.vars.rows === '4';
+			]]></testScript>
+		</method>
+	</interaction>
+	<interaction name="Context menu and New">
+		<description>Opens a row with the context menu's View Detail, and in a new tab with Popout Detail; then New, which passes the grid's filter parameter (the tag, as Id) to the new row.</description>
+		<method>
+			<call className="util.sail.call.VueListGridContextMenu">
+				<parameter name="query" value="qVueListGridEmbedded" />
+				<parameter name="rowContaining" value="vc{run} 04" />
+				<parameter name="item" value="Popout Detail" />
+			</call>
+			<call className="util.sail.call.CheckOpenedTab">
+				<parameter name="script" value="return location.search.indexOf('d=ListAttributes') &gt;= 0 &amp;&amp; Array.from(document.querySelectorAll('input')).some(function(i) {return i.value === 'vc{run} 04';});" />
+			</call>
+			<call className="util.sail.call.VueListGridContextMenu">
+				<parameter name="query" value="qVueListGridEmbedded" />
+				<parameter name="rowContaining" value="vc{run} 05" />
+				<parameter name="item" value="View Detail" />
+				<parameter name="expected" value="View Detail, Popout Detail" />
+			</call>
+			<comment>The call opened the row's edit view: the executor follows it to that view's context</comment>
+			<pushEditContext module="kitchensink" document="ListAttributes" />
+			<testValue binding="text" value="vc{run} 05" />
+			<comment>A new fixture: Make Rows (which makes the rows afresh) takes the tag to the server, whose rendering gives the grid its filter parameter's value</comment>
+			<navigateEdit module="kitchensink" document="VueListGridFixture" />
+			<dataEnter binding="tag" value="vc{run}" />
+			<action name="MakeRows" />
+			<testValue binding="outcome" value="Made 12 rows" />
+			<listGridNew module="kitchensink" query="qVueListGridEmbedded" />
+			<comment>The new row's URL carries the filter parameter (a view that declares it as a parameter takes its value)</comment>
+			<testScript message="New should pass the grid's filter parameter, id = the tag, to the new row"><![CDATA[
+				return new URLSearchParams(location.search).get('id') === 'vc' + sail.run;
+			]]></testScript>
+		</method>
+	</interaction>
+	<interaction name="A load error">
+		<description>Has the server's answer to the grid's next fetch replaced with an error: the grid shows it in a dialog, which Ok closes.</description>
+		<method>
+			<navigateEdit module="kitchensink" document="VueListGridFixture" />
+			<dataEnter binding="tag" value="vc{run}" />
+			<action name="MakeRows" />
+			<testValue binding="outcome" value="Made 12 rows" />
+			<call className="util.sail.call.RespondToRequests">
+				<parameter name="url" value="*/smartlist*" />
+				<parameter name="status" value="200" />
+				<parameter name="body" value="{&quot;response&quot;:{&quot;status&quot;:-1,&quot;data&quot;:&quot;SAIL refused the rows {run}&quot;}}" />
+				<parameter name="times" value="1" />
+			</call>
+			<call className="util.sail.call.VueListGridSummary">
+				<parameter name="query" value="qVueListGridEmbedded" />
+				<parameter name="summary" value="count" />
+			</call>
+			<call className="util.sail.call.VueListGridCheck">
+				<parameter name="query" value="qVueListGridEmbedded" />
+				<parameter name="error" value="SAIL refused the rows {run}" />
+			</call>
+			<call className="util.sail.call.VueListGridDismissError">
+				<parameter name="contains" value="SAIL refused the rows {run}" />
+			</call>
+			<call className="util.sail.call.ClearRequestRules" />
+			<call className="util.sail.call.VueListGridSummary">
+				<parameter name="query" value="qVueListGridEmbedded" />
+				<parameter name="summary" value="none" />
+			</call>
+			<call className="util.sail.call.VueListGridCheck">
+				<parameter name="query" value="qVueListGridEmbedded" />
+				<parameter name="error" value="none" />
+				<parameter name="rows" value="12" />
+			</call>
+		</method>
+	</interaction>
+	<after>
+		<navigateEdit module="kitchensink" document="VueListGridFixture" />
+		<dataEnter binding="tag" value="vc{run}" />
+		<action name="DeleteRows" />
+		<testValue binding="outcome" value="Deleted 12 rows" />
+		<logout />
+	</after>
+</automation>
