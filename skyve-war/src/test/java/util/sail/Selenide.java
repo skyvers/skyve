@@ -327,8 +327,21 @@ public abstract class Selenide<
 		// A failed sign in comes back to the sign in page with an error message
 		if ($("input[type=\"submit\"]").exists() && $(byName("password")).exists()) {
 			SelenideElement error = $(".ui.error.message");
-			loginError = error.exists() ? error.text().replaceAll("\\s+", " ").trim() : "still on the sign in page";
+			loginError = signInFailure(error.exists() ? error.text() : null);
 		}
+	}
+
+	/**
+	 * What a failed sign in is reported as: the text of the page's error message with its white space collapsed, or that the
+	 * browser is still on the sign in page when the message has none (the sign in page always has the element, empty when
+	 * nothing has gone wrong).
+	 * 
+	 * @param bannerText	the text of the error message element, or null if there is none
+	 * @return	the failure to report, never empty
+	 */
+	static String signInFailure(String bannerText) {
+		String result = (bannerText == null) ? "" : bannerText.replaceAll("\\s+", " ").trim();
+		return result.isEmpty() ? "still on the sign in page" : result;
 	}
 
 	/**
