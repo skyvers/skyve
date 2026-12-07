@@ -739,7 +739,9 @@ export default {
             // copy out the props 
             this.firstRow = event.first ?? 0;
             this.pageSize = event.rows ?? 50;
-            this.sortColumn = event.sortField ?? '';
+            // The table puts its sort back itself but doesn't emit it (no update:multiSortMeta),
+            // and the fetch sends the sort from multiSortMeta
+            this.multiSortMeta = event.multiSortMeta ?? [];
             this.filters = this.reviveContainsOnlyMatchModes(this.reviveFilterDates(event.filters ?? {}));
             this.smartClientCriteria = event.smartClientCriteria;
         },
