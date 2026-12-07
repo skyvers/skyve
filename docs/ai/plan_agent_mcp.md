@@ -29,7 +29,8 @@ The three executable things are layers that share one language:
 | **Task** | A unit of work with declared inputs and outputs | Short-lived | One agent, one person, or the system |
 | **Behaviour statements** | `if`, `set`, `forEach` and the rest | Within a step | Whatever hosts them |
 
-One service layer in Skyve serves agents, with MCP and REST as thin transports.
+One service layer in Skyve serves agents, with MCP as its first thin transport and REST added when it is needed
+(decision 18).
 
 The plan is a programme, not one milestone. Phase 0 is specified closely enough to execute. Each later phase gets its
 own `docs/ai/plan_m{n}.md` when it is scheduled.
@@ -72,31 +73,50 @@ below; see [What the prototype showed](#what-the-prototype-showed).
 13. **An invalid process either holds or skips**, as the process says. The default is to hold for a process that
     contains an approval or an acknowledgement, and to skip otherwise.
 
-### Decisions proposed in this plan (need Mike's confirmation)
+### Decisions proposed in this plan, confirmed by Mike (7 December 2026)
+
+Mike accepted 14 to 25 on 7 December 2026: 14 to 16, 21, 23 and 24 as first proposed; 17, 18, 19, 20, 22 and 25
+with the changes written into them below.
 
 14. **"Task" is the name for stratum 2 definitions.** Skyve Flows already uses Process, Flow and Activity, and SAIL
-    uses Workflow for several scripts run as one test run.
+    used Workflow for several scripts run as one test run (now renamed `scenario`, decision 42). A flow inbox item stays
+    an "activity" in the cockpit and in Flows, so that users do not call two different things a task.
 15. **The view is the guard, not the surface.** Each operation by a person or an agent is checked against the view as
     applied to the current bean, then applied to the bean as a typed value. See [The view guard](#the-view-guard).
 16. **The guard belongs to the host, not the statement.** A `set` in a task acts for a user and goes through the view.
     A `set` in an automatic step of a process is automation and is checked by permissions on the bean.
-17. **Engine first.** Build the conversation engine before any new XML, because it serves every existing application.
-18. **One service layer, two transports.** Protocol-neutral Java, with MCP and REST/OpenAPI over it. Not built on
+17. **Engine first, with a read-only track beside it.** The conversation engine comes before any new XML, because it
+    serves every existing application, carries the risk, and is what tasks are made of. Its spike (phase 0) runs side
+    by side with the read-only half of phase 1 (phase 1a): the service layer, the MCP transport, token authentication,
+    the agent role (decision 20) and the discover and query tools. The two touch different code; the read-only track
+    gives agents something usable early, and the engine's write tools then plug into a layer that already exists.
+18. **One service layer, MCP first.** Protocol-neutral Java, with MCP over it in phase 1. REST with an OpenAPI
+    description is added over the same layer when someone needs it, not carried through phases 1 and 2. Not built on
     `RestService`, whose insert, update and delete routes check no document permissions.
 19. **An `agent` UX/UI** in the router, so a view can be specialised or withheld for agents with the existing `<uxui>`
-    mechanism.
-20. **Exposure is on by default** once the feature is enabled for an application, since the security model is the
-    user's own. An application can withhold a view through the `agent` UX/UI.
+    mechanism. With no `agent` view of its own, an agent gets the generic view, so an application needs no agent views
+    to be driven. Accesses are worked out per UX/UI as they are for the others.
+20. **Exposure is on by default for users who hold an agent role**, once the feature is enabled for an application:
+    only such a user can be issued a token, as only users with a cockpit role get the cockpit (`<cockpitRoles>`). The
+    security model is still the user's own; the role is there because an agent reads at machine speed, so an
+    administrator chooses who gets that. Rate limits and human confirmation of deletes and external effects stay. An
+    application can withhold a view through the `agent` UX/UI.
 21. **Tasks are short and deterministic.** Judgement (reading a receipt, parsing a note) stays with the calling agent.
     Anything that waits for a person, or runs for days, is a process.
-22. **Three kinds of task implementation**: declared steps, a Java class, or a playbook (prose guidance an agent
-    follows with the stratum 1 tools).
+22. **Two kinds of task implementation**: declared steps or a Java class. Playbooks (prose guidance an agent follows
+    with the stratum 1 tools) are deferred: one is not deterministic (decision 21) and only an agent can run it, not
+    the generic UI or a process step. They may come later as guidance documents, not tasks.
 23. **Lookups never guess.** Finding a record is a read that returns candidates. Setting an association takes an
     identity, checked against the lookup's query.
 24. **The ontology is an overlay** on documents, generated where possible and validated by `generateDomain`. Not OWL or
     RDF. Lifecycles come from process definitions where they exist.
-25. **Audits record more.** Add the action name, the conversation id and who acted for whom, so that mining and
-    accountability both work.
+25. **Audits record more**: who acted for whom (the agent or token that stood in for the user, beside the user whose
+    permissions were used), the action name and the conversation id, so that mining and accountability both work.
+    They are three nullable columns on `ADM_Audit`, added in one schema change in the release that ships phase 1, so
+    there is one upgrade note. Phase 1 fills "acted for"; the action name and conversation id are filled once the code
+    that knows them exists (the action name has to travel from the web request to where the audit is written). Saves
+    from jobs, BizPort and REST leave them null. Not a side table: it would mean two rows per agent save, a join for
+    mining and a second thing for the archive export to carry. See [Backward compatibility](#backward-compatibility).
 
 ### Further direction from Mike (note to colleagues, "AI in Skyve", 26 November 2026)
 
@@ -134,6 +154,17 @@ below; see [What the prototype showed](#what-the-prototype-showed).
 41. **F2 is a condition of any release that advertises Flows.** F1 keeps two behaviours that decisions 11 and 13
     change: automatic steps run as the saving user with no permission check, and an invalid process is silently
     disabled. F1 is switched off by default and is for Skyve's own use until F2.
+
+### Decisions confirmed by Mike (7 December 2026)
+
+42. **SAIL's `<workflow>` is renamed `<scenario>`**, because "workflow" is a loaded term next to Flows' processes and
+    this plan's tasks. A suite holds scenarios and scripts, a scenario holds automations, an automation holds
+    interactions, as in Gherkin a feature holds scenarios. `<suite>` keeps its name: it is a run plan (requirements,
+    selection, strategy locks, a summary), not a description of one feature, and "feature" already names the cockpit's
+    feature roles. Neither element is in a release yet (both arrived in November 2026), so no compatibility shim is
+    needed; the rename covers both XSD copies, `Workflow`, `SailWorkflow`, `AbstractInterpretedSailWorkflow`,
+    `sailWorkflow(...)`, the suites, tests, recorder and `docs/sail.md`, on its own branch with a full SAIL pass, before
+    phase 0 compares SAIL runs.
 
 ### Open decisions
 
@@ -189,8 +220,18 @@ Everything is additive and off by default.
 
 - New metadata types are optional. An application with none behaves as today.
 - The engine's endpoint and the transports are disabled unless configured, as `/rest` is today.
-- The audit additions add columns to `ADM_Audit`. Applications get them through the normal schema update. Existing
-  rows have nulls.
+- **The audit additions (decision 25)** add three nullable columns to `ADM_Audit` in the release that ships phase 1.
+  - `ddlSync` adds them at startup. Adding a nullable column with no default only changes the table's definition on
+    PostgreSQL, SQL Server, MySQL 8 and H2, so it takes seconds on a large table. **MySQL 5.7 rebuilds the whole
+    table** (online, but it copies all of `ADM_Audit` and needs twice its disk); the upgrade note warns those sites and
+    gives the DDL for installations without `ddlSync`. No index: mining runs on a copy.
+  - Existing rows stay null and cannot be backfilled; mining treats null as unknown, as it must today.
+  - Archived audit lines keep their shape and read back with nulls. `AuditDocumentConverter` indexes the new fields
+    for new lines only; nothing is rebuilt.
+  - `RestoreJob` builds its inserts from the CSV header, so a backup from before the upgrade restores into the new
+    schema. A backup from after it does not restore into an older Skyve, as with any schema change.
+  - The generated `Audit.java` gains three properties; nothing in an application extends it. A customer that
+    overrides the admin Audit views shows the new fields only after adding them.
 - Adding `forEach` to behaviours extends `behaviour.xsd`. Existing action files stay valid. The Skyve Flows behaviour
   editor edits `if` and `set` only; it must still load an action that has other statements, or refuse it clearly.
 - A new `agent` UX/UI name must not collide with an application's own UX/UI names. Check the router of assembled
@@ -307,7 +348,8 @@ What did not, and what this plan does about it:
 
 ### Layers of the agent service
 
-1. **Transports.** MCP over HTTP, and REST with an OpenAPI description. Both are thin.
+1. **Transports.** MCP over HTTP first; REST with an OpenAPI description when it is needed (decision 18). Both are
+   thin.
 2. **Tool registry.** A small fixed set of stratum 1 tools, the task catalogue (search, describe, run) and the flow
    inbox. With tasks saved and shared in the database there can be many, so an agent looks a task up and calls it: two
    calls. A site may also surface chosen tasks as tools of their own. Filtered by customer and role.
@@ -570,13 +612,14 @@ the agent track's phases 0 to 2 need nothing from Flows, so they run side by sid
 |---|---|---|---|---|
 | First | F1 | Flows in Skyve's `admin` module, working as it does now, to be condensed in F2: the documents of its `skyveFlows` module and of the `behaviour` module that one depends on (the statement editor; not Forms), its Faces pages and tests, on the `skyve12` line; an inbox provider; off by default | The cockpit merged into `skyve12` | Medium |
 | Alongside F1 | 0 | Spike: typed, view-guarded operations on one conversation, no browser | Nothing | Small; carries the risk |
-| | 1 | Engine contracts, service layer, read-only tools, MCP transport, token authentication for an agent acting for a user | 0 | Medium |
-| | 2 | Full operation coverage: grids, zoom, lookups, content, questions; the `agent` UX/UI; browserless SAIL executor | 1 | Large |
+| Beside 0 | 1a | Read-only track (decision 17): service layer, MCP transport, token authentication for an agent acting for a user, the agent role, discover and query tools, the audit columns (decision 25) with "acted for" filled | Nothing | Medium |
+| | 1b | Engine contracts and the conversation tools over the 1a layer, from the spike's answers | 0, 1a | Medium |
+| | 2 | Full operation coverage: grids, zoom, lookups, content, questions; the `agent` UX/UI; browserless SAIL executor | 1b | Large |
 | | 3 | Task metadata: XSD, loading from files and the database, validation, runner, preview and commit, the task catalogue, saving a session as a task; behaviour `forEach` | 2 | Medium to large |
 | After 3 | F2 | Flows condensed and reshaped: the process and behaviour model as Skyve metadata with two stores; process identity and role grants; the four-point validator; hold or skip; parking; versions | F1, 3 | Large |
 | | F3 | An agent as the actor of an activity; the inbox as a tool; an activity implemented by a task; the generic UI that lets a person run a task | F2, 1, 3 | Medium to large |
 | Later | 4 | Ontology: generated baseline, overlay XML, exposure as resources | 3 | Medium |
-| | 5 | Mining tool, audit additions, replay evaluation | 3 | Medium |
+| | 5 | Mining tool, the action name and conversation id in audits where phase 1 could not fill them, replay evaluation | 3 | Medium |
 | | 6 | The cockpit's assistant (phase C4 of [plan_cockpit.md](plan_cockpit.md)): chat on the user's conversation, guidance, save as a task | 2 | Medium |
 
 **Why F1 first.** The cockpit's inbox is built and has only a kitchen-sink stand-in behind it. Flows gives it real
@@ -643,7 +686,7 @@ Phase 0:
 - [ ] Each of the five refusals in the exit criteria has a test that fails without the guard.
 - [ ] The Apps expense claim matches the browser run on the rig.
 - [ ] The five questions are answered in writing, with the code read cited.
-- [ ] A recommendation: proceed to phase 1 as planned, or extract a renderer-neutral core first.
+- [ ] A recommendation: build phase 1b as planned, or extract a renderer-neutral core first.
 
 F1:
 
