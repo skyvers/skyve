@@ -3287,7 +3287,8 @@ A run stopped before a member's `<after>` leaves that member's rows behind, in t
 table the kitchen sink suite's SmartClient List Attributes list shows too. A few
 hundred leftovers push that suite's new rows out of the rows the list shows, and its
 find member fails. Delete them with the fixture's Delete Rows: the tags are `vt`, `vc`
-and `vl` followed by the run's id.
+and `vl` followed by the run's id, and `ve` for the PrimeFaces kitchen sink's Escaping
+Fixture interaction, which makes 50 rows for its view's list repeater.
 
 ### Admin: application suite
 
