@@ -1523,15 +1523,20 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 	 * @param type	the grid's type for the column, such as text, numeric or enum
 	 * @param title	the column's title, as its header shows it
 	 * @param options	an enum column's [code, label] pairs; empty for other columns
+	 * @param containsOnly	whether the column filters only with Contains and Not Contains (a variant domain column,
+	 * 						matched against its values' descriptions)
 	 */
-	private record VueColumn(@Nonnull String field, @Nonnull String type, @Nonnull String title, @Nonnull List<List<String>> options) {
+	private record VueColumn(@Nonnull String field, @Nonnull String type, @Nonnull String title, @Nonnull List<List<String>> options,
+								boolean containsOnly) {
 	}
 
 	/**
 	 * Filters a column of a Vue list grid in its filter menu, or of a PrimeFaces data table in its filter row.
 	 * <p>
 	 * A Vue list grid offers, by column type: text contains, startsWith, equals and notEquals (its menu's Contains,
-	 * Starts With, Equals and Not Equals, which ignore case); numeric equals, notEquals, lessThan and greaterThan;
+	 * Starts With, Equals and Not Equals, which ignore case), except a contains-only column (a variant domain's, filtered
+	 * by its values' descriptions), which offers contains and notEquals (its menu's Contains and Not Contains, as the
+	 * server applies a Not Equals there); numeric equals, notEquals, lessThan and greaterThan;
 	 * enum (and constant domain) and boolean equals and notEquals; date, date time and timestamp equals, notEquals,
 	 * lessThan and greaterThan (Before and After); time equals.
 	 * <p>
@@ -1563,14 +1568,15 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 			String matchMode = null;
 			String entered = null;
 			if (value != null) {
-				matchMode = vueMatchMode(type, operator);
+				boolean containsOnly = vueColumn.containsOnly();
+				matchMode = vueMatchMode(type, containsOnly, operator);
 				if (matchMode == null) {
 					throw new UnsupportedOperationException(String.format("<listGridFilter /> column [%s] of the Vue list grid %s is a %s column, which cannot filter with %s: %s",
 																			column,
 																			grid.clientId(),
-																			type,
+																			containsOnly ? "contains-only " + type : type,
 																			operator,
-																			vueOperators(type)));
+																			vueOperators(type, containsOnly)));
 				}
 				entered = switch (input) {
 					case TEXT -> value;
@@ -1734,15 +1740,24 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 		}
 		@SuppressWarnings("unchecked")
 		List<List<String>> options = (List<List<String>>) info.get(5);
-		return new VueColumn(field, String.valueOf(info.get(0)), String.valueOf(info.get(1)), options);
+		return new VueColumn(field, String.valueOf(info.get(0)), String.valueOf(info.get(1)), options, Boolean.TRUE.equals(info.get(6)));
 	}
 
 	/**
 	 * Returns the label of the match mode that a Vue list grid's column filter menu offers for an operator
 	 * (see skyve-vue's MatchModes.js), or null if a column of the type cannot compare that way, or is not a text or
 	 * numeric column (the only ones with a typed filter value that PF SAIL enters).
+	 * A contains-only column (containsOnly, a variant domain's) offers Contains, and Not Contains for notEquals: the
+	 * server matches its values' descriptions as contains, and applies a negative comparison as not contains.
 	 */
-	private static @Nullable String vueMatchMode(@Nonnull String type, @Nonnull FilterOperator operator) {
+	static @Nullable String vueMatchMode(@Nonnull String type, boolean containsOnly, @Nonnull FilterOperator operator) {
+		if (containsOnly) {
+			return switch (operator) {
+				case contains -> "Contains";
+				case notEquals -> "Not Contains";
+				default -> null;
+			};
+		}
 		if ("text".equals(type)) {
 			return switch (operator) {
 				case contains -> "Contains";
@@ -1902,7 +1917,10 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 	/**
 	 * Describes the operators a Vue list grid column of the type can filter with, for a failure.
 	 */
-	private static @Nonnull String vueOperators(@Nonnull String type) {
+	private static @Nonnull String vueOperators(@Nonnull String type, boolean containsOnly) {
+		if (containsOnly) {
+			return "a contains-only column (a variant domain's, filtered by its values' descriptions) filters with contains, or notEquals (its menu's Not Contains)";
+		}
 		if ("text".equals(type)) {
 			return "a text column filters with contains, startsWith, equals or notEquals";
 		}

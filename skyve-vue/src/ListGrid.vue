@@ -7,14 +7,38 @@ import { openDocInNewWindow, openDocInSameWindow, SNAP_KEY_PREFIX, unsanitiseBin
 import { applyConverters, calendarProps } from './support/Converters';
 
 /**
- * Map from the skyve attribute type to
- * the default filter operator to use for 
- * that column.
+ * The filter match modes a column offers: by its type, or only Contains and Not Contains for a column whose
+ * filter the server matches against its values' descriptions as "contains", or excludes those matches for a
+ * negative mode (containsOnly, a variant domain column, as SmartClient offers only iContains).
+ *
+ * @param {Object} col the column definition
+ * @returns the match modes, or undefined for a type with none
  */
-function defaultMatchMode(columnType) {
+function matchModesFor(col) {
 
-    return (MatchModes[columnType] ?? [MatchModes.MODES.EQUALS])[0].value;
+    return col.containsOnly ? MatchModes.containsOnly : MatchModes[col.type];
 }
+
+/**
+ * The default filter match mode for a column: the first it offers (see matchModesFor).
+ *
+ * @param {Object} col the column definition
+ */
+function defaultMatchMode(col) {
+
+    return (matchModesFor(col) ?? [MatchModes.MODES.EQUALS])[0].value;
+}
+
+/**
+ * The match modes the grid has offered that the server treats as "does not contain" on a containsOnly column; it
+ * treats the others as "contains" (SmartClientListServlet: transformWildcardFilterOperator, then notEqual is
+ * notInSet). Not Equals (notEqual) was offered on such a column when it reported a numeric type.
+ */
+const NEGATIVE_MATCH_MODES = new Set([
+    MatchModes.MODES.NOT_CONTAINS,
+    MatchModes.MODES.TEXT_NOT_EQUALS,
+    MatchModes.MODES.NOT_EQUALS
+]);
 
 /**
  * The criteria for a filter on a date time or timestamp column whose converter shows only the date (its filter
@@ -220,8 +244,6 @@ export default {
                 }
             ],
             selectedTopLevelOperator: 'and',
-
-            matchModes: MatchModes,
 
             // Support params for row right click context menu:
             selectedRow: null,
@@ -576,6 +598,7 @@ export default {
 
     },
     methods: {
+        matchModesFor,
 
         notUsed() {
             // Some dumb nonsense to prevent the transpilation process
@@ -717,7 +740,7 @@ export default {
             this.firstRow = event.first ?? 0;
             this.pageSize = event.rows ?? 50;
             this.sortColumn = event.sortField ?? '';
-            this.filters = this.reviveFilterDates(event.filters ?? {});
+            this.filters = this.reviveContainsOnlyMatchModes(this.reviveFilterDates(event.filters ?? {}));
             this.smartClientCriteria = event.smartClientCriteria;
         },
         /**
@@ -746,6 +769,26 @@ export default {
             return filters;
         },
         /**
+         * Shows a restored filter on a containsOnly column with the mode the server applies to it: one saved
+         * before such columns offered only Contains and Not Contains (say Starts With) shows as Contains, and a
+         * negative one as Not Contains. The filters are changed in place.
+         *
+         * @returns the filters
+         */
+        reviveContainsOnlyMatchModes(filters) {
+
+            for (const [field, filter] of Object.entries(filters)) {
+                if (this.columnDefinitionsMap.get(field)?.containsOnly) {
+                    for (const constraint of filter?.constraints ?? []) {
+                        constraint.matchMode = NEGATIVE_MATCH_MODES.has(constraint.matchMode) ?
+                                                    MatchModes.MODES.NOT_CONTAINS :
+                                                    MatchModes.MODES.CONTAINS;
+                    }
+                }
+            }
+            return filters;
+        },
+        /**
          * Initialise/clear the filter state, optionally setting some 
          * filter state (overlaying the provided state on the just reset state).
          */
@@ -757,7 +800,7 @@ export default {
             for (let col of this.columns) {
                 defaultFilters[col.field] = {
                     operator: FilterOperator.AND,
-                    constraints: [{ value: null, matchMode: defaultMatchMode(col.type) }]
+                    constraints: [{ value: null, matchMode: defaultMatchMode(col) }]
                 };
             }
 
@@ -771,7 +814,7 @@ export default {
 
             if (snapstate) {
                 // Filters
-                const incomingFilters = this.reviveFilterDates(snapstate.filters ?? {});
+                const incomingFilters = this.reviveContainsOnlyMatchModes(this.reviveFilterDates(snapstate.filters ?? {}));
                 this.initFilters(incomingFilters);
                 this.smartClientCriteria = snapstate.smartClientCriteria;
 
@@ -1398,7 +1441,7 @@ export default {
                 :sortable="col.sortable"
                 :maxConstraints="20"
                 :footer="summaryRow[col.field]"
-                :filterMatchModeOptions="matchModes[col.type]"
+                :filterMatchModeOptions="matchModesFor(col)"
                 :headerStyle="columnStyle(col)"
                 :bodyStyle="cellStyle(col)"
             >

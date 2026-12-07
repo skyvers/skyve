@@ -111,8 +111,8 @@ class PrimeFacesRecorderRoundTripSailIT extends AbstractPrimeFacesInterpretedSai
 	/**
 	 * Lookups, data grids, uploads, Vue list grid filters, sorting and selection, a data table's selection, a generated
 	 * number reused later (a capture), server-side questions, a data grid's selection, a Vue list grid's filters on
-	 * dates and times written as the columns show them (each column's converter), and a map: see
-	 * pf-recorder-round-trip-more.xml.
+	 * dates and times written as the columns show them (each column's converter) and on a variant domain (Contains and Not
+	 * Contains), and a map: see pf-recorder-round-trip-more.xml.
 	 */
 	@Test
 	void moreGestures() {
@@ -150,7 +150,9 @@ class PrimeFacesRecorderRoundTripSailIT extends AbstractPrimeFacesInterpretedSai
 				"<listGridFilter module=\"kitchensink\" query=\"qListGridFixtureVueAttributes\" column=\"twelveHourDateTime\" value=\"05/07/2026 02:47 PM\" operator=\"lessThan\"/>",
 				"<listGridFilter module=\"kitchensink\" query=\"qListGridFixtureVueAttributes\" column=\"monthNameTimestamp\" value=\"May-07-2026 02:47:25 PM\" operator=\"lessThan\"/>",
 				"<listGridFilter module=\"kitchensink\" query=\"qListGridFixtureVueAttributes\" column=\"time\" value=\"10:00\" operator=\"equals\"/>",
-				"<listGridFilter module=\"kitchensink\" query=\"qListGridFixtureVueAttributes\" column=\"dateTimeAsDate\" value=\"12/31/2099\" operator=\"lessThan\"/>");
+				"<listGridFilter module=\"kitchensink\" query=\"qListGridFixtureVueAttributes\" column=\"dateTimeAsDate\" value=\"12/31/2099\" operator=\"lessThan\"/>",
+				"<listGridFilter module=\"kitchensink\" query=\"qListGridFixtureVueAttributes\" column=\"variantDomain\" value=\"wo (2)\"/>",
+				"<listGridFilter module=\"kitchensink\" query=\"qListGridFixtureVueAttributes\" column=\"variantDomain\" value=\"Three\" operator=\"notEquals\"/>");
 		replay(xml);
 	}
 

@@ -538,10 +538,7 @@ public class VueListGridScript extends UIOutput {
 																									columnDefn,
 																									true,
 																									uxui);
-			String binding = columnDefn.getBinding();
-			TargetMetaData tmd = Binder.getMetaDataForBinding(customer, drivingModule, drivingDocument, binding);
-
-			columns.add(new ColumnMetaData(columnDefn, scColDefn, tmd, customer).toMap());
+			columns.add(new ColumnMetaData(columnDefn, scColDefn, scColDefn.getTarget(), customer).toMap());
 		}
 		params.put("columns", columns);
 
@@ -632,7 +629,7 @@ public class VueListGridScript extends UIOutput {
 	private static class ColumnMetaData {
 		private final MetaDataQueryColumn mdQueryColumn;
 		private final SmartClientQueryColumnDefinition scQueryColumnDefn;
-		private final TargetMetaData targetMetaData;
+		private final @Nullable TargetMetaData targetMetaData;
 		private final Customer customer;
 
 		private static final Map<String, String> attributeTypeConversions =
@@ -658,12 +655,13 @@ public class VueListGridScript extends UIOutput {
 		 *
 		 * @param mdQueryColumn the metadata query column definition
 		 * @param scQueryColumnDefn the SmartClient query-column definition
-		 * @param targetMetaData the resolved target metadata for the column binding
+		 * @param targetMetaData the resolved target metadata for the column binding,
+		 *		or {@code null} for a column with an expression, which has no binding
 		 * @param customer the current customer
 		 */
 		private ColumnMetaData(@Nonnull MetaDataQueryColumn mdQueryColumn,
 								@Nonnull SmartClientQueryColumnDefinition scQueryColumnDefn,
-								@Nonnull TargetMetaData targetMetaData,
+								@Nullable TargetMetaData targetMetaData,
 								@Nonnull Customer customer) {
 			this.mdQueryColumn = mdQueryColumn;
 			this.scQueryColumnDefn = scQueryColumnDefn;
@@ -685,17 +683,30 @@ public class VueListGridScript extends UIOutput {
 				return DisplayType.thumbnail.equals(contentColumn.getDisplay()) ? "image" : "link";
 			}
 
-			Attribute attribute = targetMetaData.getAttribute();
+			// An expression column has no target to take a type from
+			TargetMetaData target = targetMetaData;
+			if (target == null) {
+				return "text";
+			}
+
+			Attribute attribute = target.getAttribute();
 			if (attribute == null) {
 				// Defaulting to text for unhandled implicit type attributes
-				Class<?> implicitAttrType = targetMetaData.getType();
+				Class<?> implicitAttrType = target.getType();
 				return implicitTypeConversions.getOrDefault(implicitAttrType, "text");
 			}
 
 			AttributeType type = attribute.getAttributeType();
+			DomainType domainType = attribute.getDomainType();
 			// Treat constant domains like enumerations
-			if ((AttributeType.text.equals(type)) && DomainType.constant.equals(attribute.getDomainType())) {
+			if ((AttributeType.text.equals(type)) && DomainType.constant.equals(domainType)) {
 				type = AttributeType.enumeration;
+			}
+			// A domain column SmartClient filters as text (a variant or dynamic domain on anything but an
+			// enumeration) filters by its values' descriptions with a text field, whatever its attribute type
+			// (an association or a number); SmartClientQueryColumnDefinition decides which
+			else if ((domainType != null) && scQueryColumnDefn.getHasTextFilterOperators()) {
+				return "text";
 			}
 			return flattenType(type.name());
 		}
@@ -716,7 +727,7 @@ public class VueListGridScript extends UIOutput {
 		}
 
 		private @Nullable String getConverterName() {
-			return Optional.ofNullable(targetMetaData.getAttribute()).filter(ConvertibleField.class::isInstance)
+			return Optional.ofNullable(targetMetaData).map(TargetMetaData::getAttribute).filter(ConvertibleField.class::isInstance)
 					.map(ConvertibleField.class::cast).map(cf -> cf.getConverterForCustomer(customer))
 					.map(ConverterName::valueOf).map(ConverterName::name).orElse(null);
 		}
@@ -741,13 +752,18 @@ public class VueListGridScript extends UIOutput {
 		 * @return the code and description of each value, empty if this column has no constant values
 		 */
 		private @Nonnull List<Map<String, String>> getEnumValues() {
-			Attribute attribute = targetMetaData.getAttribute();
+			TargetMetaData target = targetMetaData;
+			if (target == null) {
+				return List.of();
+			}
+
+			Attribute attribute = target.getAttribute();
 			Map<String, String> valueMap = scQueryColumnDefn.getValueMap();
 			if ((attribute == null) || (valueMap == null) || valueMap.isEmpty()) {
 				return List.of();
 			}
 
-			DocumentImpl document = (DocumentImpl) targetMetaData.getDocument();
+			DocumentImpl document = (DocumentImpl) target.getDocument();
 			List<DomainValue> domainValues = document.getDomainValues((CustomerImpl) customer, DomainType.constant, attribute, null, true);
 			List<Map<String, String>> result = new ArrayList<>(domainValues.size());
 			for (DomainValue domainValue : domainValues) {
@@ -806,6 +822,13 @@ public class VueListGridScript extends UIOutput {
 			List<Map<String, String>> enumValues = getEnumValues();
 			if (! enumValues.isEmpty()) {
 				result.put("enumValues", enumValues);
+			}
+
+			// A variant domain column's filter matches the typed text against its values' descriptions as
+			// "contains", and a negative mode excludes those matches; its other modes mean one of those two, so
+			// the grid offers only Contains and Not Contains, as SmartClient offers only iContains
+			if (scQueryColumnDefn.isOnlyContainsFilterOperator()) {
+				result.put("containsOnly", Boolean.TRUE);
 			}
 			
 			return result;

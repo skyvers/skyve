@@ -168,6 +168,26 @@
 			<delete />
 		</method>
 	</interaction>
+	<interaction name="A Vue list grid: filters on a variant domain">
+		<description>Makes a List Attributes record and filters the Vue list grid by its variant domain column with contains and not contains, then clears the filters and deletes the record.</description>
+		<method>
+			<navigateList module="kitchensink" document="ListAttributes" />
+			<listGridNew module="kitchensink" document="ListAttributes" />
+			<dataEnter binding="text" value="0 SAIL variant {run}" />
+			<dataEnter binding="variantDomain" value="two" match="code" />
+			<ok />
+			<navigateEdit module="kitchensink" document="ListGridFixture" />
+			<listGridFilter module="kitchensink" query="qListGridFixtureVueAttributes" column="text" value="{run}" />
+			<listGridFilter module="kitchensink" query="qListGridFixtureVueAttributes" column="variantDomain" value="wo (2)" />
+			<testGridRows module="kitchensink" query="qListGridFixtureVueAttributes" rowContaining="0 SAIL variant {run}" minRows="1" maxRows="1" />
+			<listGridFilter module="kitchensink" query="qListGridFixtureVueAttributes" column="variantDomain" value="Three" operator="notEquals" />
+			<testGridRows module="kitchensink" query="qListGridFixtureVueAttributes" rowContaining="0 SAIL variant {run}" minRows="1" maxRows="1" />
+			<listGridClearFilter module="kitchensink" query="qListGridFixtureVueAttributes" />
+			<listGridFilter module="kitchensink" query="qListGridFixtureVueAttributes" column="text" value="{run}" />
+			<listGridZoom module="kitchensink" query="qListGridFixtureVueAttributes" rowContaining="0 SAIL variant {run}" />
+			<delete />
+		</method>
+	</interaction>
 	<interaction name="A map">
 		<description>Opens the List Attribute Map menu item.</description>
 		<method>

@@ -1594,9 +1594,11 @@ afterwards.
 | Date, dateTime, timestamp | `equals`, `notEquals`, `lessThan` (Before), `greaterThan` (After) | `equals` only | `equals` in the filter row; `notEquals`, `lessThan` and `greaterThan` in the advanced filter |
 | Time | `equals` | `equals` only | `equals` in the filter row when the list shows the column; `equals`, `notEquals`, `lessThan` and `greaterThan` in the advanced filter, for a shown or hidden column |
 | Association | as text, on its business key | as text | `equals`, by the related record's description, from the filter row's select. Use a column through the association, such as `selection.description`, for `contains` |
+| Variant domain (text, number or association) | `contains` and `notEquals` (the menu's Contains and Not Contains), matched against the values' descriptions; `startsWith` and `equals` fail the step | `contains` only, on the description | `contains` in the filter row and advanced filter, on the description |
 
 **PF details.** The Vue list grid uses each column's filter menu. A new filter
-on a column that already has one presses Clear first. The step fails on a
+on a column that already has one presses Clear first. A variant domain column's
+menu offers only Contains and Not Contains. The step fails on a
 column the grid does not show (show it with the column chooser first) and on a
 grid whose toolbar shows Match Any, because its filters are ORed. A Vue grid's
 filter calendar takes the column's converter format, so the harness types the

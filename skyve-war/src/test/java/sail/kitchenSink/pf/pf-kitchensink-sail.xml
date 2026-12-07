@@ -194,6 +194,7 @@
 			<dataEnter binding="text" value="SAIL types {run} a" />
 			<dataEnter binding="constantEnum" value="one" match="code" />
 			<dataEnter binding="constantDomain" value="one" match="code" />
+			<dataEnter binding="variantDomain" value="one" match="code" />
 			<dataEnter binding="booleanFlag" value="true" />
 			<dataEnter binding="date" value="01-Jan-2020" />
 			<dataEnter binding="dateTime" value="01-Jan-2020 10:00" />
@@ -208,6 +209,7 @@
 			<dataEnter binding="text" value="SAIL types {run} b" />
 			<dataEnter binding="constantEnum" value="two" match="code" />
 			<dataEnter binding="constantDomain" value="two" match="code" />
+			<dataEnter binding="variantDomain" value="two" match="code" />
 			<dataEnter binding="booleanFlag" value="false" />
 			<dataEnter binding="date" value="15-Jun-2021" />
 			<dataEnter binding="dateTime" value="15-Jun-2021 12:30" />
@@ -415,6 +417,31 @@
 			<testGridRows module="kitchensink" query="qListGridFixtureFacesAttributes" rowContaining="SAIL types {run} a" minRows="1" maxRows="1" />
 			<testGridRows module="kitchensink" query="qListGridFixtureFacesAttributes" rowContaining="SAIL types {run} b" minRows="1" maxRows="1" />
 			<testGridRows module="kitchensink" query="qListGridFixtureFacesAttributes" rowContaining="SAIL types {run} c" minRows="1" maxRows="1" />
+		</method>
+	</interaction>
+	<interaction name="List Grid Fixture: filters on a variant domain">
+		<description>Filters the List Grid Fixture's Vue list grid by its variant domain column, whose filter is typed text matched against the values' descriptions (contains and not contains), and checks the rows each filter keeps. The third record has no value.</description>
+		<method>
+			<navigateEdit module="kitchensink" document="ListGridFixture" />
+			<listGridFilter module="kitchensink" query="qListGridFixtureVueAttributes" column="text" value="SAIL types {run}" />
+			<testGridRows module="kitchensink" query="qListGridFixtureVueAttributes" minRows="3" maxRows="3" />
+			<comment>Part of a description (Two (2)!), which its code (two) does not contain</comment>
+			<listGridFilter module="kitchensink" query="qListGridFixtureVueAttributes" column="variantDomain" value="wo (2)" />
+			<testGridRows module="kitchensink" query="qListGridFixtureVueAttributes" minRows="1" maxRows="1" />
+			<testGridRows module="kitchensink" query="qListGridFixtureVueAttributes" rowContaining="SAIL types {run} b" minRows="1" maxRows="1" />
+			<comment>Not Contains, whatever the case: the other value, and the record with none</comment>
+			<listGridFilter module="kitchensink" query="qListGridFixtureVueAttributes" column="variantDomain" value="TWO" operator="notEquals" />
+			<testGridRows module="kitchensink" query="qListGridFixtureVueAttributes" minRows="2" maxRows="2" />
+			<testGridRows module="kitchensink" query="qListGridFixtureVueAttributes" rowContaining="SAIL types {run} b" maxRows="0" />
+			<comment>More than one description contains the text, then none does</comment>
+			<listGridFilter module="kitchensink" query="qListGridFixtureVueAttributes" column="variantDomain" value=")!" />
+			<testGridRows module="kitchensink" query="qListGridFixtureVueAttributes" minRows="2" maxRows="2" />
+			<testGridRows module="kitchensink" query="qListGridFixtureVueAttributes" rowContaining="SAIL types {run} c" maxRows="0" />
+			<listGridFilter module="kitchensink" query="qListGridFixtureVueAttributes" column="variantDomain" value="zzz" />
+			<testGridRows module="kitchensink" query="qListGridFixtureVueAttributes" maxRows="0" />
+			<listGridFilter module="kitchensink" query="qListGridFixtureVueAttributes" column="variantDomain" />
+			<testGridRows module="kitchensink" query="qListGridFixtureVueAttributes" minRows="3" maxRows="3" />
+			<listGridClearFilter module="kitchensink" query="qListGridFixtureVueAttributes" />
 		</method>
 	</interaction>
 	<interaction name="List Grid Fixture: a Vue list grid and a PrimeFaces data table">

@@ -5134,6 +5134,44 @@ class TabularComponentBuilderTest {
 		verify(emptyMessage).setValue(TabularComponentBuilder.EMPTY_DATA_TABLE_MESSAGE);
 	}
 
+	/**
+	 * An ordered data grid's row reorder must re-render the table: PrimeFaces moves the rows in the
+	 * DOM only, so without the update each moved row's inputs keep their old row index and the next
+	 * submit applies them to the wrong elements, undoing the reorder.
+	 */
+	@Test
+	void testOrderedDataGridRowReorderUpdatesTheTable() {
+		NoOpTabularComponentBuilder builder = new NoOpTabularComponentBuilder();
+		DataTable dataTable = mock(DataTable.class);
+		Column dragColumn = mock(Column.class);
+		AjaxBehavior ajax = mock(AjaxBehavior.class);
+		FacesView managedBean = mock(FacesView.class);
+		when(managedBean.nextId()).thenReturn("orderedGridId");
+		builder.setManagedBeanForTest(managedBean);
+
+		when(mockApplication.createComponent(DataTable.COMPONENT_TYPE)).thenReturn(dataTable);
+		when(mockApplication.createComponent(Column.COMPONENT_TYPE)).thenReturn(dragColumn);
+		when(mockApplication.createComponent(HtmlPanelGroup.COMPONENT_TYPE)).thenReturn(mock(HtmlPanelGroup.class));
+		when(mockApplication.createComponent(UIOutput.COMPONENT_TYPE)).thenReturn(mock(UIOutput.class));
+		when(mockApplication.createBehavior(AjaxBehavior.BEHAVIOR_ID)).thenReturn(ajax);
+		when(mockExpressionFactory.createMethodExpression(any(ELContext.class), anyString(), isNull(), any(Class[].class)))
+				.thenReturn(mock(MethodExpression.class));
+		when(dataTable.getAttributes()).thenReturn(new HashMap<>());
+		when(dataTable.getChildren()).thenReturn(new ArrayList<>());
+		when(dataTable.getFacets()).thenReturn(new HashMap<>());
+		when(dragColumn.getChildren()).thenReturn(new ArrayList<>());
+
+		DataGrid grid = new DataGrid();
+		grid.setBinding("items");
+		grid.setInline(Boolean.TRUE);
+
+		builder.dataGrid(null, "row", true, grid);
+
+		verify(dataTable).setDraggableRows(true);
+		verify(ajax).setUpdate("@this");
+		verify(dataTable).addClientBehavior("rowReorder", ajax);
+	}
+
 	@Test
 	void testDataRepeaterNonShortcutPathSetsExpectedDataTableOptions() {
 		NoOpTabularComponentBuilder builder = new NoOpTabularComponentBuilder();
