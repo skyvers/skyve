@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!--
+	The Vue list grid regression suite: skyve-vue's list grid, which renders PrimeFaces list views and list grids, driven
+	as a user drives it, over rows that each member makes with the kitchen sink's Vue List Grid Fixture and deletes at
+	the end. VueListGridSuiteSailIT runs it; so can SailRunIT
+	(-Dsail.run=sail/kitchenSink/vueListGrid.suite.xml).
+
+	The list grid steps (listGridFilter, listGridSort, listGridSelect, listGridZoom, listGridNew, testGridRows,
+	captureCell) cover what every renderer's grid does; the standard calls util.sail.call.VueListGrid* cover the rest of
+	the Vue grid: its column chooser, summary, Match All or Any, Snapshot menu, paginator, row context menu, unselecting
+	a row, its load error dialog, and VueListGridCheck, which checks what the grid shows.
+
+	Each member tags its rows with its own tag and {run}, and its grids show only their tag's rows, so members and runs
+	don't see each other's rows. No member requires another. The members change the window's size or the grids' state
+	only for the length of a check, and put it back.
+-->
+<suite testStrategy="Verify" evidence="failures"
+		xsi:schemaLocation="http://www.skyve.org/xml/sail ../../../../main/java/schemas/sail.xsd"
+		xmlns="http://www.skyve.org/xml/sail"
+		xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<description>Checks the list grid that PrimeFaces shows in list views and edit views, as a user uses it: choosing columns, summaries, filters with Match All or Any, sorting (an expression column too), paging, saving and applying snapshots, the conditions that disable New and opening rows, selecting and unselecting a row that runs an action, the row context menu, New with the grid's parameters, a grid with every tool hidden, an aggregate query, the dialog a grid shows when its rows fail to load, and a list view's floating New, thumbnails, pinned header, narrow layouts, and the state it keeps when the user comes back to it.
+
+		Each member makes and deletes its own rows, so the suite can be run against any disposable server as often as needed. A run lists every failure, with a screenshot and the page source of each.</description>
+	<member file="pf/pf-vue-list-grid-tools.xml"/>
+	<member file="pf/pf-vue-list-grid-conditions.xml"/>
+	<member file="pf/pf-vue-list-grid-list-view.xml"/>
+</suite>

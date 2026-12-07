@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<document name="VueListGridFixture"
+			xmlns="http://www.skyve.org/xml/document"
+			xsi:schemaLocation="http://www.skyve.org/xml/document ../../../schemas/document.xsd"
+			xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<documentation>
+		<![CDATA[
+			Non-persistent Kitchen Sink fixture for the Vue list grid's regression suite (sail/kitchenSink/vueListGrid.suite.xml).
+
+			Make Rows makes a set of list attributes tagged with the tag (in their Id attribute), with numbers that
+			give known summaries, a bold markup value, a memo and, on the first row, an image. Delete Rows deletes them.
+			Its view lists the tagged rows in embedded Vue list grids, each with its own query so that their saved
+			states are apart: one with filter parameters and disable conditions, one with a selected action, one with
+			a parameter and every tool hidden, and an aggregate one.
+		]]>
+	</documentation>
+	<singularAlias>Vue List Grid Fixture</singularAlias>
+	<pluralAlias>Vue List Grid Fixtures</pluralAlias>
+	<bizKey expression="Vue List Grid Fixture" />
+	<attributes>
+		<text name="tag">
+			<displayName>Tag</displayName>
+			<description>Tags the rows that Make Rows makes, Delete Rows deletes and the grids list.</description>
+			<length>36</length>
+		</text>
+		<integer name="rowCount">
+			<displayName>Row Count</displayName>
+			<description>How many rows Make Rows makes.</description>
+			<defaultValue>12</defaultValue>
+		</integer>
+		<text name="outcome">
+			<displayName>Outcome</displayName>
+			<description>What Make Rows or Delete Rows did.</description>
+			<length>100</length>
+		</text>
+		<boolean name="disableAdd">
+			<displayName>Disable Add</displayName>
+			<description>Disables New in the grid of rows with conditions.</description>
+			<defaultValue>false</defaultValue>
+		</boolean>
+		<boolean name="disableZoom">
+			<displayName>Disable Zoom</displayName>
+			<description>Disables zooming into a row of the grid of rows with conditions.</description>
+			<defaultValue>false</defaultValue>
+		</boolean>
+		<boolean name="disableGrid">
+			<displayName>Disable Grid</displayName>
+			<description>Disables the grid of rows with conditions, which disables its New.</description>
+			<defaultValue>false</defaultValue>
+		</boolean>
+		<id name="selectedRowId">
+			<displayName>Selected Row Id</displayName>
+			<description>The bizId of the row selected in the grid with a selected action.</description>
+		</id>
+		<integer name="selections">
+			<displayName>Selections</displayName>
+			<description>How many times the selected action ran: each selection and each unselection.</description>
+			<defaultValue>0</defaultValue>
+		</integer>
+	</attributes>
+	<conditions>
+		<condition name="addDisabled">
+			<description>Disable Add is set.</description>
+			<expression>
+				<![CDATA[
+					Boolean.TRUE.equals(getDisableAdd())
+				]]>
+			</expression>
+		</condition>
+		<condition name="zoomDisabled">
+			<description>Disable Zoom is set.</description>
+			<expression>
+				<![CDATA[
+					Boolean.TRUE.equals(getDisableZoom())
+				]]>
+			</expression>
+		</condition>
+		<condition name="gridDisabled">
+			<description>Disable Grid is set.</description>
+			<expression>
+				<![CDATA[
+					Boolean.TRUE.equals(getDisableGrid())
+				]]>
+			</expression>
+		</condition>
+	</conditions>
+</document>
