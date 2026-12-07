@@ -10,28 +10,41 @@ import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.TreeMap;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.skyve.domain.Bean;
 import org.skyve.domain.DynamicBean;
 import org.skyve.domain.types.Enumeration;
+import org.skyve.impl.metadata.model.document.field.Text;
+import org.skyve.impl.metadata.module.query.MetaDataQueryProjectedColumnImpl;
 import org.skyve.impl.metadata.view.widget.FilterParameterImpl;
 import org.skyve.impl.metadata.view.widget.bound.ParameterImpl;
 import org.skyve.impl.persistence.AbstractPersistence;
+import org.skyve.impl.web.service.smartclient.SmartClientQueryColumnDefinitionFixture;
 import org.skyve.metadata.FilterOperator;
 import org.skyve.metadata.customer.Customer;
 import org.skyve.metadata.model.document.Document;
+import org.skyve.metadata.model.document.DomainType;
 import org.skyve.metadata.module.Module;
+import org.skyve.metadata.module.query.MetaDataQueryColumn;
+import org.skyve.metadata.module.query.MetaDataQueryProjectedColumn;
 import org.skyve.metadata.user.User;
 import org.skyve.metadata.view.model.list.ListModel;
+import org.skyve.util.Binder.TargetMetaData;
 
+import jakarta.annotation.Nonnull;
 import jakarta.el.ELContext;
 import jakarta.el.ValueExpression;
 import jakarta.faces.context.FacesContext;
@@ -357,10 +370,96 @@ class VueListGridScriptTest {
 	}
 
 	/**
-	 * Binds a user whose customer resolves admin.Invoice, whose "invoiceModel" list model has no columns
-	 * and the given driving document.
+	 * A column with an expression has no binding, so there is no attribute behind it: it is shown as text under
+	 * its name, as SmartClient shows it, instead of failing the page. It can be sorted but not filtered.
 	 */
-	private static void bindModelGridMetaData(Document drivingDocument) {
+	@Test
+	void createScriptOutputShowsAnExpressionColumnAsText() throws Exception {
+		Document drivingDocument = mock(Document.class);
+		when(drivingDocument.getName()).thenReturn("Order");
+		when(drivingDocument.getOwningModuleName()).thenReturn("sales");
+		MetaDataQueryProjectedColumnImpl column = new MetaDataQueryProjectedColumnImpl();
+		column.setName("kind");
+		column.setDisplayName("Kind");
+		column.setExpression("case when bean.debit > 0 then 'Charge' else 'Payment' end");
+		column.setSelected(true);
+		column.setFilterable(false);
+		column.setEscape(false);
+		bindModelGridMetaData(drivingDocument, column);
+		try {
+			VueListGridScript script = modelScript();
+
+			invokeCreateScriptOutput(script);
+
+			String value = (String) script.getValue();
+			assertTrue(value.contains("\"columns\":[{\"escape\":false,\"field\":\"kind\",\"filterable\":false,"
+										+ "\"header\":\"Kind\",\"hidden\":false,\"sortable\":true,\"type\":\"text\"}]"),
+						value);
+		}
+		finally {
+			clearThreadPersistence();
+		}
+	}
+
+	/**
+	 * A variant domain column, which SmartClient filters only with iContains, tells the Vue grid so, and the grid
+	 * offers it only Contains and Not Contains; a plain text column says nothing.
+	 */
+	@ParameterizedTest
+	@ValueSource(booleans = { true, false })
+	void aColumnFilteredOnlyByContainsSaysSo(boolean variantDomain) throws Exception {
+		Text attribute = new Text();
+		attribute.setName("issuedTo");
+		attribute.setDisplayName("Issued To");
+		if (variantDomain) {
+			attribute.setDomainType(DomainType.variant);
+		}
+
+		Map<String, Object> column = columnMap(attribute);
+
+		assertEquals(variantDomain ? Boolean.TRUE : null, column.get("containsOnly"));
+		assertEquals("text", column.get("type"));
+	}
+
+	/**
+	 * A variant or dynamic domain column is a text column, whatever its attribute type, as SmartClient filters it
+	 * as text: the Vue grid gives it a text field to filter by its values' descriptions.
+	 */
+	@ParameterizedTest
+	@CsvSource({ "association,variant", "association,dynamic", "integer,variant", "integer,dynamic" })
+	void aVariantOrDynamicDomainColumnIsATextColumn(@Nonnull String attributeType, @Nonnull String domainType)
+	throws Exception {
+		org.skyve.metadata.model.Attribute attribute =
+				SmartClientQueryColumnDefinitionFixture.domainAttribute(attributeType, DomainType.valueOf(domainType));
+
+		Map<String, Object> column = columnMap(attribute);
+
+		assertEquals("text", column.get("type"));
+	}
+
+	/**
+	 * An enumeration with a variant or dynamic domain keeps its drop down, as SmartClient keeps it an enum column
+	 * with equals operators.
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = { "variant", "dynamic" })
+	void anEnumerationWithADomainStaysAnEnumColumn(@Nonnull String domainType) throws Exception {
+		org.skyve.impl.metadata.model.document.field.Enumeration choice =
+				new org.skyve.impl.metadata.model.document.field.Enumeration();
+		choice.setName("choice");
+		choice.setDisplayName("Choice");
+		choice.setDomainType(DomainType.valueOf(domainType));
+
+		Map<String, Object> column = columnMap(choice);
+
+		assertEquals("enum", column.get("type"));
+	}
+
+	/**
+	 * Binds a user whose customer resolves admin.Invoice, whose "invoiceModel" list model has the given
+	 * driving document and columns.
+	 */
+	private static void bindModelGridMetaData(Document drivingDocument, MetaDataQueryColumn... columns) {
 		User user = mock(User.class);
 		Customer customer = mock(Customer.class);
 		Module owningModule = mock(Module.class);
@@ -373,6 +472,7 @@ class VueListGridScriptTest {
 		when(owningModule.getDocument(customer, "Invoice")).thenReturn(owningDocument);
 		when(owningDocument.getListModel(customer, "invoiceModel", true)).thenReturn(model);
 		when(model.getDrivingDocument()).thenReturn(drivingDocument);
+		when(model.getColumns()).thenReturn(List.of(columns));
 		AbstractPersistence persistence = mock(AbstractPersistence.class, CALLS_REAL_METHODS);
 		persistence.setUser(user);
 		persistence.setForThread();
@@ -393,6 +493,28 @@ class VueListGridScriptTest {
 										false,
 										false,
 										null);
+	}
+
+	/**
+	 * The Vue grid's column map for a list column bound to the attribute, from a real SmartClient column
+	 * definition built from real metadata (SmartClientQueryColumnDefinitionFixture), so the map follows the
+	 * definition's own decisions.
+	 */
+	@SuppressWarnings({"unchecked", "java:S3011"}) // Exercises the private column metadata without a Faces render
+	private static @Nonnull Map<String, Object> columnMap(@Nonnull org.skyve.metadata.model.Attribute attribute)
+	throws Exception {
+		return SmartClientQueryColumnDefinitionFixture.withDefinition(attribute, (definition, customer, document) -> {
+			Class<?> type = Class.forName(VueListGridScript.class.getName() + "$ColumnMetaData");
+			Constructor<?> constructor = type.getDeclaredConstructors()[0];
+			constructor.setAccessible(true);
+			Object metaData = constructor.newInstance(mock(MetaDataQueryProjectedColumn.class),
+														definition,
+														new TargetMetaData(document, attribute, Object.class),
+														customer);
+			Method toMap = type.getDeclaredMethod("toMap");
+			toMap.setAccessible(true);
+			return (Map<String, Object>) Objects.requireNonNull(toMap.invoke(metaData));
+		});
 	}
 
 	@SuppressWarnings("java:S3011") // Exercises the private script builder without a Faces render

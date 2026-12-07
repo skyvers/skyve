@@ -570,6 +570,13 @@ public class ModuleMetaData extends NamedMetaData implements ConvertibleMetaData
 
 					FilterOperator filterOperator = repositoryColumn.getFilterOperator();
 					String filterExpression = repositoryColumn.getFilterExpression();
+					// A column filter restricts the column's binding, so it would be ignored on an expression column
+					if ((filterOperator != null) && (binding == null)) {
+						throw new MetaDataException(metaDataName + " : Operator " + filterOperator +
+														" in column " + column.getName() +
+														IN_QUERY + defn.getName() +
+														" requires a [binding].");
+					}
 					if ((filterOperator != null) &&
 							(! filterOperator.equals(FilterOperator.isNull)) &&
 							(! filterOperator.equals(FilterOperator.notNull)) &&

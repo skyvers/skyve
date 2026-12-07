@@ -5925,6 +5925,9 @@ public abstract class TabularComponentBuilder extends ComponentBuilder {
             final AjaxBehavior ajax = (AjaxBehavior) a.createBehavior(AjaxBehavior.BEHAVIOR_ID);
             final MethodExpression me = ef.createMethodExpression(elc, String.format("#{%s.onRowReorder}", managedBeanName), null, new Class[0]);
             ajax.addAjaxBehaviorListener(new AjaxBehaviorListenerImpl(me, me));
+            // Re-render the table so each moved row's inputs take its new row index; otherwise the
+            // next submit applies them by their old index and undoes the reorder.
+            ajax.setUpdate("@this");
             result.addClientBehavior("rowReorder", ajax);
 
             final Column dragHandleColumn = (Column) a.createComponent(Column.COMPONENT_TYPE);

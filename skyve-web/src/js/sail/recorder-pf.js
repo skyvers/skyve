@@ -943,6 +943,11 @@
 				result.ok = false;
 			} else if (constraints.length === 1) {
 				var operator = OPERATORS[constraints[0].matchMode];
+				// A contains-only column (a variant domain's, filtered by its values' descriptions) offers Contains and
+				// Not Contains: its Not Contains is listGridFilter's notEquals, as the server applies a negative there
+				if ((constraints[0].matchMode === "iNotContains") && columns[field] && columns[field].containsOnly) {
+					operator = "notEquals";
+				}
 				if (!operator) {
 					result.ok = false;
 				} else {
