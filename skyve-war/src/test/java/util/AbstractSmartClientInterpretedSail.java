@@ -16,12 +16,12 @@ import org.slf4j.Logger;
 import org.skyve.util.logging.SkyveLoggerFactory;
 
 import jakarta.annotation.Nonnull;
-import util.sail.BrowserConfiguration;
-import util.sail.SailServerLock;
-import util.sail.SailSettings;
-import util.sail.SailViewRoles;
-import util.sail.SmartClientInterpretedWebDriverExecutor;
-import util.sail.SmartClientSelenide;
+import org.skyve.sail.BrowserConfiguration;
+import org.skyve.sail.SailServerLock;
+import org.skyve.sail.SailSettings;
+import org.skyve.sail.SailViewRoles;
+import org.skyve.sail.SmartClientInterpretedWebDriverExecutor;
+import org.skyve.sail.SmartClientSelenide;
 
 /**
  * Base test class for running SAIL scripts against a SmartClient UI in an interpreted browser session.
@@ -146,7 +146,7 @@ public abstract class AbstractSmartClientInterpretedSail extends AbstractH2Test 
 		selenium.useSettings(resolved, configuration);
 		AbstractPersistence persistence = AbstractPersistence.get();
 		User testUser = persistence.getUser();
-		persistence.setUser(util.sail.SailUsers.bootstrapLikeUser(testUser));
+		persistence.setUser(org.skyve.sail.SailUsers.bootstrapLikeUser(testUser));
 		try (FacesUtil.SailFacesContextScope ignored = FacesUtil.withSailFacesContextIfNeeded()) {
 			SmartClientInterpretedWebDriverExecutor executor = new SmartClientInterpretedWebDriverExecutor(selenium);
 			executor.useViewRoles(viewRoles);

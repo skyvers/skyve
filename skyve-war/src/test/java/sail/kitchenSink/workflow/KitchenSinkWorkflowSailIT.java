@@ -7,7 +7,7 @@ import util.AbstractInterpretedSailWorkflow;
 
 /**
  * Runs a SAIL workflow against the kitchen sink whose legs are separate files: automations that cross renderers as one
- * run, sharing {@code {run}} and the captured variables (see {@link util.sail.SailWorkflow}). A workflow in one file,
+ * run, sharing {@code {run}} and the captured variables (see {@link org.skyve.sail.SailWorkflow}). A workflow in one file,
  * {@code kitchensink-workflow.xml}, is a member of the kitchen sink suite ({@code KitchenSinkSuiteSailIT}).
  * <p>
  * Runs against the server named by {@code -Dsail.baseUrl} (required), headless unless {@code -Dsail.headless=false}.

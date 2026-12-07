@@ -8,12 +8,12 @@ import org.junit.jupiter.api.AfterAll;
 import org.skyve.web.UserAgentType;
 
 import jakarta.annotation.Nonnull;
-import util.sail.BrowserConfiguration;
-import util.sail.SailServerLock;
-import util.sail.SailSettings;
-import util.sail.SailSuite;
-import util.sail.SailViewRoles;
-import util.sail.SailWorkflow;
+import org.skyve.sail.BrowserConfiguration;
+import org.skyve.sail.SailServerLock;
+import org.skyve.sail.SailSettings;
+import org.skyve.sail.SailSuite;
+import org.skyve.sail.SailViewRoles;
+import org.skyve.sail.SailWorkflow;
 
 /**
  * Base test class for SAIL workflows: several automations that run in order as one run, moving between renderers
@@ -130,7 +130,7 @@ public abstract class AbstractInterpretedSailWorkflow extends AbstractH2Test {
 
 	/**
 	 * Runs a SAIL file or classpath resource as the kind of document it is: a {@code <suite>}, a {@code <workflow>} or an
-	 * {@code <automation>} (see {@link SailSuite#runEntry(String, util.sail.SailWorkflow)}).
+	 * {@code <automation>} (see {@link SailSuite#runEntry(String, org.skyve.sail.SailWorkflow)}).
 	 *
 	 * @param entry	a file path, or a classpath resource
 	 * @throws AssertionError	if it fails
