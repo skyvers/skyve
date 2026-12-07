@@ -294,26 +294,16 @@ public class LocalDataStoreRepository extends LocalDesignRepository {
 					continue;
 				}
 
-				StringBuilder userPrincipalBuilder = new StringBuilder(128);
-				userPrincipalBuilder.append(row[1]); // bizCustomer
-				userPrincipalBuilder.append('/').append(row[7]); // userName
-				String userPrincipal = userPrincipalBuilder.toString();
-				User user = users.get(userPrincipal);
-				if (user == null) {
-					user = retrieveUser(userPrincipal);
-					users.put(userPrincipal, user);
-				}
+				String uuid = (String) row[0];
+				String jobName = (String) row[2];
+				User user = retrieveRunAsUser(users, (String) row[1], (String) row[7], "job " + jobName + " (schedule " + uuid + ")");
 
 				JobSchedule jobSchedule = new JobSchedule();
-				jobSchedule.setUuid((String) row[0]);
-				jobSchedule.setJobName((String) row[2]);
+				jobSchedule.setUuid(uuid);
+				jobSchedule.setJobName(jobName);
 				jobSchedule.setStartTime((Date) row[3]);
 				jobSchedule.setEndTime((Date) row[4]);
 				jobSchedule.setCronExpression((String) row[5]);
-
-				if (user == null) {
-					throw new DomainException("Could not schedule job " + jobSchedule.getJobName() + " as user " + userPrincipal + " does not exist");
-				}
 				result.add(new UserJobSchedule(jobSchedule, user));
 			}
 		}
@@ -353,26 +343,16 @@ public class LocalDataStoreRepository extends LocalDesignRepository {
 					continue;
 				}
 				
-				StringBuilder userPrincipalBuilder = new StringBuilder(128);
-				userPrincipalBuilder.append(row[1]); // bizCustomer
-				userPrincipalBuilder.append('/').append(row[7]); // userName
-				String userPrincipal = userPrincipalBuilder.toString();
-				User user = users.get(userPrincipal);
-				if (user == null) {
-					user = retrieveUser(userPrincipal);
-					users.put(userPrincipal, user);
-				}
+				String uuid = (String) row[0];
+				String reportName = (String) row[2];
+				User user = retrieveRunAsUser(users, (String) row[1], (String) row[7], "report " + reportName + " (report template " + uuid + ")");
 
 				JobSchedule jobSchedule = new JobSchedule();
-				jobSchedule.setUuid((String) row[0]);
-				jobSchedule.setJobName((String) row[2]);
+				jobSchedule.setUuid(uuid);
+				jobSchedule.setJobName(reportName);
 				jobSchedule.setStartTime((Date) row[3]);
-				jobSchedule.setStartTime((Date) row[4]);
+				jobSchedule.setEndTime((Date) row[4]);
 				jobSchedule.setCronExpression((String) row[5]);
-
-				if (user == null) {
-					throw new DomainException("Could not schedule report " + jobSchedule.getJobName() + " as user " + userPrincipal + " does not exist");
-				}
 				result.add(new UserJobSchedule(jobSchedule, user));
 			}
 		}
@@ -383,6 +363,43 @@ public class LocalDataStoreRepository extends LocalDesignRepository {
 			throw new DomainException("Problem occurred retrieving report schedules", e);
 		}
 
+		return result;
+	}
+
+	/**
+	 * Retrieves the user a scheduled job or report runs as, caching users by principal.
+	 * Fails the whole load, naming the schedule, when the schedule has no run as user, or the user
+	 * cannot use the system, so that an administrator knows which schedule to fix.
+	 *
+	 * @param users The users already retrieved, keyed by principal.
+	 * @param customerName The schedule's customer.
+	 * @param userName The run as user's name, or null if the schedule has no run as user.
+	 * @param schedule A description of the schedule for the failure message.
+	 * @return The run as user.
+	 * @throws DomainException If there is no run as user, or the user does not exist, is inactive or has no roles.
+	 */
+	private @Nonnull User retrieveRunAsUser(@Nonnull Map<String, User> users,
+												@Nullable String customerName,
+												@Nullable String userName,
+												@Nonnull String schedule) {
+		if (userName == null) {
+			throw new DomainException("Could not schedule " + schedule + " as it has no run as user. Choose who it runs as, or disable it.");
+		}
+		String userPrincipal = customerName + "/" + userName;
+		User result = users.get(userPrincipal);
+		if (result == null) {
+			try {
+				result = retrieveUser(userPrincipal);
+			}
+			catch (SecurityException e) {
+				throw new DomainException("Could not schedule " + schedule + " as user " + userPrincipal +
+											" does not exist, is inactive or has no roles. Make the user active, change who it runs as, or disable it.", e);
+			}
+			if (result == null) {
+				throw new DomainException("Could not schedule " + schedule + " as user " + userPrincipal + " does not exist");
+			}
+			users.put(userPrincipal, result);
+		}
 		return result;
 	}
 

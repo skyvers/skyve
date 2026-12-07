@@ -3,19 +3,35 @@ package modules.admin.JobSchedule;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.CoreMatchers.notNullValue;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertIterableEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static util.RunAsTestData.job;
+import static util.RunAsTestData.proxy;
+import static util.RunAsTestData.saveInactiveUser;
+import static util.RunAsTestData.saveUser;
+import static util.RunAsTestData.setColumn;
 
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
+import org.skyve.CORE;
+import org.skyve.domain.messages.ValidationException;
 import org.skyve.metadata.model.document.Bizlet.DomainValue;
+import org.skyve.persistence.Persistence;
 
+import modules.admin.UserProxy.UserProxyExtension;
+import modules.admin.domain.AdminDocument;
 import modules.admin.domain.JobSchedule;
+import modules.admin.domain.UserProxy;
 import util.AbstractH2Test;
 
 /**
- * H2-backed tests for JobScheduleBizlet covering postLoad and getVariantDomainValues.
+ * H2-backed tests for JobScheduleBizlet covering postLoad, getVariantDomainValues,
+ * and refusing an enabled schedule whose run as user is inactive.
  */
 @SuppressWarnings({"static-method", "java:S5976"})
 class JobScheduleBizletH2Test extends AbstractH2Test {
@@ -131,5 +147,50 @@ class JobScheduleBizletH2Test extends AbstractH2Test {
 		List<DomainValue> result = bizlet.getVariantDomainValues("unknownAttribute");
 		assertThat(result, is(notNullValue()));
 		assertTrue(result.isEmpty(), "Expected no domain values for unknown attribute");
+	}
+
+	// ---- preSave: an enabled schedule cannot run as an inactive user ----
+
+	@Test
+	void savingAnEnabledJobThatRunsAsAnInactiveUserIsRefused() {
+		Persistence p = CORE.getPersistence();
+		JobScheduleExtension job = job(proxy(saveInactiveUser()), Boolean.FALSE);
+
+		ValidationException e = assertThrows(ValidationException.class, () -> p.save(job));
+
+		assertIterableEquals(List.of(JobSchedule.runAsPropertyName), e.getMessages().get(0).getBindings());
+	}
+
+	@Test
+	void savingAJobWithNoDisabledValueThatRunsAsAnInactiveUserIsRefused() {
+		Persistence p = CORE.getPersistence();
+		JobScheduleExtension job = job(proxy(saveInactiveUser()), null);
+
+		ValidationException e = assertThrows(ValidationException.class, () -> p.save(job));
+
+		assertIterableEquals(List.of(JobSchedule.runAsPropertyName), e.getMessages().get(0).getBindings());
+	}
+
+	@Test
+	void savingAnEnabledJobIsRefusedWhenItsRunAsUserWasMadeInactiveAfterBeingLoaded() {
+		Persistence p = CORE.getPersistence();
+		UserProxyExtension runAs = proxy(saveUser());
+		setColumn(AdminDocument.USER, UserProxy.inactivePropertyName, Boolean.TRUE, runAs.getBizId());
+		assertEquals(Boolean.FALSE, runAs.getInactive());
+		JobScheduleExtension job = job(runAs, Boolean.FALSE);
+
+		ValidationException e = assertThrows(ValidationException.class, () -> p.save(job));
+
+		assertIterableEquals(List.of(JobSchedule.runAsPropertyName), e.getMessages().get(0).getBindings());
+	}
+
+	@Test
+	void savingADisabledJobThatRunsAsAnInactiveUserIsAllowed() {
+		Persistence p = CORE.getPersistence();
+		JobScheduleExtension job = job(proxy(saveInactiveUser()), Boolean.TRUE);
+
+		JobScheduleExtension result = assertDoesNotThrow(() -> p.save(job));
+
+		assertTrue(result.isPersisted());
 	}
 }

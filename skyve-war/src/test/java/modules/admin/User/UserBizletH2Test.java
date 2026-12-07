@@ -7,18 +7,29 @@ import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertIterableEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
+import static util.RunAsTestData.job;
+import static util.RunAsTestData.proxy;
+import static util.RunAsTestData.report;
+import static util.RunAsTestData.saveUser;
+import static util.RunAsTestData.setColumn;
 
 import java.util.List;
 import java.util.Objects;
-import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Assertions;
 import org.skyve.CORE;
+import org.skyve.domain.Bean;
+import org.skyve.domain.messages.Message;
+import org.skyve.domain.messages.ValidationException;
 import org.skyve.impl.cache.StateUtil;
-import org.skyve.domain.types.Timestamp;
+import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.sail.mock.MockWebContext;
 import org.skyve.metadata.controller.ImplicitActionName;
 import org.skyve.metadata.model.document.Bizlet.DomainValue;
@@ -28,16 +39,20 @@ import org.skyve.util.test.SkyveFixture.FixtureType;
 import org.springframework.mock.web.MockHttpSession;
 
 import modules.admin.Contact.ContactExtension;
+import modules.admin.JobSchedule.JobScheduleExtension;
+import modules.admin.ReportTemplate.ReportTemplateExtension;
+import modules.admin.UserProxy.UserProxyExtension;
 import modules.admin.domain.AdminDocument;
 import modules.admin.domain.DataGroup;
 import modules.admin.domain.Group;
 import modules.admin.domain.User;
 import modules.admin.domain.User.GroupSelection;
+import modules.admin.domain.UserProxy;
 import util.AbstractH2Test;
 
 /**
  * H2-backed tests for UserBizlet covering newInstance, preRerender,
- * preExecute, and getVariantDomainValues.
+ * preExecute, getVariantDomainValues, and refusing to make a user inactive while a schedule runs as them.
  */
 @SuppressWarnings("static-method")
 class UserBizletH2Test extends AbstractH2Test {
@@ -366,5 +381,150 @@ class UserBizletH2Test extends AbstractH2Test {
 	void getVariantDomainValuesForUnknownAttributeCallsSuper() {
 		Assertions.assertDoesNotThrow(() -> bizlet.getVariantDomainValues("unknownAttribute"));
 		// super returns null or empty - just should not throw
+	}
+
+	// ---- preSave: a user who runs schedules cannot be made inactive ----
+
+	@Test
+	void makingAUserInactiveIsRefusedWhileAnEnabledJobRunsAsThem() {
+		Persistence p = CORE.getPersistence();
+		UserExtension user = saveUser();
+		JobScheduleExtension job = p.save(job(proxy(user), Boolean.FALSE));
+
+		user.setInactive(Boolean.TRUE);
+		ValidationException e = assertThrows(ValidationException.class, () -> p.save(user));
+
+		Message message = e.getMessages().get(0);
+		assertIterableEquals(List.of(UserProxy.inactivePropertyName), message.getBindings());
+		String text = message.getText();
+		assertTrue(text.contains(job.getBizKey()), text);
+	}
+
+	@Test
+	void makingAUserInactiveIsRefusedWhileAJobWithNoDisabledValueRunsAsThem() {
+		Persistence p = CORE.getPersistence();
+		UserExtension user = saveUser();
+		JobScheduleExtension job = p.save(job(proxy(user), null));
+
+		user.setInactive(Boolean.TRUE);
+		ValidationException e = assertThrows(ValidationException.class, () -> p.save(user));
+
+		String text = e.getMessages().get(0).getText();
+		assertTrue(text.contains(job.getBizKey()), text);
+	}
+
+	@Test
+	void makingAUserInactiveNamesEveryScheduleThatRunsAsThem() {
+		Persistence p = CORE.getPersistence();
+		UserExtension user = saveUser();
+		UserProxyExtension runAs = proxy(user);
+		JobScheduleExtension job = p.save(job(runAs, Boolean.FALSE));
+		ReportTemplateExtension report = p.save(report(runAs, true));
+
+		user.setInactive(Boolean.TRUE);
+		ValidationException e = assertThrows(ValidationException.class, () -> p.save(user));
+
+		String text = e.getMessages().get(0).getText();
+		assertTrue(text.contains(job.getBizKey()), text);
+		assertTrue(text.contains(report.getBizKey()), text);
+	}
+
+	@Test
+	void aSecurityAdministratorWhoCannotSeeJobSchedulesIsStillRefused() {
+		Persistence p = CORE.getPersistence();
+		UserExtension user = saveUser();
+		JobScheduleExtension job = p.save(job(proxy(user), Boolean.FALSE));
+		// SecurityAdministrator can save users but has no privileges on job schedules
+		AbstractPersistence.get().setUser(saveUser("admin.SecurityAdministrator").toMetaDataUser());
+
+		user.setInactive(Boolean.TRUE);
+		ValidationException e = assertThrows(ValidationException.class, () -> p.save(user));
+
+		String text = e.getMessages().get(0).getText();
+		assertTrue(text.contains(job.getBizKey()), text);
+	}
+
+	@Test
+	void anAlreadyInactiveUserCanBeSavedWhileAnEnabledJobRunsAsThem() {
+		Persistence p = CORE.getPersistence();
+		UserExtension user = saveUser();
+		p.save(job(proxy(user), Boolean.FALSE));
+		String userId = user.getBizId();
+		// Make the user inactive the way an import would, as the bizlet refuses it
+		setColumn(AdminDocument.USER, UserProxy.inactivePropertyName, Boolean.TRUE, userId);
+		p.evictCached(user);
+		UserExtension inactive = Objects.requireNonNull(p.retrieve(AdminDocument.USER, userId));
+		assertEquals(Boolean.TRUE, inactive.getInactive());
+
+		// Switching inactive off and on again leaves originalValues holding the original TRUE
+		inactive.setInactive(Boolean.FALSE);
+		inactive.setInactive(Boolean.TRUE);
+		UserExtension result = assertDoesNotThrow(() -> p.save(inactive));
+
+		assertEquals(Boolean.TRUE, result.getInactive());
+	}
+
+	@Test
+	void makingAUserInactiveIsAllowedWhenTheirOnlyJobIsDisabled() {
+		Persistence p = CORE.getPersistence();
+		UserExtension user = saveUser();
+		p.save(job(proxy(user), Boolean.TRUE));
+
+		user.setInactive(Boolean.TRUE);
+		UserExtension result = assertDoesNotThrow(() -> p.save(user));
+
+		assertEquals(Boolean.TRUE, result.getInactive());
+	}
+
+	@Test
+	void makingAUserInactiveIsAllowedWhenTheEnabledJobRunsAsAnotherUser() {
+		Persistence p = CORE.getPersistence();
+		UserExtension user = saveUser();
+		p.save(job(proxy(saveUser()), Boolean.FALSE));
+
+		user.setInactive(Boolean.TRUE);
+		UserExtension result = assertDoesNotThrow(() -> p.save(user));
+
+		assertEquals(Boolean.TRUE, result.getInactive());
+	}
+
+	@Test
+	void makingAUserInactiveIsAllowedWhenTheirEnabledJobBelongsToAnotherCustomer() {
+		Persistence p = CORE.getPersistence();
+		UserExtension user = saveUser();
+		JobScheduleExtension job = p.save(job(proxy(user), Boolean.FALSE));
+		setColumn(AdminDocument.JOB_SCHEDULE, Bean.CUSTOMER_NAME, "anotherCustomer", job.getBizId());
+
+		user.setInactive(Boolean.TRUE);
+		UserExtension result = assertDoesNotThrow(() -> p.save(user));
+
+		assertEquals(Boolean.TRUE, result.getInactive());
+	}
+
+	@Test
+	void makingAUserInactiveIsRefusedWhileAScheduledReportRunsAsThem() {
+		Persistence p = CORE.getPersistence();
+		UserExtension user = saveUser();
+		ReportTemplateExtension report = p.save(report(proxy(user), true));
+
+		user.setInactive(Boolean.TRUE);
+		ValidationException e = assertThrows(ValidationException.class, () -> p.save(user));
+
+		Message message = e.getMessages().get(0);
+		assertIterableEquals(List.of(UserProxy.inactivePropertyName), message.getBindings());
+		String text = message.getText();
+		assertTrue(text.contains(report.getBizKey()), text);
+	}
+
+	@Test
+	void makingAUserInactiveIsAllowedWhenTheirReportIsNotScheduled() {
+		Persistence p = CORE.getPersistence();
+		UserExtension user = saveUser();
+		p.save(report(proxy(user), false));
+
+		user.setInactive(Boolean.TRUE);
+		UserExtension result = assertDoesNotThrow(() -> p.save(user));
+
+		assertEquals(Boolean.TRUE, result.getInactive());
 	}
 }

@@ -14,7 +14,9 @@ import org.skyve.metadata.customer.Customer;
 import org.skyve.metadata.customer.CustomerRole;
 import org.skyve.metadata.model.document.Bizlet.DomainValue;
 import org.skyve.metadata.module.Module;
+import org.skyve.metadata.user.DocumentPermissionScope;
 import org.skyve.metadata.user.Role;
+import org.skyve.persistence.DocumentFilter;
 import org.skyve.persistence.DocumentQuery;
 import org.skyve.persistence.Persistence;
 import org.skyve.util.Binder;
@@ -34,9 +36,12 @@ import modules.admin.domain.ChangePassword;
 import modules.admin.domain.Configuration;
 import modules.admin.domain.Contact;
 import modules.admin.domain.Group;
+import modules.admin.domain.JobSchedule;
+import modules.admin.domain.ReportTemplate;
 import modules.admin.domain.User;
 import modules.admin.domain.User.GroupSelection;
 import modules.admin.domain.User.WizardState;
+import modules.admin.domain.UserProxy;
 
 /**
  * This class acts as a service layer to encapsulate domain logic.
@@ -281,6 +286,55 @@ public class UserService {
 		if (pers.sharedCacheBean(AdminDocument.USER_PROXY, bizId)) {
 			pers.evictSharedCachedBean(AdminDocument.USER_PROXY, bizId);
 		}
+	}
+
+	/**
+	 * Lists the bizKeys of the enabled job schedules and scheduled reports that run as a user.
+	 * The job scheduler cannot start while any of these runs as an inactive user.
+	 * A job schedule counts as enabled unless disabled is true, as it does when the job scheduler starts.
+	 * The lookup runs at customer scope, so that a user administrator who cannot see
+	 * job schedules or report templates is still told which ones to change.
+	 *
+	 * @param userId The bizId of the run as user.
+	 * @return The bizKeys of the job schedules, then of the report templates, each in bizKey order.
+	 */
+	public List<String> enabledScheduleKeysRunningAs(String userId) {
+		return pers.withDocumentPermissionScopes(DocumentPermissionScope.customer, p -> {
+			DocumentQuery jobs = p.newDocumentQuery(AdminDocument.JOB_SCHEDULE);
+			jobs.addBoundProjection(Bean.BIZ_KEY);
+			DocumentFilter jobFilter = jobs.getFilter();
+			jobFilter.addEquals(Binder.createCompoundBinding(JobSchedule.runAsPropertyName, Bean.DOCUMENT_ID), userId);
+			jobFilter.addNullOrEquals(JobSchedule.disabledPropertyName, Boolean.FALSE);
+			jobs.addBoundOrdering(Bean.BIZ_KEY);
+			List<String> result = new ArrayList<>(jobs.scalarResults(String.class));
+
+			DocumentQuery reports = p.newDocumentQuery(AdminDocument.REPORT_TEMPLATE);
+			reports.addBoundProjection(Bean.BIZ_KEY);
+			DocumentFilter reportFilter = reports.getFilter();
+			reportFilter.addEquals(Binder.createCompoundBinding(ReportTemplate.runAsPropertyName, Bean.DOCUMENT_ID), userId);
+			reportFilter.addEquals(ReportTemplate.scheduledPropertyName, Boolean.TRUE);
+			reports.addBoundOrdering(Bean.BIZ_KEY);
+			result.addAll(reports.scalarResults(String.class));
+			return result;
+		});
+	}
+
+	/**
+	 * Whether a user is inactive in the data store.
+	 * Read with a query rather than from a UserProxy, which a conversation may have loaded before the user
+	 * was made inactive. The query runs at customer scope, as some roles that save schedules cannot read users.
+	 *
+	 * @param userId The bizId of the user.
+	 * @return true if the user is inactive.
+	 */
+	public boolean isUserInactive(String userId) {
+		Boolean inactive = pers.withDocumentPermissionScopes(DocumentPermissionScope.customer, p -> {
+			DocumentQuery query = p.newDocumentQuery(AdminDocument.USER_PROXY);
+			query.addBoundProjection(UserProxy.inactivePropertyName);
+			query.getFilter().addEquals(Bean.DOCUMENT_ID, userId);
+			return query.scalarResult(Boolean.class);
+		});
+		return Boolean.TRUE.equals(inactive);
 	}
 
 	/**

@@ -13,6 +13,7 @@ import org.skyve.EXT;
 import org.skyve.domain.Bean;
 import org.skyve.domain.messages.Message;
 import org.skyve.domain.messages.ValidationException;
+import org.skyve.domain.types.DateTime;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.job.JobScheduler;
 import org.skyve.metadata.controller.ImplicitActionName;
@@ -28,6 +29,7 @@ import jakarta.annotation.Nonnull;
 import jakarta.inject.Inject;
 import modules.admin.JobSchedule.JobCronExpression;
 import modules.admin.User.UserService;
+import modules.admin.UserProxy.UserProxyExtension;
 import modules.admin.domain.ReportTemplate;
 
 /**
@@ -288,6 +290,7 @@ public class ReportTemplateBizlet extends Bizlet<ReportTemplateExtension> {
 
 	/**
 	 * Persists schedule configuration and registers/unregisters report jobs as required.
+	 * Refuses a scheduled report whose run as user is inactive, since the scheduler cannot run a report as them.
 	 * @param bean the bean value
 	 * @throws Exception if the operation fails
 	 */
@@ -304,9 +307,14 @@ public class ReportTemplateBizlet extends Bizlet<ReportTemplateExtension> {
 		// update the scheduling if enabled
 		final String customerName = CORE.getCustomer().getName();
 		if (Boolean.TRUE.equals(bean.getScheduled())) {
-			if (bean.getRunAs() == null) {
+			UserProxyExtension runAs = bean.getRunAs();
+			if (runAs == null) {
 				throw new ValidationException(ReportTemplate.runAsPropertyName,
 						"Please specify the user to run the report as.");
+			}
+			if (userService.isUserInactive(runAs.getBizId())) {
+				throw new ValidationException(ReportTemplate.runAsPropertyName,
+						"This report cannot run as an inactive user. Choose another user to run it as, or unschedule the report.");
 			}
 
 			StringBuilder expression = new StringBuilder(128);
@@ -384,7 +392,7 @@ public class ReportTemplateBizlet extends Bizlet<ReportTemplateExtension> {
 				// Determine the job schedule user
 				StringBuilder userPrincipal = new StringBuilder(128);
 				userPrincipal.append(customerName);
-				userPrincipal.append('/').append(bean.getRunAs().getUserName());
+				userPrincipal.append('/').append(runAs.getUserName());
 				@Nonnull
 				User user = CORE.getRepository().retrieveUser(userPrincipal.toString());
 				jobScheduler.scheduleReport(bean.toJobSchedule(), user);
@@ -402,9 +410,10 @@ public class ReportTemplateBizlet extends Bizlet<ReportTemplateExtension> {
 	}
 
 	/**
-	 * Executes validate.
-	 * @param bean the bean value
-	 * @param e the e value
+	 * Validates a scheduled report's recipients, parameters and schedule selections, and that its end time
+	 * is not before its start time, which would stop the job scheduler starting.
+	 * @param bean the report template being validated
+	 * @param e the validation exception collector
 	 * @throws Exception if the operation fails
 	 */
 	@Override
@@ -480,6 +489,12 @@ public class ReportTemplateBizlet extends Bizlet<ReportTemplateExtension> {
 					e.getMessages()
 							.add(new Message(ReportTemplate.allWeekdaysPropertyName, "Must select at least one week day."));
 				}
+			}
+
+			DateTime startTime = bean.getStartTime();
+			DateTime endTime = bean.getEndTime();
+			if ((startTime != null) && (endTime != null) && endTime.before(startTime)) {
+				e.getMessages().add(new Message(ReportTemplate.endTimePropertyName, "The end time cannot be before the start time."));
 			}
 		}
 

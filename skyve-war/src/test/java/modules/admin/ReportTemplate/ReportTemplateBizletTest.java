@@ -2,19 +2,25 @@ package modules.admin.ReportTemplate;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertIterableEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
 
+import java.lang.reflect.Field;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Assertions;
+import org.skyve.domain.messages.Message;
 import org.skyve.domain.messages.ValidationException;
+import org.skyve.domain.types.DateTime;
 import org.skyve.metadata.model.document.Bizlet.DomainValue;
 
 import modules.admin.ReportParameter.ReportParameterExtension;
+import modules.admin.User.UserService;
 import modules.admin.domain.ReportTemplate;
 import modules.admin.domain.UserProxy;
 import modules.test.AbstractSkyveTest;
@@ -25,7 +31,7 @@ import modules.test.AbstractSkyveTest;
 @SuppressWarnings("static-method")
 class ReportTemplateBizletTest extends AbstractSkyveTest {
 
-	private static ReportTemplateBizlet bizlet = new ReportTemplateBizlet();
+	private static ReportTemplateBizlet bizlet = injectedBizlet();
 
 	// ---- getConstantDomainValues for scheduling attributes ----
 
@@ -412,5 +418,50 @@ class ReportTemplateBizletTest extends AbstractSkyveTest {
 
 		assertEquals("Annual Report.ftlh", bean.getTemplateName());
 		assertEquals("0 0 * L * ?", bean.getCronExpression());
+	}
+
+	@Test
+	void validateWhenScheduledWithEndTimeBeforeStartTimeAddsMessage() throws Exception {
+		ReportTemplateExtension bean = scheduledReportEmailedToAUser();
+		bean.setStartTime(new DateTime(2_000_000L));
+		bean.setEndTime(new DateTime(1_000_000L));
+		ValidationException ve = new ValidationException();
+		bizlet.validate(bean, ve);
+		List<Message> messages = ve.getMessages();
+		assertEquals(1, messages.size());
+		assertIterableEquals(List.of(ReportTemplate.endTimePropertyName), messages.get(0).getBindings());
+	}
+
+	@Test
+	void validateWhenScheduledWithEndTimeAtStartTimeAddsNoMessage() throws Exception {
+		ReportTemplateExtension bean = scheduledReportEmailedToAUser();
+		bean.setStartTime(new DateTime(1_000_000L));
+		bean.setEndTime(new DateTime(1_000_000L));
+		ValidationException ve = new ValidationException();
+		bizlet.validate(bean, ve);
+		assertTrue(ve.getMessages().isEmpty(), "An end time at the start time is allowed");
+	}
+
+	private static ReportTemplateExtension scheduledReportEmailedToAUser() {
+		ReportTemplateExtension result = ReportTemplate.newInstance();
+		result.setScheduled(Boolean.TRUE);
+		result.addUsersToEmailElement(UserProxy.newInstance());
+		return result;
+	}
+
+	/**
+	 * A bizlet with a mock user service, whose run as user checks find every user active.
+	 */
+	private static ReportTemplateBizlet injectedBizlet() {
+		ReportTemplateBizlet result = new ReportTemplateBizlet();
+		try {
+			Field userService = ReportTemplateBizlet.class.getDeclaredField("userService");
+			userService.setAccessible(true); // NOSONAR the bizlet's injected field has no setter
+			userService.set(result, mock(UserService.class));
+		}
+		catch (ReflectiveOperationException e) {
+			throw new IllegalStateException(e);
+		}
+		return result;
 	}
 }
