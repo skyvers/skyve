@@ -7,6 +7,11 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.skyve.impl.metadata.AbstractDocumentHierarchyH2Test.MIDDLE;
+import static org.skyve.impl.metadata.AbstractDocumentHierarchyH2Test.TOP;
+import static org.skyve.impl.metadata.AbstractDocumentHierarchyH2Test.document;
+import static org.skyve.impl.metadata.AbstractDocumentHierarchyH2Test.textAttribute;
+import static org.skyve.impl.metadata.repository.TestRepository.refer;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -18,6 +23,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.skyve.domain.messages.Message;
 import org.skyve.domain.messages.ValidationException;
+import org.skyve.impl.metadata.AbstractDocumentHierarchyH2Test.Names;
 import org.skyve.impl.metadata.repository.DefaultRepository;
 import org.skyve.impl.metadata.repository.LocalDataStoreRepository;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
@@ -28,11 +34,8 @@ import org.skyve.metadata.model.Persistent.ExtensionStrategy;
 import org.skyve.metadata.model.document.Association.AssociationType;
 import org.skyve.metadata.model.document.Document;
 import org.skyve.metadata.model.document.fluent.FluentAssociation;
-import org.skyve.metadata.model.document.fluent.FluentDocument;
 import org.skyve.metadata.model.document.fluent.FluentPersistent;
-import org.skyve.metadata.model.document.fluent.FluentText;
 import org.skyve.metadata.module.Module;
-import org.skyve.metadata.module.Module.DocumentRef;
 import org.skyve.metadata.repository.ProvidedRepository;
 import org.skyve.metadata.user.User;
 
@@ -47,18 +50,6 @@ import util.AbstractH2Test;
  */
 class DocumentHierarchySaveH2Test extends AbstractH2Test {
 	private static final String DEMO = "demo";
-	private static final String MIDDLE = "HierarchyMiddle";
-	private static final String TOP = "HierarchyTop";
-
-	/** What the module of the document at the bottom makes of the name of the one that the association is to. */
-	private enum Names {
-		/** It does not know it. */
-		UNKNOWN,
-		/** It has another document of that name. */
-		ITS_OWN,
-		/** It refers to the document, as an application had to. */
-		REFERRED_TO
-	}
 
 	private ProvidedRepository original;
 	private User superUser;
@@ -183,38 +174,22 @@ class DocumentHierarchySaveH2Test extends AbstractH2Test {
 																									.displayName("Contact")
 																									.documentName(Contact.DOCUMENT_NAME)
 																									.type(AssociationType.aggregation)).get());
-		refer(admin, TOP, Contact.MODULE_NAME);
+		refer(admin, TOP, null);
 		repository.putDocument(kitchensink, document(MIDDLE, mapped).extendsDocument(TOP).get());
-		refer(kitchensink, MIDDLE, "kitchensink");
+		refer(kitchensink, MIDDLE, null);
 		refer(kitchensink, TOP, Contact.MODULE_NAME);
 		document = repository.putDocument(whosin, document(Staff.DOCUMENT_NAME, new FluentPersistent().name("WHO_Staff"))
 															.extendsDocument(MIDDLE)
-															.addText(text(Staff.staffCodePropertyName)).get());
+															.addText(textAttribute(Staff.staffCodePropertyName, 50)).get());
 		refer(whosin, MIDDLE, "kitchensink");
 
 		if (names == Names.UNKNOWN) {
 			whosin.getDocumentRefs().remove(Contact.DOCUMENT_NAME);
 		}
 		else if (names == Names.ITS_OWN) {
-			repository.putDocument(whosin, document(Contact.DOCUMENT_NAME, new FluentPersistent().name("WHO_Contact")).addText(text("own")).get());
-			refer(whosin, Contact.DOCUMENT_NAME, Staff.MODULE_NAME);
+			repository.putDocument(whosin, document(Contact.DOCUMENT_NAME, new FluentPersistent().name("WHO_Contact")).addText(textAttribute("own", 50)).get());
+			refer(whosin, Contact.DOCUMENT_NAME, null);
 		}
-	}
-
-	/** Refers to a document in a module. */
-	private static void refer(Module module, String documentName, String owningModuleName) {
-		DocumentRef ref = new DocumentRef();
-		ref.setReferencedModuleName(owningModuleName.equals(module.getName()) ? null : owningModuleName);
-		ref.setOwningModuleName(owningModuleName);
-		module.getDocumentRefs().put(documentName, ref);
-	}
-
-	private static FluentDocument document(String name, FluentPersistent persistent) {
-		return new FluentDocument().name(name).singularAlias(name).pluralAlias(name).bizKeyExpression(name).persistent(persistent);
-	}
-
-	private static FluentText text(String name) {
-		return new FluentText().name(name).displayName(name).length(50);
 	}
 
 	/** Checks to make on a bean. */

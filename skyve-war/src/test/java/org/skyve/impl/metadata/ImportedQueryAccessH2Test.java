@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
+import static org.skyve.impl.metadata.repository.TestRepository.refer;
 
 import java.io.ByteArrayOutputStream;
 import java.io.PrintWriter;

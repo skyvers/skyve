@@ -29,7 +29,6 @@ import org.skyve.domain.PersistentBean;
 import org.skyve.domain.app.AppConstants;
 import org.skyve.impl.metadata.customer.CustomerImpl;
 import org.skyve.impl.metadata.repository.DefaultRepository;
-import org.skyve.impl.metadata.repository.LocalDataStoreRepository;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.user.RoleImpl;
 import org.skyve.impl.metadata.user.UserImpl;
@@ -47,6 +46,7 @@ import modules.admin.domain.AdminDocument;
 import modules.admin.domain.DataGroup;
 import modules.admin.domain.Tag;
 import util.AbstractH2TestTruncate;
+import org.skyve.impl.metadata.repository.TestRepository;
 
 /**
  * Tests the rows that ordinary users read when their document permission scopes are set, elevated and reset, as real
@@ -380,7 +380,7 @@ class DocumentPermissionScopesH2Test extends AbstractH2TestTruncate {
 	/**
 	 * The repository of an application, whose modules directory can be taken away while it runs.
 	 */
-	private final class RemovableRepository extends LocalDataStoreRepository {
+	private final class RemovableRepository extends TestRepository {
 		private final String path = absolutePath;
 
 		/** Reads from a directory with no modules directory, as though it had been removed or could not be listed. */

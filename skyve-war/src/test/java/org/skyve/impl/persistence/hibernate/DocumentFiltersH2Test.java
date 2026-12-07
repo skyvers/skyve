@@ -28,13 +28,11 @@ import org.skyve.domain.messages.UniqueConstraintViolationException;
 import org.skyve.impl.metadata.customer.CustomerImpl;
 import org.skyve.impl.metadata.model.document.AssociationImpl;
 import org.skyve.impl.metadata.repository.DefaultRepository;
-import org.skyve.impl.metadata.repository.LocalDataStoreRepository;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.repository.document.DocumentMetaData;
 import org.skyve.impl.metadata.user.UserImpl;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.util.UtilImpl;
-import org.skyve.impl.util.XMLMetaData;
 import org.skyve.metadata.customer.Customer;
 import org.skyve.metadata.model.Dynamic;
 import org.skyve.metadata.model.Extends;
@@ -59,6 +57,7 @@ import modules.test.domain.OverrideLinkTarget;
 import modules.test.domain.TestDocument;
 import modules.test.domain.UniqueConstraintPersistent;
 import util.AbstractH2Test;
+import org.skyve.impl.metadata.repository.TestRepository;
 
 /**
  * Compares the filters that a session has enabled with those that it should have, by {@link DocumentFilterChecks}, for every
@@ -488,9 +487,7 @@ class DocumentFiltersH2Test extends AbstractH2Test {
 
 	/** Puts an override of a document of the test module's into the repository for a customer. */
 	private void override(Customer customer, String documentName, Consumer<DocumentMetaData> change) {
-		DocumentMetaData document = XMLMetaData.unmarshalDocumentFile(repository.path() + "modules/test/" + documentName + '/' + documentName + ".xml");
-		change.accept(document);
-		assertNotNull(repository.putDocument(customer, customer.getModule(TEST), document));
+		assertNotNull(repository.override(customer, customer.getModule(TEST), documentName, change));
 	}
 
 	private static Persistent persistent(String name, ExtensionStrategy strategy) {
@@ -533,7 +530,7 @@ class DocumentFiltersH2Test extends AbstractH2Test {
 	}
 
 	/** The application's repository, of this test only. */
-	private static final class OverridingRepository extends LocalDataStoreRepository {
+	private static final class OverridingRepository extends TestRepository {
 		private EventBizlet bizlet;
 		private boolean vanillaTestModule;
 		private String failingModule;
@@ -544,10 +541,6 @@ class DocumentFiltersH2Test extends AbstractH2Test {
 				throw new IllegalStateException("the walk failed");
 			}
 			return super.getModule((vanillaTestModule && TEST.equals(moduleName)) ? null : customer, moduleName);
-		}
-
-		private String path() {
-			return absolutePath;
 		}
 
 		@Override

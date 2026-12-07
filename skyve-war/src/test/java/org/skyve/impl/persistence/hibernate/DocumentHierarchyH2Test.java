@@ -1,6 +1,7 @@
 package org.skyve.impl.persistence.hibernate;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.skyve.impl.metadata.repository.TestRepository.refer;
 
 import java.lang.reflect.Method;
 import java.util.Objects;
@@ -12,26 +13,24 @@ import org.junit.jupiter.api.Test;
 import org.skyve.CORE;
 import org.skyve.domain.app.AppConstants;
 import org.skyve.impl.metadata.repository.DefaultRepository;
-import org.skyve.impl.metadata.repository.LocalDataStoreRepository;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.repository.document.DocumentMetaData;
 import org.skyve.impl.metadata.user.SuperUser;
 import org.skyve.impl.metadata.user.UserImpl;
 import org.skyve.impl.persistence.AbstractPersistence;
-import org.skyve.impl.util.XMLMetaData;
 import org.skyve.metadata.customer.Customer;
 import org.skyve.metadata.model.Extends;
 import org.skyve.metadata.model.Persistent;
 import org.skyve.metadata.model.Persistent.ExtensionStrategy;
 import org.skyve.metadata.model.document.Document;
 import org.skyve.metadata.module.Module;
-import org.skyve.metadata.module.Module.DocumentRef;
 import org.skyve.metadata.repository.ProvidedRepository;
 import org.skyve.metadata.user.DocumentPermissionScope;
 import org.skyve.metadata.user.User;
 
 import modules.test.domain.OverrideLinkTarget;
 import util.AbstractH2Test;
+import org.skyve.impl.metadata.repository.TestRepository;
 
 /**
  * Tests a hierarchy of documents over more than one module: {@code test.OverrideLinkTarget} extends a document of admin's,
@@ -42,7 +41,7 @@ class DocumentHierarchyH2Test extends AbstractH2Test {
 	private static final String MIDDLE = "HierarchyMiddle";
 
 	private ProvidedRepository original;
-	private HierarchyRepository repository;
+	private TestRepository repository;
 	private User superUser;
 	private Customer customer;
 	private Module test;
@@ -51,7 +50,7 @@ class DocumentHierarchyH2Test extends AbstractH2Test {
 	@BeforeEach
 	void makeTheRepository() {
 		original = ProvidedRepositoryFactory.getNullSafe();
-		repository = new HierarchyRepository();
+		repository = new TestRepository();
 		DefaultRepository chain = new DefaultRepository();
 		chain.removeDelegate(1);
 		chain.addDelegate(repository);
@@ -122,7 +121,7 @@ class DocumentHierarchyH2Test extends AbstractH2Test {
 		refer(test, MIDDLE, AppConstants.ADMIN_MODULE_NAME);
 		Document result = null;
 		for (int i = 0; i < names.length; i++) {
-			DocumentMetaData document = XMLMetaData.unmarshalDocumentFile(repository.path() + "modules/test/OverrideLinkTarget/OverrideLinkTarget.xml");
+			DocumentMetaData document = repository.testDocument("OverrideLinkTarget");
 			document.setName(names[i]);
 			if (i > 0) {
 				Extends inherits = new Extends();
@@ -143,23 +142,8 @@ class DocumentHierarchyH2Test extends AbstractH2Test {
 		return Objects.requireNonNull(result);
 	}
 
-	/** Refers to a document in a module: one of its own, or another module's. */
-	private static void refer(Module module, String documentName, String referencedModuleName) {
-		DocumentRef ref = new DocumentRef();
-		ref.setReferencedModuleName(referencedModuleName);
-		ref.setOwningModuleName((referencedModuleName == null) ? module.getName() : referencedModuleName);
-		module.getDocumentRefs().put(documentName, ref);
-	}
-
 	/** Counts the rows of the test module's document that the persistence's user reads. */
 	private static int deleteDuringPostDeletes() {
 		return CORE.getPersistence().newBizQL("select bean.bizId from {test.DeleteDuringPostDelete} as bean").scalarResults(String.class).size();
-	}
-
-	/** The application's repository, of this test only. */
-	private static final class HierarchyRepository extends LocalDataStoreRepository {
-		private String path() {
-			return absolutePath;
-		}
 	}
 }

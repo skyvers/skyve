@@ -1,6 +1,7 @@
 package org.skyve.impl.metadata;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.skyve.impl.metadata.repository.TestRepository.refer;
 
 import java.util.Objects;
 import java.util.stream.Stream;
@@ -25,7 +26,6 @@ import org.skyve.metadata.model.document.fluent.FluentParentDocument;
 import org.skyve.metadata.model.document.fluent.FluentPersistent;
 import org.skyve.metadata.model.document.fluent.FluentText;
 import org.skyve.metadata.module.Module;
-import org.skyve.metadata.module.Module.DocumentRef;
 import org.skyve.metadata.repository.ProvidedRepository;
 
 import util.AbstractH2Test;
@@ -127,20 +127,17 @@ abstract class AbstractDocumentHierarchyH2Test extends AbstractH2Test {
 		}
 	}
 
-	/** Refers to a document in a module: one of its own, or another module's. */
-	static void refer(Module module, String documentName, String referencedModuleName) {
-		DocumentRef ref = new DocumentRef();
-		ref.setReferencedModuleName(referencedModuleName);
-		ref.setOwningModuleName((referencedModuleName == null) ? module.getName() : referencedModuleName);
-		module.getDocumentRefs().put(documentName, ref);
+	static FluentDocument document(String name, String tablePrefix) {
+		return document(name, new FluentPersistent().name(tablePrefix + '_' + name).strategy(ExtensionStrategy.joined));
 	}
 
-	static FluentDocument document(String name, String tablePrefix) {
+	/** A document with the persistence that it is given. */
+	static FluentDocument document(String name, FluentPersistent persistent) {
 		return new FluentDocument().name(name)
 									.singularAlias(name)
 									.pluralAlias(name)
 									.bizKeyExpression(name)
-									.persistent(new FluentPersistent().name(tablePrefix + '_' + name).strategy(ExtensionStrategy.joined));
+									.persistent(persistent);
 	}
 
 	/** Adds a relation of each kind to a document. */
@@ -167,6 +164,11 @@ abstract class AbstractDocumentHierarchyH2Test extends AbstractH2Test {
 	}
 
 	static FluentText textAttribute(String name) {
-		return new FluentText().name(name).displayName(name).length(10);
+		return textAttribute(name, 10);
+	}
+
+	/** A text attribute of a length. */
+	static FluentText textAttribute(String name, int length) {
+		return new FluentText().name(name).displayName(name).length(length);
 	}
 }

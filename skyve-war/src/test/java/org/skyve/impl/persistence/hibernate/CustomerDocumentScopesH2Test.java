@@ -29,7 +29,6 @@ import org.skyve.impl.metadata.customer.CustomerImpl;
 import org.skyve.impl.metadata.module.menu.ListItem;
 import org.skyve.impl.metadata.module.menu.MenuGroupImpl;
 import org.skyve.impl.metadata.repository.DefaultRepository;
-import org.skyve.impl.metadata.repository.LocalDataStoreRepository;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.repository.document.DocumentMetaData;
 import org.skyve.impl.metadata.user.DocumentPrivilege;
@@ -37,7 +36,6 @@ import org.skyve.impl.metadata.user.RoleImpl;
 import org.skyve.impl.metadata.user.SuperUser;
 import org.skyve.impl.metadata.user.UserImpl;
 import org.skyve.impl.persistence.AbstractPersistence;
-import org.skyve.impl.util.XMLMetaData;
 import org.skyve.metadata.customer.Customer;
 import org.skyve.metadata.model.Dynamic;
 import org.skyve.metadata.model.Extends;
@@ -52,6 +50,7 @@ import org.skyve.metadata.user.User;
 import org.skyve.persistence.Persistence;
 
 import util.AbstractH2Test;
+import org.skyve.impl.metadata.repository.TestRepository;
 
 /**
  * Tests the rows that users of the test customer read of documents that differ between a module and the customer's
@@ -66,7 +65,7 @@ class CustomerDocumentScopesH2Test extends AbstractH2Test {
 	private static final String MAPPED_BASE = "OverrideMappedBase";
 
 	private ProvidedRepository original;
-	private OverridingRepository repository;
+	private TestRepository repository;
 	private User superUser;
 	private Customer customer;
 	private Module module;
@@ -76,7 +75,7 @@ class CustomerDocumentScopesH2Test extends AbstractH2Test {
 	@BeforeEach
 	void makeRows() {
 		original = ProvidedRepositoryFactory.getNullSafe();
-		repository = new OverridingRepository();
+		repository = new TestRepository();
 		DefaultRepository chain = new DefaultRepository();
 		chain.removeDelegate(1);
 		chain.addDelegate(repository);
@@ -454,10 +453,7 @@ class CustomerDocumentScopesH2Test extends AbstractH2Test {
 	private static void refer(Module module, String documentName, String owningModuleName, Runnable doing) {
 		Map<String, DocumentRef> refs = module.getDocumentRefs();
 		DocumentRef original = refs.get(documentName);
-		DocumentRef ref = new DocumentRef();
-		ref.setOwningModuleName(owningModuleName);
-		ref.setReferencedModuleName(owningModuleName);
-		refs.put(documentName, ref);
+		TestRepository.refer(module, documentName, owningModuleName);
 		try {
 			doing.run();
 		}
@@ -526,9 +522,7 @@ class CustomerDocumentScopesH2Test extends AbstractH2Test {
 
 	/** Puts an override of a vanilla document of the module's into the repository for the test customer, and returns it. */
 	private Document override(String documentName, Consumer<DocumentMetaData> change) {
-		DocumentMetaData document = XMLMetaData.unmarshalDocumentFile(repository.path() + "modules/test/" + documentName + '/' + documentName + ".xml");
-		change.accept(document);
-		return repository.putDocument(customer, module, document);
+		return repository.override(customer, module, documentName, change);
 	}
 
 	private static Persistent persistent(String name) {
@@ -587,12 +581,5 @@ class CustomerDocumentScopesH2Test extends AbstractH2Test {
 	private static int rows(String moduleName, String documentName) {
 		return CORE.getPersistence().newBizQL("select bean.bizId from {" + moduleName + '.' + documentName + "} as bean")
 									.scalarResults(String.class).size();
-	}
-
-	/** The application's repository, of this test only. */
-	private static final class OverridingRepository extends LocalDataStoreRepository {
-		private String path() {
-			return absolutePath;
-		}
 	}
 }
