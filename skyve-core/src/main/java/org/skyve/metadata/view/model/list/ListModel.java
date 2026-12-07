@@ -437,17 +437,6 @@ public abstract class ListModel<T extends Bean> implements ViewModel {
 	
 	public abstract @Nonnull Set<String> getProjections();
 	
-	/**
-	 * Indicates if a name is not a binding but a column calculated by an expression, which this model's filters can
-	 * still put conditions on.
-	 *
-	 * @param name	the column's name
-	 * @return false, unless a model overrides this
-	 */
-	public boolean isFilterableExpression(@SuppressWarnings("unused") @Nonnull String name) {
-		return false;
-	}
-
 	public abstract @Nullable Filter getFilter();
 	public abstract @Nullable Filter newFilter();
 

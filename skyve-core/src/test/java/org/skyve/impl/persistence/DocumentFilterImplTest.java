@@ -5,16 +5,12 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.skyve.impl.persistence.hibernate.dialect.SkyveDialect.RDBMS;
 import org.skyve.persistence.DocumentFilter;
 
 @ExtendWith(MockitoExtension.class)
@@ -521,45 +517,5 @@ class DocumentFilterImplTest {
 	void addAliasedCollectionSizeLessThanOrEqualToAppendsClause() {
 		filter.addAliasedCollectionSizeLessThanOrEqualTo("c", "contacts", 5);
 		assertEquals("c.contacts.size <= :param0", filter.toString());
-	}
-
-	// ---- expressions named by the query --------------------------------------
-
-	@Test
-	void namedExpressionIsComparedInsteadOfTheBinding() {
-		when(mockQuery.getFilterExpression("kind")).thenReturn("(case when bean.a > 0 then 'x' end)");
-		filter.addNull("kind");
-		filter.addEquals("kind", "x");
-		filter.addNullOrNotLike("kind", "%x%");
-		filter.addIn("kind", "x", "y");
-		filter.addBetween("kind", "x", "y");
-		assertEquals("(case when bean.a > 0 then 'x' end) IS NULL AND " +
-						"(case when bean.a > 0 then 'x' end) = :param0 AND " +
-						"((case when bean.a > 0 then 'x' end) IS NULL OR (case when bean.a > 0 then 'x' end) not like :param1) AND " +
-						"(case when bean.a > 0 then 'x' end) in (:param2,:param3) AND " +
-						"(case when bean.a > 0 then 'x' end) BETWEEN :param4 and :param5",
-						filter.toString());
-	}
-
-	@Test
-	void namedExpressionIsOnlyForTheDrivingEntity() {
-		filter.addAliasedEquals("t", "kind", "x");
-		assertEquals("t.kind = :param0", filter.toString());
-		verify(mockQuery, never()).getFilterExpression("kind");
-	}
-
-	@Test
-	void namedExpressionIsCoercedToStringToCompareWithOneOnPostgres() {
-		when(mockQuery.getFilterExpression("net")).thenReturn("(bean.a - bean.b)");
-		DocumentFilterImpl pgFilter = new DocumentFilterImpl(mockQuery, RDBMS.postgresql);
-		pgFilter.addLike("net", "%5%");
-		pgFilter.addIn("net", "5");
-		pgFilter.addBetween("net", "1", "5");
-		pgFilter.addEquals("net", Integer.valueOf(5));
-		assertEquals("lower(str((bean.a - bean.b))) like lower(:param0) AND " +
-						"lower(str((bean.a - bean.b))) in (lower(:param1)) AND " +
-						"lower(str((bean.a - bean.b))) BETWEEN lower(:param2) and lower(:param3) AND " +
-						"(bean.a - bean.b) = :param4",
-						pgFilter.toString());
 	}
 }

@@ -20,7 +20,6 @@ import org.skyve.impl.metadata.model.document.InverseOne;
 import org.skyve.impl.metadata.model.document.field.ConvertibleField;
 import org.skyve.impl.metadata.model.document.field.Enumeration;
 import org.skyve.impl.metadata.model.document.field.Field;
-import org.skyve.impl.persistence.AbstractDocumentQuery;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.metadata.FilterOperator;
 import org.skyve.metadata.MetaDataException;
@@ -442,18 +441,6 @@ public class MetaDataQueryDefinitionImpl extends QueryDefinitionImpl implements 
 
 			String replacedExpression = replaceImplicitExpressions(expression, implicitParameters, user, customer);
 			
-			// Filters on this column's name compare its expression, in the summary query too (it has no projection for it).
-			// An aggregate's expression can't be in a where clause, and the name of a persistent attribute filters the attribute.
-			if (projected &&
-					(! aggregate) &&
-					(binding == null) &&
-					(alias != null) &&
-					(replacedExpression != null) &&
-					(! isPersistentBinding(customer, document, alias)) &&
-					(result instanceof AbstractDocumentQuery documentQuery)) {
-				documentQuery.putFilterExpression(alias, replacedExpression);
-			}
-
 			if (projected) {
 				if (summaryType == null) {
 					if (binding != null) {
@@ -728,17 +715,6 @@ public class MetaDataQueryDefinitionImpl extends QueryDefinitionImpl implements 
 		return result;
 	}
 	
-	/**
-	 * Indicates if a name is a persistent attribute of the document, or an implicit one, so a query can filter by it.
-	 */
-	private static boolean isPersistentBinding(@Nonnull Customer customer, @Nonnull Document document, @Nonnull String name) {
-		if (BindUtil.isImplicit(name)) {
-			return true;
-		}
-		Attribute attribute = document.getPolymorphicAttribute(customer, name);
-		return (attribute != null) && attribute.isPersistent();
-	}
-
 	@SuppressWarnings("java:S3776") // Complexity OK
 	private static @Nullable String replaceImplicitExpressions(@Nullable String clause, 
 																@Nonnull Map<String, Object> parametersToAddTo, 

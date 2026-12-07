@@ -2,8 +2,6 @@ package org.skyve.impl.persistence;
 
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
-import java.util.TreeMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -62,8 +60,6 @@ public abstract class AbstractDocumentQuery extends AbstractQuery implements Doc
 	private LinkedHashMap<String, SortDirection> appendedOrderings = new LinkedHashMap<>();
 	private StringBuilder groupClause = new StringBuilder(32);
 	private String orderClause = null;
-	// name -> the expression that the filters compare for it, in brackets
-	private Map<String, String> filterExpressions = new TreeMap<>();
 	// Used to change the query built slightly for each RDBMS
 	private RDBMS rdbms;
 
@@ -310,26 +306,6 @@ public abstract class AbstractDocumentQuery extends AbstractQuery implements Doc
 		}
 		projectionClause.append(expression).append(AS_ALIAS).append(BindUtil.sanitiseBinding(projectedAlias));
 		return this;
-	}
-
-	/**
-	 * Names an expression, so that a filter on that name from the driving entity compares the expression.
-	 * A where clause cannot use a projected alias, so it needs the expression itself.
-	 * <p>Side effects: a name that is also a binding no longer filters the binding.
-	 * @param name	the name that filters use
-	 * @param expression	the expression, which must not be an aggregate, as it is for the where clause
-	 */
-	public void putFilterExpression(@Nonnull String name, @Nonnull String expression) {
-		filterExpressions.put(name, '(' + expression.trim() + ')');
-	}
-
-	/**
-	 * Returns the expression that a filter compares for a name.
-	 * @param name	the name given to {@link #putFilterExpression(String, String)}
-	 * @return the expression in brackets, or {@code null} when the name is a binding
-	 */
-	@Nullable String getFilterExpression(@Nonnull String name) {
-		return filterExpressions.get(name);
 	}
 
 	/**

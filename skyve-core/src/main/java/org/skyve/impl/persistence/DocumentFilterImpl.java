@@ -171,7 +171,13 @@ public class DocumentFilterImpl implements DocumentFilter {
 			}
 		}
 
-		appendBinding(entityAlias, binding, lower && (expression(entityAlias, binding) != null), lower);
+		if (lower) {
+			filterClause.append(LOWER_FUNCTION);
+		}
+		filterClause.append(entityAlias).append('.').append(binding);
+		if (lower) {
+			filterClause.append(')');
+		}
 		if (not) {
 			filterClause.append(" not");
 		}
@@ -834,7 +840,7 @@ public class DocumentFilterImpl implements DocumentFilter {
 		if (! filterClause.isEmpty()) {
 			filterClause.append(AND_OPERATOR);
 		}
-		filterClause.append(operand(entityAlias, binding)).append(" IS NULL");
+		filterClause.append(entityAlias).append('.').append(binding).append(" IS NULL");
 		return this;
 	}
 
@@ -858,7 +864,7 @@ public class DocumentFilterImpl implements DocumentFilter {
 		if (! filterClause.isEmpty()) {
 			filterClause.append(AND_OPERATOR);
 		}
-		filterClause.append(operand(entityAlias, binding)).append(" IS NOT NULL");
+		filterClause.append(entityAlias).append('.').append(binding).append(" IS NOT NULL");
 		return this;
 	}
 
@@ -901,12 +907,11 @@ public class DocumentFilterImpl implements DocumentFilter {
 		}
 		
 		if (lower) {
-			appendBinding(entityAlias, binding, useStr(entityAlias, binding, minOperand), true);
-			filterClause.append(" BETWEEN ");
+			filterClause.append(LOWER_FUNCTION).append(entityAlias).append('.').append(binding).append(") BETWEEN ");
 			filterClause.append("lower(:").append(minParameterName).append(") and lower(:").append(maxParameterName).append(')');
 		}
 		else {
-			filterClause.append(operand(entityAlias, binding)).append(" BETWEEN ");
+			filterClause.append(entityAlias).append('.').append(binding).append(" BETWEEN ");
 			filterClause.append(':').append(minParameterName).append(" and :").append(maxParameterName);
 		}
 		return this;
@@ -1108,13 +1113,13 @@ public class DocumentFilterImpl implements DocumentFilter {
 		}
 
 		if (addNullTest) {
-			filterClause.append('(').append(operand(entityAlias, binding));
+			filterClause.append('(').append(entityAlias).append('.').append(binding);
 			filterClause.append(" IS NULL OR ");
 		}
 
 		if (operator == null) {
 			filterClause.append(functionPrefix);
-			filterClause.append(operand(entityAlias, binding));
+			filterClause.append(entityAlias).append('.').append(binding);
 			filterClause.append(", :").append(parameterName).append(functionSuffix);
 		}
 		else {
@@ -1127,16 +1132,15 @@ public class DocumentFilterImpl implements DocumentFilter {
 				}
 			}
 
-			boolean str = useStr || useStr(entityAlias, binding, operand);
 			if (reversed) {
 				appendParameter(parameterName, lower);
 			}
 			else {
-				appendBinding(entityAlias, binding, str, lower);
+				appendBinding(entityAlias, binding, useStr, lower);
 			}
 			filterClause.append(operator);
 			if (reversed) {
-				appendBinding(entityAlias, binding, str, lower);
+				appendBinding(entityAlias, binding, useStr, lower);
 			}
 			else {
 				appendParameter(parameterName, lower);
@@ -1151,43 +1155,6 @@ public class DocumentFilterImpl implements DocumentFilter {
 	}
 	
 	/**
-	 * Returns what a condition compares: the expression the query has for a name from its driving entity, or else the
-	 * binding qualified by its entity alias.
-	 *
-	 * @param entityAlias query alias containing the binding
-	 * @param binding bound attribute expression, or the name of one of the query's expressions
-	 * @return the operand for the filter clause
-	 */
-	private @Nonnull String operand(@Nonnull String entityAlias, @Nonnull String binding) {
-		String expression = expression(entityAlias, binding);
-		return (expression == null) ? (entityAlias + '.' + binding) : expression;
-	}
-
-	/**
-	 * Returns the expression the query has for a name from its driving entity.
-	 *
-	 * @param entityAlias query alias containing the binding
-	 * @param binding bound attribute expression, or the name of one of the query's expressions
-	 * @return the expression in brackets, or {@code null} when it is a binding
-	 */
-	private @Nullable String expression(@Nonnull String entityAlias, @Nonnull String binding) {
-		return DocumentQuery.THIS_ALIAS.equals(entityAlias) ? owningQuery.getFilterExpression(binding) : null;
-	}
-
-	/**
-	 * Determines whether an expression should be coerced to string to compare it with a string on PostgreSQL, which
-	 * does not convert it implicitly. The type of an expression is not known, and coercing a string changes nothing.
-	 *
-	 * @param entityAlias query alias containing the binding
-	 * @param binding bound attribute expression, or the name of one of the query's expressions
-	 * @param value the value compared with it
-	 * @return {@code true} for an expression compared with a string on PostgreSQL
-	 */
-	private boolean useStr(@Nonnull String entityAlias, @Nonnull String binding, @Nonnull Object value) {
-		return (RDBMS.postgresql == rdbms) && (value instanceof String) && (expression(entityAlias, binding) != null);
-	}
-
-	/**
 	 * Appends a binding expression, optionally wrapped for string comparison and
 	 * lowercase normalization.
 	 *
@@ -1201,10 +1168,10 @@ public class DocumentFilterImpl implements DocumentFilter {
 			filterClause.append(LOWER_FUNCTION);
 		}
 		if (useStr) {
-			filterClause.append("str(").append(operand(entityAlias, binding)).append(')');
+			filterClause.append("str(").append(entityAlias).append('.').append(binding).append(')');
 		}
 		else {
-			filterClause.append(operand(entityAlias, binding));
+			filterClause.append(entityAlias).append('.').append(binding);
 		}
 		if (lower) {
 			filterClause.append(')');

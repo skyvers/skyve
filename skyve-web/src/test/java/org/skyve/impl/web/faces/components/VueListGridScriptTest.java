@@ -371,7 +371,7 @@ class VueListGridScriptTest {
 
 	/**
 	 * A column with an expression has no binding, so there is no attribute behind it: it is shown as text under
-	 * its name, as SmartClient shows it, instead of failing the page.
+	 * its name, as SmartClient shows it, instead of failing the page. It can be sorted but not filtered.
 	 */
 	@Test
 	void createScriptOutputShowsAnExpressionColumnAsText() throws Exception {
@@ -383,7 +383,6 @@ class VueListGridScriptTest {
 		column.setDisplayName("Kind");
 		column.setExpression("case when bean.debit > 0 then 'Charge' else 'Payment' end");
 		column.setSelected(true);
-		column.setSortable(false);
 		column.setFilterable(false);
 		column.setEscape(false);
 		bindModelGridMetaData(drivingDocument, column);
@@ -394,7 +393,7 @@ class VueListGridScriptTest {
 
 			String value = (String) script.getValue();
 			assertTrue(value.contains("\"columns\":[{\"escape\":false,\"field\":\"kind\",\"filterable\":false,"
-										+ "\"header\":\"Kind\",\"hidden\":false,\"sortable\":false,\"type\":\"text\"}]"),
+										+ "\"header\":\"Kind\",\"hidden\":false,\"sortable\":true,\"type\":\"text\"}]"),
 						value);
 		}
 		finally {

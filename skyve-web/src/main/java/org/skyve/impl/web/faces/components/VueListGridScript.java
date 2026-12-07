@@ -684,14 +684,15 @@ public class VueListGridScript extends UIOutput {
 			}
 
 			// An expression column has no target to take a type from
-			if (targetMetaData == null) {
+			TargetMetaData target = targetMetaData;
+			if (target == null) {
 				return "text";
 			}
 
-			Attribute attribute = targetMetaData.getAttribute();
+			Attribute attribute = target.getAttribute();
 			if (attribute == null) {
 				// Defaulting to text for unhandled implicit type attributes
-				Class<?> implicitAttrType = targetMetaData.getType();
+				Class<?> implicitAttrType = target.getType();
 				return implicitTypeConversions.getOrDefault(implicitAttrType, "text");
 			}
 
@@ -751,17 +752,18 @@ public class VueListGridScript extends UIOutput {
 		 * @return the code and description of each value, empty if this column has no constant values
 		 */
 		private @Nonnull List<Map<String, String>> getEnumValues() {
-			if (targetMetaData == null) {
+			TargetMetaData target = targetMetaData;
+			if (target == null) {
 				return List.of();
 			}
 
-			Attribute attribute = targetMetaData.getAttribute();
+			Attribute attribute = target.getAttribute();
 			Map<String, String> valueMap = scQueryColumnDefn.getValueMap();
 			if ((attribute == null) || (valueMap == null) || valueMap.isEmpty()) {
 				return List.of();
 			}
 
-			DocumentImpl document = (DocumentImpl) targetMetaData.getDocument();
+			DocumentImpl document = (DocumentImpl) target.getDocument();
 			List<DomainValue> domainValues = document.getDomainValues((CustomerImpl) customer, DomainType.constant, attribute, null, true);
 			List<Map<String, String>> result = new ArrayList<>(domainValues.size());
 			for (DomainValue domainValue : domainValues) {
