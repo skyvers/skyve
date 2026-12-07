@@ -38,6 +38,9 @@
 				<parameter name="snapshot" value="None" />
 				<parameter name="chooser" value="6 columns selected" />
 			</call>
+			<comment>Decimal 2 has no converter, so it shows 2 places as SmartClient shows it: 15.00 and 7.50, not 15 and 7.5</comment>
+			<testGridRows module="kitchensink" query="qVueListGridEmbedded" rowContaining="15.00" minRows="1" maxRows="1" />
+			<testGridRows module="kitchensink" query="qVueListGridEmbedded" rowContaining="7.50" minRows="1" maxRows="1" />
 			<comment>The expression column sorts: descending, the row with the largest Normal Integer comes first</comment>
 			<listGridSort module="kitchensink" query="qVueListGridEmbedded" column="doubled" descending="true" />
 			<call className="util.sail.call.VueListGridCheck">
@@ -99,11 +102,11 @@
 				<parameter name="query" value="qVueListGridEmbedded" />
 				<parameter name="summary" value="avg" />
 			</call>
-			<testScript message="Count counts each column's values (one image); Min and Max include Text; Avg only the numbers"><![CDATA[
+			<testScript message="Count counts each column's values (one image); Min and Max include Text and show as the cells do; Sum and Avg show plain numbers, as SmartClient shows them"><![CDATA[
 				var tag = 'vt' + sail.run;
 				return sail.vars.count === 'Text=12; Normal Integer=12; Decimal 2=12; Constant Enum=12; Image Link=1' &&
 						sail.vars.min === 'Text=' + tag + ' 01; Normal Integer=1; Decimal 2=1.25' &&
-						sail.vars.max === 'Text=' + tag + ' 12; Normal Integer=12; Decimal 2=15' &&
+						sail.vars.max === 'Text=' + tag + ' 12; Normal Integer=12; Decimal 2=15.00' &&
 						sail.vars.avg === 'Normal Integer=6.5; Decimal 2=8.125';
 			]]></testScript>
 			<call className="util.sail.call.VueListGridSummary">

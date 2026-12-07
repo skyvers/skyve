@@ -732,6 +732,27 @@ public class VueListGridScript extends UIOutput {
 					.map(ConverterName::valueOf).map(ConverterName::name).orElse(null);
 		}
 
+		/**
+		 * Returns the decimal places a decimal column shows when its attribute has no converter, as SmartClient
+		 * shows its type: 2 for a decimal2, 5 for a decimal5 and 10 for a decimal10.
+		 *
+		 * @return the places, or {@code null} for any other column, and for a decimal column shown as text
+		 * 		(a domain column filtered by its descriptions)
+		 */
+		private @Nullable Integer getScale() {
+			TargetMetaData target = targetMetaData;
+			Attribute attribute = (target == null) ? null : target.getAttribute();
+			if ((attribute == null) || (! "numeric".equals(getType()))) {
+				return null;
+			}
+			return switch (attribute.getAttributeType()) {
+				case decimal2 -> Integer.valueOf(2);
+				case decimal5 -> Integer.valueOf(5);
+				case decimal10 -> Integer.valueOf(10);
+				default -> null;
+			};
+		}
+
 		private boolean isSortable() {
 			if (mdQueryColumn instanceof MetaDataQueryProjectedColumn mdcpc) {
 				return mdcpc.isSortable();
@@ -817,6 +838,12 @@ public class VueListGridScript extends UIOutput {
 			String converterName = getConverterName();
 			if (converterName != null) {
 				result.put("converter", converterName);
+			}
+			else {
+				Integer scale = getScale();
+				if (scale != null) {
+					result.put("scale", scale);
+				}
 			}
 
 			List<Map<String, String>> enumValues = getEnumValues();
