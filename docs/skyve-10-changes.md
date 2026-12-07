@@ -192,6 +192,8 @@ here.
   - Browser control and 25 standard calls (`Offline`, `Throttle`, `FailRequests`,
     `SwitchTab`, `StartDevice` and more).
   - Per-member browsers, device profiles, step snapshots and video, and HTML evidence pages.
+  - The harness is the `skyve-sail` jar, one test-scope dependency, in the package
+    `org.skyve.sail` (it was `util.sail`, source copied into each app).
   - See [SAIL](sail.md).
 
 ## Removed
@@ -250,6 +252,7 @@ Work through this list. Each item links to the detail.
     - A script that passed while signed out now fails.
     - A `<call>` that throws `TestAbortedException` is skipped, not failed.
     - Device profiles have moved.
+    - The harness is now the `skyve-sail` jar: see [The SAIL harness is a jar](#the-sail-harness-is-a-jar).
     - See [SAIL](sail.md#remember-me-and-signed-out).
 
 ---
@@ -513,6 +516,41 @@ The rules are in the Converters subsection of [SAIL](sail.md). What changes:
   validate the form first unless the action sets `clientValidation="false"`.
 - **PrimeFaces:** the `disabled` condition of a grid row's action link is now evaluated
   against the row. See [Inline Conditions](inline-conditions.md).
+
+### The SAIL Harness Is a Jar
+
+The SAIL harness engine used to be test source under `util/sail`, which `skyve:assemble`
+copied into every app. It is now the `skyve-sail` jar, in the package `org.skyve.sail`
+(with `org.skyve.sail.browser` and `org.skyve.sail.call`). Fixes to it arrive with the
+Skyve version. The test bases in `util` (the H2 bases and the three SAIL bases) are still
+source that assemble copies, so you can still customise them.
+
+To migrate an app that has SAIL tests:
+
+1. **Add `skyve-sail` to the app's `pom.xml`**, at test scope, and assemble again:
+   ```xml
+   <dependency>
+   	<groupId>org.skyve</groupId>
+   	<artifactId>skyve-sail</artifactId>
+   	<version>${skyve.version}</version>
+   	<scope>test</scope>
+   </dependency>
+   ```
+   Do not use compile scope: it would put Selenide, Weld and JUnit in the WAR.
+2. **Rename `util.sail` to `org.skyve.sail`** in the app's own SAIL test classes and in its
+   scripts, for example `className="util.sail.call.Offline"` becomes
+   `className="org.skyve.sail.call.Offline"`. A script that still names a `util.sail` class
+   fails to load, like any `<call>` whose class is missing.
+3. **Remove the app's own pins** of the dependencies that `skyve-sail` brings: Selenide,
+   Mojarra, JUnit Jupiter, Weld, Angus Mail, Expressly and `spring-test`. The app's pin wins
+   over the jar's, and an old Mojarra or Selenium can break the harness.
+4. **Check what assemble removed.** It deletes the app's `src/test/java/util/sail` and
+   `src/test/resources/util/sail` copies. Changes you made to the bases in `util` are
+   merged back as usual.
+5. **Move the app's own calls out of `util`.** Assemble deletes every file under
+   `src/test/java/util` before it copies, so keep them in your own test package.
+
+See [SAIL: Adding SAIL to an Application](sail.md#adding-sail-to-an-application).
 
 ### The `external` Layout Family Is Gone
 

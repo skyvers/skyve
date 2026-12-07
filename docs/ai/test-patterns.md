@@ -138,12 +138,16 @@ Quick decision rules:
 
 > **JUnit version policy**: All new tests must use JUnit 5 (`org.junit.jupiter.api.Test`, package-private class, no `public` on test methods). `skyve-ext` contains older JUnit 4 tests — do not add new JUnit 4 tests there. JUnit 4 tests in `skyve-ext` are legacy; prefer extending or adding to existing JUnit 5 test files, or creating new JUnit 5 files.
 
-`skyve-war/src/test/java/util/` and `src/test/resources/util/` are copied into downstream projects by
-`skyve:assemble`. Keep only reusable test scaffolding there (the H2 test bases and the SAIL harness). Tests of that
-scaffolding, and the fixtures only they use, go in `skyve-war/src/utilTest/java` and `src/utilTest/resources`, in the
-same packages, so they can use package-private hooks without being assembled. Put other framework tests and internal
-test support under `org/skyve/` (including `org/skyve/util/deployed/` for the deployed harness).
-`sail.HarnessSelfContainedTest` fails if anything under `util` uses what assembly leaves behind.
+`skyve-war/src/test/java/util/` is copied into downstream projects by `skyve:assemble`. Keep only the reusable
+test bases there (the H2 test bases and the three SAIL bases). The SAIL harness engine is the `skyve-sail` module,
+package `org.skyve.sail`, which apps take as a test-scope dependency. Tests of the harness that need no metadata, H2
+or server go in `skyve-sail/src/test/java/org/skyve/sail/**`, with their fixtures in `skyve-sail/src/test/resources`.
+Those that need `skyve-war`'s metadata, H2 or a server (including every `*SailIT`) go in
+`skyve-war/src/test/java/org/skyve/sail/**`, in the same package so they can use package-private hooks; the test of the
+`util` workflow base, `AbstractInterpretedSailWorkflowTest`, is in skyve-war's `sail` package. Put other framework
+tests and internal test support under `org/skyve/` (including `org/skyve/util/deployed/` for the deployed harness).
+`sail.HarnessSelfContainedTest` fails if anything under `util` uses more than `org.skyve.sail`, Skyve's main code and
+other `util` classes, or if `skyve-sail` refers to `util` or `modules.*`.
 
 ### Detecting whether H2 is required
 
