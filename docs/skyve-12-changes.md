@@ -1585,6 +1585,12 @@ BizQL and document queries from the next eviction, or in development mode from i
 restarted. A whole module, or a customer's version of one, cannot be removed like this: see
 [Modules that cannot be read](#modules-that-cannot-be-read).
 
+**Do not remove a customer's override of a document from a running server.** A customer whose own version of a
+document (`customers/<customer>/modules/<module>/<document>/`) has gone gets the module's own document, with its
+Bizlet and its views, at the next metadata reload, and its rows keep the scope that the module's document has. A
+missing or unreadable customer's version of a module is refused, but Skyve cannot tell a single document's
+override that has gone from one that you removed on purpose, so it does not refuse it. To remove one, restart Skyve.
+
 ### Scopes after a save or a delete
 
 This fixes a data security fault in every earlier version. It affects you if a document extends another with
