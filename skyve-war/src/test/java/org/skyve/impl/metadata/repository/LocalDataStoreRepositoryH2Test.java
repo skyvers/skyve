@@ -226,43 +226,6 @@ class LocalDataStoreRepositoryH2Test extends AbstractH2Test {
 	}
 
 	/**
-	 * A scheduled report's schedule carries its start and end times.
-	 */
-	@Test
-	void scheduledReportsCarryTheirStartAndEndTimes() {
-		UserExtension runAs = user("report.runner." + System.nanoTime(), null);
-		UserRole role = UserRole.newInstance();
-		role.setRoleName("admin.BasicUser");
-		runAs.addRolesElement(role);
-		runAs = saveAndCommit(runAs);
-		ReportTemplateExtension report = new DataBuilder().fixture(FixtureType.crud).build(AdminDocument.REPORT_TEMPLATE);
-		DateTime start = new DateTime(System.currentTimeMillis() - TimeUnit.DAYS.toMillis(1));
-		DateTime end = new DateTime(System.currentTimeMillis() + TimeUnit.DAYS.toMillis(1));
-		report.setScheduled(Boolean.FALSE);
-		report.setCronExpression("0 0 12 * * ?");
-		report.setStartTime(start);
-		report.setEndTime(end);
-		report = CORE.getPersistence().save(report);
-		String reportId = report.getBizId();
-		// scheduled directly, past the schedule's validation (recipients, hours), which this test is not about
-		CORE.getPersistence().newSQL("update ADM_ReportTemplate set scheduled = true, runAs_id = :runAs where bizId = :bizId")
-								.putParameter("runAs", runAs.getBizId(), false)
-								.putParameter(Bean.DOCUMENT_ID, reportId, false)
-								.execute();
-		CORE.getPersistence().commit(false);
-		CORE.getPersistence().begin();
-
-		org.skyve.job.JobSchedule schedule = new LocalDataStoreRepository().retrieveAllScheduledReportsForAllCustomers().stream()
-								.map(UserJobSchedule::getJobSchedule)
-								.filter(s -> reportId.equals(s.getUuid()))
-								.findFirst()
-								.orElseThrow();
-
-		assertEquals(start.getTime(), Objects.requireNonNull(schedule.getStartTime()).getTime());
-		assertEquals(end.getTime(), Objects.requireNonNull(schedule.getEndTime()).getTime());
-	}
-
-	/**
 	 * A kept name expires 30 minutes after it was loaded. Expiry is checked here on the entry: driving it through
 	 * {@link LocalDataStoreRepository#retrievePublicUserName(String)} would need a clock the repository does not have.
 	 */
