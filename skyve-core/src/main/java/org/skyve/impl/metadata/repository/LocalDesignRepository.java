@@ -592,6 +592,15 @@ public class LocalDesignRepository extends FileSystemRepository {
 															binding + ".bizId] as the binding for the column.");
 						}
 					}
+					else if ((column instanceof MetaDataQueryProjectedColumn projectedColumn) &&
+								(projectedColumn.getExpression() != null) &&
+								projectedColumn.isFilterable()) {
+						// Expression columns can be sorted but not filtered, as a filter needs a binding
+						throw new MetaDataException(QUERY_PREFIX + query.getName() +
+														IN_MODULE + query.getOwningModule().getName() +
+														" with column " + column.getName() +
+														" has an expression and should not be filterable. Set filterable=\"false\" on the column.");
+					}
 				}
 			}
 		}

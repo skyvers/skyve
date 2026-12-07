@@ -28,6 +28,7 @@ import org.skyve.domain.Bean;
 import org.skyve.domain.DynamicBean;
 import org.skyve.domain.types.Enumeration;
 import org.skyve.impl.metadata.model.document.field.Text;
+import org.skyve.impl.metadata.module.query.MetaDataQueryProjectedColumnImpl;
 import org.skyve.impl.metadata.view.widget.FilterParameterImpl;
 import org.skyve.impl.metadata.view.widget.bound.ParameterImpl;
 import org.skyve.impl.persistence.AbstractPersistence;
@@ -37,6 +38,7 @@ import org.skyve.metadata.customer.Customer;
 import org.skyve.metadata.model.document.Document;
 import org.skyve.metadata.model.document.DomainType;
 import org.skyve.metadata.module.Module;
+import org.skyve.metadata.module.query.MetaDataQueryColumn;
 import org.skyve.metadata.module.query.MetaDataQueryProjectedColumn;
 import org.skyve.metadata.user.User;
 import org.skyve.metadata.view.model.list.ListModel;
@@ -368,6 +370,38 @@ class VueListGridScriptTest {
 	}
 
 	/**
+	 * A column with an expression has no binding, so there is no attribute behind it: it is shown as text under
+	 * its name, as SmartClient shows it, instead of failing the page. It can be sorted but not filtered.
+	 */
+	@Test
+	void createScriptOutputShowsAnExpressionColumnAsText() throws Exception {
+		Document drivingDocument = mock(Document.class);
+		when(drivingDocument.getName()).thenReturn("Order");
+		when(drivingDocument.getOwningModuleName()).thenReturn("sales");
+		MetaDataQueryProjectedColumnImpl column = new MetaDataQueryProjectedColumnImpl();
+		column.setName("kind");
+		column.setDisplayName("Kind");
+		column.setExpression("case when bean.debit > 0 then 'Charge' else 'Payment' end");
+		column.setSelected(true);
+		column.setFilterable(false);
+		column.setEscape(false);
+		bindModelGridMetaData(drivingDocument, column);
+		try {
+			VueListGridScript script = modelScript();
+
+			invokeCreateScriptOutput(script);
+
+			String value = (String) script.getValue();
+			assertTrue(value.contains("\"columns\":[{\"escape\":false,\"field\":\"kind\",\"filterable\":false,"
+										+ "\"header\":\"Kind\",\"hidden\":false,\"sortable\":true,\"type\":\"text\"}]"),
+						value);
+		}
+		finally {
+			clearThreadPersistence();
+		}
+	}
+
+	/**
 	 * A variant domain column, which SmartClient filters only with iContains, tells the Vue grid so, and the grid
 	 * offers it only Contains and Not Contains; a plain text column says nothing.
 	 */
@@ -422,10 +456,10 @@ class VueListGridScriptTest {
 	}
 
 	/**
-	 * Binds a user whose customer resolves admin.Invoice, whose "invoiceModel" list model has no columns
-	 * and the given driving document.
+	 * Binds a user whose customer resolves admin.Invoice, whose "invoiceModel" list model has the given
+	 * driving document and columns.
 	 */
-	private static void bindModelGridMetaData(Document drivingDocument) {
+	private static void bindModelGridMetaData(Document drivingDocument, MetaDataQueryColumn... columns) {
 		User user = mock(User.class);
 		Customer customer = mock(Customer.class);
 		Module owningModule = mock(Module.class);
@@ -438,6 +472,7 @@ class VueListGridScriptTest {
 		when(owningModule.getDocument(customer, "Invoice")).thenReturn(owningDocument);
 		when(owningDocument.getListModel(customer, "invoiceModel", true)).thenReturn(model);
 		when(model.getDrivingDocument()).thenReturn(drivingDocument);
+		when(model.getColumns()).thenReturn(List.of(columns));
 		AbstractPersistence persistence = mock(AbstractPersistence.class, CALLS_REAL_METHODS);
 		persistence.setUser(user);
 		persistence.setForThread();

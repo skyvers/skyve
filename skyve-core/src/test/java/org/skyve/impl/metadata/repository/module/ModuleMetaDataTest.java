@@ -11,9 +11,11 @@ import org.skyve.impl.metadata.module.JobMetaDataImpl;
 import org.skyve.impl.metadata.module.menu.CalendarItem;
 import org.skyve.impl.metadata.view.container.form.FormLabelLayout;
 import org.skyve.domain.types.formatters.Formatters;
+import org.skyve.metadata.FilterOperator;
 import org.skyve.metadata.FormatterName;
 import org.skyve.metadata.MetaDataException;
 import org.skyve.metadata.module.Module;
+import org.skyve.metadata.module.query.MetaDataQueryDefinition;
 import org.skyve.metadata.module.query.MetaDataQueryProjectedColumn;
 import org.skyve.metadata.user.DocumentPermission;
 import org.skyve.metadata.view.View.ViewType;
@@ -1401,6 +1403,55 @@ class ModuleMetaDataTest {
 		MetaDataQueryProjectedColumnMetaData col = addProjectedNameColumn(module);
 		col.setCustomFormatterName("noSuchFormatter");
 		assertConvertFails(module, "customFormatter noSuchFormatter is not defined");
+	}
+
+	/** A column filter restricts the column's binding, so on an expression column it would let every row through. */
+	@Test
+	void convertThrowsWhenExpressionColumnHasAFilter() {
+		ModuleMetaData module = createMinimalModuleMetaData();
+		MetaDataQueryProjectedColumnMetaData col = addExpressionColumn(module);
+		col.setFilterOperator(FilterOperator.equal);
+		col.setFilterExpression("Charge");
+		assertConvertFails(module, "Operator equal in column kind in query myQuery requires a [binding].");
+	}
+
+	@Test
+	void convertThrowsWhenExpressionColumnHasAFilterWithoutAValue() {
+		ModuleMetaData module = createMinimalModuleMetaData();
+		addExpressionColumn(module).setFilterOperator(FilterOperator.isNull);
+		assertConvertFails(module, "Operator isNull in column kind in query myQuery requires a [binding].");
+	}
+
+	@Test
+	void convertAcceptsAFilterOnABoundColumnAndAnExpressionColumnWithoutOne() {
+		ModuleMetaData module = createMinimalModuleMetaData();
+		MetaDataQueryMetaData q = createMetaDataQuery("myQuery", "TestDocument");
+		MetaDataQueryProjectedColumnMetaData name = new MetaDataQueryProjectedColumnMetaData();
+		name.setBinding("name");
+		name.setFilterOperator(FilterOperator.equal);
+		name.setFilterExpression("Charge");
+		q.getColumns().add(name);
+		MetaDataQueryProjectedColumnMetaData kind = new MetaDataQueryProjectedColumnMetaData();
+		kind.setName("kind");
+		kind.setExpression("upper(bean.name)");
+		q.getColumns().add(kind);
+		module.getQueries().add(q);
+
+		Module result = module.convert("test");
+		MetaDataQueryDefinition query = result.getMetaDataQuery("myQuery");
+		assertNotNull(query);
+		assertEquals(FilterOperator.equal, query.getColumns().get(0).getFilterOperator());
+		assertNull(query.getColumns().get(1).getFilterOperator());
+	}
+
+	private static MetaDataQueryProjectedColumnMetaData addExpressionColumn(ModuleMetaData module) {
+		MetaDataQueryMetaData q = createMetaDataQuery("myQuery", "TestDocument");
+		MetaDataQueryProjectedColumnMetaData col = new MetaDataQueryProjectedColumnMetaData();
+		col.setName("kind");
+		col.setExpression("case when bean.amount > 0 then 'Charge' else 'Payment' end");
+		q.getColumns().add(col);
+		module.getQueries().add(q);
+		return col;
 	}
 
 	@Test
