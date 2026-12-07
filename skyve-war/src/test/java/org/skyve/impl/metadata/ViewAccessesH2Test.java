@@ -163,6 +163,24 @@ class ViewAccessesH2Test extends AbstractH2Test {
 		assertEquals(Set.of(),
 						without(renderedInPrimeFaces(customer, module, document, viewName), given(customer, document, viewName, PRIME_FACES).lists),
 						view + " rendered in PrimeFaces and not given");
+		assertSameAccessesForPrimeFaces(customer, document, viewName, view);
+	}
+
+	/**
+	 * Asserts that a view with no UX/UI specific view of its own gives PrimeFaces the accesses it gives SmartClient, lists and
+	 * documents, so that an access given for one and not rendered is found.
+	 * A view of a component that is UX/UI specific is not told from here, and any difference is left to the assertions above.
+	 */
+	private static void assertSameAccessesForPrimeFaces(Customer customer, Document document, String viewName, String view) {
+		if ((document.getView(SMART_CLIENT, customer, viewName) instanceof ViewImpl smartClient) &&
+				(document.getView(PRIME_FACES, customer, viewName) instanceof ViewImpl primeFaces) &&
+				(smartClient.getOverriddenUxUiName() == null) &&
+				(primeFaces.getOverriddenUxUiName() == null)) {
+			Accesses smartClientGiven = given(customer, document, viewName, SMART_CLIENT);
+			Accesses primeFacesGiven = given(customer, document, viewName, PRIME_FACES);
+			assertAll(() -> assertEquals(smartClientGiven.lists, primeFacesGiven.lists, view + " lists given for PrimeFaces and SmartClient"),
+						() -> assertEquals(smartClientGiven.documents, primeFacesGiven.documents, view + " documents given for PrimeFaces and SmartClient"));
+		}
 	}
 
 	/** Asserts that a view gives the accesses to the documents that can be opened from what it is rendered with. */
