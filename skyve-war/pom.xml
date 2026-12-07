@@ -422,64 +422,24 @@
 		</dependency>
 		
 		<!-- Test dependencies -->
-		<!--JUnit Jupiter Engine to depend on the JUnit5 engine and JUnit 5 API -->
+		<!-- The SAIL harness, with every test dependency that it and the util test bases need: JUnit 5 and 4,
+			 Weld, Selenide, Mojarra, Jakarta Mail and EL, and spring-test -->
 		<dependency>
-			<groupId>org.junit.jupiter</groupId>
-			<artifactId>junit-jupiter-engine</artifactId>
+			<groupId>org.skyve</groupId>
+			<artifactId>skyve-sail</artifactId>
+			<version>${skyve.version}</version>
 			<scope>test</scope>
 		</dependency>
+		<!-- Declared at test scope so that it stays out of the WAR: h2gis (through skyve-ext) asks for it at compile scope -->
 		<dependency>
 			<groupId>org.junit.jupiter</groupId>
 			<artifactId>junit-jupiter-api</artifactId>
 			<version>${junit-jupiter.version}</version>
 			<scope>test</scope>
 		</dependency>
-		<!--JUnit Jupiter Vintage Engine to depend on the JUnit4 engine and JUnit 4 API  -->
-		<dependency>
-			<groupId>org.junit.vintage</groupId>
-			<artifactId>junit-vintage-engine</artifactId>
-			<scope>test</scope>
-		</dependency>
 		<dependency>
 			<groupId>org.mockito</groupId>
 			<artifactId>mockito-core</artifactId>
-			<scope>test</scope>
-		</dependency>
-		<dependency>
-			<groupId>org.jboss.weld.se</groupId>
-			<artifactId>weld-se-core</artifactId>
-			<scope>test</scope>
-		</dependency>
-		<dependency>
-			<groupId>com.codeborne</groupId>
-			<artifactId>selenide</artifactId>
-			<version>7.12.1</version>
-			<scope>test</scope>
-		</dependency>
-		<!-- Jakarta Faces implementation -->
-		<dependency>
-			<groupId>org.glassfish</groupId>
-			<artifactId>jakarta.faces</artifactId>
-			<version>${mojarra.version}</version>
-			<scope>test</scope>
-		</dependency>
-		<!-- Jakarta Mail implementation -->
-		<dependency>
-			<groupId>org.eclipse.angus</groupId>
-			<artifactId>jakarta.mail</artifactId>
-			<scope>test</scope>
-		</dependency>
-		<!-- Jakarta EL implementation -->
-		<dependency>
-		    <groupId>org.glassfish.expressly</groupId>
-		    <artifactId>expressly</artifactId>
-			<scope>test</scope>
-		</dependency>
-		<!-- Mock Jakarta EE interfaces for omnifaces CDI bootstrap -->
-		<dependency>
-			<groupId>org.springframework</groupId>
-			<artifactId>spring-test</artifactId>
-			<version>${spring.version}</version>
 			<scope>test</scope>
 		</dependency>
 	</dependencies>
