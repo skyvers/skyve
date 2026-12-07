@@ -174,7 +174,7 @@
 					<java>
 						<excludes>
 							<exclude>src/test/java/util/**/*</exclude>
-							<exclude>src/utilTest/java/**/*</exclude>
+							<exclude>src/test/java/org/skyve/sail/**/*</exclude>
 							<exclude>src/main/java/org/skyve/**/*</exclude>
 						</excludes>
 						<eclipse>
@@ -243,8 +243,6 @@
 						<configuration>
 							<sources>
 								<source>src/generatedTest/java</source>
-								<!-- Skyve's own tests of the util harness, kept out of src/test/java/util, which skyve:assemble copies into applications -->
-								<source>src/utilTest/java</source>
 							</sources>
 						</configuration>
 					</execution>
@@ -305,7 +303,7 @@
 			        <java>
 			            <excludes>
 			                <exclude>src/test/java/util/**/*</exclude>
-			                <exclude>src/utilTest/java/**/*</exclude>
+			                <exclude>src/test/java/org/skyve/sail/**/*</exclude>
 			                <exclude>src/main/java/org/skyve/**/*</exclude>
 			            </excludes>
 			            <eclipse>
@@ -386,10 +384,6 @@
 		<testResources>
 			<testResource>
 				<directory>src/test/resources</directory>
-			</testResource>
-			<!-- the fixtures of Skyve's own tests of the util harness, which skyve:assemble does not copy -->
-			<testResource>
-				<directory>src/utilTest/resources</directory>
 			</testResource>
 			<!-- SAIL scripts live beside the SAIL tests that run them as classpath resources -->
 			<testResource>

@@ -44,7 +44,7 @@ public abstract class AbstractInterpretedSailWorkflow extends AbstractH2Test {
 	 * Closes the workflow of each test that has run ({@link SailWorkflow#close()}), when the class has finished: each
 	 * test has its own instance, and so its own workflow, unless the class has one instance for all its tests.
 	 */
-	static final Queue<Runnable> WORKFLOWS = new ConcurrentLinkedQueue<>();
+	protected static final Queue<Runnable> WORKFLOWS = new ConcurrentLinkedQueue<>();
 
 	/** The roles the views are built with for the users the scripts sign in as. */
 	private final SailViewRoles viewRoles = new SailViewRoles();
@@ -174,7 +174,7 @@ public abstract class AbstractInterpretedSailWorkflow extends AbstractH2Test {
 	 * 								suppressed
 	 */
 	@AfterAll
-	static void closeWorkflowsAndReleaseServer() {
+	protected static void closeWorkflowsAndReleaseServer() {
 		RuntimeException failure = null;
 		try {
 			for (Runnable close = WORKFLOWS.poll(); close != null; close = WORKFLOWS.poll()) {
