@@ -2030,6 +2030,7 @@ ITs where you meant to run unit tests.
 | `KitchenSinkSuiteSailIT` | `sail/kitchenSink/kitchensink.suite.xml`: the PF and SC conformance scripts, the PF row link script, the SC find script and a one-file workflow; see [Kitchen sink: conformance](#kitchen-sink-conformance). It supplies `{var:password}` in code. | both | `sail` `smoke` |
 | `PrimeFacesKitchenSinkSailIT` | the kitchen sink checks that need Java: a switch to SmartClient with PrimeFaces' user menu and `<switchMode/>` back (`switchModeFromSmartClient`), the find and option steps' failures (`unmatchedOptionsColumnsAndRowsFail`), and the window steps' and `listGridTool`'s failures (`windowAndToolFailures`) | PF, tablet | `sail` `smoke` |
 | `ConvertersSuiteSailIT` | `sail/kitchenSink/converters.suite.xml`: a member per group of converters and renderer (`pf/pf-converters-*.xml`, `sc/sc-converters-*.xml`): entry in fields and inline grid cells, then Vue list grid and data table filters (PF) or list grid filters (SC); see [Kitchen sink: converters](#kitchen-sink-converters) | both, PF tablet | `sail` |
+| `VueListGridSuiteSailIT` | `sail/kitchenSink/vueListGrid.suite.xml`: three members (`pf/pf-vue-list-grid-*.xml`) that drive the Vue list grid in an edit view and a list view with the list grid steps and the Vue list grid calls; see [Kitchen sink: Vue list grid](#kitchen-sink-vue-list-grid) | PF, tablet | `sail` |
 | `SmartClientKitchenSinkSailIT` | inline scripts that check the find steps' failures (`findFailures`) and the window steps' failures (`windowFailures`) | SC | `sail` `smoke` |
 | `KitchenSinkWorkflowSailIT` | `sail/kitchenSink/workflow/workflow-1..3`: a workflow of three files (PF tablet, SC, PF tablet); the one-file workflow is a member of the kitchen sink suite | both | `sail` `smoke` |
 | `PrimeFacesSailTestStrategyIT` | inline scripts, 3 tests, one per strategy; refuses a `sail.testStrategy` override | PF, tablet | `sail` `smoke` |
@@ -2667,6 +2668,66 @@ In Firefox it is skipped at the first call that needs interception.
 </automation>
 ```
 
+### The Vue list grid calls
+
+PrimeFaces renders list views and list grids with skyve-vue's list grid. The list
+grid steps (`listGridFilter`, `listGridSort`, `listGridSelect`, `listGridZoom`,
+`listGridNew`, `testGridRows`, `captureCell`) do with it what they do with every
+renderer's grid. These calls, also in `util.sail.call`, reach the rest of it, as a
+user does. They run in a PrimeFaces leg only, and need no capability.
+
+Each takes the grid's names as the list grid steps take them, all optional: `query`
+(with `module` if two modules have one of that name), `model` and `document`, or
+`document` alone for a grid with no query or model, such as a list view's. With
+none, the call takes the page's only Vue list grid. A call reads its own parameters
+before it looks for the grid, so a mistake in them fails whatever the page shows.
+
+| Call | Parameters | Variable |
+|---|---|---|
+| `VueListGridCheck` | expectations, each optional: `columns`, `rows`, `empty`, `footer`, `operator`, `snapshot`, `newButton`, `fab`, `zoom`, `rowClickZooms`, `filterable`, `filtered`, `sortable`, `sort`, `selected`, `toolbar`, `pager`, `page`, `pages`, `rowsPerPage`, `summary`, `chooser`, `error`, `images`, `links`, `header`, `absent` (see its Javadoc) | what the grid shows, as a JSON object |
+| `VueListGridColumns` | `show` (column titles, comma separated) or `reset` (`true`: the query's columns) | the titles shown |
+| `VueListGridSummary` | `summary` (`none`, `count`, `avg`, `sum`, `min` or `max`, required) | the footer, as `Title=value; Title=value` in column order |
+| `VueListGridOperator` | `match` (`all` or `any`, required) | `Match All` or `Match Any` |
+| `VueListGridFilterRule` | `column` (a binding, as `listGridFilter` takes it), `matchMode` (the label, such as `Equals`), `value` (typed: text and number columns); all required; `match` (`all` or `any`, for the column's rules) | none |
+| `VueListGridSnapshot` | `action` (`new`, `select`, `update`, `delete` or `none`, required), `name` (required but for `none`) | the snapshot the button shows (`None`) |
+| `VueListGridPage` | `rowsPerPage` (5, 10, 25, 50, 75 or 100), `page` (`first`, `previous`, `next`, `last` or a number); one or both | the page shown |
+| `VueListGridContextMenu` | `row` or `rowContaining` (one required), `item` (`View Detail` or `Popout Detail`; left out, the menu is read and closed), `expected` | the menu's items, each followed by `(disabled)` if it is, or `none` |
+| `VueListGridOpenRow` | `row` or `rowContaining` (one required) | the row's first cell |
+| `VueListGridUnselect` | none | the first cell of the row unselected |
+| `VueListGridDismissError` | `contains` | the load error dialog's text |
+
+Notes:
+
+- **`VueListGridCheck`** fails with one `AssertionError` that names every
+  expectation that doesn't hold. `none` stands for an empty list, no footer, no
+  summary, no selected row or no error. `newButton` and `zoom` are `enabled`,
+  `disabled` or `absent`; `fab` (a list view's floating New) can also be `hidden`;
+  `toolbar` is `row` or `stacked`; `pager` is `centred`, `uncentred`, `stacked` or
+  `compact`; `header` (a list view's) is `inPlace`, `pinned` or `scrolledAway`;
+  `absent` lists the controls the grid must not show, from `chooser`, `snapshot`,
+  `operator`, `summary` and `paginator`. `footer` checks the cells it names.
+- **Match Any**: `listGridFilter` refuses a grid that matches any of its filters
+  (its filters would not be ANDed), so filter first, then `VueListGridOperator`.
+- **`VueListGridFilterRule`** adds a rule to a column that `listGridFilter` has
+  filtered: `listGridFilter` sets a column's first rule and replaces its filter.
+- **`VueListGridOpenRow`** clicks a row, which opens it in a grid with no selected
+  action whose zooming isn't disabled; `listGridZoom` presses the row's View Detail
+  button. Follow it with `pushEditContext`, as for `View Detail` below.
+- **`VueListGridContextMenu`**: `View Detail` opens the row's edit view in this
+  window: follow it with `pushEditContext` for the row's document, as the
+  executor's contexts don't follow a call. `Popout Detail` opens it in a new tab,
+  which `CheckOpenedTab` checks. A grid that continues the conversation has no
+  context menu.
+- **`VueListGridUnselect`** is for a grid with a selected action: a click on its
+  selected row runs the action with no row, which clears its `selectedIdBinding`.
+  `listGridSelect` selects a row.
+- **`VueListGridDismissError`**: a grid shows a Warning dialog when the server
+  answers a fetch with an error. `RespondToRequests` on `*/smartlist*` with a body
+  such as `{"response":{"status":-1,"data":"..."}}` and `times` 1 makes one.
+
+`skyve-war/src/test/java/sail/kitchenSink/vueListGrid.suite.xml` uses each of them;
+see [Kitchen sink: Vue list grid](#kitchen-sink-vue-list-grid).
+
 ### Writing your own call
 
 An application's own call can use the browser control the same way the standard
@@ -3190,6 +3251,45 @@ The rules the converters scripts check, and what changed for users:
   showed `1,234.50`), and whether `1E3` or `1e3` was read as 1000 depended on
   the locale.
 
+### Kitchen sink: Vue list grid
+
+The Vue list grid suite, `sail/kitchenSink/vueListGrid.suite.xml`, which
+`VueListGridSuiteSailIT` runs (tag `sail`), checks the list grid PrimeFaces shows
+in list views and edit views, as a user uses it. Its rows come from the kitchen
+sink's Vue List Grid Fixture: Make Rows makes the given number of `ListAttributes`
+rows tagged with the fixture's Tag (row n has Text `<tag> 0n`, Normal Integer n,
+Decimal 2 1.25 x n, Constant Enum one, two and three in turn, and only row 1 has
+an image), and Delete Rows deletes them. The fixture's grids show only the tag's
+rows, so members and runs don't see each other's. Its queries, `qVueListGrid*`, have
+an expression column, Doubled (`bean.normalInteger * 2`), which is shown and sorts
+but has no filter. Each member is independent and deletes its rows at the end:
+
+- `pf/pf-vue-list-grid-tools.xml`: the toolbar and paginator of the fixture's "Rows
+  with conditions" grid: the column chooser, the summaries (Count counts each
+  column's values, Min and Max include Text, Avg only the numbers), sorting the
+  expression column, two filters under Match All and Match Any, a column's filter
+  with two rules, paging, and a snapshot made, applied, updated and deleted.
+- `pf/pf-vue-list-grid-conditions.xml`: the conditions that disable New (`disableAdd`,
+  and `disabled`, which disables New in a Vue grid) and opening rows (`disableZoom`),
+  turned on and off by the fixture's check boxes; a grid with a selected action, whose
+  row is selected and unselected; a grid in a box 180 pixels wide (a stacked toolbar
+  and a compact paginator); a grid with a query parameter and every tool hidden; an
+  aggregate query; the row context menu; New, which puts the grid's filter parameter
+  in the new row's URL; and the dialog a grid shows when its rows fail to load.
+- `pf/pf-vue-list-grid-list-view.xml`: the list view of `qVueListGridRows` over 40
+  rows: its floating New, thumbnails (and the query's empty thumbnail), markup
+  rendered as HTML, a hidden column shown with the chooser, the header pinned under
+  the page's header as the page scrolls, the stacked toolbar and the uncentred, then
+  stacked, paginator of a window 560 pixels wide, a row opened with a click on it,
+  and the filter, sort and page size it keeps when the user comes back to it.
+
+A run stopped before a member's `<after>` leaves that member's rows behind, in the
+table the kitchen sink suite's SmartClient List Attributes list shows too. A few
+hundred leftovers push that suite's new rows out of the rows the list shows, and its
+find member fails. Delete them with the fixture's Delete Rows: the tags are `vt`, `vc`
+and `vl` followed by the run's id, and `ve` for the PrimeFaces kitchen sink's Escaping
+Fixture interaction, which makes 50 rows for its view's list repeater.
+
 ### Admin: application suite
 
 The admin suite tests the admin module as an application, through its menus,
@@ -3451,6 +3551,7 @@ that show it, relative to the repository root:
 | Every element and attribute of `sail.xsd`, or the reason one is unused | `skyve-war/src/test/java/sail/SailLanguageCoverageTest.java` (its allow-list, 33 entries, each with its reason) |
 | [Descriptions](#descriptions) | Every shipped suite and SAIL file, and the scripts built in the ITs under `skyve-war/src/test/java/sail/`, for example `skyve-war/src/test/java/sail/kitchenSink/kitchensink.suite.xml` (a suite's, in paragraphs), `skyve-war/src/test/java/sail/kitchenSink/workflow/kitchensink-workflow.xml` (a workflow's and its automations') and `skyve-war/src/test/java/sail/kitchenSink/pf/PrimeFacesActionUploadSailIT.java` (a script built in Java) |
 | A suite of independent scripts per renderer | `skyve-war/src/test/java/sail/kitchenSink/converters.suite.xml` |
+| Calls that drive a component the steps don't reach, and a fixture that makes its rows | `skyve-war/src/test/java/sail/kitchenSink/vueListGrid.suite.xml` and its members, with `util.sail.call.VueListGrid*` and `modules/kitchensink/VueListGridFixture` |
 | Op-codes: [Session](#session) | `skyve-war/src/test/java/sail/kitchenSink/pf/pf-kitchensink-sail.xml`: "Login", "Switch mode" and "Logout"; `skyve-war/src/test/java/sail/kitchenSink/sc/sc-kitchensink-sail.xml`: "Login" (with `switchMode`) and "Logout" |
 | Op-codes: [Navigation](#navigation) | `skyve-war/src/test/java/sail/kitchenSink/pf/pf-kitchensink-sail.xml`: "Windows, back and refresh", "Menus", "Contexts, links, maps and scripts" (`navigateMap`); `skyve-war/src/test/java/sail/kitchenSink/sc/sc-kitchensink-sail.xml`: "Windows, back, refresh and list grid tools", "A tree and a calendar", "Menus" |
 | Op-codes: [Contexts](#contexts-1) | `skyve-war/src/test/java/sail/kitchenSink/pf/pf-kitchensink-sail.xml`: "Contexts, links, maps and scripts"; `skyve-war/src/test/java/sail/kitchenSink/sc/sc-kitchensink-sail-find.xml`: "Links: a link in page markup, and tokens in href and bizId" |

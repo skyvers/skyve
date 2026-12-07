@@ -1,0 +1,118 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<view name="edit"
+		title="Vue List Grid Fixture"
+		xsi:schemaLocation="http://www.skyve.org/xml/view ../../../../schemas/view.xsd"
+		xmlns="http://www.skyve.org/xml/view"
+		xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<form>
+		<column />
+		<row>
+			<item>
+				<textField binding="tag" />
+			</item>
+		</row>
+		<row>
+			<item>
+				<spinner binding="rowCount" min="1" max="200" />
+			</item>
+		</row>
+		<row>
+			<item>
+				<button action="MakeRows" />
+			</item>
+		</row>
+		<row>
+			<item>
+				<button action="DeleteRows" />
+			</item>
+		</row>
+		<row>
+			<item>
+				<textField binding="outcome" disabled="true" />
+			</item>
+		</row>
+		<!-- Each changes the conditions of the grid of rows; the rerender renders the grid again -->
+		<row>
+			<item>
+				<checkBox binding="disableAdd" triState="false">
+					<onChangedHandlers>
+						<rerender clientValidation="false" />
+					</onChangedHandlers>
+				</checkBox>
+			</item>
+		</row>
+		<row>
+			<item>
+				<checkBox binding="disableZoom" triState="false">
+					<onChangedHandlers>
+						<rerender clientValidation="false" />
+					</onChangedHandlers>
+				</checkBox>
+			</item>
+		</row>
+		<row>
+			<item>
+				<checkBox binding="disableGrid" triState="false">
+					<onChangedHandlers>
+						<rerender clientValidation="false" />
+					</onChangedHandlers>
+				</checkBox>
+			</item>
+		</row>
+		<row>
+			<item>
+				<textField binding="selectedRowId" disabled="true" />
+			</item>
+		</row>
+		<row>
+			<item>
+				<textField binding="selections" disabled="true" />
+			</item>
+		</row>
+	</form>
+	<!-- Filter parameters: New fills the new row's Id with the tag -->
+	<listGrid query="qVueListGridEmbedded"
+				title="Rows with conditions"
+				continueConversation="false"
+				disableAdd="addDisabled"
+				disableZoom="zoomDisabled"
+				disabled="gridDisabled">
+		<filterParameter filterBinding="id" operator="equal" valueBinding="tag" />
+	</listGrid>
+	<!-- In a narrow box: the toolbar stacks its controls and the paginator is compact -->
+	<hbox>
+		<vbox pixelWidth="180">
+			<listGrid query="qVueListGridSelection"
+						title="Rows with a selected action"
+						continueConversation="false"
+						selectedIdBinding="selectedRowId">
+				<filterParameter filterBinding="id" operator="equal" valueBinding="tag" />
+				<onSelectedHandlers>
+					<server action="CountSelection" />
+				</onSelectedHandlers>
+			</listGrid>
+		</vbox>
+	</hbox>
+	<!-- A parameter, a continued conversation (no context menu) and every tool hidden -->
+	<listGrid query="qVueListGridBare"
+				title="Rows with no tools"
+				continueConversation="true"
+				showAdd="false"
+				showZoom="false"
+				showFilter="false"
+				showSummary="false"
+				showSnap="false">
+		<parameter name="tag" valueBinding="tag" />
+	</listGrid>
+	<listGrid query="qVueListGridTotals"
+				title="Totals by Constant Enum"
+				continueConversation="false">
+		<filterParameter filterBinding="id" operator="equal" valueBinding="tag" />
+	</listGrid>
+	<actions>
+		<defaults />
+		<action className="MakeRows" displayName="Make Rows" inActionPanel="false" />
+		<action className="DeleteRows" displayName="Delete Rows" inActionPanel="false" />
+		<action className="CountSelection" displayName="Count Selection" inActionPanel="false" />
+	</actions>
+</view>

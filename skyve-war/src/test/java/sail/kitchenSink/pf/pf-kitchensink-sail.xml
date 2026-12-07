@@ -779,8 +779,13 @@
 		</method>
 	</interaction>
 	<interaction name="Escaping Fixture: zoom in">
-		<description>Tries to zoom into a record with required fields empty and checks it is refused with the required message, then fills them in and zooms in.</description>
+		<description>Makes 50 rows for the view's list repeater, which once made checking required fields loop for minutes. Tries to zoom into a record with required fields empty and checks it is refused with the required message, then fills them in and zooms in. Deletes the rows.</description>
 		<method>
+			<navigateEdit module="kitchensink" document="VueListGridFixture" />
+			<dataEnter binding="tag" value="ve{run}" />
+			<dataEnter binding="rowCount" value="50" />
+			<action name="MakeRows" />
+			<testValue binding="outcome" value="Made 50 rows" />
 			<navigateEdit module="kitchensink" document="EscapingFixture" />
 			<comment>Zooming in validates the required fields first</comment>
 			<zoomIn binding="zoomTarget" testSuccess="false" />
@@ -793,6 +798,10 @@
 			<testValue binding="description" value="Zoomed in" />
 			<zoomOut />
 			<cancel />
+			<navigateEdit module="kitchensink" document="VueListGridFixture" />
+			<dataEnter binding="tag" value="ve{run}" />
+			<action name="DeleteRows" />
+			<testValue binding="outcome" value="Deleted 50 rows" />
 		</method>
 	</interaction>
 	<interaction name="Contexts, links, maps and scripts">

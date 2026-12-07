@@ -1,0 +1,164 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!--
+	PrimeFaces Vue list view, a member of vueListGrid.suite.xml: the list view of qVueListGridRows, a Vue list grid with
+	the whole page to itself, over 40 rows tagged vl{run} (see pf-vue-list-grid-tools.xml for the rows). Its query has
+	a markup column (not escaped, so it renders as HTML), a hidden Memo column, an image thumbnail column (rows without
+	an image show the query's empty thumbnail) and the expression column Doubled.
+-->
+<automation uxui="tablet"
+			userAgentType="tablet"
+			xsi:schemaLocation="http://www.skyve.org/xml/sail ../../../../main/java/schemas/sail.xsd"
+			xmlns="http://www.skyve.org/xml/sail"
+			xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<description>Signs in as admin in PrimeFaces (tablet UX/UI), makes 40 rows with the Vue List Grid Fixture and checks a list view's Vue list grid: its floating New button, thumbnails and HTML markup cells, a hidden column shown with the column chooser, the header that stays in view as the page scrolls, the narrow layout of its toolbar and paginator, and that it keeps its sort, filter and page size when the user comes back to it. Deletes the rows at the end.</description>
+	<before>
+		<login user="admin" password="admin" />
+		<testSuccess />
+	</before>
+	<interaction name="The list view">
+		<description>Filters the list to the run's rows and checks its columns, tools, thumbnails, markup and a hidden column.</description>
+		<method>
+			<navigateEdit module="kitchensink" document="VueListGridFixture" />
+			<dataEnter binding="tag" value="vl{run}" />
+			<dataEnter binding="rowCount" value="40" />
+			<action name="MakeRows" />
+			<testValue binding="outcome" value="Made 40 rows" />
+			<navigateList module="kitchensink" query="qVueListGridRows" />
+			<listGridFilter module="kitchensink" query="qVueListGridRows" column="text" value="vl{run}" />
+			<call className="util.sail.call.VueListGridCheck">
+				<parameter name="query" value="qVueListGridRows" />
+				<parameter name="rows" value="40" />
+				<parameter name="columns" value="Text, Normal Integer, Decimal 2, Constant Enum, Boolean Flag, Date, Markup, Image, Doubled" />
+				<parameter name="filterable" value="Text, Normal Integer, Decimal 2, Constant Enum, Boolean Flag, Date, Markup" />
+				<parameter name="filtered" value="Text" />
+				<parameter name="fab" value="enabled" />
+				<parameter name="newButton" value="enabled" />
+				<parameter name="zoom" value="enabled" />
+				<parameter name="rowClickZooms" value="true" />
+				<parameter name="images" value="40" />
+				<parameter name="toolbar" value="row" />
+				<parameter name="pager" value="centred" />
+				<parameter name="header" value="inPlace" />
+			</call>
+			<comment>Markup is not escaped: each row's cell is bold text, not tags</comment>
+			<captureCell module="kitchensink" query="qVueListGridRows" rowContaining="vl{run} 02" column="markup" variable="markup" />
+			<testScript message="The Markup cells should render their HTML (one b element a row)"><![CDATA[
+				return sail.vars.markup === 'Bold 2' && document.querySelectorAll('tbody.p-datatable-tbody td b').length === 40;
+			]]></testScript>
+			<testScript message="Row 1's thumbnail should be its image, the others the query's empty thumbnail"><![CDATA[
+				var images = Array.from(document.querySelectorAll('tbody.p-datatable-tbody img'));
+				return images.filter(function(i) {return i.src.indexOf('UnknownContact') < 0;}).length === 1;
+			]]></testScript>
+			<comment>Memo is hidden by the query: the column chooser shows it</comment>
+			<call className="util.sail.call.VueListGridColumns">
+				<parameter name="query" value="qVueListGridRows" />
+				<parameter name="show" value="Text, Memo" />
+			</call>
+			<captureCell module="kitchensink" query="qVueListGridRows" rowContaining="vl{run} 02" column="memo" variable="memo" />
+			<testScript message="The Memo column should show the row's memo"><![CDATA[
+				return sail.vars.memo === 'Memo 2';
+			]]></testScript>
+			<call className="util.sail.call.VueListGridColumns">
+				<parameter name="query" value="qVueListGridRows" />
+				<parameter name="reset" value="true" />
+			</call>
+			<call className="util.sail.call.VueListGridCheck">
+				<parameter name="query" value="qVueListGridRows" />
+				<parameter name="columns" value="Text, Normal Integer, Decimal 2, Constant Enum, Boolean Flag, Date, Markup, Image, Doubled" />
+			</call>
+		</method>
+	</interaction>
+	<interaction name="Layout">
+		<description>Scrolls the page so the grid's header stays pinned under the page's header, and narrows the window so the toolbar and the paginator stack their controls.</description>
+		<method>
+			<comment>Scrolled down the 40 rows, the header stays in view</comment>
+			<execute>window.scrollTo(0, 900);</execute>
+			<call className="util.sail.call.VueListGridCheck">
+				<parameter name="query" value="qVueListGridRows" />
+				<parameter name="header" value="pinned" />
+			</call>
+			<execute>window.scrollTo(0, 0);</execute>
+			<call className="util.sail.call.VueListGridCheck">
+				<parameter name="query" value="qVueListGridRows" />
+				<parameter name="header" value="inPlace" />
+			</call>
+			<comment>In a window 560 pixels wide the toolbar stacks its controls; the paginator's one page fits on a row without its controls centred, and five rows a page (eight pages of links) puts them on a row of their own (pf-vue-list-grid-conditions.xml checks the compact paginator, in a box narrower than a window can be)</comment>
+			<call className="util.sail.call.ResizeWindow">
+				<parameter name="width" value="560" />
+				<parameter name="height" value="900" />
+			</call>
+			<call className="util.sail.call.VueListGridCheck">
+				<parameter name="query" value="qVueListGridRows" />
+				<parameter name="toolbar" value="stacked" />
+				<parameter name="pager" value="uncentred" />
+			</call>
+			<call className="util.sail.call.VueListGridPage">
+				<parameter name="query" value="qVueListGridRows" />
+				<parameter name="rowsPerPage" value="5" />
+			</call>
+			<call className="util.sail.call.VueListGridCheck">
+				<parameter name="query" value="qVueListGridRows" />
+				<parameter name="pager" value="stacked" />
+			</call>
+			<call className="util.sail.call.ResizeWindow">
+				<parameter name="width" value="1920" />
+				<parameter name="height" value="1080" />
+			</call>
+			<call className="util.sail.call.VueListGridCheck">
+				<parameter name="query" value="qVueListGridRows" />
+				<parameter name="toolbar" value="row" />
+				<parameter name="pager" value="centred" />
+			</call>
+			<call className="util.sail.call.VueListGridPage">
+				<parameter name="query" value="qVueListGridRows" />
+				<parameter name="rowsPerPage" value="50" />
+			</call>
+		</method>
+	</interaction>
+	<interaction name="Coming back">
+		<description>Sorts the list, shows 25 rows a page and opens a row with a click on it; back on the list, it has kept its filter, sort and page size.</description>
+		<method>
+			<!-- The window's full size again, should Layout have stopped before it put it back -->
+			<call className="util.sail.call.ResizeWindow">
+				<parameter name="width" value="1920" />
+				<parameter name="height" value="1080" />
+			</call>
+			<listGridSort module="kitchensink" query="qVueListGridRows" column="doubled" descending="true" />
+			<call className="util.sail.call.VueListGridPage">
+				<parameter name="query" value="qVueListGridRows" />
+				<parameter name="rowsPerPage" value="25" />
+			</call>
+			<comment>A click on the row opens it</comment>
+			<call className="util.sail.call.VueListGridOpenRow">
+				<parameter name="query" value="qVueListGridRows" />
+				<parameter name="rowContaining" value="vl{run} 40" />
+			</call>
+			<pushEditContext module="kitchensink" document="ListAttributes" />
+			<testValue binding="text" value="vl{run} 40" />
+			<navigateList module="kitchensink" query="qVueListGridRows" />
+			<call className="util.sail.call.VueListGridCheck">
+				<parameter name="query" value="qVueListGridRows" />
+				<parameter name="filtered" value="Text" />
+				<parameter name="sort" value="Doubled descending" />
+				<parameter name="rowsPerPage" value="25" />
+				<parameter name="rows" value="25" />
+			</call>
+			<captureCell module="kitchensink" query="qVueListGridRows" row="0" column="text" variable="first" />
+			<testScript message="Sorted by Doubled descending, the first row should be row 40"><![CDATA[
+				return sail.vars.first === 'vl' + sail.run + ' 40';
+			]]></testScript>
+			<call className="util.sail.call.VueListGridPage">
+				<parameter name="query" value="qVueListGridRows" />
+				<parameter name="rowsPerPage" value="50" />
+			</call>
+			<listGridClearFilter module="kitchensink" query="qVueListGridRows" />
+		</method>
+	</interaction>
+	<after>
+		<navigateEdit module="kitchensink" document="VueListGridFixture" />
+		<dataEnter binding="tag" value="vl{run}" />
+		<action name="DeleteRows" />
+		<testValue binding="outcome" value="Deleted 40 rows" />
+		<logout />
+	</after>
+</automation>

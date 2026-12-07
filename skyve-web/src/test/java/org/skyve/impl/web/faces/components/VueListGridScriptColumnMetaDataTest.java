@@ -1,5 +1,6 @@
 package org.skyve.impl.web.faces.components;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -16,6 +17,8 @@ import java.util.Map;
 import java.util.TreeMap;
 
 import org.junit.jupiter.api.Test;
+import org.skyve.domain.types.Decimal2;
+import org.skyve.domain.types.converters.decimal.currency.Decimal2DollarsAndCents;
 import org.skyve.domain.types.converters.integer.IntegerSeparator;
 import org.skyve.impl.metadata.customer.CustomerImpl;
 import org.skyve.impl.metadata.model.document.DocumentImpl;
@@ -153,6 +156,57 @@ class VueListGridScriptColumnMetaDataTest {
 	}
 
 	@Test
+	void toMapAddsTheScaleOfADecimalWithNoConverter() throws Exception {
+		Map<String, Object> decimal2 = invokeToMap(AttributeType.decimal2);
+		Map<String, Object> decimal5 = invokeToMap(AttributeType.decimal5);
+		Map<String, Object> decimal10 = invokeToMap(AttributeType.decimal10);
+		Map<String, Object> integer = invokeToMap(AttributeType.integer);
+		Map<String, Object> longInteger = invokeToMap(AttributeType.longInteger);
+
+		assertAll(() -> assertEquals(Integer.valueOf(2), decimal2.get("scale")),
+					() -> assertEquals(Integer.valueOf(5), decimal5.get("scale")),
+					() -> assertEquals(Integer.valueOf(10), decimal10.get("scale")),
+					() -> assertFalse(integer.containsKey("scale"), integer::toString),
+					() -> assertFalse(longInteger.containsKey("scale"), longInteger::toString));
+	}
+
+	@Test
+	void toMapOmitsTheScaleOfADecimalWithAConverter() throws Exception {
+		MetaDataQueryColumn mdColumn = mock(MetaDataQueryColumn.class);
+		SmartClientQueryColumnDefinition scColumn = mock(SmartClientQueryColumnDefinition.class);
+		when(scColumn.getName()).thenReturn("amount");
+
+		ConvertibleField attribute = mock(ConvertibleField.class);
+		when(attribute.getAttributeType()).thenReturn(AttributeType.decimal2);
+		Customer customer = mock(Customer.class);
+		doReturn(new Decimal2DollarsAndCents()).when(attribute).getConverterForCustomer(customer);
+		TargetMetaData tmd = new TargetMetaData(mock(Document.class), attribute, Decimal2.class);
+
+		Map<String, Object> map = invokeToMap(mdColumn, scColumn, tmd, customer);
+
+		assertEquals("Decimal2DollarsAndCents", map.get("converter"));
+		assertFalse(map.containsKey("scale"), map::toString);
+	}
+
+	@Test
+	void toMapOmitsTheScaleOfADecimalDomainFilteredAsText() throws Exception {
+		MetaDataQueryColumn mdColumn = mock(MetaDataQueryColumn.class);
+		SmartClientQueryColumnDefinition scColumn = mock(SmartClientQueryColumnDefinition.class);
+		when(scColumn.getName()).thenReturn("rate");
+		when(scColumn.getHasTextFilterOperators()).thenReturn(true);
+
+		Attribute attribute = mock(Attribute.class);
+		when(attribute.getAttributeType()).thenReturn(AttributeType.decimal2);
+		when(attribute.getDomainType()).thenReturn(DomainType.variant);
+		TargetMetaData tmd = new TargetMetaData(mock(DocumentImpl.class), attribute, Decimal2.class);
+
+		Map<String, Object> map = invokeToMap(mdColumn, scColumn, tmd, mock(CustomerImpl.class));
+
+		assertEquals("text", map.get("type"));
+		assertFalse(map.containsKey("scale"), map::toString);
+	}
+
+	@Test
 	void toMapDefaultsUnhandledImplicitTypeToTextAndMapsBooleanImplicitType() throws Exception {
 		MetaDataQueryColumn mdColumn = mock(MetaDataQueryColumn.class);
 		SmartClientQueryColumnDefinition scColumn = mock(SmartClientQueryColumnDefinition.class);
@@ -193,6 +247,18 @@ class VueListGridScriptColumnMetaDataTest {
 		assertTrue(text.contains("type=numeric"));
 		assertTrue(text.contains("sortable=true"));
 		assertTrue(text.contains("filterable=true"));
+	}
+
+	/**
+	 * The map of a column of an attribute of the given type, with no converter and no domain.
+	 */
+	private static Map<String, Object> invokeToMap(AttributeType type) throws Exception {
+		SmartClientQueryColumnDefinition scColumn = mock(SmartClientQueryColumnDefinition.class);
+		when(scColumn.getName()).thenReturn("number");
+		Attribute attribute = mock(Attribute.class);
+		when(attribute.getAttributeType()).thenReturn(type);
+		TargetMetaData tmd = new TargetMetaData(mock(Document.class), attribute, Number.class);
+		return invokeToMap(mock(MetaDataQueryColumn.class), scColumn, tmd, mock(Customer.class));
 	}
 
 	@SuppressWarnings("unchecked")

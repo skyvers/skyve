@@ -664,7 +664,9 @@ export default {
 
             if (rows.length > 0) {
 
-                if (this.summarySelection == "Count") {
+                // As SmartClient does, a Count, Sum or Avg shows the plain number;
+                // a Min or Max shows as the column's values do
+                if (["Count", "Sum", "Avg"].includes(this.summarySelection)) {
                     rows.at(-1).skipConverters = true;
                 }
 
@@ -739,7 +741,9 @@ export default {
             // copy out the props 
             this.firstRow = event.first ?? 0;
             this.pageSize = event.rows ?? 50;
-            this.sortColumn = event.sortField ?? '';
+            // The table puts its sort back itself but doesn't emit it (no update:multiSortMeta),
+            // and the fetch sends the sort from multiSortMeta
+            this.multiSortMeta = event.multiSortMeta ?? [];
             this.filters = this.reviveContainsOnlyMatchModes(this.reviveFilterDates(event.filters ?? {}));
             this.smartClientCriteria = event.smartClientCriteria;
         },

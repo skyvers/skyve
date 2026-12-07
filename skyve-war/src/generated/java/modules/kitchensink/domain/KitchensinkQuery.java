@@ -23,6 +23,16 @@ public enum KitchensinkQuery implements ModuleQuery {
 	Q_LIST_GRID_FIXTURE_VUE_ATTRIBUTES("qListGridFixtureVueAttributes"),
 	/** The "qListGridFixtureFacesAttributes" metadata query. */
 	Q_LIST_GRID_FIXTURE_FACES_ATTRIBUTES("qListGridFixtureFacesAttributes"),
+	/** The "qVueListGridRows" metadata query. */
+	Q_VUE_LIST_GRID_ROWS("qVueListGridRows"),
+	/** The "qVueListGridEmbedded" metadata query. */
+	Q_VUE_LIST_GRID_EMBEDDED("qVueListGridEmbedded"),
+	/** The "qVueListGridSelection" metadata query. */
+	Q_VUE_LIST_GRID_SELECTION("qVueListGridSelection"),
+	/** The "qVueListGridBare" metadata query. */
+	Q_VUE_LIST_GRID_BARE("qVueListGridBare"),
+	/** The "qVueListGridTotals" metadata query. */
+	Q_VUE_LIST_GRID_TOTALS("qVueListGridTotals"),
 	/** The "qConditionsFixtureListAttributes" metadata query. */
 	Q_CONDITIONS_FIXTURE_LIST_ATTRIBUTES("qConditionsFixtureListAttributes"),
 	/** The "qConditionsFixtureNodes" metadata query. */

@@ -1360,7 +1360,70 @@ public class PrimeFacesSelenide extends Selenide<
 	}
 
 	/**
-	 * Enters the value into the first constraint of an open filter menu.
+	 * Adds a rule to a column's filter of a Vue list grid as a user does, in the column's filter menu: optionally chooses
+	 * whether the column's rows match all of its rules or any of them, presses Add Rule, chooses the new rule's match mode,
+	 * types its value and presses Apply. Waits for the grid's fetch.
+	 *
+	 * @param gridId	the grid's client id (its container)
+	 * @param field	the column's field (its sanitised binding); the column must already be filtered
+	 * @param operator	the label of the rules' operator to choose, such as Match Any, or null to leave it
+	 * @param matchMode	the label of the new rule's match mode, such as Equals
+	 * @param value	the new rule's value, typed into its text input
+	 * @throws IllegalStateException	if the column has no filter yet, or its menu offers no operator or no Add Rule, or
+	 * 									lacks the match mode or a text input
+	 */
+	public void vueListGridAddFilterRule(@Nonnull String gridId,
+											@Nonnull String field,
+											@Nullable String operator,
+											@Nonnull String matchMode,
+											@Nonnull String value) {
+		waitForAjaxResponse();
+		String what = String.format("column %s of list grid %s", field, gridId);
+		WebElement button = vueFilterButton(gridId, field);
+		if (! vueFilterActive(button)) {
+			throw new IllegalStateException(String.format("The %s has no filter to add a rule to: filter it first", what));
+		}
+		String overlayId = openVueFilterOverlay(button, what);
+		if (operator != null) {
+			WebElement dropdown = (WebElement) js("return document.getElementById(arguments[0]).querySelector('.p-column-filter-operator-dropdown');", overlayId);
+			if (dropdown == null) {
+				throw new IllegalStateException(String.format("The filter menu of %s offers no choice of Match All or Match Any", what));
+			}
+			if (! operator.equals(dropdown.findElement(By.cssSelector(".p-dropdown-label")).getText().trim())) {
+				trace("    choose " + operator);
+				chooseVueDropdownOption(dropdown, operator);
+			}
+		}
+		String countJs = "return document.getElementById(arguments[0]).querySelectorAll('.p-column-filter-constraint').length;";
+		long rules = ((Number) Objects.requireNonNull(js(countJs, overlayId), "rules")).longValue();
+		WebElement add = (WebElement) js("return document.getElementById(arguments[0]).querySelector('.p-column-filter-add-rule button');", overlayId);
+		if (add == null) {
+			throw new IllegalStateException(String.format("The filter menu of %s offers no Add Rule", what));
+		}
+		trace("    add a rule");
+		click($(add));
+		// Wait for the new rule to show
+		waitFor("the new rule of " + what, d -> (((Number) Objects.requireNonNull(js(countJs, overlayId), "rules")).longValue() > rules) ? Boolean.TRUE : null);
+		WebElement dropdown = (WebElement) js("var c = document.getElementById(arguments[0]).querySelectorAll('.p-column-filter-constraint');" +
+												"return c[c.length - 1].querySelector('.p-column-filter-matchmode-dropdown');", overlayId);
+		if (dropdown == null) {
+			throw new IllegalStateException(String.format("The new rule of %s offers no match modes", what));
+		}
+		if (! matchMode.equals(dropdown.findElement(By.cssSelector(".p-dropdown-label")).getText().trim())) {
+			trace("    choose " + matchMode);
+			chooseVueDropdownOption(dropdown, matchMode);
+		}
+		enterVueFilterValue(overlayId, what, value, VueFilterInput.TEXT, true);
+		WebElement apply = (WebElement) js("return document.getElementById(arguments[0]).querySelector('[data-pc-name=filterapplybutton]');", overlayId);
+		long fetches = markVueListGridFetch();
+		click($(apply));
+		// Wait for Apply to close the filter menu (after its closing transition)
+		waitFor("Apply to close the filter menu of " + what, d -> (js("return document.getElementById(arguments[0]);", overlayId) == null) ? Boolean.TRUE : null);
+		waitForVueListGridFetch(fetches);
+	}
+
+	/**
+	 * Enters the value into the first constraint (rule) of an open filter menu.
 	 *
 	 * @param overlayId	the filter menu's id
 	 * @param what	the column, for the messages
@@ -1369,14 +1432,34 @@ public class PrimeFacesSelenide extends Selenide<
 	 * @throws IllegalStateException	if the menu has no such input, or the input does not take the value
 	 */
 	private void enterVueFilterValue(@Nonnull String overlayId, @Nonnull String what, @Nonnull String value, @Nonnull VueFilterInput input) {
+		enterVueFilterValue(overlayId, what, value, input, false);
+	}
+
+	/**
+	 * Enters the value into the first or the last constraint (rule) of an open filter menu.
+	 *
+	 * @param overlayId	the filter menu's id
+	 * @param what	the column, for the messages
+	 * @param value	the value as the input takes it
+	 * @param input	how the value is entered
+	 * @param last	true for the last constraint, false for the first
+	 * @throws IllegalStateException	if the menu has no such input, or the input does not take the value
+	 */
+	private void enterVueFilterValue(@Nonnull String overlayId,
+										@Nonnull String what,
+										@Nonnull String value,
+										@Nonnull VueFilterInput input,
+										boolean last) {
 		String selector = switch (input) {
 			case TEXT -> "input.p-column-filter";
 			case OPTION -> ".p-dropdown:not(.p-column-filter-matchmode-dropdown)";
 			case CHECK -> ".p-tristatecheckbox";
 			case CALENDAR -> ".p-calendar input";
 		};
-		WebElement element = (WebElement) js("return document.getElementById(arguments[0]).querySelector('.p-column-filter-constraint ' + arguments[1]);",
-												overlayId, selector);
+		WebElement element = (WebElement) js("var c = Array.from(document.getElementById(arguments[0]).querySelectorAll('.p-column-filter-constraint'));" +
+												"c = arguments[2] ? c[c.length - 1] : c[0];" +
+												"return c ? c.querySelector(arguments[1]) : null;",
+												overlayId, selector, Boolean.valueOf(last));
 		if (element == null) {
 			throw new IllegalStateException(String.format("The filter menu of %s has no %s input", what, input.name().toLowerCase()));
 		}
@@ -1539,7 +1622,7 @@ public class PrimeFacesSelenide extends Selenide<
 	 *
 	 * @throws IllegalStateException	if the drop down has no option with the label
 	 */
-	private void chooseVueDropdownOption(@Nonnull WebElement dropdown, @Nonnull String label) {
+	void chooseVueDropdownOption(@Nonnull WebElement dropdown, @Nonnull String label) {
 		WebElement trigger = dropdown.findElement(By.cssSelector(".p-dropdown-label"));
 		String listId = Objects.requireNonNull(trigger.getDomAttribute("aria-controls"), "drop down list id");
 		click($(trigger));
@@ -1567,7 +1650,7 @@ public class PrimeFacesSelenide extends Selenide<
 	 *
 	 * @return the number of list fetches completed so far
 	 */
-	private long markVueListGridFetch() {
+	long markVueListGridFetch() {
 		waitForAjaxResponse();
 		// A resource timing entry is made for each fetch when its response has been received
 		Number result = (Number) js("if (! window.sailListFetchObserver) {" +
@@ -1586,7 +1669,7 @@ public class PrimeFacesSelenide extends Selenide<
 	 *
 	 * @param mark	the count from {@link #markVueListGridFetch()} before the gesture
 	 */
-	private void waitForVueListGridFetch(long mark) {
+	void waitForVueListGridFetch(long mark) {
 		// Wait for the grid's fetch to complete and its rows to be shown
 		waitFor(d -> Boolean.TRUE.equals(js("return (window.sailListFetches > arguments[0]) && " +
 												"(! document.querySelector('.skyve-vue-list-grid-spinner-active'));", Long.valueOf(mark))) ? Boolean.TRUE : null);
@@ -2675,7 +2758,7 @@ public class PrimeFacesSelenide extends Selenide<
 	/**
 	 * Waits for the page marked by {@link #markPage()} (or {@code window.sailPage}) to be replaced by a new page that has loaded.
 	 */
-	private void waitForNewPage() {
+	void waitForNewPage() {
 		// Wait for the next page to replace this one (its window has no marker) and finish loading
 		waitFor(d -> {
 			try {
@@ -2880,7 +2963,7 @@ public class PrimeFacesSelenide extends Selenide<
 	 * target into view. One frame is enough: a frame's rendering update dispatches the pending scroll events before it runs
 	 * its animation frame callbacks, so when the callback runs the events have been delivered.
 	 */
-	private void waitForRenderedFrame() {
+	void waitForRenderedFrame() {
 		((JavascriptExecutor) driver).executeAsyncScript("var done = arguments[arguments.length - 1]; requestAnimationFrame(function() {done(true);});");
 	}
 
@@ -2914,7 +2997,7 @@ public class PrimeFacesSelenide extends Selenide<
 		}
 	}
 
-	private @Nullable Object js(@Nonnull String script, Object... arguments) {
+	@Nullable Object js(@Nonnull String script, Object... arguments) {
 		return ((JavascriptExecutor) driver).executeScript(script, arguments);
 	}
 

@@ -63,7 +63,9 @@ public enum KitchensinkDocument implements ModuleDocument {
 	/** The "UploadFixture" document. */
 	UPLOAD_FIXTURE("UploadFixture"),
 	/** The "UploadFixtureGridRow" document. */
-	UPLOAD_FIXTURE_GRID_ROW("UploadFixtureGridRow");
+	UPLOAD_FIXTURE_GRID_ROW("UploadFixtureGridRow"),
+	/** The "VueListGridFixture" document. */
+	VUE_LIST_GRID_FIXTURE("VueListGridFixture");
 
 	private final String name;
 
