@@ -2,10 +2,16 @@ package org.skyve.impl.metadata.repository;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static util.RunAsTestData.job;
+import static util.RunAsTestData.proxy;
+import static util.RunAsTestData.report;
+import static util.RunAsTestData.saveUser;
+import static util.RunAsTestData.setColumn;
 
 import java.sql.Connection;
 import java.sql.Driver;
@@ -13,6 +19,8 @@ import java.sql.DriverManager;
 import java.sql.DriverPropertyInfo;
 import java.sql.SQLException;
 import java.sql.SQLFeatureNotSupportedException;
+import java.util.Date;
+import java.util.List;
 import java.util.Objects;
 import java.util.Properties;
 import java.util.UUID;
@@ -23,14 +31,16 @@ import java.util.logging.Logger;
 import org.junit.jupiter.api.Test;
 import org.skyve.CORE;
 import org.skyve.domain.Bean;
+import org.skyve.domain.PersistentBean;
 import org.skyve.domain.messages.DomainException;
+import org.skyve.domain.messages.SecurityException;
 import org.skyve.domain.types.DateTime;
 import org.skyve.impl.metadata.repository.LocalDataStoreRepository.PublicUserName;
 import org.skyve.impl.metadata.user.UserImpl;
 import org.skyve.impl.util.UtilImpl;
-import org.skyve.job.JobSchedule;
 import org.skyve.job.UserJobSchedule;
 import org.skyve.persistence.DataStore;
+import org.skyve.persistence.Persistence;
 import org.skyve.util.DataBuilder;
 import org.skyve.util.test.SkyveFixture.FixtureType;
 
@@ -40,7 +50,11 @@ import modules.admin.Group.GroupExtension;
 import modules.admin.ReportTemplate.ReportTemplateExtension;
 import modules.admin.User.UserExtension;
 import modules.admin.domain.AdminDocument;
+import modules.admin.domain.AdminJob;
 import modules.admin.domain.GroupRole;
+import modules.admin.domain.JobSchedule;
+import modules.admin.domain.ReportTemplate;
+import modules.admin.domain.UserProxy;
 import modules.admin.domain.UserRole;
 import util.AbstractH2Test;
 
@@ -238,7 +252,7 @@ class LocalDataStoreRepositoryH2Test extends AbstractH2Test {
 		CORE.getPersistence().commit(false);
 		CORE.getPersistence().begin();
 
-		JobSchedule schedule = new LocalDataStoreRepository().retrieveAllScheduledReportsForAllCustomers().stream()
+		org.skyve.job.JobSchedule schedule = new LocalDataStoreRepository().retrieveAllScheduledReportsForAllCustomers().stream()
 								.map(UserJobSchedule::getJobSchedule)
 								.filter(s -> reportId.equals(s.getUuid()))
 								.findFirst()
@@ -426,6 +440,130 @@ class LocalDataStoreRepositoryH2Test extends AbstractH2Test {
 		return CORE.getPersistence().save(result);
 	}
 
+	@Test
+	void loadingScheduledJobsFailsNamingTheJobWhoseRunAsUserIsInactive() {
+		String jobName = AdminJob.J_BACKUP.scheduledJobName();
+		UserExtension user = saveUser();
+		String jobId = save(job(proxy(user), Boolean.FALSE)).getBizId();
+		commit();
+		try {
+			setColumn(AdminDocument.USER, UserProxy.inactivePropertyName, Boolean.TRUE, user.getBizId());
+			commit();
+			LocalDataStoreRepository repository = new LocalDataStoreRepository();
+
+			DomainException e = assertThrows(DomainException.class, repository::retrieveAllScheduledJobsForAllCustomers);
+
+			String message = e.getMessage();
+			assertTrue(message.contains(jobName), message);
+			assertTrue(message.contains(jobId), message);
+			assertTrue(message.contains(CUSTOMER + '/' + user.getUserName()), message);
+			assertTrue(message.contains("inactive"), message);
+			assertInstanceOf(SecurityException.class, e.getCause());
+		}
+		finally {
+			setColumn(AdminDocument.JOB_SCHEDULE, JobSchedule.disabledPropertyName, Boolean.TRUE, jobId);
+			commit();
+		}
+	}
+
+	@Test
+	void loadingScheduledReportsFailsNamingTheReportWhoseRunAsUserIsInactive() {
+		UserExtension user = saveUser();
+		ReportTemplateExtension report = save(report(proxy(user), true));
+		String reportId = report.getBizId();
+		commit();
+		try {
+			setColumn(AdminDocument.USER, UserProxy.inactivePropertyName, Boolean.TRUE, user.getBizId());
+			commit();
+			LocalDataStoreRepository repository = new LocalDataStoreRepository();
+
+			DomainException e = assertThrows(DomainException.class, repository::retrieveAllScheduledReportsForAllCustomers);
+
+			String message = e.getMessage();
+			assertTrue(message.contains(Objects.requireNonNull(report.getName())), message);
+			assertTrue(message.contains(reportId), message);
+			assertTrue(message.contains(CUSTOMER + '/' + user.getUserName()), message);
+			assertTrue(message.contains("inactive"), message);
+			assertInstanceOf(SecurityException.class, e.getCause());
+		}
+		finally {
+			unschedule(reportId);
+		}
+	}
+
+	@Test
+	void loadingScheduledReportsFailsNamingTheReportWithNoRunAsUser() {
+		ReportTemplateExtension report = save(report(proxy(saveUser()), true));
+		String reportId = report.getBizId();
+		commit();
+		try {
+			setColumn(AdminDocument.REPORT_TEMPLATE, ReportTemplate.runAsPropertyName + "_id", (String) null, reportId);
+			commit();
+			LocalDataStoreRepository repository = new LocalDataStoreRepository();
+
+			DomainException e = assertThrows(DomainException.class, repository::retrieveAllScheduledReportsForAllCustomers);
+
+			String message = e.getMessage();
+			assertTrue(message.contains(Objects.requireNonNull(report.getName())), message);
+			assertTrue(message.contains(reportId), message);
+			assertTrue(message.contains("no run as user"), message);
+		}
+		finally {
+			unschedule(reportId);
+		}
+	}
+
+	@Test
+	void loadingScheduledReportsKeepsTheirStartAndEndTimes() {
+		long now = (System.currentTimeMillis() / 1000L) * 1000L;
+		DateTime startTime = new DateTime(now);
+		DateTime endTime = new DateTime(now + 86_400_000L);
+		ReportTemplateExtension report = report(proxy(saveUser()), true);
+		report.setStartTime(startTime);
+		report.setEndTime(endTime);
+		String reportId = save(report).getBizId();
+		commit();
+		try {
+			List<UserJobSchedule> schedules = new LocalDataStoreRepository().retrieveAllScheduledReportsForAllCustomers();
+
+			org.skyve.job.JobSchedule schedule = schedules.stream()
+															.map(UserJobSchedule::getJobSchedule)
+															.filter(s -> reportId.equals(s.getUuid()))
+															.findFirst()
+															.orElseThrow();
+			assertEquals(startTime.getTime(), time(schedule.getStartTime()));
+			assertEquals(endTime.getTime(), time(schedule.getEndTime()));
+		}
+		finally {
+			unschedule(reportId);
+		}
+	}
+
+	private static long time(Date date) {
+		return Objects.requireNonNull(date).getTime();
+	}
+
+	/**
+	 * Unschedules a committed report so that it cannot break other tests that load every schedule.
+	 */
+	private static void unschedule(String reportId) {
+		setColumn(AdminDocument.REPORT_TEMPLATE, ReportTemplate.scheduledPropertyName, Boolean.FALSE, reportId);
+		commit();
+	}
+
+	private static <T extends PersistentBean> T save(T bean) {
+		return CORE.getPersistence().save(bean);
+	}
+
+	/**
+	 * Commits so that the repository, which reads with its own connection, sees the changes.
+	 */
+	private static void commit() {
+		Persistence persistence = CORE.getPersistence();
+		persistence.commit(false);
+		persistence.begin();
+	}
+
 	private static UserExtension user(String userName, String legacyId) {
 		UserExtension result = new DataBuilder().fixture(FixtureType.crud).build(AdminDocument.USER);
 		result.setUserName(userName);
@@ -437,9 +575,8 @@ class LocalDataStoreRepositoryH2Test extends AbstractH2Test {
 	}
 
 	private static UserExtension saveAndCommit(UserExtension user) {
-		UserExtension result = CORE.getPersistence().save(user);
-		CORE.getPersistence().commit(false);
-		CORE.getPersistence().begin();
+		UserExtension result = save(user);
+		commit();
 		return result;
 	}
 

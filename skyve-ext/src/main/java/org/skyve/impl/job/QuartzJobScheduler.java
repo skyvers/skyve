@@ -431,6 +431,12 @@ public class QuartzJobScheduler implements JobScheduler {
 	@Override
 	public void scheduleJob(@Nonnull JobSchedule jobSchedule, @Nonnull User user) {
 		String jobName = jobSchedule.getJobName();
+		Date endTime = jobSchedule.getEndTime();
+		if (hasEnded(endTime)) {
+			LOGGER.info("No scheduling required (end time = {}) of job {}", endTime, jobName);
+			return;
+		}
+
 		int dotIndex = jobName.indexOf('.');
 		String moduleName = jobName.substring(0, dotIndex);
 		jobName = jobName.substring(dotIndex + 1);
@@ -448,7 +454,6 @@ public class QuartzJobScheduler implements JobScheduler {
 		if (startTime != null) {
 			tb.startAt(startTime);
 		}
-		Date endTime = jobSchedule.getEndTime();
 		if (endTime != null) {
 			tb.endAt(endTime);
 		}
@@ -456,6 +461,18 @@ public class QuartzJobScheduler implements JobScheduler {
 		scheduleJob(job, null, user, tb.build(), null);
 	}
 	
+	/**
+	 * Whether a schedule's end time has passed, so that it needs no trigger.
+	 * Checked before building the trigger, because Quartz refuses an end time before the trigger's start,
+	 * and the start defaults to now when the schedule has none.
+	 *
+	 * @param endTime The schedule's end time, or null if it has none.
+	 * @return true if the end time has passed.
+	 */
+	private static boolean hasEnded(@Nullable Date endTime) {
+		return (endTime != null) && endTime.before(new Date());
+	}
+
 	@SuppressWarnings("java:S3776") // Complexity OK
 	private static void scheduleJob(@Nonnull JobMetaData job,
 										@Nullable Bean parameter,
@@ -544,6 +561,11 @@ public class QuartzJobScheduler implements JobScheduler {
 	public void scheduleReport(@Nonnull JobSchedule reportSchedule, @Nonnull User user) {
 		String uuid = reportSchedule.getUuid();
 		String reportName = reportSchedule.getJobName();
+		Date endTime = reportSchedule.getEndTime();
+		if (hasEnded(endTime)) {
+			LOGGER.info("No scheduling required (end time = {}) of report {}", endTime, reportName);
+			return;
+		}
 
 		Customer customer = user.getCustomer();
 		String customerName = customer.getName();
@@ -564,7 +586,6 @@ public class QuartzJobScheduler implements JobScheduler {
 			if (startTime != null) {
 				tb.startAt(startTime);
 			}
-			Date endTime = reportSchedule.getEndTime();
 			if (endTime != null) {
 				tb.endAt(endTime);
 			}

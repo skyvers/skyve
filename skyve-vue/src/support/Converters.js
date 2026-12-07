@@ -301,6 +301,22 @@ export function applyConverters(row, columnDefinitionMap) {
             const newValue = fieldConverter(oldValue);
             row[field] = newValue;
         }
+        // A decimal with no converter shows its type's places, as SmartClient shows it
+        else if (columnDef.scale != null) {
+            row[field] = scaleFormatter(columnDef.scale)(oldValue);
+        }
     }
+}
+
+// The formatters for decimals with no converter, by their places
+const SCALE_FORMATTERS = new Map();
+
+function scaleFormatter(scale) {
+    let result = SCALE_FORMATTERS.get(scale);
+    if (!result) {
+        result = _createNumberFormatter({ scale });
+        SCALE_FORMATTERS.set(scale, result);
+    }
+    return result;
 }
 

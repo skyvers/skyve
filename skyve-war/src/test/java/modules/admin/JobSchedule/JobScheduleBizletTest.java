@@ -2,12 +2,15 @@ package modules.admin.JobSchedule;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertIterableEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
 
+import org.skyve.domain.messages.Message;
 import org.skyve.domain.messages.ValidationException;
+import org.skyve.domain.types.DateTime;
 import org.skyve.metadata.model.document.Bizlet.DomainValue;
 
 import modules.admin.domain.JobSchedule;
@@ -288,5 +291,41 @@ class JobScheduleBizletTest extends AbstractSkyveTest {
 					return false;
 				});
 		assertTrue(hasWeekdaysError, "Should have error for no weekdays selected");
+	}
+
+	@Test
+	void validateWithEndTimeBeforeStartTimeAddsMessage() throws Exception {
+		JobScheduleExtension bean = JobSchedule.newInstance();
+		bizlet.newInstance(bean);
+		bean.setStartTime(new DateTime(2_000_000L));
+		bean.setEndTime(new DateTime(1_000_000L));
+		ValidationException ve = new ValidationException();
+		bizlet.validate(bean, ve);
+		List<Message> messages = ve.getMessages();
+		assertEquals(1, messages.size());
+		assertIterableEquals(List.of(JobSchedule.endTimePropertyName), messages.get(0).getBindings());
+	}
+
+	@Test
+	void validateWithEndTimeBeforeStartTimeOnADisabledJobAddsNoMessage() throws Exception {
+		JobScheduleExtension bean = JobSchedule.newInstance();
+		bizlet.newInstance(bean);
+		bean.setDisabled(Boolean.TRUE);
+		bean.setStartTime(new DateTime(2_000_000L));
+		bean.setEndTime(new DateTime(1_000_000L));
+		ValidationException ve = new ValidationException();
+		bizlet.validate(bean, ve);
+		assertTrue(ve.getMessages().isEmpty(), "A disabled job is not scheduled, so its times are not checked");
+	}
+
+	@Test
+	void validateWithEndTimeAtStartTimeAddsNoMessage() throws Exception {
+		JobScheduleExtension bean = JobSchedule.newInstance();
+		bizlet.newInstance(bean);
+		bean.setStartTime(new DateTime(1_000_000L));
+		bean.setEndTime(new DateTime(1_000_000L));
+		ValidationException ve = new ValidationException();
+		bizlet.validate(bean, ve);
+		assertTrue(ve.getMessages().isEmpty(), "An end time at the start time is allowed");
 	}
 }

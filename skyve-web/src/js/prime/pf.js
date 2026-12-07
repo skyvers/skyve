@@ -645,7 +645,11 @@ SKYVE.PF = function() {
 	// Remembers each PrimeFaces AJAX request as it is sent. Command buttons and p:ajax behaviours
 	// both send through PrimeFaces.ajax.Request.send, which sends one queued request at a time.
 	var recordRequests = function() {
-		var request = PrimeFaces.ajax.Request;
+		// Pages such as sign in load this script without PrimeFaces
+		var request = window.PrimeFaces?.ajax?.Request;
+		if (! request) {
+			return;
+		}
 		var send = request.send;
 		request.send = function(cfg) {
 			// A resend carries the answers of its gesture; any other request starts a new gesture

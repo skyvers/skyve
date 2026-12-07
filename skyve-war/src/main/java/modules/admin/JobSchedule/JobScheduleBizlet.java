@@ -8,6 +8,7 @@ import org.skyve.CORE;
 import org.skyve.EXT;
 import org.skyve.domain.messages.Message;
 import org.skyve.domain.messages.ValidationException;
+import org.skyve.domain.types.DateTime;
 import org.skyve.job.JobScheduler;
 import org.skyve.metadata.customer.Customer;
 import org.skyve.metadata.model.document.Bizlet;
@@ -15,6 +16,9 @@ import org.skyve.metadata.module.JobMetaData;
 import org.skyve.metadata.module.Module;
 import org.skyve.util.Binder;
 
+import jakarta.inject.Inject;
+import modules.admin.User.UserService;
+import modules.admin.UserProxy.UserProxyExtension;
 import modules.admin.domain.JobSchedule;
 
 /**
@@ -36,6 +40,10 @@ public class JobScheduleBizlet extends Bizlet<JobScheduleExtension> {
 	private static final String DAY_PREFIX = "day";
 	private static final String MONTH_PREFIX = "month";
 	private static final String WEEKDAY_PREFIX = "weekday";
+
+	@Inject
+	@SuppressWarnings("java:S6813") // allow member injection
+	private transient UserService userService;
 
 	/**
 	 * Initialises new schedule beans with wildcard selections.
@@ -192,7 +200,8 @@ public class JobScheduleBizlet extends Bizlet<JobScheduleExtension> {
 	}
 
 	/**
-	 * Builds and stores the cron expression from UI selector fields.
+	 * Refuses an enabled schedule whose run as user is inactive, since the scheduler cannot run a job as them,
+	 * then builds and stores the cron expression from UI selector fields.
 	 *
 	 * @param bean
 	 *        the schedule bean being saved
@@ -202,6 +211,12 @@ public class JobScheduleBizlet extends Bizlet<JobScheduleExtension> {
 	@Override
 	@SuppressWarnings("java:S3776") // Complexity OK
 	public void preSave(JobScheduleExtension bean) throws Exception {
+		UserProxyExtension runAs = bean.getRunAs();
+		if ((! Boolean.TRUE.equals(bean.getDisabled())) && (runAs != null) && userService.isUserInactive(runAs.getBizId())) {
+			throw new ValidationException(JobSchedule.runAsPropertyName,
+					"This job cannot run as an inactive user. Choose another user to run it as, or disable the job.");
+		}
+
 		StringBuilder expression = new StringBuilder(128);
 
 		// append seconds
@@ -316,7 +331,8 @@ public class JobScheduleBizlet extends Bizlet<JobScheduleExtension> {
 	}
 
 	/**
-	 * Validates selector combinations and minimum field selections.
+	 * Validates selector combinations and minimum field selections, and that an enabled schedule's end time
+	 * is not before its start time, which would stop the job scheduler starting.
 	 *
 	 * @param bean
 	 *        the schedule bean under validation
@@ -393,6 +409,14 @@ public class JobScheduleBizlet extends Bizlet<JobScheduleExtension> {
 			}
 			if (!found) {
 				e.getMessages().add(new Message(JobSchedule.allWeekdaysPropertyName, "Must select at least one week day."));
+			}
+		}
+
+		if (! Boolean.TRUE.equals(bean.getDisabled())) {
+			DateTime startTime = bean.getStartTime();
+			DateTime endTime = bean.getEndTime();
+			if ((startTime != null) && (endTime != null) && endTime.before(startTime)) {
+				e.getMessages().add(new Message(JobSchedule.endTimePropertyName, "The end time cannot be before the start time."));
 			}
 		}
 	}

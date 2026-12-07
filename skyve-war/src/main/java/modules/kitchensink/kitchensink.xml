@@ -27,6 +27,7 @@
 		<document ref="ActionsFixture" />
 		<document ref="ActionsFixtureRow" />
 		<document ref="ListGridFixture" />
+		<document ref="VueListGridFixture" />
 		<document ref="OrderedGridFixture" />
 		<document ref="OrderedGridFixtureRow" />
 		<document ref="OrderedGridFixtureLine" />
@@ -135,6 +136,11 @@
 					<action name="ExportFromRow" />
 				</document>
 				<document name="ListGridFixture" permission="CRUDD" />
+				<document name="VueListGridFixture" permission="CRUDD">
+					<action name="MakeRows" />
+					<action name="DeleteRows" />
+					<action name="CountSelection" />
+				</document>
 				<document name="OrderedGridFixture" permission="CRUDD" />
 				<document name="OrderedGridFixtureRow" permission="CRUDD" />
 				<document name="OrderedGridFixtureLine" permission="CRUDD" />
@@ -280,6 +286,93 @@
 				<column binding="dateTime" displayName="Date Time" />
 				<column binding="time" displayName="Time" />
 				<column binding="timestamp" displayName="Timestamp" />
+			</columns>
+		</query>
+		<query name="qVueListGridRows" documentName="ListAttributes">
+			<description>List attributes in the Vue list grid regression suite's list view: a column of most kinds, a memo hidden until chosen, a thumbnail, bold markup shown as HTML, and an expression column that sorts but cannot be filtered.</description>
+			<columns>
+				<column binding="text" displayName="Text" sortOrder="ascending" />
+				<column binding="normalInteger" displayName="Normal Integer" pixelWidth="110" alignment="right" />
+				<column binding="decimal2" displayName="Decimal 2" />
+				<column binding="constantEnum" displayName="Constant Enum" />
+				<column binding="booleanFlag" displayName="Boolean Flag" />
+				<column binding="date" displayName="Date" />
+				<column binding="markup" displayName="Markup" escape="false" />
+				<column binding="memo" displayName="Memo" hidden="true" />
+				<content binding="image" displayName="Image" display="thumbnail" pixelHeight="24"
+							emptyThumbnailRelativeFile="shared/images/UnknownContact.jpg" />
+				<column displayName="Doubled" filterable="false">
+					<name>doubled</name>
+					<expression>
+						<![CDATA[
+							bean.normalInteger * 2
+						]]>
+					</expression>
+				</column>
+			</columns>
+		</query>
+		<query name="qVueListGridEmbedded" documentName="ListAttributes">
+			<description>List attributes in the Vue List Grid Fixture's grid with filter parameters and disable conditions, with the image as a link and the expression column.</description>
+			<columns>
+				<column binding="text" displayName="Text" sortOrder="ascending" />
+				<column binding="normalInteger" displayName="Normal Integer" />
+				<column binding="decimal2" displayName="Decimal 2" />
+				<column binding="constantEnum" displayName="Constant Enum" />
+				<content binding="image" displayName="Image Link" display="link" />
+				<column displayName="Doubled" filterable="false">
+					<name>doubled</name>
+					<expression>
+						<![CDATA[
+							bean.normalInteger * 2
+						]]>
+					</expression>
+				</column>
+			</columns>
+		</query>
+		<query name="qVueListGridSelection" documentName="ListAttributes">
+			<description>List attributes in the Vue List Grid Fixture's grid with a selected action.</description>
+			<columns>
+				<column binding="text" displayName="Text" sortOrder="ascending" />
+				<column binding="normalInteger" displayName="Normal Integer" />
+			</columns>
+		</query>
+		<query name="qVueListGridBare" documentName="ListAttributes">
+			<description>List attributes in the Vue List Grid Fixture's grid with every tool hidden, chosen by a parameter, the tag.</description>
+			<filter>
+				<![CDATA[
+					bean.id = :tag
+				]]>
+			</filter>
+			<columns>
+				<column binding="text" displayName="Text" sortOrder="ascending" />
+				<column binding="normalInteger" displayName="Normal Integer" />
+			</columns>
+		</query>
+		<query name="qVueListGridTotals" documentName="ListAttributes" aggregate="true">
+			<description>The Vue List Grid Fixture's rows counted and totalled by Constant Enum: an aggregate query, so its grid has no New, zoom, filters or summary.</description>
+			<grouping>
+				<![CDATA[
+					bean.constantEnum
+				]]>
+			</grouping>
+			<columns>
+				<column binding="constantEnum" displayName="Constant Enum" sortOrder="ascending" />
+				<column displayName="Rows" filterable="false">
+					<name>rowCount</name>
+					<expression>
+						<![CDATA[
+							count(1)
+						]]>
+					</expression>
+				</column>
+				<column displayName="Total" filterable="false">
+					<name>total</name>
+					<expression>
+						<![CDATA[
+							sum(bean.normalInteger)
+						]]>
+					</expression>
+				</column>
 			</columns>
 		</query>
 		<query name="qConditionsFixtureListAttributes" documentName="ListAttributes">

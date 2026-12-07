@@ -1,7 +1,9 @@
 package modules.admin.User;
 
+import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
@@ -202,13 +204,18 @@ public class UserBizlet extends Bizlet<UserExtension> {
 	}
 
 	/**
-	 * Applies persistence-side transformations before user save.
+	 * Applies persistence-side transformations before user save, and refuses to make the user inactive
+	 * while an enabled job schedule or a scheduled report runs as them.
+	 * Only saves of the User document are checked: a UserProxy save, an import or SQL can still make such a user
+	 * inactive, and the job scheduler then fails to start, naming the schedule.
 	 *
 	 * @param bean The user bean about to be saved.
-	 * @throws Exception If state mutation fails.
+	 * @throws Exception If state mutation fails, or a schedule runs as the user being made inactive.
 	 */
 	@Override
 	public void preSave(UserExtension bean) throws Exception {
+		refuseInactiveWhileRunningSchedules(bean);
+
 		if (bean.getGeneratedPassword() != null) {
 			bean.setPasswordExpired(Boolean.TRUE);
 		}
@@ -252,6 +259,44 @@ public class UserBizlet extends Bizlet<UserExtension> {
 			if (previousUserName instanceof String) {
 				CORE.getStash().put(PREVIOUS_USER_NAME_STASH_KEY, previousUserName);
 			}
+		}
+	}
+
+	/**
+	 * Whether this save changes an existing active user to inactive.
+	 * The original value is checked too, since originalValues keeps the first value it saw:
+	 * a user who was already inactive, and whose inactive flag was switched off and on again, is not being made inactive.
+	 *
+	 * @param bean The user being saved.
+	 * @return true if the user was saved as active and is now inactive.
+	 */
+	private static boolean isBeingMadeInactive(UserExtension bean) {
+		if ((! bean.isPersisted()) || (! Boolean.TRUE.equals(bean.getInactive()))) {
+			return false;
+		}
+		Map<String, Serializable> originalValues = bean.originalValues();
+		return originalValues.containsKey(UserProxy.inactivePropertyName)
+				&& (! Boolean.TRUE.equals(originalValues.get(UserProxy.inactivePropertyName)));
+	}
+
+	/**
+	 * Refuses to make a user inactive while an enabled job schedule or a scheduled report runs as them,
+	 * since the job scheduler cannot start while a schedule runs as an inactive user.
+	 *
+	 * @param bean The user being saved.
+	 * @throws ValidationException If the user is being made inactive and any enabled schedule runs as them,
+	 *         naming those schedules.
+	 */
+	private void refuseInactiveWhileRunningSchedules(UserExtension bean) {
+		if (! isBeingMadeInactive(bean)) {
+			return;
+		}
+		List<String> schedules = userService.enabledScheduleKeysRunningAs(bean.getBizId());
+		if (! schedules.isEmpty()) {
+			throw new ValidationException(UserProxy.inactivePropertyName,
+					"This user cannot be made inactive because these scheduled jobs and reports run as this user: " +
+							String.join(", ", schedules) +
+							". Disable them, or change who they run as, first.");
 		}
 	}
 

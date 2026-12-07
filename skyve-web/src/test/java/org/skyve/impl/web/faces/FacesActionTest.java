@@ -25,6 +25,7 @@ import java.util.Set;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.primefaces.component.datatable.DataTable;
 import org.primefaces.component.message.Message;
 import org.primefaces.component.tristatecheckbox.TriStateCheckbox;
 import org.skyve.domain.messages.SecurityException;
@@ -266,6 +267,24 @@ class FacesActionTest {
 			assertEquals("<b>Name</b> is required", message.getSummary());
 			assertEquals("<b>Name</b> is required", message.getDetail());
 		}
+	}
+
+	@Test
+	void validateRequiredFieldsSkipsTheRowsOfALazyTable() {
+		UIViewRoot root = mock(UIViewRoot.class);
+		doReturn(Boolean.TRUE).when(root).isRendered();
+		DataTable table = mock(DataTable.class);
+		doReturn(Boolean.TRUE).when(table).isRendered();
+		doReturn(Boolean.TRUE).when(table).isLazy();
+		when(root.getFacetsAndChildren()).thenAnswer(i -> iterator(table));
+
+		FacesContext context = mock(FacesContext.class);
+		when(context.getViewRoot()).thenReturn(root);
+		FacesContextBridge.setCurrent(context);
+
+		assertTrue(FacesAction.validateRequiredFields());
+		verify(table, never()).visitTree(any(), any());
+		verify(table, never()).getFacetsAndChildren();
 	}
 
 	@Test

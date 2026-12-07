@@ -3,6 +3,7 @@ package org.skyve.impl.job;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.CoreMatchers.sameInstance;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
@@ -337,6 +338,40 @@ class QuartzJobSchedulerTest {
 		new QuartzJobScheduler().scheduleJob(schedule, user);
 
 		verify(scheduler, never()).scheduleJob(any(Trigger.class));
+	}
+
+	@Test
+	void scheduleJobSkipsWhenEndTimeHasPassedAndThereIsNoStartTime() throws Exception {
+		JobSchedule schedule = new JobSchedule();
+		schedule.setUuid("schedule-id");
+		schedule.setJobName("mod.job");
+		schedule.setCronExpression("0 0 12 * * ?");
+		schedule.setEndTime(new Date(System.currentTimeMillis() - 60_000L));
+		JobMetaData job = job("mod", "job", "Display");
+		Module module = mock(Module.class);
+		when(module.getJob("job")).thenReturn(job);
+		User user = user("customer");
+		when(user.getCustomer().getModule("mod")).thenReturn(module);
+		QuartzJobScheduler quartzJobScheduler = new QuartzJobScheduler();
+
+		assertDoesNotThrow(() -> quartzJobScheduler.scheduleJob(schedule, user));
+
+		verify(scheduler, never()).scheduleJob(any(Trigger.class));
+	}
+
+	@Test
+	void scheduleReportSkipsWhenEndTimeHasPassedAndThereIsNoStartTime() throws Exception {
+		JobSchedule schedule = new JobSchedule();
+		schedule.setUuid("report-id");
+		schedule.setJobName("Report Sales");
+		schedule.setCronExpression("0 0 12 * * ?");
+		schedule.setEndTime(new Date(System.currentTimeMillis() - 60_000L));
+		User user = user("customer");
+		QuartzJobScheduler quartzJobScheduler = new QuartzJobScheduler();
+
+		assertDoesNotThrow(() -> quartzJobScheduler.scheduleReport(schedule, user));
+
+		verify(scheduler, never()).scheduleJob(any(JobDetail.class), any(Trigger.class));
 	}
 
 	@Test

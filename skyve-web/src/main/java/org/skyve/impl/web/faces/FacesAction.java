@@ -296,6 +296,12 @@ public abstract class FacesAction<T> {
 		
 		// only process this component (and it's children) if it was rendered
 		if (component.isRendered()) {
+			// Skip lazy tables (list grids and list repeaters): their rows are query results, never inputs.
+			// Visiting a live scrolling one with 50 or more rows also never ends, as a lazy model's row index
+			// wraps at its page size, so every row stays available.
+			if ((component instanceof DataTable table) && table.isLazy()) {
+				return result;
+			}
 			// If this is a collection based component, iterate it for any UIInput values
 			if (component instanceof UIData data) {
 				final MutableBoolean assignedResult = new MutableBoolean(result);

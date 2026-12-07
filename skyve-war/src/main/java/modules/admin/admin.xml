@@ -713,7 +713,7 @@
  			</grouping>
             <columns>
                 <column binding="contactType" sortOrder="ascending" />
-                <column displayName="Count">
+                <column displayName="Count" filterable="false">
                     <name>count</name>
                     <expression>
                         <![CDATA[
@@ -802,7 +802,7 @@
 			</grouping>
 			<columns>
 				<column binding="name" sortOrder="ascending" />
-				<column displayName="Users">
+				<column displayName="Users" filterable="false">
 					<name>users</name>
 					<expression>
 						<![CDATA[

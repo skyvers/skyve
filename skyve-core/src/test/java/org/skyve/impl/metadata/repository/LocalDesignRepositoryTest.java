@@ -40,6 +40,7 @@ import org.skyve.impl.metadata.module.menu.MenuGroupImpl;
 import org.skyve.impl.metadata.module.menu.MenuImpl;
 import org.skyve.impl.metadata.module.menu.TreeItem;
 import org.skyve.impl.metadata.module.query.BizQLReferenceImpl;
+import org.skyve.impl.metadata.module.query.MetaDataQueryProjectedColumnImpl;
 import org.skyve.impl.metadata.module.query.MetaDataQueryReferenceImpl;
 import org.skyve.impl.metadata.module.query.SQLReferenceImpl;
 import org.skyve.impl.metadata.repository.customer.CustomerModuleRoleMetaData;
@@ -459,6 +460,32 @@ class LocalDesignRepositoryTest {
 		doReturn(null).when(repository).getDocument(customer, module, "MissingDoc");
 
 		assertThrows(MetaDataException.class, () -> repository.validateModuleForGenerateDomain(customer, module));
+	}
+
+	/** A filter needs a binding, and filterable is the default, so an expression column has to turn it off. */
+	@Test
+	void validateModuleForGenerateDomainThrowsWhenExpressionColumnIsFilterable() {
+		LocalDesignRepository repository = new LocalDesignRepository();
+		CustomerImpl customer = mock(CustomerImpl.class);
+		Module module = mock(Module.class);
+		stubExpressionColumnQuery(customer, module, expressionColumn());
+
+		MetaDataException e = assertThrows(MetaDataException.class, () -> repository.validateModuleForGenerateDomain(customer, module));
+		assertEquals("Query qExpression in module testModule with column kind has an expression and should not be filterable. Set filterable=\"false\" on the column.",
+						e.getMessage());
+	}
+
+	@Test
+	void validateModuleForGenerateDomainAllowsSortableExpressionColumnThatIsNotFilterable() {
+		LocalDesignRepository repository = new LocalDesignRepository();
+		CustomerImpl customer = mock(CustomerImpl.class);
+		Module module = mock(Module.class);
+		MetaDataQueryProjectedColumnImpl column = expressionColumn();
+		column.setFilterable(false);
+		stubExpressionColumnQuery(customer, module, column);
+
+		assertTrue(column.isSortable());
+		assertDoesNotThrow(() -> repository.validateModuleForGenerateDomain(customer, module));
 	}
 
 	@Test
@@ -1286,6 +1313,35 @@ class LocalDesignRepositoryTest {
 		when(homeDocument.getPersistent()).thenReturn(persistent);
 		when(module.getHomeDocumentName()).thenReturn("PersistentHomeDocument");
 		when(module.getDocument(customer, "PersistentHomeDocument")).thenReturn(homeDocument);
+	}
+
+	/**
+	 * Stubs a module whose only query, testModule.qExpression, drives Doc and has the given column.
+	 */
+	private static void stubExpressionColumnQuery(Customer customer, Module module, MetaDataQueryProjectedColumnImpl column) {
+		MetaDataQueryDefinition query = mock(MetaDataQueryDefinition.class);
+		Document document = mock(Document.class);
+		when(query.getName()).thenReturn("qExpression");
+		when(query.getOwningModule()).thenReturn(module);
+		when(query.getDocumentModule(customer)).thenReturn(module);
+		when(query.getDocumentName()).thenReturn("Doc");
+		doReturn(List.of(column)).when(query).getColumns();
+		when(module.getName()).thenReturn("testModule");
+		stubPersistentHomeDocument(customer, module);
+		when(module.getDocument(customer, "Doc")).thenReturn(document);
+		when(module.getMetadataQueries()).thenReturn(List.of(query));
+		when(module.getMenu()).thenReturn(new MenuImpl());
+		when(module.getRoles()).thenReturn(List.of());
+	}
+
+	/**
+	 * Returns a column named kind with an expression and no binding, with the default flags.
+	 */
+	private static MetaDataQueryProjectedColumnImpl expressionColumn() {
+		MetaDataQueryProjectedColumnImpl result = new MetaDataQueryProjectedColumnImpl();
+		result.setName("kind");
+		result.setExpression("case when bean.amount > 0 then 'Charge' else 'Payment' end");
+		return result;
 	}
 
 	/**
