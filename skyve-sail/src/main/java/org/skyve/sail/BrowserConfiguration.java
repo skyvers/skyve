@@ -77,6 +77,15 @@ public class BrowserConfiguration {
 	private Path profile;
 	/** The extra browser arguments, in order. */
 	private final List<String> arguments = new ArrayList<>();
+
+	/**
+	 * Creates a configuration that sets nothing of its own: the browser, base URL and headless mode come from the
+	 * settings alone, the browser keeps its own user agent and window size, it starts with a fresh temporary profile and
+	 * no extra arguments, and the configuration is not {@link #fixed()}.
+	 */
+	public BrowserConfiguration() {
+		// every field starts as the configuration that sets nothing
+	}
 	
 	/**
 	 * Sets this configuration's own browser, which a run's {@value SailSettings#BROWSER} (from {@code -D}, the

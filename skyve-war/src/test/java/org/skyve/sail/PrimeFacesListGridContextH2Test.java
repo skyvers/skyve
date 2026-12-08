@@ -2,6 +2,7 @@ package org.skyve.sail;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -15,6 +16,7 @@ import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.sail.execution.pf.PrimeFacesAutomationContext;
 import org.skyve.impl.util.XMLMetaData;
 import org.skyve.impl.web.faces.FacesUtil;
+import org.skyve.metadata.MetaDataException;
 import org.skyve.metadata.sail.language.Automation;
 import org.skyve.metadata.sail.language.step.interaction.grids.ListGridNew;
 import org.skyve.metadata.user.User;
@@ -151,5 +153,29 @@ class PrimeFacesListGridContextH2Test extends AbstractH2Test {
 		assertAll(() -> assertEquals(MODULE, opened.getModuleName()),
 					() -> assertEquals("LookupDescription", opened.getDocumentName()),
 					() -> assertEquals(ViewType.edit, opened.getViewType()));
+	}
+
+	/**
+	 * New on an edit view's list grid looks up the list in the step's module, as the step's identifier does: a query of
+	 * another module opens its document, and a step that names no list means the view's document in that module, so it
+	 * fails when that module has no such document.
+	 */
+	@Test
+	void listGridNewOnAnEditViewLooksUpTheListInTheStepsModule() {
+		executor.show(new Page("KitchenSink", "admin.KitchenSink"));
+		ListGridNew unlisted = new ListGridNew();
+		unlisted.setModuleName("admin");
+		MetaDataException e = assertThrows(MetaDataException.class, () -> executor.executeListGridNew(unlisted));
+		executor.show(new Page("KitchenSink", "admin.qContacts"));
+		ListGridNew queried = new ListGridNew();
+		queried.setModuleName("admin");
+		queried.setQueryName("qContacts");
+
+		executor.executeListGridNew(queried);
+
+		PrimeFacesAutomationContext opened = executor.context();
+		assertAll(() -> assertEquals("Document KitchenSink does not exist in module admin", e.getMessage()),
+					() -> assertEquals("admin", opened.getModuleName()),
+					() -> assertEquals("Contact", opened.getDocumentName()));
 	}
 }

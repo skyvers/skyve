@@ -1413,7 +1413,7 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 	public void executeListGridNew(ListGridNew nu) {
 		listGridGesture(nu, null);
 		
-		PushEditContext push = listGridContext(nu.getQueryName(), nu.getDocumentName(), nu.getModelName(), nu);
+		PushEditContext push = listGridContext(nu.getModuleName(), nu.getQueryName(), nu.getDocumentName(), nu.getModelName(), nu);
 		push.setCreateView(nu.getCreateView());
 		push.execute(this);
 	}
@@ -1422,7 +1422,7 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 	public void executeListGridZoom(ListGridZoom zoom) {
 		listGridGesture(zoom, zoom);
 		
-		PushEditContext push = listGridContext(zoom.getQueryName(), zoom.getDocumentName(), zoom.getModelName(), zoom);
+		PushEditContext push = listGridContext(zoom.getModuleName(), zoom.getQueryName(), zoom.getDocumentName(), zoom.getModelName(), zoom);
 		push.execute(this);
 	}
 
@@ -1578,8 +1578,10 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 	/**
 	 * Works out the module and document of the edit view that a list grid's New or zoom opens: the view's own document
 	 * on a list view, else the driving document of the step's query, document or model, or of the view's document
-	 * when the step names none of them.
+	 * when the step names none of them. These are looked up in the step's module, else the view's, as the step's
+	 * identifier is.
 	 *
+	 * @param moduleName	the step's module, or null
 	 * @param queryName	the step's query, or null
 	 * @param documentName	the step's document, or null
 	 * @param modelName	the step's list model, or null
@@ -1592,18 +1594,20 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 		"java:S2637", // the argument comes from metadata lookups that this analysis cannot show are non-null here
 		"java:S3776" // one branch per way of naming the list's document, each a few lines
 	})
-	private PushEditContext listGridContext(String queryName, String documentName, String modelName, Step step) {
+	private PushEditContext listGridContext(String moduleName, String queryName, String documentName, String modelName, Step step) {
 		PushEditContext result = new PushEditContext();
 
 		PrimeFacesAutomationContext context = peek();
+		String viewModuleName = context.getModuleName();
+		String keyModuleName = (moduleName == null) ? viewModuleName : moduleName;
 
 		if (ViewType.list.equals(context.getViewType())) {
-			result.setModuleName(context.getModuleName());
+			result.setModuleName(viewModuleName);
 			result.setDocumentName(context.getDocumentName());
 		} else if ((queryName == null) && (modelName != null)) {
 			// A model of its document (the step's, or else the view's) lists its driving document
 			Customer c = CORE.getUser().getCustomer();
-			Module m = c.getModule(context.getModuleName());
+			Module m = c.getModule(keyModuleName);
 			Document owner = m.getDocument(c, (documentName != null) ? documentName : context.getDocumentName());
 			ListModel<Bean> lm = owner.getListModel(c, modelName, true);
 			// getListModel() throws when the document has no such model
@@ -1632,7 +1636,7 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 			}
 
 			Customer c = CORE.getUser().getCustomer();
-			Module m = c.getModule(context.getModuleName());
+			Module m = c.getModule(keyModuleName);
 			MetaDataQueryDefinition q = m.getMetaDataQuery(key);
 			if (q != null) {
 				result.setModuleName(q.getDocumentModule(c).getName());

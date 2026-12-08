@@ -87,6 +87,14 @@ public class SmartClientSelenide extends Selenide<
 	private String lastProblem;
 
 	/**
+	 * Creates a driver with no browser. It drives no page until {@link #startBrowser(BrowserConfiguration)} starts one;
+	 * {@link #stopBrowser()} quits it.
+	 */
+	public SmartClientSelenide() {
+		// the browser is set when it starts
+	}
+
+	/**
 	 * An element found for a locator, with what SmartClient says about the widget.
 	 *
 	 * @param element	the element
@@ -2149,7 +2157,7 @@ public class SmartClientSelenide extends Selenide<
 	 */
 	@SuppressWarnings("unchecked")
 	public @Nonnull List<String> values(@Nonnull String locator) {
-		require(locator.replaceFirst(GRID_LOCATOR_TAIL, "}")); // wait for the item to exist
+		require(locator.replaceFirst(GRID_LOCATOR_TAIL, "}"));
 		Map<String, Object> result = map(script("return _sail.value(arguments[0])", locator));
 		Object error = result.get("error");
 		if (error != null) {

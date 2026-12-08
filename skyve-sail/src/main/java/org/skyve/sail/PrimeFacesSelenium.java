@@ -25,6 +25,14 @@ public class PrimeFacesSelenium extends CrossBrowserSelenium {
 	private static final String NOT_SUCCESSFUL = "Not successful";
 	/** The application's base URL, with which the browser was started. */
 	private String baseUrl;
+
+	/**
+	 * Creates a driver with no browser. It drives no page until {@link #startBrowser(BrowserConfiguration)} starts one,
+	 * which also sets the base URL that {@link #get(String)} opens pages under; {@link #stopBrowser()} quits it.
+	 */
+	public PrimeFacesSelenium() {
+		// the browser and the base URL are set when it starts
+	}
 	
 	@Override
 	public void startBrowser(@SuppressWarnings("hiding") BrowserConfiguration configuration, @Nonnull SailSettings resolved) {

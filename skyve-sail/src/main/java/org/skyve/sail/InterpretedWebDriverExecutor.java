@@ -769,7 +769,9 @@ public abstract class InterpretedWebDriverExecutor<
 	 * any), the run token, the failure's number, the interaction and the step.
 	 * <p>
 	 * A step that was interrupted (a pause, say) leaves the thread's interrupt flag set, and with it set the driver's
-	 * requests fail at once. The flag is set aside while the files are saved, and set again afterwards.
+	 * requests fail at once. The flag is set aside while the files are saved, and set again afterwards. So a load user
+	 * that {@link SailLoad} stops at its time limit saves these files too, and the time they take counts against the stop
+	 * limit, the timeout ({@value SailSettings#TIMEOUT_SECONDS}).
 	 */
 	private void diagnose() {
 		SailSettings resolved = automationSettings;

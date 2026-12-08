@@ -9,6 +9,8 @@ public interface LookupDescriptionByRowCommand {
 
 	/**
 	 * Returns the zero-based index of the row to pick from the lookup description's drop down list.
+	 *
+	 * @return the row's position in the drop down list, from 0; a row the list does not have fails the step
 	 */
 	int row();
 }

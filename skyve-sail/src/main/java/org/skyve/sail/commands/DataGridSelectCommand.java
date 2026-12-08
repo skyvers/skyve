@@ -9,6 +9,8 @@ public interface DataGridSelectCommand {
 
 	/**
 	 * Returns the zero-based index of the data grid row to select.
+	 *
+	 * @return the row's position in the grid, from 0; a row the grid does not have fails the step
 	 */
 	int row();
 }

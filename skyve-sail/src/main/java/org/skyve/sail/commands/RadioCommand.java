@@ -9,6 +9,8 @@ public interface RadioCommand {
 
 	/**
 	 * Returns the zero-based index of the radio option to select.
+	 *
+	 * @return the option's position in the group, from 0; a position the group does not have fails the step
 	 */
 	int index();
 }
