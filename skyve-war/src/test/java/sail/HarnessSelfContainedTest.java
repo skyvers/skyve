@@ -196,14 +196,15 @@ class HarnessSelfContainedTest {
 	}
 
 	/**
-	 * A folder as a path ({@code a/b}), or as a package ({@code a.b}) of a class: followed by any sub-packages and a class
-	 * name, which starts with a capital. A dotted name that no class follows is not refused, because it can be a setting
-	 * such as {@code sail.load.users}, whose first words are a folder's.
+	 * A folder as a path ({@code a/b}, also as an absolute classpath path {@code /a/b}), or as a package ({@code a.b}) of a
+	 * class: followed by any sub-packages and a class name, which starts with a capital. The same folder deeper in a path
+	 * ({@code x/a/b}, {@code ../a/b}) is not refused. A dotted name that no class follows is not refused either, because it
+	 * can be a setting such as {@code sail.load.users}, whose first words are a folder's.
 	 */
 	private static Pattern folderPattern(String folder) {
 		String path = Pattern.quote(folder);
 		String pkg = Pattern.quote(folder.replace('/', '.'));
-		return Pattern.compile("(?<![\\w./])" + path + "(?![\\w])|(?<![\\w.])" + pkg + "(?:\\.[a-z]\\w*)*\\.(?=[A-Z])");
+		return Pattern.compile("(?<![\\w.])(?<![\\w.]/)" + path + "(?![\\w])|(?<![\\w.])" + pkg + "(?:\\.[a-z]\\w*)*\\.(?=[A-Z])");
 	}
 
 	private static List<Path> files(Path root) throws IOException {

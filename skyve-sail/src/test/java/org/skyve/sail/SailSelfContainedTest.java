@@ -67,11 +67,13 @@ class SailSelfContainedTest {
 	}
 
 	/**
-	 * Returns the pattern of a reference to a top level package or folder: as a folder ({@code name/}), or as a package
-	 * followed by any sub-packages and a class name, which starts with a capital ({@code name.sub.Type}).
+	 * Returns the pattern of a reference to a top level package or folder: as a folder ({@code name/}, also as an
+	 * absolute classpath path {@code /name/}), or as a package followed by any sub-packages and a class name, which
+	 * starts with a capital ({@code name.sub.Type}). A folder of the same name deeper in a path ({@code org/skyve/util/},
+	 * {@code ../util/}) or package ({@code org.skyve.util.Util}) is not a reference.
 	 */
 	private static Pattern reference(String name) {
 		String quoted = Pattern.quote(name);
-		return Pattern.compile("(?<![\\w./])" + quoted + "/|(?<![\\w.])" + quoted + "(?:\\.[a-z]\\w*)*\\.(?=[A-Z])");
+		return Pattern.compile("(?<![\\w.])(?<![\\w.]/)" + quoted + "/|(?<![\\w.])" + quoted + "(?:\\.[a-z]\\w*)*\\.(?=[A-Z])");
 	}
 }
