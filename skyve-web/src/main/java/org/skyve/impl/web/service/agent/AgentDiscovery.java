@@ -1,0 +1,639 @@
+package org.skyve.impl.web.service.agent;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+
+import org.skyve.domain.types.Decimal10;
+import org.skyve.domain.types.Decimal2;
+import org.skyve.domain.types.Decimal5;
+import org.skyve.impl.metadata.customer.CustomerImpl;
+import org.skyve.impl.metadata.model.document.DocumentImpl;
+import org.skyve.impl.metadata.model.document.field.LengthField;
+import org.skyve.impl.metadata.module.menu.AbstractDocumentOrQueryOrModelMenuItem;
+import org.skyve.impl.metadata.module.menu.ListItem;
+import org.skyve.impl.metadata.user.UserImpl;
+import org.skyve.impl.util.UtilImpl;
+import org.skyve.metadata.customer.Customer;
+import org.skyve.metadata.model.Attribute;
+import org.skyve.metadata.model.Attribute.AttributeType;
+import org.skyve.metadata.model.Attribute.Sensitivity;
+import org.skyve.metadata.model.Attribute.UsageType;
+import org.skyve.metadata.model.document.Bizlet.DomainValue;
+import org.skyve.metadata.model.document.Document;
+import org.skyve.metadata.model.document.DomainType;
+import org.skyve.metadata.model.document.Relation;
+import org.skyve.metadata.module.Module;
+import org.skyve.metadata.module.menu.Menu;
+import org.skyve.metadata.module.menu.MenuGroup;
+import org.skyve.metadata.module.menu.MenuItem;
+import org.skyve.metadata.module.query.MetaDataQueryDefinition;
+import org.skyve.metadata.module.query.QueryDefinition;
+import org.skyve.metadata.user.User;
+import org.skyve.metadata.user.UserAccess;
+
+import jakarta.annotation.Nonnull;
+import jakarta.annotation.Nullable;
+
+/**
+ * The discover tools ({@value AgentTools#DESCRIBE_SYSTEM}, {@value AgentTools#DESCRIBE_DOCUMENT} and
+ * {@value AgentTools#SEARCH_METADATA}) and the one rule of what a user can see, which {@link AgentQuery} applies too.
+ *
+ * <p>What the user can see, in any UX/UI (plan decision 60):
+ * <ul>
+ * <li>a module whose menu has an item for the user ({@link User#getAccessibleModuleNames()});</li>
+ * <li>a document of such a module that the user can read and can open or list;</li>
+ * <li>a module query the user can list, over a document the user can read;</li>
+ * <li>a document's default list, which the user can list, over a document the user can read.</li>
+ * </ul>
+ * Anything else answers {@value AgentRefusal#NOT_FOUND}, as something that does not exist does, so that names do not
+ * leak. An attribute that is {@code secret}, or for views only, is never described.
+ *
+ * <p>Threading: thread-confined; an instance serves one call, for the thread's persistence user.
+ */
+final class AgentDiscovery {
+	/** The user the agent acts for. */
+	private final @Nonnull User user;
+	/** The user's customer. */
+	private final @Nonnull Customer customer;
+	/** The names of the modules the user can see. */
+	private final @Nonnull Set<String> moduleNames;
+
+	/**
+	 * Creates the tools for a user.
+	 *
+	 * @param user the user the agent acts for; never {@code null}
+	 */
+	AgentDiscovery(@Nonnull User user) {
+		this.user = user;
+		customer = user.getCustomer();
+		moduleNames = user.getAccessibleModuleNames();
+	}
+
+	/**
+	 * Returns the user's customer.
+	 *
+	 * @return the customer; never {@code null}
+	 */
+	@Nonnull Customer getCustomer() {
+		return customer;
+	}
+
+	/**
+	 * Returns a module the user can see.
+	 *
+	 * @param moduleName the module's name, as the agent gave it; never {@code null}
+	 * @return the module; never {@code null}
+	 * @throws AgentRefusal {@value AgentRefusal#NOT_FOUND} if the user cannot see a module of that name
+	 */
+	@Nonnull Module module(@Nonnull String moduleName) {
+		if (! moduleNames.contains(moduleName)) {
+			throw new AgentRefusal(AgentRefusal.NOT_FOUND, "There is no module " + moduleName);
+		}
+		return customer.getModule(moduleName);
+	}
+
+	/**
+	 * Returns a document of a module, as the module refers to it (its own or another module's).
+	 *
+	 * @param module the module; never {@code null}
+	 * @param documentName the document's name, as the agent gave it; never {@code null}
+	 * @return the document, or {@code null} if the module has no document of that name
+	 */
+	@Nullable Document document(@Nonnull Module module, @Nonnull String documentName) {
+		return module.getDocumentRefs().containsKey(documentName) ? module.getDocument(customer, documentName) : null;
+	}
+
+	/**
+	 * Indicates whether the user can see a document: it is in a module the user can see, the user can read it, and
+	 * the user can open it or list it in some UX/UI.
+	 *
+	 * @param document the document; never {@code null}
+	 * @return {@code true} if the user can see it
+	 */
+	boolean isVisible(@Nonnull Document document) {
+		String moduleName = document.getOwningModuleName();
+		String documentName = document.getName();
+		return moduleNames.contains(moduleName) &&
+				user.canReadDocument(document) &&
+				(user.canAccess(UserAccess.singular(moduleName, documentName)) ||
+					user.canAccess(UserAccess.documentAggregate(moduleName, documentName)));
+	}
+
+	/**
+	 * Indicates whether the user can list a module query: the user can access it as a list in some UX/UI and can
+	 * read the document it is over.
+	 *
+	 * @param moduleName the name of the module the query is in; never {@code null}
+	 * @param query the query; never {@code null}
+	 * @param drivingDocument the document the query is over; never {@code null}
+	 * @return {@code true} if the user can list it
+	 */
+	boolean isVisible(@Nonnull String moduleName, @Nonnull MetaDataQueryDefinition query, @Nonnull Document drivingDocument) {
+		return user.canAccess(UserAccess.queryAggregate(moduleName, query.getName())) && user.canReadDocument(drivingDocument);
+	}
+
+	/**
+	 * Indicates whether the user can list a document's default query from a module: the user can access the document
+	 * as a list in some UX/UI and can read it.
+	 *
+	 * @param moduleName the name of the module the list is in; never {@code null}
+	 * @param document the document; never {@code null}
+	 * @return {@code true} if the user can list it
+	 */
+	boolean isDefaultListVisible(@Nonnull String moduleName, @Nonnull Document document) {
+		return user.canAccess(UserAccess.documentAggregate(moduleName, document.getName())) && user.canReadDocument(document);
+	}
+
+	/**
+	 * Returns the document a query is over.
+	 *
+	 * @param query the query; never {@code null}
+	 * @return the document; never {@code null}
+	 */
+	@Nonnull Document drivingDocument(@Nonnull MetaDataQueryDefinition query) {
+		return query.getDocumentModule(customer).getDocument(customer, query.getDocumentName());
+	}
+
+	/**
+	 * Indicates whether an attribute may be described or sent to an agent: it is not {@code secret}, and it is not
+	 * for views only.
+	 *
+	 * @param attribute the attribute; never {@code null}
+	 * @return {@code true} if it may
+	 */
+	static boolean isDescribed(@Nonnull Attribute attribute) {
+		return (attribute.getSensitivity() != Sensitivity.secret) && (attribute.getUsage() != UsageType.view);
+	}
+
+	/**
+	 * Answers {@value AgentTools#DESCRIBE_SYSTEM}: the modules the user can see, in the customer's order, each with
+	 * the lists its menu offers the user and the documents of its own the user can see.
+	 *
+	 * <p>Complexity: O(m + d) time, where m is the number of menu items and d the number of documents of the modules
+	 * the user can see.
+	 *
+	 * @param arguments the call's arguments, which must be empty; never {@code null}
+	 * @return the result; never {@code null}
+	 * @throws AgentRefusal {@value AgentRefusal#BAD_REQUEST} for any argument
+	 */
+	@Nonnull Map<String, Object> describeSystem(@Nonnull Map<String, Object> arguments) {
+		AgentTools.refuseOtherArguments(arguments);
+		List<Map<String, Object>> modules = new ArrayList<>(moduleNames.size());
+		for (Module module : customer.getModules()) {
+			String moduleName = module.getName();
+			if (moduleNames.contains(moduleName)) {
+				Map<String, Object> entry = new LinkedHashMap<>(8);
+				entry.put(AgentTools.NAME_KEY, moduleName);
+				entry.put(AgentTools.TITLE_KEY, module.getLocalisedTitle());
+				List<Map<String, Object>> lists = new ArrayList<>();
+				Menu menu = ((UserImpl) user).getModuleMenu(moduleName);
+				if (menu != null) {
+					addLists(module, menu, null, lists);
+				}
+				entry.put("lists", lists);
+				List<Map<String, Object>> documents = new ArrayList<>();
+				for (Document document : ownDocuments(module)) {
+					if (isVisible(document)) {
+						documents.add(describe(document));
+					}
+				}
+				entry.put("documents", documents);
+				modules.add(entry);
+			}
+		}
+
+		Map<String, Object> result = new LinkedHashMap<>(8);
+		putIfNotNull(result, "application", UtilImpl.ARCHIVE_NAME);
+		result.put("customer", customer.getName());
+		Map<String, Object> person = new LinkedHashMap<>(4);
+		person.put(AgentTools.NAME_KEY, user.getName());
+		putIfNotNull(person, "contactName", user.getContactName());
+		result.put("user", person);
+		result.put("modules", modules);
+		result.put("instructions", AgentTools.INSTRUCTIONS);
+		return result;
+	}
+
+	/**
+	 * Adds the lists of a menu, and of the groups in it, that the user can see.
+	 *
+	 * @param module the menu's module; never {@code null}
+	 * @param menu the menu or group; never {@code null}
+	 * @param path the titles of the groups the menu is in, joined with {@code " / "}, or {@code null} at the top
+	 * @param lists the lists to add to; never {@code null}
+	 */
+	private void addLists(@Nonnull Module module, @Nonnull Menu menu, @Nullable String path, @Nonnull List<Map<String, Object>> lists) {
+		String moduleName = module.getName();
+		for (MenuItem item : menu.getItems()) {
+			if (item instanceof MenuGroup group) {
+				String title = group.getLocalisedName();
+				addLists(module, group, (path == null) ? title : path + " / " + title, lists);
+			}
+			else if (item instanceof ListItem list) {
+				Map<String, Object> entry = list(module, list);
+				if (entry != null) {
+					entry.put(AgentTools.TITLE_KEY, item.getLocalisedName());
+					entry.put(AgentTools.MODULE_KEY, moduleName);
+					putIfNotNull(entry, "path", path);
+					lists.add(entry);
+				}
+			}
+		}
+	}
+
+	/**
+	 * Describes a menu's list if the user can see it: a module query, or a document's default list; never a model.
+	 *
+	 * @param module the menu's module; never {@code null}
+	 * @param item the list item; never {@code null}
+	 * @return a new entry naming the query or the document, or {@code null} if it is a model or the user cannot see
+	 * 			it
+	 */
+	private @Nullable Map<String, Object> list(@Nonnull Module module, @Nonnull AbstractDocumentOrQueryOrModelMenuItem item) {
+		String moduleName = module.getName();
+		String queryName = item.getQueryName();
+		String documentName = item.getDocumentName();
+		// a model list is not a list the query tool can read
+		boolean model = (item.getModelName() != null);
+		Map<String, Object> result = null;
+		if ((! model) && (queryName != null)) {
+			MetaDataQueryDefinition query = module.getMetaDataQuery(queryName);
+			if ((query != null) && isVisible(moduleName, query, drivingDocument(query))) {
+				result = new LinkedHashMap<>(8);
+				result.put(AgentTools.QUERY_KEY, queryName);
+				result.put(AgentTools.DOCUMENT_KEY, query.getDocumentName());
+			}
+		}
+		else if ((! model) && (documentName != null)) {
+			Document document = document(module, documentName);
+			if ((document != null) && isDefaultListVisible(moduleName, document)) {
+				result = new LinkedHashMap<>(8);
+				result.put(AgentTools.DOCUMENT_KEY, documentName);
+			}
+		}
+		return result;
+	}
+
+	/**
+	 * Returns the documents a module defines (not those it refers to in another module), in name order.
+	 *
+	 * <p>Complexity: O(d log d) time, where d is the number of documents the module refers to.
+	 *
+	 * @param module the module; never {@code null}
+	 * @return a new list; never {@code null}
+	 */
+	private @Nonnull List<Document> ownDocuments(@Nonnull Module module) {
+		String moduleName = module.getName();
+		List<Document> result = new ArrayList<>();
+		for (String documentName : new TreeMap<>(module.getDocumentRefs()).keySet()) {
+			Document document = module.getDocument(customer, documentName);
+			if (moduleName.equals(document.getOwningModuleName())) {
+				result.add(document);
+			}
+		}
+		return result;
+	}
+
+	/**
+	 * Describes a document briefly, as {@value AgentTools#DESCRIBE_SYSTEM} lists it.
+	 *
+	 * @param document the document; never {@code null}
+	 * @return a new entry; never {@code null}
+	 */
+	private static @Nonnull Map<String, Object> describe(@Nonnull Document document) {
+		Map<String, Object> result = new LinkedHashMap<>(8);
+		result.put(AgentTools.MODULE_KEY, document.getOwningModuleName());
+		result.put(AgentTools.NAME_KEY, document.getName());
+		result.put(AgentTools.SINGULAR_ALIAS_KEY, document.getLocalisedSingularAlias());
+		result.put(AgentTools.PLURAL_ALIAS_KEY, document.getLocalisedPluralAlias());
+		putIfNotNull(result, AgentTools.DESCRIPTION_KEY, document.getLocalisedDescription());
+		return result;
+	}
+
+	/**
+	 * Answers {@value AgentTools#DESCRIBE_DOCUMENT}: a document of a module the user can see, its attributes, and the
+	 * lists over it the user can query (its default list and the module queries over it), with their columns.
+	 *
+	 * <p>Complexity: O(a + q) time, where a is the number of the document's attributes and q the number of module
+	 * queries of the customer.
+	 *
+	 * @param arguments {@code module} and {@code document}; never {@code null}
+	 * @return the result; never {@code null}
+	 * @throws AgentRefusal {@value AgentRefusal#NOT_FOUND} if the user cannot see the document (or it does not exist),
+	 * 			{@value AgentRefusal#BAD_REQUEST} for missing or other arguments
+	 */
+	@Nonnull Map<String, Object> describeDocument(@Nonnull Map<String, Object> arguments) {
+		AgentTools.refuseOtherArguments(arguments, AgentTools.MODULE_KEY, AgentTools.DOCUMENT_KEY);
+		String moduleName = AgentTools.requiredString(arguments, AgentTools.MODULE_KEY);
+		String documentName = AgentTools.requiredString(arguments, AgentTools.DOCUMENT_KEY);
+		Module module = module(moduleName);
+		Document document = document(module, documentName);
+		if ((document == null) || (! moduleName.equals(document.getOwningModuleName())) || (! isVisible(document))) {
+			throw new AgentRefusal(AgentRefusal.NOT_FOUND, "There is no document " + documentName + " in module " + moduleName);
+		}
+
+		Map<String, Object> result = new LinkedHashMap<>(16);
+		result.put(AgentTools.MODULE_KEY, moduleName);
+		result.put(AgentTools.DOCUMENT_KEY, documentName);
+		result.put(AgentTools.SINGULAR_ALIAS_KEY, document.getLocalisedSingularAlias());
+		result.put(AgentTools.PLURAL_ALIAS_KEY, document.getLocalisedPluralAlias());
+		putIfNotNull(result, AgentTools.DESCRIPTION_KEY, document.getLocalisedDescription());
+		putIfNotNull(result, "bizKey", document.getBizKeyExpression());
+		List<Map<String, Object>> attributes = new ArrayList<>();
+		for (Attribute attribute : document.getAllAttributes(customer)) {
+			if (isDescribed(attribute)) {
+				attributes.add(describe(module, document, attribute));
+			}
+		}
+		result.put("attributes", attributes);
+		result.put("queries", queries(module, document));
+		return result;
+	}
+
+	/**
+	 * Describes an attribute, as {@value AgentTools#DESCRIBE_DOCUMENT} lists it.
+	 *
+	 * @param module the document's module; never {@code null}
+	 * @param document the document; never {@code null}
+	 * @param attribute the attribute; never {@code null}
+	 * @return a new entry; never {@code null}
+	 */
+	private @Nonnull Map<String, Object> describe(@Nonnull Module module, @Nonnull Document document, @Nonnull Attribute attribute) {
+		AttributeType type = attribute.getAttributeType();
+		Map<String, Object> result = new LinkedHashMap<>(16);
+		result.put(AgentTools.NAME_KEY, attribute.getName());
+		result.put("displayName", attribute.getLocalisedDisplayName());
+		putIfNotNull(result, AgentTools.DESCRIPTION_KEY, attribute.getLocalisedDescription());
+		result.put("type", type.name());
+		result.put(AgentTools.REQUIRED_KEY, Boolean.valueOf(attribute.isRequired()));
+		if (attribute instanceof LengthField field) {
+			result.put("length", Integer.valueOf(field.getLength()));
+		}
+		Integer scale = switch (type) {
+			case decimal2 -> Integer.valueOf(Decimal2.ZERO.scale());
+			case decimal5 -> Integer.valueOf(Decimal5.ZERO.scale());
+			case decimal10 -> Integer.valueOf(Decimal10.ZERO.scale());
+			default -> null;
+		};
+		putIfNotNull(result, "scale", scale);
+		if ((type == AttributeType.enumeration) || (attribute.getDomainType() == DomainType.constant)) {
+			List<DomainValue> domainValues = ((DocumentImpl) document).getDomainValues((CustomerImpl) customer,
+																						DomainType.constant,
+																						attribute,
+																						null,
+																						true);
+			List<Map<String, Object>> values = new ArrayList<>(domainValues.size());
+			for (DomainValue domainValue : domainValues) {
+				Map<String, Object> value = new LinkedHashMap<>(4);
+				value.put("code", domainValue.getCode());
+				value.put(AgentTools.DESCRIPTION_KEY, domainValue.getLocalisedDescription());
+				values.add(value);
+			}
+			result.put(AgentTools.VALUES_KEY, values);
+		}
+		if (attribute instanceof Relation relation) {
+			Document related = module.getDocument(customer, relation.getDocumentName());
+			result.put(AgentTools.DOCUMENT_KEY, related.getName());
+			result.put(AgentTools.MODULE_KEY, related.getOwningModuleName());
+		}
+		return result;
+	}
+
+	/**
+	 * Describes the lists over a document that the user can query: its default list, then the module queries over it
+	 * in module and name order, each with the columns {@link AgentQuery} answers.
+	 *
+	 * @param module the document's module; never {@code null}
+	 * @param document the document; never {@code null}
+	 * @return a new list; never {@code null}
+	 */
+	private @Nonnull List<Map<String, Object>> queries(@Nonnull Module module, @Nonnull Document document) {
+		String moduleName = module.getName();
+		String documentName = document.getName();
+		List<Map<String, Object>> result = new ArrayList<>();
+		if (isDefaultListVisible(moduleName, document)) {
+			MetaDataQueryDefinition query = module.getDocumentDefaultQuery(customer, documentName);
+			Map<String, Object> entry = new LinkedHashMap<>(8);
+			entry.put(AgentTools.MODULE_KEY, moduleName);
+			entry.put(AgentTools.DOCUMENT_KEY, documentName);
+			putIfNotNull(entry, AgentTools.DESCRIPTION_KEY, query.getLocalisedDescription());
+			entry.put(AgentTools.COLUMNS_KEY, AgentQuery.describe(AgentQuery.columns(this, query)));
+			result.add(entry);
+		}
+		for (Module queryModule : customer.getModules()) {
+			String queryModuleName = queryModule.getName();
+			for (MetaDataQueryDefinition query : metaDataQueries(queryModule)) {
+				if (moduleName.equals(query.getDocumentModule(customer).getName()) &&
+						documentName.equals(query.getDocumentName()) &&
+						isVisible(queryModuleName, query, document)) {
+					Map<String, Object> entry = new LinkedHashMap<>(8);
+					entry.put(AgentTools.MODULE_KEY, queryModuleName);
+					entry.put(AgentTools.QUERY_KEY, query.getName());
+					putIfNotNull(entry, AgentTools.DESCRIPTION_KEY, query.getLocalisedDescription());
+					entry.put(AgentTools.COLUMNS_KEY, AgentQuery.describe(AgentQuery.columns(this, query)));
+					result.add(entry);
+				}
+			}
+		}
+		return result;
+	}
+
+	/**
+	 * Returns a module's metadata queries in name order.
+	 *
+	 * @param module the module; never {@code null}
+	 * @return a new list; never {@code null}
+	 */
+	private static @Nonnull List<MetaDataQueryDefinition> metaDataQueries(@Nonnull Module module) {
+		List<MetaDataQueryDefinition> result = new ArrayList<>();
+		for (QueryDefinition query : module.getMetadataQueries()) {
+			if (query instanceof MetaDataQueryDefinition metaDataQuery) {
+				result.add(metaDataQuery);
+			}
+		}
+		result.sort(Comparator.comparing(QueryDefinition::getName));
+		return result;
+	}
+
+	/**
+	 * Answers {@value AgentTools#SEARCH_METADATA}: what the user can see whose names, titles, aliases, display names
+	 * or descriptions contain a text, ignoring case; modules, then documents, then queries, then attributes, each in
+	 * name order, up to a limit.
+	 *
+	 * <p>Complexity: O(m + d + q + a) time, where m, d, q and a are the numbers of modules, documents, module queries
+	 * and attributes of the documents the user can see.
+	 *
+	 * @param arguments {@code text} and an optional {@code limit}; never {@code null}
+	 * @return the result; never {@code null}
+	 * @throws AgentRefusal {@value AgentRefusal#BAD_REQUEST} for a text shorter or longer than allowed, a limit out of
+	 * 			range, or other arguments
+	 */
+	@Nonnull Map<String, Object> searchMetadata(@Nonnull Map<String, Object> arguments) {
+		AgentTools.refuseOtherArguments(arguments, "text", AgentTools.LIMIT_KEY);
+		String text = AgentTools.requiredString(arguments, "text");
+		int length = text.length();
+		if ((length < AgentTools.MIN_SEARCH_TEXT) || (length > AgentTools.MAX_SEARCH_TEXT)) {
+			throw new AgentRefusal(AgentRefusal.BAD_REQUEST,
+									"The text must be from " + AgentTools.MIN_SEARCH_TEXT + " to " + AgentTools.MAX_SEARCH_TEXT + " characters");
+		}
+		int limit = AgentTools.integer(arguments, AgentTools.LIMIT_KEY, AgentTools.DEFAULT_SEARCH_LIMIT, 1, AgentTools.MAX_SEARCH_LIMIT);
+		String lowerText = text.toLowerCase(Locale.ROOT);
+
+		List<Map<String, Object>> modules = new ArrayList<>();
+		List<Map<String, Object>> documents = new ArrayList<>();
+		List<Map<String, Object>> queries = new ArrayList<>();
+		List<Map<String, Object>> attributes = new ArrayList<>();
+		for (Module module : customer.getModules()) {
+			if (moduleNames.contains(module.getName())) {
+				searchModule(lowerText, module, modules, documents, attributes);
+			}
+			searchQueries(lowerText, module, queries);
+		}
+
+		Comparator<Map<String, Object>> byName = Comparator.comparing((Map<String, Object> hit) -> (String) hit.get(AgentTools.NAME_KEY))
+																.thenComparing(hit -> (String) hit.get(AgentTools.MODULE_KEY));
+		List<Map<String, Object>> hits = new ArrayList<>(limit);
+		for (List<Map<String, Object>> kind : List.of(modules, documents, queries, attributes)) {
+			kind.sort(byName);
+			hits.addAll(kind.subList(0, Math.min(kind.size(), limit - hits.size())));
+		}
+		Map<String, Object> result = new LinkedHashMap<>(2);
+		result.put("hits", hits);
+		return result;
+	}
+
+	/**
+	 * Adds a module the user can see, and the documents and attributes of its own the user can see, that match a text.
+	 *
+	 * @param lowerText the text in lower case; never {@code null}
+	 * @param module the module; never {@code null}
+	 * @param modules the module hits to add to; never {@code null}
+	 * @param documents the document hits to add to; never {@code null}
+	 * @param attributes the attribute hits to add to; never {@code null}
+	 */
+	private void searchModule(@Nonnull String lowerText,
+								@Nonnull Module module,
+								@Nonnull List<Map<String, Object>> modules,
+								@Nonnull List<Map<String, Object>> documents,
+								@Nonnull List<Map<String, Object>> attributes) {
+		String moduleName = module.getName();
+		String title = module.getLocalisedTitle();
+		if (matches(lowerText, moduleName, title)) {
+			modules.add(hit(AgentTools.MODULE_KEY, moduleName, null, moduleName, title));
+		}
+		for (Document document : ownDocuments(module)) {
+			if (isVisible(document)) {
+				searchDocument(lowerText, document, documents, attributes);
+			}
+		}
+	}
+
+	/**
+	 * Adds the queries of a module that the user can list and that match a text.
+	 *
+	 * @param lowerText the text in lower case; never {@code null}
+	 * @param module the module; never {@code null}
+	 * @param queries the query hits to add to; never {@code null}
+	 */
+	private void searchQueries(@Nonnull String lowerText, @Nonnull Module module, @Nonnull List<Map<String, Object>> queries) {
+		String moduleName = module.getName();
+		for (MetaDataQueryDefinition query : metaDataQueries(module)) {
+			String queryName = query.getName();
+			String description = query.getLocalisedDescription();
+			if (matches(lowerText, queryName, description)) {
+				Document drivingDocument = drivingDocument(query);
+				if (isVisible(moduleName, query, drivingDocument)) {
+					queries.add(hit(AgentTools.QUERY_KEY, moduleName, drivingDocument.getName(), queryName, description));
+				}
+			}
+		}
+	}
+
+	/**
+	 * Adds a document, and those of its attributes that may be described, that match a text.
+	 *
+	 * @param lowerText the text in lower case; never {@code null}
+	 * @param document the document, which the user can see; never {@code null}
+	 * @param documents the document hits to add to; never {@code null}
+	 * @param attributes the attribute hits to add to; never {@code null}
+	 */
+	private void searchDocument(@Nonnull String lowerText,
+									@Nonnull Document document,
+									@Nonnull List<Map<String, Object>> documents,
+									@Nonnull List<Map<String, Object>> attributes) {
+		String moduleName = document.getOwningModuleName();
+		String documentName = document.getName();
+		String singularAlias = document.getLocalisedSingularAlias();
+		if (matches(lowerText, documentName, singularAlias, document.getLocalisedPluralAlias(), document.getLocalisedDescription())) {
+			documents.add(hit(AgentTools.DOCUMENT_KEY, moduleName, null, documentName, singularAlias));
+		}
+		for (Attribute attribute : document.getAllAttributes(customer)) {
+			if (isDescribed(attribute)) {
+				String attributeName = attribute.getName();
+				String displayName = attribute.getLocalisedDisplayName();
+				if (matches(lowerText, attributeName, displayName, attribute.getLocalisedDescription())) {
+					attributes.add(hit("attribute", moduleName, documentName, attributeName, displayName));
+				}
+			}
+		}
+	}
+
+	/**
+	 * Indicates whether any of some texts contains a text, ignoring case.
+	 *
+	 * @param lowerText the text to find, in lower case; never {@code null}
+	 * @param texts the texts to look in, any of them {@code null}; never {@code null}
+	 * @return {@code true} if one contains it
+	 */
+	private static boolean matches(@Nonnull String lowerText, @Nonnull String... texts) {
+		for (String text : texts) {
+			if ((text != null) && text.toLowerCase(Locale.ROOT).contains(lowerText)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Makes a search hit.
+	 *
+	 * @param kind {@code module}, {@code document}, {@code query} or {@code attribute}; never {@code null}
+	 * @param moduleName the module; never {@code null}
+	 * @param documentName the document of an attribute, or the document a query is over; otherwise {@code null}
+	 * @param name the name; never {@code null}
+	 * @param title the title, or {@code null} for none, which answers the name
+	 * @return a new hit; never {@code null}
+	 */
+	private static @Nonnull Map<String, Object> hit(@Nonnull String kind,
+														@Nonnull String moduleName,
+														@Nullable String documentName,
+														@Nonnull String name,
+														@Nullable String title) {
+		Map<String, Object> result = new LinkedHashMap<>(8);
+		result.put(AgentTools.KIND_KEY, kind);
+		result.put(AgentTools.MODULE_KEY, moduleName);
+		putIfNotNull(result, AgentTools.DOCUMENT_KEY, documentName);
+		result.put(AgentTools.NAME_KEY, name);
+		result.put(AgentTools.TITLE_KEY, (title == null) ? name : title);
+		return result;
+	}
+
+	/**
+	 * Puts a value in a result only if it is not {@code null}, so that an answer leaves out what it does not know.
+	 *
+	 * @param result the result; never {@code null}
+	 * @param key the key; never {@code null}
+	 * @param value the value, or {@code null}
+	 */
+	static void putIfNotNull(@Nonnull Map<String, Object> result, @Nonnull String key, @Nullable Object value) {
+		if (value != null) {
+			result.put(key, value);
+		}
+	}
+}

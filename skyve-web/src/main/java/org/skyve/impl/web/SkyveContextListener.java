@@ -36,6 +36,7 @@ import org.skyve.dialog.Dialogs;
 import org.skyve.domain.number.NumberGenerator;
 import org.skyve.impl.archive.support.ArchiveLuceneIndexerSingleton;
 import org.skyve.impl.content.AbstractContentManager;
+import org.skyve.impl.agent.AgentServiceStaticSingleton;
 import org.skyve.impl.cockpit.CockpitStaticSingleton;
 import org.skyve.impl.cockpit.MessageLimits;
 import org.skyve.impl.dialog.DialogsStaticSingleton;
@@ -63,6 +64,7 @@ import org.skyve.impl.util.UtilImpl.MapType;
 import org.skyve.impl.util.VariableExpander;
 import org.skyve.impl.web.filter.DevLoginFilter;
 import org.skyve.impl.web.filter.ResponseHeaderFilter;
+import org.skyve.impl.web.service.agent.DefaultAgentService;
 import org.skyve.job.JobScheduler;
 import org.skyve.metadata.controller.Customisations;
 import org.skyve.metadata.repository.ProvidedRepository;
@@ -1224,7 +1226,7 @@ public class SkyveContextListener implements ServletContextListener {
 	}
 
 	/**
-	 * Installs the configured or default dialogs, GeoIP and SMS services, and the cockpit service.
+	 * Installs the configured or default dialogs, GeoIP and SMS services, the cockpit service and the agent service.
 	 *
 	 * @param factories	The {@code factories} configuration; never {@code null}.
 	 */
@@ -1263,6 +1265,7 @@ public class SkyveContextListener implements ServletContextListener {
 		}
 
 		CockpitStaticSingleton.setDefault();
+		AgentServiceStaticSingleton.set(new DefaultAgentService());
 	}
 
 	private static void configureBootstrapSettings(@Nonnull Map<String, Object> properties) {

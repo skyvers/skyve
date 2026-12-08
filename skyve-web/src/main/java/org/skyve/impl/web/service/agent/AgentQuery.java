@@ -1,0 +1,619 @@
+package org.skyve.impl.web.service.agent;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.regex.Pattern;
+
+import org.skyve.EXT;
+import org.skyve.domain.Bean;
+import org.skyve.domain.types.DateOnly;
+import org.skyve.domain.types.DateTime;
+import org.skyve.domain.types.Enumeration;
+import org.skyve.domain.types.TimeOnly;
+import org.skyve.domain.types.Timestamp;
+import org.skyve.impl.web.SortParameterImpl;
+import org.skyve.metadata.SortDirection;
+import org.skyve.metadata.customer.Customer;
+import org.skyve.metadata.model.Attribute;
+import org.skyve.metadata.model.Attribute.AttributeType;
+import org.skyve.metadata.model.document.Document;
+import org.skyve.metadata.module.Module;
+import org.skyve.metadata.module.query.MetaDataQueryColumn;
+import org.skyve.metadata.module.query.MetaDataQueryDefinition;
+import org.skyve.metadata.module.query.MetaDataQueryProjectedColumn;
+import org.skyve.metadata.view.model.list.Filter;
+import org.skyve.metadata.view.model.list.ListModel;
+import org.skyve.metadata.view.model.list.Page;
+import org.skyve.util.Binder;
+import org.skyve.util.OWASP;
+import org.skyve.web.SortParameter;
+
+import jakarta.annotation.Nonnull;
+import jakarta.annotation.Nullable;
+
+/**
+ * The {@value AgentTools#QUERY} tool: a page of rows of a list the user can reach, as the user's list would show
+ * them, with the user's document permissions and data scope.
+ *
+ * <p>Stricter than SmartClient's list servlet, which takes a filter on any binding of the document and a sort on any
+ * binding: a filter or a sort here may name only a column of the list that is filterable or sortable (and a filter
+ * not an expression column), so that an agent cannot probe values the list does not show. A column bound to a
+ * {@code secret} attribute, or to an attribute type the agent service cannot convert, is left out of the list
+ * altogether. Aggregate queries and queries whose from or filter clause takes a parameter are refused.
+ *
+ * <p>Threading: thread-confined; an instance serves one call, on the thread's persistence.
+ */
+final class AgentQuery {
+	/** A named parameter in a query's from or filter clause, such as {@code :contactId}. */
+	private static final Pattern PARAMETER = Pattern.compile(":[A-Za-z_]");
+
+	/** What the user can see. */
+	private final @Nonnull AgentDiscovery discovery;
+
+	/**
+	 * A column of a list as an agent sees it.
+	 *
+	 * @param key the binding, or for an expression column the column's name, under which a row holds its value;
+	 * 			never {@code null}
+	 * @param column the column; never {@code null}
+	 * @param title the column's title; never {@code null}
+	 * @param attribute the attribute the column's binding resolves to, or {@code null} for an expression column or an
+	 * 			implicit attribute
+	 * @param sortable whether a sort may name the column
+	 * @param filterable whether a filter may name the column
+	 */
+	record Column(@Nonnull String key,
+					@Nonnull MetaDataQueryProjectedColumn column,
+					@Nonnull String title,
+					@Nullable Attribute attribute,
+					boolean sortable,
+					boolean filterable) {
+		// nothing more
+	}
+
+	/**
+	 * Creates the tool for the user that a discovery serves.
+	 *
+	 * @param discovery what the user can see; never {@code null}
+	 */
+	AgentQuery(@Nonnull AgentDiscovery discovery) {
+		this.discovery = discovery;
+	}
+
+	/**
+	 * Returns the columns of a query that an agent sees: its projected columns, except those bound to a
+	 * {@code secret} attribute or to an attribute whose values {@link AgentValues} cannot convert, in the query's
+	 * order.
+	 *
+	 * <p>Complexity: O(c) time, where c is the number of the query's columns.
+	 *
+	 * @param discovery what the user can see; never {@code null}
+	 * @param query the query; never {@code null}
+	 * @return a new list; never {@code null}
+	 */
+	static @Nonnull List<Column> columns(@Nonnull AgentDiscovery discovery, @Nonnull MetaDataQueryDefinition query) {
+		return columns(discovery.getCustomer(), query, EXT.newListModel(query));
+	}
+
+	/**
+	 * Returns the columns of a list model that an agent sees.
+	 *
+	 * @param customer the user's customer; never {@code null}
+	 * @param query the model's query; never {@code null}
+	 * @param model the model; never {@code null}
+	 * @return a new list; never {@code null}
+	 */
+	private static @Nonnull List<Column> columns(@Nonnull Customer customer,
+													@Nonnull MetaDataQueryDefinition query,
+													@Nonnull ListModel<Bean> model) {
+		Module module = query.getDocumentModule(customer);
+		Document document = module.getDocument(customer, query.getDocumentName());
+		List<MetaDataQueryColumn> queryColumns = model.getColumns();
+		List<Column> result = new ArrayList<>(queryColumns.size());
+		for (MetaDataQueryColumn queryColumn : queryColumns) {
+			if ((queryColumn instanceof MetaDataQueryProjectedColumn column) && column.isProjected()) {
+				Column agentColumn = column(customer, module, document, model, column);
+				if (agentColumn != null) {
+					result.add(agentColumn);
+				}
+			}
+		}
+		return result;
+	}
+
+	/**
+	 * Returns a projected column as an agent sees it, unless it is bound to a {@code secret} or view-only attribute, or
+	 * to an attribute whose values {@link AgentValues} cannot convert.
+	 *
+	 * @param customer the user's customer; never {@code null}
+	 * @param module the module of the column's query; never {@code null}
+	 * @param document the query's driving document; never {@code null}
+	 * @param model the query's list model, which titles its columns; never {@code null}
+	 * @param column the column; never {@code null}
+	 * @return the column, or {@code null} if an agent may not see it
+	 */
+	private static @Nullable Column column(@Nonnull Customer customer,
+											@Nonnull Module module,
+											@Nonnull Document document,
+											@Nonnull ListModel<Bean> model,
+											@Nonnull MetaDataQueryProjectedColumn column) {
+		String binding = column.getBinding();
+		Attribute attribute = (binding == null) ?
+								null :
+								Binder.getMetaDataForBinding(customer, module, document, binding).getAttribute();
+		if ((attribute != null) &&
+				((! AgentDiscovery.isDescribed(attribute)) || (! AgentValues.isSupported(attribute.getAttributeType())))) {
+			return null;
+		}
+		String title = model.determineColumnTitle(column);
+		String key = (binding == null) ?
+						Objects.requireNonNull(column.getName(), "A query column has neither a binding nor a name") :
+						binding;
+		return new Column(key,
+							column,
+							(title == null) ? key : title,
+							attribute,
+							column.isSortable(),
+							column.isFilterable() && (binding != null));
+	}
+
+	/**
+	 * Describes columns as {@value AgentTools#DESCRIBE_DOCUMENT} and {@value AgentTools#QUERY} answer them.
+	 *
+	 * @param columns the columns; never {@code null}
+	 * @return a new list; never {@code null}
+	 */
+	static @Nonnull List<Map<String, Object>> describe(@Nonnull List<Column> columns) {
+		List<Map<String, Object>> result = new ArrayList<>(columns.size());
+		for (Column column : columns) {
+			Map<String, Object> entry = new LinkedHashMap<>(8);
+			entry.put(AgentTools.NAME_KEY, column.key());
+			MetaDataQueryProjectedColumn queryColumn = column.column();
+			AgentDiscovery.putIfNotNull(entry, AgentTools.BINDING_KEY, queryColumn.getBinding());
+			entry.put(AgentTools.TITLE_KEY, column.title());
+			Attribute attribute = column.attribute();
+			if (attribute != null) {
+				entry.put("type", attribute.getAttributeType().name());
+			}
+			entry.put("sortable", Boolean.valueOf(column.sortable()));
+			entry.put("filterable", Boolean.valueOf(column.filterable()));
+			result.add(entry);
+		}
+		return result;
+	}
+
+	/**
+	 * Answers {@value AgentTools#QUERY}.
+	 *
+	 * <p>Side effects: reads through the thread's persistence, which applies the user's data scope; the rows read are
+	 * sanitised in place as SmartClient's list servlet sanitises them, so the caller should roll back.
+	 *
+	 * @param arguments {@code module}, one of {@code query} and {@code document}, and optionally {@code filter},
+	 * 			{@code sort}, {@code start} and {@code limit}; never {@code null}
+	 * @return the result; never {@code null}
+	 * @throws AgentRefusal {@value AgentRefusal#NOT_FOUND} for a list the user cannot reach (or that does not exist),
+	 * 			{@value AgentRefusal#UNSUPPORTED} for an aggregate query or one that takes parameters,
+	 * 			{@value AgentRefusal#BAD_REQUEST} for arguments the tool does not take, and
+	 * 			{@value AgentRefusal#TYPE_MISMATCH} for a filter value of the wrong type
+	 * @throws Exception if the list cannot be read
+	 */
+	@Nonnull Map<String, Object> query(@Nonnull Map<String, Object> arguments) throws Exception {
+		AgentTools.refuseOtherArguments(arguments, AgentTools.MODULE_KEY, AgentTools.QUERY_KEY, AgentTools.DOCUMENT_KEY, AgentTools.FILTER_KEY, AgentTools.SORT_KEY, AgentTools.START_KEY, AgentTools.LIMIT_KEY);
+		String moduleName = AgentTools.requiredString(arguments, AgentTools.MODULE_KEY);
+		String queryName = AgentTools.optionalString(arguments, AgentTools.QUERY_KEY);
+		String documentName = AgentTools.optionalString(arguments, AgentTools.DOCUMENT_KEY);
+		if ((queryName == null) == (documentName == null)) {
+			throw new AgentRefusal(AgentRefusal.BAD_REQUEST, "Give one of query and document");
+		}
+		int start = AgentTools.integer(arguments, AgentTools.START_KEY, 0, 0, Integer.MAX_VALUE);
+		int limit = AgentTools.integer(arguments, AgentTools.LIMIT_KEY, AgentTools.DEFAULT_QUERY_LIMIT, 1, AgentTools.MAX_QUERY_LIMIT);
+
+		MetaDataQueryDefinition query = query(moduleName, queryName, documentName);
+		if (query.isAggregate()) {
+			throw new AgentRefusal(AgentRefusal.UNSUPPORTED, "An aggregate list cannot be queried");
+		}
+		if (hasParameter(query.getFromClause()) || hasParameter(query.getFilterClause())) {
+			throw new AgentRefusal(AgentRefusal.UNSUPPORTED, "A list that takes parameters cannot be queried");
+		}
+
+		Customer customer = discovery.getCustomer();
+		ListModel<Bean> model = EXT.newListModel(query);
+		List<Column> columns = columns(customer, query, model);
+		addFilter(model, columns, arguments.get(AgentTools.FILTER_KEY));
+		model.setSortParameters(sorts(columns, arguments.get(AgentTools.SORT_KEY)));
+		model.setStartRow(start);
+		model.setEndRow((int) Math.min((long) start + limit, Integer.MAX_VALUE));
+		Page page = model.fetch();
+		List<Bean> beans = Objects.requireNonNull(page.getRows(), "A list model fetched a page with no rows list");
+		// as SmartClient's list servlet does, with no HTML escaping: the agent reads JSON
+		OWASP.sanitiseAndEscapeListModelRows(beans, model.getColumns(), false);
+
+		List<Map<String, Object>> rows = new ArrayList<>(beans.size());
+		for (Bean bean : beans) {
+			rows.add(row(bean, columns));
+		}
+		long totalRows = page.getTotalRows();
+		Map<String, Object> result = new LinkedHashMap<>(16);
+		result.put(AgentTools.MODULE_KEY, moduleName);
+		AgentDiscovery.putIfNotNull(result, AgentTools.QUERY_KEY, queryName);
+		result.put(AgentTools.DOCUMENT_KEY, query.getDocumentName());
+		result.put(AgentTools.COLUMNS_KEY, describe(columns));
+		result.put(AgentTools.ROWS_KEY, rows);
+		result.put(AgentTools.START_KEY, Integer.valueOf(start));
+		result.put(AgentTools.LIMIT_KEY, Integer.valueOf(limit));
+		result.put("totalRows", Long.valueOf(totalRows));
+		result.put("more", Boolean.valueOf(start + (long) rows.size() < totalRows));
+		return result;
+	}
+
+	/**
+	 * Returns the list a call names, if the user can reach it.
+	 *
+	 * @param moduleName the module; never {@code null}
+	 * @param queryName the module query, or {@code null} for a document's default list
+	 * @param documentName the document whose default list it is, or {@code null} for a module query
+	 * @return the query; never {@code null}
+	 * @throws AgentRefusal {@value AgentRefusal#NOT_FOUND} if the user cannot reach it, or it does not exist
+	 */
+	private @Nonnull MetaDataQueryDefinition query(@Nonnull String moduleName,
+													@Nullable String queryName,
+													@Nullable String documentName) {
+		Customer customer = discovery.getCustomer();
+		Module module = null;
+		for (Module candidate : customer.getModules()) {
+			if (candidate.getName().equals(moduleName)) {
+				module = candidate;
+			}
+		}
+		if (queryName != null) {
+			MetaDataQueryDefinition query = (module == null) ? null : module.getMetaDataQuery(queryName);
+			if ((query == null) || (! discovery.isVisible(moduleName, query, discovery.drivingDocument(query)))) {
+				throw new AgentRefusal(AgentRefusal.NOT_FOUND, "There is no query " + queryName + " in module " + moduleName);
+			}
+			return query;
+		}
+		String name = (documentName == null) ? "" : documentName;
+		Document document = (module == null) ? null : discovery.document(module, name);
+		if ((module == null) || (document == null) || (! discovery.isDefaultListVisible(moduleName, document))) {
+			throw new AgentRefusal(AgentRefusal.NOT_FOUND, "There is no document " + name + " in module " + moduleName);
+		}
+		return module.getDocumentDefaultQuery(customer, name);
+	}
+
+	/**
+	 * Indicates whether a from or filter clause takes a named parameter.
+	 *
+	 * @param clause the clause, or {@code null}
+	 * @return {@code true} if it names a parameter
+	 */
+	private static boolean hasParameter(@Nullable String clause) {
+		return (clause != null) && PARAMETER.matcher(clause).find();
+	}
+
+	/**
+	 * Adds a call's filter terms to a list's filter, all of which must match.
+	 *
+	 * @param model the list; never {@code null}
+	 * @param columns the list's columns as the agent sees them; never {@code null}
+	 * @param filter the {@code filter} argument: a JSON array of terms, or {@code null} for none
+	 * @throws AgentRefusal {@value AgentRefusal#BAD_REQUEST} for a term that is malformed or does not name a
+	 * 			filterable column, or an operator the column's type does not take; {@value AgentRefusal#TYPE_MISMATCH}
+	 * 			for a value of the wrong type
+	 */
+	private static void addFilter(@Nonnull ListModel<Bean> model, @Nonnull List<Column> columns, @Nullable Object filter) {
+		if (filter == null) {
+			return;
+		}
+		if (! (filter instanceof List<?> terms)) {
+			throw new AgentRefusal(AgentRefusal.BAD_REQUEST, "The argument filter must be an array");
+		}
+		if (terms.isEmpty()) {
+			return;
+		}
+		Filter modelFilter = Objects.requireNonNull(model.getFilter(), "A list model has no filter");
+		for (Object term : terms) {
+			Map<String, Object> map = term(term, AgentTools.FILTER_KEY);
+			AgentTools.refuseOtherArguments(map, AgentTools.BINDING_KEY, "op", "value");
+			String binding = AgentTools.requiredString(map, AgentTools.BINDING_KEY);
+			String op = AgentTools.requiredString(map, "op");
+			Column column = column(columns, binding, true);
+			addTerm(modelFilter, column, binding, op, map.get("value"));
+		}
+	}
+
+	/**
+	 * Adds one filter term.
+	 *
+	 * @param filter the list's filter; never {@code null}
+	 * @param column the filterable column the term names; never {@code null}
+	 * @param binding the column's binding; never {@code null}
+	 * @param op the operator, one of {@link AgentTools#FILTER_OPERATORS}; never {@code null}
+	 * @param json the term's value, as the agent sent it, or {@code null}
+	 */
+	private static void addTerm(@Nonnull Filter filter,
+									@Nonnull Column column,
+									@Nonnull String binding,
+									@Nonnull String op,
+									@Nullable Object json) {
+		if (! AgentTools.FILTER_OPERATORS.contains(op)) {
+			throw new AgentRefusal(AgentRefusal.BAD_REQUEST, "There is no filter operator " + op);
+		}
+		Attribute attribute = column.attribute();
+		AttributeType type = (attribute == null) ? AttributeType.text : attribute.getAttributeType();
+		// a condition on an association compares the related record's bizId, which is on the row
+		String filterBinding = (type == AttributeType.association) ? binding + '.' + Bean.DOCUMENT_ID : binding;
+		switch (op) {
+			case "null", "notNull" -> addNull(filter, filterBinding, op, json);
+			case "in" -> filter.addIn(filterBinding, values(attribute, binding, json));
+			case "equals" -> ListModel.addEquals(filter, filterBinding, value(attribute, binding, json));
+			case "notEquals" -> ListModel.addNotEquals(filter, filterBinding, value(attribute, binding, json));
+			case "contains", "startsWith", "endsWith" -> addText(filter, filterBinding, op, type, value(attribute, binding, json));
+			default -> addRange(filter, filterBinding, op, type, value(attribute, binding, json));
+		}
+	}
+
+	/**
+	 * Adds a {@code null} or {@code notNull} condition, which takes no value.
+	 *
+	 * @param filter the list's filter; never {@code null}
+	 * @param binding the binding to filter on; never {@code null}
+	 * @param op {@code null} or {@code notNull}; never {@code null}
+	 * @param json the term's value, which must be {@code null}
+	 * @throws AgentRefusal {@value AgentRefusal#BAD_REQUEST} for a value
+	 */
+	private static void addNull(@Nonnull Filter filter, @Nonnull String binding, @Nonnull String op, @Nullable Object json) {
+		if (json != null) {
+			throw new AgentRefusal(AgentRefusal.BAD_REQUEST, "The operator " + op + " takes no value");
+		}
+		if ("null".equals(op)) {
+			filter.addNull(binding);
+		}
+		else {
+			filter.addNotNull(binding);
+		}
+	}
+
+	/**
+	 * Decodes the values of an {@code in} condition: a JSON array of 1 to {@value AgentTools#MAX_IN_VALUES} values.
+	 *
+	 * @param attribute the column's attribute, or {@code null} for an implicit attribute, which holds text
+	 * @param binding the column's binding, for a refusal's message; never {@code null}
+	 * @param json the term's value, as the agent sent it, or {@code null}
+	 * @return the decoded values; never {@code null}
+	 * @throws AgentRefusal {@value AgentRefusal#BAD_REQUEST} if it is not such an array,
+	 * 			{@value AgentRefusal#TYPE_MISMATCH} for a value of the wrong type
+	 */
+	private static @Nonnull Object[] values(@Nullable Attribute attribute, @Nonnull String binding, @Nullable Object json) {
+		if (! ((json instanceof List<?> list) && (! list.isEmpty()) && (list.size() <= AgentTools.MAX_IN_VALUES))) {
+			throw new AgentRefusal(AgentRefusal.BAD_REQUEST, "The operator in takes an array of 1 to " + AgentTools.MAX_IN_VALUES + " values");
+		}
+		Object[] result = new Object[list.size()];
+		for (int i = 0; i < result.length; i++) {
+			result[i] = value(attribute, binding, list.get(i));
+		}
+		return result;
+	}
+
+	/**
+	 * Adds a text condition, for a column of a text type.
+	 *
+	 * @param filter the list's filter; never {@code null}
+	 * @param binding the binding to filter on; never {@code null}
+	 * @param op {@code contains}, {@code startsWith} or {@code endsWith}; never {@code null}
+	 * @param type the column's attribute type; never {@code null}
+	 * @param value the decoded value; never {@code null}
+	 */
+	private static void addText(@Nonnull Filter filter,
+									@Nonnull String binding,
+									@Nonnull String op,
+									@Nonnull AttributeType type,
+									@Nonnull Object value) {
+		if (! (isText(type) && (value instanceof String text))) {
+			throw new AgentRefusal(AgentRefusal.BAD_REQUEST, "The operator " + op + " is only for text");
+		}
+		switch (op) {
+			case "contains" -> filter.addContains(binding, text);
+			case "startsWith" -> filter.addStartsWith(binding, text);
+			default -> filter.addEndsWith(binding, text);
+		}
+	}
+
+	/**
+	 * Adds a range condition, for a column of a text, number, date or time type.
+	 *
+	 * @param filter the list's filter; never {@code null}
+	 * @param binding the binding to filter on; never {@code null}
+	 * @param op {@code greaterThan}, {@code greaterThanOrEqualTo}, {@code lessThan} or {@code lessThanOrEqualTo};
+	 * 			never {@code null}
+	 * @param type the column's attribute type; never {@code null}
+	 * @param value the decoded value; never {@code null}
+	 */
+	private static void addRange(@Nonnull Filter filter,
+									@Nonnull String binding,
+									@Nonnull String op,
+									@Nonnull AttributeType type,
+									@Nonnull Object value) {
+		if ((type == AttributeType.bool) || (type == AttributeType.enumeration) || (type == AttributeType.association)) {
+			throw new AgentRefusal(AgentRefusal.BAD_REQUEST, "The operator " + op + " is not for a " + type);
+		}
+		switch (op) {
+			case "greaterThan" -> ListModel.addGreaterThan(filter, binding, value);
+			case "greaterThanOrEqualTo" -> ListModel.addGreaterThanOrEqualTo(filter, binding, value);
+			case "lessThan" -> ListModel.addLessThan(filter, binding, value);
+			default -> ListModel.addLessThanOrEqualTo(filter, binding, value);
+		}
+	}
+
+	/**
+	 * Indicates whether an attribute type holds text that a text condition can search.
+	 *
+	 * @param type the type; never {@code null}
+	 * @return {@code true} for text, memo, markup, colour and id
+	 */
+	private static boolean isText(@Nonnull AttributeType type) {
+		return switch (type) {
+			case text, memo, markup, colour, id -> true;
+			default -> false;
+		};
+	}
+
+	/**
+	 * Decodes a filter value, which must not be {@code null}.
+	 *
+	 * @param attribute the column's attribute, or {@code null} for an implicit attribute, which holds text
+	 * @param binding the column's binding, for a refusal's message; never {@code null}
+	 * @param json the value as the agent sent it, or {@code null}
+	 * @return the decoded value; never {@code null}
+	 * @throws AgentRefusal {@value AgentRefusal#BAD_REQUEST} for no value, {@value AgentRefusal#TYPE_MISMATCH} for a
+	 * 			value of the wrong type
+	 */
+	private static @Nonnull Object value(@Nullable Attribute attribute, @Nonnull String binding, @Nullable Object json) {
+		if (json == null) {
+			throw new AgentRefusal(AgentRefusal.BAD_REQUEST, "A filter on " + binding + " needs a value; use the null operator for none");
+		}
+		if (attribute == null) {
+			if (json instanceof String text) {
+				return text;
+			}
+			throw new AgentRefusal(AgentRefusal.TYPE_MISMATCH, binding + " is text and cannot take " + json);
+		}
+		// a value that is not null decodes to a value or is refused
+		return Objects.requireNonNull(AgentValues.decode(attribute, binding, json));
+	}
+
+	/**
+	 * Returns the sort a call asks for.
+	 *
+	 * @param columns the list's columns as the agent sees them; never {@code null}
+	 * @param sort the {@code sort} argument: a JSON array of terms, or {@code null} for the list's own order
+	 * @return the sort parameters, or {@code null} for none
+	 * @throws AgentRefusal {@value AgentRefusal#BAD_REQUEST} for a term that is malformed or does not name a sortable
+	 * 			column
+	 */
+	private static @Nullable SortParameter[] sorts(@Nonnull List<Column> columns, @Nullable Object sort) {
+		if (sort == null) {
+			return null;
+		}
+		if (! (sort instanceof List<?> terms)) {
+			throw new AgentRefusal(AgentRefusal.BAD_REQUEST, "The argument sort must be an array");
+		}
+		if (terms.isEmpty()) {
+			return null;
+		}
+		SortParameter[] result = new SortParameter[terms.size()];
+		for (int i = 0; i < result.length; i++) {
+			Map<String, Object> map = term(terms.get(i), AgentTools.SORT_KEY);
+			AgentTools.refuseOtherArguments(map, AgentTools.BINDING_KEY, "direction");
+			String binding = AgentTools.requiredString(map, AgentTools.BINDING_KEY);
+			String direction = AgentTools.optionalString(map, "direction");
+			Column column = column(columns, binding, false);
+			SortParameter parameter = new SortParameterImpl();
+			parameter.setBy(column.key());
+			if ((direction == null) || "ascending".equals(direction)) {
+				parameter.setDirection(SortDirection.ascending);
+			}
+			else if ("descending".equals(direction)) {
+				parameter.setDirection(SortDirection.descending);
+			}
+			else {
+				throw new AgentRefusal(AgentRefusal.BAD_REQUEST, "A sort direction is ascending or descending");
+			}
+			result[i] = parameter;
+		}
+		return result;
+	}
+
+	/**
+	 * Reads one filter or sort term.
+	 *
+	 * @param term the term as the agent sent it, or {@code null}
+	 * @param argument {@code filter} or {@code sort}, for a refusal's message; never {@code null}
+	 * @return the term; never {@code null}
+	 * @throws AgentRefusal {@value AgentRefusal#BAD_REQUEST} if the term is not a JSON object
+	 */
+	@SuppressWarnings("unchecked") // JSON objects are read as maps of strings
+	private static @Nonnull Map<String, Object> term(@Nullable Object term, @Nonnull String argument) {
+		if (term instanceof Map<?, ?> map) {
+			return (Map<String, Object>) map;
+		}
+		throw new AgentRefusal(AgentRefusal.BAD_REQUEST, "Each " + argument + " term must be an object");
+	}
+
+	/**
+	 * Returns the column a filter or sort term names, if it may.
+	 *
+	 * @param columns the list's columns as the agent sees them; never {@code null}
+	 * @param binding the term's binding; never {@code null}
+	 * @param filtering {@code true} for a filter, which needs a filterable column; {@code false} for a sort, which
+	 * 			needs a sortable one
+	 * @return the column; never {@code null}
+	 * @throws AgentRefusal {@value AgentRefusal#BAD_REQUEST} if no such column of the list may be filtered or sorted
+	 */
+	private static @Nonnull Column column(@Nonnull List<Column> columns, @Nonnull String binding, boolean filtering) {
+		for (Column column : columns) {
+			if (column.key().equals(binding) && (filtering ? column.filterable() : column.sortable())) {
+				return column;
+			}
+		}
+		throw new AgentRefusal(AgentRefusal.BAD_REQUEST,
+								binding + " is not a " + (filtering ? "filterable" : "sortable") + " column of this list");
+	}
+
+	/**
+	 * Answers one row: its bizId, bizKey and each column's value, typed.
+	 *
+	 * @param bean the row; never {@code null}
+	 * @param columns the list's columns as the agent sees them; never {@code null}
+	 * @return a new row; never {@code null}
+	 */
+	private static @Nonnull Map<String, Object> row(@Nonnull Bean bean, @Nonnull List<Column> columns) {
+		Map<String, Object> values = new LinkedHashMap<>(columns.size() * 4 / 3 + 1);
+		for (Column column : columns) {
+			String key = column.key();
+			Object value = Binder.get(bean, key);
+			Attribute attribute = column.attribute();
+			values.put(key, (attribute == null) ? untyped(value) : AgentValues.encode(attribute.getAttributeType(), value));
+		}
+		Map<String, Object> result = new LinkedHashMap<>(4);
+		result.put(Bean.DOCUMENT_ID, bean.getBizId());
+		AgentDiscovery.putIfNotNull(result, Bean.BIZ_KEY, Binder.get(bean, Bean.BIZ_KEY));
+		result.put(AgentTools.VALUES_KEY, values);
+		return result;
+	}
+
+	/**
+	 * Converts the value of a column with no attribute (an expression, or an implicit attribute) by its Java type, as
+	 * {@link AgentValues} would for an attribute of that type; a value of any other type (such as a JDBC date an
+	 * expression computes) is its {@code toString()}.
+	 *
+	 * @param value the value, or {@code null}
+	 * @return the JSON value: a {@link String}, {@link Number} or {@link Boolean}, or {@code null}
+	 */
+	private static @Nullable Object untyped(@Nullable Object value) {
+		if ((value == null) || (value instanceof String) || (value instanceof Number) || (value instanceof Boolean)) {
+			return value;
+		}
+		if (value instanceof DateOnly date) {
+			return AgentValues.encode(AttributeType.date, date);
+		}
+		if (value instanceof DateTime dateTime) {
+			return AgentValues.encode(AttributeType.dateTime, dateTime);
+		}
+		if (value instanceof Timestamp timestamp) {
+			return AgentValues.encode(AttributeType.timestamp, timestamp);
+		}
+		if (value instanceof TimeOnly time) {
+			return AgentValues.encode(AttributeType.time, time);
+		}
+		if (value instanceof Enumeration enumeration) {
+			return enumeration.toCode();
+		}
+		if (value instanceof Bean bean) {
+			return bean.getBizId();
+		}
+		return value.toString();
+	}
+}
