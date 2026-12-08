@@ -21,6 +21,8 @@ public enum AdminRole implements ModuleRole {
 	CONTACT_MANAGER("ContactManager"),
 	/** The "ContactViewer" role. */
 	CONTACT_VIEWER("ContactViewer"),
+	/** The "ConversationEngine" role. */
+	CONVERSATION_ENGINE("ConversationEngine"),
 	/** The "DevOps" role. */
 	DEV_OPS("DevOps"),
 	/** The "JobMaintainer" role. */

@@ -1171,6 +1171,78 @@ class SkyveContextListenerTest {
 
 	@Test
 	@SuppressWarnings("static-method")
+	void testPopulateUtilImplReadsConversationEngine() throws Exception {
+		assertTrue(populateConversationEngine("\"conversation\":{\"engine\":true}", false, false));
+	}
+
+	/**
+	 * The engine can be switched on in production too, where it is only warned about.
+	 */
+	@Test
+	@SuppressWarnings("static-method")
+	void testPopulateUtilImplReadsConversationEngineInProduction() throws Exception {
+		String originalEnvironment = UtilImpl.ENVIRONMENT_IDENTIFIER;
+		try {
+			assertTrue(populateConversationEngine("\"conversation\":{\"engine\":true}", false, true));
+		}
+		finally {
+			UtilImpl.ENVIRONMENT_IDENTIFIER = originalEnvironment;
+		}
+	}
+
+	/**
+	 * The engine is off unless the configuration turns it on: an absent conversation section or setting means false.
+	 */
+	@Test
+	@SuppressWarnings("static-method")
+	void testPopulateUtilImplConversationEngineDefaultsToFalse() throws Exception {
+		assertFalse(populateConversationEngine("\"conversation\":{}", true, false));
+		assertFalse(populateConversationEngine("\"conversation\":{\"engine\":false}", true, false));
+		assertFalse(populateConversationEngine(null, true, false));
+	}
+
+	/**
+	 * Populates UtilImpl from a configuration with the extra stanza, or none, and returns
+	 * {@link UtilImpl#CONVERSATION_ENGINE}. The setting starts as {@code initial}, the opposite of what is expected, so
+	 * that the result proves it was read.
+	 *
+	 * @param production whether to configure no environment identifier, which is production
+	 */
+	private static boolean populateConversationEngine(String extraStanza, boolean initial, boolean production) throws Exception {
+		boolean originalEngine = UtilImpl.CONVERSATION_ENGINE;
+		String savedPropertiesFilePath = System.getProperty("PROPERTIES_FILE_PATH");
+		Class<? extends AbstractPersistence> originalPersistenceImplementation = AbstractPersistence.IMPLEMENTATION_CLASS;
+		Class<? extends DynamicPersistence> originalDynamicPersistenceImplementation = AbstractPersistence.DYNAMIC_IMPLEMENTATION_CLASS;
+		Path tempDir = Files.createTempDirectory("skyve-context-listener-conversation");
+		try {
+			UtilImpl.CONVERSATION_ENGINE = initial;
+			Path configFile = (extraStanza == null) ? writeConfiguration(tempDir, false) : writeConfigurationWithExtra(tempDir, extraStanza);
+			if (production) {
+				String json = Files.readString(configFile);
+				Files.writeString(configFile, json.replace("\"identifier\":\"test\"", "\"identifier\":null"));
+			}
+			System.setProperty("PROPERTIES_FILE_PATH", configFile.toString());
+			ProvidedRepository originalRepository = ProvidedRepositoryFactory.get();
+			ProvidedRepositoryFactory.set(mock(ProvidedRepository.class));
+			try {
+				invokePopulateUtilImpl(configFile, tempDir);
+			}
+			finally {
+				ProvidedRepositoryFactory.set(originalRepository);
+			}
+			return UtilImpl.CONVERSATION_ENGINE;
+		}
+		finally {
+			restoreProperty("PROPERTIES_FILE_PATH", savedPropertiesFilePath);
+			AbstractPersistence.IMPLEMENTATION_CLASS = originalPersistenceImplementation;
+			AbstractPersistence.DYNAMIC_IMPLEMENTATION_CLASS = originalDynamicPersistenceImplementation;
+			UtilImpl.CONVERSATION_ENGINE = originalEngine;
+			deleteTree(tempDir);
+		}
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
 	void testPopulateUtilImplReadsBootstrapStanza() throws Exception {
 		String originalBootstrapCustomer = UtilImpl.BOOTSTRAP_CUSTOMER;
 		String originalUser = UtilImpl.BOOTSTRAP_USER;

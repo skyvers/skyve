@@ -502,6 +502,12 @@
 		// The most steps one recording keeps: the recorder then asks the user to stop and download it.
 		"maximumSteps": 5000
 	},
+	// Conversation engine settings
+	"conversation": {
+		// Allow users with the admin.ConversationEngine role to drive views without a browser, through the /conversation endpoint.
+		// They can do only what their own roles let them do in the views: Skyve logs a warning when this is on in production (identifier null).
+		"engine": false
+	},
 	// bootstrap user settings - creates a user with all customer roles assigned, if the user does not already exist
 	// NOTE: the user will NOT be created for production environments (where the environment identifier above is null)
 	"bootstrap": {

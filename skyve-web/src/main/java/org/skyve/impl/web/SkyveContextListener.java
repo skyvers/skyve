@@ -129,6 +129,7 @@ public class SkyveContextListener implements ServletContextListener {
 	private static final String ENVIRONMENT_KEY = "environment";
 	private static final String HEALTH_KEY = "health";
 	private static final String SAIL_KEY = "sail";
+	private static final String CONVERSATION_KEY = "conversation";
 	private static final String BOOTSTRAP_KEY = "bootstrap";
 	private static final String API_KEY = "api";
 	private static final String DOES_NOT_EXIST = " does not exist.";
@@ -274,6 +275,7 @@ public class SkyveContextListener implements ServletContextListener {
 		configureEnvironmentSettings(properties);
 		configureHealthSettings(properties);
 		configureSailSettings(properties);
+		configureConversationSettings(properties);
 		configureApiSettings(properties);
 		configureBootstrapSettings(properties);
 		configurePrimeFlex(ctx);
@@ -950,6 +952,28 @@ public class SkyveContextListener implements ServletContextListener {
 		if (UtilImpl.SAIL_RECORDING && (UtilImpl.ENVIRONMENT_IDENTIFIER == null)) {
 			LOGGER.warn(WARNING_BANNER);
 			LOGGER.warn("SAIL recording (sail.recording) is enabled in production - users with the admin.SAILRecorder role can record what they see and type");
+			LOGGER.warn(WARNING_BANNER);
+		}
+	}
+
+	/**
+	 * Reads the optional {@code conversation} section: {@code conversation.engine} allows users with the
+	 * {@code admin.ConversationEngine} role to drive conversations without a browser, through the views they would be
+	 * shown. It defaults to {@code false}, when the endpoint refuses every request. It is allowed in production (a null
+	 * {@code environment.identifier}), with a warning, because it lets a program do what such a user can do in the views.
+	 *
+	 * <p>Side effects: sets {@link UtilImpl#CONVERSATION_ENGINE}; logs a warning when it is on in production.
+	 * Must run after the environment settings are read.
+	 *
+	 * @param properties	the configuration
+	 */
+	private static void configureConversationSettings(@Nonnull Map<String, Object> properties) {
+		Map<String, Object> conversation = getOptionalObject(CONVERSATION_KEY, properties);
+		Boolean engine = (conversation == null) ? null : (Boolean) getOptional("engine", conversation);
+		UtilImpl.CONVERSATION_ENGINE = Boolean.TRUE.equals(engine);
+		if (UtilImpl.CONVERSATION_ENGINE && (UtilImpl.ENVIRONMENT_IDENTIFIER == null)) {
+			LOGGER.warn(WARNING_BANNER);
+			LOGGER.warn("The conversation engine (conversation.engine) is enabled in production - users with the admin.ConversationEngine role can drive views without a browser");
 			LOGGER.warn(WARNING_BANNER);
 		}
 	}
