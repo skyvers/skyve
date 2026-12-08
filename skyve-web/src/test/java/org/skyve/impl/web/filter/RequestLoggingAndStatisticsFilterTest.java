@@ -2,9 +2,11 @@ package org.skyve.impl.web.filter;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -14,10 +16,13 @@ import static org.mockito.Mockito.when;
 
 import java.io.File;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.io.TempDir;
 import org.skyve.cache.ConversationCacheConfig;
 import org.skyve.cache.GeoIPCacheConfig;
@@ -26,6 +31,7 @@ import org.skyve.impl.cache.DefaultCaching;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.impl.web.WebContainer;
 import org.skyve.impl.web.service.agent.mcp.McpServlet;
+import org.skyve.util.logging.Category;
 
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.FilterConfig;
@@ -90,25 +96,8 @@ class RequestLoggingAndStatisticsFilterTest {
 	}
 
 	@Test
-	void doFilterLogsTraceRequestDetailsWithoutChangingRequestFlow(@TempDir Path cacheDirectory) throws Exception {
-		boolean originalHttpTrace = UtilImpl.HTTP_TRACE;
-		boolean originalCommandTrace = UtilImpl.COMMAND_TRACE;
-		boolean originalForceNonPersistentCaching = UtilImpl.FORCE_NON_PERSISTENT_CACHING;
-		String originalCacheDirectory = UtilImpl.CACHE_DIRECTORY;
-		ConversationCacheConfig originalConversationCache = UtilImpl.CONVERSATION_CACHE;
-		GeoIPCacheConfig originalGeoIpCache = UtilImpl.GEO_IP_CACHE;
-		SessionCacheConfig originalSessionCache = UtilImpl.SESSION_CACHE;
-		try {
-			UtilImpl.HTTP_TRACE = true;
-			UtilImpl.COMMAND_TRACE = true;
-			UtilImpl.FORCE_NON_PERSISTENT_CACHING = true;
-			UtilImpl.CACHE_DIRECTORY = cacheDirectory.toString() + File.separator;
-			UtilImpl.CONVERSATION_CACHE = new ConversationCacheConfig(10, 1);
-			UtilImpl.GEO_IP_CACHE = new GeoIPCacheConfig(10, 1);
-			UtilImpl.SESSION_CACHE = new SessionCacheConfig(10, 1);
-			DefaultCaching.get().shutdown();
-			DefaultCaching.get().startup();
-
+	void doFilterLogsTraceRequestDetailsWithoutChangingRequestFlow(@TempDir Path cacheDirectory) throws Throwable {
+		withHttpTrace(cacheDirectory, () -> {
 			RequestLoggingAndStatisticsFilter filter = new RequestLoggingAndStatisticsFilter();
 			HttpServletRequest request = mock(HttpServletRequest.class);
 			HttpServletResponse response = mock(HttpServletResponse.class);
@@ -149,6 +138,66 @@ class RequestLoggingAndStatisticsFilterTest {
 
 			verify(chain).doFilter(request, response);
 			assertNull(WebContainer.getHttpServletRequestResponse());
+		});
+	}
+
+	/**
+	 * The HTTP trace that {@code doFilter} writes holds no credential: an agent token in the Authorization header, a
+	 * parameter or the query string, and a cookie, are each written as {@value RequestLoggingAndStatisticsFilter#MASK}.
+	 */
+	@Test
+	void theHttpTraceHoldsNoTokenOrCookie(@TempDir Path cacheDirectory) throws Throwable {
+		String token = "skyve_" + "A".repeat(43);
+		String cookie = "JSESSIONID=0123456789ABCDEF";
+		HttpServletRequest request = mock(HttpServletRequest.class);
+		when(request.getServletPath()).thenReturn("/smartedit");
+		when(request.getQueryString()).thenReturn("token=" + token);
+		when(request.getParameterNames()).thenReturn(Collections.enumeration(List.of("token")));
+		when(request.getParameterValues("token")).thenReturn(new String[] {token});
+		when(request.getHeaderNames()).thenReturn(Collections.enumeration(List.of("Authorization", "Cookie")));
+		when(request.getHeader("Authorization")).thenReturn("Bearer " + token);
+		when(request.getHeader("Cookie")).thenReturn(cookie);
+
+		List<String> trace = new ArrayList<>();
+		withHttpTrace(cacheDirectory, () -> trace.addAll(CapturingLoggerProvider.capture(Category.HTTP.getName(),
+				() -> new RequestLoggingAndStatisticsFilter().doFilter(request, mock(HttpServletResponse.class), mock(FilterChain.class)))));
+
+		String text = String.join("\n", trace);
+		assertAll(() -> assertTrue(trace.contains("QueryString=token=" + RequestLoggingAndStatisticsFilter.MASK), text),
+					() -> assertTrue(trace.contains("token=" + RequestLoggingAndStatisticsFilter.MASK), text),
+					() -> assertTrue(trace.contains("Authorization=" + RequestLoggingAndStatisticsFilter.MASK), text),
+					() -> assertTrue(trace.contains("Cookie=" + RequestLoggingAndStatisticsFilter.MASK), text),
+					() -> assertFalse(text.contains(token), "the token is traced"),
+					() -> assertFalse(text.contains(cookie), "the cookie is traced"));
+	}
+
+	/**
+	 * Runs an action with the HTTP and command traces on and the caches that {@code doFilter}'s trace reads started,
+	 * and puts everything back afterwards.
+	 *
+	 * @param cacheDirectory the caches' directory
+	 * @param action what runs with the traces on
+	 * @throws Throwable whatever the action throws
+	 */
+	private static void withHttpTrace(Path cacheDirectory, Executable action) throws Throwable {
+		boolean originalHttpTrace = UtilImpl.HTTP_TRACE;
+		boolean originalCommandTrace = UtilImpl.COMMAND_TRACE;
+		boolean originalForceNonPersistentCaching = UtilImpl.FORCE_NON_PERSISTENT_CACHING;
+		String originalCacheDirectory = UtilImpl.CACHE_DIRECTORY;
+		ConversationCacheConfig originalConversationCache = UtilImpl.CONVERSATION_CACHE;
+		GeoIPCacheConfig originalGeoIpCache = UtilImpl.GEO_IP_CACHE;
+		SessionCacheConfig originalSessionCache = UtilImpl.SESSION_CACHE;
+		try {
+			UtilImpl.HTTP_TRACE = true;
+			UtilImpl.COMMAND_TRACE = true;
+			UtilImpl.FORCE_NON_PERSISTENT_CACHING = true;
+			UtilImpl.CACHE_DIRECTORY = cacheDirectory.toString() + File.separator;
+			UtilImpl.CONVERSATION_CACHE = new ConversationCacheConfig(10, 1);
+			UtilImpl.GEO_IP_CACHE = new GeoIPCacheConfig(10, 1);
+			UtilImpl.SESSION_CACHE = new SessionCacheConfig(10, 1);
+			DefaultCaching.get().shutdown();
+			DefaultCaching.get().startup();
+			action.execute();
 		}
 		finally {
 			DefaultCaching.get().shutdown();
