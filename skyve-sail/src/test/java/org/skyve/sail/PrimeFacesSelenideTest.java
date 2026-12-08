@@ -15,6 +15,9 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.withSettings;
+import static org.skyve.sail.FakePage.assertMessage;
+import static org.skyve.sail.FakePage.inTurn;
+import static org.skyve.sail.FakePage.shown;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -97,18 +100,16 @@ class PrimeFacesSelenideTest {
 
 	/**
 	 * A page in a mocked browser, which is Selenide's browser: its elements are found by their locators (any other is
-	 * not on the page); each script is answered by the latest answer whose fragment it contains, or null; the page is
-	 * idle, nothing covers an element, and a new page has loaded.
+	 * not on the page); each script is answered by the latest answer whose fragment it contains (a script with none fails
+	 * the test); the page is idle, nothing covers an element, and a new page has loaded.
 	 */
 	private static final class Page {
 		/** The page's elements by their locators. */
 		private final Map<By, WebElement> elements = new HashMap<>();
 		/** The locators of elements that a first look for does not find (they are still rendering). */
 		private final List<By> late = new ArrayList<>();
-		/** Each script fragment with its answer, latest first. */
-		private final List<Map.Entry<String, Function<Object[], Object>>> scripts = new ArrayList<>();
-		/** The scripts the page has run, in order. */
-		final List<String> ran = new ArrayList<>();
+		/** The page's answers to the scripts. */
+		private final FakePage scripts = new FakePage();
 		/** The browser. */
 		final WebDriver driver = mock(WebDriver.class, withSettings().extraInterfaces(JavascriptExecutor.class, Interactive.class)
 																		.defaultAnswer(this::answer));
@@ -122,9 +123,25 @@ class PrimeFacesSelenideTest {
 			selenide.driver = driver;
 			selenide.settings = SailSettings.resolve(SailSettings.Environment.none(), List.of(SailSettings.code().timeoutSeconds(1).layer()));
 			WebDriverRunner.setWebDriver(driver);
+			// the page's plumbing, and a page that asks no question, answer nothing (these come first, so the page's other answers below override them)
+			script("window.sailHooked = true;", (Object) null);
+			script("jakarta.faces.ViewState", (Object) null);
+			script("window.sailPage = true;", (Object) null);
+			script("var centre = function(e)", (Object) null);
+			script("window.sailListFetchObserver = new PerformanceObserver", (Object) null);
+			script("return navigator.platform || '';", (Object) null);
+			script("return !! (d && d.getClientRects().length > 0);", Boolean.FALSE);
+			script("var b = document.getElementById('confirmOK'); return !! b", Boolean.FALSE);
+			script("var m = document.getElementById('skyveQuestionMessage')", (Object) null);
 			script("if (document.readyState !== 'complete') return false;", Boolean.TRUE);
 			script("if ((r.width === 0) && (r.height === 0)) return true;", Boolean.TRUE);
 			script("return (! window.sailPage) && document.readyState === 'complete';", Boolean.TRUE);
+		}
+
+		/** Makes the scripts that nothing answers answer null: a page with nothing on it. */
+		Page ignoreOthers() {
+			scripts.ignoreOthers();
+			return this;
 		}
 
 		/** Makes the page Selenide's browser again (each page made since took its place), for its driver. */
@@ -140,7 +157,7 @@ class PrimeFacesSelenideTest {
 
 		/** Answers a script containing the fragment with what the function makes of its arguments. */
 		Page script(String fragment, Function<Object[], Object> result) {
-			scripts.add(0, Map.entry(fragment, result));
+			scripts.script(fragment, result);
 			return this;
 		}
 
@@ -164,7 +181,7 @@ class PrimeFacesSelenideTest {
 
 		/** Counts the scripts the page has run that contain the fragment. */
 		long ran(String fragment) {
-			return ran.stream().filter(s -> s.contains(fragment)).count();
+			return scripts.ran(fragment);
 		}
 
 		/** Answers the browser's calls: scripts by their fragments, elements by their locators. */
@@ -172,14 +189,7 @@ class PrimeFacesSelenideTest {
 			String name = invocation.getMethod().getName();
 			Object[] arguments = invocation.getArguments();
 			if ("executeScript".equals(name)) {
-				String script = (String) arguments[0];
-				ran.add(script);
-				for (Map.Entry<String, Function<Object[], Object>> entry : scripts) {
-					if (script.contains(entry.getKey())) {
-						return entry.getValue().apply(arguments);
-					}
-				}
-				return null;
+				return scripts.run(arguments);
 			}
 			if ("findElement".equals(name)) {
 				WebElement result = elements.get(arguments[0]);
@@ -200,39 +210,6 @@ class PrimeFacesSelenideTest {
 			}
 			return Answers.RETURNS_DEFAULTS.answer(invocation);
 		}
-	}
-
-	/**
-	 * Returns an element that is shown and enabled.
-	 */
-	private static WebElement shown() {
-		WebElement result = mock(WebElement.class);
-		when(Boolean.valueOf(result.isDisplayed())).thenReturn(Boolean.TRUE);
-		when(Boolean.valueOf(result.isEnabled())).thenReturn(Boolean.TRUE);
-		return result;
-	}
-
-	/**
-	 * Returns answers that give each result in turn, then the last one from then on (a page that changes as it is
-	 * polled); a result that is a runtime exception is thrown.
-	 */
-	private static Function<Object[], Object> inTurn(Object... results) {
-		AtomicInteger next = new AtomicInteger();
-		return arguments -> {
-			Object result = results[Math.min(next.getAndIncrement(), results.length - 1)];
-			if (result instanceof RuntimeException e) {
-				throw e;
-			}
-			return result;
-		};
-	}
-
-	/**
-	 * Asserts that a gesture fails with an illegal state, with a message starting as expected.
-	 */
-	private static void assertMessage(String expected, Executable gesture) {
-		IllegalStateException e = assertThrows(IllegalStateException.class, gesture);
-		assertTrue(e.getMessage().startsWith(expected), e::getMessage);
 	}
 
 	/**
@@ -262,7 +239,7 @@ class PrimeFacesSelenideTest {
 	@Test
 	@SuppressWarnings("static-method")
 	void gesturesOnWidgetsNotOnThePageDoNothing() {
-		Page page = new Page();
+		Page page = new Page().ignoreOthers();
 		PrimeFacesSelenide s = page.selenide;
 		assertAll(() -> assertFalse(s.button("b", true, null)),
 					() -> assertFalse(s.redirectButton("b", true)),
@@ -313,7 +290,8 @@ class PrimeFacesSelenideTest {
 		Page unanswerable = new Page();
 		unanswerable.element("b");
 		unanswerable.script("return !! (d && d.getClientRects().length > 0);", Boolean.TRUE)
-					.script("skyveQuestionMessage", "Sure?");
+					.script("skyveQuestionMessage", "Sure?")
+					.script("var buttons = Array.from(d.querySelectorAll('.ui-dialog-buttonpane button'));", (Object) null);
 
 		assertAll(() -> assertTrue(pressed),
 					() -> assertTrue(declining.selenide.wasDeclined()),
@@ -396,7 +374,7 @@ class PrimeFacesSelenideTest {
 		Page failed = new Page();
 		failed.script("var out = [];", List.of("Name is required"))
 				.script("window.sailScriptErrors.join", "x is not a function");
-		Page succeeded = new Page();
+		Page succeeded = new Page().ignoreOthers();
 
 		AssertionError notSuccessful = assertThrows(AssertionError.class, failed.selenide::assertSuccess);
 		AssertionError successful = assertThrows(AssertionError.class, () -> failed.selenide.assertFailure("Code"));
@@ -498,8 +476,8 @@ class PrimeFacesSelenideTest {
 		Page page = new Page();
 		page.element("g");
 		WebElement cell = shown();
-		page.script("var r = rows[arguments[1]]; return r ? r.querySelector('td') : null;", arguments -> Integer.valueOf(0).equals(arguments[2]) ? cell : null)
-			.script("return r.classList.contains('p-highlight')", arguments -> Integer.valueOf(0).equals(arguments[2]) ? Boolean.TRUE : null);
+		page.script("var r = rows[arguments[1]]; return r ? r.querySelector('td') : null;", arguments -> Integer.valueOf(0).equals(arguments[1]) ? cell : null)
+			.script("return r.classList.contains('p-highlight')", arguments -> Integer.valueOf(0).equals(arguments[1]) ? Boolean.TRUE : null);
 
 		boolean zoomed = page.selenide.zoomRowBySelection("g", 0);
 		boolean selected = page.selenide.vueListGridSelect("g", 0);
@@ -540,7 +518,7 @@ class PrimeFacesSelenideTest {
 		assertAll(() -> verify(up, never()).click(),
 					() -> assertMessage("Moved 'Gamma' of pick list p to position 0, but its members are [Alpha, Beta, Gamma]", () -> page.selenide.pickListMove("p", 2, null, 0)),
 					() -> verify(up, times(2)).click(),
-					() -> assertMessage("Cannot move a member of pick list p: it is not on the page", () -> new Page().selenide.pickListMove("p", 0, null, 1)),
+					() -> assertMessage("Cannot move a member of pick list p: it is not on the page", () -> new Page().ignoreOthers().selenide.pickListMove("p", 0, null, 1)),
 					() -> assertMessage("Cannot move a member of pick list p: it has no member 9 (it has 3 members)", () -> refusing.selenide.pickListMove("p", 9, null, 1)));
 	}
 
@@ -565,7 +543,7 @@ class PrimeFacesSelenideTest {
 		assertAll(() -> verify((Interactive) page.driver, never()).perform(any()),
 					() -> assertMessage("Dragged row 1 of g to position 0, but the grid does not show it there", () -> page.selenide.dataGridMove("g", 1, 0)),
 					() -> verify((Interactive) page.driver).perform(any()),
-					() -> assertMessage("Cannot move row 1 of g: the grid is not on the page", () -> new Page().selenide.dataGridMove("g", 1, 0)),
+					() -> assertMessage("Cannot move row 1 of g: the grid is not on the page", () -> new Page().ignoreOthers().selenide.dataGridMove("g", 1, 0)),
 					() -> assertMessage("Cannot move row 7 of g: it has no row 7 (it has 2 rows)", () -> refusing.selenide.dataGridMove("g", 7, 0)));
 	}
 
@@ -578,11 +556,11 @@ class PrimeFacesSelenideTest {
 	void aGridIsRefreshed() {
 		String vue = "return !! (e && e.querySelector('.skyve-vue-list-grid'));";
 		String spinner = "(e && e.querySelector('.skyve-vue-list-grid-spinner-active'))";
-		Page fetching = new Page();
+		Page fetching = new Page().ignoreOthers();
 		fetching.script(vue, Boolean.TRUE).script(spinner, Boolean.TRUE);
-		Page fetched = new Page();
+		Page fetched = new Page().ignoreOthers();
 		fetched.script(vue, Boolean.TRUE);
-		Page table = new Page();
+		Page table = new Page().ignoreOthers();
 
 		fetching.selenide.refreshGrid("g");
 		fetched.selenide.refreshGrid("g");
@@ -704,7 +682,7 @@ class PrimeFacesSelenideTest {
 	@Test
 	@SuppressWarnings("static-method")
 	void aTextEditorIsEmptied() {
-		Page page = new Page();
+		Page page = new Page().ignoreOthers();
 		page.element("e");
 		WebElement editor = page.element(By.cssSelector("[id='e'] .ql-editor"));
 
@@ -720,7 +698,7 @@ class PrimeFacesSelenideTest {
 	@Test
 	@SuppressWarnings("static-method")
 	void aPickListWithoutTheMembersAfterwardsFails() {
-		Page page = new Page();
+		Page page = new Page().ignoreOthers();
 		page.script("var missing = wanted.filter", List.of())
 			.script("return w.targetList.children('li.ui-picklist-item').toArray().map", List.of("Alpha"));
 		assertMessage("The pick list p has members [Alpha] instead of [Beta]", () -> page.selenide.pickList("p", List.of("Beta")));
@@ -749,10 +727,10 @@ class PrimeFacesSelenideTest {
 	@Test
 	@SuppressWarnings("static-method")
 	void aMenuItemGoneOnceExpandedIsNotClicked() {
-		Page page = new Page();
+		Page page = new Page().ignoreOthers();
 		WebElement item = shown();
 		AtomicInteger finds = new AtomicInteger();
-		page.script("if (arguments[3] === 'header') return header;", arguments -> ("item".equals(arguments[4]) && (finds.getAndIncrement() == 0)) ? item : null);
+		page.script("if (arguments[3] === 'header') return header;", arguments -> ("item".equals(arguments[3]) && (finds.getAndIncrement() == 0)) ? item : null);
 
 		boolean clicked = page.selenide.menu("Admin", List.of(), "Users", true);
 
@@ -768,7 +746,7 @@ class PrimeFacesSelenideTest {
 	private static Page vueFilterMenu(WebElement button, boolean active) {
 		when(button.getDomAttribute("aria-controls")).thenReturn("ov");
 		when(button.getDomAttribute("class")).thenReturn(active ? "p-column-filter-menu-button p-column-filter-menu-button-active" : "p-column-filter-menu-button");
-		Page result = new Page();
+		Page result = new Page().ignoreOthers();
 		result.script("return th ? th.querySelector('.p-column-filter-menu-button')", button)
 				.script("(! /-enter-/.test(o.className))) ? true : null", Boolean.TRUE)
 				.script("return window.sailListFetches;", Long.valueOf(0))
@@ -816,7 +794,7 @@ class PrimeFacesSelenideTest {
 
 		assertAll(() -> verify(unfiltered, never()).click(),
 					() -> assertMessage("Column f of list grid g is not shown or has no filter menu",
-										() -> new Page().selenide.vueListGridFilter("g", "f", "Contains", "a", VueFilterInput.TEXT)),
+										() -> new Page().ignoreOthers().selenide.vueListGridFilter("g", "f", "Contains", "a", VueFilterInput.TEXT)),
 					() -> assertMessage("List grid g matches any of its filters (its toolbar shows Match Any)",
 										() -> any.selenide.vueListGridFilter("g", "f", "Contains", "a", VueFilterInput.TEXT)),
 					() -> assertMessage("The filter menu of " + what + " offers no match modes",
@@ -895,7 +873,7 @@ class PrimeFacesSelenideTest {
 		String options = "l.closest('.p-dropdown-panel')";
 		Page missing = new Page();
 		missing.script(options, "A, B");
-		Page other = new Page();
+		Page other = new Page().ignoreOthers();
 		WebElement b = shown();
 		other.script(options, b);
 
@@ -921,7 +899,7 @@ class PrimeFacesSelenideTest {
 		assertAll(() -> assertMessage("Column f of list grid g does not show a sort ascending, alone, after 3 clicks on its title",
 										() -> page.selenide.vueListGridSort("g", "f", false)),
 					() -> verify(title, times(3)).click(),
-					() -> assertMessage("Column f of list grid g is not shown", () -> new Page().selenide.vueListGridSort("g", "f", true)));
+					() -> assertMessage("Column f of list grid g is not shown", () -> new Page().ignoreOthers().selenide.vueListGridSort("g", "f", true)));
 	}
 
 	/**
@@ -986,7 +964,7 @@ class PrimeFacesSelenideTest {
 										() -> page.selenide.facesListGridSort("g", "c", false)),
 					() -> verify(title, times(6)).click(),
 					() -> assertMessage("Column c of data table g is not on the page or cannot be sorted", () -> untitled.selenide.facesListGridSort("g", "c", true)),
-					() -> assertMessage("Column c of data table g is not on the page or cannot be sorted", () -> new Page().selenide.facesListGridSort("g", "c", true)));
+					() -> assertMessage("Column c of data table g is not on the page or cannot be sorted", () -> new Page().ignoreOthers().selenide.facesListGridSort("g", "c", true)));
 	}
 
 	/**
@@ -1002,12 +980,12 @@ class PrimeFacesSelenideTest {
 		WebElement menu = shown();
 		when(menu.getTagName()).thenReturn("div");
 		noItem.script(overlay, menu);
-		Page noLoad = new Page();
+		Page noLoad = new Page().ignoreOthers();
 		noLoad.element("avatar");
 		WebElement item = shown();
 		when(item.getTagName()).thenReturn("a");
 		noLoad.script(overlay, item);
-		Page smartClient = new Page();
+		Page smartClient = new Page().ignoreOthers();
 		WebElement avatar = shown();
 		smartClient.script("x._userMenu && x.isDrawn && x.isDrawn();", avatar)
 					.script("c._userMenu.isVisible()", Boolean.TRUE);
@@ -1030,13 +1008,13 @@ class PrimeFacesSelenideTest {
 		String point = "document.elementFromPoint(x, y);";
 		WebElement item = shown();
 		Page page = new Page();
-		page.script("if (arguments[3] === 'header') return header;", arguments -> "item".equals(arguments[4]) ? item : null)
+		page.script("if (arguments[3] === 'header') return header;", arguments -> "item".equals(arguments[3]) ? item : null)
 			.script(toggle, shown())
 			.script("return (r.width > 0 && r.height > 0) ? true : null;", Boolean.TRUE)
 			.script(point, List.of(Long.valueOf(10), Long.valueOf(20)))
 			.script("(r.left >= 0)) ? true : null;", Boolean.TRUE);
-		Page covered = new Page();
-		covered.script("if (arguments[3] === 'header') return header;", arguments -> "item".equals(arguments[4]) ? shown() : null)
+		Page covered = new Page().ignoreOthers();
+		covered.script("if (arguments[3] === 'header') return header;", arguments -> "item".equals(arguments[3]) ? shown() : null)
 				.script(toggle, shown())
 				.script("return (r.width > 0 && r.height > 0) ? true : null;", Boolean.TRUE);
 
@@ -1054,7 +1032,7 @@ class PrimeFacesSelenideTest {
 	 * says the outcome, with the upload page in each state in turn.
 	 */
 	private static Page uploadPage(WebElement button, List<String> outcome, Object... states) {
-		Page result = new Page();
+		Page result = new Page().ignoreOthers();
 		WebElement frame = result.element(By.tagName("iframe"));
 		when(frame.getDomAttribute("src")).thenReturn("/skyve/upload.xhtml");
 		result.element(By.cssSelector("input[type=file]"));
@@ -1232,7 +1210,7 @@ class PrimeFacesSelenideTest {
 		Page page = new Page();
 		page.element("l");
 		page.element(By.xpath("//*[@id='l_panel']"));
-		page.script("var items = Array.from(p.querySelectorAll('li.ui-autocomplete-item'));", arguments -> "x".equals(arguments[2]) ? "" : "Alpha | Beta");
+		page.script("var items = Array.from(p.querySelectorAll('li.ui-autocomplete-item'));", arguments -> "x".equals(arguments[1]) ? "" : "Alpha | Beta");
 
 		assertAll(() -> assertMessage("Lookup l has no row containing 'x': its rows are (none)", () -> page.use().lookupDescriptionContaining("l", "a", "x")),
 					() -> assertMessage("Lookup l has no row containing 'y': its rows are Alpha | Beta", () -> page.use().lookupDescriptionContaining("l", "a", "y")));
@@ -1245,7 +1223,7 @@ class PrimeFacesSelenideTest {
 	@Test
 	@SuppressWarnings("static-method")
 	void textIsTypedOrSet() {
-		Page page = new Page();
+		Page page = new Page().ignoreOthers();
 		WebElement field = page.element("t");
 		WebElement spinner = page.element("s_input");
 		when(spinner.getAttribute("value")).thenReturn("");
@@ -1300,14 +1278,14 @@ class PrimeFacesSelenideTest {
 	void aPickListsMembersAreChecked() {
 		Page missing = new Page();
 		missing.script("var missing = wanted.filter", List.of("Delta", "(the items are: Alpha)"));
-		Page empty = new Page();
+		Page empty = new Page().ignoreOthers();
 		empty.script("var missing = wanted.filter", List.of());
 		String plan = "if ((! up) || (! down)) return {error:";
 		Page moved = new Page();
 		moved.script(plan, Map.of("from", Integer.valueOf(0), "label", "Alpha", "item", shown(), "up", shown(), "down", shown()))
 				.script("w.jq.find(':animated').length === 0", Boolean.TRUE)
 				.script("return w.targetList.children('li.ui-picklist-item').toArray().map", List.of("Alpha"));
-		Page gone = new Page();
+		Page gone = new Page().ignoreOthers();
 		gone.script(plan, Map.of("from", Integer.valueOf(0), "label", "Alpha", "item", shown(), "up", shown(), "down", shown()))
 				.script("w.jq.find(':animated').length === 0", Boolean.TRUE);
 
@@ -1323,8 +1301,8 @@ class PrimeFacesSelenideTest {
 	@Test
 	@SuppressWarnings("static-method")
 	void readsOfAnEmptyPageGiveTheirDefaults() {
-		Page page = new Page();
-		page.script("var out = [];", arguments -> String.valueOf(arguments[1]).contains("warn") ? List.of("Careful") : null);
+		Page page = new Page().ignoreOthers();
+		page.script("var out = [];", arguments -> String.valueOf(arguments[0]).contains("warn") ? List.of("Careful") : null);
 		assertAll(() -> assertEquals(-2, page.selenide.rowContaining("g", "a")),
 					() -> assertEquals(-1, page.selenide.countRows("g", null)),
 					() -> assertEquals(List.of(), page.selenide.linkTexts()),
@@ -1434,7 +1412,7 @@ class PrimeFacesSelenideTest {
 	@Test
 	@SuppressWarnings("static-method")
 	void anUnreadComboFilterIsChosenFrom() {
-		Page page = new Page();
+		Page page = new Page().ignoreOthers();
 		WebElement combo = page.element("n");
 		when(combo.getAttribute("class")).thenReturn("ui-selectonemenu ui-state-disabled");
 		assertMessage("The combo filter n is disabled", () -> page.selenide.facesListGridChooseFilter("n", null, 1));
@@ -1448,8 +1426,8 @@ class PrimeFacesSelenideTest {
 	void anExpandedMenuGroupIsNotClicked() {
 		WebElement item = shown();
 		WebElement group = shown();
-		Page page = new Page();
-		page.script("if (arguments[3] === 'header') return header;", arguments -> "item".equals(arguments[4]) ? item : ("group0".equals(arguments[4]) ? group : null))
+		Page page = new Page().ignoreOthers();
+		page.script("if (arguments[3] === 'header') return header;", arguments -> "item".equals(arguments[3]) ? item : ("group0".equals(arguments[3]) ? group : null))
 			.script("var u = arguments[0].parentElement.querySelector(':scope > ul');return (! u)", Boolean.FALSE);
 
 		assertAll(() -> assertTrue(page.selenide.menu("Admin", List.of("Security"), "Users", true)),
@@ -1489,7 +1467,7 @@ class PrimeFacesSelenideTest {
 	@Test
 	@SuppressWarnings("static-method")
 	void moreGuardsHold() {
-		Page page = new Page();
+		Page page = new Page().ignoreOthers();
 		page.element("g");
 		WebElement box = page.element("c");
 		page.element("c_input");
@@ -1503,8 +1481,8 @@ class PrimeFacesSelenideTest {
 		page.script("getCheckboxValue", inTurn(null, Boolean.TRUE))
 			.script("return th ? th.querySelector('.p-column-filter-menu-button')", shown());
 		WebElement item = shown();
-		Page menu = new Page();
-		menu.script("if (arguments[3] === 'header') return header;", arguments -> "item".equals(arguments[4]) ? item : null);
+		Page menu = new Page().ignoreOthers();
+		menu.script("if (arguments[3] === 'header') return header;", arguments -> "item".equals(arguments[3]) ? item : null);
 
 		assertAll(() -> assertFalse(page.use().dataGridButton(new PrimeFacesDataGridButtonCommand("g", "g:0:b", true))),
 					() -> assertFalse(page.use().listGridButton(new PrimeFacesListGridButtonCommand("g", "g:0:b", true))),
@@ -1545,7 +1523,7 @@ class PrimeFacesSelenideTest {
 				.script("return w.targetList.children('li.ui-picklist-item').toArray().map", List.of("Alpha"));
 		WebElement active = shown();
 		when(active.getDomAttribute("aria-controls")).thenReturn("ov");
-		Page vue = new Page();
+		Page vue = new Page().ignoreOthers();
 		vue.script("return grid ? grid.querySelector('.p-datatable-thead .p-column-filter-menu-button-active') : null;", active)
 			.script("(! /-enter-/.test(o.className))) ? true : null", Boolean.TRUE)
 			.script("[data-pc-name=filterclearbutton]", shown())

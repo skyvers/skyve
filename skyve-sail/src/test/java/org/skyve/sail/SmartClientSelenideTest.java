@@ -93,51 +93,16 @@ class SmartClientSelenideTest {
 	/** The dialog's OK button. */
 	private static final String DIALOG_OK = Locator.sail(null, Kind.dialog, "ok", null, null, null, null);
 
-	/**
-	 * The answers to a script, in turn: the last is repeated, and an exception is thrown.
-	 */
-	private static final class Seq {
-		/** The answers. */
-		private final Object[] results;
-		/** The index of the next answer. */
-		private int next = 0;
-
-		/**
-		 * Creates the answers.
-		 *
-		 * @param results	the answers, in turn
-		 */
-		Seq(Object... results) {
-			this.results = results;
-		}
-
-		/**
-		 * Gives the next answer.
-		 *
-		 * @return the answer
-		 */
-		@Nullable Object next() {
-			Object result = results[Math.min(next, results.length - 1)];
-			next++;
-			if (result instanceof RuntimeException e) {
-				throw e;
-			}
-			return result;
-		}
-	}
-
 	/** The browser, which answers every script with the page's answer for it. */
 	private WebDriver driver;
 	/** The browser's frame and window switching. */
 	private TargetLocator switchTo;
-	/** The page's answers, by a fragment of the script they answer; the last added that matches answers. */
-	private final List<Map.Entry<String, Function<Object[], Object>>> answers = new ArrayList<>();
+	/** The page's answers to the scripts, by a fragment of the script they answer. */
+	private final FakePage page = new FakePage();
 	/** The helper's find results, by locator; any other locator finds a shown, enabled element. */
-	private final Map<String, Seq> finds = new LinkedHashMap<>();
+	private final Map<String, Function<Object[], Object>> finds = new LinkedHashMap<>();
 	/** The elements the page has, by name (a locator, or a test's name for it). */
 	private final Map<String, WebElement> elements = new LinkedHashMap<>();
-	/** The scripts run, in order. */
-	private final List<String> scripts = new ArrayList<>();
 	/** The trace written, in order. */
 	private final List<String> traces = new ArrayList<>();
 	/** Selenide's timeout before this test. */
@@ -157,19 +122,7 @@ class SmartClientSelenideTest {
 		when(driver.switchTo()).thenReturn(switchTo);
 		when(driver.getCurrentUrl()).thenReturn("http://localhost/skyve/");
 		when(driver.getTitle()).thenReturn("Skyve");
-		when(((JavascriptExecutor) driver).executeScript(anyString(), any())).thenAnswer(invocation -> {
-			Object[] all = invocation.getArguments();
-			String script = (String) all[0];
-			scripts.add(script);
-			Object[] arguments = Arrays.copyOfRange(all, 1, all.length);
-			for (int i = answers.size() - 1; i >= 0; i--) {
-				Map.Entry<String, Function<Object[], Object>> answer = answers.get(i);
-				if (script.contains(answer.getKey())) {
-					return answer.getValue().apply(arguments);
-				}
-			}
-			return null;
-		});
+		when(((JavascriptExecutor) driver).executeScript(anyString(), any())).thenAnswer(invocation -> page.run(invocation.getArguments()));
 		answer("return document.readyState", "complete");
 		answer("window.isc.WindowStack", Boolean.TRUE);
 		answer("_sail.settled()", "settled");
@@ -177,6 +130,17 @@ class SmartClientSelenideTest {
 		answer("_sail.clickWouldPair(", Boolean.FALSE);
 		answerWith("_sail.find(", a -> find(String.valueOf(a[0])));
 		answer("JSON.stringify(_sail.state())", "{\"windows\":0}");
+		// a page with nothing in the way: revealing a widget and marking the old page answer nothing, and no dialog shows
+		answer("_sail.reveal(", (Object) null);
+		answer("_sail.dialogInTheWay(", (Object) null);
+		answer("window._sailOldPage = true;", (Object) null);
+		answer("window._sail ? _sail.dialog()", (Object) null);
+		answer("_sail.hoverCovers(", (Object) null);
+		answer("_sail.scrollToRow(", (Object) null);
+		answer("_sail.hasChangeHandler(", Boolean.FALSE);
+		answer("_sail.blurIfFocused(", Boolean.FALSE);
+		answer("_sail.sameCanvasAt(", (Object) null);
+		answer("if (arguments[0].select) arguments[0].select();", (Object) null);
 
 		WebDriverRunner.setWebDriver(driver);
 		selenideTimeout = Configuration.timeout;
@@ -214,8 +178,7 @@ class SmartClientSelenideTest {
 	 * @param results	the results: the last repeats, and an exception is thrown
 	 */
 	private void answer(@Nonnull String fragment, Object... results) {
-		Seq seq = new Seq(results);
-		answerWith(fragment, a -> seq.next());
+		answerWith(fragment, FakePage.inTurn(results));
 	}
 
 	/**
@@ -225,7 +188,7 @@ class SmartClientSelenideTest {
 	 * @param result	the answer, from the script's arguments
 	 */
 	private void answerWith(@Nonnull String fragment, @Nonnull Function<Object[], Object> result) {
-		answers.add(Map.entry(fragment, result));
+		page.script(fragment, result);
 	}
 
 	/**
@@ -235,7 +198,7 @@ class SmartClientSelenideTest {
 	 * @param results	the results, from {@link #found}, {@link #missing} or a map
 	 */
 	private void finds(@Nonnull String locator, Object... results) {
-		finds.put(locator, new Seq(results));
+		finds.put(locator, FakePage.inTurn(results));
 	}
 
 	/**
@@ -245,8 +208,8 @@ class SmartClientSelenideTest {
 	 * @return the result
 	 */
 	private @Nullable Object find(@Nonnull String locator) {
-		Seq seq = finds.get(locator);
-		return (seq == null) ? found(locator, true, false) : seq.next();
+		Function<Object[], Object> inTurn = finds.get(locator);
+		return (inTurn == null) ? found(locator, true, false) : inTurn.apply(null);
 	}
 
 	/**
@@ -309,7 +272,7 @@ class SmartClientSelenideTest {
 	 * @return the count
 	 */
 	private long ran(@Nonnull String fragment) {
-		return scripts.stream().filter(s -> s.contains(fragment)).count();
+		return page.ran(fragment);
 	}
 
 	/**
@@ -357,7 +320,7 @@ class SmartClientSelenideTest {
 		try (InputStream stream = getClass().getClassLoader().getResourceAsStream("org/skyve/sail/smartclient-sail.js")) {
 			helper = new String(stream.readAllBytes(), StandardCharsets.UTF_8);
 		}
-		assertAll(() -> assertTrue(scripts.contains(helper), "the helper was injected"),
+		assertAll(() -> assertTrue(page.scripts().contains(helper), "the helper was injected"),
 					() -> assertEquals(5, ran("_sail.settled()")));
 	}
 
@@ -1039,6 +1002,8 @@ class SmartClientSelenideTest {
 	@Test
 	void richText() {
 		answer("_sail.commit(", map("committed", Boolean.TRUE, "focused", Boolean.TRUE, "element", "<p>x</p>"));
+		// placing the caret in the editor and selecting its content answer nothing
+		answer("const range = document.createRange();", (Object) null);
 		finds(GRID, found(GRID, true, true));
 
 		boolean typed = selenide.richText(FIELD, "x");
@@ -1172,6 +1137,7 @@ class SmartClientSelenideTest {
 	void html() {
 		WebElement body = element("body");
 		when(driver.findElement(By.tagName("body"))).thenReturn(body);
+		answer("document.execCommand('selectAll', false, null);", (Object) null);
 		answer("_sail.htmlEditor(", map("edit", element("edit")), map("edit", element("edit")), map("edit", element("edit"), "frame", element("frame")),
 				map("edit", element("edit"), "frame", element("frame"), "apply", element("apply")));
 
@@ -1537,6 +1503,8 @@ class SmartClientSelenideTest {
 	/** A list grid is refreshed through the helper. */
 	@Test
 	void refreshGrid() {
+		answer("_sail.refreshGrid(", (Object) null);
+
 		selenide.refreshGrid(LIST_NEW);
 
 		assertEquals(1, ran("_sail.refreshGrid("));
@@ -1874,6 +1842,8 @@ class SmartClientSelenideTest {
 		when(driver.getWindowHandle()).thenReturn("opener");
 		when(driver.getWindowHandles()).thenReturn(Set.of("opener")).thenReturn(Set.of("opener", "pdf"));
 		answer("location.href !== 'about:blank'", Boolean.TRUE);
+		answer("window.__sailDocument = arguments[0];", (Object) null);
+		answer("return document.contentType;", "application/pdf");
 		answer("_sail.link(", map("element", element("pdf")), map());
 
 		String opener = selenide.followLinkContainingIntoNewWindow("PDF", false);
