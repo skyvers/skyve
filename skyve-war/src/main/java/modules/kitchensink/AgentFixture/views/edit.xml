@@ -13,12 +13,22 @@
 		<column responsiveWidth="9" />
 		<row>
 			<item>
-				<combo binding="kind" />
+				<combo binding="kind">
+					<onChangedHandlers>
+						<rerender clientValidation="false" />
+					</onChangedHandlers>
+				</combo>
 			</item>
 		</row>
 		<row>
 			<item>
 				<lookupDescription binding="category" descriptionBinding="name" query="qAgentFixtureCategories">
+					<onPickedHandlers>
+						<rerender clientValidation="false" />
+					</onPickedHandlers>
+					<onClearedHandlers>
+						<rerender clientValidation="false" />
+					</onClearedHandlers>
 					<filterParameter filterBinding="kind" operator="equal" valueBinding="kind" />
 				</lookupDescription>
 			</item>
@@ -44,7 +54,11 @@
 		</row>
 		<row>
 			<item>
-				<checkBox binding="locked" triState="false" />
+				<checkBox binding="locked" triState="false">
+					<onChangedHandlers>
+						<rerender clientValidation="false" />
+					</onChangedHandlers>
+				</checkBox>
 			</item>
 		</row>
 		<row>
@@ -54,7 +68,11 @@
 		</row>
 		<row>
 			<item>
-				<checkBox binding="showNotes" triState="false" />
+				<checkBox binding="showNotes" triState="false">
+					<onChangedHandlers>
+						<rerender clientValidation="false" />
+					</onChangedHandlers>
+				</checkBox>
 			</item>
 		</row>
 		<row>
