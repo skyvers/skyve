@@ -12,7 +12,6 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import java.lang.reflect.Field;
-import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -30,8 +29,8 @@ import org.skyve.metadata.user.User;
 
 /**
  * Tests the gate of {@link DefaultAgentService}: the persistence user must be the principal's, a tool must exist and
- * the principal must have its scope, the rate limit's window and its reset, and that what is not a refusal reaches the
- * caller. No database: the tools are called with arguments they refuse before they read anything.
+ * the principal must have its scope, the rate limit's window and its reset (counted per request at authenticate, not
+ * per call), and that what is not a refusal reaches the caller. No database: the tools are called with arguments they refuse before they read anything.
  */
 @SuppressWarnings("static-method") // JUnit test methods are instance methods
 class AgentGateTest {
@@ -101,38 +100,52 @@ class AgentGateTest {
 	}
 
 	/**
-	 * The 121st call in a minute on one key is refused with the seconds to wait; another key is not affected.
+	 * The 121st request in a minute on one principal's key is refused with the seconds to wait; another principal's
+	 * key is not affected.
 	 */
 	@Test
-	void theCallAfterTheLimitIsRateLimitedForThatKeyOnly() {
-		AgentPrincipal busy = principal("busy", AgentScope.read);
-		for (int i = 0; i < DefaultAgentService.CALLS_PER_MINUTE; i++) {
-			assertRefused(AgentRefusal.BAD_REQUEST, service.call(busy, AgentTools.DESCRIBE_SYSTEM, BAD_ARGUMENTS));
+	void theRequestAfterTheLimitIsRefusedForThatKeyOnly() {
+		String busy = principal("busy", AgentScope.read).key();
+		long now = System.currentTimeMillis();
+		for (int i = 0; i < DefaultAgentService.REQUESTS_PER_MINUTE; i++) {
+			assertEquals(0, service.refuseOverLimit(busy, now));
 		}
 
-		AgentAnswer limited = service.call(busy, AgentTools.DESCRIBE_SYSTEM, BAD_ARGUMENTS);
-		AgentAnswer other = service.call(principal("quiet", AgentScope.read), AgentTools.DESCRIBE_SYSTEM, BAD_ARGUMENTS);
+		int limited = service.refuseOverLimit(busy, now);
+		int other = service.refuseOverLimit(principal("quiet", AgentScope.read).key(), now);
 
-		assertAll(() -> assertRefused(AgentRefusal.RATE_LIMITED, limited),
-					() -> assertTrue((limited.retryAfterSeconds() >= 1) && (limited.retryAfterSeconds() <= 60),
-										"retry after " + limited.retryAfterSeconds()),
-					() -> assertRefused(AgentRefusal.BAD_REQUEST, other));
+		assertAll(() -> assertTrue((limited >= 1) && (limited <= 60), "retry after " + limited),
+					() -> assertEquals(0, other));
 	}
 
 	/**
-	 * A window lasts a minute from the key's first call: the 121st call is refused until then, with the seconds left
+	 * A call does not count against the rate limit: its request did, once, when it was authenticated. More calls than
+	 * the limit all answer, and leave the principal's window unused.
+	 */
+	@Test
+	void aCallIsNotCountedAgainstTheRateLimit() {
+		AgentPrincipal busy = principal("busy", AgentScope.read);
+		for (int i = 0; i <= DefaultAgentService.REQUESTS_PER_MINUTE; i++) {
+			assertRefused(AgentRefusal.BAD_REQUEST, service.call(busy, AgentTools.DESCRIBE_SYSTEM, BAD_ARGUMENTS));
+		}
+
+		assertFalse(service.windows.containsKey(busy.key()), service.windows.keySet().toString());
+	}
+
+	/**
+	 * A window lasts a minute from the key's first request: the 121st is refused until then, with the seconds left
 	 * rounded up, and the next window starts afresh.
 	 */
 	@Test
-	void theWindowResetsAMinuteAfterItsFirstCall() throws Exception {
+	void theWindowResetsAMinuteAfterItsFirstRequest() {
 		long start = 1_000_000L;
-		for (int i = 0; i < DefaultAgentService.CALLS_PER_MINUTE; i++) {
-			assertEquals(0, refuseOverLimit("k", start + i));
+		for (int i = 0; i < DefaultAgentService.REQUESTS_PER_MINUTE; i++) {
+			assertEquals(0, service.refuseOverLimit("k", start + i));
 		}
-		assertAll(() -> assertEquals(60, refuseOverLimit("k", start + 200)),
-					() -> assertEquals(1, refuseOverLimit("k", start + 59_999)),
-					() -> assertEquals(0, refuseOverLimit("k", start + 60_000), "a new window"),
-					() -> assertEquals(0, refuseOverLimit("k", start + 60_001)));
+		assertAll(() -> assertEquals(60, service.refuseOverLimit("k", start + 200)),
+					() -> assertEquals(1, service.refuseOverLimit("k", start + 59_999)),
+					() -> assertEquals(0, service.refuseOverLimit("k", start + 60_000), "a new window"),
+					() -> assertEquals(0, service.refuseOverLimit("k", start + 60_001)));
 	}
 
 	/**
@@ -140,15 +153,15 @@ class AgentGateTest {
 	 * lately.
 	 */
 	@Test
-	void oldWindowsAreForgotten() throws Exception {
+	void oldWindowsAreForgotten() {
 		long start = 1_000_000L;
-		refuseOverLimit("old", start);
-		refuseOverLimit("recent", start + 70_000);
-		assertEquals(Set.of("old", "recent"), windows().keySet());
+		service.refuseOverLimit("old", start);
+		service.refuseOverLimit("recent", start + 70_000);
+		assertEquals(Set.of("old", "recent"), service.windows.keySet());
 
-		refuseOverLimit("new", start + 130_000);
+		service.refuseOverLimit("new", start + 130_000);
 
-		assertEquals(Set.of("recent", "new"), windows().keySet());
+		assertEquals(Set.of("recent", "new"), service.windows.keySet());
 	}
 
 	/**
@@ -166,37 +179,22 @@ class AgentGateTest {
 	 * control character, so that a call cannot flood or forge the log.
 	 */
 	@Test
-	void aLoggedNameIsBoundedAndSanitised() throws Exception {
-		Method method = DefaultAgentService.class.getDeclaredMethod("name", Map.class, String.class);
-		method.setAccessible(true);
+	void aLoggedNameIsBoundedAndSanitised() {
 		String longName = "m".repeat(DefaultAgentService.MAX_LOGGED_NAME + 50);
 
-		Object bounded = method.invoke(null, Map.of("module", longName), "module");
-		Object exact = method.invoke(null, Map.of("module", "m".repeat(DefaultAgentService.MAX_LOGGED_NAME)), "module");
-		Object forged = method.invoke(null, Map.of("module", "admin\nINFO forged"), "module");
-		Object missing = method.invoke(null, Map.of("module", Long.valueOf(1)), "module");
+		String bounded = DefaultAgentService.name(Map.of("module", longName), "module");
+		String exact = DefaultAgentService.name(Map.of("module", "m".repeat(DefaultAgentService.MAX_LOGGED_NAME)), "module");
+		String forged = DefaultAgentService.name(Map.of("module", "admin\nINFO forged"), "module");
+		String missing = DefaultAgentService.name(Map.of("module", Long.valueOf(1)), "module");
 
 		assertAll(() -> assertEquals("m".repeat(DefaultAgentService.MAX_LOGGED_NAME) + "...", bounded),
 					() -> assertEquals("m".repeat(DefaultAgentService.MAX_LOGGED_NAME), exact),
-					() -> assertFalse(String.valueOf(forged).contains("\n"), String.valueOf(forged)),
+					() -> assertFalse(forged.contains("\n"), forged),
 					() -> assertEquals("-", missing));
 	}
 
 	private AgentPrincipal principal(String key, AgentScope... scopes) {
 		return new AgentPrincipal(user, key, "agent test", Set.of(scopes));
-	}
-
-	private int refuseOverLimit(String key, long now) throws Exception {
-		Method method = DefaultAgentService.class.getDeclaredMethod("refuseOverLimit", String.class, long.class);
-		method.setAccessible(true);
-		return ((Integer) method.invoke(service, key, Long.valueOf(now))).intValue();
-	}
-
-	@SuppressWarnings("unchecked")
-	private Map<String, ?> windows() throws Exception {
-		Field field = DefaultAgentService.class.getDeclaredField("windows");
-		field.setAccessible(true);
-		return (Map<String, ?>) field.get(service);
 	}
 
 	private static void assertRefused(String code, AgentAnswer answer) {

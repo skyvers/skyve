@@ -1256,8 +1256,9 @@ flowchart LR
   fresh copy of its user (`retrieveUser`, so an inactive user or one with no roles is refused) and refuses the public
   user, a user with no agent role and one who must change their password. It marks the user with who is acting
   (`User.getActedBy()`), which `RDBMSAuditInterceptor` would write to `ADM_Audit.actedBy`; in phase 1a every request
-  is rolled back, so no audit row is written and the column stays empty. Each call is checked against the token's
-  scope and a limit of 120 calls a minute per token (in memory, per node), run with the user as the persistence's
+  is rolled back, so no audit row is written and the column stays empty. Each authenticated request counts once
+  against a limit of 120 requests a minute per token (in memory, per node; over it, `authenticate` throws
+  `AgentRateLimitException`). Each call is checked against the token's scope, run with the user as the persistence's
   user, and logged once.
 - **The read tools** — `describeSystem`, `describeDocument`, `searchMetadata` and `query`. They see what the user's
   menus and document permissions allow, through the same access checks (`UserAccess`) and query scopes as the UI,

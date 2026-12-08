@@ -125,9 +125,41 @@ public final class AgentValues {
 	}
 
 	/**
+	 * Returns the decimal places a decimal type keeps, as its Skyve type keeps them.
+	 *
+	 * @param type the decimal type; must be {@code decimal2}, {@code decimal5} or {@code decimal10}
+	 * @return the scale: 2, 5 or 10
+	 * @throws IllegalArgumentException if the type is not a decimal type
+	 */
+	static int scale(@Nonnull AttributeType type) {
+		return switch (type) {
+			case decimal2 -> Decimal2.ZERO.scale();
+			case decimal5 -> Decimal5.ZERO.scale();
+			case decimal10 -> Decimal10.ZERO.scale();
+			default -> throw new IllegalArgumentException(type + " is not a decimal type");
+		};
+	}
+
+	/**
+	 * Returns the significant digits a decimal type holds, as its Skyve type holds them.
+	 *
+	 * @param type the decimal type; must be {@code decimal2}, {@code decimal5} or {@code decimal10}
+	 * @return the precision: 20, 23 or 28
+	 * @throws IllegalArgumentException if the type is not a decimal type
+	 */
+	private static int precision(@Nonnull AttributeType type) {
+		return switch (type) {
+			case decimal2 -> Decimal2.PRECISION;
+			case decimal5 -> Decimal5.PRECISION;
+			case decimal10 -> Decimal10.PRECISION;
+			default -> throw new IllegalArgumentException(type + " is not a decimal type");
+		};
+	}
+
+	/**
 	 * Reads a decimal of a decimal type exactly, never rounding: from a JSON number or a string in plain decimal
-	 * notation, with no more decimal places than the type keeps (2, 5 or 10) and no more significant digits than it
-	 * holds (20, 23 or 28). A number with an exponent that leaves a negative scale is refused before it is expanded.
+	 * notation, with no more decimal places than the type keeps ({@link #scale(AttributeType)}) and no more significant
+	 * digits than it holds. A number with an exponent that leaves a negative scale is refused before it is expanded.
 	 *
 	 * @param type the decimal type; must be {@code decimal2}, {@code decimal5} or {@code decimal10}
 	 * @param json the JSON value; must not be {@code null}
@@ -135,13 +167,21 @@ public final class AgentValues {
 	 */
 	private static @Nullable Decimal decimal(@Nonnull AttributeType type, @Nonnull Object json) {
 		BigDecimal value = bigDecimal(json);
-		if (value == null) {
-			return null;
-		}
+		return ((value != null) && fits(value, scale(type), precision(type))) ? decimal(type, value) : null;
+	}
+
+	/**
+	 * Makes a decimal of a decimal type, at the type's scale.
+	 *
+	 * @param type the decimal type; must be {@code decimal2}, {@code decimal5} or {@code decimal10}
+	 * @param value the value, with no more places than the type keeps; must not be {@code null}
+	 * @return a {@link Decimal2}, {@link Decimal5} or {@link Decimal10}; never {@code null}
+	 */
+	private static @Nonnull Decimal decimal(@Nonnull AttributeType type, @Nonnull BigDecimal value) {
 		return switch (type) {
-			case decimal2 -> fits(value, 2, 20) ? new Decimal2(value) : null;
-			case decimal5 -> fits(value, 5, 23) ? new Decimal5(value) : null;
-			default -> fits(value, 10, 28) ? new Decimal10(value) : null;
+			case decimal2 -> new Decimal2(value);
+			case decimal5 -> new Decimal5(value);
+			default -> new Decimal10(value);
 		};
 	}
 
@@ -222,16 +262,48 @@ public final class AgentValues {
 	 */
 	private static @Nonnull Decimal atScale(@Nonnull AttributeType type, @Nonnull Number value) {
 		BigDecimal decimal = (value instanceof Decimal skyveDecimal) ? skyveDecimal.bigDecimalValue() : new BigDecimal(value.toString());
+		BigDecimal scaled;
 		try {
-			return switch (type) {
-				case decimal2 -> new Decimal2(decimal.setScale(2));
-				case decimal5 -> new Decimal5(decimal.setScale(5));
-				default -> new Decimal10(decimal.setScale(10));
-			};
+			scaled = decimal.setScale(scale(type));
 		}
 		catch (ArithmeticException e) {
 			throw new IllegalStateException("A " + type + " value has more decimal places than its type keeps", e);
 		}
+		return decimal(type, scaled);
+	}
+
+	/**
+	 * Converts a value whose attribute is not known (a list's expression column, or an implicit attribute) to its JSON
+	 * value by its Java type, as {@link #encode(AttributeType, Object)} converts an attribute of the matching type; a
+	 * value of any other type (such as a JDBC date an expression computes) is its {@code toString()}.
+	 *
+	 * @param value the value, or {@code null}
+	 * @return the JSON value: a {@link String}, {@link Number} or {@link Boolean}, or {@code null}
+	 */
+	public static @Nullable Object encodeByJavaType(@Nullable Object value) {
+		if ((value == null) || (value instanceof String) || (value instanceof Number) || (value instanceof Boolean)) {
+			return value;
+		}
+		AttributeType type = null;
+		if (value instanceof DateOnly) {
+			type = AttributeType.date;
+		}
+		else if (value instanceof DateTime) {
+			type = AttributeType.dateTime;
+		}
+		else if (value instanceof Timestamp) {
+			type = AttributeType.timestamp;
+		}
+		else if (value instanceof TimeOnly) {
+			type = AttributeType.time;
+		}
+		else if (value instanceof Enumeration) {
+			type = AttributeType.enumeration;
+		}
+		else if (value instanceof Bean) {
+			type = AttributeType.association;
+		}
+		return (type == null) ? value.toString() : encode(type, value);
 	}
 
 	/**

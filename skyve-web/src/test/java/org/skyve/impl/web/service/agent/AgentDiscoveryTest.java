@@ -28,7 +28,7 @@ import org.skyve.metadata.user.UserAccess;
 /**
  * Tests what of {@value AgentTools#DESCRIBE_DOCUMENT} no document of the H2 tests' customer reaches, with mocked
  * metadata: a relation to a document the user cannot see does not name it, and a bizKey whose expression names a
- * {@code secret} attribute, at any step of a binding, is left out.
+ * {@code secret} attribute, at any step of a binding, or that cannot be checked, is left out.
  * {@code AgentDiscoveryH2Test} tests the tool through real metadata.
  */
 @SuppressWarnings("static-method") // JUnit test methods are instance methods
@@ -62,11 +62,30 @@ class AgentDiscoveryTest {
 					() -> assertFalse(new Metadata("{viewOnly}").describe().containsKey("bizKey"), "for views only"));
 	}
 
+	/**
+	 * The check fails closed: what it cannot resolve is not described. A binding through an index, one that does not
+	 * resolve, and an expression prefix it does not know (a project's evaluator) leave the bizKey out; Skyve's
+	 * implicit expressions, the prefixes that read no value of the bean, and a formatter suffix do not.
+	 */
+	@Test
+	void aBizKeyThatCannotBeCheckedIsLeftOut() {
+		assertAll(() -> assertFalse(described("{shownThing[0].password}"), "an index"),
+					() -> assertFalse(described("{el:bean.shownThing[0].password}"), "an index in EL, where bean.shownThing resolves"),
+					() -> assertFalse(described("{code} {nothingLikeIt}"), "a binding that does not resolve"),
+					() -> assertFalse(described("{el:bean.nothingLikeIt}"), "an EL binding that does not resolve"),
+					() -> assertFalse(described("{bean:password}"), "secret, with the bean prefix"),
+					() -> assertTrue(described("{bean:code}")),
+					() -> assertFalse(described("{custom:code}"), "a prefix of a project's own evaluator"),
+					() -> assertTrue(described("{el:bean.code}")),
+					() -> assertTrue(described("{code|Uppercase} by {USER} on {DATE}")),
+					() -> assertTrue(described("{i18n:some.key} {disp:password} {role:admin.BasicUser}")));
+	}
+
 	@Test
 	void aBizKeyWithNoExpressionIsDescribed() {
 		Metadata metadata = new Metadata(null);
 
-		assertAll(() -> assertTrue(AgentDiscovery.isBizKeyDescribed(metadata.customer, metadata.module, metadata.document)),
+		assertAll(() -> assertTrue(AgentDiscovery.isBizKeyDescribed(metadata.customer, metadata.document)),
 					() -> assertFalse(metadata.describe().containsKey("bizKey")));
 	}
 
@@ -143,6 +162,13 @@ class AgentDiscoveryTest {
 			when(document.getAttribute(name)).thenReturn(result);
 			return result;
 		}
+	}
+
+	/**
+	 * Indicates whether the document's bizKey is described with an expression.
+	 */
+	private static boolean described(String bizKeyExpression) {
+		return new Metadata(bizKeyExpression).describe().containsKey("bizKey");
 	}
 
 	/**

@@ -1686,9 +1686,10 @@ never more:
   (`20.00`), a date as `2026-12-09`, an enumeration as its code and an association as the related record's id.
 
 A document or list the user cannot see is answered as one that does not exist. Every request ends in a rollback,
-so an agent changes no data. A token may make 120 tool calls a minute on each server; more are refused with status
-429 and `Retry-After`. The count is kept in memory per node, so in a cluster a token can make that many on each node.
-Each call is logged at `INFO` (tool, token, user, list, rows and time), never with its values.
+so an agent changes no data. A token may make 120 requests a minute, of any kind (a tool call, a tool list, a
+ping), on each server; more are refused with status 429 and `Retry-After`. The count is kept in memory per node, so
+in a cluster a token can make that many on each node. Each call is logged at `INFO` (tool, token, user, list, rows
+and time), never with its values.
 
 **Tokens.** A user needs two things to use an agent: a role that the customer lists in `<agentRoles>`, and the
 privilege to issue tokens, which in Skyve's metadata is `admin.AgentUser` (any role with create and the Issue action

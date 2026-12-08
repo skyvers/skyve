@@ -10,6 +10,8 @@ import java.util.Set;
 import org.skyve.agent.AgentPrincipal;
 import org.skyve.agent.AgentScope;
 import org.skyve.agent.AgentTool;
+import org.skyve.domain.Bean;
+import org.skyve.metadata.SortDirection;
 
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
@@ -69,6 +71,60 @@ final class AgentTools {
 	static final String KIND_KEY = "kind";
 	/** The result field {@value}, which says why a list cannot be queried. */
 	static final String UNSUPPORTED_KEY = "unsupported";
+	/** The result field {@value}. */
+	static final String APPLICATION_KEY = "application";
+	/** The result field {@value}. */
+	static final String CUSTOMER_KEY = "customer";
+	/** The result field {@value}. */
+	static final String USER_KEY = "user";
+	/** The result field {@value}. */
+	static final String CONTACT_NAME_KEY = "contactName";
+	/** The result field {@value}. */
+	static final String MODULES_KEY = "modules";
+	/** The result field {@value}. */
+	static final String INSTRUCTIONS_KEY = "instructions";
+	/** The result field {@value}. */
+	static final String LISTS_KEY = "lists";
+	/** The result field {@value}, the titles of the menu groups a list is in. */
+	static final String PATH_KEY = "path";
+	/** The result field {@value}. */
+	static final String DOCUMENTS_KEY = "documents";
+	/** The result field {@value}. */
+	static final String ATTRIBUTES_KEY = "attributes";
+	/** The result field {@value}. */
+	static final String QUERIES_KEY = "queries";
+	/** The result field {@value}, an attribute's display name. */
+	static final String DISPLAY_NAME_KEY = "displayName";
+	/** The result field {@value}, a Skyve attribute type. */
+	static final String TYPE_KEY = "type";
+	/** The result field {@value}. */
+	static final String LENGTH_KEY = "length";
+	/** The result field {@value}. */
+	static final String SCALE_KEY = "scale";
+	/** The result field {@value}, an enumeration value's code. */
+	static final String CODE_KEY = "code";
+	/** The result field {@value}. */
+	static final String HIDDEN_KEY = "hidden";
+	/** The result field {@value}. */
+	static final String SORTABLE_KEY = "sortable";
+	/** The result field {@value}. */
+	static final String FILTERABLE_KEY = "filterable";
+	/** The result field {@value}. */
+	static final String TOTAL_ROWS_KEY = "totalRows";
+	/** The result field {@value}, whether there are rows after the page. */
+	static final String MORE_KEY = "more";
+	/** The result field {@value}. */
+	static final String HITS_KEY = "hits";
+	/** The argument {@value} of {@value #SEARCH_METADATA}. */
+	static final String TEXT_KEY = "text";
+	/** The kind of a search hit that is an attribute, beside {@value #MODULE_KEY}, {@value #DOCUMENT_KEY} and {@value #QUERY_KEY}. */
+	static final String ATTRIBUTE_KIND = "attribute";
+	/** The field {@value} of a filter term. */
+	static final String OP_KEY = "op";
+	/** The field {@value} of a filter term. */
+	static final String VALUE_KEY = "value";
+	/** The field {@value} of a sort term. */
+	static final String DIRECTION_KEY = "direction";
 
 	/** The most rows a page of {@value #QUERY} answers. */
 	static final int MAX_QUERY_LIMIT = 100;
@@ -94,11 +150,6 @@ final class AgentTools {
 	static final int MIN_SEARCH_TEXT = 2;
 	/** The longest text {@value #SEARCH_METADATA} searches for. */
 	static final int MAX_SEARCH_TEXT = 100;
-
-	/** The filter operators of {@value #QUERY}. */
-	static final List<String> FILTER_OPERATORS = List.of("equals", "notEquals", "greaterThan", "greaterThanOrEqualTo",
-															"lessThan", "lessThanOrEqualTo", "contains", "startsWith",
-															"endsWith", "null", "notNull", "in");
 
 	/**
 	 * What a transport tells an agent about this server, in {@code initialize} and {@code server/discover}.
@@ -241,18 +292,18 @@ final class AgentTools {
 	 */
 	private static @Nonnull AgentTool describeSystem() {
 		Map<String, Object> list = object(map(QUERY_KEY, string(), DOCUMENT_KEY, string(), TITLE_KEY, string(),
-												MODULE_KEY, string(), "path", string()),
+												MODULE_KEY, string(), PATH_KEY, string()),
 											TITLE_KEY, MODULE_KEY);
 		Map<String, Object> document = object(map(MODULE_KEY, string(), NAME_KEY, string(), SINGULAR_ALIAS_KEY, string(),
 													PLURAL_ALIAS_KEY, string(), DESCRIPTION_KEY, string()),
 												MODULE_KEY, NAME_KEY, SINGULAR_ALIAS_KEY, PLURAL_ALIAS_KEY);
 		Map<String, Object> module = object(map(NAME_KEY, string(), TITLE_KEY, string(),
-												"lists", array(list), "documents", array(document)),
-											NAME_KEY, TITLE_KEY, "lists", "documents");
-		Map<String, Object> output = object(map("application", string(), "customer", string(),
-												"user", object(map(NAME_KEY, string(), "contactName", string()), NAME_KEY),
-												"modules", array(module), "instructions", string()),
-											"customer", "user", "modules", "instructions");
+												LISTS_KEY, array(list), DOCUMENTS_KEY, array(document)),
+											NAME_KEY, TITLE_KEY, LISTS_KEY, DOCUMENTS_KEY);
+		Map<String, Object> output = object(map(APPLICATION_KEY, string(), CUSTOMER_KEY, string(),
+												USER_KEY, object(map(NAME_KEY, string(), CONTACT_NAME_KEY, string()), NAME_KEY),
+												MODULES_KEY, array(module), INSTRUCTIONS_KEY, string()),
+											CUSTOMER_KEY, USER_KEY, MODULES_KEY, INSTRUCTIONS_KEY);
 		return new AgentTool(DESCRIBE_SYSTEM,
 								"Describe the system",
 								"Lists the modules you can reach, in menu order, each with the lists (queries and " +
@@ -268,20 +319,20 @@ final class AgentTools {
 	 * @return the tool; never {@code null}
 	 */
 	private static @Nonnull AgentTool describeDocument() {
-		Map<String, Object> value = object(map("code", string(), DESCRIPTION_KEY, string()), "code", DESCRIPTION_KEY);
-		Map<String, Object> attribute = object(map(NAME_KEY, string(), "displayName", string(), DESCRIPTION_KEY, string(),
-													"type", string(), REQUIRED_KEY, bool(), "length", integer(),
-													"scale", integer(), VALUES_KEY, array(value),
+		Map<String, Object> value = object(map(CODE_KEY, string(), DESCRIPTION_KEY, string()), CODE_KEY, DESCRIPTION_KEY);
+		Map<String, Object> attribute = object(map(NAME_KEY, string(), DISPLAY_NAME_KEY, string(), DESCRIPTION_KEY, string(),
+													TYPE_KEY, string(), REQUIRED_KEY, bool(), LENGTH_KEY, integer(),
+													SCALE_KEY, integer(), VALUES_KEY, array(value),
 													DOCUMENT_KEY, string(), MODULE_KEY, string()),
-												NAME_KEY, "displayName", "type", REQUIRED_KEY);
+												NAME_KEY, DISPLAY_NAME_KEY, TYPE_KEY, REQUIRED_KEY);
 		Map<String, Object> query = object(map(MODULE_KEY, string(), QUERY_KEY, string(), DOCUMENT_KEY, string(),
 												DESCRIPTION_KEY, string(), UNSUPPORTED_KEY, string(),
 												COLUMNS_KEY, array(column())),
 											MODULE_KEY, COLUMNS_KEY);
 		Map<String, Object> output = object(map(MODULE_KEY, string(), DOCUMENT_KEY, string(), SINGULAR_ALIAS_KEY, string(),
-												PLURAL_ALIAS_KEY, string(), DESCRIPTION_KEY, string(), "bizKey", string(),
-												"attributes", array(attribute), "queries", array(query)),
-											MODULE_KEY, DOCUMENT_KEY, SINGULAR_ALIAS_KEY, PLURAL_ALIAS_KEY, "attributes", "queries");
+												PLURAL_ALIAS_KEY, string(), DESCRIPTION_KEY, string(), Bean.BIZ_KEY, string(),
+												ATTRIBUTES_KEY, array(attribute), QUERIES_KEY, array(query)),
+											MODULE_KEY, DOCUMENT_KEY, SINGULAR_ALIAS_KEY, PLURAL_ALIAS_KEY, ATTRIBUTES_KEY, QUERIES_KEY);
 		return new AgentTool(DESCRIBE_DOCUMENT,
 								"Describe a document",
 								"Describes a document you can read: its attributes with their Skyve types, required " +
@@ -298,7 +349,7 @@ final class AgentTools {
 	 * @return the tool; never {@code null}
 	 */
 	private static @Nonnull AgentTool searchMetadata() {
-		Map<String, Object> hit = object(map(KIND_KEY, enumeration(List.of(MODULE_KEY, DOCUMENT_KEY, QUERY_KEY, "attribute")),
+		Map<String, Object> hit = object(map(KIND_KEY, enumeration(List.of(MODULE_KEY, DOCUMENT_KEY, QUERY_KEY, ATTRIBUTE_KIND)),
 												MODULE_KEY, string(), DOCUMENT_KEY, string(), NAME_KEY, string(),
 												TITLE_KEY, string()),
 											KIND_KEY, MODULE_KEY, NAME_KEY, TITLE_KEY);
@@ -310,8 +361,8 @@ final class AgentTools {
 								"Finds the modules, documents, lists and attributes you can see whose names, titles, " +
 									"aliases or descriptions contain some text, ignoring case: modules first, then " +
 									"documents, lists and attributes.",
-								freeze(object(map("text", text, LIMIT_KEY, integer(1, MAX_SEARCH_LIMIT)), "text")),
-								freeze(object(map("hits", array(hit)), "hits")),
+								freeze(object(map(TEXT_KEY, text, LIMIT_KEY, integer(1, MAX_SEARCH_LIMIT)), TEXT_KEY)),
+								freeze(object(map(HITS_KEY, array(hit)), HITS_KEY)),
 								AgentScope.read);
 	}
 
@@ -322,11 +373,14 @@ final class AgentTools {
 	 */
 	private static @Nonnull AgentTool query() {
 		Map<String, Object> filterValue = map();
-		Map<String, Object> filter = object(map(BINDING_KEY, string(), "op", enumeration(FILTER_OPERATORS),
-												"value", filterValue),
-											BINDING_KEY, "op");
-		Map<String, Object> sort = object(map(BINDING_KEY, string(),
-												"direction", enumeration(List.of("ascending", "descending"))),
+		Map<String, Object> filter = object(map(BINDING_KEY, string(), OP_KEY, enumeration(FilterOp.codes()),
+												VALUE_KEY, filterValue),
+											BINDING_KEY, OP_KEY);
+		List<String> directions = new ArrayList<>(2);
+		for (SortDirection direction : SortDirection.values()) {
+			directions.add(direction.name());
+		}
+		Map<String, Object> sort = object(map(BINDING_KEY, string(), DIRECTION_KEY, enumeration(directions)),
 											BINDING_KEY);
 		Map<String, Object> filters = array(filter);
 		filters.put("maxItems", Integer.valueOf(MAX_FILTER_TERMS));
@@ -337,13 +391,13 @@ final class AgentTools {
 												START_KEY, integer(0, Integer.MAX_VALUE),
 												LIMIT_KEY, integer(1, MAX_QUERY_LIMIT)),
 											MODULE_KEY);
-		Map<String, Object> row = object(map("bizId", string(), "bizKey", string(), VALUES_KEY, map("type", "object")),
-											"bizId", VALUES_KEY);
+		Map<String, Object> row = object(map(Bean.DOCUMENT_ID, string(), Bean.BIZ_KEY, string(), VALUES_KEY, map("type", "object")),
+											Bean.DOCUMENT_ID, VALUES_KEY);
 		Map<String, Object> output = object(map(MODULE_KEY, string(), QUERY_KEY, string(), DOCUMENT_KEY, string(),
 												COLUMNS_KEY, array(column()), ROWS_KEY, array(row),
-												START_KEY, integer(), LIMIT_KEY, integer(), "totalRows", integer(),
-												"more", bool()),
-											MODULE_KEY, DOCUMENT_KEY, COLUMNS_KEY, ROWS_KEY, START_KEY, LIMIT_KEY, "totalRows", "more");
+												START_KEY, integer(), LIMIT_KEY, integer(), TOTAL_ROWS_KEY, integer(),
+												MORE_KEY, bool()),
+											MODULE_KEY, DOCUMENT_KEY, COLUMNS_KEY, ROWS_KEY, START_KEY, LIMIT_KEY, TOTAL_ROWS_KEY, MORE_KEY);
 		return new AgentTool(QUERY,
 								"Query a list",
 								"Reads a page of rows of a list you can reach: a query by its name, or a document's " +
@@ -362,9 +416,9 @@ final class AgentTools {
 	 * @return the schema; never {@code null}
 	 */
 	private static @Nonnull Map<String, Object> column() {
-		return object(map(NAME_KEY, string(), BINDING_KEY, string(), TITLE_KEY, string(), "type", string(),
-							"hidden", bool(), "sortable", bool(), "filterable", bool()),
-						NAME_KEY, TITLE_KEY, "sortable", "filterable");
+		return object(map(NAME_KEY, string(), BINDING_KEY, string(), TITLE_KEY, string(), TYPE_KEY, string(),
+							HIDDEN_KEY, bool(), SORTABLE_KEY, bool(), FILTERABLE_KEY, bool()),
+						NAME_KEY, TITLE_KEY, SORTABLE_KEY, FILTERABLE_KEY);
 	}
 
 	/**

@@ -20,22 +20,28 @@ public interface AgentService {
 	/**
 	 * Returns the principal for a bearer token, and makes its user the thread's persistence user.
 	 *
-	 * <p>The token may come with its {@code Bearer} scheme (any case) or without it. A token that cannot be a Skyve
-	 * token is refused before the database is read. A token answers a fresh copy of its user, with the user's roles,
-	 * menus and data scope, and that user records the token as who acted ({@code getActedBy()}).
+	 * <p>The token is bare: the transport strips its scheme (such as HTTP's {@code Bearer}). A token that cannot be a
+	 * Skyve token is refused before the database is read. A token answers a fresh copy of its user, with the user's
+	 * roles, menus and data scope, and that user records the token as who acted ({@code getActedBy()}).
+	 *
+	 * <p>Every request that presents a good token counts once against its principal's rate limit, whatever the
+	 * request then does: a transport authenticates each request once, and {@link #call} does not count again.
 	 *
 	 * <p>Precondition: the thread's persistence has begun. Postcondition: once the token has been looked up, its
 	 * transaction has ended (committed), so that recording the token's use, on a connection of its own, never waits on
 	 * it; the caller begins another before it calls a tool. A malformed token is refused before the lookup, and then
 	 * the transaction is left as it was, not ended.
 	 *
-	 * <p>Side effects: reads the token and its user; records when the token was last used, in a transaction of its
-	 * own, at most every few minutes; sets the thread's persistence user; logs why a token is refused (never the
-	 * token).
+	 * <p>Side effects: reads the token and its user; counts the request against the principal's rate limit; records
+	 * when the token was last used, in a transaction of its own, at most every few minutes; sets the thread's
+	 * persistence user; logs why a token is refused (never the token).
 	 *
-	 * @param token the bearer token, from the request's {@code Authorization} header; never {@code null}
-	 * @return the principal, or {@code null} for a malformed, unknown, expired or revoked token, or a token whose user
-	 * 			is inactive or has no roles (a transport answers 401)
+	 * @param token the bearer token, without its scheme; never {@code null}
+	 * @return the principal, or {@code null} for a malformed, unknown, expired or revoked token, a token whose user is
+	 * 			inactive or has no roles, or a token with no scope this node knows (a transport answers 401)
+	 * @throws AgentRateLimitException if the token is good but its principal is over its rate limit (a transport
+	 * 			answers 429 with {@code Retry-After}); the transaction has ended, and the thread's persistence user is
+	 * 			not set
 	 * @throws org.skyve.domain.messages.SecurityException if the token is good but its user may not use agents: the
 	 * 			customer's public user, a user with no agent role, or a user who must change their password, as a
 	 * 			sign-in would make them first (a transport answers 403)
@@ -61,14 +67,14 @@ public interface AgentService {
 	@Nonnull String instructions();
 
 	/**
-	 * Runs one tool through the gate: the principal's scope, the rate limit, the tool, and one log line.
+	 * Runs one tool through the gate: the principal's scope, the tool, and one log line. The request was counted
+	 * against the rate limit when it was authenticated.
 	 *
 	 * <p>Precondition: the thread's persistence is begun and its user is the principal's user (the same instance).
 	 * The caller ends the transaction; a read should be rolled back, so that it changes nothing even if code it
 	 * reaches tries to.
 	 *
-	 * <p>Side effects: counts the call against the principal's rate limit, and logs it (never a value the caller
-	 * sent or a value read).
+	 * <p>Side effects: logs the call (never a value the caller sent or a value read).
 	 *
 	 * @param principal the agent; never {@code null}
 	 * @param tool the tool's name; never {@code null}
@@ -78,6 +84,8 @@ public interface AgentService {
 	 * 			leading {@code "class"} key as a Java type, which it loads and instantiates, and agents write the body.
 	 * @return the result, or a refusal (see {@link AgentAnswer}); never {@code null}
 	 * @throws IllegalStateException if the thread's persistence user is not the principal's user
+	 * @throws RuntimeException any other failure of the tool, which is not a refusal; it propagates to the transport,
+	 * 			which answers it as an error
 	 */
 	@Nonnull AgentAnswer call(@Nonnull AgentPrincipal principal, @Nonnull String tool, @Nonnull Map<String, Object> arguments);
 }

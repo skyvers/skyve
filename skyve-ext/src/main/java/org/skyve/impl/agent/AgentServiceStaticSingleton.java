@@ -20,7 +20,6 @@ public class AgentServiceStaticSingleton {
 	 * Disallows instantiation.
 	 */
 	private AgentServiceStaticSingleton() {
-		// nothing to see here
 	}
 
 	/**

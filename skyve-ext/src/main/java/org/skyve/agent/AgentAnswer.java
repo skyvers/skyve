@@ -28,5 +28,27 @@ public record AgentAnswer(@Nullable Map<String, Object> result,
 							@Nullable String code,
 							@Nullable String message,
 							int retryAfterSeconds) {
-	// nothing more
+	/** The refusal code that alone carries {@code retryAfterSeconds}. */
+	private static final String RATE_LIMITED = "rateLimited";
+
+	/**
+	 * Creates an answer, enforcing its invariant.
+	 *
+	 * @param result the tool's result, or {@code null} for a refusal
+	 * @param code the refusal's code, or {@code null} for a result
+	 * @param message the refusal's message, or {@code null} for a result
+	 * @param retryAfterSeconds more than 0 for {@code rateLimited}; otherwise 0
+	 * @throws IllegalArgumentException if the arguments break the invariant
+	 */
+	public AgentAnswer {
+		if ((result == null) == (code == null)) {
+			throw new IllegalArgumentException("An agent answer has exactly one of a result and a refusal code");
+		}
+		if ((message == null) != (code == null)) {
+			throw new IllegalArgumentException("An agent answer has a message exactly when it has a refusal code");
+		}
+		if (RATE_LIMITED.equals(code) ? (retryAfterSeconds <= 0) : (retryAfterSeconds != 0)) {
+			throw new IllegalArgumentException("An agent answer waits more than 0 seconds when it is rateLimited, and 0 otherwise");
+		}
+	}
 }

@@ -11,9 +11,15 @@ import java.util.TreeMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-import org.skyve.domain.types.Decimal10;
-import org.skyve.domain.types.Decimal2;
-import org.skyve.domain.types.Decimal5;
+import org.skyve.domain.Bean;
+import org.skyve.impl.bind.BindingExpressionEvaluator;
+import org.skyve.impl.bind.DescriptionExpressionEvaluator;
+import org.skyve.impl.bind.DisplayNameExpressionEvaluator;
+import org.skyve.impl.bind.ELExpressionEvaluator;
+import org.skyve.impl.bind.I18NExpressionEvaluator;
+import org.skyve.impl.bind.RoleExpressionEvaluator;
+import org.skyve.impl.bind.StashExpressionEvaluator;
+import org.skyve.impl.bind.UserAttributesExpressionEvaluator;
 import org.skyve.impl.metadata.customer.CustomerImpl;
 import org.skyve.impl.metadata.model.document.DocumentImpl;
 import org.skyve.impl.metadata.model.document.field.LengthField;
@@ -40,6 +46,7 @@ import org.skyve.metadata.module.query.QueryDefinition;
 import org.skyve.metadata.user.User;
 import org.skyve.metadata.user.UserAccess;
 import org.skyve.util.Binder;
+import org.skyve.util.ExpressionEvaluator;
 
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
@@ -48,7 +55,7 @@ import jakarta.annotation.Nullable;
  * The discover tools ({@value AgentTools#DESCRIBE_SYSTEM}, {@value AgentTools#DESCRIBE_DOCUMENT} and
  * {@value AgentTools#SEARCH_METADATA}) and the one rule of what a user can see, which {@link AgentQuery} applies too.
  *
- * <p>What the user can see, in any UX/UI (plan decision 60):
+ * <p>What the user can see, in any UX/UI:
  * <ul>
  * <li>a module whose menu has an item for the user ({@link User#getAccessibleModuleNames()});</li>
  * <li>a document of such a module that the user can read and can open or list;</li>
@@ -64,10 +71,34 @@ import jakarta.annotation.Nullable;
 final class AgentDiscovery {
 	/** An expression's part in braces, such as {@code {contact.name}} or {@code {el:bean.total}}. */
 	private static final Pattern EXPRESSION = Pattern.compile("\\{([^}]*)}");
-	/** A binding, or what could be one, in an expression: names joined by dots (possessive: it never backtracks). */
+	/** A binding, or what could be one, in an EL expression: names joined by dots (possessive: it never backtracks). */
 	private static final Pattern BINDING = Pattern.compile("[A-Za-z_]\\w*+(?:\\.[A-Za-z_]\\w*+)*+");
 	/** How an EL expression names the bean it is evaluated on. */
 	private static final String BEAN_PREFIX = "bean.";
+	/**
+	 * The prefixes of Skyve's expressions whose remainder reads no value of the bean: an attribute's display name or
+	 * description, a resource bundle key, a role, the stash and the user's attributes.
+	 */
+	private static final Set<String> VALUELESS_PREFIXES = Set.of(DisplayNameExpressionEvaluator.PREFIX,
+																	DescriptionExpressionEvaluator.PREFIX,
+																	I18NExpressionEvaluator.PREFIX,
+																	RoleExpressionEvaluator.PREFIX,
+																	StashExpressionEvaluator.PREFIX,
+																	UserAttributesExpressionEvaluator.PREFIX);
+	/** The prefixes of Skyve's EL expressions, which read the bean's values as {@code bean.<binding>}. */
+	private static final Set<String> EL_PREFIXES = Set.of(ELExpressionEvaluator.EL_PREFIX, ELExpressionEvaluator.RTEL_PREFIX);
+	/** Skyve's expressions with no prefix that are not bindings: the user, the customer, the time and the URL. */
+	private static final Set<String> IMPLICIT_EXPRESSIONS = Set.of(ExpressionEvaluator.USER_EXPRESSION,
+																	ExpressionEvaluator.USERID_EXPRESSION,
+																	ExpressionEvaluator.USERNAME_EXPRESSION,
+																	ExpressionEvaluator.DATAGROUPID_EXPRESSION,
+																	ExpressionEvaluator.CONTACTID_EXPRESSION,
+																	ExpressionEvaluator.CUSTOMER_EXPRESSION,
+																	ExpressionEvaluator.DATE_EXPRESSION,
+																	ExpressionEvaluator.TIME_EXPRESSION,
+																	ExpressionEvaluator.DATETIME_EXPRESSION,
+																	ExpressionEvaluator.TIMESTAMP_EXPRESSION,
+																	ExpressionEvaluator.URL_EXPRESSION);
 
 	/** The user the agent acts for. */
 	private final @Nonnull User user;
@@ -185,46 +216,90 @@ final class AgentDiscovery {
 
 	/**
 	 * Indicates whether a document's bizKey may be described or sent to an agent: it has no expression (it is made by
-	 * code, which is the metadata author's to keep clear of secrets), or nothing in braces in its expression names an
-	 * attribute that is not {@linkplain #isDescribed(Attribute) described}, at any step of a binding. A name in braces
-	 * that does not resolve to an attribute (an expression prefix such as {@code el}, or {@code bean} in EL, whose
-	 * remainder is checked too) is not one; a binding past a collection index is not resolved, and so not checked.
+	 * code, which is the metadata author's to keep clear of secrets), or every part in braces of its expression is
+	 * {@linkplain #isPartDescribed(Customer, Module, Document, String) described}. Literal text outside braces names
+	 * nothing.
 	 *
 	 * <p>Complexity: O(n) time, where n is the number of steps of the bindings in the expression.
 	 *
 	 * @param customer the user's customer; never {@code null}
-	 * @param module the document's module; never {@code null}
 	 * @param document the document; never {@code null}
 	 * @return {@code true} if it may
 	 */
-	static boolean isBizKeyDescribed(@Nonnull Customer customer, @Nonnull Module module, @Nonnull Document document) {
+	static boolean isBizKeyDescribed(@Nonnull Customer customer, @Nonnull Document document) {
 		String expression = document.getBizKeyExpression();
 		if (expression == null) {
 			return true;
 		}
+		Module module = customer.getModule(document.getOwningModuleName());
 		Matcher part = EXPRESSION.matcher(expression);
 		while (part.find()) {
-			Matcher binding = BINDING.matcher(part.group(1));
-			while (binding.find()) {
-				String path = binding.group();
-				if (namesUndescribed(customer, module, document, path) ||
-						(path.startsWith(BEAN_PREFIX) &&
-							namesUndescribed(customer, module, document, path.substring(BEAN_PREFIX.length())))) {
-					return false;
-				}
+			if (! isPartDescribed(customer, module, document, part.group(1))) {
+				return false;
 			}
 		}
 		return true;
 	}
 
 	/**
-	 * Indicates whether a binding, at any of its steps, resolves to an attribute that may not be described.
+	 * Indicates whether an expression's part in braces reads no attribute that is not
+	 * {@linkplain #isDescribed(Attribute) described}, failing closed: what cannot be checked is not described.
+	 *
+	 * <p>A formatter suffix ({@code |name}) is ignored. With no prefix, or the prefix {@code bean}, the part is a
+	 * binding, unless it is one of Skyve's implicit expressions ({@code USER}, {@code DATE} and the like); with
+	 * {@code el} or {@code rtel}, every {@code bean.<binding>} in it is checked; a prefix that reads no value of the
+	 * bean (display names, descriptions, i18n, roles, the stash, the user's attributes) passes; any other prefix (a
+	 * project's own evaluator) does not. A part with an index ({@code [}) does not, since resolution stops silently at
+	 * an index, and neither does a binding that does not resolve.
+	 *
+	 * @param customer the user's customer; never {@code null}
+	 * @param module the document's module; never {@code null}
+	 * @param document the document; never {@code null}
+	 * @param part the text between the braces; never {@code null}
+	 * @return {@code true} if it may be described
+	 */
+	private static boolean isPartDescribed(@Nonnull Customer customer,
+											@Nonnull Module module,
+											@Nonnull Document document,
+											@Nonnull String part) {
+		if (part.indexOf('[') >= 0) {
+			return false;
+		}
+		int pipe = part.lastIndexOf('|');
+		String expression = ((pipe < 0) ? part : part.substring(0, pipe)).strip();
+		int colon = expression.indexOf(':');
+		if (colon < 0) {
+			return IMPLICIT_EXPRESSIONS.contains(expression) || (! namesUndescribed(customer, module, document, expression));
+		}
+		String prefix = expression.substring(0, colon).strip();
+		String rest = expression.substring(colon + 1).strip();
+		if (BindingExpressionEvaluator.PREFIX.equals(prefix)) {
+			return ! namesUndescribed(customer, module, document, rest);
+		}
+		if (EL_PREFIXES.contains(prefix)) {
+			Matcher binding = BINDING.matcher(rest);
+			while (binding.find()) {
+				String path = binding.group();
+				if (path.startsWith(BEAN_PREFIX) &&
+						namesUndescribed(customer, module, document, path.substring(BEAN_PREFIX.length()))) {
+					return false;
+				}
+			}
+			return true;
+		}
+		return VALUELESS_PREFIXES.contains(prefix);
+	}
+
+	/**
+	 * Indicates whether a binding, at any of its steps, resolves to an attribute that may not be described, or does
+	 * not resolve, so that it cannot be checked.
 	 *
 	 * @param customer the user's customer; never {@code null}
 	 * @param module the document's module; never {@code null}
 	 * @param document the document; never {@code null}
 	 * @param path names joined by dots; never {@code null}
-	 * @return {@code true} if a step does; {@code false} if none does, or the binding does not resolve that far
+	 * @return {@code true} if a step does, or the binding does not resolve; {@code false} if every step resolves to an
+	 * 			attribute that may be described, or to none (an implicit attribute)
 	 */
 	private static boolean namesUndescribed(@Nonnull Customer customer,
 												@Nonnull Module module,
@@ -239,8 +314,8 @@ final class AgentDiscovery {
 				attribute = Binder.getMetaDataForBinding(customer, module, document, path.substring(0, end)).getAttribute();
 			}
 			catch (@SuppressWarnings("unused") MetaDataException e) {
-				// not a binding of the document: an expression prefix, a literal or a method
-				return false;
+				// not a binding of the document: it cannot be checked
+				return true;
 			}
 			if ((attribute != null) && (! isDescribed(attribute))) {
 				return true;
@@ -275,27 +350,27 @@ final class AgentDiscovery {
 				if (menu != null) {
 					addLists(module, menu, null, lists);
 				}
-				entry.put("lists", lists);
+				entry.put(AgentTools.LISTS_KEY, lists);
 				List<Map<String, Object>> documents = new ArrayList<>();
 				for (Document document : ownDocuments(module)) {
 					if (isVisible(document)) {
 						documents.add(describe(document));
 					}
 				}
-				entry.put("documents", documents);
+				entry.put(AgentTools.DOCUMENTS_KEY, documents);
 				modules.add(entry);
 			}
 		}
 
 		Map<String, Object> result = new LinkedHashMap<>(8);
-		putIfNotNull(result, "application", UtilImpl.ARCHIVE_NAME);
-		result.put("customer", customer.getName());
+		putIfNotNull(result, AgentTools.APPLICATION_KEY, UtilImpl.ARCHIVE_NAME);
+		result.put(AgentTools.CUSTOMER_KEY, customer.getName());
 		Map<String, Object> person = new LinkedHashMap<>(4);
 		person.put(AgentTools.NAME_KEY, user.getName());
-		putIfNotNull(person, "contactName", user.getContactName());
-		result.put("user", person);
-		result.put("modules", modules);
-		result.put("instructions", AgentTools.INSTRUCTIONS);
+		putIfNotNull(person, AgentTools.CONTACT_NAME_KEY, user.getContactName());
+		result.put(AgentTools.USER_KEY, person);
+		result.put(AgentTools.MODULES_KEY, modules);
+		result.put(AgentTools.INSTRUCTIONS_KEY, AgentTools.INSTRUCTIONS);
 		return result;
 	}
 
@@ -319,7 +394,7 @@ final class AgentDiscovery {
 				if (entry != null) {
 					entry.put(AgentTools.TITLE_KEY, item.getLocalisedName());
 					entry.put(AgentTools.MODULE_KEY, moduleName);
-					putIfNotNull(entry, "path", path);
+					putIfNotNull(entry, AgentTools.PATH_KEY, path);
 					lists.add(entry);
 				}
 			}
@@ -423,8 +498,8 @@ final class AgentDiscovery {
 		result.put(AgentTools.SINGULAR_ALIAS_KEY, document.getLocalisedSingularAlias());
 		result.put(AgentTools.PLURAL_ALIAS_KEY, document.getLocalisedPluralAlias());
 		putIfNotNull(result, AgentTools.DESCRIPTION_KEY, document.getLocalisedDescription());
-		if (isBizKeyDescribed(customer, module, document)) {
-			putIfNotNull(result, "bizKey", document.getBizKeyExpression());
+		if (isBizKeyDescribed(customer, document)) {
+			putIfNotNull(result, Bean.BIZ_KEY, document.getBizKeyExpression());
 		}
 		List<Map<String, Object>> attributes = new ArrayList<>();
 		for (Attribute attribute : document.getAllAttributes(customer)) {
@@ -432,8 +507,8 @@ final class AgentDiscovery {
 				attributes.add(describe(module, document, attribute));
 			}
 		}
-		result.put("attributes", attributes);
-		result.put("queries", queries(module, document));
+		result.put(AgentTools.ATTRIBUTES_KEY, attributes);
+		result.put(AgentTools.QUERIES_KEY, queries(module, document));
 		return result;
 	}
 
@@ -450,20 +525,16 @@ final class AgentDiscovery {
 		AttributeType type = attribute.getAttributeType();
 		Map<String, Object> result = new LinkedHashMap<>(16);
 		result.put(AgentTools.NAME_KEY, attribute.getName());
-		result.put("displayName", attribute.getLocalisedDisplayName());
+		result.put(AgentTools.DISPLAY_NAME_KEY, attribute.getLocalisedDisplayName());
 		putIfNotNull(result, AgentTools.DESCRIPTION_KEY, attribute.getLocalisedDescription());
-		result.put("type", type.name());
+		result.put(AgentTools.TYPE_KEY, type.name());
 		result.put(AgentTools.REQUIRED_KEY, Boolean.valueOf(attribute.isRequired()));
 		if (attribute instanceof LengthField field) {
-			result.put("length", Integer.valueOf(field.getLength()));
+			result.put(AgentTools.LENGTH_KEY, Integer.valueOf(field.getLength()));
 		}
-		Integer scale = switch (type) {
-			case decimal2 -> Integer.valueOf(Decimal2.ZERO.scale());
-			case decimal5 -> Integer.valueOf(Decimal5.ZERO.scale());
-			case decimal10 -> Integer.valueOf(Decimal10.ZERO.scale());
-			default -> null;
-		};
-		putIfNotNull(result, "scale", scale);
+		if ((type == AttributeType.decimal2) || (type == AttributeType.decimal5) || (type == AttributeType.decimal10)) {
+			result.put(AgentTools.SCALE_KEY, Integer.valueOf(AgentValues.scale(type)));
+		}
 		if ((type == AttributeType.enumeration) || (attribute.getDomainType() == DomainType.constant)) {
 			List<DomainValue> domainValues = ((DocumentImpl) document).getDomainValues((CustomerImpl) customer,
 																						DomainType.constant,
@@ -473,7 +544,7 @@ final class AgentDiscovery {
 			List<Map<String, Object>> values = new ArrayList<>(domainValues.size());
 			for (DomainValue domainValue : domainValues) {
 				Map<String, Object> value = new LinkedHashMap<>(4);
-				value.put("code", domainValue.getCode());
+				value.put(AgentTools.CODE_KEY, domainValue.getCode());
 				value.put(AgentTools.DESCRIPTION_KEY, domainValue.getLocalisedDescription());
 				values.add(value);
 			}
@@ -574,8 +645,8 @@ final class AgentDiscovery {
 	 * 			range, or other arguments
 	 */
 	@Nonnull Map<String, Object> searchMetadata(@Nonnull Map<String, Object> arguments) {
-		AgentTools.refuseOtherArguments(arguments, "text", AgentTools.LIMIT_KEY);
-		String text = AgentTools.requiredString(arguments, "text");
+		AgentTools.refuseOtherArguments(arguments, AgentTools.TEXT_KEY, AgentTools.LIMIT_KEY);
+		String text = AgentTools.requiredString(arguments, AgentTools.TEXT_KEY);
 		int length = text.length();
 		if ((length < AgentTools.MIN_SEARCH_TEXT) || (length > AgentTools.MAX_SEARCH_TEXT)) {
 			throw new AgentRefusal(AgentRefusal.BAD_REQUEST,
@@ -603,7 +674,7 @@ final class AgentDiscovery {
 			hits.addAll(kind.subList(0, Math.min(kind.size(), limit - hits.size())));
 		}
 		Map<String, Object> result = new LinkedHashMap<>(2);
-		result.put("hits", hits);
+		result.put(AgentTools.HITS_KEY, hits);
 		return result;
 	}
 
@@ -677,7 +748,7 @@ final class AgentDiscovery {
 				String attributeName = attribute.getName();
 				String displayName = attribute.getLocalisedDisplayName();
 				if (matches(lowerText, attributeName, displayName, attribute.getLocalisedDescription())) {
-					attributes.add(hit("attribute", moduleName, documentName, attributeName, displayName));
+					attributes.add(hit(AgentTools.ATTRIBUTE_KIND, moduleName, documentName, attributeName, displayName));
 				}
 			}
 		}

@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.skyve.impl.web.service.agent.AgentFixtures.BASIC_USER;
 import static org.skyve.impl.web.service.agent.AgentFixtures.commit;
 import static org.skyve.impl.web.service.agent.AgentFixtures.result;
@@ -21,6 +22,7 @@ import org.junit.jupiter.api.Test;
 import org.skyve.CORE;
 import org.skyve.EXT;
 import org.skyve.agent.AgentPrincipal;
+import org.skyve.agent.AgentRateLimitException;
 import org.skyve.agent.AgentScope;
 import org.skyve.agent.AgentService;
 import org.skyve.domain.messages.SecurityException;
@@ -43,7 +45,9 @@ import util.AbstractH2TestTruncate;
  * Tests {@link AgentService#authenticate(String)} against tokens issued by {@link AgentTokens} to security users
  * committed to H2, in a customer that lists {@code admin.AgentUser} in its agent roles: a good token answers its user's
  * principal, records who acted and when the token was used, and is not refused when that record fails; a malformed,
- * unknown, revoked or expired token, or one whose user is inactive, answers {@code null}; the public user, a user
+ * unknown, revoked or expired token, one still carrying its scheme, one with a scope this node does not know, or one
+ * whose user is inactive, answers {@code null}; a request over the rate limit is refused with the seconds to wait;
+ * the public user, a user
  * without an agent role, a user who must change their password, and a customer with agents switched off are refused
  * with a {@link SecurityException}.
  */
@@ -79,7 +83,7 @@ class AgentAuthenticateH2Test extends AbstractH2TestTruncate {
 		String token = issue(alice);
 		String bizId = tokenBizId();
 
-		AgentPrincipal principal = authenticate("Bearer " + token);
+		AgentPrincipal principal = authenticate(token);
 
 		assertNotNull(principal);
 		User user = principal.user();
@@ -115,13 +119,16 @@ class AgentAuthenticateH2Test extends AbstractH2TestTruncate {
 					() -> assertEquals(1, (groups == null) ? 0 : groups.intValue(), "committed before the rollback"));
 	}
 
+	/**
+	 * The token is bare: the transport strips its scheme, so a token that still has one is not a Skyve token.
+	 */
 	@Test
-	void theSchemeIsOptionalAndOfAnyCase() {
+	void aTokenWithItsSchemeIsRefused() {
 		String token = issue(commit(user("aliceAgent", AGENT_USER, BASIC_USER)));
 
-		assertAll(() -> assertNotNull(authenticate(token)),
-					() -> assertNotNull(authenticate("bearer " + token)),
-					() -> assertNotNull(authenticate("BEARER  " + token + ' ')));
+		assertAll(() -> assertNull(authenticate("Bearer " + token)),
+					() -> assertNull(authenticate(token + ' '), "the transport strips whitespace too"),
+					() -> assertNotNull(authenticate(token)));
 	}
 
 	@Test
@@ -129,12 +136,10 @@ class AgentAuthenticateH2Test extends AbstractH2TestTruncate {
 		String token = issue(commit(user("aliceAgent", AGENT_USER, BASIC_USER)));
 
 		assertAll(() -> assertNull(authenticate("")),
-					() -> assertNull(authenticate("Bearer")),
-					() -> assertNull(authenticate("Bearer ")),
 					() -> assertNull(authenticate(token.substring(0, token.length() - 1)), "too short"),
 					() -> assertNull(authenticate(token + 'x'), "too long"),
 					() -> assertNull(authenticate("other_" + token.substring(AgentTokens.TOKEN_PREFIX.length())), "not skyve_"),
-					() -> assertNull(authenticate("Basic " + token), "another scheme"));
+					() -> assertNull(authenticate("Basic " + token), "a scheme"));
 	}
 
 	/**
@@ -145,7 +150,7 @@ class AgentAuthenticateH2Test extends AbstractH2TestTruncate {
 	void aMalformedTokenIsRefusedBeforeTheDatabaseIsRead() {
 		AgentFixtures.dataGroup("pending");
 
-		AgentPrincipal principal = authenticate("Bearer skyve_short");
+		AgentPrincipal principal = authenticate("skyve_short");
 		AbstractPersistence p = AbstractPersistence.get();
 		p.rollback();
 		p.begin();
@@ -166,6 +171,47 @@ class AgentAuthenticateH2Test extends AbstractH2TestTruncate {
 
 		assertAll(() -> assertNull(before, "unknown"),
 					() -> assertNull(authenticate(token), "revoked"));
+	}
+
+	/**
+	 * A token whose scope this node does not know, such as a later version's read during a rolling upgrade, is refused
+	 * as an invalid token, not failed with an exception. (The column holds 4 characters, so the code here is
+	 * {@code edit}.)
+	 */
+	@Test
+	void aTokenWithAScopeThisNodeDoesNotKnowIsRefused() {
+		String token = issue(commit(user("aliceAgent", AGENT_USER, BASIC_USER)));
+		CORE.getPersistence().newSQL("update ADM_AgentToken set scope = 'edit'").execute();
+		AgentFixtures.commit();
+
+		assertNull(authenticate(token));
+	}
+
+	/**
+	 * Every authenticated request counts once against the principal's rate limit, and a tool call does not count
+	 * again: with one request left in the window, a request and its call answer, and the next request is refused with
+	 * the seconds to wait.
+	 */
+	@Test
+	void theRequestOverTheRateLimitIsRefused() {
+		String token = issue(commit(user("aliceAgent", AGENT_USER, BASIC_USER)));
+		DefaultAgentService service = (DefaultAgentService) EXT.getAgentService();
+		String key = "token:" + tokenBizId();
+		long now = System.currentTimeMillis();
+		for (int i = 1; i < DefaultAgentService.REQUESTS_PER_MINUTE; i++) {
+			assertEquals(0, service.refuseOverLimit(key, now));
+		}
+
+		AgentPrincipal last = authenticate(token);
+		assertNotNull(last);
+		Map<String, Object> called = result(last, AgentTools.DESCRIBE_SYSTEM, Map.of());
+		AgentRateLimitException e = assertThrows(AgentRateLimitException.class, () -> authenticate(token));
+
+		int retryAfterSeconds = e.getRetryAfterSeconds();
+		assertAll(() -> assertNotNull(called.get("user"), "the call answered"),
+					() -> assertTrue((retryAfterSeconds >= 1) && (retryAfterSeconds <= 60), "retry after " + retryAfterSeconds),
+					() -> assertEquals("More than " + DefaultAgentService.REQUESTS_PER_MINUTE + " requests a minute; try again in " +
+										retryAfterSeconds + " seconds", e.getMessage()));
 	}
 
 	@Test

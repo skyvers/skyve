@@ -12,6 +12,7 @@ import jakarta.annotation.Nonnull;
  * <p>Threading: immutable.
  */
 public final class AgentRefusal extends RuntimeException {
+	/** The serialisation version of this class. */
 	private static final long serialVersionUID = -4021886447165339146L;
 
 	/** The code of a tool, module, document or query that does not exist or that the principal cannot see. */
@@ -24,7 +25,10 @@ public final class AgentRefusal extends RuntimeException {
 	public static final String TYPE_MISMATCH = "typeMismatch";
 	/** The code of something the tool cannot do yet, such as an attribute type it cannot convert. */
 	public static final String UNSUPPORTED = "unsupported";
-	/** The code of a call over the principal's rate limit. */
+	/**
+	 * The code of a request over the principal's rate limit, which a transport answers when
+	 * {@link org.skyve.agent.AgentService#authenticate(String)} throws {@link org.skyve.agent.AgentRateLimitException}.
+	 */
 	public static final String RATE_LIMITED = "rateLimited";
 
 	/** The reason code, one of the constants of this class. */

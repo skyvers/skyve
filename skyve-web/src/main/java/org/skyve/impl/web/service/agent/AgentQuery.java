@@ -9,11 +9,6 @@ import java.util.regex.Pattern;
 
 import org.skyve.EXT;
 import org.skyve.domain.Bean;
-import org.skyve.domain.types.DateOnly;
-import org.skyve.domain.types.DateTime;
-import org.skyve.domain.types.Enumeration;
-import org.skyve.domain.types.TimeOnly;
-import org.skyve.domain.types.Timestamp;
 import org.skyve.impl.web.SortParameterImpl;
 import org.skyve.metadata.SortDirection;
 import org.skyve.metadata.customer.Customer;
@@ -52,6 +47,8 @@ import jakarta.annotation.Nullable;
 final class AgentQuery {
 	/** A named parameter in a query's from or filter clause or a column's expression, such as {@code :contactId}. */
 	private static final Pattern PARAMETER = Pattern.compile(":[A-Za-z_]");
+	/** The refusal of a call that names both or neither of a query and a document. */
+	private static final String GIVE_ONE_LIST = "Give one of query and document";
 
 	/** What the user can see. */
 	private final @Nonnull AgentDiscovery discovery;
@@ -134,22 +131,21 @@ final class AgentQuery {
 	 * @return a new list; never {@code null}
 	 */
 	static @Nonnull List<Column> columns(@Nonnull AgentDiscovery discovery, @Nonnull MetaDataQueryDefinition query) {
-		return columns(discovery.getCustomer(), query, EXT.newListModel(query));
+		return columns(discovery.getCustomer(), discovery.drivingDocument(query), EXT.newListModel(query));
 	}
 
 	/**
 	 * Returns the columns of a list model that an agent sees.
 	 *
 	 * @param customer the user's customer; never {@code null}
-	 * @param query the model's query; never {@code null}
+	 * @param document the model's driving document; never {@code null}
 	 * @param model the model; never {@code null}
 	 * @return a new list; never {@code null}
 	 */
-	private static @Nonnull List<Column> columns(@Nonnull Customer customer,
-													@Nonnull MetaDataQueryDefinition query,
-													@Nonnull ListModel<Bean> model) {
-		Module module = query.getDocumentModule(customer);
-		Document document = module.getDocument(customer, query.getDocumentName());
+	static @Nonnull List<Column> columns(@Nonnull Customer customer,
+											@Nonnull Document document,
+											@Nonnull ListModel<Bean> model) {
+		Module module = customer.getModule(document.getOwningModuleName());
 		List<MetaDataQueryColumn> queryColumns = model.getColumns();
 		List<Column> result = new ArrayList<>(queryColumns.size());
 		for (MetaDataQueryColumn queryColumn : queryColumns) {
@@ -174,11 +170,11 @@ final class AgentQuery {
 	 * @param column the column; never {@code null}
 	 * @return the column, or {@code null} if an agent may not see it
 	 */
-	private static @Nullable Column column(@Nonnull Customer customer,
-											@Nonnull Module module,
-											@Nonnull Document document,
-											@Nonnull ListModel<Bean> model,
-											@Nonnull MetaDataQueryProjectedColumn column) {
+	static @Nullable Column column(@Nonnull Customer customer,
+									@Nonnull Module module,
+									@Nonnull Document document,
+									@Nonnull ListModel<Bean> model,
+									@Nonnull MetaDataQueryProjectedColumn column) {
 		String binding = column.getBinding();
 		Attribute attribute = (binding == null) ?
 								null :
@@ -217,14 +213,14 @@ final class AgentQuery {
 			entry.put(AgentTools.TITLE_KEY, column.title());
 			Attribute attribute = column.attribute();
 			if (attribute != null) {
-				entry.put("type", attribute.getAttributeType().name());
+				entry.put(AgentTools.TYPE_KEY, attribute.getAttributeType().name());
 			}
 			// a hidden column is in the list's data, which a SmartClient user can show, but not in its grid
 			if (queryColumn.isHidden()) {
-				entry.put("hidden", Boolean.TRUE);
+				entry.put(AgentTools.HIDDEN_KEY, Boolean.TRUE);
 			}
-			entry.put("sortable", Boolean.valueOf(column.sortable()));
-			entry.put("filterable", Boolean.valueOf(column.filterable()));
+			entry.put(AgentTools.SORTABLE_KEY, Boolean.valueOf(column.sortable()));
+			entry.put(AgentTools.FILTERABLE_KEY, Boolean.valueOf(column.filterable()));
 			result.add(entry);
 		}
 		return result;
@@ -273,24 +269,23 @@ final class AgentQuery {
 		String moduleName = AgentTools.requiredString(arguments, AgentTools.MODULE_KEY);
 		String queryName = AgentTools.optionalString(arguments, AgentTools.QUERY_KEY);
 		String documentName = AgentTools.optionalString(arguments, AgentTools.DOCUMENT_KEY);
-		if ((queryName == null) == (documentName == null)) {
-			throw new AgentRefusal(AgentRefusal.BAD_REQUEST, "Give one of query and document");
+		if ((queryName != null) && (documentName != null)) {
+			throw new AgentRefusal(AgentRefusal.BAD_REQUEST, GIVE_ONE_LIST);
 		}
 		int start = AgentTools.integer(arguments, AgentTools.START_KEY, 0, 0, Integer.MAX_VALUE);
 		int limit = AgentTools.integer(arguments, AgentTools.LIMIT_KEY, AgentTools.DEFAULT_QUERY_LIMIT, 1, AgentTools.MAX_QUERY_LIMIT);
 
-		MetaDataQueryDefinition query = query(moduleName, queryName, documentName);
+		MetaDataQueryDefinition query = list(moduleName, queryName, documentName);
 		String unsupported = unsupported(query);
 		if (unsupported != null) {
 			throw new AgentRefusal(AgentRefusal.UNSUPPORTED, unsupported);
 		}
 
 		Customer customer = discovery.getCustomer();
-		Module documentModule = query.getDocumentModule(customer);
-		Document document = documentModule.getDocument(customer, query.getDocumentName());
+		Document document = discovery.drivingDocument(query);
 		ListModel<Bean> model = newListModel(customer, query, document);
-		List<Column> columns = columns(customer, query, model);
-		boolean bizKey = AgentDiscovery.isBizKeyDescribed(customer, documentModule, document);
+		List<Column> columns = columns(customer, document, model);
+		boolean bizKey = AgentDiscovery.isBizKeyDescribed(customer, document);
 		addFilter(model, columns, arguments.get(AgentTools.FILTER_KEY));
 		model.setSortParameters(sorts(columns, arguments.get(AgentTools.SORT_KEY)));
 		model.setStartRow(start);
@@ -313,8 +308,8 @@ final class AgentQuery {
 		result.put(AgentTools.ROWS_KEY, rows);
 		result.put(AgentTools.START_KEY, Integer.valueOf(start));
 		result.put(AgentTools.LIMIT_KEY, Integer.valueOf(limit));
-		result.put("totalRows", Long.valueOf(totalRows));
-		result.put("more", Boolean.valueOf(start + (long) rows.size() < totalRows));
+		result.put(AgentTools.TOTAL_ROWS_KEY, Long.valueOf(totalRows));
+		result.put(AgentTools.MORE_KEY, Boolean.valueOf(start + (long) rows.size() < totalRows));
 		return result;
 	}
 
@@ -345,31 +340,71 @@ final class AgentQuery {
 	 * @param queryName the module query, or {@code null} for a document's default list
 	 * @param documentName the document whose default list it is, or {@code null} for a module query
 	 * @return the query; never {@code null}
-	 * @throws AgentRefusal {@value AgentRefusal#NOT_FOUND} if the user cannot reach it, or it does not exist
+	 * @throws AgentRefusal {@value AgentRefusal#NOT_FOUND} if the user cannot reach it, or it does not exist;
+	 * 			{@value AgentRefusal#BAD_REQUEST} if neither a query nor a document is named
 	 */
-	private @Nonnull MetaDataQueryDefinition query(@Nonnull String moduleName,
+	private @Nonnull MetaDataQueryDefinition list(@Nonnull String moduleName,
 													@Nullable String queryName,
 													@Nullable String documentName) {
-		Customer customer = discovery.getCustomer();
-		Module module = null;
-		for (Module candidate : customer.getModules()) {
-			if (candidate.getName().equals(moduleName)) {
-				module = candidate;
-			}
-		}
 		if (queryName != null) {
-			MetaDataQueryDefinition query = (module == null) ? null : module.getMetaDataQuery(queryName);
-			if ((query == null) || (! discovery.isVisible(moduleName, query, discovery.drivingDocument(query)))) {
-				throw new AgentRefusal(AgentRefusal.NOT_FOUND, "There is no query " + queryName + " in module " + moduleName);
-			}
-			return query;
+			return moduleQuery(moduleName, queryName);
 		}
-		String name = (documentName == null) ? "" : documentName;
-		Document document = (module == null) ? null : discovery.document(module, name);
+		if (documentName != null) {
+			return defaultList(moduleName, documentName);
+		}
+		throw new AgentRefusal(AgentRefusal.BAD_REQUEST, GIVE_ONE_LIST);
+	}
+
+	/**
+	 * Returns a module query, if the user can list it.
+	 *
+	 * @param moduleName the module; never {@code null}
+	 * @param queryName the query; never {@code null}
+	 * @return the query; never {@code null}
+	 * @throws AgentRefusal {@value AgentRefusal#NOT_FOUND} if the user cannot list it, or it does not exist
+	 */
+	private @Nonnull MetaDataQueryDefinition moduleQuery(@Nonnull String moduleName, @Nonnull String queryName) {
+		Module module = module(moduleName);
+		MetaDataQueryDefinition query = (module == null) ? null : module.getMetaDataQuery(queryName);
+		if ((query == null) || (! discovery.isVisible(moduleName, query, discovery.drivingDocument(query)))) {
+			throw new AgentRefusal(AgentRefusal.NOT_FOUND, "There is no query " + queryName + " in module " + moduleName);
+		}
+		return query;
+	}
+
+	/**
+	 * Returns a document's default list from a module, if the user can list it.
+	 *
+	 * @param moduleName the module; never {@code null}
+	 * @param documentName the document; never {@code null}
+	 * @return the list's query; never {@code null}
+	 * @throws AgentRefusal {@value AgentRefusal#NOT_FOUND} if the user cannot list it, or it does not exist
+	 */
+	private @Nonnull MetaDataQueryDefinition defaultList(@Nonnull String moduleName, @Nonnull String documentName) {
+		Module module = module(moduleName);
+		Document document = (module == null) ? null : discovery.document(module, documentName);
 		if ((module == null) || (document == null) || (! discovery.isDefaultListVisible(moduleName, document))) {
-			throw new AgentRefusal(AgentRefusal.NOT_FOUND, "There is no document " + name + " in module " + moduleName);
+			throw new AgentRefusal(AgentRefusal.NOT_FOUND, "There is no document " + documentName + " in module " + moduleName);
 		}
-		return module.getDocumentDefaultQuery(customer, name);
+		return module.getDocumentDefaultQuery(discovery.getCustomer(), documentName);
+	}
+
+	/**
+	 * Returns a module of the user's customer, whether or not its menu shows the user anything: a list the user can
+	 * reach (which the callers check) may be in such a module.
+	 *
+	 * <p>Complexity: O(m) time, where m is the number of the customer's modules.
+	 *
+	 * @param moduleName the module's name, as the agent gave it; never {@code null}
+	 * @return the module, or {@code null} if the customer has none of that name
+	 */
+	private @Nullable Module module(@Nonnull String moduleName) {
+		for (Module module : discovery.getCustomer().getModules()) {
+			if (module.getName().equals(moduleName)) {
+				return module;
+			}
+		}
+		return null;
 	}
 
 	/**
@@ -408,11 +443,15 @@ final class AgentQuery {
 		Filter modelFilter = Objects.requireNonNull(model.getFilter(), "A list model has no filter");
 		for (Object term : terms) {
 			Map<String, Object> map = term(term, AgentTools.FILTER_KEY);
-			AgentTools.refuseOtherArguments(map, AgentTools.BINDING_KEY, "op", "value");
+			AgentTools.refuseOtherArguments(map, AgentTools.BINDING_KEY, AgentTools.OP_KEY, AgentTools.VALUE_KEY);
 			String binding = AgentTools.requiredString(map, AgentTools.BINDING_KEY);
-			String op = AgentTools.requiredString(map, "op");
+			String code = AgentTools.requiredString(map, AgentTools.OP_KEY);
+			FilterOp op = FilterOp.of(code);
+			if (op == null) {
+				throw new AgentRefusal(AgentRefusal.BAD_REQUEST, "There is no filter operator " + code);
+			}
 			Column column = column(columns, binding, true);
-			addTerm(modelFilter, column, binding, op, map.get("value"));
+			addTerm(modelFilter, column, binding, op, map.get(AgentTools.VALUE_KEY));
 		}
 	}
 
@@ -422,27 +461,27 @@ final class AgentQuery {
 	 * @param filter the list's filter; never {@code null}
 	 * @param column the filterable column the term names; never {@code null}
 	 * @param binding the column's binding; never {@code null}
-	 * @param op the operator, one of {@link AgentTools#FILTER_OPERATORS}; never {@code null}
+	 * @param op the operator; never {@code null}
 	 * @param json the term's value, as the agent sent it, or {@code null}
+	 * @throws AgentRefusal {@value AgentRefusal#BAD_REQUEST} for an operator the column's type does not take, or a value
+	 * 			the operator does not take; {@value AgentRefusal#TYPE_MISMATCH} for a value of the wrong type
 	 */
-	private static void addTerm(@Nonnull Filter filter,
-									@Nonnull Column column,
-									@Nonnull String binding,
-									@Nonnull String op,
-									@Nullable Object json) {
-		if (! AgentTools.FILTER_OPERATORS.contains(op)) {
-			throw new AgentRefusal(AgentRefusal.BAD_REQUEST, "There is no filter operator " + op);
-		}
+	static void addTerm(@Nonnull Filter filter,
+							@Nonnull Column column,
+							@Nonnull String binding,
+							@Nonnull FilterOp op,
+							@Nullable Object json) {
 		Attribute attribute = column.attribute();
 		AttributeType type = (attribute == null) ? AttributeType.text : attribute.getAttributeType();
 		// a condition on an association compares the related record's bizId, which is on the row
 		String filterBinding = (type == AttributeType.association) ? binding + '.' + Bean.DOCUMENT_ID : binding;
 		switch (op) {
-			case "null", "notNull" -> addNull(filter, filterBinding, op, json);
-			case "in" -> filter.addIn(filterBinding, values(attribute, binding, json));
-			case "equals" -> ListModel.addEquals(filter, filterBinding, value(attribute, binding, json));
-			case "notEquals" -> ListModel.addNotEquals(filter, filterBinding, value(attribute, binding, json));
-			case "contains", "startsWith", "endsWith" -> addText(filter, filterBinding, op, type, value(attribute, binding, json));
+			case NULL, NOT_NULL -> addNull(filter, filterBinding, op, json);
+			case IN -> filter.addIn(filterBinding, values(attribute, binding, json));
+			case EQUALS -> ListModel.addEquals(filter, filterBinding, value(attribute, binding, json));
+			case NOT_EQUALS -> ListModel.addNotEquals(filter, filterBinding, value(attribute, binding, json));
+			case CONTAINS, STARTS_WITH, ENDS_WITH -> addText(filter, filterBinding, op, type, value(attribute, binding, json));
+			// greaterThan, greaterThanOrEqualTo, lessThan and lessThanOrEqualTo
 			default -> addRange(filter, filterBinding, op, type, value(attribute, binding, json));
 		}
 	}
@@ -452,15 +491,15 @@ final class AgentQuery {
 	 *
 	 * @param filter the list's filter; never {@code null}
 	 * @param binding the binding to filter on; never {@code null}
-	 * @param op {@code null} or {@code notNull}; never {@code null}
+	 * @param op {@link FilterOp#NULL} or {@link FilterOp#NOT_NULL}; never {@code null}
 	 * @param json the term's value, which must be {@code null}
 	 * @throws AgentRefusal {@value AgentRefusal#BAD_REQUEST} for a value
 	 */
-	private static void addNull(@Nonnull Filter filter, @Nonnull String binding, @Nonnull String op, @Nullable Object json) {
+	private static void addNull(@Nonnull Filter filter, @Nonnull String binding, @Nonnull FilterOp op, @Nullable Object json) {
 		if (json != null) {
-			throw new AgentRefusal(AgentRefusal.BAD_REQUEST, "The operator " + op + " takes no value");
+			throw new AgentRefusal(AgentRefusal.BAD_REQUEST, "The operator " + op.code() + " takes no value");
 		}
-		if ("null".equals(op)) {
+		if (op == FilterOp.NULL) {
 			filter.addNull(binding);
 		}
 		else {
@@ -494,21 +533,22 @@ final class AgentQuery {
 	 *
 	 * @param filter the list's filter; never {@code null}
 	 * @param binding the binding to filter on; never {@code null}
-	 * @param op {@code contains}, {@code startsWith} or {@code endsWith}; never {@code null}
+	 * @param op {@link FilterOp#CONTAINS}, {@link FilterOp#STARTS_WITH} or {@link FilterOp#ENDS_WITH}; never
+	 * 			{@code null}
 	 * @param type the column's attribute type; never {@code null}
 	 * @param value the decoded value; never {@code null}
 	 */
 	private static void addText(@Nonnull Filter filter,
 									@Nonnull String binding,
-									@Nonnull String op,
+									@Nonnull FilterOp op,
 									@Nonnull AttributeType type,
 									@Nonnull Object value) {
 		if (! (isText(type) && (value instanceof String text))) {
-			throw new AgentRefusal(AgentRefusal.BAD_REQUEST, "The operator " + op + " is only for text");
+			throw new AgentRefusal(AgentRefusal.BAD_REQUEST, "The operator " + op.code() + " is only for text");
 		}
 		switch (op) {
-			case "contains" -> filter.addContains(binding, text);
-			case "startsWith" -> filter.addStartsWith(binding, text);
+			case CONTAINS -> filter.addContains(binding, text);
+			case STARTS_WITH -> filter.addStartsWith(binding, text);
 			default -> filter.addEndsWith(binding, text);
 		}
 	}
@@ -518,23 +558,23 @@ final class AgentQuery {
 	 *
 	 * @param filter the list's filter; never {@code null}
 	 * @param binding the binding to filter on; never {@code null}
-	 * @param op {@code greaterThan}, {@code greaterThanOrEqualTo}, {@code lessThan} or {@code lessThanOrEqualTo};
-	 * 			never {@code null}
+	 * @param op {@link FilterOp#GREATER_THAN}, {@link FilterOp#GREATER_THAN_OR_EQUAL_TO}, {@link FilterOp#LESS_THAN} or
+	 * 			{@link FilterOp#LESS_THAN_OR_EQUAL_TO}; never {@code null}
 	 * @param type the column's attribute type; never {@code null}
 	 * @param value the decoded value; never {@code null}
 	 */
 	private static void addRange(@Nonnull Filter filter,
 									@Nonnull String binding,
-									@Nonnull String op,
+									@Nonnull FilterOp op,
 									@Nonnull AttributeType type,
 									@Nonnull Object value) {
 		if ((type == AttributeType.bool) || (type == AttributeType.enumeration) || (type == AttributeType.association)) {
-			throw new AgentRefusal(AgentRefusal.BAD_REQUEST, "The operator " + op + " is not for a " + type);
+			throw new AgentRefusal(AgentRefusal.BAD_REQUEST, "The operator " + op.code() + " is not for a " + type);
 		}
 		switch (op) {
-			case "greaterThan" -> ListModel.addGreaterThan(filter, binding, value);
-			case "greaterThanOrEqualTo" -> ListModel.addGreaterThanOrEqualTo(filter, binding, value);
-			case "lessThan" -> ListModel.addLessThan(filter, binding, value);
+			case GREATER_THAN -> ListModel.addGreaterThan(filter, binding, value);
+			case GREATER_THAN_OR_EQUAL_TO -> ListModel.addGreaterThanOrEqualTo(filter, binding, value);
+			case LESS_THAN -> ListModel.addLessThan(filter, binding, value);
 			default -> ListModel.addLessThanOrEqualTo(filter, binding, value);
 		}
 	}
@@ -601,24 +641,32 @@ final class AgentQuery {
 		SortParameter[] result = new SortParameter[terms.size()];
 		for (int i = 0; i < result.length; i++) {
 			Map<String, Object> map = term(terms.get(i), AgentTools.SORT_KEY);
-			AgentTools.refuseOtherArguments(map, AgentTools.BINDING_KEY, "direction");
+			AgentTools.refuseOtherArguments(map, AgentTools.BINDING_KEY, AgentTools.DIRECTION_KEY);
 			String binding = AgentTools.requiredString(map, AgentTools.BINDING_KEY);
-			String direction = AgentTools.optionalString(map, "direction");
+			String direction = AgentTools.optionalString(map, AgentTools.DIRECTION_KEY);
 			Column column = column(columns, binding, false);
 			SortParameter parameter = new SortParameterImpl();
 			parameter.setBy(column.key());
-			if ((direction == null) || "ascending".equals(direction)) {
-				parameter.setDirection(SortDirection.ascending);
-			}
-			else if ("descending".equals(direction)) {
-				parameter.setDirection(SortDirection.descending);
-			}
-			else {
-				throw new AgentRefusal(AgentRefusal.BAD_REQUEST, "A sort direction is ascending or descending");
-			}
+			parameter.setDirection((direction == null) ? SortDirection.ascending : direction(direction));
 			result[i] = parameter;
 		}
 		return result;
+	}
+
+	/**
+	 * Returns the sort direction a sort term names.
+	 *
+	 * @param name the direction's name, as the agent sent it; never {@code null}
+	 * @return the direction; never {@code null}
+	 * @throws AgentRefusal {@value AgentRefusal#BAD_REQUEST} if it is not the name of a direction
+	 */
+	private static @Nonnull SortDirection direction(@Nonnull String name) {
+		for (SortDirection direction : SortDirection.values()) {
+			if (direction.name().equals(name)) {
+				return direction;
+			}
+		}
+		throw new AgentRefusal(AgentRefusal.BAD_REQUEST, "A sort direction is ascending or descending");
 	}
 
 	/**
@@ -666,13 +714,13 @@ final class AgentQuery {
 	 * @param bizKey whether the row's bizKey may be sent (see {@link AgentDiscovery#isBizKeyDescribed})
 	 * @return a new row; never {@code null}
 	 */
-	private static @Nonnull Map<String, Object> row(@Nonnull Bean bean, @Nonnull List<Column> columns, boolean bizKey) {
+	static @Nonnull Map<String, Object> row(@Nonnull Bean bean, @Nonnull List<Column> columns, boolean bizKey) {
 		Map<String, Object> values = new LinkedHashMap<>(columns.size() * 4 / 3 + 1);
 		for (Column column : columns) {
 			String key = column.key();
 			Object value = Binder.get(bean, key);
 			Attribute attribute = column.attribute();
-			values.put(key, (attribute == null) ? untyped(value) : AgentValues.encode(attribute.getAttributeType(), value));
+			values.put(key, (attribute == null) ? AgentValues.encodeByJavaType(value) : AgentValues.encode(attribute.getAttributeType(), value));
 		}
 		Map<String, Object> result = new LinkedHashMap<>(4);
 		result.put(Bean.DOCUMENT_ID, bean.getBizId());
@@ -681,38 +729,5 @@ final class AgentQuery {
 		}
 		result.put(AgentTools.VALUES_KEY, values);
 		return result;
-	}
-
-	/**
-	 * Converts the value of a column with no attribute (an expression, or an implicit attribute) by its Java type, as
-	 * {@link AgentValues} would for an attribute of that type; a value of any other type (such as a JDBC date an
-	 * expression computes) is its {@code toString()}.
-	 *
-	 * @param value the value, or {@code null}
-	 * @return the JSON value: a {@link String}, {@link Number} or {@link Boolean}, or {@code null}
-	 */
-	private static @Nullable Object untyped(@Nullable Object value) {
-		if ((value == null) || (value instanceof String) || (value instanceof Number) || (value instanceof Boolean)) {
-			return value;
-		}
-		if (value instanceof DateOnly date) {
-			return AgentValues.encode(AttributeType.date, date);
-		}
-		if (value instanceof DateTime dateTime) {
-			return AgentValues.encode(AttributeType.dateTime, dateTime);
-		}
-		if (value instanceof Timestamp timestamp) {
-			return AgentValues.encode(AttributeType.timestamp, timestamp);
-		}
-		if (value instanceof TimeOnly time) {
-			return AgentValues.encode(AttributeType.time, time);
-		}
-		if (value instanceof Enumeration enumeration) {
-			return enumeration.toCode();
-		}
-		if (value instanceof Bean bean) {
-			return bean.getBizId();
-		}
-		return value.toString();
 	}
 }
