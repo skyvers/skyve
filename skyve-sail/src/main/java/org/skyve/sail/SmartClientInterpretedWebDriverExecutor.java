@@ -123,6 +123,7 @@ import org.skyve.sail.commands.impl.SmartClientTextCommand;
  * @author simeonsolomou
  */
 public class SmartClientInterpretedWebDriverExecutor extends InterpretedWebDriverExecutor<SmartClientAutomationContext, SmartClientSelenide> {
+	private static final String SELECT = ".select";
 
 	private static final List<ImplicitActionName> EXCLUDED_IMPLICIT_ACTIONS = List.of(ImplicitActionName.Upload);
 
@@ -829,7 +830,7 @@ public class SmartClientInterpretedWebDriverExecutor extends InterpretedWebDrive
 		prepareForInteraction();
 		SmartClientAutomationContext context = context();
 		String binding = move.getBinding();
-		String rowsKey = binding + ".select";
+		String rowsKey = binding + SELECT;
 		List<Locator> rows = context.getLocators(rowsKey);
 		if (rows == null) {
 			throw new MetaDataException(String.format("<dataGridMove /> with binding [%s] is not on the view", binding));
@@ -904,7 +905,7 @@ public class SmartClientInterpretedWebDriverExecutor extends InterpretedWebDrive
 
 		Integer row = requestedRow;
 		if ((row == null) && (step instanceof GridRowStep gridRow) && (gridRow.getRowContaining() != null)) {
-			row = Integer.valueOf(rowContaining(context, binding + ".select", gridRow));
+			row = Integer.valueOf(rowContaining(context, binding + SELECT, gridRow));
 		}
 		if ((! (step instanceof DataGridNew)) && (row == null)) {
 			throw new MetaDataException(String.format("<%s /> with binding [%s] needs a row", step.getClass().getSimpleName(), binding));
@@ -1010,7 +1011,7 @@ public class SmartClientInterpretedWebDriverExecutor extends InterpretedWebDrive
 		}
 		Integer row = requestedRow;
 		if ((row == null) && (step instanceof GridRowStep gridRow) && (gridRow.getRowContaining() != null)) {
-			row = Integer.valueOf(rowContaining(context, listGridIdentifier + ".select", gridRow));
+			row = Integer.valueOf(rowContaining(context, listGridIdentifier + SELECT, gridRow));
 		}
 		if ((! (step instanceof ListGridNew)) && (row == null)) {
 			throw new MetaDataException(String.format("<%s /> on list grid [%s] needs a row", step.getClass().getSimpleName(), listGridIdentifier));
@@ -1240,7 +1241,7 @@ public class SmartClientInterpretedWebDriverExecutor extends InterpretedWebDrive
 		prepareForInteraction();
 		SmartClientAutomationContext context = context();
 		String identifier = test.getIdentifier(context);
-		List<Locator> locators = context.getLocators(identifier + ".select");
+		List<Locator> locators = context.getLocators(identifier + SELECT);
 		if (locators == null) {
 			throw new MetaDataException(String.format("<testGridRows /> grid [%s] is not on the view", identifier));
 		}
@@ -1401,7 +1402,7 @@ public class SmartClientInterpretedWebDriverExecutor extends InterpretedWebDrive
 	private @Nonnull String listGridRows(@Nonnull Step step) {
 		SmartClientAutomationContext context = context();
 		String identifier = step.getIdentifier(context);
-		List<Locator> locators = context.getLocators(identifier + ".select");
+		List<Locator> locators = context.getLocators(identifier + SELECT);
 		if (locators == null) {
 			throw new MetaDataException(String.format("<%s /> list grid [%s] is not on the view",
 														Introspector.decapitalize(step.getClass().getSimpleName()), identifier));
@@ -1541,7 +1542,7 @@ public class SmartClientInterpretedWebDriverExecutor extends InterpretedWebDrive
 		prepareForInteraction();
 		SmartClientAutomationContext context = context();
 		String identifier = capture.getIdentifier(context);
-		String rowsKey = identifier + ".select";
+		String rowsKey = identifier + SELECT;
 		List<Locator> locators = context.getLocators(rowsKey);
 		if (locators == null) {
 			throw new MetaDataException(String.format("<captureCell /> grid [%s] is not on the view", identifier));
@@ -1570,7 +1571,7 @@ public class SmartClientInterpretedWebDriverExecutor extends InterpretedWebDrive
 		prepareForInteraction();
 		SmartClientAutomationContext context = context();
 		String binding = link.getBinding();
-		String rowsKey = binding + ".select";
+		String rowsKey = binding + SELECT;
 		List<Locator> locators = context.getLocators(rowsKey);
 		if (locators == null) {
 			throw new MetaDataException(String.format("<dataGridLink /> with binding [%s] is not on the view", binding));

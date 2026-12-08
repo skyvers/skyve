@@ -153,6 +153,14 @@ import org.skyve.sail.commands.impl.PrimeFacesTextCommand;
  * @author mike
  */
 public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriverExecutor<PrimeFacesAutomationContext, PrimeFacesSelenide> {
+	private static final String SELECT_ON_ROW = "Select on row %d on list grid [%s] (%s)";
+	private static final String LIST_GRID_FILTER = "listGridFilter";
+	private static final String LIST_GRID_SORT = "listGridSort";
+	private static final String EQUALS = "Equals";
+	private static final String NOT_EQUALS = "Not Equals";
+	private static final String NUMERIC = "numeric";
+	private static final String BOOLEAN = "boolean";
+	private static final String INPUT = "_input";
 	
 	private ComponentBuilder componentBuilder;
 	private LayoutBuilder layoutBuilder;
@@ -443,7 +451,7 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 					|| component instanceof InputMask) {
 				success = selenide.text(new PrimeFacesTextCommand(clientId, value, false));
 			} else if (component instanceof DatePicker) {
-				success = selenide.typeOver(clientId + "_input", value);
+				success = selenide.typeOver(clientId + INPUT, value);
 			} else if (component instanceof Spinner) {
 				// the old text deleted with Backspace, then the new typed (see PrimeFacesSelenide.spinner)
 				success = selenide.spinner(clientId, value);
@@ -681,7 +689,7 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 	private @Nullable List<String> actualValues(@Nonnull UIComponent component, @Nonnull String clientId) {
 		List<String> result = new ArrayList<>(3);
 		if (component instanceof SelectBooleanCheckbox || component instanceof TriStateCheckbox) {
-			if (selenide.inputValue(clientId + "_input") == null) {
+			if (selenide.inputValue(clientId + INPUT) == null) {
 				return null;
 			}
 			Boolean value = selenide.checkboxValue(clientId);
@@ -705,7 +713,7 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 			}
 			result.addAll(values);
 		} else if (component instanceof Spinner || component instanceof DatePicker || component instanceof AutoComplete) {
-			String value = selenide.inputValue(clientId + "_input");
+			String value = selenide.inputValue(clientId + INPUT);
 			if (value == null) {
 				return null;
 			}
@@ -1194,7 +1202,7 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 				if (step instanceof DataGridZoom) {
 					selenide.trace(String.format("Zoom on row %d on data grid [%s] (%s)", row, binding, dataGridClientId));
 				} else if (step instanceof DataGridSelect) {
-					selenide.trace(String.format("Select on row %d on list grid [%s] (%s)", row, binding, dataGridClientId));
+					selenide.trace(String.format(SELECT_ON_ROW, row, binding, dataGridClientId));
 				} else {
 					ajax = true;
 					selenide.trace(String.format("Remove on row %d on data grid [%s] (%s)", row, binding, dataGridClientId));
@@ -1385,7 +1393,7 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 						selenide.trace(
 								String.format("Zoom on row %d on list grid [%s] (%s)", row, listGridIdentifier, listGridClientId));
 					} else if (step instanceof ListGridSelect) {
-						selenide.trace(String.format("Select on row %d on list grid [%s] (%s)", row, listGridIdentifier, listGridClientId));
+						selenide.trace(String.format(SELECT_ON_ROW, row, listGridIdentifier, listGridClientId));
 					} else {
 						selenide.trace(String.format("Delete on row %d on list grid [%s] (%s)", row, listGridIdentifier, listGridClientId));
 					}
@@ -1437,7 +1445,7 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 			return false;
 		}
 		if (step instanceof ListGridSelect) {
-			selenide.trace(String.format("Select on row %d on list grid [%s] (%s)", row, listGridIdentifier, gridClientId));
+			selenide.trace(String.format(SELECT_ON_ROW, row, listGridIdentifier, gridClientId));
 			return selenide.vueListGridSelect(gridClientId, row.intValue());
 		}
 		selenide.trace(String.format("Zoom on row %d on list grid [%s] (%s)", row, listGridIdentifier, gridClientId));
@@ -1556,9 +1564,9 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 	 */
 	@Override
 	protected void filterListGrid(ListGridFilter filter, String column, @Nullable String value, FilterOperator operator) {
-		ListGridOnPage grid = listGridOnPage(filter, "listGridFilter");
+		ListGridOnPage grid = listGridOnPage(filter, LIST_GRID_FILTER);
 		if (grid.vue()) {
-			VueColumn vueColumn = vueColumn(grid, column, "listGridFilter", true);
+			VueColumn vueColumn = vueColumn(grid, column, LIST_GRID_FILTER, true);
 			String type = vueColumn.type();
 			VueFilterInput input = vueFilterInput(type);
 			if (input == null) {
@@ -1588,7 +1596,7 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 			selenide.vueListGridFilter(grid.clientId(), vueColumn.field(), matchMode, entered, input);
 		}
 		else {
-			UIComponent facesColumn = facesColumn(grid, column, "listGridFilter");
+			UIComponent facesColumn = facesColumn(grid, column, LIST_GRID_FILTER);
 			String toggleId = facesFilterToggleId(grid);
 			UIComponent chooser = facesColumn.getFacet("filter");
 			if ((chooser instanceof SelectOneMenu) || (chooser instanceof TriStateCheckbox)) {
@@ -1662,12 +1670,12 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 	 */
 	@Override
 	protected void sortListGrid(ListGridSort sort, String column, boolean descending) {
-		ListGridOnPage grid = listGridOnPage(sort, "listGridSort");
+		ListGridOnPage grid = listGridOnPage(sort, LIST_GRID_SORT);
 		if (grid.vue()) {
-			selenide.vueListGridSort(grid.clientId(), vueColumn(grid, column, "listGridSort", false).field(), descending);
+			selenide.vueListGridSort(grid.clientId(), vueColumn(grid, column, LIST_GRID_SORT, false).field(), descending);
 		}
 		else {
-			UIComponent facesColumn = facesColumn(grid, column, "listGridSort");
+			UIComponent facesColumn = facesColumn(grid, column, LIST_GRID_SORT);
 			selenide.facesListGridSort(grid.clientId(), PrimeFacesAutomationContext.clientId(facesColumn), descending);
 		}
 		checkSuccess("expected no error messages after <listGridSort />");
@@ -1762,38 +1770,38 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 			return switch (operator) {
 				case contains -> "Contains";
 				case startsWith -> "Starts With";
-				case equals -> "Equals";
-				case notEquals -> "Not Equals";
+				case equals -> EQUALS;
+				case notEquals -> NOT_EQUALS;
 				default -> null;
 			};
 		}
-		if ("numeric".equals(type)) {
+		if (NUMERIC.equals(type)) {
 			return switch (operator) {
-				case equals -> "Equals";
-				case notEquals -> "Not Equals";
+				case equals -> EQUALS;
+				case notEquals -> NOT_EQUALS;
 				case lessThan -> "Less Than";
 				case greaterThan -> "Greater Than";
 				default -> null;
 			};
 		}
-		if ("enum".equals(type) || "boolean".equals(type)) {
+		if ("enum".equals(type) || BOOLEAN.equals(type)) {
 			return switch (operator) {
-				case equals -> "Equals";
-				case notEquals -> "Not Equals";
+				case equals -> EQUALS;
+				case notEquals -> NOT_EQUALS;
 				default -> null;
 			};
 		}
 		if ("date".equals(type) || "dateTime".equals(type) || "timestamp".equals(type)) {
 			return switch (operator) {
-				case equals -> "Equals";
-				case notEquals -> "Not Equals";
+				case equals -> EQUALS;
+				case notEquals -> NOT_EQUALS;
 				case lessThan -> "Before";
 				case greaterThan -> "After";
 				default -> null;
 			};
 		}
 		if ("time".equals(type)) {
-			return (operator == FilterOperator.equals) ? "Equals" : null;
+			return (operator == FilterOperator.equals) ? EQUALS : null;
 		}
 		return null;
 	}
@@ -1803,9 +1811,9 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 	 */
 	private static @Nullable VueFilterInput vueFilterInput(@Nonnull String type) {
 		return switch (type) {
-			case "text", "numeric" -> VueFilterInput.TEXT;
+			case "text", NUMERIC -> VueFilterInput.TEXT;
 			case "enum" -> VueFilterInput.OPTION;
-			case "boolean" -> VueFilterInput.CHECK;
+			case BOOLEAN -> VueFilterInput.CHECK;
 			case "date", "dateTime", "timestamp", "time" -> VueFilterInput.CALENDAR;
 			default -> null;
 		};
@@ -1924,10 +1932,10 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 		if ("text".equals(type)) {
 			return "a text column filters with contains, startsWith, equals or notEquals";
 		}
-		if ("numeric".equals(type)) {
+		if (NUMERIC.equals(type)) {
 			return "a numeric column filters with equals, notEquals, lessThan or greaterThan";
 		}
-		if ("enum".equals(type) || "boolean".equals(type)) {
+		if ("enum".equals(type) || BOOLEAN.equals(type)) {
 			return "an enum or boolean column filters with equals or notEquals";
 		}
 		if ("time".equals(type)) {

@@ -45,13 +45,17 @@ import org.skyve.sail.PrimeFacesVueListGrid;
  * property for each of the above (see {@link PrimeFacesVueListGrid#state(String)}), for a {@code testScript}.
  */
 public final class VueListGridCheck extends AbstractVueListGridCall {
+	private static final String SUMMARY = "summary";
+	private static final String EMPTY = "empty";
+	private static final String FOOTER = "footer";
+	private static final String ROWCLICKZOOMS = "rowClickZooms";
 	private static final String NONE = "none";
 	private static final String[] LISTS = {"columns", "filterable", "filtered", "sortable", "sort"};
 	private static final String[] TEXTS = {"operator", "snapshot", "newButton", "fab", "zoom", "toolbar", "pager", "page", "pages",
 											"rowsPerPage", "chooser", "header"};
 	private static final String[] CONTAINS = {"selected", "error"};
 	private static final String[] COUNTS = {"rows", "images", "links"};
-	private static final List<String> CONTROLS = List.of("chooser", "snapshot", "operator", "summary", "paginator");
+	private static final List<String> CONTROLS = List.of("chooser", "snapshot", "operator", SUMMARY, "paginator");
 
 	/** Takes the expectations and the grid's names. */
 	public VueListGridCheck() {
@@ -68,7 +72,7 @@ public final class VueListGridCheck extends AbstractVueListGridCall {
 		result.addAll(List.of(TEXTS));
 		result.addAll(List.of(CONTAINS));
 		result.addAll(List.of(COUNTS));
-		result.addAll(List.of("empty", "footer", "rowClickZooms", "summary", "absent"));
+		result.addAll(List.of(EMPTY, FOOTER, ROWCLICKZOOMS, SUMMARY, "absent"));
 		return result.toArray(String[]::new);
 	}
 
@@ -99,10 +103,10 @@ public final class VueListGridCheck extends AbstractVueListGridCall {
 				expected.put(name, Integer.valueOf(parameters.integer(name, 0, 0)));
 			}
 		}
-		String empty = parameters.optional("empty");
-		Map<String, String> footer = footer(parameters.optional("footer"));
-		Boolean rowClickZooms = (parameters.optional("rowClickZooms") == null) ? null : Boolean.valueOf(parameters.bool("rowClickZooms", false));
-		String summary = parameters.optional("summary");
+		String empty = parameters.optional(EMPTY);
+		Map<String, String> footer = footer(parameters.optional(FOOTER));
+		Boolean rowClickZooms = (parameters.optional(ROWCLICKZOOMS) == null) ? null : Boolean.valueOf(parameters.bool(ROWCLICKZOOMS, false));
+		String summary = parameters.optional(SUMMARY);
 		List<String> absent = parameters.list("absent");
 		for (String control : absent) {
 			if (! CONTROLS.contains(control)) {
@@ -133,19 +137,19 @@ public final class VueListGridCheck extends AbstractVueListGridCall {
 				wrong.add(String.format("%s should be %s but the grid shows %s", name, describe(wanted), describe(shown)));
 			}
 		}
-		if ((empty != null) && ((state.get("empty") == null) || (! state.get("empty").toString().contains(empty.trim())))) {
-			wrong.add(String.format("empty should contain '%s' but the grid shows %s", empty.trim(), describe(state.get("empty"))));
+		if ((empty != null) && ((state.get(EMPTY) == null) || (! state.get(EMPTY).toString().contains(empty.trim())))) {
+			wrong.add(String.format("empty should contain '%s' but the grid shows %s", empty.trim(), describe(state.get(EMPTY))));
 		}
 		if (footer != null) {
-			checkFooter(footer, state.get("footer"), wrong);
+			checkFooter(footer, state.get(FOOTER), wrong);
 		}
-		if ((rowClickZooms != null) && (! rowClickZooms.equals(state.get("rowClickZooms")))) {
-			wrong.add(String.format("rowClickZooms should be %s but the grid shows %s", rowClickZooms, describe(state.get("rowClickZooms"))));
+		if ((rowClickZooms != null) && (! rowClickZooms.equals(state.get(ROWCLICKZOOMS)))) {
+			wrong.add(String.format("rowClickZooms should be %s but the grid shows %s", rowClickZooms, describe(state.get(ROWCLICKZOOMS))));
 		}
 		if (summary != null) {
 			String wanted = NONE.equalsIgnoreCase(summary.trim()) ? "" : summary.trim();
-			if (! wanted.equals(state.get("summary"))) {
-				wrong.add(String.format("summary should be %s but the grid shows %s", wanted.isEmpty() ? NONE : wanted, describe(state.get("summary"))));
+			if (! wanted.equals(state.get(SUMMARY))) {
+				wrong.add(String.format("summary should be %s but the grid shows %s", wanted.isEmpty() ? NONE : wanted, describe(state.get(SUMMARY))));
 			}
 		}
 		for (String control : absent) {

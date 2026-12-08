@@ -32,6 +32,7 @@ import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
 
 abstract class CrossBrowserSelenium {
+	private static final String PREFS = "prefs";
 	/** The Chrome and Edge argument that turns features off, followed by their names, comma separated. */
 	static final String DISABLE_FEATURES = "--disable-features=";
 	/**
@@ -309,8 +310,8 @@ abstract class CrossBrowserSelenium {
 	 */
 	static @Nullable Object chromiumPreferences(@Nonnull ChromiumOptions<?> options) {
 		for (Object value : options.asMap().values()) {
-			if ((value instanceof Map<?, ?> map) && map.containsKey("prefs")) {
-				return map.get("prefs");
+			if ((value instanceof Map<?, ?> map) && map.containsKey(PREFS)) {
+				return map.get(PREFS);
 			}
 		}
 		return null;
@@ -329,7 +330,7 @@ abstract class CrossBrowserSelenium {
 		if (existing instanceof Map) {
 			preferences.putAll((Map<String, Object>) existing);
 		}
-		options.setExperimentalOption("prefs", preferences);
+		options.setExperimentalOption(PREFS, preferences);
 	}
 
 	/**

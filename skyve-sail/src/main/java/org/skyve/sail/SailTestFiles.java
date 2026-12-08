@@ -53,6 +53,7 @@ import jakarta.annotation.Nullable;
  * These are a test's inputs. {@link SailMedia} is a run's evidence (snapshots and screencast), which is separate.
  */
 public final class SailTestFiles {
+	private static final String PHOTO = "photo-";
 	/** The folder the files are made in. */
 	public static final Path FOLDER = Path.of("target", "sail-test-files").toAbsolutePath();
 	/** The width of {@link #oversizePhoto()}, in pixels. */
@@ -207,7 +208,7 @@ public final class SailTestFiles {
 		if ((bytes <= 0) || (bytes > Integer.MAX_VALUE - 8)) {
 			throw new IllegalArgumentException("A SAIL test photo of " + bytes + " bytes can't be made: use 1 to " + (Integer.MAX_VALUE - 8));
 		}
-		Path result = FOLDER.resolve("photo-" + bytes + ".jpg");
+		Path result = FOLDER.resolve(PHOTO + bytes + ".jpg");
 		if (size(result) == bytes) {
 			return result;
 		}
@@ -228,7 +229,7 @@ public final class SailTestFiles {
 		if ((width < 1) || (height < 1) || (width > MAXIMUM_SIDE) || (height > MAXIMUM_SIDE)) {
 			throw new IllegalArgumentException("A SAIL test photo of " + width + " x " + height + " can't be made: each side must be 1 to " + MAXIMUM_SIDE);
 		}
-		Path result = FOLDER.resolve("photo-" + width + "x" + height + ".jpg");
+		Path result = FOLDER.resolve(PHOTO + width + "x" + height + ".jpg");
 		int[] dimensions = dimensions(result);
 		if ((dimensions != null) && (dimensions[0] == width) && (dimensions[1] == height)) {
 			return result;
@@ -275,7 +276,7 @@ public final class SailTestFiles {
 	 */
 	public static synchronized @Nonnull Path file(@Nonnull String name, long bytes) {
 		if (name.isEmpty() || name.equals(".") || name.equals("..") || (name.indexOf('/') >= 0) || (name.indexOf('\\') >= 0)
-				|| name.indexOf('\0') >= 0 || name.endsWith(PARTIAL) || name.startsWith("photo-") || name.startsWith("video-")) {
+				|| name.indexOf('\0') >= 0 || name.endsWith(PARTIAL) || name.startsWith(PHOTO) || name.startsWith("video-")) {
 			throw new IllegalArgumentException("A SAIL test file can't be named '" + name + "': use a plain file name, not ending in "
 												+ PARTIAL + " or starting with photo- or video-");
 		}

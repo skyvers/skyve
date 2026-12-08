@@ -27,6 +27,7 @@ import jakarta.annotation.Nullable;
  * exceed), over every sample of the interaction, failed ones included.
  */
 final class SailLoadReport {
+	private static final String TD_CLOSE = "</td>";
 	/** How many characters of a failure message the summary shows. */
 	private static final int MESSAGE_LENGTH = 400;
 
@@ -302,7 +303,10 @@ final class SailLoadReport {
 				withFailedInteraction.add(key);
 				Throwable cause = thrown.get(key);
 				String failure = sample.failure();
-				String message = (failure != null) ? failure : ((cause == null) ? "(no message)" : message(cause));
+				String message = failure;
+				if (message == null) {
+					message = (cause == null) ? "(no message)" : message(cause);
+				}
 				add(kinds, "interaction \"" + sample.interaction() + '"', sample.user(), sample.iteration(), message, cause);
 			}
 		}
@@ -600,7 +604,7 @@ final class SailLoadReport {
 		result.append("<h2>Interactions</h2>\n<table><tr><th>interaction</th><th>count</th><th>failed</th><th>median ms</th>")
 				.append("<th>p95 ms</th><th>max ms</th></tr>\n");
 		for (InteractionStats interaction : interactions) {
-			result.append("<tr><td>").append(SailMediaHtml.escape(interaction.name())).append("</td>").append(cell(interaction.count()))
+			result.append("<tr><td>").append(SailMediaHtml.escape(interaction.name())).append(TD_CLOSE).append(cell(interaction.count()))
 					.append(cell(interaction.failures())).append(cell(interaction.medianMillis())).append(cell(interaction.p95Millis()))
 					.append(cell(interaction.maxMillis())).append("</tr>\n");
 		}
@@ -612,7 +616,7 @@ final class SailLoadReport {
 		if (! failureKinds.isEmpty()) {
 			result.append("<h2>First failure of each kind</h2>\n<table><tr><th>kind</th><th>times</th><th>first</th><th>message</th></tr>\n");
 			for (FailureKind kind : failureKinds) {
-				result.append("<tr><td>").append(SailMediaHtml.escape(kind.kind())).append("</td>").append(cell(kind.count()))
+				result.append("<tr><td>").append(SailMediaHtml.escape(kind.kind())).append(TD_CLOSE).append(cell(kind.count()))
 						.append("<td>user ").append(kind.user()).append(" iteration ").append(kind.iteration()).append("</td><td>")
 						.append(SailMediaHtml.escape(kind.message())).append("</td></tr>\n");
 			}
@@ -624,7 +628,7 @@ final class SailLoadReport {
 	}
 
 	private static @Nonnull String cell(long value) {
-		return "<td class=\"n\">" + value + "</td>";
+		return "<td class=\"n\">" + value + TD_CLOSE;
 	}
 
 }

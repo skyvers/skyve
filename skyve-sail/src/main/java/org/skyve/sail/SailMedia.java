@@ -5,6 +5,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -71,6 +72,7 @@ import org.skyve.sail.browser.SailBrowserControl;
  * so the test thread never waits for them until the run ends.
  */
 public final class SailMedia {
+	private static final String INDEX_HTML = "index.html";
 	/**
 	 * System property naming a directory for step snapshots and their film strip.
 	 * @deprecated	use {@link SailSettings#SNAPSHOT_DIR}
@@ -116,7 +118,7 @@ public final class SailMedia {
 	 * This JVM's run of tests, for the list of runs to show each session's runs together in the order they ran: when
 	 * this class was loaded, as a folder time.
 	 */
-	static final String SESSION = FOLDER_TIME.format(LocalDateTime.now());
+	static final String SESSION = FOLDER_TIME.format(LocalDateTime.now(ZoneId.systemDefault()));
 	/** Numbers the units (see {@link #beginUnit(String)}) of this session. */
 	private static final AtomicInteger UNITS = new AtomicInteger();
 
@@ -297,7 +299,7 @@ public final class SailMedia {
 			return null;
 		}
 
-		LocalDateTime now = LocalDateTime.now();
+		LocalDateTime now = LocalDateTime.now(ZoneId.systemDefault());
 		String test = testName();
 		String label = LABEL.get();
 		// a load run's virtual users start runs at the same time: their folders name the user and iteration
@@ -550,12 +552,12 @@ public final class SailMedia {
 	/** Writes the film strip, the player and each directory's list of runs. */
 	private void writePages() {
 		try {
-			Path filmStrip = (snapshotRun == null) ? null : snapshotRun.resolve("index.html");
+			Path filmStrip = (snapshotRun == null) ? null : snapshotRun.resolve(INDEX_HTML);
 			Path player = (videoRun == null) ? null : videoRun.resolve("player.html");
 			String summary = runJson(info, place, steps, passed);
 			if (filmStrip != null) {
 				String playerLink = (player == null) ? null : link(snapshotRun, player);
-				Files.writeString(filmStrip, SailRunPages.filmStripHtml(info, steps, playerLink, link(snapshotRun, snapshotList.resolve("index.html"))),
+				Files.writeString(filmStrip, SailRunPages.filmStripHtml(info, steps, playerLink, link(snapshotRun, snapshotList.resolve(INDEX_HTML))),
 									StandardCharsets.UTF_8);
 				Files.writeString(snapshotRun.resolve(RUN_JSON), summary, StandardCharsets.UTF_8);
 				writeRunsIndex(snapshotRun.getParent(), snapshotList);
@@ -567,7 +569,7 @@ public final class SailMedia {
 					written = new ArrayList<>(frames);
 				}
 				Files.writeString(videoRun.resolve("video.js"), SailRunPages.videoScript(info, written, steps, filmStripLink), StandardCharsets.UTF_8);
-				Files.writeString(player, SailRunPages.playerHtml(info, steps, filmStripLink, link(videoRun, videoList.resolve("index.html"))),
+				Files.writeString(player, SailRunPages.playerHtml(info, steps, filmStripLink, link(videoRun, videoList.resolve(INDEX_HTML))),
 									StandardCharsets.UTF_8);
 				Files.writeString(videoRun.resolve(RUN_JSON), summary, StandardCharsets.UTF_8);
 				writeRunsIndex(videoRun.getParent(), videoList);
@@ -598,7 +600,7 @@ public final class SailMedia {
 			Path list = folder.getValue();
 			try {
 				org.skyve.util.FileUtil.delete(run.toFile());
-				if (Files.exists(list.resolve("index.html"))) {
+				if (Files.exists(list.resolve(INDEX_HTML))) {
 					writeRunsIndex(run.getParent(), list);
 				}
 			}
@@ -623,10 +625,10 @@ public final class SailMedia {
 	private static synchronized void writeRunsIndex(@Nonnull Path directory, @Nonnull Path list) throws IOException {
 		List<SailRunsList.ListedRun> runs = SailRunsList.listedRuns(directory);
 		String runsLink = list.equals(directory) ? "" : link(list, directory) + '/';
-		Files.writeString(list.resolve("index.html"), SailRunsList.runsIndexHtml(runs, runsLink), StandardCharsets.UTF_8);
+		Files.writeString(list.resolve(INDEX_HTML), SailRunsList.runsIndexHtml(runs, runsLink), StandardCharsets.UTF_8);
 		Files.writeString(directory.resolve(RUNS_ORDER_JS), SailRunsList.runsOrderScript(runs), StandardCharsets.UTF_8);
 		if (! runsLink.isEmpty()) {
-			Files.deleteIfExists(directory.resolve("index.html"));
+			Files.deleteIfExists(directory.resolve(INDEX_HTML));
 		}
 	}
 
@@ -730,7 +732,7 @@ public final class SailMedia {
 
 	/** Makes text safe for a file name: letters, digits and dashes, at most {@code max} characters. */
 	static @Nonnull String sanitise(@Nonnull String text, int max) {
-		String result = text.replaceAll("[^A-Za-z0-9.]+", "-").replaceAll("-{2,}", "-").replaceAll("^-|-$", "");
+		String result = text.replaceAll("[^A-Za-z0-9.]+", "-").replaceAll("-{2,}", "-").replaceAll("(^-)|(-$)", "");
 		if (result.length() > max) {
 			result = result.substring(0, max).replaceAll("-$", "");
 		}

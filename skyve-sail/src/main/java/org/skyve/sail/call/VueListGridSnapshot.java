@@ -21,19 +21,20 @@ import org.skyve.sail.PrimeFacesVueListGrid.Snapshot;
  * shows afterwards ({@code None} for none).
  */
 public final class VueListGridSnapshot extends AbstractVueListGridCall {
+	private static final String ACTION = "action";
 	/** Takes action, name and the grid's names. */
 	public VueListGridSnapshot() {
-		super("action", "name");
+		super(ACTION, "name");
 	}
 
 	/** For the unit tests. */
 	VueListGridSnapshot(@Nonnull Function<Context, PrimeFacesVueListGrid> grids) {
-		super(grids, "action", "name");
+		super(grids, ACTION, "name");
 	}
 
 	@Override
 	protected @Nullable String run(@Nonnull SailCallParameters parameters, @Nonnull Grid grid) {
-		Snapshot action = parameters.requiredChoice("action", Snapshot.class);
+		Snapshot action = parameters.requiredChoice(ACTION, Snapshot.class);
 		String name = (action == Snapshot.NONE) ? parameters.optional("name") : parameters.required("name");
 		if ((action == Snapshot.NONE) && (name != null)) {
 			throw new IllegalArgumentException(name() + " takes no name with action none");

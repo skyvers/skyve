@@ -64,7 +64,7 @@ public final class SailProfiles {
 	 * digits since 1973), a hyphen and the pid of its JVM; and, once a JVM has begun deleting it, {@code .deleting-}
 	 * and that JVM's pid.
 	 */
-	private static final Pattern RUN_FOLDER = Pattern.compile("([0-9a-z]{8,13})-[0-9]{1,19}(?:\\.deleting-[0-9]{1,19})?");
+	private static final Pattern RUN_FOLDER = Pattern.compile("([0-9a-z]{8,13})-\\d{1,19}(?:\\.deleting-\\d{1,19})?");
 	/** The file in each run folder SailProfiles makes, which marks it as one for the sweep. */
 	static final String MARKER = ".sail-run";
 	/** What a run folder's name ends with once a JVM has begun deleting it, before that JVM's pid. */

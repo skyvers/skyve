@@ -62,6 +62,7 @@ import org.skyve.sail.BrowserConfiguration.Browsers;
  * A resolved {@code SailSettings} is an immutable snapshot of the sources as they were when it was resolved.
  */
 public final class SailSettings {
+	private static final String TARGET = "target";
 	/** The prefix of every SAIL setting's key. */
 	public static final String PREFIX = "sail.";
 	/** The Skyve base URL (ending in {@code /}) that SAIL tests run against; no default. */
@@ -132,11 +133,11 @@ public final class SailSettings {
 	/** The timeout for every wait on the browser when none is set. */
 	public static final long DEFAULT_TIMEOUT_SECONDS = 30L;
 	/** Where failure screenshots go when an evidence request asks for them and no directory is given. */
-	public static final Path DEFAULT_FAILURE_DIR = Path.of("target", "sail", "failures");
+	public static final Path DEFAULT_FAILURE_DIR = Path.of(TARGET, "sail", "failures");
 	/** Where snapshots and video go when an evidence request asks for them and no directory is given. */
-	public static final Path DEFAULT_MEDIA_DIR = Path.of("target", "sail", "media");
+	public static final Path DEFAULT_MEDIA_DIR = Path.of(TARGET, "sail", "media");
 	/** Where device profiles go when no folder is given. */
-	public static final Path DEFAULT_PROFILES_DIR = Path.of("target", "sail-profiles");
+	public static final Path DEFAULT_PROFILES_DIR = Path.of(TARGET, "sail-profiles");
 	/** How many hours old a run's device profiles must be before a later run deletes them, when none is set. */
 	public static final int DEFAULT_PROFILES_KEEP_HOURS = 12;
 
@@ -938,7 +939,7 @@ public final class SailSettings {
 			if (home == null) {
 				return null;
 			}
-			file = home.resolve(".skyve").resolve("sail.properties");
+			file = home.resolve(".skyve").resolve(PROPERTIES);
 			if (! Files.isRegularFile(file)) {
 				return null;
 			}

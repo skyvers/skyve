@@ -18,6 +18,7 @@ import org.skyve.sail.PrimeFacesVueListGrid;
  * Plus the grid's names ({@link AbstractVueListGridCall}). Its variable is what the drop down shows afterwards.
  */
 public final class VueListGridOperator extends AbstractVueListGridCall {
+	private static final String MATCH = "match";
 	/** The choices. */
 	enum Match {
 		ALL,
@@ -26,17 +27,17 @@ public final class VueListGridOperator extends AbstractVueListGridCall {
 
 	/** Takes match and the grid's names. */
 	public VueListGridOperator() {
-		super("match");
+		super(MATCH);
 	}
 
 	/** For the unit tests. */
 	VueListGridOperator(@Nonnull Function<Context, PrimeFacesVueListGrid> grids) {
-		super(grids, "match");
+		super(grids, MATCH);
 	}
 
 	@Override
 	protected @Nullable String run(@Nonnull SailCallParameters parameters, @Nonnull Grid grid) {
-		Match match = parameters.requiredChoice("match", Match.class);
+		Match match = parameters.requiredChoice(MATCH, Match.class);
 		PrimeFacesVueListGrid driver = grid.driver();
 		driver.operator(grid.id(), match == Match.ANY);
 		return String.valueOf(driver.state(grid.id()).get("operator"));

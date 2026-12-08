@@ -17,19 +17,21 @@ import jakarta.annotation.Nullable;
  * such, and are inlined into each page, so the pages stay static and open from the file system.
  */
 final class SailMediaHtml {
+	/** The end of an inlined script, with the line break after it. */
+	private static final String SCRIPT_END = "</script>\n";
 	/** The pages' shared style: light and dark from the system setting, a header, cards, tables, badges and the pop-up. */
 	static final String STYLE = "<style>\n" + resource("pages.css") + "\n</style>\n";
 	/** The video player's own style. */
 	static final String PLAYER_STYLE = "<style>\n" + resource("player.css") + "\n</style>\n";
 	/** The video player's script. */
-	static final String PLAYER_SCRIPT = "<script>" + resource("player.js") + "</script>\n";
+	static final String PLAYER_SCRIPT = "<script>" + resource("player.js") + SCRIPT_END;
 	/**
 	 * A run page's previous and next run buttons: the directory's runs in order ({@value SailMedia#RUNS_ORDER_JS}), then
 	 * the script that fills in the buttons from them.
 	 */
-	static final String RUN_NAV_SCRIPT = "<script src=\"../" + SailMedia.RUNS_ORDER_JS + "\"></script><script>" + resource("runnav.js") + "</script>\n";
+	static final String RUN_NAV_SCRIPT = "<script src=\"../" + SailMedia.RUNS_ORDER_JS + "\"></script><script>" + resource("runnav.js") + SCRIPT_END;
 	/** The list of runs' filters. */
-	static final String RUNS_SCRIPT = "<script>" + resource("runs.js") + "</script>\n";
+	static final String RUNS_SCRIPT = "<script>" + resource("runs.js") + SCRIPT_END;
 
 	/** Reads one of the pages' styles or scripts from {@code org/skyve/sail/media/} (in the skyve-sail jar). */
 	private static @Nonnull String resource(@Nonnull String name) {

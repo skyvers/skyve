@@ -62,6 +62,19 @@ public class PrimeFacesSelenide extends Selenide<
 	PrimeFacesTabCommand,
 	PrimeFacesTextCommand,
 	PrimeFacesSelectOneCommand> {
+	private static final String COLUMN_OF_LIST_GRID = "column %s of list grid %s";
+	private static final String DROPDOWN_LABEL = ".p-dropdown-label";
+	private static final String CHOOSE = "    choose ";
+	private static final String ELEMENT_BY_ID_SCRIPT = "return document.getElementById(arguments[0]);";
+	private static final String TYPE = "    type ";
+	private static final String CONFIRMOK = "confirmOK";
+	private static final String CLASS = "class";
+	private static final String UI_STATE_DISABLED = "ui-state-disabled";
+	private static final String MARK_PAGE_SCRIPT = "window.sailPage = true;";
+	private static final String PANEL_XPATH = "//*[@id='%s_panel']";
+	private static final String READONLY = "readonly";
+	private static final String ERROR = "error";
+	private static final String DISABLED = "disabled";
 
 
 	/** Selects error and fatal messages: global messages, growls and field messages. */
@@ -96,7 +109,7 @@ public class PrimeFacesSelenide extends Selenide<
 	public boolean button(@Nonnull String id, boolean ajax, @Nullable Boolean answer) {
 		SelenideElement element = $(byId(id));
 		// a user can only press a button that is shown (another rendering of the same action may be)
-		if (element.exists() && element.isDisplayed() && (!disabledClass(element)) && (element.attr("disabled") == null)) {
+		if (element.exists() && element.isDisplayed() && (!disabledClass(element)) && (element.attr(DISABLED) == null)) {
 			String viewState = markPage();
 			click(element);
 
@@ -144,7 +157,7 @@ public class PrimeFacesSelenide extends Selenide<
 		if (confirmationShown()) {
 			asked = true;
 			trace(positive ? "    confirm" : "    decline the confirmation");
-			click($(byId(positive ? "confirmOK" : "confirmCancel")));
+			click($(byId(positive ? CONFIRMOK : "confirmCancel")));
 			if (! positive) {
 				return true;
 			}
@@ -258,7 +271,7 @@ public class PrimeFacesSelenide extends Selenide<
 		if (element != null && element.isDisplayed() && element.isEnabled()) {
 			// data grid button is present
 			element = elementById(buttonId);
-			if (element != null && element.isDisplayed() && element.isEnabled() && !element.getDomAttribute("class").contains("ui-state-disabled")) {
+			if (element != null && element.isDisplayed() && element.isEnabled() && !Objects.toString(element.getDomAttribute(CLASS), "").contains(UI_STATE_DISABLED)) {
 				// All good, continue with the button click
 				String viewState = markPage();
 				click($(element));
@@ -295,7 +308,7 @@ public class PrimeFacesSelenide extends Selenide<
 		if (element != null && element.isDisplayed() && element.isEnabled()) {
 			// list grid button is present
 			element = elementById(buttonId);
-			if (element != null && element.isDisplayed() && element.isEnabled() && !element.getDomAttribute("class").contains("ui-state-disabled")) {
+			if (element != null && element.isDisplayed() && element.isEnabled() && !Objects.toString(element.getDomAttribute(CLASS), "").contains(UI_STATE_DISABLED)) {
 				// All good, continue with the button click
 				String viewState = markPage();
 				click($(element));
@@ -329,7 +342,7 @@ public class PrimeFacesSelenide extends Selenide<
 	 * @return true if the list is displayed and the row was clicked
 	 */
 	public boolean zoomRowBySelection(@Nonnull String gridId, int row) {
-		js("window.sailPage = true;");
+		js(MARK_PAGE_SCRIPT);
 		if (! selectRow(gridId, row)) {
 			return false;
 		}
@@ -366,7 +379,7 @@ public class PrimeFacesSelenide extends Selenide<
 		if (button == null) {
 			return false;
 		}
-		js("window.sailPage = true;");
+		js(MARK_PAGE_SCRIPT);
 		click($(button));
 		// Wait for the new record's edit page to replace this one and load
 		waitForNewPage();
@@ -390,7 +403,7 @@ public class PrimeFacesSelenide extends Selenide<
 		if (target == null) {
 			return false;
 		}
-		js("window.sailPage = true;");
+		js(MARK_PAGE_SCRIPT);
 		click($(target));
 		// Wait for the row's edit page to replace this one and load
 		waitForNewPage();
@@ -470,7 +483,7 @@ public class PrimeFacesSelenide extends Selenide<
 			click(element);
 
 			// Wait for pick list drop down - can be a span or div depending on theme
-			element = $(byXpath(String.format("//*[@id='%s_panel']", id)));
+			element = $(byXpath(String.format(PANEL_XPATH, id)));
 			// Wait for the lookup's drop down panel to open with the search response
 			element.should(exist).shouldBe(visible);
 
@@ -501,7 +514,7 @@ public class PrimeFacesSelenide extends Selenide<
 			_input(id, search, true);
 
 			// Wait for pick list drop down - can be a span or div depending on theme
-			element = $(byXpath(String.format("//*[@id='%s_panel']", id)));
+			element = $(byXpath(String.format(PANEL_XPATH, id)));
 			// Wait for the lookup's drop down panel to open with the search response
 			element.should(exist).shouldBe(visible);
 
@@ -545,7 +558,7 @@ public class PrimeFacesSelenide extends Selenide<
 			_input(id, search, true);
 		}
 		// Wait for the lookup's drop down panel to open with the search response
-		$(byXpath(String.format("//*[@id='%s_panel']", id))).should(exist).shouldBe(visible);
+		$(byXpath(String.format(PANEL_XPATH, id))).should(exist).shouldBe(visible);
 
 		// The first row containing the text, or the rows' texts if none does
 		Object row = js("var p = document.getElementById(arguments[0] + '_panel'); var wanted = arguments[1];" +
@@ -634,8 +647,8 @@ public class PrimeFacesSelenide extends Selenide<
 		if (element.exists()
 				&& element.isDisplayed()
 				&& element.isEnabled()
-				&& element.attr("disabled") == null
-				&& element.attr("readonly") == null) {
+				&& element.attr(DISABLED) == null
+				&& element.attr(READONLY) == null) {
 			scrollToCentre(element.getWrappedElement());
 			waitUntilUncovered(element.getWrappedElement());
 			element.clear();
@@ -673,7 +686,7 @@ public class PrimeFacesSelenide extends Selenide<
 	public boolean typeOver(@Nonnull String id, @Nullable String value) {
 		SelenideElement element = $(byId(id));
 		if ((! element.exists()) || (! element.isDisplayed()) || (! element.isEnabled()) ||
-				(element.attr("disabled") != null) || (element.attr("readonly") != null)) {
+				(element.attr(DISABLED) != null) || (element.attr(READONLY) != null)) {
 			return false;
 		}
 		click(element);
@@ -702,7 +715,7 @@ public class PrimeFacesSelenide extends Selenide<
 	public boolean spinner(@Nonnull String id, @Nullable String value) {
 		SelenideElement element = $(byId(id + "_input"));
 		if ((! element.exists()) || (! element.isDisplayed()) || (! element.isEnabled()) ||
-				(element.attr("disabled") != null) || (element.attr("readonly") != null)) {
+				(element.attr(DISABLED) != null) || (element.attr(READONLY) != null)) {
 			return false;
 		}
 		click(element);
@@ -879,7 +892,7 @@ public class PrimeFacesSelenide extends Selenide<
 	 */
 	public boolean colourPicker(@Nonnull String id, @Nullable String value) {
 		SelenideElement element = $(byId(id));
-		if ((! element.exists()) || (! element.isDisplayed()) || (element.attr("disabled") != null) || (element.attr("readonly") != null)) {
+		if ((! element.exists()) || (! element.isDisplayed()) || (element.attr(DISABLED) != null) || (element.attr(READONLY) != null)) {
 			return false;
 		}
 		scrollToCentre(element.getWrappedElement());
@@ -970,7 +983,7 @@ public class PrimeFacesSelenide extends Selenide<
 		if (plan == null) {
 			throw new IllegalStateException("Cannot move a member of pick list " + id + ": it is not on the page");
 		}
-		Object error = plan.get("error");
+		Object error = plan.get(ERROR);
 		if (error != null) {
 			throw new IllegalStateException("Cannot move a member of pick list " + id + ": " + error);
 		}
@@ -1165,7 +1178,7 @@ public class PrimeFacesSelenide extends Selenide<
 		if (plan == null) {
 			throw new IllegalStateException("Cannot move row " + from + " of " + gridId + ": the grid is not on the page");
 		}
-		Object error = plan.get("error");
+		Object error = plan.get(ERROR);
 		if (error != null) {
 			throw new IllegalStateException("Cannot move row " + from + " of " + gridId + ": " + error);
 		}
@@ -1318,7 +1331,7 @@ public class PrimeFacesSelenide extends Selenide<
 		WebElement button = vueFilterButton(gridId, field);
 		if (vueFilterActive(button)) {
 			trace("    clear the column's filter");
-			clearVueFilter(button, String.format("column %s of list grid %s", field, gridId));
+			clearVueFilter(button, String.format(COLUMN_OF_LIST_GRID, field, gridId));
 			if (value == null) {
 				return;
 			}
@@ -1335,24 +1348,24 @@ public class PrimeFacesSelenide extends Selenide<
 															gridId));
 		}
 
-		String overlayId = openVueFilterOverlay(button, String.format("column %s of list grid %s", field, gridId));
+		String overlayId = openVueFilterOverlay(button, String.format(COLUMN_OF_LIST_GRID, field, gridId));
 		WebElement dropdown = (WebElement) js("var o = document.getElementById(arguments[0]);" +
 												"return o.querySelector('.p-column-filter-constraint .p-column-filter-matchmode-dropdown');", overlayId);
 		if (dropdown == null) {
 			throw new IllegalStateException(String.format("The filter menu of column %s of list grid %s offers no match modes", field, gridId));
 		}
-		String shownMode = dropdown.findElement(By.cssSelector(".p-dropdown-label")).getText().trim();
+		String shownMode = dropdown.findElement(By.cssSelector(DROPDOWN_LABEL)).getText().trim();
 		if (! shownMode.equals(matchMode)) {
-			trace("    choose " + matchMode);
+			trace(CHOOSE + matchMode);
 			chooseVueDropdownOption(dropdown, Objects.requireNonNull(matchMode));
 		}
-		enterVueFilterValue(overlayId, String.format("column %s of list grid %s", field, gridId), value, input);
+		enterVueFilterValue(overlayId, String.format(COLUMN_OF_LIST_GRID, field, gridId), value, input);
 		WebElement apply = (WebElement) js("return document.getElementById(arguments[0]).querySelector('[data-pc-name=filterapplybutton]');", overlayId);
 		long fetches = markVueListGridFetch();
 		click($(apply));
 		// Wait for Apply to close the filter menu (after its closing transition)
 		waitFor(String.format("Apply to close the filter menu of column %s of list grid %s", field, gridId),
-				d -> (js("return document.getElementById(arguments[0]);", overlayId) == null) ? Boolean.TRUE : null);
+				d -> (js(ELEMENT_BY_ID_SCRIPT, overlayId) == null) ? Boolean.TRUE : null);
 		waitForVueListGridFetch(fetches);
 		if (! vueFilterActive(vueFilterButton(gridId, field))) {
 			throw new IllegalStateException(String.format("Column %s of list grid %s does not show a filter after Apply", field, gridId));
@@ -1378,7 +1391,7 @@ public class PrimeFacesSelenide extends Selenide<
 											@Nonnull String matchMode,
 											@Nonnull String value) {
 		waitForAjaxResponse();
-		String what = String.format("column %s of list grid %s", field, gridId);
+		String what = String.format(COLUMN_OF_LIST_GRID, field, gridId);
 		WebElement button = vueFilterButton(gridId, field);
 		if (! vueFilterActive(button)) {
 			throw new IllegalStateException(String.format("The %s has no filter to add a rule to: filter it first", what));
@@ -1389,8 +1402,8 @@ public class PrimeFacesSelenide extends Selenide<
 			if (dropdown == null) {
 				throw new IllegalStateException(String.format("The filter menu of %s offers no choice of Match All or Match Any", what));
 			}
-			if (! operator.equals(dropdown.findElement(By.cssSelector(".p-dropdown-label")).getText().trim())) {
-				trace("    choose " + operator);
+			if (! operator.equals(dropdown.findElement(By.cssSelector(DROPDOWN_LABEL)).getText().trim())) {
+				trace(CHOOSE + operator);
 				chooseVueDropdownOption(dropdown, operator);
 			}
 		}
@@ -1409,8 +1422,8 @@ public class PrimeFacesSelenide extends Selenide<
 		if (dropdown == null) {
 			throw new IllegalStateException(String.format("The new rule of %s offers no match modes", what));
 		}
-		if (! matchMode.equals(dropdown.findElement(By.cssSelector(".p-dropdown-label")).getText().trim())) {
-			trace("    choose " + matchMode);
+		if (! matchMode.equals(dropdown.findElement(By.cssSelector(DROPDOWN_LABEL)).getText().trim())) {
+			trace(CHOOSE + matchMode);
 			chooseVueDropdownOption(dropdown, matchMode);
 		}
 		enterVueFilterValue(overlayId, what, value, VueFilterInput.TEXT, true);
@@ -1418,7 +1431,7 @@ public class PrimeFacesSelenide extends Selenide<
 		long fetches = markVueListGridFetch();
 		click($(apply));
 		// Wait for Apply to close the filter menu (after its closing transition)
-		waitFor("Apply to close the filter menu of " + what, d -> (js("return document.getElementById(arguments[0]);", overlayId) == null) ? Boolean.TRUE : null);
+		waitFor("Apply to close the filter menu of " + what, d -> (js(ELEMENT_BY_ID_SCRIPT, overlayId) == null) ? Boolean.TRUE : null);
 		waitForVueListGridFetch(fetches);
 	}
 
@@ -1465,13 +1478,13 @@ public class PrimeFacesSelenide extends Selenide<
 		}
 		switch (input) {
 			case TEXT -> {
-				trace("    type " + value);
+				trace(TYPE + value);
 				click($(element));
 				element.sendKeys(Keys.chord(selectAllKey(), "a"));
 				element.sendKeys(value);
 			}
 			case OPTION -> {
-				trace("    choose " + value);
+				trace(CHOOSE + value);
 				chooseVueDropdownOption(element, value);
 			}
 			case CHECK -> {
@@ -1490,7 +1503,7 @@ public class PrimeFacesSelenide extends Selenide<
 				}
 			}
 			case CALENDAR -> {
-				trace("    type " + value + " into the calendar, then Enter");
+				trace(TYPE + value + " into the calendar, then Enter");
 				click($(element));
 				element.sendKeys(Keys.chord(selectAllKey(), "a"));
 				element.sendKeys(value, Keys.ENTER);
@@ -1523,7 +1536,7 @@ public class PrimeFacesSelenide extends Selenide<
 			if (button == null) {
 				break;
 			}
-			clearVueFilter(button, String.format("column %s of list grid %s", js("return arguments[0].closest('th').querySelector('.p-column-title').textContent.trim();", button), gridId));
+			clearVueFilter(button, String.format(COLUMN_OF_LIST_GRID, js("return arguments[0].closest('th').querySelector('.p-column-title').textContent.trim();", button), gridId));
 			result++;
 		}
 		return result;
@@ -1581,7 +1594,7 @@ public class PrimeFacesSelenide extends Selenide<
 	}
 
 	private static boolean vueFilterActive(@Nonnull WebElement filterButton) {
-		String styleClass = filterButton.getDomAttribute("class");
+		String styleClass = filterButton.getDomAttribute(CLASS);
 		return (styleClass != null) && styleClass.contains("p-column-filter-menu-button-active");
 	}
 
@@ -1613,7 +1626,7 @@ public class PrimeFacesSelenide extends Selenide<
 		long fetches = markVueListGridFetch();
 		click($(clear));
 		// Wait for Clear to close the filter menu (after its closing transition)
-		waitFor("Clear to close the filter menu of " + what, d -> (js("return document.getElementById(arguments[0]);", overlayId) == null) ? Boolean.TRUE : null);
+		waitFor("Clear to close the filter menu of " + what, d -> (js(ELEMENT_BY_ID_SCRIPT, overlayId) == null) ? Boolean.TRUE : null);
 		waitForVueListGridFetch(fetches);
 	}
 
@@ -1623,7 +1636,7 @@ public class PrimeFacesSelenide extends Selenide<
 	 * @throws IllegalStateException	if the drop down has no option with the label
 	 */
 	void chooseVueDropdownOption(@Nonnull WebElement dropdown, @Nonnull String label) {
-		WebElement trigger = dropdown.findElement(By.cssSelector(".p-dropdown-label"));
+		WebElement trigger = dropdown.findElement(By.cssSelector(DROPDOWN_LABEL));
 		String listId = Objects.requireNonNull(trigger.getDomAttribute("aria-controls"), "drop down list id");
 		click($(trigger));
 		// Wait for the drop down's options to show and its opening transition to end: the option, or the labels if none matches
@@ -1637,7 +1650,7 @@ public class PrimeFacesSelenide extends Selenide<
 		}
 		click($(element));
 		// Wait for the drop down's options to close (after their closing transition)
-		waitFor(d -> (js("return document.getElementById(arguments[0]);", listId) == null) ? Boolean.TRUE : null);
+		waitFor(d -> (js(ELEMENT_BY_ID_SCRIPT, listId) == null) ? Boolean.TRUE : null);
 		String shown = trigger.getText().trim();
 		if (! label.equals(shown)) {
 			throw new IllegalStateException(String.format("The drop down shows %s after choosing %s", shown, label));
@@ -1739,7 +1752,10 @@ public class PrimeFacesSelenide extends Selenide<
 		waitForAjaxResponse();
 		showFacesFilter(checkId, toggleId);
 		// the check box's input holds 0 (unset), 1 (checked) or 2 (crossed)
-		String wanted = (value == null) ? "0" : (value.booleanValue() ? "1" : "2");
+		String wanted = "0";
+		if (value != null) {
+			wanted = value.booleanValue() ? "1" : "2";
+		}
 		for (int clicks = 0; clicks <= 3; clicks++) {
 			String shown = inputValue(checkId + "_input");
 			if (wanted.equals(shown)) {
@@ -1879,7 +1895,7 @@ public class PrimeFacesSelenide extends Selenide<
 	 * the table's key up handler filters, then waits for the filter request and its response.
 	 */
 	private void typeFacesFilter(@Nonnull WebElement input, @Nullable String value) {
-		trace((value == null) ? "    delete the filter's text" : "    type " + value);
+		trace((value == null) ? "    delete the filter's text" : TYPE + value);
 		scrollToCentre(input);
 		waitUntilUncovered(input);
 		markPage();
@@ -1905,7 +1921,7 @@ public class PrimeFacesSelenide extends Selenide<
 		String pf = "warning".equals(severity) ? "warn" : severity;
 		StringBuilder selector = new StringBuilder(128);
 		selector.append(".ui-messages-").append(pf).append(", .ui-growl-").append(pf).append(", .ui-message-").append(pf);
-		if ("error".equals(severity)) {
+		if (ERROR.equals(severity)) {
 			selector.append(", .ui-messages-fatal, .ui-growl-fatal, .ui-message-fatal");
 		}
 		return messages(selector.toString());
@@ -2009,7 +2025,7 @@ public class PrimeFacesSelenide extends Selenide<
 		if (target == null) {
 			return false;
 		}
-		js("window.sailPage = true;");
+		js(MARK_PAGE_SCRIPT);
 		click($(target));
 		// Wait for the item's page to replace this one and load
 		waitForNewPage();
@@ -2041,7 +2057,7 @@ public class PrimeFacesSelenide extends Selenide<
 		if (! "a".equalsIgnoreCase(item.getTagName())) {
 			throw new IllegalStateException("The PrimeFaces user menu has no Switch mode item: this user cannot switch mode");
 		}
-		js("window.sailPage = true;");
+		js(MARK_PAGE_SCRIPT);
 		click($(item));
 		// Wait for the page to reload as SmartClient
 		waitForNewPage();
@@ -2073,7 +2089,7 @@ public class PrimeFacesSelenide extends Selenide<
 		if (item == null) {
 			throw new IllegalStateException("The SmartClient user menu has no Switch Mode item: this user cannot switch mode");
 		}
-		js("window.sailPage = true;");
+		js(MARK_PAGE_SCRIPT);
 		click($(item));
 		// Wait for the PrimeFaces page to replace the SmartClient one
 		waitForNewPage();
@@ -2132,7 +2148,7 @@ public class PrimeFacesSelenide extends Selenide<
 		}
 		trace("    click " + link.getDomAttribute("href"));
 		markPage();
-		js("window.sailPage = true;");
+		js(MARK_PAGE_SCRIPT);
 		click($(link));
 		// Wait for the link's new page to load, or for the ajax request it sent
 		String outcome = waitFor(d -> {
@@ -2376,7 +2392,7 @@ public class PrimeFacesSelenide extends Selenide<
 	@SuppressWarnings("static-method") // an instance method, as the other gestures are
 	public @Nullable WebElement uploadTrigger(@Nonnull String triggerId) {
 		SelenideElement trigger = $(byId(triggerId));
-		if ((! trigger.exists()) || disabledClass(trigger) || (trigger.attr("disabled") != null)) {
+		if ((! trigger.exists()) || disabledClass(trigger) || (trigger.attr(DISABLED) != null)) {
 			return null;
 		}
 		return trigger.getWrappedElement();
@@ -2476,14 +2492,14 @@ public class PrimeFacesSelenide extends Selenide<
 			List<String> result = uploadPageOutcome(frame);
 			String state = uploadPageState(frame);
 			if (UPLOAD_PAGE_CLOSED.equals(state)) {
-				return List.of("closed", "");
+				return List.of(UPLOAD_PAGE_CLOSED, "");
 			}
 			if (result.isEmpty() || UPLOAD_PAGE_CLOSING.equals(state)) {
 				return null;
 			}
 			return result;
 		});
-		if ("error".equals(outcome.get(0))) {
+		if (ERROR.equals(outcome.get(0))) {
 			if (! refusable) {
 				throw new IllegalStateException("The upload failed: " + outcome.get(1));
 			}
@@ -2594,8 +2610,8 @@ public class PrimeFacesSelenide extends Selenide<
 	@Override
 	public boolean confirm() {
 		// Wait for confirm dialog to appear
-		$(byId("confirmOK")).should(exist).shouldBe(visible);
-		click($(byId("confirmOK")));
+		$(byId(CONFIRMOK)).should(exist).shouldBe(visible);
+		click($(byId(CONFIRMOK)));
 
 		return true;
 	}
@@ -2688,7 +2704,7 @@ public class PrimeFacesSelenide extends Selenide<
 	public boolean redirectButton(@Nonnull String id, @Nullable Boolean answer) {
 		SelenideElement element = $(byId(id));
 		// a user can only press a button that is shown (another rendering of the same action may be)
-		if (element.exists() && element.isDisplayed() && (!disabledClass(element)) && (element.attr("disabled") == null)) {
+		if (element.exists() && element.isDisplayed() && (!disabledClass(element)) && (element.attr(DISABLED) == null)) {
 			String viewState = markPage();
 			click(element);
 
@@ -3002,8 +3018,8 @@ public class PrimeFacesSelenide extends Selenide<
 	}
 
 	private static boolean disabledClass(SelenideElement element) {
-		String styleClass = element.attr("class");
-		return (styleClass != null) && styleClass.contains("ui-state-disabled");
+		String styleClass = element.attr(CLASS);
+		return (styleClass != null) && styleClass.contains(UI_STATE_DISABLED);
 	}
 
 	/**

@@ -66,6 +66,7 @@ public abstract class Selenide<
 		TABC extends TabCommand,
 		TXTC extends TextCommand,
 		SELC extends SelectOneCommand> extends CrossBrowserSelenium {
+	private static final String PASSWORD = "password";
 
 	/**
 	 * System property naming the timeout in seconds for every wait on the browser (default 30).
@@ -291,9 +292,9 @@ public abstract class Selenide<
 				$(byName("customer")).val(customer);
 			}
 			$(byName("user")).val(username);
-			$(byName("password")).val(password);
+			$(byName(PASSWORD)).val(password);
 			typed = username.equals($(byName("user")).getValue()) &&
-						password.equals($(byName("password")).getValue()) &&
+						password.equals($(byName(PASSWORD)).getValue()) &&
 						((customer == null) || customer.equals($(byName("customer")).getValue()));
 			if (! typed) {
 				trace("    the sign in fields did not take the typed values - type them again");
@@ -325,7 +326,7 @@ public abstract class Selenide<
 		waitFor(d -> Boolean.valueOf("complete".equals(((JavascriptExecutor) d).executeScript("return document.readyState"))));
 
 		// A failed sign in comes back to the sign in page with an error message
-		if ($("input[type=\"submit\"]").exists() && $(byName("password")).exists()) {
+		if ($("input[type=\"submit\"]").exists() && $(byName(PASSWORD)).exists()) {
 			SelenideElement error = $(".ui.error.message");
 			loginError = error.exists() ? error.text().replaceAll("\\s+", " ").trim() : "still on the sign in page";
 		}
@@ -904,6 +905,7 @@ public abstract class Selenide<
 		try {
 			Thread.sleep(millis);
 		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
 			throw new DomainException("Couldn't pause", e);
 		}
 	}

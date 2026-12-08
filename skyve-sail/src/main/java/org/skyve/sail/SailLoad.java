@@ -10,6 +10,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -814,7 +815,7 @@ public final class SailLoad {
 													problems, neverStarted);
 		out.println(result.describe());
 		Path folder = ((reportDirectory == null) ? sources.workingDirectory().resolve(REPORT_DIR) : reportDirectory)
-						.resolve(SailMedia.sanitise(FOLDER_TIME.format(LocalDateTime.now()) + '-' + name, 120));
+						.resolve(SailMedia.sanitise(FOLDER_TIME.format(LocalDateTime.now(ZoneId.systemDefault())) + '-' + name, 120));
 		try {
 			result.write(folder);
 			out.println("SAIL load report: " + folder.resolve("index.html"));

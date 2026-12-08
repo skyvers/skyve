@@ -19,6 +19,8 @@ import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
 
 public class PrimeFacesSelenium extends CrossBrowserSelenium {
+	private static final String BANNER = "**************";
+	private static final String NOT_SUCCESSFUL = "Not successful";
 	private String baseUrl;
 	
 	@Override
@@ -442,11 +444,11 @@ public class PrimeFacesSelenium extends CrossBrowserSelenium {
 		WebElement messages = present(By.id("messages"));
 		if ((messages != null) && messages.isDisplayed()) {
 			String innerHTML = messages.getDomProperty("innerHTML");
-			if (innerHTML.contains("ui-messages-error") || innerHTML.contains("ui-messages-fatal")) {
-				System.err.println("**************");
-				System.err.println("Not successful");
+			if ((innerHTML != null) && (innerHTML.contains("ui-messages-error") || innerHTML.contains("ui-messages-fatal"))) {
+				System.err.println(BANNER);
+				System.err.println(NOT_SUCCESSFUL);
 				System.err.println(innerHTML);
-				System.err.println("**************");
+				System.err.println(BANNER);
 				return false;
 			}
 		}
@@ -455,28 +457,28 @@ public class PrimeFacesSelenium extends CrossBrowserSelenium {
 	}
 
 	public void assertSuccess() {
-		Assertions.assertTrue(verifySuccess(), "Not successful");
+		Assertions.assertTrue(verifySuccess(), NOT_SUCCESSFUL);
 	}
 
 	public boolean verifyFailure(String messageToCheck) {
 		WebElement messages = present(By.id("messages"));
 		if ((messages != null) && messages.isDisplayed()) {
 			String innerHTML = messages.getDomProperty("innerHTML");
-			if (innerHTML.contains("ui-messages-error") || innerHTML.contains("ui-messages-fatal")) {
+			if ((innerHTML != null) && (innerHTML.contains("ui-messages-error") || innerHTML.contains("ui-messages-fatal"))) {
 				if ((messageToCheck == null) || innerHTML.contains(messageToCheck)) {
 					return true;
 				}
 
-				System.err.println("**************");
-				System.err.println("Not successful");
+				System.err.println(BANNER);
+				System.err.println(NOT_SUCCESSFUL);
 				System.err.println(innerHTML);
-				System.err.println("**************");
+				System.err.println(BANNER);
 			}
 		}
 
-		System.err.println("**************");
+		System.err.println(BANNER);
 		System.err.println("Not successful - no error or fatal messages.");
-		System.err.println("**************");
+		System.err.println(BANNER);
 		return false;
 	}
 
@@ -551,6 +553,7 @@ public class PrimeFacesSelenium extends CrossBrowserSelenium {
 			Thread.sleep(millis);
 		}
 		catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
 			throw new DomainException("Couldn't pause", e);
 		}
 	}

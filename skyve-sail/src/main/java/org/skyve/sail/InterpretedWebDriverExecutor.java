@@ -188,6 +188,10 @@ import jakarta.annotation.Nullable;
 public abstract class InterpretedWebDriverExecutor<
 	C extends AutomationContext<?, ?>,
 	S extends Selenide<?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?>> extends WebDriverExecutor<C> {
+	private static final String DISABLED = "disabled";
+	private static final String ENABLED = "enabled";
+	private static final String NOT_SHOWN = "not shown";
+	private static final String SHOWN = "shown";
 
 	/**
 	 * System property naming a directory to save failure screenshots and page sources into.
@@ -2098,8 +2102,10 @@ public abstract class InterpretedWebDriverExecutor<
 			return;
 		}
 		String element = Introspector.decapitalize(step.getClass().getSimpleName());
-		String m = (listModuleName != null) ? listModuleName : ((context == null) ? null : context.getModuleName());
-		String d = (listDocumentName != null) ? listDocumentName : ((context == null) ? null : context.getDocumentName());
+		String contextModuleName = (context == null) ? null : context.getModuleName();
+		String contextDocumentName = (context == null) ? null : context.getDocumentName();
+		String m = (listModuleName != null) ? listModuleName : contextModuleName;
+		String d = (listDocumentName != null) ? listDocumentName : contextDocumentName;
 		if ((m == null) || ((listQueryName == null) && (d == null))) {
 			throw new MetaDataException(String.format("<%s /> needs a module and a query or document, or a list context to take them from", element));
 		}
@@ -2435,21 +2441,23 @@ public abstract class InterpretedWebDriverExecutor<
 	protected final void checkWidget(@Nonnull TestWidget test, @Nonnull String identifier, boolean shown, boolean enabled) {
 		Boolean expectedEnabled = test.getEnabled();
 		if (expectedEnabled != null) {
-			selenide.trace(String.format("test [%s] is shown and %s", identifier, expectedEnabled.booleanValue() ? "enabled" : "disabled"));
+			String actualWhenShown = enabled ? ENABLED : DISABLED;
+			String actual = shown ? actualWhenShown : NOT_SHOWN;
+			selenide.trace(String.format("test [%s] is shown and %s", identifier, expectedEnabled.booleanValue() ? ENABLED : DISABLED));
 			check(shown && (enabled == expectedEnabled.booleanValue()),
 					() -> String.format("expected [%s] to be shown and %s but it is %s",
 											identifier,
-											expectedEnabled.booleanValue() ? "enabled" : "disabled",
-											(! shown) ? "not shown" : (enabled ? "enabled" : "disabled")));
+											expectedEnabled.booleanValue() ? ENABLED : DISABLED,
+											actual));
 		}
 		else {
 			boolean expectedVisible = test.isExpectedVisible();
-			selenide.trace(String.format("test [%s] is %s", identifier, expectedVisible ? "shown" : "not shown"));
+			selenide.trace(String.format("test [%s] is %s", identifier, expectedVisible ? SHOWN : NOT_SHOWN));
 			check(shown == expectedVisible,
 					() -> String.format("expected [%s] to be %s but it is %s",
 											identifier,
-											expectedVisible ? "shown" : "not shown",
-											shown ? "shown" : "not shown"));
+											expectedVisible ? SHOWN : NOT_SHOWN,
+											shown ? SHOWN : NOT_SHOWN));
 		}
 	}
 

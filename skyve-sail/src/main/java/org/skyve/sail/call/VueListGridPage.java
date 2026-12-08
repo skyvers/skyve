@@ -20,22 +20,23 @@ import org.skyve.sail.PrimeFacesVueListGrid.Page;
  * shows afterwards.
  */
 public final class VueListGridPage extends AbstractVueListGridCall {
+	private static final String ROWSPERPAGE = "rowsPerPage";
 	private static final int[] ROWS_PER_PAGE = {5, 10, 25, 50, 75, 100};
 
 	/** Takes page, rowsPerPage and the grid's names. */
 	public VueListGridPage() {
-		super("page", "rowsPerPage");
+		super("page", ROWSPERPAGE);
 	}
 
 	/** For the unit tests. */
 	VueListGridPage(@Nonnull Function<Context, PrimeFacesVueListGrid> grids) {
-		super(grids, "page", "rowsPerPage");
+		super(grids, "page", ROWSPERPAGE);
 	}
 
 	@Override
 	protected @Nullable String run(@Nonnull SailCallParameters parameters, @Nonnull Grid grid) {
 		String pageValue = parameters.optional("page");
-		int rows = parameters.integer("rowsPerPage", 0, 0);
+		int rows = parameters.integer(ROWSPERPAGE, 0, 0);
 		if ((pageValue == null) && (rows == 0)) {
 			throw new IllegalArgumentException(name() + " takes page, rowsPerPage or both");
 		}

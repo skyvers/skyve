@@ -62,6 +62,7 @@ import jakarta.annotation.Nullable;
  * Not thread-safe.
  */
 public final class SailSuite {
+	private static final String SAIL_SUITE = "SAIL suite ";
 	/**
 	 * System property naming the suite files (by prefix, comma separated) to run, e.g. {@code 03,04}.
 	 * @deprecated	use {@link SailSettings#SUITE_ONLY}
@@ -152,7 +153,7 @@ public final class SailSuite {
 			List<String> skipped = members(Outcome.SKIPPED);
 			List<String> notSelected = members(Outcome.NOT_SELECTED);
 			StringBuilder result = new StringBuilder(512);
-			result.append("SAIL suite ").append(name).append(": ").append(passed.size()).append(" passed, ")
+			result.append(SAIL_SUITE).append(name).append(": ").append(passed.size()).append(" passed, ")
 					.append(failed.size()).append(" failed, ").append(skipped.size()).append(" skipped");
 			if (! notSelected.isEmpty()) {
 				result.append(", ").append(notSelected.size()).append(" not selected");
@@ -255,7 +256,7 @@ public final class SailSuite {
 			}
 		}
 		if (! missing.isEmpty()) {
-			throw new IllegalArgumentException("SAIL suite " + name + " names member files that do not exist: " + missing);
+			throw new IllegalArgumentException(SAIL_SUITE + name + " names member files that do not exist: " + missing);
 		}
 		return this;
 	}
@@ -400,7 +401,7 @@ public final class SailSuite {
 				continue;
 			}
 			outcomes.add(() -> {
-				throw new AssertionError("SAIL suite " + name + ": " + file + " failed: " + cause.getMessage(), cause);
+				throw new AssertionError(SAIL_SUITE + name + ": " + file + " failed: " + cause.getMessage(), cause);
 			});
 		}
 		if (outcomes.isEmpty() && (aborted != null)) {
@@ -457,7 +458,7 @@ public final class SailSuite {
 							outcome = Outcome.SKIPPED;
 							failures.put(file, failure);
 							skips.put(file, failure.getMessage());
-							System.out.println("SAIL suite " + name + ": " + file + " skipped: " + failure.getMessage());
+							System.out.println(SAIL_SUITE + name + ": " + file + " skipped: " + failure.getMessage());
 						}
 						else {
 							outcome = Outcome.FAILED;
@@ -467,7 +468,7 @@ public final class SailSuite {
 					else {
 						outcome = Outcome.SKIPPED;
 						skips.put(file, skip);
-						System.out.println("SAIL suite " + name + ": " + file + " skipped: " + skip);
+						System.out.println(SAIL_SUITE + name + ": " + file + " skipped: " + skip);
 					}
 					if (legacy && (member instanceof OrdinarySuiteMember)) {
 						previousOrdinary = member;
@@ -492,7 +493,7 @@ public final class SailSuite {
 	/** Prints the suite's description, one line per paragraph, if it has one. */
 	private void printDescription(@Nullable String description) {
 		for (String paragraph : Descriptions.paragraphs(description)) {
-			System.out.println("SAIL suite " + name + " description: " + paragraph);
+			System.out.println(SAIL_SUITE + name + " description: " + paragraph);
 		}
 	}
 
@@ -510,7 +511,7 @@ public final class SailSuite {
 			if (lock != null) {
 				String note = String.format("override %s from %s not applied to %s: locked (%s)",
 												override.value(), override.source(), member.getFile(), lock);
-				System.out.println("SAIL suite " + name + ": " + note);
+				System.out.println(SAIL_SUITE + name + ": " + note);
 				notes.add(note);
 			}
 		}
@@ -537,7 +538,7 @@ public final class SailSuite {
 		if (chosen.isEmpty() && legacy) {
 			// the older builder runs its set-ups and restore, as it always did
 			String note = "only " + prefixes + " chooses no file: the set-ups and the restore run";
-			System.out.println("SAIL suite " + name + ": " + note);
+			System.out.println(SAIL_SUITE + name + ": " + note);
 			notes.add(note);
 		}
 		else if (chosen.isEmpty()) {
@@ -563,7 +564,7 @@ public final class SailSuite {
 			}
 		}
 		String note = "only " + prefixes + " chooses " + files(chosen) + (pulled.isEmpty() ? "" : ", with the members they require: " + pulled);
-		System.out.println("SAIL suite " + name + ": " + note);
+		System.out.println(SAIL_SUITE + name + ": " + note);
 		notes.add(note);
 		return result;
 	}
@@ -623,7 +624,7 @@ public final class SailSuite {
 	private @Nullable Throwable runMember(@Nonnull SuiteMember member) {
 		String file = member.getFile();
 		String path = path(member);
-		System.out.println("SAIL suite " + name + ": " + file);
+		System.out.println(SAIL_SUITE + name + ": " + file);
 		SailMedia.label(file); // names the member's snapshot and video folders, when they are on
 		try {
 			runner.run(new MemberRun(member, path, SailWorkflow.lockOf(suite, member)));
