@@ -199,6 +199,37 @@ with the changes written into them below.
     jar change (see [Sequencing against the SAIL jar change](#sequencing-against-the-sail-jar-change)). Its kick-off
     prompt is [plan_agent_mcp_phase0_prompt.md](plan_agent_mcp_phase0_prompt.md).
 
+### Decisions confirmed by Mike (8 December 2026, after phase 0)
+
+Phase 0 raised these questions for the later phases. Mike answered them before its results were recorded.
+
+48. **An agent's conversations live in their own Ehcache**, not in the HTTP session's `conversations` cache, keyed by
+    the principal, so a token client (phase 1a) has a home for them.
+49. **That cache is separate from the browser's**, so agents opening conversations at speed cannot push browser users'
+    conversations out. Rate limits stay as well.
+50. **Decimals on the wire are JSON number literals at the type's scale** (`20.00` for a decimal2, not `20.0`).
+    Skyve's own type names (`bool`, `longInteger`, ...) are the wire types. Input accepts a number or a plain-decimal
+    string, as now. Strings are reconsidered only if the phase 2 parity runs show float drift (a Decimal10 or values
+    beyond 2^53 read as binary floating point by a client).
+51. **The observation contract grows in the order the plan gives**: labels, help, enum and domain options, `find`
+    for lookup candidates, group titles, grids.
+52. **Confirmation, two kinds.** A view action's `confirm`: the observation lists each action's confirm text, and
+    `action` without `confirmed: true` is refused `confirmationRequired` with that text (phase 1b). Human
+    confirmation as policy (deletes and external effects): by default the agent leaves such a change filled in but
+    unsaved for the person (direction 27); where the client supports MCP elicitation, the server asks the person
+    through it. Parking an operation for approval in the cockpit inbox waits for Flows (F3).
+53. **Browser-only event actions are emulated in phase 2** with an imperative map of disabled and invisible
+    overrides per conversation. `setDisabled`/`setInvisible` record their condition's result, `toggleDisabled`/
+    `toggleVisibility` flip the widget's effective state, and the guard lets an override beat the server condition.
+    The map is cleared whenever the browser would get a server answer (a rerender, a server handler, an action, a
+    save), not on a `set` with no server handler. Conditions are evaluated against the values as of the last such
+    answer, as the browser does. PrimeFaces' handling is compared in the phase 2 parity test, which pins the
+    behaviour. Until then the engine refuses them (decision 2 of the phase 0 run).
+54. **The UX/UI name is `agent`.** Downstream projects with a UX/UI of that name rename theirs.
+55. **The engine requires sticky sessions** in a cluster; the per-conversation lock stays in-process.
+56. **A bizlet question answers as a pending question** once the server-side confirmation spec is in (phase 2), as the
+    plan's dependencies say.
+
 ### Open decisions
 
 None. The statement table's exact names are settled in the phase 3 plan, within decision 44.
@@ -691,6 +722,10 @@ Phases 0 and 1a branch off `cockpit`, and merge `cockpit` in once the jar change
 is `skyve-web/pom.xml` or `skyve-war/pom.xml`, if either phase adds a dependency. A SAIL script written as a
 cross-check for phase 0 is written after that merge, against the new package names.
 
+The jar change and the `<scenario>` rename (decisions 42 and 46) reached `cockpit` on 8 December 2026 at
+90e4e07813. Phase 0 merged it before its final gate, with no overlap; so the rename is done, and phase 2's
+browserless SAIL executor no longer waits on it.
+
 Phase 0 is specified below and can be executed as it stands. Phase 1a has only its row in the table and decision 17:
 it needs its own plan, in the format of `docs/ai/plan.md`, before it is built.
 
@@ -726,6 +761,194 @@ than the rest of the spike, stop and ask Mike before doing it.
 a disabled field, an invisible field, a binding not on the view, an action not offered, a record the lookup would not
 offer.
 
+### Phase 0 results
+
+Run on 8 December 2026, on branch `agent-phase0` off `cockpit` b6fb1f5b82. The working notes, review reports and gate
+output are in `~/skyve-sail-work/agent-phase0/` (outside the repository): `DESIGN.md` (the orchestrator's design,
+D1 to D12), `answers-read.md` (questions 1, 3 and 5 with cites), `decisions-engine.md` (the engine's decisions,
+questions 2 and 4, and the red evidence), `apps/` (the Apps run). New code is cited by class and method, because its
+line numbers move; existing code is cited as it stood at b6fb1f5b82.
+
+**What was built.** It is off by default: a `conversation.engine` setting (false) and an `admin.ConversationEngine`
+role with no document privileges, checked before anything else runs. With the setting off, an application differs
+only by the role, the servlet mapping and the Spring Security matcher.
+
+- `ViewGuard` (skyve-core, beside `ActionAvailability`). A `NoOpViewVisitor` that finds the input widget for a
+  binding in the view as applied to the current bean. It records whether the widget is visible and enabled, its
+  focus, change and blur handlers (a lookup's picked and cleared handlers instead), and a lookup's pick and clear
+  conditions.
+- `ConversationServlet` at `/conversation` (skyve-web), declared in `web.xml` with a Spring Security matcher.
+  - Every request is a POST that must carry the session CSRF token.
+  - Each conversation has a lock: a second request on a conversation already in use is refused `busy`.
+  - It drives only the conversations it opened, at most 100 per session, and checks access again on every
+    operation.
+- `ConversationEngine` and `ConversationValues`. The operations `open`, `observe`, `set`, `get`, `action`, `save`
+  and `delete`, with values typed by attribute type and never coerced from display text.
+- `ActionAvailability.isDirectlyReachable`, a new method that counts only toolbar, button and link triggers. The
+  existing `check` and `checkRow` methods, and their logging, are unchanged.
+- The kitchen-sink fixture `AgentFixture` and `AgentFixtureCategory`, with the claim-shaped case.
+
+`ViewJSONManipulator`, `SmartClientEditServlet`, `StateUtil`, the Faces code and the renderers are not changed, so
+SmartClient's and PrimeFaces' requests and responses are unchanged.
+
+**The refusals.** Each refusal is a typed answer `{error: {code, message}}`, never a silent skip:
+
+| Code | When |
+|---|---|
+| `notOnView` | There is no input widget for the binding (also returned for widgets in grids and repeaters) |
+| `invisible` | The widget, or a container around it, is invisible |
+| `disabled` | The widget is disabled, or a lookup's pick or clear condition is true |
+| `actionNotOffered` | The action has no visible, enabled toolbar, button or link trigger |
+| `notOffered` | The lookup query with its filter parameters, a combo's or radio's domain, or a dynamic domain with no owner does not offer the value |
+| `outOfRange` | The value is outside a spinner's or slider's minimum or maximum |
+| `clientOnlyHandler` | The widget has an event action that runs only in the browser (Mike, 8 December) |
+| `typeMismatch` | The value has the wrong JSON type or format, or a decimal has too many places (never rounded) |
+| `unsupported` | Content, collections and inverses; an association set other than through a lookup |
+| `busy`, `conversationEnded`, `badRequest`, `invalid`, `security` | Concurrency, an unknown or foreign conversation, a malformed request, validation at save, permissions |
+
+**The answers.**
+
+1. **Can the SmartClient apply path be reused, or must a renderer-neutral core be extracted first?** Its value
+   assignment can be reused; its guard cannot; nothing needs extracting.
+   - `ViewJSONManipulator.applyJSON` assigns through `BindUtil.populateProperty(user, bean, binding, value, true)`.
+     That method takes typed Java values as they are, so the engine calls it directly.
+   - Its idea of "mutable" is looser than "the user can type here now":
+     - Event-action targets are recorded as mutable unconditionally, with true overriding false
+       (`ViewJSONManipulator` `visitSetDisabledEventAction` and its siblings).
+     - Unmutable keys are skipped silently.
+     - It assigns any posted bizId without checking a lookup (`WebUtil.findReferencedBean`).
+   - `toJSON` produces SmartClient-shaped output with no types, required flags or disabled state.
+   - So the guard is a new visitor of about 500 lines (mostly Javadoc and the `ViewVisitor` overrides), not an
+     extraction from `ViewJSONManipulator`'s 2,909 lines.
+2. **What does a rerender do on the server, and what do client-side event actions do?**
+   - **In the browser.** The browser posts every form value with `_source`. If `clientValidation` is true it sends
+     nothing while a field is invalid.
+   - **On the server, in the edit servlet** (`SmartClientEditServlet.apply`, at b6fb1f5b82):
+     - It resolves the create or edit view for the bean.
+     - It applies the posted values.
+     - It runs `interceptBeforePreRerender`, then `Bizlet.preRerender(source, bean, webContext)`, then
+       `interceptAfterPreRerender` (lines 1366 to 1377).
+     - It re-renders all the values, runs `postRender`, and commits and caches the conversation.
+   - **The engine** runs the same sequence for each of a widget's handlers, for the one binding it set:
+     - focus handlers, then the value is assigned, then change and blur handlers;
+     - for a lookup, picked or cleared handlers;
+     - a `server` handler runs its action, which is how an action reachable only from an event can run.
+   - **Client-only event actions.** `setDisabled`, `setInvisible`, `toggleDisabled` and `toggleVisibility` change a
+     widget in the browser until the next server answer, and the server never learns of them. The engine refuses a
+     `set` on a widget that has one.
+   - **Not reproduced:**
+     - client validation before a rerender;
+     - the browser skipping a blur rerender while a request is pending (the engine always runs both);
+     - the click a blur swallowed and replays.
+3. **How does the engine hold and lock a conversation?** As the edit servlet does:
+   - `StateUtil.getCachedConversation` and `commitAndCacheConversation` use the shared `conversations` cache.
+   - Each request gets a deserialised copy of the conversation, bound to the HTTP session id.
+   - An error rolls back and does not re-cache, so the cached conversation stays at its last good state.
+
+   The cache itself has no lock: the last put wins. So the servlet keeps a per-conversation lock and refuses a
+   concurrent request with `busy` rather than waiting. The lock is single-node.
+
+   CSRF is the session token: every request is a POST, compared in constant time. It is read from the body as
+   `_csrf`, as SmartClient sends it; the cockpit uses the `X-CSRF-TOKEN` header. `SmartClientListServlet`'s check is
+   package-private, so the two lines are repeated.
+
+   A token-only client (phase 1a) has no HTTP session, so it cannot use these conversations as they stand.
+4. **How is an association checked against its lookup query and filter parameters?** Only a `lookupDescription` can
+   set an association. The engine:
+   - builds the lookup's list model: its model, its query, the reference's query, or the default query, as
+     `ViewRenderer.preProcessLookupWidget` chooses;
+   - calls `setBean` with the conversation's bean;
+   - calls `addParameters(filterParameters, parameters)`, as `SkyveLazyDataModel` does;
+   - filters `bizId = candidate` and accepts only if that row comes back.
+
+   The browser path checks none of this: SmartClient substitutes `{binding}` from form values and the list servlet
+   trusts the client's criteria. So the engine is stricter than SmartClient.
+
+   Limits:
+   - Parameters are read from the server bean.
+   - An `{el:...}` parameter value is not supported (500).
+   - A model lookup with no filterable document is refused `unsupported`.
+   - The lookup's drop-down columns and paging are not considered.
+
+   Combos and radio groups get the same rule against their domain values, which the browser path does not check
+   either.
+5. **What does `ActionAvailability` need when there is no renderer?** Nothing recorded at render time.
+   - `check(user, document, view, uxui, bean, action)` recomputes from the view, the bean's conditions and the UX/UI,
+     so the engine calls it with the same view and bean as the guard.
+   - It counts an event handler on a visible widget as a trigger, which is right for the renderers but would let an
+     agent run an event-only action directly. Hence the new `isDirectlyReachable`.
+   - It does not cover ZoomOut, Cancel, Remove, Add, New, Edit, Navigate, Report, Print or rerenders.
+   - `check` logs a warning per refusal, so the observation uses the non-logging method.
+
+**Client-side behaviour the engine cannot reproduce**, for the views it drove:
+
+| View | What the engine cannot reproduce |
+|---|---|
+| AgentFixture | `priority`'s `setDisabled` handler (refused) |
+| ConditionsFixture | Most widgets carry client-only handlers (refused); `refreshTimeInSeconds` polling; SmartClient's default slider range, a spinner's step, and a slider's discrete values |
+| RerenderFixture | Both the change and the blur rerender run, where a browser may skip the blur |
+| Any view | Action `confirm` dialogs are not shown; required fields are checked only at `save`; a bizlet question fails the request (500, rolled back) |
+| Apps expense claim | Nothing client-side: no client-only handlers and no custom JavaScript. The receipt upload (`attachment`) is refused `unsupported`, as phase 0 has no content; `customerAgreement` is refused `unsupported` because it is not set through a lookup |
+
+**Apps.** Apps (bizhub f9794c9d5) was assembled on this branch's Skyve in a copy outside both repositories, and run
+on WildFly 42 against an anonymised copy of the rig's database. The engine drove the expense claim end to end as the
+staff persona:
+
+1. `open` a new claim.
+2. `set` the taxi category, then `set` `amountIncTax` to 22.00.
+3. The observation showed 20.00 and 2.00, computed by `ExpenseClaimBizlet.preRerender`.
+4. `save`, then reopen: 22.00, 20.00 and 2.00, status Draft, the same in the database row.
+
+With the non-GST category, 22.00 gave 22.00 and 0.00.
+
+This matches the prototype's browser run (`~/skyve-sail-work/agent-mcp/logs/mcp.log`, the UploadExpenseClaim run:
+22.00 entered; 20.00, 2.00 and Draft read back). That run also uploaded a receipt and submitted, which phase 0
+does not do.
+
+Assembling Apps on this line needed one fix to its rewrite recipes and a CDI extension for Swagger on WildFly 42.
+They are recorded in the run's FOR-MIKE notes, not in either repository.
+
+**Gates.** On the final merged tree (66a56e11fa, with `cockpit` 90e4e07813 merged in):
+- 26,288 unit tests with 0 failures and 0 flakes;
+- 0 new Eclipse problems against the base;
+- 778 of 782 changed executable lines covered (the other 4 are fail-loudly refusals no fixture can reach, each
+  explained in the run's notes);
+- one SonarQube issue on changed lines, `java:S6539` on `ViewGuard`, whose dependency count `ViewVisitor` forces.
+
+The run had one combined review per stream and one Opus correctness review of the engine. Those reviews found two
+ways around the guard, both fixed and shown red:
+- event-only actions run directly through `action`;
+- unchecked lookup pick and clear conditions.
+
+They also found unchecked domain values and a decimal-exponent denial of service, both fixed. The three review-miner
+reviews then ran on the final diff, and their findings were fixed.
+
+Twelve refusal and behaviour checks, the five of the exit criteria among them, were shown failing with their check
+removed on the final tree.
+
+**Recommendation: build phase 1b as planned. Do not extract a renderer-neutral core first.** The engine needed no
+change to any renderer, and the guard is small and separate. Phase 1b should start from these points:
+
+- **The observation is not yet fit for a model.** It lacks widget labels, help text, enum and domain options, a
+  `find` for lookup candidates, group titles and grids. These are 1b's first items (decision 51). Decimals come back
+  as `20.0`; 1b writes them at the type's scale, with Skyve's type names on the wire (decision 50).
+- **Identity and the cache.** Conversations are bound to an HTTP session and its CSRF token, and they share the
+  browser's `conversations` cache, where an agent opening at speed can push browser users' conversations out. The
+  100-conversation cap bounds only the session's list. Decisions 48 and 49 move agent conversations to an Ehcache of
+  their own, keyed by the principal.
+- **Three deciders of visible and enabled.** `ViewGuard`, `ViewJSONManipulator` and Faces each decide visible and
+  enabled. Phase 2's parity test is what keeps them in step.
+- **Unsupported operations to add:**
+  - questions (a bizlet `ask` answers 500 today; decision 56);
+  - action confirmations (decision 52);
+  - zoom, grids and content;
+  - browser-only event actions, emulated in phase 2 (decision 53);
+  - the `agent` UX/UI (decision 54; today the UX/UI comes from the session, as in the browser).
+- **Clusters** need sticky sessions (decision 55); the per-conversation lock is in-process.
+- `delete` answers `{"deleted": true}`, not an observation.
+- Messages, growls and exception texts are returned as plain text (`OWASP.messageText`); the engine's own refusal
+  texts are plain already.
+
 ### Later phases
 
 Each gets its own plan. Notes for them:
@@ -752,12 +975,19 @@ Each gets its own plan. Notes for them:
 
 Phase 0:
 
-- [ ] The kitchen-sink fixture view is driven end to end through the endpoint by an H2 test, with no browser.
-- [ ] A `set` on a field with a blur rerender runs `preRerender` and the observation shows the computed values.
-- [ ] Each of the five refusals in the exit criteria has a test that fails without the guard.
-- [ ] The Apps expense claim matches the browser run on the rig.
-- [ ] The five questions are answered in writing, with the code read cited.
-- [ ] A recommendation: build phase 1b as planned, or extract a renderer-neutral core first.
+- [x] The kitchen-sink fixture view is driven end to end through the endpoint by an H2 test, with no browser.
+      `ConversationAgentFixtureH2Test`, through the real `ConversationServlet` on H2: open, set, action, save,
+      reopen, delete.
+- [x] A `set` on a field with a blur rerender runs `preRerender` and the observation shows the computed values.
+      22.00 at 10 percent gives 20.00 and 2.00; a category that is not taxable gives 22.00 and 0.00.
+- [x] Each of the five refusals in the exit criteria has a test that fails without the guard. All five were shown
+      red, with the check patched out, on the final tree (b1f2d09741).
+- [x] The Apps expense claim matches the browser run on the rig. Driven through `/conversation` with no browser,
+      on WildFly 42 against an anonymised copy: 22.00, 20.00 and 2.00, Draft, saved and reopened, as in the
+      prototype's browser run. The receipt and Submit were not part of it (see Phase 0 results).
+- [x] The five questions are answered in writing, with the code read cited. See Phase 0 results.
+- [x] A recommendation: build phase 1b as planned, or extract a renderer-neutral core first. Build phase 1b as
+      planned.
 
 F1:
 
