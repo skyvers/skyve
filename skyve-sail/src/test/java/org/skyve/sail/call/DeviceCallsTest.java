@@ -121,6 +121,7 @@ class DeviceCallsTest {
 	void aDeviceRestartsOnTheSameProfile() throws Exception {
 		RestartDevice restart = new RestartDevice();
 		IllegalStateException noProfile = assertThrows(IllegalStateException.class, () -> run(restart, context));
+		String noProfileMessage = noProfile.getMessage();
 		configuration.profile(root.resolve("run0-" + PID).resolve("phone1"));
 		IllegalStateException anotherRuns = assertThrows(IllegalStateException.class, () -> run(restart, context));
 		Path folder = root.resolve(RUN).resolve("phone1");
@@ -132,8 +133,8 @@ class DeviceCallsTest {
 		InOrder order = inOrder(selenide);
 		order.verify(selenide).stopBrowser();
 		order.verify(selenide).startBrowser(configuration, settings);
-		assertAll(() -> assertEquals("RestartDevice needs the leg on a device profile: use StartDevice first", noProfile.getMessage()),
-					() -> assertEquals(noProfile.getMessage(), anotherRuns.getMessage(), "a profile that isn't this run's device"),
+		assertAll(() -> assertEquals("RestartDevice needs the leg on a device profile: use StartDevice first", noProfileMessage),
+					() -> assertEquals(noProfileMessage, anotherRuns.getMessage(), "a profile that isn't this run's device"),
 					() -> assertEquals(folder.toString(), restarted),
 					() -> assertEquals(folder, configuration.getProfile(), "the same profile"),
 					() -> assertEquals(List.of("offline", "emulateTouch 5"), first),

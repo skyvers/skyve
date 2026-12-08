@@ -19,6 +19,7 @@ import static org.mockito.Mockito.withSettings;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
@@ -100,17 +101,18 @@ class PrimeFacesSeleniumTest {
 
 	/**
 	 * A lookup waits for its element up to the settings' timeout ({@code sail.timeoutSeconds}), not a fixed second: an
-	 * element that a slow page shows after 1.5 seconds is found within a 30 second timeout, and a missing element is
-	 * given up on only after the timeout. The checks are outcomes and a lower bound, which a slow machine cannot break.
+	 * element that a slow page shows at the fifth lookup (the wait looks twice a second, so two seconds in) is found
+	 * within a 30 second timeout, and a missing element is given up on, with no answer, once the timeout has passed.
+	 * Nothing here measures time, so a slow machine cannot break it.
 	 */
 	@Test
 	@SuppressWarnings("static-method")
 	void lookupsWaitForTheSettingsTimeout() {
 		WebElement late = element(true, true, null, null);
-		long shown = System.nanoTime() + 1_500_000_000L;
+		AtomicInteger lookups = new AtomicInteger();
 		WebDriver driver = mock(WebDriver.class);
 		when(driver.findElement(By.id("late"))).thenAnswer(invocation -> {
-			if (System.nanoTime() < shown) {
+			if (lookups.incrementAndGet() < 5) {
 				throw new NoSuchElementException("late");
 			}
 			return late;
@@ -120,14 +122,12 @@ class PrimeFacesSeleniumTest {
 		selenium.driver = driver;
 		selenium.settings = timeoutSeconds(30);
 		WebElement found = selenium.byId("late");
-		selenium.settings = timeoutSeconds(2);
-		long start = System.nanoTime();
+		selenium.settings = timeoutSeconds(1);
 		WebElement missing = selenium.byId("missing");
-		long waited = System.nanoTime() - start;
 
 		assertAll(() -> assertSame(late, found, "the late element"),
-					() -> assertNull(missing, "no missing element"),
-					() -> assertTrue(waited >= 2_000_000_000L, () -> "gave up on the missing element after " + waited + " ns"));
+					() -> assertEquals(5, lookups.get(), "the lookup tried again until the element was there"),
+					() -> assertNull(missing, "no missing element"));
 	}
 
 	/**

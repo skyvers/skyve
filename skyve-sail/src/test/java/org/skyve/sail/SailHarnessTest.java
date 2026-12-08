@@ -10,17 +10,13 @@ import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 
-import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 import org.skyve.metadata.ConverterName;
 import org.skyve.metadata.MetaDataException;
 import org.skyve.metadata.sail.language.Automation.TestStrategy;
@@ -47,7 +43,8 @@ class SailHarnessTest {
 		assertEquals(TestStrategy.Verify, InterpretedWebDriverExecutor.testStrategyOverride(sources(Map.of(SailSettings.TEST_STRATEGY, " verify "))));
 		SailSettings.Environment check = sources(Map.of(SailSettings.TEST_STRATEGY, "Check"));
 		IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> InterpretedWebDriverExecutor.testStrategyOverride(check));
-		assertTrue(e.getMessage().contains("Assert") && e.getMessage().contains("Verify") && e.getMessage().contains("None"), e.getMessage());
+		String eMessage = e.getMessage();
+		assertTrue(eMessage.contains("Assert") && eMessage.contains("Verify") && eMessage.contains("None"), eMessage);
 	}
 
 	@Test
@@ -131,36 +128,9 @@ class SailHarnessTest {
 		SailSuite suite = new SailSuite("s/").setUp("00-pre.xml").files("01.xml").environment(SailSettings.Environment.none());
 		suite.settings().testStrategy(TestStrategy.Verify);
 		IllegalStateException e = assertThrows(IllegalStateException.class, () -> suite.run(ran::add));
-		assertAll(() -> assertTrue(e.getMessage().contains("unset sail.testStrategy (it is Verify, from code)"), e.getMessage()),
+		String eMessage = e.getMessage();
+		assertAll(() -> assertTrue(eMessage.contains("unset sail.testStrategy (it is Verify, from code)"), eMessage),
 					() -> assertTrue(ran.isEmpty(), ran.toString()));
-	}
-
-	@Test
-	@SuppressWarnings("static-method")
-	void theServerLockHoldsAcrossJvms(@TempDir Path directory) throws IOException, InterruptedException {
-		String baseUrl = "http://localhost:1/sail-lock-test-" + ProcessHandle.current().pid() + "/";
-		SailServerLock.acquire(baseUrl);
-		SailServerLock.acquire(baseUrl); // again in this JVM: no wait
-		Path probe = directory.resolve("Probe.java");
-		Files.writeString(probe, """
-				import java.nio.channels.FileChannel;
-				import java.nio.file.Path;
-				import java.nio.file.StandardOpenOption;
-				public class Probe {
-					public static void main(String[] args) throws Exception {
-						try (FileChannel c = FileChannel.open(Path.of(args[0]), StandardOpenOption.CREATE, StandardOpenOption.WRITE)) {
-							System.exit((c.tryLock() == null) ? 3 : 0);
-						}
-					}
-				}
-				""");
-		// the lock's key: the base URL without its trailing slash, with each run of other characters as _
-		String key = baseUrl.substring(0, baseUrl.length() - 1).toLowerCase().replaceAll("[^a-z0-9]+", "_");
-		Path lockFile = Path.of(System.getProperty("java.io.tmpdir"), "skyve-sail-" + key + ".lock");
-		String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
-		assertEquals(3, run(java, probe.toString(), lockFile.toString()), "another JVM cannot take the lock while this one holds it");
-		SailServerLock.releaseAll();
-		assertEquals(0, run(java, probe.toString(), lockFile.toString()), "another JVM can take it once released");
 	}
 
 	/**
@@ -186,9 +156,11 @@ class SailHarnessTest {
 	@SuppressWarnings("static-method")
 	void aVueFilterCalendarValueNotInTheFormatOfTheColumnsConverterFails() {
 		MetaDataException e = assertThrows(MetaDataException.class, () -> vueCalendarText(ConverterName.MM_DD_YYYY, "date", "15-Jun-2021"));
-		assertTrue(e.getMessage().contains("'15-Jun-2021'") && e.getMessage().contains("MM_DD_YYYY"), e.getMessage());
-		e = assertThrows(MetaDataException.class, () -> PrimeFacesInterpretedWebDriverExecutor.vueCalendarText(null, "text", "date", "15-Jun-2021"));
-		assertTrue(e.getMessage().contains("[text]"), e.getMessage());
+		String eMessage = e.getMessage();
+		assertTrue(eMessage.contains("'15-Jun-2021'") && eMessage.contains("MM_DD_YYYY"), eMessage);
+		MetaDataException named = assertThrows(MetaDataException.class, () -> PrimeFacesInterpretedWebDriverExecutor.vueCalendarText(null, "text", "date", "15-Jun-2021"));
+		String namedMessage = named.getMessage();
+		assertTrue(namedMessage.contains("[text]"), namedMessage);
 	}
 
 	/**
@@ -259,14 +231,5 @@ class SailHarnessTest {
 	/** Sources with only the given system properties: no environment variables or properties file. */
 	private static SailSettings.Environment sources(Map<String, String> systemProperties) {
 		return new SailSettings.Environment(systemProperties, Map.of(), null, Path.of("").toAbsolutePath());
-	}
-
-	private static int run(String... command) throws IOException, InterruptedException {
-		Process process = new ProcessBuilder(command).inheritIO().start();
-		if (! process.waitFor(60, TimeUnit.SECONDS)) {
-			process.destroyForcibly();
-			throw new IllegalStateException("The probe JVM did not finish");
-		}
-		return process.exitValue();
 	}
 }

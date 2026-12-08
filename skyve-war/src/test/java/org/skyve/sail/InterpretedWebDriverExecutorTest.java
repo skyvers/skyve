@@ -187,7 +187,8 @@ class InterpretedWebDriverExecutorTest {
 		doReturn(null).when(executor).readWidgetValue(none);
 
 		IllegalStateException e = assertThrows(IllegalStateException.class, () -> executor.executeCaptureValue(blank));
-		assertAll(() -> assertTrue(e.getMessage().contains("[invoiceNumber] shows no value to keep in {var:invoice}"), e.getMessage()),
+		String eMessage = e.getMessage();
+		assertAll(() -> assertTrue(eMessage.contains("[invoiceNumber] shows no value to keep in {var:invoice}"), eMessage),
 					() -> assertThrows(IllegalStateException.class, () -> executor.executeCaptureValue(none)),
 					() -> assertEquals(null, executor.getVariable("invoice")));
 	}
@@ -198,7 +199,8 @@ class InterpretedWebDriverExecutorTest {
 		login.setUser("{var:client}");
 		login.setPassword("x");
 		MetaDataException e = assertThrows(MetaDataException.class, () -> executor.executeLogin(login));
-		assertTrue(e.getMessage().contains("{var:client} is not defined"), e.getMessage());
+		String eMessage = e.getMessage();
+		assertTrue(eMessage.contains("{var:client} is not defined"), eMessage);
 	}
 
 	@Test
@@ -232,8 +234,9 @@ class InterpretedWebDriverExecutorTest {
 		ListGridFilter filterAmount = filter("amount", "1", FilterOperator.greaterThan);
 		ListGridFilter filterMissing = filter("missing", "1", null);
 		MetaDataException missing = assertThrows(MetaDataException.class, () -> executor.executeListGridFilter(filterMissing));
-		assertAll(() -> assertTrue(missing.getMessage().contains("[missing] is not a column of query kitchensink.qThings: its columns are [name, amount]"),
-										missing.getMessage()),
+		String missingMessage = missing.getMessage();
+		assertAll(() -> assertTrue(missingMessage.contains("[missing] is not a column of query kitchensink.qThings: its columns are [name, amount]"),
+										missingMessage),
 					() -> assertThrows(MetaDataException.class, () -> executor.executeListGridFilter(filterAmount), "amount cannot be filtered"),
 					() -> assertThrows(MetaDataException.class, () -> executor.executeListGridSort(sortName), "name cannot be sorted"),
 					() -> assertThrows(UnsupportedOperationException.class, () -> executor.executeListGridSort(sortAmount), "checked, then the hook"));
@@ -344,7 +347,8 @@ class InterpretedWebDriverExecutorTest {
 		order.verify(executor.selenide).closeWindowAndReturnTo("first");
 		CloseWindow close = new CloseWindow();
 		MetaDataException e = assertThrows(MetaDataException.class, () -> executor.executeCloseWindow(close));
-		assertAll(() -> assertTrue(e.getMessage().contains("has no window to close"), e.getMessage()),
+		String eMessage = e.getMessage();
+		assertAll(() -> assertTrue(eMessage.contains("has no window to close"), eMessage),
 					() -> verify(executor, never()).clickLinkContaining(any(), anyString()),
 					() -> verify(executor.selenide, never()).get(anyString()));
 	}
@@ -376,10 +380,11 @@ class InterpretedWebDriverExecutorTest {
 
 		Automation automation = XMLMetaData.unmarshalSAILString(script);
 		AssertionError e = assertThrows(AssertionError.class, () -> executor.executeAutomation(automation));
+		String eMessage = e.getMessage();
 		CloseWindow close = new CloseWindow();
 
-		assertAll(() -> assertTrue(e.getMessage().contains("with 1 failure(s)"), e.getMessage()),
-					() -> assertTrue(e.getMessage().contains("There is no earlier page"), e.getMessage()),
+		assertAll(() -> assertTrue(eMessage.contains("with 1 failure(s)"), eMessage),
+					() -> assertTrue(eMessage.contains("There is no earlier page"), eMessage),
 					() -> verify(executor.selenide, times(2)).closeWindowAndReturnTo("first"),
 					() -> assertThrows(MetaDataException.class, () -> executor.executeCloseWindow(close)));
 	}
@@ -610,7 +615,8 @@ class InterpretedWebDriverExecutorTest {
 
 		Login clientLogin = login("client");
 		IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> executor.executeLogin(clientLogin));
-		assertTrue(e.getMessage().contains("todo.Nope"), e.getMessage());
+		String eMessage = e.getMessage();
+		assertTrue(eMessage.contains("todo.Nope"), eMessage);
 	}
 
 	private static Login login(String user) {
@@ -681,8 +687,9 @@ class InterpretedWebDriverExecutorTest {
 		doReturn("no reference").when(executor).readWidgetValue(capture);
 
 		IllegalStateException e = assertThrows(IllegalStateException.class, () -> executor.executeCaptureValue(capture));
-		assertAll(() -> assertTrue(e.getMessage().contains("'no reference'"), e.getMessage()),
-					() -> assertTrue(e.getMessage().contains("REF-(\\d+)"), e.getMessage()),
+		String eMessage = e.getMessage();
+		assertAll(() -> assertTrue(eMessage.contains("'no reference'"), eMessage),
+					() -> assertTrue(eMessage.contains("REF-(\\d+)"), eMessage),
 					() -> assertEquals(null, executor.getVariable("number")));
 	}
 
@@ -719,9 +726,11 @@ class InterpretedWebDriverExecutorTest {
 		doReturn(" ").when(executor).readGridCell(blank);
 
 		MetaDataException e = assertThrows(MetaDataException.class, () -> executor.executeCaptureCell(cell));
+		String eMessage = e.getMessage();
 		IllegalStateException empty = assertThrows(IllegalStateException.class, () -> executor.executeCaptureCell(blank));
-		assertAll(() -> assertTrue(e.getMessage().contains("[missing] is not a column of query kitchensink.qThings"), e.getMessage()),
-					() -> assertTrue(empty.getMessage().contains("column [name] of row 0 shows no value to keep in {var:v}"), empty.getMessage()),
+		String emptyMessage = empty.getMessage();
+		assertAll(() -> assertTrue(eMessage.contains("[missing] is not a column of query kitchensink.qThings"), eMessage),
+					() -> assertTrue(emptyMessage.contains("column [name] of row 0 shows no value to keep in {var:v}"), emptyMessage),
 					() -> verify(executor, never()).readGridCell(cell));
 	}
 
@@ -880,8 +889,9 @@ class InterpretedWebDriverExecutorTest {
 		executor.executeAutomation(afterLogout);
 		executor.executeAutomation(afterLogin);
 		AssertionError e = assertThrows(AssertionError.class, () -> executor.executeAutomation(afterNavigateLink));
+		String eMessage = e.getMessage();
 
-		assertTrue(e.getMessage().contains("expected success, but the browser is on the login page (signed out)"), e.getMessage());
+		assertTrue(eMessage.contains("expected success, but the browser is on the login page (signed out)"), eMessage);
 	}
 
 	/** A signed out step stops the interaction under Verify too, as a missing element does. */
@@ -892,7 +902,8 @@ class InterpretedWebDriverExecutorTest {
 							"<interaction name=\"i\"><method><navigateLink href=\"?a=l\"/><comment>never</comment></method></interaction></automation>";
 		Automation automation = XMLMetaData.unmarshalSAILString(script);
 		AssertionError e = assertThrows(AssertionError.class, () -> executor.executeAutomation(automation));
-		assertAll(() -> assertTrue(e.getMessage().contains("<navigateLink />" + SIGNED_OUT), e.getMessage()),
+		String eMessage = e.getMessage();
+		assertAll(() -> assertTrue(eMessage.contains("<navigateLink />" + SIGNED_OUT), eMessage),
 					() -> verify(executor.selenide, never()).trace("never"));
 	}
 
@@ -903,7 +914,8 @@ class InterpretedWebDriverExecutorTest {
 	@Test
 	void aStepThatEndsOnTheServerErrorPageFails() {
 		AssertionError e = aStepEndsOnTheServerErrorPage("Verify");
-		assertTrue(e.getMessage().contains("step 1 <comment comment=\"first\" />"), e.getMessage());
+		String eMessage = e.getMessage();
+		assertTrue(eMessage.contains("step 1 <comment comment=\"first\" />"), eMessage);
 	}
 
 	/**
@@ -930,8 +942,9 @@ class InterpretedWebDriverExecutorTest {
 							"<interaction name=\"i\"><method><comment>first</comment><comment>never</comment></method></interaction></automation>";
 		Automation automation = XMLMetaData.unmarshalSAILString(script);
 		AssertionError e = assertThrows(AssertionError.class, () -> executor.executeAutomation(automation));
+		String eMessage = e.getMessage();
 		assertAll(() -> assertTrue(firstRan.get(), "the first step did not run"),
-					() -> assertTrue(e.getMessage().contains("sent the browser to its error page " + errorPage), e.getMessage()),
+					() -> assertTrue(eMessage.contains("sent the browser to its error page " + errorPage), eMessage),
 					() -> verify(executor.selenide, never()).trace("never"));
 		return e;
 	}
@@ -953,9 +966,10 @@ class InterpretedWebDriverExecutorTest {
 
 		Automation automation = XMLMetaData.unmarshalSAILString(script);
 		AssertionError e = assertThrows(AssertionError.class, () -> executor.executeAutomation(automation));
-		assertAll(() -> assertTrue(e.getMessage().contains("with 2 failure(s)"), e.getMessage()),
-					() -> assertTrue(e.getMessage().contains("containing 'something else' but found: (the upload page said: The file f.txt already exists)"), e.getMessage()),
-					() -> assertTrue(e.getMessage().contains("expected the upload to succeed but it was refused: The file f.txt already exists"), e.getMessage()));
+		String eMessage = e.getMessage();
+		assertAll(() -> assertTrue(eMessage.contains("with 2 failure(s)"), eMessage),
+					() -> assertTrue(eMessage.contains("containing 'something else' but found: (the upload page said: The file f.txt already exists)"), eMessage),
+					() -> assertTrue(eMessage.contains("expected the upload to succeed but it was refused: The file f.txt already exists"), eMessage));
 	}
 
 	@Test
@@ -1110,9 +1124,10 @@ class InterpretedWebDriverExecutorTest {
 		});
 
 		AssertionError e = assertThrows(AssertionError.class, () -> executor.executeAutomation(automation));
+		String eMessage = e.getMessage();
 
 		assertAll(() -> assertNull(SailLoadProbe.current()),
-					() -> assertTrue(e.getMessage().contains("There is no earlier page"), e.getMessage()),
+					() -> assertTrue(eMessage.contains("There is no earlier page"), eMessage),
 					() -> assertTrue(earlier.isEmpty(), "nothing reported to a probe"));
 	}
 
@@ -1172,9 +1187,10 @@ class InterpretedWebDriverExecutorTest {
 
 		Automation automation = XMLMetaData.unmarshalSAILString(script);
 		AssertionError e = assertThrows(AssertionError.class, () -> executor.executeAutomation(automation));
+		String eMessage = e.getMessage();
 
-		String[] failures = e.getMessage().split("\n  - ");
-		assertAll(() -> assertEquals(4, failures.length, e.getMessage()),
+		String[] failures = eMessage.split("\n  - ");
+		assertAll(() -> assertEquals(4, failures.length, eMessage),
 					() -> assertTrue(failures[1].startsWith("Interaction \"after a new window\" step 2"), failures[1]),
 					() -> assertFalse(failures[1].contains("lost the OS focus"), failures[1]),
 					() -> assertTrue(failures[2].startsWith("Interaction \"opening a window\" step 1"), failures[2]),
@@ -1380,9 +1396,10 @@ class InterpretedWebDriverExecutorTest {
 		timed.setScript("return true;");
 		timed.setTimeoutMillis(Integer.valueOf(5000));
 		IllegalStateException windowLost = assertThrows(IllegalStateException.class, () -> timed.execute(executor), "timed testScript");
+		String windowLostMessage = windowLost.getMessage();
 		assertAll(() -> assertTrue(waitLost.getCause() instanceof NoSuchSessionException, "waitFor's cause"),
 					() -> assertTrue(testLost.getCause() instanceof NoSuchSessionException, "testScript's cause"),
-					() -> assertTrue(windowLost.getMessage().startsWith("The browser's window or session is gone: NoSuchWindowException"), windowLost.getMessage()),
+					() -> assertTrue(windowLostMessage.startsWith("The browser's window or session is gone: NoSuchWindowException"), windowLostMessage),
 					() -> assertEquals(2, afterSession, "one run each"),
 					() -> assertEquals(3, scripts.size(), "one run of the timed testScript"));
 	}
@@ -1398,7 +1415,7 @@ class InterpretedWebDriverExecutorTest {
 		}
 		String reason = "IllegalStateException: <waitFor /> did not hold within 300 ms: return window._sailReady;" +
 							"; the last poll threw: JavascriptException: javascript error: not yet";
-		assertAll(errors.stream().map(e -> () -> assertTrue(e.getMessage().contains(reason), e.getMessage())));
+		assertAll(errors.stream().map(e -> () -> assertTrue(e.getMessage().contains(reason), e::getMessage)));
 	}
 
 	@Test
@@ -1413,15 +1430,17 @@ class InterpretedWebDriverExecutorTest {
 						"</method></interaction>";
 		Automation assertFails = automation("Assert", fails);
 		AssertionError asserted = assertThrows(AssertionError.class, () -> executor.executeAutomation(assertFails));
+		String assertedMessage = asserted.getMessage();
 		String token = executor.getRunToken();
 		Automation verifyFails = automation("Verify", fails);
 		AssertionError verified = assertThrows(AssertionError.class, () -> executor.executeAutomation(verifyFails));
+		String verifiedMessage = verified.getMessage();
 		int runs = scripts.size();
 		executor.executeAutomation(automation("None", fails));
 
-		assertAll(() -> assertTrue(asserted.getMessage().contains(": echo made " + token), asserted.getMessage()),
-					() -> assertTrue(verified.getMessage().contains("with 2 failure(s)"), verified.getMessage()),
-					() -> assertTrue(verified.getMessage().contains(": <testScript /> did not hold: return 0;"), verified.getMessage()),
+		assertAll(() -> assertTrue(assertedMessage.contains(": echo made " + token), assertedMessage),
+					() -> assertTrue(verifiedMessage.contains("with 2 failure(s)"), verifiedMessage),
+					() -> assertTrue(verifiedMessage.contains(": <testScript /> did not hold: return 0;"), verifiedMessage),
 					() -> verify(executor.selenide, times(2)).trace("after the tests"),
 					() -> assertEquals(runs, scripts.size(), "None runs no test script"));
 	}
@@ -1445,11 +1464,12 @@ class InterpretedWebDriverExecutorTest {
 		throwing.setScript("throw new Error('boom');");
 		throwing.setTimeoutMillis(Integer.valueOf(300));
 		AssertionError threw = assertThrows(AssertionError.class, () -> throwing.execute(executor));
+		String threwMessage = threw.getMessage();
 
 		assertAll(() -> assertEquals(1, afterOnce, "without a timeout"),
 					() -> assertEquals(2, afterPolling, "with a timeout"),
-					() -> assertTrue(threw.getMessage().contains(": <testScript /> did not hold: throw new Error('boom');; it threw: JavascriptException: javascript error: boom"),
-										threw.getMessage()));
+					() -> assertTrue(threwMessage.contains(": <testScript /> did not hold: throw new Error('boom');; it threw: JavascriptException: javascript error: boom"),
+										threwMessage));
 	}
 
 	@Test
@@ -1460,14 +1480,17 @@ class InterpretedWebDriverExecutorTest {
 							"<interaction name=\"next\"><method><comment>next interaction</comment></method></interaction>";
 		Automation assertThrowing = automation("Assert", throwing);
 		AssertionError asserted = assertThrows(AssertionError.class, () -> executor.executeAutomation(assertThrowing));
+		String assertedMessage = asserted.getMessage();
 		Automation verifyThrowing = automation("Verify", throwing);
 		AssertionError verified = assertThrows(AssertionError.class, () -> executor.executeAutomation(verifyThrowing));
+		String verifiedMessage = verified.getMessage();
 		Automation noneThrowing = automation("None", throwing);
 		AssertionError none = assertThrows(AssertionError.class, () -> executor.executeAutomation(noneThrowing));
+		String noneMessage = none.getMessage();
 
-		assertAll(() -> assertTrue(asserted.getMessage().contains("JavascriptException: javascript error: boom"), asserted.getMessage()),
-					() -> assertTrue(verified.getMessage().contains("with 2 failure(s)"), verified.getMessage()),
-					() -> assertTrue(none.getMessage().contains("JavascriptException: javascript error: boom"), none.getMessage()),
+		assertAll(() -> assertTrue(assertedMessage.contains("JavascriptException: javascript error: boom"), assertedMessage),
+					() -> assertTrue(verifiedMessage.contains("with 2 failure(s)"), verifiedMessage),
+					() -> assertTrue(noneMessage.contains("JavascriptException: javascript error: boom"), noneMessage),
 					() -> verify(executor.selenide, never()).trace("after execute"),
 					() -> verify(executor.selenide, never()).trace("after executeAsync"),
 					() -> verify(executor.selenide, times(1)).trace("next interaction"));
@@ -1484,18 +1507,21 @@ class InterpretedWebDriverExecutorTest {
 							"<comment>after the error</comment></method></interaction>";
 		Automation verifyCalls = automation("Verify", calls);
 		AssertionError verified = assertThrows(AssertionError.class, () -> executor.executeAutomation(verifyCalls));
+		String verifiedMessage = verified.getMessage();
 		Automation assertCalls = automation("Assert", calls);
 		AssertionError asserted = assertThrows(AssertionError.class, () -> executor.executeAutomation(assertCalls));
+		String assertedMessage = asserted.getMessage();
 		Automation noneCalls = automation("None", calls);
 		AssertionError none = assertThrows(AssertionError.class, () -> executor.executeAutomation(noneCalls));
+		String noneMessage = none.getMessage();
 
-		assertAll(() -> assertTrue(verified.getMessage().contains("with 2 failure(s)"), verified.getMessage()),
-					() -> assertTrue(verified.getMessage().contains(": <call className=\"org.skyve.sail.EchoCall\" /> failed: EchoCall was asked to fail an assertion on a"),
-										verified.getMessage()),
-					() -> assertTrue(verified.getMessage().contains(": IllegalStateException: <call className=\"org.skyve.sail.EchoCall\" /> threw IllegalStateException: EchoCall was asked to throw on e"),
-										verified.getMessage()),
-					() -> assertTrue(asserted.getMessage().contains("failed: EchoCall was asked to fail an assertion on a"), asserted.getMessage()),
-					() -> assertTrue(none.getMessage().contains("threw IllegalStateException: EchoCall was asked to throw on e"), none.getMessage()),
+		assertAll(() -> assertTrue(verifiedMessage.contains("with 2 failure(s)"), verifiedMessage),
+					() -> assertTrue(verifiedMessage.contains(": <call className=\"org.skyve.sail.EchoCall\" /> failed: EchoCall was asked to fail an assertion on a"),
+										verifiedMessage),
+					() -> assertTrue(verifiedMessage.contains(": IllegalStateException: <call className=\"org.skyve.sail.EchoCall\" /> threw IllegalStateException: EchoCall was asked to throw on e"),
+										verifiedMessage),
+					() -> assertTrue(assertedMessage.contains("failed: EchoCall was asked to fail an assertion on a"), assertedMessage),
+					() -> assertTrue(noneMessage.contains("threw IllegalStateException: EchoCall was asked to throw on e"), noneMessage),
 					() -> verify(executor.selenide, times(2)).trace("after the assertion"),
 					() -> verify(executor.selenide, never()).trace("after the error"));
 	}
@@ -1592,12 +1618,13 @@ class InterpretedWebDriverExecutorTest {
 							"<comment>after the Selenide failure</comment></method></interaction>";
 		Automation verifySelenide = automation("Verify", selenide);
 		AssertionError verified = assertThrows(AssertionError.class, () -> executor.executeAutomation(verifySelenide));
+		String verifiedMessage = verified.getMessage();
 		String step = "<interaction name=\"step\"><method><call className=\"" + className + "\"/></method></interaction>";
 		Automation assertStep = automation("Assert", step);
 		AssertionError asserted = assertThrows(AssertionError.class, () -> executor.executeAutomation(assertStep));
 		String message = asserted.getMessage();
 
-		assertAll(() -> assertTrue(verified.getMessage().contains("> threw UIAssertionError: element not found"), verified.getMessage()),
+		assertAll(() -> assertTrue(verifiedMessage.contains("> threw UIAssertionError: element not found"), verifiedMessage),
 					() -> verify(executor.selenide, never()).trace("after the Selenide failure"),
 					() -> assertTrue(message.startsWith("Interaction \"step\" step 1 "), message),
 					() -> assertTrue(message.contains(": <testScript /> did not hold: return false;"), message),
@@ -1780,35 +1807,29 @@ class InterpretedWebDriverExecutorTest {
 	@SuppressWarnings("static-method")
 	void theStrategyOverrideIsReadFromTheSystemSettings() {
 		String key = SailSettings.TEST_STRATEGY;
-		String before = System.getProperty(key);
-		try {
-			System.setProperty(key, "Verify");
-			assertEquals(TestStrategy.Verify, withEmptyHome(InterpretedWebDriverExecutor::testStrategyOverride));
-			System.clearProperty(key);
-			assertNull(withEmptyHome(InterpretedWebDriverExecutor::testStrategyOverride));
-		}
-		finally {
-			if (before == null) {
-				System.clearProperty(key);
-			}
-			else {
-				System.setProperty(key, before);
-			}
-		}
+		assertAll(() -> assertEquals(TestStrategy.Verify, withEmptyHome(() -> {
+						System.setProperty(key, "Verify");
+						return InterpretedWebDriverExecutor.testStrategyOverride();
+					})),
+					() -> assertNull(withEmptyHome(InterpretedWebDriverExecutor::testStrategyOverride)));
 	}
 
-	/** Runs something that reads the settings outside code with no properties file in the user's home. */
+	/**
+	 * Runs something that reads the settings outside code with no {@code sail.*} system properties and no properties file
+	 * in the user's home (see {@link JvmSettings}). The home is a folder made for the run and deleted after it.
+	 */
 	private static <T> T withEmptyHome(java.util.function.Supplier<T> action) {
-		String home = System.getProperty("user.home");
 		try {
-			System.setProperty("user.home", Files.createTempDirectory("sail-home").toString());
-			return action.get();
+			Path home = Files.createTempDirectory("sail-home");
+			try {
+				return JvmSettings.isolated(home, action);
+			}
+			finally {
+				Files.delete(home);
+			}
 		}
 		catch (IOException e) {
 			throw new java.io.UncheckedIOException(e);
-		}
-		finally {
-			System.setProperty("user.home", home);
 		}
 	}
 
@@ -1820,7 +1841,8 @@ class InterpretedWebDriverExecutorTest {
 		doThrow(new IllegalStateException(null, new IllegalArgumentException("line one\nline two"))).when(executor).clickLinkContaining(any(), anyString());
 		Automation automation = automation("Verify", "<interaction name=\"i\"><method><navigateLink text=\"x\"/></method></interaction>");
 		AssertionError e = assertThrows(AssertionError.class, () -> executor.executeAutomation(automation));
-		assertAll(() -> assertTrue(e.getMessage().contains("IllegalStateException [at http://h/skyve/?a=e]"), e.getMessage()),
+		String eMessage = e.getMessage();
+		assertAll(() -> assertTrue(eMessage.contains("IllegalStateException [at http://h/skyve/?a=e]"), eMessage),
 					() -> verify(executor.selenide).trace(contains("Cause: IllegalStateException <- caused by IllegalArgumentException: line one\n")));
 	}
 
@@ -1832,7 +1854,8 @@ class InterpretedWebDriverExecutorTest {
 		doThrow(new IllegalStateException("boom")).when(executor).clickLinkContaining(any(), anyString());
 		Automation automation = automation("Assert", "<interaction name=\"i\"><method><navigateLink text=\"x\"/></method></interaction>");
 		AssertionError e = assertThrows(AssertionError.class, () -> executor.executeAutomation(automation));
-		assertFalse(e.getMessage().contains(" [at "), e.getMessage());
+		String eMessage = e.getMessage();
+		assertFalse(eMessage.contains(" [at "), eMessage);
 	}
 
 	/** A failure directory that cannot be made does not hide the failure: it is traced. */
@@ -1880,7 +1903,8 @@ class InterpretedWebDriverExecutorTest {
 		Automation expected = automation("Assert", "<interaction name=\"i\"><method>" + login + "<testFailure message=\"Invalid\"/></method></interaction>");
 		Automation unchecked = automation("None", "<interaction name=\"i\"><method>" + login + "<comment>carried on</comment></method></interaction>");
 		AssertionError e = assertThrows(AssertionError.class, () -> executor.executeAutomation(refused));
-		assertTrue(e.getMessage().contains("Login as a failed: Invalid credentials"), e.getMessage());
+		String eMessage = e.getMessage();
+		assertTrue(eMessage.contains("Login as a failed: Invalid credentials"), eMessage);
 		executor.executeAutomation(expected);
 		executor.executeAutomation(unchecked);
 		verify(executor.selenide).trace("carried on");
@@ -1903,13 +1927,15 @@ class InterpretedWebDriverExecutorTest {
 		String login = "<login user=\"a\" password=\"x\"/>";
 		Automation succeeded = automation("Verify", "<interaction name=\"i\"><method>" + login + "<testFailure/></method></interaction>");
 		AssertionError none = assertThrows(AssertionError.class, () -> executor.executeAutomation(succeeded));
+		String noneMessage = none.getMessage();
 		when(executor.selenide.getLoginError()).thenReturn("Invalid credentials");
 		Automation another = automation("Verify", "<interaction name=\"i\"><method>" + login + "<testFailure message=\"Locked\"/></method></interaction>");
 		AssertionError different = assertThrows(AssertionError.class, () -> executor.executeAutomation(another));
+		String differentMessage = different.getMessage();
 		Automation any = automation("Verify", "<interaction name=\"i\"><method>" + login + "<testFailure/></method></interaction>");
 		executor.executeAutomation(any);
-		assertAll(() -> assertTrue(none.getMessage().contains("expected the login to fail but it succeeded"), none.getMessage()),
-					() -> assertTrue(different.getMessage().contains("expected the login error to contain 'Locked' but it was: Invalid credentials"), different.getMessage()));
+		assertAll(() -> assertTrue(noneMessage.contains("expected the login to fail but it succeeded"), noneMessage),
+					() -> assertTrue(differentMessage.contains("expected the login error to contain 'Locked' but it was: Invalid credentials"), differentMessage));
 	}
 
 	/** A failure that is expected on the page, with or without a message, is checked against the page's messages. */
@@ -1919,9 +1945,10 @@ class InterpretedWebDriverExecutorTest {
 		String body = "<testFailure/><testFailure message=\"nope {run}\"/>";
 		Automation automation = automation("Verify", "<interaction name=\"i\"><method>" + body + "</method></interaction>");
 		AssertionError e = assertThrows(AssertionError.class, () -> executor.executeAutomation(automation));
-		assertAll(() -> assertTrue(e.getMessage().contains("with 2 failure(s)"), e.getMessage()),
-					() -> assertTrue(e.getMessage().contains("expected an error message but found: (none)"), e.getMessage()),
-					() -> assertTrue(e.getMessage().contains("expected an error message containing 'nope " + executor.getRunToken() + "' but found: (none)"), e.getMessage()));
+		String eMessage = e.getMessage();
+		assertAll(() -> assertTrue(eMessage.contains("with 2 failure(s)"), eMessage),
+					() -> assertTrue(eMessage.contains("expected an error message but found: (none)"), eMessage),
+					() -> assertTrue(eMessage.contains("expected an error message containing 'nope " + executor.getRunToken() + "' but found: (none)"), eMessage));
 	}
 
 	/** A comment with no text writes an empty line, and a pause is the browser's. */
@@ -1941,8 +1968,9 @@ class InterpretedWebDriverExecutorTest {
 		browser(Boolean.FALSE);
 		Automation automation = automation("Assert", "<interaction name=\"i\"><method><waitFor timeoutMillis=\"300\">return false;</waitFor></method></interaction>");
 		AssertionError e = assertThrows(AssertionError.class, () -> executor.executeAutomation(automation));
-		assertTrue(e.getMessage().contains("<waitFor /> did not hold within 300 ms: return false;"), e.getMessage());
-		assertFalse(e.getMessage().contains("the last poll threw"), e.getMessage());
+		String eMessage = e.getMessage();
+		assertTrue(eMessage.contains("<waitFor /> did not hold within 300 ms: return false;"), eMessage);
+		assertFalse(eMessage.contains("the last poll threw"), eMessage);
 	}
 
 	/** A call that names a class whose initialiser throws, and a call that asserts nothing, or is interrupted. */
@@ -1977,14 +2005,17 @@ class InterpretedWebDriverExecutorTest {
 		browser(Boolean.TRUE);
 		Call init = call(FailingInitCall.class.getName(), null);
 		MetaDataException initialiser = assertThrows(MetaDataException.class, () -> init.execute(executor));
+		String initialiserMessage = initialiser.getMessage();
 		Automation mute = automation("Verify", "<interaction name=\"i\"><method><call className=\"" + MuteAssertionCall.class.getName() + "\"/></method></interaction>");
 		AssertionError muted = assertThrows(AssertionError.class, () -> executor.executeAutomation(mute));
+		String mutedMessage = muted.getMessage();
 		Call interrupted = call(InterruptedCall.class.getName(), null);
 		try {
 			IllegalStateException e = assertThrows(IllegalStateException.class, () -> interrupted.execute(executor));
-			assertAll(() -> assertTrue(initialiser.getMessage().contains("names a class whose static initialiser threw java.lang.NumberFormatException"), initialiser.getMessage()),
-						() -> assertTrue(muted.getMessage().contains("failed: java.lang.AssertionError"), muted.getMessage()),
-						() -> assertTrue(e.getMessage().contains("threw InterruptedException: stop"), e.getMessage()),
+			String eMessage = e.getMessage();
+			assertAll(() -> assertTrue(initialiserMessage.contains("names a class whose static initialiser threw java.lang.NumberFormatException"), initialiserMessage),
+						() -> assertTrue(mutedMessage.contains("failed: java.lang.AssertionError"), mutedMessage),
+						() -> assertTrue(eMessage.contains("threw InterruptedException: stop"), eMessage),
 						() -> assertTrue(Thread.currentThread().isInterrupted(), "the interrupt is kept"));
 		}
 		finally {
@@ -2125,9 +2156,10 @@ class InterpretedWebDriverExecutorTest {
 			java.io.File found = InterpretedWebDriverExecutor.testResourceFile("up.txt");
 			MetaDataException missing = assertThrows(MetaDataException.class, () -> InterpretedWebDriverExecutor.testResourceFile("nope.txt"));
 			MetaDataException packed = assertThrows(MetaDataException.class, () -> InterpretedWebDriverExecutor.testResourceFile("packed.txt"));
+			String packedMessage = packed.getMessage();
 			assertAll(() -> assertEquals(directory.resolve("up.txt").toRealPath(), found.toPath().toRealPath()),
 						() -> assertEquals("<upload /> file nope.txt is not on the test classpath", missing.getMessage()),
-						() -> assertTrue(packed.getMessage().startsWith("<upload /> file packed.txt is not a file on disk: jar:file:"), packed.getMessage()));
+						() -> assertTrue(packedMessage.startsWith("<upload /> file packed.txt is not a file on disk: jar:file:"), packedMessage));
 		}
 		finally {
 			Thread.currentThread().setContextClassLoader(original);
@@ -2195,15 +2227,20 @@ class InterpretedWebDriverExecutorTest {
 		executor.checkWidget(shown, "w", true, true);
 		executor.checkWidget(hidden, "w", false, false);
 		AssertionError notEnabled = assertThrows(AssertionError.class, () -> executor.checkWidget(enabled, "w", true, false));
+		String notEnabledMessage = notEnabled.getMessage();
 		AssertionError notShown = assertThrows(AssertionError.class, () -> executor.checkWidget(disabled, "w", false, false));
+		String notShownMessage = notShown.getMessage();
 		AssertionError notEnabledEither = assertThrows(AssertionError.class, () -> executor.checkWidget(disabled, "w", true, true));
+		String notEnabledEitherMessage = notEnabledEither.getMessage();
 		AssertionError shouldBeShown = assertThrows(AssertionError.class, () -> executor.checkWidget(shown, "w", false, false));
+		String shouldBeShownMessage = shouldBeShown.getMessage();
 		AssertionError shouldBeHidden = assertThrows(AssertionError.class, () -> executor.checkWidget(hidden, "w", true, true));
-		assertAll(() -> assertTrue(notEnabled.getMessage().contains("expected [w] to be shown and enabled but it is disabled"), notEnabled.getMessage()),
-					() -> assertTrue(notShown.getMessage().contains("expected [w] to be shown and disabled but it is not shown"), notShown.getMessage()),
-					() -> assertTrue(notEnabledEither.getMessage().contains("expected [w] to be shown and disabled but it is enabled"), notEnabledEither.getMessage()),
-					() -> assertTrue(shouldBeShown.getMessage().contains("expected [w] to be shown but it is not shown"), shouldBeShown.getMessage()),
-					() -> assertTrue(shouldBeHidden.getMessage().contains("expected [w] to be not shown but it is shown"), shouldBeHidden.getMessage()));
+		String shouldBeHiddenMessage = shouldBeHidden.getMessage();
+		assertAll(() -> assertTrue(notEnabledMessage.contains("expected [w] to be shown and enabled but it is disabled"), notEnabledMessage),
+					() -> assertTrue(notShownMessage.contains("expected [w] to be shown and disabled but it is not shown"), notShownMessage),
+					() -> assertTrue(notEnabledEitherMessage.contains("expected [w] to be shown and disabled but it is enabled"), notEnabledEitherMessage),
+					() -> assertTrue(shouldBeShownMessage.contains("expected [w] to be shown but it is not shown"), shouldBeShownMessage),
+					() -> assertTrue(shouldBeHiddenMessage.contains("expected [w] to be not shown but it is shown"), shouldBeHiddenMessage));
 	}
 
 	/** A row count is held by the step's bounds, and a count that is not says so with the text the rows contain. */
@@ -2216,12 +2253,14 @@ class InterpretedWebDriverExecutorTest {
 		executor.checkRowCount(atLeastOne, "g", null, 1);
 		executor.checkRowCount(twoToThree, "g", "Ben", 3);
 		AssertionError none = assertThrows(AssertionError.class, () -> executor.checkRowCount(atLeastOne, "g", null, 0));
+		String noneMessage = none.getMessage();
 		AssertionError many = assertThrows(AssertionError.class, () -> executor.checkRowCount(twoToThree, "g", "Ben", 4));
+		String manyMessage = many.getMessage();
 		assertAll(() -> assertTrue(InterpretedWebDriverExecutor.rowCountHolds(twoToThree, 2)),
 					() -> assertFalse(InterpretedWebDriverExecutor.rowCountHolds(twoToThree, 1)),
 					() -> assertFalse(InterpretedWebDriverExecutor.rowCountHolds(twoToThree, 4)),
-					() -> assertTrue(none.getMessage().contains("expected grid [g] to have 1 or more rows but it has 0"), none.getMessage()),
-					() -> assertTrue(many.getMessage().contains("expected grid [g] to have 2 to 3 rows containing 'Ben' but it has 4"), many.getMessage()));
+					() -> assertTrue(noneMessage.contains("expected grid [g] to have 1 or more rows but it has 0"), noneMessage),
+					() -> assertTrue(manyMessage.contains("expected grid [g] to have 2 to 3 rows containing 'Ben' but it has 4"), manyMessage));
 	}
 
 	/** A menu check names the module and the path, whether the menu should show it or not. */
@@ -2243,11 +2282,14 @@ class InterpretedWebDriverExecutorTest {
 		executor.checkMenu(absent, found, false);
 		executor.checkMenu(module, moduleOnly, true);
 		AssertionError notShown = assertThrows(AssertionError.class, () -> executor.checkMenu(present, found, false));
+		String notShownMessage = notShown.getMessage();
 		AssertionError shown = assertThrows(AssertionError.class, () -> executor.checkMenu(absent, found, true));
+		String shownMessage = shown.getMessage();
 		AssertionError noModule = assertThrows(AssertionError.class, () -> executor.checkMenu(module, moduleOnly, false));
-		assertAll(() -> assertTrue(notShown.getMessage().contains("expected the menu Shop / Administration / Les Contacts to show but it does not"), notShown.getMessage()),
-					() -> assertTrue(shown.getMessage().contains("expected the menu Shop / Administration / Les Contacts not to show but it does"), shown.getMessage()),
-					() -> assertTrue(noModule.getMessage().contains("expected the menu Shop to show but it does not"), noModule.getMessage()));
+		String noModuleMessage = noModule.getMessage();
+		assertAll(() -> assertTrue(notShownMessage.contains("expected the menu Shop / Administration / Les Contacts to show but it does not"), notShownMessage),
+					() -> assertTrue(shownMessage.contains("expected the menu Shop / Administration / Les Contacts not to show but it does"), shownMessage),
+					() -> assertTrue(noModuleMessage.contains("expected the menu Shop to show but it does not"), noModuleMessage));
 	}
 
 	/** A binding names an ordered collection only in a context with a document; elsewhere it names none. */
@@ -2318,7 +2360,8 @@ class InterpretedWebDriverExecutorTest {
 		Automation automation = automation("Verify", "<interaction name=\"i\"><method><comment>the step</comment></method>" +
 								"<after><navigateBack/></after></interaction>");
 		AssertionError e = assertThrows(AssertionError.class, () -> executor.executeAutomation(automation));
-		assertAll(() -> assertTrue(e.getMessage().contains("There is no earlier page"), e.getMessage()),
+		String eMessage = e.getMessage();
+		assertAll(() -> assertTrue(eMessage.contains("There is no earlier page"), eMessage),
 					() -> verify(executor.selenide).trace("the step"));
 	}
 
@@ -2414,7 +2457,8 @@ class InterpretedWebDriverExecutorTest {
 		executor.executeAutomation(signedOut);
 		Automation stillIn = automation("Verify", "<interaction name=\"i\"><method><comment>x</comment><testSuccess/></method></interaction>");
 		AssertionError e = assertThrows(AssertionError.class, () -> executor.executeAutomation(stillIn));
-		assertTrue(e.getMessage().contains("the browser is on the login page (signed out)"), e.getMessage());
+		String eMessage = e.getMessage();
+		assertTrue(eMessage.contains("the browser is on the login page (signed out)"), eMessage);
 	}
 
 	/** An upload refused on its upload page counts as an error for a failure expected with no message. */
@@ -2512,13 +2556,16 @@ class InterpretedWebDriverExecutorTest {
 		noQuery.setColumn("calc");
 		executor.executeListGridSort(found);
 		MetaDataException missing = assertThrows(MetaDataException.class, () -> executor.executeListGridSort(notFound));
+		String missingMessage = missing.getMessage();
 		MetaDataException none = assertThrows(MetaDataException.class, () -> executor.executeListGridSort(noModule));
+		String noneMessage = none.getMessage();
 		MetaDataException nothing = assertThrows(MetaDataException.class, () -> executor.executeListGridSort(noDocumentOrQuery));
+		String nothingMessage = nothing.getMessage();
 		MetaDataException unknown = assertThrows(MetaDataException.class, () -> executor.executeListGridSort(noQuery));
 		assertAll(() -> verify(executor).sortListGrid(found, "calc", false),
-					() -> assertTrue(missing.getMessage().contains("column [other] is not a column of query kitchensink.qCalc: its columns are [calc]"), missing.getMessage()),
-					() -> assertTrue(none.getMessage().contains("needs a module and a query or document"), none.getMessage()),
-					() -> assertTrue(nothing.getMessage().contains("needs a module and a query or document"), nothing.getMessage()),
+					() -> assertTrue(missingMessage.contains("column [other] is not a column of query kitchensink.qCalc: its columns are [calc]"), missingMessage),
+					() -> assertTrue(noneMessage.contains("needs a module and a query or document"), noneMessage),
+					() -> assertTrue(nothingMessage.contains("needs a module and a query or document"), nothingMessage),
 					() -> assertEquals("<listGridSort /> has no list grid query in module kitchensink", unknown.getMessage()));
 	}
 
@@ -2638,7 +2685,8 @@ class InterpretedWebDriverExecutorTest {
 		Automation automation = automation("Verify", "<before><navigateBack/></before>" +
 								"<interaction name=\"i\"><method><comment>never</comment></method></interaction>");
 		AssertionError e = assertThrows(AssertionError.class, () -> executor.executeAutomation(automation));
-		assertAll(() -> assertTrue(e.getMessage().contains("There is no earlier page"), e.getMessage()),
+		String eMessage = e.getMessage();
+		assertAll(() -> assertTrue(eMessage.contains("There is no earlier page"), eMessage),
 					() -> verify(executor.selenide, never()).trace("never"));
 	}
 

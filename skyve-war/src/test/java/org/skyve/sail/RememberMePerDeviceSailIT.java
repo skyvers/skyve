@@ -96,8 +96,9 @@ class RememberMePerDeviceSailIT extends AbstractPrimeFacesInterpretedSail {
 		useDevice(pc);
 		String pcNavigateSteps = automation(NAVIGATE);
 		AssertionError pcNavigate = assertThrows(AssertionError.class, () -> sailString(pcNavigateSteps));
+		String pcNavigateMessage = pcNavigate.getMessage();
 
 		assertAll(() -> assertFalse(phoneOnLoginPage, "the phone, which did not sign out, is still signed in"),
-					() -> assertTrue(pcNavigate.getMessage().contains(SIGNED_OUT), pcNavigate.getMessage()));
+					() -> assertTrue(pcNavigateMessage.contains(SIGNED_OUT), pcNavigateMessage));
 	}
 }

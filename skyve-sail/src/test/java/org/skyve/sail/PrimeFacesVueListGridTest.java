@@ -3,7 +3,6 @@ package org.skyve.sail;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
@@ -12,8 +11,9 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.withSettings;
+import static org.skyve.sail.FakePage.assertMessage;
+import static org.skyve.sail.FakePage.inTurn;
 
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -22,7 +22,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.function.Executable;
 import org.mockito.Answers;
 import org.mockito.InOrder;
 import org.mockito.invocation.InvocationOnMock;
@@ -44,16 +43,25 @@ class PrimeFacesVueListGridTest {
 	private static final String GRID = "s3";
 
 	/**
-	 * A page in a mocked browser: each script is answered by the first answer whose fragment it contains (or null); each
+	 * A page in a mocked browser: each script is answered by the latest answer whose fragment it contains (a script with none fails the test); each
 	 * wait evaluates its condition until it holds, as a wait polls, failing after a few tries; gestures do nothing.
 	 */
 	private static final class Grid {
-		/** Each script fragment with its answer, in the order they are tried. */
-		private final List<Map.Entry<String, Function<Object[], Object>>> scripts = new ArrayList<>();
+		/** The page's answers to the scripts. */
+		private final FakePage scripts = new FakePage();
+		/** The grid's state, which answers the state script, or null if the page has no grid. */
+		private Map<String, Object> state = null;
 		/** The page's Selenide, answering as the page does. */
 		final PrimeFacesSelenide selenide = mock(PrimeFacesSelenide.class, this::answer);
 		/** The driver under test. */
 		final PrimeFacesVueListGrid grids = new PrimeFacesVueListGrid(selenide);
+
+		/** Makes a page with no grid: the scripts that look a grid up (they begin with the same lookup) and the hooks and marks it makes answer nothing. */
+		Grid() {
+			scripts.script("var grid = c ? c.querySelector('.skyve-vue-list-grid') : null;if (! grid) return null;", (Object) null);
+			scripts.script("window.sailSnapObserver = new PerformanceObserver", (Object) null);
+			scripts.script("window.sailPage = true;", (Object) null);
+		}
 
 		/** Answers a script containing the fragment with the result. */
 		Grid script(String fragment, Object result) {
@@ -62,13 +70,14 @@ class PrimeFacesVueListGridTest {
 
 		/** Answers a script containing the fragment with what the function makes of its arguments. */
 		Grid script(String fragment, Function<Object[], Object> result) {
-			scripts.add(Map.entry(fragment, result));
+			scripts.script(fragment, result);
 			return this;
 		}
 
 		/** Answers the state script with the grid's state. */
-		Grid state(Map<String, Object> state) {
-			return script("var r = {};", state);
+		Grid state(Map<String, Object> shown) {
+			state = shown;
+			return this;
 		}
 
 		/** Answers a script or a wait as the page does, and anything else as a plain mock. */
@@ -77,13 +86,14 @@ class PrimeFacesVueListGridTest {
 			String name = invocation.getMethod().getName();
 			Object[] arguments = invocation.getArguments();
 			if ("js".equals(name)) {
-				String script = (String) arguments[0];
-				for (Map.Entry<String, Function<Object[], Object>> entry : scripts) {
-					if (script.contains(entry.getKey())) {
-						return entry.getValue().apply(arguments);
-					}
+				if (state != null) {
+					// answered last of all that the test gave, so that the other fragments in the state script's text (it holds the
+					// helpers other scripts are named for) do not take the state script from it
+					Map<String, Object> shown = state;
+					scripts.script("var r = {};", a -> shown);
+					state = null;
 				}
-				return null;
+				return scripts.run(arguments);
 			}
 			if ("waitFor".equals(name)) {
 				Function<WebDriver, Object> condition = (Function<WebDriver, Object>) arguments[arguments.length - 1];
@@ -97,14 +107,6 @@ class PrimeFacesVueListGridTest {
 			}
 			return Answers.RETURNS_DEFAULTS.answer(invocation);
 		}
-	}
-
-	/**
-	 * Returns answers that give each result in turn, then the last one from then on: a page that changes as it is polled.
-	 */
-	private static Function<Object[], Object> inTurn(Object... results) {
-		AtomicInteger next = new AtomicInteger();
-		return arguments -> results[Math.min(next.getAndIncrement(), results.length - 1)];
 	}
 
 	/**
@@ -129,14 +131,6 @@ class PrimeFacesVueListGridTest {
 		}
 		when(Boolean.valueOf(result.isEnabled())).thenReturn(Boolean.TRUE);
 		return result;
-	}
-
-	/**
-	 * Asserts that a gesture fails with a message starting as expected.
-	 */
-	private static void assertMessage(String expected, Executable gesture) {
-		IllegalStateException e = assertThrows(IllegalStateException.class, gesture);
-		assertTrue(e.getMessage().startsWith(expected), e::getMessage);
 	}
 
 	/**
@@ -224,7 +218,7 @@ class PrimeFacesVueListGridTest {
 								.script("return toolbar ? toolbar.querySelector('.p-multiselect')", chooser)
 								.script("-enter-/.test(p.className))) ? p : null", panel)
 								.script("li.p-multiselect-item')).map", List.of("A", "B", "C"))
-								.script("li.p-multiselect-item')).find", arguments -> items.get(arguments[2]))
+								.script("li.p-multiselect-item')).find", arguments -> items.get(arguments[1]))
 								.script("'.p-multiselect-panel')).find(function(x) {return x.getClientRects().length > 0;}) || null;", inTurn(panel, null));
 
 		List<String> shown = grid.grids.showColumns(GRID, List.of("A", "C"));
@@ -250,7 +244,7 @@ class PrimeFacesVueListGridTest {
 		Grid grid = new Grid().script("var r = {};", arguments -> chosen)
 								.script("return pager ? pager.querySelector('.p-paginator-left-content", dropdown)
 								.script("var l = document.getElementById(arguments[0])",
-										arguments -> ("Count".equals(arguments[2]) || "".equals(arguments[2])) ? option : "Count, Sum")
+										arguments -> ("Count".equals(arguments[1]) || "".equals(arguments[1])) ? option : "Count, Sum")
 								.script("return document.getElementById(arguments[0]);", inTurn(option, null));
 
 		grid.grids.summary(GRID, "");
@@ -395,7 +389,8 @@ class PrimeFacesVueListGridTest {
 		Grid grid = new Grid().script("var r = {};", arguments -> state("snapshot", (reads.getAndIncrement() < 2) ? "Mine" : "None"))
 								.script("return /^Snapshot:/.test(text(b));}) || null) : null;", button)
 								.script("return window.sailSnaps >= arguments[0];", Boolean.TRUE)
-								.script("var label = arguments[0], menu", element(""));
+								.script("var label = arguments[0], menu", element(""))
+								.script("return document.querySelector('.p-tieredmenu-overlay');", (Object) null);
 
 		assertEquals("None", grid.grids.snapshot(GRID, Snapshot.DELETE, "Mine"));
 	}
@@ -406,11 +401,11 @@ class PrimeFacesVueListGridTest {
 	 */
 	private static Grid contextMenu(boolean menu, WebElement choice) {
 		Grid result = new Grid().script("var r = rows[arguments[1]]; return r ? r.querySelector('td') :",
-										arguments -> (Integer.valueOf(0).equals(arguments[2])) ? element("Alpha") : null)
+										arguments -> (Integer.valueOf(0).equals(arguments[1])) ? element("Alpha") : null)
 								.script("skyveConfig.showContextMenu;", Boolean.valueOf(menu))
 								.script("return (m && ! /-enter-/", inTurn(null, Boolean.TRUE))
 								.script("return m || null;", inTurn(element(""), null))
-								.script("var wanted = arguments[0]; var i", arguments -> "Delete".equals(arguments[1]) ? null : choice)
+								.script("var wanted = arguments[0]; var i", arguments -> "Delete".equals(arguments[0]) ? null : choice)
 								.script("return m ? Array.from", menu ? List.of(List.of("View Detail", Boolean.FALSE),
 																				List.of("Popout Detail", Boolean.FALSE),
 																				List.of("Delete", Boolean.TRUE)) : null);
@@ -481,7 +476,7 @@ class PrimeFacesVueListGridTest {
 	void aRowIsOpenedWithAClick() {
 		WebElement cell = element(" Alpha ");
 		Grid grid = new Grid().state(state("rowClickZooms", Boolean.TRUE))
-								.script("td:not(.skyve-vue-list-grid-action)", arguments -> (Integer.valueOf(0).equals(arguments[2])) ? cell : null);
+								.script("td:not(.skyve-vue-list-grid-action)", arguments -> (Integer.valueOf(0).equals(arguments[1])) ? cell : null);
 
 		String opened = grid.grids.openRow(GRID, 0);
 
@@ -527,6 +522,6 @@ class PrimeFacesVueListGridTest {
 
 		assertAll(() -> assertEquals("Refused", text),
 					() -> verify(grid.selenide).click(any()),
-					() -> assertMessage("No list grid error dialog shows", () -> new Grid().grids.dismissError()));
+					() -> assertMessage("No list grid error dialog shows", () -> new Grid().script("t.textContent.trim() === 'Warning'", (Object) null).grids.dismissError()));
 	}
 }

@@ -25,16 +25,7 @@ public final class NamedByTheTest {
 	 * @throws ReflectiveOperationException	if {@code start} cannot be called
 	 */
 	public static Object start(Class<?> mediaClass, Object selenide, Object automation, Object settings) throws ReflectiveOperationException {
-		Method start = null;
-		for (Method method : mediaClass.getDeclaredMethods()) {
-			if (method.getName().equals("start") && (method.getParameterCount() == 3)) {
-				start = method;
-			}
-		}
-		if (start == null) {
-			throw new NoSuchMethodException("start");
-		}
-		start.setAccessible(true);
+		Method start = startMethod(mediaClass);
 		Method found = start;
 		// the lambda is named for the method it is in: start
 		Supplier<Object> run = () -> {
@@ -60,7 +51,19 @@ public final class NamedByTheTest {
 	 * @throws ReflectiveOperationException	if {@code start} cannot be called
 	 */
 	@SuppressWarnings("java:S100") // the name is the point
-	public static Object lambda$odd(Class<?> mediaClass, Object selenide, Object automation, Object settings) throws ReflectiveOperationException { // NOSONAR
+	public static Object lambda$odd(Class<?> mediaClass, Object selenide, Object automation, Object settings) throws ReflectiveOperationException {
+		Method start = startMethod(mediaClass);
+		return start.invoke(null, selenide, automation, settings);
+	}
+
+	/**
+	 * Finds the media's {@code start} with three parameters, and makes it callable.
+	 *
+	 * @param mediaClass	{@code SailMedia}
+	 * @return the method
+	 * @throws NoSuchMethodException	if there is none
+	 */
+	private static Method startMethod(Class<?> mediaClass) throws NoSuchMethodException {
 		Method start = null;
 		for (Method method : mediaClass.getDeclaredMethods()) {
 			if (method.getName().equals("start") && (method.getParameterCount() == 3)) {
@@ -71,6 +74,6 @@ public final class NamedByTheTest {
 			throw new NoSuchMethodException("start");
 		}
 		start.setAccessible(true);
-		return start.invoke(null, selenide, automation, settings);
+		return start;
 	}
 }

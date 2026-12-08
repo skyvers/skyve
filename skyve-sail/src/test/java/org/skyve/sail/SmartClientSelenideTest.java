@@ -93,51 +93,16 @@ class SmartClientSelenideTest {
 	/** The dialog's OK button. */
 	private static final String DIALOG_OK = Locator.sail(null, Kind.dialog, "ok", null, null, null, null);
 
-	/**
-	 * The answers to a script, in turn: the last is repeated, and an exception is thrown.
-	 */
-	private static final class Seq {
-		/** The answers. */
-		private final Object[] results;
-		/** The index of the next answer. */
-		private int next = 0;
-
-		/**
-		 * Creates the answers.
-		 *
-		 * @param results	the answers, in turn
-		 */
-		Seq(Object... results) {
-			this.results = results;
-		}
-
-		/**
-		 * Gives the next answer.
-		 *
-		 * @return the answer
-		 */
-		@Nullable Object next() {
-			Object result = results[Math.min(next, results.length - 1)];
-			next++;
-			if (result instanceof RuntimeException e) {
-				throw e;
-			}
-			return result;
-		}
-	}
-
 	/** The browser, which answers every script with the page's answer for it. */
 	private WebDriver driver;
 	/** The browser's frame and window switching. */
 	private TargetLocator switchTo;
-	/** The page's answers, by a fragment of the script they answer; the last added that matches answers. */
-	private final List<Map.Entry<String, Function<Object[], Object>>> answers = new ArrayList<>();
+	/** The page's answers to the scripts, by a fragment of the script they answer. */
+	private final FakePage fakePage = new FakePage();
 	/** The helper's find results, by locator; any other locator finds a shown, enabled element. */
-	private final Map<String, Seq> finds = new LinkedHashMap<>();
+	private final Map<String, Function<Object[], Object>> finds = new LinkedHashMap<>();
 	/** The elements the page has, by name (a locator, or a test's name for it). */
 	private final Map<String, WebElement> elements = new LinkedHashMap<>();
-	/** The scripts run, in order. */
-	private final List<String> scripts = new ArrayList<>();
 	/** The trace written, in order. */
 	private final List<String> traces = new ArrayList<>();
 	/** Selenide's timeout before this test. */
@@ -157,19 +122,7 @@ class SmartClientSelenideTest {
 		when(driver.switchTo()).thenReturn(switchTo);
 		when(driver.getCurrentUrl()).thenReturn("http://localhost/skyve/");
 		when(driver.getTitle()).thenReturn("Skyve");
-		when(((JavascriptExecutor) driver).executeScript(anyString(), any())).thenAnswer(invocation -> {
-			Object[] all = invocation.getArguments();
-			String script = (String) all[0];
-			scripts.add(script);
-			Object[] arguments = Arrays.copyOfRange(all, 1, all.length);
-			for (int i = answers.size() - 1; i >= 0; i--) {
-				Map.Entry<String, Function<Object[], Object>> answer = answers.get(i);
-				if (script.contains(answer.getKey())) {
-					return answer.getValue().apply(arguments);
-				}
-			}
-			return null;
-		});
+		when(((JavascriptExecutor) driver).executeScript(anyString(), any())).thenAnswer(invocation -> fakePage.run(invocation.getArguments()));
 		answer("return document.readyState", "complete");
 		answer("window.isc.WindowStack", Boolean.TRUE);
 		answer("_sail.settled()", "settled");
@@ -177,6 +130,17 @@ class SmartClientSelenideTest {
 		answer("_sail.clickWouldPair(", Boolean.FALSE);
 		answerWith("_sail.find(", a -> find(String.valueOf(a[0])));
 		answer("JSON.stringify(_sail.state())", "{\"windows\":0}");
+		// a page with nothing in the way: revealing a widget and marking the old page answer nothing, and no dialog shows
+		answer("_sail.reveal(", (Object) null);
+		answer("_sail.dialogInTheWay(", (Object) null);
+		answer("window._sailOldPage = true;", (Object) null);
+		answer("window._sail ? _sail.dialog()", (Object) null);
+		answer("_sail.hoverCovers(", (Object) null);
+		answer("_sail.scrollToRow(", (Object) null);
+		answer("_sail.hasChangeHandler(", Boolean.FALSE);
+		answer("_sail.blurIfFocused(", Boolean.FALSE);
+		answer("_sail.sameCanvasAt(", (Object) null);
+		answer("if (arguments[0].select) arguments[0].select();", (Object) null);
 
 		WebDriverRunner.setWebDriver(driver);
 		selenideTimeout = Configuration.timeout;
@@ -193,7 +157,17 @@ class SmartClientSelenideTest {
 			}
 		};
 		selenide.driver = driver;
-		selenide.settings = SailSettings.resolve(SailSettings.Environment.none(), List.of(SailSettings.code().timeoutSeconds(1).layer()));
+		// a wait that succeeds has the time a starved agent needs; a test that expects a wait to time out shortens it with timeoutAfter
+		timeoutAfter(30);
+	}
+
+	/**
+	 * Sets how long the driver's waits take before they time out.
+	 *
+	 * @param seconds	the timeout
+	 */
+	private void timeoutAfter(int seconds) {
+		selenide.settings = SailSettings.resolve(SailSettings.Environment.none(), List.of(SailSettings.code().timeoutSeconds(seconds).layer()));
 	}
 
 	/** Lets go of the fake browser and puts Selenide's configuration back. */
@@ -214,8 +188,7 @@ class SmartClientSelenideTest {
 	 * @param results	the results: the last repeats, and an exception is thrown
 	 */
 	private void answer(@Nonnull String fragment, Object... results) {
-		Seq seq = new Seq(results);
-		answerWith(fragment, a -> seq.next());
+		answerWith(fragment, FakePage.inTurn(results));
 	}
 
 	/**
@@ -225,7 +198,7 @@ class SmartClientSelenideTest {
 	 * @param result	the answer, from the script's arguments
 	 */
 	private void answerWith(@Nonnull String fragment, @Nonnull Function<Object[], Object> result) {
-		answers.add(Map.entry(fragment, result));
+		fakePage.script(fragment, result);
 	}
 
 	/**
@@ -235,7 +208,7 @@ class SmartClientSelenideTest {
 	 * @param results	the results, from {@link #found}, {@link #missing} or a map
 	 */
 	private void finds(@Nonnull String locator, Object... results) {
-		finds.put(locator, new Seq(results));
+		finds.put(locator, FakePage.inTurn(results));
 	}
 
 	/**
@@ -245,8 +218,8 @@ class SmartClientSelenideTest {
 	 * @return the result
 	 */
 	private @Nullable Object find(@Nonnull String locator) {
-		Seq seq = finds.get(locator);
-		return (seq == null) ? found(locator, true, false) : seq.next();
+		Function<Object[], Object> inTurn = finds.get(locator);
+		return (inTurn == null) ? found(locator, true, false) : inTurn.apply(null);
 	}
 
 	/**
@@ -309,7 +282,7 @@ class SmartClientSelenideTest {
 	 * @return the count
 	 */
 	private long ran(@Nonnull String fragment) {
-		return scripts.stream().filter(s -> s.contains(fragment)).count();
+		return fakePage.ran(fragment);
 	}
 
 	/**
@@ -319,6 +292,16 @@ class SmartClientSelenideTest {
 	 */
 	private @Nonnull String trace() {
 		return String.join("\n", traces);
+	}
+
+	/**
+	 * Asserts that the trace holds a text, and shows the trace when it does not.
+	 *
+	 * @param expected	the text
+	 */
+	private void assertTrace(@Nonnull String expected) {
+		String trace = trace();
+		assertTrue(trace.contains(expected), () -> "The trace should contain \"" + expected + "\" but is:\n" + trace);
 	}
 
 	/**
@@ -357,13 +340,14 @@ class SmartClientSelenideTest {
 		try (InputStream stream = getClass().getClassLoader().getResourceAsStream("org/skyve/sail/smartclient-sail.js")) {
 			helper = new String(stream.readAllBytes(), StandardCharsets.UTF_8);
 		}
-		assertAll(() -> assertTrue(scripts.contains(helper), "the helper was injected"),
+		assertAll(() -> assertTrue(fakePage.scripts().contains(helper), "the helper was injected"),
 					() -> assertEquals(5, ran("_sail.settled()")));
 	}
 
 	/** A wait that times out says what it waited for, the last problem seen and the browser's state. */
 	@Test
 	void aTimedOutWaitSaysWhatItWaitedFor() {
+		timeoutAfter(1); // the wait is expected to time out
 		answer("_sail.settled()", "busy");
 
 		IllegalStateException e = assertThrows(IllegalStateException.class, () -> selenide.settle());
@@ -437,7 +421,7 @@ class SmartClientSelenideTest {
 	void switchingToSmartClientWhenItShowsDoesNothing() {
 		selenide.switchToSmartClient();
 
-		assertTrue(trace().contains("SmartClient is already showing"));
+		assertTrace("SmartClient is already showing");
 	}
 
 	/** Switching from a page without the user menu fails, saying which page it is; so does a page that cannot run scripts. */
@@ -473,7 +457,7 @@ class SmartClientSelenideTest {
 
 		assertAll(() -> verify(switchMode).click(),
 					() -> verify(avatar, times(2)).click(),
-					() -> assertTrue(trace().contains("Switched the session to the SmartClient UX/UI")),
+					() -> assertTrace("Switched the session to the SmartClient UX/UI"),
 					() -> assertEquals("The user menu has no Switch mode item: this user cannot switch modes", e.getMessage()));
 	}
 
@@ -494,11 +478,13 @@ class SmartClientSelenideTest {
 	/** A view that does not show in time fails, naming it. */
 	@Test
 	void aViewThatDoesNotShowFails() {
+		timeoutAfter(1); // the wait is expected to time out
 		answer("_sail.describe(_sail.topView())", "kitchensink.Other");
 
 		IllegalStateException e = assertThrows(IllegalStateException.class, () -> selenide.waitForView("kitchensink", "KitchenSink"));
+		String eMessage = e.getMessage();
 
-		assertTrue(e.getMessage().startsWith("Waited 1 s for the view kitchensink.KitchenSink to show"), e.getMessage());
+		assertTrue(eMessage.startsWith("Waited 1 s for the view kitchensink.KitchenSink to show"), eMessage);
 	}
 
 	/** The view's title is the helper's, or none. */
@@ -535,7 +521,7 @@ class SmartClientSelenideTest {
 		assertAll(() -> assertTrue(answered),
 					() -> verify(element("yes")).click(),
 					() -> verify(element(DIALOG_OK)).click(),
-					() -> assertTrue(trace().contains("Answer yes to: ask 'Sure?'"), trace()));
+					() -> assertTrace("Answer yes to: ask 'Sure?'"));
 	}
 
 	/** A question is answered no, with No or Cancel. */
@@ -606,7 +592,7 @@ class SmartClientSelenideTest {
 
 		assertAll(() -> assertTrue(dismissed),
 					() -> verify(element(DIALOG_OK)).click(),
-					() -> assertTrue(trace().contains("Dismiss warn 'Careful'"), trace()),
+					() -> assertTrace("Dismiss warn 'Careful'"),
 					() -> assertFalse(noDialog),
 					() -> assertFalse(noOk),
 					() -> assertFalse(notSmartClient));
@@ -744,7 +730,7 @@ class SmartClientSelenideTest {
 
 		assertAll(() -> assertFalse(disabled),
 					() -> verify(element(FIELD), never()).click(),
-					() -> assertTrue(trace().contains("The button is disabled")),
+					() -> assertTrace("The button is disabled"),
 					() -> assertEquals("The button " + GRID + " is on the view but not shown (hidden here, or on a tab that is not selected)", hidden.getMessage()));
 	}
 
@@ -759,12 +745,13 @@ class SmartClientSelenideTest {
 		boolean pressed = selenide.listGridButton(new SmartClientListGridButtonCommand(LIST_NEW, null));
 		boolean disabled = selenide.dataGridButton(new SmartClientDataGridButtonCommand(zoom, null));
 		IllegalStateException hidden = assertThrows(IllegalStateException.class, () -> selenide.dataGridButton(new SmartClientDataGridButtonCommand(remove, null)));
+		String hiddenMessage = hidden.getMessage();
 
 		assertAll(() -> assertTrue(pressed),
 					() -> verify(element(LIST_NEW)).click(),
 					() -> assertFalse(disabled),
-					() -> assertTrue(trace().contains("The grid button is disabled")),
-					() -> assertTrue(hidden.getMessage().startsWith("The grid button " + remove + " is on the view but not shown"), hidden.getMessage()));
+					() -> assertTrace("The grid button is disabled"),
+					() -> assertTrue(hiddenMessage.startsWith("The grid button " + remove + " is on the view but not shown"), hiddenMessage));
 	}
 
 	/** A click waits out SmartClient's double-click interval when it would pair with the last click. */
@@ -808,7 +795,7 @@ class SmartClientSelenideTest {
 		selenide.click(com.codeborne.selenide.Selenide.$(button));
 
 		assertAll(() -> verifyActions(1),
-					() -> assertTrue(trace().contains("SmartClient's hover covers the element"), trace()));
+					() -> assertTrace("SmartClient's hover covers the element"));
 	}
 
 	/** A click that a nested element of the same widget takes clicks that element. */
@@ -844,7 +831,7 @@ class SmartClientSelenideTest {
 		selenide.click(com.codeborne.selenide.Selenide.$(button));
 
 		assertAll(() -> assertEquals(1, ran("scrollIntoView({block: 'center'})")),
-					() -> assertTrue(trace().contains("scroll it into view and try again"), trace()));
+					() -> assertTrace("scroll it into view and try again"));
 	}
 
 	/** An element that goes stale before the click fails, saying the view may be re-rendering. */
@@ -872,7 +859,7 @@ class SmartClientSelenideTest {
 
 		assertAll(() -> verify(element(DIALOG_OK)).click(),
 					() -> verify(element("button")).click(),
-					() -> assertTrue(trace().contains("Dismiss the say message 'Saved' left by an earlier step"), trace()),
+					() -> assertTrace("Dismiss the say message 'Saved' left by an earlier step"),
 					() -> assertEquals("An unanswered question is showing: Sure?", e.getMessage()));
 	}
 
@@ -913,7 +900,7 @@ class SmartClientSelenideTest {
 		assertAll(() -> assertFalse(set),
 					() -> verify(element(FIELD), times(3)).click(),
 					() -> assertFalse(disabled),
-					() -> assertTrue(trace().contains("The checkbox is disabled")));
+					() -> assertTrace("The checkbox is disabled"));
 	}
 
 	/** A check box found by an AutoTest locator reads its value from aria-checked. */
@@ -950,9 +937,9 @@ class SmartClientSelenideTest {
 					() -> verify(element(FIELD), times(2)).click(),
 					() -> verifyActions(4),
 					() -> verify(element(FIELD)).sendKeys(Keys.TAB),
-					() -> assertTrue(trace().contains("The view was redrawn after the click: click into the field again")),
-					() -> assertTrue(trace().contains("Left the field, which kept the focus after Tab")),
-					() -> assertTrue(trace().contains("committed the value through SmartClient")));
+					() -> assertTrace("The view was redrawn after the click: click into the field again"),
+					() -> assertTrace("Left the field, which kept the focus after Tab"),
+					() -> assertTrace("committed the value through SmartClient"));
 	}
 
 	/** Text without a change handler is typed at once; key presses are not committed; an inline cell is not left with Tab. */
@@ -1039,6 +1026,8 @@ class SmartClientSelenideTest {
 	@Test
 	void richText() {
 		answer("_sail.commit(", map("committed", Boolean.TRUE, "focused", Boolean.TRUE, "element", "<p>x</p>"));
+		// placing the caret in the editor and selecting its content answer nothing
+		answer("const range = document.createRange();", (Object) null);
 		finds(GRID, found(GRID, true, true));
 
 		boolean typed = selenide.richText(FIELD, "x");
@@ -1054,7 +1043,7 @@ class SmartClientSelenideTest {
 					() -> verify(editor).sendKeys("x"),
 					() -> verify(editor, times(3)).sendKeys(Keys.TAB),
 					() -> assertFalse(disabled),
-					() -> assertTrue(trace().contains("The rich text editor is disabled")));
+					() -> assertTrace("The rich text editor is disabled"));
 	}
 
 	/** A slider is set through SmartClient, and says whether it took the value. */
@@ -1089,7 +1078,7 @@ class SmartClientSelenideTest {
 		assertAll(() -> assertTrue(clicked),
 					() -> verify(element(FIELD + "/item[index=1]/element")).click(),
 					() -> assertFalse(disabled),
-					() -> assertTrue(trace().contains("The radio group is disabled")));
+					() -> assertTrace("The radio group is disabled"));
 	}
 
 	/** A tab is clicked, unless disabled; a tab not shown fails. */
@@ -1101,11 +1090,12 @@ class SmartClientSelenideTest {
 		boolean clicked = selenide.tab(new SmartClientTabCommand(FIELD));
 		boolean disabled = selenide.tab(new SmartClientTabCommand(GRID));
 		IllegalStateException hidden = assertThrows(IllegalStateException.class, () -> selenide.tab(new SmartClientTabCommand(LIST)));
+		String hiddenMessage = hidden.getMessage();
 
 		assertAll(() -> assertTrue(clicked),
 					() -> verify(element(FIELD)).click(),
 					() -> assertFalse(disabled),
-					() -> assertTrue(hidden.getMessage().startsWith("The tab " + LIST + " is on the view but not shown"), hidden.getMessage()));
+					() -> assertTrue(hiddenMessage.startsWith("The tab " + LIST + " is on the view but not shown"), hiddenMessage));
 	}
 
 	/** A combo's option is chosen from its pick list by index, unless the combo is disabled. */
@@ -1120,7 +1110,7 @@ class SmartClientSelenideTest {
 					() -> verify(element(FIELD + "/[icon=\"picker\"]")).click(),
 					() -> verify(element(FIELD + "/pickList/body/row[2]")).click(),
 					() -> assertFalse(disabled),
-					() -> assertTrue(trace().contains("The combo is disabled")));
+					() -> assertTrace("The combo is disabled"));
 	}
 
 	/** An option's index is the helper's, or a failure that lists the options. */
@@ -1172,6 +1162,7 @@ class SmartClientSelenideTest {
 	void html() {
 		WebElement body = element("body");
 		when(driver.findElement(By.tagName("body"))).thenReturn(body);
+		answer("document.execCommand('selectAll', false, null);", (Object) null);
 		answer("_sail.htmlEditor(", map("edit", element("edit")), map("edit", element("edit")), map("edit", element("edit"), "frame", element("frame")),
 				map("edit", element("edit"), "frame", element("frame"), "apply", element("apply")));
 
@@ -1311,7 +1302,7 @@ class SmartClientSelenideTest {
 					() -> verify(element(String.format(CELL, Integer.valueOf(2), Integer.valueOf(1)))).click(),
 					() -> verify(element(String.format(CELL, Integer.valueOf(3), Integer.valueOf(0)))).click(),
 					() -> assertEquals(2, ran("_sail.scrollToRow(")),
-					() -> assertTrue(trace().contains("Row 2 is already selected")));
+					() -> assertTrace("Row 2 is already selected"));
 	}
 
 	/** A row found by an AutoTest locator is clicked in its first column. */
@@ -1443,7 +1434,7 @@ class SmartClientSelenideTest {
 
 		assertAll(() -> verifyActions(2),
 					() -> assertEquals("Dragged row 2 of " + GRID + " to position 0, but the grid does not show it there", moved.getMessage()),
-					() -> assertTrue(trace().contains("Row 1 is already at position 1")),
+					() -> assertTrace("Row 1 is already at position 1"),
 					() -> assertEquals("Cannot move row 0 of " + GRID + ": not orderable", error.getMessage()));
 	}
 
@@ -1463,7 +1454,7 @@ class SmartClientSelenideTest {
 
 		assertAll(() -> verifyActions(2),
 					() -> assertEquals("Dragged member 2 of " + members + " to position 0, but the member list does not show it there", moved.getMessage()),
-					() -> assertTrue(trace().contains("Member 1 is already at position 1")),
+					() -> assertTrace("Member 1 is already at position 1"),
 					() -> assertEquals("Cannot move a member of " + members + ": not ordered", error.getMessage()));
 	}
 
@@ -1490,8 +1481,8 @@ class SmartClientSelenideTest {
 					() -> verify(element("member:b")).click(),
 					() -> verify(element("unassign"), times(2)).click(),
 					() -> verify(element("assign"), times(2)).click(),
-					() -> assertTrue(trace().contains("Unassign 'a'")),
-					() -> assertTrue(trace().contains("Assign 'c'")));
+					() -> assertTrace("Unassign 'a'"),
+					() -> assertTrace("Assign 'c'"));
 	}
 
 	/** A membership that cannot be read, a value that is not a candidate, and a missing row or button fail. */
@@ -1537,6 +1528,8 @@ class SmartClientSelenideTest {
 	/** A list grid is refreshed through the helper. */
 	@Test
 	void refreshGrid() {
+		answer("_sail.refreshGrid(", (Object) null);
+
 		selenide.refreshGrid(LIST_NEW);
 
 		assertEquals(1, ran("_sail.refreshGrid("));
@@ -1555,7 +1548,7 @@ class SmartClientSelenideTest {
 		assertAll(() -> verify(element("input")).click(),
 					() -> verify(element("filter")).click(),
 					() -> verifyActions(2),
-					() -> assertTrue(trace().contains("type 'Wine' into column text")));
+					() -> assertTrace("type 'Wine' into column text"));
 	}
 
 	/** Clearing a text cell already clear presses Filter but expects no change. */
@@ -1569,8 +1562,8 @@ class SmartClientSelenideTest {
 
 		assertAll(() -> verify(element("filter"), times(2)).click(),
 					() -> verifyActions(2),
-					() -> assertTrue(trace().contains("type '' into column text")),
-					() -> assertTrue(trace().contains("clear column text")));
+					() -> assertTrace("type '' into column text"),
+					() -> assertTrace("clear column text"));
 	}
 
 	/** A check box column is filtered by clicking its filter row box the times the helper says, finding it again each time. */
@@ -1586,7 +1579,7 @@ class SmartClientSelenideTest {
 		assertAll(() -> verify(element("box1")).click(),
 					() -> verify(element("box3")).click(),
 					() -> verify(element("filter")).click(),
-					() -> assertTrue(trace().contains("click the check box of column check 2 time(s), to true"), trace()));
+					() -> assertTrace("click the check box of column check 2 time(s), to true"));
 	}
 
 	/** Clearing a check box column filter already clear clicks nothing but Filter. */
@@ -1597,7 +1590,7 @@ class SmartClientSelenideTest {
 
 		selenide.filterListGrid(LIST, "check", null, "equals");
 
-		assertTrue(trace().contains("click the check box of column check 0 time(s), to clear it"), trace());
+		assertTrace("click the check box of column check 0 time(s), to clear it");
 	}
 
 	/** A select column is filtered by choosing its option from the filter row's pick list. */
@@ -1627,7 +1620,7 @@ class SmartClientSelenideTest {
 		assertAll(() -> verify(element("one")).click(),
 					() -> verify(element("two")).click(),
 					() -> verifyActions(1),
-					() -> assertTrue(trace().contains("Close the select's list with Escape")));
+					() -> assertTrace("Close the select's list with Escape"));
 	}
 
 	/** A select whose options cannot be chosen fails; so does a plan the helper refuses. */
@@ -1657,7 +1650,7 @@ class SmartClientSelenideTest {
 
 		assertAll(() -> verify(element("one")).click(),
 					() -> verify(element("opener"), times(2)).click(),
-					() -> assertTrue(trace().contains("open the select of column enum and choose nothing"), trace()));
+					() -> assertTrace("open the select of column enum and choose nothing"));
 	}
 
 	/** A multiple select chooses fifty options at most. */
@@ -1686,21 +1679,23 @@ class SmartClientSelenideTest {
 
 		assertAll(() -> verify(element("toggle")).click(),
 					() -> verify(element("filter")).click(),
-					() -> assertTrue(trace().contains("Switch the grid to advanced filtering, for operator greaterThan")),
+					() -> assertTrace("Switch the grid to advanced filtering, for operator greaterThan"),
 					() -> assertEquals("Cannot filter " + LIST + " with the advanced filter: no advanced filter", e.getMessage()));
 	}
 
 	/** A filter whose criteria do not change times out, saying the grid kept them. */
 	@Test
 	void aFilterThatChangesNothingTimesOut() {
+		timeoutAfter(1); // the wait is expected to time out
 		listStates("criteria", "a");
 		answer("_sail.listFilterPlan(", map("mode", "advanced", "criteria", "[x > 1]"));
 		answer("_sail.listAdvancedCriteria(", map("button", element("filter")));
 
 		IllegalStateException e = assertThrows(IllegalStateException.class, () -> selenide.filterListGrid(LIST, "amount", "1", "greaterThan"));
+		String eMessage = e.getMessage();
 
-		assertTrue(e.getMessage().startsWith("Waited 1 s for the list grid to fetch its rows with the new filter: the grid still has its criteria a"),
-					e.getMessage());
+		assertTrue(eMessage.startsWith("Waited 1 s for the list grid to fetch its rows with the new filter: the grid still has its criteria a"),
+					eMessage);
 	}
 
 	/** A list grid's filters are cleared with its Clear filter button, which must be there and enabled. */
@@ -1732,8 +1727,8 @@ class SmartClientSelenideTest {
 		selenide.sortListGrid(LIST, "text", false);
 
 		assertAll(() -> verify(element("header"), times(2)).click(),
-					() -> assertTrue(trace().contains("Sorted by text descending")),
-					() -> assertTrue(trace().contains("Sorted by text ascending")));
+					() -> assertTrace("Sorted by text descending"),
+					() -> assertTrace("Sorted by text ascending"));
 	}
 
 	/** Sorting fails for an error, a column that cannot sort or shows no header, and a sort that never comes right. */
@@ -1775,7 +1770,7 @@ class SmartClientSelenideTest {
 		IllegalStateException missing = assertThrows(IllegalStateException.class, () -> selenide.pressListGridTool(LIST, "nothing"));
 
 		assertAll(() -> verify(element("tool"), times(4)).click(),
-					() -> assertTrue(trace().contains("Press the list grid's Refresh tool")),
+					() -> assertTrace("Press the list grid's Refresh tool"),
 					() -> assertEquals("The list grid " + LIST + " still has 2 selected row(s) after its Deselect tool", selected.getMessage()),
 					() -> assertEquals("The Zoom tool of " + LIST + " is disabled", disabled.getMessage()),
 					() -> assertEquals("Cannot press the nothing tool of " + LIST + ": no such tool", missing.getMessage()));
@@ -1793,7 +1788,7 @@ class SmartClientSelenideTest {
 
 		assertAll(() -> assertTrue(present),
 					() -> assertFalse(absent),
-					() -> assertTrue(trace().contains("no module Admin")));
+					() -> assertTrace("no module Admin"));
 	}
 
 	/** A menu entry is clicked after opening its module and each closed group on the way. */
@@ -1809,7 +1804,7 @@ class SmartClientSelenideTest {
 					() -> verify(element("header")).click(),
 					() -> verifyActions(1),
 					() -> verify(element("item")).click(),
-					() -> assertTrue(trace().contains("Open the Group menu group")));
+					() -> assertTrace("Open the Group menu group"));
 	}
 
 	/** A module's own entry (no labels) is clicked whatever group the helper names. */
@@ -1854,7 +1849,7 @@ class SmartClientSelenideTest {
 					() -> assertFalse(none),
 					() -> verify(element("same")).click(),
 					() -> verify(element("page")).click(),
-					() -> assertTrue(trace().contains("the link loaded a new page")),
+					() -> assertTrace("the link loaded a new page"),
 					() -> assertEquals("The link containing 'Blank' opens another window (target _blank): follow it with <navigateLink window=\"new\" />",
 										blank.getMessage()));
 	}
@@ -1874,6 +1869,8 @@ class SmartClientSelenideTest {
 		when(driver.getWindowHandle()).thenReturn("opener");
 		when(driver.getWindowHandles()).thenReturn(Set.of("opener")).thenReturn(Set.of("opener", "pdf"));
 		answer("location.href !== 'about:blank'", Boolean.TRUE);
+		answer("window.__sailDocument = arguments[0];", (Object) null);
+		answer("return document.contentType;", "application/pdf");
 		answer("_sail.link(", map("element", element("pdf")), map());
 
 		String opener = selenide.followLinkContainingIntoNewWindow("PDF", false);
@@ -1972,7 +1969,7 @@ class SmartClientSelenideTest {
 					() -> verify(input).sendKeys(file.getAbsolutePath()),
 					() -> verify(upload).click(),
 					() -> verify(disabled, never()).click(),
-					() -> assertTrue(trace().contains("    press Upload"), trace()));
+					() -> assertTrace("    press Upload"));
 	}
 
 	/** An image is uploaded with the image editor's Upload button. */
@@ -1986,7 +1983,7 @@ class SmartClientSelenideTest {
 		selenide.upload(element("trigger"), new File("photo.png"));
 
 		assertAll(() -> verify(crop).click(),
-					() -> assertTrue(trace().contains("press the image editor's Upload"), trace()));
+					() -> assertTrace("press the image editor's Upload"));
 	}
 
 	/** A page that takes the file by itself (no file input left) is not pressed. */
@@ -2024,8 +2021,8 @@ class SmartClientSelenideTest {
 		assertAll(() -> assertEquals("Too big", refusal),
 					() -> assertNull(success),
 					() -> verify(element("close"), times(2)).click(),
-					() -> assertTrue(trace().contains("the upload page refused the file: Too big - close it"), trace()),
-					() -> assertTrue(trace().contains("the upload page says: Imported 3 rows - close it"), trace()),
+					() -> assertTrace("the upload page refused the file: Too big - close it"),
+					() -> assertTrace("the upload page says: Imported 3 rows - close it"),
 					() -> assertEquals("The upload failed: Too big", failed.getMessage()),
 					() -> assertEquals("The upload window has no close button", noClose.getMessage()));
 	}

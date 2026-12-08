@@ -178,10 +178,11 @@ class SailSuiteTest {
 			}
 		}).environment(SailSettings.Environment.none());
 		MultipleFailuresError e = assertThrows(MultipleFailuresError.class, sailSuite::run);
+		String eMessage = e.getMessage();
 		assertAll(() -> assertEquals(2, e.getFailures().size()),
 					() -> assertEquals("SAIL suite s.suite.xml: pf/01-session.xml failed: not a valid script", e.getFailures().get(0).getMessage()),
 					() -> assertEquals("SAIL suite s.suite.xml: sc/01-session.xml failed: not a valid script", e.getFailures().get(1).getMessage()),
-					() -> assertTrue(e.getMessage().startsWith("SAIL suite s.suite.xml: 7 passed, 2 failed, 0 skipped"), e.getMessage()));
+					() -> assertTrue(eMessage.startsWith("SAIL suite s.suite.xml: 7 passed, 2 failed, 0 skipped"), eMessage));
 	}
 
 	/** Runs the suite with members that a step skips or that fail. */
@@ -218,10 +219,11 @@ class SailSuiteTest {
 	void aSkippedMemberWithAFailedMemberFailsTheSuite() {
 		SailSuite sailSuite = skippingSuite("pf/02-users.xml", "sc/03-security.xml");
 		MultipleFailuresError e = assertThrows(MultipleFailuresError.class, sailSuite::run);
+		String eMessage = e.getMessage();
 		assertAll(() -> assertEquals(1, e.getFailures().size()),
 					() -> assertEquals("SAIL suite s.suite.xml: sc/03-security.xml failed: sc/03-security.xml failed its step", e.getFailures().get(0).getMessage()),
-					() -> assertTrue(e.getMessage().startsWith("SAIL suite s.suite.xml: 5 passed, 1 failed, 3 skipped"), e.getMessage()),
-					() -> assertTrue(e.getMessage().contains("\n  skipped: pf/02-users.xml: SAIL workflow: pf/02-users.xml skipped: "), e.getMessage()));
+					() -> assertTrue(eMessage.startsWith("SAIL suite s.suite.xml: 5 passed, 1 failed, 3 skipped"), eMessage),
+					() -> assertTrue(eMessage.contains("\n  skipped: pf/02-users.xml: SAIL workflow: pf/02-users.xml skipped: "), eMessage));
 	}
 
 	/**
@@ -376,6 +378,23 @@ class SailSuiteTest {
 	private static final String MEMBER = "<automation uxui=\"tablet\" userAgentType=\"tablet\" xmlns=\"http://www.skyve.org/xml/sail\">" +
 											"<interaction name=\"%s\"><method><comment>a step</comment></method></interaction></automation>";
 
+	/** A user home with no properties file, for the tests that resolve settings from this JVM. */
+	@TempDir
+	Path emptyHome;
+
+	/**
+	 * Runs an entry resolving its settings from this JVM's sources, isolated from the developer's (see {@link JvmSettings}).
+	 *
+	 * @param entry	the entry
+	 * @param engine	the engine that runs it
+	 */
+	private void runEntry(String entry, SailWorkflow engine) {
+		JvmSettings.isolated(emptyHome, () -> {
+			SailSuite.runEntry(entry, engine);
+			return null;
+		});
+	}
+
 	/** A suite file runs its member files, relative to its own folder, and registers its view roles with the engine. */
 	@Test
 	void anEntryThatIsASuiteFileRunsItsMemberFiles(@TempDir Path folder) throws IOException {
@@ -391,7 +410,7 @@ class SailSuiteTest {
 		List<String> legs = new ArrayList<>();
 		SailWorkflow engine = engine(legs);
 
-		SailSuite.runEntry(suite.toString(), engine);
+		runEntry(suite.toString(), engine);
 
 		assertAll(() -> assertEquals(List.of("first", "second"), legs),
 					() -> assertEquals(List.of("admin.BasicUser", "admin.Other"), engine.viewRoles().roleNames("sail-user", "sail-user")));
@@ -402,7 +421,7 @@ class SailSuiteTest {
 		Path workflow = Files.writeString(folder.resolve("w.xml"), "<workflow xmlns=\"http://www.skyve.org/xml/sail\">" +
 																		MEMBER.formatted("one").replace(" xmlns=\"http://www.skyve.org/xml/sail\"", "") + "</workflow>");
 		List<String> legs = new ArrayList<>();
-		SailSuite.runEntry(workflow.toString(), engine(legs));
+		runEntry(workflow.toString(), engine(legs));
 		assertEquals(List.of("one"), legs);
 	}
 
@@ -411,8 +430,8 @@ class SailSuiteTest {
 	void anEntryThatIsAResourceRunsAsASuiteOrAsAWorkflow() {
 		List<String> suiteLegs = new ArrayList<>();
 		List<String> workflowLegs = new ArrayList<>();
-		SailSuite.runEntry("org/skyve/sail/fixtures/plain.suite.xml", engine(suiteLegs));
-		SailSuite.runEntry("org/skyve/sail/fixtures/workflow.xml", engine(workflowLegs));
+		runEntry("org/skyve/sail/fixtures/plain.suite.xml", engine(suiteLegs));
+		runEntry("org/skyve/sail/fixtures/workflow.xml", engine(workflowLegs));
 		assertAll(() -> assertEquals(5, suiteLegs.size(), suiteLegs.toString()),
 					() -> assertEquals(List.of("i"), workflowLegs));
 	}
@@ -427,7 +446,7 @@ class SailSuiteTest {
 		List<String> legs = new ArrayList<>();
 		try (java.net.URLClassLoader top = new java.net.URLClassLoader(new java.net.URL[] {folder.toUri().toURL()}, original)) {
 			thread.setContextClassLoader(top);
-			SailSuite.runEntry("top.suite.xml", engine(legs));
+			runEntry("top.suite.xml", engine(legs));
 		}
 		finally {
 			thread.setContextClassLoader(original);
@@ -468,25 +487,21 @@ class SailSuiteTest {
 
 	/**
 	 * Without a given environment, a suite and the strategy check resolve their settings from this JVM's own sources:
-	 * its {@code -D} properties, its environment and the properties file in its home directory, which is a folder of
-	 * the test's here so that the developer's own file is never read.
+	 * its {@code -D} properties, its environment and the properties file in its home directory. The properties and the
+	 * home are isolated here (see {@link JvmSettings}) so that the developer's own are never read.
 	 */
 	@Test
 	void aSuiteWithoutAnEnvironmentResolvesFromThisJvm(@TempDir Path home) throws IOException {
 		Suite suite = XMLMetaData.unmarshalSAILSuiteString("<suite xmlns=\"http://www.skyve.org/xml/sail\"><member file=\"a.xml\"/><member file=\"b.xml\"/></suite>", "s.suite.xml");
 		Files.writeString(Files.createDirectories(home.resolve(".skyve")).resolve("sail.properties"), "sail.suite.only=b\n");
 		List<String> started = new ArrayList<>();
-		String previous = System.getProperty("user.home");
-		System.setProperty("user.home", home.toString());
-		try {
-			Summary summary = SailSuite.of(suite, "s.suite.xml", member -> started.add(member.path())).execute();
-			assertAll(() -> assertEquals(List.of("b.xml"), started, "the file's choice applies"),
-						() -> assertEquals(1, summary.members(Outcome.PASSED).size()),
-						// no test strategy is overridden here, so none is refused
-						() -> assertDoesNotThrow(() -> SailSuite.refuseTestStrategyOverride("The suite")));
-		}
-		finally {
-			System.setProperty("user.home", previous);
-		}
+		Summary summary = JvmSettings.isolated(home, () -> SailSuite.of(suite, "s.suite.xml", member -> started.add(member.path())).execute());
+		assertAll(() -> assertEquals(List.of("b.xml"), started, "the file's choice applies"),
+					() -> assertEquals(1, summary.members(Outcome.PASSED).size()),
+					// no test strategy is overridden here, so none is refused
+					() -> assertDoesNotThrow(() -> JvmSettings.isolated(home, () -> {
+						SailSuite.refuseTestStrategyOverride("The suite");
+						return null;
+					})));
 	}
 }

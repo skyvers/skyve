@@ -295,9 +295,10 @@ class SmartClientInterpretedWebDriverExecutorTest {
 		zoom.setRow(Integer.valueOf(2));
 
 		AssertionError e = assertThrows(AssertionError.class, () -> executor.executeDataGridZoom(zoom));
+		String eMessage = e.getMessage();
 
-		assertAll(() -> assertTrue(e.getMessage().contains("expected no error messages after <DataGridZoom /> but found: " + PROBLEM),
-									e.getMessage()),
+		assertAll(() -> assertTrue(eMessage.contains("expected no error messages after <DataGridZoom /> but found: " + PROBLEM),
+									eMessage),
 					() -> verify(selenide).dataGridButton(any()),
 					() -> verify(selenide, times(2)).verifySuccess());
 	}
@@ -331,8 +332,9 @@ class SmartClientInterpretedWebDriverExecutorTest {
 		zoom.setRow(Integer.valueOf(0));
 
 		AssertionError e = assertThrows(AssertionError.class, () -> executor.executeDataGridZoom(zoom));
+		String eMessage = e.getMessage();
 
-		assertAll(() -> assertTrue(e.getMessage().contains("expected no error messages after <DataGridSelect />"), e.getMessage()),
+		assertAll(() -> assertTrue(eMessage.contains("expected no error messages after <DataGridSelect />"), eMessage),
 					() -> verify(selenide, never()).dataGridButton(any()));
 	}
 
@@ -347,9 +349,10 @@ class SmartClientInterpretedWebDriverExecutorTest {
 		select.setRow(Integer.valueOf(0));
 
 		AssertionError e = assertThrows(AssertionError.class, () -> executor.executeListGridSelect(select));
+		String eMessage = e.getMessage();
 
-		assertTrue(e.getMessage().contains("expected no error messages after <ListGridSelect /> but found: " + PROBLEM),
-					e.getMessage());
+		assertTrue(eMessage.contains("expected no error messages after <ListGridSelect /> but found: " + PROBLEM),
+					eMessage);
 	}
 
 	/** Under the None strategy nothing is checked, as for every other check. */
@@ -376,8 +379,9 @@ class SmartClientInterpretedWebDriverExecutorTest {
 		show(page);
 
 		MetaDataException e = assertThrows(MetaDataException.class, () -> executor.executeSwitchMode(new SwitchMode()));
+		String eMessage = e.getMessage();
 
-		assertAll(() -> assertTrue(e.getMessage().contains("targets PrimeFaces for uxui external"), e.getMessage()),
+		assertAll(() -> assertTrue(eMessage.contains("targets PrimeFaces for uxui external"), eMessage),
 					() -> verify(selenide, never()).switchToSmartClient());
 	}
 
@@ -585,9 +589,10 @@ class SmartClientInterpretedWebDriverExecutorTest {
 		disabled.setTabPath("Outer");
 
 		MetaDataException notOnView = assertThrows(MetaDataException.class, () -> executor.executeTabSelect(missing));
+		String notOnViewMessage = notOnView.getMessage();
 		DomainException notSelected = assertThrows(DomainException.class, () -> executor.executeTabSelect(disabled));
 
-		assertAll(() -> assertTrue(notOnView.getMessage().contains("(no tab [Missing])"), notOnView.getMessage()),
+		assertAll(() -> assertTrue(notOnViewMessage.contains("(no tab [Missing])"), notOnViewMessage),
 					() -> assertEquals("Tab [Outer] not selected", notSelected.getMessage()));
 	}
 
@@ -699,12 +704,15 @@ class SmartClientInterpretedWebDriverExecutorTest {
 		show(new Page("m", "D").with("label", loc("label")).with("text", loc("text", InputType.TEXT)));
 
 		MetaDataException notOnView = assertThrows(MetaDataException.class, () -> executor.executeDataEnter(dataEnter("missing", "x")));
+		String notOnViewMessage = notOnView.getMessage();
 		MetaDataException noEntry = assertThrows(MetaDataException.class, () -> executor.executeDataEnter(dataEnter("label", "x")));
+		String noEntryMessage = noEntry.getMessage();
 		DomainException refused = assertThrows(DomainException.class, () -> executor.executeDataEnter(dataEnter("text", "x")));
+		String refusedMessage = refused.getMessage();
 
-		assertAll(() -> assertTrue(notOnView.getMessage().contains("binding [missing] is not supported or is not on the view"), notOnView.getMessage()),
-					() -> assertTrue(noEntry.getMessage().contains("binding [label] is on the view but its widget does not take data entry"), noEntry.getMessage()),
-					() -> assertTrue(refused.getMessage().contains("Data entry failed for binding [text]"), refused.getMessage()),
+		assertAll(() -> assertTrue(notOnViewMessage.contains("binding [missing] is not supported or is not on the view"), notOnViewMessage),
+					() -> assertTrue(noEntryMessage.contains("binding [label] is on the view but its widget does not take data entry"), noEntryMessage),
+					() -> assertTrue(refusedMessage.contains("Data entry failed for binding [text]"), refusedMessage),
 					() -> verify(selenide, never()).waitForFullPageResponse());
 	}
 
@@ -716,11 +724,13 @@ class SmartClientInterpretedWebDriverExecutorTest {
 
 		MetaDataException slider = assertThrows(MetaDataException.class, () -> executor.executeDataEnter(dataEnter("slider", null)));
 		MetaDataException combo = assertThrows(MetaDataException.class, () -> executor.executeDataEnter(dataEnter("combo", "First")));
+		String comboMessage = combo.getMessage();
 		MetaDataException radio = assertThrows(MetaDataException.class, () -> executor.executeDataEnter(dataEnter("radio", null)));
+		String radioMessage = radio.getMessage();
 
 		assertAll(() -> assertEquals("<dataEnter /> on a slider needs a value", slider.getMessage()),
-					() -> assertTrue(combo.getMessage().contains("takes a zero-based option index, not [First]"), combo.getMessage()),
-					() -> assertTrue(radio.getMessage().contains("not [null]"), radio.getMessage()),
+					() -> assertTrue(comboMessage.contains("takes a zero-based option index, not [First]"), comboMessage),
+					() -> assertTrue(radioMessage.contains("not [null]"), radioMessage),
 					() -> verify(selenide, never()).selectOne(any()),
 					() -> verify(selenide, never()).radio(any()));
 	}
@@ -781,13 +791,16 @@ class SmartClientInterpretedWebDriverExecutorTest {
 		refused.setMatch(Match.code);
 
 		MetaDataException notOnView = assertThrows(MetaDataException.class, () -> executor.executeDataEnter(missing));
+		String notOnViewMessage = notOnView.getMessage();
 		MetaDataException notAnOption = assertThrows(MetaDataException.class, () -> executor.executeDataEnter(text));
+		String notAnOptionMessage = notAnOption.getMessage();
 		DomainException failed = assertThrows(DomainException.class, () -> executor.executeDataEnter(refused));
+		String failedMessage = failed.getMessage();
 
-		assertAll(() -> assertTrue(notOnView.getMessage().contains("binding [missing] is not supported"), notOnView.getMessage()),
-					() -> assertTrue(notAnOption.getMessage().contains("<dataEnter match=\"label\" /> with binding [text] needs a combo or radio"),
-										notAnOption.getMessage()),
-					() -> assertTrue(failed.getMessage().contains("Data entry failed for binding [combo]"), failed.getMessage()));
+		assertAll(() -> assertTrue(notOnViewMessage.contains("binding [missing] is not supported"), notOnViewMessage),
+					() -> assertTrue(notAnOptionMessage.contains("<dataEnter match=\"label\" /> with binding [text] needs a combo or radio"),
+										notAnOptionMessage),
+					() -> assertTrue(failedMessage.contains("Data entry failed for binding [combo]"), failedMessage));
 	}
 
 	// ------------------------------------------------------------------ lookup descriptions
@@ -1122,9 +1135,10 @@ class SmartClientInterpretedWebDriverExecutorTest {
 		executor.executeTestValue(testValue("text", "shown"));
 		executor.executeTestValue(testValue("rich", "<b>bold</b>"));
 		AssertionError e = assertThrows(AssertionError.class, () -> executor.executeTestValue(testValue("rich", "plain")));
+		String eMessage = e.getMessage();
 
-		assertTrue(e.getMessage().contains("<testValue /> of [rich] expected 'plain' but the widget displays 'bold' (value [<b>bold</b>])"),
-					e.getMessage());
+		assertTrue(eMessage.contains("<testValue /> of [rich] expected 'plain' but the widget displays 'bold' (value [<b>bold</b>])"),
+					eMessage);
 	}
 
 	/** A blank expected value matches an empty widget, and a mismatch without alternatives names only the display. */
@@ -1135,8 +1149,9 @@ class SmartClientInterpretedWebDriverExecutorTest {
 
 		executor.executeTestValue(testValue("text", null));
 		AssertionError e = assertThrows(AssertionError.class, () -> executor.executeTestValue(testValue("text", null)));
+		String eMessage = e.getMessage();
 
-		assertTrue(e.getMessage().contains("expected '' but the widget displays 'x'"), e.getMessage());
+		assertTrue(eMessage.contains("expected '' but the widget displays 'x'"), eMessage);
 	}
 
 	/** A text area's new lines are compared; a single line field was given spaces for them. */
@@ -1163,8 +1178,9 @@ class SmartClientInterpretedWebDriverExecutorTest {
 
 		executor.executeTestValue(testValue("members", "A | B"));
 		AssertionError e = assertThrows(AssertionError.class, () -> executor.executeTestValue(testValue("members", "A|C")));
+		String eMessage = e.getMessage();
 
-		assertTrue(e.getMessage().contains("<testValue /> of [members] expected the members [A, C] but they are [B, A]"), e.getMessage());
+		assertTrue(eMessage.contains("<testValue /> of [members] expected the members [A, C] but they are [B, A]"), eMessage);
 	}
 
 	/** Under None nothing is read; a binding not on the view fails as a script error. */
@@ -1210,11 +1226,12 @@ class SmartClientInterpretedWebDriverExecutorTest {
 		executor.executeUpload(upload("image", null));
 		executor.executeUpload(upload("file", null));
 		AssertionError e = assertThrows(AssertionError.class, () -> executor.executeUpload(upload("blank", null)));
+		String eMessage = e.getMessage();
 
 		ArgumentCaptor<File> file = ArgumentCaptor.forClass(File.class);
 		verify(selenide, times(3)).upload(eq(button), file.capture());
 		assertAll(() -> assertTrue(file.getValue().getPath().endsWith("smartclient-sail.js"), file.getValue().getPath()),
-					() -> assertTrue(e.getMessage().contains("<upload /> to [blank] finished but the widget holds no content"), e.getMessage()),
+					() -> assertTrue(eMessage.contains("<upload /> to [blank] finished but the widget holds no content"), eMessage),
 					() -> verify(selenide, times(2)).verifySuccess());
 	}
 
@@ -1264,10 +1281,11 @@ class SmartClientInterpretedWebDriverExecutorTest {
 		MetaDataException binding = assertThrows(MetaDataException.class, () -> executor.executeUpload(upload("missing", null)));
 		MetaDataException action = assertThrows(MetaDataException.class, () -> executor.executeUpload(upload(null, "Missing")));
 		MetaDataException file = assertThrows(MetaDataException.class, () -> executor.executeUpload(noFile));
+		String fileMessage = file.getMessage();
 
 		assertAll(() -> assertEquals("<upload /> with binding [missing] is not on the view", binding.getMessage()),
 					() -> assertEquals("<upload /> with action [Missing] is not on the view", action.getMessage()),
-					() -> assertTrue(file.getMessage().contains("no/such/file.txt is not on the test classpath"), file.getMessage()));
+					() -> assertTrue(fileMessage.contains("no/such/file.txt is not on the test classpath"), fileMessage));
 	}
 
 	// ------------------------------------------------------------------ testMessage
@@ -1291,12 +1309,14 @@ class SmartClientInterpretedWebDriverExecutorTest {
 		executor.executeTestMessage(any);
 		executor.executeTestMessage(error);
 		AssertionError typed = assertThrows(AssertionError.class, () -> executor.executeTestMessage(missing));
+		String typedMessage = typed.getMessage();
 		AssertionError untyped = assertThrows(AssertionError.class, () -> executor.executeTestMessage(none));
+		String untypedMessage = untyped.getMessage();
 
-		assertAll(() -> assertTrue(typed.getMessage().contains("expected an error message containing 'Deleted " + executor.getRunToken() + "' but found: " + PROBLEM),
-										typed.getMessage()),
-					() -> assertTrue(untyped.getMessage().contains("expected a message containing 'Deleted' but found: " + PROBLEM),
-										untyped.getMessage()));
+		assertAll(() -> assertTrue(typedMessage.contains("expected an error message containing 'Deleted " + executor.getRunToken() + "' but found: " + PROBLEM),
+										typedMessage),
+					() -> assertTrue(untypedMessage.contains("expected a message containing 'Deleted' but found: " + PROBLEM),
+										untypedMessage));
 	}
 
 	/** Under None no message is read. */
@@ -1329,6 +1349,7 @@ class SmartClientInterpretedWebDriverExecutorTest {
 
 		executor.executeTestGridRows(test);
 		AssertionError e = assertThrows(AssertionError.class, () -> executor.executeTestGridRows(test));
+		String eMessage = e.getMessage();
 
 		String contains = "Smith " + executor.getRunToken();
 		verify(selenide, times(2)).awaitRows(eq(rows), eq(contains), holds.capture(), eq(2000L));
@@ -1336,8 +1357,8 @@ class SmartClientInterpretedWebDriverExecutorTest {
 		assertAll(() -> assertTrue(predicate.test(3)),
 					() -> assertFalse(predicate.test(0)),
 					() -> assertFalse(predicate.test(4)),
-					() -> assertTrue(e.getMessage().contains("expected grid [lines] to have 1 to 3 rows containing '" + contains + "' but it has 5"),
-										e.getMessage()));
+					() -> assertTrue(eMessage.contains("expected grid [lines] to have 1 to 3 rows containing '" + contains + "' but it has 5"),
+										eMessage));
 	}
 
 	/** Under None a count without a timeout is skipped, while one with a timeout still waits, but checks nothing. */
@@ -1411,8 +1432,9 @@ class SmartClientInterpretedWebDriverExecutorTest {
 		executor.executeTestWidget(inner);
 		executor.executeTestWidget(other);
 		AssertionError e = assertThrows(AssertionError.class, () -> executor.executeTestWidget(enabledText));
+		String eMessage = e.getMessage();
 
-		assertAll(() -> assertTrue(e.getMessage().contains("expected [text] to be shown and enabled but it is disabled"), e.getMessage()),
+		assertAll(() -> assertTrue(eMessage.contains("expected [text] to be shown and enabled but it is disabled"), eMessage),
 					() -> verify(selenide).widgetState("inner"),
 					() -> verify(selenide).widgetState("other"));
 	}
@@ -1494,9 +1516,10 @@ class SmartClientInterpretedWebDriverExecutorTest {
 		tool.setQueryName("q");
 
 		AssertionError e = assertThrows(AssertionError.class, () -> executor.pressListGridTool(tool, Tool.clearSelection));
+		String eMessage = e.getMessage();
 
-		assertTrue(e.getMessage().contains("expected no error messages after <listGridTool tool=\"clearSelection\" /> but found: " + PROBLEM),
-					e.getMessage());
+		assertTrue(eMessage.contains("expected no error messages after <listGridTool tool=\"clearSelection\" /> but found: " + PROBLEM),
+					eMessage);
 	}
 
 	/** A captured value is read from the first rendering that is shown. */
@@ -1764,9 +1787,11 @@ class SmartClientInterpretedWebDriverExecutorTest {
 		when(selenide.values("blanks")).thenReturn(List.of("", ""));
 
 		AssertionError empty = assertThrows(AssertionError.class, () -> executor.executeUpload(upload("empty", null)));
+		String emptyMessage = empty.getMessage();
 		AssertionError blanks = assertThrows(AssertionError.class, () -> executor.executeUpload(upload("blanks", null)));
+		String blanksMessage = blanks.getMessage();
 
-		assertAll(() -> assertTrue(empty.getMessage().contains("<upload /> to [empty] finished but the widget holds no content"), empty.getMessage()),
-					() -> assertTrue(blanks.getMessage().contains("<upload /> to [blanks] finished but the widget holds no content"), blanks.getMessage()));
+		assertAll(() -> assertTrue(emptyMessage.contains("<upload /> to [empty] finished but the widget holds no content"), emptyMessage),
+					() -> assertTrue(blanksMessage.contains("<upload /> to [blanks] finished but the widget holds no content"), blanksMessage));
 	}
 }

@@ -99,7 +99,8 @@ class DeviceProfileTest {
 			IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
 														() -> new PrimeFacesSelenide().startBrowser(configuration),
 														browser + " with " + what);
-			assertTrue(e.getMessage().contains("Chrome and Edge") && e.getMessage().contains(browser.name()), browser + " with " + what + ": " + e.getMessage());
+			String eMessage = e.getMessage();
+			assertTrue(eMessage.contains("Chrome and Edge") && eMessage.contains(browser.name()), browser + " with " + what + ": " + eMessage);
 		};
 	}
 
