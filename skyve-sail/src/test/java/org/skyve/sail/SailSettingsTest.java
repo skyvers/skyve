@@ -127,26 +127,26 @@ class SailSettingsTest {
 	}
 
 	/**
-	 * Of the script levels, the automation's own strategy beats its workflow's default, which beats its suite's; the
+	 * Of the script levels, the automation's own strategy beats its scenario's default, which beats its suite's; the
 	 * properties file (a run level) beats them all.
 	 */
 	@Test
 	void theInnermostScriptLevelWinsAndTheRunBeatsTheScripts() throws IOException {
 		Layer suite = SailSettings.suite("s.xml", TestStrategy.None, Evidence.video);
-		Layer workflow = SailSettings.workflow("w.xml", TestStrategy.Verify);
+		Layer scenario = SailSettings.scenario("w.xml", TestStrategy.Verify);
 		Layer automation = SailSettings.automation("a.xml", TestStrategy.Assert);
-		SailSettings all = resolve(suite, workflow, automation);
-		SailSettings noAutomation = resolve(suite, workflow, SailSettings.automation("a.xml", null));
+		SailSettings all = resolve(suite, scenario, automation);
+		SailSettings noAutomation = resolve(suite, scenario, SailSettings.automation("a.xml", null));
 		SailSettings suiteOnly = resolve(suite);
 		userFile("sail.testStrategy=verify\nsail.evidence=snapshots\n");
-		SailSettings file = resolve(suite, workflow, automation);
+		SailSettings file = resolve(suite, scenario, automation);
 		assertAll(() -> assertEquals(TestStrategy.Assert, all.testStrategy()),
 					() -> assertEquals("automation a.xml", source(all, SailSettings.TEST_STRATEGY)),
 					() -> assertEquals(Level.AUTOMATION, level(all, SailSettings.TEST_STRATEGY)),
 					() -> assertNull(all.runOverride(SailSettings.TEST_STRATEGY), "a script's strategy is not an override"),
 					() -> assertEquals(Evidence.video, all.evidence()),
 					() -> assertEquals(TestStrategy.Verify, noAutomation.testStrategy()),
-					() -> assertEquals("workflow w.xml", source(noAutomation, SailSettings.TEST_STRATEGY)),
+					() -> assertEquals("scenario w.xml", source(noAutomation, SailSettings.TEST_STRATEGY)),
 					() -> assertEquals(TestStrategy.None, suiteOnly.testStrategy()),
 					() -> assertEquals("suite s.xml", source(suiteOnly, SailSettings.TEST_STRATEGY)),
 					() -> assertEquals(TestStrategy.Verify, file.testStrategy()),

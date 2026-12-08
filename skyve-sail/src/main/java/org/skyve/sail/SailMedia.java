@@ -51,7 +51,7 @@ import org.skyve.sail.browser.SailBrowserControl;
  * was running, beside a list of the steps in words to jump to.</li>
  * </ul>
  * Each automation run gets its own folder under each directory, named by its time, test and (for a suite file) the
- * script, so suites, workflows and ITs with several tests keep every run, with a {@value #RUN_JSON} summary of it.
+ * script, so suites, scenarios and ITs with several tests keep every run, with a {@value #RUN_JSON} summary of it.
  * Each directory gets an {@code index.html} listing its runs by what they do (their first interaction), with their
  * outcomes, and filters, and a {@value #RUNS_ORDER_JS} of the runs in that order, from which each run's pages make
  * their previous and next run buttons. The default directory's list is one folder up, in the evidence folder beside
@@ -60,7 +60,7 @@ import org.skyve.sail.browser.SailBrowserControl;
  * runs, {@link SailStepWords} each step's words, and {@link SailMediaHtml} holds their shared parts and the CSS and
  * JavaScript (in {@code org/skyve/sail/media/}).
  * The pages tell the run's story from its script's descriptions ({@link Story}): the suite's (see
- * {@link #suite(String, String)}), the workflow's (see {@link #beginUnit(String)}), the automation's and each
+ * {@link #suite(String, String)}), the scenario's (see {@link #beginUnit(String)}), the automation's and each
  * interaction's.
  * The run's pages have a Settings button that shows its settings that do not come from their defaults, with their
  * sources. With {@value SailSettings#KEEP_MEDIA}{@code =failed}, a run that passed deletes its folders when it ends.
@@ -113,7 +113,7 @@ public final class SailMedia {
 	/** The suite running on this thread, for its runs' pages; see {@link #suite(String, String)}. */
 	private static final ThreadLocal<SuiteStory> SUITE = new ThreadLocal<>();
 	/**
-	 * The unit (a workflow) running on this thread; null outside a unit. Set by {@link #beginUnit(String)} and removed by
+	 * The unit (a scenario) running on this thread; null outside a unit. Set by {@link #beginUnit(String)} and removed by
 	 * {@link #endUnit(boolean)}, which its caller calls in a {@code finally}.
 	 */
 	private static final ThreadLocal<Unit> UNIT = new ThreadLocal<>();
@@ -126,7 +126,7 @@ public final class SailMedia {
 	private static final AtomicInteger UNITS = new AtomicInteger();
 
 	/**
-	 * A unit (a workflow): its number in the session, its description, how many runs (legs) it has started, and its
+	 * A unit (a scenario): its number in the session, its description, how many runs (legs) it has started, and its
 	 * finished runs.
 	 */
 	private static final class Unit {
@@ -152,17 +152,17 @@ public final class SailMedia {
 	 *
 	 * @param suite	the suite the run is a member of, or null
 	 * @param suiteDescription	the suite's description
-	 * @param workflowDescription	the description of the workflow the run is a leg of
+	 * @param scenarioDescription	the description of the scenario the run is a leg of
 	 * @param description	the automation's description
 	 */
 	record Story(@Nullable String suite,
 					@Nullable String suiteDescription,
-					@Nullable String workflowDescription,
+					@Nullable String scenarioDescription,
 					@Nullable String description) {
 	}
 
 	/**
-	 * Where a run is in its session: the unit (a workflow) it is a leg of, and which leg.
+	 * Where a run is in its session: the unit (a scenario) it is a leg of, and which leg.
 	 *
 	 * @param session	the session ({@link #SESSION})
 	 * @param unit	the unit's number in the session, or 0 when the run is not in a unit
@@ -207,7 +207,7 @@ public final class SailMedia {
 	 * @param started	when it started, as shown
 	 * @param uxui	the automation's UX/UI
 	 * @param settings	its settings that do not come from their defaults, each with its source (see {@link SailSettings#describe()})
-	 * @param story	what its suite, workflow and automation say they are for
+	 * @param story	what its suite, scenario and automation say they are for
 	 */
 	record RunInfo(@Nonnull String name,
 					@Nonnull String title,
@@ -327,7 +327,7 @@ public final class SailMedia {
 	}
 
 	/**
-	 * Returns what the run's suite, workflow and automation say they are for: the suite and the unit (a workflow)
+	 * Returns what the run's suite, scenario and automation say they are for: the suite and the unit (a scenario)
 	 * running on this thread, and the automation.
 	 *
 	 * @param automation	the automation
@@ -488,10 +488,10 @@ public final class SailMedia {
 	}
 
 	/**
-	 * Starts a unit of automation runs on this thread, such as a workflow, whose media is kept or deleted together: with
+	 * Starts a unit of automation runs on this thread, such as a scenario, whose media is kept or deleted together: with
 	 * {@value SailSettings#KEEP_MEDIA}{@code =failed}, a passed run's folders are deleted only when the whole unit
 	 * passed (see {@link #endUnit(boolean)}). Outside a unit, each run decides for itself. The unit's description (a
-	 * workflow's) is what its runs' pages show for it.
+	 * scenario's) is what its runs' pages show for it.
 	 *
 	 * <p>Side effects: sets this thread's unit, which the caller must end in a {@code finally}.
 	 *
@@ -774,7 +774,7 @@ public final class SailMedia {
 		Story story = info.story();
 		run.put("suite", story.suite());
 		run.put("suiteDescription", story.suiteDescription());
-		run.put("workflowDescription", story.workflowDescription());
+		run.put("scenarioDescription", story.scenarioDescription());
 		run.put("description", story.description());
 		return new Json().toJson(run);
 	}

@@ -137,7 +137,7 @@ class SailMediaTest {
 	}
 
 	/**
-	 * In a unit (a workflow), keepMedia=failed deletes the passed runs' folders only when the unit ends having passed:
+	 * In a unit (a scenario), keepMedia=failed deletes the passed runs' folders only when the unit ends having passed:
 	 * a unit that failed later (a later leg) keeps them all.
 	 */
 	@Test
@@ -367,7 +367,7 @@ class SailMediaTest {
 					() -> assertTrue(html.indexOf(">10-home.xml</td></tr>") < html.indexOf("HM1 home")
 										&& html.indexOf(">20-checkout.xml</td></tr>") < html.indexOf("CK1 checks"), "the file's heading before its runs"),
 					() -> assertTrue(html.contains("<tr class=\"unit fail\" data-header=\"g2\"><td></td><td></td><td><div class=\"summary\">HM2</div>" +
-													"<div class=\"muted small\">workflow of 2 legs</div></td><td><span class=\"badge fail\">Failed</span>"),
+													"<div class=\"muted small\">scenario of 2 legs</div></td><td><span class=\"badge fail\">Failed</span>"),
 										"a unit, titled by what its legs share, failed when a leg failed"),
 					() -> assertTrue(html.contains("<tr data-run data-failed=\"false\" data-g=\"g1\" data-u=\"g2\" class=\"leg\"><td class=\"num muted\">2</td>" +
 													"<td class=\"num\">12:01:00</td><td><span class=\"leg-no\">leg 1</span>"), "a leg, numbered in the session"),

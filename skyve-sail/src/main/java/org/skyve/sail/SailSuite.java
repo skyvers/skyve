@@ -23,17 +23,17 @@ import org.skyve.metadata.sail.language.OrdinarySuiteMember;
 import org.skyve.metadata.sail.language.Suite;
 import org.skyve.metadata.sail.language.SuiteMember;
 import org.skyve.metadata.sail.language.ViewRoles;
-import org.skyve.metadata.sail.language.Workflow;
+import org.skyve.metadata.sail.language.Scenario;
 
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
 
 /**
- * Runs a SAIL suite: an execution plan of independent members, each a workflow file (an {@code <automation>} file is a
- * workflow of one), from a {@code <suite>} file (see {@link Suite}):
+ * Runs a SAIL suite: an execution plan of independent members, each a scenario file (an {@code <automation>} file is a
+ * scenario of one), from a {@code <suite>} file (see {@link Suite}):
  * <ul>
  * <li><b>Members.</b> The set-up members run first, in order, then the ordinary members, in order, then the restore.
- * 		Each member is run by the {@link SailWorkflow} engine: each automation in the renderer its {@code uxui} names and
+ * 		Each member is run by the {@link SailScenario} engine: each automation in the renderer its {@code uxui} names and
  * 		the browser its {@code userAgentType} needs; the browser carries on from one member to the next when the
  * 		configuration matches, and each member signs in for itself. Each member is a run of its own: members share no
  * 		{@code {run}} token or variables. A suite can opt in to a browser of its own for each member with
@@ -46,7 +46,7 @@ import jakarta.annotation.Nullable;
  * 		ordinary members by a prefix of their file as the suite writes it, or of its name; the members they require are
  * 		pulled in, and printed. Set-up members and the restore always run.</li>
  * <li><b>Test strategies.</b> The suite's {@code testStrategy} is a default for unlocked members (see
- * 		{@link Suite#getEffectiveTestStrategy(SuiteMember, Workflow, Automation)}). A run's override
+ * 		{@link Suite#getEffectiveTestStrategy(SuiteMember, Scenario, Automation)}). A run's override
  * 		({@value SailSettings#TEST_STRATEGY} from {@code -D}, the environment, code or the properties file) applies to
  * 		unlocked members; a locked member (a set-up, the restore, or one with {@code lockTestStrategy="true"}) ignores
  * 		it, and the trace and the summary say so.</li>
@@ -73,7 +73,7 @@ public final class SailSuite {
 	public static final String ONLY_PROPERTY = SailSettings.SUITE_ONLY;
 
 	/**
-	 * Runs one member of a suite: by default the {@link SailWorkflow} engine, in a browser; a unit test gives its own, to
+	 * Runs one member of a suite: by default the {@link SailScenario} engine, in a browser; a unit test gives its own, to
 	 * test the engine's order, requirements, selection and locks without a browser.
 	 */
 	@FunctionalInterface
@@ -191,7 +191,7 @@ public final class SailSuite {
 	/** True to run each member in a browser of its own, as {@link #browserPerMember()} asks; the suite file can ask too. */
 	private boolean browserPerMember;
 	/** The engine that runs the members, or null when a test or the older builder gives the runner. */
-	private SailWorkflow engine;
+	private SailScenario engine;
 	/** The code-level settings; the engine's, once the suite is loaded with one. */
 	private SailSettings.Code settings = SailSettings.code();
 	/** The sources the settings resolve from: this JVM's, unless a test gives others. */
@@ -215,7 +215,7 @@ public final class SailSuite {
 	}
 
 	/**
-	 * Loads a suite from a test classpath resource, to run with a workflow engine (such as a test base's).
+	 * Loads a suite from a test classpath resource, to run with a scenario engine (such as a test base's).
 	 *
 	 * <p>Side effects: registers the suite's view roles with the engine.
 	 *
@@ -225,8 +225,8 @@ public final class SailSuite {
 	 * @throws IllegalArgumentException	if the resource, or a member's file, is missing or unreadable
 	 * @throws org.skyve.metadata.MetaDataException	if the suite is invalid
 	 */
-	public static @Nonnull SailSuite resource(@Nonnull String resourceName, @Nonnull SailWorkflow engine) {
-		return resource(resourceName, SailWorkflow.resource(resourceName), engine);
+	public static @Nonnull SailSuite resource(@Nonnull String resourceName, @Nonnull SailScenario engine) {
+		return resource(resourceName, SailScenario.resource(resourceName), engine);
 	}
 
 	/**
@@ -237,7 +237,7 @@ public final class SailSuite {
 	 * @param engine	runs the members
 	 * @return the suite, ready to run
 	 */
-	private static @Nonnull SailSuite resource(@Nonnull String resourceName, @Nonnull String xml, @Nonnull SailWorkflow engine) {
+	private static @Nonnull SailSuite resource(@Nonnull String resourceName, @Nonnull String xml, @Nonnull SailScenario engine) {
 		Suite suite = XMLMetaData.unmarshalSAILSuiteString(xml, resourceName);
 		int slash = resourceName.lastIndexOf('/');
 		return new SailSuite(suite, resourceName, (slash < 0) ? "" : resourceName.substring(0, slash + 1), true, false)
@@ -245,7 +245,7 @@ public final class SailSuite {
 	}
 
 	/**
-	 * Loads a suite from a file, to run with a workflow engine (such as a test base's).
+	 * Loads a suite from a file, to run with a scenario engine (such as a test base's).
 	 *
 	 * <p>Side effects: registers the suite's view roles with the engine.
 	 *
@@ -255,7 +255,7 @@ public final class SailSuite {
 	 * @throws org.skyve.metadata.MetaDataException	if the file is missing, unreadable or an invalid suite
 	 * @throws IllegalArgumentException	if a member's file is missing
 	 */
-	public static @Nonnull SailSuite file(@Nonnull String file, @Nonnull SailWorkflow engine) {
+	public static @Nonnull SailSuite file(@Nonnull String file, @Nonnull SailScenario engine) {
 		Suite suite = XMLMetaData.unmarshalSAILSuiteFile(file);
 		Path parent = Path.of(file).toAbsolutePath().getParent();
 		return new SailSuite(suite, file, (parent == null) ? "" : parent.toString(), false, false).checkMembersExist().engine(engine);
@@ -294,16 +294,16 @@ public final class SailSuite {
 	}
 
 	/**
-	 * Runs one SAIL entry as the kind of document it is: a {@code <suite>} as a suite, a {@code <workflow>} or an
-	 * {@code <automation>} as a workflow. The entry is a file path if such a file exists, else a test classpath resource;
+	 * Runs one SAIL entry as the kind of document it is: a {@code <suite>} as a suite, a {@code <scenario>} or an
+	 * {@code <automation>} as a scenario. The entry is a file path if such a file exists, else a test classpath resource;
 	 * a resource is read once.
 	 *
 	 * @param entry	a file path or a classpath resource
 	 * @param engine	runs the automations, with its settings, view roles and browsers
-	 * @throws AssertionError	if the suite or workflow fails
+	 * @throws AssertionError	if the suite or scenario fails
 	 * @throws IllegalArgumentException	if the entry is neither a file nor a resource, or a suite's member is missing
 	 */
-	public static void runEntry(@Nonnull String entry, @Nonnull SailWorkflow engine) {
+	public static void runEntry(@Nonnull String entry, @Nonnull SailScenario engine) {
 		if (Files.isRegularFile(Path.of(entry))) {
 			if (XMLMetaData.sailRootOfFile(entry) == XMLMetaData.SAILRoot.SUITE) {
 				file(entry, engine).run();
@@ -316,12 +316,12 @@ public final class SailSuite {
 		if (Thread.currentThread().getContextClassLoader().getResource(entry) == null) {
 			throw new IllegalArgumentException(entry + " is neither a file nor a resource on the test classpath");
 		}
-		String xml = SailWorkflow.resource(entry);
+		String xml = SailScenario.resource(entry);
 		if (XMLMetaData.sailRootOfString(xml) == XMLMetaData.SAILRoot.SUITE) {
 			resource(entry, xml, engine).run();
 		}
 		else {
-			engine.runWorkflow(entry, XMLMetaData.unmarshalSAILWorkflowString(xml));
+			engine.runScenario(entry, XMLMetaData.unmarshalSAILScenarioString(xml));
 		}
 	}
 
@@ -340,15 +340,15 @@ public final class SailSuite {
 	}
 
 	/**
-	 * Runs the members with a workflow engine, with its settings, and registers the suite's view roles with it.
+	 * Runs the members with a scenario engine, with its settings, and registers the suite's view roles with it.
 	 *
-	 * @param workflow	the engine
+	 * @param scenario	the engine
 	 * @return this suite
 	 */
-	private @Nonnull SailSuite engine(@Nonnull SailWorkflow workflow) {
-		engine = workflow;
-		settings = workflow.settings();
-		SailViewRoles roles = workflow.viewRoles();
+	private @Nonnull SailSuite engine(@Nonnull SailScenario scenario) {
+		engine = scenario;
+		settings = scenario.settings();
+		SailViewRoles roles = scenario.viewRoles();
 		for (ViewRoles user : suite.getViewRoles()) {
 			roles.register(user.getUser(), user.getRoles().toArray(String[]::new));
 		}
@@ -358,7 +358,7 @@ public final class SailSuite {
 
 	/**
 	 * Returns the suite's code-level settings, to change in a test, e.g. {@code settings().suiteOnly("pf/")}. For a
-	 * suite loaded with a workflow engine, they are the engine's.
+	 * suite loaded with a scenario engine, they are the engine's.
 	 *
 	 * @return the settings builder
 	 */
@@ -388,12 +388,12 @@ public final class SailSuite {
 	 * must not see what the one before left in the browser: cookies, local storage, service workers, caches, or a
 	 * browser prompt that is still up (Chrome's password manager prompts are off in SAIL's Chrome, but any other
 	 * browser state is carried over the same way). It costs a browser start per member. A suite of members with the
-	 * same configuration otherwise keeps one browser, as a workflow's automations do.
+	 * same configuration otherwise keeps one browser, as a scenario's automations do.
 	 *
 	 * <p>A suite file can ask for the same with {@code browserPerMember="true"} on its {@code <suite>}. Either turns it
 	 * on: this method cannot turn off what the file asks for, and a file with {@code false} or no attribute does not stop it.
 	 *
-	 * <p>It applies to a suite loaded with a workflow engine ({@link #resource}, {@link #file}); a suite given its own
+	 * <p>It applies to a suite loaded with a scenario engine ({@link #resource}, {@link #file}); a suite given its own
 	 * member runner, and the older builder, have no browser to hand on.
 	 *
 	 * @return this suite
@@ -559,7 +559,7 @@ public final class SailSuite {
 			return;
 		}
 		for (SuiteMember member : selected) {
-			String lock = SailWorkflow.lockOf(suite, member);
+			String lock = SailScenario.lockOf(suite, member);
 			if (lock != null) {
 				String note = String.format("override %s from %s not applied to %s: locked (%s)",
 												override.value(), override.source(), member.getFile(), lock);
@@ -703,7 +703,7 @@ public final class SailSuite {
 		System.out.println(SAIL_SUITE + name + ": " + file);
 		SailMedia.label(file); // names the member's snapshot and video folders, when they are on
 		try {
-			runner.run(new MemberRun(member, path, SailWorkflow.lockOf(suite, member)));
+			runner.run(new MemberRun(member, path, SailScenario.lockOf(suite, member)));
 			return null;
 		}
 		catch (AssertionError | RuntimeException e) { // a step failure, or a missing or invalid script
@@ -715,14 +715,14 @@ public final class SailSuite {
 	}
 
 	/**
-	 * Runs a member's workflow file with the engine, which keeps the browser for the next member if it passes, unless the suite gives each member its own.
+	 * Runs a member's scenario file with the engine, which keeps the browser for the next member if it passes, unless the suite gives each member its own.
 	 *
 	 * @param run	the member to run
 	 */
 	private void runWithEngine(@Nonnull MemberRun run) {
 		String path = run.path();
-		Workflow workflow = resources ? XMLMetaData.unmarshalSAILWorkflowString(SailWorkflow.resource(path)) : XMLMetaData.unmarshalSAILWorkflowFile(path);
-		engine.runMember(run.member().getFile(), workflow, new SailWorkflow.Member(suite, name, run.member(), run.lock()), browserPerMember || Boolean.TRUE.equals(suite.getBrowserPerMember()));
+		Scenario scenario = resources ? XMLMetaData.unmarshalSAILScenarioString(SailScenario.resource(path)) : XMLMetaData.unmarshalSAILScenarioFile(path);
+		engine.runMember(run.member().getFile(), scenario, new SailScenario.Member(suite, name, run.member(), run.lock()), browserPerMember || Boolean.TRUE.equals(suite.getBrowserPerMember()));
 	}
 
 	// The older builder, kept for existing tests
@@ -742,7 +742,7 @@ public final class SailSuite {
 	 * chain: a file runs only after the earlier ones passed.
 	 *
 	 * @param folder	the folder, ending with {@code /}, e.g. {@code sail/admin/pf/}
-	 * @deprecated	write a {@code <suite>} file and run it with {@link #resource(String, SailWorkflow)}
+	 * @deprecated	write a {@code <suite>} file and run it with {@link #resource(String, SailScenario)}
 	 */
 	@SuppressWarnings("java:S1133") // deprecated on purpose: callers get a warning naming the replacement until a later release removes it
 	@Deprecated(since = "10")

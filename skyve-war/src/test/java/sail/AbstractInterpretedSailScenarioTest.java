@@ -20,37 +20,37 @@ import java.util.Queue;
 import org.junit.jupiter.api.Test;
 import org.skyve.sail.SailServerLock;
 
-import util.AbstractInterpretedSailWorkflow;
+import util.AbstractInterpretedSailScenario;
 
 /**
- * Tests the class end of {@link AbstractInterpretedSailWorkflow}: every test's workflow is closed, even when closing
+ * Tests the class end of {@link AbstractInterpretedSailScenario}: every test's scenario is closed, even when closing
  * one fails, and the server lock is released either way.
  */
 @SuppressWarnings("static-method")
-class AbstractInterpretedSailWorkflowTest {
+class AbstractInterpretedSailScenarioTest {
 	@Test
-	void everyWorkflowIsClosedAndTheLockReleasedWhenAClosingFails() {
+	void everyScenarioIsClosedAndTheLockReleasedWhenAClosingFails() {
 		List<String> closed = new ArrayList<>();
 		IllegalStateException first = new IllegalStateException("the first browser had crashed");
 		IllegalStateException second = new IllegalStateException("the second browser had crashed");
-		Hooks.workflows().add(() -> {
+		Hooks.scenarios().add(() -> {
 			closed.add("1");
 			throw first;
 		});
-		Hooks.workflows().add(() -> closed.add("2"));
-		Hooks.workflows().add(() -> {
+		Hooks.scenarios().add(() -> closed.add("2"));
+		Hooks.scenarios().add(() -> {
 			closed.add("3");
 			throw second;
 		});
-		String baseUrl = "http://localhost:1/abstract-interpreted-sail-workflow-test";
+		String baseUrl = "http://localhost:1/abstract-interpreted-sail-scenario-test";
 		SailServerLock.acquire(baseUrl);
 
-		IllegalStateException e = assertThrows(IllegalStateException.class, Hooks::closeWorkflows);
+		IllegalStateException e = assertThrows(IllegalStateException.class, Hooks::closeScenarios);
 
-		assertAll(() -> assertEquals(List.of("1", "2", "3"), closed, "each workflow is closed"),
+		assertAll(() -> assertEquals(List.of("1", "2", "3"), closed, "each scenario is closed"),
 					() -> assertSame(first, e, "the first failure is thrown"),
 					() -> assertArrayEquals(new Throwable[] {second}, e.getSuppressed(), "with the others suppressed"),
-					() -> assertTrue(Hooks.workflows().isEmpty(), "none is left to close"),
+					() -> assertTrue(Hooks.scenarios().isEmpty(), "none is left to close"),
 					() -> assertTrue(released(baseUrl), "the server lock is released"));
 	}
 
@@ -58,15 +58,15 @@ class AbstractInterpretedSailWorkflowTest {
 	 * Reaches the base's protected class end from this test, which is not a subclass. It is never instantiated, so it
 	 * never runs as a test.
 	 */
-	private abstract static class Hooks extends AbstractInterpretedSailWorkflow {
-		/** Returns the base's queue of the workflows to close when the class has finished. */
-		static Queue<Runnable> workflows() {
-			return WORKFLOWS;
+	private abstract static class Hooks extends AbstractInterpretedSailScenario {
+		/** Returns the base's queue of the scenarios to close when the class has finished. */
+		static Queue<Runnable> scenarios() {
+			return SCENARIOS;
 		}
 
-		/** Closes the queued workflows and releases the server lock, as the base does when the class has finished. */
-		static void closeWorkflows() {
-			closeWorkflowsAndReleaseServer();
+		/** Closes the queued scenarios and releases the server lock, as the base does when the class has finished. */
+		static void closeScenarios() {
+			closeScenariosAndReleaseServer();
 		}
 	}
 

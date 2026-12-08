@@ -24,7 +24,7 @@ import org.skyve.metadata.sail.language.Automation.TestStrategy;
 import org.skyve.metadata.sail.language.Descriptions;
 import org.skyve.metadata.sail.language.Suite;
 import org.skyve.metadata.sail.language.SuiteMember;
-import org.skyve.metadata.sail.language.Workflow;
+import org.skyve.metadata.sail.language.Scenario;
 import org.skyve.metadata.user.User;
 import org.skyve.web.UserAgentType;
 
@@ -33,7 +33,7 @@ import jakarta.annotation.Nullable;
 import org.skyve.sail.BrowserConfiguration.Browsers;
 
 /**
- * Runs a SAIL workflow: automations, from several script files or from {@code <workflow>} files, in order, as one run
+ * Runs a SAIL scenario: automations, from several script files or from {@code <scenario>} files, in order, as one run
  * that can move between renderers.
  * <ul>
  * <li>Each automation runs in the renderer its {@code uxui} names: {@code desktop} in SmartClient
@@ -56,25 +56,25 @@ import org.skyve.sail.BrowserConfiguration.Browsers;
  * <li>The server lock ({@link SailServerLock}) is taken once, before the first browser starts. The caller releases it
  * 		when the test class has finished (as the test bases do with {@link SailServerLock#releaseAll()}).</li>
  * <li>The run stops at the first automation that fails, as later ones build on earlier ones. The browser is stopped
- * 		when the workflow ends (unless a suite keeps it for its next member).</li>
+ * 		when the scenario ends (unless a suite keeps it for its next member).</li>
  * <li>When a run ends, after its browsers have quit, its device profiles end ({@link SailProfiles}): deleted if it
  * 		passed, kept if it failed. A run of its own ends when its call returns (or, for a suite member that keeps its
- * 		browser for the next, when that browser stops); a run shared across calls ends when the workflow is
+ * 		browser for the next, when that browser stops); a run shared across calls ends when the scenario is
  * 		{@linkplain #close() closed}.</li>
- * <li>A workflow's {@code testStrategy} is the default for its automations that state none; in a suite, so is the
+ * <li>A scenario's {@code testStrategy} is the default for its automations that state none; in a suite, so is the
  * 		suite's, unless the member is locked (see {@link SailSuite}).</li>
  * <li>The settings ({@link SailSettings}) are resolved, and checked, before the first browser starts, with this
- * 		workflow's code-level {@link #settings()}, which beat each browser configuration's own values. Their variables
+ * 		scenario's code-level {@link #settings()}, which beat each browser configuration's own values. Their variables
  * 		({@value SailSettings#VAR_PREFIX}{@code name}) start the run; a value captured later replaces them.</li>
  * </ul>
  * Not thread-safe.
  */
-public final class SailWorkflow {
+public final class SailScenario {
 	/** The user names the scripts sign in as, with the roles to build their views for. */
 	private final SailViewRoles viewRoles;
 	/** Makes the browser configuration of each user agent type given to {@link #browser(UserAgentType, Supplier)}. */
 	private final Map<UserAgentType, Supplier<BrowserConfiguration>> browsers = new EnumMap<>(UserAgentType.class);
-	/** The code-level settings of this workflow. */
+	/** The code-level settings of this scenario. */
 	private SailSettings.Code settings = SailSettings.code();
 	/** The browser a suite member that passed left open for the next member, or null; see {@link #closeBrowser()}. */
 	private Selenide<?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?> kept;
@@ -111,7 +111,7 @@ public final class SailWorkflow {
 	}
 
 	/**
-	 * Runs a leg's automation in a browser, as one of the workflow's runs.
+	 * Runs a leg's automation in a browser, as one of the scenario's runs.
 	 */
 	@FunctionalInterface
 	interface LegRunner {
@@ -120,7 +120,7 @@ public final class SailWorkflow {
 		 *
 		 * @param automation	the leg's automation
 		 * @param browser	the browser it runs in
-		 * @param run	the workflow's run, which the legs share
+		 * @param run	the scenario's run, which the legs share
 		 * @param settings	the leg's settings
 		 * @throws AssertionError	if the automation fails
 		 */
@@ -135,9 +135,9 @@ public final class SailWorkflow {
 	 *
 	 * @param viewRoles	the roles of the users the scripts sign in as (see {@link SailViewRoles})
 	 */
-	public SailWorkflow(@Nonnull SailViewRoles viewRoles) {
+	public SailScenario(@Nonnull SailViewRoles viewRoles) {
 		this.viewRoles = viewRoles;
-		this.starter = SailWorkflow::startBrowser;
+		this.starter = SailScenario::startBrowser;
 		this.legRunner = this::execute;
 		this.environment = null;
 	}
@@ -151,7 +151,7 @@ public final class SailWorkflow {
 	 * @param legRunner	runs a leg's automation in its browser
 	 * @param environment	the sources the legs' settings resolve from, instead of this JVM's
 	 */
-	SailWorkflow(@Nonnull SailViewRoles viewRoles,
+	SailScenario(@Nonnull SailViewRoles viewRoles,
 					@Nonnull BrowserStarter starter,
 					@Nonnull LegRunner legRunner,
 					@Nonnull SailSettings.Environment environment) {
@@ -169,7 +169,7 @@ public final class SailWorkflow {
 	 * @param configuration	makes the browser's configuration
 	 * @return this runner
 	 */
-	public @Nonnull SailWorkflow browser(@Nonnull UserAgentType userAgentType, @Nonnull Supplier<BrowserConfiguration> configuration) {
+	public @Nonnull SailScenario browser(@Nonnull UserAgentType userAgentType, @Nonnull Supplier<BrowserConfiguration> configuration) {
 		browsers.put(userAgentType, configuration);
 		return this;
 	}
@@ -187,14 +187,14 @@ public final class SailWorkflow {
 	 *
 	 * @return this runner
 	 */
-	public @Nonnull SailWorkflow shareRunAcrossCalls() {
+	public @Nonnull SailScenario shareRunAcrossCalls() {
 		close();
 		sharedRun = new RunState();
 		return this;
 	}
 
 	/**
-	 * Returns the workflow's code-level settings, to change in a test, e.g. {@code settings().headless(false)}.
+	 * Returns the scenario's code-level settings, to change in a test, e.g. {@code settings().headless(false)}.
 	 *
 	 * @return the settings: a new builder, unless {@link #settings(SailSettings.Code)} gave the test's
 	 */
@@ -203,14 +203,14 @@ public final class SailWorkflow {
 	}
 
 	/**
-	 * Uses a test's code-level settings, so that the workflow shares them with the rest of the test.
+	 * Uses a test's code-level settings, so that the scenario shares them with the rest of the test.
 	 *
-	 * <p>Side effects: replaces the settings the workflow had.
+	 * <p>Side effects: replaces the settings the scenario had.
 	 *
 	 * @param code	the settings; shared, so later changes to them apply
 	 * @return this runner
 	 */
-	public @Nonnull SailWorkflow settings(@Nonnull SailSettings.Code code) {
+	public @Nonnull SailScenario settings(@Nonnull SailSettings.Code code) {
 		settings = code;
 		return this;
 	}
@@ -235,10 +235,10 @@ public final class SailWorkflow {
 	}
 
 	/**
-	 * Runs the automations of SAIL scripts on the test classpath, in order. Each script is a {@code <workflow>} of
+	 * Runs the automations of SAIL scripts on the test classpath, in order. Each script is a {@code <scenario>} of
 	 * automations or a single {@code <automation>}.
 	 *
-	 * @param resourceNames	the scripts' resource paths, e.g. {@code sail/kitchenSink/workflow/workflow-1-pf.xml}
+	 * @param resourceNames	the scripts' resource paths, e.g. {@code sail/kitchenSink/scenario/scenario-1-pf.xml}
 	 * @throws IllegalArgumentException	if a resource is missing or unreadable
 	 * @throws AssertionError	naming the automation that failed, with its failure as the cause
 	 * @throws TestAbortedException	naming the automation that a step skipped (such as a call that needs what the browser
@@ -247,17 +247,17 @@ public final class SailWorkflow {
 	public void runResources(@Nonnull String... resourceNames) {
 		List<Leg> legs = new ArrayList<>();
 		for (String resourceName : resourceNames) {
-			legs.addAll(legs(resourceName, XMLMetaData.unmarshalSAILWorkflowString(resource(resourceName))));
+			legs.addAll(legs(resourceName, XMLMetaData.unmarshalSAILScenarioString(resource(resourceName))));
 		}
 		run(legs, null, false, false);
 	}
 
 	/**
-	 * Runs the automations of SAIL script files, in order. Each script is a {@code <workflow>} of automations or a single
+	 * Runs the automations of SAIL script files, in order. Each script is a {@code <scenario>} of automations or a single
 	 * {@code <automation>}.
 	 *
 	 * @param files	the scripts' paths, absolute or relative to the working directory
-	 * @throws IllegalArgumentException	if a file is missing, unreadable or not a SAIL workflow or automation
+	 * @throws IllegalArgumentException	if a file is missing, unreadable or not a SAIL scenario or automation
 	 * @throws AssertionError	naming the automation that failed, with its failure as the cause
 	 * @throws TestAbortedException	naming the automation that a step skipped (such as a call that needs what the browser
 	 * 									can't do), with the skip as the cause; no later step or automation runs
@@ -265,26 +265,26 @@ public final class SailWorkflow {
 	public void runFiles(@Nonnull String... files) {
 		List<Leg> legs = new ArrayList<>();
 		for (String file : files) {
-			legs.addAll(legs(file, XMLMetaData.unmarshalSAILWorkflowFile(file)));
+			legs.addAll(legs(file, XMLMetaData.unmarshalSAILScenarioFile(file)));
 		}
 		run(legs, null, false, false);
 	}
 
 	/**
-	 * Runs a workflow already loaded, as one run.
+	 * Runs a scenario already loaded, as one run.
 	 *
 	 * @param name	where it came from, for messages
-	 * @param workflow	the workflow (a single automation's is a workflow of one)
+	 * @param scenario	the scenario (a single automation's is a scenario of one)
 	 * @throws AssertionError	naming the automation that failed, with its failure as the cause
 	 * @throws TestAbortedException	naming the automation that a step skipped (such as a call that needs what the browser
 	 * 									can't do), with the skip as the cause; no later step or automation runs
 	 */
-	void runWorkflow(@Nonnull String name, @Nonnull Workflow workflow) {
-		run(legs(name, workflow), null, false, false);
+	void runScenario(@Nonnull String name, @Nonnull Scenario scenario) {
+		run(legs(name, scenario), null, false, false);
 	}
 
 	/**
-	 * Runs the automations of SAIL scripts given as XML, in order. Each script is a {@code <workflow>} of automations or
+	 * Runs the automations of SAIL scripts given as XML, in order. Each script is a {@code <scenario>} of automations or
 	 * a single {@code <automation>}.
 	 *
 	 * @param scripts	the scripts
@@ -295,18 +295,18 @@ public final class SailWorkflow {
 	public void runStrings(@Nonnull String... scripts) {
 		List<Leg> legs = new ArrayList<>();
 		for (int i = 0; i < scripts.length; i++) {
-			legs.addAll(legs("script " + (i + 1), XMLMetaData.unmarshalSAILWorkflowString(scripts[i])));
+			legs.addAll(legs("script " + (i + 1), XMLMetaData.unmarshalSAILScenarioString(scripts[i])));
 		}
 		run(legs, null, false, false);
 	}
 
 	/**
-	 * A suite member that a workflow runs as: its suite's default test strategy, lock and evidence request apply.
+	 * A suite member that a scenario runs as: its suite's default test strategy, lock and evidence request apply.
 	 *
 	 * @param suite	the suite
 	 * @param suiteName	the suite's file or resource, for messages
 	 * @param member	the member, in the suite
-	 * @param lock	why the member's test strategy is locked (see {@link SailWorkflow#lockOf(Suite, SuiteMember)}), or null
+	 * @param lock	why the member's test strategy is locked (see {@link SailScenario#lockOf(Suite, SuiteMember)}), or null
 	 */
 	record Member(@Nonnull Suite suite, @Nonnull String suiteName, @Nonnull SuiteMember member, @Nullable String lock) {
 		// a value
@@ -340,26 +340,26 @@ public final class SailWorkflow {
 	}
 
 	/**
-	 * Runs a suite member's workflow as one run of its own, in the browser that the member before it left open if the
+	 * Runs a suite member's scenario as one run of its own, in the browser that the member before it left open if the
 	 * configuration matches. When the member passes, its browser is kept open for the next member (the suite stops it
 	 * with {@link #closeBrowser()} when it ends); when it fails, its browser is stopped, so the next member starts clean.
 	 *
 	 * @param name	the member's file, for messages
-	 * @param workflow	the member's workflow (a file's automation is a workflow of one)
+	 * @param scenario	the member's scenario (a file's automation is a scenario of one)
 	 * @param member	the member and its suite
 	 * @throws AssertionError	naming the automation that failed, with its failure as the cause
 	 * @throws TestAbortedException	naming the automation that a step skipped (such as a call that needs what the browser
 	 * 									can't do), with the skip as the cause; no later step or automation runs
 	 */
-	void runMember(@Nonnull String name, @Nonnull Workflow workflow, @Nonnull Member member) {
-		runMember(name, workflow, member, false);
+	void runMember(@Nonnull String name, @Nonnull Scenario scenario, @Nonnull Member member) {
+		runMember(name, scenario, member, false);
 	}
 
 	/**
-	 * Runs a suite member's workflow as one run of its own; see {@link #runMember(String, Workflow, Member)}.
+	 * Runs a suite member's scenario as one run of its own; see {@link #runMember(String, Scenario, Member)}.
 	 *
 	 * @param name	the member's file, for messages
-	 * @param workflow	the member's workflow (a file's automation is a workflow of one)
+	 * @param scenario	the member's scenario (a file's automation is a scenario of one)
 	 * @param member	the member and its suite
 	 * @param ownBrowser	true to start the member in a browser of its own and stop it when the member ends, whether it
 	 * 						passed or failed, so the next member finds no cookies, storage, service workers or caches
@@ -368,8 +368,8 @@ public final class SailWorkflow {
 	 * @throws TestAbortedException	naming the automation that a step skipped (such as a call that needs what the browser
 	 * 									can't do), with the skip as the cause; no later step or automation runs
 	 */
-	void runMember(@Nonnull String name, @Nonnull Workflow workflow, @Nonnull Member member, boolean ownBrowser) {
-		run(legs(name, workflow), member, ! ownBrowser, ownBrowser);
+	void runMember(@Nonnull String name, @Nonnull Scenario scenario, @Nonnull Member member, boolean ownBrowser) {
+		run(legs(name, scenario), member, ! ownBrowser, ownBrowser);
 	}
 
 	/**
@@ -390,7 +390,7 @@ public final class SailWorkflow {
 	}
 
 	/**
-	 * Ends the workflow: stops the browser a suite member left open, if any, then ends the device profiles of the run
+	 * Ends the scenario: stops the browser a suite member left open, if any, then ends the device profiles of the run
 	 * shared across calls ({@link #shareRunAcrossCalls()}), if there is one: the run failed if any of its calls threw
 	 * (see {@link SailProfiles}). A run of its own has ended already, when its call returned. A test that shares a run
 	 * closes its runner when its calls are done, in a {@code finally}; a test base closes its own. Afterwards no run is
@@ -427,25 +427,25 @@ public final class SailWorkflow {
 	 * An automation and where it came from, for messages.
 	 *
 	 * @param name	the script and the automation's position in it
-	 * @param workflow	the workflow it is in (a single automation's is a workflow of one), whose default applies
+	 * @param scenario	the scenario it is in (a single automation's is a scenario of one), whose default applies
 	 * @param automation	the automation to run
 	 */
-	private record Leg(@Nonnull String name, @Nonnull Workflow workflow, @Nonnull Automation automation) {
+	private record Leg(@Nonnull String name, @Nonnull Scenario scenario, @Nonnull Automation automation) {
 	}
 
 	/**
-	 * Splits a workflow into its legs, one for each automation.
+	 * Splits a scenario into its legs, one for each automation.
 	 *
 	 * @param source	the script's name, which names a leg (with its position if there are several)
-	 * @param workflow	the workflow
+	 * @param scenario	the scenario
 	 * @return the legs, in order
 	 */
-	private static @Nonnull List<Leg> legs(@Nonnull String source, @Nonnull Workflow workflow) {
-		List<Automation> automations = workflow.getAutomations();
+	private static @Nonnull List<Leg> legs(@Nonnull String source, @Nonnull Scenario scenario) {
+		List<Automation> automations = scenario.getAutomations();
 		List<Leg> result = new ArrayList<>(automations.size());
 		for (int i = 0, l = automations.size(); i < l; i++) {
 			result.add(new Leg((l == 1) ? source : String.format("%s automation %d of %d", source, Integer.valueOf(i + 1), Integer.valueOf(l)),
-								workflow,
+								scenario,
 								automations.get(i)));
 		}
 		return result;
@@ -477,7 +477,7 @@ public final class SailWorkflow {
 	 * @param condition	true when nothing more may start
 	 * @return this runner
 	 */
-	@Nonnull SailWorkflow stopWhen(@Nonnull BooleanSupplier condition) {
+	@Nonnull SailScenario stopWhen(@Nonnull BooleanSupplier condition) {
 		stopping = condition;
 		return this;
 	}
@@ -492,16 +492,16 @@ public final class SailWorkflow {
 	}
 
 	/**
-	 * Returns the description of the workflow the legs are: the descriptions of their workflows, each once, in order.
-	 * A workflow of several files has one workflow per file.
+	 * Returns the description of the scenario the legs are: the descriptions of their scenarios, each once, in order.
+	 * A scenario of several files has one scenario per file.
 	 *
 	 * @param legs	the legs
-	 * @return the description, or null when no workflow has one
+	 * @return the description, or null when no scenario has one
 	 */
-	private static @Nullable String workflowDescription(@Nonnull List<Leg> legs) {
+	private static @Nullable String scenarioDescription(@Nonnull List<Leg> legs) {
 		Set<String> descriptions = new LinkedHashSet<>();
 		for (Leg leg : legs) {
-			String description = leg.workflow().getDescription();
+			String description = leg.scenario().getDescription();
 			if (description != null) {
 				descriptions.add(description);
 			}
@@ -513,7 +513,7 @@ public final class SailWorkflow {
 	 * Runs the legs in order with one shared run.
 	 *
 	 * @param legs	the legs, at least one
-	 * @param member	the suite member the legs are, or null for a workflow on its own
+	 * @param member	the suite member the legs are, or null for a scenario on its own
 	 * @param keepBrowser	true to keep the browser open for the next run if this one passes; false to stop it
 	 * @param ownBrowser	true to start in a browser of its own, leaving a kept one alone; false to carry on in the kept one
 	 */
@@ -523,7 +523,7 @@ public final class SailWorkflow {
 	})
 	private void run(@Nonnull List<Leg> legs, @Nullable Member member, boolean keepBrowser, boolean ownBrowser) {
 		if (legs.isEmpty()) {
-			throw new IllegalArgumentException("A SAIL workflow needs at least one automation");
+			throw new IllegalArgumentException("A SAIL scenario needs at least one automation");
 		}
 		RunState run = (sharedRun == null) ? new RunState() : sharedRun;
 		Selenide<?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?> browser = null;
@@ -536,36 +536,36 @@ public final class SailWorkflow {
 			keptRuns.clear();
 		}
 		boolean passed = false;
-		String description = workflowDescription(legs);
+		String description = scenarioDescription(legs);
 		for (String paragraph : Descriptions.paragraphs(description)) {
-			System.out.println("SAIL workflow description: " + paragraph);
+			System.out.println("SAIL scenario description: " + paragraph);
 		}
-		// with keepMedia=failed, the legs' media is deleted only if the whole workflow passed
+		// with keepMedia=failed, the legs' media is deleted only if the whole scenario passed
 		SailMedia.beginUnit(description);
 		try {
 			for (Leg leg : legs) {
 				if (stopping()) {
-					throw new IllegalStateException("SAIL workflow: " + leg.name() + " did not start: the run is stopping");
+					throw new IllegalStateException("SAIL scenario: " + leg.name() + " did not start: the run is stopping");
 				}
 				Automation automation = leg.automation();
 				boolean smartClient = "desktop".equals(automation.getUxui());
 				BrowserConfiguration configuration = configuration(automation.getUserAgentType()).settings(settings);
 				// an invalid setting fails here, before this leg's browser starts
 				SailSettings resolved = legSettings((environment == null) ? configuration.resolve() : configuration.resolve(environment),
-													leg.name(), leg.workflow(), automation, member);
+													leg.name(), leg.scenario(), automation, member);
 				SailServerLock.acquire(resolved.requireBaseUrl()); // once: this JVM holds it after the first time
 				Selenide<?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?> current = browser;
 				browser = null; // until the leg has its browser: one that fails to start is never kept or reused
 				browser = browserFor(current, configuration, resolved, smartClient);
-				System.out.println(String.format("SAIL workflow: %s in %s (run %s)", leg.name(), smartClient ? "SmartClient" : "PrimeFaces", run.getRunToken()));
+				System.out.println(String.format("SAIL scenario: %s in %s (run %s)", leg.name(), smartClient ? "SmartClient" : "PrimeFaces", run.getRunToken()));
 				try {
 					legRunner.run(automation, browser, run, resolved);
 				}
 				catch (TestAbortedException e) { // a call the browser can't run: skipped, not failed
-					throw new TestAbortedException("SAIL workflow: " + leg.name() + " skipped: " + e.getMessage(), e);
+					throw new TestAbortedException("SAIL scenario: " + leg.name() + " skipped: " + e.getMessage(), e);
 				}
 				catch (AssertionError | RuntimeException e) { // a step failure, or an invalid script
-					throw new AssertionError("SAIL workflow: " + leg.name() + " failed: " + e.getMessage(), e);
+					throw new AssertionError("SAIL scenario: " + leg.name() + " failed: " + e.getMessage(), e);
 				}
 			}
 			passed = true;
@@ -590,7 +590,7 @@ public final class SailWorkflow {
 	/**
 	 * Ends a run's device profiles once its browser has quit, with those of the passed runs that waited for that
 	 * browser; or, while the browser is kept for the next run, leaves them to end when it stops. A run shared across
-	 * calls ends only when the workflow is closed: this notes whether it failed.
+	 * calls ends only when the scenario is closed: this notes whether it failed.
 	 *
 	 * @param run	the run that ended
 	 * @param passed	true if it passed
@@ -618,34 +618,34 @@ public final class SailWorkflow {
 	}
 
 	/**
-	 * Adds a leg's script levels to its settings: its workflow's default test strategy and, for a suite member, its
-	 * suite's (see {@link Suite#getEffectiveTestStrategy(SuiteMember, Workflow, Automation)}) and evidence request, and
+	 * Adds a leg's script levels to its settings: its scenario's default test strategy and, for a suite member, its
+	 * suite's (see {@link Suite#getEffectiveTestStrategy(SuiteMember, Scenario, Automation)}) and evidence request, and
 	 * the member's lock. The executor adds the automation's own strategy.
 	 *
 	 * @param resolved	the leg's settings from the run and its browser configuration
 	 * @param name	the leg's script, for the sources
-	 * @param workflow	the leg's workflow
-	 * @param automation	the leg's automation, in the workflow
-	 * @param member	the suite member the workflow is, or null
+	 * @param scenario	the leg's scenario
+	 * @param automation	the leg's automation, in the scenario
+	 * @param member	the suite member the scenario is, or null
 	 * @return the settings
 	 */
 	static @Nonnull SailSettings legSettings(@Nonnull SailSettings resolved,
 												@Nonnull String name,
-												@Nonnull Workflow workflow,
+												@Nonnull Scenario scenario,
 												@Nonnull Automation automation,
 												@Nullable Member member) {
-		SailSettings.Layer workflowLayer = SailSettings.workflow(name, workflow.getTestStrategy());
+		SailSettings.Layer scenarioLayer = SailSettings.scenario(name, scenario.getTestStrategy());
 		if (member == null) {
-			return resolved.with(workflowLayer);
+			return resolved.with(scenarioLayer);
 		}
 		Suite suite = member.suite();
 		String lock = member.lock();
-		// the suite's level gives the strategy only when neither the automation nor its workflow states one
-		TestStrategy suiteStrategy = (workflow.getEffectiveTestStrategy(automation) == null) ?
-										suite.getEffectiveTestStrategy(member.member(), workflow, automation) :
+		// the suite's level gives the strategy only when neither the automation nor its scenario states one
+		TestStrategy suiteStrategy = (scenario.getEffectiveTestStrategy(automation) == null) ?
+										suite.getEffectiveTestStrategy(member.member(), scenario, automation) :
 										null;
 		// the lock is named on the strategy's source only: the suite's other values are not locked
-		SailSettings result = resolved.with(workflowLayer,
+		SailSettings result = resolved.with(scenarioLayer,
 											SailSettings.suite(member.suiteName() + ((lock == null) ? "" : " (locked: " + lock + ')'),
 																suiteStrategy,
 																null),
@@ -697,7 +697,7 @@ public final class SailWorkflow {
 			}
 		}
 		if (current != null) {
-			System.out.println("SAIL workflow: a new browser for another device");
+			System.out.println("SAIL scenario: a new browser for another device");
 			current.stopBrowser();
 		}
 		return starter.start(smartClient, configuration, resolved);
@@ -721,11 +721,11 @@ public final class SailWorkflow {
 
 	/**
 	 * Runs one automation as the test bases do: as a user with every role (or the signed-in user's registered roles),
-	 * sharing the workflow's run, with the leg's settings.
+	 * sharing the scenario's run, with the leg's settings.
 	 *
 	 * @param automation	the automation to run
 	 * @param browser	the browser to run it in
-	 * @param run	the workflow's shared run
+	 * @param run	the scenario's shared run
 	 * @param legSettings	the leg's resolved settings
 	 */
 	private void execute(@Nonnull Automation automation,

@@ -29,8 +29,8 @@ import jakarta.annotation.Nullable;
 
 /**
  * A directory's list of runs ({@code index.html}), for {@link SailMedia}: by session (a JVM's run of tests), newest
- * first, and in each session the runs in the order they ran, under their suite and its member files, with a workflow's
- * legs under the workflow. The suite, the workflow and each run show their descriptions. It reads each run's
+ * first, and in each session the runs in the order they ran, under their suite and its member files, with a scenario's
+ * legs under the scenario. The suite, the scenario and each run show their descriptions. It reads each run's
  * {@value SailMedia#RUN_JSON}, and filters by outcome and text. It also writes the runs in that order as a script
  * ({@value SailMedia#RUNS_ORDER_JS}), from which each run page makes its previous and next run buttons.
  */
@@ -117,7 +117,7 @@ final class SailRunsList {
 	/**
 	 * Writes a directory's list of runs, as {@link #listedRuns(Path)} orders them: by session (a JVM's run of tests),
 	 * newest first, and in each session the runs in the order they ran, as the suite ran them. A suite file's runs come
-	 * under its name, and the legs of a unit (a workflow) under the unit. Each run shows its title, test, outcome, steps
+	 * under its name, and the legs of a unit (a scenario) under the unit. Each run shows its title, test, outcome, steps
 	 * and time (from its {@value SailMedia#RUN_JSON}; runs written before that file existed come last, by their folders'
 	 * names), with its film strip and player. It can show only the failed runs, or the runs with some text.
 	 *
@@ -257,8 +257,8 @@ final class SailRunsList {
 		boolean unitFailed = legs.stream().anyMatch(ListedRun::failed);
 		out.append("<tr class=\"unit").append(unitFailed ? " fail" : "").append("\" data-header=\"g").append(unitGroup)
 			.append("\"><td></td><td></td><td><div class=\"summary\">").append(escape(unitTitle(legs)))
-			.append("</div><div class=\"muted small\">workflow of ").append(legs.size()).append(" legs</div>")
-			.append(descriptionHtml(legs.get(0).text("workflowDescription"), "desc")).append("</td><td>")
+			.append("</div><div class=\"muted small\">scenario of ").append(legs.size()).append(" legs</div>")
+			.append(descriptionHtml(legs.get(0).text("scenarioDescription"), "desc")).append("</td><td>")
 			.append(unitFailed ? "<span class=\"badge fail\">Failed</span>" : "<span class=\"badge pass\">Passed</span>")
 			.append("</td><td></td><td class=\"num\">")
 			.append(duration(legs.stream().mapToLong(ListedRun::millis).sum())).append("</td><td></td></tr>");
@@ -327,8 +327,8 @@ final class SailRunsList {
 				.append("<div class=\"summary\">").append(escape(run.title())).append("</div><div class=\"muted small\">")
 				.append(escape(String.valueOf(summary.get("test")))).append((label == null) ? "" : " &middot; " + escape(String.valueOf(label)))
 				.append("</div>")
-				// a workflow of one has no unit heading, so its run shows the workflow's description
-				.append((leg == 0) ? descriptionHtml(run.text("workflowDescription"), "desc") : "")
+				// a scenario of one has no unit heading, so its run shows the scenario's description
+				.append((leg == 0) ? descriptionHtml(run.text("scenarioDescription"), "desc") : "")
 				.append(descriptionHtml(run.text("description"), "desc"))
 				.append("</td><td>")
 				.append(failed ? "<span class=\"badge fail\">" + failedBadge + "</span>"

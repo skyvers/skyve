@@ -5,7 +5,7 @@
 	type; run Test Query (and have a class dataset that is not there refused), Test Report, Download Template and Export Report
 	Specification; a name already in use is refused; the Report Schedules list shows only enabled reports; Report Manager exports,
 	and validates, refuses and imports report specifications (sail/files/sail-report-spec.json); then the report is deleted.
-	Scheduling, the Reports list and running a report are PrimeFaces-only views: see pf/07-reports.xml, a workflow that
+	Scheduling, the Reports list and running a report are PrimeFaces-only views: see pf/07-reports.xml, a scenario that
 	designs here, runs and schedules there, and checks Report Schedules here. The Jasper report type (Test Jasper Report, Download
 	Jasper Report) needs a .jrxml made in the Jasper desktop tooling and is not driven (see findings).
 -->

@@ -34,7 +34,7 @@ import org.skyve.sail.SailSettings.KeepProfiles;
  * 		{@value SailSettings#PROFILES} ({@link SailSettings#DEFAULT_PROFILES_DIR} under the working directory by
  * 		default), and the pid this JVM's, as two JVMs can start a run in the same millisecond. The run folder is made
  * 		with a marker file in it, {@value #MARKER}, so the sweep knows it is a run folder.</li>
- * <li><b>When a run ends</b>, after its browsers have quit ({@link SailWorkflow} ends its runs): a run that passed
+ * <li><b>When a run ends</b>, after its browsers have quit ({@link SailScenario} ends its runs): a run that passed
  * 		deletes its run folder, and a run that failed keeps it and prints where it is. With
  * 		{@value SailSettings#PROFILES_KEEP} ({@link KeepProfiles}), every run keeps it, or none does. A run folder that
  * 		holds only its marker (no browser started on a profile in it) is deleted either way.</li>

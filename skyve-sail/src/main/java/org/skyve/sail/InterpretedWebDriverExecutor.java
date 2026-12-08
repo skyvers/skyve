@@ -571,7 +571,7 @@ public abstract class InterpretedWebDriverExecutor<
 
 	/**
 	 * Runs the automations with these settings, instead of those the browser was started with. The test bases and
-	 * {@link SailWorkflow} give the settings of the test's code; the automation's own test strategy is added when it
+	 * {@link SailScenario} give the settings of the test's code; the automation's own test strategy is added when it
 	 * starts.
 	 *
 	 * <p>Side effects: replaces the settings given before.
@@ -1721,7 +1721,7 @@ public abstract class InterpretedWebDriverExecutor<
 	 * Returns the Selenide that drives this leg's browser, for a {@link SailCall}. Restarting the browser through it,
 	 * with {@code stopBrowser(); startBrowser(configuration)} at the start of a leg, is the supported way to change
 	 * devices from a step: the Selenide remembers what it started with, so the next leg compares against, reuses or
-	 * stops the restarted browser (see {@link SailWorkflow}). The executor's page contexts do not follow a restart, so
+	 * stops the restarted browser (see {@link SailScenario}). The executor's page contexts do not follow a restart, so
 	 * a navigation or sign-in step must come next. Stopping the browser without starting it again is not supported.
 	 *
 	 * @return the Selenide of the browser running the automation

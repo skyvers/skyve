@@ -55,14 +55,14 @@ import jakarta.annotation.Nullable;
  * <pre>
  * SailLoad.users(10).rampUp(Duration.ofSeconds(30)).forDuration(Duration.ofMinutes(5))
  * 		.settings(settings()) // the test's code-level settings, if it has them
- * 		.run("sail/kitchenSink/workflow/kitchensink-workflow.xml");
+ * 		.run("sail/kitchenSink/scenario/kitchensink-scenario.xml");
  * </pre>
  *
  * <ul>
- * <li><b>Virtual users.</b> Each is a thread of its own with its own browser (its own {@link SailWorkflow} engine, with the
+ * <li><b>Virtual users.</b> Each is a thread of its own with its own browser (its own {@link SailScenario} engine, with the
  * 		test's settings, the view roles given here and the browsers given here), and runs iterations one after another.
- * 		An iteration runs every entry of {@link #run(String...)} in order (a {@code <suite>}, a {@code <workflow>} or an
- * 		{@code <automation>}, as {@code SailRunIT} loads them), or a {@link VirtualUserTask} of custom Java. Each workflow
+ * 		An iteration runs every entry of {@link #run(String...)} in order (a {@code <suite>}, a {@code <scenario>} or an
+ * 		{@code <automation>}, as {@code SailRunIT} loads them), or a {@link VirtualUserTask} of custom Java. Each scenario
  * 		run, and so each iteration, has its own run token, so {@code {run}} data never collides between users or
  * 		iterations. A user's thread gets a persistence with the test thread's user, as the test bases set it up, so the
  * 		executors build views as they do on the test thread.</li>
@@ -84,7 +84,7 @@ import jakarta.annotation.Nullable;
  * 		does: this class's methods are the code level, so {@code -D} and the environment beat them.</li>
  * <li><b>Suites with a bracket</b> (set-ups or a restore, such as the admin suite's backup and restore) are refused, as
  * 		each virtual user would run the bracket at the same time as the others, unless {@link #allowSuiteBracket()} says
- * 		the bracket is safe to run concurrently. Load workflows and suites without a bracket.</li>
+ * 		the bracket is safe to run concurrently. Load scenarios and suites without a bracket.</li>
  * </ul>
  * The trace of each user's thread is prefixed with the user (e.g. {@code [user 03] }) while the run lasts. Evidence
  * (failure screenshots, media) names its files and folders for the user and iteration, as the users share the
@@ -107,7 +107,7 @@ public final class SailLoad {
 	private static final ThreadLocal<String> TRACE_USER = new ThreadLocal<>();
 
 	/**
-	 * Custom Java that a virtual user runs in each iteration, with its own browser through {@link VirtualUser#workflow()}.
+	 * Custom Java that a virtual user runs in each iteration, with its own browser through {@link VirtualUser#scenario()}.
 	 */
 	@FunctionalInterface
 	public interface VirtualUserTask {
@@ -141,7 +141,7 @@ public final class SailLoad {
 	public static final class VirtualUser {
 		/** The user's number, from 1. */
 		private final int number;
-		private final SailWorkflow workflow;
+		private final SailScenario scenario;
 		/** Reads the time in nanoseconds. */
 		private final LongSupplier clock;
 		/** Receives the samples of {@link #measure(String, Measured)}. */
@@ -155,18 +155,18 @@ public final class SailLoad {
 		 * Creates the user.
 		 *
 		 * @param number	from 1
-		 * @param workflow	the user's own engine
+		 * @param scenario	the user's own engine
 		 * @param clock	reads the time in nanoseconds
 		 * @param recorder	receives the user's samples
 		 * @param stopping	set once the run is stopping
 		 */
 		VirtualUser(int number,
-						@Nonnull SailWorkflow workflow,
+						@Nonnull SailScenario scenario,
 						@Nonnull LongSupplier clock,
 						@Nonnull Recorder recorder,
 						@Nonnull AtomicBoolean stopping) {
 			this.number = number;
-			this.workflow = workflow;
+			this.scenario = scenario;
 			this.clock = clock;
 			this.recorder = recorder;
 			this.stopping = stopping;
@@ -214,8 +214,8 @@ public final class SailLoad {
 		 *
 		 * @return the engine
 		 */
-		public @Nonnull SailWorkflow workflow() {
-			return workflow;
+		public @Nonnull SailScenario scenario() {
+			return scenario;
 		}
 
 		/**
@@ -453,7 +453,7 @@ public final class SailLoad {
 	/** Prepares each user's thread, or null for a persistence with the test thread's user, as the test bases set it up. */
 	private UserThread userThread;
 	/** Stops a user's browser at the end of each iteration. */
-	private Consumer<SailWorkflow> browserCloser = SailWorkflow::closeBrowser;
+	private Consumer<SailScenario> browserCloser = SailScenario::closeBrowser;
 
 	/** Creates a run; see the factories. */
 	private SailLoad() {
@@ -616,7 +616,7 @@ public final class SailLoad {
 
 	/**
 	 * Sets the browser for the automations of a user agent type, in every virtual user (see
-	 * {@link SailWorkflow#browser(UserAgentType, Supplier)}).
+	 * {@link SailScenario#browser(UserAgentType, Supplier)}).
 	 *
 	 * @param userAgentType	the automations' user agent type
 	 * @param configuration	makes the browser's configuration; called on the users' threads, so it must be thread-safe
@@ -688,7 +688,7 @@ public final class SailLoad {
 	 * @param closer	stops an engine's browser
 	 * @return this run
 	 */
-	@Nonnull SailLoad browserCloser(@Nonnull Consumer<SailWorkflow> closer) {
+	@Nonnull SailLoad browserCloser(@Nonnull Consumer<SailScenario> closer) {
 		browserCloser = closer;
 		return this;
 	}
@@ -705,7 +705,7 @@ public final class SailLoad {
 	}
 
 	/**
-	 * Runs SAIL files in each iteration of each virtual user, in order. Each is a {@code <suite>}, a {@code <workflow>} or
+	 * Runs SAIL files in each iteration of each virtual user, in order. Each is a {@code <suite>}, a {@code <scenario>} or
 	 * an {@code <automation>}; a file path that exists, else a classpath resource. The entries of an iteration are
 	 * independent: each runs, and the iteration fails if any failed.
 	 *
@@ -728,7 +728,7 @@ public final class SailLoad {
 	/**
 	 * Runs custom Java in each iteration of each virtual user.
 	 *
-	 * @param task	the iteration, e.g. {@code user -> user.workflow().runResources("sail/x.xml")}
+	 * @param task	the iteration, e.g. {@code user -> user.scenario().runResources("sail/x.xml")}
 	 * @throws IllegalArgumentException	before any user starts, if a setting is invalid
 	 * @throws AssertionError	after the summary, with each reason the run failed
 	 */
@@ -767,7 +767,7 @@ public final class SailLoad {
 			}
 		}
 		else {
-			String xml = SailWorkflow.resource(path);
+			String xml = SailScenario.resource(path);
 			if (XMLMetaData.sailRootOfString(xml) == SAILRoot.SUITE) {
 				suite = XMLMetaData.unmarshalSAILSuiteString(xml, path);
 			}
@@ -775,14 +775,14 @@ public final class SailLoad {
 		if ((suite != null) && (! allowBracket) && ((! suite.getSetUps().isEmpty()) || (suite.getRestore() != null))) {
 			throw new IllegalArgumentException("SAIL load: the suite " + path + " has a bracket (set-ups or a restore, such as a " +
 												"backup and restore), which every virtual user would run at the same time as " +
-												"the others. Load workflows or suites without a bracket, or call " +
+												"the others. Load scenarios or suites without a bracket, or call " +
 												"allowSuiteBracket() if its bracket is safe to run concurrently.");
 		}
 	}
 
 	/**
 	 * Runs an iteration's entries, each independent of the others, as {@code SailRunIT} does
-	 * ({@link SailSuite#runEntry(String, SailWorkflow)}). Once the run is stopping, no further entry starts.
+	 * ({@link SailSuite#runEntry(String, SailScenario)}). Once the run is stopping, no further entry starts.
 	 *
 	 * @param user	the virtual user running the iteration
 	 * @param entries	the SAIL files to run, in order
@@ -791,7 +791,7 @@ public final class SailLoad {
 	 */
 	static void runEntries(@Nonnull VirtualUser user, @Nonnull List<String> entries) {
 		List<Throwable> failures = new ArrayList<>();
-		SailWorkflow engine = user.workflow();
+		SailScenario engine = user.scenario();
 		for (String entry : entries) {
 			if (user.stopping()) {
 				failures.add(new IllegalStateException("SAIL load: " + entry + " did not start: the run is stopping"));
@@ -1038,7 +1038,7 @@ public final class SailLoad {
 		}
 		try {
 			// a suite can leave its last browser open for the engine's next run: every iteration ends with none open
-			browserCloser.accept(user.workflow());
+			browserCloser.accept(user.scenario());
 		}
 		catch (Throwable t) { // NOSONAR java:S1181 a browser that would not stop fails the iteration, whatever it threw
 			if (failure == null) {
@@ -1058,12 +1058,12 @@ public final class SailLoad {
 	 * @param stopping	set once the run is stopping
 	 * @return the engine
 	 */
-	@Nonnull SailWorkflow engine(@Nonnull AtomicBoolean stopping) {
+	@Nonnull SailScenario engine(@Nonnull AtomicBoolean stopping) {
 		SailViewRoles roles = new SailViewRoles();
 		for (String[] registration : viewRoles) {
 			roles.register(registration[0], Arrays.copyOfRange(registration, 1, registration.length));
 		}
-		SailWorkflow result = new SailWorkflow(roles).settings(settings);
+		SailScenario result = new SailScenario(roles).settings(settings);
 		// a stopping run starts no further leg or suite member, and so no new browser
 		result.stopWhen(() -> stopping.get() || Thread.currentThread().isInterrupted());
 		for (Map.Entry<UserAgentType, Supplier<BrowserConfiguration>> browser : browsers.entrySet()) {

@@ -56,12 +56,12 @@ class SuiteXmlTest {
 	private static final String TAIL = "</suite>";
 	private static final String XSI = "xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" ";
 
-	private static final String WORKFLOW = """
-			<workflow xmlns="http://www.skyve.org/xml/sail">
+	private static final String SCENARIO = """
+			<scenario xmlns="http://www.skyve.org/xml/sail">
 				<automation uxui="external" userAgentType="desktop">
 					<interaction name="a"><method><comment>a</comment></method></interaction>
 				</automation>
-			</workflow>
+			</scenario>
 			""";
 
 	private static final String AUTOMATION = """
@@ -141,10 +141,10 @@ class SuiteXmlTest {
 	}
 
 	@Test
-	void aSuiteIsNotAWorkflowOrAnAutomation() {
-		assertAll(() -> assertThrows(MetaDataException.class, () -> XMLMetaData.unmarshalSAILWorkflowString(SUITE)),
+	void aSuiteIsNotAScenarioOrAnAutomation() {
+		assertAll(() -> assertThrows(MetaDataException.class, () -> XMLMetaData.unmarshalSAILScenarioString(SUITE)),
 					() -> assertThrows(MetaDataException.class, () -> XMLMetaData.unmarshalSAILString(SUITE)),
-					() -> assertSchemaRejects(WORKFLOW));
+					() -> assertSchemaRejects(SCENARIO));
 	}
 
 	@Test
@@ -197,27 +197,27 @@ class SuiteXmlTest {
 	@Test
 	void tellsTheSailRootsApart() {
 		assertAll(() -> assertEquals(SAILRoot.SUITE, XMLMetaData.sailRootOfString(SUITE)),
-					() -> assertEquals(SAILRoot.WORKFLOW, XMLMetaData.sailRootOfString(WORKFLOW)),
+					() -> assertEquals(SAILRoot.SCENARIO, XMLMetaData.sailRootOfString(SCENARIO)),
 					() -> assertEquals(SAILRoot.AUTOMATION, XMLMetaData.sailRootOfString(AUTOMATION)),
 					() -> assertEquals(SAILRoot.SUITE, XMLMetaData.sailRootOfString("<s:suite xmlns:s=\"http://www.skyve.org/xml/sail\"/>")));
 	}
 
 	@Test
 	void tellsTheRootOfAFile(@TempDir Path dir) throws IOException {
-		Path path = dir.resolve("workflow.xml");
-		Files.writeString(path, WORKFLOW, StandardCharsets.UTF_8);
-		assertEquals(SAILRoot.WORKFLOW, XMLMetaData.sailRootOfFile(path.toString()));
+		Path path = dir.resolve("scenario.xml");
+		Files.writeString(path, SCENARIO, StandardCharsets.UTF_8);
+		assertEquals(SAILRoot.SCENARIO, XMLMetaData.sailRootOfFile(path.toString()));
 	}
 
 	@Test
-	void rejectsRootsThatAreNotSuitesWorkflowsOrAutomations() {
-		assertAll(() -> assertRootMessage("SAIL (string) has root {http://www.skyve.org/xml/sail}interaction, not a <suite>, <workflow> or " +
+	void rejectsRootsThatAreNotSuitesScenariosOrAutomations() {
+		assertAll(() -> assertRootMessage("SAIL (string) has root {http://www.skyve.org/xml/sail}interaction, not a <suite>, <scenario> or " +
 											"<automation> in http://www.skyve.org/xml/sail",
 											"<interaction xmlns=\"http://www.skyve.org/xml/sail\" name=\"i\"/>"),
-					() -> assertRootMessage("SAIL (string) has root {http://www.skyve.org/xml/view}suite, not a <suite>, <workflow> or " +
+					() -> assertRootMessage("SAIL (string) has root {http://www.skyve.org/xml/view}suite, not a <suite>, <scenario> or " +
 											"<automation> in http://www.skyve.org/xml/sail",
 											"<suite xmlns=\"http://www.skyve.org/xml/view\"/>"),
-					() -> assertRootMessage("SAIL (string) has root {}suite, not a <suite>, <workflow> or <automation> in " +
+					() -> assertRootMessage("SAIL (string) has root {}suite, not a <suite>, <scenario> or <automation> in " +
 											"http://www.skyve.org/xml/sail",
 											"<suite/>"),
 					() -> assertRootMessage("Could not read the root element of SAIL (string)", "not xml"),
