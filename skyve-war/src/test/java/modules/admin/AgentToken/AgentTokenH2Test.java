@@ -20,6 +20,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.skyve.CORE;
 import org.skyve.EXT;
+import org.skyve.agent.AgentPrincipal;
 import org.skyve.domain.Bean;
 import org.skyve.domain.PersistentBean;
 import org.skyve.domain.messages.SecurityException;
@@ -36,6 +37,7 @@ import org.skyve.impl.metadata.view.ViewGuard.Field;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.impl.web.AbstractWebContext;
+import org.skyve.impl.web.WebUtil;
 import org.skyve.metadata.controller.ImplicitActionName;
 import org.skyve.metadata.controller.ServerSideActionResult;
 import org.skyve.metadata.model.document.Document;
@@ -49,11 +51,13 @@ import org.skyve.util.test.SkyveFixture.FixtureType;
 
 import modules.admin.RDBMSAuditInterceptor;
 import modules.admin.AgentToken.actions.Issue;
+import modules.admin.ChangePassword.actions.MakePasswordChange;
 import modules.admin.Configuration.ConfigurationExtension;
 import modules.admin.Startup.StartupBizlet;
 import modules.admin.User.UserExtension;
 import modules.admin.domain.AdminDocument;
 import modules.admin.domain.AgentToken;
+import modules.admin.domain.ChangePassword;
 import modules.admin.domain.Audit.Operation;
 import modules.admin.domain.UserRole;
 import util.AbstractH2TestTruncate;
@@ -63,8 +67,9 @@ import util.AbstractH2TestTruncate;
  * users committed to H2 and resolved by the real repository, in a customer that lists {@code admin.AgentUser} in its
  * agent roles: the token is shown once and only its hash is stored (in the database and in the cached conversation);
  * a user without an agent role, and the public user, are refused; at most 10 live tokens; the lifetime and expiry; a
- * user sees and revokes only their own tokens, a security administrator any; finding and touching a token; and the
- * bizlet's rules.
+ * user sees and revokes only their own tokens, a security administrator any; finding and touching a token; a token
+ * refused once its user's name names another user; revocation when the user is deleted or their password is changed
+ * (by an administrator, by the user, or by a reset); and the bizlet's rules.
  */
 @SuppressWarnings({"java:S5960", "static-method"}) // assertions are test-only; tests are instance methods
 class AgentTokenH2Test extends AbstractH2TestTruncate {
@@ -74,6 +79,8 @@ class AgentTokenH2Test extends AbstractH2TestTruncate {
 	private static final long DAY_MILLIS = 24L * 60L * 60L * 1000L;
 	private static final String UXUI = "desktop";
 	private static final String ISSUE = "Issue";
+	private static final String OLD_PASSWORD = "Alice0Old0Password!";
+	private static final String NEW_PASSWORD = "Alice0New0Password!";
 
 	private Set<String> agentRoles;
 	private boolean addedAgentRole;
@@ -219,8 +226,8 @@ class AgentTokenH2Test extends AbstractH2TestTruncate {
 
 		ValidationException none = assertThrows(ValidationException.class, () -> AgentTokens.issue(alice, "None", 0));
 		ValidationException tooLong = assertThrows(ValidationException.class, () -> AgentTokens.issue(alice, "Long", 91));
-		String oneDay = AgentTokens.issue(alice, "One", 1);
-		String ninetyDays = AgentTokens.issue(alice, "Ninety", 90);
+		String oneDay = AgentTokens.issue(alice, "One", 1).token();
+		String ninetyDays = AgentTokens.issue(alice, "Ninety", 90).token();
 
 		TokenRow one = AgentTokens.find(oneDay);
 		TokenRow ninety = AgentTokens.find(ninetyDays);
@@ -237,9 +244,9 @@ class AgentTokenH2Test extends AbstractH2TestTruncate {
 	@Test
 	void aUserSeesAndRevokesOnlyTheirOwnTokensAndASecurityAdministratorAny() throws Exception {
 		User alice = signIn(commit(user("alice", AGENT_ROLE, BASIC_ROLE)));
-		String aliceToken = AgentTokens.issue(alice, "Alice's agent", 30);
+		String aliceToken = AgentTokens.issue(alice, "Alice's agent", 30).token();
 		User bob = signIn(commit(user("bobby", AGENT_ROLE, BASIC_ROLE)));
-		String bobToken = AgentTokens.issue(bob, "Bob's agent", 30);
+		String bobToken = AgentTokens.issue(bob, "Bob's agent", 30).token();
 		CORE.getPersistence().commit(false);
 		CORE.getPersistence().begin();
 		TokenRow aliceRow = AgentTokens.find(aliceToken);
@@ -303,9 +310,9 @@ class AgentTokenH2Test extends AbstractH2TestTruncate {
 	@Test
 	void findGivesTheStoredTokenAndTouchRecordsItsUseAtMostEveryFiveMinutes() {
 		User alice = signIn(commit(user("alice", AGENT_ROLE, BASIC_ROLE)));
-		String token = AgentTokens.issue(alice, "Claude", 30);
-		String recent = AgentTokens.issue(alice, "Recent", 30);
-		String stale = AgentTokens.issue(alice, "Stale", 30);
+		String token = AgentTokens.issue(alice, "Claude", 30).token();
+		String recent = AgentTokens.issue(alice, "Recent", 30).token();
+		String stale = AgentTokens.issue(alice, "Stale", 30).token();
 		Persistence p = CORE.getPersistence();
 		long now = System.currentTimeMillis();
 		setLastUsed(p, "Recent", new Timestamp(now - (60L * 1000L)));
@@ -352,7 +359,7 @@ class AgentTokenH2Test extends AbstractH2TestTruncate {
 	@Test
 	void touchWritesATokenOncePerIntervalInThisProcessWhateverTheRowSays() {
 		User alice = signIn(commit(user("alice", AGENT_ROLE, BASIC_ROLE)));
-		String token = AgentTokens.issue(alice, "Claude", 30);
+		String token = AgentTokens.issue(alice, "Claude", 30).token();
 		Persistence p = CORE.getPersistence();
 		p.commit(false);
 		p.begin();
@@ -373,7 +380,7 @@ class AgentTokenH2Test extends AbstractH2TestTruncate {
 	@Test
 	void touchLeavesTheCallersPersistenceAndItsWorkAlone() {
 		User alice = signIn(commit(user("alice", AGENT_ROLE, BASIC_ROLE)));
-		String token = AgentTokens.issue(alice, "Claude", 30);
+		String token = AgentTokens.issue(alice, "Claude", 30).token();
 		Persistence p = CORE.getPersistence();
 		p.commit(false);
 		p.begin();
@@ -399,14 +406,14 @@ class AgentTokenH2Test extends AbstractH2TestTruncate {
 	@Test
 	void aTouchThatFailsIsRethrownAndRecordsNothing() {
 		User alice = signIn(commit(user("alice", AGENT_ROLE, BASIC_ROLE)));
-		String token = AgentTokens.issue(alice, "Claude", 30);
+		String token = AgentTokens.issue(alice, "Claude", 30).token();
 		Persistence p = CORE.getPersistence();
 		p.commit(false);
 		p.begin();
 		TokenRow row = AgentTokens.find(token);
 		assertNotNull(row);
-		TokenRow ofNoCustomer = new TokenRow(row.bizId(), "nosuchcustomer", row.userName(), row.name(), row.scope(),
-												row.expires(), row.lastUsed());
+		TokenRow ofNoCustomer = new TokenRow(row.bizId(), "nosuchcustomer", row.userId(), row.userName(), row.name(),
+												row.scope(), row.expires(), row.lastUsed());
 
 		assertThrows(RuntimeException.class, () -> AgentTokens.touch(ofNoCustomer));
 
@@ -416,7 +423,7 @@ class AgentTokenH2Test extends AbstractH2TestTruncate {
 	@Test
 	void findGivesAnExpiredTokenForTheCallerToRefuse() {
 		User alice = signIn(commit(user("alice", AGENT_ROLE, BASIC_ROLE)));
-		String token = AgentTokens.issue(alice, "Claude", 30);
+		String token = AgentTokens.issue(alice, "Claude", 30).token();
 		Timestamp yesterday = new Timestamp(System.currentTimeMillis() - DAY_MILLIS);
 		CORE.getPersistence().newSQL("update ADM_AgentToken set expires = :expires").putParameter("expires", yesterday).execute();
 
@@ -429,7 +436,7 @@ class AgentTokenH2Test extends AbstractH2TestTruncate {
 	@Test
 	void aStoredTokenWithNoExpiryFailsLoudly() {
 		User alice = signIn(commit(user("alice", AGENT_ROLE, BASIC_ROLE)));
-		String token = AgentTokens.issue(alice, "Claude", 30);
+		String token = AgentTokens.issue(alice, "Claude", 30).token();
 		CORE.getPersistence().newSQL("update ADM_AgentToken set expires = null").execute();
 
 		IllegalStateException e = assertThrows(IllegalStateException.class, () -> AgentTokens.find(token));
@@ -439,7 +446,7 @@ class AgentTokenH2Test extends AbstractH2TestTruncate {
 	@Test
 	void twoStoredTokensWithTheSameHashFailLoudly() {
 		User alice = signIn(commit(user("alice", AGENT_ROLE, BASIC_ROLE)));
-		String token = AgentTokens.issue(alice, "Claude", 30);
+		String token = AgentTokens.issue(alice, "Claude", 30).token();
 		CORE.getPersistence().newSQL("insert into ADM_AgentToken (bizId, bizVersion, bizLock, bizKey, bizCustomer, bizUserId, user_id, " +
 										"name, tokenHash, scope, issued, expires) " +
 										"select 'duplicate', bizVersion, bizLock, bizKey, bizCustomer, bizUserId, user_id, " +
@@ -483,10 +490,10 @@ class AgentTokenH2Test extends AbstractH2TestTruncate {
 	@Test
 	void deletingAUserRevokesTheirTokens() {
 		User alice = signIn(commit(user("alice", AGENT_ROLE, BASIC_ROLE)));
-		String aliceToken = AgentTokens.issue(alice, "Alice's first", 30);
+		String aliceToken = AgentTokens.issue(alice, "Alice's first", 30).token();
 		AgentTokens.issue(alice, "Alice's second", 30);
 		User bob = signIn(commit(user("bobby", AGENT_ROLE, BASIC_ROLE)));
-		String bobToken = AgentTokens.issue(bob, "Bob's agent", 30);
+		String bobToken = AgentTokens.issue(bob, "Bob's agent", 30).token();
 		TokenRow aliceRow = AgentTokens.find(aliceToken);
 		assertNotNull(aliceRow);
 		actAs(superUser);
@@ -592,12 +599,201 @@ class AgentTokenH2Test extends AbstractH2TestTruncate {
 	/**
 	 * Issues a token for a user and returns its saved bean.
 	 */
-	private static AgentToken issued(User user, String name) {
-		TokenRow row = AgentTokens.find(AgentTokens.issue(user, name, 30));
+	@Test
+	void anAdministratorChangingAUsersPasswordRevokesTheirTokens() {
+		Tokens tokens = aliceAndBobWithTokens();
+		Persistence p = CORE.getPersistence();
+		UserExtension alice = p.retrieve(AdminDocument.USER, tokens.alice().userId());
+		assertNotNull(alice);
+		alice.setNewPassword(NEW_PASSWORD);
+		alice.setConfirmPassword(NEW_PASSWORD);
+
+		p.save(alice);
+		p.commit(false);
+		p.begin();
+
+		assertOnlyAlicesTokensRevoked(tokens);
+	}
+
+	@Test
+	void aUserChangingTheirOwnPasswordRevokesTheirTokens() throws Exception {
+		Tokens tokens = aliceAndBobWithTokens();
+		signIn(tokens.aliceUser());
+		ChangePassword change = ChangePassword.newInstance();
+		change.setOldPassword(OLD_PASSWORD);
+		change.setNewPassword(NEW_PASSWORD);
+		change.setConfirmPassword(NEW_PASSWORD);
+
+		new MakePasswordChange().execute(change, null);
+		Persistence p = CORE.getPersistence();
+		p.commit(false);
+		p.begin();
+		actAs(superUser);
+
+		assertOnlyAlicesTokensRevoked(tokens);
+	}
+
+	@Test
+	void aPasswordResetByTokenRevokesTheUsersTokens() throws Exception {
+		Tokens tokens = aliceAndBobWithTokens();
+		Persistence p = CORE.getPersistence();
+		p.newSQL("update ADM_SecurityUser set passwordResetToken = 'reset-alice', passwordResetTokenCreationTimestamp = :now " +
+					"where bizId = :bizId")
+			.putParameter("now", new Timestamp())
+			.putParameter("bizId", tokens.alice().userId(), false)
+			.execute();
+		p.commit(false);
+
+		assertNull(WebUtil.resetPassword("reset-alice", NEW_PASSWORD, NEW_PASSWORD));
+		// the reset commits and closes the thread's persistence
+		actAs(superUser);
+		AbstractPersistence.get().begin();
+
+		assertOnlyAlicesTokensRevoked(tokens);
+	}
+
+	/**
+	 * A token's user is looked up by name after the token is found, so a user renamed in between, whose name another
+	 * user then takes, must not hand the token to that other user.
+	 */
+	@Test
+	void aTokenIsRefusedWhenItsUsersNameNowNamesAnotherUser() {
+		User alice = signIn(commit(user("alice", AGENT_ROLE, BASIC_ROLE)));
+		commit(user("bobby", AGENT_ROLE, BASIC_ROLE));
+		String token = AgentTokens.issue(alice, "Claude", 30).token();
+		Persistence p = CORE.getPersistence();
+		p.commit(false);
+		p.begin();
+		// authenticate commits once it has found the token, and before it looks up the user
+		p.addAfterCommit(() -> {
+			Persistence renamer = CORE.getPersistence();
+			renamer.newSQL("update ADM_SecurityUser set userName = 'carol' where userName = 'alice'").execute();
+			renamer.newSQL("update ADM_SecurityUser set userName = 'alice' where userName = 'bobby'").execute();
+		});
+
+		AgentPrincipal principal;
+		try {
+			principal = EXT.getAgentService().authenticate(token);
+		}
+		finally {
+			AbstractPersistence.get().begin();
+		}
+
+		AgentPrincipal refused = principal;
+		assertAll(() -> assertNull(refused, () -> String.valueOf(refused)),
+					() -> assertEquals(1, count("select count(*) from ADM_SecurityUser where userName = 'carol'")));
+	}
+
+	/**
+	 * A last use that the database refuses to write (here a trigger refuses the update, as a lock timeout would) is
+	 * rethrown, and the write's own transaction ends without touching the caller's.
+	 */
+	@Test
+	void aWriteTheDatabaseRefusesIsRethrownAndLeavesTheCallersTransactionAlone() {
+		User alice = signIn(commit(user("alice", AGENT_ROLE, BASIC_ROLE)));
+		String token = AgentTokens.issue(alice, "Claude", 30).token();
+		Persistence p = CORE.getPersistence();
+		p.newSQL("create trigger agent_tokens_test_write_fails before update on ADM_AgentToken for each row call \"" +
+					WriteFails.class.getName() + "\"").execute();
+		p.commit(false);
+		p.begin();
+		TokenRow row = AgentTokens.find(token);
 		assertNotNull(row);
-		AgentToken result = CORE.getPersistence().retrieve(AdminDocument.AGENT_TOKEN, row.bizId());
-		assertNotNull(result);
+		// uncommitted work of the caller, on another table
+		p.newSQL("update ADM_SecurityUser set userName = 'uncommitted' where bizId = :bizId")
+			.putParameter("bizId", alice.getId(), false)
+			.execute();
+
+		RuntimeException e;
+		try {
+			e = assertThrows(RuntimeException.class, () -> AgentTokens.touch(row));
+		}
+		finally {
+			p.rollback();
+			p.begin();
+			p.newSQL("drop trigger agent_tokens_test_write_fails").execute();
+			p.commit(false);
+			p.begin();
+		}
+		// the token's row is not held by the failed write: the caller can write it
+		setLastUsed(p, "Claude", new Timestamp(System.currentTimeMillis() - DAY_MILLIS));
+		p.commit(false);
+		p.begin();
+
+		Throwable thrown = e;
+		assertAll(() -> assertSame(p, CORE.getPersistence()),
+					() -> assertTrue(String.valueOf(rootCause(thrown).getMessage()).contains("test: the write fails"), thrown::toString),
+					() -> assertEquals(1, count("select count(*) from ADM_SecurityUser where userName = 'alice'")),
+					() -> assertNotNull(lastUsed(token)));
+	}
+
+	/**
+	 * An H2 trigger that refuses every update of the table it is on, as a lock timeout would.
+	 */
+	public static final class WriteFails implements org.h2.api.Trigger {
+		@Override
+		public void fire(java.sql.Connection connection, Object[] oldRow, Object[] newRow) throws java.sql.SQLException {
+			throw new java.sql.SQLException("test: the write fails");
+		}
+	}
+
+	/**
+	 * Alice and Bob, committed with the agent role, each holding a committed token; Alice's password is
+	 * {@link #OLD_PASSWORD}. The thread's persistence user is the super user again.
+	 */
+	private Tokens aliceAndBobWithTokens() {
+		UserExtension aliceUser = user("alice", AGENT_ROLE, BASIC_ROLE);
+		aliceUser.setPassword(EXT.hashPassword(OLD_PASSWORD));
+		aliceUser.setPasswordHistory(null);
+		aliceUser = commit(aliceUser);
+		String aliceToken = AgentTokens.issue(signIn(aliceUser), "Alice's agent", 30).token();
+		String bobToken = AgentTokens.issue(signIn(commit(user("bobby", AGENT_ROLE, BASIC_ROLE))), "Bob's agent", 30).token();
+		actAs(superUser);
+		Persistence p = CORE.getPersistence();
+		p.commit(false);
+		p.begin();
+		TokenRow alice = AgentTokens.find(aliceToken);
+		assertNotNull(alice);
+		return new Tokens(aliceUser, aliceToken, alice, bobToken);
+	}
+
+	/**
+	 * Alice's committed user, her token and its row, and Bob's token.
+	 */
+	private record Tokens(UserExtension aliceUser, String aliceToken, TokenRow alice, String bobToken) {
+		// the fixture of the password tests
+	}
+
+	/**
+	 * Asserts that Alice's token is gone, with an "Agent Token Revoked" security log entry that names it and the
+	 * password change, and that Bob's token stays.
+	 */
+	private static void assertOnlyAlicesTokensRevoked(Tokens tokens) {
+		List<String> revoked = CORE.getPersistence()
+									.newSQL("select eventMessage from ADM_SecurityLog where eventType = 'Agent Token Revoked'")
+									.scalarResults(String.class);
+		String aliceBizId = tokens.alice().bizId();
+		assertAll(() -> assertNull(AgentTokens.find(tokens.aliceToken())),
+					() -> assertNotNull(AgentTokens.find(tokens.bobToken())),
+					() -> assertEquals(List.of("Agent token Alice's agent (" + aliceBizId + ") revoked: its user's password was changed"),
+										revoked));
+	}
+
+	/**
+	 * The innermost cause of a throwable.
+	 */
+	private static Throwable rootCause(Throwable thrown) {
+		Throwable result = thrown;
+		Throwable cause = result.getCause();
+		while (cause != null) {
+			result = cause;
+			cause = result.getCause();
+		}
 		return result;
+	}
+
+	private static AgentToken issued(User user, String name) {
+		return (AgentToken) AgentTokens.issue(user, name, 30).bean();
 	}
 
 	/**

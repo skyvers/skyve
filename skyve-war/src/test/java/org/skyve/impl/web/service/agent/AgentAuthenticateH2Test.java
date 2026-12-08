@@ -278,7 +278,7 @@ class AgentAuthenticateH2Test extends AbstractH2TestTruncate {
 	private static String issue(UserExtension user) {
 		User resolved = ProvidedRepositoryFactory.getNullSafe().retrieveUser(CUSTOMER + '/' + user.getUserName());
 		assertNotNull(resolved);
-		String result = AgentTokens.issue(resolved, TOKEN_NAME, 30);
+		String result = AgentTokens.issue(resolved, TOKEN_NAME, 30).token();
 		AgentFixtures.commit();
 		return result;
 	}

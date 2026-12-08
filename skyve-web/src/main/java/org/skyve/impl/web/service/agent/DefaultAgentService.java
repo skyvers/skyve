@@ -116,8 +116,8 @@ public class DefaultAgentService implements AgentService {
 			// an inactive user, or one with no roles, is refused as one that does not exist
 			LOGGER.debug("Agent token {}: {}", bizId, OWASP.sanitiseLog(e.getMessage()));
 		}
-		if (user == null) {
-			LOGGER.warn("Agent token {} refused: its user does not exist, is inactive or has no roles", bizId);
+		if ((user == null) || (! user.getId().equals(row.userId()))) {
+			LOGGER.warn("Agent token {} refused: its user does not exist, is inactive, has no roles or was renamed", bizId);
 			return null;
 		}
 		// the public user, or a user with no agent role (agents off for the customer, or not for this user)

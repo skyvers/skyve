@@ -91,6 +91,7 @@ public class CustomerMetaData extends NamedMetaData implements ConvertibleMetaDa
 	private List<CustomerFeatureRoleMetaData> flagRoles = new ArrayList<>();
 	private List<CustomerFeatureRoleMetaData> switchModeRoles = new ArrayList<>();
 	private List<CustomerFeatureRoleMetaData> cockpitRoles = new ArrayList<>();
+	/** The roles of {@code <agentRoles>}: their users may be acted for by agents. */
 	private List<CustomerFeatureRoleMetaData> agentRoles = new ArrayList<>();
 	private List<InterceptorMetaDataImpl> interceptors = new ArrayList<>();
 	private List<ObserverMetaDataImpl> observers = new ArrayList<>();
@@ -337,8 +338,8 @@ public class CustomerMetaData extends NamedMetaData implements ConvertibleMetaDa
 	}
 
 	/**
-	 * Returns feature roles whose users agents may act for. Listing a role lets its users be acted for, but only a user
-	 * with the {@code admin.AgentUser} role can issue a token, so such users need that role as well.
+	 * Returns feature roles whose users agents may act for. To issue a token a user needs a listed role and also create
+	 * and {@code Issue} on {@code admin.AgentToken}; in Skyve's own metadata that is the {@code admin.AgentUser} role.
 	 *
 	 * @return mutable list of agent feature roles
 	 */

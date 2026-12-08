@@ -400,8 +400,8 @@ public interface User extends NamedMetaData {
 	/**
 	 * Returns {@code true} if agents may act for this user, through tokens the user issues.
 	 * Agents are off unless the user's customer lists one of the user's roles in its
-	 * {@code <agentRoles>}. Listing a role there lets its users be acted for, but only a user with the
-	 * {@code admin.AgentUser} role can issue a token, so such users need that role as well.
+	 * {@code <agentRoles>}. To issue a token a user needs a listed role and also create and {@code Issue} on
+	 * {@code admin.AgentToken}; in Skyve's own metadata that is the {@code admin.AgentUser} role.
 	 *
 	 * <p>The default is {@code false}, so that an implementation written before agents
 	 * keeps compiling and its users get no agents; Skyve's own users answer from their roles.

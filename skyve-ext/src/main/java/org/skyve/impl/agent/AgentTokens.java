@@ -24,6 +24,7 @@ import org.skyve.impl.metadata.user.SuperUser;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.persistence.hibernate.AbstractHibernatePersistence;
 import org.skyve.metadata.customer.Customer;
+import org.skyve.metadata.model.Persistent;
 import org.skyve.metadata.model.document.Document;
 import org.skyve.metadata.module.Module;
 import org.skyve.metadata.user.User;
@@ -36,8 +37,9 @@ import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
 
 /**
- * Issues, finds and touches the bearer tokens that users issue for agents ({@code admin.AgentToken}, table
- * {@code ADM_AgentToken}).
+ * Issues, finds, touches and revokes the bearer tokens that users issue for agents ({@code admin.AgentToken}; its SQL
+ * names the tables as the metadata does, and the columns by the attribute names, which {@code AgentTokensNamesTest}
+ * pins to the generated domain).
  *
  * <p>A token is {@code skyve_} followed by 43 base64url characters (32 bytes from {@link SecureRandom}), 49 characters
  * in all; the prefix lets secret scanners find a leaked one. Only its SHA-256 hash, in lower case hexadecimal, is
@@ -70,11 +72,18 @@ public final class AgentTokens {
 	/** The least time between two writes of a token's last use, in milliseconds (5 minutes). */
 	static final long TOUCH_INTERVAL_MILLIS = 5L * 60L * 1000L;
 
+	/** A day, in milliseconds. */
 	private static final long DAY_MILLIS = 24L * 60L * 60L * 1000L;
+	/** The randomness of a token, in bytes. */
 	private static final int TOKEN_BYTES = 32;
+	/** The source of every token's randomness. */
 	private static final SecureRandom RANDOM = new SecureRandom();
 
-	/** The token that {@link #issue(User, String, int)} is saving on this thread, if any. */
+	/**
+	 * The token that {@link #issue(User, String, int)} is saving on this thread, if any: set by {@code issue} just
+	 * before its save and removed in a {@code finally} just after, so it is set only while the token's bizlet runs for
+	 * that save.
+	 */
 	private static final ThreadLocal<Bean> ISSUING = new ThreadLocal<>();
 
 	/**
@@ -84,34 +93,40 @@ public final class AgentTokens {
 	 */
 	private static final ConcurrentHashMap<String, Long> LAST_WRITES = new ConcurrentHashMap<>();
 
-	private static final String USER_ATTRIBUTE_NAME = "user";
-	private static final String NAME_ATTRIBUTE_NAME = "name";
-	private static final String DAYS_ATTRIBUTE_NAME = "days";
-	private static final String TOKEN_HASH_ATTRIBUTE_NAME = "tokenHash";
-	private static final String ISSUED_ATTRIBUTE_NAME = "issued";
-	private static final String EXPIRES_ATTRIBUTE_NAME = "expires";
+	/** The token's user: {@code AgentToken.userPropertyName} (its column is this and {@code _id}). */
+	static final String USER_ATTRIBUTE_NAME = "user";
+	/** What the user calls the agent: {@code AgentToken.namePropertyName}. */
+	static final String NAME_ATTRIBUTE_NAME = "name";
+	/** The lifetime chosen, in days (not stored): {@code AgentToken.daysPropertyName}. */
+	static final String DAYS_ATTRIBUTE_NAME = "days";
+	/** The token's SHA-256 hash, also the parameter that carries it: {@code AgentToken.tokenHashPropertyName}. */
+	static final String TOKEN_HASH_ATTRIBUTE_NAME = "tokenHash";
+	/** The token's scope code: {@code AgentToken.scopePropertyName}. */
+	static final String SCOPE_ATTRIBUTE_NAME = "scope";
+	/** When the token was issued: {@code AgentToken.issuedPropertyName}. */
+	static final String ISSUED_ATTRIBUTE_NAME = "issued";
+	/** When the token stops working: {@code AgentToken.expiresPropertyName}. */
+	static final String EXPIRES_ATTRIBUTE_NAME = "expires";
+	/** When the token was last used: {@code AgentToken.lastUsedPropertyName}. */
+	static final String LAST_USED_ATTRIBUTE_NAME = "lastUsed";
 
-	private static final String TOKEN_HASH = "tokenHash";
+	/** The column of the token's user (an association's column is its name and {@code _id}). */
+	private static final String USER_COLUMN = USER_ATTRIBUTE_NAME + "_id";
+	/** The SQL parameter of a user's bizId. */
 	private static final String USER_ID = "userId";
+	/** The SQL parameter of the time now. */
 	private static final String NOW = "now";
-	private static final String BIZ_ID = "bizId";
+	/** The start of every query's condition. */
+	private static final String WHERE = " where ";
 	/** The name and id of the super user that records a token's last use. */
 	private static final String TOUCH_USER_NAME = "agentTokens";
-
-	private static final String COUNT_LIVE_SQL = "select count(*) from ADM_AgentToken where user_id = :" + USER_ID +
-													" and expires > :" + NOW;
-	private static final String FIND_SQL = "select t.bizId, t.bizCustomer, u.userName, t.name, t.scope, t.expires, t.lastUsed " +
-											"from ADM_AgentToken t inner join ADM_SecurityUser u on u.bizId = t.user_id " +
-											"where t.tokenHash = :" + TOKEN_HASH;
-	private static final String USER_TOKENS_SQL = "select bizId, name from ADM_AgentToken where user_id = :" + USER_ID;
-	private static final String REVOKE_USER_TOKENS_SQL = "delete from ADM_AgentToken where user_id = :" + USER_ID;
-	private static final String TOUCH_SQL = "update ADM_AgentToken set lastUsed = :" + NOW + " where bizId = :" + BIZ_ID;
 
 	/**
 	 * A stored token, as {@link #find(String)} reads it, for the code that authenticates a request.
 	 *
 	 * @param bizId	The token's id: an agent's stable key, and (its first 8 characters) how the audit names the token.
 	 * @param customerName	The customer of the token's user.
+	 * @param userId	The bizId of the token's user: the caller checks that the user it resolves by name is this one.
 	 * @param userName	The user name of the token's user (not prefixed by the customer).
 	 * @param name	What the user called the agent.
 	 * @param scope	The code of the token's scope ({@code read} in phase 1a).
@@ -120,23 +135,32 @@ public final class AgentTokens {
 	 */
 	public record TokenRow(@Nonnull String bizId,
 							@Nonnull String customerName,
+							@Nonnull String userId,
 							@Nonnull String userName,
 							@Nonnull String name,
 							@Nonnull String scope,
 							@Nonnull Timestamp expires,
 							@Nullable Timestamp lastUsed) {
-		// nothing more
+	}
+
+	/**
+	 * A token just issued: the token itself, to show once, and its saved row.
+	 *
+	 * @param token	The token: {@code skyve_} and 43 base64url characters. It cannot be had again.
+	 * @param bean	The saved {@code admin.AgentToken}.
+	 */
+	public record Issued(@Nonnull String token, @Nonnull PersistentBean bean) {
 	}
 
 	/**
 	 * Prevents instantiation.
 	 */
 	private AgentTokens() {
-		// static only
 	}
 
 	/**
-	 * Issues a token for an agent to act for a user, saves its row, and returns the token, which is not kept anywhere.
+	 * Issues a token for an agent to act for a user, saves its row, and returns the token, which is not kept anywhere,
+	 * with the row.
 	 *
 	 * <p>Refused, with nothing saved, unless the user may use agents ({@link User#canUseAgents()}), is not the
 	 * customer's public user, and holds fewer than {@value #MAX_LIVE_TOKENS} tokens that have not expired, and
@@ -149,12 +173,12 @@ public final class AgentTokens {
 	 * @param user	The user the agent will act for, who is issuing the token; normally the thread's persistence user.
 	 * @param name	What the user calls the agent.
 	 * @param days	The token's lifetime in days, from 1 to {@value #MAX_DAYS}.
-	 * @return	The token: {@code skyve_} and 43 base64url characters. Show it once; it cannot be had again.
+	 * @return	The token, to show once, and its saved row.
 	 * @throws ValidationException	When the user may not use agents or is the customer's public user, {@code days} is out
 	 * 								of range, the user already holds {@value #MAX_LIVE_TOKENS} live tokens, or the row does
 	 * 								not validate (no name, say).
 	 */
-	public static @Nonnull String issue(@Nonnull User user, @Nonnull String name, int days) {
+	public static @Nonnull Issued issue(@Nonnull User user, @Nonnull String name, int days) {
 		if (! user.canUseAgents()) {
 			throw new ValidationException(new Message("admin.agentToken.actions.issue.notAllowed"));
 		}
@@ -168,11 +192,15 @@ public final class AgentTokens {
 		Persistence persistence = CORE.getPersistence();
 		String userId = user.getId();
 		Timestamp now = new Timestamp();
-		Number live = persistence.newSQL(COUNT_LIVE_SQL)
-									.putParameter(USER_ID, userId, false)
-									.putParameter(NOW, now)
-									.scalarResult(Number.class);
-		if ((live != null) && (live.intValue() >= MAX_LIVE_TOKENS)) {
+		String countLive = "select count(*) from " + tokenTable() +
+							WHERE + USER_COLUMN + " = :" + USER_ID + " and " + EXPIRES_ATTRIBUTE_NAME + " > :" + NOW;
+		int live = persistence.newSQL(countLive)
+								.putParameter(USER_ID, userId, false)
+								.putParameter(NOW, now)
+								.scalarResults(Number.class)
+								.get(0)
+								.intValue();
+		if (live >= MAX_LIVE_TOKENS) {
 			throw new ValidationException(new Message(Util.nullSafeI18n("admin.agentToken.actions.issue.tooMany",
 																			String.valueOf(MAX_LIVE_TOKENS))));
 		}
@@ -210,30 +238,37 @@ public final class AgentTokens {
 							"Agent token " + name + " (" + token.getBizId() + ") issued for " + days + " days",
 							user,
 							false);
-		return result;
+		return new Issued(result, token);
 	}
 
 	/**
-	 * Revokes every token of a user, so that the user can be deleted (a token's user is a foreign key).
+	 * Revokes every token of a user: when the user is deleted (a token's user is a foreign key), and when the user's
+	 * password is changed or reset (a token issued with a stolen password or session must not outlive it).
 	 *
-	 * <p>Side effects: deletes the user's {@code ADM_AgentToken} rows by SQL on the calling thread's persistence, in the
-	 * caller's transaction (so neither the token's bizlet nor the audit sees them), and once that transaction has
-	 * committed writes an "Agent Token Revoked" security log entry for each, with its name and id. A rollback revokes
-	 * nothing and logs nothing.
+	 * <p>Side effects: deletes the user's {@code admin.AgentToken} rows by SQL on the calling thread's persistence, in
+	 * the caller's transaction (so neither the token's bizlet nor the audit sees them), and once that transaction has
+	 * committed writes an "Agent Token Revoked" security log entry for each, with its name, id and the reason. A rollback
+	 * revokes nothing and logs nothing.
 	 *
 	 * @param userId	The bizId of the user (an {@code admin.User}).
+	 * @param reason	Why, for the security log: "its user was deleted", say.
 	 * @return	The number of tokens revoked.
 	 */
-	public static int revokeAll(@Nonnull String userId) {
+	public static int revokeAll(@Nonnull String userId, @Nonnull String reason) {
 		Persistence persistence = CORE.getPersistence();
-		List<Object[]> tokens = persistence.newSQL(USER_TOKENS_SQL).putParameter(USER_ID, userId, false).tupleResults();
+		String table = tokenTable();
+		String userTokens = "select " + Bean.DOCUMENT_ID + ", " + NAME_ATTRIBUTE_NAME + " from " + table +
+								WHERE + USER_COLUMN + " = :" + USER_ID;
+		List<Object[]> tokens = persistence.newSQL(userTokens).putParameter(USER_ID, userId, false).tupleResults();
 		if (tokens.isEmpty()) {
 			return 0;
 		}
-		persistence.newSQL(REVOKE_USER_TOKENS_SQL).putParameter(USER_ID, userId, false).execute();
+		persistence.newSQL("delete from " + table + WHERE + USER_COLUMN + " = :" + USER_ID)
+						.putParameter(USER_ID, userId, false)
+						.execute();
 		List<String> revoked = new ArrayList<>(tokens.size());
 		for (Object[] token : tokens) {
-			revoked.add("Agent token " + token[1] + " (" + token[0] + ") revoked with its user");
+			revoked.add("Agent token " + token[1] + " (" + token[0] + ") revoked: " + reason);
 		}
 		persistence.addAfterCommit(() -> {
 			for (String message : revoked) {
@@ -268,8 +303,14 @@ public final class AgentTokens {
 		if ((token.length() != TOKEN_LENGTH) || (! token.startsWith(TOKEN_PREFIX))) {
 			return null;
 		}
-		List<Object[]> rows = CORE.getPersistence().newSQL(FIND_SQL)
-													.putParameter(TOKEN_HASH, hash(token), false)
+		String sql = "select t." + Bean.DOCUMENT_ID + ", t." + Bean.CUSTOMER_NAME + ", t." + USER_COLUMN +
+						", u." + AppConstants.USER_NAME_ATTRIBUTE_NAME + ", t." + NAME_ATTRIBUTE_NAME + ", t." + SCOPE_ATTRIBUTE_NAME +
+						", t." + EXPIRES_ATTRIBUTE_NAME + ", t." + LAST_USED_ATTRIBUTE_NAME +
+						" from " + tokenTable() + " t inner join " + table(AppConstants.USER_DOCUMENT_NAME) +
+						" u on u." + Bean.DOCUMENT_ID + " = t." + USER_COLUMN +
+						" where t." + TOKEN_HASH_ATTRIBUTE_NAME + " = :" + TOKEN_HASH_ATTRIBUTE_NAME;
+		List<Object[]> rows = CORE.getPersistence().newSQL(sql)
+													.putParameter(TOKEN_HASH_ATTRIBUTE_NAME, hash(token), false)
 													.tupleResults();
 		if (rows.isEmpty()) {
 			return null;
@@ -278,7 +319,7 @@ public final class AgentTokens {
 			throw new IllegalStateException(rows.size() + " agent tokens have the same hash");
 		}
 		Object[] row = rows.get(0);
-		Timestamp expires = timestamp(row[5]);
+		Timestamp expires = timestamp(row[6]);
 		if (expires == null) {
 			throw new IllegalStateException("Agent token " + row[0] + " has no expiry");
 		}
@@ -287,8 +328,9 @@ public final class AgentTokens {
 								(String) row[2],
 								(String) row[3],
 								(String) row[4],
+								(String) row[5],
 								expires,
-								timestamp(row[6]));
+								timestamp(row[7]));
 	}
 
 	/**
@@ -316,8 +358,7 @@ public final class AgentTokens {
 			return;
 		}
 		if (claimWrite(row.bizId(), now)) {
-			AbstractHibernatePersistence p = (AbstractHibernatePersistence) AbstractPersistence.newInstance();
-			write(row, now, p, p::close);
+			write(row, now, (AbstractHibernatePersistence) AbstractPersistence.newInstance());
 		}
 	}
 
@@ -350,9 +391,8 @@ public final class AgentTokens {
 	 * @param row	The token.
 	 * @param now	The time of the use, in millis.
 	 * @param p	A new persistence, not the thread's.
-	 * @param close	Closes {@code p} (a Hibernate persistence's {@code close}; a parameter so that a test can watch it).
 	 */
-	static void write(@Nonnull TokenRow row, long now, @Nonnull AbstractPersistence p, @Nonnull Runnable close) {
+	private static void write(@Nonnull TokenRow row, long now, @Nonnull AbstractHibernatePersistence p) {
 		SuperUser toucher = new SuperUser();
 		toucher.setCustomerName(row.customerName());
 		toucher.setName(TOUCH_USER_NAME);
@@ -360,20 +400,54 @@ public final class AgentTokens {
 		try {
 			p.setUser(toucher);
 			p.begin();
-			p.newSQL(TOUCH_SQL).putParameter(NOW, new Timestamp(now)).putParameter(BIZ_ID, row.bizId(), false).execute();
+			p.newSQL("update " + tokenTable() + " set " + LAST_USED_ATTRIBUTE_NAME + " = :" + NOW +
+						WHERE + Bean.DOCUMENT_ID + " = :" + Bean.DOCUMENT_ID)
+				.putParameter(NOW, new Timestamp(now))
+				.putParameter(Bean.DOCUMENT_ID, row.bizId(), false)
+				.execute();
 		}
 		finally {
 			try {
 				p.commit(false);
 			}
 			finally {
-				close.run();
+				p.close();
 			}
 		}
 	}
 
 	/**
-	 * Returns the SHA-256 hash of a token, as stored in {@code ADM_AgentToken.tokenHash}.
+	 * Returns the table of agent tokens.
+	 *
+	 * @return	The table, as {@link #table(String)} gives it.
+	 */
+	private static @Nonnull String tokenTable() {
+		return table(AGENT_TOKEN_DOCUMENT_NAME);
+	}
+
+	/**
+	 * Returns the table of an admin document as its metadata names it (with its schema or catalog, if any). The vanilla
+	 * document's, as one table holds every customer's rows and a token is found whatever its customer.
+	 *
+	 * @param documentName	The admin document.
+	 * @return	The table.
+	 * @throws IllegalStateException	When the document is not persistent.
+	 */
+	private static @Nonnull String table(@Nonnull String documentName) {
+		Module admin = ProvidedRepositoryFactory.getNullSafe().getModule(null, AppConstants.ADMIN_MODULE_NAME);
+		if (admin == null) {
+			throw new IllegalStateException("There is no admin module");
+		}
+		Persistent persistent = admin.getDocument(null, documentName).getPersistent();
+		String result = (persistent == null) ? null : persistent.getPersistentIdentifier();
+		if (result == null) {
+			throw new IllegalStateException("admin." + documentName + " is not persistent");
+		}
+		return result;
+	}
+
+	/**
+	 * Returns the SHA-256 hash of a token, as stored in the token's {@code tokenHash}.
 	 *
 	 * @param token	The token.
 	 * @return	64 lower case hexadecimal characters.

@@ -116,7 +116,6 @@ public class RDBMSAuditInterceptor extends Interceptor {
 			a.setMillis(Long.valueOf(millis));
 			a.setTimestamp(new Timestamp(millis));
 			a.setUserName(u.getName());
-			// who acted for the user, such as an agent's token; null when the user acted
 			a.setActedBy(u.getActedBy());
 			a.setOperation(operation);
 

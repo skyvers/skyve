@@ -92,7 +92,6 @@ public class AuditDocumentConverter implements DocumentConverter {
         doc.add(new TextField(Audit.auditBizIdPropertyName, audit.getAuditBizId(), Store.YES));
         doc.add(sortField(Audit.auditBizIdPropertyName, audit.getAuditBizId()));
 
-        // who acted for the user, the action and the conversation, each only when the audit has it
         addWhenSet(doc, Audit.actedByPropertyName, audit.getActedBy());
         addWhenSet(doc, Audit.actionNamePropertyName, audit.getActionName());
         addWhenSet(doc, Audit.conversationIdPropertyName, audit.getConversationId());

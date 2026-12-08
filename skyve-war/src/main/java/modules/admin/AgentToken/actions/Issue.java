@@ -6,16 +6,14 @@ import org.skyve.CORE;
 import org.skyve.domain.messages.MessageSeverity;
 import org.skyve.domain.messages.ValidationException;
 import org.skyve.impl.agent.AgentTokens;
-import org.skyve.impl.agent.AgentTokens.TokenRow;
+import org.skyve.impl.agent.AgentTokens.Issued;
 import org.skyve.metadata.controller.ServerSideAction;
 import org.skyve.metadata.controller.ServerSideActionResult;
-import org.skyve.persistence.Persistence;
 import org.skyve.util.BeanValidator;
 import org.skyve.util.OWASP;
 import org.skyve.util.Util;
 import org.skyve.web.WebContext;
 
-import modules.admin.domain.AdminDocument;
 import modules.admin.domain.AgentToken;
 
 /**
@@ -52,14 +50,10 @@ public class Issue implements ServerSideAction<AgentToken> {
 			throw e;
 		}
 
-		Persistence p = CORE.getPersistence();
-		String token = AgentTokens.issue(p.getUser(), name, days.intValue());
-		TokenRow row = Objects.requireNonNull(AgentTokens.find(token), "The agent token just issued cannot be found");
-		AgentToken result = Objects.requireNonNull(p.retrieve(AdminDocument.AGENT_TOKEN, row.bizId()),
-													"The agent token just issued cannot be retrieved");
+		Issued issued = AgentTokens.issue(CORE.getPersistence().getUser(), name, days.intValue());
 
 		context.message(MessageSeverity.info,
-							Util.nullSafeI18n("admin.agentToken.actions.issue.issued", OWASP.escapeHtml(name), token));
-		return new ServerSideActionResult<>(result);
+							Util.nullSafeI18n("admin.agentToken.actions.issue.issued", OWASP.escapeHtml(name), issued.token()));
+		return new ServerSideActionResult<>((AgentToken) issued.bean());
 	}
 }

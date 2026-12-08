@@ -142,6 +142,7 @@ public class CustomerImpl implements Customer {
 	private Set<String> flagRoles = new TreeSet<>();
 	private Set<String> switchModeRoles = new TreeSet<>();
 	private Set<String> cockpitRoles = new TreeSet<>();
+	/** The roles (module.role) whose users agents may act for; empty when agents are off. */
 	private Set<String> agentRoles = new TreeSet<>();
 	private boolean allowModuleRoles = true;
 	private Map<String, InterceptorMetaData> interceptors = new LinkedHashMap<>();
@@ -1633,8 +1634,9 @@ public class CustomerImpl implements Customer {
 
 	/**
 	 * Returns the roles whose users agents may act for, for this customer.
-	 * An empty set means agents are off for every user of this customer. Listing a role lets its users be acted for,
-	 * but only a user with the {@code admin.AgentUser} role can issue a token, so such users need that role as well.
+	 * An empty set means agents are off for every user of this customer. To issue a token a user needs a listed role and
+	 * also create and {@code Issue} on {@code admin.AgentToken}; in Skyve's own metadata that is the
+	 * {@code admin.AgentUser} role.
 	 *
 	 * @return the live role-name set.
 	 */

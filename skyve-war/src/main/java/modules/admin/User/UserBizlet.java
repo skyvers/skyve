@@ -206,7 +206,8 @@ public class UserBizlet extends Bizlet<UserExtension> {
 
 	/**
 	 * Applies persistence-side transformations before user save, and refuses to make the user inactive
-	 * while an enabled job schedule or a scheduled report runs as them.
+	 * while an enabled job schedule or a scheduled report runs as them. A change of a saved user's password (by the
+	 * user, an administrator or a reset) revokes the user's agent tokens in the same transaction.
 	 * Only saves of the User document are checked: a UserProxy save, an import or SQL can still make such a user
 	 * inactive, and the job scheduler then fails to start, naming the schedule.
 	 *
@@ -252,6 +253,8 @@ public class UserBizlet extends Bizlet<UserExtension> {
 			}
 			// Set switch in stash (see postSave)
 			CORE.getStash().put(PASSWORD_CHANGED_STASH_KEY, Boolean.TRUE);
+			// A token issued with the old password (or a session it opened) does not outlive it
+			AgentTokens.revokeAll(bizId, "its user's password was changed");
 		}
 
 		// If the user name has changed, remember the old one (see postSave)
@@ -379,7 +382,7 @@ public class UserBizlet extends Bizlet<UserExtension> {
 	@Override
 	public void preDelete(UserExtension bean) throws Exception {
 		userService.evictUserProxy(bean);
-		AgentTokens.revokeAll(bean.getBizId());
+		AgentTokens.revokeAll(bean.getBizId(), "its user was deleted");
 	}
 
 	/**
