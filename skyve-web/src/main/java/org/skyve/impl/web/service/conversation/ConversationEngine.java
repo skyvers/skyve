@@ -5,6 +5,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 import org.skyve.EXT;
@@ -175,10 +176,7 @@ final class ConversationEngine {
 		View view = view(document, bean);
 		ViewGuard guard = ViewGuard.guard(user, document, view, uxui, bean);
 		refuse(guard.refuseSet(binding), binding);
-		Field field = guard.getField(binding);
-		if (field == null) { // refused above
-			throw new IllegalStateException("No field for " + binding);
-		}
+		Field field = Objects.requireNonNull(guard.getField(binding), "A field the guard let through");
 
 		Attribute attribute = attribute(document, binding);
 		Object value = ConversationValues.decode(attribute, binding, json);
@@ -194,10 +192,8 @@ final class ConversationEngine {
 				preRerender(binding, document, bean);
 			}
 			else if (action instanceof ServerSideActionEventAction server) {
-				Action viewAction = view.getAction(server.getActionName());
-				if (viewAction == null) {
-					throw new MetaDataException("View " + view.getName() + " has no action " + server.getActionName());
-				}
+				// the view validator requires an event's action to be declared in the view
+				Action viewAction = Objects.requireNonNull(view.getAction(server.getActionName()), "The event's view action");
 				// the browser requests an event's action by its class, as for a button
 				bean = runAction(document, view, bean, viewAction.getResourceName());
 				// the action can replace the bean, and change its view
@@ -582,7 +578,8 @@ final class ConversationEngine {
 	}
 
 	/**
-	 * Describes the bean as its view shows it: the title, the conversation, the document and bean, the visible fields
+	 * Describes the bean as its view shows it: the title, the conversation, the document, the bean's bizId and whether
+	 * it has been created (through {@code newInstance}) and persisted, the visible fields
 	 * (binding, type, typed value, required, disabled, and a lookup's query or model), the actions the view offers
 	 * (custom actions by class, then Save and Delete) and the messages the request raised.
 	 *
@@ -604,6 +601,7 @@ final class ConversationEngine {
 		result.put("document", document.getName());
 		result.put("bizId", bean.getBizId());
 		result.put("created", Boolean.valueOf(bean.isCreated()));
+		result.put("persisted", Boolean.valueOf(bean.isPersisted()));
 
 		List<Field> visibleFields = ViewGuard.guard(user, document, view, uxui, bean).getVisibleFields();
 		List<Map<String, Object>> fields = new ArrayList<>(visibleFields.size());

@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -117,7 +118,8 @@ public class ConversationServlet extends HttpServlet {
 	@Override
 	protected void doPost(@Nonnull HttpServletRequest request, @Nonnull HttpServletResponse response) throws IOException {
 		noCache(response);
-		if (! isAllowed(user(request))) {
+		User user = user(request);
+		if ((user == null) || (! isAllowed(user))) {
 			write(response, HttpServletResponse.SC_FORBIDDEN, error("forbidden", "The conversation engine is not available"));
 			return;
 		}
@@ -140,7 +142,7 @@ public class ConversationServlet extends HttpServlet {
 		}
 
 		if ("open".equals(op)) {
-			Reply reply = process(request, body, op, null);
+			Reply reply = process(request, user, body, op, null);
 			write(response, reply.status(), reply.body());
 			return;
 		}
@@ -156,7 +158,7 @@ public class ConversationServlet extends HttpServlet {
 		}
 		try {
 			// written while the conversation is held, so that the client has the answer before another request can run
-			Reply reply = process(request, body, op, webId);
+			Reply reply = process(request, user, body, op, webId);
 			write(response, reply.status(), reply.body());
 		}
 		finally {
@@ -169,6 +171,7 @@ public class ConversationServlet extends HttpServlet {
 	 * servlet does; a refusal or an error is rolled back and the conversation is not cached again.
 	 *
 	 * @param request the request; must not be {@code null}
+	 * @param user the signed-in user the gate let through; must not be {@code null}
 	 * @param body the request's JSON object; must not be {@code null}
 	 * @param op the operation, one of {@link #OPS}; must not be {@code null}
 	 * @param webId the conversation's web id, or {@code null} to start one
@@ -176,6 +179,7 @@ public class ConversationServlet extends HttpServlet {
 	 */
 	@SuppressWarnings("java:S1141") // the outer try owns the transaction, the inner switch the operations
 	private static @Nonnull Reply process(@Nonnull HttpServletRequest request,
+											@Nonnull User user,
 											@Nonnull Map<?, ?> body,
 											@Nonnull String op,
 											@Nullable String webId) {
@@ -193,19 +197,11 @@ public class ConversationServlet extends HttpServlet {
 				if (webContext == null) {
 					throw new ConversationEndedException(request.getLocale());
 				}
-				persistence = webContext.getConversation();
-				if (persistence == null) {
-					throw new IllegalStateException("Cached conversation " + webId + " has no persistence");
-				}
+				persistence = Objects.requireNonNull(webContext.getConversation(), "The cached conversation's persistence");
 				persistence.setForThread();
 			}
 			String uxui = UserAgent.getSelection(request).getUxUi().getName();
 			persistence.begin();
-			Principal principal = request.getUserPrincipal();
-			User user = WebUtil.processUserPrincipalForRequest(request, (principal == null) ? null : principal.getName());
-			if (user == null) {
-				throw new SessionEndedException(request.getLocale());
-			}
 			persistence.setUser(user);
 
 			ConversationEngine engine = new ConversationEngine(user, uxui, webContext, persistence);
