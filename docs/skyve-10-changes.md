@@ -112,6 +112,10 @@ here.
   - Restores are protected from zip bombs (`backup.restoreMaxExtract*`).
   - XEE fixed in the codified configuration.
   - Logs are sanitised against log injection (`SkyveLoggerFactory`).
+  - The HTTP trace (`trace.http`) writes the `Authorization`, `Proxy-Authorization` and
+    `Cookie` headers as `***`. It masks a parameter whose name contains `password` or
+    `token` in the query string, which it wrote whole before, as well as in the parameters,
+    which masked only passwords before.
   - View boilerplate is escaped (see [View Boilerplate Escaping](view-boilerplate-escaping.md)).
   - MetaDataServlet JSON is escaped, and the error page's "try again" link breaks out of
     frames.
