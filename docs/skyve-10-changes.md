@@ -521,7 +521,8 @@ The rules are in the Converters subsection of [SAIL](sail.md). What changes:
 
 The SAIL harness engine used to be test source under `util/sail`, which `skyve:assemble`
 copied into every app. It is now the `skyve-sail` jar, in the package `org.skyve.sail`
-(with `org.skyve.sail.browser` and `org.skyve.sail.call`). Fixes to it arrive with the
+(with `org.skyve.sail.browser`, `org.skyve.sail.call`, `org.skyve.sail.commands` and
+`org.skyve.sail.commands.impl`). Fixes to it arrive with the
 Skyve version. The test bases in `util` (the H2 bases and the three SAIL bases) are still
 source that assemble copies, so you can still customise them.
 
@@ -542,10 +543,12 @@ To migrate an app that has SAIL tests:
    `className="org.skyve.sail.call.Offline"`. A script that still names a `util.sail` class
    fails to load, like any `<call>` whose class is missing.
 3. **Remove the app's own pins** of the dependencies that `skyve-sail` brings: Selenide,
-   Mojarra, JUnit Jupiter, Weld, Angus Mail, Expressly and `spring-test`. The app's pin wins
+   Mojarra, JUnit Jupiter, JUnit Vintage (and JUnit 4 and Hamcrest 1.3 with it), Weld, Angus
+   Mail, Expressly and `spring-test`. The app's pin wins
    over the jar's, and an old Mojarra or Selenium can break the harness.
-4. **Check what assemble removed.** It deletes the app's `src/test/java/util/sail` and
-   `src/test/resources/util/sail` copies. Changes you made to the bases in `util` are
+4. **Check what assemble removed.** It deletes the files in the app's `src/test/java/util/sail` and
+   `src/test/resources/util/sail` copies (it may leave the empty folders, which git does not
+   track). Changes you made to the bases in `util` are
    merged back as usual.
 5. **Move the app's own calls out of `util`.** Assemble deletes every file under
    `src/test/java/util` before it copies, so keep them in your own test package.

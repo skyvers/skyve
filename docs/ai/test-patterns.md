@@ -140,14 +140,15 @@ Quick decision rules:
 
 `skyve-war/src/test/java/util/` is copied into downstream projects by `skyve:assemble`. Keep only the reusable
 test bases there (the H2 test bases and the three SAIL bases). The SAIL harness engine is the `skyve-sail` module,
-package `org.skyve.sail`, which apps take as a test-scope dependency. Tests of the harness that need no metadata, H2
-or server go in `skyve-sail/src/test/java/org/skyve/sail/**`, with their fixtures in `skyve-sail/src/test/resources`.
-Those that need `skyve-war`'s metadata, H2 or a server (including every `*SailIT`) go in
+package `org.skyve.sail`, which apps take as a test-scope dependency. Tests of the harness that need no metadata, H2 or Skyve server (including the ITs that need only a browser) go in
+`skyve-sail/src/test/java/org/skyve/sail/**`, with their fixtures in `skyve-sail/src/test/resources/org/skyve/sail`.
+Those that need `skyve-war`'s metadata (tests that parse SAIL need its `schemas/*.xsd`), H2 or a Skyve server go in
 `skyve-war/src/test/java/org/skyve/sail/**`, in the same package so they can use package-private hooks; the test of the
 `util` workflow base, `AbstractInterpretedSailWorkflowTest`, is in skyve-war's `sail` package. Put other framework
 tests and internal test support under `org/skyve/` (including `org/skyve/util/deployed/` for the deployed harness).
-`sail.HarnessSelfContainedTest` fails if anything under `util` uses more than `org.skyve.sail`, Skyve's main code and
-other `util` classes, or if `skyve-sail` refers to `util` or `modules.*`.
+`sail.HarnessSelfContainedTest` (skyve-war) fails if anything under `util` uses more than `org.skyve.sail`, Skyve's
+main code and other `util` classes. `org.skyve.sail.SailSelfContainedTest` (skyve-sail) fails if the jar's main source
+or resources refer to `util` or `modules`.
 
 ### Detecting whether H2 is required
 

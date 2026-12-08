@@ -64,7 +64,7 @@ Prove behavior and reduce regression risk with the narrowest meaningful tests.
 
 ### Must Not Do
 - Do not add new JUnit 4 tests.
-- Do not put framework tests or internal test helpers in `skyve-war/src/test/java/util/**`; `skyve:assemble` copies that tree into downstream projects. `util/**` holds only the test bases (the H2 bases and the three SAIL bases). The SAIL harness engine is the `skyve-sail` module (`org.skyve.sail`); its tests go in `skyve-sail/src/test/java/org/skyve/sail/**` when they need nothing from `skyve-war`, and in `skyve-war/src/test/java/org/skyve/sail/**` (same package) when they need its metadata, H2 or a server. Other framework tests go in `org/skyve/**`.
+- Do not put framework tests or internal test helpers in `skyve-war/src/test/java/util/**`; `skyve:assemble` copies that tree into downstream projects. `util/**` holds only the test bases (the H2 bases and the three SAIL bases). The SAIL harness engine is the `skyve-sail` module (`org.skyve.sail`); its tests go in `skyve-sail/src/test/java/org/skyve/sail/**` when they need nothing from `skyve-war`, and in `skyve-war/src/test/java/org/skyve/sail/**` (same package) when they need its metadata (including `schemas/*.xsd`), H2 or a Skyve server. Other framework tests go in `org/skyve/**`.
 - Do not claim broad validation when only focused tests ran.
 - Do not use brittle fixtures when `DataBuilder` or existing bases fit.
 
