@@ -230,6 +230,30 @@ Phase 0 raised these questions for the later phases. Mike answered them before i
 56. **A bizlet question answers as a pending question** once the server-side confirmation spec is in (phase 2), as the
     plan's dependencies say.
 
+### Decisions confirmed by Mike (9 December 2026, phase 1a)
+
+Phase 1a's plan ([plan_agent_mcp_1a.md](plan_agent_mcp_1a.md)) proposed these; Mike accepted them as recommended.
+The detail is in that plan, under the same P numbers.
+
+57. **(P1) Tokens are opaque bearer tokens that Skyve issues**, stored only as a SHA-256 hash. No OAuth 2.1 server in
+    phase 1a (the MCP specification makes authorisation optional); OAuth can be added later as a second way in. So
+    clients that need OAuth (claude.ai connectors) cannot use 1a's tokens.
+58. **(P2) Users issue their own tokens**; the user or a security administrator revokes one (the row is deleted). A
+    lifetime is chosen at issue (default 30 days, at most 90); scope `read` only in 1a (`write` comes with 1b); at
+    most 10 tokens per user; the token is shown once, in a message, never stored on the bean.
+59. **(P3) The switch is `<agentRoles>` in the customer file**, as `<cockpitRoles>` is, with a shipped
+    `admin.AgentUser` role whose only privileges are over the user's own tokens. No `skyve.json` setting. Phase 1b
+    retires phase 0's `conversation.engine` setting and `admin.ConversationEngine` role.
+60. **(P4) Until the `agent` UX/UI exists (phase 2), access is checked against any UX/UI the user can reach.**
+61. **(P5) Rate limit: 120 calls a minute per token**, counted in memory on each node; a refusal answers 429 with
+    `Retry-After`.
+62. **(P6) Reads are not written to `ADM_Audit`.** One log line per call; issuing and revoking a token go to the
+    security log.
+63. **(P7) The audit columns are `actedBy`, `actionName` and `conversationId`** (decision 25).
+64. **(P8) Tools have camelCase names** (`describeSystem`, `describeDocument`, `searchMetadata`, `query`); results in
+    `structuredContent` with a text copy and an `outputSchema`; refusals are tool errors carrying a code.
+65. **(P9) The endpoint is `/mcp`.** Phase 0's `/conversation` stays as it is in 1a; 1b decides its future.
+
 ### Open decisions
 
 None. The statement table's exact names are settled in the phase 3 plan, within decision 44.
