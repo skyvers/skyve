@@ -5,11 +5,15 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.skyve.CORE;
+import org.skyve.domain.Bean;
 import org.skyve.domain.PersistentBean;
 import org.skyve.domain.app.AppConstants;
 import org.skyve.domain.messages.Message;
@@ -40,8 +44,12 @@ import jakarta.annotation.Nullable;
  * stored: the token has that much randomness, so it needs no slow hash. The token itself is returned once, by
  * {@link #issue(User, String, int)}, and never stored or logged.
  *
+ * <p>A token is made only by {@link #issue(User, String, int)} and never changed after: the token's bizlet refuses any
+ * other save ({@link #isBeingIssued(Bean)}).
+ *
  * <p>Threading: every method works on the calling thread's persistence (or, for {@link #touch(TokenRow)}, a temporary
- * one) and keeps no state, so they may be called from any thread that has one.
+ * one) and may be called from any thread that has one. The state kept is per thread (the token being issued) or
+ * concurrent (when {@link #touch(TokenRow)} last wrote each token).
  */
 public final class AgentTokens {
 	/** The prefix of every token. */
@@ -66,6 +74,16 @@ public final class AgentTokens {
 	private static final int TOKEN_BYTES = 32;
 	private static final SecureRandom RANDOM = new SecureRandom();
 
+	/** The token that {@link #issue(User, String, int)} is saving on this thread, if any. */
+	private static final ThreadLocal<Bean> ISSUING = new ThreadLocal<>();
+
+	/**
+	 * When {@link #touch(TokenRow)} last wrote each token (millis by token bizId), so that one thread writes a token per
+	 * {@link #TOUCH_INTERVAL_MILLIS}. Entries older than the interval are evicted whenever a token is written, so the map
+	 * holds only the tokens written in the last interval.
+	 */
+	private static final ConcurrentHashMap<String, Long> LAST_WRITES = new ConcurrentHashMap<>();
+
 	private static final String USER_ATTRIBUTE_NAME = "user";
 	private static final String NAME_ATTRIBUTE_NAME = "name";
 	private static final String DAYS_ATTRIBUTE_NAME = "days";
@@ -85,6 +103,8 @@ public final class AgentTokens {
 	private static final String FIND_SQL = "select t.bizId, t.bizCustomer, u.userName, t.name, t.scope, t.expires, t.lastUsed " +
 											"from ADM_AgentToken t inner join ADM_SecurityUser u on u.bizId = t.user_id " +
 											"where t.tokenHash = :" + TOKEN_HASH;
+	private static final String USER_TOKENS_SQL = "select bizId, name from ADM_AgentToken where user_id = :" + USER_ID;
+	private static final String REVOKE_USER_TOKENS_SQL = "delete from ADM_AgentToken where user_id = :" + USER_ID;
 	private static final String TOUCH_SQL = "update ADM_AgentToken set lastUsed = :" + NOW + " where bizId = :" + BIZ_ID;
 
 	/**
@@ -178,7 +198,13 @@ public final class AgentTokens {
 		Binder.set(token, TOKEN_HASH_ATTRIBUTE_NAME, hash(result));
 		Binder.set(token, ISSUED_ATTRIBUTE_NAME, now);
 		Binder.set(token, EXPIRES_ATTRIBUTE_NAME, new Timestamp(now.getTime() + (days * DAY_MILLIS)));
-		token = persistence.save(tokenDocument, token);
+		ISSUING.set(token);
+		try {
+			token = persistence.save(tokenDocument, token);
+		}
+		finally {
+			ISSUING.remove();
+		}
 
 		SecurityUtil.log("Agent Token Issued",
 							"Agent token " + name + " (" + token.getBizId() + ") issued for " + days + " days",
@@ -188,19 +214,68 @@ public final class AgentTokens {
 	}
 
 	/**
+	 * Revokes every token of a user, so that the user can be deleted (a token's user is a foreign key).
+	 *
+	 * <p>Side effects: deletes the user's {@code ADM_AgentToken} rows by SQL on the calling thread's persistence, in the
+	 * caller's transaction (so neither the token's bizlet nor the audit sees them), and once that transaction has
+	 * committed writes an "Agent Token Revoked" security log entry for each, with its name and id. A rollback revokes
+	 * nothing and logs nothing.
+	 *
+	 * @param userId	The bizId of the user (an {@code admin.User}).
+	 * @return	The number of tokens revoked.
+	 */
+	public static int revokeAll(@Nonnull String userId) {
+		Persistence persistence = CORE.getPersistence();
+		List<Object[]> tokens = persistence.newSQL(USER_TOKENS_SQL).putParameter(USER_ID, userId, false).tupleResults();
+		if (tokens.isEmpty()) {
+			return 0;
+		}
+		persistence.newSQL(REVOKE_USER_TOKENS_SQL).putParameter(USER_ID, userId, false).execute();
+		List<String> revoked = new ArrayList<>(tokens.size());
+		for (Object[] token : tokens) {
+			revoked.add("Agent token " + token[1] + " (" + token[0] + ") revoked with its user");
+		}
+		persistence.addAfterCommit(() -> {
+			for (String message : revoked) {
+				SecurityUtil.log("Agent Token Revoked", message, false);
+			}
+		});
+		return tokens.size();
+	}
+
+	/**
+	 * Whether a bean is the token that {@link #issue(User, String, int)} is saving on this thread: the only new token the
+	 * token's bizlet lets be saved.
+	 *
+	 * @param bean	The bean being saved.
+	 * @return	{@code true} when {@code issue} is saving this very bean.
+	 */
+	public static boolean isBeingIssued(@Nonnull Bean bean) {
+		return ISSUING.get() == bean;
+	}
+
+	/**
 	 * Finds the stored token for a token, of any customer, by the token's hash, whether or not it has expired.
 	 *
-	 * <p>Side effects: one SQL query on the calling thread's persistence, which needs no user.
+	 * <p>Side effects: one SQL query on the calling thread's persistence, which needs no user; none for a token that is
+	 * not {@value #TOKEN_PREFIX} and {@value #TOKEN_LENGTH} characters in all, which no stored token can be.
 	 *
 	 * @param token	The token, as the agent presented it.
-	 * @return	The stored token, or {@code null} when no token has that hash (unknown, or revoked).
+	 * @return	The stored token, or {@code null} when the token is malformed or no token has its hash (unknown, or revoked).
+	 * @throws IllegalStateException	When the stored token has no expiry, or two stored tokens have the hash.
 	 */
 	public static @Nullable TokenRow find(@Nonnull String token) {
+		if ((token.length() != TOKEN_LENGTH) || (! token.startsWith(TOKEN_PREFIX))) {
+			return null;
+		}
 		List<Object[]> rows = CORE.getPersistence().newSQL(FIND_SQL)
 													.putParameter(TOKEN_HASH, hash(token), false)
 													.tupleResults();
 		if (rows.isEmpty()) {
 			return null;
+		}
+		if (rows.size() > 1) {
+			throw new IllegalStateException(rows.size() + " agent tokens have the same hash");
 		}
 		Object[] row = rows.get(0);
 		Timestamp expires = timestamp(row[5]);
@@ -219,12 +294,20 @@ public final class AgentTokens {
 	/**
 	 * Records that a token was used now, unless it was recorded less than 5 minutes ago.
 	 *
+	 * <p>Writes at most once per token per {@link #TOUCH_INTERVAL_MILLIS} in this process, whatever the number of
+	 * concurrent requests: the first thread past the in-process check writes and the others return at once, without a
+	 * connection. The token's {@code lastUsed} as {@link #find(String)} read it is checked too.
+	 *
 	 * <p>Side effects: when it writes, one SQL update of the token's {@code lastUsed} in a transaction of its own, on a
-	 * temporary persistence, committed before this returns; so it stands whatever happens to the caller's transaction
-	 * (a read request is rolled back). The row must be committed for the update to see it; a token revoked meanwhile is
-	 * left alone.
+	 * temporary persistence (a second connection), committed (or, when the update fails, rolled back) and closed before
+	 * this returns; the calling thread's persistence and its transaction are not touched. Call it after ending the
+	 * caller's own transaction, so that a request holds one connection at a time. The row must be committed for the
+	 * update to see it; a token revoked meanwhile is left alone.
 	 *
 	 * @param row	The token, as {@link #find(String)} gave it.
+	 * @throws RuntimeException	When the update fails (a lock timeout, say): nothing is written, and the token is not
+	 * 							written again in this process for {@link #TOUCH_INTERVAL_MILLIS}. A caller that must not
+	 * 							fail for want of a last-used time catches it.
 	 */
 	public static void touch(@Nonnull TokenRow row) {
 		long now = System.currentTimeMillis();
@@ -232,24 +315,60 @@ public final class AgentTokens {
 		if ((lastUsed != null) && ((now - lastUsed.getTime()) < TOUCH_INTERVAL_MILLIS)) {
 			return;
 		}
+		if (claimWrite(row.bizId(), now)) {
+			AbstractHibernatePersistence p = (AbstractHibernatePersistence) AbstractPersistence.newInstance();
+			write(row, now, p, p::close);
+		}
+	}
 
+	/**
+	 * Claims the write of a token's last use for this thread, unless the token was written in the last
+	 * {@link #TOUCH_INTERVAL_MILLIS}; first evicts every token written before that.
+	 *
+	 * @param bizId	The token's id.
+	 * @param now	The time of the use, in millis.
+	 * @return	{@code true} when this thread is to write.
+	 */
+	private static boolean claimWrite(@Nonnull String bizId, long now) {
+		LAST_WRITES.values().removeIf(written -> (now - written.longValue()) >= TOUCH_INTERVAL_MILLIS);
+		AtomicBoolean claimed = new AtomicBoolean();
+		LAST_WRITES.compute(bizId, (id, written) -> {
+			if ((written != null) && ((now - written.longValue()) < TOUCH_INTERVAL_MILLIS)) {
+				return written;
+			}
+			claimed.set(true);
+			return Long.valueOf(now);
+		});
+		return claimed.get();
+	}
+
+	/**
+	 * Writes a token's last use on a temporary persistence, in a transaction of its own that always ends: committed, or
+	 * rolled back when the update failed ({@code commit} ends a rollback-only transaction, where {@code rollback} would
+	 * leave it, and its connection, open); then closes the persistence.
+	 *
+	 * @param row	The token.
+	 * @param now	The time of the use, in millis.
+	 * @param p	A new persistence, not the thread's.
+	 * @param close	Closes {@code p} (a Hibernate persistence's {@code close}; a parameter so that a test can watch it).
+	 */
+	static void write(@Nonnull TokenRow row, long now, @Nonnull AbstractPersistence p, @Nonnull Runnable close) {
 		SuperUser toucher = new SuperUser();
 		toucher.setCustomerName(row.customerName());
 		toucher.setName(TOUCH_USER_NAME);
 		toucher.setId(TOUCH_USER_NAME);
-		AbstractHibernatePersistence p = (AbstractHibernatePersistence) AbstractPersistence.newInstance();
 		try {
 			p.setUser(toucher);
 			p.begin();
 			p.newSQL(TOUCH_SQL).putParameter(NOW, new Timestamp(now)).putParameter(BIZ_ID, row.bizId(), false).execute();
-			p.commit(false);
-		}
-		catch (RuntimeException e) {
-			p.rollback();
-			throw e;
 		}
 		finally {
-			p.close();
+			try {
+				p.commit(false);
+			}
+			finally {
+				close.run();
+			}
 		}
 	}
 

@@ -4,6 +4,7 @@ import org.skyve.CORE;
 import org.skyve.domain.messages.Message;
 import org.skyve.domain.messages.SecurityException;
 import org.skyve.domain.messages.ValidationException;
+import org.skyve.impl.agent.AgentTokens;
 import org.skyve.metadata.model.document.Bizlet;
 import org.skyve.metadata.user.User;
 import org.skyve.persistence.Persistence;
@@ -16,8 +17,8 @@ import modules.admin.domain.AgentToken;
 /**
  * Ties an agent token to the user who issued it, and lets only those who may see a token revoke it.
  *
- * <p>A token's {@code user} is the user it was issued for (its {@code bizUserId}) and never changes, so the user an agent
- * acts for is the user whose scope holds the row. Revoking deletes the row and writes a security log entry.
+ * <p>A token is made only by issuing it, for the user issuing it (its {@code bizUserId}), and never changes after, so the
+ * user an agent acts for is the user whose scope holds the row. Revoking deletes the row and writes a security log entry.
  */
 public class AgentTokenBizlet extends Bizlet<AgentToken> {
 	/**
@@ -36,24 +37,22 @@ public class AgentTokenBizlet extends Bizlet<AgentToken> {
 	}
 
 	/**
-	 * Refuses a new token whose user is not the user it is saved for (its {@code bizUserId}), and any change to a saved
-	 * token's user.
+	 * Refuses every save but the one that issues the token: a new token is saved only by
+	 * {@link AgentTokens#issue(org.skyve.metadata.user.User, String, int)} (which keeps to the cap, the lifetime and the
+	 * token's randomness), and a saved token never changes (its {@code lastUsed} is written by SQL, not saved).
 	 *
 	 * @param bean	The token being saved.
-	 * @throws ValidationException	When the user is not the token's owner, or was changed.
+	 * @throws ValidationException	When the token is new but not being issued, or is saved and was changed.
 	 */
 	@Override
 	public void preSave(AgentToken bean) throws Exception {
 		if (bean.isPersisted()) {
-			if (bean.originalValues().containsKey(AgentToken.userPropertyName)) {
-				throw new ValidationException(new Message(AgentToken.userPropertyName, "admin.agentToken.user.unchangeable"));
+			if (! bean.originalValues().isEmpty()) {
+				throw new ValidationException(new Message("admin.agentToken.unchangeable"));
 			}
 		}
-		else {
-			UserExtension user = bean.getUser();
-			if ((user == null) || (! user.getBizId().equals(bean.getBizUserId()))) {
-				throw new ValidationException(new Message(AgentToken.userPropertyName, "admin.agentToken.user.notOwner"));
-			}
+		else if (! AgentTokens.isBeingIssued(bean)) {
+			throw new ValidationException(new Message("admin.agentToken.notIssued"));
 		}
 	}
 

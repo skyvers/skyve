@@ -1633,7 +1633,8 @@ public class CustomerImpl implements Customer {
 
 	/**
 	 * Returns the roles whose users agents may act for, for this customer.
-	 * An empty set means agents are off for every user of this customer.
+	 * An empty set means agents are off for every user of this customer. Listing a role lets its users be acted for,
+	 * but only a user with the {@code admin.AgentUser} role can issue a token, so such users need that role as well.
 	 *
 	 * @return the live role-name set.
 	 */

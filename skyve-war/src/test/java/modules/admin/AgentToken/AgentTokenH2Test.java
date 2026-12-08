@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -294,7 +295,13 @@ class AgentTokenH2Test extends AbstractH2TestTruncate {
 	void findGivesTheStoredTokenAndTouchRecordsItsUseAtMostEveryFiveMinutes() {
 		User alice = signIn(commit(user("alice", AGENT_ROLE, BASIC_ROLE)));
 		String token = AgentTokens.issue(alice, "Claude", 30);
+		String recent = AgentTokens.issue(alice, "Recent", 30);
+		String stale = AgentTokens.issue(alice, "Stale", 30);
 		Persistence p = CORE.getPersistence();
+		long now = System.currentTimeMillis();
+		setLastUsed(p, "Recent", new Timestamp(now - (60L * 1000L)));
+		Timestamp sixMinutesAgo = new Timestamp(now - (6L * 60L * 1000L));
+		setLastUsed(p, "Stale", sixMinutesAgo);
 		p.commit(false);
 		p.begin();
 
@@ -308,30 +315,76 @@ class AgentTokenH2Test extends AbstractH2TestTruncate {
 					() -> assertNull(AgentTokens.find(AgentTokens.TOKEN_PREFIX + "x".repeat(43))));
 
 		AgentTokens.touch(row);
-		TokenRow touched = AgentTokens.find(token);
-		assertNotNull(touched);
-		Timestamp firstUse = touched.lastUsed();
+		Timestamp firstUse = lastUsed(token);
 		assertNotNull(firstUse);
 
 		// used again at once: not written
+		TokenRow touched = AgentTokens.find(token);
+		assertNotNull(touched);
 		AgentTokens.touch(touched);
-		TokenRow again = AgentTokens.find(token);
-		assertNotNull(again);
-		assertEquals(firstUse, again.lastUsed());
+		assertEquals(firstUse, lastUsed(token));
+
+		// last used a minute ago (as the row says): not written
+		TokenRow recentRow = AgentTokens.find(recent);
+		assertNotNull(recentRow);
+		Timestamp recentUse = recentRow.lastUsed();
+		AgentTokens.touch(recentRow);
+		assertEquals(recentUse, lastUsed(recent));
 
 		// last used 6 minutes ago: written
-		Timestamp sixMinutesAgo = new Timestamp(System.currentTimeMillis() - (6L * 60L * 1000L));
-		p.newSQL("update ADM_AgentToken set lastUsed = :lastUsed").putParameter("lastUsed", sixMinutesAgo).execute();
+		TokenRow staleRow = AgentTokens.find(stale);
+		assertNotNull(staleRow);
+		AgentTokens.touch(staleRow);
+		Timestamp written = lastUsed(stale);
+		assertNotNull(written);
+		assertTrue(written.getTime() > sixMinutesAgo.getTime() + 60_000L, written::toString);
+	}
+
+	@Test
+	void touchWritesATokenOncePerIntervalInThisProcessWhateverTheRowSays() {
+		User alice = signIn(commit(user("alice", AGENT_ROLE, BASIC_ROLE)));
+		String token = AgentTokens.issue(alice, "Claude", 30);
+		Persistence p = CORE.getPersistence();
 		p.commit(false);
 		p.begin();
-		TokenRow stale = AgentTokens.find(token);
-		assertNotNull(stale);
-		AgentTokens.touch(stale);
-		TokenRow fresh = AgentTokens.find(token);
-		assertNotNull(fresh);
-		Timestamp lastUsed = fresh.lastUsed();
-		assertNotNull(lastUsed);
-		assertTrue(lastUsed.getTime() > sixMinutesAgo.getTime() + 60_000L, lastUsed::toString);
+		TokenRow row = AgentTokens.find(token);
+		assertNotNull(row);
+		AgentTokens.touch(row);
+		Timestamp anHourAgo = new Timestamp(System.currentTimeMillis() - (60L * 60L * 1000L));
+		setLastUsed(p, "Claude", anHourAgo);
+		p.commit(false);
+		p.begin();
+
+		// the row this request found says never used, but this process wrote it a moment ago
+		AgentTokens.touch(row);
+
+		assertEquals(anHourAgo, lastUsed(token));
+	}
+
+	@Test
+	void touchLeavesTheCallersPersistenceAndItsWorkAlone() {
+		User alice = signIn(commit(user("alice", AGENT_ROLE, BASIC_ROLE)));
+		String token = AgentTokens.issue(alice, "Claude", 30);
+		Persistence p = CORE.getPersistence();
+		p.commit(false);
+		p.begin();
+		TokenRow row = AgentTokens.find(token);
+		assertNotNull(row);
+		// uncommitted work of the caller, on another table (a row the update waits for would time out)
+		p.newSQL("update ADM_SecurityUser set userName = 'uncommitted' where bizId = :bizId")
+			.putParameter("bizId", alice.getId(), false)
+			.execute();
+
+		AgentTokens.touch(row);
+		Persistence after = CORE.getPersistence();
+		User userAfter = after.getUser();
+		p.rollback();
+		p.begin();
+
+		assertAll(() -> assertSame(p, after),
+					() -> assertSame(alice, userAfter),
+					() -> assertEquals(1, count("select count(*) from ADM_SecurityUser where userName = 'alice'")),
+					() -> assertNotNull(lastUsed(token)));
 	}
 
 	@Test
@@ -348,9 +401,20 @@ class AgentTokenH2Test extends AbstractH2TestTruncate {
 
 		assertThrows(RuntimeException.class, () -> AgentTokens.touch(ofNoCustomer));
 
-		TokenRow after = AgentTokens.find(token);
-		assertNotNull(after);
-		assertNull(after.lastUsed());
+		assertNull(lastUsed(token));
+	}
+
+	@Test
+	void findGivesAnExpiredTokenForTheCallerToRefuse() {
+		User alice = signIn(commit(user("alice", AGENT_ROLE, BASIC_ROLE)));
+		String token = AgentTokens.issue(alice, "Claude", 30);
+		Timestamp yesterday = new Timestamp(System.currentTimeMillis() - DAY_MILLIS);
+		CORE.getPersistence().newSQL("update ADM_AgentToken set expires = :expires").putParameter("expires", yesterday).execute();
+
+		TokenRow row = AgentTokens.find(token);
+
+		assertNotNull(row);
+		assertEquals(yesterday, row.expires());
 	}
 
 	@Test
@@ -364,37 +428,118 @@ class AgentTokenH2Test extends AbstractH2TestTruncate {
 	}
 
 	@Test
-	void aNewTokenWithNoUserIsRefused() {
-		signIn(commit(user("alice", AGENT_ROLE, BASIC_ROLE)));
-		AgentToken noUser = new DataBuilder().fixture(FixtureType.crud).build(AdminDocument.AGENT_TOKEN);
-		noUser.setUser(null);
-		Persistence persistence = CORE.getPersistence();
+	void twoStoredTokensWithTheSameHashFailLoudly() {
+		User alice = signIn(commit(user("alice", AGENT_ROLE, BASIC_ROLE)));
+		String token = AgentTokens.issue(alice, "Claude", 30);
+		CORE.getPersistence().newSQL("insert into ADM_AgentToken (bizId, bizVersion, bizLock, bizKey, bizCustomer, bizUserId, user_id, " +
+										"name, tokenHash, scope, issued, expires) " +
+										"select 'duplicate', bizVersion, bizLock, bizKey, bizCustomer, bizUserId, user_id, " +
+										"name, tokenHash, scope, issued, expires from ADM_AgentToken").execute();
 
-		ValidationException e = assertThrows(ValidationException.class, () -> persistence.save(noUser));
-		assertEquals(List.of(AgentToken.userPropertyName), e.getMessages().get(0).getBindings());
+		IllegalStateException e = assertThrows(IllegalStateException.class, () -> AgentTokens.find(token));
+		assertEquals("2 agent tokens have the same hash", e.getMessage());
 	}
 
 	@Test
-	void aNewTokenTakesItsUsersAndOnlyThatUserCanBeSavedOnIt() {
+	void aTokenIsMadeOnlyByIssuingItAndNeverChanges() {
 		UserExtension alice = commit(user("alice", AGENT_ROLE, BASIC_ROLE));
 		UserExtension bob = commit(user("bobby", AGENT_ROLE, BASIC_ROLE));
-		signIn(alice);
+		User aliceUser = signIn(alice);
 		Persistence persistence = CORE.getPersistence();
 		AgentToken made = AgentToken.newInstance();
 		assertEquals(alice.getBizId(), made.getUser().getBizId());
 
-		// a new token for someone else is refused
-		AgentToken forBob = new DataBuilder().fixture(FixtureType.crud).build(AdminDocument.AGENT_TOKEN);
-		forBob.setUser(bob);
-		ValidationException notOwner = assertThrows(ValidationException.class, () -> persistence.save(forBob));
-		assertEquals("An agent token can only be saved for the user who holds it.", notOwner.getMessages().get(0).getText());
+		// a new token saved but not issued is refused, the user's own included
+		AgentToken direct = new DataBuilder().fixture(FixtureType.crud).build(AdminDocument.AGENT_TOKEN);
+		ValidationException notIssued = assertThrows(ValidationException.class, () -> persistence.save(direct));
 
-		// a saved token's user cannot be changed
-		AgentToken unsaved = new DataBuilder().fixture(FixtureType.crud).build(AdminDocument.AGENT_TOKEN);
-		AgentToken saved = persistence.save(unsaved);
-		saved.setUser(bob);
-		ValidationException unchangeable = assertThrows(ValidationException.class, () -> persistence.save(saved));
-		assertEquals("The user of an agent token cannot be changed.", unchangeable.getMessages().get(0).getText());
+		// an issued token's hash, expiry and user cannot be changed
+		AgentToken rehashed = issued(aliceUser, "Rehashed");
+		rehashed.setTokenHash(AgentTokens.hash(AgentTokens.TOKEN_PREFIX + "a".repeat(43)));
+		ValidationException hashChanged = assertThrows(ValidationException.class, () -> persistence.save(rehashed));
+		AgentToken extended = issued(aliceUser, "Extended");
+		extended.setExpires(new Timestamp(System.currentTimeMillis() + (365L * DAY_MILLIS)));
+		ValidationException expiryChanged = assertThrows(ValidationException.class, () -> persistence.save(extended));
+		AgentToken given = issued(aliceUser, "Given");
+		given.setUser(bob);
+		ValidationException userChanged = assertThrows(ValidationException.class, () -> persistence.save(given));
+
+		String unchangeable = "An agent token cannot be changed once it is issued.";
+		assertAll(() -> assertEquals("An agent token can only be made by issuing it.", notIssued.getMessages().get(0).getText()),
+					() -> assertEquals(unchangeable, hashChanged.getMessages().get(0).getText()),
+					() -> assertEquals(unchangeable, expiryChanged.getMessages().get(0).getText()),
+					() -> assertEquals(unchangeable, userChanged.getMessages().get(0).getText()));
+	}
+
+	@Test
+	void deletingAUserRevokesTheirTokens() {
+		User alice = signIn(commit(user("alice", AGENT_ROLE, BASIC_ROLE)));
+		String aliceToken = AgentTokens.issue(alice, "Alice's first", 30);
+		AgentTokens.issue(alice, "Alice's second", 30);
+		User bob = signIn(commit(user("bobby", AGENT_ROLE, BASIC_ROLE)));
+		String bobToken = AgentTokens.issue(bob, "Bob's agent", 30);
+		TokenRow aliceRow = AgentTokens.find(aliceToken);
+		assertNotNull(aliceRow);
+		actAs(superUser);
+		Persistence p = CORE.getPersistence();
+		p.commit(false);
+		p.begin();
+
+		UserExtension aliceUser = p.retrieve(AdminDocument.USER, alice.getId());
+		assertNotNull(aliceUser);
+		p.delete(aliceUser);
+		p.commit(false);
+		p.begin();
+
+		List<String> securityLog = values("select eventType, eventMessage from ADM_SecurityLog where eventType = 'Agent Token Revoked'");
+		assertAll(() -> assertNull(AgentTokens.find(aliceToken)),
+					() -> assertEquals(0, count("select count(*) from ADM_SecurityUser where bizId = '" + alice.getId() + "'")),
+					() -> assertNotNull(AgentTokens.find(bobToken)),
+					() -> assertEquals(4, securityLog.size(), securityLog::toString),
+					() -> assertTrue(contains(securityLog, aliceRow.bizId()), securityLog::toString));
+	}
+
+	/**
+	 * Issues a token for a user and returns its saved bean.
+	 */
+	private static AgentToken issued(User user, String name) {
+		TokenRow row = AgentTokens.find(AgentTokens.issue(user, name, 30));
+		assertNotNull(row);
+		AgentToken result = CORE.getPersistence().retrieve(AdminDocument.AGENT_TOKEN, row.bizId());
+		assertNotNull(result);
+		return result;
+	}
+
+	/**
+	 * Sets the last use of the token of a name, by SQL on the thread's persistence (not committed).
+	 */
+	private static void setLastUsed(Persistence p, String name, Timestamp lastUsed) {
+		p.newSQL("update ADM_AgentToken set lastUsed = :lastUsed where name = :name")
+			.putParameter("lastUsed", lastUsed)
+			.putParameter("name", name, false)
+			.execute();
+	}
+
+	/**
+	 * The last use of a token, as {@link AgentTokens#find(String)} reads it.
+	 */
+	private static Timestamp lastUsed(String token) {
+		TokenRow row = AgentTokens.find(token);
+		assertNotNull(row);
+		return row.lastUsed();
+	}
+
+	@Test
+	void issueWithoutAWebContextIssuesNothing() {
+		signIn(commit(user("alice", AGENT_ROLE, BASIC_ROLE)));
+		AgentToken bean = AgentToken.newInstance();
+		bean.setName("Claude");
+		Issue issue = new Issue();
+
+		assertThrows(NullPointerException.class, () -> issue.execute(bean, null));
+
+		assertAll(() -> assertEquals(0, count("select count(*) from ADM_AgentToken")),
+					() -> assertEquals(0, count("select count(*) from ADM_SecurityLog where eventType = 'Agent Token Issued'")));
 	}
 
 	@Test

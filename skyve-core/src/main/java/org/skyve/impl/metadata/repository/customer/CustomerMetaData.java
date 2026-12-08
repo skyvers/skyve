@@ -337,7 +337,8 @@ public class CustomerMetaData extends NamedMetaData implements ConvertibleMetaDa
 	}
 
 	/**
-	 * Returns feature roles whose users agents may act for.
+	 * Returns feature roles whose users agents may act for. Listing a role lets its users be acted for, but only a user
+	 * with the {@code admin.AgentUser} role can issue a token, so such users need that role as well.
 	 *
 	 * @return mutable list of agent feature roles
 	 */

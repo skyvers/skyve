@@ -13,6 +13,7 @@ import org.skyve.domain.Bean;
 import org.skyve.domain.messages.MessageSeverity;
 import org.skyve.domain.messages.ValidationException;
 import org.skyve.domain.types.DateTime;
+import org.skyve.impl.agent.AgentTokens;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.security.HIBPPasswordValidator;
 import org.skyve.impl.util.UtilImpl;
@@ -369,7 +370,8 @@ public class UserBizlet extends Bizlet<UserExtension> {
 	}
 
 	/**
-	 * Evicts user-proxy cache prior to deleting the user.
+	 * Evicts user-proxy cache prior to deleting the user, and revokes the user's agent tokens (which would otherwise
+	 * refuse the delete), each logged as "Agent Token Revoked" once the delete commits.
 	 *
 	 * @param bean The user being deleted.
 	 * @throws Exception If proxy eviction fails.
@@ -377,6 +379,7 @@ public class UserBizlet extends Bizlet<UserExtension> {
 	@Override
 	public void preDelete(UserExtension bean) throws Exception {
 		userService.evictUserProxy(bean);
+		AgentTokens.revokeAll(bean.getBizId());
 	}
 
 	/**

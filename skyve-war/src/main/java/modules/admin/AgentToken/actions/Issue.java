@@ -32,13 +32,14 @@ public class Issue implements ServerSideAction<AgentToken> {
 	 *
 	 * @param bean	The new token, with its name and days.
 	 * @param webContext	The web context, which shows the token in a message. Required: without one the token could not
-	 * 						be shown, so the action fails and the token's save is rolled back.
+	 * 						be shown, so the action fails before anything is issued.
 	 * @return	The saved token.
 	 * @throws ValidationException	When the name or days are missing or invalid, or the token is refused.
 	 * @throws NullPointerException	When there is no web context.
 	 */
 	@Override
 	public ServerSideActionResult<AgentToken> execute(AgentToken bean, WebContext webContext) throws Exception {
+		WebContext context = Objects.requireNonNull(webContext, "Issue shows the token in a message, so it needs a web context");
 		if (bean.isPersisted()) {
 			throw new IllegalStateException("Agent token " + bean.getBizId() + " is already issued");
 		}
@@ -57,7 +58,6 @@ public class Issue implements ServerSideAction<AgentToken> {
 		AgentToken result = Objects.requireNonNull(p.retrieve(AdminDocument.AGENT_TOKEN, row.bizId()),
 													"The agent token just issued cannot be retrieved");
 
-		WebContext context = Objects.requireNonNull(webContext, "Issue shows the token in a message, so it needs a web context");
 		context.message(MessageSeverity.info,
 							Util.nullSafeI18n("admin.agentToken.actions.issue.issued", OWASP.escapeHtml(name), token));
 		return new ServerSideActionResult<>(result);
