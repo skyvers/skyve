@@ -689,8 +689,8 @@ public class MavenSkyveProject {
 	}
 
 	/**
-	 * Returns test resource files to copy from the template: everything under {@code util}, such as the SAIL
-	 * SmartClient helper script {@code util/sail/smartclient-sail.js} that the {@code util} test classes load.
+	 * Returns test resource files to copy from the template: everything under {@code util}. Skyve's own template has
+	 * none, as the SAIL harness's resources are in the {@code skyve-sail} jar, but a project template may.
 	 *
 	 * @param basePath the template test-resources base path.
 	 * @return test resource files to copy; empty when there is no {@code util} directory.

@@ -121,7 +121,7 @@
 - Workflow
 - SAIL
     - Generation from metadata
-    - Interpreted in a browser (PrimeFaces and SmartClient), as suites, workflows and load runs
+    - Interpreted in a browser (PrimeFaces and SmartClient), as suites, scenarios and load runs
     - Recording, and Java (Web Driver) test generation from the Control Panel
 - Pluggable converters/validators
 - Unit test generation

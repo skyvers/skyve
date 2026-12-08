@@ -29,6 +29,11 @@
 		</dependency>
 		<dependency>
 			<groupId>org.skyve</groupId>
+			<artifactId>skyve-sail</artifactId>
+			<version>${project.version}</version>
+		</dependency>
+		<dependency>
+			<groupId>org.skyve</groupId>
 			<artifactId>skyve-content</artifactId>
 			<version>${project.version}</version>
 		</dependency>

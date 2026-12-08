@@ -372,7 +372,7 @@ The remainder of this document is the implementation-oriented reference section 
 
 ## 10. Module Layout
 
-Skyve is structured as a multi-module Maven project (Java 17, version 10.0.0-SNAPSHOT). Dependencies flow strictly downstream: `skyve-core` → `skyve-ext` → `skyve-web` → `skyve-war`.
+Skyve is structured as a multi-module Maven project (Java 17, version 10.0.0-SNAPSHOT). Dependencies flow strictly downstream: `skyve-core` → `skyve-ext` → `skyve-web` → `skyve-war`, with `skyve-sail` (the SAIL test harness) after `skyve-web` and taken by `skyve-war` and apps at test scope.
 
 ```mermaid
 graph TD
@@ -384,6 +384,7 @@ graph TD
     plugin["skyve-maven-plugin<br/><i>DomainGenerator, scaffold,<br/>report compilation mojos</i>"]
     tools["skyve-tools<br/><i>Offline tooling: backup,<br/>restore, document creator</i>"]
     jar["skyve-jar<br/><i>Standalone fat-JAR packaging</i>"]
+    sail["skyve-sail<br/><i>SAIL test harness<br/>(test scope)</i>"]
     coverage["skyve-coverage<br/><i>JaCoCo multi-module<br/>coverage aggregation</i>"]
 
     core --> ext
@@ -391,6 +392,8 @@ graph TD
     ext --> web
     web --> war
     web --> jar
+    web --> sail
+    sail -.->|test scope| war
     plugin --> core
     tools --> core
     coverage -.-> core
@@ -404,6 +407,7 @@ graph TD
 | `skyve-ext` | `org.skyve.impl.persistence`, `org.skyve.impl.security`, `org.skyve.job`, `org.skyve.report` | Hibernate persistence, security providers, job scheduling, reporting engines |
 | `skyve-web` | `org.skyve.impl.web`, `org.skyve.impl.web.faces` | JSF managed beans, servlet filters, REST endpoints, push infrastructure |
 | `skyve-content` | `org.skyve.content` | Content manager SPI, Lucene/Elastic implementations, text extraction |
+| `skyve-sail` | `org.skyve.sail` | SAIL test harness, test scope |
 | `skyve-war` | Application code | WAR assembly with Spring Security configuration |
 | `skyve-maven-plugin` | `org.skyve.impl.tools` | Maven mojos for domain generation, scaffolding, report compilation |
 | `skyve-tools` | `org.skyve.impl.tools` | Backup/restore utilities, document creator |
@@ -1202,7 +1206,7 @@ flowchart TD
 ### SAIL (Skyve Application Integration Language)
 
 - An XML language for what a user does: scripts are written, recorded in the browser, or generated from menu and view metadata.
-- Interpreted executors run scripts, workflows and suites in a real browser against a server, in PrimeFaces and SmartClient; `SailLoad` runs them as many virtual users.
+- Interpreted executors run scripts, scenarios and suites in a real browser against a server, in PrimeFaces and SmartClient; `SailLoad` runs them as many virtual users.
 - The Control Panel generates a JUnit 5 WebDriver test (`Sail.java`) from a script.
 - Validates that rendered UI matches metadata expectations. See [sail.md](sail.md).
 

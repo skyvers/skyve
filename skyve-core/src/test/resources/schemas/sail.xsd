@@ -140,7 +140,7 @@
   <xs:element name="suite" type="tns:suite">
     <xs:annotation>
       <xs:documentation>
-        A SAIL suite: an execution plan of independent members, each a workflow or automation file relative to the
+        A SAIL suite: an execution plan of independent members, each a scenario or automation file relative to the
         suite file's folder. Set-up members run first, in order; then the ordinary members, in order; then the
         optional restore, even after failures, if its own requirements passed. Each member gets its own run (no
         {run} or {var:name} sharing). Every ordinary member requires every set-up member.
@@ -191,7 +191,7 @@
     </xs:annotation>
   </xs:element>
 
-  <xs:element name="workflow" type="tns:workflow"/>
+  <xs:element name="scenario" type="tns:scenario"/>
 
   <xs:element name="zoomIn" type="tns:zoomIn"/>
 
@@ -940,12 +940,12 @@
     <xs:attribute name="name" type="xs:string" use="required"/>
   </xs:complexType>
 
-  <xs:complexType name="workflow">
+  <xs:complexType name="scenario">
     <xs:sequence>
       <xs:element name="description" type="xs:string" form="qualified" minOccurs="0">
         <xs:annotation>
           <xs:documentation>
-            What the workflow tests, in words, for the people reading the results: shown in the evidence pages and the trace.
+            What the scenario tests, in words, for the people reading the results: shown in the evidence pages and the trace.
             Plain text: a blank line starts a new paragraph, and other line breaks and indents are spaces. Tokens such
             as {run} are shown as written.
           </xs:documentation>
@@ -1007,7 +1007,7 @@
     <xs:attribute name="testStrategy" type="tns:testStrategy">
       <xs:annotation>
         <xs:documentation>
-          The default test strategy for the automations of unlocked members that state none; a workflow's or an
+          The default test strategy for the automations of unlocked members that state none; a scenario's or an
           automation's own testStrategy wins. Set-up, restore and lockTestStrategy="true" members ignore it.
         </xs:documentation>
       </xs:annotation>
@@ -1049,7 +1049,7 @@
     <xs:attribute name="file" type="xs:string" use="required">
       <xs:annotation>
         <xs:documentation>
-          The workflow or automation file: a normalised path relative to the suite file's folder, with / between
+          The scenario or automation file: a normalised path relative to the suite file's folder, with / between
           folders and no . or .. segments. It also names the member in requires.
         </xs:documentation>
       </xs:annotation>

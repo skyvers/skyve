@@ -48,7 +48,7 @@ import util.AbstractH2TestTruncate;
  * Tests the Control Panel's Download of a SAIL as a JUnit 5 test's source on H2. Above all, it generates the test for a
  * small SAIL automation through the Control Panel's own path (the {@code sailExecutor} enum's executor class, then
  * {@link DownloadSAIL#sailSource}) and compiles it with {@code javax.tools} against this test classpath, which holds the
- * SAIL harness ({@code util.sail}). That fails when the generated code stops compiling against the harness: a renamed
+ * SAIL harness ({@code org.skyve.sail}). That fails when the generated code stops compiling against the harness: a renamed
  * executor, a template naming a class or method the harness no longer has, or a generator that writes broken Java.
  * The SAIL user is saved and committed, so the data is truncated after each test.
  */
@@ -79,7 +79,7 @@ class DownloadSAILH2Test extends AbstractH2TestTruncate {
 		assertAll(() -> assertEquals("Sail.java", download.getFileName()),
 					() -> assertEquals(MimeType.plain, download.getMimeType()),
 					() -> assertTrue(source.contains("public class Sail extends PrimeFacesSelenium {"), source),
-					() -> assertTrue(source.contains("startBrowser(SailWorkflow.defaultBrowser(UserAgentType.tablet).baseUrl(\"" +
+					() -> assertTrue(source.contains("startBrowser(SailScenario.defaultBrowser(UserAgentType.tablet).baseUrl(\"" +
 														ControlPanelSAILFixture.BASE_URL + "\"));"), source),
 					() -> assertTrue(source.contains("login(null, \"TestUser\", \"pass\\\"word\");"), source),
 					() -> assertNull(bean.getUnescapedResults(), "the results are cleared"));
@@ -107,7 +107,7 @@ class DownloadSAILH2Test extends AbstractH2TestTruncate {
 
 		assertEquals("Sail.java", download.getFileName());
 		String source = text(download);
-		assertTrue(source.contains("SailWorkflow.defaultBrowser(UserAgentType.desktop)"), source);
+		assertTrue(source.contains("SailScenario.defaultBrowser(UserAgentType.desktop)"), source);
 		assertCompiles(source, classes);
 	}
 

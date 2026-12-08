@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <!--
 	Admin suite (admin.suite.xml), set-up after 00-precondition.xml: back up the data before the suite changes it, in each
-	renderer, as a workflow: PrimeFaces backs up, then SmartClient backs up, each waiting for its job. 99-restore.xml
+	renderer, as a scenario: PrimeFaces backs up, then SmartClient backs up, each waiting for its job. 99-restore.xml
 	restores the first backup listed, the newest, which is SmartClient's, and deletes both. The suite then leaves the
 	server as it found it (less the completed jobs list, see below) and can be rerun. 00-marker.xml then leaves a marker
 	that the restore must remove.
 -->
-<workflow testStrategy="Assert"
+<scenario testStrategy="Assert"
 			xsi:schemaLocation="http://www.skyve.org/xml/sail ../../../../main/java/schemas/sail.xsd"
 			xmlns="http://www.skyve.org/xml/sail"
 			xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
@@ -95,4 +95,4 @@
 			<logout />
 		</after>
 	</automation>
-</workflow>
+</scenario>

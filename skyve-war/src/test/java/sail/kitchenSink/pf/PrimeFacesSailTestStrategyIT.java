@@ -11,10 +11,10 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import util.AbstractPrimeFacesInterpretedSail;
-import util.sail.BrowserConfiguration;
-import util.sail.BrowserConfiguration.Browsers;
-import util.sail.Devices;
-import util.sail.SailSuite;
+import org.skyve.sail.BrowserConfiguration;
+import org.skyve.sail.BrowserConfiguration.Browsers;
+import org.skyve.sail.Devices;
+import org.skyve.sail.SailSuite;
 
 /**
  * Checks that SAIL test strategies behave as {@link org.skyve.metadata.sail.language.Automation.TestStrategy} documents,

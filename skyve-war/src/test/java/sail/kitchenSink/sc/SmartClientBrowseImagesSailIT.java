@@ -17,8 +17,8 @@ import com.codeborne.selenide.WebDriverRunner;
 
 import jakarta.annotation.Nonnull;
 import util.AbstractSmartClientInterpretedSail;
-import util.sail.BrowserConfiguration;
-import util.sail.BrowserConfiguration.Browsers;
+import org.skyve.sail.BrowserConfiguration;
+import org.skyve.sail.BrowserConfiguration.Browsers;
 
 /**
  * The image browser that SmartClient's HTML editor (CKEditor) opens in a window of its own

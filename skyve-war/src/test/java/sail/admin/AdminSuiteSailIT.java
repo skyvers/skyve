@@ -3,7 +3,7 @@ package sail.admin;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
-import util.AbstractInterpretedSailWorkflow;
+import util.AbstractInterpretedSailScenario;
 
 /**
  * Runs the admin module suite, {@code sail/admin/admin.suite.xml}, across both renderers: a backup, marker and restore
@@ -17,7 +17,7 @@ import util.AbstractInterpretedSailWorkflow;
 @Tag("sail")
 @Tag("admin")
 @Tag("destructive")
-class AdminSuiteSailIT extends AbstractInterpretedSailWorkflow {
+class AdminSuiteSailIT extends AbstractInterpretedSailScenario {
 	@Test
 	@SuppressWarnings("java:S2699") // the suite's test steps are the assertions: the harness fails the test when a member fails
 	void suite() {

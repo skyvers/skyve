@@ -13,9 +13,9 @@ import org.openqa.selenium.JavascriptExecutor;
 import com.codeborne.selenide.WebDriverRunner;
 
 import util.AbstractPrimeFacesInterpretedSail;
-import util.sail.BrowserConfiguration;
-import util.sail.BrowserConfiguration.Browsers;
-import util.sail.Devices;
+import org.skyve.sail.BrowserConfiguration;
+import org.skyve.sail.BrowserConfiguration.Browsers;
+import org.skyve.sail.Devices;
 
 /**
  * A select menu step ends only when its drop down has closed. At the end of the drop down's closing transition

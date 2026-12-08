@@ -138,9 +138,17 @@ Quick decision rules:
 
 > **JUnit version policy**: All new tests must use JUnit 5 (`org.junit.jupiter.api.Test`, package-private class, no `public` on test methods). `skyve-ext` contains older JUnit 4 tests — do not add new JUnit 4 tests there. JUnit 4 tests in `skyve-ext` are legacy; prefer extending or adding to existing JUnit 5 test files, or creating new JUnit 5 files.
 
-`skyve-war/src/test/java/util/` is copied into downstream projects by `skyve:assemble`.
-Keep only reusable test scaffolding there; put framework tests and internal test support
-under `org/skyve/` (including `org/skyve/util/deployed/` for the deployed harness).
+`skyve-war/src/test/java/util/` is copied into downstream projects by `skyve:assemble`. Keep only the reusable
+test bases there (the H2 test bases and the three SAIL bases). The SAIL harness engine is the `skyve-sail` module,
+package `org.skyve.sail`, which apps take as a test-scope dependency. Tests of the harness that need no metadata, H2 or Skyve server (including the ITs that need only a browser) go in
+`skyve-sail/src/test/java/org/skyve/sail/**`, with their fixtures in `skyve-sail/src/test/resources/org/skyve/sail`.
+Those that need `skyve-war`'s metadata (tests that parse SAIL need its `schemas/*.xsd`), H2 or a Skyve server go in
+`skyve-war/src/test/java/org/skyve/sail/**`, in the same package so they can use package-private hooks; the test of the
+`util` scenario base, `AbstractInterpretedSailScenarioTest`, is in skyve-war's `sail` package. Put other framework
+tests and internal test support under `org/skyve/` (including `org/skyve/util/deployed/` for the deployed harness). The exception is `skyve-war/src/test/java/sailcov/NamedByTheTest.java`, which must sit outside `org.skyve`, because `SailMedia` skips `org.skyve.` stack frames when it names a run.
+`sail.HarnessSelfContainedTest` (skyve-war) fails if anything under `util` uses more than `org.skyve.sail`, Skyve's
+main code and other `util` classes. `org.skyve.sail.SailSelfContainedTest` (skyve-sail) fails if the jar's main source
+or resources refer to `util` or `modules`.
 
 ### Detecting whether H2 is required
 
