@@ -11,7 +11,7 @@ import jakarta.servlet.http.HttpServletResponse;
  *
  * <p>Threading: immutable.
  */
-public final class ConversationRefusal extends RuntimeException {
+final class ConversationRefusal extends RuntimeException {
 	private static final long serialVersionUID = 2860345791873409154L;
 
 	/** The reason code, such as {@code disabled}. */
@@ -26,7 +26,7 @@ public final class ConversationRefusal extends RuntimeException {
 	 * @param code the reason code, which clients branch on; must not be {@code null}
 	 * @param message what was refused and why, for a person or an agent to read; must not be {@code null}
 	 */
-	public ConversationRefusal(int status, @Nonnull String code, @Nonnull String message) {
+	private ConversationRefusal(int status, @Nonnull String code, @Nonnull String message) {
 		super(message, null, false, false);
 		this.status = status;
 		this.code = code;
@@ -39,7 +39,7 @@ public final class ConversationRefusal extends RuntimeException {
 	 * @param message what was refused and why; must not be {@code null}
 	 * @return the refusal; never {@code null}
 	 */
-	public static @Nonnull ConversationRefusal forbidden(@Nonnull String code, @Nonnull String message) {
+	static @Nonnull ConversationRefusal forbidden(@Nonnull String code, @Nonnull String message) {
 		return new ConversationRefusal(HttpServletResponse.SC_FORBIDDEN, code, message);
 	}
 
@@ -51,7 +51,7 @@ public final class ConversationRefusal extends RuntimeException {
 	 * @param message what was refused and why; must not be {@code null}
 	 * @return the refusal; never {@code null}
 	 */
-	public static @Nonnull ConversationRefusal unprocessable(@Nonnull String code, @Nonnull String message) {
+	static @Nonnull ConversationRefusal unprocessable(@Nonnull String code, @Nonnull String message) {
 		return new ConversationRefusal(ConversationServlet.SC_UNPROCESSABLE_CONTENT, code, message);
 	}
 
@@ -60,7 +60,7 @@ public final class ConversationRefusal extends RuntimeException {
 	 *
 	 * @return the code; never {@code null}
 	 */
-	public @Nonnull String getCode() {
+	@Nonnull String getCode() {
 		return code;
 	}
 
@@ -69,7 +69,7 @@ public final class ConversationRefusal extends RuntimeException {
 	 *
 	 * @return the status
 	 */
-	public int getStatus() {
+	int getStatus() {
 		return status;
 	}
 }

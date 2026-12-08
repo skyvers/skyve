@@ -103,7 +103,13 @@ public final class ActionAvailability extends NoOpViewVisitor {
 	
 	/** Whether the walk is inside a bound column of a data grid or repeater, visiting its input widget. */
 	private boolean inBoundColumn;
-	
+
+	/**
+	 * Whether only triggers the user can use directly count (toolbar actions, buttons and links), as for
+	 * {@link #isDirectlyReachable(User, Document, View, String, Bean, String)}; event actions then do not.
+	 */
+	private boolean directOnly;
+
 	/**
 	 * The widget whose event handler was entered last, or {@code null} before the first.
 	 * The walk enters a handler before visiting its event actions, and handlers do not nest, so it is the widget
@@ -197,6 +203,64 @@ public final class ActionAvailability extends NoOpViewVisitor {
 		ActionAvailability availability = new ActionAvailability((CustomerImpl) user.getCustomer(), document, view, uxui, bean, implicitName.name());
 		availability.requestedImplicitName = implicitName;
 		availability.visitAndRefuseUnlessReachable(user);
+	}
+
+	/**
+	 * Indicates whether the view offers the user a trigger they can use directly for a custom or class-based action:
+	 * a toolbar action, a button or a link, reachable by the rules of
+	 * {@link #check(User, Document, View, String, Bean, String)}. A {@code <server>} event action does not count, as it
+	 * runs only when its widget's event fires. Unlike {@code check}, nothing is logged when there is no such trigger.
+	 *
+	 * <p>Complexity: as for {@link #check(User, Document, View, String, Bean, String)}.
+	 *
+	 * @param user the user the view is shown to; must not be {@code null}
+	 * @param document the document owning the view and the action; must not be {@code null}
+	 * @param view the view the user is shown, for the UX/UI; must not be {@code null}
+	 * @param uxui the UX/UI, which resolves component fragments; must not be {@code null}
+	 * @param bean the bean the view is rendered for; must not be {@code null}
+	 * @param actionName the action's resource (class) name; must not be {@code null}
+	 * @return {@code true} if a toolbar action, button or link for the action is reachable
+	 */
+	public static boolean isDirectlyReachable(@Nonnull User user,
+												@Nonnull Document document,
+												@Nonnull View view,
+												@Nonnull String uxui,
+												@Nonnull Bean bean,
+												@Nonnull String actionName) {
+		ActionAvailability availability = new ActionAvailability((CustomerImpl) user.getCustomer(), document, view, uxui, bean, actionName);
+		availability.directOnly = true;
+		availability.visit();
+		return availability.reachable;
+	}
+
+	/**
+	 * Indicates whether the view offers the user a trigger they can use directly for a built-in action: a toolbar
+	 * action, a button or a link, reachable by the rules of
+	 * {@link #check(User, Document, View, String, Bean, ImplicitActionName)}. A {@code <server>} event action does not
+	 * count, as it runs only when its widget's event fires. Unlike {@code check}, nothing is logged when there is no such
+	 * trigger.
+	 *
+	 * <p>Complexity: as for {@link #check(User, Document, View, String, Bean, ImplicitActionName)}.
+	 *
+	 * @param user the user the view is shown to; must not be {@code null}
+	 * @param document the document owning the view; must not be {@code null}
+	 * @param view the view the user is shown, for the UX/UI; must not be {@code null}
+	 * @param uxui the UX/UI, which resolves component fragments; must not be {@code null}
+	 * @param bean the bean the view is rendered for; must not be {@code null}
+	 * @param implicitName the built-in action; must not be {@code null}
+	 * @return {@code true} if a toolbar action, button or link for the action is reachable
+	 */
+	public static boolean isDirectlyReachable(@Nonnull User user,
+												@Nonnull Document document,
+												@Nonnull View view,
+												@Nonnull String uxui,
+												@Nonnull Bean bean,
+												@Nonnull ImplicitActionName implicitName) {
+		ActionAvailability availability = new ActionAvailability((CustomerImpl) user.getCustomer(), document, view, uxui, bean, implicitName.name());
+		availability.requestedImplicitName = implicitName;
+		availability.directOnly = true;
+		availability.visit();
+		return availability.reachable;
 	}
 
 	/**
@@ -566,7 +630,8 @@ public final class ActionAvailability extends NoOpViewVisitor {
 	}
 
 	/**
-	 * Records the event action's action as reachable when it is requested and the handler's widget is visible.
+	 * Records the event action's action as reachable when it is requested and the handler's widget is visible, unless
+	 * only direct triggers count.
 	 *
 	 * @param server the server-side event action metadata; must not be {@code null}
 	 * @param parentVisible whether the containers of the handler's widget are visible, which for a column's input
@@ -578,7 +643,8 @@ public final class ActionAvailability extends NoOpViewVisitor {
 		Action action = view.getAction(server.getActionName());
 		// Rule: an event action is a trigger when its widget (in a grid column: the grid) is visible, whatever its action
 		// An event action whose action does not exist triggers nothing, as for a link
-		if ((action != null) &&
+		if ((! directOnly) &&
+				(action != null) &&
 				isRequested(action, action.getImplicitName()) &&
 				parentVisible &&
 				(inBoundColumn || (! (eventSource instanceof Invisible invisible)) || visible(invisible))) {

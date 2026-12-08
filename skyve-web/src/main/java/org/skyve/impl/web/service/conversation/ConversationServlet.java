@@ -38,6 +38,7 @@ import jakarta.annotation.Nullable;
 import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import jakarta.servlet.http.HttpSession;
 
 /**
  * Drives a conversation with typed operations and no browser, through the views the user would be shown: the
@@ -45,8 +46,8 @@ import jakarta.servlet.http.HttpServletResponse;
  *
  * <p>The endpoint is off unless the configuration turns it on ({@code conversation.engine},
  * {@link UtilImpl#CONVERSATION_ENGINE}) and the user has the {@code admin.ConversationEngine} role, which grants no
- * document privileges: the user's own permissions govern every operation. Otherwise every request is answered with
- * status 403 and nothing else runs.
+ * document privileges: the user's own permissions govern every operation. Otherwise every {@code POST} is answered with
+ * status 403; with the setting off, before the user is even looked up.
  *
  * <p>A request is a {@code POST} of a JSON object with the session's CSRF token under {@code _csrf} and an
  * {@code op}: {@code open} with {@code module}, {@code document} and an optional {@code bizId}; or, on the
@@ -55,11 +56,13 @@ import jakarta.servlet.http.HttpServletResponse;
  * and {@code delete}. Every success answers with the observation (see {@link ConversationEngine}), whose {@code c}
  * names the conversation for the next request; {@code get} adds the {@code value}, and {@code delete} answers
  * {@code {"deleted":true}}. A refusal answers {@code {"error":{"code":code,"message":message}}} with status 403, 409 or
- * 422, and an error with status 500; either way the request is rolled back and the conversation stays as it was.
+ * 422, and an exception with status 500; either way, and for an error the container answers, the request is rolled back
+ * and the conversation stays as it was.
  *
  * <p>The conversation is kept and resumed exactly as the SmartClient edit servlet keeps it (in the conversations
- * cache, bound to the HTTP session); every response carries the session's CSRF token in its {@code X-CSRF-TOKEN}
- * header, once the gate has passed. A {@code GET} is refused with status 405.
+ * cache, bound to the HTTP session), and only conversations this endpoint opened in the session can be resumed: any
+ * other answers {@code conversationEnded}. Every response carries the session's CSRF token in its
+ * {@code X-CSRF-TOKEN} header, once the gate has passed. {@code GET} is not supported ({@link HttpServlet}'s 405).
  *
  * <p>Threading: thread-safe. A request on a conversation that another request is working on is refused
  * ({@code busy}, status 409) rather than queued, as two requests on one conversation would otherwise each work on a
@@ -80,7 +83,7 @@ public class ConversationServlet extends HttpServlet {
 	/** The most a request's body may hold. */
 	static final int MAXIMUM_BODY_BYTES = 64 * 1024;
 	/** The reason code of a malformed request. */
-	private static final String BAD_REQUEST = "badRequest";
+	static final String BAD_REQUEST = "badRequest";
 	/** The key of a refusal's object in an answer, and the reason code of an unexpected failure. */
 	private static final String ERROR = "error";
 	/** The name of the conversation's web id, in a request and in an observation. */
@@ -89,74 +92,24 @@ public class ConversationServlet extends HttpServlet {
 	private static final int CONVERSATION_KEY_LENGTH = 36;
 	/** The operations. */
 	private static final Set<String> OPS = Set.of("open", "observe", "set", "get", "action", "save", "delete");
+	/** The prefix of the session attribute that marks a conversation this endpoint opened, followed by its key. */
+	private static final String OPENED_ATTRIBUTE_PREFIX = ConversationServlet.class.getName() + '.';
 
 	/** The keys of the conversations a request is working on, in this server. */
 	private static final Set<String> BUSY = ConcurrentHashMap.newKeySet();
 
 	/**
-	 * Indicates whether the configuration and the user's roles allow the endpoint.
-	 *
-	 * @param user the user, or {@code null} when nobody is signed in
-	 * @return {@code true} if {@code conversation.engine} is on and the user has the {@code admin.ConversationEngine} role
-	 */
-	public static boolean isAllowed(@Nullable User user) {
-		return UtilImpl.CONVERSATION_ENGINE && (user != null) && user.isInRole(ROLE_MODULE_NAME, ROLE_NAME);
-	}
-
-	/**
-	 * Refuses a {@code GET}: with status 403 when the gate does not pass, else with status 405.
-	 */
-	@Override
-	protected void doGet(HttpServletRequest request, HttpServletResponse response) {
-		try {
-			get(request, response);
-		}
-		catch (IOException e) {
-			LOGGER.warn("Could not answer a conversation GET", e);
-		}
-	}
-
-	/**
-	 * Answers a {@code GET}, refusing it.
-	 *
-	 * @param request the request; must not be {@code null}
-	 * @param response the response; must not be {@code null}
-	 * @throws IOException if the answer cannot be written
-	 */
-	private static void get(@Nonnull HttpServletRequest request, @Nonnull HttpServletResponse response) throws IOException {
-		noCache(response);
-		if (! isAllowed(user(request))) {
-			write(response, HttpServletResponse.SC_FORBIDDEN, error("forbidden", "The conversation engine is not available"));
-			return;
-		}
-		write(response, HttpServletResponse.SC_METHOD_NOT_ALLOWED, error("methodNotAllowed", "Send a POST"));
-	}
-
-	/**
-	 * Runs one operation on a conversation, or opens one.
-	 */
-	@Override
-	protected void doPost(HttpServletRequest request, HttpServletResponse response) {
-		try {
-			post(request, response);
-		}
-		catch (IOException e) {
-			LOGGER.warn("Could not answer a conversation request", e);
-		}
-	}
-
-	/**
 	 * Runs one operation on a conversation, or opens one: the gate, the CSRF check, the request's checks and the
 	 * per-conversation lock, then the operation.
 	 *
-	 * @param request the request; must not be {@code null}
-	 * @param response the response; must not be {@code null}
 	 * @throws IOException if the request cannot be read or the answer written
 	 */
-	private static void post(@Nonnull HttpServletRequest request, @Nonnull HttpServletResponse response) throws IOException {
+	@Override
+	protected void doPost(HttpServletRequest request, HttpServletResponse response) throws IOException {
 		noCache(response);
-		User user = user(request);
-		if ((user == null) || (! isAllowed(user))) {
+		// the setting first, so that with the endpoint off nothing else runs
+		User user = UtilImpl.CONVERSATION_ENGINE ? user(request) : null;
+		if ((user == null) || (! user.isInRole(ROLE_MODULE_NAME, ROLE_NAME))) {
 			write(response, HttpServletResponse.SC_FORBIDDEN, error("forbidden", "The conversation engine is not available"));
 			return;
 		}
@@ -167,7 +120,8 @@ public class ConversationServlet extends HttpServlet {
 			write(response, SC_UNPROCESSABLE_CONTENT, error(BAD_REQUEST, "The request is not a JSON object"));
 			return;
 		}
-		if (! StateUtil.checkSessionToken(request.getSession(false), string(body, AbstractWebContext.CSRF_TOKEN_NAME))) {
+		HttpSession session = request.getSession(false);
+		if ((session == null) || (! StateUtil.checkSessionToken(session, string(body, AbstractWebContext.CSRF_TOKEN_NAME)))) {
 			LOGGER.warn("Conversation request refused: no valid CSRF token");
 			write(response, HttpServletResponse.SC_FORBIDDEN, error("csrf", "The request has no valid CSRF token"));
 			return;
@@ -179,7 +133,7 @@ public class ConversationServlet extends HttpServlet {
 		}
 
 		if ("open".equals(op)) {
-			Reply reply = process(request, user, body, op, null);
+			Reply reply = process(request, session, user, body, op, null);
 			write(response, reply.status(), reply.body());
 			return;
 		}
@@ -195,7 +149,7 @@ public class ConversationServlet extends HttpServlet {
 		}
 		try {
 			// written while the conversation is held, so that the client has the answer before another request can run
-			Reply reply = process(request, user, body, op, webId);
+			Reply reply = process(request, session, user, body, op, webId);
 			write(response, reply.status(), reply.body());
 		}
 		finally {
@@ -205,77 +159,120 @@ public class ConversationServlet extends HttpServlet {
 
 	/**
 	 * Gets or starts the conversation, runs the operation in its transaction and answers, as the SmartClient edit
-	 * servlet does; a refusal or an error is rolled back and the conversation is not cached again.
+	 * servlet does: the answer is built before the conversation is committed and cached, and anything short of that
+	 * (a refusal, an exception or an error) is rolled back and the conversation is not cached again.
 	 *
 	 * @param request the request; must not be {@code null}
+	 * @param session the request's session, whose CSRF token the request carried; must not be {@code null}
 	 * @param user the signed-in user the gate let through; must not be {@code null}
 	 * @param body the request's JSON object; must not be {@code null}
 	 * @param op the operation, one of {@link #OPS}; must not be {@code null}
 	 * @param webId the conversation's web id, or {@code null} to start one
 	 * @return the status and body to answer with; never {@code null}
 	 */
-	@SuppressWarnings("java:S1141") // the outer try owns the transaction, the inner switch the operations
 	private static @Nonnull Reply process(@Nonnull HttpServletRequest request,
+											@Nonnull HttpSession session,
 											@Nonnull User user,
 											@Nonnull Map<?, ?> body,
 											@Nonnull String op,
 											@Nullable String webId) {
 		AbstractPersistence persistence = null;
+		boolean answered = false;
 		try {
-			AbstractWebContext webContext;
-			if (webId == null) {
-				webContext = new SmartClientWebContext(UUID.randomUUID().toString(), request);
-				persistence = AbstractPersistence.get();
-				persistence.evictAllCached();
-				webContext.setConversation(persistence);
-			}
-			else {
-				webContext = StateUtil.getCachedConversation(webId, request);
-				if (webContext == null) {
-					throw new ConversationEndedException(request.getLocale());
-				}
-				persistence = Objects.requireNonNull(webContext.getConversation(), "The cached conversation's persistence");
-				persistence.setForThread();
-			}
+			AbstractWebContext webContext = conversation(request, session, webId);
+			persistence = Objects.requireNonNull(webContext.getConversation(), "The conversation's persistence");
 			String uxui = UserAgent.getSelection(request).getUxUi().getName();
 			persistence.begin();
 			persistence.setUser(user);
 
 			ConversationEngine engine = new ConversationEngine(user, uxui, webContext, persistence);
-			Map<String, Object> result = switch (op) {
-				case "open" -> engine.open(required(body, "module"), required(body, "document"), string(body, "bizId"));
-				case "set" -> {
-					if (! body.containsKey("value")) {
-						throw ConversationRefusal.unprocessable(BAD_REQUEST, "set needs a value, null to clear");
-					}
-					yield engine.set(required(body, "binding"), body.get("value"));
-				}
-				case "get" -> engine.get(required(body, "binding"));
-				case "action" -> engine.action(required(body, "name"));
-				case "save" -> engine.save();
-				case "delete" -> {
-					engine.delete();
-					Map<String, Object> deleted = new LinkedHashMap<>();
-					deleted.put("deleted", Boolean.TRUE);
-					yield deleted;
-				}
-				default -> engine.observe();
-			};
-			return new Reply(HttpServletResponse.SC_OK, JSON.marshall(result));
+			String answer = JSON.marshall(run(engine, body, op));
+			engine.keep();
+			if (webId == null) {
+				session.setAttribute(OPENED_ATTRIBUTE_PREFIX + webContext.getKey(), Boolean.TRUE);
+			}
+			answered = true;
+			return new Reply(HttpServletResponse.SC_OK, answer);
 		}
 		catch (ConversationRefusal e) {
-			rollback(persistence);
 			return new Reply(e.getStatus(), error(e.getCode(), e.getMessage()));
 		}
 		catch (Exception e) {
-			rollback(persistence);
 			return failure(op, e);
 		}
 		finally {
 			if (persistence != null) {
+				// also rolls back an error, which the container answers
+				if (! answered) {
+					persistence.rollback();
+				}
 				persistence.commit(true);
 			}
 		}
+	}
+
+	/**
+	 * Starts a conversation, or resumes one this endpoint opened in the session, as the SmartClient edit servlet does.
+	 *
+	 * @param request the request; must not be {@code null}
+	 * @param session the request's session; must not be {@code null}
+	 * @param webId the conversation's web id, or {@code null} to start one
+	 * @return the conversation, with its persistence set for the thread; never {@code null}
+	 * @throws ConversationEndedException if the conversation was not opened by this endpoint in the session, has left
+	 * 			the cache, or has no bean with the web id's bizId
+	 */
+	private static @Nonnull AbstractWebContext conversation(@Nonnull HttpServletRequest request,
+																@Nonnull HttpSession session,
+																@Nullable String webId) {
+		if (webId == null) {
+			AbstractWebContext result = new SmartClientWebContext(UUID.randomUUID().toString(), request);
+			AbstractPersistence persistence = AbstractPersistence.get();
+			persistence.evictAllCached();
+			result.setConversation(persistence);
+			return result;
+		}
+		String key = webId.substring(0, CONVERSATION_KEY_LENGTH);
+		// a conversation the user has open in a browser, or any other, is not the endpoint's to drive
+		AbstractWebContext result = Boolean.TRUE.equals(session.getAttribute(OPENED_ATTRIBUTE_PREFIX + key)) ?
+										StateUtil.getCachedConversation(webId, request) :
+										null;
+		if ((result == null) || (result.getNullableCurrentBean() == null)) {
+			throw new ConversationEndedException(request.getLocale());
+		}
+		Objects.requireNonNull(result.getConversation(), "The cached conversation's persistence").setForThread();
+		return result;
+	}
+
+	/**
+	 * Runs the request's operation.
+	 *
+	 * @param engine the engine for the conversation; must not be {@code null}
+	 * @param body the request's JSON object; must not be {@code null}
+	 * @param op the operation, one of {@link #OPS}; must not be {@code null}
+	 * @return the answer; never {@code null}
+	 * @throws Exception if the operation fails
+	 */
+	private static @Nonnull Map<String, Object> run(@Nonnull ConversationEngine engine, @Nonnull Map<?, ?> body, @Nonnull String op)
+	throws Exception {
+		return switch (op) {
+			case "open" -> engine.open(required(body, "module"), required(body, "document"), optional(body, "bizId"));
+			case "set" -> {
+				if (! body.containsKey("value")) {
+					throw ConversationRefusal.unprocessable(BAD_REQUEST, "set needs a value, null to clear");
+				}
+				yield engine.set(required(body, "binding"), body.get("value"));
+			}
+			case "get" -> engine.get(required(body, "binding"));
+			case "action" -> engine.action(required(body, "name"));
+			case "save" -> engine.save();
+			case "delete" -> {
+				engine.delete();
+				Map<String, Object> deleted = new LinkedHashMap<>();
+				deleted.put("deleted", Boolean.TRUE);
+				yield deleted;
+			}
+			default -> engine.observe();
+		};
 	}
 
 	/**
@@ -287,37 +284,27 @@ public class ConversationServlet extends HttpServlet {
 	 * @return the status and body to answer with; never {@code null}
 	 */
 	private static @Nonnull Reply failure(@Nonnull String op, @Nonnull Exception e) {
+		String message = e.getMessage();
 		if (e instanceof SecurityException) {
-			return new Reply(HttpServletResponse.SC_FORBIDDEN, error("security", e.getMessage()));
+			return new Reply(HttpServletResponse.SC_FORBIDDEN, error("security", message));
 		}
 		if ((e instanceof ConversationEndedException) || (e instanceof SessionEndedException)) {
-			return new Reply(HttpServletResponse.SC_CONFLICT, error("conversationEnded", e.getMessage()));
+			return new Reply(HttpServletResponse.SC_CONFLICT, error("conversationEnded", message));
 		}
 		if (e instanceof MessageException messageException) {
 			List<Message> messages = messageException.getMessages();
 			List<String> texts = new ArrayList<>(messages.size());
-			for (Message message : messages) {
-				texts.add(message.getText());
+			for (Message each : messages) {
+				texts.add(each.getText());
 			}
 			Map<String, Object> error = new LinkedHashMap<>();
 			error.put("code", "invalid");
-			error.put("message", e.getMessage());
+			error.put("message", message);
 			error.put("messages", texts);
 			return new Reply(SC_UNPROCESSABLE_CONTENT, JSON.marshall(Map.of(ERROR, error)));
 		}
 		String reference = WebErrorUtil.logFailureAndGetReference(LOGGER, "Conversation request failed for op " + op, e);
 		return new Reply(HttpServletResponse.SC_INTERNAL_SERVER_ERROR, error(ERROR, "The request failed. Reference: " + reference));
-	}
-
-	/**
-	 * Rolls a request's work back, if a persistence was started.
-	 *
-	 * @param persistence the conversation's persistence, or {@code null}
-	 */
-	private static void rollback(@Nullable AbstractPersistence persistence) {
-		if (persistence != null) {
-			persistence.rollback();
-		}
 	}
 
 	/**
@@ -361,8 +348,9 @@ public class ConversationServlet extends HttpServlet {
 		try {
 			return JSON.unmarshall(new String(bytes, StandardCharsets.UTF_8), Map.class);
 		}
-		catch (Exception e) {
-			LOGGER.warn("Conversation request is not JSON: {}", e.toString());
+		catch (@SuppressWarnings("unused") Exception e) {
+			// the body is the caller's text, so only its length is logged
+			LOGGER.warn("Conversation request of {} bytes is not a JSON object", Integer.valueOf(bytes.length));
 			return null;
 		}
 	}
@@ -376,6 +364,22 @@ public class ConversationServlet extends HttpServlet {
 	 */
 	private static @Nullable String string(@Nonnull Map<?, ?> body, @Nonnull String name) {
 		return (body.get(name) instanceof String result) ? result : null;
+	}
+
+	/**
+	 * Returns an optional string member of the request.
+	 *
+	 * @param body the request's JSON object; must not be {@code null}
+	 * @param name the member; must not be {@code null}
+	 * @return the string, or {@code null} if the member is missing or null
+	 * @throws ConversationRefusal {@code badRequest} if the member is present and not a string
+	 */
+	private static @Nullable String optional(@Nonnull Map<?, ?> body, @Nonnull String name) {
+		Object value = body.get(name);
+		if ((value == null) || (value instanceof String)) {
+			return (String) value;
+		}
+		throw ConversationRefusal.unprocessable(BAD_REQUEST, name + " must be a string");
 	}
 
 	/**

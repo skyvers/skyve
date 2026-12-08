@@ -3,8 +3,9 @@ package org.skyve.impl.web.service.conversation;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTimeout;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.skyve.impl.web.service.conversation.ConversationClient.KITCHEN_SINK;
 import static org.skyve.impl.web.service.conversation.ConversationClient.actions;
@@ -19,6 +20,8 @@ import static org.skyve.impl.web.service.conversation.ConversationClient.open;
 import static org.skyve.impl.web.service.conversation.ConversationClient.value;
 
 import java.math.BigDecimal;
+import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
@@ -48,13 +51,19 @@ import modules.test.AbstractSkyveTest;
 /**
  * Drives the agent fixture's edit view end to end through the real {@link ConversationServlet}, as an agent would
  * with no browser: the tax rerender, the lookup filtered by kind, the server change handler and the Approve action,
- * save, reopen and delete; and each refusal the view calls for, the permissions of a user who may only read, and
- * deleting a record someone else changed or deleted.
+ * save, reopen and delete; and each refusal the view calls for, the permissions of a user who may only read or no
+ * longer may access the fixture, and deleting a record someone else changed or deleted.
  */
-@SuppressWarnings({ "java:S1192", "java:S5960" }) // test literals and assertions
 class ConversationAgentFixtureH2Test extends AbstractSkyveTest {
 	private static final String AGENT_FIXTURE = AgentFixture.DOCUMENT_NAME;
 	private static final String TRAVEL = "Travel";
+	private static final String OBSERVE = "observe";
+	private static final String ACTION = "action";
+	private static final String NAME = "name";
+	private static final String SECURITY = "security";
+	private static final String TYPE_MISMATCH = "typeMismatch";
+	private static final String MARK_REVIEWED = "MarkReviewed";
+	private static final String GONE_MESSAGE = "No results were retrieved. Please contact your system administrator.";
 
 	private boolean originalEngine;
 	private boolean originalAccessControl;
@@ -82,17 +91,17 @@ class ConversationAgentFixtureH2Test extends AbstractSkyveTest {
 
 	@Test
 	void aClaimIsFilledInApprovedSavedReopenedAndDeleted() throws Exception {
-		AgentFixtureCategory fares = saveCategory("Fares", AgentFixtureCategory.Kind.travel, "0.10000", true, true);
+		String fares = saveCategory("Fares", AgentFixtureCategory.Kind.travel, "0.10000", true, true).getBizId();
 		String conversation = client.conversation(AGENT_FIXTURE);
 		conversation = client.setOk(conversation, AgentFixture.kindPropertyName, TRAVEL);
-		conversation = client.setOk(conversation, AgentFixture.categoryPropertyName, fares.getBizId());
+		conversation = client.setOk(conversation, AgentFixture.categoryPropertyName, fares);
 		Map<String, Object> taxed = ok(client.set(conversation, AgentFixture.amountPropertyName, new BigDecimal("22.00")));
 		conversation = client.setOk(c(taxed), AgentFixture.referencePropertyName, "R-1");
 		conversation = client.setOk(conversation, AgentFixture.showNotesPropertyName, Boolean.TRUE);
 		conversation = client.setOk(conversation, AgentFixture.notesPropertyName, "Taxi to the airport");
 		conversation = client.setOk(conversation, AgentFixture.lockedPropertyName, Boolean.TRUE);
-		Map<String, Object> observed = ok(client.post(op(conversation, "observe")));
-		Map<String, Object> approved = ok(client.post(op(conversation, "action", "name", "Approve")));
+		Map<String, Object> observed = ok(client.post(op(conversation, OBSERVE)));
+		Map<String, Object> approved = ok(client.post(op(conversation, ACTION, NAME, "Approve")));
 		Map<String, Object> saved = ok(client.post(op(c(approved), "save")));
 		String bizId = bizId(saved);
 		Map<String, Object> reopened = ok(client.post(open(KITCHEN_SINK, AGENT_FIXTURE, bizId)));
@@ -107,7 +116,7 @@ class ConversationAgentFixtureH2Test extends AbstractSkyveTest {
 					() -> assertEquals(Boolean.FALSE, observed.get("persisted")),
 					() -> assertEquals(Boolean.TRUE, saved.get("persisted")),
 					() -> assertEquals(TRAVEL, value(reopened, AgentFixture.kindPropertyName)),
-					() -> assertEquals(fares.getBizId(), value(reopened, AgentFixture.categoryPropertyName)),
+					() -> assertEquals(fares, value(reopened, AgentFixture.categoryPropertyName)),
 					() -> assertEquals(new BigDecimal("22.00"), value(reopened, AgentFixture.amountPropertyName)),
 					() -> assertEquals(new BigDecimal("20.00"), value(reopened, AgentFixture.amountExTaxPropertyName)),
 					() -> assertEquals(new BigDecimal("2.00"), value(reopened, AgentFixture.amountTaxPropertyName)),
@@ -116,7 +125,7 @@ class ConversationAgentFixtureH2Test extends AbstractSkyveTest {
 					() -> assertEquals(Boolean.TRUE, value(reopened, AgentFixture.lockedPropertyName)),
 					() -> assertEquals(Boolean.TRUE, value(reopened, AgentFixture.approvedPropertyName)),
 					() -> assertEquals(Boolean.TRUE, deleted.get("deleted")),
-					() -> assertNotEquals(HttpServletResponse.SC_OK, gone.getStatus(), body(gone)));
+					() -> assertEquals(List.of(GONE_MESSAGE), assertRefused(gone, ConversationServlet.SC_UNPROCESSABLE_CONTENT, "invalid").get("messages")));
 	}
 
 	@Test
@@ -148,7 +157,7 @@ class ConversationAgentFixtureH2Test extends AbstractSkyveTest {
 		String conversation = client.conversation(AGENT_FIXTURE);
 		MockHttpServletResponse set = client.set(conversation, AgentFixture.notesPropertyName, "typed");
 		MockHttpServletResponse get = client.get(conversation, AgentFixture.notesPropertyName);
-		Map<String, Object> hidden = ok(client.post(op(conversation, "observe")));
+		Map<String, Object> hidden = ok(client.post(op(conversation, OBSERVE)));
 		conversation = client.setOk(conversation, AgentFixture.showNotesPropertyName, Boolean.TRUE);
 		Map<String, Object> shown = ok(client.set(conversation, AgentFixture.notesPropertyName, "typed"));
 		assertAll(() -> assertRefused(set, HttpServletResponse.SC_FORBIDDEN, "invisible"),
@@ -162,7 +171,7 @@ class ConversationAgentFixtureH2Test extends AbstractSkyveTest {
 		String conversation = client.conversation(AGENT_FIXTURE);
 		MockHttpServletResponse set = client.set(conversation, AgentFixture.internalCodePropertyName, "X");
 		MockHttpServletResponse get = client.get(conversation, AgentFixture.internalCodePropertyName);
-		Map<String, Object> observed = ok(client.post(op(conversation, "observe")));
+		Map<String, Object> observed = ok(client.post(op(conversation, OBSERVE)));
 		assertAll(() -> assertRefused(set, HttpServletResponse.SC_FORBIDDEN, "notOnView"),
 					() -> assertRefused(get, HttpServletResponse.SC_FORBIDDEN, "notOnView"),
 					() -> assertNull(field(observed, AgentFixture.internalCodePropertyName)));
@@ -172,12 +181,12 @@ class ConversationAgentFixtureH2Test extends AbstractSkyveTest {
 	void approveIsRefusedUntilThereIsAnAmountAndACategory() throws Exception {
 		AgentFixtureCategory fares = saveCategory("Fares", AgentFixtureCategory.Kind.travel, "0.10000", true, true);
 		String conversation = client.conversation(AGENT_FIXTURE);
-		Map<String, Object> empty = ok(client.post(op(conversation, "observe")));
-		MockHttpServletResponse refused = client.post(op(conversation, "action", "name", "Approve"));
+		Map<String, Object> empty = ok(client.post(op(conversation, OBSERVE)));
+		MockHttpServletResponse refused = client.post(op(conversation, ACTION, NAME, "Approve"));
 		conversation = client.setOk(conversation, AgentFixture.kindPropertyName, TRAVEL);
 		conversation = client.setOk(conversation, AgentFixture.categoryPropertyName, fares.getBizId());
 		Map<String, Object> approvable = ok(client.set(conversation, AgentFixture.amountPropertyName, Long.valueOf(10)));
-		Map<String, Object> approved = ok(client.post(op(c(approvable), "action", "name", "Approve")));
+		Map<String, Object> approved = ok(client.post(op(c(approvable), ACTION, NAME, "Approve")));
 		assertAll(() -> assertFalse(actions(empty).contains("Approve"), empty.toString()),
 					() -> assertRefused(refused, HttpServletResponse.SC_FORBIDDEN, "actionNotOffered"),
 					() -> assertTrue(actions(approvable).contains("Approve"), approvable.toString()),
@@ -186,17 +195,19 @@ class ConversationAgentFixtureH2Test extends AbstractSkyveTest {
 
 	@Test
 	void theCategoryLookupRefusesInactiveCategoriesAndCategoriesOfTheOtherKind() throws Exception {
-		AgentFixtureCategory fares = saveCategory("Fares", AgentFixtureCategory.Kind.travel, "0.10000", true, true);
+		String fares = saveCategory("Fares", AgentFixtureCategory.Kind.travel, "0.10000", true, true).getBizId();
 		AgentFixtureCategory retired = saveCategory("Retired", AgentFixtureCategory.Kind.travel, "0.10000", true, false);
 		AgentFixtureCategory pens = saveCategory("Pens", AgentFixtureCategory.Kind.office, "0.10000", true, true);
 		String conversation = client.conversation(AGENT_FIXTURE);
 		conversation = client.setOk(conversation, AgentFixture.kindPropertyName, TRAVEL);
 		MockHttpServletResponse inactive = client.set(conversation, AgentFixture.categoryPropertyName, retired.getBizId());
 		MockHttpServletResponse otherKind = client.set(conversation, AgentFixture.categoryPropertyName, pens.getBizId());
-		Map<String, Object> picked = ok(client.set(conversation, AgentFixture.categoryPropertyName, fares.getBizId()));
+		Map<String, Object> refused = ok(client.post(op(conversation, OBSERVE)));
+		Map<String, Object> picked = ok(client.set(conversation, AgentFixture.categoryPropertyName, fares));
 		assertAll(() -> assertRefused(inactive, HttpServletResponse.SC_FORBIDDEN, "notOffered"),
 					() -> assertRefused(otherKind, HttpServletResponse.SC_FORBIDDEN, "notOffered"),
-					() -> assertEquals(fares.getBizId(), value(picked, AgentFixture.categoryPropertyName)));
+					() -> assertNull(value(refused, AgentFixture.categoryPropertyName), "refused before assigning"),
+					() -> assertEquals(fares, value(picked, AgentFixture.categoryPropertyName)));
 	}
 
 	@Test
@@ -221,16 +232,64 @@ class ConversationAgentFixtureH2Test extends AbstractSkyveTest {
 	@Test
 	void valuesOfTheWrongTypeAreRefused() throws Exception {
 		String conversation = client.conversation(AGENT_FIXTURE);
-		assertAll(() -> assertRefused(client.set(conversation, AgentFixture.amountPropertyName, "22,00"), ConversationServlet.SC_UNPROCESSABLE_CONTENT, "typeMismatch"),
-					() -> assertRefused(client.set(conversation, AgentFixture.kindPropertyName, "travel"), ConversationServlet.SC_UNPROCESSABLE_CONTENT, "typeMismatch"),
-					() -> assertRefused(client.set(conversation, AgentFixture.lockedPropertyName, "true"), ConversationServlet.SC_UNPROCESSABLE_CONTENT, "typeMismatch"),
-					() -> assertRefused(client.set(conversation, AgentFixture.referencePropertyName, Long.valueOf(5)), ConversationServlet.SC_UNPROCESSABLE_CONTENT, "typeMismatch"));
+		Map<String, Object> before = ok(client.post(op(conversation, OBSERVE)));
+		MockHttpServletResponse amount = client.set(conversation, AgentFixture.amountPropertyName, "22,00");
+		MockHttpServletResponse rounded = client.set(conversation, AgentFixture.amountPropertyName, new BigDecimal("1.005"));
+		MockHttpServletResponse kind = client.set(conversation, AgentFixture.kindPropertyName, "travel");
+		MockHttpServletResponse locked = client.set(conversation, AgentFixture.lockedPropertyName, "true");
+		MockHttpServletResponse reference = client.set(conversation, AgentFixture.referencePropertyName, Long.valueOf(5));
+		Map<String, Object> after = ok(client.post(op(conversation, OBSERVE)));
+		assertAll(() -> assertRefused(amount, ConversationServlet.SC_UNPROCESSABLE_CONTENT, TYPE_MISMATCH),
+					() -> assertRefused(rounded, ConversationServlet.SC_UNPROCESSABLE_CONTENT, TYPE_MISMATCH),
+					() -> assertRefused(kind, ConversationServlet.SC_UNPROCESSABLE_CONTENT, TYPE_MISMATCH),
+					() -> assertRefused(locked, ConversationServlet.SC_UNPROCESSABLE_CONTENT, TYPE_MISMATCH),
+					() -> assertRefused(reference, ConversationServlet.SC_UNPROCESSABLE_CONTENT, TYPE_MISMATCH),
+					() -> assertEquals(before.get("fields"), after.get("fields"), "the refusals changed nothing"));
+	}
+
+	/**
+	 * A number with a huge exponent is refused before it is expanded, so the request returns promptly.
+	 */
+	@Test
+	void aHugeAmountIsRefusedPromptly() throws Exception {
+		String conversation = client.conversation(AGENT_FIXTURE);
+		String body = client.json(op(conversation, "set", "binding", AgentFixture.amountPropertyName, "value", "VALUE"))
+							.replace("\"VALUE\"", "1e10000000");
+		MockHttpServletResponse refused = assertTimeout(Duration.ofSeconds(1), () -> client.postText(body));
+		assertRefused(refused, ConversationServlet.SC_UNPROCESSABLE_CONTENT, TYPE_MISMATCH);
+	}
+
+	/**
+	 * Mark Reviewed is not on the toolbar or a button: only flagging fires it, so it cannot be run, or offered, as an
+	 * action.
+	 */
+	@Test
+	void markReviewedRunsOnlyWhenFlaggingFiresIt() throws Exception {
+		String conversation = client.conversation(AGENT_FIXTURE);
+		MockHttpServletResponse direct = client.post(op(conversation, ACTION, NAME, MARK_REVIEWED));
+		Map<String, Object> observed = ok(client.post(op(conversation, OBSERVE)));
+		assertAll(() -> assertRefused(direct, HttpServletResponse.SC_FORBIDDEN, "actionNotOffered"),
+					() -> assertEquals(Long.valueOf(0), value(observed, AgentFixture.reviewedCountPropertyName), "not run"),
+					() -> assertFalse(actions(observed).contains(MARK_REVIEWED), observed.toString()));
+	}
+
+	/**
+	 * Access is checked on every operation, not only when the conversation is opened.
+	 */
+	@Test
+	void aUserWhoNoLongerHasAccessCannotCarryOn() throws Exception {
+		// made first: saving a user on the thread's persistence once the engine has used it fails its unique check
+		User withoutAccess = engineUser(null);
+		String conversation = client.conversation(AGENT_FIXTURE);
+		client.signIn(withoutAccess);
+		assertAll(() -> assertRefused(client.post(op(conversation, OBSERVE)), HttpServletResponse.SC_FORBIDDEN, SECURITY),
+					() -> assertRefused(client.set(conversation, AgentFixture.referencePropertyName, "R-1"), HttpServletResponse.SC_FORBIDDEN, SECURITY));
 	}
 
 	@Test
 	void aUserWhoCannotAccessTheDocumentCannotOpenIt() throws Exception {
 		client.signIn(engineUser(null));
-		assertRefused(client.post(open(AGENT_FIXTURE)), HttpServletResponse.SC_FORBIDDEN, "security");
+		assertRefused(client.post(open(AGENT_FIXTURE)), HttpServletResponse.SC_FORBIDDEN, SECURITY);
 	}
 
 	@Test
@@ -243,26 +302,33 @@ class ConversationAgentFixtureH2Test extends AbstractSkyveTest {
 		String existing = c(ok(client.post(open(KITCHEN_SINK, AGENT_FIXTURE, claim.getBizId()))));
 		MockHttpServletResponse update = client.post(op(existing, "save"));
 		MockHttpServletResponse delete = client.post(op(existing, "delete"));
-		MockHttpServletResponse approve = client.post(op(existing, "action", "name", "Approve"));
-		assertAll(() -> assertRefused(create, HttpServletResponse.SC_FORBIDDEN, "security"),
-					() -> assertRefused(update, HttpServletResponse.SC_FORBIDDEN, "security"),
-					() -> assertRefused(delete, HttpServletResponse.SC_FORBIDDEN, "security"),
-					() -> assertRefused(approve, HttpServletResponse.SC_FORBIDDEN, "security"));
+		MockHttpServletResponse approve = client.post(op(existing, ACTION, NAME, "Approve"));
+		assertAll(() -> assertRefused(create, HttpServletResponse.SC_FORBIDDEN, SECURITY),
+					() -> assertRefused(update, HttpServletResponse.SC_FORBIDDEN, SECURITY),
+					() -> assertRefused(delete, HttpServletResponse.SC_FORBIDDEN, SECURITY),
+					() -> assertRefused(approve, HttpServletResponse.SC_FORBIDDEN, SECURITY));
 	}
 
 	@Test
 	void aDeleteIsRefusedOnceSomeoneElseDeletedOrChangedTheRecord() throws Exception {
 		AgentFixtureCategory fares = saveCategory("Fares", AgentFixtureCategory.Kind.travel, "0.10000", true, true);
-		AgentFixture deletedElsewhere = saveClaim(fares);
-		AgentFixture changedElsewhere = saveClaim(fares);
-		String deletedC = c(ok(client.post(open(KITCHEN_SINK, AGENT_FIXTURE, deletedElsewhere.getBizId()))));
-		String changedC = c(ok(client.post(open(KITCHEN_SINK, AGENT_FIXTURE, changedElsewhere.getBizId()))));
-		elsewhere(deletedElsewhere.getBizId(), true);
-		elsewhere(changedElsewhere.getBizId(), false);
+		String deletedElsewhere = saveClaim(fares).getBizId();
+		String changedElsewhere = saveClaim(fares).getBizId();
+		String deletedC = c(ok(client.post(open(KITCHEN_SINK, AGENT_FIXTURE, deletedElsewhere))));
+		String changedC = c(ok(client.post(open(KITCHEN_SINK, AGENT_FIXTURE, changedElsewhere))));
+		elsewhere(deletedElsewhere, true);
+		elsewhere(changedElsewhere, false);
 		Map<String, Object> deleted = assertRefused(client.post(op(deletedC, "delete")), ConversationServlet.SC_UNPROCESSABLE_CONTENT, "invalid");
 		Map<String, Object> changed = assertRefused(client.post(op(changedC, "delete")), ConversationServlet.SC_UNPROCESSABLE_CONTENT, "invalid");
-		assertAll(() -> assertTrue(String.valueOf(deleted.get("messages")).contains("already deleted"), deleted.toString()),
-					() -> assertFalse(String.valueOf(changed.get("messages")).isEmpty(), changed.toString()));
+		List<?> changedMessages = (List<?>) changed.get("messages");
+		String changedBy = u.getName();
+		AgentFixture kept = retrieve(changedElsewhere);
+		assertAll(() -> assertEquals(List.of("Failed to delete this information as it was already deleted by someone else after you looked at it."),
+										deleted.get("messages")),
+					() -> assertEquals(1, changedMessages.size(), changed.toString()),
+					() -> assertTrue(String.valueOf(changedMessages.get(0)).contains(changedBy), "names who changed it: " + changed),
+					() -> assertNotNull(kept, "the record changed elsewhere is still there"),
+					() -> assertEquals("Changed elsewhere", (kept == null) ? null : kept.getReference()));
 	}
 
 	// harness
@@ -305,6 +371,18 @@ class ConversationAgentFixtureH2Test extends AbstractSkyveTest {
 		}
 		persistence.commit(true);
 		AbstractPersistence.get().setUser(u);
+	}
+
+	/** Retrieves a claim in a transaction of its own, as another user's request would. */
+	private AgentFixture retrieve(String bizId) {
+		AbstractPersistence persistence = AbstractPersistence.get();
+		persistence.setUser(u);
+		persistence.begin();
+		persistence.evictAllCached();
+		AgentFixture result = persistence.retrieve(KITCHEN_SINK, AGENT_FIXTURE, bizId);
+		persistence.commit(true);
+		AbstractPersistence.get().setUser(u);
+		return result;
 	}
 
 	/**

@@ -3,6 +3,8 @@ package org.skyve.impl.web.service.conversation;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.io.UnsupportedEncodingException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -131,19 +133,21 @@ final class ConversationClient {
 
 	/** Posts a body as it is. */
 	MockHttpServletResponse postText(String body) {
-		MockHttpServletResponse result = new MockHttpServletResponse();
-		new ConversationServlet().doPost(request(body), result);
-		AbstractPersistence.get().setUser(testUser);
-		return result;
+		return post(request(body));
 	}
 
-	/** Sends a GET. */
-	MockHttpServletResponse get() {
-		MockHttpServletRequest request = request("");
-		request.setMethod("GET");
+	/** Posts a request. */
+	MockHttpServletResponse post(MockHttpServletRequest request) {
 		MockHttpServletResponse result = new MockHttpServletResponse();
-		new ConversationServlet().doGet(request, result);
-		AbstractPersistence.get().setUser(testUser);
+		try {
+			new ConversationServlet().doPost(request, result);
+		}
+		catch (IOException e) {
+			throw new UncheckedIOException(e);
+		}
+		finally {
+			AbstractPersistence.get().setUser(testUser);
+		}
 		return result;
 	}
 

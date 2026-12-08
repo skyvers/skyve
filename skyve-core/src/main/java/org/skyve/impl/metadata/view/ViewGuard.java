@@ -52,8 +52,9 @@ import jakarta.annotation.Nullable;
  * with its {@code <component>} fragments walked in place, and records for each binding whether its widget is visible
  * (it and every enclosing container) and enabled (it and every enclosing form and tab, and for a text field or text
  * area, not {@code editable="false"}), with the conditions evaluated against the bean, as the SmartClient renderer
- * evaluates them when it applies posted values. When several widgets have one binding, the binding takes the one the
- * user can do most with: enabled and visible, then visible, then the first.
+ * evaluates them when it applies posted values; for a lookup, it also records whether its pick and its clear are
+ * disabled. When several widgets have one binding, the binding takes the one the user can do most with: enabled and
+ * visible, then visible, then the first.
  *
  * <p>Unlike the renderers, a client-side event action that would enable or show a widget in the browser
  * ({@code <setDisabled>}, {@code <setInvisible>}, {@code <toggleDisabled>}, {@code <toggleVisibility>}) is not taken
@@ -120,6 +121,10 @@ public final class ViewGuard extends NoOpViewVisitor {
 		private final boolean visible;
 		/** Whether the widget and all its containers are enabled, and a text widget editable. */
 		private final boolean enabled;
+		/** Whether a value can be picked: {@code false} for a lookup whose pick is disabled for the bean. */
+		private final boolean pickable;
+		/** Whether the value can be cleared: {@code false} for a lookup whose clear is disabled for the bean. */
+		private final boolean clearable;
 
 		/**
 		 * Creates the state of one widget.
@@ -128,12 +133,21 @@ public final class ViewGuard extends NoOpViewVisitor {
 		 * @param widget the widget metadata; must not be {@code null}
 		 * @param visible whether the widget and all its containers are visible
 		 * @param enabled whether the widget and all its containers are enabled, and a text widget editable
+		 * @param pickable whether a value can be picked; {@code false} for a lookup whose pick is disabled
+		 * @param clearable whether the value can be cleared; {@code false} for a lookup whose clear is disabled
 		 */
-		private Field(@Nonnull String binding, @Nonnull InputWidget widget, boolean visible, boolean enabled) {
+		private Field(@Nonnull String binding,
+						@Nonnull InputWidget widget,
+						boolean visible,
+						boolean enabled,
+						boolean pickable,
+						boolean clearable) {
 			this.binding = binding;
 			this.widget = widget;
 			this.visible = visible;
 			this.enabled = enabled;
+			this.pickable = pickable;
+			this.clearable = clearable;
 		}
 
 		/**
@@ -173,9 +187,27 @@ public final class ViewGuard extends NoOpViewVisitor {
 		}
 
 		/**
-		 * Returns the event actions the browser runs when the user changes the widget's value and leaves it, in the
-		 * order it runs them: the widget's change handler's actions, then its blur handler's actions; for a lookup,
-		 * which has neither, its picked handler's actions, or its cleared handler's actions when the value is cleared.
+		 * Decides whether the user can set the widget's value: it is visible and enabled, and for a lookup, its pick
+		 * (or, when clearing, its clear) is not disabled.
+		 *
+		 * @param clearing {@code true} when the value is being cleared (set to {@code null})
+		 * @return why the set is refused, or {@code null} if it is allowed
+		 */
+		public @Nullable Refusal refuseSet(boolean clearing) {
+			if (! visible) {
+				return Refusal.INVISIBLE;
+			}
+			if ((! enabled) || (! (clearing ? clearable : pickable))) {
+				return Refusal.DISABLED;
+			}
+			return null;
+		}
+
+		/**
+		 * Returns the event actions the browser runs when the user enters the widget, changes its value and leaves it,
+		 * in the order it runs them: the widget's focus handler's actions, its change handler's actions, then its blur
+		 * handler's actions; for a lookup, which has none of these, its picked handler's actions, or its cleared
+		 * handler's actions when the value is cleared.
 		 *
 		 * <p>Complexity: O(h) time and space, where h is the number of event actions of those handlers.
 		 *
@@ -188,10 +220,14 @@ public final class ViewGuard extends NoOpViewVisitor {
 				result.addAll(clearing ? lookup.getClearedActions() : lookup.getPickedActions());
 			}
 			else {
+				Focusable focusable = (widget instanceof Focusable f) ? f : null;
+				if (focusable != null) {
+					result.addAll(focusable.getFocusActions());
+				}
 				if (widget instanceof Changeable changeable) {
 					result.addAll(changeable.getChangedActions());
 				}
-				if (widget instanceof Focusable focusable) {
+				if (focusable != null) {
 					result.addAll(focusable.getBlurActions());
 				}
 			}
@@ -296,23 +332,16 @@ public final class ViewGuard extends NoOpViewVisitor {
 	}
 
 	/**
-	 * Decides whether the user can set a binding: an input widget for it is visible and enabled.
+	 * Decides whether the user can set a binding: an input widget for it is visible and enabled, and for a lookup,
+	 * its pick (or, when clearing, its clear) is not disabled (see {@link Field#refuseSet(boolean)}).
 	 *
 	 * @param binding the binding as the view declares it; must not be {@code null}
+	 * @param clearing {@code true} when the value is being cleared (set to {@code null})
 	 * @return why the set is refused, or {@code null} if it is allowed
 	 */
-	public @Nullable Refusal refuseSet(@Nonnull String binding) {
+	public @Nullable Refusal refuseSet(@Nonnull String binding, boolean clearing) {
 		Field field = fields.get(binding);
-		if (field == null) {
-			return Refusal.NOT_ON_VIEW;
-		}
-		if (! field.isVisible()) {
-			return Refusal.INVISIBLE;
-		}
-		if (! field.isEnabled()) {
-			return Refusal.DISABLED;
-		}
-		return null;
+		return (field == null) ? Refusal.NOT_ON_VIEW : field.refuseSet(clearing);
 	}
 
 	/**
@@ -337,8 +366,7 @@ public final class ViewGuard extends NoOpViewVisitor {
 	 */
 	@Override
 	protected boolean visible(@Nonnull Invisible invisible) {
-		String condition = invisible.getInvisibleCondition();
-		return (condition == null) || (! bean.evaluateCondition(condition));
+		return ! holds(invisible.getInvisibleCondition());
 	}
 
 	/**
@@ -346,13 +374,23 @@ public final class ViewGuard extends NoOpViewVisitor {
 	 */
 	@Override
 	protected boolean enabled(@Nonnull Disableable disableable) {
-		String condition = disableable.getDisabledCondition();
-		return (condition == null) || (! bean.evaluateCondition(condition));
+		return ! holds(disableable.getDisabledCondition());
+	}
+
+	/**
+	 * Evaluates a condition against the bean.
+	 *
+	 * @param condition the condition, or {@code null} when none was declared
+	 * @return {@code true} if there is a condition and it is true for the bean
+	 */
+	private boolean holds(@Nullable String condition) {
+		return (condition != null) && bean.evaluateCondition(condition);
 	}
 
 	/**
 	 * Records an input widget's state for its binding, unless it is in a data widget or has no binding, keeping the
-	 * most capable widget when the binding was already found.
+	 * most capable widget when the binding was already found. A lookup's disable pick and disable clear conditions are
+	 * evaluated too, as the renderers hide its pick and clear buttons when they are true.
 	 *
 	 * @param widget the input widget; must not be {@code null}
 	 * @param parentVisible whether all ancestor metadata is visible
@@ -366,7 +404,13 @@ public final class ViewGuard extends NoOpViewVisitor {
 		}
 		boolean widgetVisible = parentVisible && visible(widget);
 		boolean widgetEnabled = parentEnabled && enabled(widget) && (! Boolean.FALSE.equals(editable));
-		Field field = new Field(binding, widget, widgetVisible, widgetEnabled);
+		boolean pickable = true;
+		boolean clearable = true;
+		if (widget instanceof LookupDescription lookup) {
+			pickable = ! holds(lookup.getDisablePickCondition());
+			clearable = ! holds(lookup.getDisableClearCondition());
+		}
+		Field field = new Field(binding, widget, widgetVisible, widgetEnabled, pickable, clearable);
 		Field existing = fields.get(binding);
 		if ((existing == null) || (field.rank() > existing.rank())) {
 			fields.put(binding, field);

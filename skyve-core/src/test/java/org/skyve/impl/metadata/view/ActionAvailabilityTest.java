@@ -304,6 +304,41 @@ class ActionAvailabilityTest {
 		assertAll(streams.stream().flatMap(Function.identity()));
 	}
 
+	/**
+	 * A direct trigger is one the user can use: a toolbar action, a button or a link. An event action counts for
+	 * {@code check}, but not for {@code isDirectlyReachable}, for custom and built-in actions alike.
+	 */
+	@Test
+	void onlyToolbarButtonAndLinkTriggersAreDirectlyReachable() {
+		ViewImpl view = editView();
+		ActionImpl toolbar = customAction("tool", "ToolClass");
+		toolbar.setXmlInvisibleCondition("toolHidden");
+		view.putAction(toolbar);
+		String evented = eventAction(view, "evt");
+		String buttoned = eventAction(view, "btn");
+		ActionImpl save = new ActionImpl();
+		save.setName("save");
+		save.setImplicitName(ImplicitActionName.Save);
+		save.setInActionPanel(Boolean.FALSE);
+		view.putAction(save);
+		Form form = new Form();
+		TextField field = textField("fieldHidden");
+		field.getChangedActions().add(server(evented));
+		field.getBlurActions().add(server("save"));
+		addToForm(form, field);
+		addToForm(form, button(buttoned));
+		view.getContained().add(form);
+
+		String[] conditions = {"toolHidden", "fieldHidden"};
+		assertAll(Stream.of(cases("toolbar", t -> ! is(t, "toolHidden"), t -> direct(view, t, "ToolClass"), conditions),
+								cases("button", t -> true, t -> direct(view, t, "btnClass"), conditions),
+								cases("event", t -> false, t -> direct(view, t, "evtClass"), conditions),
+								cases("event for check", t -> ! is(t, "fieldHidden"), t -> passes(view, t, "evtClass"), conditions),
+								cases("event Save", t -> false, t -> direct(view, t, ImplicitActionName.Save), conditions),
+								cases("event Save for check", t -> ! is(t, "fieldHidden"), t -> passes(view, t, ImplicitActionName.Save), conditions))
+							.flatMap(Function.identity()));
+	}
+
 	@Test
 	void viewWithoutActionsOffersNone() {
 		ViewImpl view = editView();
@@ -736,6 +771,14 @@ class ActionAvailabilityTest {
 
 	private boolean passes(ViewImpl view, Map<String, Boolean> table, ImplicitActionName implicitName) {
 		return passes(() -> ActionAvailability.check(user, document, view, UXUI, truthTableBean(table), implicitName));
+	}
+
+	private boolean direct(ViewImpl view, Map<String, Boolean> table, String actionName) {
+		return ActionAvailability.isDirectlyReachable(user, document, view, UXUI, truthTableBean(table), actionName);
+	}
+
+	private boolean direct(ViewImpl view, Map<String, Boolean> table, ImplicitActionName implicitName) {
+		return ActionAvailability.isDirectlyReachable(user, document, view, UXUI, truthTableBean(table), implicitName);
 	}
 
 	/** Checks a row link with the form conditions on the form bean and the row conditions on the row bean only. */

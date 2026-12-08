@@ -1,5 +1,6 @@
 package org.skyve.impl.web.service.conversation;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -11,12 +12,13 @@ import java.util.Set;
 import org.skyve.EXT;
 import org.skyve.domain.Bean;
 import org.skyve.domain.PersistentBean;
-import org.skyve.domain.messages.ActionUnavailableException;
 import org.skyve.domain.messages.Message;
 import org.skyve.domain.messages.OptimisticLockException;
 import org.skyve.domain.messages.OptimisticLockException.OperationType;
 import org.skyve.domain.messages.SecurityException;
 import org.skyve.domain.messages.ValidationException;
+import org.skyve.domain.types.Decimal;
+import org.skyve.domain.types.Enumeration;
 import org.skyve.domain.types.OptimisticLock;
 import org.skyve.impl.bind.BindUtil;
 import org.skyve.impl.cache.StateUtil;
@@ -29,7 +31,12 @@ import org.skyve.impl.metadata.view.ViewGuard.Refusal;
 import org.skyve.impl.metadata.view.event.EventAction;
 import org.skyve.impl.metadata.view.event.RerenderEventAction;
 import org.skyve.impl.metadata.view.event.ServerSideActionEventAction;
+import org.skyve.impl.metadata.view.widget.bound.input.Combo;
+import org.skyve.impl.metadata.view.widget.bound.input.InputWidget;
 import org.skyve.impl.metadata.view.widget.bound.input.LookupDescription;
+import org.skyve.impl.metadata.view.widget.bound.input.Radio;
+import org.skyve.impl.metadata.view.widget.bound.input.Slider;
+import org.skyve.impl.metadata.view.widget.bound.input.Spinner;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.web.AbstractWebContext;
 import org.skyve.impl.web.WebUtil;
@@ -40,6 +47,7 @@ import org.skyve.metadata.controller.ServerSideActionResult;
 import org.skyve.metadata.model.Attribute;
 import org.skyve.metadata.model.Attribute.AttributeType;
 import org.skyve.metadata.model.document.Bizlet;
+import org.skyve.metadata.model.document.Bizlet.DomainValue;
 import org.skyve.metadata.model.document.Document;
 import org.skyve.metadata.model.document.Reference;
 import org.skyve.metadata.model.document.Relation;
@@ -62,14 +70,17 @@ import jakarta.annotation.Nullable;
  * servlet runs the browser's requests: open, observe, set, get, action, save and delete.
  *
  * <p>Every operation works on the conversation's current bean and its view for the request's UX/UI (the create view
- * for a new bean, else the edit view). {@code set} and {@code get} are guarded by {@link ViewGuard}; {@code action},
- * {@code save} and {@code delete} by {@link ActionAvailability}, unchanged; an association is checked against the
- * records its lookup would offer. A refusal is thrown as a {@link ConversationRefusal}; other failures propagate, and the
+ * for a new bean, else the edit view), and first checks, as the edit servlet does on every request, that the user may
+ * access the bean's document. {@code set} and {@code get} are guarded by {@link ViewGuard}; a value must be one the
+ * widget offers (a lookup's records, a combo's or radio group's domain values, a spinner's or slider's range).
+ * {@code action}, {@code save} and {@code delete} need a toolbar action, button or link the user can use
+ * ({@link ActionAvailability#isDirectlyReachable}); an action that only an event fires runs only through the
+ * {@code set} that fires it. A refusal is thrown as a {@link ConversationRefusal}; other failures propagate, and the
  * caller rolls back and does not cache the conversation.
  *
  * <p>Side effects: the operations that change the conversation (all but {@code observe} and {@code get}) run the
- * bizlet, interceptor and action code the browser's request would, commit the conversation's transaction and cache the
- * conversation ({@link StateUtil#commitAndCacheConversation(org.skyve.web.WebContext)}).
+ * bizlet, interceptor and action code the browser's request would; the caller then answers and {@link #keep()}s the
+ * conversation, which commits its transaction and caches it.
  *
  * <p>Threading: thread-confined; one instance per request, on the thread that holds the conversation's persistence.
  */
@@ -80,6 +91,8 @@ final class ConversationEngine {
 	static final String NOT_OFFERED = "notOffered";
 	/** The reason code of an action the view does not offer. */
 	static final String ACTION_NOT_OFFERED = "actionNotOffered";
+	/** The reason code of a number outside a spinner's or slider's range. */
+	static final String OUT_OF_RANGE = "outOfRange";
 
 	/** The requesting user. */
 	private final @Nonnull User user;
@@ -91,6 +104,8 @@ final class ConversationEngine {
 	private final @Nonnull AbstractWebContext webContext;
 	/** The conversation's persistence, begun for this request. */
 	private final @Nonnull AbstractPersistence persistence;
+	/** Whether an operation changed the conversation, which {@link #keep()} then caches. */
+	private boolean changed;
 
 	/**
 	 * Creates the engine for one request on a conversation.
@@ -119,16 +134,19 @@ final class ConversationEngine {
 	 * @param documentName the document; must not be {@code null}
 	 * @param bizId the bizId of the instance to edit, or {@code null} for a new instance
 	 * @return the observation; never {@code null}
+	 * @throws ConversationRefusal {@code badRequest} if there is no such module or document
 	 * @throws Exception if the user may not open the document, the instance cannot be read, or application code fails
 	 */
 	@Nonnull Map<String, Object> open(@Nonnull String moduleName, @Nonnull String documentName, @Nullable String bizId)
 	throws Exception {
-		Module module = customer.getModule(moduleName);
-		Document document = module.getDocument(customer, documentName);
-		EXT.checkAccess(user, UserAccess.singular(moduleName, documentName), uxui);
-		if (! user.canAccessDocument(document)) {
-			throw new SecurityException(documentName + " in module " + moduleName, user.getName());
+		Document document;
+		try {
+			document = customer.getModule(moduleName).getDocument(customer, documentName);
 		}
+		catch (@SuppressWarnings("unused") MetaDataException e) {
+			throw ConversationRefusal.unprocessable(ConversationServlet.BAD_REQUEST, "There is no document " + documentName + " in module " + moduleName);
+		}
+		checkAccess(document);
 
 		Bean bean;
 		ImplicitActionName implicitAction;
@@ -142,7 +160,7 @@ final class ConversationEngine {
 		}
 		bean = preExecute(implicitAction, document, bean);
 		webContext.setCurrentBean(bean);
-		return render(bean);
+		return changed(bean);
 	}
 
 	/**
@@ -152,18 +170,24 @@ final class ConversationEngine {
 	 */
 	@Nonnull Map<String, Object> observe() {
 		Bean bean = webContext.getCurrentBean();
-		Document document = document(bean);
+		Document document = accessibleDocument(bean);
 		return observation(bean, document, view(document, bean));
 	}
 
 	/**
-	 * Sets a binding to a typed value as the user would by typing or picking it and leaving the field: the view must
-	 * show an enabled input widget for it, then its change handlers' and blur handlers' event actions run in order
-	 * ({@code <rerender>} runs {@link Bizlet#preRerender(String, Bean, org.skyve.web.WebContext)} with the binding as the
-	 * source, and {@code <server>} runs its action as {@link #action(String)} does).
+	 * Sets a binding to a typed value as the user would by entering the field, typing or picking the value and leaving
+	 * the field: the view must show an enabled input widget for it (for a lookup, with its pick, or when clearing its
+	 * clear, enabled), then its focus, change and blur handlers' event actions run in that order (for a lookup, its picked
+	 * handlers', or when clearing its cleared handlers'). {@code <rerender>} runs
+	 * {@link Bizlet#preRerender(String, Bean, org.skyve.web.WebContext)} with the binding as the source, and
+	 * {@code <server>} runs its action as {@link #action(String)} does, but without needing a toolbar action, button or
+	 * link, as the widget's event is what fires it; handlers after an action that replaces the bean run against the new
+	 * bean's document and view.
 	 *
 	 * <p>Refused before anything is assigned when the guard refuses the binding, the value is of the wrong type, a
-	 * handler holds a client-only event action, or an association's record is not one its lookup would offer.
+	 * handler holds a client-only event action, or the value is not one the widget offers: an association's record its
+	 * lookup would not list, a combo's or radio group's value outside its domain values for the bean, or a spinner's or
+	 * slider's number outside its declared minimum and maximum.
 	 *
 	 * @param binding the binding as the view declares it; must not be {@code null}
 	 * @param json the typed JSON value (see {@link ConversationValues}), or {@code null} to clear
@@ -172,18 +196,19 @@ final class ConversationEngine {
 	 */
 	@Nonnull Map<String, Object> set(@Nonnull String binding, @Nullable Object json) throws Exception {
 		Bean bean = webContext.getCurrentBean();
-		Document document = document(bean);
+		Document document = accessibleDocument(bean);
 		View view = view(document, bean);
-		ViewGuard guard = ViewGuard.guard(user, document, view, uxui, bean);
-		refuse(guard.refuseSet(binding), binding);
-		Field field = Objects.requireNonNull(guard.getField(binding), "A field the guard let through");
+		boolean clearing = (json == null);
+		Field field = settableField(ViewGuard.guard(user, document, view, uxui, bean), binding, clearing);
 
 		Attribute attribute = attribute(document, binding);
 		Object value = ConversationValues.decode(attribute, binding, json);
-		List<EventAction> actions = field.getSetActions(value == null);
+		List<EventAction> actions = field.getSetActions(clearing);
 		refuseClientOnly(binding, actions);
-		if (attribute.getAttributeType() == AttributeType.association) {
-			value = (value == null) ? null : offeredBean(field, document, attribute, bean, binding, (String) value);
+		if (value != null) {
+			value = (attribute.getAttributeType() == AttributeType.association) ?
+						offeredBean(field, document, attribute, bean, binding, (String) value) :
+						offeredValue(field, document, bean, binding, value);
 		}
 		BindUtil.populateProperty(user, bean, binding, value, true);
 
@@ -192,15 +217,15 @@ final class ConversationEngine {
 				preRerender(binding, document, bean);
 			}
 			else if (action instanceof ServerSideActionEventAction server) {
-				// the view validator requires an event's action to be declared in the view
+				// the view validator requires an event's action to be declared in the view the handler is in
 				Action viewAction = Objects.requireNonNull(view.getAction(server.getActionName()), "The event's view action");
-				// the browser requests an event's action by its class, as for a button
-				bean = runAction(document, view, bean, Objects.requireNonNull(viewAction.getResourceName(), "The event's action class"));
-				// the action can replace the bean, and change its view
-				view = view(document, bean);
+				// the browser requests an event's action by its class, as for a button; the widget's event is its trigger
+				bean = runAction(document, bean, Objects.requireNonNull(viewAction.getResourceName(), "The event's action class"));
+				// the action can replace the bean, so the handlers that follow work on its document
+				document = document(bean);
 			}
 		}
-		return render(bean);
+		return changed(bean);
 	}
 
 	/**
@@ -211,9 +236,12 @@ final class ConversationEngine {
 	 */
 	@Nonnull Map<String, Object> get(@Nonnull String binding) {
 		Bean bean = webContext.getCurrentBean();
-		Document document = document(bean);
+		Document document = accessibleDocument(bean);
 		View view = view(document, bean);
-		refuse(ViewGuard.guard(user, document, view, uxui, bean).refuseGet(binding), binding);
+		Refusal refusal = ViewGuard.guard(user, document, view, uxui, bean).refuseGet(binding);
+		if (refusal != null) {
+			throw refusal(refusal, binding);
+		}
 		AttributeType type = attribute(document, binding).getAttributeType();
 		if (! ConversationValues.isSupported(type)) {
 			throw ConversationRefusal.unprocessable(ConversationValues.UNSUPPORTED, binding + " is a " + type + ", which a conversation cannot read yet");
@@ -224,16 +252,22 @@ final class ConversationEngine {
 	}
 
 	/**
-	 * Runs a custom server-side action that the view offers, as the browser's toolbar, button, link or event does.
+	 * Runs a custom server-side action that the view offers the user directly, as the browser's toolbar, button or link
+	 * does. An action that only an event handler fires is refused here: it runs only through the {@link #set} that fires
+	 * it.
 	 *
 	 * @param className the action's class (resource) name, as the browser requests it; must not be {@code null}
 	 * @return the observation; never {@code null}
+	 * @throws ConversationRefusal {@value #ACTION_NOT_OFFERED} if no toolbar action, button or link offers it
 	 * @throws Exception if the user may not run the action or the action fails
 	 */
 	@Nonnull Map<String, Object> action(@Nonnull String className) throws Exception {
 		Bean bean = webContext.getCurrentBean();
-		Document document = document(bean);
-		return render(runAction(document, view(document, bean), bean, className));
+		Document document = accessibleDocument(bean);
+		if (! ActionAvailability.isDirectlyReachable(user, document, view(document, bean), uxui, bean, className)) {
+			throw ConversationRefusal.forbidden(ACTION_NOT_OFFERED, className + " is not offered by the view");
+		}
+		return changed(runAction(document, bean, className));
 	}
 
 	/**
@@ -245,34 +279,32 @@ final class ConversationEngine {
 	 */
 	@Nonnull Map<String, Object> save() throws Exception {
 		Bean bean = webContext.getCurrentBean();
-		Document document = document(bean);
-		refuseUnavailable(() -> ActionAvailability.check(user, document, view(document, bean), uxui, bean, ImplicitActionName.Save));
+		Document document = accessibleDocument(bean);
+		refuseUnoffered(document, bean, ImplicitActionName.Save);
 		Bean saved = preExecute(ImplicitActionName.Save, document, bean);
 		if (! (saved instanceof PersistentBean persistent)) {
 			throw ConversationRefusal.unprocessable(ConversationValues.UNSUPPORTED, document.getName() + " is not persistent and cannot be saved");
 		}
-		if (persistent.isNotPersisted() && (! user.canCreateDocument(document))) {
-			throw new SecurityException("create this data", user.getName());
-		}
-		if (persistent.isPersisted() && (! user.canUpdateDocument(document))) {
-			throw new SecurityException("update this data", user.getName());
+		boolean persisted = persistent.isPersisted();
+		if (! (persisted ? user.canUpdateDocument(document) : user.canCreateDocument(document))) {
+			throw new SecurityException(persisted ? "update this data" : "create this data", user.getName());
 		}
 		saved = persistence.save(document, persistent);
 		webContext.setCurrentBean(saved);
-		return render(saved);
+		return changed(saved);
 	}
 
 	/**
-	 * Deletes the conversation's bean as the view's Delete does, which ends the conversation for the caller: the user
-	 * may delete it, it has not been changed or deleted by someone else since it was read, and the bizlet's
-	 * {@code preExecute} for Delete runs before the delete.
+	 * Deletes the conversation's bean as the view's Delete does, which ends the conversation for the caller: the view
+	 * offers Delete, the user may delete it, it has not been changed or deleted by someone else since it was read, and
+	 * the bizlet's {@code preExecute} for Delete runs before the delete.
 	 *
 	 * @throws Exception if the user may not delete the bean, it changed since it was read, or application code fails
 	 */
 	void delete() throws Exception {
 		Bean bean = webContext.getCurrentBean();
-		Document document = document(bean);
-		refuseUnavailable(() -> ActionAvailability.check(user, document, view(document, bean), uxui, bean, ImplicitActionName.Delete));
+		Document document = accessibleDocument(bean);
+		refuseUnoffered(document, bean, ImplicitActionName.Delete);
 
 		boolean persisted = (bean instanceof PersistentBean) && bean.isPersisted();
 		Bean beanToDelete = persisted ? retrieveForDelete(document, (PersistentBean) bean) : bean;
@@ -281,25 +313,82 @@ final class ConversationEngine {
 			persistence.delete(document, (PersistentBean) beanToDelete);
 		}
 		postRender(document, beanToDelete);
-		StateUtil.commitAndCacheConversation(webContext);
+		changed = true;
 	}
 
 	/**
-	 * Throws the refusal the guard gave, if any.
-	 *
-	 * @param refusal the guard's refusal, or {@code null} if it allowed the operation
-	 * @param binding the binding, for the message; must not be {@code null}
-	 * @throws ConversationRefusal if there is a refusal
+	 * Commits the conversation's transaction and caches the conversation, if an operation changed it, as the edit
+	 * servlet does once its answer is built.
 	 */
-	private static void refuse(@Nullable Refusal refusal, @Nonnull String binding) {
-		if (refusal != null) {
-			String reason = switch (refusal) {
-				case NOT_ON_VIEW -> " is not on the view";
-				case INVISIBLE -> " is not visible";
-				case DISABLED -> " is disabled";
-			};
-			throw ConversationRefusal.forbidden(refusal.getCode(), binding + reason);
+	void keep() {
+		if (changed) {
+			StateUtil.commitAndCacheConversation(webContext);
 		}
+	}
+
+	/**
+	 * Checks that the user may access a document, as the edit servlet does on every request.
+	 *
+	 * @param document the document; must not be {@code null}
+	 * @throws SecurityException if the user may not access the document or its views
+	 */
+	private void checkAccess(@Nonnull Document document) {
+		String moduleName = document.getOwningModuleName();
+		String documentName = document.getName();
+		EXT.checkAccess(user, UserAccess.singular(moduleName, documentName), uxui);
+		if (! user.canAccessDocument(document)) {
+			throw new SecurityException(documentName + " in module " + moduleName, user.getName());
+		}
+	}
+
+	/**
+	 * Resolves the document of the conversation's bean, checking that the user may still access it.
+	 *
+	 * @param bean the conversation's bean; must not be {@code null}
+	 * @return the document; never {@code null}
+	 * @throws SecurityException if the user may not access the document or its views
+	 */
+	private @Nonnull Document accessibleDocument(@Nonnull Bean bean) {
+		Document result = document(bean);
+		checkAccess(result);
+		return result;
+	}
+
+	/**
+	 * Returns the field the user can set for a binding.
+	 *
+	 * @param guard the view's guard for the bean; must not be {@code null}
+	 * @param binding the binding as the view declares it; must not be {@code null}
+	 * @param clearing {@code true} when the value is being cleared
+	 * @return the field; never {@code null}
+	 * @throws ConversationRefusal if the guard refuses the set
+	 */
+	private static @Nonnull Field settableField(@Nonnull ViewGuard guard, @Nonnull String binding, boolean clearing) {
+		Field result = guard.getField(binding);
+		if (result == null) {
+			throw refusal(Refusal.NOT_ON_VIEW, binding);
+		}
+		Refusal refusal = result.refuseSet(clearing);
+		if (refusal != null) {
+			throw refusal(refusal, binding);
+		}
+		return result;
+	}
+
+	/**
+	 * Builds the refusal for the guard's refusal of a binding.
+	 *
+	 * @param refusal the guard's refusal; must not be {@code null}
+	 * @param binding the binding, for the message; must not be {@code null}
+	 * @return the refusal to throw; never {@code null}
+	 */
+	private static @Nonnull ConversationRefusal refusal(@Nonnull Refusal refusal, @Nonnull String binding) {
+		String reason = switch (refusal) {
+			case NOT_ON_VIEW -> " is not on the view";
+			case INVISIBLE -> " is not visible";
+			case DISABLED -> " is disabled";
+		};
+		return ConversationRefusal.forbidden(refusal.getCode(), binding + reason);
 	}
 
 	/**
@@ -322,17 +411,91 @@ final class ConversationEngine {
 	}
 
 	/**
-	 * Runs an availability check, turning its refusal into {@value #ACTION_NOT_OFFERED}.
+	 * Refuses a built-in action that no toolbar action, button or link of the bean's view offers the user.
 	 *
-	 * @param check the check, which throws {@link ActionUnavailableException} to refuse; must not be {@code null}
-	 * @throws ConversationRefusal if the check refuses
+	 * @param document the bean's document; must not be {@code null}
+	 * @param bean the conversation's bean; must not be {@code null}
+	 * @param implicitName the built-in action; must not be {@code null}
+	 * @throws ConversationRefusal {@value #ACTION_NOT_OFFERED} if the view does not offer the action
 	 */
-	private static void refuseUnavailable(@Nonnull Runnable check) {
-		try {
-			check.run();
+	private void refuseUnoffered(@Nonnull Document document, @Nonnull Bean bean, @Nonnull ImplicitActionName implicitName) {
+		if (! ActionAvailability.isDirectlyReachable(user, document, view(document, bean), uxui, bean, implicitName)) {
+			throw ConversationRefusal.forbidden(ACTION_NOT_OFFERED, implicitName + " is not offered by the view");
 		}
-		catch (ActionUnavailableException e) {
-			throw ConversationRefusal.forbidden(ACTION_NOT_OFFERED, e.getMessage());
+	}
+
+	/**
+	 * Checks that a widget other than a lookup offers a value: a combo's or radio group's value must be one of its
+	 * domain values, obtained for the bean as the renderers obtain them (constant, variant or dynamic), and a spinner's
+	 * or slider's number must lie within its declared minimum and maximum. Other widgets offer any value of the type.
+	 *
+	 * <p>Domain values are compared by code: an enumeration value by its code, any other value by its text, so a
+	 * domain whose codes are written differently from a value's text (such as a decimal's trailing zeros) offers none.
+	 *
+	 * @param field the binding's field; must not be {@code null}
+	 * @param document the document of the bean being set; must not be {@code null}
+	 * @param bean the bean being set; must not be {@code null}
+	 * @param binding the binding being set; must not be {@code null}
+	 * @param value the decoded value; must not be {@code null}
+	 * @return the value; never {@code null}
+	 * @throws ConversationRefusal {@value #NOT_OFFERED} for a value outside the domain, or {@value #OUT_OF_RANGE} for a
+	 * 			number outside the range
+	 */
+	private @Nonnull Object offeredValue(@Nonnull Field field,
+											@Nonnull Document document,
+											@Nonnull Bean bean,
+											@Nonnull String binding,
+											@Nonnull Object value) {
+		InputWidget widget = field.getWidget();
+		if ((widget instanceof Combo) || (widget instanceof Radio)) {
+			String code = (value instanceof Enumeration enumeration) ? enumeration.toCode() : value.toString();
+			for (DomainValue domainValue : domainValues(document, bean, binding)) {
+				if (code.equals(domainValue.getCode())) {
+					return value;
+				}
+			}
+			throw ConversationRefusal.forbidden(NOT_OFFERED, binding + " does not offer " + code);
+		}
+		if (widget instanceof Spinner spinner) {
+			refuseOutOfRange(spinner.getMin(), spinner.getMax(), binding, value);
+		}
+		else if (widget instanceof Slider slider) {
+			refuseOutOfRange(slider.getMin(), slider.getMax(), binding, value);
+		}
+		return value;
+	}
+
+	/**
+	 * Obtains the domain values a combo or radio group offers for a binding, as the renderers do: from the document
+	 * that owns the bound attribute, for the bean that owns it.
+	 *
+	 * @param document the document of the bean being set; must not be {@code null}
+	 * @param bean the bean being set; must not be {@code null}
+	 * @param binding the binding being set; must not be {@code null}
+	 * @return the domain values; never {@code null}
+	 */
+	private @Nonnull List<DomainValue> domainValues(@Nonnull Document document, @Nonnull Bean bean, @Nonnull String binding) {
+		TargetMetaData target = BindUtil.getMetaDataForBinding(customer, customer.getModule(document.getOwningModuleName()), document, binding);
+		Attribute attribute = Objects.requireNonNull(target.getAttribute(), "A bound attribute the guard let through");
+		int lastDot = binding.lastIndexOf('.');
+		Bean owningBean = (lastDot < 0) ? bean : (Bean) BindUtil.get(bean, binding.substring(0, lastDot));
+		return ((DocumentImpl) target.getDocument()).getDomainValues(customer, attribute.getDomainType(), attribute, owningBean, true);
+	}
+
+	/**
+	 * Refuses a number outside a spinner's or slider's declared range.
+	 *
+	 * @param min the declared minimum, or {@code null} for none
+	 * @param max the declared maximum, or {@code null} for none
+	 * @param binding the binding being set; must not be {@code null}
+	 * @param value the decoded number, a {@link Decimal} or an integer {@link Number}; must not be {@code null}
+	 * @throws ConversationRefusal {@value #OUT_OF_RANGE} if the number is outside the range
+	 */
+	private static void refuseOutOfRange(@Nullable Double min, @Nullable Double max, @Nonnull String binding, @Nonnull Object value) {
+		BigDecimal number = (value instanceof Decimal decimal) ? decimal.bigDecimalValue() : BigDecimal.valueOf(((Number) value).longValue());
+		if (((min != null) && (number.compareTo(BigDecimal.valueOf(min.doubleValue())) < 0)) ||
+				((max != null) && (number.compareTo(BigDecimal.valueOf(max.doubleValue())) > 0))) {
+			throw ConversationRefusal.forbidden(OUT_OF_RANGE, binding + " must be from " + min + " to " + max);
 		}
 	}
 
@@ -440,19 +603,17 @@ final class ConversationEngine {
 	}
 
 	/**
-	 * Runs a custom server-side action as the edit servlet runs one the browser requests: refused unless the view
-	 * offers it ({@link ActionAvailability}, unchanged), then the user's permission, the interceptors and the action.
+	 * Runs a custom server-side action as the edit servlet runs one the browser requests, once the caller has found its
+	 * trigger: the user's permission, the interceptors and the action.
 	 *
 	 * @param document the bean's document; must not be {@code null}
-	 * @param view the bean's view; must not be {@code null}
 	 * @param bean the conversation's bean; must not be {@code null}
 	 * @param className the action's class (resource) name; must not be {@code null}
 	 * @return the action's bean, now the conversation's bean; never {@code null}
 	 * @throws Exception if the user may not run the action or the action fails
 	 */
-	private @Nonnull Bean runAction(@Nonnull Document document, @Nonnull View view, @Nonnull Bean bean, @Nonnull String className)
+	private @Nonnull Bean runAction(@Nonnull Document document, @Nonnull Bean bean, @Nonnull String className)
 	throws Exception {
-		refuseUnavailable(() -> ActionAvailability.check(user, document, view, uxui, bean, className));
 		if (! user.canExecuteAction(document, className)) {
 			throw new SecurityException(className, user.getName());
 		}
@@ -530,16 +691,17 @@ final class ConversationEngine {
 	}
 
 	/**
-	 * Observes the bean, runs {@code postRender} and caches the conversation, as the edit servlet does after a change.
+	 * Observes the bean and runs {@code postRender}, as the edit servlet does after a change, and marks the
+	 * conversation to be kept.
 	 *
 	 * @param bean the conversation's bean; must not be {@code null}
 	 * @return the observation; never {@code null}
 	 */
-	private @Nonnull Map<String, Object> render(@Nonnull Bean bean) {
+	private @Nonnull Map<String, Object> changed(@Nonnull Bean bean) {
 		Document document = document(bean);
 		Map<String, Object> result = observation(bean, document, view(document, bean));
 		postRender(document, bean);
-		StateUtil.commitAndCacheConversation(webContext);
+		changed = true;
 		return result;
 	}
 
@@ -554,8 +716,9 @@ final class ConversationEngine {
 	 * @throws OptimisticLockException if someone else changed the bean
 	 */
 	private @Nonnull PersistentBean retrieveForDelete(@Nonnull Document document, @Nonnull PersistentBean bean) {
+		String userName = user.getName();
 		if (! user.canDeleteDocument(document)) {
-			throw new SecurityException("delete this data", user.getName());
+			throw new SecurityException("delete this data", userName);
 		}
 		persistence.evictAllCached();
 		PersistentBean result = persistence.retrieve(document, bean.getBizId());
@@ -568,7 +731,7 @@ final class ConversationEngine {
 								result.getBizCustomer(),
 								result.getBizDataGroupId(),
 								result.getBizUserId())) {
-			throw new SecurityException("read this data", user.getName());
+			throw new SecurityException("read this data", userName);
 		}
 		OptimisticLock lock = Objects.requireNonNull(result.getBizLock(), "The persisted bean's optimistic lock");
 		if (! lock.equals(bean.getBizLock())) {
@@ -578,13 +741,17 @@ final class ConversationEngine {
 	}
 
 	/**
-	 * Describes the bean as its view shows it: the title, the conversation, the document, the bean's bizId and whether
-	 * it has been created (through {@code newInstance}) and persisted, the visible fields
-	 * (binding, type, typed value, required, disabled, and a lookup's query or model), the actions the view offers
-	 * (custom actions by class, then Save and Delete) and the messages the request raised.
+	 * Describes the bean as its view shows it: the title, the conversation, the document, the bean's bizId, whether it
+	 * is {@code created} and {@code persisted}, the visible fields (binding, type, typed value, required, disabled, and
+	 * a lookup's query or model), the actions the view offers the user directly (custom actions by class, then Save and
+	 * Delete) and the messages the request raised.
 	 *
-	 * <p>Side effects: each action is checked with {@link ActionAvailability}, which logs a warning for each one the view
-	 * does not offer.
+	 * <p>{@code created} is {@link Bean#isCreated()}: true for any bean made through {@code newInstance}, saved or not,
+	 * which is what selects the edit view rather than the create view; {@code persisted} tells a saved bean from a new
+	 * one.
+	 *
+	 * <p>Side effects: none beyond evaluating the view's conditions; an action the view does not offer is left out
+	 * without logging.
 	 *
 	 * <p>Complexity: O(n + a * n) time, where n is the number of widgets in the view and a the number of its actions.
 	 *
@@ -640,8 +807,9 @@ final class ConversationEngine {
 	}
 
 	/**
-	 * Lists the actions the view offers the user for the bean: custom actions by class, in view order and once each,
-	 * then {@code Save} and {@code Delete} when offered.
+	 * Lists the actions the view offers the user directly for the bean (a toolbar action, button or link, see
+	 * {@link ActionAvailability#isDirectlyReachable}): custom actions by class, in view order and once each, then
+	 * {@code Save} and {@code Delete} when offered.
 	 *
 	 * @param document the bean's document; must not be {@code null}
 	 * @param view the bean's view; must not be {@code null}
@@ -653,32 +821,16 @@ final class ConversationEngine {
 		for (Action action : view.getActions()) {
 			String className = action.getResourceName();
 			if ((action.getImplicitName() == null) && (className != null) && (! result.contains(className)) &&
-					offered(() -> ActionAvailability.check(user, document, view, uxui, bean, className))) {
+					ActionAvailability.isDirectlyReachable(user, document, view, uxui, bean, className)) {
 				result.add(className);
 			}
 		}
 		for (ImplicitActionName implicitName : new ImplicitActionName[] {ImplicitActionName.Save, ImplicitActionName.Delete}) {
-			if (offered(() -> ActionAvailability.check(user, document, view, uxui, bean, implicitName))) {
+			if (ActionAvailability.isDirectlyReachable(user, document, view, uxui, bean, implicitName)) {
 				result.add(implicitName.name());
 			}
 		}
 		return new ArrayList<>(result);
-	}
-
-	/**
-	 * Runs an availability check.
-	 *
-	 * @param check the check, which throws {@link ActionUnavailableException} to refuse; must not be {@code null}
-	 * @return {@code true} if the check passes
-	 */
-	private static boolean offered(@Nonnull Runnable check) {
-		try {
-			check.run();
-			return true;
-		}
-		catch (@SuppressWarnings("unused") ActionUnavailableException e) {
-			return false;
-		}
 	}
 
 	/**

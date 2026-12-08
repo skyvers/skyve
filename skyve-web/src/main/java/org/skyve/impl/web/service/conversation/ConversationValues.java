@@ -30,7 +30,8 @@ import jakarta.annotation.Nullable;
  * coercion from display text.
  *
  * <p>By attribute type: text, memo, markup, colour and id are JSON strings; integer and long integer are JSON integers;
- * decimal2, decimal5 and decimal10 are JSON numbers, or on input also strings in plain decimal notation; boolean is a
+ * decimal2, decimal5 and decimal10 are JSON numbers, or on input also strings in plain decimal notation, with no more
+ * decimal places or significant digits than the type holds (never rounded); boolean is a
  * JSON boolean; date is {@code yyyy-MM-dd}, date-time and timestamp {@code yyyy-MM-ddTHH:mm:ss}, and time
  * {@code HH:mm:ss}, as strings; an enumeration is its code; an association is the related bean's bizId. JSON
  * {@code null} clears any of them. Collections, inverses, content, images and geometry are not supported.
@@ -55,6 +56,9 @@ final class ConversationValues {
 	private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm:ss")
 																	.withResolverStyle(ResolverStyle.STRICT);
 
+	/**
+	 * Prevents instances: the conversions are static.
+	 */
 	private ConversationValues() {
 		// static only
 	}
@@ -81,9 +85,8 @@ final class ConversationValues {
 	 * 			{@code null}
 	 * @return the typed value, a bizId {@link String} for an association, or {@code null} to clear
 	 * @throws ConversationRefusal {@value #UNSUPPORTED} for an unsupported type, or {@value #TYPE_MISMATCH} for a value
-	 * 			of the wrong JSON type or format
+	 * 			of the wrong JSON type or format, or a decimal with more places or significant digits than its type holds
 	 */
-	@SuppressWarnings("java:S3776") // one arm per attribute type
 	static @Nullable Object decode(@Nonnull Attribute attribute, @Nonnull String binding, @Nullable Object json) {
 		AttributeType type = attribute.getAttributeType();
 		if (! isSupported(type)) {
@@ -92,73 +95,94 @@ final class ConversationValues {
 		if (json == null) {
 			return null;
 		}
-		try {
-			switch (type) {
-				case text, memo, markup, colour, id, association:
-					if (json instanceof String string) {
-						return string;
-					}
-					break;
-				case integer:
-					if ((json instanceof Long number) && (number.longValue() >= Integer.MIN_VALUE) && (number.longValue() <= Integer.MAX_VALUE)) {
-						return Integer.valueOf(number.intValue());
-					}
-					break;
-				case longInteger:
-					if (json instanceof Long number) {
-						return number;
-					}
-					break;
-				case decimal2, decimal5, decimal10:
-					BigDecimal decimal = decimal(json);
-					if (decimal != null) {
-						if (type == AttributeType.decimal2) {
-							return new Decimal2(decimal);
-						}
-						return (type == AttributeType.decimal5) ? new Decimal5(decimal) : new Decimal10(decimal);
-					}
-					break;
-				case bool:
-					if (json instanceof Boolean bool) {
-						return bool;
-					}
-					break;
-				case date:
-					if (json instanceof String string) {
-						return new DateOnly(LocalDate.parse(string, DATE));
-					}
-					break;
-				case dateTime:
-					if (json instanceof String string) {
-						return new DateTime(LocalDateTime.parse(string, DATE_TIME));
-					}
-					break;
-				case timestamp:
-					if (json instanceof String string) {
-						return new Timestamp(LocalDateTime.parse(string, DATE_TIME));
-					}
-					break;
-				case time:
-					if (json instanceof String string) {
-						return new TimeOnly(LocalTime.parse(string, TIME));
-					}
-					break;
-				case enumeration:
-					if (json instanceof String code) {
-						Object result = enumeration(attribute.getImplementingType(), code);
-						if (result != null) {
-							return result;
-						}
-					}
-					break;
-				default:
-					break;
+		Object result = switch (type) {
+			case text, memo, markup, colour, id, association -> (json instanceof String) ? json : null;
+			case integer -> integer(json);
+			case longInteger -> (json instanceof Long) ? json : null;
+			case decimal2, decimal5, decimal10 -> decimal(type, json);
+			case bool -> (json instanceof Boolean) ? json : null;
+			case date, dateTime, timestamp, time -> temporal(type, json);
+			case enumeration -> (json instanceof String code) ? enumeration(attribute.getImplementingType(), code) : null;
+			default -> null;
+		};
+		if (result == null) {
+			throw ConversationRefusal.unprocessable(TYPE_MISMATCH, binding + " is a " + type + " and cannot take " + json);
+		}
+		return result;
+	}
+
+	/**
+	 * Reads an integer from a JSON integer in the range of an {@code int}.
+	 *
+	 * @param json the JSON value; must not be {@code null}
+	 * @return the integer, or {@code null} if the value is not such an integer
+	 */
+	private static @Nullable Integer integer(@Nonnull Object json) {
+		if (json instanceof Long number) {
+			long value = number.longValue();
+			if ((value >= Integer.MIN_VALUE) && (value <= Integer.MAX_VALUE)) {
+				return Integer.valueOf((int) value);
 			}
 		}
-		catch (@SuppressWarnings("unused") DateTimeParseException e) {
-			// refused below
+		return null;
+	}
+
+	/**
+	 * Reads a decimal of a decimal type exactly, never rounding: from a JSON number or a string in plain decimal
+	 * notation, with no more decimal places than the type keeps (2, 5 or 10) and no more significant digits than it
+	 * holds (20, 23 or 28). A number with an exponent that leaves a negative scale is refused before it is expanded.
+	 *
+	 * @param type the decimal type; must be {@code decimal2}, {@code decimal5} or {@code decimal10}
+	 * @param json the JSON value; must not be {@code null}
+	 * @return the decimal, or {@code null} if the value is not such a decimal
+	 */
+	private static @Nullable Decimal decimal(@Nonnull AttributeType type, @Nonnull Object json) {
+		BigDecimal value = bigDecimal(json);
+		if (value == null) {
+			return null;
 		}
-		throw ConversationRefusal.unprocessable(TYPE_MISMATCH, binding + " is a " + type + " and cannot take " + json);
+		return switch (type) {
+			case decimal2 -> fits(value, 2, 20) ? new Decimal2(value) : null;
+			case decimal5 -> fits(value, 5, 23) ? new Decimal5(value) : null;
+			default -> fits(value, 10, 28) ? new Decimal10(value) : null;
+		};
+	}
+
+	/**
+	 * Indicates whether a decimal fits a decimal type without rounding.
+	 *
+	 * @param value the decimal; must not be {@code null}
+	 * @param scale the most decimal places the type keeps
+	 * @param precision the most significant digits the type holds
+	 * @return {@code true} if the value's scale is from 0 to {@code scale} and its precision at most {@code precision}
+	 */
+	private static boolean fits(@Nonnull BigDecimal value, int scale, int precision) {
+		int valueScale = value.scale();
+		return (valueScale >= 0) && (valueScale <= scale) && (value.precision() <= precision);
+	}
+
+	/**
+	 * Reads a date, date-time, timestamp or time from its string on the wire, strictly.
+	 *
+	 * @param type the temporal type; must be {@code date}, {@code dateTime}, {@code timestamp} or {@code time}
+	 * @param json the JSON value; must not be {@code null}
+	 * @return the value, or {@code null} if the value is not a string in the type's format
+	 */
+	private static @Nullable Object temporal(@Nonnull AttributeType type, @Nonnull Object json) {
+		if (! (json instanceof String string)) {
+			return null;
+		}
+		try {
+			return switch (type) {
+				case date -> new DateOnly(LocalDate.parse(string, DATE));
+				case dateTime -> new DateTime(LocalDateTime.parse(string, DATE_TIME));
+				case timestamp -> new Timestamp(LocalDateTime.parse(string, DATE_TIME));
+				default -> new TimeOnly(LocalTime.parse(string, TIME));
+			};
+		}
+		catch (@SuppressWarnings("unused") DateTimeParseException e) {
+			return null;
+		}
 	}
 
 	/**
@@ -190,7 +214,7 @@ final class ConversationValues {
 	 * @param json the JSON value; must not be {@code null}
 	 * @return the decimal, or {@code null} if the value is neither
 	 */
-	private static @Nullable BigDecimal decimal(@Nonnull Object json) {
+	private static @Nullable BigDecimal bigDecimal(@Nonnull Object json) {
 		if (json instanceof BigDecimal decimal) {
 			return decimal;
 		}

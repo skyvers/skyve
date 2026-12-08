@@ -178,7 +178,7 @@ class ViewGuardTest {
 		assertAll(() -> assertNull(guard.getField("cell")),
 					() -> assertNull(guard.getField("repeated")),
 					() -> assertNull(guard.getField("rows")),
-					() -> assertEquals(Refusal.NOT_ON_VIEW, guard.refuseSet("cell")),
+					() -> assertEquals(Refusal.NOT_ON_VIEW, guard.refuseSet("cell", false)),
 					() -> assertEquals(Refusal.NOT_ON_VIEW, guard.refuseGet("repeated")),
 					() -> assertNotNull(guard.getField("after"), "widgets after a data widget are guarded"));
 	}
@@ -222,7 +222,7 @@ class ViewGuardTest {
 		ViewGuard guard = guard(view, Set.of("hidden", "disabled"));
 		Field field = Objects.requireNonNull(guard.getField("twice"));
 		assertAll(() -> assertSame(disabled, field.getWidget()),
-					() -> assertEquals(Refusal.DISABLED, guard.refuseSet("twice")),
+					() -> assertEquals(Refusal.DISABLED, guard.refuseSet("twice", false)),
 					() -> assertNull(guard.refuseGet("twice"), "a disabled field can be read"));
 	}
 
@@ -242,24 +242,26 @@ class ViewGuardTest {
 		for (Field field : guard.getVisibleFields()) {
 			visible.add(field.getBinding());
 		}
-		assertAll(() -> assertNull(guard.refuseSet("usable")),
+		assertAll(() -> assertNull(guard.refuseSet("usable", false)),
 					() -> assertNull(guard.refuseGet("usable")),
-					() -> assertEquals(Refusal.INVISIBLE, guard.refuseSet("hidden")),
+					() -> assertEquals(Refusal.INVISIBLE, guard.refuseSet("hidden", false)),
 					() -> assertEquals(Refusal.INVISIBLE, guard.refuseGet("hidden")),
-					() -> assertEquals(Refusal.DISABLED, guard.refuseSet("disabled")),
+					() -> assertEquals(Refusal.DISABLED, guard.refuseSet("disabled", false)),
 					() -> assertNull(guard.refuseGet("disabled")),
-					() -> assertEquals(Refusal.NOT_ON_VIEW, guard.refuseSet("missing")),
+					() -> assertEquals(Refusal.NOT_ON_VIEW, guard.refuseSet("missing", false)),
 					() -> assertEquals(Refusal.NOT_ON_VIEW, guard.refuseGet("missing")),
 					() -> assertEquals(List.of("usable", "disabled"), visible));
 	}
 
 	@Test
-	void aSetRunsTheChangeThenTheBlurActionsAndALookupItsPickedOrClearedActions() {
+	void aSetRunsTheFocusThenTheChangeThenTheBlurActionsAndALookupItsPickedOrClearedActions() {
+		EventAction focus = new SetDisabledEventAction();
 		EventAction change = new RerenderEventAction();
 		EventAction blur = new ServerSideActionEventAction();
 		TextField text = textField("text");
-		text.getChangedActions().add(change);
 		text.getBlurActions().add(blur);
+		text.getChangedActions().add(change);
+		text.getFocusActions().add(focus);
 		EventAction picked = new RerenderEventAction();
 		EventAction cleared = new SetDisabledEventAction();
 		LookupDescription lookup = new LookupDescription();
@@ -282,12 +284,35 @@ class ViewGuardTest {
 		Field lookupField = Objects.requireNonNull(guard.getField("lookup"));
 		Field mapField = Objects.requireNonNull(guard.getField("map"));
 		Field htmlField = Objects.requireNonNull(guard.getField("html"));
-		assertAll(() -> assertEquals(List.of(change, blur), textField.getSetActions(false)),
-					() -> assertEquals(List.of(change, blur), textField.getSetActions(true)),
+		assertAll(() -> assertEquals(List.of(focus, change, blur), textField.getSetActions(false)),
+					() -> assertEquals(List.of(focus, change, blur), textField.getSetActions(true)),
 					() -> assertEquals(List.of(picked), lookupField.getSetActions(false)),
 					() -> assertEquals(List.of(cleared), lookupField.getSetActions(true)),
 					() -> assertEquals(List.of(mapChange), mapField.getSetActions(false), "changeable but not focusable"),
 					() -> assertEquals(List.of(), htmlField.getSetActions(false), "neither changeable nor focusable"));
+	}
+
+	@Test
+	void aLookupCannotBePickedOrClearedWhenItsPickOrClearIsDisabled() {
+		LookupDescription lookup = new LookupDescription();
+		lookup.setBinding("lookup");
+		lookup.setXmlDisablePickCondition("pickDisabled");
+		lookup.setXmlDisableClearCondition("clearDisabled");
+		ViewImpl view = editView();
+		view.getContained().add(form(lookup));
+		view.getContained().add(form(textField("text")));
+
+		ViewGuard neither = guard(view, Set.of());
+		ViewGuard pickDisabled = guard(view, Set.of("pickDisabled"));
+		ViewGuard clearDisabled = guard(view, Set.of("clearDisabled"));
+		assertAll(() -> assertNull(neither.refuseSet("lookup", false)),
+					() -> assertNull(neither.refuseSet("lookup", true)),
+					() -> assertEquals(Refusal.DISABLED, pickDisabled.refuseSet("lookup", false), "a pick"),
+					() -> assertNull(pickDisabled.refuseSet("lookup", true), "a clear while only the pick is disabled"),
+					() -> assertEquals(Refusal.DISABLED, clearDisabled.refuseSet("lookup", true), "a clear"),
+					() -> assertNull(clearDisabled.refuseSet("lookup", false), "a pick while only the clear is disabled"),
+					() -> assertNull(clearDisabled.refuseGet("lookup"), "a lookup whose clear is disabled can be read"),
+					() -> assertNull(clearDisabled.refuseSet("text", true), "other widgets have no clear to disable"));
 	}
 
 	@Test

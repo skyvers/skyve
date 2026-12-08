@@ -3,8 +3,10 @@ package org.skyve.impl.web;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.instanceOf;
 import static org.hamcrest.Matchers.is;
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -1169,21 +1171,30 @@ class SkyveContextListenerTest {
 		}
 	}
 
+	/**
+	 * Outside production the engine is switched on without a warning.
+	 */
 	@Test
 	@SuppressWarnings("static-method")
 	void testPopulateUtilImplReadsConversationEngine() throws Exception {
-		assertTrue(populateConversationEngine("\"conversation\":{\"engine\":true}", false, false));
+		String originalEnvironment = UtilImpl.ENVIRONMENT_IDENTIFIER;
+		try {
+			assertEquals("on, no warning", populateConversationEngine("\"conversation\":{\"engine\":true}", false, false));
+		}
+		finally {
+			UtilImpl.ENVIRONMENT_IDENTIFIER = originalEnvironment;
+		}
 	}
 
 	/**
-	 * The engine can be switched on in production too, where it is only warned about.
+	 * The engine can be switched on in production too, where it is warned about.
 	 */
 	@Test
 	@SuppressWarnings("static-method")
 	void testPopulateUtilImplReadsConversationEngineInProduction() throws Exception {
 		String originalEnvironment = UtilImpl.ENVIRONMENT_IDENTIFIER;
 		try {
-			assertTrue(populateConversationEngine("\"conversation\":{\"engine\":true}", false, true));
+			assertEquals("on, production, warned", populateConversationEngine("\"conversation\":{\"engine\":true}", false, true));
 		}
 		finally {
 			UtilImpl.ENVIRONMENT_IDENTIFIER = originalEnvironment;
@@ -1196,19 +1207,28 @@ class SkyveContextListenerTest {
 	@Test
 	@SuppressWarnings("static-method")
 	void testPopulateUtilImplConversationEngineDefaultsToFalse() throws Exception {
-		assertFalse(populateConversationEngine("\"conversation\":{}", true, false));
-		assertFalse(populateConversationEngine("\"conversation\":{\"engine\":false}", true, false));
-		assertFalse(populateConversationEngine(null, true, false));
+		String originalEnvironment = UtilImpl.ENVIRONMENT_IDENTIFIER;
+		try {
+			assertAll(() -> assertEquals("off, no warning", populateConversationEngine("\"conversation\":{}", true, false)),
+						() -> assertEquals("off, no warning", populateConversationEngine("\"conversation\":{\"engine\":false}", true, false)),
+						() -> assertEquals("off, no warning", populateConversationEngine(null, true, false)),
+						() -> assertEquals("off, production, no warning", populateConversationEngine(null, true, true)));
+		}
+		finally {
+			UtilImpl.ENVIRONMENT_IDENTIFIER = originalEnvironment;
+		}
 	}
 
 	/**
-	 * Populates UtilImpl from a configuration with the extra stanza, or none, and returns
-	 * {@link UtilImpl#CONVERSATION_ENGINE}. The setting starts as {@code initial}, the opposite of what is expected, so
-	 * that the result proves it was read.
+	 * Populates UtilImpl from a configuration with the extra stanza, or none, and describes what was read: whether
+	 * {@link UtilImpl#CONVERSATION_ENGINE} is on, whether the configuration is production, and whether the listener
+	 * warns about the engine. The setting starts as {@code initial}, the opposite of what is expected, so that the
+	 * result proves it was read.
 	 *
 	 * @param production whether to configure no environment identifier, which is production
+	 * @return such as {@code "on, production, warned"}
 	 */
-	private static boolean populateConversationEngine(String extraStanza, boolean initial, boolean production) throws Exception {
+	private static String populateConversationEngine(String extraStanza, boolean initial, boolean production) throws Exception {
 		boolean originalEngine = UtilImpl.CONVERSATION_ENGINE;
 		String savedPropertiesFilePath = System.getProperty("PROPERTIES_FILE_PATH");
 		Class<? extends AbstractPersistence> originalPersistenceImplementation = AbstractPersistence.IMPLEMENTATION_CLASS;
@@ -1219,7 +1239,9 @@ class SkyveContextListenerTest {
 			Path configFile = (extraStanza == null) ? writeConfiguration(tempDir, false) : writeConfigurationWithExtra(tempDir, extraStanza);
 			if (production) {
 				String json = Files.readString(configFile);
-				Files.writeString(configFile, json.replace("\"identifier\":\"test\"", "\"identifier\":null"));
+				String productionJson = json.replace("\"identifier\":\"test\"", "\"identifier\":null");
+				assertNotEquals(json, productionJson, "the configuration names a test environment to remove");
+				Files.writeString(configFile, productionJson);
 			}
 			System.setProperty("PROPERTIES_FILE_PATH", configFile.toString());
 			ProvidedRepository originalRepository = ProvidedRepositoryFactory.get();
@@ -1230,7 +1252,9 @@ class SkyveContextListenerTest {
 			finally {
 				ProvidedRepositoryFactory.set(originalRepository);
 			}
-			return UtilImpl.CONVERSATION_ENGINE;
+			return (UtilImpl.CONVERSATION_ENGINE ? "on" : "off") +
+					((UtilImpl.ENVIRONMENT_IDENTIFIER == null) ? ", production" : "") +
+					((SkyveContextListener.conversationEngineWarning() == null) ? ", no warning" : ", warned");
 		}
 		finally {
 			restoreProperty("PROPERTIES_FILE_PATH", savedPropertiesFilePath);

@@ -5,12 +5,14 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
@@ -32,11 +34,11 @@ import org.skyve.metadata.model.Attribute.AttributeType;
  * Tests {@link ConversationValues}: each attribute type takes only its own JSON type and format, with no coercion, and
  * encodes back to the same wire form.
  */
-@SuppressWarnings({ "java:S5960", "static-method" }) // assertions in tests; JUnit test methods are instance methods
 class ConversationValuesTest {
 	private static final String BINDING = "b";
 
 	@Test
+	@SuppressWarnings("static-method") // JUnit test methods are instance methods
 	void unsupportedTypesAreRefusedEvenToClear() {
 		AttributeType[] unsupported = { AttributeType.collection, AttributeType.inverseOne, AttributeType.inverseMany,
 										AttributeType.content, AttributeType.image, AttributeType.geometry };
@@ -48,6 +50,7 @@ class ConversationValuesTest {
 	}
 
 	@Test
+	@SuppressWarnings("static-method") // JUnit test methods are instance methods
 	void nullClearsAnySupportedType() {
 		for (AttributeType type : AttributeType.values()) {
 			if (ConversationValues.isSupported(type)) {
@@ -58,6 +61,7 @@ class ConversationValuesTest {
 	}
 
 	@Test
+	@SuppressWarnings("static-method") // JUnit test methods are instance methods
 	void stringTypesTakeOnlyStrings() {
 		AttributeType[] strings = { AttributeType.text, AttributeType.memo, AttributeType.markup, AttributeType.colour,
 									AttributeType.id, AttributeType.association };
@@ -70,6 +74,7 @@ class ConversationValuesTest {
 	}
 
 	@Test
+	@SuppressWarnings("static-method") // JUnit test methods are instance methods
 	void integersTakeIntegersInRange() {
 		assertAll(() -> assertEquals(Integer.valueOf(Integer.MAX_VALUE), decode(AttributeType.integer, Long.valueOf(Integer.MAX_VALUE))),
 					() -> assertEquals(Integer.valueOf(Integer.MIN_VALUE), decode(AttributeType.integer, Long.valueOf(Integer.MIN_VALUE))),
@@ -83,6 +88,7 @@ class ConversationValuesTest {
 	}
 
 	@Test
+	@SuppressWarnings("static-method") // JUnit test methods are instance methods
 	void decimalsTakeNumbersAndPlainDecimalStrings() {
 		assertAll(() -> assertEquals(new Decimal2("22.00"), decode(AttributeType.decimal2, new BigDecimal("22.00"))),
 					() -> assertEquals(new Decimal5("5"), decode(AttributeType.decimal5, Long.valueOf(5))),
@@ -94,7 +100,39 @@ class ConversationValuesTest {
 					() -> assertEquals(new BigDecimal("20.00"), ConversationValues.encode(AttributeType.decimal2, new Decimal2("20.00"))));
 	}
 
+	/**
+	 * A decimal must fit its type exactly: no more places than its scale and no more significant digits than its
+	 * precision, from a number or a string alike. Nothing is rounded.
+	 */
 	@Test
+	@SuppressWarnings("static-method") // JUnit test methods are instance methods
+	void decimalsAreNeverRounded() {
+		String twentyDigits = "123456789012345678.90";
+		assertAll(() -> assertRefused(AttributeType.decimal2, new BigDecimal("1.005"), ConversationValues.TYPE_MISMATCH),
+					() -> assertRefused(AttributeType.decimal2, "1.005", ConversationValues.TYPE_MISMATCH),
+					() -> assertEquals(new Decimal2(twentyDigits), decode(AttributeType.decimal2, twentyDigits)),
+					() -> assertRefused(AttributeType.decimal2, "1" + twentyDigits, ConversationValues.TYPE_MISMATCH),
+					() -> assertEquals(new Decimal5("1.00001"), decode(AttributeType.decimal5, new BigDecimal("1.00001"))),
+					() -> assertRefused(AttributeType.decimal5, new BigDecimal("1.000001"), ConversationValues.TYPE_MISMATCH),
+					() -> assertEquals(new Decimal10("0.0000000001"), decode(AttributeType.decimal10, "0.0000000001")),
+					() -> assertRefused(AttributeType.decimal10, "0.00000000001", ConversationValues.TYPE_MISMATCH),
+					() -> assertRefused(AttributeType.decimal10, new BigDecimal("1E+3"), ConversationValues.TYPE_MISMATCH));
+	}
+
+	/**
+	 * A number with a huge exponent, or a huge string of digits, is refused before it is expanded.
+	 */
+	@Test
+	@SuppressWarnings("static-method") // JUnit test methods are instance methods
+	void hugeDecimalsAreRefusedPromptly() {
+		assertTimeoutPreemptively(Duration.ofSeconds(1),
+									() -> assertAll(() -> assertRefused(AttributeType.decimal2, new BigDecimal("1e10000000"), ConversationValues.TYPE_MISMATCH),
+													() -> assertRefused(AttributeType.decimal10, new BigDecimal("1e-10000000"), ConversationValues.TYPE_MISMATCH),
+													() -> assertRefused(AttributeType.decimal5, "9".repeat(60000), ConversationValues.TYPE_MISMATCH)));
+	}
+
+	@Test
+	@SuppressWarnings("static-method") // JUnit test methods are instance methods
 	void booleansTakeOnlyBooleans() {
 		assertAll(() -> assertEquals(Boolean.TRUE, decode(AttributeType.bool, Boolean.TRUE)),
 					() -> assertRefused(AttributeType.bool, "true", ConversationValues.TYPE_MISMATCH),
@@ -102,6 +140,7 @@ class ConversationValuesTest {
 	}
 
 	@Test
+	@SuppressWarnings("static-method") // JUnit test methods are instance methods
 	void datesAndTimesTakeStrictIsoStrings() {
 		assertAll(() -> assertEquals(new DateOnly(LocalDate.of(2026, 12, 13)), decode(AttributeType.date, "2026-12-13")),
 					() -> assertEquals(new DateTime(LocalDateTime.of(2026, 12, 13, 9, 30, 15)), decode(AttributeType.dateTime, "2026-12-13T09:30:15")),
@@ -119,6 +158,7 @@ class ConversationValuesTest {
 	}
 
 	@Test
+	@SuppressWarnings("static-method") // JUnit test methods are instance methods
 	void datesAndTimesEncodeToTheFormsTheyDecodeFrom() {
 		assertAll(() -> assertEquals("2026-12-13", ConversationValues.encode(AttributeType.date, new DateOnly(LocalDate.of(2026, 12, 13)))),
 					() -> assertEquals("2026-12-13T09:30:15", ConversationValues.encode(AttributeType.dateTime, new DateTime(LocalDateTime.of(2026, 12, 13, 9, 30, 15)))),
@@ -127,6 +167,7 @@ class ConversationValuesTest {
 	}
 
 	@Test
+	@SuppressWarnings("static-method") // JUnit test methods are instance methods
 	void enumerationsTakeTheirCodesExactly() {
 		Attribute generated = attribute(AttributeType.enumeration, ActionType.class);
 		Attribute dynamic = attribute(AttributeType.enumeration, String.class);
@@ -144,6 +185,7 @@ class ConversationValuesTest {
 	}
 
 	@Test
+	@SuppressWarnings("static-method") // JUnit test methods are instance methods
 	void anAssociationEncodesToItsBizId() {
 		Bean bean = mock(Bean.class);
 		when(bean.getBizId()).thenReturn("id");
