@@ -1780,35 +1780,29 @@ class InterpretedWebDriverExecutorTest {
 	@SuppressWarnings("static-method")
 	void theStrategyOverrideIsReadFromTheSystemSettings() {
 		String key = SailSettings.TEST_STRATEGY;
-		String before = System.getProperty(key);
-		try {
-			System.setProperty(key, "Verify");
-			assertEquals(TestStrategy.Verify, withEmptyHome(InterpretedWebDriverExecutor::testStrategyOverride));
-			System.clearProperty(key);
-			assertNull(withEmptyHome(InterpretedWebDriverExecutor::testStrategyOverride));
-		}
-		finally {
-			if (before == null) {
-				System.clearProperty(key);
-			}
-			else {
-				System.setProperty(key, before);
-			}
-		}
+		assertAll(() -> assertEquals(TestStrategy.Verify, withEmptyHome(() -> {
+						System.setProperty(key, "Verify");
+						return InterpretedWebDriverExecutor.testStrategyOverride();
+					})),
+					() -> assertNull(withEmptyHome(InterpretedWebDriverExecutor::testStrategyOverride)));
 	}
 
-	/** Runs something that reads the settings outside code with no properties file in the user's home. */
+	/**
+	 * Runs something that reads the settings outside code with no {@code sail.*} system properties and no properties file
+	 * in the user's home (see {@link JvmSettings}). The home is a folder made for the run and deleted after it.
+	 */
 	private static <T> T withEmptyHome(java.util.function.Supplier<T> action) {
-		String home = System.getProperty("user.home");
 		try {
-			System.setProperty("user.home", Files.createTempDirectory("sail-home").toString());
-			return action.get();
+			Path home = Files.createTempDirectory("sail-home");
+			try {
+				return JvmSettings.isolated(home, action);
+			}
+			finally {
+				Files.delete(home);
+			}
 		}
 		catch (IOException e) {
 			throw new java.io.UncheckedIOException(e);
-		}
-		finally {
-			System.setProperty("user.home", home);
 		}
 	}
 

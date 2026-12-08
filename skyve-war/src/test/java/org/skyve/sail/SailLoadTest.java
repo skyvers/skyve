@@ -969,17 +969,16 @@ class SailLoadTest {
 	}
 
 	/**
-	 * Without a given environment a run resolves its settings from this JVM's own sources, whose properties file is in
-	 * a home directory of the test's here, so that the developer's own is never read.
+	 * Without a given environment a run resolves its settings from this JVM's own sources, which are isolated here (no
+	 * {@code sail.*} system properties, and a home directory of the test's with the properties file), so that the
+	 * developer's own are never read.
 	 */
 	@Test
 	void aRunWithoutAnEnvironmentResolvesItsSettingsFromThisJvm() throws IOException {
 		Path home = Files.createDirectories(folder.resolve("home").resolve(".skyve"));
 		Files.writeString(home.resolve("sail.properties"), "sail.load.users=3\n");
-		String previous = System.getProperty("user.home");
-		System.setProperty("user.home", folder.resolve("home").toString());
-		try {
-			Map<Integer, List<Integer>> iterations = new HashMap<>();
+		Map<Integer, List<Integer>> iterations = new HashMap<>();
+		JvmSettings.isolated(folder.resolve("home"), () -> {
 			SailLoad.create().clock(clock)
 								.scheduler(users -> scheduler = new FakeScheduler(clock))
 								.reportDirectory(folder.resolve("reports"))
@@ -987,11 +986,9 @@ class SailLoadTest {
 									// fake users need no persistence
 								})
 								.run(taking(Duration.ofSeconds(1), iterations));
-			assertEquals(3, iterations.size(), "the file's three users ran");
-		}
-		finally {
-			System.setProperty("user.home", previous);
-		}
+			return null;
+		});
+		assertEquals(3, iterations.size(), "the file's three users ran");
 	}
 
 	/** With the test's persistence present, each user's thread gets one with the test's user, begun, and rolled back and closed at the end. */
