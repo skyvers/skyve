@@ -3,10 +3,9 @@ package org.skyve.sail;
 import org.openqa.selenium.Dimension;
 
 /** Selects the emulated mobile device that a SAIL browser session mimics. */
-@SuppressWarnings("java:S115") // Enum names are SAIL device identifiers.
+@SuppressWarnings({"java:S115", "java:S1192"}) // Enum names are SAIL device identifiers; several devices share one user agent text
 public enum Devices {
 	/** An iPhone ({@code 375x667}). */
-	@SuppressWarnings("java:S1192c") // the same user agent text for several devices
 	iphone("Mozilla/5.0 (iPhone; CPU iPhone OS 11_0 like Mac OS X) AppleWebKit/604.1.38 (KHTML, like Gecko) Version/11.0 Mobile/15A372 Safari/604.1", new Dimension(375, 667)),
 	/** An iPhone Plus ({@code 414x736}). */
 	iphonePlus("Mozilla/5.0 (iPhone; CPU iPhone OS 11_0 like Mac OS X) AppleWebKit/604.1.38 (KHTML, like Gecko) Version/11.0 Mobile/15A372 Safari/604.1", new Dimension(414, 736)),
