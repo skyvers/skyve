@@ -15,13 +15,13 @@ import org.skyve.metadata.sail.language.Automation;
 import org.skyve.metadata.user.User;
 
 import jakarta.annotation.Nonnull;
-import util.sail.BrowserConfiguration;
-import util.sail.SailServerLock;
-import util.sail.SailSettings;
-import util.sail.SailViewRoles;
-import util.sail.PrimeFacesInterpretedWebDriverExecutor;
-import util.sail.PrimeFacesSelenide;
-import util.sail.SailUsers;
+import org.skyve.sail.BrowserConfiguration;
+import org.skyve.sail.SailServerLock;
+import org.skyve.sail.SailSettings;
+import org.skyve.sail.SailViewRoles;
+import org.skyve.sail.PrimeFacesInterpretedWebDriverExecutor;
+import org.skyve.sail.PrimeFacesSelenide;
+import org.skyve.sail.SailUsers;
 
 /**
  * Base test class for running SAIL scripts against a PrimeFaces UI in an interpreted browser session.

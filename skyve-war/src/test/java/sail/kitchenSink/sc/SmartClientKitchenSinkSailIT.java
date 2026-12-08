@@ -6,8 +6,8 @@ import org.junit.jupiter.api.Assertions;
 
 import sail.kitchenSink.ScriptStepFailures;
 import util.AbstractSmartClientInterpretedSail;
-import util.sail.BrowserConfiguration;
-import util.sail.BrowserConfiguration.Browsers;
+import org.skyve.sail.BrowserConfiguration;
+import org.skyve.sail.BrowserConfiguration.Browsers;
 
 /**
  * The SmartClient kitchen sink tests that need Java: the failure messages of the steps that cannot do what they say.

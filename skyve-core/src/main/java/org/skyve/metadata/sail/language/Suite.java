@@ -57,7 +57,7 @@ import jakarta.xml.bind.annotation.XmlType;
  * runner builds views with for the users the members sign in as.
  *
  * <p>Like a workflow, a suite is not an {@link Executable}: a runner such as the interpreted harness's
- * {@code util.sail.SailSuite} resolves each member's file relative to the suite file's folder and runs it. Unmarshal one
+ * {@code org.skyve.sail.SailSuite} resolves each member's file relative to the suite file's folder and runs it. Unmarshal one
  * with {@link XMLMetaData#unmarshalSAILSuiteFile(String)}, which also calls {@link #validate(String)}.
  *
  * <p>Not thread-safe: a suite is built, or unmarshalled, before it runs.

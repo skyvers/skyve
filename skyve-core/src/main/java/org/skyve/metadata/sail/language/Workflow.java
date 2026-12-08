@@ -34,7 +34,7 @@ import jakarta.xml.bind.annotation.XmlType;
  * automation's own attribute wins (see {@link #getEffectiveTestStrategy(Automation)}).
  *
  * <p>A workflow is not an {@link Executable}: its automations can need different executors (one per renderer), so a
- * runner such as the interpreted harness's {@code util.sail.SailWorkflow} executes each automation with the right
+ * runner such as the interpreted harness's {@code org.skyve.sail.SailWorkflow} executes each automation with the right
  * executor and shares the run between them. A single {@link Automation} file is a workflow of one; see
  * {@link XMLMetaData#unmarshalSAILWorkflowString(String)}.
  *

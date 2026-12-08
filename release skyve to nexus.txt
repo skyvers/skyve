@@ -15,6 +15,7 @@ Release
 	Run maven install on the skyve project.
 	Run maven deploy on the skyve project.
 	Check the components/libraries are on nexus by browsing to http://repo.skyve.org
+	Check that skyve-sail (the SAIL test harness jar, which applications take at test scope) is there with the other components.
 	
 Make new snapshot version
 	In a shell, cd to skyve project folder and run mvn versions:set -DnewVersion=<new-version + 1 day>-SNAPSHOT

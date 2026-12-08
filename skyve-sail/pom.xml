@@ -1,0 +1,89 @@
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+			xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+			xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+	<modelVersion>4.0.0</modelVersion>
+	<parent>
+		<groupId>org.skyve</groupId>
+		<artifactId>skyve-parent</artifactId>
+		<version>10.0.0-SNAPSHOT</version>
+	</parent>
+	<artifactId>skyve-sail</artifactId>
+	<description>Skyve's SAIL browser test harness (org.skyve.sail): add it to an application at test scope</description>
+
+	<!--
+		A test-only artifact: an application declares skyve-sail with <scope>test</scope>. Every dependency below is
+		at compile scope on purpose (as spring-boot-starter-test does), so that it reaches the application's test
+		classpath through that one dependency. These are what the harness and the assembled util test bases
+		(src/test/java/util in skyve-war) compile against and load at run time.
+	-->
+	<dependencies>
+		<dependency>
+			<groupId>org.skyve</groupId>
+			<artifactId>skyve-web</artifactId>
+			<version>${skyve.version}</version>
+			<scope>compile</scope>
+		</dependency>
+		<dependency>
+			<groupId>org.skyve</groupId>
+			<artifactId>skyve-ext</artifactId>
+			<version>${skyve.version}</version>
+			<scope>compile</scope>
+		</dependency>
+		<!-- The browser driver (Selenium comes with it) -->
+		<dependency>
+			<groupId>com.codeborne</groupId>
+			<artifactId>selenide</artifactId>
+			<scope>compile</scope>
+		</dependency>
+		<!-- Mojarra, for the PrimeFaces executor's component trees; without it: ClassNotFoundException: com.sun.faces.util.Util -->
+		<dependency>
+			<groupId>org.glassfish</groupId>
+			<artifactId>jakarta.faces</artifactId>
+			<version>${mojarra.version}</version>
+			<scope>compile</scope>
+		</dependency>
+		<!-- JUnit 5, which the harness and the test bases use -->
+		<dependency>
+			<groupId>org.junit.jupiter</groupId>
+			<artifactId>junit-jupiter-engine</artifactId>
+			<scope>compile</scope>
+		</dependency>
+		<!-- JUnit 4 and Hamcrest, for the assembled util.AbstractH2TestForJUnit4 and util.AbstractDomainTest, and the engine that runs JUnit 4 tests -->
+		<dependency>
+			<groupId>org.junit.vintage</groupId>
+			<artifactId>junit-vintage-engine</artifactId>
+			<scope>compile</scope>
+		</dependency>
+		<!-- CDI for Skyve on H2 in the test JVM -->
+		<dependency>
+			<groupId>org.jboss.weld.se</groupId>
+			<artifactId>weld-se-core</artifactId>
+			<scope>compile</scope>
+		</dependency>
+		<!-- Jakarta Mail and EL implementations -->
+		<dependency>
+			<groupId>org.eclipse.angus</groupId>
+			<artifactId>jakarta.mail</artifactId>
+			<scope>compile</scope>
+		</dependency>
+		<dependency>
+			<groupId>org.glassfish.expressly</groupId>
+			<artifactId>expressly</artifactId>
+			<scope>compile</scope>
+		</dependency>
+		<!-- Mock servlet objects for the test bases, and mock Jakarta EE interfaces for the OmniFaces CDI bootstrap -->
+		<dependency>
+			<groupId>org.springframework</groupId>
+			<artifactId>spring-test</artifactId>
+			<version>${spring.version}</version>
+			<scope>compile</scope>
+		</dependency>
+
+		<!-- Test dependencies -->
+		<dependency>
+			<groupId>org.mockito</groupId>
+			<artifactId>mockito-core</artifactId>
+			<scope>test</scope>
+		</dependency>
+	</dependencies>
+</project>

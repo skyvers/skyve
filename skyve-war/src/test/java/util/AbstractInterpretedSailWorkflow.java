@@ -8,12 +8,12 @@ import org.junit.jupiter.api.AfterAll;
 import org.skyve.web.UserAgentType;
 
 import jakarta.annotation.Nonnull;
-import util.sail.BrowserConfiguration;
-import util.sail.SailServerLock;
-import util.sail.SailSettings;
-import util.sail.SailSuite;
-import util.sail.SailViewRoles;
-import util.sail.SailWorkflow;
+import org.skyve.sail.BrowserConfiguration;
+import org.skyve.sail.SailServerLock;
+import org.skyve.sail.SailSettings;
+import org.skyve.sail.SailSuite;
+import org.skyve.sail.SailViewRoles;
+import org.skyve.sail.SailWorkflow;
 
 /**
  * Base test class for SAIL workflows: several automations that run in order as one run, moving between renderers
@@ -44,7 +44,7 @@ public abstract class AbstractInterpretedSailWorkflow extends AbstractH2Test {
 	 * Closes the workflow of each test that has run ({@link SailWorkflow#close()}), when the class has finished: each
 	 * test has its own instance, and so its own workflow, unless the class has one instance for all its tests.
 	 */
-	static final Queue<Runnable> WORKFLOWS = new ConcurrentLinkedQueue<>();
+	protected static final Queue<Runnable> WORKFLOWS = new ConcurrentLinkedQueue<>();
 
 	/** The roles the views are built with for the users the scripts sign in as. */
 	private final SailViewRoles viewRoles = new SailViewRoles();
@@ -130,7 +130,7 @@ public abstract class AbstractInterpretedSailWorkflow extends AbstractH2Test {
 
 	/**
 	 * Runs a SAIL file or classpath resource as the kind of document it is: a {@code <suite>}, a {@code <workflow>} or an
-	 * {@code <automation>} (see {@link SailSuite#runEntry(String, util.sail.SailWorkflow)}).
+	 * {@code <automation>} (see {@link SailSuite#runEntry(String, org.skyve.sail.SailWorkflow)}).
 	 *
 	 * @param entry	a file path, or a classpath resource
 	 * @throws AssertionError	if it fails
@@ -174,7 +174,7 @@ public abstract class AbstractInterpretedSailWorkflow extends AbstractH2Test {
 	 * 								suppressed
 	 */
 	@AfterAll
-	static void closeWorkflowsAndReleaseServer() {
+	protected static void closeWorkflowsAndReleaseServer() {
 		RuntimeException failure = null;
 		try {
 			for (Runnable close = WORKFLOWS.poll(); close != null; close = WORKFLOWS.poll()) {
