@@ -86,8 +86,7 @@ What is new in Skyve 12, and what an application has to do to take it.
 - **Agents, off until you switch them on.** An AI agent (an MCP client such as Claude Code) can find and read what
   a user can see, as that user, through `POST /mcp` and a token the user issues in the new "Agent Tokens" list. It
   reads only: it describes the user's modules, documents and lists, searches them, and queries the user's lists. A
-  customer has it only when its customer XML lists `<agentRoles>`, and the audit records which agent acted. See
-  [The agent service](#the-agent-service).
+  customer has it only when its customer XML lists `<agentRoles>`. See [The agent service](#the-agent-service).
 
 ## Upgrading: what breaks
 
@@ -235,18 +234,20 @@ Work through this list. Each item links to the detail.
     by a pre-release of Skyve 12 lacks its index.
 33. **A new table, `ADM_AgentToken`, and three nullable columns on `ADM_Audit`** (`actedBy`, `actionName`,
     `conversationId`). With `ddlSync` on they are made at startup; on MySQL 5.7 adding the columns rebuilds
-    `ADM_Audit`, which needs about twice its disk space for a while. Otherwise create them before you start. See
-    [The agent service](#the-agent-service).
+    `ADM_Audit`, which needs about twice its disk space for a while. Otherwise create them before you start, with
+    the DDL in [The agent service](#the-agent-service): without the columns every audited save fails, not only an
+    agent's, and without the table no token can be issued or used.
 34. **A customer override of `admin.Audit`'s views shows the new "Acted By" field only once you add it**, and a
     project that keeps its own copy of the schemas needs the new `customer.xsd` (`<agentRoles>`) and `module.xsd`
     (the `CR_DC` permission). See [The agent service](#the-agent-service).
-35. **To switch agents on, take the `/mcp` servlet and its Spring Security line, then add `<agentRoles>`.**
+35. **To switch agents on, take the `/mcp` servlet and its Spring Security chain, then add `<agentRoles>`.**
     Without `<agentRoles>` nothing changes, and without the servlet `/mcp` does not exist. See
     [Switching agents on](#switching-agents-on).
 36. **The conversation engine's values class moved**, from `org.skyve.impl.web.service.conversation.ConversationValues`
-    to `org.skyve.impl.web.service.agent.AgentValues`, and `/conversation` now writes a decimal at its type's scale
-    (`20.00` where it wrote `20.0`). The engine is off by default; only code or a client of yours that used it is
-    affected. See [The agent service](#the-agent-service).
+    to `org.skyve.impl.web.service.agent.AgentValues`, and `/conversation` now writes every decimal in plain notation:
+    a `Decimal10` zero is `0.0000000000` where it was `0E-10`, and a tiny value such as `1.000E-7` is now
+    `0.0000001000`. Other decimals were already written at their type's scale (`20.00`). The engine is off by
+    default; only code or a client of yours that used it is affected. See [The agent service](#the-agent-service).
 
 `skyve:assemble` does items 5 and 6 and most of 11, but it does not merge: it deletes and
 replaces the Skyve files in your project, among them everything under `WEB-INF/pages` (your own
@@ -1669,7 +1670,8 @@ without them the endpoint does not exist.
 An AI agent can act for a user, with the user's own permissions, through a token the user issues. In Skyve 12 an
 agent only reads: it finds what the user can reach and reads the rows the user's lists would show, through the
 Model Context Protocol (MCP) at `POST /mcp`. It is **off by default**; nothing changes until a customer lists
-`<agentRoles>`.
+`<agentRoles>`. The `/mcp` servlet is deployed in every Skyve 12 application on purpose, so a customer switches
+agents on with its own XML alone; until then it refuses every token.
 
 **What an agent can do.** Four tools, each run as the token's user, with the user's roles, menus and data scope,
 never more:
@@ -1684,17 +1686,25 @@ never more:
   (`20.00`), a date as `2026-12-09`, an enumeration as its code and an association as the related record's id.
 
 A document or list the user cannot see is answered as one that does not exist. Every request ends in a rollback,
-so an agent changes no data. A token may make 120 tool calls a minute; more are refused with status 429 and
-`Retry-After`. Each call is logged at `INFO` (tool, token, user, list, rows and time), never with its values.
+so an agent changes no data. A token may make 120 tool calls a minute on each server; more are refused with status
+429 and `Retry-After`. The count is kept in memory per node, so in a cluster a token can make that many on each node.
+Each call is logged at `INFO` (tool, token, user, list, rows and time), never with its values.
 
-**Tokens.** A user whose roles include one that the customer lists in `<agentRoles>` opens "Agent Tokens" in the
-admin menu, adds one, names it for the agent, chooses its lifetime (1 to 90 days, 30 by default), and presses
+**Tokens.** A user needs two things to use an agent: a role that the customer lists in `<agentRoles>`, and the
+privilege to issue tokens, which in Skyve's metadata is `admin.AgentUser` (any role with create and the Issue action
+on `admin.AgentToken` would do). Skyve's `demo` customer lists `admin.AgentUser`, so there one role gives both. A
+user who has only a listed role sees no "Agent Tokens" menu item and cannot issue. The user opens "Agent Tokens" in
+the admin menu, adds one, names it for the agent, chooses its lifetime (1 to 90 days, 30 by default), and presses
 Issue. The token (`skyve_` and 43 more characters) is shown once, in the message; only its SHA-256 hash is stored.
 A user holds at most 10 unexpired tokens, lists only their own and revokes one by deleting it. A security
 administrator lists and deletes every token of the customer. Issuing and revoking are audited and written to the
 security log, and the list shows when each token was last used (recorded at most every 5 minutes). A token stops
 working when it expires or is deleted, or when its user is deleted, made inactive, is the public user, or holds no
-role in `<agentRoles>` any more: the next request is refused.
+role in `<agentRoles>` any more: the next request is refused. Changing or resetting a user's password revokes all
+of that user's tokens. A user who must change their password is refused (403) until they have changed it in Skyve.
+
+**Backups.** A backup carries `ADM_AgentToken` with the rest of the data, so restoring a production backup to a test
+or development server brings live tokens with it. After such a restore, delete every `ADM_AgentToken` row.
 
 **The role.** `admin.AgentUser` is new. Its only privileges are over the user's own tokens (`CR_DU` on
 `admin.AgentToken`, with the Issue action), and it is what Skyve's `demo` customer lists. What an agent can read
@@ -1703,11 +1713,13 @@ Tokens" menu item. A user with both holds `CR_DC`, a new `DocumentPermission` (c
 customer), so a project that keeps a copy of `module.xsd` needs the new one.
 
 **Who acted, in the audit.** `admin.Audit` has three new nullable attributes: `actedBy`, who acted for the user
-named in `userName`, such as `agent token Claude Desktop (3f9c1a2b)`, and `actionName` and `conversationId`, which
-stay empty until agents can change data. The audit views show "Acted By" under the user. Existing audit rows, and
-every change a user makes without an agent, leave them null; archived audit lines read back with nulls, and older
-backups restore into the new columns. With `ddlSync` on they are added at startup. Without it, add them before
-you start, using the type your database gives `userName` (`nvarchar` on SQL Server if that is what it uses):
+named in `userName` (such as `agent token Claude Desktop (3f9c1a2b)`), `actionName` and `conversationId`. All three
+stay empty in Skyve 12: every agent request is rolled back, so an agent writes no audit row, and they will be filled
+once agents can change data. The default audit view shows "Acted By" under the user; the desktop view, which has
+no user row, shows it after the description. Existing audit rows, and every change a user makes, leave them null;
+archived audit lines read back with nulls, and older backups restore into the new columns. With `ddlSync` on they
+are added at startup. Without it, add them before you start; without them every audited save fails. Check the type
+of `ADM_Audit.userName` in your database and use the same one (for example `nvarchar` on SQL Server):
 
 ```sql
 alter table ADM_Audit add actedBy varchar(254);
@@ -1715,29 +1727,55 @@ alter table ADM_Audit add actionName varchar(128);
 alter table ADM_Audit add conversationId varchar(36);
 ```
 
-PostgreSQL, SQL Server, MySQL 8 and H2 change only the table's definition. MySQL 5.7 rebuilds `ADM_Audit`, which
-takes a while on a large table and needs about twice its disk space until it is done.
+PostgreSQL, SQL Server, H2 and MySQL 8.0.12 or later change only the table's definition. MySQL 5.7 (and 8.0 before
+8.0.12) rebuilds `ADM_Audit`, which takes a while on a large table and needs about twice its disk space until it is
+done.
 
-**The table.** `admin.AgentToken` is a new document with the table `ADM_AgentToken` and an index on `tokenHash`.
-Generate the domain after assembling. With `ddlSync` on it is made at startup; otherwise create it, with the index,
-before you start. An application with an `admin.AgentUser` role or `AgentToken` document of its own renames its own.
+**The table.** `admin.AgentToken` is a new document with the table `ADM_AgentToken`. Generate the domain after
+assembling. With `ddlSync` on it is made at startup. Otherwise create it before you start, as the generated
+`admin_orm.hbm.xml` describes it; without it no token can be issued or used, and the admin menu's "Agent Tokens"
+fails. In PostgreSQL (other databases use their own types for the same lengths):
+
+```sql
+create table ADM_AgentToken (
+	bizId varchar(36) not null primary key,
+	bizVersion integer not null,
+	bizLock varchar(271) not null,
+	bizKey varchar(1024) not null,
+	bizCustomer varchar(50) not null,
+	bizFlagComment varchar(1024),
+	bizDataGroupId varchar(36),
+	bizUserId varchar(36) not null,
+	user_id varchar(36),
+	name varchar(100),
+	tokenHash varchar(64),
+	scope varchar(4),
+	issued timestamp,
+	expires timestamp,
+	lastUsed timestamp
+);
+alter table ADM_AgentToken add constraint FK_ADM_AgentToken_user foreign key (user_id) references ADM_SecurityUser;
+create index IDX_ADM_AgentToken_tokenHash on ADM_AgentToken (tokenHash);
+```
+
+On MySQL the index is named `IDX_tokenHash`. An application with an `admin.AgentUser` role or `AgentToken` document
+of its own renames its own.
 
 #### Switching agents on
 
 1. Take the agent service's files, if your project keeps its own copies (`skyve:assemble` replaces all but your
    security configuration):
    - `web.xml`: the `McpServlet` mapped to `/mcp`. Without it the endpoint does not exist, which is safe.
-   - Your project's `SpringSecurityConfig`: this line with the other servlets, before the rule that permits every
-     `GET`. The servlet checks the token itself, with no session, so the line permits the endpoint rather than
-     asking for a sign in; without it, a `POST` goes to the login page:
-
-     ```java
-     .requestMatchers("/mcp").permitAll()
-     ```
+   - Your project's `SpringSecurityConfig`: the `mcpFilterChain` bean, a security filter chain of its own for
+     `/mcp`, ordered before the main chain. The servlet checks the bearer token itself, so this chain permits the
+     path, keeps no session (it neither reads nor creates one), takes no remember-me cookie, saves no request and
+     needs no CSRF token. Without it a `POST` goes to the login page, and a remember-me cookie sent to `/mcp` would
+     sign its user in. Take the bean from Skyve's `SpringSecurityConfig`, with its imports.
    - `customer.xsd` and `module.xsd`, if your project keeps a copy of the schemas: `<agentRoles>` is new and
      optional, so existing customer files stay valid.
-   - The i18n bundles (`resources/i18n*.properties`): the `admin.agentToken.*` and `admin.audit.*` keys and the
-     role's description (`admin.adminRoles.agentUser.description`).
+   - The i18n bundles (`resources/i18n*.properties`): the `admin.agentToken.*` and `admin.audit.*` keys, the
+     menu item (`admin.adminMenu.agentTokens.list.displayName`) and the role's description
+     (`admin.adminRoles.agentUser.description`). Without the menu key the menu shows the key itself.
 2. List the roles whose users may issue tokens in the customer XML, after `<cockpitRoles>` (or where it would be):
 
    ```xml
@@ -1745,7 +1783,8 @@ before you start. An application with an `admin.AgentUser` role or `AgentToken` 
    	<role module="admin" name="AgentUser" />
    </agentRoles>
    ```
-3. Give `admin.AgentUser` (or the role you listed) to the users who may use agents, and restart.
+3. Give the users who may use agents both a listed role and `admin.AgentUser` (with the `demo` listing above, one
+   role), and restart.
 
 A user then issues a token and gives it to their agent as a bearer token. For Claude Code, for example, an MCP
 configuration file such as this one (keep it out of version control):
@@ -1760,9 +1799,15 @@ client that starts with `server/discover`, or with no handshake) and the earlier
 (a client that starts with `initialize`), on the one endpoint, with no session. It answers `initialize`, `ping`,
 `server/discover`, `tools/list` and `tools/call`. It refuses a request from a browser page of another site (an
 `Origin` that is not the server's, status 403), one without a bearer token or with one it does not accept (401),
-one whose user may not use agents (403), and `GET` and `DELETE` (405). It never reads a token from the URL. It
-needs no CSRF token, as it uses no cookie.
+one whose user may not use agents or must change their password (403), and `GET` and `DELETE` (405). It never reads
+a token from the URL. It needs no CSRF token, as it uses no cookie. Its answers carry
+`Cache-Control: private,no-cache,no-store`, so no browser or proxy keeps one; the `ttlMs` in a `server/discover` or `tools/list` answer is MCP's own hint, for how
+long a client may reuse the tool list before asking again.
 
-**Tests.** `EXT.getAgentService()` throws until a service is installed. Skyve's H2 test base
-(`InternalBaseH2Test`, which `skyve:assemble` copies) installs the default one; a test base of your own that does not
-build on it must call `AgentServiceStaticSingleton.set(new DefaultAgentService())` before code under test uses it.
+**The HTTP trace.** With `trace.http` on, `RequestLoggingAndStatisticsFilter` now writes the `Authorization`,
+`Proxy-Authorization` and `Cookie` headers as `***`, and masks a parameter whose name contains `token` or
+`password` or whose value starts with `skyve_`, in the parameter list and the query string alike. It neither reads
+the session nor counts a hit for `/mcp`.
+
+**Tests.** Only a test that drives `/mcp` or calls `EXT.getAgentService()` needs a service installed. Skyve's H2 test
+base (`InternalBaseH2Test`) installs it; elsewhere call `AgentServiceStaticSingleton.set(new DefaultAgentService())`.

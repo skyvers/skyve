@@ -102,6 +102,16 @@ class McpHeadersTest {
 					mismatch("another name header", LEGACY, CALL, "describeSystem", CALL, TOOL, null));
 	}
 
+	/**
+	 * A malformed {@code Mcp-Name} is refused with a fixed text: the decoder's own message is never sent.
+	 */
+	@Test
+	void aMalformedNameIsRefusedWithAFixedText() {
+		McpError e = assertThrows(McpError.class, () -> McpHeaders.check(MODERN, CALL, "=?base64?***?=", CALL, TOOL, MODERN));
+
+		assertEquals("Header mismatch: The Mcp-Name header is malformed", e.getMessage());
+	}
+
 	@Test
 	void aVersionTheServerDoesNotSpeakIsRefusedWithTheSupportedVersions() {
 		McpError body = assertThrows(McpError.class, () -> McpHeaders.check("1900-01-01", CALL, TOOL, CALL, TOOL, "1900-01-01"));

@@ -578,9 +578,9 @@
 	</servlet-mapping>
 
 	<!-- The agent service over MCP (Streamable HTTP): agents call it with a bearer token that a user issued in
-		"Agent tokens", for the users of customers with <agentRoles>; the servlet authenticates the token itself, and
-		Spring Security permits /mcp for it (see SpringSecurityConfig). Comment both out to remove the endpoint from the
-		whole installation -->
+		"Agent Tokens", for the users of customers with <agentRoles>; the servlet authenticates the token itself, and
+		Spring Security gives /mcp a stateless chain of its own that permits it (mcpFilterChain in SpringSecurityConfig).
+		Comment both out to remove the endpoint from the whole installation -->
 	<servlet>
 		<servlet-name>McpServlet</servlet-name>
 		<servlet-class>org.skyve.impl.web.service.agent.mcp.McpServlet</servlet-class>

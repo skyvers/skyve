@@ -1,10 +1,14 @@
 package org.skyve.impl.web.filter;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -21,6 +25,7 @@ import org.skyve.cache.SessionCacheConfig;
 import org.skyve.impl.cache.DefaultCaching;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.impl.web.WebContainer;
+import org.skyve.impl.web.service.agent.mcp.McpServlet;
 
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.FilterConfig;
@@ -158,4 +163,59 @@ class RequestLoggingAndStatisticsFilterTest {
 		}
 	}
 
+	/**
+	 * A request to the MCP endpoint, which a bearer token authenticates, neither reads the session nor counts a hit.
+	 */
+	@Test
+	void doFilterNeitherReadsTheSessionNorCountsAHitForTheMcpEndpoint() throws Exception {
+		RequestLoggingAndStatisticsFilter filter = new RequestLoggingAndStatisticsFilter();
+		HttpServletRequest request = mock(HttpServletRequest.class);
+		HttpServletResponse response = mock(HttpServletResponse.class);
+		FilterChain chain = mock(FilterChain.class);
+		when(request.getServletPath()).thenReturn(McpServlet.PATH);
+
+		filter.doFilter(request, response, chain);
+
+		verify(chain).doFilter(request, response);
+		verify(request, never()).getSession(anyBoolean());
+		verify(request, never()).getSession();
+	}
+
+	/**
+	 * The trace masks passwords and tokens in parameters, by name or by value, and cuts long values to their length.
+	 */
+	@Test
+	void parameterValuesHidePasswordsAndTokens() {
+		assertAll(() -> assertEquals("ordinary", RequestLoggingAndStatisticsFilter.parameterValue("comment", "ordinary")),
+					() -> assertEquals("***PASSWORD***", RequestLoggingAndStatisticsFilter.parameterValue("newPassword", "x")),
+					() -> assertEquals("***CONTAINS PASSWORD***", RequestLoggingAndStatisticsFilter.parameterValue("note", "my Password is")),
+					() -> assertEquals("***", RequestLoggingAndStatisticsFilter.parameterValue("access_token", "abc")),
+					() -> assertEquals("***", RequestLoggingAndStatisticsFilter.parameterValue("_csrfToken", "abc")),
+					() -> assertEquals("***", RequestLoggingAndStatisticsFilter.parameterValue("q", "skyve_" + "a".repeat(43))),
+					() -> assertEquals("***LENGTH 50K***", RequestLoggingAndStatisticsFilter.parameterValue("blob", "x".repeat(51201))));
+	}
+
+	/**
+	 * The trace masks the headers that carry credentials, whatever their case, and logs the rest as they are.
+	 */
+	@Test
+	void headerValuesHideCredentials() {
+		assertAll(() -> assertEquals("***", RequestLoggingAndStatisticsFilter.headerValue("Authorization", "Bearer skyve_x")),
+					() -> assertEquals("***", RequestLoggingAndStatisticsFilter.headerValue("authorization", "Basic eA==")),
+					() -> assertEquals("***", RequestLoggingAndStatisticsFilter.headerValue("Proxy-Authorization", "Basic eA==")),
+					() -> assertEquals("***", RequestLoggingAndStatisticsFilter.headerValue("Cookie", "JSESSIONID=abc; remember=def")),
+					() -> assertEquals("JUnit", RequestLoggingAndStatisticsFilter.headerValue("User-Agent", "JUnit")),
+					() -> assertNull(RequestLoggingAndStatisticsFilter.headerValue("X-Missing", null)));
+	}
+
+	/**
+	 * The trace masks the values of password and token parameters in the query string, and keeps the rest.
+	 */
+	@Test
+	void queryStringsHidePasswordsAndTokens() {
+		assertAll(() -> assertEquals("access_token=***&q=1&password=***&next=***&flag",
+										RequestLoggingAndStatisticsFilter.queryString("access_token=skyve_abc&q=1&password=x&next=skyve_def&flag")),
+					() -> assertEquals("q=1&skyve_=2", RequestLoggingAndStatisticsFilter.queryString("q=1&skyve_=2")),
+					() -> assertNull(RequestLoggingAndStatisticsFilter.queryString(null)));
+	}
 }

@@ -1,18 +1,30 @@
 package org.skyve.impl.web.spring; // NOSONAR java:S1220
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
+import java.util.Collections;
+import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -25,16 +37,20 @@ import org.springframework.mock.web.MockFilterChain;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.mock.web.MockHttpSession;
+import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.authentication.AuthenticationDetailsSource;
 import org.springframework.security.authentication.ProviderManager;
+import org.springframework.security.authentication.RememberMeAuthenticationProvider;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.ObjectPostProcessor;
 import org.springframework.security.config.annotation.authentication.builders.AuthenticationManagerBuilder;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.core.Authentication;
 import org.springframework.security.core.authority.AuthorityUtils;
 import org.springframework.security.core.context.SecurityContext;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.core.context.SecurityContextImpl;
 import org.springframework.security.core.userdetails.User;
 import org.springframework.security.core.userdetails.UserDetailsService;
@@ -47,6 +63,7 @@ import org.springframework.security.web.FilterChainProxy;
 import org.springframework.security.web.authentication.WebAuthenticationDetails;
 import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
 import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.web.authentication.rememberme.PersistentRememberMeToken;
 import org.springframework.security.web.authentication.rememberme.PersistentTokenRepository;
 
 import jakarta.servlet.ServletException;
@@ -57,7 +74,7 @@ import jakarta.servlet.http.Cookie;
  * Who can reach what, through the real Spring Security filter chain Skyve builds: the pages for signing in
  * and resetting a password are open, the pages and servlets behind a login send an anonymous user to the
  * login page, methods other than GET and POST are refused (but the MCP endpoint, which authenticates its own requests,
- * takes any), a sign in changes the session id (so a session
+ * takes any, through a chain of its own that never uses a session or a remember-me cookie), a sign in changes the session id (so a session
  * id planted before the sign in is useless) and signing out ends the session and its cookie.
  */
 class SpringSecurityConfigAccessTest {
@@ -67,6 +84,9 @@ class SpringSecurityConfigAccessTest {
 	@SuppressWarnings("resource") // closed in restore
 	private GenericApplicationContext applicationContext;
 	private FilterChainProxy proxy;
+	private PersistentTokenRepository tokens;
+	private UserDetailsManager users;
+	private AuthenticationManager authenticationManager;
 
 	@BeforeEach
 	@SuppressWarnings("resource") // the application context is closed in restore
@@ -82,16 +102,30 @@ class SpringSecurityConfigAccessTest {
 		AuthenticationDetailsSource<HttpServletRequest, WebAuthenticationDetails> details = request -> new WebAuthenticationDetails(
 				request.getRemoteAddr(), null);
 		when(skyve.authenticationDetailsSource()).thenReturn(details);
-		UserDetailsManager users = new InMemoryUserDetailsManager(
+		users = new InMemoryUserDetailsManager(
 				User.withUsername("acme/mike").password("secret").authorities(AuthorityUtils.NO_AUTHORITIES).build());
 		when(skyve.jdbcUserDetailsManager()).thenReturn(users);
-		PersistentTokenRepository tokens = mock(PersistentTokenRepository.class);
+		tokens = mock(PersistentTokenRepository.class);
 		when(skyve.tokenRepository()).thenReturn(tokens);
 
 		DaoAuthenticationProvider provider = new DaoAuthenticationProvider(users);
 		provider.setPasswordEncoder(plainText());
-		AuthenticationManager authenticationManager = new ProviderManager(provider);
+		// and what the remember-me configuration adds to the application's manager
+		authenticationManager = new ProviderManager(provider, new RememberMeAuthenticationProvider(SpringSecurityConfig.REMEMBER_ME_PARAMETER));
+		applicationContext = new GenericApplicationContext();
+		applicationContext.refresh();
 
+		SpringSecurityConfig config = new SpringSecurityConfig(skyve);
+		DefaultSecurityFilterChain mcpChain = (DefaultSecurityFilterChain) SpringSecurityConfig.mcpFilterChain(http());
+		DefaultSecurityFilterChain chain = (DefaultSecurityFilterChain) config.filterChain(http());
+		// in @Order, as Spring lists them
+		proxy = new FilterChainProxy(List.of(mcpChain, chain));
+	}
+
+	/**
+	 * Returns a new Spring Security builder, as @EnableWebSecurity gives each chain one.
+	 */
+	private HttpSecurity http() throws Exception {
 		ObjectPostProcessor<Object> postProcessor = new ObjectPostProcessor<>() {
 			@Override
 			public <O extends Object> O postProcess(O object) {
@@ -106,8 +140,6 @@ class SpringSecurityConfigAccessTest {
 			}
 		};
 		Map<Class<?>, Object> shared = new HashMap<>();
-		applicationContext = new GenericApplicationContext();
-		applicationContext.refresh();
 		shared.put(ApplicationContext.class, applicationContext);
 		shared.put(UserDetailsService.class, users);
 		HttpSecurity http = new HttpSecurity(postProcessor, new AuthenticationManagerBuilder(postProcessor), shared);
@@ -118,9 +150,7 @@ class SpringSecurityConfigAccessTest {
 				.requestCache(Customizer.withDefaults())
 				.anonymous(Customizer.withDefaults())
 				.servletApi(Customizer.withDefaults());
-
-		DefaultSecurityFilterChain chain = (DefaultSecurityFilterChain) new SpringSecurityConfig(skyve).filterChain(http);
-		proxy = new FilterChainProxy(chain);
+		return http;
 	}
 
 	@SuppressWarnings("deprecation") // the in-memory user's password is plain text
@@ -224,6 +254,79 @@ class SpringSecurityConfigAccessTest {
 			assertNull(response.getRedirectedUrl(), method);
 			assertNull(request.getSession(false), method + " makes no session");
 		}
+	}
+
+	/**
+	 * A remember-me cookie sent to the MCP endpoint signs nobody in, rotates no token and makes no session, though the
+	 * same cookie signs its user in anywhere else.
+	 */
+	@Test
+	void aRememberMeCookieOnTheMcpEndpointSignsNobodyInAndMakesNoSession() throws Exception {
+		when(tokens.getTokenForSeries("series")).thenReturn(new PersistentRememberMeToken("acme/mike", "series", "value", new Date()));
+		Cookie rememberMe = new Cookie(SpringSecurityConfig.REMEMBER_ME_PARAMETER,
+										Base64.getEncoder().encodeToString("series:value".getBytes(StandardCharsets.UTF_8)));
+
+		Reached mcp = reach("POST", "/mcp", null, rememberMe);
+		verify(tokens, never()).updateToken(anyString(), anyString(), any(Date.class));
+		Reached elsewhere = reach("POST", "/smartedit", null, rememberMe);
+
+		assertAll(() -> assertTrue(mcp.reachedTheServlet, "the MCP servlet"),
+					() -> assertFalse(signedIn(mcp.authentication), "nobody is signed in at the MCP endpoint"),
+					() -> assertNull(mcp.request.getSession(false), "no session for the MCP endpoint"),
+					() -> assertTrue(signedIn(elsewhere.authentication), "the cookie signs its user in elsewhere"),
+					() -> verify(tokens).updateToken(eq("series"), anyString(), any(Date.class)));
+	}
+
+	/**
+	 * A signed-in session that a request to the MCP endpoint carries is not loaded: the endpoint never sees its user.
+	 */
+	@Test
+	void aSessionSentToTheMcpEndpointIsNotLoaded() throws Exception {
+		MockHttpSession session = signedInSession();
+
+		Reached mcp = reach("POST", "/mcp", session, null);
+		Reached elsewhere = reach("POST", "/smartedit", signedInSession(), null);
+
+		assertAll(() -> assertTrue(mcp.reachedTheServlet, "the MCP servlet"),
+					() -> assertFalse(signedIn(mcp.authentication), "the session's user is not loaded"),
+					() -> assertTrue(signedIn(elsewhere.authentication), "the session's user is loaded elsewhere"),
+					() -> assertEquals(List.of(HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY),
+										Collections.list(session.getAttributeNames()), "the session is untouched"));
+	}
+
+	/**
+	 * Sends a request through the chains to a servlet that notes who Spring Security says is signed in.
+	 */
+	private Reached reach(String method, String path, MockHttpSession session, Cookie cookie) throws IOException, ServletException {
+		MockHttpServletRequest request = new MockHttpServletRequest(method, path);
+		request.setServletPath(path);
+		if (session != null) {
+			request.setSession(session);
+		}
+		if (cookie != null) {
+			request.setCookies(cookie);
+		}
+		AtomicReference<Authentication> authentication = new AtomicReference<>();
+		AtomicBoolean reached = new AtomicBoolean();
+		proxy.doFilter(request, new MockHttpServletResponse(), (servletRequest, servletResponse) -> {
+			reached.set(true);
+			authentication.set(SecurityContextHolder.getContext().getAuthentication());
+		});
+		return new Reached(request, reached.get(), authentication.get());
+	}
+
+	/**
+	 * Returns whether an authentication is a signed-in user, not nobody or the anonymous user.
+	 */
+	private static boolean signedIn(Authentication authentication) {
+		return (authentication != null) && (! (authentication instanceof AnonymousAuthenticationToken));
+	}
+
+	/**
+	 * What a request met in the chains: whether it reached the servlet, and who was signed in there.
+	 */
+	private record Reached(MockHttpServletRequest request, boolean reachedTheServlet, Authentication authentication) {
+		// what a request met
 	}
 
 	/**
