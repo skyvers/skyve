@@ -191,6 +191,13 @@ with the changes written into them below.
     configured in the JSON with the model name as a setting; Skyve hosts the loop and runs the tools in-process as the
     user, so it needs a model API with tool calls, not a hosted agent service; and a rule per customer for what
     leaves the server, with redaction by `sensitivity`. See [Cockpit](#cockpit).
+46. **The `<scenario>` rename (decision 42) is made on master, and only after the SAIL jar change has merged there.**
+    `<workflow>` is on master, the Skyve 10 line, so renaming it only on `skyve12` or `cockpit` would let Skyve 10
+    ship with `<workflow>` and make the element released. The rename then flows down the same route as the jar change:
+    master, `ee11`, `skyve12`, `cockpit`.
+47. **Phase 0 has the go, on its own.** Phase 1a is not started and not yet planned. Phase 0 does not wait for the SAIL
+    jar change (see [Sequencing against the SAIL jar change](#sequencing-against-the-sail-jar-change)). Its kick-off
+    prompt is [plan_agent_mcp_phase0_prompt.md](plan_agent_mcp_phase0_prompt.md).
 
 ### Open decisions
 
@@ -665,6 +672,28 @@ content and lets Skyve's own team use Flows on real work before it is redesigned
 activity uses, and settles how a runtime definition is stored and validated. Reshaping Flows before that would mean
 doing it twice.
 
+### Sequencing against the SAIL jar change
+
+The SAIL harness is moving from `skyve-war`'s test tree into a `skyve-sail` jar (`docs/ai/plan_sail_jar.md`, branch
+`sail-jar`). The change flows master, then `ee11`, then `skyve12`, then `cockpit`. Read against master on 8 December
+2026, it changes the new module, the SAIL tests under `skyve-war`, six poms, some docs, and six product files:
+`SailCall`, `Suite` and `Workflow` in skyve-core, `MavenSkyveProject`, `DownloadSAIL` and the recorder's source map.
+
+| Work | Wait for the jar change? | Why |
+|---|---|---|
+| Phase 0 | No | It works in the view and servlet code of skyve-web and skyve-core, a kitchen-sink fixture and H2 tests, none of which the jar change touches. Its browser comparison uses the prototype's recorded figures, not a SAIL run |
+| Phase 1a | No | None of it is SAIL |
+| The `<workflow>` to `<scenario>` rename (decision 42) | Yes | It edits `Workflow` and `Suite`, which the jar change also edits, and the harness classes the jar change moves |
+| Phase 2's browserless SAIL executor and parity test | Yes | They build on the harness |
+| F1 | Not directly | It waits on the cockpit merging into `skyve12` (decision 35), by which time the jar change has arrived |
+
+Phases 0 and 1a branch off `cockpit`, and merge `cockpit` in once the jar change reaches it. The only likely overlap
+is `skyve-web/pom.xml` or `skyve-war/pom.xml`, if either phase adds a dependency. A SAIL script written as a
+cross-check for phase 0 is written after that merge, against the new package names.
+
+Phase 0 is specified below and can be executed as it stands. Phase 1a has only its row in the table and decision 17:
+it needs its own plan, in the format of `docs/ai/plan.md`, before it is built.
+
 ### Phase 0: the spike
 
 **Goal.** Show that `open`, `observe`, `set`, `get`, `action`, `save` and `delete` can run against a conversation with
@@ -677,6 +706,12 @@ where it cannot.
 **Views.** A kitchen-sink fixture with a field whose blur handler rerenders, a conditionally disabled field, a
 conditionally invisible field, a lookup and a conditional action. Then Apps' expense claim on the rig, compared with
 the prototype's browser run (22.00 entered; 20.00 and 2.00 computed).
+
+The Apps step has a cost the rest does not. Apps is assembled on the Skyve 10 line and runs on WildFly 35; this branch
+is Skyve 12 on Jakarta EE 11. Running the claim through the engine needs Apps assembled on this branch's Skyve. So
+the fixture also carries a claim-shaped case (an amount whose blur rerender splits the tax by the category's rate,
+checked with the same figures), and the Apps step comes last. If assembling Apps on this line turns out to cost more
+than the rest of the spike, stop and ask Mike before doing it.
 
 **Questions it must answer.**
 
