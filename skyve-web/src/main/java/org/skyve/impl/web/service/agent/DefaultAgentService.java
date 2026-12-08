@@ -139,6 +139,14 @@ public class DefaultAgentService implements AgentService {
 
 	/**
 	 * {@inheritDoc}
+	 */
+	@Override
+	public @Nonnull String instructions() {
+		return AgentTools.INSTRUCTIONS;
+	}
+
+	/**
+	 * {@inheritDoc}
 	 *
 	 * @implNote A refusal by a tool is an {@link AgentRefusal}; any other exception propagates to the transport.
 	 */

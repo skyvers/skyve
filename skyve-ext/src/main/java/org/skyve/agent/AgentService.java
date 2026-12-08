@@ -49,6 +49,16 @@ public interface AgentService {
 	@Nonnull List<AgentTool> tools(@Nonnull AgentPrincipal principal);
 
 	/**
+	 * Returns what a transport tells an agent about this service before it calls a tool: that everything runs as the
+	 * token's user, where to start, how to page, and what a refusal means. MCP sends it in the {@code instructions} of
+	 * {@code initialize} and {@code server/discover}.
+	 *
+	 * @return the instructions, as plain text for an agent to read; never {@code null}, and the same for every
+	 * 			principal
+	 */
+	@Nonnull String instructions();
+
+	/**
 	 * Runs one tool through the gate: the principal's scope, the rate limit, the tool, and one log line.
 	 *
 	 * <p>Precondition: the thread's persistence is begun and its user is the principal's user (the same instance).
