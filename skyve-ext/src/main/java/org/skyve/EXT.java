@@ -20,6 +20,7 @@ import org.apache.poi.ss.usermodel.Workbook;
 import org.apache.poi.ss.usermodel.WorkbookFactory;
 import org.jfree.chart.JFreeChart;
 import org.skyve.addin.AddInManager;
+import org.skyve.agent.AgentService;
 import org.skyve.bizport.BizPortSheet;
 import org.skyve.bizport.BizPortWorkbook;
 import org.skyve.cache.Caching;
@@ -43,6 +44,7 @@ import org.skyve.impl.bizport.POIWorkbook;
 import org.skyve.impl.bizport.StandardGenerator;
 import org.skyve.impl.bizport.StandardLoader;
 import org.skyve.impl.cache.DefaultCaching;
+import org.skyve.impl.agent.AgentServiceStaticSingleton;
 import org.skyve.impl.cockpit.CockpitStaticSingleton;
 import org.skyve.impl.content.AbstractContentManager;
 import org.skyve.impl.dataaccess.sql.SQLDataAccessImpl;
@@ -214,6 +216,17 @@ public class EXT {
 	 */
 	public static @Nonnull Cockpit getCockpit() {
 		return CockpitStaticSingleton.get();
+	}
+
+	/**
+	 * Get the agent service, through which agents find out what a user can see and read it, for a transport (such
+	 * as Skyve's MCP endpoint) to authenticate, list tools and call them.
+	 *
+	 * @return The installed agent service; never {@code null}.
+	 * @throws IllegalStateException if no agent service has been installed at startup.
+	 */
+	public static @Nonnull AgentService getAgentService() {
+		return AgentServiceStaticSingleton.get();
 	}
 
 	/**

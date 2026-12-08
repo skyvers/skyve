@@ -39,6 +39,8 @@ import org.skyve.impl.metadata.view.widget.bound.input.Spinner;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.web.AbstractWebContext;
 import org.skyve.impl.web.WebUtil;
+import org.skyve.impl.web.service.agent.AgentRefusal;
+import org.skyve.impl.web.service.agent.AgentValues;
 import org.skyve.metadata.MetaDataException;
 import org.skyve.metadata.controller.ImplicitActionName;
 import org.skyve.metadata.controller.ServerSideAction;
@@ -200,7 +202,7 @@ final class ConversationEngine {
 	 * the request.
 	 *
 	 * @param binding the binding as the view declares it; must not be {@code null}
-	 * @param json the typed JSON value (see {@link ConversationValues}), or {@code null} to clear
+	 * @param json the typed JSON value (see {@link AgentValues}), or {@code null} to clear
 	 * @return the observation; never {@code null}
 	 * @throws Exception if application code fails
 	 */
@@ -212,7 +214,13 @@ final class ConversationEngine {
 		Field field = settableField(ViewGuard.guard(user, document, view, uxui, bean), binding, clearing);
 
 		Attribute attribute = attribute(document, binding);
-		Object value = ConversationValues.decode(attribute, binding, json);
+		Object value;
+		try {
+			value = AgentValues.decode(attribute, binding, json);
+		}
+		catch (AgentRefusal e) {
+			throw ConversationRefusal.unprocessable(e.getCode(), e.getMessage());
+		}
 		List<EventAction> focusActions = field.getFocusActions();
 		refuseClientOnly(binding, focusActions);
 		List<EventAction> setActions = field.getSetActions(clearing);
@@ -285,11 +293,11 @@ final class ConversationEngine {
 			throw refusal(refusal, binding);
 		}
 		AttributeType type = attribute(document, binding).getAttributeType();
-		if (! ConversationValues.isSupported(type)) {
-			throw ConversationRefusal.unprocessable(ConversationValues.UNSUPPORTED, binding + " is a " + type + ", which a conversation cannot read yet");
+		if (! AgentValues.isSupported(type)) {
+			throw ConversationRefusal.unprocessable(AgentRefusal.UNSUPPORTED, binding + " is a " + type + ", which a conversation cannot read yet");
 		}
 		Map<String, Object> result = observation(bean, document, view);
-		result.put(VALUE, ConversationValues.encode(type, BindUtil.get(bean, binding)));
+		result.put(VALUE, AgentValues.encode(type, BindUtil.get(bean, binding)));
 		return result;
 	}
 
@@ -325,7 +333,7 @@ final class ConversationEngine {
 		refuseUnoffered(document, bean, ImplicitActionName.Save);
 		Bean saved = preExecute(ImplicitActionName.Save, document, bean);
 		if (! (saved instanceof PersistentBean persistent)) {
-			throw ConversationRefusal.unprocessable(ConversationValues.UNSUPPORTED, document.getName() + " is not persistent and cannot be saved");
+			throw ConversationRefusal.unprocessable(AgentRefusal.UNSUPPORTED, document.getName() + " is not persistent and cannot be saved");
 		}
 		boolean persisted = persistent.isPersisted();
 		if (! (persisted ? user.canUpdateDocument(document) : user.canCreateDocument(document))) {
@@ -488,7 +496,7 @@ final class ConversationEngine {
 		InputWidget widget = field.getWidget();
 		if ((widget instanceof Combo) || (widget instanceof Radio)) {
 			if (! offers(domainValues(document, bean, binding), value)) {
-				throw ConversationRefusal.forbidden(NOT_OFFERED, binding + " does not offer " + ConversationValues.code(value));
+				throw ConversationRefusal.forbidden(NOT_OFFERED, binding + " does not offer " + AgentValues.code(value));
 			}
 		}
 		else {
@@ -499,7 +507,7 @@ final class ConversationEngine {
 
 	/**
 	 * Decides whether domain values hold a value. A decimal matches a code that is the same number, whatever its
-	 * scale ({@code 1.50} matches {@code 1.5}); any other value matches a code equal to its {@link ConversationValues#code}.
+	 * scale ({@code 1.50} matches {@code 1.5}); any other value matches a code equal to its {@link AgentValues#code}.
 	 *
 	 * <p>Complexity: O(d) time, where d is the number of domain values.
 	 *
@@ -509,7 +517,7 @@ final class ConversationEngine {
 	 */
 	static boolean offers(@Nonnull List<DomainValue> domainValues, @Nonnull Object value) {
 		BigDecimal number = (value instanceof Decimal decimal) ? decimal.bigDecimalValue() : null;
-		String code = ConversationValues.code(value);
+		String code = AgentValues.code(value);
 		for (DomainValue domainValue : domainValues) {
 			String domainCode = domainValue.getCode();
 			if ((number == null) ? code.equals(domainCode) : sameNumber(number, domainCode)) {
@@ -641,14 +649,14 @@ final class ConversationEngine {
 										@Nonnull String bizId)
 	throws Exception {
 		if (! (field.getWidget() instanceof LookupDescription lookup)) {
-			throw ConversationRefusal.unprocessable(ConversationValues.UNSUPPORTED, binding + " is not set with a lookup");
+			throw ConversationRefusal.unprocessable(AgentRefusal.UNSUPPORTED, binding + " is not set with a lookup");
 		}
 		ListModel<Bean> model = lookupModel(lookup, document, binding);
 		model.setBean(bean);
 		Document drivingDocument = model.getDrivingDocument();
 		Filter filter = model.getFilter();
 		if ((drivingDocument == null) || (filter == null)) {
-			throw ConversationRefusal.unprocessable(ConversationValues.UNSUPPORTED, "The lookup for " + binding + " cannot be filtered");
+			throw ConversationRefusal.unprocessable(AgentRefusal.UNSUPPORTED, "The lookup for " + binding + " cannot be filtered");
 		}
 		model.addParameters(drivingDocument, lookup.getFilterParameters(), lookup.getParameters());
 		filter.addEquals(Bean.DOCUMENT_ID, bizId);
@@ -737,7 +745,7 @@ final class ConversationEngine {
 			action = document.getServerSideAction(customer, className, true);
 		}
 		catch (@SuppressWarnings("unused") MetaDataException | ClassCastException e) {
-			throw ConversationRefusal.unprocessable(ConversationValues.UNSUPPORTED, className + " is not a server-side action");
+			throw ConversationRefusal.unprocessable(AgentRefusal.UNSUPPORTED, className + " is not a server-side action");
 		}
 		Bean result = bean;
 		if (! customer.interceptBeforeServerSideAction(document, className, result, webContext)) {
@@ -903,8 +911,8 @@ final class ConversationEngine {
 			else {
 				AttributeType type = attribute.getAttributeType();
 				entry.put("type", type.name());
-				if (ConversationValues.isSupported(type)) {
-					entry.put(VALUE, ConversationValues.encode(type, value));
+				if (AgentValues.isSupported(type)) {
+					entry.put(VALUE, AgentValues.encode(type, value));
 				}
 				entry.put("required", Boolean.valueOf(attribute.isRequired()));
 				entry.put("disabled", Boolean.valueOf(! field.isEnabled()));
@@ -1018,7 +1026,7 @@ final class ConversationEngine {
 	private @Nonnull Attribute attribute(@Nonnull Document document, @Nonnull String binding) {
 		Attribute result = targetAttribute(document, binding);
 		if (result == null) {
-			throw ConversationRefusal.unprocessable(ConversationValues.UNSUPPORTED, binding + " is not an attribute");
+			throw ConversationRefusal.unprocessable(AgentRefusal.UNSUPPORTED, binding + " is not an attribute");
 		}
 		return result;
 	}

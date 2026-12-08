@@ -1,0 +1,69 @@
+package org.skyve.agent;
+
+import java.util.List;
+import java.util.Map;
+
+import jakarta.annotation.Nonnull;
+import jakarta.annotation.Nullable;
+
+/**
+ * The agent service: one protocol-neutral entry point through which agents find out what a user can see and read it,
+ * with that user's permissions or fewer. A transport (MCP over HTTP first) authenticates a request, lists the tools and
+ * calls them through this interface, so that every transport and every tool goes through the same gate.
+ *
+ * <p>Obtained through {@link org.skyve.EXT#getAgentService()}. Nothing answers unless the user's customer lists roles
+ * in {@code <agentRoles>} and the user holds one ({@link org.skyve.metadata.user.User#canUseAgents()}).
+ *
+ * <p>Thread-safe: Skyve's implementation keeps only the rate limit's counters, which are safe for concurrent use.
+ */
+public interface AgentService {
+	/**
+	 * Returns the principal for a bearer token, and makes its user the thread's persistence user.
+	 *
+	 * <p>The token may come with its {@code Bearer} scheme (any case) or without it. A token that cannot be a Skyve
+	 * token is refused before the database is read. A token answers a fresh copy of its user, with the user's roles,
+	 * menus and data scope, and that user records the token as who acted ({@code getActedBy()}).
+	 *
+	 * <p>Precondition: the thread's persistence has begun. Postcondition: its transaction has ended (committed), so
+	 * that recording the token's use, on a connection of its own, never waits on it; the caller begins another
+	 * before it calls a tool.
+	 *
+	 * <p>Side effects: reads the token and its user; records when the token was last used, in a transaction of its
+	 * own, at most every few minutes; sets the thread's persistence user; logs why a token is refused (never the
+	 * token).
+	 *
+	 * @param token the bearer token, from the request's {@code Authorization} header; never {@code null}
+	 * @return the principal, or {@code null} for a malformed, unknown, expired or revoked token, or a token whose user
+	 * 			is inactive or has no roles (a transport answers 401)
+	 * @throws org.skyve.domain.messages.SecurityException if the token is good but its user may not use agents: the
+	 * 			customer's public user, or a user with no agent role (a transport answers 403)
+	 */
+	@Nullable AgentPrincipal authenticate(@Nonnull String token);
+
+	/**
+	 * Returns the tools the principal may call, in a fixed order.
+	 *
+	 * @param principal the agent; never {@code null}
+	 * @return the tools whose scope the principal has; never {@code null}
+	 */
+	@Nonnull List<AgentTool> tools(@Nonnull AgentPrincipal principal);
+
+	/**
+	 * Runs one tool through the gate: the principal's scope, the rate limit, the tool, and one log line.
+	 *
+	 * <p>Precondition: the thread's persistence is begun and its user is the principal's user (the same instance).
+	 * The caller ends the transaction; a read should be rolled back, so that it changes nothing even if code it
+	 * reaches tries to.
+	 *
+	 * <p>Side effects: counts the call against the principal's rate limit, and logs it (never a value the caller
+	 * sent or a value read).
+	 *
+	 * @param principal the agent; never {@code null}
+	 * @param tool the tool's name; never {@code null}
+	 * @param arguments the tool's arguments, as {@link org.skyve.util.JSON#unmarshall(String)} reads them; never
+	 * 			{@code null}
+	 * @return the result, or a refusal (see {@link AgentAnswer}); never {@code null}
+	 * @throws IllegalStateException if the thread's persistence user is not the principal's user
+	 */
+	@Nonnull AgentAnswer call(@Nonnull AgentPrincipal principal, @Nonnull String tool, @Nonnull Map<String, Object> arguments);
+}

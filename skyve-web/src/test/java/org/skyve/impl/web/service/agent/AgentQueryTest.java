@@ -1,0 +1,156 @@
+package org.skyve.impl.web.service.agent;
+
+import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.Month;
+import java.util.List;
+
+import org.junit.jupiter.api.Test;
+import org.skyve.domain.Bean;
+import org.skyve.domain.types.DateOnly;
+import org.skyve.domain.types.DateTime;
+import org.skyve.domain.types.Enumeration;
+import org.skyve.domain.types.TimeOnly;
+import org.skyve.domain.types.Timestamp;
+import org.skyve.metadata.customer.Customer;
+import org.skyve.metadata.model.Attribute;
+import org.skyve.metadata.model.Attribute.AttributeType;
+import org.skyve.metadata.model.document.Document;
+import org.skyve.metadata.module.Module;
+import org.skyve.metadata.module.query.MetaDataQueryProjectedColumn;
+import org.skyve.metadata.view.model.list.Filter;
+import org.skyve.metadata.view.model.list.ListModel;
+
+/**
+ * Tests what of {@link AgentQuery} no list of the H2 tests' customer reaches: a filter on an association column, which
+ * compares the related record's bizId, an expression column, and the values of columns with no attribute, converted
+ * by their Java type.
+ * {@code AgentQueryH2Test} tests the tool through real lists.
+ */
+@SuppressWarnings("static-method") // JUnit test methods are instance methods
+class AgentQueryTest {
+	private static final String BINDING = "contact";
+	private static final String FILTER_BINDING = "contact.bizId";
+
+	@Test
+	void aFilterOnAnAssociationComparesTheRelatedRecordsBizId() throws Exception {
+		AgentQuery.Column column = associationColumn();
+		Filter equals = mock(Filter.class);
+		Filter in = mock(Filter.class);
+		Filter none = mock(Filter.class);
+		Filter some = mock(Filter.class);
+
+		addTerm(equals, column, "equals", "related");
+		addTerm(in, column, "in", List.of("one", "two"));
+		addTerm(none, column, "null", null);
+		addTerm(some, column, "notNull", null);
+
+		verify(equals).addEquals(FILTER_BINDING, "related");
+		verify(in).addIn(FILTER_BINDING, "one", "two");
+		verify(none).addNull(FILTER_BINDING);
+		verify(some).addNotNull(FILTER_BINDING);
+	}
+
+	@Test
+	void anAssociationTakesNoRangeAndNoTextOperator() {
+		AgentQuery.Column column = associationColumn();
+
+		AgentRefusal range = assertInstanceOf(AgentRefusal.class, termRefusal(column, "greaterThan", "related"));
+		AgentRefusal text = assertInstanceOf(AgentRefusal.class, termRefusal(column, "contains", "related"));
+		AgentRefusal typed = assertInstanceOf(AgentRefusal.class, termRefusal(column, "equals", Long.valueOf(1)));
+		assertAll(() -> assertEquals(AgentRefusal.BAD_REQUEST, range.getCode()),
+					() -> assertEquals(AgentRefusal.BAD_REQUEST, text.getCode()),
+					() -> assertEquals(AgentRefusal.TYPE_MISMATCH, typed.getCode()));
+	}
+
+	@Test
+	void aColumnWithNoAttributeIsConvertedByItsJavaType() {
+		LocalDateTime moment = LocalDateTime.of(2026, Month.JANUARY, 2, 3, 4, 5);
+		Enumeration enumeration = mock(Enumeration.class);
+		when(enumeration.toCode()).thenReturn("code");
+		Bean bean = mock(Bean.class);
+		when(bean.getBizId()).thenReturn("related");
+		Integer number = Integer.valueOf(7);
+
+		assertAll(() -> assertNull(untyped(null)),
+					() -> assertEquals("text", untyped("text")),
+					() -> assertEquals(number, untyped(number)),
+					() -> assertEquals(Boolean.TRUE, untyped(Boolean.TRUE)),
+					() -> assertEquals("2026-01-02", untyped(new DateOnly(LocalDate.of(2026, Month.JANUARY, 2)))),
+					() -> assertEquals("2026-01-02T03:04:05", untyped(new DateTime(moment))),
+					() -> assertEquals("2026-01-02T03:04:05", untyped(new Timestamp(moment))),
+					() -> assertEquals("03:04:05", untyped(new TimeOnly(3, 4, 5))),
+					() -> assertEquals("code", untyped(enumeration)),
+					() -> assertEquals("related", untyped(bean)),
+					() -> assertEquals("other", untyped(new StringBuilder("other")), "any other type as its text"));
+	}
+
+	@Test
+	void anExpressionColumnIsKeyedByItsNameSortableAndNeverFilterable() throws Exception {
+		MetaDataQueryProjectedColumn expression = mock(MetaDataQueryProjectedColumn.class);
+		when(expression.getName()).thenReturn("total");
+		doReturn(Boolean.TRUE).when(expression).isSortable();
+		doReturn(Boolean.TRUE).when(expression).isFilterable();
+		ListModel<Bean> model = mock(ListModel.class);
+		when(model.determineColumnTitle(expression)).thenReturn("Total");
+		Method method = AgentQuery.class.getDeclaredMethod("column", Customer.class, Module.class, Document.class, ListModel.class, MetaDataQueryProjectedColumn.class);
+		method.setAccessible(true);
+
+		AgentQuery.Column column = (AgentQuery.Column) method.invoke(null, mock(Customer.class), mock(Module.class), mock(Document.class), model, expression);
+
+		assertAll(() -> assertEquals("total", column.key()),
+					() -> assertEquals("Total", column.title()),
+					() -> assertNull(column.attribute()),
+					() -> assertTrue(column.sortable()),
+					() -> assertFalse(column.filterable(), "an expression has no binding to filter on"));
+	}
+
+	/**
+	 * A column bound to an association.
+	 */
+	private static AgentQuery.Column associationColumn() {
+		Attribute attribute = mock(Attribute.class);
+		when(attribute.getAttributeType()).thenReturn(AttributeType.association);
+		return new AgentQuery.Column(BINDING, mock(MetaDataQueryProjectedColumn.class), "Contact", attribute, true, true);
+	}
+
+	/**
+	 * Adds a filter term, as a call's filter adds it.
+	 */
+	private static void addTerm(Filter filter, AgentQuery.Column column, String op, Object value) throws Exception {
+		Method method = AgentQuery.class.getDeclaredMethod("addTerm", Filter.class, AgentQuery.Column.class, String.class, String.class, Object.class);
+		method.setAccessible(true);
+		method.invoke(null, filter, column, BINDING, op, value);
+	}
+
+	/**
+	 * Adds a filter term that must be refused, and returns the refusal.
+	 */
+	private static Throwable termRefusal(AgentQuery.Column column, String op, Object value) {
+		InvocationTargetException e = assertThrows(InvocationTargetException.class, () -> addTerm(mock(Filter.class), column, op, value));
+		return e.getCause();
+	}
+
+	/**
+	 * Converts the value of a column with no attribute.
+	 */
+	private static Object untyped(Object value) throws Exception {
+		Method method = AgentQuery.class.getDeclaredMethod("untyped", Object.class);
+		method.setAccessible(true);
+		return method.invoke(null, value);
+	}
+}

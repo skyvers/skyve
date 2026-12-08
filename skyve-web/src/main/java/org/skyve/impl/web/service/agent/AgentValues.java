@@ -1,4 +1,4 @@
-package org.skyve.impl.web.service.conversation;
+package org.skyve.impl.web.service.agent;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -26,24 +26,19 @@ import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
 
 /**
- * Converts attribute values between their Java types and the typed JSON values of the conversation endpoint, with no
- * coercion from display text.
+ * Converts attribute values between their Java types and the typed JSON values of the agent service's tools and the
+ * conversation endpoint, with no coercion from display text.
  *
  * <p>By attribute type: text, memo, markup, colour and id are JSON strings; integer and long integer are JSON integers;
- * decimal2, decimal5 and decimal10 are JSON numbers, or on input also strings in plain decimal notation, with no more
- * decimal places or significant digits than the type holds (never rounded); boolean is a
- * JSON boolean; date is {@code yyyy-MM-dd}, date-time and timestamp {@code yyyy-MM-ddTHH:mm:ss}, and time
+ * decimal2, decimal5 and decimal10 are JSON numbers written at the type's scale in plain notation ({@code 20.00} for a
+ * decimal2), or on input also strings in plain decimal notation, with no more decimal places or significant digits than
+ * the type holds (never rounded); boolean is a JSON boolean; date is {@code yyyy-MM-dd}, date-time and timestamp {@code yyyy-MM-ddTHH:mm:ss}, and time
  * {@code HH:mm:ss}, as strings; an enumeration is its code; an association is the related bean's bizId. JSON
  * {@code null} clears any of them. Collections, inverses, content, images and geometry are not supported.
  *
  * <p>Threading: thread-safe; stateless.
  */
-final class ConversationValues {
-	/** The reason code of a value of the wrong JSON type or format. */
-	static final String TYPE_MISMATCH = "typeMismatch";
-	/** The reason code of an attribute type the engine does not support. */
-	static final String UNSUPPORTED = "unsupported";
-
+public final class AgentValues {
 	/** Plain decimal notation: an optional minus, digits and an optional fraction. */
 	private static final Pattern PLAIN_DECIMAL = Pattern.compile("-?\\d+(\\.\\d+)?");
 	/** Date-times and timestamps on the wire, strictly. */
@@ -59,7 +54,7 @@ final class ConversationValues {
 	/**
 	 * Prevents instances: the conversions are static.
 	 */
-	private ConversationValues() {
+	private AgentValues() {
 	}
 
 	/**
@@ -68,7 +63,7 @@ final class ConversationValues {
 	 * @param type the attribute type; must not be {@code null}
 	 * @return {@code true} unless the type is a collection, inverse, content, image or geometry
 	 */
-	static boolean isSupported(@Nonnull AttributeType type) {
+	public static boolean isSupported(@Nonnull AttributeType type) {
 		return switch (type) {
 			case collection, inverseOne, inverseMany, content, image, geometry -> false;
 			default -> true;
@@ -83,13 +78,14 @@ final class ConversationValues {
 	 * @param json the JSON value as read: a {@link String}, {@link Long}, {@link BigDecimal}, {@link Boolean} or
 	 * 			{@code null}
 	 * @return the typed value, a bizId {@link String} for an association, or {@code null} to clear
-	 * @throws ConversationRefusal {@value #UNSUPPORTED} for an unsupported type, or {@value #TYPE_MISMATCH} for a value
-	 * 			of the wrong JSON type or format, or a decimal with more places or significant digits than its type holds
+	 * @throws AgentRefusal {@value AgentRefusal#UNSUPPORTED} for an unsupported type, or
+	 * 			{@value AgentRefusal#TYPE_MISMATCH} for a value of the wrong JSON type or format, or a decimal with more
+	 * 			places or significant digits than its type holds; its message quotes the value
 	 */
-	static @Nullable Object decode(@Nonnull Attribute attribute, @Nonnull String binding, @Nullable Object json) {
+	public static @Nullable Object decode(@Nonnull Attribute attribute, @Nonnull String binding, @Nullable Object json) {
 		AttributeType type = attribute.getAttributeType();
 		if (! isSupported(type)) {
-			throw ConversationRefusal.unprocessable(UNSUPPORTED, binding + " is a " + type + ", which a conversation cannot set yet");
+			throw new AgentRefusal(AgentRefusal.UNSUPPORTED, binding + " is a " + type + ", which cannot be set yet");
 		}
 		if (json == null) {
 			return null;
@@ -105,7 +101,7 @@ final class ConversationValues {
 			default -> null;
 		};
 		if (result == null) {
-			throw ConversationRefusal.unprocessable(TYPE_MISMATCH, binding + " is a " + type + " and cannot take " + json);
+			throw new AgentRefusal(AgentRefusal.TYPE_MISMATCH, binding + " is a " + type + " and cannot take " + json);
 		}
 		return result;
 	}
@@ -187,16 +183,22 @@ final class ConversationValues {
 	/**
 	 * Converts an attribute's Java value to its JSON value.
 	 *
+	 * <p>A decimal is answered as a {@link Decimal} of its type, whose text (and so what
+	 * {@link org.skyve.util.JSON#marshall(Object)} writes) is the number at the type's scale in plain notation:
+	 * {@code 20.00} for a decimal2, {@code 0.0000000000} for a decimal10 zero, where a {@link BigDecimal} would write
+	 * {@code 0E-10}.
+	 *
 	 * @param type the attribute's type; must be supported (see {@link #isSupported(AttributeType)})
-	 * @param value the value, or {@code null}
+	 * @param value the value, or {@code null}; a decimal may be any {@link Number}
 	 * @return the JSON value: a {@link String}, {@link Number} or {@link Boolean}, or {@code null}
+	 * @throws IllegalStateException if a decimal has more places than its type keeps, which it would lose
 	 */
-	static @Nullable Object encode(@Nonnull AttributeType type, @Nullable Object value) {
+	public static @Nullable Object encode(@Nonnull AttributeType type, @Nullable Object value) {
 		if (value == null) {
 			return null;
 		}
 		return switch (type) {
-			case decimal2, decimal5, decimal10 -> ((Decimal) value).bigDecimalValue();
+			case decimal2, decimal5, decimal10 -> atScale(type, (Number) value);
 			case date -> ((DateOnly) value).toLocalDate().format(DATE);
 			case dateTime -> ((DateTime) value).toLocalDateTime().format(DATE_TIME);
 			case timestamp -> ((Timestamp) value).toLocalDateTime().format(DATE_TIME);
@@ -208,12 +210,34 @@ final class ConversationValues {
 	}
 
 	/**
+	 * Returns a decimal at its type's scale, exactly.
+	 *
+	 * @param type the decimal type; must be {@code decimal2}, {@code decimal5} or {@code decimal10}
+	 * @param value the value; must not be {@code null}
+	 * @return the value as a {@link Decimal2}, {@link Decimal5} or {@link Decimal10}; never {@code null}
+	 * @throws IllegalStateException if the value has more places than the type keeps
+	 */
+	private static @Nonnull Decimal atScale(@Nonnull AttributeType type, @Nonnull Number value) {
+		BigDecimal decimal = (value instanceof Decimal skyveDecimal) ? skyveDecimal.bigDecimalValue() : new BigDecimal(value.toString());
+		try {
+			return switch (type) {
+				case decimal2 -> new Decimal2(decimal.setScale(2));
+				case decimal5 -> new Decimal5(decimal.setScale(5));
+				default -> new Decimal10(decimal.setScale(10));
+			};
+		}
+		catch (ArithmeticException e) {
+			throw new IllegalStateException("A " + type + " value has more decimal places than its type keeps", e);
+		}
+	}
+
+	/**
 	 * Returns the code a value has on the wire and in a domain: an enumeration's code, else the value's text.
 	 *
 	 * @param value the value; must not be {@code null}
 	 * @return the code; never {@code null}
 	 */
-	static @Nonnull String code(@Nonnull Object value) {
+	public static @Nonnull String code(@Nonnull Object value) {
 		return (value instanceof Enumeration enumeration) ? enumeration.toCode() : value.toString();
 	}
 

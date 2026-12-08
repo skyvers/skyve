@@ -1,0 +1,516 @@
+package org.skyve.impl.web.service.agent;
+
+import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.spy;
+import static org.skyve.impl.web.service.agent.AgentDiscoveryH2Test.assertRefused;
+import static org.skyve.impl.web.service.agent.AgentFixtures.BASIC_USER;
+import static org.skyve.impl.web.service.agent.AgentFixtures.DEV;
+import static org.skyve.impl.web.service.agent.AgentFixtures.SECURITY_ADMINISTRATOR;
+import static org.skyve.impl.web.service.agent.AgentFixtures.call;
+import static org.skyve.impl.web.service.agent.AgentFixtures.commit;
+import static org.skyve.impl.web.service.agent.AgentFixtures.dataGroup;
+import static org.skyve.impl.web.service.agent.AgentFixtures.list;
+import static org.skyve.impl.web.service.agent.AgentFixtures.principal;
+import static org.skyve.impl.web.service.agent.AgentFixtures.result;
+import static org.skyve.impl.web.service.agent.AgentFixtures.user;
+
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.Month;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+import org.junit.jupiter.api.Test;
+import org.skyve.agent.AgentAnswer;
+import org.skyve.agent.AgentPrincipal;
+import org.skyve.domain.types.DateOnly;
+import org.skyve.domain.types.DateTime;
+import org.skyve.domain.types.Decimal10;
+import org.skyve.domain.types.Decimal2;
+import org.skyve.domain.types.Decimal5;
+import org.skyve.domain.types.TimeOnly;
+import org.skyve.domain.types.Timestamp;
+import org.skyve.impl.metadata.user.UserImpl;
+import org.skyve.metadata.user.UserAccess;
+import org.skyve.util.DataBuilder;
+import org.skyve.util.JSON;
+import org.skyve.util.test.SkyveFixture.FixtureType;
+
+import modules.admin.User.UserExtension;
+import modules.admin.domain.AdminDocument;
+import modules.admin.domain.DataGroup;
+import modules.admin.domain.Tag;
+import modules.kitchensink.domain.KitchensinkDocument;
+import modules.kitchensink.domain.ListAttributes;
+import modules.kitchensink.domain.ListAttributes.ConstantEnum;
+import util.AbstractH2TestTruncate;
+
+/**
+ * Tests the {@value AgentTools#QUERY} tool through the agent service, as users with real roles resolved by the
+ * repository: typed values (decimals at their type's scale), every filter operator, filters and sorts only on the
+ * list's own filterable and sortable columns, paging, the user's data scope, and each refusal.
+ */
+@SuppressWarnings({"java:S5960", "static-method"}) // assertions are test-only; tests are instance methods
+class AgentQueryH2Test extends AbstractH2TestTruncate {
+	private static final String KITCHENSINK = "kitchensink";
+	private static final String ADMIN = "admin";
+	private static final String LIST_ATTRIBUTES = "ListAttributes";
+
+	@Test
+	void rowsHoldTypedValuesWithDecimalsAtTheirTypesScale() {
+		AgentPrincipal dev = principal(commit(user("devUser", DEV)));
+		ListAttributes row = listAttributes("typed", 7);
+		row.setDecimal2(new Decimal2(20));
+		row.setDecimal5(new Decimal5("1.5"));
+		row.setDecimal10(Decimal10.ZERO);
+		row.setLongInteger(Long.valueOf(9_000_000_000L));
+		row.setBooleanFlag(Boolean.TRUE);
+		row.setConstantEnum(ConstantEnum.two2);
+		row.setDate(new DateOnly(LocalDate.of(2026, Month.JANUARY, 2)));
+		row.setDateTime(new DateTime(LocalDateTime.of(2026, Month.JANUARY, 2, 3, 4, 5)));
+		row.setTimestamp(new Timestamp(LocalDateTime.of(2026, Month.JANUARY, 2, 3, 4, 6)));
+		row.setTime(new TimeOnly(13, 14, 15));
+		row = commit(row);
+
+		Map<String, Object> answer = result(dev, AgentTools.QUERY, listAttributes(filter("text", "equals", "typed")));
+
+		List<Map<String, Object>> rows = list(answer, "rows");
+		Map<String, Object> first = rows.get(0);
+		Map<?, ?> values = (Map<?, ?>) first.get("values");
+		String json = JSON.marshall(answer);
+		String bizId = row.getBizId();
+		assertAll(() -> assertEquals(1, rows.size()),
+					() -> assertEquals(bizId, first.get("bizId")),
+					() -> assertEquals("typed", first.get("bizKey")),
+					() -> assertEquals("typed", values.get("text")),
+					() -> assertEquals(Integer.valueOf(7), values.get("normalInteger")),
+					() -> assertEquals(Long.valueOf(9_000_000_000L), values.get("longInteger")),
+					() -> assertEquals(Boolean.TRUE, values.get("booleanFlag")),
+					() -> assertEquals("two", values.get("constantEnum")),
+					() -> assertEquals("2026-01-02", values.get("date")),
+					() -> assertEquals("2026-01-02T03:04:05", values.get("dateTime")),
+					() -> assertEquals("2026-01-02T03:04:06", values.get("timestamp")),
+					() -> assertEquals("13:14:15", values.get("time")),
+					() -> assertTrue(json.contains("\"decimal2\":20.00"), json),
+					() -> assertTrue(json.contains("\"decimal5\":1.50000"), json),
+					() -> assertTrue(json.contains("\"decimal10\":0.0000000000"), json),
+					() -> assertEquals(KITCHENSINK, answer.get("module")),
+					() -> assertEquals(LIST_ATTRIBUTES, answer.get("document")),
+					() -> assertFalse(answer.containsKey("query"), "a default list has no query"),
+					() -> assertEquals(Long.valueOf(1), answer.get("totalRows")),
+					() -> assertEquals(Boolean.FALSE, answer.get("more")));
+	}
+
+	@Test
+	void eachFilterOperatorSelectsItsRows() {
+		AgentPrincipal dev = principal(commit(user("devUser", DEV)));
+		commit(listAttributes("alpha", 1));
+		commit(listAttributes("beta", 2));
+		ListAttributes gamma = listAttributes("gamma", 3);
+		gamma.setMemo(null);
+		commit(gamma);
+
+		assertAll(() -> assertEquals(List.of("beta"), texts(dev, filter("text", "equals", "beta"))),
+					() -> assertEquals(List.of("alpha", "gamma"), texts(dev, filter("text", "notEquals", "beta"))),
+					() -> assertEquals(List.of("gamma"), texts(dev, filter("text", "contains", "mm"))),
+					() -> assertEquals(List.of("beta", "gamma"), texts(dev, filter("text", "endsWith", "a"), filter("normalInteger", "greaterThan", Long.valueOf(1))), "every term must match"),
+					() -> assertEquals(List.of("beta"), texts(dev, filter("text", "startsWith", "be"))),
+					() -> assertEquals(List.of("alpha", "beta", "gamma"), texts(dev, filter("text", "endsWith", "a"))),
+					() -> assertEquals(List.of("gamma"), texts(dev, filter("normalInteger", "greaterThan", Long.valueOf(2)))),
+					() -> assertEquals(List.of("beta", "gamma"), texts(dev, filter("normalInteger", "greaterThanOrEqualTo", Long.valueOf(2)))),
+					() -> assertEquals(List.of("alpha"), texts(dev, filter("normalInteger", "lessThan", Long.valueOf(2)))),
+					() -> assertEquals(List.of("alpha", "beta"), texts(dev, filter("normalInteger", "lessThanOrEqualTo", Long.valueOf(2)))),
+					() -> assertEquals(List.of("alpha", "gamma"), texts(dev, filter("text", "in", List.of("alpha", "gamma", "delta")))),
+					() -> assertEquals(List.of("gamma"), texts(dev, filter("memo", "null", null))),
+					() -> assertEquals(List.of("alpha", "beta"), texts(dev, filter("memo", "notNull", null))),
+					() -> assertEquals(List.of("beta"), texts(dev, filter("constantEnum", "equals", "two"))),
+					() -> assertEquals(List.of("alpha", "beta"), texts(dev, filter("decimal2", "lessThan", "2.50"))),
+					() -> assertEquals(List.of("beta", "gamma"), texts(dev, filter("date", "greaterThanOrEqualTo", "2026-01-02"))),
+					() -> assertEquals(List.of("alpha", "beta", "gamma"), texts(dev, new ArrayList<>())));
+	}
+
+	@Test
+	void aFilterOperatorMustSuitItsColumnAndTakeTheRightValue() {
+		AgentPrincipal dev = principal(commit(user("devUser", DEV)));
+
+		assertAll(() -> assertRefusedFilter(dev, AgentRefusal.BAD_REQUEST, filter("text", "like", "a")),
+					() -> assertRefusedFilter(dev, AgentRefusal.BAD_REQUEST, filter("booleanFlag", "greaterThan", Boolean.TRUE)),
+					() -> assertRefusedFilter(dev, AgentRefusal.BAD_REQUEST, filter("constantEnum", "lessThan", "two")),
+					() -> assertRefusedFilter(dev, AgentRefusal.BAD_REQUEST, filter("normalInteger", "contains", Long.valueOf(1))),
+					() -> assertRefusedFilter(dev, AgentRefusal.BAD_REQUEST, filter("memo", "null", "x")),
+					() -> assertRefusedFilter(dev, AgentRefusal.BAD_REQUEST, filter("text", "equals", null)),
+					() -> assertRefusedFilter(dev, AgentRefusal.BAD_REQUEST, filter("text", "in", List.of())),
+					() -> assertRefusedFilter(dev, AgentRefusal.BAD_REQUEST, filter("text", "in", Collections.nCopies(AgentTools.MAX_IN_VALUES + 1, "a"))),
+					() -> assertRefusedFilter(dev, AgentRefusal.BAD_REQUEST, filter("text", "in", "a")),
+					() -> assertRefusedFilter(dev, AgentRefusal.BAD_REQUEST, "not a term"),
+					() -> assertRefusedFilter(dev, AgentRefusal.BAD_REQUEST, Map.of("binding", "text", "op", "equals", "value", "a", "other", "b")),
+					() -> assertRefusedFilter(dev, AgentRefusal.BAD_REQUEST, Map.of("op", "equals", "value", "a")),
+					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(dev, AgentTools.QUERY, Map.of("module", KITCHENSINK, "document", LIST_ATTRIBUTES, "filter", "text"))),
+					() -> assertRefusedFilter(dev, AgentRefusal.TYPE_MISMATCH, filter("normalInteger", "equals", "seven")),
+					() -> assertRefusedFilter(dev, AgentRefusal.TYPE_MISMATCH, filter("decimal2", "equals", "1.234")),
+					() -> assertRefusedFilter(dev, AgentRefusal.TYPE_MISMATCH, filter("date", "equals", "2 January 2026")),
+					() -> assertRefusedFilter(dev, AgentRefusal.TYPE_MISMATCH, filter("constantEnum", "equals", "four")),
+					() -> assertRefusedFilter(dev, AgentRefusal.TYPE_MISMATCH, filter("text", "in", List.of("a", Long.valueOf(1)))));
+	}
+
+	@Test
+	void aColumnWithNoAttributeIsTextAndFiltersAsText() {
+		AgentPrincipal admin = principal(commit(user("adminUser", SECURITY_ADMINISTRATOR)));
+		Map<String, Object> communications = Map.of("module", ADMIN, "document", "Communication");
+
+		Map<String, Object> answer = result(admin, AgentTools.QUERY, with(communications, "filter", List.of(filter("template.bizKey", "contains", "x"))));
+
+		Map<String, Object> column = column(answer, "template.bizKey");
+		assertAll(() -> assertFalse(column.containsKey("type"), "an implicit attribute has no type"),
+					() -> assertEquals(Boolean.TRUE, column.get("filterable")),
+					() -> assertEquals(List.of(), list(answer, "rows")),
+					() -> assertRefused(AgentRefusal.TYPE_MISMATCH,
+											call(admin, AgentTools.QUERY, with(communications, "filter", List.of(filter("template.bizKey", "equals", Long.valueOf(5)))))));
+	}
+
+	@Test
+	void filtersAndSortsNameOnlyTheListsOwnColumns() {
+		AgentPrincipal dev = principal(commit(user("devUser", DEV)));
+		AgentPrincipal admin = principal(commit(user("adminUser", SECURITY_ADMINISTRATOR)));
+		Map<String, Object> escaping = Map.of("module", KITCHENSINK, "query", "qEscapingFixture");
+		Map<String, Object> categories = Map.of("module", KITCHENSINK, "query", "qAgentFixtureCategories");
+		Map<String, Object> schedules = Map.of("module", ADMIN, "query", "qReportSchedules");
+
+		assertAll(() -> assertRefused(AgentRefusal.BAD_REQUEST, call(dev, AgentTools.QUERY, with(escaping, "filter", List.of(filter("normalInteger", "equals", Long.valueOf(1)))))),
+					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(dev, AgentTools.QUERY, with(escaping, "sort", List.of(sort("normalInteger", null))))),
+					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(dev, AgentTools.QUERY, with(categories, "filter", List.of(filter("active", "equals", Boolean.TRUE))))),
+					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(dev, AgentTools.QUERY, with(categories, "sort", List.of(sort("active", "descending"))))),
+					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(admin, AgentTools.QUERY, with(schedules, "filter", List.of(filter("scheduleDescription", "equals", "x"))))),
+					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(admin, AgentTools.QUERY, with(schedules, "sort", List.of(sort("scheduleDescription", null))))),
+					() -> assertEquals(List.of(), list(result(dev, AgentTools.QUERY, with(escaping, "filter", List.of(filter("text", "equals", "a")))), "rows")),
+					() -> assertEquals(List.of(), list(result(admin, AgentTools.QUERY, with(schedules, "sort", List.of(sort("name", null)))), "rows")));
+	}
+
+	@Test
+	void sortsByColumnsInEitherDirection() {
+		AgentPrincipal dev = principal(commit(user("devUser", DEV)));
+		commit(listAttributes("alpha", 2));
+		commit(listAttributes("beta", 3));
+		commit(listAttributes("gamma", 1));
+		Map<String, Object> all = listAttributes();
+
+		assertAll(() -> assertEquals(List.of("gamma", "alpha", "beta"), texts(result(dev, AgentTools.QUERY, with(all, "sort", List.of(sort("normalInteger", null)))))),
+					() -> assertEquals(List.of("beta", "alpha", "gamma"), texts(result(dev, AgentTools.QUERY, with(all, "sort", List.of(sort("normalInteger", "descending")))))),
+					() -> assertEquals(List.of("alpha", "beta", "gamma"), texts(result(dev, AgentTools.QUERY, with(all, "sort", List.of(sort("text", "ascending")))))),
+					() -> assertEquals(texts(result(dev, AgentTools.QUERY, all)), texts(result(dev, AgentTools.QUERY, with(all, "sort", List.of()))), "the list's own order"),
+					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(dev, AgentTools.QUERY, with(all, "sort", List.of(sort("text", "up"))))),
+					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(dev, AgentTools.QUERY, with(all, "sort", List.of("text")))),
+					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(dev, AgentTools.QUERY, with(all, "sort", "text"))),
+					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(dev, AgentTools.QUERY, with(all, "sort", List.of(Map.of("binding", "text", "by", "x"))))));
+	}
+
+	@Test
+	void pagesWithStartAndLimitAndSaysWhetherThereIsMore() {
+		AgentPrincipal dev = principal(commit(user("devUser", DEV)));
+		for (int i = 1; i <= 5; i++) {
+			commit(listAttributes("row" + i, i));
+		}
+		Map<String, Object> sorted = with(listAttributes(), "sort", List.of(sort("normalInteger", null)));
+		Map<String, Object> first = with(with(sorted, "start", Long.valueOf(0)), "limit", Long.valueOf(2));
+		Map<String, Object> last = with(with(sorted, "start", Long.valueOf(4)), "limit", Long.valueOf(2));
+
+		Map<String, Object> firstPage = result(dev, AgentTools.QUERY, first);
+		Map<String, Object> lastPage = result(dev, AgentTools.QUERY, last);
+		Map<String, Object> wholePage = result(dev, AgentTools.QUERY, sorted);
+		assertAll(() -> assertEquals(List.of("row1", "row2"), texts(firstPage)),
+					() -> assertEquals(Long.valueOf(5), firstPage.get("totalRows")),
+					() -> assertEquals(Boolean.TRUE, firstPage.get("more")),
+					() -> assertEquals(Integer.valueOf(2), firstPage.get("limit")),
+					() -> assertEquals(List.of("row5"), texts(lastPage)),
+					() -> assertEquals(Integer.valueOf(4), lastPage.get("start")),
+					() -> assertEquals(Boolean.FALSE, lastPage.get("more")),
+					() -> assertEquals(Integer.valueOf(AgentTools.DEFAULT_QUERY_LIMIT), wholePage.get("limit")),
+					() -> assertEquals(5, texts(wholePage).size()),
+					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(dev, AgentTools.QUERY, with(sorted, "limit", Long.valueOf(0)))),
+					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(dev, AgentTools.QUERY, with(sorted, "limit", Long.valueOf(AgentTools.MAX_QUERY_LIMIT + 1L)))),
+					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(dev, AgentTools.QUERY, with(sorted, "start", Long.valueOf(-1)))),
+					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(dev, AgentTools.QUERY, with(sorted, "start", "0"))));
+	}
+
+	@Test
+	void aCallNamesExactlyOneListAndNoOtherArguments() {
+		AgentPrincipal dev = principal(commit(user("devUser", DEV)));
+
+		assertAll(() -> assertRefused(AgentRefusal.BAD_REQUEST, call(dev, AgentTools.QUERY, Map.of("module", KITCHENSINK))),
+					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(dev, AgentTools.QUERY, Map.of("module", KITCHENSINK, "document", LIST_ATTRIBUTES, "query", "qEscapingFixture"))),
+					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(dev, AgentTools.QUERY, Map.of("document", LIST_ATTRIBUTES))),
+					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(dev, AgentTools.QUERY, Map.of("module", KITCHENSINK, "document", LIST_ATTRIBUTES, "where", "1=1"))));
+	}
+
+	@Test
+	void aListTheUserCannotReachIsNotFoundAsOneThatDoesNotExist() {
+		AgentPrincipal basic = principal(commit(user("basicUser", BASIC_USER)));
+		AgentPrincipal admin = principal(commit(user("adminUser", SECURITY_ADMINISTRATOR)));
+
+		AgentAnswer hiddenDocument = call(basic, AgentTools.QUERY, Map.of("module", KITCHENSINK, "document", LIST_ATTRIBUTES));
+		AgentAnswer missingDocument = call(basic, AgentTools.QUERY, Map.of("module", ADMIN, "document", "NoSuchDocument"));
+		AgentAnswer hiddenDefaultList = call(admin, AgentTools.QUERY, Map.of("module", ADMIN, "document", "User"));
+		AgentAnswer hiddenQuery = call(basic, AgentTools.QUERY, Map.of("module", ADMIN, "query", "qUsers"));
+		AgentAnswer missingQuery = call(basic, AgentTools.QUERY, Map.of("module", ADMIN, "query", "qNoSuchQuery"));
+		AgentAnswer missingModule = call(basic, AgentTools.QUERY, Map.of("module", "nosuchmodule", "query", "qUsers"));
+		assertAll(() -> assertNotFound("There is no document ListAttributes in module kitchensink", hiddenDocument),
+					() -> assertNotFound("There is no document NoSuchDocument in module admin", missingDocument),
+					() -> assertNotFound("There is no document User in module admin", hiddenDefaultList),
+					() -> assertNotFound("There is no query qUsers in module admin", hiddenQuery),
+					() -> assertNotFound("There is no query qNoSuchQuery in module admin", missingQuery),
+					() -> assertNotFound("There is no query qUsers in module nosuchmodule", missingModule));
+	}
+
+	@Test
+	void listsWithParametersAndAggregateListsAreUnsupported() {
+		AgentPrincipal admin = principal(commit(user("adminUser", SECURITY_ADMINISTRATOR)));
+		// no role in the H2 customer reaches an aggregate list, so the administrator is granted one
+		UserImpl granted = spy((UserImpl) admin.user());
+		doReturn(Boolean.TRUE).when(granted).canAccess(UserAccess.queryAggregate(ADMIN, "qContactsByContactType"));
+		AgentPrincipal aggregator = new AgentPrincipal(granted, admin.key(), admin.actedBy(), admin.scopes());
+
+		assertAll(() -> assertRefused(AgentRefusal.UNSUPPORTED, call(admin, AgentTools.QUERY, Map.of("module", ADMIN, "query", "qUsersInGroup"))),
+					() -> assertRefused(AgentRefusal.UNSUPPORTED, call(aggregator, AgentTools.QUERY, Map.of("module", ADMIN, "query", "qContactsByContactType"))),
+					() -> assertRefused(AgentRefusal.NOT_FOUND, call(admin, AgentTools.QUERY, Map.of("module", ADMIN, "query", "qContactsByContactType"))));
+	}
+
+	@Test
+	void aListOverADocumentTheUserCannotReadIsNotFound() {
+		AgentPrincipal dev = principal(commit(user("devUser", DEV)));
+		// no role in the H2 customer lists a document it cannot read, so the developer is refused one
+		UserImpl refused = spy((UserImpl) dev.user());
+		doReturn(Boolean.FALSE).when(refused).canReadDocument(argThat(d -> LIST_ATTRIBUTES.equals(d.getName())));
+		AgentPrincipal unread = new AgentPrincipal(refused, dev.key(), dev.actedBy(), dev.scopes());
+		List<Object> shown = new ArrayList<>();
+		for (Map<String, Object> module : list(result(unread, AgentTools.DESCRIBE_SYSTEM, Map.of()), "modules")) {
+			for (Map<String, Object> entry : list(module, "lists")) {
+				shown.add(entry.get("document"));
+			}
+			for (Map<String, Object> document : list(module, "documents")) {
+				shown.add(document.get("name"));
+			}
+		}
+
+		assertAll(() -> assertFalse(shown.contains(LIST_ATTRIBUTES), shown.toString()),
+					() -> assertTrue(shown.contains("AgentFixtureCategory"), shown.toString()),
+					() -> assertNotFound("There is no document ListAttributes in module kitchensink",
+											call(unread, AgentTools.QUERY, Map.of("module", KITCHENSINK, "document", LIST_ATTRIBUTES))),
+					() -> assertNotFound("There is no query qEscapingFixture in module kitchensink",
+											call(unread, AgentTools.QUERY, Map.of("module", KITCHENSINK, "query", "qEscapingFixture"))),
+					() -> assertNotFound("There is no document ListAttributes in module kitchensink",
+											call(unread, AgentTools.DESCRIBE_DOCUMENT, Map.of("module", KITCHENSINK, "document", LIST_ATTRIBUTES))),
+					() -> assertEquals(List.of(), list(result(unread, AgentTools.QUERY, Map.of("module", KITCHENSINK, "query", "qAgentFixtureCategories")), "rows"),
+											"another document's list"));
+	}
+
+	@Test
+	void secretColumnsAreNeitherDescribedNorSent() {
+		AgentPrincipal admin = principal(commit(user("adminUser", SECURITY_ADMINISTRATOR)));
+
+		Map<String, Object> answer = result(admin, AgentTools.QUERY, Map.of("module", ADMIN, "query", "qUsers"));
+
+		List<Map<String, Object>> rows = list(answer, "rows");
+		List<Object> names = new ArrayList<>();
+		for (Map<String, Object> column : list(answer, "columns")) {
+			names.add(column.get("name"));
+		}
+		assertAll(() -> assertTrue(names.contains("userName"), names.toString()),
+					() -> assertFalse(names.contains("passwordExpired"), "secret"),
+					() -> assertFalse(rows.isEmpty(), "the H2 users"),
+					() -> assertTrue(rows.stream().noneMatch(r -> ((Map<?, ?>) r.get("values")).containsKey("passwordExpired")), "secret"));
+	}
+
+	@Test
+	void aUserScopedListShowsOnlyTheUsersOwnRows() {
+		UserExtension mine = commit(user("basicUser", BASIC_USER));
+		UserExtension theirs = commit(user("otherUser", BASIC_USER));
+		commit(tag("my tag", mine));
+		commit(tag("their tag", theirs));
+
+		Map<String, Object> answer = result(principal(mine), AgentTools.QUERY, Map.of("module", ADMIN, "document", "Tag"));
+
+		List<Object> names = new ArrayList<>();
+		for (Map<String, Object> row : list(answer, "rows")) {
+			names.add(((Map<?, ?>) row.get("values")).get("name"));
+		}
+		assertAll(() -> assertEquals(List.of("my tag"), names),
+					() -> assertEquals(Long.valueOf(1), answer.get("totalRows")));
+	}
+
+	@Test
+	void aDataGroupScopedListShowsOnlyTheGroupsRows() {
+		DataGroup ours = dataGroup("ours");
+		DataGroup others = dataGroup("others");
+		UserExtension member = user("devUser", DEV);
+		member.setDataGroup(ours);
+		member = commit(member);
+		ListAttributes inGroup = listAttributes("in group", 1);
+		inGroup.setBizDataGroupId(ours.getBizId());
+		commit(inGroup);
+		ListAttributes inOtherGroup = listAttributes("in other group", 2);
+		inOtherGroup.setBizDataGroupId(others.getBizId());
+		commit(inOtherGroup);
+		commit(listAttributes("in no group", 3));
+
+		Map<String, Object> answer = result(principal(member), AgentTools.QUERY, listAttributes());
+
+		assertAll(() -> assertEquals(List.of("in group"), texts(answer)),
+					() -> assertEquals(Long.valueOf(1), answer.get("totalRows")));
+	}
+
+	@Test
+	void rowsAreSanitisedAsTheListServletSanitisesThem() {
+		AgentPrincipal dev = principal(commit(user("devUser", DEV)));
+		ListAttributes row = listAttributes("sanitised", 1);
+		row.setMarkup("<b>bold</b><script>alert(1)</script>");
+		commit(row);
+
+		Map<String, Object> answer = result(dev, AgentTools.QUERY, listAttributes(filter("text", "equals", "sanitised")));
+
+		Object markup = ((Map<?, ?>) list(answer, "rows").get(0).get("values")).get("markup");
+		assertAll(() -> assertTrue(String.valueOf(markup).contains("bold"), String.valueOf(markup)),
+					() -> assertFalse(String.valueOf(markup).contains("<script"), String.valueOf(markup)));
+	}
+
+	/**
+	 * Asserts a not-found refusal with its message, which must not tell a hidden list from a missing one.
+	 */
+	private static void assertNotFound(String message, AgentAnswer answer) {
+		assertRefused(AgentRefusal.NOT_FOUND, answer);
+		assertEquals(message, answer.message());
+	}
+
+	/**
+	 * Builds a ListAttributes row, unsaved, with a text, an integer, a decimal2 of the integer, a date in January 2026
+	 * on the integer's day, a memo and an enumeration value by the integer.
+	 */
+	private static ListAttributes listAttributes(String text, int number) {
+		ListAttributes result = new DataBuilder().fixture(FixtureType.crud).build(KitchensinkDocument.LIST_ATTRIBUTES);
+		result.setText(text);
+		result.setNormalInteger(Integer.valueOf(number));
+		result.setDecimal2(new Decimal2(number));
+		result.setDate(new DateOnly(LocalDate.of(2026, Month.JANUARY, number)));
+		result.setMemo("memo " + text);
+		result.setConstantEnum(ConstantEnum.values()[(number - 1) % 3]);
+		result.setBizDataGroupId(null);
+		return result;
+	}
+
+	/**
+	 * Builds a tag owned by a user, unsaved.
+	 */
+	private static Tag tag(String name, UserExtension owner) {
+		Tag result = new DataBuilder().fixture(FixtureType.crud).build(AdminDocument.TAG);
+		result.setName(name);
+		result.setBizUserId(owner.getBizId());
+		result.setBizDataGroupId(null);
+		return result;
+	}
+
+	/**
+	 * The arguments of a query of the ListAttributes default list, with filter terms.
+	 */
+	private static Map<String, Object> listAttributes(Object... terms) {
+		Map<String, Object> result = new HashMap<>();
+		result.put("module", KITCHENSINK);
+		result.put("document", LIST_ATTRIBUTES);
+		if (terms.length > 0) {
+			result.put("filter", List.of(terms));
+		}
+		return result;
+	}
+
+	/**
+	 * Copies arguments with one more.
+	 */
+	private static Map<String, Object> with(Map<String, Object> arguments, String name, Object value) {
+		Map<String, Object> result = new HashMap<>(arguments);
+		result.put(name, value);
+		return result;
+	}
+
+	/**
+	 * A filter term; a {@code null} value is left out.
+	 */
+	private static Map<String, Object> filter(String binding, String op, Object value) {
+		Map<String, Object> result = new HashMap<>();
+		result.put("binding", binding);
+		result.put("op", op);
+		if (value != null) {
+			result.put("value", value);
+		}
+		return result;
+	}
+
+	/**
+	 * A sort term; a {@code null} direction is left out.
+	 */
+	private static Map<String, Object> sort(String binding, String direction) {
+		Map<String, Object> result = new HashMap<>();
+		result.put("binding", binding);
+		if (direction != null) {
+			result.put("direction", direction);
+		}
+		return result;
+	}
+
+	/**
+	 * The texts of the ListAttributes rows that filter terms select, sorted by text.
+	 */
+	private static List<Object> texts(AgentPrincipal principal, Object... terms) {
+		Map<String, Object> arguments = listAttributes(terms);
+		arguments.put("sort", List.of(sort("text", null)));
+		return texts(result(principal, AgentTools.QUERY, arguments));
+	}
+
+	/**
+	 * The texts of the ListAttributes rows that a filter list selects, sorted by text.
+	 */
+	private static List<Object> texts(AgentPrincipal principal, List<Object> terms) {
+		Map<String, Object> arguments = listAttributes();
+		arguments.put("filter", terms);
+		arguments.put("sort", List.of(sort("text", null)));
+		return texts(result(principal, AgentTools.QUERY, arguments));
+	}
+
+	/**
+	 * The texts of a result's rows, in order.
+	 */
+	private static List<Object> texts(Map<String, Object> result) {
+		List<Object> texts = new ArrayList<>();
+		for (Map<String, Object> row : list(result, "rows")) {
+			texts.add(((Map<?, ?>) row.get("values")).get("text"));
+		}
+		return texts;
+	}
+
+	/**
+	 * Refuses a query of the ListAttributes default list with one filter term.
+	 */
+	private static void assertRefusedFilter(AgentPrincipal principal, String code, Object term) {
+		Map<String, Object> arguments = listAttributes();
+		arguments.put("filter", Collections.singletonList(term));
+		assertRefused(code, call(principal, AgentTools.QUERY, arguments));
+	}
+
+	/**
+	 * A column of a result, by name.
+	 */
+	private static Map<String, Object> column(Map<String, Object> result, String name) {
+		for (Map<String, Object> column : list(result, "columns")) {
+			if (name.equals(column.get("name"))) {
+				return column;
+			}
+		}
+		throw new AssertionError("No column " + name);
+	}
+
+}

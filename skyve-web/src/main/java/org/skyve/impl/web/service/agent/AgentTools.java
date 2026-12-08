@@ -1,0 +1,439 @@
+package org.skyve.impl.web.service.agent;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import org.skyve.agent.AgentPrincipal;
+import org.skyve.agent.AgentScope;
+import org.skyve.agent.AgentTool;
+
+import jakarta.annotation.Nonnull;
+import jakarta.annotation.Nullable;
+
+/**
+ * The agent service's tool registry: the four read tools with their JSON Schemas, the instructions a transport gives
+ * an agent, and the reading of a call's arguments, which refuses anything a tool's input schema does not allow.
+ *
+ * <p>Threading: thread-safe; the tools and their schemas are built once and never changed.
+ */
+final class AgentTools {
+	/** The tool that maps what the user can reach. */
+	static final String DESCRIBE_SYSTEM = "describeSystem";
+	/** The tool that describes one document. */
+	static final String DESCRIBE_DOCUMENT = "describeDocument";
+	/** The tool that searches the names, titles and descriptions of what the user can see. */
+	static final String SEARCH_METADATA = "searchMetadata";
+	/** The tool that reads rows of a list. */
+	static final String QUERY = "query";
+
+	// the names of arguments and of the fields of results, which the tools share
+	/** The argument or result field {@value}. */
+	static final String MODULE_KEY = "module";
+	/** The argument or result field {@value}. */
+	static final String DOCUMENT_KEY = "document";
+	/** The argument or result field {@value}. */
+	static final String QUERY_KEY = "query";
+	/** The argument or result field {@value}. */
+	static final String TITLE_KEY = "title";
+	/** The argument or result field {@value}. */
+	static final String DESCRIPTION_KEY = "description";
+	/** The argument or result field {@value}. */
+	static final String BINDING_KEY = "binding";
+	/** The argument or result field {@value}. */
+	static final String START_KEY = "start";
+	/** The argument or result field {@value}. */
+	static final String LIMIT_KEY = "limit";
+	/** The argument or result field {@value}. */
+	static final String FILTER_KEY = "filter";
+	/** The argument or result field {@value}. */
+	static final String SORT_KEY = "sort";
+	/** The argument or result field {@value}. */
+	static final String VALUES_KEY = "values";
+	/** The argument or result field {@value}. */
+	static final String COLUMNS_KEY = "columns";
+	/** The argument or result field {@value}. */
+	static final String REQUIRED_KEY = "required";
+	/** The argument or result field {@value}. */
+	static final String SINGULAR_ALIAS_KEY = "singularAlias";
+	/** The argument or result field {@value}. */
+	static final String PLURAL_ALIAS_KEY = "pluralAlias";
+	/** The argument or result field {@value}. */
+	static final String NAME_KEY = "name";
+	/** The argument or result field {@value}. */
+	static final String ROWS_KEY = "rows";
+	/** The argument or result field {@value}. */
+	static final String KIND_KEY = "kind";
+
+	/** The most rows a page of {@value #QUERY} answers. */
+	static final int MAX_QUERY_LIMIT = 100;
+	/** The rows a page of {@value #QUERY} answers when the call does not say. */
+	static final int DEFAULT_QUERY_LIMIT = 25;
+	/** The most values an {@code in} filter of {@value #QUERY} takes. */
+	static final int MAX_IN_VALUES = 100;
+	/** The most hits {@value #SEARCH_METADATA} answers. */
+	static final int MAX_SEARCH_LIMIT = 50;
+	/** The hits {@value #SEARCH_METADATA} answers when the call does not say. */
+	static final int DEFAULT_SEARCH_LIMIT = 20;
+	/** The shortest text {@value #SEARCH_METADATA} searches for. */
+	static final int MIN_SEARCH_TEXT = 2;
+	/** The longest text {@value #SEARCH_METADATA} searches for. */
+	static final int MAX_SEARCH_TEXT = 100;
+
+	/** The filter operators of {@value #QUERY}. */
+	static final List<String> FILTER_OPERATORS = List.of("equals", "notEquals", "greaterThan", "greaterThanOrEqualTo",
+															"lessThan", "lessThanOrEqualTo", "contains", "startsWith",
+															"endsWith", "null", "notNull", "in");
+
+	/**
+	 * What a transport tells an agent about this server, in {@code initialize} and {@code server/discover}.
+	 */
+	static final String INSTRUCTIONS = "This is a Skyve application. Everything here runs as the user who issued your " +
+										"token, with that user's permissions and data: you see what they can see, or " +
+										"less, and you change nothing. Start with describeSystem for the modules, lists " +
+										"and documents you can reach, use describeDocument for a document's attributes " +
+										"and the lists over it, and searchMetadata to find one by name. Read rows with " +
+										"query, a page at a time: start at 0, and ask for the next page from start + " +
+										"limit while more is true. Filter and sort only on a list's own columns marked " +
+										"filterable or sortable. Values are typed: decimals are numbers at their " +
+										"type's scale, dates are yyyy-MM-dd, times HH:mm:ss, date-times and timestamps " +
+										"yyyy-MM-ddTHH:mm:ss, enumerations their codes, and associations the related " +
+										"record's bizId. A refusal of notFound also means that the thing is not yours " +
+										"to see.";
+
+	/** The tools, in the order they are listed. */
+	private static final List<AgentTool> TOOLS = List.of(describeSystem(), describeDocument(), searchMetadata(), query());
+
+	/**
+	 * Prevents instances: the registry is static.
+	 */
+	private AgentTools() {
+	}
+
+	/**
+	 * Returns the tools a principal may call, in a fixed order.
+	 *
+	 * <p>Complexity: O(t) time, where t is the number of tools.
+	 *
+	 * @param principal the agent; never {@code null}
+	 * @return a new list of the tools whose scope the principal has; never {@code null}
+	 */
+	static @Nonnull List<AgentTool> tools(@Nonnull AgentPrincipal principal) {
+		Set<AgentScope> scopes = principal.scopes();
+		List<AgentTool> result = new ArrayList<>(TOOLS.size());
+		for (AgentTool tool : TOOLS) {
+			if (scopes.contains(tool.scope())) {
+				result.add(tool);
+			}
+		}
+		return result;
+	}
+
+	/**
+	 * Returns the tool of a name.
+	 *
+	 * @param name the tool's name; never {@code null}
+	 * @return the tool, or {@code null} if there is none of that name
+	 */
+	static @Nullable AgentTool tool(@Nonnull String name) {
+		for (AgentTool tool : TOOLS) {
+			if (tool.name().equals(name)) {
+				return tool;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * Refuses arguments that a tool does not take.
+	 *
+	 * @param arguments the call's arguments; never {@code null}
+	 * @param names the arguments the tool takes; never {@code null}
+	 * @throws AgentRefusal {@value AgentRefusal#BAD_REQUEST} naming the first argument the tool does not take
+	 */
+	static void refuseOtherArguments(@Nonnull Map<String, Object> arguments, @Nonnull String... names) {
+		List<String> allowed = List.of(names);
+		for (String argument : arguments.keySet()) {
+			if (! allowed.contains(argument)) {
+				throw new AgentRefusal(AgentRefusal.BAD_REQUEST, "There is no argument " + argument);
+			}
+		}
+	}
+
+	/**
+	 * Reads a string argument that must be given.
+	 *
+	 * @param arguments the arguments or a filter or sort term; never {@code null}
+	 * @param name the argument's name; never {@code null}
+	 * @return the string; never {@code null}
+	 * @throws AgentRefusal {@value AgentRefusal#BAD_REQUEST} if the argument is not given (or is JSON {@code null}), or
+	 * 			is not a string
+	 */
+	static @Nonnull String requiredString(@Nonnull Map<String, Object> arguments, @Nonnull String name) {
+		String result = optionalString(arguments, name);
+		if (result == null) {
+			throw new AgentRefusal(AgentRefusal.BAD_REQUEST, "The argument " + name + " is required");
+		}
+		return result;
+	}
+
+	/**
+	 * Reads a string argument that may be left out.
+	 *
+	 * @param arguments the arguments or a filter or sort term; never {@code null}
+	 * @param name the argument's name; never {@code null}
+	 * @return the string, or {@code null} if it is not given (or is JSON {@code null})
+	 * @throws AgentRefusal {@value AgentRefusal#BAD_REQUEST} if the argument is not a string
+	 */
+	static @Nullable String optionalString(@Nonnull Map<String, Object> arguments, @Nonnull String name) {
+		Object value = arguments.get(name);
+		if ((value == null) || (value instanceof String)) {
+			return (String) value;
+		}
+		throw new AgentRefusal(AgentRefusal.BAD_REQUEST, "The argument " + name + " must be a string");
+	}
+
+	/**
+	 * Reads an optional whole-number argument within a range.
+	 *
+	 * @param arguments the arguments; never {@code null}
+	 * @param name the argument's name; never {@code null}
+	 * @param defaultValue the value when the argument is not given (or is JSON {@code null})
+	 * @param min the smallest value allowed
+	 * @param max the largest value allowed
+	 * @return the value; from {@code min} to {@code max}
+	 * @throws AgentRefusal {@value AgentRefusal#BAD_REQUEST} if the argument is not a JSON integer from {@code min} to
+	 * 			{@code max}
+	 */
+	static int integer(@Nonnull Map<String, Object> arguments, @Nonnull String name, int defaultValue, int min, int max) {
+		Object value = arguments.get(name);
+		if (value == null) {
+			return defaultValue;
+		}
+		if ((value instanceof Long) || (value instanceof Integer)) {
+			long result = ((Number) value).longValue();
+			if ((result >= min) && (result <= max)) {
+				return (int) result;
+			}
+		}
+		throw new AgentRefusal(AgentRefusal.BAD_REQUEST, "The argument " + name + " must be a whole number from " + min + " to " + max);
+	}
+
+	/**
+	 * Builds the {@value #DESCRIBE_SYSTEM} tool.
+	 *
+	 * @return the tool; never {@code null}
+	 */
+	private static @Nonnull AgentTool describeSystem() {
+		Map<String, Object> list = object(map(QUERY_KEY, string(), DOCUMENT_KEY, string(), TITLE_KEY, string(),
+												MODULE_KEY, string(), "path", string()),
+											TITLE_KEY, MODULE_KEY);
+		Map<String, Object> document = object(map(MODULE_KEY, string(), NAME_KEY, string(), SINGULAR_ALIAS_KEY, string(),
+													PLURAL_ALIAS_KEY, string(), DESCRIPTION_KEY, string()),
+												MODULE_KEY, NAME_KEY, SINGULAR_ALIAS_KEY, PLURAL_ALIAS_KEY);
+		Map<String, Object> module = object(map(NAME_KEY, string(), TITLE_KEY, string(),
+												"lists", array(list), "documents", array(document)),
+											NAME_KEY, TITLE_KEY, "lists", "documents");
+		Map<String, Object> output = object(map("application", string(), "customer", string(),
+												"user", object(map(NAME_KEY, string(), "contactName", string()), NAME_KEY),
+												"modules", array(module), "instructions", string()),
+											"customer", "user", "modules", "instructions");
+		return new AgentTool(DESCRIBE_SYSTEM,
+								"Describe the system",
+								"Lists the modules you can reach, in menu order, each with the lists (queries and " +
+									"document lists) its menu offers and the documents you can read. Start here.",
+								object(map()),
+								output,
+								AgentScope.read);
+	}
+
+	/**
+	 * Builds the {@value #DESCRIBE_DOCUMENT} tool.
+	 *
+	 * @return the tool; never {@code null}
+	 */
+	private static @Nonnull AgentTool describeDocument() {
+		Map<String, Object> value = object(map("code", string(), DESCRIPTION_KEY, string()), "code", DESCRIPTION_KEY);
+		Map<String, Object> attribute = object(map(NAME_KEY, string(), "displayName", string(), DESCRIPTION_KEY, string(),
+													"type", string(), REQUIRED_KEY, bool(), "length", integer(),
+													"scale", integer(), VALUES_KEY, array(value),
+													DOCUMENT_KEY, string(), MODULE_KEY, string()),
+												NAME_KEY, "displayName", "type", REQUIRED_KEY);
+		Map<String, Object> query = object(map(MODULE_KEY, string(), QUERY_KEY, string(), DOCUMENT_KEY, string(),
+												DESCRIPTION_KEY, string(), COLUMNS_KEY, array(column())),
+											MODULE_KEY, COLUMNS_KEY);
+		Map<String, Object> output = object(map(MODULE_KEY, string(), DOCUMENT_KEY, string(), SINGULAR_ALIAS_KEY, string(),
+												PLURAL_ALIAS_KEY, string(), DESCRIPTION_KEY, string(), "bizKey", string(),
+												"attributes", array(attribute), "queries", array(query)),
+											MODULE_KEY, DOCUMENT_KEY, SINGULAR_ALIAS_KEY, PLURAL_ALIAS_KEY, "attributes", "queries");
+		return new AgentTool(DESCRIBE_DOCUMENT,
+								"Describe a document",
+								"Describes a document you can read: its attributes with their Skyve types, required " +
+									"flags, lengths, enumeration values and related documents, and the lists over it " +
+									"you can query, with their columns.",
+								object(map(MODULE_KEY, string(), DOCUMENT_KEY, string()), MODULE_KEY, DOCUMENT_KEY),
+								output,
+								AgentScope.read);
+	}
+
+	/**
+	 * Builds the {@value #SEARCH_METADATA} tool.
+	 *
+	 * @return the tool; never {@code null}
+	 */
+	private static @Nonnull AgentTool searchMetadata() {
+		Map<String, Object> hit = object(map(KIND_KEY, enumeration(List.of(MODULE_KEY, DOCUMENT_KEY, QUERY_KEY, "attribute")),
+												MODULE_KEY, string(), DOCUMENT_KEY, string(), NAME_KEY, string(),
+												TITLE_KEY, string()),
+											KIND_KEY, MODULE_KEY, NAME_KEY, TITLE_KEY);
+		Map<String, Object> text = string();
+		text.put("minLength", Integer.valueOf(MIN_SEARCH_TEXT));
+		text.put("maxLength", Integer.valueOf(MAX_SEARCH_TEXT));
+		return new AgentTool(SEARCH_METADATA,
+								"Search the metadata",
+								"Finds the modules, documents, lists and attributes you can see whose names, titles, " +
+									"aliases or descriptions contain some text, ignoring case: modules first, then " +
+									"documents, lists and attributes.",
+								object(map("text", text, LIMIT_KEY, integer(1, MAX_SEARCH_LIMIT)), "text"),
+								object(map("hits", array(object(hit))), "hits"),
+								AgentScope.read);
+	}
+
+	/**
+	 * Builds the {@value #QUERY} tool.
+	 *
+	 * @return the tool; never {@code null}
+	 */
+	private static @Nonnull AgentTool query() {
+		Map<String, Object> filterValue = map();
+		Map<String, Object> filter = object(map(BINDING_KEY, string(), "op", enumeration(FILTER_OPERATORS),
+												"value", filterValue),
+											BINDING_KEY, "op");
+		Map<String, Object> sort = object(map(BINDING_KEY, string(),
+												"direction", enumeration(List.of("ascending", "descending"))),
+											BINDING_KEY);
+		Map<String, Object> filters = array(filter);
+		Map<String, Object> input = object(map(MODULE_KEY, string(), QUERY_KEY, string(), DOCUMENT_KEY, string(),
+												FILTER_KEY, filters, SORT_KEY, array(sort),
+												START_KEY, integer(0, Integer.MAX_VALUE),
+												LIMIT_KEY, integer(1, MAX_QUERY_LIMIT)),
+											MODULE_KEY);
+		Map<String, Object> row = object(map("bizId", string(), "bizKey", string(), VALUES_KEY, map("type", "object")),
+											"bizId", VALUES_KEY);
+		Map<String, Object> output = object(map(MODULE_KEY, string(), QUERY_KEY, string(), DOCUMENT_KEY, string(),
+												COLUMNS_KEY, array(column()), ROWS_KEY, array(row),
+												START_KEY, integer(), LIMIT_KEY, integer(), "totalRows", integer(),
+												"more", bool()),
+											MODULE_KEY, DOCUMENT_KEY, COLUMNS_KEY, ROWS_KEY, START_KEY, LIMIT_KEY, "totalRows", "more");
+		return new AgentTool(QUERY,
+								"Query a list",
+								"Reads a page of rows of a list you can reach: a query by its name, or a document's " +
+									"default list by the document's name (give one of query and document). Filters " +
+									"(all must match) and sorts may name only the list's filterable and sortable " +
+									"columns. Rows come as the list shows them, with your data permissions applied.",
+								input,
+								output,
+								AgentScope.read);
+	}
+
+	/**
+	 * Returns the schema of a list's column, as {@value #DESCRIBE_DOCUMENT} and {@value #QUERY} answer it.
+	 *
+	 * @return the schema; never {@code null}
+	 */
+	private static @Nonnull Map<String, Object> column() {
+		return object(map(NAME_KEY, string(), BINDING_KEY, string(), TITLE_KEY, string(), "type", string(),
+							"sortable", bool(), "filterable", bool()),
+						NAME_KEY, TITLE_KEY, "sortable", "filterable");
+	}
+
+	/**
+	 * Returns the schema of a JSON object with only the given properties.
+	 *
+	 * @param properties the properties' schemas by name; never {@code null}
+	 * @param required the properties that must be present; never {@code null}
+	 * @return the schema; never {@code null}
+	 */
+	private static @Nonnull Map<String, Object> object(@Nonnull Map<String, Object> properties, @Nonnull String... required) {
+		Map<String, Object> result = map("type", "object", "properties", properties);
+		if (required.length > 0) {
+			result.put(REQUIRED_KEY, List.of(required));
+		}
+		result.put("additionalProperties", Boolean.FALSE);
+		return result;
+	}
+
+	/**
+	 * Returns the schema of a JSON array.
+	 *
+	 * @param items the schema of each item; never {@code null}
+	 * @return the schema; never {@code null}
+	 */
+	private static @Nonnull Map<String, Object> array(@Nonnull Map<String, Object> items) {
+		return map("type", "array", "items", items);
+	}
+
+	/**
+	 * Returns the schema of a JSON string.
+	 *
+	 * @return a new schema; never {@code null}
+	 */
+	private static @Nonnull Map<String, Object> string() {
+		return map("type", "string");
+	}
+
+	/**
+	 * Returns the schema of a JSON string that is one of some values.
+	 *
+	 * @param values the values; never {@code null}
+	 * @return the schema; never {@code null}
+	 */
+	private static @Nonnull Map<String, Object> enumeration(@Nonnull List<String> values) {
+		return map("type", "string", "enum", values);
+	}
+
+	/**
+	 * Returns the schema of a JSON boolean.
+	 *
+	 * @return the schema; never {@code null}
+	 */
+	private static @Nonnull Map<String, Object> bool() {
+		return map("type", "boolean");
+	}
+
+	/**
+	 * Returns the schema of a JSON integer.
+	 *
+	 * @return the schema; never {@code null}
+	 */
+	private static @Nonnull Map<String, Object> integer() {
+		return map("type", "integer");
+	}
+
+	/**
+	 * Returns the schema of a JSON integer in a range.
+	 *
+	 * @param min the smallest value allowed
+	 * @param max the largest value allowed
+	 * @return the schema; never {@code null}
+	 */
+	private static @Nonnull Map<String, Object> integer(int min, int max) {
+		return map("type", "integer", "minimum", Integer.valueOf(min), "maximum", Integer.valueOf(max));
+	}
+
+	/**
+	 * Returns a map of keys and values in the order given, so that a schema is written in a readable order.
+	 *
+	 * @param keysAndValues the keys (strings) each followed by its value; never {@code null}
+	 * @return a new mutable map; never {@code null}
+	 */
+	private static @Nonnull Map<String, Object> map(@Nonnull Object... keysAndValues) {
+		Map<String, Object> result = new LinkedHashMap<>(keysAndValues.length);
+		for (int i = 0; i < keysAndValues.length; i += 2) {
+			result.put((String) keysAndValues[i], keysAndValues[i + 1]);
+		}
+		return result;
+	}
+}
