@@ -212,13 +212,13 @@ public class DefaultAgentService implements AgentService {
 			if ((agentTool == null) || (! principal.scopes().contains(agentTool.scope()))) {
 				throw new AgentRefusal(AgentRefusal.NOT_FOUND, "There is no tool " + tool);
 			}
-			result = new AgentAnswer(run(principal, tool, arguments), null, null, 0);
+			result = new AgentAnswer(run(principal, tool, arguments), null, null);
 		}
 		catch (AgentRefusal e) {
-			result = new AgentAnswer(null, e.getCode(), e.getMessage(), 0);
+			result = new AgentAnswer(null, e.getCode(), e.getMessage());
 		}
 		catch (SecurityException e) {
-			result = new AgentAnswer(null, AgentRefusal.SECURITY, e.getMessage(), 0);
+			result = new AgentAnswer(null, AgentRefusal.SECURITY, e.getMessage());
 		}
 		finally {
 			log(principal, tool, arguments, result, System.currentTimeMillis() - started);

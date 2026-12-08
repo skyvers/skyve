@@ -12,6 +12,7 @@ import java.util.Map;
 import org.skyve.EXT;
 import org.skyve.agent.AgentAnswer;
 import org.skyve.agent.AgentPrincipal;
+import org.skyve.agent.AgentRateLimitException;
 import org.skyve.agent.AgentService;
 import org.skyve.agent.AgentTool;
 import org.skyve.content.MimeType;
@@ -44,10 +45,10 @@ import jakarta.servlet.http.HttpServletResponse;
  * <p>A {@code POST} is checked in this order, and the first refusal answers: its {@code Origin} (status 403 unless it
  * has none or it is the server's own); its body (status 400 unless it is one JSON-RPC request or notification of at
  * most {@value #MAXIMUM_BODY_BYTES} bytes); its {@code Authorization: Bearer} token (status 401 with
- * {@code WWW-Authenticate} if it has none or the service refuses it, 403 if the token's user may not use agents); its
- * request metadata headers (status 400); then the method (status 404 for one the server does not implement). A tool
- * call over the principal's rate limit answers status 429 with {@code Retry-After}; a tool's refusal is a tool result
- * with {@code isError}; an unexpected failure answers status 500 with a logged reference and never its message.
+ * {@code WWW-Authenticate} if it has none or the service refuses it, 403 if the token's user may not use agents, 429
+ * with {@code Retry-After} for any request over the token's rate limit); its request metadata headers (status 400);
+ * then the method (status 404 for one the server does not implement). A tool's refusal is a tool result with
+ * {@code isError}; an unexpected failure answers status 500 with a logged reference and never its message.
  *
  * <p>Every request runs on the thread's persistence and ends in a rollback, so a request changes no data even if code
  * it reaches tries to; the service itself records the token's use. No HTTP session is created or read: a session the
@@ -74,7 +75,7 @@ public class McpServlet extends HttpServlet {
 	static final String INVALID_TOKEN_CHALLENGE = CHALLENGE + ", error=\"invalid_token\"";
 	/** The scheme of an {@code Authorization} header's bearer token, with its space. */
 	private static final String BEARER = "Bearer ";
-	/** The HTTP status of a call over the rate limit. */
+	/** The HTTP status of a request over the rate limit. */
 	static final int TOO_MANY_REQUESTS = 429;
 	/** The name the server gives itself in {@code initialize} and {@code server/discover}. */
 	static final String SERVER_NAME = "Skyve";
@@ -156,6 +157,8 @@ public class McpServlet extends HttpServlet {
 	private static final String ALLOWED_METHODS = "POST";
 	/** The response header saying how long a client over the rate limit should wait. */
 	private static final String RETRY_AFTER_HEADER = "Retry-After";
+	/** The error data member with the seconds to wait, beside {@code Retry-After}. */
+	private static final String RETRY_AFTER_SECONDS = "retryAfterSeconds";
 	/** The response header that keeps an answer out of browser and proxy caches. */
 	private static final String CACHE_CONTROL_HEADER = "Cache-Control";
 	/** What {@link #CACHE_CONTROL_HEADER} says: never keep an answer. */
@@ -255,7 +258,8 @@ public class McpServlet extends HttpServlet {
 
 	/**
 	 * Authenticates the request's bearer token, or answers its refusal: status 401 with {@code WWW-Authenticate} if
-	 * there is no bearer token or the service refuses it, status 403 if the token's user may not use agents.
+	 * there is no bearer token or the service refuses it, status 403 if the token's user may not use agents, and
+	 * status 429 with {@code Retry-After} if the token is over its rate limit.
 	 *
 	 * @param request the request; must not be {@code null}
 	 * @param response the response; must not be {@code null}
@@ -280,6 +284,16 @@ public class McpServlet extends HttpServlet {
 		catch (@SuppressWarnings("unused") SecurityException e) {
 			// the service has logged why
 			write(response, HttpServletResponse.SC_FORBIDDEN, refused(id, McpError.SERVER_ERROR, "The token's user may not use agents", FORBIDDEN));
+			return null;
+		}
+		catch (AgentRateLimitException e) {
+			// the service has logged it; any request over the limit is refused, not only a tool call
+			int retryAfterSeconds = e.getRetryAfterSeconds();
+			response.setHeader(RETRY_AFTER_HEADER, String.valueOf(retryAfterSeconds));
+			Map<String, Object> data = new LinkedHashMap<>();
+			data.put(CODE, AgentRefusal.RATE_LIMITED);
+			data.put(RETRY_AFTER_SECONDS, Integer.valueOf(retryAfterSeconds));
+			write(response, TOO_MANY_REQUESTS, error(id, McpError.SERVER_ERROR, String.valueOf(e.getMessage()), data));
 			return null;
 		}
 		if (result == null) {
@@ -321,7 +335,7 @@ public class McpServlet extends HttpServlet {
 				response.setStatus(HttpServletResponse.SC_ACCEPTED);
 				return;
 			}
-			Map<String, Object> result = dispatch(response, method, params, principal);
+			Map<String, Object> result = dispatch(method, params, principal);
 			if (metaVersion != null) {
 				result.put(RESULT_TYPE, "complete");
 			}
@@ -359,8 +373,6 @@ public class McpServlet extends HttpServlet {
 	/**
 	 * Runs a request's method.
 	 *
-	 * @param response the response, whose {@code Retry-After} a call over the rate limit sets; must not be
-	 * 			{@code null}
 	 * @param method the method; must not be {@code null}
 	 * @param params the request's params; must not be {@code null}
 	 * @param principal the authenticated agent; must not be {@code null}
@@ -368,8 +380,7 @@ public class McpServlet extends HttpServlet {
 	 * @throws McpError status 404 with {@link McpError#METHOD_NOT_FOUND} for a method the server does not implement,
 	 * 			or a refusal of {@code tools/call}
 	 */
-	private static @Nonnull Map<String, Object> dispatch(@Nonnull HttpServletResponse response,
-															@Nonnull String method,
+	private static @Nonnull Map<String, Object> dispatch(@Nonnull String method,
 															@Nonnull Map<String, Object> params,
 															@Nonnull AgentPrincipal principal)
 	throws McpError {
@@ -379,7 +390,7 @@ public class McpServlet extends HttpServlet {
 			case PING -> new LinkedHashMap<>();
 			case DISCOVER -> discover(service);
 			case TOOLS_LIST -> toolsList(service, principal);
-			case McpHeaders.TOOLS_CALL -> call(response, params, service, principal);
+			case McpHeaders.TOOLS_CALL -> call(params, service, principal);
 			default -> throw new McpError(HttpServletResponse.SC_NOT_FOUND, McpError.METHOD_NOT_FOUND, "Method not found", null);
 		};
 	}
@@ -470,18 +481,14 @@ public class McpServlet extends HttpServlet {
 	 * refusal as a text block of {@code {"error":{"code":..., "message":...}}} with {@code isError} (and no
 	 * {@code structuredContent}, which would have to match the tool's output schema).
 	 *
-	 * @param response the response, whose {@code Retry-After} a call over the rate limit sets; must not be
-	 * 			{@code null}
 	 * @param params the request's params; must not be {@code null}
 	 * @param service the agent service; must not be {@code null}
 	 * @param principal the authenticated agent; must not be {@code null}
 	 * @return a new mutable result; never {@code null}
 	 * @throws McpError {@link McpError#INVALID_PARAMS} if the request names no tool or one the principal cannot call,
-	 * 			or its arguments are not an object; status 429 with {@link McpError#SERVER_ERROR} and {@code data.code}
-	 * 			{@value AgentRefusal#RATE_LIMITED} for a call over the principal's rate limit
+	 * 			or its arguments are not an object
 	 */
-	private static @Nonnull Map<String, Object> call(@Nonnull HttpServletResponse response,
-														@Nonnull Map<String, Object> params,
+	private static @Nonnull Map<String, Object> call(@Nonnull Map<String, Object> params,
 														@Nonnull AgentService service,
 														@Nonnull AgentPrincipal principal)
 	throws McpError {
@@ -506,14 +513,6 @@ public class McpServlet extends HttpServlet {
 
 		String code = answer.code();
 		Map<String, Object> result = new LinkedHashMap<>();
-		if (AgentRefusal.RATE_LIMITED.equals(code)) {
-			int retryAfterSeconds = answer.retryAfterSeconds();
-			response.setHeader(RETRY_AFTER_HEADER, String.valueOf(retryAfterSeconds));
-			Map<String, Object> data = new LinkedHashMap<>();
-			data.put(CODE, code);
-			data.put("retryAfterSeconds", Integer.valueOf(retryAfterSeconds));
-			throw new McpError(TOO_MANY_REQUESTS, McpError.SERVER_ERROR, String.valueOf(answer.message()), data);
-		}
 		if (code != null) {
 			Map<String, Object> refusal = new LinkedHashMap<>();
 			refusal.put(CODE, code);

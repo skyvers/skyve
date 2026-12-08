@@ -52,6 +52,8 @@ class McpProtocolH2Test extends AbstractH2TestTruncate {
 	private static final String DESCRIBE_SYSTEM = "describeSystem";
 	private static final String SEARCH_METADATA = "searchMetadata";
 	private static final String TOOLS_LIST = "tools/list";
+	/** DefaultAgentService's limit, which another package keeps to itself. */
+	private static final int REQUESTS_PER_MINUTE = 120;
 	private static final String TTL_MS = "ttlMs";
 	private static final String CACHE_SCOPE = "cacheScope";
 	private static final String CALL = McpHeaders.TOOLS_CALL;
@@ -276,18 +278,24 @@ class McpProtocolH2Test extends AbstractH2TestTruncate {
 	}
 
 	/**
-	 * The call after the principal's limit answers 429 with {@code Retry-After}; another token is not affected.
+	 * Every authenticated request counts against the token's limit, whatever its method: the one after the limit
+	 * answers 429 with {@code Retry-After} before its method runs; another token is not affected.
 	 */
 	@Test
-	void theCallOverTheRateLimitIsTooManyRequests() throws Exception {
+	void theRequestOverTheRateLimitIsTooManyRequests() throws Exception {
 		McpClient other = new McpClient(superUser).token(issue(user("bobAgent", AGENT_USER, BASIC_USER)));
 		// a refusal of the tool counts as much as a result, and reads nothing
 		Map<String, Object> tooShort = Map.of("text", "x");
 		List<Integer> statuses = new ArrayList<>();
-		for (int i = 0; i < 120; i++) {
-			statuses.add(Integer.valueOf(client.post(client.call(SEARCH_METADATA, tooShort)).getStatus()));
+		for (int i = 0; i < REQUESTS_PER_MINUTE; i++) {
+			MockHttpServletRequest request = switch (i % 3) {
+				case 0 -> client.modern(McpServlet.PING, Map.of());
+				case 1 -> client.modern(TOOLS_LIST, Map.of());
+				default -> client.call(SEARCH_METADATA, tooShort);
+			};
+			statuses.add(Integer.valueOf(client.post(request).getStatus()));
 		}
-		MockHttpServletResponse over = client.post(client.call(SEARCH_METADATA, tooShort));
+		MockHttpServletResponse over = client.post(client.modern(McpServlet.PING, Map.of()));
 		MockHttpServletResponse otherResponse = other.post(other.call(SEARCH_METADATA, tooShort));
 
 		Map<String, Object> error = error(over, 429, McpError.SERVER_ERROR);
