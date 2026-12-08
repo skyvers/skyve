@@ -936,7 +936,8 @@
 			</columns>
 		</query>
 		<query name="qAgentTokens" documentName="AgentToken">
-			<description>Agent tokens: your own, or every one of the customer for a security administrator.</description>
+			<documentation>Agent tokens: a user's own, or every one of the customer for a security administrator.</documentation>
+			<description>Agent Tokens</description>
 			<columns>
 				<column binding="user.userName" />
 				<column binding="name" />
