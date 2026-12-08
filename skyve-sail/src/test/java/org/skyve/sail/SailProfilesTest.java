@@ -346,25 +346,19 @@ class SailProfilesTest {
 
 	/**
 	 * A run folder is renamed before anything in it is deleted, so a folder that can't be renamed (on Windows, a profile
-	 * a browser has open; here, under a root that can't be written) is left whole, not partly deleted.
+	 * a browser has open; here, the name it would be renamed to is taken by a folder with something in it) is left
+	 * whole, not partly deleted.
 	 */
 	@Test
 	void aRunFolderThatCannotBeRenamedIsLeftWhole() throws IOException {
-		assumeTrue(Files.getFileAttributeView(directory, PosixFileAttributeView.class) != null, "needs POSIX permissions");
 		SailProfiles profiles = profiles();
 		Path passed = profiles.give("passedrun", "phone1", KeepProfiles.FAILED, KEEP_HOURS).getParent();
 		run(passed.getFileName().toString(), "phone1");
-		Files.setPosixFilePermissions(root(), PosixFilePermissions.fromString("r-xr-xr-x"));
-		try {
-			assumeFalse(Files.isWritable(root()), "a user that file permissions bind (not root)");
-			profiles.endRun("passedrun", true);
-			assertAll(() -> assertEquals(1, messages.size(), messages.toString()),
-						() -> assertTrue(messages.get(0).startsWith("SAIL device profiles: could not delete " + passed + ": "), messages.get(0)),
-						() -> assertTrue(Files.isRegularFile(passed.resolve("phone1").resolve("Default").resolve("Preferences")), "nothing in it is deleted"));
-		}
-		finally {
-			makeWritable(directory);
-		}
+		Files.createDirectories(root().resolve(passed.getFileName() + ".deleting-" + PID).resolve("taken"));
+		profiles.endRun("passedrun", true);
+		assertAll(() -> assertEquals(1, messages.size(), messages.toString()),
+					() -> assertTrue(messages.get(0).startsWith("SAIL device profiles: could not delete " + passed + ": java.nio.file."), messages.get(0)),
+					() -> assertTrue(Files.isRegularFile(passed.resolve("phone1").resolve("Default").resolve("Preferences")), "nothing in it is deleted"));
 	}
 
 	/** Deleting a folder that is not there is nothing to do. */
@@ -407,25 +401,20 @@ class SailProfilesTest {
 
 	/**
 	 * A run folder that cannot be listed (so that it is not known to hold only its marker) is kept, with a warning that
-	 * it could not be checked; the run is a failed one that keeps its profiles, so its folder is printed too.
+	 * it could not be checked; the run is a failed one that keeps its profiles, so its folder is printed too. Here a file
+	 * has taken the folder's place, which fails the listing for every user.
 	 */
 	@Test
 	void aRunFolderThatCannotBeListedIsKeptWithAWarning() throws IOException {
-		assumeTrue(Files.getFileAttributeView(directory, PosixFileAttributeView.class) != null, "needs POSIX permissions");
 		SailProfiles profiles = profiles();
 		Path folder = profiles.give("failedrun", "phone1", KeepProfiles.FAILED, KEEP_HOURS).getParent();
-		Files.setPosixFilePermissions(folder, PosixFilePermissions.fromString("-wx------"));
-		try {
-			assumeFalse(Files.isReadable(folder), "a user that file permissions bind (not root)");
-			profiles.endRun("failedrun", false);
-			assertAll(() -> assertEquals(2, messages.size(), messages.toString()),
-						() -> assertTrue(messages.get(0).startsWith("SAIL device profiles: could not check " + folder + ": java.nio.file.AccessDeniedException"), messages.get(0)),
-						() -> assertEquals("SAIL device profiles kept for the failed run failedrun: " + folder, messages.get(1)));
-		}
-		finally {
-			Files.setPosixFilePermissions(folder, PosixFilePermissions.fromString("rwxr-xr-x"));
-			makeWritable(directory);
-		}
+		Files.delete(folder.resolve(SailProfiles.MARKER));
+		Files.delete(folder);
+		Files.writeString(folder, "not a folder");
+		profiles.endRun("failedrun", false);
+		assertAll(() -> assertEquals(2, messages.size(), messages.toString()),
+					() -> assertTrue(messages.get(0).startsWith("SAIL device profiles: could not check " + folder + ": java.nio.file.NotDirectoryException"), messages.get(0)),
+					() -> assertEquals("SAIL device profiles kept for the failed run failedrun: " + folder, messages.get(1)));
 	}
 
 	/** A root that cannot be listed is not swept, with a warning; the run's folder is still given out. */

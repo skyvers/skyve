@@ -21,7 +21,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.skyve.metadata.sail.language.Automation.TestStrategy;
@@ -569,19 +568,14 @@ class SailSettingsTest {
 		assertTrue(e.getMessage().contains("sail.properties=a\0b") && e.getMessage().contains("use a file path (Nul character not allowed"), e.getMessage());
 	}
 
+	/** A properties file that cannot be read (here, it is not UTF-8, which the reader refuses) fails naming it, whoever runs the test. */
 	@Test
 	void aPropertiesFileThatCannotBeReadFailsNamingIt() throws IOException {
-		Path file = userFile("sail.headless=false\n");
-		Assumptions.assumeTrue(file.toFile().setReadable(false), "this system cannot make a file unreadable");
-		try {
-			Assumptions.assumeFalse(Files.isReadable(file), "this user reads files whatever their permissions");
-			IllegalArgumentException e = assertThrows(IllegalArgumentException.class, this::resolve);
-			assertAll(() -> assertEquals("Could not read the SAIL properties file " + file, e.getMessage()),
-						() -> assertTrue(e.getCause() instanceof IOException));
-		}
-		finally {
-			file.toFile().setReadable(true);
-		}
+		Path file = userFile("");
+		Files.write(file, new byte[] {(byte) 0xFF, (byte) 0xFE, '=', (byte) 0xC3});
+		IllegalArgumentException e = assertThrows(IllegalArgumentException.class, this::resolve);
+		assertAll(() -> assertEquals("Could not read the SAIL properties file " + file, e.getMessage()),
+					() -> assertTrue(e.getCause() instanceof IOException));
 	}
 
 	@Test
