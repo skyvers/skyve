@@ -529,7 +529,8 @@ source that assemble copies, so you can still customise them.
 To migrate an app (every app that assembles Skyve's `util` bases needs step 1, even with no
 SAIL tests):
 
-1. **Add `skyve-sail` to the app's `pom.xml`**, at test scope, and assemble again:
+1. **Add `skyve-sail` to the app's `pom.xml`**, at test scope and after `skyve-web`, and
+   assemble again:
    ```xml
    <dependency>
    	<groupId>org.skyve</groupId>
@@ -538,7 +539,8 @@ SAIL tests):
    	<scope>test</scope>
    </dependency>
    ```
-   Do not use compile scope: it would put Selenide, Weld and JUnit in the WAR.
+   Do not use compile scope: it would put Selenide, Weld and JUnit in the WAR. Declared
+   before `skyve-web`, it changes the commons-io version in the WAR.
    `skyve-web` no longer brings `weld-se-core` transitively (it is optional there). An app
    that used Weld SE outside its tests must now declare it. Tests get it from `skyve-sail`.
 2. **Rename `util.sail` to `org.skyve.sail`** in the app's own SAIL test classes and in its

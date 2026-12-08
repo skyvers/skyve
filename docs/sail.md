@@ -1763,6 +1763,11 @@ Keep `<scope>test</scope>`. The jar carries Selenide, Weld, JUnit and the rest o
 the [dependencies](#dependencies) at compile scope so that they reach the app
 at test scope. At compile scope they would go into the WAR.
 
+Declare it after `skyve-web`. Maven settles a tie between two equally deep
+versions by declaration order, and a version that a test dependency wins still goes
+into the WAR when a compile dependency needs the same library. Declared first, it
+gives Selenide's newer commons-io to the WAR.
+
 The test bases are not in the jar. They are source in `skyve-war/src/test/java/util`:
 the H2 bases (`InternalBaseH2Test`, `AbstractH2Test`, `AbstractDomainTest` and the
 rest), `AbstractPrimeFacesInterpretedSail` and the other two SAIL bases.
