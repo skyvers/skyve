@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -531,5 +532,38 @@ class ChromiumBrowserControlIT {
 		assertEquals(Boolean.TRUE, js("return matchMedia('(pointer: coarse)').matches;"), "after a reload");
 		control.emulateTouch(0);
 		assertEquals(Boolean.FALSE, js("return matchMedia('(pointer: coarse)').matches;"), "off again");
+	}
+
+	/** A wait for held requests wants at least one, and an interrupted wait stops at once with the interrupt kept. */
+	@Test
+	void awaitingHeldRequestsNeedsACountAndAnInterruptEndsTheWait() {
+		IllegalArgumentException none = assertThrows(IllegalArgumentException.class, () -> control.awaitHeld(0, selenium.timeout()));
+		Duration limit = selenium.timeout();
+		control.watchingSince(); // connects to DevTools, which an interrupted thread could not
+		Thread.currentThread().interrupt();
+		try {
+			IllegalStateException interrupted = assertThrows(IllegalStateException.class, () -> control.awaitHeld(1, limit));
+			assertAll(() -> assertEquals("Await at least 1 held request, not 0", none.getMessage()),
+						() -> assertEquals("Interrupted waiting for held requests", interrupted.getMessage()),
+						() -> assertTrue(Thread.currentThread().isInterrupted(), "the interrupt is kept"));
+		}
+		finally {
+			Thread.interrupted(); // the test's own thread goes on
+		}
+	}
+
+	/** A screencast of a window the browser has no page for says so, and records nothing. */
+	@Test
+	void aScreencastOfAWindowWithNoPageIsRefused() {
+		IllegalStateException e = assertThrows(IllegalStateException.class,
+												() -> control.startScreencast("CDwindow-nothing", new PageScreencast.Options("jpeg", 60, 640, 400), image -> { /* none arrives */ }));
+		assertEquals("The browser has no attached page CDwindow-nothing", e.getMessage());
+	}
+
+	/** The request log says since when it has watched, which is no later than now. */
+	@Test
+	void theRequestLogSaysSinceWhenItHasWatched() {
+		java.time.Instant since = control.watchingSince();
+		assertAll(() -> assertNotNull(since), () -> assertTrue(! since.isAfter(java.time.Instant.now())));
 	}
 }

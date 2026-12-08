@@ -4,11 +4,14 @@ import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.lang.reflect.Method;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -362,6 +365,145 @@ class SailProfilesTest {
 		finally {
 			makeWritable(directory);
 		}
+	}
+
+	/** Deleting a folder that is not there is nothing to do. */
+	@Test
+	void deletingAFolderThatIsNotThereDoesNothing() throws IOException {
+		SailProfiles.delete(directory.resolve("nothing-here"));
+		assertFalse(Files.exists(directory.resolve("nothing-here")));
+	}
+
+	/** A folder with one that cannot be read in it is not deleted, and says why as an I/O exception, not an unchecked one. */
+	@Test
+	void deletingAFolderWithAnUnreadableFolderInItFailsWithAnIoException() throws IOException {
+		assumeTrue(Files.getFileAttributeView(directory, PosixFileAttributeView.class) != null, "needs POSIX permissions");
+		Path folder = Files.createDirectories(directory.resolve("to-delete").resolve("unreadable"));
+		Files.writeString(folder.resolve("file"), "x");
+		Files.setPosixFilePermissions(folder, PosixFilePermissions.fromString("---------"));
+		try {
+			assumeFalse(Files.isReadable(folder), "a user that file permissions bind (not root)");
+			Path toDelete = directory.resolve("to-delete");
+			IOException e = assertThrows(IOException.class, () -> SailProfiles.delete(toDelete));
+			assertAll(() -> assertTrue(e instanceof java.nio.file.FileSystemException, e.toString()),
+						() -> assertTrue(Files.isDirectory(folder), "nothing under the unreadable folder was deleted"));
+		}
+		finally {
+			Files.setPosixFilePermissions(folder, PosixFilePermissions.fromString("rwxr-xr-x"));
+			makeWritable(directory);
+		}
+	}
+
+	/** A root that cannot be made (here, a file is in the way) fails the run's folder with an unchecked I/O exception naming it. */
+	@Test
+	void aRootThatCannotBeMadeFailsTheRunsFolder() throws IOException {
+		Files.writeString(root(), "not a folder");
+		SailProfiles profiles = profiles();
+		UncheckedIOException e = assertThrows(UncheckedIOException.class,
+														() -> profiles.give(token(NOW), "phone1", KeepProfiles.FAILED, KEEP_HOURS));
+		assertAll(() -> assertEquals("Could not make the SAIL device profiles folder " + root().resolve(token(NOW) + '-' + PID), e.getMessage()),
+					() -> org.junit.jupiter.api.Assertions.assertInstanceOf(IOException.class, e.getCause()));
+	}
+
+	/**
+	 * A run folder that cannot be listed (so that it is not known to hold only its marker) is kept, with a warning that
+	 * it could not be checked; the run is a failed one that keeps its profiles, so its folder is printed too.
+	 */
+	@Test
+	void aRunFolderThatCannotBeListedIsKeptWithAWarning() throws IOException {
+		assumeTrue(Files.getFileAttributeView(directory, PosixFileAttributeView.class) != null, "needs POSIX permissions");
+		SailProfiles profiles = profiles();
+		Path folder = profiles.give("failedrun", "phone1", KeepProfiles.FAILED, KEEP_HOURS).getParent();
+		Files.setPosixFilePermissions(folder, PosixFilePermissions.fromString("-wx------"));
+		try {
+			assumeFalse(Files.isReadable(folder), "a user that file permissions bind (not root)");
+			profiles.endRun("failedrun", false);
+			assertAll(() -> assertEquals(2, messages.size(), messages.toString()),
+						() -> assertTrue(messages.get(0).startsWith("SAIL device profiles: could not check " + folder + ": java.nio.file.AccessDeniedException"), messages.get(0)),
+						() -> assertEquals("SAIL device profiles kept for the failed run failedrun: " + folder, messages.get(1)));
+		}
+		finally {
+			Files.setPosixFilePermissions(folder, PosixFilePermissions.fromString("rwxr-xr-x"));
+			makeWritable(directory);
+		}
+	}
+
+	/** A root that cannot be listed is not swept, with a warning; the run's folder is still given out. */
+	@Test
+	void aRootThatCannotBeListedIsNotSweptAndWarns() throws IOException {
+		assumeTrue(Files.getFileAttributeView(directory, PosixFileAttributeView.class) != null, "needs POSIX permissions");
+		Files.createDirectories(root());
+		Files.setPosixFilePermissions(root(), PosixFilePermissions.fromString("-wx------"));
+		try {
+			assumeFalse(Files.isReadable(root()), "a user that file permissions bind (not root)");
+			Path folder = profiles().give(token(NOW), "phone1", KeepProfiles.FAILED, KEEP_HOURS);
+			assertAll(() -> assertEquals(1, messages.size(), messages.toString()),
+						() -> assertTrue(messages.get(0).startsWith("SAIL device profiles: could not sweep " + root() + ": java.nio.file.AccessDeniedException"), messages.get(0)),
+						() -> assertEquals(root().resolve(token(NOW) + '-' + PID).resolve("phone1"), folder));
+		}
+		finally {
+			Files.setPosixFilePermissions(root(), PosixFilePermissions.fromString("rwxr-xr-x"));
+			makeWritable(directory);
+		}
+	}
+
+	/** A folder named like a run whose token is too big to be a time is not one: it is left alone, with no warning. */
+	@Test
+	@DisabledOnOs(OS.WINDOWS)
+	void aFolderWhoseTokenIsTooBigForATimeIsLeftAlone() throws IOException, InterruptedException {
+		Path big = run("zzzzzzzzzzzzz-5", "phone1");
+		age(big, OLD);
+		profiles().give(token(NOW), "phone1", KeepProfiles.FAILED, KEEP_HOURS);
+		assertAll(() -> assertTrue(Files.isRegularFile(big.resolve(SailProfiles.MARKER)), "left alone"),
+					() -> assertEquals(List.of(), messages));
+	}
+
+	/** An old run folder that cannot be checked (something in it cannot be read) is left for later, with a warning. */
+	@Test
+	@DisabledOnOs(OS.WINDOWS)
+	void anOldRunFolderThatCannotBeCheckedIsLeftWithAWarning() throws IOException, InterruptedException {
+		assumeTrue(Files.getFileAttributeView(directory, PosixFileAttributeView.class) != null, "needs POSIX permissions");
+		Path old = run(other(OLD), "phone1");
+		age(old, OLD);
+		Path unreadable = old.resolve("phone1").resolve("Default");
+		Files.setPosixFilePermissions(unreadable, PosixFilePermissions.fromString("---------"));
+		try {
+			assumeFalse(Files.isReadable(unreadable), "a user that file permissions bind (not root)");
+			profiles().give(token(NOW), "phone1", KeepProfiles.FAILED, KEEP_HOURS);
+			assertAll(() -> assertEquals(1, messages.size(), messages.toString()),
+						() -> assertTrue(messages.get(0).startsWith("SAIL device profiles: could not check " + old + ": java.nio.file.AccessDeniedException"), messages.get(0)),
+						() -> assertTrue(Files.isRegularFile(old.resolve(SailProfiles.MARKER)), "left whole for a later sweep"));
+		}
+		finally {
+			Files.setPosixFilePermissions(unreadable, PosixFilePermissions.fromString("rwxr-xr-x"));
+			makeWritable(directory);
+		}
+	}
+
+	/** A lock that does not name a process (no pid after the last hyphen) holds nothing open: the old run is deleted. */
+	@Test
+	@DisabledOnOs(OS.WINDOWS)
+	void aLockThatNamesNoProcessDoesNotKeepAnOldRun() throws IOException, InterruptedException {
+		Path old = run(other(OLD), "phone1");
+		Files.createSymbolicLink(old.resolve("phone1").resolve("SingletonLock"), Path.of("a-host.local-notapid"));
+		age(old, OLD);
+		profiles().give(token(NOW), "phone1", KeepProfiles.FAILED, KEEP_HOURS);
+		assertAll(() -> assertFalse(Files.exists(old, LinkOption.NOFOLLOW_LINKS), "deleted"),
+					() -> assertEquals(List.of(), messages));
+	}
+
+	/**
+	 * A folder that another JVM renamed first is not there to rename: it was claimed, and that JVM deletes it, so there
+	 * is no warning. The method is private (the sweep and the end of a run both check a folder is there first), so it is
+	 * called by reflection.
+	 */
+	@Test
+	void aFolderAnotherJvmClaimedFirstIsLeftWithoutAWarning() throws Exception {
+		SailProfiles profiles = profiles();
+		Method deleteRun = SailProfiles.class.getDeclaredMethod("deleteRun", Path.class);
+		deleteRun.setAccessible(true);
+		deleteRun.invoke(profiles, root().resolve(other(OLD)));
+		assertEquals(List.of(), messages);
 	}
 
 	/** Lets the owner write every folder under a folder again, so the temporary folder can be deleted. */

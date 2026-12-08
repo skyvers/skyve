@@ -65,7 +65,7 @@ class RequestCallsTest {
 		run(new RespondToRequests(), context, "url", "*/api*", "status", "409", "body", "no", "contentType", "text/plain", "atResponse", "true", "method", "PUT");
 		run(new LoseResponses(), context, "url", "*/save*");
 		run(new LoseResponses(), context, "url", "*/save*", "reason", "TIMED_OUT", "times", "1");
-		run(new RewriteRequestHeaders(), context, "url", "*", "set", "X-Client=1; X-Other = two ;", "remove", "X-Csrf, Cookie");
+		run(new RewriteRequestHeaders(), context, "url", "*", "set", "X-Client=1; X-Other = two ;; ;", "remove", "X-Csrf, Cookie");
 		assertEquals(List.of(RequestRule.fail("*/save*", ErrorReason.INTERNET_DISCONNECTED),
 								RequestRule.fail("*/save*", ErrorReason.TIMED_OUT).method("POST").times(2),
 								RequestRule.hold("*/slow*").times(1),
@@ -160,6 +160,22 @@ class RequestCallsTest {
 										.startsWith("CheckRequests's matching must be a regular expression, not (open: "), "a bad expression"),
 					() -> assertEquals("CheckRequests needs the parameter matching",
 										message(IllegalArgumentException.class, () -> run(new CheckRequests(), context))));
+	}
+
+	/** Each bound of the count is said in the failure, with the ones given: exactly, at least and at most. */
+	@Test
+	void aCountThatDoesNotHoldSaysEachBoundItWanted() {
+		FakeBrowserControl browser = FakeBrowserControl.supportingAll().withRequests(WORKER, FAILED, PLAIN);
+		AbstractSailCall.Context context = context(browser);
+		CheckRequests check = new CheckRequests();
+		String exactly = message(AssertionError.class, () -> run(check, context, "matching", "http", "exactly", "2"));
+		String atLeast = message(AssertionError.class, () -> run(check, context, "matching", "http", "atLeast", "4"));
+		String between = message(AssertionError.class, () -> run(check, context, "matching", "http", "atLeast", "4", "atMost", "6"));
+		String all = message(AssertionError.class, () -> run(check, context, "matching", "http", "exactly", "2", "atLeast", "1", "atMost", "9"));
+		assertAll(() -> assertTrue(exactly.contains("(exactly 2), but 3 matched"), exactly),
+					() -> assertTrue(atLeast.contains("(at least 4), but 3 matched"), atLeast),
+					() -> assertTrue(between.contains("(at least 4, at most 6), but 3 matched"), between),
+					() -> assertTrue(all.contains("(exactly 2, at least 1, at most 9), but 3 matched"), all));
 	}
 
 	/**

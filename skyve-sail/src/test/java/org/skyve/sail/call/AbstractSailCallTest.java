@@ -29,6 +29,8 @@ import org.skyve.metadata.sail.execution.Executor;
 
 import jakarta.annotation.Nonnull;
 import org.skyve.sail.PrimeFacesSelenide;
+import org.skyve.sail.SmartClientInterpretedWebDriverExecutor;
+import org.skyve.sail.SmartClientSelenide;
 import org.skyve.sail.browser.FakeBrowserControl;
 import org.skyve.sail.browser.SailBrowserControl;
 import org.skyve.sail.browser.SailCapabilityUnavailableException;
@@ -228,5 +230,25 @@ class AbstractSailCallTest {
 					() -> assertEquals(BASE_URL, context.baseUrl()),
 					() -> assertEquals(TIMEOUT, context.timeout()),
 					() -> assertEquals("run1", context.runToken()));
+	}
+
+	/** A call that says which leg it runs in. */
+	private static final class Probe extends AbstractSailCall {
+		Probe() {
+			super();
+		}
+
+		@Override
+		protected String run(@Nonnull SailCallParameters parameters, @Nonnull Context context) {
+			return context.selenide().getClass().getSuperclass().getSimpleName() + ' ' + context.runToken();
+		}
+	}
+
+	/** Under a browser executor, a call runs in the executor's leg: its Selenide and its run token. */
+	@Test
+	void aCallRunsInTheLegOfTheExecutorThatRunsIt() throws Exception {
+		SmartClientSelenide selenide = mock(SmartClientSelenide.class);
+		SmartClientInterpretedWebDriverExecutor executor = new SmartClientInterpretedWebDriverExecutor(selenide);
+		assertEquals("SmartClientSelenide " + executor.getRunToken(), new Probe().call(Map.of(), executor));
 	}
 }

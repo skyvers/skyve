@@ -22,6 +22,7 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.openqa.selenium.WebDriver;
 
 import org.skyve.sail.SailMedia.Frame;
 import org.skyve.sail.SailMedia.Screencast;
@@ -135,5 +136,74 @@ class SailMediaScreencastTest {
 		screencast.stop();
 		verify(selenide).trace(contains("Could not save a SAIL video frame"));
 		assertEquals("ok", Files.readString(folder.resolve("frames/000001.jpg")));
+	}
+
+	/** A browser whose screencast cannot be stopped (it has gone) and keeps its sink, so a late frame still arrives. */
+	private static final class GoneControl extends FakeBrowserControl {
+		GoneControl() {
+			super("chrome", Capability.SCREENCAST);
+		}
+
+		@Override
+		public void stopScreencast() {
+			throw new IllegalStateException("The browser has gone");
+		}
+	}
+
+	@Test
+	void aBrowserThatHasGoneIsTracedAtTheEndAndLateFramesAreDropped(@TempDir Path folder) {
+		GoneControl control = new GoneControl();
+		List<Frame> frames = new ArrayList<>();
+		PrimeFacesSelenide selenide = selenide();
+		Screencast screencast = started(Screencast.start(control, "w", folder, frames, selenide));
+		screencast.stop();
+		// the worker has been shut down, and the browser still hands over a frame
+		assertTrue(control.drawFrame(frame("late", 1L)), "the control's sink is still there");
+		verify(selenide).trace(contains("Could not stop the SAIL video screencast: java.lang.IllegalStateException: The browser has gone"));
+		assertTrue(frames.isEmpty(), "the late frame is dropped");
+	}
+
+	@Test
+	void frameThatIsStillBeingWrittenWhenTheTimeIsUpIsTraced(@TempDir Path folder) {
+		FakeBrowserControl control = new FakeBrowserControl("chrome", Capability.SCREENCAST);
+		List<Frame> frames = new ArrayList<>();
+		PrimeFacesSelenide selenide = selenide();
+		when(selenide.timeout()).thenReturn(Duration.ZERO);
+		Screencast screencast = started(Screencast.start(control, "w", folder, frames, selenide));
+		// the worker needs the frames' lock to number its frame, so while this thread holds it the frame cannot be finished
+		synchronized (frames) {
+			control.drawFrame(frame("slow", 1L));
+			screencast.stop();
+		}
+		verify(selenide).trace(contains("SAIL video frames were still being written when the run ended"));
+	}
+
+	@Test
+	void anInterruptedStopKeepsTheInterrupt(@TempDir Path folder) {
+		FakeBrowserControl control = new FakeBrowserControl("chrome", Capability.SCREENCAST);
+		List<Frame> frames = new ArrayList<>();
+		Screencast screencast = started(Screencast.start(control, "w", folder, frames, selenide()));
+		try {
+			// the worker needs the frames' lock to number its frame, so while this thread holds it the worker has not ended
+			// and the wait for it is the one that the interrupt cuts short
+			synchronized (frames) {
+				control.drawFrame(frame("slow", 1L));
+				Thread.currentThread().interrupt();
+				screencast.stop();
+			}
+			assertTrue(Thread.currentThread().isInterrupted(), "the wait was interrupted and says so");
+		}
+		finally {
+			assertTrue(Thread.interrupted()); // clears it, for the tests that follow
+		}
+	}
+
+	@Test
+	void aBrowserThatCannotNameItsWindowMeansNoVideoNotAFailedRun(@TempDir Path folder) {
+		WebDriver driver = mock(WebDriver.class);
+		when(driver.getWindowHandle()).thenThrow(new IllegalStateException("The window has closed"));
+		PrimeFacesSelenide selenide = selenide();
+		assertNull(Screencast.start(driver, folder, new ArrayList<>(), selenide));
+		verify(selenide).trace(contains("SAIL video could not start, so this run has none: java.lang.IllegalStateException: The window has closed"));
 	}
 }
