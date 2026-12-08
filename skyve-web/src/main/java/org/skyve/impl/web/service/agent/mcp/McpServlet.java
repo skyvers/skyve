@@ -57,9 +57,14 @@ import jakarta.servlet.http.HttpServletResponse;
  * <p>Threading: stateless and thread-safe; each request uses its thread's persistence.
  */
 public class McpServlet extends HttpServlet {
+	/** The servlet's serial form, which a container may use to serialise it. */
 	private static final long serialVersionUID = 2304693563414262718L;
 
+	/** Logs refusals, unreadable requests and failures, never a request's body or token. */
 	private static final Logger LOGGER = SkyveLoggerFactory.getLogger(McpServlet.class);
+
+	/** The servlet path the endpoint is mapped to in {@code web.xml}. */
+	public static final String PATH = "/mcp";
 
 	/** The most a request's body may hold. */
 	static final int MAXIMUM_BODY_BYTES = 64 * 1024;
@@ -89,6 +94,18 @@ public class McpServlet extends HttpServlet {
 
 	/** The member naming the JSON-RPC version. */
 	private static final String JSONRPC = "jsonrpc";
+	/** The JSON-RPC version, the only one served. */
+	private static final String JSONRPC_VERSION = "2.0";
+	/** The member holding a request's result. */
+	private static final String RESULT = "result";
+	/** The member holding a request's error. */
+	private static final String ERROR = "error";
+	/** The member holding a tool result's content blocks. */
+	private static final String CONTENT = "content";
+	/** The member saying whether a tool result is a refusal. */
+	private static final String IS_ERROR = "isError";
+	/** The member naming a tool, or the server in its information. */
+	private static final String NAME = "name";
 	/** The member holding a request's id. */
 	private static final String ID = "id";
 	/** The member naming a request's method. */
@@ -113,6 +130,38 @@ public class McpServlet extends HttpServlet {
 	private static final String TTL_MS = "ttlMs";
 	/** The member of MCP's caching hint: who may share a cached result. */
 	private static final String CACHE_SCOPE = "cacheScope";
+	/** The cache scope of a result that is the same for every token. */
+	private static final String CACHE_SCOPE_PUBLIC = "public";
+	/** The cache scope of a result that depends on the token, which a cache must not share with another. */
+	private static final String CACHE_SCOPE_PRIVATE = "private";
+
+	/** A legacy client's first request. */
+	static final String INITIALIZE = "initialize";
+	/** A liveness check. */
+	static final String PING = "ping";
+	/** A modern client's request for the server's versions and capabilities. */
+	static final String DISCOVER = "server/discover";
+	/** The request for the tools the principal may call. */
+	static final String TOOLS_LIST = "tools/list";
+
+	/** The request header naming the page that sent a browser's request. */
+	private static final String ORIGIN_HEADER = "Origin";
+	/** The request header carrying the bearer token. */
+	private static final String AUTHORIZATION_HEADER = "Authorization";
+	/** The response header challenging a client for a token. */
+	private static final String WWW_AUTHENTICATE_HEADER = "WWW-Authenticate";
+	/** The response header of a 405, naming the methods the endpoint answers. */
+	private static final String ALLOW_HEADER = "Allow";
+	/** The methods the endpoint answers. */
+	private static final String ALLOWED_METHODS = "POST";
+	/** The response header saying how long a client over the rate limit should wait. */
+	private static final String RETRY_AFTER_HEADER = "Retry-After";
+	/** The response header that keeps an answer out of browser and proxy caches. */
+	private static final String CACHE_CONTROL_HEADER = "Cache-Control";
+	/** What {@link #CACHE_CONTROL_HEADER} says: never keep an answer. */
+	private static final String NEVER_CACHE = "private,no-cache,no-store";
+	/** The response header with the date an answer goes stale, for HTTP/1.0 caches. */
+	private static final String EXPIRES_HEADER = "Expires";
 
 	/**
 	 * Answers one JSON-RPC request or notification (see the class comment). A request that cannot be read, or an
@@ -151,7 +200,7 @@ public class McpServlet extends HttpServlet {
 	 */
 	private static void notAllowed(@Nonnull HttpServletResponse response) {
 		response.setStatus(HttpServletResponse.SC_METHOD_NOT_ALLOWED);
-		response.setHeader("Allow", "POST");
+		response.setHeader(ALLOW_HEADER, ALLOWED_METHODS);
 	}
 
 	/**
@@ -163,7 +212,7 @@ public class McpServlet extends HttpServlet {
 	 */
 	private static void post(@Nonnull HttpServletRequest request, @Nonnull HttpServletResponse response) throws IOException {
 		noCache(response);
-		if (! McpHeaders.originAllowed(request.getHeader("Origin"), Util.getServerUrl())) {
+		if (! McpHeaders.originAllowed(request.getHeader(ORIGIN_HEADER), Util.getServerUrl())) {
 			LOGGER.warn("MCP request refused: its Origin is not this server's");
 			write(response, HttpServletResponse.SC_FORBIDDEN, refused(null, McpError.SERVER_ERROR, "The request's Origin may not use this server", FORBIDDEN_ORIGIN));
 			return;
@@ -179,16 +228,28 @@ public class McpServlet extends HttpServlet {
 		Object id = message.get(ID);
 		AbstractPersistence persistence = AbstractPersistence.get();
 		try {
-			persistence.begin();
-			AgentPrincipal principal = principal(request, response, id);
+			AgentPrincipal principal;
+			try {
+				persistence.begin();
+				principal = principal(request, response, id);
+			}
+			catch (RuntimeException e) {
+				// the database, the token's customer or its row failed: answered as any failure, never as a page
+				failed(response, id, "MCP authentication failed", e);
+				return;
+			}
 			if (principal != null) {
 				answer(request, response, message, principal);
 			}
 		}
 		finally {
-			// a read changes nothing: anything the request did is rolled back
-			persistence.rollback();
-			persistence.commit(true);
+			// a read changes nothing: anything the request did is rolled back, and the persistence is always closed
+			try {
+				persistence.rollback();
+			}
+			finally {
+				persistence.commit(true);
+			}
 		}
 	}
 
@@ -206,15 +267,15 @@ public class McpServlet extends HttpServlet {
 														@Nonnull HttpServletResponse response,
 														@Nullable Object id)
 	throws IOException {
-		String authorization = request.getHeader("Authorization");
+		String authorization = request.getHeader(AUTHORIZATION_HEADER);
 		if ((authorization == null) || (! authorization.regionMatches(true, 0, BEARER, 0, BEARER.length()))) {
-			response.setHeader("WWW-Authenticate", CHALLENGE);
+			response.setHeader(WWW_AUTHENTICATE_HEADER, CHALLENGE);
 			write(response, HttpServletResponse.SC_UNAUTHORIZED, refused(id, McpError.SERVER_ERROR, "The request needs an Authorization header with a bearer token", UNAUTHORIZED));
 			return null;
 		}
 		AgentPrincipal result;
 		try {
-			result = EXT.getAgentService().authenticate(authorization);
+			result = EXT.getAgentService().authenticate(authorization.substring(BEARER.length()).strip());
 		}
 		catch (@SuppressWarnings("unused") SecurityException e) {
 			// the service has logged why
@@ -222,16 +283,16 @@ public class McpServlet extends HttpServlet {
 			return null;
 		}
 		if (result == null) {
-			response.setHeader("WWW-Authenticate", INVALID_TOKEN_CHALLENGE);
+			response.setHeader(WWW_AUTHENTICATE_HEADER, INVALID_TOKEN_CHALLENGE);
 			write(response, HttpServletResponse.SC_UNAUTHORIZED, refused(id, McpError.SERVER_ERROR, "The token is not valid: it is unknown, expired or revoked", UNAUTHORIZED));
 		}
 		return result;
 	}
 
 	/**
-	 * Answers an authenticated message: checks its request metadata headers, accepts a notification, and runs a
-	 * request's method. A refusal is answered with its status and JSON-RPC error; an unexpected failure with status 500
-	 * and a logged reference.
+	 * Answers an authenticated message: checks its request metadata headers (a notification's too), then accepts a
+	 * notification or runs a request's method. A refusal is answered with its status and JSON-RPC error; an unexpected
+	 * failure with status 500 and a logged reference.
 	 *
 	 * @param request the request; must not be {@code null}
 	 * @param response the response; must not be {@code null}
@@ -245,11 +306,6 @@ public class McpServlet extends HttpServlet {
 								@Nonnull AgentPrincipal principal)
 	throws IOException {
 		Object id = message.get(ID);
-		if (id == null) {
-			// a notification: the transport defines no headers for it, and there is nothing to answer
-			response.setStatus(HttpServletResponse.SC_ACCEPTED);
-			return;
-		}
 		String method = (String) message.get(METHOD);
 		Map<String, Object> params = params(message);
 		String metaVersion = metaVersion(params);
@@ -258,26 +314,46 @@ public class McpServlet extends HttpServlet {
 								request.getHeader(McpHeaders.METHOD),
 								request.getHeader(McpHeaders.NAME),
 								method,
-								(params.get("name") instanceof String name) ? name : null,
+								(params.get(NAME) instanceof String name) ? name : null,
 								metaVersion);
+			if (id == null) {
+				// a notification: there is nothing to answer
+				response.setStatus(HttpServletResponse.SC_ACCEPTED);
+				return;
+			}
 			Map<String, Object> result = dispatch(response, method, params, principal);
 			if (metaVersion != null) {
 				result.put(RESULT_TYPE, "complete");
 			}
 			Map<String, Object> body = new LinkedHashMap<>();
-			body.put(JSONRPC, "2.0");
+			body.put(JSONRPC, JSONRPC_VERSION);
 			body.put(ID, id);
-			body.put("result", result);
+			body.put(RESULT, result);
 			write(response, HttpServletResponse.SC_OK, JSON.marshall(body));
 		}
 		catch (McpError e) {
 			write(response, e.getStatus(), error(id, e));
 		}
 		catch (Exception e) {
-			String reference = WebErrorUtil.logFailureAndGetReference(LOGGER, "MCP request failed for method " + method, e);
-			String text = (reference == null) ? "The request failed" : ("The request failed. Reference: " + reference);
-			write(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, error(id, McpError.INTERNAL_ERROR, text, null));
+			failed(response, id, "MCP request failed for method " + method, e);
 		}
+	}
+
+	/**
+	 * Answers an unexpected failure: status 500 with {@link McpError#INTERNAL_ERROR} and the reference it is logged
+	 * under, never its message. A failure that Skyve logs as a user's message has no reference.
+	 *
+	 * @param response the response; must not be {@code null}
+	 * @param id the request's id, or {@code null} for none
+	 * @param context what failed, for the log; must not be {@code null}
+	 * @param e the failure; must not be {@code null}
+	 * @throws IOException if the answer cannot be written
+	 */
+	private static void failed(@Nonnull HttpServletResponse response, @Nullable Object id, @Nonnull String context, @Nonnull Exception e)
+	throws IOException {
+		String reference = WebErrorUtil.logFailureAndGetReference(LOGGER, context, e);
+		String text = (reference == null) ? "The request failed" : ("The request failed. Reference: " + reference);
+		write(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, error(id, McpError.INTERNAL_ERROR, text, null));
 	}
 
 	/**
@@ -299,10 +375,10 @@ public class McpServlet extends HttpServlet {
 	throws McpError {
 		AgentService service = EXT.getAgentService();
 		return switch (method) {
-			case "initialize" -> initialize(params, service);
-			case "ping" -> new LinkedHashMap<>();
-			case "server/discover" -> discover(service);
-			case "tools/list" -> toolsList(service, principal);
+			case INITIALIZE -> initialize(params, service);
+			case PING -> new LinkedHashMap<>();
+			case DISCOVER -> discover(service);
+			case TOOLS_LIST -> toolsList(service, principal);
 			case McpHeaders.TOOLS_CALL -> call(response, params, service, principal);
 			default -> throw new McpError(HttpServletResponse.SC_NOT_FOUND, McpError.METHOD_NOT_FOUND, "Method not found", null);
 		};
@@ -345,7 +421,7 @@ public class McpServlet extends HttpServlet {
 		result.put(META, Map.of("io.modelcontextprotocol/serverInfo", serverInfo()));
 		result.put(INSTRUCTIONS, service.instructions());
 		result.put(TTL_MS, Long.valueOf(CACHE_MILLIS));
-		result.put(CACHE_SCOPE, "public");
+		result.put(CACHE_SCOPE, CACHE_SCOPE_PUBLIC);
 		return result;
 	}
 
@@ -356,7 +432,7 @@ public class McpServlet extends HttpServlet {
 	 */
 	private static @Nonnull Map<String, Object> serverInfo() {
 		Map<String, Object> result = new LinkedHashMap<>();
-		result.put("name", SERVER_NAME);
+		result.put(NAME, SERVER_NAME);
 		result.put("version", UtilImpl.SKYVE_VERSION);
 		return result;
 	}
@@ -374,7 +450,7 @@ public class McpServlet extends HttpServlet {
 		List<Map<String, Object>> list = new ArrayList<>(tools.size());
 		for (AgentTool tool : tools) {
 			Map<String, Object> each = new LinkedHashMap<>();
-			each.put("name", tool.name());
+			each.put(NAME, tool.name());
 			each.put("title", tool.title());
 			each.put("description", tool.description());
 			each.put("inputSchema", tool.inputSchema());
@@ -384,7 +460,7 @@ public class McpServlet extends HttpServlet {
 		Map<String, Object> result = new LinkedHashMap<>();
 		result.put(TOOLS, list);
 		result.put(TTL_MS, Long.valueOf(CACHE_MILLIS));
-		result.put(CACHE_SCOPE, "private");
+		result.put(CACHE_SCOPE, CACHE_SCOPE_PRIVATE);
 		return result;
 	}
 
@@ -409,7 +485,7 @@ public class McpServlet extends HttpServlet {
 														@Nonnull AgentService service,
 														@Nonnull AgentPrincipal principal)
 	throws McpError {
-		String name = (params.get("name") instanceof String string) ? string : null;
+		String name = (params.get(NAME) instanceof String string) ? string : null;
 		if ((name == null) || (! callable(service, principal, name))) {
 			throw new McpError(HttpServletResponse.SC_OK, McpError.INVALID_PARAMS, "Unknown tool", null);
 		}
@@ -432,7 +508,7 @@ public class McpServlet extends HttpServlet {
 		Map<String, Object> result = new LinkedHashMap<>();
 		if (AgentRefusal.RATE_LIMITED.equals(code)) {
 			int retryAfterSeconds = answer.retryAfterSeconds();
-			response.setHeader("Retry-After", String.valueOf(retryAfterSeconds));
+			response.setHeader(RETRY_AFTER_HEADER, String.valueOf(retryAfterSeconds));
 			Map<String, Object> data = new LinkedHashMap<>();
 			data.put(CODE, code);
 			data.put("retryAfterSeconds", Integer.valueOf(retryAfterSeconds));
@@ -442,14 +518,14 @@ public class McpServlet extends HttpServlet {
 			Map<String, Object> refusal = new LinkedHashMap<>();
 			refusal.put(CODE, code);
 			refusal.put(MESSAGE, answer.message());
-			result.put("content", List.of(text(JSON.marshall(Map.of("error", refusal)))));
-			result.put("isError", Boolean.TRUE);
+			result.put(CONTENT, List.of(text(JSON.marshall(Map.of(ERROR, refusal)))));
+			result.put(IS_ERROR, Boolean.TRUE);
 			return result;
 		}
 		Map<String, Object> structured = answer.result();
-		result.put("content", List.of(text(JSON.marshall(structured))));
+		result.put(CONTENT, List.of(text(JSON.marshall(structured))));
 		result.put("structuredContent", structured);
-		result.put("isError", Boolean.FALSE);
+		result.put(IS_ERROR, Boolean.FALSE);
 		return result;
 	}
 
@@ -491,10 +567,11 @@ public class McpServlet extends HttpServlet {
 	 *
 	 * @param request the request; must not be {@code null}
 	 * @return the message: an object with {@code jsonrpc} {@code "2.0"}, a string {@code method}, an {@code id} that is
-	 * 			a string or a number or absent, and {@code params} that is an object or absent; never {@code null}
+	 * 			a string or an integer (a {@code Long}) or absent, and {@code params} that is an object or absent; never
+	 * 			{@code null}
 	 * @throws McpError status 400 with {@link McpError#INVALID_REQUEST} for a body over
-	 * 			{@value #MAXIMUM_BODY_BYTES} bytes, a batch or anything else that is not one such message, or with
-	 * 			{@link McpError#PARSE_ERROR} for a body that is not JSON
+	 * 			{@value #MAXIMUM_BODY_BYTES} bytes, a batch, a number out of range, an id with a fraction or anything else
+	 * 			that is not one such message, or with {@link McpError#PARSE_ERROR} for a body that is not one JSON value
 	 * @throws IOException if the body cannot be read
 	 */
 	private static @Nonnull Map<String, Object> message(@Nonnull HttpServletRequest request) throws McpError, IOException {
@@ -505,14 +582,21 @@ public class McpServlet extends HttpServlet {
 		if (bytes.length > MAXIMUM_BODY_BYTES) {
 			throw invalid("The request is larger than " + MAXIMUM_BODY_BYTES + " bytes");
 		}
+		String text = new String(bytes, StandardCharsets.UTF_8);
 		Object json;
 		try {
-			json = JSON.unmarshall(new String(bytes, StandardCharsets.UTF_8), Object.class);
+			json = JSON.unmarshall(text, Object.class);
+		}
+		catch (@SuppressWarnings("unused") NumberFormatException e) {
+			// an integer too big for a long, as an id might be: JSON, but not a request the server can answer
+			throw invalid("The request has a number that is out of range");
 		}
 		catch (@SuppressWarnings("unused") Exception e) {
-			// the body is the caller's text, so only its length is logged
-			LOGGER.warn("MCP request of {} bytes is not JSON", Integer.valueOf(bytes.length));
-			throw new McpError(HttpServletResponse.SC_BAD_REQUEST, McpError.PARSE_ERROR, "Parse error", null);
+			throw notJson(bytes.length);
+		}
+		if (! text.substring(endOfValue(text)).isBlank()) {
+			// the reader stops at the end of the first value: anything after it is not one message
+			throw notJson(bytes.length);
 		}
 		if (json instanceof List<?>) {
 			throw invalid("Batches are not supported: send one request or notification");
@@ -522,15 +606,66 @@ public class McpServlet extends HttpServlet {
 		}
 		Object id = map.get(ID);
 		Object params = map.get(PARAMS);
-		if ((! "2.0".equals(map.get(JSONRPC))) ||
+		if ((! JSONRPC_VERSION.equals(map.get(JSONRPC))) ||
 				(! (map.get(METHOD) instanceof String)) ||
-				(map.containsKey(ID) && (! (id instanceof String)) && (! (id instanceof Number))) ||
+				(map.containsKey(ID) && (! (id instanceof String)) && (! (id instanceof Long))) ||
 				((params != null) && (! (params instanceof Map<?, ?>)))) {
 			throw invalid("The request is not a JSON-RPC request or notification");
 		}
 		@SuppressWarnings("unchecked")
 		Map<String, Object> result = (Map<String, Object>) map;
 		return result;
+	}
+
+	/**
+	 * Returns the index just after the object or array that starts a text the JSON reader has accepted, so that text
+	 * after it can be refused: the reader reads the first value and ignores the rest. Strings, in double or single
+	 * quotes, are skipped with their escapes.
+	 *
+	 * <p>Complexity: O(n) time in the text's length.
+	 *
+	 * @param text the text; must not be {@code null}
+	 * @return the index after the first value's closing bracket, or the text's length if it does not start with an
+	 * 			object or array
+	 */
+	static int endOfValue(@Nonnull String text) {
+		int depth = 0;
+		char quote = 0;
+		int i = 0;
+		int length = text.length();
+		while (i < length) {
+			char c = text.charAt(i);
+			if (quote != 0) {
+				if (c == '\\') {
+					i++;
+				}
+				else if (c == quote) {
+					quote = 0;
+				}
+			}
+			else if ((c == '"') || (c == '\'')) {
+				quote = c;
+			}
+			else if ((c == '{') || (c == '[')) {
+				depth++;
+			}
+			else if (((c == '}') || (c == ']')) && (--depth == 0)) {
+				return i + 1;
+			}
+			i++;
+		}
+		return length;
+	}
+
+	/**
+	 * Makes the refusal of a body that is not one JSON value, logging only its length (the body is the caller's text).
+	 *
+	 * @param length the body's length in bytes
+	 * @return status 400 with {@link McpError#PARSE_ERROR}; never {@code null}
+	 */
+	private static @Nonnull McpError notJson(int length) {
+		LOGGER.warn("MCP request of {} bytes is not one JSON value", Integer.valueOf(length));
+		return new McpError(HttpServletResponse.SC_BAD_REQUEST, McpError.PARSE_ERROR, "Parse error", null);
 	}
 
 	/**
@@ -608,11 +743,11 @@ public class McpServlet extends HttpServlet {
 			error.put("data", data);
 		}
 		Map<String, Object> result = new LinkedHashMap<>();
-		result.put(JSONRPC, "2.0");
+		result.put(JSONRPC, JSONRPC_VERSION);
 		if (id != null) {
 			result.put(ID, id);
 		}
-		result.put("error", error);
+		result.put(ERROR, error);
 		return JSON.marshall(result);
 	}
 
@@ -634,12 +769,14 @@ public class McpServlet extends HttpServlet {
 	}
 
 	/**
-	 * Stops the answer being cached.
+	 * Stops the answer being cached by a browser or proxy: answers carry the token's user's data. This is HTTP's cache,
+	 * which a client's MCP layer does not use: the {@code ttlMs} hint of {@code server/discover} and {@code tools/list}
+	 * is how long that layer may keep the result it read.
 	 *
 	 * @param response the response; must not be {@code null}
 	 */
 	private static void noCache(@Nonnull HttpServletResponse response) {
-		response.addHeader("Cache-control", "private,no-cache,no-store"); // never
-		response.addDateHeader("Expires", 0); // never
+		response.addHeader(CACHE_CONTROL_HEADER, NEVER_CACHE);
+		response.addDateHeader(EXPIRES_HEADER, 0); // already stale
 	}
 }

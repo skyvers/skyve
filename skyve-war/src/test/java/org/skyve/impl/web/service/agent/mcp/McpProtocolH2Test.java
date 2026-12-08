@@ -316,6 +316,31 @@ class McpProtocolH2Test extends AbstractH2TestTruncate {
 	}
 
 	/**
+	 * A notification is held to the request metadata headers as a request is: a modern one must send matching headers,
+	 * and a legacy one's headers must match if it sends them; a refusal carries no id.
+	 */
+	@Test
+	void aNotificationsHeadersAreCheckedBeforeItIsAccepted() {
+		Map<String, Object> modern = notification("notifications/cancelled");
+		modern.put("params", Map.of("_meta", Map.of(McpHeaders.PROTOCOL_VERSION_META, McpHeaders.MODERN_VERSION)));
+		MockHttpServletRequest matching = client.request(McpClient.json(modern));
+		matching.addHeader(McpHeaders.PROTOCOL_VERSION, McpHeaders.MODERN_VERSION);
+		matching.addHeader(McpHeaders.METHOD, "notifications/cancelled");
+		MockHttpServletRequest noHeaders = client.request(McpClient.json(modern));
+		MockHttpServletRequest legacyOtherMethod = client.request(McpClient.json(notification("notifications/cancelled")));
+		legacyOtherMethod.addHeader(McpHeaders.METHOD, "notifications/initialized");
+
+		MockHttpServletResponse accepted = client.post(matching);
+		MockHttpServletResponse refused = client.post(noHeaders);
+		MockHttpServletResponse legacyRefused = client.post(legacyOtherMethod);
+
+		assertAll(() -> assertEquals(HttpServletResponse.SC_ACCEPTED, accepted.getStatus(), "matching headers"),
+					() -> assertEquals(Long.valueOf(McpError.HEADER_MISMATCH), map(McpClient.body(refused).get("error")).get("code"), "a modern one with none"),
+					() -> assertFalse(McpClient.body(refused).containsKey("id")),
+					() -> assertEquals(HttpServletResponse.SC_BAD_REQUEST, legacyRefused.getStatus(), "a legacy one with another method"));
+	}
+
+	/**
 	 * Initializes with a requested protocol version and returns the one answered.
 	 */
 	private Object initialize(String requested) throws Exception {

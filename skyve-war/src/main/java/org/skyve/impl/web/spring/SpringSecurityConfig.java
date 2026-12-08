@@ -2,16 +2,19 @@ package org.skyve.impl.web.spring;
 
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.impl.web.LoginServlet;
+import org.skyve.impl.web.service.agent.mcp.McpServlet;
 import org.skyve.util.Util;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
+import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.authentication.AuthenticationDetailsSource;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
+import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
 import org.springframework.security.provisioning.UserDetailsManager;
@@ -19,6 +22,8 @@ import org.springframework.security.web.DefaultSecurityFilterChain;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.WebAuthenticationDetails;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import org.springframework.security.web.context.RequestAttributeSecurityContextRepository;
+import org.springframework.security.web.savedrequest.NullRequestCache;
 //import org.springframework.security.saml2.provider.service.registration.InMemoryRelyingPartyRegistrationRepository;
 //import org.springframework.security.saml2.provider.service.registration.RelyingPartyRegistration;
 //import org.springframework.security.saml2.provider.service.registration.RelyingPartyRegistrationRepository;
@@ -67,6 +72,35 @@ public class SpringSecurityConfig {
 	}
 	
 	/**
+	 * Builds the chain of the agent service's MCP endpoint ({@link McpServlet#PATH}), which is matched before the
+	 * application's chain. McpServlet authenticates a bearer token itself, so the chain permits every method (a
+	 * {@code POST} is not sent to the login page, and {@code GET} and {@code DELETE} reach the servlet's 405), and it
+	 * never uses a session or a cookie: no session is created or read, no remember-me cookie signs anyone in or is
+	 * rotated, no request is saved for after a sign in, and there is no CSRF check, as no cookie authenticates.
+	 *
+	 * @param http the mutable Spring security builder
+	 * @return the endpoint's filter chain
+	 * @throws Exception if chain construction fails
+	 */
+	@Bean
+	@Order(1)
+	@SuppressWarnings("java:S4502") // no CSRF check: the endpoint is authenticated by a bearer token only, never a cookie
+	public static @Nonnull SecurityFilterChain mcpFilterChain(@Nonnull HttpSecurity http) throws Exception {
+		http.securityMatcher(McpServlet.PATH)
+			.authorizeHttpRequests(c -> c.anyRequest().permitAll())
+			.sessionManagement(c -> c.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+			.securityContext(c -> c.securityContextRepository(new RequestAttributeSecurityContextRepository()))
+			.requestCache(c -> c.requestCache(new NullRequestCache()))
+			.csrf(c -> c.disable())
+			.headers(c -> 
+				c.httpStrictTransportSecurity(ic -> ic.disable())
+					.frameOptions(ic -> ic.disable())
+					.contentTypeOptions(ic -> ic.disable())
+			);
+		return http.build();
+	}
+
+	/**
 	 * Builds the application {@link SecurityFilterChain}.
 	 *
 	 * <p>Side effects: configures URL authorisation, remember-me, login/logout handlers, and two-factor email push filtering.
@@ -106,9 +140,6 @@ public class SpringSecurityConfig {
 			c.requestMatchers("/h2/**").permitAll()
 				// Enable access to all rest endpoints as these will have Servlet Filters to secure.
 				.requestMatchers("/rest/**").permitAll()
-				// Permit the agent service's MCP endpoint, as McpServlet authenticates its bearer token itself, with no session:
-				// any method, so that a POST is not sent to the login page and GET and DELETE reach the servlet's 405
-				.requestMatchers("/mcp").permitAll()
 				// Permit the login servlet resource
 				.requestMatchers(HttpMethod.GET, LoginServlet.LOGIN_PATH, LoginServlet.LOGGED_OUT_PATH).permitAll()
 				// Permit the spring login mechanism

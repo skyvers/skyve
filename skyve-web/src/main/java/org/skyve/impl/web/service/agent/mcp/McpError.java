@@ -14,6 +14,7 @@ import jakarta.annotation.Nullable;
  * <p>Threading: immutable.
  */
 final class McpError extends Exception {
+	/** The exception's serial form. */
 	private static final long serialVersionUID = 6620150744452839015L;
 
 	/** JSON-RPC's code for a body that is not JSON. */

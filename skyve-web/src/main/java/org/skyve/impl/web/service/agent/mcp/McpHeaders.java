@@ -180,8 +180,9 @@ final class McpHeaders {
 		try {
 			decoded = decode(nameHeader);
 		}
-		catch (IllegalArgumentException e) {
-			throw new McpError(HttpServletResponse.SC_BAD_REQUEST, McpError.HEADER_MISMATCH, "Header mismatch: The " + NAME + " header is malformed: " + e.getMessage(), null);
+		catch (@SuppressWarnings("unused") IllegalArgumentException e) {
+			// a fixed text: the decoder's message is not the client's business
+			throw mismatch("The " + NAME + " header is malformed");
 		}
 		if ((decoded == null) || (! decoded.equals(name))) {
 			throw mismatch("The " + NAME + " header must name the tool the request calls");

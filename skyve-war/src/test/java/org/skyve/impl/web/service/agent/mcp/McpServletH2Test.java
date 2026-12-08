@@ -251,6 +251,10 @@ class McpServletH2Test extends AbstractH2TestTruncate {
 						assertTrue(String.valueOf(refusal.get("message")).startsWith("Batches are not supported"), "a batch is named as one");
 					},
 					() -> assertRefused("not JSON", McpError.PARSE_ERROR, "not JSON"),
+					() -> assertRefused(ping + " trailing", McpError.PARSE_ERROR, "text after the message"),
+					() -> assertRefused(ping + " " + ping, McpError.PARSE_ERROR, "two messages"),
+					() -> assertRefused("{\"jsonrpc\":\"2.0\",\"id\":99999999999999999999,\"method\":\"ping\"}", McpError.INVALID_REQUEST, "an id beyond a long"),
+					() -> assertRefused("{\"jsonrpc\":\"2.0\",\"id\":1.5,\"method\":\"ping\"}", McpError.INVALID_REQUEST, "an id with a fraction"),
 					() -> assertRefused(large, McpError.INVALID_REQUEST, "over 64 KiB"),
 					() -> assertRefused("42", McpError.INVALID_REQUEST, "a number"),
 					() -> assertRefused("{\"jsonrpc\":\"1.0\",\"id\":1,\"method\":\"ping\"}", McpError.INVALID_REQUEST, "another JSON-RPC"),
@@ -260,7 +264,8 @@ class McpServletH2Test extends AbstractH2TestTruncate {
 					() -> assertRefused("{\"jsonrpc\":\"2.0\",\"id\":null,\"method\":\"ping\"}", McpError.INVALID_REQUEST, "a null id"),
 					() -> assertRefused("{\"jsonrpc\":\"2.0\",\"id\":{},\"method\":\"ping\"}", McpError.INVALID_REQUEST, "an object id"),
 					() -> assertRefused("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\",\"params\":[]}", McpError.INVALID_REQUEST, "params that are not an object"),
-					() -> assertEquals(HttpServletResponse.SC_OK, client.post(client.request(ping)).getStatus(), "the same ping, alone"));
+					() -> assertEquals(HttpServletResponse.SC_OK, client.post(client.request(ping + " \n")).getStatus(), "the same ping, alone"),
+					() -> assertEquals(HttpServletResponse.SC_OK, client.post(client.request("{\"jsonrpc\":\"2.0\",\"id\":\"a}b\\\"}\",\"method\":\"ping\"}")).getStatus(), "brackets and quotes in a string"));
 	}
 
 	/**
@@ -342,9 +347,9 @@ class McpServletH2Test extends AbstractH2TestTruncate {
 	@Test
 	void aFailureAnswersAReferenceAndNotItsMessage() throws Exception {
 		client.token(issue(user("aliceAgent", AGENT_USER, BASIC_USER)));
-		AgentServiceStaticSingleton.set(new FailingService(new IllegalStateException(FailingService.SECRET)));
+		AgentServiceStaticSingleton.set(new FailingService(new IllegalStateException(FailingService.SECRET), false));
 		MockHttpServletResponse response = client.post(client.call("describeSystem", Map.of()));
-		AgentServiceStaticSingleton.set(new FailingService(new ValidationException(FailingService.SECRET)));
+		AgentServiceStaticSingleton.set(new FailingService(new ValidationException(FailingService.SECRET), false));
 		MockHttpServletResponse messageResponse = client.post(client.call("describeSystem", Map.of()));
 
 		Map<String, Object> error = error(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, McpError.INTERNAL_ERROR);
@@ -354,6 +359,24 @@ class McpServletH2Test extends AbstractH2TestTruncate {
 					() -> assertFalse(McpClient.text(response).contains(FailingService.SECRET), "the failure's message"),
 					() -> assertEquals("The request failed", messageError.get("message")),
 					() -> assertFalse(McpClient.text(messageResponse).contains(FailingService.SECRET), "the message's text"));
+	}
+
+	/**
+	 * A failure while authenticating, such as a database that has gone, answers 500 with a JSON-RPC error and a
+	 * reference, never a page or the failure's message.
+	 */
+	@Test
+	void aFailureWhileAuthenticatingAnswersAReference() throws Exception {
+		client.token(issue(user("aliceAgent", AGENT_USER, BASIC_USER)));
+		AgentServiceStaticSingleton.set(new FailingService(new IllegalStateException(FailingService.SECRET), true));
+
+		MockHttpServletResponse response = client.post(client.modern("tools/list", Map.of()));
+
+		Map<String, Object> error = error(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, McpError.INTERNAL_ERROR);
+		String message = (String) error.get("message");
+		assertAll(() -> assertTrue(message.startsWith("The request failed. Reference: "), message),
+					() -> assertEquals(Long.valueOf(1), McpClient.body(response).get("id")),
+					() -> assertFalse(McpClient.text(response).contains(FailingService.SECRET), "the failure's message"));
 	}
 
 	/**
@@ -496,24 +519,30 @@ class McpServletH2Test extends AbstractH2TestTruncate {
 	}
 
 	/**
-	 * Skyve's service, whose tool calls fail with a message no client may see.
+	 * Skyve's service, whose tool calls, or authentication, fail with a message no client may see.
 	 */
 	private static final class FailingService implements AgentService {
 		static final String SECRET = "the failure's own message";
 		private final AgentService delegate = new DefaultAgentService();
 		private final RuntimeException failure;
+		private final boolean authenticating;
 
 		/**
-		 * Creates a service whose tool calls throw a failure.
+		 * Creates a service whose tool calls, or authentication, throw a failure.
 		 *
-		 * @param failure what every tool call throws
+		 * @param failure what is thrown
+		 * @param authenticating whether authenticating throws it, rather than every tool call
 		 */
-		FailingService(RuntimeException failure) {
+		FailingService(RuntimeException failure, boolean authenticating) {
 			this.failure = failure;
+			this.authenticating = authenticating;
 		}
 
 		@Override
 		public AgentPrincipal authenticate(@Nonnull String token) {
+			if (authenticating) {
+				throw failure;
+			}
 			return delegate.authenticate(token);
 		}
 
