@@ -134,8 +134,9 @@ class BrowserConfigurationTest {
 	void theUserDataDirectoryIsSetByTheProfileOnly() {
 		BrowserConfiguration configuration = new BrowserConfiguration();
 		IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> configuration.arguments("--ok", "--user-data-dir=/tmp/x"));
-		assertAll(() -> assertTrue(e.getMessage().contains("--user-data-dir=/tmp/x"), e.getMessage()),
-					() -> assertTrue(e.getMessage().contains("profile()"), e.getMessage()),
+		String eMessage = e.getMessage();
+		assertAll(() -> assertTrue(eMessage.contains("--user-data-dir=/tmp/x"), eMessage),
+					() -> assertTrue(eMessage.contains("profile()"), eMessage),
 					// the argument before it was kept, the refused one was not
 					() -> assertEquals(List.of("--ok"), configuration.getArguments()));
 	}

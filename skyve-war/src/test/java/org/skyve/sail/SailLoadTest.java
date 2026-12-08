@@ -289,9 +289,10 @@ class SailLoadTest {
 				throw new IllegalStateException("could not start the browser in iteration " + user.iteration());
 			}
 		}));
+		String eMessage = e.getMessage();
 
 		List<String> messages = e.getFailures().stream().map(Throwable::getMessage).toList();
-		assertAll(() -> assertTrue(e.getMessage().startsWith("SAIL load task: 2 virtual users, 4 iterations (2 passed, 2 failed, 50.0%)"), e.getMessage()),
+		assertAll(() -> assertTrue(eMessage.startsWith("SAIL load task: 2 virtual users, 4 iterations (2 passed, 2 failed, 50.0%)"), eMessage),
 					() -> assertEquals(List.of("2 of 4 iterations failed (50.0%), above the sail.load.maxFailureRate of 0%",
 												"outside an interaction (IllegalStateException) failed 2 time(s); first in user 2 iteration 1: " +
 													"could not start the browser in iteration 1"),
@@ -531,8 +532,9 @@ class SailLoadTest {
 		SailSettings.Code tests = SailSettings.code();
 
 		IllegalStateException e = assertThrows(IllegalStateException.class, () -> used.settings(tests));
+		String eMessage = e.getMessage();
 
-		assertAll(() -> assertTrue(e.getMessage().contains("call settings(Code) first"), e.getMessage()),
+		assertAll(() -> assertTrue(eMessage.contains("call settings(Code) first"), eMessage),
 					() -> assertSame(tests, read.settings(tests).settings(), "only the load settings were set, which are kept"),
 					() -> assertNotNull(own));
 	}
@@ -780,9 +782,10 @@ class SailLoadTest {
 		SailLoad load = fake(SailLoad.users(2));
 
 		IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> load.run("org/skyve/sail/fixtures/bracket.suite.xml"));
+		String eMessage = e.getMessage();
 
-		assertAll(() -> assertTrue(e.getMessage().startsWith("SAIL load: the suite org/skyve/sail/fixtures/bracket.suite.xml has a bracket"), e.getMessage()),
-					() -> assertTrue(e.getMessage().contains("allowSuiteBracket()"), e.getMessage()),
+		assertAll(() -> assertTrue(eMessage.startsWith("SAIL load: the suite org/skyve/sail/fixtures/bracket.suite.xml has a bracket"), eMessage),
+					() -> assertTrue(eMessage.contains("allowSuiteBracket()"), eMessage),
 					() -> assertNull(scheduler, "refused before any user starts"));
 	}
 
@@ -894,7 +897,8 @@ class SailLoadTest {
 		used.settings().set(SailSettings.BASE_URL, "not a url");
 		SailSettings.Code tests = SailSettings.code();
 		IllegalStateException e = assertThrows(IllegalStateException.class, () -> used.settings(tests));
-		assertTrue(e.getMessage().contains("call settings(Code) first"), e.getMessage());
+		String eMessage = e.getMessage();
+		assertTrue(eMessage.contains("call settings(Code) first"), eMessage);
 	}
 
 	/** Each virtual user's engine has the roles the run was given, and the browsers it was given. */
@@ -1061,10 +1065,12 @@ class SailLoadTest {
 		try {
 			SailLoad.runEntries(user, passing);
 			AssertionError asserted = assertThrows(AssertionError.class, () -> SailLoad.runEntries(user, assertion));
+			String assertedMessage = asserted.getMessage();
 			AssertionError thrown = assertThrows(AssertionError.class, () -> SailLoad.runEntries(user, runtime));
-			assertAll(() -> assertTrue(asserted.getMessage().endsWith("failed: broken script"), asserted.getMessage()),
+			String thrownMessage = thrown.getMessage();
+			assertAll(() -> assertTrue(assertedMessage.endsWith("failed: broken script"), assertedMessage),
 						() -> assertSame(broken, asserted.getCause()),
-						() -> assertTrue(thrown.getMessage().endsWith("failed: crashed script"), thrown.getMessage()),
+						() -> assertTrue(thrownMessage.endsWith("failed: crashed script"), thrownMessage),
 						() -> assertSame(crashed, thrown.getCause()));
 		}
 		finally {
@@ -1079,8 +1085,9 @@ class SailLoadTest {
 		List<String> entries = List.of(entry("one"), entry("two"), "no/such/entry.xml");
 		try {
 			MultipleFailuresError e = assertThrows(MultipleFailuresError.class, () -> SailLoad.runEntries(user, entries));
+			String eMessage = e.getMessage();
 			List<String> messages = messages(e);
-			assertAll(() -> assertTrue(e.getMessage().startsWith("SAIL load: 3 of 3 entries failed"), e.getMessage()),
+			assertAll(() -> assertTrue(eMessage.startsWith("SAIL load: 3 of 3 entries failed"), eMessage),
 						() -> assertEquals(3, messages.size(), messages.toString()),
 						() -> assertTrue(messages.get(0).endsWith("failed: first broke"), messages.get(0)),
 						() -> assertTrue(messages.get(1).endsWith("failed: second broke"), messages.get(1)),
@@ -1103,7 +1110,8 @@ class SailLoadTest {
 		SailLoad load = fake(SailLoad.users(1));
 		SailLoad allowing = fake(SailLoad.users(1)).allowSuiteBracket();
 		IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> load.run(bracketed.toString()));
-		assertAll(() -> assertTrue(e.getMessage().startsWith("SAIL load: the suite " + bracketed + " has a bracket"), e.getMessage()),
+		String eMessage = e.getMessage();
+		assertAll(() -> assertTrue(eMessage.startsWith("SAIL load: the suite " + bracketed + " has a bracket"), eMessage),
 					() -> assertNull(scheduler, "refused before any user starts"),
 					// the plain suite, the workflow and the allowed bracket get past the check: the run then ends with no iteration (no user ran here)
 					() -> assertThrows(MultipleFailuresError.class, () -> fake(SailLoad.users(1)).scheduler(users -> new FakeScheduler(clock) {
@@ -1178,6 +1186,7 @@ class SailLoadTest {
 	void filesNamedToRunAreRunByEachIterationAndFailWithNoServer() throws IOException {
 		Path file = Files.writeString(folder.resolve("a.xml"), LOAD_AUTOMATION.formatted("a"));
 		AssertionError e = assertThrows(AssertionError.class, () -> fake(SailLoad.users(1)).run(file.toString()));
-		assertTrue(e.getMessage().contains("1 virtual users, 1 iterations (0 passed, 1 failed"), e.getMessage());
+		String eMessage = e.getMessage();
+		assertTrue(eMessage.contains("1 virtual users, 1 iterations (0 passed, 1 failed"), eMessage);
 	}
 }

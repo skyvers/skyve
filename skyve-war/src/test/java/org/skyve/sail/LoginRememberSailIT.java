@@ -84,9 +84,11 @@ class LoginRememberSailIT extends AbstractPrimeFacesInterpretedSail {
 		String navigateList = automation("<navigateList module=\"admin\" document=\"User\" />");
 		String testSuccess = automation("<navigateLink href=\"login\" /><testSuccess />");
 		AssertionError navigate = assertThrows(AssertionError.class, () -> sailString(navigateList));
+		String navigateMessage = navigate.getMessage();
 		AssertionError success = assertThrows(AssertionError.class, () -> sailString(testSuccess));
-		assertAll(() -> assertTrue(navigate.getMessage().contains(SIGNED_OUT), navigate.getMessage()),
-					() -> assertTrue(success.getMessage().contains("expected success, but the browser is on the login page (signed out)"),
-										success.getMessage()));
+		String successMessage = success.getMessage();
+		assertAll(() -> assertTrue(navigateMessage.contains(SIGNED_OUT), navigateMessage),
+					() -> assertTrue(successMessage.contains("expected success, but the browser is on the login page (signed out)"),
+										successMessage));
 	}
 }

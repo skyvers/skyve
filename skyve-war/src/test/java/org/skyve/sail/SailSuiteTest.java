@@ -178,10 +178,11 @@ class SailSuiteTest {
 			}
 		}).environment(SailSettings.Environment.none());
 		MultipleFailuresError e = assertThrows(MultipleFailuresError.class, sailSuite::run);
+		String eMessage = e.getMessage();
 		assertAll(() -> assertEquals(2, e.getFailures().size()),
 					() -> assertEquals("SAIL suite s.suite.xml: pf/01-session.xml failed: not a valid script", e.getFailures().get(0).getMessage()),
 					() -> assertEquals("SAIL suite s.suite.xml: sc/01-session.xml failed: not a valid script", e.getFailures().get(1).getMessage()),
-					() -> assertTrue(e.getMessage().startsWith("SAIL suite s.suite.xml: 7 passed, 2 failed, 0 skipped"), e.getMessage()));
+					() -> assertTrue(eMessage.startsWith("SAIL suite s.suite.xml: 7 passed, 2 failed, 0 skipped"), eMessage));
 	}
 
 	/** Runs the suite with members that a step skips or that fail. */
@@ -218,10 +219,11 @@ class SailSuiteTest {
 	void aSkippedMemberWithAFailedMemberFailsTheSuite() {
 		SailSuite sailSuite = skippingSuite("pf/02-users.xml", "sc/03-security.xml");
 		MultipleFailuresError e = assertThrows(MultipleFailuresError.class, sailSuite::run);
+		String eMessage = e.getMessage();
 		assertAll(() -> assertEquals(1, e.getFailures().size()),
 					() -> assertEquals("SAIL suite s.suite.xml: sc/03-security.xml failed: sc/03-security.xml failed its step", e.getFailures().get(0).getMessage()),
-					() -> assertTrue(e.getMessage().startsWith("SAIL suite s.suite.xml: 5 passed, 1 failed, 3 skipped"), e.getMessage()),
-					() -> assertTrue(e.getMessage().contains("\n  skipped: pf/02-users.xml: SAIL workflow: pf/02-users.xml skipped: "), e.getMessage()));
+					() -> assertTrue(eMessage.startsWith("SAIL suite s.suite.xml: 5 passed, 1 failed, 3 skipped"), eMessage),
+					() -> assertTrue(eMessage.contains("\n  skipped: pf/02-users.xml: SAIL workflow: pf/02-users.xml skipped: "), eMessage));
 	}
 
 	/**

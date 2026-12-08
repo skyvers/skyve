@@ -351,9 +351,10 @@ class SailSettingsTest {
 	void aPropertiesFileWithAKeyThatIsNotASettingFails() throws IOException {
 		Path file = userFile("sail.timeoutSecs=5\nsail.headless=true\nsail.properties=other\n");
 		IllegalArgumentException e = assertThrows(IllegalArgumentException.class, this::resolve);
-		assertAll(() -> assertTrue(e.getMessage().startsWith("The SAIL properties file " + file +
-																" has keys that are not SAIL settings: [sail.properties, sail.timeoutSecs]"), e.getMessage()),
-					() -> assertTrue(e.getMessage().contains("sail.timeoutSeconds"), "lists the valid keys: " + e.getMessage()));
+		String eMessage = e.getMessage();
+		assertAll(() -> assertTrue(eMessage.startsWith("The SAIL properties file " + file +
+																" has keys that are not SAIL settings: [sail.properties, sail.timeoutSecs]"), eMessage),
+					() -> assertTrue(eMessage.contains("sail.timeoutSeconds"), "lists the valid keys: " + eMessage));
 	}
 
 	/** Every invalid value is listed, each with its key, value, source and the valid values. */
@@ -438,7 +439,8 @@ class SailSettingsTest {
 	void codeRefusesAKeyThatIsNotASetting() {
 		SailSettings.Code code = SailSettings.code();
 		IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> code.set("sail.timeoutSecs", "5"));
-		assertTrue(e.getMessage().startsWith("sail.timeoutSecs is not a SAIL setting: use one of [sail.baseUrl,"), e.getMessage());
+		String eMessage = e.getMessage();
+		assertTrue(eMessage.startsWith("sail.timeoutSecs is not a SAIL setting: use one of [sail.baseUrl,"), eMessage);
 	}
 
 	/** A variable set in code is overridden by -D, and the description hides every variable's value. */
@@ -565,7 +567,8 @@ class SailSettingsTest {
 	void aNamedPropertiesFileThatIsNotAPathFails() {
 		system.put(SailSettings.PROPERTIES, "a\0b");
 		IllegalArgumentException e = assertThrows(IllegalArgumentException.class, this::resolve);
-		assertTrue(e.getMessage().contains("sail.properties=a\0b") && e.getMessage().contains("use a file path (Nul character not allowed"), e.getMessage());
+		String eMessage = e.getMessage();
+		assertTrue(eMessage.contains("sail.properties=a\0b") && eMessage.contains("use a file path (Nul character not allowed"), eMessage);
 	}
 
 	/** A properties file that cannot be read (here, it is not UTF-8, which the reader refuses) fails naming it, whoever runs the test. */
@@ -593,7 +596,8 @@ class SailSettingsTest {
 		for (String value : List.of("lots", "101", "-1")) {
 			system.put(SailSettings.LOAD_MAX_FAILURE_RATE, value);
 			IllegalArgumentException e = assertThrows(IllegalArgumentException.class, this::resolve, value);
-			assertTrue(e.getMessage().endsWith("use a percentage from 0 to 100, such as 2.5"), e.getMessage());
+			String eMessage = e.getMessage();
+			assertTrue(eMessage.endsWith("use a percentage from 0 to 100, such as 2.5"), eMessage);
 		}
 		system.put(SailSettings.LOAD_MAX_FAILURE_RATE, "2.5");
 		assertEquals(2.5, resolve().loadMaxFailureRate());
@@ -603,15 +607,17 @@ class SailSettingsTest {
 	void aDirectoryThatIsNotAPathFails() {
 		system.put(SailSettings.FAILURE_DIR, "a\0b");
 		IllegalArgumentException e = assertThrows(IllegalArgumentException.class, this::resolve);
-		assertTrue(e.getMessage().contains("sail.failureDir=a\0b") && e.getMessage().contains("use a directory path (Nul character not allowed"), e.getMessage());
+		String eMessage = e.getMessage();
+		assertTrue(eMessage.contains("sail.failureDir=a\0b") && eMessage.contains("use a directory path (Nul character not allowed"), eMessage);
 	}
 
 	@Test
 	void theBaseUrlIsRequiredAndTheErrorNamesEverywhereItCanBeSet() {
 		IllegalStateException e = assertThrows(IllegalStateException.class, () -> resolve().requireBaseUrl());
-		assertAll(() -> assertTrue(e.getMessage().contains("-Dsail.baseUrl="), e.getMessage()),
-					() -> assertTrue(e.getMessage().contains("SAIL_BASE_URL"), e.getMessage()),
-					() -> assertTrue(e.getMessage().contains("disposable server"), e.getMessage()));
+		String eMessage = e.getMessage();
+		assertAll(() -> assertTrue(eMessage.contains("-Dsail.baseUrl="), eMessage),
+					() -> assertTrue(eMessage.contains("SAIL_BASE_URL"), eMessage),
+					() -> assertTrue(eMessage.contains("disposable server"), eMessage));
 	}
 
 	/** Directories that are set are described as set, not as the defaults an evidence request would use. */
@@ -662,10 +668,12 @@ class SailSettingsTest {
 		Layer negative = SailSettings.code().set(SailSettings.LOAD_RAMP_UP, "PT-5S").layer();
 		Layer zero = SailSettings.code().set(SailSettings.LOAD_DURATION, "0s").layer();
 		IllegalArgumentException refused = assertThrows(IllegalArgumentException.class, () -> resolve(negative));
+		String refusedMessage = refused.getMessage();
 		IllegalArgumentException none = assertThrows(IllegalArgumentException.class, () -> resolve(zero));
+		String noneMessage = none.getMessage();
 		SailSettings listed = resolve(SailSettings.code().set(SailSettings.SUITE_ONLY, " a.xml, ,b.xml ").layer());
-		assertAll(() -> assertTrue(refused.getMessage().contains("use a duration of 0 or more such as 30s"), refused.getMessage()),
-					() -> assertTrue(none.getMessage().contains("use a duration above 0 such as 30s"), none.getMessage()),
+		assertAll(() -> assertTrue(refusedMessage.contains("use a duration of 0 or more such as 30s"), refusedMessage),
+					() -> assertTrue(noneMessage.contains("use a duration above 0 such as 30s"), noneMessage),
 					() -> assertEquals(List.of("a.xml", "b.xml"), listed.suiteOnly()));
 	}
 

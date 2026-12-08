@@ -145,8 +145,9 @@ class SelenideDriverTest {
 		history = Long.valueOf(2);
 		lastAnother = Boolean.FALSE;
 		IllegalStateException stays = assertThrows(IllegalStateException.class, () -> selenide.back());
+		String staysMessage = stays.getMessage();
 		assertAll(() -> assertEquals("There is no earlier page in this window's history to go back to", none.getMessage()),
-					() -> assertTrue(stays.getMessage().startsWith("The browser did not go back from " + BACK_URL + " in 1 s"), stays.getMessage()));
+					() -> assertTrue(staysMessage.startsWith("The browser did not go back from " + BACK_URL + " in 1 s"), staysMessage));
 	}
 
 	/** A reload waits for the reloaded document, which is not there at first. */

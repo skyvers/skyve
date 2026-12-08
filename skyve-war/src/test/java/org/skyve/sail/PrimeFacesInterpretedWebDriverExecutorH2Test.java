@@ -2,6 +2,7 @@ package org.skyve.sail;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -211,14 +212,11 @@ class PrimeFacesInterpretedWebDriverExecutorH2Test extends AbstractH2Test {
 	}
 
 	/**
-	 * Returns the client id of a component built for an identifier.
-	 */
-	/**
 	 * Returns the client id of a widget the view has for the identifier, failing if it has none.
 	 */
 	private static @Nonnull String id(@Nonnull PrimeFacesAutomationContext context, @Nonnull String identifier, int index) {
 		List<UIComponent> components = context.getFacesComponents(identifier);
-		assertTrue(components != null, () -> identifier + " is not on the view");
+		assertNotNull(components, () -> identifier + " is not on the view");
 		return PrimeFacesAutomationContext.clientId(components.get(index));
 	}
 
@@ -286,9 +284,9 @@ class PrimeFacesInterpretedWebDriverExecutorH2Test extends AbstractH2Test {
 	 */
 	private static @Nonnull String childId(@Nonnull PrimeFacesAutomationContext context, @Nonnull String identifier, @Nonnull Class<? extends UIComponent> type) {
 		List<UIComponent> components = context.getFacesComponents(identifier);
-		assertTrue(components != null, () -> identifier + " is not on the view");
+		assertNotNull(components, () -> identifier + " is not on the view");
 		UIComponent found = descendant(components.get(0), type);
-		assertTrue(found != null, () -> identifier + " has no " + type.getSimpleName());
+		assertNotNull(found, () -> identifier + " has no " + type.getSimpleName());
 		return PrimeFacesAutomationContext.clientId(found);
 	}
 
@@ -686,7 +684,7 @@ class PrimeFacesInterpretedWebDriverExecutorH2Test extends AbstractH2Test {
 	 */
 	private static @Nonnull String rowId(@Nonnull PrimeFacesAutomationContext context, @Nonnull String identifier, int row) {
 		List<UIComponent> components = context.getFacesComponents(identifier);
-		assertTrue(components != null, () -> identifier + " is not on the view");
+		assertNotNull(components, () -> identifier + " is not on the view");
 		return PrimeFacesAutomationContext.clientId(components.get(0), Integer.valueOf(row));
 	}
 
@@ -1013,9 +1011,9 @@ class PrimeFacesInterpretedWebDriverExecutorH2Test extends AbstractH2Test {
 	 */
 	private static @Nonnull Column facesColumn(@Nonnull PrimeFacesAutomationContext context, @Nonnull String identifier, @Nonnull String field) {
 		List<UIComponent> components = context.getFacesComponents(identifier);
-		assertTrue(components != null, () -> identifier + " is not on the view");
+		assertNotNull(components, () -> identifier + " is not on the view");
 		UIComponent table = descendant(components.get(0), DataTable.class);
-		assertTrue(table != null, () -> identifier + " has no data table");
+		assertNotNull(table, () -> identifier + " has no data table");
 		for (UIComponent child : table.getChildren()) {
 			if ((child instanceof Column column) && field.equals(column.getField())) {
 				return column;
@@ -1227,9 +1225,9 @@ class PrimeFacesInterpretedWebDriverExecutorH2Test extends AbstractH2Test {
 		PrimeFacesAutomationContext k = edit("KitchenSink");
 		String inline = id(k, "inlineGrid");
 		List<UIComponent> inlineComponents = k.getFacesComponents("inlineGrid");
-		assertTrue(inlineComponents != null);
+		assertNotNull(inlineComponents);
 		UIComponent inlineTable = descendant(inlineComponents.get(0), DataTable.class);
-		assertTrue(inlineTable != null);
+		assertNotNull(inlineTable);
 		// date is the inline grid's sixth column
 		String dateHeader = PrimeFacesAutomationContext.clientId(inlineTable.getChildren().get(5));
 		when(selenide.cellText(inline, 1, dateHeader, null)).thenReturn(List.of("01-Jan-2026")).thenReturn(Arrays.asList(null, "no such cell"));
@@ -1917,9 +1915,9 @@ class PrimeFacesInterpretedWebDriverExecutorH2Test extends AbstractH2Test {
 		PrimeFacesAutomationContext c = edit("KitchenSink");
 		String grid = id(c, "orderedGrid");
 		List<UIComponent> components = c.getFacesComponents("orderedGrid");
-		assertTrue(components != null);
+		assertNotNull(components);
 		UIComponent table = descendant(components.get(0), DataTable.class);
-		assertTrue(table != null);
+		assertNotNull(table);
 		// colour is the grid's second column, after the drag handle
 		String header = PrimeFacesAutomationContext.clientId(table.getChildren().get(2));
 		when(Integer.valueOf(selenide.countRows(grid, null))).thenReturn(Integer.valueOf(1));
@@ -2147,7 +2145,7 @@ class PrimeFacesInterpretedWebDriverExecutorH2Test extends AbstractH2Test {
 	void aTabBuiltTwiceIsClickedOnce() {
 		PrimeFacesAutomationContext k = edit("KitchenSink");
 		List<UIComponent> tabs = k.getFacesComponents("Widgets Tab");
-		assertTrue(tabs != null);
+		assertNotNull(tabs);
 		String tab = id(k, "Widgets Tab");
 		PrimeFacesAutomationContext c = spied(k);
 		doReturn(List.of(tabs.get(0), tabs.get(0))).when(c).getFacesComponents("Widgets Tab");
@@ -2260,7 +2258,7 @@ class PrimeFacesInterpretedWebDriverExecutorH2Test extends AbstractH2Test {
 		PrimeFacesAutomationContext k = edit("KitchenSink");
 		String grid = id(k, "containerGrid");
 		List<UIComponent> grids = k.getFacesComponents("containerGrid");
-		assertTrue(grids != null);
+		assertNotNull(grids);
 		PrimeFacesAutomationContext c = spied(k);
 		doReturn(List.of()).when(c).getSkyveWidgets("empty");
 		doReturn(List.of(new TextField())).when(c).getSkyveWidgets("other");
@@ -2299,7 +2297,7 @@ class PrimeFacesInterpretedWebDriverExecutorH2Test extends AbstractH2Test {
 		String identifier = "kitchensink.qListGridFixtureFaces";
 		String grid = id(l, identifier);
 		List<UIComponent> grids = l.getFacesComponents(identifier);
-		assertTrue(grids != null);
+		assertNotNull(grids);
 		PrimeFacesAutomationContext c = spied(l);
 		doReturn(null).doReturn(List.of()).doReturn(List.of(new TextField())).when(c).getSkyveWidgets(identifier + ".select");
 		doReturn(List.of(grids.get(0), grids.get(0))).when(c).getFacesComponents(identifier);
@@ -2328,7 +2326,7 @@ class PrimeFacesInterpretedWebDriverExecutorH2Test extends AbstractH2Test {
 		PrimeFacesAutomationContext k = edit("KitchenSink");
 		String dataGrid = id(k, "containerGrid");
 		List<UIComponent> dataZooms = k.getFacesComponents("containerGrid.zoom");
-		assertTrue(dataZooms != null);
+		assertNotNull(dataZooms);
 		PrimeFacesAutomationContext c = spied(k);
 		doReturn(List.of(withId(new CommandButton(), "elsewhere"), dataZooms.get(0), dataZooms.get(0))).when(c).getFacesComponents("containerGrid.zoom");
 		when(Boolean.valueOf(selenide.dataGridButton(any()))).thenReturn(Boolean.TRUE);
@@ -2338,7 +2336,7 @@ class PrimeFacesInterpretedWebDriverExecutorH2Test extends AbstractH2Test {
 		String identifier = "kitchensink.qListGridFixtureFaces";
 		String listGrid = id(l, identifier);
 		List<UIComponent> listZooms = l.getFacesComponents(identifier + ".zoom");
-		assertTrue(listZooms != null);
+		assertNotNull(listZooms);
 		PrimeFacesAutomationContext f = spied(l);
 		doReturn(List.of(withId(new CommandButton(), "elsewhere"), listZooms.get(0), listZooms.get(0))).when(f).getFacesComponents(identifier + ".zoom");
 		when(Boolean.valueOf(selenide.listGridButton(any()))).thenReturn(Boolean.TRUE);
@@ -2404,9 +2402,9 @@ class PrimeFacesInterpretedWebDriverExecutorH2Test extends AbstractH2Test {
 		String identifier = "kitchensink.qListGridFixtureFacesAttributes";
 		String tableId = id(t, identifier);
 		List<UIComponent> grids = t.getFacesComponents(identifier);
-		assertTrue(grids != null);
+		assertNotNull(grids);
 		UIComponent table = descendant(grids.get(0), DataTable.class);
-		assertTrue(table != null);
+		assertNotNull(table);
 		String tableClientId = PrimeFacesAutomationContext.clientId(table);
 		facesColumn(t, identifier, "constantDomain").getFacets().remove("filter");
 		facesColumn(t, identifier, "booleanFlag").getFacets().remove("filter");
@@ -2522,9 +2520,9 @@ class PrimeFacesInterpretedWebDriverExecutorH2Test extends AbstractH2Test {
 		PrimeFacesAutomationContext k = edit("KitchenSink");
 		List<Object> widgets = k.getSkyveWidgets("inlineGrid");
 		List<UIComponent> grids = k.getFacesComponents("inlineGrid");
-		assertTrue(grids != null);
+		assertNotNull(grids);
 		UIComponent table = descendant(grids.get(0), DataTable.class);
-		assertTrue(table != null);
+		assertNotNull(table);
 		PrimeFacesAutomationContext c = spied(k);
 		when(Integer.valueOf(selenide.countRows(anyString(), isNull()))).thenReturn(Integer.valueOf(2));
 		doReturn(null).doReturn(List.of()).doReturn(List.of(new TextField())).doReturn(widgets).when(c).getSkyveWidgets("inlineGrid");

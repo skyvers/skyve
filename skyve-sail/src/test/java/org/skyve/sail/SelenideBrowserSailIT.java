@@ -281,7 +281,8 @@ class SelenideBrowserSailIT {
 	@Test
 	void anEventThatNeverHappensTimesOutNamingWhatWasWaitedFor() {
 		TimeoutException e = assertThrows(TimeoutException.class, () -> selenium.waitFor("the page to turn blue", d -> null));
-		assertTrue(e.getMessage().contains("waiting for the page to turn blue"), e.getMessage());
+		String eMessage = e.getMessage();
+		assertTrue(eMessage.contains("waiting for the page to turn blue"), eMessage);
 		assertThrows(TimeoutException.class, () -> selenium.waitFor(Duration.ofMillis(300), Duration.ofMillis(100), d -> null));
 		selenium.get("second");
 		assertEquals("Second", selenium.waitFor(d -> d.getTitle()));
@@ -310,7 +311,8 @@ class SelenideBrowserSailIT {
 		// a new tab has no history; the window the browser started in has its start page's
 		selenium.driver.switchTo().newWindow(org.openqa.selenium.WindowType.TAB);
 		IllegalStateException none = assertThrows(IllegalStateException.class, () -> selenium.back());
-		assertTrue(none.getMessage().contains("no earlier page"), none.getMessage());
+		String noneMessage = none.getMessage();
+		assertTrue(noneMessage.contains("no earlier page"), noneMessage);
 		selenium.get("second");
 		selenium.get("other");
 		selenium.back();
@@ -348,14 +350,16 @@ class SelenideBrowserSailIT {
 		selenium.login("good", PASSWORD);
 		IllegalStateException e = assertThrows(IllegalStateException.class,
 												() -> selenium.openNewWindow(() -> selenium.driver.findElement(By.id("next")).click(), "the link"));
-		assertTrue(e.getMessage().contains("the link opened its page in this window, not a new one"), e.getMessage());
+		String eMessage = e.getMessage();
+		assertTrue(eMessage.contains("the link opened its page in this window, not a new one"), eMessage);
 	}
 
 	@Test
 	void aGestureThatOpensNothingTimesOut() {
 		selenium.login("good", PASSWORD);
 		IllegalStateException e = assertThrows(IllegalStateException.class, () -> selenium.openNewWindow(() -> { /* nothing happens */ }, "the idle gesture"));
-		assertTrue(e.getMessage().contains("the idle gesture opened no new window in 3 s"), e.getMessage());
+		String eMessage = e.getMessage();
+		assertTrue(eMessage.contains("the idle gesture opened no new window in 3 s"), eMessage);
 	}
 
 	@Test

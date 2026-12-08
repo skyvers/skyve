@@ -208,8 +208,9 @@ class AbstractSailCallTest {
 		Map<String, String> none = Map.of();
 		Map<String, String> unknownParameter = Map.of("x", "1");
 		IllegalStateException e = assertThrows(IllegalStateException.class, () -> offline.call(none, executor));
+		String eMessage = e.getMessage();
 		IllegalArgumentException unknown = assertThrows(IllegalArgumentException.class, () -> offline.call(unknownParameter, executor));
-		assertAll(() -> assertTrue(e.getMessage().startsWith("Offline needs a browser, but runs under Executor"), e.getMessage()),
+		assertAll(() -> assertTrue(eMessage.startsWith("Offline needs a browser, but runs under Executor"), eMessage),
 					() -> assertEquals("Offline doesn't take the parameter [x]: it takes none", unknown.getMessage(), "the parameters first"));
 	}
 

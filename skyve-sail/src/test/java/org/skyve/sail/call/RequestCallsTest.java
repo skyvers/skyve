@@ -148,12 +148,13 @@ class RequestCallsTest {
 		CheckRequests check = new CheckRequests();
 		AssertionError none = assertThrows(AssertionError.class, () -> run(check, context, "matching", "/nothing"));
 		AssertionError many = assertThrows(AssertionError.class, () -> run(check, context, "matching", "http", "atMost", "1", "clear", "true"));
+		String manyMessage = many.getMessage();
 		String cleared = run(new CheckRequests(), context, "matching", "http", "exactly", "0");
 		assertAll(() -> assertEquals("Expected requests matching //nothing/ (at least 1), but 0 matched: [] (the log holds 2 requests; the last: "
 										+ List.of(WORKER, FAILED) + ')',
 										none.getMessage()),
-					() -> assertTrue(many.getMessage().startsWith("Expected requests matching /http/ (at most 1), but 2 matched: " + List.of(WORKER, FAILED)),
-										many.getMessage()),
+					() -> assertTrue(manyMessage.startsWith("Expected requests matching /http/ (at most 1), but 2 matched: " + List.of(WORKER, FAILED)),
+										manyMessage),
 					() -> assertEquals("0", cleared, "cleared even though the check failed"),
 					() -> assertTrue(message(IllegalArgumentException.class, () -> run(new CheckRequests(), context, "matching", "(open"))
 										.startsWith("CheckRequests's matching must be a regular expression, not (open: "), "a bad expression"),
@@ -210,9 +211,10 @@ class RequestCallsTest {
 		CheckRequests check = new CheckRequests();
 		AbstractSailCall.Context late = context(new LatePage());
 		AssertionError once = assertThrows(AssertionError.class, () -> run(check, late, "matching", "/plain"));
+		String onceMessage = once.getMessage();
 		assertAll(() -> assertEquals("1", found),
 					() -> assertEquals(3, waited.reads, "it stops waiting once found"),
-					() -> assertTrue(once.getMessage().contains("but 0 matched"), "without waitMillis it looks once: " + once.getMessage()));
+					() -> assertTrue(onceMessage.contains("but 0 matched"), "without waitMillis it looks once: " + onceMessage));
 	}
 
 	@Test
@@ -221,8 +223,9 @@ class RequestCallsTest {
 		CheckRequests check = new CheckRequests();
 		AbstractSailCall.Context context = context(browser);
 		AssertionError e = assertThrows(AssertionError.class, () -> run(check, context, "matching", "/plain", "waitMillis", "300"));
+		String eMessage = e.getMessage();
 		long reads = browser.calls().stream().filter("requests"::equals).count();
-		assertAll(() -> assertTrue(e.getMessage().contains("but 0 matched"), e.getMessage()),
+		assertAll(() -> assertTrue(eMessage.contains("but 0 matched"), eMessage),
 					() -> assertTrue(reads > 1, "the log was read again while waiting: " + reads));
 	}
 

@@ -98,6 +98,7 @@ class SignOutOtherSessionsSailIT extends AbstractPrimeFacesInterpretedSail {
 		useDevice(phone);
 		String phoneNavigateSteps = automation(NAVIGATE);
 		AssertionError phoneNavigate = assertThrows(AssertionError.class, () -> sailString(phoneNavigateSteps));
+		String phoneNavigateMessage = phoneNavigate.getMessage();
 
 		// The PC restarts: still signed in by its own Remember me cookie
 		useDevice(pc);
@@ -105,7 +106,7 @@ class SignOutOtherSessionsSailIT extends AbstractPrimeFacesInterpretedSail {
 		boolean pcOnLoginPage = selenium.isLoginPage();
 
 		assertAll(() -> assertFalse(pcOnLoginPage, "the PC, which signed the others out, is still signed in"),
-					() -> assertTrue(phoneNavigate.getMessage().contains(SIGNED_OUT), phoneNavigate.getMessage()));
+					() -> assertTrue(phoneNavigateMessage.contains(SIGNED_OUT), phoneNavigateMessage));
 	}
 
 	/**
@@ -132,12 +133,13 @@ class SignOutOtherSessionsSailIT extends AbstractPrimeFacesInterpretedSail {
 		useDevice(phone);
 		String phoneNavigateSteps = automation(NAVIGATE);
 		AssertionError phoneNavigate = assertThrows(AssertionError.class, () -> sailString(phoneNavigateSteps));
+		String phoneNavigateMessage = phoneNavigate.getMessage();
 
 		useDevice(pc);
 		sailString(automation(NAVIGATE + "<testSuccess />"));
 		boolean pcOnLoginPage = selenium.isLoginPage();
 
 		assertAll(() -> assertFalse(pcOnLoginPage, "this browser stays signed in"),
-					() -> assertTrue(phoneNavigate.getMessage().contains(SIGNED_OUT), phoneNavigate.getMessage()));
+					() -> assertTrue(phoneNavigateMessage.contains(SIGNED_OUT), phoneNavigateMessage));
 	}
 }

@@ -717,14 +717,17 @@ class SmartClientInterpretedWebDriverExecutorH2Test extends AbstractH2Test {
 		when(Integer.valueOf(selenide.openWindows())).thenReturn(Integer.valueOf(1), Integer.valueOf(0));
 		when(selenide.state()).thenReturn("{windows: 1}");
 		IllegalStateException windows = assertThrows(IllegalStateException.class, () -> executor.executeNavigateMenu(menu("Kitchen Sink")));
+		String windowsMessage = windows.getMessage();
 		DomainException notShown = assertThrows(DomainException.class, () -> executor.executeNavigateMenu(menu("Kitchen Sink")));
+		String notShownMessage = notShown.getMessage();
 		when(Boolean.valueOf(selenide.isLoginPage())).thenReturn(Boolean.TRUE);
 		IllegalStateException signedOut = assertThrows(IllegalStateException.class, () -> executor.executeNavigateMenu(menu("Kitchen Sink")));
+		String signedOutMessage = signedOut.getMessage();
 
 		assertAll(() -> assertEquals("<navigateMenu /> module kitchensink has no menu item No Such Item", noItem.getMessage()),
-					() -> assertTrue(windows.getMessage().contains("1 window(s) are open over the menu ({windows: 1}): close them first"), windows.getMessage()),
-					() -> assertTrue(notShown.getMessage().endsWith("/ Kitchen Sink is not in the menu"), notShown.getMessage()),
-					() -> assertTrue(signedOut.getMessage().startsWith("<navigateMenu /> landed on the login page"), signedOut.getMessage()));
+					() -> assertTrue(windowsMessage.contains("1 window(s) are open over the menu ({windows: 1}): close them first"), windowsMessage),
+					() -> assertTrue(notShownMessage.endsWith("/ Kitchen Sink is not in the menu"), notShownMessage),
+					() -> assertTrue(signedOutMessage.startsWith("<navigateMenu /> landed on the login page"), signedOutMessage));
 	}
 
 	/** A menu test checks whether the module or an item is shown, as expected; under None nothing is read. */
@@ -747,12 +750,13 @@ class SmartClientInterpretedWebDriverExecutorH2Test extends AbstractH2Test {
 		executor.executeTestMenu(module);
 		executor.executeTestMenu(absent);
 		AssertionError missing = assertThrows(AssertionError.class, () -> executor.executeTestMenu(present));
+		String missingMessage = missing.getMessage();
 		MetaDataException e = assertThrows(MetaDataException.class, () -> executor.executeTestMenu(noItem));
 		executor.useSettings(SailSettings.resolve(SailSettings.Environment.none(),
 													List.of(SailSettings.code().testStrategy(TestStrategy.None).layer())));
 		executor.executeTestMenu(present);
 
-		assertAll(() -> assertTrue(missing.getMessage().contains("/ List to show but it does not"), missing.getMessage()),
+		assertAll(() -> assertTrue(missingMessage.contains("/ List to show but it does not"), missingMessage),
 					() -> assertEquals("<testMenu /> module kitchensink has no menu item No Such Item", e.getMessage()),
 					() -> verify(selenide, times(3)).menu(anyString(), any(), anyBoolean()));
 	}
@@ -773,7 +777,8 @@ class SmartClientInterpretedWebDriverExecutorH2Test extends AbstractH2Test {
 
 		executor.executeTestValue(inOrder);
 		AssertionError e = assertThrows(AssertionError.class, () -> executor.executeTestValue(reordered));
+		String eMessage = e.getMessage();
 
-		assertTrue(e.getMessage().contains("expected the members [A, B] in that order but they are [B, A]"), e.getMessage());
+		assertTrue(eMessage.contains("expected the members [A, B] in that order but they are [B, A]"), eMessage);
 	}
 }
