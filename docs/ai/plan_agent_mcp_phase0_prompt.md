@@ -20,10 +20,14 @@ report, not file contents or build output.
 
 ## Read first
 
-1. `docs/ai/plan_agent_mcp.md`, whole. Take most care over: the decisions; "The view guard"; "Identity"; "Sequencing
+1. `/Users/mike/skyve-cockpit/docs/ai/plan_agent_mcp.md`, whole. It is on the `cockpit` branch only: the checkout at
+   `/Users/mike/_/skyve` is on `master` and does not have it. Read it there until your worktree exists, then use the
+   worktree's copy. Take most care over: the decisions; "The view guard"; "Identity"; "Sequencing
    against the SAIL jar change"; "Phase 0: the spike"; the phase 0 acceptance checklist.
-2. `AGENTS.md` and the documents it lists.
-3. Your memory notes. These matter most here: "Cockpit plan" (Mike's conventions for endpoints and services), "Agent
+2. `AGENTS.md` and the documents it lists, from the same checkout.
+3. Your memory notes. They are in `/Users/mike/.claude/projects/-Users-mike---skyve/memory/`, indexed by `MEMORY.md`
+   there. A session started in the `/Users/mike/_/skyve` folder loads that index by itself; started anywhere else, read
+   it from that path. These matter most here: "Cockpit plan" (Mike's conventions for endpoints and services), "Agent
    MCP prototype", "Orchestration lessons", "Lighter gates", "Quality gate before commit", "Subagent model choice",
    "Run Maven in an rsync'd mirror", "Shared checkout, concurrent sessions", "Leave the git index alone", "Per-session
    CSRF token", "Fail loudly over skip", "No repeated getters", "No Spotless".
@@ -88,6 +92,11 @@ report, not file contents or build output.
    doing it. If it is more than the rest of the spike, stop and ask Mike, with the fixture's claim-shaped result in
    hand. If you do run it, the restore must have its financial data anonymised first: see the "Agent MCP prototype"
    note, and never run a restore while anything else uses that server.
+   **Nothing of Apps is committed anywhere.** Apps is only a test subject. Work on a copy of it (a `git archive` of
+   the Apps repository) under `/Users/mike/skyve-sail-work/agent-phase0/`. No Apps source, metadata, generated code or
+   data goes into the Skyve repository, and no test in the Skyve repository depends on Apps. Never write, commit or
+   push in the Apps repository itself: whatever Apps needs changed to assemble on this line stays in the copy, and
+   you list those changes in `FOR-MIKE.md`.
 7. **Record.** Fill the phase 0 acceptance checklist in the plan. Write the answers to the five questions, with the
    code cited, and the recommendation (build phase 1b as planned, or extract a renderer-neutral core first) into the
    plan, in a section "Phase 0 results". List what client-side behaviour the engine cannot reproduce for the views
