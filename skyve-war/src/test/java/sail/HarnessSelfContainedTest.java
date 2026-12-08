@@ -38,6 +38,9 @@ import org.junit.jupiter.api.function.Executable;
  * {@code src/main} or {@code src/generated} has (such as {@code sail/kitchenSink}, {@code sail/admin} and the harness
  * tests' fixtures in {@code org/skyve/sail/fixtures}), as a package or a path; a top level folder is replaced by its
  * sub-folders, as {@code sail} is also the first word of the settings' names;</li>
+ * <li>every file of {@code src/test/resources} outside {@code util} in a folder that a module's {@code src/main} or
+ * {@code src/generated} also has, by its path (such as the harness tests' {@code org/skyve/sail/browser/page.html}, whose
+ * folder is a package of {@code skyve-sail}, but which the jar does not ship);</li>
  * <li>every module of Skyve's other than {@code admin}, as a package or a path ({@code modules.test.}, {@code modules/test/}).</li>
  * </ul>
  * Comments are not code: a mention in a comment or Javadoc passes. A reference in a string does not, because a path or a
@@ -110,6 +113,15 @@ class HarnessSelfContainedTest {
 		}
 		for (String folder : folders) {
 			result.put("test folder " + folder, folderPattern(folder));
+		}
+
+		// every test resource outside util in a folder that the application's own source shares, as a path
+		for (Path resource : files(TEST_RESOURCES)) {
+			Path relative = TEST_RESOURCES.relativize(resource);
+			Path parent = relative.getParent();
+			if ((parent != null) && (! relative.startsWith(HARNESS)) && shared(parent.toString())) {
+				result.put("test resource " + relative, folderPattern(relative.toString()));
+			}
 		}
 
 		// Skyve's own modules, but the one that every application has
@@ -196,10 +208,10 @@ class HarnessSelfContainedTest {
 	}
 
 	/**
-	 * A folder as a path ({@code a/b}, also as an absolute classpath path {@code /a/b}), or as a package ({@code a.b}) of a
-	 * class: followed by any sub-packages and a class name, which starts with a capital. The same folder deeper in a path
-	 * ({@code x/a/b}, {@code ../a/b}) is not refused. A dotted name that no class follows is not refused either, because it
-	 * can be a setting such as {@code sail.load.users}, whose first words are a folder's.
+	 * A folder or a file as a path ({@code a/b}, also as an absolute classpath path {@code /a/b}), or a folder as a package
+	 * ({@code a.b}) of a class: followed by any sub-packages and a class name, which starts with a capital. The same folder
+	 * deeper in a path ({@code x/a/b}, {@code ../a/b}) is not refused. A dotted name that no class follows is not refused
+	 * either, because it can be a setting such as {@code sail.load.users}, whose first words are a folder's.
 	 */
 	private static Pattern folderPattern(String folder) {
 		String path = Pattern.quote(folder);
