@@ -141,6 +141,23 @@ class DeviceCallsTest {
 					() -> verify(selenide, times(2)).startBrowser(configuration, settings));
 	}
 
+	/** A device call needs the leg's browser to have a configuration and settings: it started by the harness. */
+	@Test
+	void aDeviceCallNeedsTheLegsConfigurationAndSettings() {
+		PrimeFacesSelenide noConfiguration = mockSelenide();
+		when(noConfiguration.getSettings()).thenReturn(settings);
+		PrimeFacesSelenide noSettings = mockSelenide();
+		when(noSettings.getConfiguration()).thenReturn(configuration);
+		AbstractSailCall.Context withoutConfiguration = context(() -> mock(ChromeDriver.class), noConfiguration, d -> browser);
+		AbstractSailCall.Context withoutSettings = context(() -> mock(ChromeDriver.class), noSettings, d -> browser);
+		String start = "StartDevice runs in a leg whose browser has started";
+		String restart = "RestartDevice needs the leg on a device profile: use StartDevice first";
+		assertAll(() -> assertEquals(start, message(IllegalStateException.class, () -> run(new StartDevice(), withoutConfiguration, "profile", "phone1"))),
+					() -> assertEquals(start, message(IllegalStateException.class, () -> run(new StartDevice(), withoutSettings, "profile", "phone1"))),
+					() -> assertEquals(restart, message(IllegalStateException.class, () -> run(new RestartDevice(), withoutConfiguration))),
+					() -> assertEquals(restart, message(IllegalStateException.class, () -> run(new RestartDevice(), withoutSettings))));
+	}
+
 	/** A browser that can't change the network or touch is left as it is when the device asks for what it has anyway. */
 	@Test
 	void aDeviceNeedsTheNetworkOrTouchCapabilityOnlyToChangeThem() {

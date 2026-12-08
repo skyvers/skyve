@@ -1,11 +1,13 @@
 package org.skyve.sail;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -18,6 +20,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.opentest4j.MultipleFailuresError;
@@ -351,5 +354,139 @@ class SailSuiteTest {
 		SailWorkflow engine = new SailWorkflow(new SailViewRoles());
 		IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> SailSuite.runEntry("no/such/entry.xml", engine));
 		assertEquals("no/such/entry.xml is neither a file nor a resource on the test classpath", e.getMessage());
+	}
+
+	@AfterEach
+	void releaseServer() {
+		SailServerLock.releaseAll();
+	}
+
+	/**
+	 * Gives an engine that starts mock browsers and only records the automations it runs, with the given
+	 * registered users' roles, so that suites can be run from files and resources.
+	 */
+	private static SailWorkflow engine(List<String> legs) {
+		return new SailWorkflow(new SailViewRoles(),
+								(smartClient, configuration, resolved) -> mock(PrimeFacesSelenide.class),
+								(automation, browser, run, settings) -> legs.add(automation.getInteractions().get(0).getName()),
+								new SailSettings.Environment(Map.of(SailSettings.BASE_URL, "http://localhost:1/sail-suite-test/"), Map.of(), null,
+																Path.of("").toAbsolutePath()));
+	}
+
+	private static final String MEMBER = "<automation uxui=\"tablet\" userAgentType=\"tablet\" xmlns=\"http://www.skyve.org/xml/sail\">" +
+											"<interaction name=\"%s\"><method><comment>a step</comment></method></interaction></automation>";
+
+	/** A suite file runs its member files, relative to its own folder, and registers its view roles with the engine. */
+	@Test
+	void anEntryThatIsASuiteFileRunsItsMemberFiles(@TempDir Path folder) throws IOException {
+		Files.writeString(folder.resolve("a.xml"), MEMBER.formatted("first"));
+		Files.writeString(folder.resolve("b.xml"), MEMBER.formatted("second"));
+		Path suite = Files.writeString(folder.resolve("s.suite.xml"), """
+				<suite xmlns="http://www.skyve.org/xml/sail">
+					<viewRoles user="sail-user"><role>admin.BasicUser</role><role>admin.Other</role></viewRoles>
+					<member file="a.xml"/>
+					<member file="b.xml"/>
+				</suite>
+				""");
+		List<String> legs = new ArrayList<>();
+		SailWorkflow engine = engine(legs);
+
+		SailSuite.runEntry(suite.toString(), engine);
+
+		assertAll(() -> assertEquals(List.of("first", "second"), legs),
+					() -> assertEquals(List.of("admin.BasicUser", "admin.Other"), engine.viewRoles().roleNames("sail-user", "sail-user")));
+	}
+
+	@Test
+	void anEntryThatIsAWorkflowFileRunsItsAutomations(@TempDir Path folder) throws IOException {
+		Path workflow = Files.writeString(folder.resolve("w.xml"), "<workflow xmlns=\"http://www.skyve.org/xml/sail\">" +
+																		MEMBER.formatted("one").replace(" xmlns=\"http://www.skyve.org/xml/sail\"", "") + "</workflow>");
+		List<String> legs = new ArrayList<>();
+		SailSuite.runEntry(workflow.toString(), engine(legs));
+		assertEquals(List.of("one"), legs);
+	}
+
+	/** An entry on the classpath is a suite (its members found in its own folder) or a workflow. */
+	@Test
+	void anEntryThatIsAResourceRunsAsASuiteOrAsAWorkflow() {
+		List<String> suiteLegs = new ArrayList<>();
+		List<String> workflowLegs = new ArrayList<>();
+		SailSuite.runEntry("org/skyve/sail/fixtures/plain.suite.xml", engine(suiteLegs));
+		SailSuite.runEntry("org/skyve/sail/fixtures/workflow.xml", engine(workflowLegs));
+		assertAll(() -> assertEquals(5, suiteLegs.size(), suiteLegs.toString()),
+					() -> assertEquals(List.of("i"), workflowLegs));
+	}
+
+	/** A suite resource at the top of the classpath finds its members at the top too. */
+	@Test
+	void aSuiteResourceAtTheTopOfTheClasspathFindsItsMembersThere(@TempDir Path folder) throws IOException {
+		Files.writeString(folder.resolve("a.xml"), MEMBER.formatted("top member"));
+		Files.writeString(folder.resolve("top.suite.xml"), "<suite xmlns=\"http://www.skyve.org/xml/sail\"><member file=\"a.xml\"/></suite>");
+		Thread thread = Thread.currentThread();
+		ClassLoader original = thread.getContextClassLoader();
+		List<String> legs = new ArrayList<>();
+		try (java.net.URLClassLoader top = new java.net.URLClassLoader(new java.net.URL[] {folder.toUri().toURL()}, original)) {
+			thread.setContextClassLoader(top);
+			SailSuite.runEntry("top.suite.xml", engine(legs));
+		}
+		finally {
+			thread.setContextClassLoader(original);
+		}
+		assertEquals(List.of("top member"), legs);
+	}
+
+	/** Two members that a step skips skip the suite, naming the first skip as its cause, when none failed. */
+	@Test
+	void severalSkippedMembersSkipTheSuiteWithTheFirstSkipAsItsCause() {
+		Suite suite = XMLMetaData.unmarshalSAILSuiteString(
+				"<suite xmlns=\"http://www.skyve.org/xml/sail\"><member file=\"a.xml\"/><member file=\"b.xml\"/></suite>", "s.suite.xml");
+		SailSuite skipping = SailSuite.of(suite, "s.suite.xml", member -> {
+			throw new TestAbortedException(member.path() + " skipped");
+		}).environment(new SailSettings.Environment(Map.of(), Map.of(), null, Path.of("").toAbsolutePath()));
+		TestAbortedException e = assertThrows(TestAbortedException.class, skipping::run);
+		assertEquals("a.xml skipped", e.getCause().getMessage());
+	}
+
+	/** A member that requires a set-up pulls nothing in for it (the set-ups run anyway), and one already chosen is pulled once. */
+	@Test
+	void aChosenMembersRequirementsAreAddedOnceAndOnlyWhenTheyAreOrdinaryMembers() {
+		Suite suite = XMLMetaData.unmarshalSAILSuiteString("""
+				<suite xmlns="http://www.skyve.org/xml/sail">
+					<setUp file="00.xml"/>
+					<member file="a.xml" requires="00.xml"/>
+					<member file="b.xml" requires="a.xml"/>
+					<member file="c.xml" requires="a.xml b.xml"/>
+					<member file="d.xml"/>
+				</suite>
+				""", "s.suite.xml");
+		List<String> started = new ArrayList<>();
+		SailSuite.of(suite, "s.suite.xml", member -> started.add(member.path()))
+					.environment(new SailSettings.Environment(Map.of(SailSettings.SUITE_ONLY, "b,c"), Map.of(), null, Path.of("").toAbsolutePath()))
+					.execute();
+		assertEquals(List.of("00.xml", "a.xml", "b.xml", "c.xml"), started);
+	}
+
+	/**
+	 * Without a given environment, a suite and the strategy check resolve their settings from this JVM's own sources:
+	 * its {@code -D} properties, its environment and the properties file in its home directory, which is a folder of
+	 * the test's here so that the developer's own file is never read.
+	 */
+	@Test
+	void aSuiteWithoutAnEnvironmentResolvesFromThisJvm(@TempDir Path home) throws IOException {
+		Suite suite = XMLMetaData.unmarshalSAILSuiteString("<suite xmlns=\"http://www.skyve.org/xml/sail\"><member file=\"a.xml\"/><member file=\"b.xml\"/></suite>", "s.suite.xml");
+		Files.writeString(Files.createDirectories(home.resolve(".skyve")).resolve("sail.properties"), "sail.suite.only=b\n");
+		List<String> started = new ArrayList<>();
+		String previous = System.getProperty("user.home");
+		System.setProperty("user.home", home.toString());
+		try {
+			Summary summary = SailSuite.of(suite, "s.suite.xml", member -> started.add(member.path())).execute();
+			assertAll(() -> assertEquals(List.of("b.xml"), started, "the file's choice applies"),
+						() -> assertEquals(1, summary.members(Outcome.PASSED).size()),
+						// no test strategy is overridden here, so none is refused
+						() -> assertDoesNotThrow(() -> SailSuite.refuseTestStrategyOverride("The suite")));
+		}
+		finally {
+			System.setProperty("user.home", previous);
+		}
 	}
 }

@@ -1,12 +1,17 @@
 package org.skyve.sail;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -17,6 +22,9 @@ import java.util.Map;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.openqa.selenium.OutputType;
+import org.openqa.selenium.TakesScreenshot;
+import org.openqa.selenium.WebDriver;
 import org.openqa.selenium.json.Json;
 import org.skyve.metadata.sail.language.Automation;
 import org.skyve.metadata.sail.language.Interaction;
@@ -88,6 +96,13 @@ class SailMediaTest {
 		assertAll(() -> assertTrue(html.contains("<span class=\"badge pass\">Passed</span>")),
 					() -> assertFalse(html.contains("Jump to the first failure")),
 					() -> assertFalse(html.contains(">Video<")));
+	}
+
+	@Test
+	void aSettingThatIsNotNameValueAndSourceIsShownAsItIs() {
+		RunInfo info = new RunInfo("r", "T.t", "T.t", null, "2026-11-17 12:00:00", "desktop", List.of("something <odd>"), NO_STORY);
+		String html = SailRunPages.filmStripHtml(info, STEPS, null);
+		assertTrue(html.contains("<dt></dt><dd>something &lt;odd&gt;</dd>"), html);
 	}
 
 	@Test
@@ -543,5 +558,235 @@ class SailMediaTest {
 					() -> assertEquals("abc", SailMedia.sanitise("abc-def", 4)),
 					() -> assertEquals("step", SailMedia.sanitise("::", 10)),
 					() -> assertEquals("step", SailMedia.sanitise("", 10)));
+	}
+
+	/** Returns the settings for runs whose media is in {@code media} under the base, with the page sources saved or not. */
+	private static SailSettings settings(Path base, boolean source) {
+		SailSettings.Environment environment = new SailSettings.Environment(Map.of(), Map.of(), null, base);
+		return SailSettings.resolve(environment, List.of(SailSettings.code().snapshotDir(Path.of("media")).snapshotSource(source).layer()));
+	}
+
+	/** Returns the automation that the media tests run, with one interaction. */
+	private static Automation automation() {
+		Automation result = new Automation();
+		result.setUxui("desktop");
+		result.setUserAgentType(UserAgentType.desktop);
+		Interaction interaction = new Interaction();
+		interaction.setName("Interaction");
+		result.getInteractions().add(interaction);
+		return result;
+	}
+
+	private static DataEnter dataEnter() {
+		DataEnter result = new DataEnter();
+		result.setBinding("text");
+		result.setValue("x");
+		return result;
+	}
+
+	/** A browser that can take a screenshot and give its page source, as its answers say. */
+	private static WebDriver camera() {
+		return mock(WebDriver.class, org.mockito.Mockito.withSettings().extraInterfaces(TakesScreenshot.class));
+	}
+
+	@Test
+	void aRunWhoseMediaFolderCannotBeMadeHasNoMediaAndSaysWhy(@TempDir Path base) throws IOException {
+		Files.writeString(base.resolve("media"), "a file, where the folder should be");
+		PrimeFacesSelenide selenide = mock(PrimeFacesSelenide.class);
+		assertNull(SailMedia.start(selenide, automation(), settings(base, false)));
+		verify(selenide).trace(contains("Could not make the SAIL media folders, so this run has none: "));
+	}
+
+	@Test
+	void aRunWithOnlyUnnamedInteractionsIsTitledByItsTest() {
+		Automation automation = new Automation();
+		Interaction unnamed = new Interaction();
+		Interaction blank = new Interaction();
+		blank.setName(" ");
+		automation.getInteractions().add(unnamed);
+		automation.getInteractions().add(blank);
+		assertEquals("T.test", SailMedia.title(automation, "T.test"));
+	}
+
+	/**
+	 * A test that is outside Skyve names the run: the lambda in its method is named for the method, and the class
+	 * without its package or outer classes. {@code sailcov.NamedByTheTest} is such a test, which starts the media by
+	 * reflection (so that this class's frames are not the first outside Skyve).
+	 */
+	@Test
+	void aRunIsNamedForTheTestOutsideSkyveThatStartedIt(@TempDir Path base) throws Exception {
+		SailMedia media = (SailMedia) sailcov.NamedByTheTest.start(SailMedia.class, mock(PrimeFacesSelenide.class), automation(), settings(base, false));
+		assertNotNull(media);
+		try (java.util.stream.Stream<Path> runs = Files.list(base.resolve("media"))) {
+			List<String> names = runs.map(run -> run.getFileName().toString()).toList();
+			assertTrue(names.stream().anyMatch(name -> name.endsWith("-NamedByTheTest.start")), names.toString());
+		}
+	}
+
+	/** A call that cannot be put in words, and is not in the schema: the media must not change how the step fails. */
+	public static class BrokenCall extends Call {
+		@Override
+		public List<CallParameter> getParameters() {
+			throw new IllegalStateException("The parameters are broken");
+		}
+	}
+
+	@Test
+	void aStepThatCannotBePutInWordsOrMarshalledIsDescribedInstead(@TempDir Path base) {
+		PrimeFacesSelenide selenide = mock(PrimeFacesSelenide.class);
+		SailMedia media = SailMedia.start(selenide, automation(), settings(base, false));
+		assertNotNull(media);
+		media.stepStarted("Interaction", null, 1, new BrokenCall());
+		media.stepEnded("it broke");
+		media.finish(false);
+		verify(selenide).trace(contains("Could not put step 1 in words for the SAIL media: java.lang.IllegalStateException: The parameters are broken"));
+		verify(selenide).trace(contains("Could not marshal a step for the SAIL media, so it is described instead: "));
+	}
+
+	@Test
+	void aSnapshotThatCannotBeTakenIsTracedAndTheStepIsRecordedWithoutIt(@TempDir Path base) throws IOException {
+		PrimeFacesSelenide selenide = mock(PrimeFacesSelenide.class);
+		WebDriver driver = camera();
+		when(((TakesScreenshot) driver).getScreenshotAs(OutputType.BYTES)).thenThrow(new IllegalStateException("The window has closed"));
+		selenide.driver = driver;
+		SailMedia media = SailMedia.start(selenide, automation(), settings(base, true));
+		assertNotNull(media);
+		media.stepStarted("Interaction", null, 1, dataEnter());
+		media.stepEnded(null);
+		media.finish(true);
+		verify(selenide).trace(contains("Could not save the snapshot of step 1: java.lang.IllegalStateException: The window has closed"));
+		try (java.util.stream.Stream<Path> files = Files.walk(base.resolve("media"))) {
+			assertTrue(files.noneMatch(file -> file.getFileName().toString().endsWith(".png")), "no screenshot was written");
+		}
+	}
+
+	@Test
+	void aPageSourceThatCannotBeReadLeavesTheScreenshotAndTheStepRecorded(@TempDir Path base) throws IOException {
+		PrimeFacesSelenide selenide = mock(PrimeFacesSelenide.class);
+		WebDriver driver = camera();
+		when(((TakesScreenshot) driver).getScreenshotAs(OutputType.BYTES)).thenReturn(new byte[] {1, 2, 3});
+		when(driver.getPageSource()).thenThrow(new IllegalStateException("The page has gone"));
+		selenide.driver = driver;
+		SailMedia media = SailMedia.start(selenide, automation(), settings(base, true));
+		assertNotNull(media);
+		media.stepStarted("Interaction", null, 1, dataEnter());
+		media.stepEnded(null);
+		media.finish(true);
+		verify(selenide).trace(contains("Could not save the snapshot of step 1: java.lang.IllegalStateException: The page has gone"));
+		try (java.util.stream.Stream<Path> files = Files.walk(base.resolve("media"))) {
+			List<String> names = files.map(file -> file.getFileName().toString()).toList();
+			assertAll(() -> assertTrue(names.stream().anyMatch(name -> name.endsWith(".png")), "the screenshot was written: " + names),
+						() -> assertTrue(names.stream().noneMatch(name -> name.endsWith(".html") && name.startsWith("001")), "no page source: " + names));
+		}
+	}
+
+	@Test
+	void aRunsMediaIsKeptWhenAnotherRunInItsUnitFailed(@TempDir Path base) {
+		SailSettings.Environment environment = new SailSettings.Environment(Map.of(), Map.of(), null, base);
+		SailSettings failedOnly = SailSettings.resolve(environment, List.of(SailSettings.code().snapshotDir(Path.of("media"))
+																					.keepMedia(SailSettings.KeepMedia.FAILED).layer()));
+		Path media = base.resolve("media");
+		SailMedia.beginUnit(null);
+		Path passed;
+		Path failed;
+		try {
+			passed = run(failedOnly, media, "unitPassedRun", null, true);
+			failed = run(failedOnly, media, "unitFailedRun", null, false);
+		}
+		finally {
+			SailMedia.endUnit(true);
+		}
+		assertAll(() -> assertTrue(Files.exists(passed.resolve("index.html")), "a unit with a failed run keeps its passed runs"),
+					() -> assertTrue(Files.exists(failed.resolve("index.html"))));
+	}
+
+	@Test
+	void anEndedUnitThatNeverBeganIsNothing() {
+		assertDoesNotThrow(() -> SailMedia.endUnit(true));
+	}
+
+	/** A step that has ended is not ended again, and a snapshot is the screenshot with the page source. */
+	@Test
+	void aStepThatHasEndedIsNotEndedAgainAndItsSnapshotHasThePageSource(@TempDir Path base) throws IOException {
+		PrimeFacesSelenide selenide = mock(PrimeFacesSelenide.class);
+		WebDriver driver = camera();
+		when(((TakesScreenshot) driver).getScreenshotAs(OutputType.BYTES)).thenReturn(new byte[] {1, 2, 3});
+		when(driver.getPageSource()).thenReturn("<html>the page</html>");
+		selenide.driver = driver;
+		SailMedia media = SailMedia.start(selenide, automation(), settings(base, true));
+		assertNotNull(media);
+		media.stepStarted("Interaction", null, 1, dataEnter());
+		media.stepEnded(null);
+		media.stepEnded("ended again");
+		media.finish(true);
+		verify((TakesScreenshot) driver, org.mockito.Mockito.times(1)).getScreenshotAs(OutputType.BYTES);
+		try (java.util.stream.Stream<Path> files = Files.walk(base.resolve("media"))) {
+			List<String> names = files.map(file -> file.getFileName().toString()).toList();
+			assertAll(() -> assertTrue(names.stream().anyMatch(name -> name.endsWith(".png")), names.toString()),
+						() -> assertTrue(names.stream().anyMatch(name -> name.endsWith(".html") && name.startsWith("001")), "the page source: " + names));
+		}
+	}
+
+	/** A run whose browser has not started records its steps with no snapshots, and says nothing of it. */
+	@Test
+	void aRunWithNoBrowserYetRecordsItsStepsWithoutSnapshots(@TempDir Path base) {
+		PrimeFacesSelenide selenide = mock(PrimeFacesSelenide.class);
+		SailMedia media = SailMedia.start(selenide, automation(), settings(base, true));
+		assertNotNull(media);
+		media.stepStarted("Interaction", null, 1, dataEnter());
+		media.stepEnded(null);
+		media.finish(true);
+		verify(selenide, org.mockito.Mockito.never()).trace(contains("Could not save the snapshot"));
+	}
+
+	/** A run whose pages cannot be written says so and does not fail. */
+	@Test
+	void aRunWhoseMediaPagesCannotBeWrittenSaysSo(@TempDir Path base) throws IOException {
+		PrimeFacesSelenide selenide = mock(PrimeFacesSelenide.class);
+		WebDriver driver = camera();
+		when(((TakesScreenshot) driver).getScreenshotAs(OutputType.BYTES)).thenReturn(new byte[] {1});
+		selenide.driver = driver;
+		SailMedia media = SailMedia.start(selenide, automation(), settings(base, true));
+		assertNotNull(media);
+		media.stepStarted("Interaction", null, 1, dataEnter());
+		media.stepEnded(null);
+		List<Path> folders;
+		try (java.util.stream.Stream<Path> walked = Files.walk(base.resolve("media"))) {
+			folders = walked.filter(Files::isDirectory).toList();
+		}
+		try {
+			for (Path folder : folders) {
+				assertTrue(folder.toFile().setWritable(false), "could not make " + folder + " read-only");
+			}
+			media.finish(false);
+		}
+		finally {
+			for (Path folder : folders) {
+				folder.toFile().setWritable(true);
+			}
+		}
+		verify(selenide).trace(contains("Could not write the SAIL media pages: "));
+	}
+
+	/** A call parameter's tag that is not well formed is left as it is, with nothing hidden. */
+	@Test
+	void aCallParameterTagThatIsNotWellFormedIsLeftAsItIs() {
+		String unclosed = "<parameter name=\"newPassword\" value=\"Secret1\"";
+		String noEndQuote = "<parameter name=\"newPassword\" value=\"Secret1/>";
+		String noName = "<parameter value=\"Secret1\"/>";
+		assertAll(() -> assertEquals(unclosed, SailMedia.hidePasswords(unclosed)),
+					() -> assertEquals(noEndQuote, SailMedia.hidePasswords(noEndQuote)),
+					() -> assertEquals(noName, SailMedia.hidePasswords(noName)));
+	}
+
+	/** A frame named as a lambda with no second dollar names the run for what follows the first. */
+	@Test
+	void aRunIsNamedForAMethodNamedLikeALambdaWithNoSecondDollar(@TempDir Path base) throws Exception {
+		SailMedia media = (SailMedia) sailcov.NamedByTheTest.lambda$odd(SailMedia.class, mock(PrimeFacesSelenide.class), automation(), settings(base, false));
+		assertNotNull(media);
+		try (java.util.stream.Stream<Path> runs = Files.list(base.resolve("media"))) {
+			List<String> names = runs.map(run -> run.getFileName().toString()).toList();
+			assertTrue(names.stream().anyMatch(name -> name.endsWith("-NamedByTheTest.odd")), names.toString());
+		}
 	}
 }

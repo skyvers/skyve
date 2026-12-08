@@ -8,7 +8,10 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -16,7 +19,9 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.skyve.metadata.sail.language.Automation.TestStrategy;
@@ -203,7 +208,9 @@ class SailSettingsTest {
 					() -> assertEquals("SAIL_KEEP_MEDIA", SailSettings.environmentName(SailSettings.KEEP_MEDIA)),
 					() -> assertEquals("SAIL_PROPERTIES", SailSettings.environmentName(SailSettings.PROPERTIES)),
 					() -> assertEquals("SAIL_VAR_PASSWORD", SailSettings.environmentName(SailSettings.VAR_PREFIX + "password")),
-					() -> assertEquals("SAIL_VAR_ADMIN_PASSWORD", SailSettings.environmentName(SailSettings.VAR_PREFIX + "adminPassword")));
+					() -> assertEquals("SAIL_VAR_ADMIN_PASSWORD", SailSettings.environmentName(SailSettings.VAR_PREFIX + "adminPassword")),
+					() -> assertEquals("SAIL_THING2_NEXT", SailSettings.environmentName("sail.thing2Next"), "a capital after a digit starts a word"),
+					() -> assertEquals("SAIL_URL", SailSettings.environmentName("sail.URL"), "capitals together are one word"));
 	}
 
 	/**
@@ -511,5 +518,172 @@ class SailSettingsTest {
 	void aSuiteAcceptsAScriptsOwnTestStrategy() {
 		SailSettings settings = resolve(SailSettings.automation("a.xml", TestStrategy.None));
 		assertDoesNotThrow(() -> SailSuite.refuseTestStrategyOverride("The suite", settings));
+	}
+
+	/**
+	 * The lock that keeps a suite's set-ups on their scripts' own test strategy keeps the run's override that it did
+	 * not apply, and the description says so.
+	 */
+	@Test
+	void aLockedStrategyKeepsTheOverrideItDidNotApply() {
+		SailSettings settings = resolve(SailSettings.code().testStrategy(TestStrategy.None).layer());
+		SailSettings locked = settings.lockTestStrategy("set-up");
+		Setting ignored = java.util.Objects.requireNonNull(locked.ignoredOverride());
+		assertAll(() -> assertNull(settings.ignoredOverride(), "not locked: nothing was ignored"),
+					() -> assertEquals("None", ignored.value()),
+					() -> assertEquals(Level.CODE, ignored.source().level()),
+					() -> assertNull(locked.setting(SailSettings.TEST_STRATEGY), "the run's override does not apply"),
+					() -> assertTrue(locked.describe().contains("testStrategy override None from code not applied: locked (set-up)"), locked.describe().toString()));
+	}
+
+	@Test
+	void anEnvironmentNameCanComeFromAShortKeyAndSplitsBeforeALetterAfterADigit() {
+		assertAll(() -> assertEquals("SAIL_TIMEOUT", SailSettings.environmentName("timeout")),
+					() -> assertEquals("SAIL_MAX2_PAGES", SailSettings.environmentName("sail.max2Pages")),
+					() -> assertEquals("SAIL_LOAD_MAX_P95", SailSettings.environmentName(SailSettings.LOAD_MAX_P95)));
+	}
+
+	/** A variable's name from its environment variable ignores a leading underscore and capitalises after others. */
+	@Test
+	void anEnvironmentVariablesNameIsTheLowerCamelCaseOfItsSuffix() {
+		env.put("SAIL_VAR__LEADING", "a");
+		env.put("SAIL_VAR_SOME__WORD_X", "b");
+		env.put("SAIL_VAR_", "nothing after the prefix");
+		SailSettings settings = resolve();
+		assertEquals(Map.of("leading", "a", "someWordX", "b"), settings.variables());
+	}
+
+	@Test
+	void aKeyIsASettingOrAVariableWithAName() {
+		assertAll(() -> assertTrue(SailSettings.isSettingKey(SailSettings.BASE_URL)),
+					() -> assertTrue(SailSettings.isSettingKey(SailSettings.VAR_PREFIX + "password")),
+					() -> assertFalse(SailSettings.isSettingKey(SailSettings.VAR_PREFIX)),
+					() -> assertFalse(SailSettings.isSettingKey("sail.timeoutSecs")),
+					() -> assertFalse(SailSettings.isSettingKey("other")));
+	}
+
+	@Test
+	void aNamedPropertiesFileThatIsNotAPathFails() {
+		system.put(SailSettings.PROPERTIES, "a\0b");
+		IllegalArgumentException e = assertThrows(IllegalArgumentException.class, this::resolve);
+		assertTrue(e.getMessage().contains("sail.properties=a\0b") && e.getMessage().contains("use a file path (Nul character not allowed"), e.getMessage());
+	}
+
+	@Test
+	void aPropertiesFileThatCannotBeReadFailsNamingIt() throws IOException {
+		Path file = userFile("sail.headless=false\n");
+		Assumptions.assumeTrue(file.toFile().setReadable(false), "this system cannot make a file unreadable");
+		try {
+			Assumptions.assumeFalse(Files.isReadable(file), "this user reads files whatever their permissions");
+			IllegalArgumentException e = assertThrows(IllegalArgumentException.class, this::resolve);
+			assertAll(() -> assertEquals("Could not read the SAIL properties file " + file, e.getMessage()),
+						() -> assertTrue(e.getCause() instanceof IOException));
+		}
+		finally {
+			file.toFile().setReadable(true);
+		}
+	}
+
+	@Test
+	void aBaseUrlWithAnInvalidHostOrNoHostFails() {
+		for (String value : List.of("http://exa mple/skyve/", "http:///skyve/", "ftp://host/skyve/", "host/skyve/")) {
+			system.put(SailSettings.BASE_URL, value);
+			IllegalArgumentException e = assertThrows(IllegalArgumentException.class, this::resolve, value);
+			assertEquals("Invalid SAIL setting: sail.baseUrl=" + value + " (-Dsail.baseUrl): use an http or https URL ending in /, such as http://localhost:8080/skyve/",
+							e.getMessage());
+		}
+	}
+
+	@Test
+	void aPercentageMustBeANumberFromZeroToOneHundred() {
+		for (String value : List.of("lots", "101", "-1")) {
+			system.put(SailSettings.LOAD_MAX_FAILURE_RATE, value);
+			IllegalArgumentException e = assertThrows(IllegalArgumentException.class, this::resolve, value);
+			assertTrue(e.getMessage().endsWith("use a percentage from 0 to 100, such as 2.5"), e.getMessage());
+		}
+		system.put(SailSettings.LOAD_MAX_FAILURE_RATE, "2.5");
+		assertEquals(2.5, resolve().loadMaxFailureRate());
+	}
+
+	@Test
+	void aDirectoryThatIsNotAPathFails() {
+		system.put(SailSettings.FAILURE_DIR, "a\0b");
+		IllegalArgumentException e = assertThrows(IllegalArgumentException.class, this::resolve);
+		assertTrue(e.getMessage().contains("sail.failureDir=a\0b") && e.getMessage().contains("use a directory path (Nul character not allowed"), e.getMessage());
+	}
+
+	@Test
+	void theBaseUrlIsRequiredAndTheErrorNamesEverywhereItCanBeSet() {
+		IllegalStateException e = assertThrows(IllegalStateException.class, () -> resolve().requireBaseUrl());
+		assertAll(() -> assertTrue(e.getMessage().contains("-Dsail.baseUrl="), e.getMessage()),
+					() -> assertTrue(e.getMessage().contains("SAIL_BASE_URL"), e.getMessage()),
+					() -> assertTrue(e.getMessage().contains("disposable server"), e.getMessage()));
+	}
+
+	/** Directories that are set are described as set, not as the defaults an evidence request would use. */
+	@Test
+	void anEvidenceRequestWithEveryDirectorySetDescribesThemAsSet() {
+		SailSettings settings = resolve(SailSettings.code().evidence(Evidence.all).failureDir(Path.of("f")).snapshotDir(Path.of("s")).videoDir(Path.of("v")).layer());
+		List<String> described = settings.describe();
+		assertAll(() -> assertTrue(described.contains("evidence=all (code)"), described.toString()),
+					() -> assertTrue(described.contains("failureDir=f (code)"), described.toString()),
+					() -> assertTrue(described.contains("snapshotDir=s (code)"), described.toString()),
+					() -> assertTrue(described.contains("videoDir=v (code)"), described.toString()),
+					() -> assertEquals(4, described.size(), described.toString()));
+	}
+
+	/**
+	 * The real sources of a JVM: its {@code -D} properties, its environment variables and its home directory's properties
+	 * file, with a {@code -D} beating the environment, and the environment beating the file. Run in a JVM of its own,
+	 * so that this one's sources are not touched.
+	 */
+	@Test
+	void aJvmsOwnSourcesResolveInPrecedenceOrder() throws Exception {
+		Path home = Files.createDirectories(directory.resolve("probe-home").resolve(".skyve"));
+		Files.writeString(home.resolve("sail.properties"), "sail.baseUrl=http://file/skyve/\nsail.browser=firefox\nsail.headless=false\nsail.var.fromFile=f\n");
+		String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
+		ProcessBuilder builder = new ProcessBuilder(java, "-Duser.home=" + directory.resolve("probe-home"), "-Dsail.headless=true", "-Dsail.var.fromProperty=p",
+														"-cp", System.getProperty("java.class.path"), SailSettingsEnvironmentProbe.class.getName());
+		builder.environment().keySet().removeIf(name -> name.startsWith("SAIL_"));
+		builder.environment().put("SAIL_BASE_URL", "http://env/skyve/");
+		builder.environment().put("SAIL_VAR_FROM_ENV", "e");
+		builder.environment().put("SAIL_HEADLESS", "false");
+		builder.redirectErrorStream(true);
+		Process process = builder.start();
+		String output;
+		try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
+			output = String.join("\n", reader.lines().toList());
+		}
+		assertTrue(process.waitFor(60, TimeUnit.SECONDS), "the probe JVM did not finish: " + output);
+		assertAll(() -> assertEquals(0, process.exitValue(), output),
+					() -> assertTrue(output.contains("baseUrl=http://env/skyve/"), "the environment beats the file: " + output),
+					() -> assertTrue(output.contains("headless=true"), "-D beats the environment: " + output),
+					() -> assertTrue(output.contains("browser=firefox"), "the file applies when nothing above sets it: " + output),
+					() -> assertTrue(output.contains("variables={fromEnv=e, fromFile=f, fromProperty=p}"), output));
+	}
+
+	/** A negative duration, and a zero one where zero is not allowed, are refused, and blanks in a list are left out. */
+	@Test
+	void aNegativeDurationIsRefusedAndTheBlanksOfAListAreLeftOut() {
+		Layer negative = SailSettings.code().set(SailSettings.LOAD_RAMP_UP, "PT-5S").layer();
+		Layer zero = SailSettings.code().set(SailSettings.LOAD_DURATION, "0s").layer();
+		IllegalArgumentException refused = assertThrows(IllegalArgumentException.class, () -> resolve(negative));
+		IllegalArgumentException none = assertThrows(IllegalArgumentException.class, () -> resolve(zero));
+		SailSettings listed = resolve(SailSettings.code().set(SailSettings.SUITE_ONLY, " a.xml, ,b.xml ").layer());
+		assertAll(() -> assertTrue(refused.getMessage().contains("use a duration of 0 or more such as 30s"), refused.getMessage()),
+					() -> assertTrue(none.getMessage().contains("use a duration above 0 such as 30s"), none.getMessage()),
+					() -> assertEquals(List.of("a.xml", "b.xml"), listed.suiteOnly()));
+	}
+
+	/** An evidence request keeps snapshots, or video, or both. */
+	@Test
+	void anEvidenceRequestKeepsSnapshotsVideoOrBoth() {
+		assertAll(() -> assertTrue(SailSettings.keepsSnapshots(Evidence.snapshots)),
+					() -> assertTrue(SailSettings.keepsSnapshots(Evidence.all)),
+					() -> assertFalse(SailSettings.keepsSnapshots(Evidence.video)),
+					() -> assertTrue(SailSettings.keepsVideo(Evidence.video)),
+					() -> assertTrue(SailSettings.keepsVideo(Evidence.all)),
+					() -> assertFalse(SailSettings.keepsVideo(Evidence.snapshots)),
+					() -> assertFalse(SailSettings.keepsVideo(Evidence.none)));
 	}
 }

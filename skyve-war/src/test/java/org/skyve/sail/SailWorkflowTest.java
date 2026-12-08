@@ -37,6 +37,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.openqa.selenium.WebDriver;
 import org.opentest4j.TestAbortedException;
+import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.sail.execution.RunState;
 import org.skyve.impl.util.XMLMetaData;
 import org.skyve.metadata.sail.language.Automation;
@@ -85,7 +86,7 @@ class SailWorkflowTest {
 	Path profiles;
 
 	private final SailWorkflow engine = new SailWorkflow(new SailViewRoles(),
-															(smartClient, configuration, resolved) -> start(configuration, resolved),
+															(smartClient, configuration, resolved) -> start(smartClient, configuration, resolved),
 															(automation, browser, run, settings) -> {
 																String which = ids.containsKey(browser) ? String.valueOf(ids.get(browser)) : browser.getClass().getSimpleName();
 																events.add("run " + which + ' ' + current);
@@ -105,7 +106,7 @@ class SailWorkflowTest {
 															},
 															new SailSettings.Environment(Map.of(SailSettings.BASE_URL, "http://localhost:1/sail-workflow-test/"),
 																							Map.of(), null, Path.of("").toAbsolutePath()));
-	private Selenide<?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?> start(BrowserConfiguration configuration, SailSettings resolved) {
+	private Selenide<?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?> start(boolean smartClient, BrowserConfiguration configuration, SailSettings resolved) {
 		if (startFails) {
 			events.add("start fails");
 			throw new IllegalStateException("the browser did not start");
@@ -128,7 +129,7 @@ class SailWorkflowTest {
 			fake.startBrowser(configuration, resolved);
 			return fake;
 		}
-		PrimeFacesSelenide result = mock(PrimeFacesSelenide.class);
+		Selenide<?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?> result = smartClient ? mock(SmartClientSelenide.class) : mock(PrimeFacesSelenide.class);
 		ids.put(result, id);
 		doAnswer(i -> {
 			events.add("stop " + id);
@@ -574,5 +575,143 @@ class SailWorkflowTest {
 					() -> assertFalse(Files.exists(runFolder(0)), "a.xml's folder once the kept browser stops"),
 					() -> assertFalse(Files.exists(runFolder(1)), "b.xml's folder too"),
 					() -> assertEquals(List.of("start 1", "run 1 a.xml", "run 1 b.xml", "start 2", "run 2 c.xml", "stop 2", "stop 1"), events));
+	}
+
+	/** A PrimeFaces member drives the browser that a SmartClient member left, through PrimeFaces' Selenide, and stops it at the end. */
+	@Test
+	void aPrimeFacesMemberDrivesTheBrowserThatASmartClientMemberLeft() {
+		member("a.xml", SMART_CLIENT_AUTOMATION);
+		Selenide<?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?> first = ids.keySet().iterator().next();
+		WebDriver driver = mock(WebDriver.class, RETURNS_DEEP_STUBS);
+		first.driver = driver;
+		member("b.xml");
+		engine.closeBrowser();
+		assertAll(() -> assertEquals(List.of("start 1", "run 1 a.xml", "run PrimeFacesSelenide b.xml"), events),
+					() -> verify(driver).quit());
+	}
+
+	/** The default browser is Chrome, with a device's user agent (and for a phone, its window) for a tablet or a phone. */
+	@Test
+	@SuppressWarnings("static-method")
+	void theDefaultBrowserFollowsTheUserAgentType() {
+		BrowserConfiguration desktop = SailWorkflow.defaultBrowser(UserAgentType.desktop);
+		BrowserConfiguration tablet = SailWorkflow.defaultBrowser(UserAgentType.tablet);
+		BrowserConfiguration phone = SailWorkflow.defaultBrowser(UserAgentType.phone);
+		assertAll(() -> assertNull(desktop.getUserAgentString()),
+					() -> assertNull(desktop.getResolution()),
+					() -> assertEquals(Devices.ipad.userAgentString, tablet.getUserAgentString()),
+					() -> assertNull(tablet.getResolution()),
+					() -> assertEquals(Devices.iphone.userAgentString, phone.getUserAgentString()),
+					() -> assertEquals(Devices.iphone.resolution, phone.getResolution()));
+	}
+
+	/** Scripts in files run in order, each as a workflow (or a single automation). */
+	@Test
+	void scriptFilesRunInOrder(@TempDir Path directory) throws IOException {
+		Path first = Files.writeString(directory.resolve("first.xml"), AUTOMATION);
+		Path second = Files.writeString(directory.resolve("second.xml"),
+										"<workflow xmlns=\"http://www.skyve.org/xml/sail\">" + AUTOMATION.replace(" xmlns=\"http://www.skyve.org/xml/sail\"", "") + "</workflow>");
+		current = "files";
+
+		engine.runFiles(first.toString(), second.toString());
+		engine.closeBrowser();
+
+		assertEquals(List.of("start 1", "run 1 files", "run 1 files", "stop 1"), events);
+	}
+
+	/** A script that is not on the classpath fails with its name, and one that cannot be read says so. */
+	@Test
+	@SuppressWarnings("static-method")
+	void aResourceThatIsMissingOrUnreadableFailsNamingIt() {
+		ClassLoader original = Thread.currentThread().getContextClassLoader();
+		try {
+			IllegalArgumentException missing = assertThrows(IllegalArgumentException.class, () -> SailWorkflow.resource("sail/not/there.xml"));
+			Thread.currentThread().setContextClassLoader(new ClassLoader(original) {
+				@Override
+				@SuppressWarnings("resource") // the stream is the test's stand-in for an unreadable resource, closed by the reader
+				public java.io.InputStream getResourceAsStream(String name) {
+					return new java.io.InputStream() {
+						@Override
+						public int read() throws IOException {
+							throw new IOException("disk on fire");
+						}
+					};
+				}
+			});
+			IllegalArgumentException unreadable = assertThrows(IllegalArgumentException.class, () -> SailWorkflow.resource("sail/broken.xml"));
+			assertAll(() -> assertEquals("SAIL resource sail/not/there.xml is not on the test classpath", missing.getMessage()),
+						() -> assertEquals("Could not read resource sail/broken.xml", unreadable.getMessage()),
+						() -> assertEquals("disk on fire", unreadable.getCause().getMessage()));
+		}
+		finally {
+			Thread.currentThread().setContextClassLoader(original);
+		}
+	}
+
+	@Test
+	void aWorkflowWithNoAutomationFails() {
+		Workflow empty = new Workflow();
+		IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> engine.runWorkflow("empty.xml", empty));
+		assertAll(() -> assertEquals("A SAIL workflow needs at least one automation", e.getMessage()),
+					() -> assertEquals(List.of(), events, "no browser started"));
+	}
+
+	/** Scripts on the classpath run in order, each as a workflow. */
+	@Test
+	void scriptResourcesRunInOrder() {
+		current = "resources";
+
+		engine.runResources("org/skyve/sail/fixtures/workflow.xml", "org/skyve/sail/fixtures/workflow.xml");
+		engine.closeBrowser();
+
+		assertEquals(List.of("start 1", "run 1 resources", "run 1 resources", "stop 1"), events);
+	}
+
+	/**
+	 * The default leg runner runs the automation in the leg's browser as a user with every role, with the settings
+	 * given, and puts the test's user back, for a SmartClient leg and a PrimeFaces one.
+	 */
+	@Test
+	@SuppressWarnings({"unchecked", "static-method"})
+	void theDefaultLegRunnerRunsTheAutomationInTheLegsBrowserAndPutsTheTestUserBack() throws ReflectiveOperationException {
+		SailViewRolesTest.Fixture fixture = new SailViewRolesTest.Fixture();
+		AbstractPersistence persistence = mock(AbstractPersistence.class);
+		List<org.skyve.metadata.user.User> users = new ArrayList<>();
+		org.skyve.metadata.user.User[] signedIn = {fixture.testUser};
+		when(persistence.getUser()).thenAnswer(i -> signedIn[0]);
+		doAnswer(i -> {
+			signedIn[0] = i.getArgument(0);
+			users.add(signedIn[0]);
+			return null;
+		}).when(persistence).setUser(any());
+		java.lang.reflect.Field field = AbstractPersistence.class.getDeclaredField("threadLocalPersistence");
+		field.setAccessible(true);
+		ThreadLocal<AbstractPersistence> local = (ThreadLocal<AbstractPersistence>) field.get(null);
+		AbstractPersistence previous = local.get();
+		local.set(persistence);
+		try {
+			java.lang.reflect.Method execute = SailWorkflow.class.getDeclaredMethod("execute", Automation.class, Selenide.class, RunState.class, SailSettings.class);
+			execute.setAccessible(true);
+			SailWorkflow workflow = new SailWorkflow(new SailViewRoles());
+			SailSettings settings = SailSettings.resolve(SailSettings.Environment.none(), List.of());
+			SmartClientSelenide smartClient = mock(SmartClientSelenide.class);
+			PrimeFacesSelenide primeFaces = mock(PrimeFacesSelenide.class);
+			execute.invoke(workflow, XMLMetaData.unmarshalSAILString(SMART_CLIENT_AUTOMATION), smartClient, new RunState(), settings);
+			execute.invoke(workflow, XMLMetaData.unmarshalSAILString(AUTOMATION), primeFaces, new RunState(), settings);
+			assertAll(() -> verify(smartClient).trace("a step"),
+						() -> verify(primeFaces).trace("a step"),
+						() -> assertEquals(4, users.size(), "every role in, the test user back, twice"),
+						() -> assertSame(fixture.testUser, users.get(1)),
+						() -> assertSame(fixture.testUser, users.get(3)),
+						() -> assertNotSame(fixture.testUser, users.get(0)));
+		}
+		finally {
+			if (previous == null) {
+				local.remove();
+			}
+			else {
+				local.set(previous);
+			}
+		}
 	}
 }

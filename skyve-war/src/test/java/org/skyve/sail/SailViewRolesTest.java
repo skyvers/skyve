@@ -45,7 +45,8 @@ class SailViewRolesTest {
 	void registeringNoRoleOrABlankRoleFails() {
 		SailViewRoles roles = new SailViewRoles();
 		assertAll(() -> assertThrows(IllegalArgumentException.class, () -> roles.register("client")),
-					() -> assertThrows(IllegalArgumentException.class, () -> roles.register("client", "todo.ToDoClient", " ")));
+					() -> assertThrows(IllegalArgumentException.class, () -> roles.register("client", "todo.ToDoClient", " ")),
+					() -> assertThrows(IllegalArgumentException.class, () -> roles.register("client", "todo.ToDoClient", null)));
 	}
 
 	@Test

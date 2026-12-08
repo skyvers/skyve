@@ -133,7 +133,76 @@ class SailLoadReportTest {
 					() -> assertFalse(summary.contains("secret"), summary));
 	}
 
+	/** A failed sample with no message says what its iteration threw, or that there is none. */
+	@Test
+	void aFailedSamplesMessageIsItsIterationsFailureOrNone() {
+		List<Sample> samples = List.of(new Sample("Open", 1, 1, 0L, 10L, true, null),
+										new Sample("Save", 2, 1, 0L, 10L, true, null));
+		List<Iteration> iterations = List.of(new Iteration(1, 1, 0L, 20L, new IllegalStateException("boom")),
+												new Iteration(2, 1, 0L, 20L, null));
+		List<FailureKind> kinds = new SailLoadReport("x", plan(2), samples, iterations, 20L, List.of()).failureKinds();
+		assertAll(() -> assertEquals(2, kinds.size()),
+					() -> assertEquals("boom", kinds.get(0).message()),
+					() -> assertEquals("(no message)", kinds.get(1).message()));
+	}
+
+	/** A long message is cut, and a failure of a kind that has happened before only counts. */
+	@Test
+	void aLongFailureMessageIsCutAndARepeatedKindOnlyCounts() {
+		String longMessage = "x".repeat(450);
+		List<Sample> samples = List.of(new Sample("Open", 1, 1, 0L, 10L, true, longMessage),
+										new Sample("Open", 2, 1, 0L, 10L, true, "another"),
+										new Sample("Open", 3, 1, 0L, 10L, true, "and another"));
+		List<FailureKind> kinds = new SailLoadReport("x", plan(3), samples, List.of(), 20L, List.of()).failureKinds();
+		assertAll(() -> assertEquals(1, kinds.size()),
+					() -> assertEquals(3, kinds.get(0).count()),
+					() -> assertEquals("x".repeat(400) + "...", kinds.get(0).message()),
+					() -> assertEquals(1, kinds.get(0).user(), "the first one is the one that is shown"));
+	}
+
+	/** A failure rate that is not whole is shown as it is, and a whole one without its decimals. */
+	@Test
+	void aFailureRateAboveAFractionalLimitSaysTheLimit() {
+		Plan fractional = new Plan(1, Duration.ZERO, null, 1, null, 0.5, null, Duration.ofSeconds(30));
+		Plan whole = new Plan(1, Duration.ZERO, null, 1, null, 1.0, null, Duration.ofSeconds(30));
+		List<Iteration> iterations = List.of(new Iteration(1, 1, 0L, 10L, new AssertionError("failed")));
+		String limited = new SailLoadReport("x", fractional, List.of(), iterations, 10L, List.of()).violations().get(0).message();
+		String exact = new SailLoadReport("x", whole, List.of(), iterations, 10L, List.of()).violations().get(0).message();
+		assertAll(() -> assertTrue(limited.contains("above the " + SailSettings.LOAD_MAX_FAILURE_RATE + " of 0.5%"), limited),
+					() -> assertTrue(exact.contains("above the " + SailSettings.LOAD_MAX_FAILURE_RATE + " of 1%"), exact));
+	}
+
 	private static Plan plan(int users) {
 		return new Plan(users, Duration.ZERO, null, 1, null, 0.0, null, Duration.ofSeconds(30));
+	}
+
+	/** An exception that is its own cause. */
+	private static final class Loops extends RuntimeException {
+		private static final long serialVersionUID = 1L;
+
+		Loops() {
+			super("loops");
+		}
+
+		@Override
+		public synchronized Throwable getCause() {
+			return this;
+		}
+	}
+
+	@Test
+	void theKindOfSeveralFailuresIsTheRootCauseOfTheFirstAndALoopEndsTheSearch() {
+		MultipleFailuresError nested = new MultipleFailuresError("outer",
+																	List.of(new MultipleFailuresError("inner", List.of(new Loops(), new AssertionError("second"))),
+																			new AssertionError("later")));
+		MultipleFailuresError disk = new MultipleFailuresError("2 failed",
+																List.of(new IllegalStateException("outer", new IOException("disk")), new AssertionError("b")));
+		List<Iteration> iterations = List.of(new Iteration(1, 1, 0L, 10L, nested), new Iteration(2, 1, 0L, 10L, disk));
+
+		List<FailureKind> kinds = new SailLoadReport("x", plan(2), List.of(), iterations, 10L, List.of()).failureKinds();
+
+		assertAll(() -> assertEquals(List.of("outside an interaction (Loops)", "outside an interaction (IOException)"),
+										kinds.stream().map(FailureKind::kind).toList()),
+					() -> assertEquals("loops", SailLoadReport.message(nested)));
 	}
 }
