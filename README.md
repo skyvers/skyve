@@ -416,7 +416,7 @@ During an assemble operation, the following directories and their contents will 
     - `undertow-handlers.conf`
     - `web.xml`
     - `resources/skyve/*`
-- `src/test/java/util/*` - Test utility files
+- `src/test/java/util/*` - Test base classes (the H2 and SAIL bases). The SAIL harness itself is the `skyve-sail` test-scope dependency
 
 If you have made customisations to any of these files and directories, make sure to:
 1. Commit to source control or back up your changes before running the assemble operation
