@@ -18,6 +18,7 @@ import modules.kitchensink.domain.AgentFixtureCategory;
  * claim does.
  */
 public class AgentFixtureBizlet extends Bizlet<AgentFixture> {
+	/** The tax rate used when there is no category, or the category has no tax rate: 10 percent. */
 	private static final BigDecimal DEFAULT_RATE = new BigDecimal("0.1");
 
 	/**

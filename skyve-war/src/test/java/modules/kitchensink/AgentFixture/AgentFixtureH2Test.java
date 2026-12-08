@@ -7,19 +7,26 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 
+import java.io.InputStream;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.Objects;
 
+import javax.xml.parsers.DocumentBuilderFactory;
+import javax.xml.xpath.XPathConstants;
+import javax.xml.xpath.XPathFactory;
+
 import org.junit.jupiter.api.Test;
 import org.skyve.CORE;
 import org.skyve.domain.types.Decimal2;
-import org.skyve.impl.bind.BindUtil;
 import org.skyve.domain.types.Decimal5;
+import org.skyve.impl.bind.BindUtil;
 import org.skyve.metadata.customer.Customer;
 import org.skyve.metadata.module.query.MetaDataQueryDefinition;
 import org.skyve.persistence.Persistence;
 import org.skyve.web.WebContext;
+import org.w3c.dom.Document;
+import org.w3c.dom.Node;
 
 import modules.kitchensink.AgentFixture.actions.Approve;
 import modules.kitchensink.AgentFixture.actions.MarkReviewed;
@@ -34,8 +41,10 @@ import util.AbstractH2Test;
  */
 @SuppressWarnings("static-method")
 class AgentFixtureH2Test extends AbstractH2Test {
+	/** A web context for the bizlet, which does not use it. */
 	private static final WebContext WEB_CONTEXT = mock(WebContext.class);
 
+	/** Returns an unsaved category. */
 	private static AgentFixtureCategory category(String name, Kind kind, String taxRate, boolean taxable, boolean active) {
 		AgentFixtureCategory result = AgentFixtureCategory.newInstance();
 		result.setName(name);
@@ -46,6 +55,7 @@ class AgentFixtureH2Test extends AbstractH2Test {
 		return result;
 	}
 
+	/** Returns a new fixture with the amount and category, after the bizlet has been sent a rerender from the source. */
 	private static AgentFixture rerender(String amount, AgentFixtureCategory category, String source) throws Exception {
 		AgentFixture fixture = AgentFixture.newInstance();
 		fixture.setAmount((amount == null) ? null : new Decimal2(amount));
@@ -54,16 +64,21 @@ class AgentFixtureH2Test extends AbstractH2Test {
 		return fixture;
 	}
 
+	/** Asserts the fixture's ex tax and tax amounts. */
 	private static void assertTax(AgentFixture fixture, String exTax, String tax) {
-		assertAll(() -> assertEquals(0, new BigDecimal(exTax).compareTo(fixture.getAmountExTax().bigDecimalValue()), "ex tax " + fixture.getAmountExTax()),
-					() -> assertEquals(0, new BigDecimal(tax).compareTo(fixture.getAmountTax().bigDecimalValue()), "tax " + fixture.getAmountTax()));
+		Decimal2 actualExTax = fixture.getAmountExTax();
+		Decimal2 actualTax = fixture.getAmountTax();
+		assertAll(() -> assertEquals(new BigDecimal(exTax), (actualExTax == null) ? null : actualExTax.bigDecimalValue(), "ex tax"),
+					() -> assertEquals(new BigDecimal(tax), (actualTax == null) ? null : actualTax.bigDecimalValue(), "tax"));
 	}
 
+	/** A taxable category taxes the amount at its rate. */
 	@Test
 	void taxableCategoryTaxesAtItsRate() throws Exception {
 		assertTax(rerender("22.00", category("Fares", Kind.travel, "0.10000", true, true), AgentFixture.amountPropertyName), "20.00", "2.00");
 	}
 
+	/** Ex tax is rounded to 2 places and tax is what is left. */
 	@Test
 	void ratesRoundHalfUp() throws Exception {
 		// 10.00 / 1.15 = 8.6956... ex tax, 1.30 tax; 0.05 / 1.5 = 0.0333... rounds to 0.03
@@ -72,53 +87,74 @@ class AgentFixtureH2Test extends AbstractH2Test {
 		assertAll(() -> assertTax(fixture, "8.70", "1.30"), () -> assertTax(small, "0.03", "0.02"));
 	}
 
+	/** A tie rounds up, not to even or down. */
+	@Test
+	void halfBoundaryRoundsUp() throws Exception {
+		// 0.05 / 2.00 = 0.025 exactly: half up gives 0.03 (half even or half down would give 0.02)
+		assertTax(rerender("0.05", category("Fares", Kind.travel, "1.00000", true, true), AgentFixture.amountPropertyName), "0.03", "0.02");
+	}
+
+	/** A category that is not taxable leaves the amount as it is. */
 	@Test
 	void notTaxableCategoryHasNoTax() throws Exception {
 		assertTax(rerender("22.00", category("Gifts", Kind.office, "0.10000", false, true), AgentFixture.amountPropertyName), "22.00", "0.00");
 	}
 
+	/** With no category the rate is 10 percent. */
 	@Test
 	void noCategoryTaxesAtTenPercent() throws Exception {
 		assertTax(rerender("22.00", null, AgentFixture.amountPropertyName), "20.00", "2.00");
 	}
 
+	/** A category with no tax rate is taxed at 10 percent. */
 	@Test
 	void categoryWithNoRateTaxesAtTenPercent() throws Exception {
 		assertTax(rerender("22.00", category("Pens", Kind.office, null, true, true), AgentFixture.amountPropertyName), "20.00", "2.00");
 	}
 
+	/** A null amount clears both tax amounts. */
 	@Test
 	void nullAmountClearsBoth() throws Exception {
 		AgentFixture fixture = AgentFixture.newInstance();
 		fixture.setAmountExTax(new Decimal2("1.00"));
 		fixture.setAmountTax(new Decimal2("0.10"));
 		new AgentFixtureBizlet().preRerender(AgentFixture.amountPropertyName, fixture, WEB_CONTEXT);
-		assertAll(() -> assertNull(fixture.getAmountExTax()), () -> assertNull(fixture.getAmountTax()));
+		Decimal2 exTax = fixture.getAmountExTax();
+		Decimal2 tax = fixture.getAmountTax();
+		assertAll(() -> assertNull(exTax), () -> assertNull(tax));
 	}
 
+	/** A rerender from another widget does not calculate the tax. */
 	@Test
 	void otherSourcesLeaveTheTaxAlone() throws Exception {
 		AgentFixture fixture = rerender("22.00", null, AgentFixture.kindPropertyName);
-		assertAll(() -> assertNull(fixture.getAmountExTax()), () -> assertNull(fixture.getAmountTax()));
+		Decimal2 exTax = fixture.getAmountExTax();
+		Decimal2 tax = fixture.getAmountTax();
+		assertAll(() -> assertNull(exTax), () -> assertNull(tax));
 	}
 
+	/** Approve sets Approved. */
 	@Test
 	void approveSetsApproved() {
 		AgentFixture fixture = AgentFixture.newInstance();
-		assertFalse(fixture.getApproved().booleanValue());
+		Boolean before = fixture.getApproved();
 		new Approve().execute(fixture, null);
-		assertTrue(fixture.getApproved().booleanValue());
+		Boolean after = fixture.getApproved();
+		assertAll(() -> assertEquals(Boolean.FALSE, before), () -> assertEquals(Boolean.TRUE, after));
 	}
 
+	/** Mark Reviewed adds one each time, from the default 0. */
 	@Test
 	void markReviewedCountsFromZero() {
 		AgentFixture fixture = AgentFixture.newInstance();
-		assertEquals(Integer.valueOf(0), fixture.getReviewedCount());
+		Integer before = fixture.getReviewedCount();
 		new MarkReviewed().execute(fixture, null);
 		new MarkReviewed().execute(fixture, null);
-		assertEquals(Integer.valueOf(2), fixture.getReviewedCount());
+		Integer after = fixture.getReviewedCount();
+		assertAll(() -> assertEquals(Integer.valueOf(0), before), () -> assertEquals(Integer.valueOf(2), after));
 	}
 
+	/** Mark Reviewed counts from a null Reviewed Count as 0. */
 	@Test
 	void markReviewedCountsFromNull() {
 		AgentFixture fixture = AgentFixture.newInstance();
@@ -127,22 +163,27 @@ class AgentFixtureH2Test extends AbstractH2Test {
 		assertEquals(Integer.valueOf(1), fixture.getReviewedCount());
 	}
 
+	/** The referenceLocked condition holds when Locked is set. */
 	@Test
 	void lockedConditionFollowsLocked() {
 		AgentFixture fixture = AgentFixture.newInstance();
 		boolean unlocked = fixture.isReferenceLocked();
 		fixture.setLocked(Boolean.TRUE);
-		assertAll(() -> assertFalse(unlocked), () -> assertTrue(fixture.isReferenceLocked()));
+		boolean locked = fixture.isReferenceLocked();
+		assertAll(() -> assertFalse(unlocked), () -> assertTrue(locked));
 	}
 
+	/** The showingNotes condition holds when Show Notes is set. */
 	@Test
 	void showingNotesConditionFollowsShowNotes() {
 		AgentFixture fixture = AgentFixture.newInstance();
 		boolean hidden = fixture.isShowingNotes();
 		fixture.setShowNotes(Boolean.TRUE);
-		assertAll(() -> assertFalse(hidden), () -> assertTrue(fixture.isShowingNotes()));
+		boolean shown = fixture.isShowingNotes();
+		assertAll(() -> assertFalse(hidden), () -> assertTrue(shown));
 	}
 
+	/** The approvable condition needs an amount above zero and a category. */
 	@Test
 	void approvableNeedsAPositiveAmountAndACategory() {
 		AgentFixture fixture = AgentFixture.newInstance();
@@ -156,6 +197,7 @@ class AgentFixtureH2Test extends AbstractH2Test {
 		assertAll(() -> assertFalse(empty), () -> assertFalse(noCategory), () -> assertTrue(complete), () -> assertFalse(zero));
 	}
 
+	/** The categories query lists the active categories only, by name. */
 	@Test
 	void categoriesQueryListsOnlyActiveCategoriesByName() {
 		Persistence persistence = CORE.getPersistence();
@@ -167,5 +209,53 @@ class AgentFixtureH2Test extends AbstractH2Test {
 		List<String> names = query.constructDocumentQuery(null, null).projectedResults().stream()
 								.map(row -> (String) BindUtil.get(row, AgentFixtureCategory.namePropertyName)).toList();
 		assertEquals(List.of("Aardvark pens", "Zebra fares"), names);
+	}
+
+	/**
+	 * Returns the number of nodes the XPath selects in the edit view's metadata.
+	 *
+	 * @param xpath	the expression, over the view's elements in the view namespace
+	 * @return	the count
+	 * @throws Exception	if the view cannot be read or the expression is invalid
+	 */
+	private static int count(String xpath) throws Exception {
+		try (InputStream in = Objects.requireNonNull(AgentFixtureH2Test.class.getResourceAsStream("/modules/kitchensink/AgentFixture/views/edit.xml"))) {
+			DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
+			factory.setNamespaceAware(false);
+			Document view = factory.newDocumentBuilder().parse(in);
+			Node nodes = (Node) XPathFactory.newInstance().newXPath().evaluate("/view", view, XPathConstants.NODE);
+			Double result = (Double) XPathFactory.newInstance().newXPath().evaluate("count(" + xpath + ")", nodes, XPathConstants.NUMBER);
+			return result.intValue();
+		}
+	}
+
+	/** The edit view has a deliberate case for each thing a conversation must handle. */
+	@Test
+	void editViewHasEachDeliberateCase() throws Exception {
+		String rerender = "/rerender[@clientValidation='false']";
+		assertAll(
+			// the lookup offers active categories of the fixture's kind, and rerenders when picked or cleared
+			() -> assertEquals(1, count("//lookupDescription[@binding='category' and @query='qAgentFixtureCategories']"
+											+ "/filterParameter[@filterBinding='kind' and @operator='equal' and @valueBinding='kind']"), "filter"),
+			() -> assertEquals(1, count("//lookupDescription[@binding='category']/onPickedHandlers" + rerender), "picked"),
+			() -> assertEquals(1, count("//lookupDescription[@binding='category']/onClearedHandlers" + rerender), "cleared"),
+			// kind, locked and show notes rerender so that the conditions and the lookup filter are applied
+			() -> assertEquals(1, count("//combo[@binding='kind']/onChangedHandlers" + rerender), "kind"),
+			() -> assertEquals(1, count("//checkBox[@binding='locked']/onChangedHandlers" + rerender), "locked"),
+			() -> assertEquals(1, count("//checkBox[@binding='showNotes']/onChangedHandlers" + rerender), "show notes"),
+			// the amount rerenders on blur
+			() -> assertEquals(1, count("//textField[@binding='amount']/onBlurHandlers" + rerender), "amount"),
+			// conditions
+			() -> assertEquals(1, count("//textField[@binding='reference' and @disabled='referenceLocked']"), "reference"),
+			() -> assertEquals(1, count("//textField[@binding='notes' and @visible='showingNotes']"), "notes"),
+			() -> assertEquals(1, count("/view/actions/action[@className='Approve' and @visible='approvable']"), "approve"),
+			// calculated and counted fields are disabled
+			() -> assertEquals(4, count("//*[(@binding='amountExTax' or @binding='amountTax' or @binding='approved' or @binding='reviewedCount') and @enabled='false']"), "disabled"),
+			// server and client-only change handlers
+			() -> assertEquals(1, count("//checkBox[@binding='flagged']/onChangedHandlers/server[@action='MarkReviewed']"), "flagged"),
+			() -> assertEquals(1, count("/view/actions/action[@className='MarkReviewed' and @inActionPanel='false']"), "mark reviewed"),
+			() -> assertEquals(1, count("//checkBox[@binding='priority']/onChangedHandlers/setDisabled[@binding='priorityTarget' and @disabled='referenceLocked']"), "priority"),
+			// Internal Code is an attribute that is not on the view
+			() -> assertEquals(0, count("//*[@binding='internalCode']"), "internal code"));
 	}
 }
