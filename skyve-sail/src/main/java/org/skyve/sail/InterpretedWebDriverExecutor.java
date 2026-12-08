@@ -1625,8 +1625,12 @@ public abstract class InterpretedWebDriverExecutor<
 			// needs, so the test is skipped, not failed
 			throw e;
 		}
-		catch (UIAssertionError e) {
-			// a Selenide wait or check failed: a step that throws, as it is for a gesture
+		catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			throw callThrew(className, e);
+		}
+		// a Selenide wait or check that failed (UIAssertionError) is a step that throws, as it is for a gesture
+		catch (UIAssertionError | Exception e) {
 			throw callThrew(className, e);
 		}
 		catch (AssertionError e) {
@@ -1635,13 +1639,6 @@ public abstract class InterpretedWebDriverExecutor<
 			String message = e.getMessage();
 			check(false, () -> String.format("<call className=\"%s\" /> failed: %s", className, (message == null) ? e.toString() : message));
 			return;
-		}
-		catch (InterruptedException e) {
-			Thread.currentThread().interrupt();
-			throw callThrew(className, e);
-		}
-		catch (Exception e) {
-			throw callThrew(className, e);
 		}
 		keepResult("call className=\"" + className + '"', call.getVariable(), result);
 	}

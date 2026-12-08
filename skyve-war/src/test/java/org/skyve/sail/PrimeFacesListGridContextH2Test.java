@@ -2,7 +2,6 @@ package org.skyve.sail;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -16,7 +15,6 @@ import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.sail.execution.pf.PrimeFacesAutomationContext;
 import org.skyve.impl.util.XMLMetaData;
 import org.skyve.impl.web.faces.FacesUtil;
-import org.skyve.metadata.MetaDataException;
 import org.skyve.metadata.sail.language.Automation;
 import org.skyve.metadata.sail.language.step.interaction.grids.ListGridNew;
 import org.skyve.metadata.user.User;
@@ -30,8 +28,9 @@ import util.AbstractH2Test;
 
 /**
  * Tests which edit view the PrimeFaces executor opens after New on an edit view's list grid, when the step names a
- * document or names nothing. The view's list grid is put on a fake view under the identifier the step resolves to, so the
- * step reaches the metadata lookup whatever the kitchen sink's views hold.
+ * document of the view's own module (whose document reference names no module). The view's list grid is put on a fake
+ * view under the identifier the step resolves to, so the step reaches the metadata lookup whatever the kitchen sink's
+ * views hold.
  */
 class PrimeFacesListGridContextH2Test extends AbstractH2Test {
 	/** The kitchen sink module, whose documents the views show. */
@@ -151,15 +150,5 @@ class PrimeFacesListGridContextH2Test extends AbstractH2Test {
 		assertAll(() -> assertEquals(MODULE, opened.getModuleName()),
 					() -> assertEquals("LookupDescription", opened.getDocumentName()),
 					() -> assertEquals(ViewType.edit, opened.getViewType()));
-	}
-
-	/** New on an edit view's list grid that names nothing fails with a reason: an edit view has no list of its own. */
-	@Test
-	void listGridNewOnAnEditViewNamingNothingFails() {
-		executor.show(new Page("KitchenSink", "kitchensink.KitchenSink"));
-
-		MetaDataException e = assertThrows(MetaDataException.class, () -> executor.executeListGridNew(new ListGridNew()));
-
-		assertEquals("<ListGridNew /> on an edit view needs the query, document or model that its list grid lists", e.getMessage());
 	}
 }

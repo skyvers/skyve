@@ -152,6 +152,8 @@ public final class SailSettings {
 	private static final Set<String> OTHER_SAIL_PROPERTIES = Set.of("sail.recording", "sail.personas", "sail.personaPassword", "sail.workflowData");
 	/** What a variable's value is shown as in descriptions. */
 	private static final String MASK = "********";
+	/** The name of the properties file in the user's {@code .skyve} folder, read when {@value #PROPERTIES} names none. */
+	private static final String PROPERTIES_FILE = "sail.properties";
 	/** A duration as a whole number and a unit, e.g. {@code 30s}. */
 	private static final Pattern DURATION = Pattern.compile("(\\d+)\\s*(ms|s|m|h)", Pattern.CASE_INSENSITIVE);
 	/** The prefix of a SAIL environment variable. */
@@ -1062,7 +1064,7 @@ public final class SailSettings {
 			if (home == null) {
 				return null;
 			}
-			file = home.resolve(".skyve").resolve("sail.properties");
+			file = home.resolve(".skyve").resolve(PROPERTIES_FILE);
 			if (! Files.isRegularFile(file)) {
 				return null;
 			}

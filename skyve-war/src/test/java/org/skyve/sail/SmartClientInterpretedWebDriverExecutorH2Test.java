@@ -592,14 +592,22 @@ class SmartClientInterpretedWebDriverExecutorH2Test extends AbstractH2Test {
 					() -> verify(selenide).waitForView(MODULE, "LookupDescription"));
 	}
 
-	/** New on an edit view's list grid that names nothing fails with a reason: an edit view has no list of its own. */
+	/**
+	 * New on an edit view's list grid that names no list means a list of the view's document, as the step's identifier
+	 * does: it opens that document, and fails, saying so, when the view has no such list grid.
+	 */
 	@Test
-	void listGridNewOnAnEditViewNamingNothingFails() {
+	void listGridNewOnAnEditViewNamingNoListMeansTheViewsDocument() {
+		executor.show(new Page("KitchenSink"));
+		MetaDataException e = assertThrows(MetaDataException.class, () -> executor.executeListGridNew(new ListGridNew()));
 		executor.show(new Page("KitchenSink").with("kitchensink.KitchenSink.new", Locator.widget(null, Kind.listGrid, null, Integer.valueOf(0), "new", null)));
 
-		MetaDataException e = assertThrows(MetaDataException.class, () -> executor.executeListGridNew(new ListGridNew()));
+		executor.executeListGridNew(new ListGridNew());
 
-		assertEquals("<ListGridNew /> on an edit view needs the query, document or model that its list grid lists", e.getMessage());
+		assertAll(() -> assertEquals("<ListGridNew /> with identifier [kitchensink.KitchenSink] is not defined", e.getMessage()),
+					() -> assertEquals(MODULE, context().getModuleName()),
+					() -> assertEquals("KitchenSink", context().getDocumentName()),
+					() -> verify(selenide).waitForView(MODULE, "KitchenSink"));
 	}
 
 	/** Of an action's or a lookup's renderings, the first that takes the step ends it: the rest are not tried. */

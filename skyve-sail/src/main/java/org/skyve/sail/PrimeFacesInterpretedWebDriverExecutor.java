@@ -930,12 +930,8 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 		}
 
 		Boolean createView = save.getCreateView();
-		if (Boolean.TRUE.equals(createView)) {
-			PrimeFacesAutomationContext context = peek();
-			context.setViewType(ViewType.create);
-		} else if (Boolean.FALSE.equals(createView)) {
-			PrimeFacesAutomationContext context = peek();
-			context.setViewType(ViewType.edit);
+		if (createView != null) {
+			peek().setViewType(createView.booleanValue() ? ViewType.create : ViewType.edit);
 		}
 	}
 
@@ -1581,15 +1577,15 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 
 	/**
 	 * Works out the module and document of the edit view that a list grid's New or zoom opens: the view's own document
-	 * on a list view, else the driving document of the step's query, document or model.
+	 * on a list view, else the driving document of the step's query, document or model, or of the view's document
+	 * when the step names none of them.
 	 *
 	 * @param queryName	the step's query, or null
 	 * @param documentName	the step's document, or null
 	 * @param modelName	the step's list model, or null
 	 * @param step	the step, for messages
 	 * @return the context to push, with its module and document set
-	 * @throws MetaDataException	if a model has no driving document, or if the view is not a list view and the step
-	 * 								names no query, document or model
+	 * @throws MetaDataException	if a model has no driving document
 	 */
 	@SuppressWarnings({
 		"null", // a null here fails the test; uses a nullable result where the API expects non-null
@@ -1631,8 +1627,8 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 				key = modelName;
 			}
 			if (key == null) {
-				throw new MetaDataException(String.format("<%s /> on an edit view needs the query, document or model that its list grid lists",
-															step.getClass().getSimpleName()));
+				// a step that names no list means a list of the view's document, as its identifier does
+				key = context.getDocumentName();
 			}
 
 			Customer c = CORE.getUser().getCustomer();

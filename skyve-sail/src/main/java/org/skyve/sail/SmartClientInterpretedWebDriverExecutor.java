@@ -1069,14 +1069,13 @@ public class SmartClientInterpretedWebDriverExecutor extends InterpretedWebDrive
 	/**
 	 * Works out the module and document of the edit view that a list grid's New or zoom opens: the view's own document
 	 * on a list view, else the document of the step's query, document or model (a document of the view's module when
-	 * the step names one without a module).
+	 * the step names one without a module), or of the view's document when the step names none of them.
 	 *
 	 * @param queryName optional query name to resolve metadata
 	 * @param documentName optional document name to resolve metadata
 	 * @param modelName optional model name to resolve metadata
 	 * @param step the Step object providing context for error reporting
 	 * @return a PushEditContext with module and document names set appropriately
-	 * @throws MetaDataException	if the view is not a list view and the step names no query, document or model
 	 */
 	@SuppressWarnings({
 		"null", // a null here fails the test; uses a nullable result where the API expects non-null
@@ -1094,17 +1093,7 @@ public class SmartClientInterpretedWebDriverExecutor extends InterpretedWebDrive
 			result.setModuleName(context.getModuleName());
 			result.setDocumentName(context.getDocumentName());
 		} else {
-			String key;
-			if (queryName != null) {
-				key = queryName;
-			} else if (documentName != null) {
-				key = documentName;
-			} else if (modelName != null) {
-				key = modelName;
-			} else {
-				throw new MetaDataException(String.format("<%s /> on an edit view needs the query, document or model that its list grid lists",
-															step.getClass().getSimpleName()));
-			}
+			String key = listKey(queryName, documentName, modelName, context);
 
 			Customer c = CORE.getUser().getCustomer();
 			Module m = c.getModule(context.getModuleName());
@@ -1132,6 +1121,29 @@ public class SmartClientInterpretedWebDriverExecutor extends InterpretedWebDrive
 		}
 
 		return result;
+	}
+
+	/**
+	 * Returns the name a list grid step finds its list by: its query, else its document, else its model, else the view's
+	 * document, as the step's identifier does when the step names no list.
+	 *
+	 * @param queryName	the step's query, or null
+	 * @param documentName	the step's document, or null
+	 * @param modelName	the step's model, or null
+	 * @param context	the view the step is on
+	 * @return the name
+	 */
+	private static String listKey(@Nullable String queryName,
+									@Nullable String documentName,
+									@Nullable String modelName,
+									@Nonnull SmartClientAutomationContext context) {
+		if (queryName != null) {
+			return queryName;
+		}
+		if (documentName != null) {
+			return documentName;
+		}
+		return (modelName != null) ? modelName : context.getDocumentName();
 	}
 
 	/**
