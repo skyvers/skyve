@@ -20,6 +20,7 @@ import java.io.PrintWriter;
 import java.io.UnsupportedEncodingException;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -30,6 +31,7 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.skyve.CORE;
 import org.skyve.dialog.Question;
 import org.skyve.domain.Bean;
 import org.skyve.impl.cache.StateUtil;
@@ -38,6 +40,7 @@ import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.impl.web.service.smartclient.SmartClientWebContext;
 import org.skyve.metadata.user.User;
+import org.skyve.persistence.DocumentQuery;
 import org.skyve.util.DataBuilder;
 import org.skyve.util.test.SkyveFixture.FixtureType;
 import org.skyve.web.WebContext;
@@ -69,6 +72,8 @@ class ConversationServletH2Test extends AbstractSkyveTest {
 	private static final String UNSUPPORTED = "unsupported";
 	private static final String CONVERSATION_ENDED = "conversationEnded";
 	private static final String NOT_OFFERED = "notOffered";
+	/** The length of a conversation's key, a UUID, which starts its web id. */
+	private static final int KEY_LENGTH = 36;
 
 	private boolean originalEngine;
 	private boolean originalAccessControl;
@@ -328,16 +333,20 @@ class ConversationServletH2Test extends AbstractSkyveTest {
 	}
 
 	/**
-	 * An error, rather than an exception, reaches the container, but the request is still rolled back and the
-	 * conversation is freed and kept as it was.
+	 * An error, rather than an exception, reaches the container, but the request is still rolled back, undoing what it
+	 * wrote to the database, and the conversation is freed and kept as it was.
 	 */
 	@Test
 	void anErrorAlsoRollsBackAndLeavesTheConversationAsItWas() throws Exception {
 		String conversation = client.conversation("DialogsFixture");
-		// the text's rerender asks a question, which these dialogs answer with an error
+		String written = UUID.randomUUID().toString();
+		// the text's rerender asks a question, which these dialogs answer by writing a record, then with an error
 		DialogsStaticSingleton.set(new TestDialogs() {
 			@Override
 			public String ask(Question question) {
+				LookupDescription record = new DataBuilder().fixture(FixtureType.crud).build(KitchensinkDocument.LOOKUP_DESCRIPTION);
+				record.setDescription(written);
+				CORE.getPersistence().save(record);
 				throw new AssertionError("Not an exception");
 			}
 		});
@@ -349,12 +358,38 @@ class ConversationServletH2Test extends AbstractSkyveTest {
 			DialogsStaticSingleton.set(new TestDialogs());
 		}
 		Map<String, Object> observed = ok(client.post(op(conversation, OBSERVE)));
+		long kept = lookupDescriptionsDescribedAs(written);
 		assertAll(() -> assertEquals("Not an exception", error.getMessage()),
+					() -> assertEquals(0, kept, "the record written before the error is rolled back"),
 					() -> assertNull(value(observed, "text"), "the conversation keeps its last good state"));
 	}
 
 	/**
-	 * A combo or radio group takes only one of its domain values, whether the domain is constant, variant or dynamic.
+	 * A session remembers at most {@value ConversationServlet#MAXIMUM_OPENED} conversations the engine opened: opening
+	 * another forgets the oldest, which can then no longer be resumed. The remembered keys are read from the session,
+	 * as the tests' conversations cache holds only ten conversations, so a resume cannot tell forgetting from eviction.
+	 */
+	@Test
+	void aSessionForgetsItsOldestConversationBeyondTheMaximum() throws Exception {
+		String oldest = key(client.conversation(ACTIONS_FIXTURE));
+		String second = key(client.conversation(ACTIONS_FIXTURE));
+		for (int i = 2; i < ConversationServlet.MAXIMUM_OPENED; i++) {
+			client.conversation(ACTIONS_FIXTURE);
+		}
+		Set<?> atTheMaximum = opened();
+		String newest = key(client.conversation(ACTIONS_FIXTURE));
+		Set<?> beyond = opened();
+		assertAll(() -> assertEquals(ConversationServlet.MAXIMUM_OPENED, atTheMaximum.size()),
+					() -> assertTrue(atTheMaximum.contains(oldest), "kept at the maximum"),
+					() -> assertEquals(ConversationServlet.MAXIMUM_OPENED, beyond.size()),
+					() -> assertFalse(beyond.contains(oldest), "the oldest is forgotten"),
+					() -> assertTrue(beyond.contains(second), "the next oldest is kept"),
+					() -> assertTrue(beyond.contains(newest), "the newest is kept"));
+	}
+
+	/**
+	 * A combo or radio group takes only one of its domain values, whether the domain is constant, variant or dynamic,
+	 * and can be cleared.
 	 */
 	@Test
 	void aComboTakesOnlyItsDomainValues() throws Exception {
@@ -366,6 +401,7 @@ class ConversationServletH2Test extends AbstractSkyveTest {
 		conversation = client.setOk(conversation, "constantDomain", "one");
 		conversation = client.setOk(conversation, "variantDomain", "two");
 		Map<String, Object> offered = ok(client.set(conversation, "dynamicDomain", "three"));
+		Map<String, Object> cleared = ok(client.set(c(offered), "constantDomain", null));
 		assertAll(() -> assertRefused(constant, HttpServletResponse.SC_FORBIDDEN, NOT_OFFERED),
 					() -> assertRefused(variant, HttpServletResponse.SC_FORBIDDEN, NOT_OFFERED),
 					() -> assertRefused(dynamic, HttpServletResponse.SC_FORBIDDEN, NOT_OFFERED),
@@ -374,7 +410,9 @@ class ConversationServletH2Test extends AbstractSkyveTest {
 					() -> assertNull(value(refused, "dynamicDomain"), "refused before assigning"),
 					() -> assertEquals("one", value(offered, "constantDomain")),
 					() -> assertEquals("two", value(offered, "variantDomain")),
-					() -> assertEquals("three", value(offered, "dynamicDomain")));
+					() -> assertEquals("three", value(offered, "dynamicDomain")),
+					() -> assertNull(value(cleared, "constantDomain"), "cleared"),
+					() -> assertEquals("two", value(cleared, "variantDomain")));
 	}
 
 	/**
@@ -401,6 +439,31 @@ class ConversationServletH2Test extends AbstractSkyveTest {
 	private MockHttpSession unknownSession() {
 		MockHttpSession result = new MockHttpSession();
 		result.setAttribute(WebContext.USER_SESSION_ATTRIBUTE_NAME, u);
+		return result;
+	}
+
+	/** Returns the key that starts a conversation's web id. */
+	private static String key(String conversation) {
+		return conversation.substring(0, KEY_LENGTH);
+	}
+
+	/** Returns the keys of the conversations the engine opened in the client's session. */
+	private Set<?> opened() {
+		return (Set<?>) client.session().getAttribute(ConversationServlet.OPENED_ATTRIBUTE_NAME);
+	}
+
+	/** Counts, in a transaction of its own, the lookup descriptions with a description. */
+	private long lookupDescriptionsDescribedAs(String description) {
+		AbstractPersistence persistence = AbstractPersistence.get();
+		persistence.setUser(u);
+		persistence.begin();
+		persistence.evictAllCached();
+		DocumentQuery query = persistence.newDocumentQuery(LookupDescription.MODULE_NAME, LookupDescription.DOCUMENT_NAME);
+		query.getFilter().addEquals(LookupDescription.descriptionPropertyName, description);
+		long result = query.beanResults().size();
+		persistence.commit(true);
+		// the commit closed that persistence; the thread's next one is the test's
+		AbstractPersistence.get().setUser(u);
 		return result;
 	}
 

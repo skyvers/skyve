@@ -49,6 +49,7 @@ import org.skyve.metadata.model.Attribute.AttributeType;
 import org.skyve.metadata.model.document.Bizlet;
 import org.skyve.metadata.model.document.Bizlet.DomainValue;
 import org.skyve.metadata.model.document.Document;
+import org.skyve.metadata.model.document.DomainType;
 import org.skyve.metadata.model.document.Reference;
 import org.skyve.metadata.model.document.Relation;
 import org.skyve.metadata.module.Module;
@@ -176,18 +177,21 @@ final class ConversationEngine {
 
 	/**
 	 * Sets a binding to a typed value as the user would by entering the field, typing or picking the value and leaving
-	 * the field: the view must show an enabled input widget for it (for a lookup, with its pick, or when clearing its
-	 * clear, enabled), then its focus, change and blur handlers' event actions run in that order (for a lookup, its picked
-	 * handlers', or when clearing its cleared handlers'). {@code <rerender>} runs
+	 * the field, in the order a browser produces: the view must show an enabled input widget for it (for a lookup, with
+	 * its pick, or when clearing its clear, enabled); its focus handler's event actions run against the value as it
+	 * was; the value is assigned; then its change and blur handlers' event actions run, in that order (for a lookup,
+	 * which takes no focus, its picked handler's, or when clearing its cleared handler's). {@code <rerender>} runs
 	 * {@link Bizlet#preRerender(String, Bean, org.skyve.web.WebContext)} with the binding as the source, and
 	 * {@code <server>} runs its action as {@link #action(String)} does, but without needing a toolbar action, button or
 	 * link, as the widget's event is what fires it; handlers after an action that replaces the bean run against the new
-	 * bean's document and view.
+	 * bean's document and view. When focus handlers ran, the widget is guarded again as they left the view, as the
+	 * browser shows it before the user types.
 	 *
 	 * <p>Refused before anything is assigned when the guard refuses the binding, the value is of the wrong type, a
 	 * handler holds a client-only event action, or the value is not one the widget offers: an association's record its
 	 * lookup would not list, a combo's or radio group's value outside its domain values for the bean, or a spinner's or
-	 * slider's number outside its declared minimum and maximum.
+	 * slider's number outside its declared minimum and maximum. A refusal after focus handlers ran rolls them back with
+	 * the request.
 	 *
 	 * @param binding the binding as the view declares it; must not be {@code null}
 	 * @param json the typed JSON value (see {@link ConversationValues}), or {@code null} to clear
@@ -203,29 +207,61 @@ final class ConversationEngine {
 
 		Attribute attribute = attribute(document, binding);
 		Object value = ConversationValues.decode(attribute, binding, json);
-		List<EventAction> actions = field.getSetActions(clearing);
-		refuseClientOnly(binding, actions);
+		List<EventAction> focusActions = field.getFocusActions();
+		refuseClientOnly(binding, focusActions);
+		List<EventAction> setActions = field.getSetActions(clearing);
+		refuseClientOnly(binding, setActions);
+		if (! focusActions.isEmpty()) {
+			bean = handle(binding, document, view, bean, focusActions);
+			document = document(bean);
+			view = view(document, bean);
+			field = settableField(ViewGuard.guard(user, document, view, uxui, bean), binding, clearing);
+			setActions = field.getSetActions(clearing);
+			refuseClientOnly(binding, setActions);
+		}
 		if (value != null) {
 			value = (attribute.getAttributeType() == AttributeType.association) ?
 						offeredBean(field, document, attribute, bean, binding, (String) value) :
 						offeredValue(field, document, bean, binding, value);
 		}
 		BindUtil.populateProperty(user, bean, binding, value, true);
+		return changed(handle(binding, document, view, bean, setActions));
+	}
 
+	/**
+	 * Runs the event actions of a widget's handlers, in order.
+	 *
+	 * @param binding the widget's binding, the source of a rerender; must not be {@code null}
+	 * @param document the bean's document; must not be {@code null}
+	 * @param view the view whose widget's handlers hold the event actions; must not be {@code null}
+	 * @param bean the conversation's bean; must not be {@code null}
+	 * @param actions the event actions, each a {@link RerenderEventAction} or a {@link ServerSideActionEventAction};
+	 * 			must not be {@code null}
+	 * @return the conversation's bean afterwards, which a server action can replace; never {@code null}
+	 * @throws Exception if application code fails
+	 */
+	private @Nonnull Bean handle(@Nonnull String binding,
+									@Nonnull Document document,
+									@Nonnull View view,
+									@Nonnull Bean bean,
+									@Nonnull List<EventAction> actions)
+	throws Exception {
+		Bean result = bean;
+		Document resultDocument = document;
 		for (EventAction action : actions) {
 			if (action instanceof RerenderEventAction) {
-				preRerender(binding, document, bean);
+				preRerender(binding, resultDocument, result);
 			}
 			else if (action instanceof ServerSideActionEventAction server) {
 				// the view validator requires an event's action to be declared in the view the handler is in
 				Action viewAction = Objects.requireNonNull(view.getAction(server.getActionName()), "The event's view action");
 				// the browser requests an event's action by its class, as for a button; the widget's event is its trigger
-				bean = runAction(document, bean, Objects.requireNonNull(viewAction.getResourceName(), "The event's action class"));
+				result = runAction(resultDocument, result, Objects.requireNonNull(viewAction.getResourceName(), "The event's action class"));
 				// the action can replace the bean, so the handlers that follow work on its document
-				document = document(bean);
+				resultDocument = document(result);
 			}
 		}
-		return changed(bean);
+		return result;
 	}
 
 	/**
@@ -429,9 +465,6 @@ final class ConversationEngine {
 	 * domain values, obtained for the bean as the renderers obtain them (constant, variant or dynamic), and a spinner's
 	 * or slider's number must lie within its declared minimum and maximum. Other widgets offer any value of the type.
 	 *
-	 * <p>Domain values are compared by code: an enumeration value by its code, any other value by its text, so a
-	 * domain whose codes are written differently from a value's text (such as a decimal's trailing zeros) offers none.
-	 *
 	 * @param field the binding's field; must not be {@code null}
 	 * @param document the document of the bean being set; must not be {@code null}
 	 * @param bean the bean being set; must not be {@code null}
@@ -448,21 +481,62 @@ final class ConversationEngine {
 											@Nonnull Object value) {
 		InputWidget widget = field.getWidget();
 		if ((widget instanceof Combo) || (widget instanceof Radio)) {
-			String code = (value instanceof Enumeration enumeration) ? enumeration.toCode() : value.toString();
-			for (DomainValue domainValue : domainValues(document, bean, binding)) {
-				if (code.equals(domainValue.getCode())) {
-					return value;
-				}
+			if (! offers(domainValues(document, bean, binding), value)) {
+				throw ConversationRefusal.forbidden(NOT_OFFERED, binding + " does not offer " + code(value));
 			}
-			throw ConversationRefusal.forbidden(NOT_OFFERED, binding + " does not offer " + code);
 		}
-		if (widget instanceof Spinner spinner) {
-			refuseOutOfRange(spinner.getMin(), spinner.getMax(), binding, value);
-		}
-		else if (widget instanceof Slider slider) {
-			refuseOutOfRange(slider.getMin(), slider.getMax(), binding, value);
+		else {
+			refuseOutOfRange(widget, binding, value);
 		}
 		return value;
+	}
+
+	/**
+	 * Decides whether domain values hold a value. A decimal matches a code that is the same number, whatever its
+	 * scale ({@code 1.50} matches {@code 1.5}); any other value matches a code equal to its {@link #code}.
+	 *
+	 * <p>Complexity: O(d) time, where d is the number of domain values.
+	 *
+	 * @param domainValues the domain values; must not be {@code null}
+	 * @param value the decoded value; must not be {@code null}
+	 * @return {@code true} if a domain value has the value's code
+	 */
+	static boolean offers(@Nonnull List<DomainValue> domainValues, @Nonnull Object value) {
+		BigDecimal number = (value instanceof Decimal decimal) ? decimal.bigDecimalValue() : null;
+		String code = code(value);
+		for (DomainValue domainValue : domainValues) {
+			String domainCode = domainValue.getCode();
+			if ((number == null) ? code.equals(domainCode) : sameNumber(number, domainCode)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Returns the code a domain value has for a value: an enumeration's code, else the value's text.
+	 *
+	 * @param value the decoded value; must not be {@code null}
+	 * @return the code; never {@code null}
+	 */
+	private static @Nonnull String code(@Nonnull Object value) {
+		return (value instanceof Enumeration enumeration) ? enumeration.toCode() : value.toString();
+	}
+
+	/**
+	 * Decides whether a domain code is a number equal to a decimal, whatever their scales.
+	 *
+	 * @param number the decimal; must not be {@code null}
+	 * @param code the domain code; must not be {@code null}
+	 * @return {@code true} if the code is a number equal to the decimal; {@code false} if it differs or is not a number
+	 */
+	private static boolean sameNumber(@Nonnull BigDecimal number, @Nonnull String code) {
+		try {
+			return number.compareTo(new BigDecimal(code)) == 0;
+		}
+		catch (@SuppressWarnings("unused") NumberFormatException e) {
+			return false;
+		}
 	}
 
 	/**
@@ -473,17 +547,62 @@ final class ConversationEngine {
 	 * @param bean the bean being set; must not be {@code null}
 	 * @param binding the binding being set; must not be {@code null}
 	 * @return the domain values; never {@code null}
+	 * @throws ConversationRefusal {@value #NOT_OFFERED} for a dynamic domain whose owning bean is not set
 	 */
 	private @Nonnull List<DomainValue> domainValues(@Nonnull Document document, @Nonnull Bean bean, @Nonnull String binding) {
 		TargetMetaData target = BindUtil.getMetaDataForBinding(customer, customer.getModule(document.getOwningModuleName()), document, binding);
 		Attribute attribute = Objects.requireNonNull(target.getAttribute(), "A bound attribute the guard let through");
 		int lastDot = binding.lastIndexOf('.');
 		Bean owningBean = (lastDot < 0) ? bean : (Bean) BindUtil.get(bean, binding.substring(0, lastDot));
-		return ((DocumentImpl) target.getDocument()).getDomainValues(customer, attribute.getDomainType(), attribute, owningBean, true);
+		return domainValues(customer, (DocumentImpl) target.getDocument(), attribute, owningBean, binding);
 	}
 
 	/**
-	 * Refuses a number outside a spinner's or slider's declared range.
+	 * Obtains an attribute's domain values for its owning bean, as the renderers do. A dynamic domain whose owning bean
+	 * is not set (a compound binding through an empty association) offers nothing, as the browser's list is then
+	 * empty, and is refused rather than its bizlet being asked for a {@code null} bean.
+	 *
+	 * @param customer the user's customer; must not be {@code null}
+	 * @param owningDocument the document that declares the attribute; must not be {@code null}
+	 * @param attribute the bound attribute; must not be {@code null}
+	 * @param owningBean the bean that holds the attribute, or {@code null} if the binding's owner is not set
+	 * @param binding the binding being set; must not be {@code null}
+	 * @return the domain values; never {@code null}
+	 * @throws ConversationRefusal {@value #NOT_OFFERED} for a dynamic domain with no owning bean
+	 */
+	static @Nonnull List<DomainValue> domainValues(@Nonnull CustomerImpl customer,
+													@Nonnull DocumentImpl owningDocument,
+													@Nonnull Attribute attribute,
+													@Nullable Bean owningBean,
+													@Nonnull String binding) {
+		DomainType domainType = attribute.getDomainType();
+		if ((owningBean == null) && (domainType == DomainType.dynamic)) {
+			throw ConversationRefusal.forbidden(NOT_OFFERED, binding + " offers nothing until its owner is set");
+		}
+		return owningDocument.getDomainValues(customer, domainType, attribute, owningBean, true);
+	}
+
+	/**
+	 * Refuses a number outside a spinner's or slider's declared range. Other widgets, and a spinner or slider with no
+	 * minimum or maximum, take any number.
+	 *
+	 * @param widget the binding's input widget; must not be {@code null}
+	 * @param binding the binding being set; must not be {@code null}
+	 * @param value the decoded value; for a spinner or slider, a {@link Decimal} or an integer {@link Number}; must
+	 * 			not be {@code null}
+	 * @throws ConversationRefusal {@value #OUT_OF_RANGE} if the number is outside the range
+	 */
+	static void refuseOutOfRange(@Nonnull InputWidget widget, @Nonnull String binding, @Nonnull Object value) {
+		if (widget instanceof Spinner spinner) {
+			refuseOutOfRange(spinner.getMin(), spinner.getMax(), binding, value);
+		}
+		else if (widget instanceof Slider slider) {
+			refuseOutOfRange(slider.getMin(), slider.getMax(), binding, value);
+		}
+	}
+
+	/**
+	 * Refuses a number outside a range.
 	 *
 	 * @param min the declared minimum, or {@code null} for none
 	 * @param max the declared maximum, or {@code null} for none

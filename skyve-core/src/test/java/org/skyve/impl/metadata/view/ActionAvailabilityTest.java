@@ -306,7 +306,8 @@ class ActionAvailabilityTest {
 
 	/**
 	 * A direct trigger is one the user can use: a toolbar action, a button or a link. An event action counts for
-	 * {@code check}, but not for {@code isDirectlyReachable}, for custom and built-in actions alike.
+	 * {@code check}, but not for {@code isDirectlyReachable}, for custom and built-in actions alike; an action that is
+	 * also on the toolbar or a button stays directly reachable through that.
 	 */
 	@Test
 	void onlyToolbarButtonAndLinkTriggersAreDirectlyReachable() {
@@ -314,8 +315,13 @@ class ActionAvailabilityTest {
 		ActionImpl toolbar = customAction("tool", "ToolClass");
 		toolbar.setXmlInvisibleCondition("toolHidden");
 		view.putAction(toolbar);
+		ActionImpl toolbarAndEvent = customAction("toolEvt", "ToolEvtClass");
+		toolbarAndEvent.setXmlInvisibleCondition("toolHidden");
+		view.putAction(toolbarAndEvent);
 		String evented = eventAction(view, "evt");
 		String buttoned = eventAction(view, "btn");
+		String buttonedAndEvented = eventAction(view, "btnEvt");
+		String linked = eventAction(view, "lnk");
 		ActionImpl save = new ActionImpl();
 		save.setName("save");
 		save.setImplicitName(ImplicitActionName.Save);
@@ -323,15 +329,23 @@ class ActionAvailabilityTest {
 		view.putAction(save);
 		Form form = new Form();
 		TextField field = textField("fieldHidden");
-		field.getChangedActions().add(server(evented));
+		List<EventAction> changed = field.getChangedActions();
+		changed.add(server(evented));
+		changed.add(server("toolEvt"));
+		changed.add(server(buttonedAndEvented));
 		field.getBlurActions().add(server("save"));
 		addToForm(form, field);
 		addToForm(form, button(buttoned));
+		addToForm(form, button(buttonedAndEvented));
+		addToForm(form, link(linked, "linkHidden"));
 		view.getContained().add(form);
 
-		String[] conditions = {"toolHidden", "fieldHidden"};
+		String[] conditions = {"toolHidden", "fieldHidden", "linkHidden"};
 		assertAll(Stream.of(cases("toolbar", t -> ! is(t, "toolHidden"), t -> direct(view, t, "ToolClass"), conditions),
+								cases("toolbar and event", t -> ! is(t, "toolHidden"), t -> direct(view, t, "ToolEvtClass"), conditions),
 								cases("button", t -> true, t -> direct(view, t, "btnClass"), conditions),
+								cases("button and event", t -> true, t -> direct(view, t, "btnEvtClass"), conditions),
+								cases("link", t -> ! is(t, "linkHidden"), t -> direct(view, t, "lnkClass"), conditions),
 								cases("event", t -> false, t -> direct(view, t, "evtClass"), conditions),
 								cases("event for check", t -> ! is(t, "fieldHidden"), t -> passes(view, t, "evtClass"), conditions),
 								cases("event Save", t -> false, t -> direct(view, t, ImplicitActionName.Save), conditions),

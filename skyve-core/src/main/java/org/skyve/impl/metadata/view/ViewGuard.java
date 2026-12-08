@@ -204,10 +204,26 @@ public final class ViewGuard extends NoOpViewVisitor {
 		}
 
 		/**
-		 * Returns the event actions the browser runs when the user enters the widget, changes its value and leaves it,
-		 * in the order it runs them: the widget's focus handler's actions, its change handler's actions, then its blur
-		 * handler's actions; for a lookup, which has none of these, its picked handler's actions, or its cleared
-		 * handler's actions when the value is cleared.
+		 * Returns the event actions the browser runs when the user enters the widget, before the value changes: its focus
+		 * handler's actions. A widget that cannot take the focus, such as a lookup, has none.
+		 *
+		 * <p>Complexity: O(h) time and space, where h is the number of the focus handler's event actions.
+		 *
+		 * @return a new mutable list, empty when there are none; never {@code null}
+		 */
+		public @Nonnull List<EventAction> getFocusActions() {
+			List<EventAction> result = new ArrayList<>();
+			if (widget instanceof Focusable focusable) {
+				result.addAll(focusable.getFocusActions());
+			}
+			return result;
+		}
+
+		/**
+		 * Returns the event actions the browser runs once the value has changed and the user leaves the widget, in the
+		 * order it runs them: the widget's change handler's actions, then its blur handler's actions; for a lookup,
+		 * which has none of these, its picked handler's actions, or its cleared handler's actions when the value is
+		 * cleared. The focus handler's actions, which run before the value changes, are {@link #getFocusActions()}.
 		 *
 		 * <p>Complexity: O(h) time and space, where h is the number of event actions of those handlers.
 		 *
@@ -220,14 +236,10 @@ public final class ViewGuard extends NoOpViewVisitor {
 				result.addAll(clearing ? lookup.getClearedActions() : lookup.getPickedActions());
 			}
 			else {
-				Focusable focusable = (widget instanceof Focusable f) ? f : null;
-				if (focusable != null) {
-					result.addAll(focusable.getFocusActions());
-				}
 				if (widget instanceof Changeable changeable) {
 					result.addAll(changeable.getChangedActions());
 				}
-				if (focusable != null) {
+				if (widget instanceof Focusable focusable) {
 					result.addAll(focusable.getBlurActions());
 				}
 			}

@@ -105,7 +105,9 @@ class ConversationAgentFixtureH2Test extends AbstractSkyveTest {
 		Map<String, Object> saved = ok(client.post(op(c(approved), "save")));
 		String bizId = bizId(saved);
 		Map<String, Object> reopened = ok(client.post(open(KITCHEN_SINK, AGENT_FIXTURE, bizId)));
-		Map<String, Object> deleted = ok(client.post(op(c(reopened), "delete")));
+		String reopenedC = c(reopened);
+		Map<String, Object> deleted = ok(client.post(op(reopenedC, "delete")));
+		MockHttpServletResponse ended = client.post(op(reopenedC, OBSERVE));
 		MockHttpServletResponse gone = client.post(open(KITCHEN_SINK, AGENT_FIXTURE, bizId));
 		assertAll(() -> assertEquals(new BigDecimal("20.00"), value(taxed, AgentFixture.amountExTaxPropertyName)),
 					() -> assertEquals(new BigDecimal("2.00"), value(taxed, AgentFixture.amountTaxPropertyName)),
@@ -125,6 +127,7 @@ class ConversationAgentFixtureH2Test extends AbstractSkyveTest {
 					() -> assertEquals(Boolean.TRUE, value(reopened, AgentFixture.lockedPropertyName)),
 					() -> assertEquals(Boolean.TRUE, value(reopened, AgentFixture.approvedPropertyName)),
 					() -> assertEquals(Boolean.TRUE, deleted.get("deleted")),
+					() -> assertRefused(ended, HttpServletResponse.SC_CONFLICT, "conversationEnded"),
 					() -> assertEquals(List.of(GONE_MESSAGE), assertRefused(gone, ConversationServlet.SC_UNPROCESSABLE_CONTENT, "invalid").get("messages")));
 	}
 

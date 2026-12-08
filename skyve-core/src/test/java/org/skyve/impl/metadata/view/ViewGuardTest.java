@@ -254,7 +254,7 @@ class ViewGuardTest {
 	}
 
 	@Test
-	void aSetRunsTheFocusThenTheChangeThenTheBlurActionsAndALookupItsPickedOrClearedActions() {
+	void theFocusActionsComeBeforeTheValueChangesThenTheChangeAndBlurActionsAndALookupsPickedOrClearedActions() {
 		EventAction focus = new SetDisabledEventAction();
 		EventAction change = new RerenderEventAction();
 		EventAction blur = new ServerSideActionEventAction();
@@ -284,11 +284,15 @@ class ViewGuardTest {
 		Field lookupField = Objects.requireNonNull(guard.getField("lookup"));
 		Field mapField = Objects.requireNonNull(guard.getField("map"));
 		Field htmlField = Objects.requireNonNull(guard.getField("html"));
-		assertAll(() -> assertEquals(List.of(focus, change, blur), textField.getSetActions(false)),
-					() -> assertEquals(List.of(focus, change, blur), textField.getSetActions(true)),
+		assertAll(() -> assertEquals(List.of(focus), textField.getFocusActions()),
+					() -> assertEquals(List.of(change, blur), textField.getSetActions(false)),
+					() -> assertEquals(List.of(change, blur), textField.getSetActions(true)),
+					() -> assertEquals(List.of(), lookupField.getFocusActions(), "a lookup cannot take the focus"),
 					() -> assertEquals(List.of(picked), lookupField.getSetActions(false)),
 					() -> assertEquals(List.of(cleared), lookupField.getSetActions(true)),
+					() -> assertEquals(List.of(), mapField.getFocusActions(), "changeable but not focusable"),
 					() -> assertEquals(List.of(mapChange), mapField.getSetActions(false), "changeable but not focusable"),
+					() -> assertEquals(List.of(), htmlField.getFocusActions(), "neither changeable nor focusable"),
 					() -> assertEquals(List.of(), htmlField.getSetActions(false), "neither changeable nor focusable"));
 	}
 

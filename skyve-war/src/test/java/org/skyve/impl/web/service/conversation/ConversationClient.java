@@ -69,6 +69,11 @@ final class ConversationClient {
 		StateUtil.addSession(user.getId(), session);
 	}
 
+	/** Returns the session the requests belong to. */
+	MockHttpSession session() {
+		return session;
+	}
+
 	/** Opens a new kitchen sink document and returns its conversation. */
 	String conversation(String documentName) throws Exception {
 		return c(ok(post(open(documentName))));

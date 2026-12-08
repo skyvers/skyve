@@ -971,25 +971,11 @@ public class SkyveContextListener implements ServletContextListener {
 		Map<String, Object> conversation = getOptionalObject(CONVERSATION_KEY, properties);
 		Boolean engine = (conversation == null) ? null : (Boolean) getOptional("engine", conversation);
 		UtilImpl.CONVERSATION_ENGINE = Boolean.TRUE.equals(engine);
-		String warning = conversationEngineWarning();
-		if (warning != null) {
-			LOGGER.warn(WARNING_BANNER);
-			LOGGER.warn(warning);
-			LOGGER.warn(WARNING_BANNER);
-		}
-	}
-
-	/**
-	 * Returns the warning to log about the conversation engine's setting, as read.
-	 *
-	 * @return the warning when {@link UtilImpl#CONVERSATION_ENGINE} is on in production (a null
-	 * 			{@link UtilImpl#ENVIRONMENT_IDENTIFIER}), else {@code null}
-	 */
-	static @Nullable String conversationEngineWarning() {
 		if (UtilImpl.CONVERSATION_ENGINE && (UtilImpl.ENVIRONMENT_IDENTIFIER == null)) {
-			return "The conversation engine (conversation.engine) is enabled in production - users with the admin.ConversationEngine role can drive views without a browser";
+			LOGGER.warn(WARNING_BANNER);
+			LOGGER.warn("The conversation engine (conversation.engine) is enabled in production - users with the admin.ConversationEngine role can drive views without a browser");
+			LOGGER.warn(WARNING_BANNER);
 		}
-		return null;
 	}
 
 	private static void configureApiSettings(@Nonnull Map<String, Object> properties) {

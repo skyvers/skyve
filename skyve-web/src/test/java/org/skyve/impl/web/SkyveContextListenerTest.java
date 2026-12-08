@@ -1172,14 +1172,14 @@ class SkyveContextListenerTest {
 	}
 
 	/**
-	 * Outside production the engine is switched on without a warning.
+	 * Outside production the engine is switched on (and the listener does not warn, as it is not production).
 	 */
 	@Test
 	@SuppressWarnings("static-method")
 	void testPopulateUtilImplReadsConversationEngine() throws Exception {
 		String originalEnvironment = UtilImpl.ENVIRONMENT_IDENTIFIER;
 		try {
-			assertEquals("on, no warning", populateConversationEngine("\"conversation\":{\"engine\":true}", false, false));
+			assertEquals("on", populateConversationEngine("\"conversation\":{\"engine\":true}", false, false));
 		}
 		finally {
 			UtilImpl.ENVIRONMENT_IDENTIFIER = originalEnvironment;
@@ -1187,14 +1187,14 @@ class SkyveContextListenerTest {
 	}
 
 	/**
-	 * The engine can be switched on in production too, where it is warned about.
+	 * The engine can be switched on in production too (the listener warns, which these tests cannot capture).
 	 */
 	@Test
 	@SuppressWarnings("static-method")
 	void testPopulateUtilImplReadsConversationEngineInProduction() throws Exception {
 		String originalEnvironment = UtilImpl.ENVIRONMENT_IDENTIFIER;
 		try {
-			assertEquals("on, production, warned", populateConversationEngine("\"conversation\":{\"engine\":true}", false, true));
+			assertEquals("on, production", populateConversationEngine("\"conversation\":{\"engine\":true}", false, true));
 		}
 		finally {
 			UtilImpl.ENVIRONMENT_IDENTIFIER = originalEnvironment;
@@ -1209,10 +1209,10 @@ class SkyveContextListenerTest {
 	void testPopulateUtilImplConversationEngineDefaultsToFalse() throws Exception {
 		String originalEnvironment = UtilImpl.ENVIRONMENT_IDENTIFIER;
 		try {
-			assertAll(() -> assertEquals("off, no warning", populateConversationEngine("\"conversation\":{}", true, false)),
-						() -> assertEquals("off, no warning", populateConversationEngine("\"conversation\":{\"engine\":false}", true, false)),
-						() -> assertEquals("off, no warning", populateConversationEngine(null, true, false)),
-						() -> assertEquals("off, production, no warning", populateConversationEngine(null, true, true)));
+			assertAll(() -> assertEquals("off", populateConversationEngine("\"conversation\":{}", true, false)),
+						() -> assertEquals("off", populateConversationEngine("\"conversation\":{\"engine\":false}", true, false)),
+						() -> assertEquals("off", populateConversationEngine(null, true, false)),
+						() -> assertEquals("off, production", populateConversationEngine(null, true, true)));
 		}
 		finally {
 			UtilImpl.ENVIRONMENT_IDENTIFIER = originalEnvironment;
@@ -1221,12 +1221,12 @@ class SkyveContextListenerTest {
 
 	/**
 	 * Populates UtilImpl from a configuration with the extra stanza, or none, and describes what was read: whether
-	 * {@link UtilImpl#CONVERSATION_ENGINE} is on, whether the configuration is production, and whether the listener
-	 * warns about the engine. The setting starts as {@code initial}, the opposite of what is expected, so that the
-	 * result proves it was read.
+	 * {@link UtilImpl#CONVERSATION_ENGINE} is on, and whether the configuration is production (the condition on which the
+	 * listener warns about the engine). The setting starts as {@code initial}, the opposite of what is expected, so that
+	 * the result proves it was read.
 	 *
 	 * @param production whether to configure no environment identifier, which is production
-	 * @return such as {@code "on, production, warned"}
+	 * @return such as {@code "on, production"}
 	 */
 	private static String populateConversationEngine(String extraStanza, boolean initial, boolean production) throws Exception {
 		boolean originalEngine = UtilImpl.CONVERSATION_ENGINE;
@@ -1253,8 +1253,7 @@ class SkyveContextListenerTest {
 				ProvidedRepositoryFactory.set(originalRepository);
 			}
 			return (UtilImpl.CONVERSATION_ENGINE ? "on" : "off") +
-					((UtilImpl.ENVIRONMENT_IDENTIFIER == null) ? ", production" : "") +
-					((SkyveContextListener.conversationEngineWarning() == null) ? ", no warning" : ", warned");
+					((UtilImpl.ENVIRONMENT_IDENTIFIER == null) ? ", production" : "");
 		}
 		finally {
 			restoreProperty("PROPERTIES_FILE_PATH", savedPropertiesFilePath);

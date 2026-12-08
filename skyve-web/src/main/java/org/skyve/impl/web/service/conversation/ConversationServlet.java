@@ -6,7 +6,10 @@ import java.io.PrintWriter;
 import java.nio.charset.StandardCharsets;
 import java.security.Principal;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -61,8 +64,12 @@ import jakarta.servlet.http.HttpSession;
  *
  * <p>The conversation is kept and resumed exactly as the SmartClient edit servlet keeps it (in the conversations
  * cache, bound to the HTTP session), and only conversations this endpoint opened in the session can be resumed: any
- * other answers {@code conversationEnded}. Every response carries the session's CSRF token in its
- * {@code X-CSRF-TOKEN} header, once the gate has passed. {@code GET} is not supported ({@link HttpServlet}'s 405).
+ * other answers {@code conversationEnded}, as does one this endpoint deleted, or the oldest once a session has opened
+ * more than {@value #MAXIMUM_OPENED} (the session remembers the keys of its open conversations, and so would otherwise
+ * grow with every {@code open}). A conversation that leaves the cache answers {@code conversationEnded} too, but its
+ * key stays remembered until it is deleted or forgotten, or the session ends. Every response carries the session's
+ * CSRF token in its {@code X-CSRF-TOKEN} header, once the gate has passed. {@code GET} is not supported
+ * ({@link HttpServlet}'s 405).
  *
  * <p>Threading: thread-safe. A request on a conversation that another request is working on is refused
  * ({@code busy}, status 409) rather than queued, as two requests on one conversation would otherwise each work on a
@@ -92,8 +99,15 @@ public class ConversationServlet extends HttpServlet {
 	private static final int CONVERSATION_KEY_LENGTH = 36;
 	/** The operations. */
 	private static final Set<String> OPS = Set.of("open", "observe", "set", "get", "action", "save", "delete");
-	/** The prefix of the session attribute that marks a conversation this endpoint opened, followed by its key. */
-	private static final String OPENED_ATTRIBUTE_PREFIX = ConversationServlet.class.getName() + '.';
+	/**
+	 * The session attribute that holds the keys of the conversations this endpoint opened in the session and has not
+	 * seen deleted, oldest first: an unmodifiable set, replaced on every change.
+	 */
+	static final String OPENED_ATTRIBUTE_NAME = ConversationServlet.class.getName() + ".opened";
+	/** The most conversations a session keeps open through the endpoint; opening another forgets the oldest. */
+	static final int MAXIMUM_OPENED = 100;
+	/** Serialises the changes to the sessions' opened conversations, in this server. */
+	private static final Object OPENED_LOCK = new Object();
 
 	/** The keys of the conversations a request is working on, in this server. */
 	private static final Set<String> BUSY = ConcurrentHashMap.newKeySet();
@@ -160,7 +174,9 @@ public class ConversationServlet extends HttpServlet {
 	/**
 	 * Gets or starts the conversation, runs the operation in its transaction and answers, as the SmartClient edit
 	 * servlet does: the answer is built before the conversation is committed and cached, and anything short of that
-	 * (a refusal, an exception or an error) is rolled back and the conversation is not cached again.
+	 * (a refusal, an exception or an error) is rolled back and the conversation is not cached again. A failure after the
+	 * commit, in caching the conversation, answers status 500 for work that was committed, as the edit servlet does.
+	 * An {@code open} that answers is remembered in the session, and a {@code delete} that answers is forgotten.
 	 *
 	 * @param request the request; must not be {@code null}
 	 * @param session the request's session, whose CSRF token the request carried; must not be {@code null}
@@ -188,8 +204,12 @@ public class ConversationServlet extends HttpServlet {
 			ConversationEngine engine = new ConversationEngine(user, uxui, webContext, persistence);
 			String answer = JSON.marshall(run(engine, body, op));
 			engine.keep();
+			String key = webContext.getKey();
 			if (webId == null) {
-				session.setAttribute(OPENED_ATTRIBUTE_PREFIX + webContext.getKey(), Boolean.TRUE);
+				remember(session, key);
+			}
+			else if ("delete".equals(op)) {
+				forget(session, key);
 			}
 			answered = true;
 			return new Reply(HttpServletResponse.SC_OK, answer);
@@ -233,14 +253,68 @@ public class ConversationServlet extends HttpServlet {
 		}
 		String key = webId.substring(0, CONVERSATION_KEY_LENGTH);
 		// a conversation the user has open in a browser, or any other, is not the endpoint's to drive
-		AbstractWebContext result = Boolean.TRUE.equals(session.getAttribute(OPENED_ATTRIBUTE_PREFIX + key)) ?
-										StateUtil.getCachedConversation(webId, request) :
-										null;
+		AbstractWebContext result = opened(session).contains(key) ? StateUtil.getCachedConversation(webId, request) : null;
 		if ((result == null) || (result.getNullableCurrentBean() == null)) {
 			throw new ConversationEndedException(request.getLocale());
 		}
 		Objects.requireNonNull(result.getConversation(), "The cached conversation's persistence").setForThread();
 		return result;
+	}
+
+	/**
+	 * Returns the keys of the conversations this endpoint opened in a session and has not forgotten, oldest first.
+	 *
+	 * <p>Complexity: O({@value #MAXIMUM_OPENED}) time and space, as the set is copied.
+	 *
+	 * @param session the session; must not be {@code null}
+	 * @return a new mutable set of the keys; never {@code null}
+	 */
+	private static @Nonnull Set<String> opened(@Nonnull HttpSession session) {
+		Set<String> result = new LinkedHashSet<>();
+		if (session.getAttribute(OPENED_ATTRIBUTE_NAME) instanceof Set<?> keys) {
+			for (Object key : keys) {
+				result.add((String) key);
+			}
+		}
+		return result;
+	}
+
+	/**
+	 * Remembers that this endpoint opened a conversation in a session, forgetting the oldest beyond
+	 * {@link #MAXIMUM_OPENED}.
+	 *
+	 * <p>Complexity: O({@value #MAXIMUM_OPENED}) time and space, as the set is copied.
+	 *
+	 * @param session the session; must not be {@code null}
+	 * @param key the conversation's key; must not be {@code null}
+	 */
+	private static void remember(@Nonnull HttpSession session, @Nonnull String key) {
+		synchronized (OPENED_LOCK) {
+			Set<String> keys = opened(session);
+			keys.add(key);
+			Iterator<String> oldest = keys.iterator();
+			while (keys.size() > MAXIMUM_OPENED) {
+				oldest.next();
+				oldest.remove();
+			}
+			session.setAttribute(OPENED_ATTRIBUTE_NAME, Collections.unmodifiableSet(keys));
+		}
+	}
+
+	/**
+	 * Forgets a conversation this endpoint opened in a session, so that it can no longer be resumed.
+	 *
+	 * <p>Complexity: O({@value #MAXIMUM_OPENED}) time and space, as the set is copied.
+	 *
+	 * @param session the session; must not be {@code null}
+	 * @param key the conversation's key; must not be {@code null}
+	 */
+	private static void forget(@Nonnull HttpSession session, @Nonnull String key) {
+		synchronized (OPENED_LOCK) {
+			Set<String> keys = opened(session);
+			keys.remove(key);
+			session.setAttribute(OPENED_ATTRIBUTE_NAME, Collections.unmodifiableSet(keys));
+		}
 	}
 
 	/**
