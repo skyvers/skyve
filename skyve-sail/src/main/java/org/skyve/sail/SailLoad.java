@@ -673,6 +673,7 @@ public final class SailLoad {
 		verdict(execute("task", task));
 	}
 
+	@SuppressWarnings("java:S5960") // the harness is test support: a failed check must fail the test with a JUnit assertion
 	private static void verdict(@Nonnull SailLoadReport report) {
 		List<Executable> failures = new ArrayList<>();
 		for (Violation violation : report.violations()) {
@@ -754,7 +755,7 @@ public final class SailLoad {
 	 * @return the report
 	 * @throws IllegalArgumentException	if a setting is invalid
 	 */
-	@SuppressWarnings("resource") // the prefixing stream wraps standard output, which must stay open: it is put back, not closed
+	@SuppressWarnings({"resource", "java:S106", "java:S1141", "java:S2142"}) // the prefixing stream wraps standard output, which must stay open: it is put back, not closed; the harness reports its progress and failures on the console of the test run; there is no logger to send them to; the outer try owns the clean-up of what the inner one does: extracting the inner would split them; the interrupt is handled here: the flag is deliberately left clear so that the clean-up that follows can wait
 	@Nonnull SailLoadReport execute(@Nonnull String name, @Nonnull VirtualUserTask task) {
 		SailSettings.Environment sources = (environment == null) ? SailSettings.Environment.current() : environment;
 		List<SailSettings.Layer> layers = (settings == load) ? List.of(load.layer()) : List.of(load.layer(), settings.layer());
@@ -835,6 +836,7 @@ public final class SailLoad {
 	 *
 	 * @return true if this thread was interrupted while it waited (its flag is then clear, for the caller to restore)
 	 */
+	@SuppressWarnings("java:S2142") // the interrupt is handled here: the flag is deliberately left clear so that the clean-up that follows can wait
 	private static boolean stop(@Nonnull Scheduler scheduler, @Nonnull Plan plan, @Nonnull List<String> problems) {
 		try {
 			if (! scheduler.stop(plan.stopLimit())) {
@@ -914,6 +916,7 @@ public final class SailLoad {
 		}
 	}
 
+	@SuppressWarnings("java:S106") // the harness reports its progress and failures on the console of the test run; there is no logger to send them to
 	private void runIteration(@Nonnull VirtualUser user, int iteration, @Nonnull VirtualUserTask task, @Nonnull Recorder recorder) {
 		int number = user.number();
 		user.iteration = iteration;

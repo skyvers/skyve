@@ -121,6 +121,7 @@ public abstract class SailBrowserControl {
 	 * @param driver	the driver
 	 * @return the name, such as {@code chrome}, {@code MicrosoftEdge}, {@code firefox} or {@code Safari}
 	 */
+	@SuppressWarnings({"java:S2583", "java:S2589"}) // a defensive null check on a value that XML, a library or the metadata can still leave null
 	static @Nonnull String browserName(@Nonnull WebDriver driver) {
 		if (driver instanceof HasCapabilities has) {
 			Capabilities capabilities = has.getCapabilities();

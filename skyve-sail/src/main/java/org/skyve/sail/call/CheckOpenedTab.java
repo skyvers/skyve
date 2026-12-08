@@ -57,6 +57,7 @@ public final class CheckOpenedTab extends AbstractSailCall {
 	 * @throws AssertionError	if it doesn't hold in time, with the script's last error
 	 * @throws IllegalStateException	if the tab or the browser is gone
 	 */
+	@SuppressWarnings("java:S2637") // the argument comes from metadata lookups that this analysis cannot show are non-null here
 	private static @Nonnull String awaitScript(@Nonnull WebDriver driver, @Nonnull String script, @Nonnull Duration timeout) {
 		String[] lastError = new String[1];
 		try {

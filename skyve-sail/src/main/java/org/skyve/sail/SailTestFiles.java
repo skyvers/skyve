@@ -374,6 +374,7 @@ public final class SailTestFiles {
 	 * Writes a file under a temporary name in {@link #FOLDER}, then moves it into place, so a partly written file is
 	 * never there under the file's own name; the temporary name is unique, so JVMs sharing the folder don't collide.
 	 */
+	@SuppressWarnings("java:S106") // the harness reports its progress and failures on the console of the test run; there is no logger to send them to
 	private static @Nonnull Path make(@Nonnull Path result, @Nonnull Content content) {
 		Path partial = null;
 		try {

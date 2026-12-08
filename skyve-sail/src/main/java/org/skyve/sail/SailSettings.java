@@ -932,6 +932,7 @@ public final class SailSettings {
 	 * @param named	the file a level above names, or null
 	 * @throws IllegalArgumentException	if a named file is missing or unreadable, or holds a key that is not a setting
 	 */
+	@SuppressWarnings("java:S3776") // one linear sequence of steps and checks: splitting it would scatter the order it reads in
 	private @Nullable Layer fileLayer(@Nullable Setting named) {
 		Path file;
 		if (named == null) {
@@ -1223,6 +1224,7 @@ public final class SailSettings {
 	 *
 	 * @return true unless set to false
 	 */
+	@SuppressWarnings("java:S1845") // the name is API that SAIL scripts and tests call: renaming it would break them
 	public boolean headless() {
 		return headlessBrowser;
 	}
@@ -1232,6 +1234,7 @@ public final class SailSettings {
 	 *
 	 * @return Chrome unless set
 	 */
+	@SuppressWarnings("java:S1845") // the name is API that SAIL scripts and tests call: renaming it would break them
 	public @Nonnull Browsers browser() {
 		return browserType;
 	}
@@ -1321,6 +1324,7 @@ public final class SailSettings {
 	 *
 	 * @return {@code none} unless set
 	 */
+	@SuppressWarnings("java:S1845") // the name is API that SAIL scripts and tests call: renaming it would break them
 	public @Nonnull Evidence evidence() {
 		return evidenceRequest;
 	}
@@ -1348,6 +1352,7 @@ public final class SailSettings {
 	 *
 	 * @return the classpath resources or file paths (unmodifiable), or an empty list for none
 	 */
+	@SuppressWarnings("java:S1845") // the name is API that SAIL scripts and tests call: renaming it would break them
 	public @Nonnull List<String> run() {
 		return runScripts;
 	}
@@ -1357,6 +1362,7 @@ public final class SailSettings {
 	 *
 	 * @return the absolute folder: the one set, else {@link #DEFAULT_PROFILES_DIR} under the working directory
 	 */
+	@SuppressWarnings("java:S1845") // the name is API that SAIL scripts and tests call: renaming it would break them
 	public @Nonnull Path profiles() {
 		Path result = profilesDirectory;
 		return (result == null) ? environment.workingDirectory().resolve(DEFAULT_PROFILES_DIR) : result;

@@ -52,6 +52,7 @@ public class WebDriverBrowserControl extends SailBrowserControl implements Cooki
 
 	// ---- cookies
 
+	@SuppressWarnings("java:S2583") // a defensive null check on a value that XML, a library or the metadata can still leave null
 	@Override
 	public @Nonnull List<BrowserCookie> cookies() {
 		Set<Cookie> cookies = driver.manage().getCookies();

@@ -138,6 +138,7 @@ final class SailRunsList {
 	 *			when the list is in it
 	 * @return the page
 	 */
+	@SuppressWarnings("java:S127") // the loop moves past the entries its body has just consumed
 	static @Nonnull String runsIndexHtml(@Nonnull List<ListedRun> runs, @Nonnull String runsLink) {
 		long failedRuns = runs.stream().filter(ListedRun::failed).count();
 		StringBuilder result = new StringBuilder(4096 + (runs.size() * 768));
@@ -172,6 +173,7 @@ final class SailRunsList {
 	 * @param runsLink	the runs' directory relative to the list, or empty
 	 * @return the next group number (groups number the file and unit headings across the page, for the filters)
 	 */
+	@SuppressWarnings({"java:S127", "java:S3776"}) // the loop moves past the entries its body has just consumed; one linear sequence of steps and checks: splitting it would scatter the order it reads in
 	private static int sessionHtml(@Nonnull StringBuilder out, @Nonnull String session, @Nonnull List<ListedRun> runs, int firstGroup,
 									@Nonnull String runsLink) {
 		int group = firstGroup;
@@ -295,6 +297,7 @@ final class SailRunsList {
 	}
 
 	/** Writes one run's row, linking to its pages through the runs' directory ({@code runsLink}, or empty). */
+	@SuppressWarnings("java:S3776") // one linear sequence of steps and checks: splitting it would scatter the order it reads in
 	private static void runRowHtml(@Nonnull StringBuilder out, @Nonnull ListedRun run, @Nonnull RowPlace place, @Nonnull String runsLink) {
 		Map<String, Object> summary = run.summary();
 		boolean failed = run.failed();

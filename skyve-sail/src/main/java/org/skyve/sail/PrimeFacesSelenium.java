@@ -118,6 +118,7 @@ public class PrimeFacesSelenium extends CrossBrowserSelenium {
 	 * @throws AssertionError	if the page has no such check box, or it is not displayed or is disabled
 	 * @throws IllegalStateException	if two clicks do not set the value
 	 */
+	@SuppressWarnings({"java:S3776", "java:S5960"}) // one linear sequence of steps and checks: splitting it would scatter the order it reads in; the harness is test support: a failed check must fail the test with a JUnit assertion
 	public void checkbox(String id, Boolean value) {
 		WebElement element = usable(id);
 		if (byId(String.format("%s_input", id)) == null) {
@@ -152,6 +153,7 @@ public class PrimeFacesSelenium extends CrossBrowserSelenium {
 		}
 	}
 
+	@SuppressWarnings("java:S100") // named for the _input suffix of the PrimeFaces widget it drives, and called by that name
 	public void _input(String id, String value) {
 		text(String.format("%s_input", id), value);
 	}
@@ -440,6 +442,7 @@ public class PrimeFacesSelenium extends CrossBrowserSelenium {
 	 *
 	 * @return	false if the page shows an error or fatal message (printed to standard error)
 	 */
+	@SuppressWarnings("java:S106") // the harness reports its progress and failures on the console of the test run; there is no logger to send them to
 	public boolean verifySuccess() {
 		WebElement messages = present(By.id("messages"));
 		if ((messages != null) && messages.isDisplayed()) {
@@ -460,6 +463,7 @@ public class PrimeFacesSelenium extends CrossBrowserSelenium {
 		Assertions.assertTrue(verifySuccess(), NOT_SUCCESSFUL);
 	}
 
+	@SuppressWarnings("java:S106") // the harness reports its progress and failures on the console of the test run; there is no logger to send them to
 	public boolean verifyFailure(String messageToCheck) {
 		WebElement messages = present(By.id("messages"));
 		if ((messages != null) && messages.isDisplayed()) {
@@ -494,6 +498,7 @@ public class PrimeFacesSelenium extends CrossBrowserSelenium {
 		Assertions.assertTrue(verifyFailure(), "Successful");
 	}
 
+	@SuppressWarnings("java:S106") // the harness reports its progress and failures on the console of the test run; there is no logger to send them to
 	public void confirm() {
 		// Wait for confirm dialog to appear
 		By id = By.id("confirmOK");
@@ -518,6 +523,7 @@ public class PrimeFacesSelenium extends CrossBrowserSelenium {
 		}
 	}
 
+	@SuppressWarnings("java:S106") // the harness reports its progress and failures on the console of the test run; there is no logger to send them to
 	public void waitForFullPageResponse(String oldViewState) {
 		WebDriverWait wait = new WebDriverWait(driver, Duration.ofSeconds(30));
 		try {
@@ -542,7 +548,7 @@ public class PrimeFacesSelenium extends CrossBrowserSelenium {
 		waitForAjaxResponse();
 	}
 
-	@SuppressWarnings("static-method")
+	@SuppressWarnings({"static-method", "java:S106"}) // the harness reports its progress and failures on the console of the test run; there is no logger to send them to
 	public void trace(String comment) {
 		System.out.println(comment);
 	}
@@ -600,6 +606,7 @@ public class PrimeFacesSelenium extends CrossBrowserSelenium {
 		}
 	}
 
+	@SuppressWarnings("java:S1168") // null is the result callers test for when the page has no such elements
 	public List<WebElement> byClass(String className) {
 		try {
 			return driver.findElements(By.className(className));
@@ -609,6 +616,7 @@ public class PrimeFacesSelenium extends CrossBrowserSelenium {
 		}
 	}
 
+	@SuppressWarnings("java:S1168") // null is the result callers test for when the page has no such elements
 	public List<WebElement> byCss(String selector) {
 		try {
 			return driver.findElements(By.cssSelector(selector));

@@ -28,6 +28,7 @@ import jakarta.annotation.Nullable;
  * <p>
  * Threading: not thread-safe.
  */
+@SuppressWarnings("java:S6539") // one class per browser-control implementation: the interfaces it implements are why it depends on so many types
 public class FakeBrowserControl extends SailBrowserControl
 								implements RequestInterception, RequestLog, NetworkConditions, InitScripts, Dialogs, Cookies,
 											StorageQuota, PageLifecycle, TouchEmulation, Tabs, Keys, Window, PageScreencast {

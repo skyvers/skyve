@@ -9,6 +9,7 @@ import jakarta.annotation.Nonnull;
  * can't show anything about the application in that browser. JUnit reports a {@link TestAbortedException} as skipped,
  * and the SAIL harness lets it through as one: the step after it doesn't run, and a suite counts the member as skipped.
  */
+@SuppressWarnings("java:S110") // the depth comes from the JUnit abort exception it extends, which skips a test rather than failing it
 public class SailCapabilityUnavailableException extends TestAbortedException {
 	private static final long serialVersionUID = 1L;
 

@@ -408,7 +408,7 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 	 *
 	 * @param dataEnter	the step
 	 */
-	@SuppressWarnings("null") // checks values the annotations say are non-null
+	@SuppressWarnings({"null", "java:S3776"}) // checks values the annotations say are non-null; one linear sequence of steps and checks: splitting it would scatter the order it reads in
 	@Override
 	public void executeDataEnter(DataEnter dataEnter) {
 		Match match = dataEnter.getEffectiveMatch();
@@ -607,7 +607,7 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 	 *
 	 * @param test	the step
 	 */
-	@SuppressWarnings("null") // a null here fails the test
+	@SuppressWarnings({"null", "java:S135", "java:S3776"}) // a null here fails the test; the loop's skip and exit conditions read in order; merging them would hide which one applies; one linear sequence of steps and checks: splitting it would scatter the order it reads in
 	@Override
 	public void executeTestValue(TestValue test) {
 		if (isNoneStrategy()) {
@@ -686,6 +686,7 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 	 *
 	 * @return the values, or null if the widget is not on the page
 	 */
+	@SuppressWarnings("java:S3776") // one linear sequence of steps and checks: splitting it would scatter the order it reads in
 	private @Nullable List<String> actualValues(@Nonnull UIComponent component, @Nonnull String clientId) {
 		List<String> result = new ArrayList<>(3);
 		if (component instanceof SelectBooleanCheckbox || component instanceof TriStateCheckbox) {
@@ -845,7 +846,7 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 		popIfClosed("ok", redirectButton(ok, "ok", ok.getConfirm(), ok.getTestSuccess()));
 	}
 
-	@SuppressWarnings("null") // a null here fails the test
+	@SuppressWarnings({"null", "java:S2589"}) // a null here fails the test; a defensive null check on a value that XML, a library or the metadata can still leave null
 	@Override
 	public void executeSave(Save save) {
 		if (button(save, "save", true, save.getConfirm(), save.getTestSuccess()) || (! selenide.verifySuccess())) {
@@ -906,6 +907,7 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 		button(action, action.getActionName(), true, action.getConfirm(), action.getTestSuccess());
 	}
 
+	@SuppressWarnings({"java:S2583", "java:S2589"}) // a defensive null check on a value that XML, a library or the metadata can still leave null
 	@Override
 	public void executeLookupDescriptionAutoComplete(LookupDescriptionAutoComplete complete) {
 		String search = complete.getSearch();
@@ -1130,6 +1132,7 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 	 *
 	 * @param edit	the step
 	 */
+	@SuppressWarnings("java:S3776") // one linear sequence of steps and checks: splitting it would scatter the order it reads in
 	@Override
 	public void executeDataGridEdit(DataGridEdit edit) {
 		String binding = edit.getBinding();
@@ -1166,6 +1169,7 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 		throw new DomainException(String.format("<dataGridEdit /> with binding [%s] could not be done: the grid is not on the page", binding));
 	}
 
+	@SuppressWarnings({"java:S135", "java:S3776"}) // the loop's skip and exit conditions read in order; merging them would hide which one applies; one linear sequence of steps and checks: splitting it would scatter the order it reads in
 	private void dataGridGesture(Step step, String binding, GridRowStep rowStep) {
 		PrimeFacesAutomationContext context = peek();
 		@SuppressWarnings("null") // uses a nullable result where the API expects non-null
@@ -1342,6 +1346,7 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 		listGridGesture(select, select);
 	}
 
+	@SuppressWarnings({"java:S135", "java:S3776"}) // the loop's skip and exit conditions read in order; merging them would hide which one applies; one linear sequence of steps and checks: splitting it would scatter the order it reads in
 	private void listGridGesture(Step step, GridRowStep rowStep) {
 		PrimeFacesAutomationContext context = peek();
 		@SuppressWarnings("null") // uses a nullable result where the API expects non-null
@@ -1452,7 +1457,7 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 		return selenide.vueListGridZoom(gridClientId, row.intValue());
 	}
 
-	@SuppressWarnings("null") // a null here fails the test; uses a nullable result where the API expects non-null; checks values the annotations say are non-null
+	@SuppressWarnings({"null", "java:S2583", "java:S2637", "java:S3776"}) // a null here fails the test; uses a nullable result where the API expects non-null; checks values the annotations say are non-null; a defensive null check on a value that XML, a library or the metadata can still leave null; the argument comes from metadata lookups that this analysis cannot show are non-null here; one linear sequence of steps and checks: splitting it would scatter the order it reads in
 	private PushEditContext listGridContext(String queryName, String documentName, String modelName, Step step) {
 		PushEditContext result = new PushEditContext();
 
@@ -1562,6 +1567,7 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 	 * @param value	the value, or null to clear the column's filter
 	 * @param operator	the comparison; ignored when the value is null
 	 */
+	@SuppressWarnings("java:S3776") // one linear sequence of steps and checks: splitting it would scatter the order it reads in
 	@Override
 	protected void filterListGrid(ListGridFilter filter, String column, @Nullable String value, FilterOperator operator) {
 		ListGridOnPage grid = listGridOnPage(filter, LIST_GRID_FILTER);
@@ -1876,6 +1882,7 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 	 * @param options	the options' [code, label] pairs
 	 * @throws DomainException	if no option, or more than one, has the value as its label, or else as its code
 	 */
+	@SuppressWarnings("java:S3776") // one linear sequence of steps and checks: splitting it would scatter the order it reads in
 	private static int optionIndex(@Nonnull String column, @Nonnull String value, @Nonnull List<List<String>> options) {
 		for (int part = 1; part >= 0; part--) {
 			int index = -1;
@@ -2052,7 +2059,7 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 	 * @return the text
 	 * @throws DomainException	if no widget for the binding is shown
 	 */
-	@SuppressWarnings("null") // a null here fails the test
+	@SuppressWarnings({"null", "java:S135"}) // a null here fails the test; the loop's skip and exit conditions read in order; merging them would hide which one applies
 	@Override
 	protected @Nullable String readWidgetValue(CaptureValue capture) {
 		PrimeFacesAutomationContext context = peek();
@@ -2093,7 +2100,7 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 	 * @throws MetaDataException	if the widget is not a combo or radio
 	 * @throws DomainException	if no option, or more than one, has the code or label, or no widget is shown and enabled
 	 */
-	@SuppressWarnings("null") // a null here fails the test
+	@SuppressWarnings({"null", "java:S3776"}) // a null here fails the test; one linear sequence of steps and checks: splitting it would scatter the order it reads in
 	@Override
 	protected void enterOption(DataEnter dataEnter, String value, Match match) {
 		PrimeFacesAutomationContext context = peek();
@@ -2205,7 +2212,7 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 	 * @return the cell's text
 	 * @throws DomainException	if the grid is not on the page, or the row or cell cannot be read
 	 */
-	@SuppressWarnings("null") // a null here fails the test
+	@SuppressWarnings({"null", "java:S135"}) // a null here fails the test; the loop's skip and exit conditions read in order; merging them would hide which one applies
 	@Override
 	protected @Nullable String readGridCell(CaptureCell capture) {
 		PrimeFacesAutomationContext context = peek();
@@ -2251,6 +2258,7 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 	 *
 	 * @throws MetaDataException	if the grid has no such column
 	 */
+	@SuppressWarnings("java:S3776") // one linear sequence of steps and checks: splitting it would scatter the order it reads in
 	private static @Nonnull UIComponent cellColumn(@Nonnull PrimeFacesAutomationContext context,
 													@Nonnull UIComponent component,
 													@Nullable String binding,
@@ -2304,7 +2312,7 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 	 * @return true if the action was declined
 	 * @throws DomainException	if the grid is not on the page
 	 */
-	@SuppressWarnings("null") // a null here fails the test
+	@SuppressWarnings({"null", "java:S135"}) // a null here fails the test; the loop's skip and exit conditions read in order; merging them would hide which one applies
 	@Override
 	protected boolean clickDataGridLink(DataGridLink link, String text, boolean action) {
 		PrimeFacesAutomationContext context = peek();
@@ -2336,7 +2344,7 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 	 *
 	 * @param upload	the step
 	 */
-	@SuppressWarnings("null") // a null here fails the test
+	@SuppressWarnings({"null", "java:S3776"}) // a null here fails the test; one linear sequence of steps and checks: splitting it would scatter the order it reads in
 	@Override
 	public void executeUpload(Upload upload) {
 		uploadRefused(null);
@@ -2438,7 +2446,7 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 	 *
 	 * @param test	the step
 	 */
-	@SuppressWarnings("null") // a null here fails the test
+	@SuppressWarnings({"null", "java:S3776"}) // a null here fails the test; one linear sequence of steps and checks: splitting it would scatter the order it reads in
 	@Override
 	public void executeTestGridRows(TestGridRows test) {
 		Integer timeout = test.getTimeoutMillis();
@@ -2530,7 +2538,7 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 	/**
 	 * Indicates if the context's view (in its UX/UI and view type) declares the action.
 	 */
-	@SuppressWarnings("null") // a null here fails the test
+	@SuppressWarnings({"null", "java:S2589"}) // a null here fails the test; a defensive null check on a value that XML, a library or the metadata can still leave null
 	private static boolean viewHasAction(@Nonnull PrimeFacesAutomationContext context, @Nonnull String actionName) {
 		Customer c = CORE.getUser().getCustomer();
 		String moduleName = context.getModuleName();

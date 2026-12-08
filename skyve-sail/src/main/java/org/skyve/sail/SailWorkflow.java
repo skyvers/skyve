@@ -103,6 +103,7 @@ public final class SailWorkflow {
 		 * @param resolved	the leg's settings
 		 * @return the started browser
 		 */
+		@SuppressWarnings("java:S1452") // Selenide's twelve type parameters belong to the renderer that is running; a caller cannot name them
 		@Nonnull Selenide<?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?> start(boolean smartClient, @Nonnull BrowserConfiguration configuration, @Nonnull SailSettings resolved);
 	}
 
@@ -505,6 +506,7 @@ public final class SailWorkflow {
 	 * @param keepBrowser	true to keep the browser open for the next run if this one passes; false to stop it
 	 * @param ownBrowser	true to start in a browser of its own, leaving a kept one alone; false to carry on in the kept one
 	 */
+	@SuppressWarnings({"java:S106", "java:S3776"}) // the harness reports its progress and failures on the console of the test run; there is no logger to send them to; one linear sequence of steps and checks: splitting it would scatter the order it reads in
 	private void run(@Nonnull List<Leg> legs, @Nullable Member member, boolean keepBrowser, boolean ownBrowser) {
 		if (legs.isEmpty()) {
 			throw new IllegalArgumentException("A SAIL workflow needs at least one automation");
@@ -647,6 +649,7 @@ public final class SailWorkflow {
 	 * browser (driven by the leg's renderer's Selenide, with the leg's timeout), or else a new one, after the current
 	 * one is stopped. If carrying on with the current one fails, it is stopped.
 	 */
+	@SuppressWarnings("java:S106") // the harness reports its progress and failures on the console of the test run; there is no logger to send them to
 	private @Nonnull Selenide<?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?> browserFor(@Nullable Selenide<?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?> current,
 																				@Nonnull BrowserConfiguration configuration,
 																				@Nonnull SailSettings resolved,

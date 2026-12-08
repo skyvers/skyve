@@ -86,6 +86,7 @@ import org.skyve.sail.browser.RequestRule.Stage;
  * that sent it (its loader id), not to a place in the order of events, so a navigation drops only the held requests of
  * other documents, and a request of a document its frame has already left isn't held.
  */
+@SuppressWarnings("java:S6539") // one class per browser-control implementation: the interfaces it implements are why it depends on so many types
 public final class ChromiumBrowserControl extends WebDriverBrowserControl
 		implements RequestInterception, RequestLog, NetworkConditions, InitScripts, Dialogs, StorageQuota, PageLifecycle, TouchEmulation, PageScreencast {
 	private static final String FETCH_FAILREQUEST = "Fetch.failRequest";
@@ -207,6 +208,7 @@ public final class ChromiumBrowserControl extends WebDriverBrowserControl
 	 *
 	 * @param driver	a Chromium browser's driver
 	 */
+	@SuppressWarnings("java:S106") // the harness reports its progress and failures on the console of the test run; there is no logger to send them to
 	ChromiumBrowserControl(@Nonnull WebDriver driver) {
 		super(driver);
 		// Watch from now, as DevTools reports neither the requests before it attached nor a dialog already open.
@@ -593,6 +595,7 @@ public final class ChromiumBrowserControl extends WebDriverBrowserControl
 	 * command itself (a status or header Chrome won't take, which Chrome checks before the request id, so in every
 	 * session), the request is failed, so the page isn't left waiting for it, and the first such refusal is printed.
 	 */
+	@SuppressWarnings("java:S106") // the harness reports its progress and failures on the console of the test run; there is no logger to send them to
 	private void toOwner(@Nonnull String requestId, @Nonnull String method, @Nonnull Map<String, Object> params) {
 		RuntimeException refusal = null;
 		for (Entry<String, Target> session : sessions.entrySet()) {
@@ -893,6 +896,7 @@ public final class ChromiumBrowserControl extends WebDriverBrowserControl
 	}
 
 	/** Acknowledges a frame without waiting for the answer, as a frame's turn on the DevTools thread should be short. */
+	@SuppressWarnings("java:S106") // the harness reports its progress and failures on the console of the test run; there is no logger to send them to
 	private void acknowledge(@Nonnull String sessionId, @Nonnull Object frameId) {
 		Connection c = connection;
 		if (c != null) {
@@ -1035,6 +1039,7 @@ public final class ChromiumBrowserControl extends WebDriverBrowserControl
 	}
 
 	/** Takes a new target: remembers it, applies the settings, has it attach its own children, then lets it run. */
+	@SuppressWarnings("java:S106") // the harness reports its progress and failures on the console of the test run; there is no logger to send them to
 	private void attached(@Nonnull Map<String, Object> params) {
 		String sessionId = string(params, SESSIONID);
 		Map<String, Object> info = map(params, "targetInfo");

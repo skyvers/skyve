@@ -67,6 +67,7 @@ public final class SailSuite {
 	 * System property naming the suite files (by prefix, comma separated) to run, e.g. {@code 03,04}.
 	 * @deprecated	use {@link SailSettings#SUITE_ONLY}
 	 */
+	@SuppressWarnings("java:S1133") // deprecated on purpose: callers get a warning naming the replacement until a later release removes it
 	@Deprecated(since = "10")
 	public static final String ONLY_PROPERTY = SailSettings.SUITE_ONLY;
 
@@ -386,6 +387,7 @@ public final class SailSuite {
 	 * 									member failed and a step skipped one
 	 * @throws IllegalArgumentException	if a setting is invalid, or {@value SailSettings#SUITE_ONLY} chooses no member
 	 */
+	@SuppressWarnings("java:S5960") // the harness is test support: a failed check must fail the test with a JUnit assertion
 	public void run() {
 		Summary summary = execute();
 		List<Executable> outcomes = new ArrayList<>();
@@ -419,6 +421,7 @@ public final class SailSuite {
 	 * @throws IllegalArgumentException	if a setting is invalid, or {@value SailSettings#SUITE_ONLY} chooses no member
 	 * @throws IllegalStateException	for the older builder, if the test strategy is overridden
 	 */
+	@SuppressWarnings({"java:S106", "java:S3776"}) // the harness reports its progress and failures on the console of the test run; there is no logger to send them to; one linear sequence of steps and checks: splitting it would scatter the order it reads in
 	@Nonnull Summary execute() {
 		SailSettings resolved = SailSettings.resolve((environment == null) ? SailSettings.Environment.current() : environment,
 														List.of(settings.layer()));
@@ -491,6 +494,7 @@ public final class SailSuite {
 	}
 
 	/** Prints the suite's description, one line per paragraph, if it has one. */
+	@SuppressWarnings("java:S106") // the harness reports its progress and failures on the console of the test run; there is no logger to send them to
 	private void printDescription(@Nullable String description) {
 		for (String paragraph : Descriptions.paragraphs(description)) {
 			System.out.println(SAIL_SUITE + name + " description: " + paragraph);
@@ -501,6 +505,7 @@ public final class SailSuite {
 	 * Notes, in the trace and the summary, each selected locked member that a run's test strategy override does not
 	 * apply to.
 	 */
+	@SuppressWarnings("java:S106") // the harness reports its progress and failures on the console of the test run; there is no logger to send them to
 	private void noteLockedMembers(@Nonnull SailSettings resolved, @Nonnull Set<SuiteMember> selected, @Nonnull List<String> notes) {
 		SailSettings.Setting override = resolved.runOverride(SailSettings.TEST_STRATEGY);
 		if (override == null) {
@@ -523,6 +528,7 @@ public final class SailSuite {
 	 *
 	 * @throws IllegalArgumentException	if a choice chooses no ordinary member
 	 */
+	@SuppressWarnings({"java:S106", "java:S3776"}) // the harness reports its progress and failures on the console of the test run; there is no logger to send them to; one linear sequence of steps and checks: splitting it would scatter the order it reads in
 	private @Nonnull Set<SuiteMember> select(@Nonnull SailSettings resolved, @Nonnull List<String> notes) {
 		List<SuiteMember> all = suite.getAllMembers();
 		List<String> prefixes = resolved.suiteOnly();
@@ -621,6 +627,7 @@ public final class SailSuite {
 	 *
 	 * @return its failure, or null if it passed
 	 */
+	@SuppressWarnings("java:S106") // the harness reports its progress and failures on the console of the test run; there is no logger to send them to
 	private @Nullable Throwable runMember(@Nonnull SuiteMember member) {
 		String file = member.getFile();
 		String path = path(member);
@@ -660,6 +667,7 @@ public final class SailSuite {
 	 * @param folder	the folder, ending with {@code /}, e.g. {@code sail/admin/pf/}
 	 * @deprecated	write a {@code <suite>} file and run it with {@link #resource(String, SailWorkflow)}
 	 */
+	@SuppressWarnings("java:S1133") // deprecated on purpose: callers get a warning naming the replacement until a later release removes it
 	@Deprecated(since = "10")
 	public SailSuite(@Nonnull String folder) {
 		this(new Suite(), folder, folder, true, true);
@@ -672,6 +680,7 @@ public final class SailSuite {
 	 * @return this suite
 	 * @deprecated	see {@link #SailSuite(String)}
 	 */
+	@SuppressWarnings("java:S1133") // deprecated on purpose: callers get a warning naming the replacement until a later release removes it
 	@Deprecated(since = "10")
 	public @Nonnull SailSuite setUp(@Nonnull String... names) {
 		legacySetUps.addAll(Arrays.asList(names));
@@ -685,6 +694,7 @@ public final class SailSuite {
 	 * @return this suite
 	 * @deprecated	see {@link #SailSuite(String)}
 	 */
+	@SuppressWarnings("java:S1133") // deprecated on purpose: callers get a warning naming the replacement until a later release removes it
 	@Deprecated(since = "10")
 	public @Nonnull SailSuite files(@Nonnull String... names) {
 		legacyFiles.addAll(Arrays.asList(names));
@@ -699,6 +709,7 @@ public final class SailSuite {
 	 * @return this suite
 	 * @deprecated	see {@link #SailSuite(String)}
 	 */
+	@SuppressWarnings("java:S1133") // deprecated on purpose: callers get a warning naming the replacement until a later release removes it
 	@Deprecated(since = "10")
 	public @Nonnull SailSuite restore(@Nonnull String fileName, @Nonnull String... requires) {
 		legacyRestore = fileName;
@@ -714,6 +725,7 @@ public final class SailSuite {
 	 * @throws IllegalStateException	if a test strategy override is set
 	 * @deprecated	see {@link #SailSuite(String)}
 	 */
+	@SuppressWarnings("java:S1133") // deprecated on purpose: callers get a warning naming the replacement until a later release removes it
 	@Deprecated(since = "10")
 	public void run(@Nonnull Consumer<String> sailResource) {
 		suite.getSetUps().clear();

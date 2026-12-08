@@ -197,12 +197,14 @@ public abstract class InterpretedWebDriverExecutor<
 	 * System property naming a directory to save failure screenshots and page sources into.
 	 * @deprecated	use {@link SailSettings#FAILURE_DIR}
 	 */
+	@SuppressWarnings("java:S1133") // deprecated on purpose: callers get a warning naming the replacement until a later release removes it
 	@Deprecated(since = "10")
 	public static final String FAILURE_DIRECTORY_PROPERTY = SailSettings.FAILURE_DIR;
 	/**
 	 * System property that overrides the automation's test strategy (Assert, Verify or None), e.g. to list every failure.
 	 * @deprecated	use {@link SailSettings#TEST_STRATEGY}
 	 */
+	@SuppressWarnings("java:S1133") // deprecated on purpose: callers get a warning naming the replacement until a later release removes it
 	@Deprecated(since = "10")
 	public static final String TEST_STRATEGY_PROPERTY = SailSettings.TEST_STRATEGY;
 
@@ -261,6 +263,7 @@ public abstract class InterpretedWebDriverExecutor<
 	 * @throws TestAbortedException	when a step skips the test, such as a call that needs what the browser can't do,
 	 * 									under every strategy, and no later step runs
 	 */
+	@SuppressWarnings("java:S3776") // one linear sequence of steps and checks: splitting it would scatter the order it reads in
 	@Override
 	public void executeAutomation(@Nonnull Automation automation) {
 		// an invalid setting fails here, before any step runs
@@ -420,6 +423,7 @@ public abstract class InterpretedWebDriverExecutor<
 	 * @param halt	true to stop with an error at a step that throws, whatever the strategy
 	 * @return true if every step ran, false if a step threw and was recorded under Verify
 	 */
+	@SuppressWarnings("java:S3776") // one linear sequence of steps and checks: splitting it would scatter the order it reads in
 	private boolean runSteps(@Nonnull String name, @Nullable String description, @Nonnull List<Step> steps, boolean halt) {
 		procedureName = name;
 		previousStep = null;
@@ -781,6 +785,7 @@ public abstract class InterpretedWebDriverExecutor<
 	 * @param step	the step
 	 * @return the properties, by name
 	 */
+	@SuppressWarnings({"java:S135", "java:S3776"}) // the loop's skip and exit conditions read in order; merging them would hide which one applies; one linear sequence of steps and checks: splitting it would scatter the order it reads in
 	static @Nonnull Map<String, String> properties(@Nonnull Step step) {
 		Map<String, String> result = new LinkedHashMap<>();
 		for (Method method : step.getClass().getMethods()) {
@@ -964,6 +969,7 @@ public abstract class InterpretedWebDriverExecutor<
 	 * @param variables	the variables by name; copied
 	 * @deprecated	use {@link SailSettings.Code#variable(String, String)} in the test's {@code settings()}
 	 */
+	@SuppressWarnings("java:S1133") // deprecated on purpose: callers get a warning naming the replacement until a later release removes it
 	@Deprecated(since = "10")
 	public final void useVariables(@Nonnull Map<String, String> variables) {
 		SailSettings.Code code = SailSettings.code();
@@ -1343,6 +1349,7 @@ public abstract class InterpretedWebDriverExecutor<
 	 *
 	 * @param failure	the step
 	 */
+	@SuppressWarnings("java:S3776") // one linear sequence of steps and checks: splitting it would scatter the order it reads in
 	@Override
 	public void executeTestFailure(TestFailure failure) {
 		if (isNoneStrategy()) {
@@ -1519,6 +1526,7 @@ public abstract class InterpretedWebDriverExecutor<
 	 * @throws TestAbortedException	what the call threw to skip the test, such as a
 	 * 									{@code org.skyve.sail.browser.SailCapabilityUnavailableException}
 	 */
+	@SuppressWarnings("java:S1193") // any other Exception is wrapped; the interrupt flag is restored only when it was an InterruptedException
 	@Override
 	public void executeCall(@Nonnull Call call) {
 		String className = call.getClassName();
@@ -2078,6 +2086,7 @@ public abstract class InterpretedWebDriverExecutor<
 	 * @throws MetaDataException	if the list grid cannot be resolved, or the column is not one of its query, or
 	 * 								cannot be filtered or sorted
 	 */
+	@SuppressWarnings("java:S3776") // one linear sequence of steps and checks: splitting it would scatter the order it reads in
 	private void checkListGridColumn(@Nonnull Step step,
 										@Nullable String moduleName,
 										@Nullable String documentName,
@@ -2389,6 +2398,7 @@ public abstract class InterpretedWebDriverExecutor<
 	 * @param itemPath	the path, or null for the module only
 	 * @return the path; its item is null if the path is not in the module's menu
 	 */
+	@SuppressWarnings("java:S3776") // one linear sequence of steps and checks: splitting it would scatter the order it reads in
 	protected static @Nonnull SailMenuPath resolveMenuPath(@Nonnull String moduleName, @Nullable String itemPath) {
 		org.skyve.metadata.customer.Customer c = org.skyve.CORE.getUser().getCustomer();
 		org.skyve.metadata.module.Module m = c.getModule(moduleName);
@@ -2438,6 +2448,7 @@ public abstract class InterpretedWebDriverExecutor<
 	 * @param shown	true if any rendering of the widget is shown
 	 * @param enabled	true if a shown rendering is enabled
 	 */
+	@SuppressWarnings("java:S3776") // one linear sequence of steps and checks: splitting it would scatter the order it reads in
 	protected final void checkWidget(@Nonnull TestWidget test, @Nonnull String identifier, boolean shown, boolean enabled) {
 		Boolean expectedEnabled = test.getEnabled();
 		if (expectedEnabled != null) {

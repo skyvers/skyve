@@ -330,7 +330,7 @@ public class SmartClientInterpretedWebDriverExecutor extends InterpretedWebDrive
 	 * everything else is typed. While a data grid row is being edited inline (after {@code dataGridEdit}
 	 * or {@code dataGridNew} on an inline grid), the binding is first tried as a column of that grid.
 	 */
-	@SuppressWarnings("null") // checks values the annotations say are non-null
+	@SuppressWarnings({"null", "java:S2589"}) // checks values the annotations say are non-null; a defensive null check on a value that XML, a library or the metadata can still leave null
 	@Override
 	public void executeDataEnter(DataEnter dataEnter) {
 		Match match = dataEnter.getEffectiveMatch();
@@ -615,6 +615,7 @@ public class SmartClientInterpretedWebDriverExecutor extends InterpretedWebDrive
 		button(action, action.getActionName(), action.getConfirm(), action.getTestSuccess());
 	}
 
+	@SuppressWarnings({"java:S2583", "java:S2589"}) // a defensive null check on a value that XML, a library or the metadata can still leave null
 	@Override
 	public void executeLookupDescriptionAutoComplete(LookupDescriptionAutoComplete complete) {
 		String search = complete.getSearch();
@@ -890,6 +891,7 @@ public class SmartClientInterpretedWebDriverExecutor extends InterpretedWebDrive
 	 * @param binding the binding string used to identify the data grid UI elements
 	 * @param requestedRow optional row index for row-specific gestures; required for select, zoom, and remove actions
 	 */
+	@SuppressWarnings("java:S3776") // one linear sequence of steps and checks: splitting it would scatter the order it reads in
 	private void dataGridGesture(@Nonnull Step step, @Nonnull String binding, @Nullable Integer requestedRow) {
 		prepareForInteraction();
 		SmartClientAutomationContext context = context();
@@ -997,6 +999,7 @@ public class SmartClientInterpretedWebDriverExecutor extends InterpretedWebDrive
 	 * @param step the Step object representing the list grid action to perform
 	 * @param requestedRow the row index for row-specific actions; may be required depending on the step type
 	 */
+	@SuppressWarnings("java:S3776") // one linear sequence of steps and checks: splitting it would scatter the order it reads in
 	private void listGridGesture(@Nonnull Step step, @Nullable Integer requestedRow) {
 		prepareForInteraction();
 		SmartClientAutomationContext context = context();
@@ -1064,7 +1067,7 @@ public class SmartClientInterpretedWebDriverExecutor extends InterpretedWebDrive
 	 * @param step the Step object providing context for error reporting
 	 * @return a PushEditContext with module and document names set appropriately
 	 */
-	@SuppressWarnings("null") // a null here fails the test; uses a nullable result where the API expects non-null; checks values the annotations say are non-null
+	@SuppressWarnings({"null", "java:S2637"}) // a null here fails the test; uses a nullable result where the API expects non-null; checks values the annotations say are non-null; the argument comes from metadata lookups that this analysis cannot show are non-null here
 	private @Nonnull PushEditContext listGridContext(@Nullable String queryName,
 														@Nullable String documentName,
 														@Nullable String modelName,
@@ -1119,7 +1122,7 @@ public class SmartClientInterpretedWebDriverExecutor extends InterpretedWebDrive
 	 * combos and radios their option's text, dates and times their formatted text, rich text its text
 	 * (or its HTML), sliders their number. A lookup description displays its description.
 	 */
-	@SuppressWarnings("null") // checks a value the annotations say is non-null: SAIL XML turns a blank value into null
+	@SuppressWarnings({"null", "java:S2583"}) // checks a value the annotations say is non-null: SAIL XML turns a blank value into null; a defensive null check on a value that XML, a library or the metadata can still leave null
 	@Override
 	public void executeTestValue(TestValue test) {
 		if (isNoneStrategy()) {

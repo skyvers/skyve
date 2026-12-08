@@ -288,6 +288,7 @@ final class SailLoadReport {
 		return result;
 	}
 
+	@SuppressWarnings("java:S3776") // one linear sequence of steps and checks: splitting it would scatter the order it reads in
 	private static @Nonnull List<FailureKind> failureKinds(@Nonnull List<Sample> samples, @Nonnull List<Iteration> iterations) {
 		Map<String, Throwable> thrown = new LinkedHashMap<>();
 		for (Iteration iteration : iterations) {
@@ -414,6 +415,7 @@ final class SailLoadReport {
 	 *
 	 * @return the reasons, each with the first failure's cause if there is one; empty if the run passes
 	 */
+	@SuppressWarnings("java:S3776") // one linear sequence of steps and checks: splitting it would scatter the order it reads in
 	@Nonnull List<Violation> violations() {
 		List<Violation> result = new ArrayList<>();
 		if (iterations.isEmpty()) {

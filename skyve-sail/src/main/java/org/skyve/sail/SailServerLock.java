@@ -38,6 +38,7 @@ public final class SailServerLock {
 	 * @param baseUrl	the server's base URL
 	 * @throws UncheckedIOException	if the lock file cannot be opened or locked
 	 */
+	@SuppressWarnings({"java:S106", "java:S1141"}) // the harness reports its progress and failures on the console of the test run; there is no logger to send them to; the outer try owns the clean-up of what the inner one does: extracting the inner would split them
 	public static synchronized void acquire(@Nonnull String baseUrl) {
 		String key = key(baseUrl);
 		if (HELD.containsKey(key)) {

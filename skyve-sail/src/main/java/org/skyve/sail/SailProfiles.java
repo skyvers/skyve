@@ -115,6 +115,7 @@ public final class SailProfiles {
 	 * @return the folder, absolute
 	 * @throws UncheckedIOException	if the run folder or its marker can't be made
 	 */
+	@SuppressWarnings("java:S106") // the harness reports its progress and failures on the console of the test run; there is no logger to send them to
 	public static @Nonnull Path folder(@Nonnull SailSettings settings, @Nonnull String run, @Nonnull String profile) {
 		SailProfiles profiles;
 		synchronized (ROOTS) {

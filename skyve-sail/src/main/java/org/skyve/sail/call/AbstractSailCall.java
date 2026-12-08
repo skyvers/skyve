@@ -92,6 +92,7 @@ public abstract class AbstractSailCall implements SailCall {
 	 * @throws AssertionError	if what the call checks doesn't hold
 	 * @throws Exception	if the call can't do what it says
 	 */
+	@SuppressWarnings("java:S112") // a call's own Java may throw anything: the harness turns it into a SAIL failure
 	protected abstract @Nullable String run(@Nonnull SailCallParameters parameters, @Nonnull Context context) throws Exception;
 
 	/**
@@ -204,6 +205,7 @@ public abstract class AbstractSailCall implements SailCall {
 		 *
 		 * @return the Selenide
 		 */
+		@SuppressWarnings("java:S1452") // Selenide's twelve type parameters belong to the renderer that is running; a caller cannot name them
 		public @Nonnull Selenide<?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?> selenide() {
 			return selenide;
 		}

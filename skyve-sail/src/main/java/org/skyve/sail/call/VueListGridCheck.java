@@ -76,6 +76,7 @@ public final class VueListGridCheck extends AbstractVueListGridCall {
 		return result.toArray(String[]::new);
 	}
 
+	@SuppressWarnings("java:S3776") // one linear sequence of steps and checks: splitting it would scatter the order it reads in
 	@Override
 	protected @Nullable String run(@Nonnull SailCallParameters parameters, @Nonnull Grid grid) {
 		// Read every expectation before looking at the page

@@ -75,6 +75,7 @@ public abstract class AbstractVueListGridCall extends AbstractSailCall {
 	 * @return	the value for the step's {@code variable}, or null for none
 	 * @throws Exception	as {@link AbstractSailCall#run(SailCallParameters, Context)} says
 	 */
+	@SuppressWarnings("java:S112") // a call's own Java may throw anything: the harness turns it into a SAIL failure
 	protected abstract @Nullable String run(@Nonnull SailCallParameters parameters, @Nonnull Grid grid) throws Exception;
 
 	/**

@@ -33,12 +33,14 @@ public class BrowserConfiguration {
 	 * System property naming the Skyve base URL (ending in "/") that SAIL tests run against.
 	 * @deprecated	use {@link SailSettings#BASE_URL}
 	 */
+	@SuppressWarnings("java:S1133") // deprecated on purpose: callers get a warning naming the replacement until a later release removes it
 	@Deprecated(since = "10")
 	public static final String BASE_URL_PROPERTY = SailSettings.BASE_URL;
 	/**
 	 * System property that, when "false", shows the browser window; SAIL browsers are headless otherwise.
 	 * @deprecated	use {@link SailSettings#HEADLESS}
 	 */
+	@SuppressWarnings("java:S1133") // deprecated on purpose: callers get a warning naming the replacement until a later release removes it
 	@Deprecated(since = "10")
 	public static final String HEADLESS_PROPERTY = SailSettings.HEADLESS;
 

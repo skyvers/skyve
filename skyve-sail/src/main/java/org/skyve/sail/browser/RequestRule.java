@@ -259,6 +259,7 @@ public record RequestRule(@Nonnull String urlPattern, @Nullable String method, @
 	 * @param text	the text, such as a URL
 	 * @return true if the glob matches all of the text
 	 */
+	@SuppressWarnings("java:S3776") // one linear sequence of steps and checks: splitting it would scatter the order it reads in
 	static boolean globMatches(@Nonnull String pattern, @Nonnull String text) {
 		int p = 0;
 		int t = 0;

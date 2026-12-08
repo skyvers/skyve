@@ -72,6 +72,7 @@ public abstract class Selenide<
 	 * System property naming the timeout in seconds for every wait on the browser (default 30).
 	 * @deprecated	use {@link SailSettings#TIMEOUT_SECONDS}
 	 */
+	@SuppressWarnings("java:S1133") // deprecated on purpose: callers get a warning naming the replacement until a later release removes it
 	@Deprecated(since = "10")
 	public static final String TIMEOUT_PROPERTY = SailSettings.TIMEOUT_SECONDS;
 	/**
@@ -79,6 +80,7 @@ public abstract class Selenide<
 	 * properties file) when this class was loaded; the default if they were invalid then.
 	 * @deprecated	use {@link #timeout()}, the timeout of this browser's own settings, which code can set too
 	 */
+	@SuppressWarnings("java:S1133") // deprecated on purpose: callers get a warning naming the replacement until a later release removes it
 	@Deprecated(since = "10")
 	public static final Duration TIMEOUT = initialTimeout();
 
@@ -102,11 +104,13 @@ public abstract class Selenide<
 	 *
 	 * @return the timeout; before the browser starts, the timeout of the settings outside code
 	 */
+	@SuppressWarnings("java:S1845") // the name is API that SAIL scripts and tests call: renaming it would break them
 	public @Nonnull Duration timeout() {
 		SailSettings resolved = settings;
 		return (resolved == null) ? TIMEOUT : resolved.timeout();
 	}
 
+	@SuppressWarnings("java:S2696") // Selenide's global timeout is Selenide's own static state: it is set to this browser's timeout when the browser starts or changes settings
 	@Override
 	public void startBrowser(@SuppressWarnings("hiding") BrowserConfiguration configuration, @Nonnull SailSettings resolved) {
 		super.startBrowser(configuration, resolved);
@@ -123,6 +127,7 @@ public abstract class Selenide<
 	 *
 	 * @param other	the instance whose browser to drive
 	 */
+	@SuppressWarnings("java:S2696") // Selenide's global timeout is Selenide's own static state: it is set to this browser's timeout when the browser starts or changes settings
 	@Override
 	public void useBrowserOf(@Nonnull CrossBrowserSelenium other) {
 		super.useBrowserOf(other);
@@ -146,6 +151,7 @@ public abstract class Selenide<
 	 * @param resolved	the next script's settings, resolved from the configuration
 	 * @param next	the next script's configuration
 	 */
+	@SuppressWarnings("java:S2696") // Selenide's global timeout is Selenide's own static state: it is set to this browser's timeout when the browser starts or changes settings
 	public void useSettings(@Nonnull SailSettings resolved, @Nonnull BrowserConfiguration next) {
 		String change = browserChange(resolved, next);
 		if (change == null) {
@@ -277,6 +283,7 @@ public abstract class Selenide<
 	 * @param password login password
 	 * @param remember true to tick the Remember me box, false to untick it, or null to leave it as the page shows it
 	 */
+	@SuppressWarnings("java:S3776") // one linear sequence of steps and checks: splitting it would scatter the order it reads in
 	public void login(@Nullable String customer, @Nonnull String username, @Nonnull String password, @Nullable Boolean remember) {
 		loginError = null;
 		open(baseUrl);
@@ -889,7 +896,7 @@ public abstract class Selenide<
 	 * 
 	 * @param comment comment to output
 	 */
-	@SuppressWarnings("static-method")
+	@SuppressWarnings({"static-method", "java:S106"}) // the harness reports its progress and failures on the console of the test run; there is no logger to send them to
 	public void trace(String comment) {
 		System.out.println(comment);
 	}

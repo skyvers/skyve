@@ -77,18 +77,21 @@ public final class SailMedia {
 	 * System property naming a directory for step snapshots and their film strip.
 	 * @deprecated	use {@link SailSettings#SNAPSHOT_DIR}
 	 */
+	@SuppressWarnings("java:S1133") // deprecated on purpose: callers get a warning naming the replacement until a later release removes it
 	@Deprecated(since = "10")
 	public static final String SNAPSHOT_DIRECTORY_PROPERTY = SailSettings.SNAPSHOT_DIR;
 	/**
 	 * System property that, when {@code true}, also saves each step's page source with its snapshot.
 	 * @deprecated	use {@link SailSettings#SNAPSHOT_SOURCE}
 	 */
+	@SuppressWarnings("java:S1133") // deprecated on purpose: callers get a warning naming the replacement until a later release removes it
 	@Deprecated(since = "10")
 	public static final String SNAPSHOT_SOURCE_PROPERTY = SailSettings.SNAPSHOT_SOURCE;
 	/**
 	 * System property naming a directory for the run's video.
 	 * @deprecated	use {@link SailSettings#VIDEO_DIR}
 	 */
+	@SuppressWarnings("java:S1133") // deprecated on purpose: callers get a warning naming the replacement until a later release removes it
 	@Deprecated(since = "10")
 	public static final String VIDEO_DIRECTORY_PROPERTY = SailSettings.VIDEO_DIR;
 
@@ -424,6 +427,7 @@ public final class SailMedia {
 	 *
 	 * @param failure	why it failed, or null when it passed
 	 */
+	@SuppressWarnings("java:S3776") // one linear sequence of steps and checks: splitting it would scatter the order it reads in
 	void stepEnded(@Nullable String failure) {
 		if (xml == null) {
 			return; // no step is running (it has been ended already)
