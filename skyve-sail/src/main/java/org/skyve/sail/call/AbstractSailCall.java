@@ -34,6 +34,7 @@ import org.skyve.sail.browser.SailBrowserControl;
  * Threading: the executor makes a new instance for each step; an instance is thread-confined.
  */
 public abstract class AbstractSailCall implements SailCall {
+	/** The names of the parameters the call takes. */
 	private final Set<String> parameterNames;
 
 	/**
@@ -78,6 +79,13 @@ public abstract class AbstractSailCall implements SailCall {
 		return run(parameters(parameters), context);
 	}
 
+	/**
+	 * Reads the step's parameters, checked against the names the call takes.
+	 *
+	 * @param parameters	the step's parameters
+	 * @return the checked parameters
+	 * @throws IllegalArgumentException	if the step gives a parameter the call doesn't take
+	 */
 	private @Nonnull SailCallParameters parameters(@Nonnull Map<String, String> parameters) {
 		return new SailCallParameters(name(), parameters, parameterNames);
 	}
@@ -155,9 +163,13 @@ public abstract class AbstractSailCall implements SailCall {
 	 * Threading: thread-confined, as the executor is.
 	 */
 	public static final class Context {
+		/** Gives the driver of the browser running now. */
 		private final Supplier<WebDriver> driver;
+		/** The leg's Selenide. */
 		private final Selenide<?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?> selenide;
+		/** Gives a driver's control. */
 		private final Function<WebDriver, SailBrowserControl> controls;
+		/** Gives the run token. */
 		private final Supplier<String> runToken;
 		/** When the step started, as a check compares when what it reads began. */
 		private final Instant started = Instant.now();

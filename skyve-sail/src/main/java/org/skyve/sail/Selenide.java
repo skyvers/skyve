@@ -66,6 +66,7 @@ public abstract class Selenide<
 		TABC extends TabCommand,
 		TXTC extends TextCommand,
 		SELC extends SelectOneCommand> extends CrossBrowserSelenium {
+	/** Name of the sign in page's password field. */
 	private static final String PASSWORD = "password";
 
 	/**
@@ -84,9 +85,16 @@ public abstract class Selenide<
 	@Deprecated(since = "10")
 	public static final Duration TIMEOUT = initialTimeout();
 
+	/** The application's base URL, taken from the settings when the browser starts. */
 	private String baseUrl;
+	/** The error the last sign in showed, or null if it showed none. */
 	private String loginError;
 
+	/**
+	 * Returns the timeout from the settings outside code, or the default if they are invalid.
+	 *
+	 * @return the timeout
+	 */
 	private static @Nonnull Duration initialTimeout() {
 		try {
 			return SailSettings.resolve().timeout();

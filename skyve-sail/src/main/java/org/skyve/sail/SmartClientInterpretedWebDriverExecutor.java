@@ -123,8 +123,10 @@ import org.skyve.sail.commands.impl.SmartClientTextCommand;
  * @author simeonsolomou
  */
 public class SmartClientInterpretedWebDriverExecutor extends InterpretedWebDriverExecutor<SmartClientAutomationContext, SmartClientSelenide> {
+	/** Suffix of the locator key under which a list or data grid's row-selection locators are registered. */
 	private static final String SELECT = ".select";
 
+	/** Implicit actions a button step refuses, because they have their own step ({@code <upload/>}). */
 	private static final List<ImplicitActionName> EXCLUDED_IMPLICIT_ACTIONS = List.of(ImplicitActionName.Upload);
 
 	/**

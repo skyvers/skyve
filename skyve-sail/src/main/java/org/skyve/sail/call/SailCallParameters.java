@@ -22,7 +22,9 @@ import jakarta.annotation.Nullable;
  * Threading: thread-confined, as its call is.
  */
 public final class SailCallParameters {
+	/** The call's name, for messages. */
 	private final String call;
+	/** The step's parameters, as given. */
 	private final Map<String, String> values;
 
 	/**
@@ -205,7 +207,16 @@ public final class SailCallParameters {
 		return constant(name, type, required(name));
 	}
 
-	/** Returns the enum constant a parameter's value names, or says which it could name. */
+	/**
+	 * Returns the enum constant a parameter's value names, or says which it could name.
+	 *
+	 * @param <E>	the enum
+	 * @param name	the parameter's name, for the message
+	 * @param type	the enum's class
+	 * @param value	the parameter's value
+	 * @return the constant
+	 * @throws IllegalArgumentException	if the value names none of the constants, listing them
+	 */
 	private @Nonnull <E extends Enum<E>> E constant(@Nonnull String name, @Nonnull Class<E> type, @Nonnull String value) {
 		String wanted = value.trim().replace("_", "");
 		E[] constants = type.getEnumConstants();

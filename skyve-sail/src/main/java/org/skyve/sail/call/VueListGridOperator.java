@@ -18,10 +18,13 @@ import org.skyve.sail.PrimeFacesVueListGrid;
  * Plus the grid's names ({@link AbstractVueListGridCall}). Its variable is what the drop down shows afterwards.
  */
 public final class VueListGridOperator extends AbstractVueListGridCall {
+	/** The name of the parameter that chooses all or any. */
 	private static final String MATCH = "match";
 	/** The choices. */
 	enum Match {
+		/** Matches all of the column filters. */
 		ALL,
+		/** Matches any of the column filters. */
 		ANY
 	}
 
@@ -30,7 +33,11 @@ public final class VueListGridOperator extends AbstractVueListGridCall {
 		super(MATCH);
 	}
 
-	/** For the unit tests. */
+	/**
+	 * Takes the same parameters as the public constructor, with how to get the grids' driver: for the unit tests.
+	 *
+	 * @param grids	gives the driver for a leg
+	 */
 	VueListGridOperator(@Nonnull Function<Context, PrimeFacesVueListGrid> grids) {
 		super(grids, MATCH);
 	}

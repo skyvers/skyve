@@ -29,7 +29,12 @@ public final class Throttle extends AbstractSailCall {
 		return null;
 	}
 
-	/** Converts kilobits a second to bytes a second, keeping -1 (unlimited). */
+	/**
+	 * Converts kilobits a second to bytes a second, keeping -1 (unlimited).
+	 *
+	 * @param kilobits	the speed in kilobits a second, or a negative number for unlimited
+	 * @return the speed in bytes a second, or -1 for unlimited
+	 */
 	private static long bytesPerSecond(int kilobits) {
 		return (kilobits < 0) ? -1L : (kilobits * 1000L / 8L);
 	}

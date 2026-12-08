@@ -294,6 +294,11 @@ public record RequestRule(@Nonnull String urlPattern, @Nullable String method, @
 	/**
 	 * Returns how much of a glob, at a position that isn't {@code *}, one character of the text matches: 1 for a
 	 * literal or {@code ?}, 2 for a literal escaped with {@code \}, or 0 if it doesn't match.
+	 *
+	 * @param pattern	the glob
+	 * @param p	the position in the glob, which isn't a {@code *}
+	 * @param c	the text's character
+	 * @return the number of glob characters the text's character matches, or 0 if it doesn't match
 	 */
 	private static int matchedWidth(@Nonnull String pattern, int p, char c) {
 		char g = pattern.charAt(p);

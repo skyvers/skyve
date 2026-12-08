@@ -188,9 +188,13 @@ import jakarta.annotation.Nullable;
 public abstract class InterpretedWebDriverExecutor<
 	C extends AutomationContext<?, ?>,
 	S extends Selenide<?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?>> extends WebDriverExecutor<C> {
+	/** The word used for a disabled widget in failure messages. */
 	private static final String DISABLED = "disabled";
+	/** The word used for an enabled widget in failure messages. */
 	private static final String ENABLED = "enabled";
+	/** The word used for a widget that is not shown in failure messages. */
 	private static final String NOT_SHOWN = "not shown";
+	/** The word used for a widget that is shown in failure messages. */
 	private static final String SHOWN = "shown";
 
 	/**
@@ -211,6 +215,7 @@ public abstract class InterpretedWebDriverExecutor<
 	/** How often {@code <waitFor/>} and a timed {@code <testScript/>} run their script, in milliseconds: fixed, with no attribute. */
 	private static final long SCRIPT_POLLING_MILLIS = 250L;
 
+	/** The Selenide driver wrapper the steps run through; set by the renderer's test base before the automation runs. */
 	protected S selenide;
 
 	/** Failures recorded under the Verify strategy, in order. */
@@ -374,7 +379,11 @@ public abstract class InterpretedWebDriverExecutor<
 		}
 	}
 
-	/** Runs an interaction, as {@link #executeInteraction(Interaction)} describes. */
+	/**
+	 * Runs an interaction, as {@link #executeInteraction(Interaction)} describes.
+	 *
+	 * @param interaction	the interaction to run
+	 */
 	private void runInteraction(@Nonnull Interaction interaction) {
 		String name = interaction.getName();
 		selenide.trace("Interaction: " + name);
@@ -549,7 +558,12 @@ public abstract class InterpretedWebDriverExecutor<
 		return testStrategyOverride(SailSettings.Environment.current());
 	}
 
-	/** Returns the test strategy override of the given sources; see {@link #testStrategyOverride()}. */
+	/**
+	 * Returns the test strategy override of the given sources; see {@link #testStrategyOverride()}.
+	 *
+	 * @param environment	the system properties and environment variables to read the settings from
+	 * @return the strategy, or null if none of them sets it
+	 */
 	static @Nullable TestStrategy testStrategyOverride(@Nonnull SailSettings.Environment environment) {
 		SailSettings resolved = SailSettings.resolve(environment, List.of());
 		return (resolved.runOverride(SailSettings.TEST_STRATEGY) == null) ? null : resolved.testStrategy();
@@ -570,6 +584,8 @@ public abstract class InterpretedWebDriverExecutor<
 
 	/**
 	 * Returns the settings the automations run with: those given, else the browser's, else the settings outside code.
+	 *
+	 * @return the settings; never null
 	 */
 	private @Nonnull SailSettings settings() {
 		SailSettings result = settings;
@@ -598,12 +614,23 @@ public abstract class InterpretedWebDriverExecutor<
 		// nothing by default
 	}
 
+	/**
+	 * Records a failure under the Verify strategy, traces it and runs the failure diagnostics.
+	 *
+	 * @param failure	the failure message
+	 */
 	private void recordFailure(@Nonnull String failure) {
 		failures.add(failure);
 		selenide.trace("FAILED: " + failure);
 		diagnose();
 	}
 
+	/**
+	 * Builds a failure message naming the interaction, step and reason, with the focus note and the current URL when known.
+	 *
+	 * @param reason	what went wrong
+	 * @return the message
+	 */
 	private @Nonnull String failureMessage(@Nonnull String reason) {
 		StringBuilder result = new StringBuilder(128);
 		result.append("Interaction \"").append(procedureName).append("\" step ").append(stepNumber);
@@ -674,6 +701,12 @@ public abstract class InterpretedWebDriverExecutor<
 		return "another window (such as another headed browser) took it, which can interrupt typing or close an open drop-down";
 	}
 
+	/**
+	 * Describes a throwable as its simple class name and the first line of its message.
+	 *
+	 * @param t	the throwable
+	 * @return the description
+	 */
 	private static @Nonnull String reason(@Nonnull Throwable t) {
 		String message = t.getMessage();
 		if (message == null) {
@@ -716,6 +749,11 @@ public abstract class InterpretedWebDriverExecutor<
 		return result.toString();
 	}
 
+	/**
+	 * Returns the browser's current URL.
+	 *
+	 * @return the URL, or null if there is no driver or it cannot say
+	 */
 	private @Nullable String currentUrl() {
 		try {
 			WebDriver driver = selenide.driver;
@@ -2012,11 +2050,23 @@ public abstract class InterpretedWebDriverExecutor<
 	 * Collects the links of the columns of the data grid bound to a binding.
 	 */
 	private static final class GridLinks extends NoOpViewVisitor {
+		/** The binding of the data grid whose links are collected. */
 		private final String binding;
 		/** The nesting depth inside the data grid, 0 when outside it. */
 		private int depth = 0;
+		/** The links found in the data grid's columns, in view order. */
 		final List<Link> links = new ArrayList<>();
 
+		/**
+		 * Creates a visitor that collects the links of the data grid bound to {@code binding} in the given view.
+		 *
+		 * @param customer	the customer the view belongs to
+		 * @param module	the view's module
+		 * @param document	the view's document
+		 * @param view	the view to visit
+		 * @param uxui	the UX/UI of the view
+		 * @param binding	the data grid's binding
+		 */
 		GridLinks(@Nonnull CustomerImpl customer,
 					@Nonnull ModuleImpl module,
 					@Nonnull DocumentImpl document,
@@ -2339,8 +2389,15 @@ public abstract class InterpretedWebDriverExecutor<
 	 * A SAIL failure that already names its interaction and step.
 	 */
 	private static final class SailFailure extends AssertionError {
+		/** Serialization version. */
 		private static final long serialVersionUID = 4217359713946618402L;
 
+		/**
+		 * Creates a failure with its already-formatted message and underlying cause, if any.
+		 *
+		 * @param message	the message, naming the interaction and step
+		 * @param cause	what the step threw, or null
+		 */
 		SailFailure(@Nonnull String message, @Nullable Throwable cause) {
 			super(message, cause);
 		}

@@ -21,13 +21,18 @@ import org.skyve.sail.PrimeFacesVueListGrid.Snapshot;
  * shows afterwards ({@code None} for none).
  */
 public final class VueListGridSnapshot extends AbstractVueListGridCall {
+	/** The name of the parameter for what to do with the snapshot. */
 	private static final String ACTION = "action";
 	/** Takes action, name and the grid's names. */
 	public VueListGridSnapshot() {
 		super(ACTION, "name");
 	}
 
-	/** For the unit tests. */
+	/**
+	 * Takes the same parameters as the public constructor, with how to get the grids' driver: for the unit tests.
+	 *
+	 * @param grids	gives the driver for a leg
+	 */
 	VueListGridSnapshot(@Nonnull Function<Context, PrimeFacesVueListGrid> grids) {
 		super(grids, ACTION, "name");
 	}

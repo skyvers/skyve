@@ -22,14 +22,20 @@ import org.skyve.sail.PrimeFacesVueListGrid;
  * none, as one that continues the conversation).
  */
 public final class VueListGridContextMenu extends AbstractVueListGridCall {
+	/** The name of the parameter for the menu items expected. */
 	private static final String EXPECTED = "expected";
+	/** The name of the parameter for text in one of the row's cells. */
 	private static final String ROWCONTAINING = "rowContaining";
 	/** Takes row, rowContaining, item, expected and the grid's names. */
 	public VueListGridContextMenu() {
 		super("row", ROWCONTAINING, "item", EXPECTED);
 	}
 
-	/** For the unit tests. */
+	/**
+	 * Takes row, rowContaining, item, expected and the grid's names, with how to get the grids' driver: for the unit tests.
+	 *
+	 * @param grids	gives the driver for a leg
+	 */
 	VueListGridContextMenu(@Nonnull Function<Context, PrimeFacesVueListGrid> grids) {
 		super(grids, "row", ROWCONTAINING, "item", EXPECTED);
 	}

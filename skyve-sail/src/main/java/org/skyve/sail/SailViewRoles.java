@@ -32,6 +32,7 @@ import jakarta.annotation.Nullable;
  * Not thread-safe: a test registers its users before it runs a script.
  */
 public final class SailViewRoles {
+	/** The registered role names, by the user name as the script signs in with it. */
 	private final Map<String, List<String>> roleNamesByUserName = new HashMap<>();
 
 	/**

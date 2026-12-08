@@ -20,7 +20,9 @@ import org.skyve.sail.PrimeFacesVueListGrid.Page;
  * shows afterwards.
  */
 public final class VueListGridPage extends AbstractVueListGridCall {
+	/** The name of the parameter for the number of rows on a page. */
 	private static final String ROWSPERPAGE = "rowsPerPage";
+	/** The numbers of rows a page may show. */
 	private static final int[] ROWS_PER_PAGE = {5, 10, 25, 50, 75, 100};
 
 	/** Takes page, rowsPerPage and the grid's names. */
@@ -28,7 +30,11 @@ public final class VueListGridPage extends AbstractVueListGridCall {
 		super("page", ROWSPERPAGE);
 	}
 
-	/** For the unit tests. */
+	/**
+	 * Takes the same parameters as the public constructor, with how to get the grids' driver: for the unit tests.
+	 *
+	 * @param grids	gives the driver for a leg
+	 */
 	VueListGridPage(@Nonnull Function<Context, PrimeFacesVueListGrid> grids) {
 		super(grids, "page", ROWSPERPAGE);
 	}

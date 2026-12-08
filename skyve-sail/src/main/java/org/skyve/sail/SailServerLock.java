@@ -23,11 +23,19 @@ import jakarta.annotation.Nonnull;
  */
 @SuppressWarnings("resource") // the channels and locks outlive acquire() on purpose; releaseAll() closes them
 public final class SailServerLock {
+	/** The locks this JVM holds, by server key. */
 	private static final Map<String, Held> HELD = new HashMap<>();
 
+	/**
+	 * A lock held by this JVM.
+	 *
+	 * @param channel	the open lock file
+	 * @param lock	the lock on the file
+	 */
 	private record Held(@Nonnull FileChannel channel, @Nonnull FileLock lock) {
 	}
 
+	/** Prevents construction. */
 	private SailServerLock() {
 		// static only
 	}
@@ -82,6 +90,12 @@ public final class SailServerLock {
 		HELD.clear();
 	}
 
+	/**
+	 * Normalises a base URL into the name part of the lock file.
+	 *
+	 * @param baseUrl	the server's base URL
+	 * @return the lower-cased URL without trailing slashes, with each run of other characters replaced by an underscore
+	 */
 	private static @Nonnull String key(@Nonnull String baseUrl) {
 		String result = baseUrl.trim().toLowerCase(Locale.ROOT);
 		while (result.endsWith("/")) {

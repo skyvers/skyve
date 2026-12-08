@@ -74,7 +74,9 @@ public final class SailProfiles {
 	/** The profiles of each root that a folder was given out under, by root. */
 	private static final Map<Path, SailProfiles> ROOTS = new HashMap<>();
 
+	/** The folder that holds the run folders. */
 	private final Path root;
+	/** Tells the time, for the sweep. */
 	private final Clock clock;
 	/** The pid of this JVM, in its run folders' names. */
 	private final long pid;
@@ -137,7 +139,13 @@ public final class SailProfiles {
 		return settings.profiles().toAbsolutePath().normalize().resolve(name(run, ProcessHandle.current().pid()));
 	}
 
-	/** Returns the name of a run's folder, {@code <run token>-<pid>}. */
+	/**
+	 * Returns the name of a run's folder, {@code <run token>-<pid>}.
+	 *
+	 * @param run	the run token
+	 * @param pid	the process id of the JVM that gave the folder out
+	 * @return the folder's name
+	 */
 	private static @Nonnull String name(@Nonnull String run, long pid) {
 		return run + '-' + pid;
 	}
@@ -236,7 +244,12 @@ public final class SailProfiles {
 		deleteRun(folder);
 	}
 
-	/** Indicates whether a run folder holds nothing but its marker: no browser made a profile in it. */
+	/**
+	 * Indicates whether a run folder holds nothing but its marker: no browser made a profile in it.
+	 *
+	 * @param folder	the run folder
+	 * @return true if only the marker is in it; false if something else is, or it could not be listed
+	 */
 	private boolean onlyMarker(@Nonnull Path folder) {
 		try (Stream<Path> list = Files.list(folder)) {
 			return list.allMatch(file -> MARKER.equals(file.getFileName().toString()));
@@ -276,6 +289,10 @@ public final class SailProfiles {
 	 * Indicates if the sweep deletes a folder under the root: a real folder (not a link) named like a run folder, with
 	 * the marker in it, that is not this JVM's, older than the cutoff by its token and its newest file, with no profile
 	 * in use.
+	 *
+	 * @param folder	a folder under the root
+	 * @param cutoff	folders last used before this are old enough to delete
+	 * @return true if the sweep deletes it
 	 */
 	private boolean sweepable(@Nonnull Path folder, @Nonnull Instant cutoff) {
 		String name = folder.getFileName().toString();
@@ -298,7 +315,13 @@ public final class SailProfiles {
 		}
 	}
 
-	/** Returns the newest last-modified time of the folder and anything in it, following no links. */
+	/**
+	 * Returns the newest last-modified time of the folder and anything in it, following no links.
+	 *
+	 * @param folder	the folder
+	 * @return the newest time
+	 * @throws IOException	if the folder cannot be walked or a time cannot be read
+	 */
 	private static @Nonnull Instant newest(@Nonnull Path folder) throws IOException {
 		Instant result = Instant.MIN;
 		List<Path> files;
@@ -317,6 +340,10 @@ public final class SailProfiles {
 	/**
 	 * Indicates if a browser has one of a run's profiles open: its {@code SingletonLock} is a link to {@code host-pid}
 	 * naming a process that is alive.
+	 *
+	 * @param run	a run folder
+	 * @return true if one is
+	 * @throws IOException	if the run folder cannot be listed or a lock cannot be read
 	 */
 	private static boolean inUse(@Nonnull Path run) throws IOException {
 		List<Path> profiles;
@@ -346,6 +373,8 @@ public final class SailProfiles {
 	 * first: on Windows that fails while a browser has a profile in it open, so the folder is left whole, and it is how
 	 * this JVM claims it from another sweeping at the same time. Its marker goes last, so a delete that stops halfway
 	 * leaves a folder the sweep still knows.
+	 *
+	 * @param folder	the run folder
 	 */
 	private void deleteRun(@Nonnull Path folder) {
 		String name = folder.getFileName().toString();
@@ -380,6 +409,13 @@ public final class SailProfiles {
 		}
 	}
 
+	/**
+	 * Prints a warning that names a folder and why it could not be handled.
+	 *
+	 * @param what	what could not be done, e.g. {@code could not delete}
+	 * @param folder	the folder
+	 * @param e	why
+	 */
 	private void warn(@Nonnull String what, @Nonnull Path folder, @Nonnull Exception e) {
 		Throwable cause = (e instanceof UncheckedIOException u) ? u.getCause() : e;
 		out.accept("SAIL device profiles: " + what + ' ' + folder + ": " + cause);

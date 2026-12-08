@@ -26,6 +26,7 @@ public final class SwitchTab extends AbstractSailCall {
 		OPEN, SWITCH, CLOSE
 	}
 
+	/** The name of the parameter that says what to do to the tabs. */
 	private static final String ACTION = "action";
 
 	/** Takes action, url and index. */
@@ -48,6 +49,10 @@ public final class SwitchTab extends AbstractSailCall {
 	/**
 	 * Returns a URL as given if it has a scheme, or else relative to the leg's base URL, as {@code <navigateLink/>} takes
 	 * an {@code href}.
+	 *
+	 * @param url	the URL, absolute or relative to the base URL
+	 * @param context	the leg, which knows the base URL
+	 * @return the absolute URL
 	 */
 	private static @Nonnull String absolute(@Nonnull String url, @Nonnull Context context) {
 		if (url.matches("^[a-zA-Z][a-zA-Z0-9+.-]*:.*")) {

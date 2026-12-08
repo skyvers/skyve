@@ -62,6 +62,7 @@ import org.skyve.sail.BrowserConfiguration.Browsers;
  * A resolved {@code SailSettings} is an immutable snapshot of the sources as they were when it was resolved.
  */
 public final class SailSettings {
+	/** The build directory that the default SAIL directories are under. */
 	private static final String TARGET = "target";
 	/** The prefix of every SAIL setting's key. */
 	public static final String PREFIX = "sail.";
@@ -149,6 +150,7 @@ public final class SailSettings {
 														LOAD_MAX_P95);
 	/** The {@code sail.*} system properties that other SAIL code reads, so that they are not listed as ignored. */
 	private static final Set<String> OTHER_SAIL_PROPERTIES = Set.of("sail.recording", "sail.personas", "sail.personaPassword", "sail.workflowData");
+	/** What a variable's value is shown as in descriptions. */
 	private static final String MASK = "********";
 	/** A duration as a whole number and a unit, e.g. {@code 30s}. */
 	private static final Pattern DURATION = Pattern.compile("(\\d+)\\s*(ms|s|m|h)", Pattern.CASE_INSENSITIVE);
@@ -293,6 +295,13 @@ public final class SailSettings {
 					", userHome=" + userHome + ", workingDirectory=" + workingDirectory + ']';
 		}
 
+		/**
+		 * Returns a copy of the values, in key order, with the value of every key that starts with a prefix hidden.
+		 *
+		 * @param values	the values by key
+		 * @param variablePrefix	the prefix of the keys whose values are hidden
+		 * @return the values, sorted by key
+		 */
 		private static @Nonnull Map<String, String> masked(@Nonnull Map<String, String> values, @Nonnull String variablePrefix) {
 			Map<String, String> result = new TreeMap<>();
 			for (Map.Entry<String, String> entry : values.entrySet()) {
@@ -309,32 +318,64 @@ public final class SailSettings {
 	 * what each level owns.
 	 */
 	static final class Layer {
+		/** The level and name of this layer, which is the source of each value that has no source of its own. */
 		private final Source source;
+		/** The values by key; a code layer shares its builder's map. */
 		private final Map<String, String> values;
 		/** The source of each key, when each has its own (a system property or environment variable); or null. */
 		private final Map<String, String> wheres;
 
+		/**
+		 * Creates a layer whose values all have the layer's own source.
+		 *
+		 * @param level	the level of the layer
+		 * @param where	the name of the layer, for messages
+		 * @param values	the values by key
+		 */
 		private Layer(@Nonnull Level level, @Nonnull String where, @Nonnull Map<String, String> values) {
 			this(level, where, values, null);
 		}
 
+		/**
+		 * Creates a layer.
+		 *
+		 * @param level	the level of the layer
+		 * @param where	the name of the layer, for messages
+		 * @param values	the values by key
+		 * @param wheres	the source of each key that has its own, or null
+		 */
 		private Layer(@Nonnull Level level, @Nonnull String where, @Nonnull Map<String, String> values, @Nullable Map<String, String> wheres) {
 			this.source = new Source(level, where);
 			this.values = values;
 			this.wheres = wheres;
 		}
 
+		/**
+		 * Returns the level of this layer.
+		 *
+		 * @return the level
+		 */
 		@Nonnull Level level() {
 			return source.level();
 		}
 
-		/** Returns the value this layer gives a key, or null; a blank value counts as not given. */
+		/**
+		 * Returns the value this layer gives a key; a blank value counts as not given.
+		 *
+		 * @param key	the setting's key
+		 * @return the value, or null if the layer gives none
+		 */
 		@Nullable String get(@Nonnull String key) {
 			String result = values.get(key);
 			return ((result == null) || result.isBlank()) ? null : result;
 		}
 
-		/** Returns where this layer's value of a key comes from, e.g. {@code -Dsail.testStrategy} for a system property. */
+		/**
+		 * Returns where this layer's value of a key comes from, e.g. {@code -Dsail.testStrategy} for a system property.
+		 *
+		 * @param key	the setting's key
+		 * @return the source: the key's own where, else this layer's
+		 */
 		@Nonnull Source sourceOf(@Nonnull String key) {
 			String where = (wheres == null) ? null : wheres.get(key);
 			return (where == null) ? source : new Source(source.level(), where);
@@ -351,8 +392,10 @@ public final class SailSettings {
 	 * Not thread-safe: a test sets it on its own thread, before the run that uses it.
 	 */
 	public static final class Code {
+		/** The values set so far, by key. */
 		private final Map<String, String> values = new LinkedHashMap<>();
 
+		/** Creates an empty builder. */
 		Code() {
 			// see SailSettings.code()
 		}
@@ -559,12 +602,22 @@ public final class SailSettings {
 			return set(PROPERTIES, file.toString());
 		}
 
-		/** Returns this builder's values as the test's code layer; the layer shares the builder's values. */
+		/**
+		 * Returns this builder's values as the test's code layer; the layer shares the builder's values.
+		 *
+		 * @return the layer
+		 */
 		@Nonnull Layer layer() {
 			return new Layer(Level.CODE, "code", values);
 		}
 
-		/** Returns this builder's values as a layer of a level, e.g. a browser configuration's; it shares the values. */
+		/**
+		 * Returns this builder's values as a layer of a level, e.g. a browser configuration's; it shares the values.
+		 *
+		 * @param level	the level of the layer
+		 * @param where	the name of the layer, for messages
+		 * @return the layer
+		 */
 		@Nonnull Layer layer(@Nonnull Level level, @Nonnull String where) {
 			return new Layer(level, where, values);
 		}
@@ -581,7 +634,9 @@ public final class SailSettings {
 		}
 	}
 
+	/** The system properties, environment variables, user home and working directory these settings resolve from. */
 	private final Environment environment;
+	/** The code and script layers these settings were resolved from. */
 	private final List<Layer> layers;
 	/** The settings that do not come from their defaults, by key, in key order. */
 	private final Map<String, Setting> settings = new LinkedHashMap<>();
@@ -591,28 +646,51 @@ public final class SailSettings {
 	private final List<String> ignored = new ArrayList<>();
 
 	// the parsed values, set once by parse()
+	/** The base URL, or null. */
 	private String url;
+	/** True for a headless browser. */
 	private boolean headlessBrowser = true;
+	/** The browser. */
 	private Browsers browserType = Browsers.chrome;
+	/** The timeout. */
 	private Duration waitTimeout = Duration.ofSeconds(DEFAULT_TIMEOUT_SECONDS);
+	/** The test strategy, or null. */
 	private TestStrategy strategy;
+	/** The failure directory, or null. */
 	private Path failureDirectory;
+	/** The snapshot directory, or null. */
 	private Path snapshotDirectory;
+	/** True to save a page's source with each snapshot. */
 	private boolean withPageSources;
+	/** The video directory, or null. */
 	private Path videoDirectory;
+	/** The evidence request. */
 	private Evidence evidenceRequest = Evidence.none;
+	/** Which media to keep. */
 	private KeepMedia mediaKept = KeepMedia.ALL;
+	/** The script name prefixes a suite runs only. */
 	private List<String> onlyPrefixes = List.of();
+	/** The scripts the run names. */
 	private List<String> runScripts = List.of();
+	/** The browser profiles directory, or null. */
 	private Path profilesDirectory;
+	/** Which browser profiles to keep. */
 	private KeepProfiles profilesKept = KeepProfiles.FAILED;
+	/** The hours to keep browser profiles. */
 	private int profilesHours = DEFAULT_PROFILES_KEEP_HOURS;
+	/** The number of virtual users of a load run; 0 if not set. */
 	private int virtualUsers;
+	/** The ramp-up time of a load run. */
 	private Duration rampUpTime = Duration.ZERO;
+	/** The duration of a load run, or null. */
 	private Duration loadTime;
+	/** The iterations per virtual user of a load run; 0 if not set. */
 	private int iterationCount;
+	/** The time limit of a load run, or null. */
 	private Duration loadLimit;
+	/** The failure rate, as a percentage, that a load run may reach. */
 	private double failureRate;
+	/** The 95th percentile response time that a load run may reach, or null. */
 	private Duration p95Limit;
 
 	/** Why the test strategy is locked to the scripts' own (e.g. {@code set-up}), or null if a run override applies. */
@@ -620,6 +698,13 @@ public final class SailSettings {
 	/** The run override that a lock kept from applying, or null. */
 	private Setting ignoredOverride;
 
+	/**
+	 * Creates unresolved settings.
+	 *
+	 * @param environment	the sources to resolve from
+	 * @param layers	the code and script layers
+	 * @param lock	why the test strategy is locked, or null
+	 */
 	private SailSettings(@Nonnull Environment environment, @Nonnull List<Layer> layers, @Nullable String lock) {
 		this.environment = environment;
 		this.layers = layers;
@@ -669,6 +754,15 @@ public final class SailSettings {
 		return scriptLayer(Level.SUITE, "suite " + name, testStrategy, evidence);
 	}
 
+	/**
+	 * Makes a script level's layer from the values it owns.
+	 *
+	 * @param level	the script level
+	 * @param where	the name of the layer, for messages
+	 * @param testStrategy	the test strategy, or null
+	 * @param evidence	the evidence request, or null
+	 * @return the layer
+	 */
 	private static @Nonnull Layer scriptLayer(@Nonnull Level level,
 												@Nonnull String where,
 												@Nullable TestStrategy testStrategy,
@@ -709,6 +803,15 @@ public final class SailSettings {
 		return resolve(environment, layers, null);
 	}
 
+	/**
+	 * Resolves the settings, locking the test strategy to the scripts' own if a lock is given.
+	 *
+	 * @param environment	the system properties, environment variables, user home and working directory
+	 * @param layers	the code and script layers
+	 * @param lock	why the test strategy is locked, or null for no lock
+	 * @return the settings
+	 * @throws IllegalArgumentException	if a setting is invalid, or a named properties file is missing or unreadable
+	 */
 	private static @Nonnull SailSettings resolve(@Nonnull Environment environment, @Nonnull List<Layer> layers, @Nullable String lock) {
 		List<Layer> given = new ArrayList<>(layers);
 		SailSettings result = new SailSettings(environment, given, lock);
@@ -756,6 +859,8 @@ public final class SailSettings {
 	/**
 	 * Returns a key's value, trimmed, from the highest of the ordered layers that gives it one.
 	 *
+	 * @param ordered	the layers, in precedence order
+	 * @param key	the setting's key
 	 * @param scriptsOnly	true to look at the script levels only (for a locked test strategy)
 	 * @return the setting, or null if no layer gives the key a value
 	 */
@@ -806,7 +911,11 @@ public final class SailSettings {
 		return ignoredOverride;
 	}
 
-	/** Makes the system properties' layer, noting the {@code sail.*} properties that are not settings. */
+	/**
+	 * Makes the system properties' layer, noting the {@code sail.*} properties that are not settings.
+	 *
+	 * @return the layer
+	 */
 	private @Nonnull Layer systemLayer() {
 		Map<String, String> values = new LinkedHashMap<>();
 		Map<String, String> wheres = new LinkedHashMap<>();
@@ -829,6 +938,7 @@ public final class SailSettings {
 	 * @param given	the code and script layers, whose variables bind the variables' environment variables
 	 * @param file	the properties file's layer, whose variables do too; or null
 	 * @param noteIgnored	true to note the {@code SAIL_*} variables that are not settings
+	 * @return the layer
 	 */
 	private @Nonnull Layer environmentLayer(@Nonnull List<Layer> given, @Nullable Layer file, boolean noteIgnored) {
 		Map<String, String> env = environment.environment();
@@ -868,6 +978,12 @@ public final class SailSettings {
 		return new Layer(Level.ENVIRONMENT, "environment", values, names);
 	}
 
+	/**
+	 * Maps the environment variable name of each variable key to the key.
+	 *
+	 * @param keysByEnvironmentName	the map to add to
+	 * @param keys	keys, of which those that start with {@value #VAR_PREFIX} are added
+	 */
 	private static void addVariableKeys(@Nonnull Map<String, String> keysByEnvironmentName, @Nonnull Iterable<String> keys) {
 		for (String key : keys) {
 			if (key.startsWith(VAR_PREFIX)) {
@@ -906,7 +1022,12 @@ public final class SailSettings {
 		return result.toString();
 	}
 
-	/** Makes {@code ADMIN_PASSWORD} into {@code adminPassword}. */
+	/**
+	 * Makes {@code ADMIN_PASSWORD} into {@code adminPassword}.
+	 *
+	 * @param snake	the upper snake case name
+	 * @return the lower camel case name
+	 */
 	private static @Nonnull String camelCase(@Nonnull String snake) {
 		StringBuilder result = new StringBuilder(snake.length());
 		boolean upper = false;
@@ -930,6 +1051,7 @@ public final class SailSettings {
 	 * <p>Side effects: reads the file.
 	 *
 	 * @param named	the file a level above names, or null
+	 * @return the layer, or null if there is no file
 	 * @throws IllegalArgumentException	if a named file is missing or unreadable, or holds a key that is not a setting
 	 */
 	@SuppressWarnings("java:S3776") // one linear sequence of steps and checks: splitting it would scatter the order it reads in
@@ -992,6 +1114,13 @@ public final class SailSettings {
 		return KEYS.contains(key) || (key.startsWith(VAR_PREFIX) && (key.length() > VAR_PREFIX.length()));
 	}
 
+	/**
+	 * Describes an invalid setting for a message.
+	 *
+	 * @param setting	the setting
+	 * @param problem	what is wrong, or what is valid
+	 * @return the key, value, source and problem
+	 */
 	private static @Nonnull String describeProblem(@Nonnull Setting setting, @Nonnull String problem) {
 		return String.format("%s=%s (%s): %s", setting.key(), setting.value(), setting.source(), problem);
 	}
@@ -1012,6 +1141,12 @@ public final class SailSettings {
 		}
 	}
 
+	/**
+	 * Parses one setting's value into the field it sets.
+	 *
+	 * @param setting	the setting
+	 * @throws IllegalArgumentException	saying what is valid, if the value is not
+	 */
 	private void parse(@Nonnull Setting setting) {
 		String value = setting.value();
 		switch (setting.key()) {
@@ -1044,6 +1179,13 @@ public final class SailSettings {
 		}
 	}
 
+	/**
+	 * Checks that a value is an http or https URL with a host.
+	 *
+	 * @param value	the setting's text
+	 * @return the value
+	 * @throws IllegalArgumentException	saying what is valid, if the value is not
+	 */
 	private static @Nonnull String url(@Nonnull String value) {
 		try {
 			URI uri = new URI(value);
@@ -1058,6 +1200,13 @@ public final class SailSettings {
 		throw new IllegalArgumentException("use an http or https URL ending in /, such as http://localhost:8080/skyve/");
 	}
 
+	/**
+	 * Parses {@code true} or {@code false} in any case.
+	 *
+	 * @param value	the setting's text
+	 * @return the value
+	 * @throws IllegalArgumentException	saying what is valid, if the value is not
+	 */
 	private static boolean bool(@Nonnull String value) {
 		if ("true".equalsIgnoreCase(value)) {
 			return true;
@@ -1068,6 +1217,13 @@ public final class SailSettings {
 		throw new IllegalArgumentException("use true or false");
 	}
 
+	/**
+	 * Parses a whole number of seconds above 0.
+	 *
+	 * @param value	the setting's text
+	 * @return the number
+	 * @throws IllegalArgumentException	saying what is valid, if the value is not
+	 */
 	private static long seconds(@Nonnull String value) {
 		try {
 			long result = Long.parseLong(value);
@@ -1081,6 +1237,13 @@ public final class SailSettings {
 		throw new IllegalArgumentException("use a whole number of seconds above 0");
 	}
 
+	/**
+	 * Parses a whole number above 0.
+	 *
+	 * @param value	the setting's text
+	 * @return the number
+	 * @throws IllegalArgumentException	saying what is valid, if the value is not
+	 */
 	private static int count(@Nonnull String value) {
 		try {
 			int result = Integer.parseInt(value);
@@ -1130,6 +1293,13 @@ public final class SailSettings {
 		return result;
 	}
 
+	/**
+	 * Parses a percentage from 0 to 100.
+	 *
+	 * @param value	the setting's text
+	 * @return the number
+	 * @throws IllegalArgumentException	saying what is valid, if the value is not
+	 */
 	private static double percent(@Nonnull String value) {
 		try {
 			double result = Double.parseDouble(value);
@@ -1143,7 +1313,15 @@ public final class SailSettings {
 		throw new IllegalArgumentException("use a percentage from 0 to 100, such as 2.5");
 	}
 
-	/** Returns the constant named by a value in any case; the valid names are listed as the settings' values are written. */
+	/**
+	 * Returns the constant named by a value in any case; the valid names are listed as the settings' values are written.
+	 *
+	 * @param <E>	the enum
+	 * @param value	the setting's text
+	 * @param constants	the enum's constants
+	 * @return the constant
+	 * @throws IllegalArgumentException	listing the valid names, if there is no such constant
+	 */
 	private static @Nonnull <E extends Enum<E>> E constant(@Nonnull String value, @Nonnull E[] constants) {
 		List<String> names = new ArrayList<>(constants.length);
 		for (E constant : constants) {
@@ -1156,6 +1334,13 @@ public final class SailSettings {
 		throw new IllegalArgumentException("use one of " + String.join(", ", names) + " (in any case)");
 	}
 
+	/**
+	 * Resolves a directory setting's value against the working directory, normalised.
+	 *
+	 * @param value	the setting's text
+	 * @return the path
+	 * @throws IllegalArgumentException	with the reason, if it is not a path
+	 */
 	private @Nonnull Path directory(@Nonnull String value) {
 		try {
 			return path(value);
@@ -1168,6 +1353,8 @@ public final class SailSettings {
 	/**
 	 * Resolves a path against the working directory, normalised.
 	 *
+	 * @param value	the path's text
+	 * @return the path
 	 * @throws IllegalArgumentException	with the reason, if it is not a path
 	 */
 	private @Nonnull Path path(@Nonnull String value) {
@@ -1179,6 +1366,13 @@ public final class SailSettings {
 		}
 	}
 
+	/**
+	 * Splits a comma-separated list.
+	 *
+	 * @param value	the setting's text
+	 * @return the items, trimmed and not blank, in an unmodifiable list
+	 * @throws IllegalArgumentException	saying what is valid, if the value is not
+	 */
 	private static @Nonnull List<String> list(@Nonnull String value) {
 		List<String> result = new ArrayList<>();
 		for (String item : value.split(",")) {
@@ -1530,21 +1724,44 @@ public final class SailSettings {
 		return result;
 	}
 
-	/** Indicates if an evidence request keeps failure screenshots: every request but {@code none}. */
+	/**
+	 * Indicates if an evidence request keeps failure screenshots: every request but {@code none}.
+	 *
+	 * @param request	the evidence request
+	 * @return true if it does
+	 */
 	static boolean keepsFailures(@Nonnull Evidence request) {
 		return request != Evidence.none;
 	}
 
-	/** Indicates if an evidence request keeps step snapshots: {@code snapshots} and {@code all}. */
+	/**
+	 * Indicates if an evidence request keeps step snapshots: {@code snapshots} and {@code all}.
+	 *
+	 * @param request	the evidence request
+	 * @return true if it does
+	 */
 	static boolean keepsSnapshots(@Nonnull Evidence request) {
 		return (request == Evidence.snapshots) || (request == Evidence.all);
 	}
 
-	/** Indicates if an evidence request keeps a video: {@code video} and {@code all}. */
+	/**
+	 * Indicates if an evidence request keeps a video: {@code video} and {@code all}.
+	 *
+	 * @param request	the evidence request
+	 * @return true if it does
+	 */
 	static boolean keepsVideo(@Nonnull Evidence request) {
 		return (request == Evidence.video) || (request == Evidence.all);
 	}
 
+	/**
+	 * Adds a line for a directory setting that is set.
+	 *
+	 * @param lines	the lines to add to
+	 * @param key	the setting's key
+	 * @param directory	the directory, or null if not set
+	 * @param from	text that says where it comes from, appended to the line
+	 */
 	private static void describeDirectory(@Nonnull List<String> lines, @Nonnull String key, @Nullable Path directory, @Nonnull String from) {
 		if (directory != null) {
 			lines.add(key.substring(PREFIX.length()) + '=' + directory + from);

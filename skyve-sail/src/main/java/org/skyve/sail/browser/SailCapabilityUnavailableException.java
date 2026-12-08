@@ -11,6 +11,7 @@ import jakarta.annotation.Nonnull;
  */
 @SuppressWarnings("java:S110") // the depth comes from the JUnit abort exception it extends, which skips a test rather than failing it
 public class SailCapabilityUnavailableException extends TestAbortedException {
+	/** The serialisation version. */
 	private static final long serialVersionUID = 1L;
 
 	/**

@@ -27,6 +27,7 @@ import jakarta.annotation.Nullable;
  * exceed), over every sample of the interaction, failed ones included.
  */
 final class SailLoadReport {
+	/** Closes a table cell. */
 	private static final String TD_CLOSE = "</td>";
 	/** How many characters of a failure message the summary shows. */
 	private static final int MESSAGE_LENGTH = 400;
@@ -49,7 +50,11 @@ final class SailLoadReport {
 					long endNanos,
 					boolean failed,
 					@Nullable String failure) {
-		/** Returns how long it took, in milliseconds. */
+		/**
+		 * Returns how long it took, in milliseconds.
+		 *
+		 * @return the duration
+		 */
 		long millis() {
 			return TimeUnit.NANOSECONDS.toMillis(endNanos - startNanos);
 		}
@@ -65,7 +70,11 @@ final class SailLoadReport {
 	 * @param failure	what it threw, or null if it passed
 	 */
 	record Iteration(int user, int number, long startNanos, long endNanos, @Nullable Throwable failure) {
-		/** Indicates if it failed. */
+		/**
+		 * Indicates if it failed.
+		 *
+		 * @return true if it threw
+		 */
 		boolean failed() {
 			return failure != null;
 		}
@@ -115,8 +124,11 @@ final class SailLoadReport {
 	 * Collects the samples and iterations from every virtual user's thread. Thread-safe.
 	 */
 	static final class Recorder {
+		/** The interaction samples recorded. */
 		private final List<Sample> samples = new ArrayList<>();
+		/** The iterations recorded. */
 		private final List<Iteration> iterations = new ArrayList<>();
+		/** The problems recorded. */
 		private final List<String> problems = new ArrayList<>();
 
 		/**
@@ -146,32 +158,55 @@ final class SailLoadReport {
 			problems.add(problem);
 		}
 
-		/** Returns a copy of the problems so far. */
+		/**
+		 * Returns a copy of the problems so far.
+		 *
+		 * @return the problems
+		 */
 		synchronized @Nonnull List<String> problems() {
 			return new ArrayList<>(problems);
 		}
 
-		/** Returns a copy of the samples so far. */
+		/**
+		 * Returns a copy of the samples so far.
+		 *
+		 * @return the samples
+		 */
 		synchronized @Nonnull List<Sample> samples() {
 			return new ArrayList<>(samples);
 		}
 
-		/** Returns a copy of the iterations so far. */
+		/**
+		 * Returns a copy of the iterations so far.
+		 *
+		 * @return the iterations
+		 */
 		synchronized @Nonnull List<Iteration> iterations() {
 			return new ArrayList<>(iterations);
 		}
 	}
 
+	/** What ran, for the heading. */
 	private final String name;
+	/** The run's plan, with its thresholds. */
 	private final SailLoad.Plan plan;
+	/** Every interaction's sample, in start order. */
 	private final List<Sample> samples;
+	/** Every ended iteration, in start order. */
 	private final List<Iteration> iterations;
+	/** How long the run took, in nanoseconds. */
 	private final long elapsedNanos;
+	/** What went wrong with the run itself, with login passwords hidden. */
 	private final List<String> problems;
+	/** The statistics of each interaction, in the order they first ran. */
 	private final List<InteractionStats> interactions;
+	/** What each virtual user's iterations did. */
 	private final List<UserStats> users;
+	/** Each kind of failure, in the order they first happened. */
 	private final List<FailureKind> failureKinds;
+	/** How many iterations failed. */
 	private final int failedIterations;
+	/** The users that never started. */
 	private final Set<Integer> neverStarted;
 
 	/**
@@ -233,6 +268,12 @@ final class SailLoadReport {
 		failedIterations = failed;
 	}
 
+	/**
+	 * Computes the statistics of each interaction, by name.
+	 *
+	 * @param samples	every interaction's sample
+	 * @return the statistics, in the order the interactions first ran
+	 */
 	private static @Nonnull List<InteractionStats> interactionStats(@Nonnull List<Sample> samples) {
 		// in the order the interactions first ran
 		Map<String, List<Sample>> byName = new LinkedHashMap<>();
@@ -270,6 +311,13 @@ final class SailLoadReport {
 		return sorted[Math.max(rank, 1) - 1];
 	}
 
+	/**
+	 * Counts each virtual user's passed and failed iterations.
+	 *
+	 * @param userCount	how many virtual users the run had
+	 * @param iterations	every ended iteration
+	 * @return the counts, for users 1 to {@code userCount}
+	 */
 	private static @Nonnull List<UserStats> userStats(int userCount, @Nonnull List<Iteration> iterations) {
 		int[] passed = new int[userCount + 1];
 		int[] failed = new int[userCount + 1];
@@ -288,6 +336,13 @@ final class SailLoadReport {
 		return result;
 	}
 
+	/**
+	 * Groups the failures by kind: a failed interaction (by name), or an iteration that failed outside any interaction.
+	 *
+	 * @param samples	every interaction's sample
+	 * @param iterations	every ended iteration
+	 * @return the kinds, each with its first occurrence, in the order they first happened
+	 */
 	@SuppressWarnings("java:S3776") // one linear sequence of steps and checks: splitting it would scatter the order it reads in
 	private static @Nonnull List<FailureKind> failureKinds(@Nonnull List<Sample> samples, @Nonnull List<Iteration> iterations) {
 		Map<String, Throwable> thrown = new LinkedHashMap<>();
@@ -321,6 +376,16 @@ final class SailLoadReport {
 		return new ArrayList<>(kinds.values());
 	}
 
+	/**
+	 * Counts a failure under its kind, keeping the first occurrence's details.
+	 *
+	 * @param kinds	the kinds so far, which this adds to
+	 * @param kind	the kind's name
+	 * @param user	the failure's user
+	 * @param iteration	the failure's iteration
+	 * @param message	what the failure said
+	 * @param cause	what the iteration threw, or null
+	 */
 	private static void add(@Nonnull Map<String, FailureKind> kinds,
 								@Nonnull String kind,
 								int user,
@@ -336,6 +401,9 @@ final class SailLoadReport {
 	/**
 	 * Returns what a failed iteration says: the first of several failures (a suite's members, an iteration's entries),
 	 * else its own message.
+	 *
+	 * @param failure	what the iteration threw
+	 * @return the message, or the class name of what was thrown if it has none
 	 */
 	static @Nonnull String message(@Nonnull Throwable failure) {
 		Throwable first = failure;
@@ -346,6 +414,12 @@ final class SailLoadReport {
 		return (result == null) ? first.getClass().getName() : result;
 	}
 
+	/**
+	 * Returns the first of several failures, then the innermost cause of it.
+	 *
+	 * @param failure	what the iteration threw
+	 * @return the root cause
+	 */
 	private static @Nonnull Throwable rootCause(@Nonnull Throwable failure) {
 		Throwable result = failure;
 		while ((result instanceof MultipleFailuresError multiple) && (! multiple.getFailures().isEmpty())) {
@@ -357,52 +431,95 @@ final class SailLoadReport {
 		return result;
 	}
 
-	/** Puts a message on one line, at most {@value #MESSAGE_LENGTH} characters, with any login password hidden. */
+	/**
+	 * Puts a message on one line, at most {@value #MESSAGE_LENGTH} characters, with any login password hidden.
+	 *
+	 * @param message	the message
+	 * @return the shortened message
+	 */
 	private static @Nonnull String shorten(@Nonnull String message) {
 		String result = SailMedia.hidePasswords(message).replaceAll("\\s+", " ").trim();
 		return (result.length() <= MESSAGE_LENGTH) ? result : result.substring(0, MESSAGE_LENGTH) + "...";
 	}
 
-	/** Returns the interactions' statistics, in the order they first ran. */
+	/**
+	 * Returns the interactions' statistics, in the order they first ran.
+	 *
+	 * @return the statistics
+	 */
 	@Nonnull List<InteractionStats> interactions() {
 		return interactions;
 	}
 
-	/** Returns each virtual user's iterations, by user. */
+	/**
+	 * Returns each virtual user's iterations, by user.
+	 *
+	 * @return the counts
+	 */
 	@Nonnull List<UserStats> users() {
 		return users;
 	}
 
-	/** Returns each kind of failure, in the order they first happened. */
+	/**
+	 * Returns each kind of failure, in the order they first happened.
+	 *
+	 * @return the kinds
+	 */
 	@Nonnull List<FailureKind> failureKinds() {
 		return failureKinds;
 	}
 
-	/** Returns how many iterations ended. */
+	/**
+	 * Returns how many iterations ended.
+	 *
+	 * @return the count
+	 */
 	int iterationCount() {
 		return iterations.size();
 	}
 
-	/** Returns how many iterations failed. */
+	/**
+	 * Returns how many iterations failed.
+	 *
+	 * @return the count
+	 */
 	int failedIterations() {
 		return failedIterations;
 	}
 
-	/** Returns the percentage of the iterations that failed, or 0 if none ran. */
+	/**
+	 * Returns the percentage of the iterations that failed, or 0 if none ran.
+	 *
+	 * @return the percentage
+	 */
 	double failureRate() {
 		return iterations.isEmpty() ? 0.0 : (failedIterations * 100.0) / iterations.size();
 	}
 
-	/** Returns the iterations that ended per minute of the run. */
+	/**
+	 * Returns the iterations that ended per minute of the run.
+	 *
+	 * @return the rate
+	 */
 	double iterationsPerMinute() {
 		return perSecond(iterations.size()) * 60.0;
 	}
 
-	/** Returns the interactions that ended per second of the run. */
+	/**
+	 * Returns the interactions that ended per second of the run.
+	 *
+	 * @return the rate
+	 */
 	double interactionsPerSecond() {
 		return perSecond(samples.size());
 	}
 
+	/**
+	 * Returns a count as a rate over the run's elapsed time.
+	 *
+	 * @param count	how many happened during the run
+	 * @return the count per second, or 0 if no time elapsed
+	 */
 	private double perSecond(int count) {
 		return (elapsedNanos <= 0L) ? 0.0 : (count * 1_000_000_000.0) / elapsedNanos;
 	}
@@ -525,11 +642,22 @@ final class SailLoadReport {
 								Double.valueOf(interactionsPerSecond()));
 	}
 
+	/**
+	 * Returns the run's elapsed time.
+	 *
+	 * @return minutes and seconds, e.g. {@code 2m 05s}
+	 */
 	private @Nonnull String elapsed() {
 		long seconds = TimeUnit.NANOSECONDS.toSeconds(elapsedNanos);
 		return String.format("%dm %02ds", Long.valueOf(seconds / 60L), Long.valueOf(seconds % 60L));
 	}
 
+	/**
+	 * Formats a number without a fraction if it has none.
+	 *
+	 * @param value	the number
+	 * @return the formatted number
+	 */
 	private static @Nonnull String number(double value) {
 		return (value == Math.rint(value)) ? String.valueOf((long) value) : String.valueOf(value);
 	}
@@ -581,12 +709,20 @@ final class SailLoadReport {
 	/**
 	 * Quotes a CSV cell. A cell that a spreadsheet would read as a formula (starting with {@code =}, {@code +}, {@code -}
 	 * or {@code @}) starts with {@code '} instead, so that opening the report cannot run one.
+	 *
+	 * @param value	the cell's text
+	 * @return the text in double quotes, with any quote inside it doubled
 	 */
 	static @Nonnull String csv(@Nonnull String value) {
 		boolean formula = (! value.isEmpty()) && ("=+-@".indexOf(value.charAt(0)) >= 0);
 		return '"' + (formula ? "'" : "") + value.replace("\"", "\"\"") + '"';
 	}
 
+	/**
+	 * Builds the summary page: the headline, the verdict, and a table each of the interactions, users and failure kinds.
+	 *
+	 * @return the HTML
+	 */
 	private @Nonnull String html() {
 		StringBuilder result = new StringBuilder(4096);
 		result.append("<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><title>SAIL load</title>")
@@ -629,6 +765,12 @@ final class SailLoadReport {
 		return result.toString();
 	}
 
+	/**
+	 * Returns a right-aligned table cell.
+	 *
+	 * @param value	the cell's number
+	 * @return the cell's HTML
+	 */
 	private static @Nonnull String cell(long value) {
 		return "<td class=\"n\">" + value + TD_CLOSE;
 	}

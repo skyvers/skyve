@@ -62,6 +62,7 @@ import jakarta.annotation.Nullable;
  * Not thread-safe.
  */
 public final class SailSuite {
+	/** Starts each line the suite prints to the trace. */
 	private static final String SAIL_SUITE = "SAIL suite ";
 	/**
 	 * System property naming the suite files (by prefix, comma separated) to run, e.g. {@code 03,04}.
@@ -176,6 +177,7 @@ public final class SailSuite {
 		}
 	}
 
+	/** The suite's model. */
 	private final Suite suite;
 	/** The suite's file or resource, for messages. */
 	private final String name;
@@ -191,10 +193,20 @@ public final class SailSuite {
 	private boolean browserPerMember;
 	/** The engine that runs the members, or null when a test or the older builder gives the runner. */
 	private SailWorkflow engine;
+	/** The code-level settings; the engine's, once the suite is loaded with one. */
 	private SailSettings.Code settings = SailSettings.code();
 	/** The sources the settings resolve from: this JVM's, unless a test gives others. */
 	private SailSettings.Environment environment;
 
+	/**
+	 * Creates a suite of a model.
+	 *
+	 * @param suite	the suite's model
+	 * @param name	the suite's file or resource, for messages
+	 * @param folder	the folder the members' files are in
+	 * @param resources	true if the members' files are classpath resources, false for files
+	 * @param legacy	true for the older builder
+	 */
 	private SailSuite(@Nonnull Suite suite, @Nonnull String name, @Nonnull String folder, boolean resources, boolean legacy) {
 		this.suite = suite;
 		this.name = name;
@@ -218,6 +230,14 @@ public final class SailSuite {
 		return resource(resourceName, SailWorkflow.resource(resourceName), engine);
 	}
 
+	/**
+	 * Loads a suite from a classpath resource whose text is already read.
+	 *
+	 * @param resourceName	the suite file; members are relative to its folder
+	 * @param xml	the resource's text
+	 * @param engine	runs the members
+	 * @return the suite, ready to run
+	 */
 	private static @Nonnull SailSuite resource(@Nonnull String resourceName, @Nonnull String xml, @Nonnull SailWorkflow engine) {
 		Suite suite = XMLMetaData.unmarshalSAILSuiteString(xml, resourceName);
 		int slash = resourceName.lastIndexOf('/');
@@ -245,6 +265,7 @@ public final class SailSuite {
 	/**
 	 * Checks that every member's file exists, before anything runs.
 	 *
+	 * @return this suite
 	 * @throws IllegalArgumentException	naming the suite and each missing member file
 	 */
 	private @Nonnull SailSuite checkMembersExist() {
@@ -262,7 +283,12 @@ public final class SailSuite {
 		return this;
 	}
 
-	/** Returns where a member's file is: a classpath resource or a file path. */
+	/**
+	 * Returns where a member's file is: a classpath resource or a file path.
+	 *
+	 * @param member	the member
+	 * @return the resource name or the file path
+	 */
 	private @Nonnull String path(@Nonnull SuiteMember member) {
 		String file = member.getFile();
 		return resources ? folder + file : Path.of(folder).resolve(file).toString();
@@ -314,6 +340,12 @@ public final class SailSuite {
 		return result;
 	}
 
+	/**
+	 * Runs the members with a workflow engine, with its settings, and registers the suite's view roles with it.
+	 *
+	 * @param workflow	the engine
+	 * @return this suite
+	 */
 	private @Nonnull SailSuite engine(@Nonnull SailWorkflow workflow) {
 		engine = workflow;
 		settings = workflow.settings();
@@ -372,7 +404,12 @@ public final class SailSuite {
 		return this;
 	}
 
-	/** Resolves the settings from the given sources instead of this JVM's, for tests. */
+	/**
+	 * Resolves the settings from the given sources instead of this JVM's, for tests.
+	 *
+	 * @param sources	where the settings come from
+	 * @return this suite
+	 */
 	@Nonnull SailSuite environment(@Nonnull SailSettings.Environment sources) {
 		environment = sources;
 		return this;
@@ -493,7 +530,11 @@ public final class SailSuite {
 		return result;
 	}
 
-	/** Prints the suite's description, one line per paragraph, if it has one. */
+	/**
+	 * Prints the suite's description, one line per paragraph, if it has one.
+	 *
+	 * @param description	the suite's description, or null
+	 */
 	@SuppressWarnings("java:S106") // the harness reports its progress and failures on the console of the test run; there is no logger to send them to
 	private void printDescription(@Nullable String description) {
 		for (String paragraph : Descriptions.paragraphs(description)) {
@@ -504,6 +545,10 @@ public final class SailSuite {
 	/**
 	 * Notes, in the trace and the summary, each selected locked member that a run's test strategy override does not
 	 * apply to.
+	 *
+	 * @param resolved	the resolved settings
+	 * @param selected	the members that run
+	 * @param notes	receives a note for each locked member
 	 */
 	@SuppressWarnings("java:S106") // the harness reports its progress and failures on the console of the test run; there is no logger to send them to
 	private void noteLockedMembers(@Nonnull SailSettings resolved, @Nonnull Set<SuiteMember> selected, @Nonnull List<String> notes) {
@@ -526,6 +571,9 @@ public final class SailSuite {
 	 * Returns the members to run: every set-up member and the restore, and the ordinary members that
 	 * {@value SailSettings#SUITE_ONLY} chooses, with the members they require, transitively (all, without a choice).
 	 *
+	 * @param resolved	the resolved settings
+	 * @param notes	receives a note of what the choice chose
+	 * @return the members to run, in the suite's order
 	 * @throws IllegalArgumentException	if a choice chooses no ordinary member
 	 */
 	@SuppressWarnings({"java:S106", "java:S3776"}) // the harness reports its progress and failures on the console of the test run; there is no logger to send them to; one linear sequence of steps and checks: splitting it would scatter the order it reads in
@@ -577,6 +625,10 @@ public final class SailSuite {
 
 	/**
 	 * Indicates if a member's file starts with a prefix, or its name does (so that {@code 03} chooses {@code pf/03-x.xml}).
+	 *
+	 * @param file	a member's file
+	 * @param prefixes	the chosen prefixes
+	 * @return true if any prefix matches
 	 */
 	private static boolean matches(@Nonnull String file, @Nonnull List<String> prefixes) {
 		String fileName = file.substring(file.lastIndexOf('/') + 1);
@@ -588,6 +640,12 @@ public final class SailSuite {
 		return false;
 	}
 
+	/**
+	 * Returns the files of members.
+	 *
+	 * @param members	the members
+	 * @return their files, in order
+	 */
 	private static @Nonnull List<String> files(@Nonnull List<? extends SuiteMember> members) {
 		List<String> result = new ArrayList<>(members.size());
 		for (SuiteMember member : members) {
@@ -600,6 +658,11 @@ public final class SailSuite {
 	 * Returns why a member cannot run: a requirement that did not pass, a {@code requires} name that is no member (only
 	 * the older builder's, which is not validated), or (for the older builder) an earlier file that did not pass; or
 	 * null if it can run.
+	 *
+	 * @param member	the member
+	 * @param byMember	the outcome of each member that has run
+	 * @param previousOrdinary	the ordinary member before this one, or null; the older builder only
+	 * @return the reason, or null
 	 */
 	private @Nullable String unmetRequirement(@Nonnull SuiteMember member,
 												@Nonnull Map<SuiteMember, Outcome> byMember,
@@ -625,6 +688,7 @@ public final class SailSuite {
 	/**
 	 * Runs one member, naming its media folders by its file.
 	 *
+	 * @param member	the member
 	 * @return its failure, or null if it passed
 	 */
 	@SuppressWarnings("java:S106") // the harness reports its progress and failures on the console of the test run; there is no logger to send them to
@@ -645,7 +709,11 @@ public final class SailSuite {
 		}
 	}
 
-	/** Runs a member's workflow file with the engine, which keeps the browser for the next member if it passes, unless the suite gives each member its own. */
+	/**
+	 * Runs a member's workflow file with the engine, which keeps the browser for the next member if it passes, unless the suite gives each member its own.
+	 *
+	 * @param run	the member to run
+	 */
 	private void runWithEngine(@Nonnull MemberRun run) {
 		String path = run.path();
 		Workflow workflow = resources ? XMLMetaData.unmarshalSAILWorkflowString(SailWorkflow.resource(path)) : XMLMetaData.unmarshalSAILWorkflowFile(path);
@@ -654,9 +722,13 @@ public final class SailSuite {
 
 	// The older builder, kept for existing tests
 
+	/** The older builder's set-up files. */
 	private final List<String> legacySetUps = new ArrayList<>();
+	/** The older builder's files. */
 	private final List<String> legacyFiles = new ArrayList<>();
+	/** The older builder's restore file, or null. */
 	private String legacyRestore;
+	/** The older builder's set-ups the restore requires. */
 	private final List<String> legacyRestoreRequires = new ArrayList<>();
 
 	/**
@@ -745,6 +817,14 @@ public final class SailSuite {
 		run();
 	}
 
+	/**
+	 * Sets a member's file.
+	 *
+	 * @param <M>	the member's type
+	 * @param member	the member
+	 * @param file	its file name
+	 * @return the member
+	 */
 	private static @Nonnull <M extends SuiteMember> M member(@Nonnull M member, @Nonnull String file) {
 		member.setFile(file);
 		return member;

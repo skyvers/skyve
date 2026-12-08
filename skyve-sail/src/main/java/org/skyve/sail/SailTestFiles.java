@@ -53,6 +53,7 @@ import jakarta.annotation.Nullable;
  * These are a test's inputs. {@link SailMedia} is a run's evidence (snapshots and screencast), which is separate.
  */
 public final class SailTestFiles {
+	/** Starts the name of each photo file. */
 	private static final String PHOTO = "photo-";
 	/** The folder the files are made in. */
 	public static final Path FOLDER = Path.of("target", "sail-test-files").toAbsolutePath();
@@ -91,7 +92,9 @@ public final class SailTestFiles {
 	private static final int ZEROS_PIECE = 64 * 1024;
 	/** The ending of the temporary names {@link #make(Path, Content)} uses, which no file's own name may have. */
 	private static final String PARTIAL = ".partial";
+	/** The seed of the noise in {@link #photo(long)}, and of the padding. */
 	private static final long SEED = 42L;
+	/** The seed of the noise in {@link #oversizePhoto()}. */
 	private static final long OVERSIZE_SEED = 7L;
 
 	/**
@@ -187,9 +190,16 @@ public final class SailTestFiles {
 	/** Writes a new file's content to a path. */
 	@FunctionalInterface
 	private interface Content {
+		/**
+		 * Writes the content.
+		 *
+		 * @param path	the file to write
+		 * @throws IOException	if it cannot be written
+		 */
 		void write(@Nonnull Path path) throws IOException;
 	}
 
+	/** Not instantiable: static only. */
 	private SailTestFiles() {
 		// static only
 	}
@@ -373,6 +383,11 @@ public final class SailTestFiles {
 	/**
 	 * Writes a file under a temporary name in {@link #FOLDER}, then moves it into place, so a partly written file is
 	 * never there under the file's own name; the temporary name is unique, so JVMs sharing the folder don't collide.
+	 *
+	 * @param result	the file to make
+	 * @param content	writes the file's content
+	 * @return the file
+	 * @throws UncheckedIOException	if the file cannot be made
 	 */
 	@SuppressWarnings("java:S106") // the harness reports its progress and failures on the console of the test run; there is no logger to send them to
 	private static @Nonnull Path make(@Nonnull Path result, @Nonnull Content content) {
@@ -399,7 +414,12 @@ public final class SailTestFiles {
 		}
 	}
 
-	/** Returns the size of a file, or -1 if it isn't a regular file. */
+	/**
+	 * Returns the size of a file, or -1 if it isn't a regular file.
+	 *
+	 * @param path	the file
+	 * @return the size in bytes, or -1
+	 */
 	private static long size(@Nonnull Path path) {
 		try {
 			return Files.isRegularFile(path) ? Files.size(path) : -1L;
@@ -409,7 +429,12 @@ public final class SailTestFiles {
 		}
 	}
 
-	/** Returns a JPEG's width and height from its header, without decoding it, or null if it isn't a readable JPEG. */
+	/**
+	 * Returns a JPEG's width and height from its header, without decoding it, or null if it isn't a readable JPEG.
+	 *
+	 * @param path	the file
+	 * @return the width and height, or null
+	 */
 	static @Nullable int[] dimensions(@Nonnull Path path) {
 		if (! Files.isRegularFile(path)) {
 			return null;
@@ -436,6 +461,11 @@ public final class SailTestFiles {
 	/**
 	 * Makes seeded noise of up to 12 megapixels that encodes to no more than the size, then pads it with comment
 	 * segments to exactly the size.
+	 *
+	 * @param bytes	the exact size of the JPEG
+	 * @return the JPEG
+	 * @throws IllegalArgumentException	if the size is too small to make
+	 * @throws UncheckedIOException	if the JPEG cannot be encoded
 	 */
 	private static @Nonnull byte[] noisePhoto(int bytes) {
 		try {
@@ -469,6 +499,10 @@ public final class SailTestFiles {
 	 * Inserts comment segments ({@code FF FE}, a length, then seeded random bytes) of the given total size after the
 	 * JPEG's JFIF segment (which must come first), or after its start of image marker if it has none. Every reader skips
 	 * a comment, so the photo is the same.
+	 *
+	 * @param jpeg	the JPEG
+	 * @param padding	how many bytes to add: 0, or at least {@value #SEGMENT_HEADER}
+	 * @return the JPEG, or a copy of it with the padding
 	 */
 	static @Nonnull byte[] pad(@Nonnull byte[] jpeg, int padding) {
 		if (padding == 0) {
@@ -504,6 +538,13 @@ public final class SailTestFiles {
 		return result;
 	}
 
+	/**
+	 * Makes an image of a diagonal gradient labelled with its size.
+	 *
+	 * @param width	in pixels
+	 * @param height	in pixels
+	 * @return the image
+	 */
 	private static @Nonnull BufferedImage gradient(int width, int height) {
 		BufferedImage image = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
 		Graphics2D g = image.createGraphics();
@@ -519,11 +560,27 @@ public final class SailTestFiles {
 		return image;
 	}
 
+	/**
+	 * Makes an image filled with seeded noise.
+	 *
+	 * @param width	in pixels
+	 * @param height	in pixels
+	 * @param seed	the random seed
+	 * @return the image
+	 */
 	private static @Nonnull BufferedImage noise(int width, int height, long seed) {
 		return noisy(new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB), width, height, seed);
 	}
 
-	/** Fills the image's top left width × height with seeded noise, which a JPEG can't compress. */
+	/**
+	 * Fills the image's top left width × height with seeded noise, which a JPEG can't compress.
+	 *
+	 * @param image	the image to fill
+	 * @param width	in pixels
+	 * @param height	in pixels
+	 * @param seed	the random seed
+	 * @return the image
+	 */
 	private static @Nonnull BufferedImage noisy(@Nonnull BufferedImage image, int width, int height, long seed) {
 		Random random = new Random(seed);
 		for (int y = 0; y < height; y++) {
@@ -534,6 +591,14 @@ public final class SailTestFiles {
 		return image;
 	}
 
+	/**
+	 * Encodes an image as a JPEG.
+	 *
+	 * @param image	the image
+	 * @param quality	the JPEG quality, from 0 to 1
+	 * @return the JPEG's bytes
+	 * @throws IOException	if it cannot be encoded
+	 */
 	private static @Nonnull byte[] jpeg(@Nonnull BufferedImage image, float quality) throws IOException {
 		ImageWriter writer = ImageIO.getImageWritersByFormatName("jpeg").next();
 		ByteArrayOutputStream result = new ByteArrayOutputStream();

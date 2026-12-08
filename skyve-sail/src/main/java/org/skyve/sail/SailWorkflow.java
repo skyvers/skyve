@@ -70,8 +70,11 @@ import org.skyve.sail.BrowserConfiguration.Browsers;
  * Not thread-safe.
  */
 public final class SailWorkflow {
+	/** The user names the scripts sign in as, with the roles to build their views for. */
 	private final SailViewRoles viewRoles;
+	/** Makes the browser configuration of each user agent type given to {@link #browser(UserAgentType, Supplier)}. */
 	private final Map<UserAgentType, Supplier<BrowserConfiguration>> browsers = new EnumMap<>(UserAgentType.class);
+	/** The code-level settings of this workflow. */
 	private SailSettings.Code settings = SailSettings.code();
 	/** The browser a suite member that passed left open for the next member, or null; see {@link #closeBrowser()}. */
 	private Selenide<?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?> kept;
@@ -430,6 +433,13 @@ public final class SailWorkflow {
 	private record Leg(@Nonnull String name, @Nonnull Workflow workflow, @Nonnull Automation automation) {
 	}
 
+	/**
+	 * Splits a workflow into its legs, one for each automation.
+	 *
+	 * @param source	the script's name, which names a leg (with its position if there are several)
+	 * @param workflow	the workflow
+	 * @return the legs, in order
+	 */
 	private static @Nonnull List<Leg> legs(@Nonnull String source, @Nonnull Workflow workflow) {
 		List<Automation> automations = workflow.getAutomations();
 		List<Leg> result = new ArrayList<>(automations.size());
@@ -502,6 +512,7 @@ public final class SailWorkflow {
 	/**
 	 * Runs the legs in order with one shared run.
 	 *
+	 * @param legs	the legs, at least one
 	 * @param member	the suite member the legs are, or null for a workflow on its own
 	 * @param keepBrowser	true to keep the browser open for the next run if this one passes; false to stop it
 	 * @param ownBrowser	true to start in a browser of its own, leaving a kept one alone; false to carry on in the kept one
@@ -639,6 +650,13 @@ public final class SailWorkflow {
 		return (lock == null) ? result : result.lockTestStrategy(lock);
 	}
 
+	/**
+	 * Returns the browser configuration for a user agent type: the one given to {@link #browser(UserAgentType, Supplier)},
+	 * else the default.
+	 *
+	 * @param userAgentType	the user agent type
+	 * @return the configuration
+	 */
 	private @Nonnull BrowserConfiguration configuration(@Nonnull UserAgentType userAgentType) {
 		Supplier<BrowserConfiguration> supplier = browsers.get(userAgentType);
 		return (supplier == null) ? defaultBrowser(userAgentType) : Objects.requireNonNull(supplier.get(), "browser configuration");
@@ -648,6 +666,12 @@ public final class SailWorkflow {
 	 * Returns the browser for the next leg: the current one if the leg's settings and configuration ask for the same
 	 * browser (driven by the leg's renderer's Selenide, with the leg's timeout), or else a new one, after the current
 	 * one is stopped. If carrying on with the current one fails, it is stopped.
+	 *
+	 * @param current	the browser of the previous leg, or null
+	 * @param configuration	the leg's browser configuration
+	 * @param resolved	the leg's resolved settings
+	 * @param smartClient	true if the leg's renderer is SmartClient, false for PrimeFaces
+	 * @return the browser to run the leg in
 	 */
 	@SuppressWarnings("java:S106") // the harness reports its progress and failures on the console of the test run; there is no logger to send them to
 	private @Nonnull Selenide<?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?> browserFor(@Nullable Selenide<?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?> current,
@@ -676,6 +700,14 @@ public final class SailWorkflow {
 		return starter.start(smartClient, configuration, resolved);
 	}
 
+	/**
+	 * Starts a new browser.
+	 *
+	 * @param smartClient	true for a SmartClient browser, false for PrimeFaces
+	 * @param configuration	the browser's configuration
+	 * @param resolved	the leg's resolved settings
+	 * @return the browser
+	 */
 	private static @Nonnull Selenide<?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?> startBrowser(boolean smartClient,
 																						@Nonnull BrowserConfiguration configuration,
 																						@Nonnull SailSettings resolved) {
@@ -687,6 +719,11 @@ public final class SailWorkflow {
 	/**
 	 * Runs one automation as the test bases do: as a user with every role (or the signed-in user's registered roles),
 	 * sharing the workflow's run, with the leg's settings.
+	 *
+	 * @param automation	the automation to run
+	 * @param browser	the browser to run it in
+	 * @param run	the workflow's shared run
+	 * @param legSettings	the leg's resolved settings
 	 */
 	private void execute(@Nonnull Automation automation,
 							@Nonnull Selenide<?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?> browser,

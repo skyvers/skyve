@@ -62,18 +62,31 @@ public class PrimeFacesSelenide extends Selenide<
 	PrimeFacesTabCommand,
 	PrimeFacesTextCommand,
 	PrimeFacesSelectOneCommand> {
+	/** Format of the description of a list grid column, with the column and the list grid as its arguments. */
 	private static final String COLUMN_OF_LIST_GRID = "column %s of list grid %s";
+	/** CSS selector of the label of a PrimeVue drop down. */
 	private static final String DROPDOWN_LABEL = ".p-dropdown-label";
+	/** Prefix of the trace line for a choice. */
 	private static final String CHOOSE = "    choose ";
+	/** Script that returns the element whose id is its first argument, or null. */
 	private static final String ELEMENT_BY_ID_SCRIPT = "return document.getElementById(arguments[0]);";
+	/** Prefix of the trace line for typed text. */
 	private static final String TYPE = "    type ";
+	/** Id of the OK button of the client-side confirmation dialog. */
 	private static final String CONFIRMOK = "confirmOK";
+	/** Name of the attribute that holds an element's style classes. */
 	private static final String CLASS = "class";
+	/** Style class PrimeFaces gives a disabled widget. */
 	private static final String UI_STATE_DISABLED = "ui-state-disabled";
+	/** Script that sets {@code window.sailPage}, which is gone once the page has been replaced. */
 	private static final String MARK_PAGE_SCRIPT = "window.sailPage = true;";
+	/** Format of the XPath of the panel of a widget, with the widget's id as its argument. */
 	private static final String PANEL_XPATH = "//*[@id='%s_panel']";
+	/** Name of the attribute that marks an input read-only. */
 	private static final String READONLY = "readonly";
+	/** Severity (or outcome) name of an error. */
 	private static final String ERROR = "error";
+	/** Name of the attribute that marks an element disabled. */
 	private static final String DISABLED = "disabled";
 
 
@@ -132,6 +145,8 @@ public class PrimeFacesSelenide extends Selenide<
 
 	/**
 	 * Indicates if the client-side confirmation dialog shows. A page that is being replaced counts as not showing it.
+	 *
+	 * @return	true if the dialog's OK button is displayed
 	 */
 	private boolean confirmationShown() {
 		// No wait: PrimeFaces shows its confirmation synchronously in the click handler
@@ -578,6 +593,8 @@ public class PrimeFacesSelenide extends Selenide<
 
 	/**
 	 * Waits for a lookup's drop down to close after a pick, and then for its item select request.
+	 *
+	 * @param id	the lookup's client id
 	 */
 	private void waitForLookupSelection(@Nonnull String id) {
 		// Wait for the drop down to close after the pick
@@ -638,6 +655,14 @@ public class PrimeFacesSelenide extends Selenide<
 		}
 	}
 
+	/**
+	 * Replaces the text of an input once (without retrying a stale element), then waits for the ajax response.
+	 *
+	 * <p>Returns false without touching the input if it is not shown, enabled and editable.
+	 *
+	 * @param command	the input's id, the text, and whether to type it with key presses
+	 * @return true if the input was shown, enabled and editable, and so was changed
+	 */
 	private boolean textOnce(PrimeFacesTextCommand command) {
 		String id = command.id();
 		String value = command.value();
@@ -877,6 +902,8 @@ public class PrimeFacesSelenide extends Selenide<
 
 	/**
 	 * Returns the key that, with "a", selects all: Command on a Mac browser, Control elsewhere.
+	 *
+	 * @return the Command key if the browser's platform starts with "mac", otherwise the Control key
 	 */
 	private @Nonnull Keys selectAllKey() {
 		Object platform = js("return navigator.platform || '';");
@@ -1586,6 +1613,9 @@ public class PrimeFacesSelenide extends Selenide<
 	/**
 	 * Finds the filter menu button of a shown column of a Vue list grid.
 	 *
+	 * @param gridId	the list grid's id
+	 * @param field	the column's field (binding)
+	 * @return the filter menu button
 	 * @throws IllegalStateException	if the column is not shown or has no filter menu
 	 */
 	private @Nonnull WebElement vueFilterButton(@Nonnull String gridId, @Nonnull String field) {
@@ -1596,6 +1626,12 @@ public class PrimeFacesSelenide extends Selenide<
 		return result;
 	}
 
+	/**
+	 * Indicates if a column's filter menu button shows that its filter is active.
+	 *
+	 * @param filterButton	the filter menu button
+	 * @return true if the button has the active style class
+	 */
 	private static boolean vueFilterActive(@Nonnull WebElement filterButton) {
 		String styleClass = filterButton.getDomAttribute(CLASS);
 		return (styleClass != null) && styleClass.contains("p-column-filter-menu-button-active");
@@ -1636,6 +1672,8 @@ public class PrimeFacesSelenide extends Selenide<
 	/**
 	 * Chooses an option of a PrimeVue drop down by its label, as a user does: opens it and clicks the option.
 	 *
+	 * @param dropdown	the drop down
+	 * @param label	the label of the option to choose
 	 * @throws IllegalStateException	if the drop down has no option with the label
 	 */
 	void chooseVueDropdownOption(@Nonnull WebElement dropdown, @Nonnull String label) {
@@ -1821,6 +1859,7 @@ public class PrimeFacesSelenide extends Selenide<
 	 *
 	 * @param gridId	the data table's client id
 	 * @param columnId	the column's client id (its header cell)
+	 * @param descending	true to sort descending, false to sort ascending
 	 * @throws IllegalStateException	if the column is not on the page, the table has no rows (PrimeFaces does not sort
 	 * 									an empty table), or the column does not show the sort after three clicks
 	 */
@@ -1861,6 +1900,10 @@ public class PrimeFacesSelenide extends Selenide<
 
 	/**
 	 * Finds a data table column's text filter, showing the table's filters with its toggle first if they are hidden.
+	 *
+	 * @param columnId	the column's client id
+	 * @param toggleId	the id of the table's filter toggle, or null if it has none
+	 * @return the filter's input
 	 */
 	private @Nonnull WebElement facesFilterInput(@Nonnull String columnId, @Nullable String toggleId) {
 		WebElement result = elementById(columnId + ":filter");
@@ -1874,6 +1917,8 @@ public class PrimeFacesSelenide extends Selenide<
 	/**
 	 * Shows a data table's filters with its filter toggle, if the filter element is hidden.
 	 *
+	 * @param filterId	the id of the filter element
+	 * @param toggleId	the id of the table's filter toggle, or null if it has none
 	 * @throws IllegalStateException	if the filter is not on the page, or is hidden and the table has no toggle
 	 */
 	private void showFacesFilter(@Nonnull String filterId, @Nullable String toggleId) {
@@ -1896,6 +1941,9 @@ public class PrimeFacesSelenide extends Selenide<
 	/**
 	 * Replaces the text of a data table's column filter (or deletes it, for a null value) with key presses, so that
 	 * the table's key up handler filters, then waits for the filter request and its response.
+	 *
+	 * @param input	the filter's input
+	 * @param value	the text to filter by, or null to delete the filter's text
 	 */
 	private void typeFacesFilter(@Nonnull WebElement input, @Nullable String value) {
 		trace((value == null) ? "    delete the filter's text" : TYPE + value);
@@ -2579,12 +2627,21 @@ public class PrimeFacesSelenide extends Selenide<
 		}
 	}
 
+	/**
+	 * Indicates if the upload page's frame has closed.
+	 *
+	 * @param frame	the upload page's frame
+	 * @return true if the frame's state is closed
+	 */
 	private boolean uploadPageClosed(@Nonnull WebElement frame) {
 		return UPLOAD_PAGE_CLOSED.equals(uploadPageState(frame));
 	}
 
 	/**
 	 * Reads the upload page's growl: {severity, text}, or empty if it shows none yet.
+	 *
+	 * @param frame	the upload page's frame
+	 * @return the severity ({@code error} or {@code info}) and text of the growl or problems shown, or an empty list if it shows none or the frame cannot be read
 	 */
 	@SuppressWarnings("unchecked")
 	private @Nonnull List<String> uploadPageOutcome(@Nonnull WebElement frame) {
@@ -2629,6 +2686,12 @@ public class PrimeFacesSelenide extends Selenide<
 		return messages(ERROR_MESSAGES_SELECTOR);
 	}
 
+	/**
+	 * Returns the distinct, non-empty texts of the elements that match a selector.
+	 *
+	 * @param selector	the CSS selector of the message elements
+	 * @return the texts, in page order; empty if there are none
+	 */
 	@SuppressWarnings("unchecked")
 	private @Nonnull List<String> messages(@Nonnull String selector) {
 		List<String> result = (List<String>) js("var out = [];" +
@@ -2688,6 +2751,14 @@ public class PrimeFacesSelenide extends Selenide<
 		assertFailure(null);
 	}
 
+	/**
+	 * Replaces the text of the input of a PrimeFaces widget, the element whose id is the widget's id plus {@code _input}.
+	 *
+	 * @param id	the widget's client id (without the {@code _input} suffix)
+	 * @param value	the text to enter
+	 * @param keyPresses	true to type the text with key presses, false to set it and leave the field with Tab
+	 * @return true if the input was shown, enabled and editable
+	 */
 	@SuppressWarnings("java:S100") // named for the _input suffix of the PrimeFaces widget it drives, and called by that name
 	public boolean _input(String id, String value, boolean keyPresses) {
 		PrimeFacesTextCommand command = new PrimeFacesTextCommand(String.format("%s_input", id), value, keyPresses);
@@ -2695,6 +2766,13 @@ public class PrimeFacesSelenide extends Selenide<
 		return text(command);
 	}
 
+	/**
+	 * Clicks a button that leads to another page, answering any confirmation or question as given, and waits for the page.
+	 *
+	 * @param id	the button's client id
+	 * @param confirm	true to answer positively, false to answer negatively
+	 * @return true if the button was on the page, enabled and clicked
+	 */
 	public boolean redirectButton(String id, boolean confirm) {
 		return redirectButton(id, confirm ? Boolean.TRUE : null);
 	}
@@ -2819,6 +2897,8 @@ public class PrimeFacesSelenide extends Selenide<
 	/**
 	 * Indicates if error messages are shown that were not on the page when {@link #markPage()} last ran, and the page is
 	 * not unloading.
+	 *
+	 * @return true if new error messages are shown
 	 */
 	private boolean newErrorsShown() {
 		try {
@@ -2856,6 +2936,8 @@ public class PrimeFacesSelenide extends Selenide<
 
 	/**
 	 * Indicates if an ajax response has arrived since {@link #markPage()}, or the page has been replaced.
+	 *
+	 * @return true if a response has arrived or the page was replaced
 	 */
 	private boolean responseArrived() {
 		return Boolean.TRUE.equals(js("return (window.sailAjaxMark === undefined) || (window.sailAjax > window.sailAjaxMark);"));
@@ -2863,6 +2945,8 @@ public class PrimeFacesSelenide extends Selenide<
 
 	/**
 	 * Indicates if a request has started since {@link #markPage()}, or the page is unloading or has been replaced.
+	 *
+	 * @return true if a request has started, or the page is unloading or has been replaced
 	 */
 	private boolean requestSent() {
 		try {
@@ -2916,6 +3000,8 @@ public class PrimeFacesSelenide extends Selenide<
 	 * A per-widget case: the toggle hangs outside its (off-canvas) side bar's box, so WebDriver's element click calls it
 	 * "not interactable" although it is shown and on top. A user clicks it where it is drawn, so press the pointer at the
 	 * centre of its part inside the window, after checking that the toggle is what is there.
+	 *
+	 * @param toggle	the toggle
 	 */
 	private void clickToggle(@Nonnull WebElement toggle) {
 		// Wait for the template to lay the toggle out (it has no size until its breakpoint styles apply)
@@ -2934,6 +3020,9 @@ public class PrimeFacesSelenide extends Selenide<
 
 	/**
 	 * Describes an element, where it is and what is over its centre, for a click failure.
+	 *
+	 * @param element	the element
+	 * @return the element's tag, id, class, position and size in the window, and what is over its centre
 	 */
 	private @Nonnull String describeForClick(@Nonnull WebElement element) {
 		try {
@@ -2991,6 +3080,8 @@ public class PrimeFacesSelenide extends Selenide<
 	/**
 	 * Waits until the element's centre is not covered by another element, e.g. while a header settles or an overlay
 	 * animates away.
+	 *
+	 * @param element	the element
 	 */
 	private void waitUntilUncovered(@Nonnull WebElement element) {
 		try {
@@ -3018,10 +3109,23 @@ public class PrimeFacesSelenide extends Selenide<
 		}
 	}
 
+	/**
+	 * Runs a script in the browser.
+	 *
+	 * @param script	the script, whose arguments are {@code arguments}
+	 * @param arguments	the script's arguments
+	 * @return the script's result
+	 */
 	@Nullable Object js(@Nonnull String script, Object... arguments) {
 		return ((JavascriptExecutor) driver).executeScript(script, arguments);
 	}
 
+	/**
+	 * Indicates if an element has PrimeFaces' disabled style class.
+	 *
+	 * @param element	the element
+	 * @return true if it has the style class
+	 */
 	private static boolean disabledClass(SelenideElement element) {
 		String styleClass = element.attr(CLASS);
 		return (styleClass != null) && styleClass.contains(UI_STATE_DISABLED);
@@ -3037,6 +3141,13 @@ public class PrimeFacesSelenide extends Selenide<
 		return by(i -> driver.findElement(By.id(i)), id);
 	}
 
+	/**
+	 * Finds an element with a finder, without waiting.
+	 *
+	 * @param function	the finder
+	 * @param search	the finder's argument
+	 * @return the element, or null if it is not on the page or is stale
+	 */
 	private static @Nullable WebElement by(@Nonnull Function<String, WebElement> function, @Nonnull String search) {
 		// No wait: callers look for elements of a response that has already been waited for
 		try {

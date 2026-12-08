@@ -24,6 +24,7 @@ public final class FreezeTab extends AbstractSailCall {
 		FREEZE, RESUME
 	}
 
+	/** The name of the parameter that says whether to freeze or resume. */
 	private static final String ACTION = "action";
 
 	/** Takes action and index. */

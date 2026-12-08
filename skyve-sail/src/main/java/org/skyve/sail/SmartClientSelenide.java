@@ -61,34 +61,58 @@ public class SmartClientSelenide extends Selenide<
 	SmartClientTabCommand,
 	SmartClientTextCommand,
 	SmartClientSelectOneCommand> {
+	/** Outcome of waiting for the upload to finish when the upload page's window has closed. */
 	private static final String CLOSED = "closed";
+	/** Script that scrolls a grid to a row (its arguments are the grid and the row's index). */
 	private static final String SCROLL_TO_ROW_SCRIPT = "return _sail.scrollToRow(arguments[0], arguments[1])";
+	/** Key of a dialog's message in what the helper script describes. */
 	private static final String MESSAGE = "message";
+	/** Key of the button in what the helper script returns for a gesture. */
 	private static final String BUTTON = "button";
+	/** Prefix of the trace line for a click. */
 	private static final String CLICK = "    click ";
+	/** Script that describes the top view of the page. */
 	private static final String DESCRIBE_TOP_VIEW_SCRIPT = "return _sail.describe(_sail.topView())";
+	/** Pattern of the part of a row or button locator after the grid's closing brace, which is replaced by a closing brace to give the grid's locator. */
 	private static final String GRID_LOCATOR_TAIL = "\\}/.*$";
+	/** Suffix of the description of waiting for the rows of a grid to load. */
 	private static final String TO_LOAD = " to load";
+	/** Prefix of the description of waiting for the rows of a grid. */
 	private static final String ROWS_OF = "the rows of ";
+	/** Key of the error in what the helper script returns. */
 	private static final String ERROR = "error";
+	/** Key that says whether a grid has loaded in what the helper script returns. */
 	private static final String LOADED = "loaded";
+	/** Key of a grid's filter criteria in what the helper script returns. */
 	private static final String CRITERIA = "criteria";
+	/** Suffix of the description of waiting for something to show. */
 	private static final String TO_SHOW = " to show";
+	/** Key that says whether the gesture may succeed if tried again in what the helper script returns. */
 	private static final String RETRY = "retry";
+	/** Key of the element in what the helper script returns. */
 	private static final String ELEMENT = "element";
+	/** Key that says whether the widget is disabled in what the helper script returns. */
 	private static final String DISABLED = "disabled";
+	/** Key (and trace word) of a descending sort. */
 	private static final String DESCENDING = "descending";
+	/** Key of a column or group header in what the helper script returns. */
 	private static final String HEADER = "header";
+	/** Trace line for a lookup description that is disabled. */
 	private static final String LOOKUP_DESCRIPTION_DISABLED = "    The lookup description is disabled";
+	/** Script that finds the menu of a module (its arguments are the module's title and the menu labels). */
 	private static final String MENU_SCRIPT = "return _sail.menu(arguments[0], arguments[1])";
+	/** Key of the menu group to open in what the helper script returns. */
 	private static final String FOLDER = "folder";
 
+	/** Classpath resource of the helper script that is injected into the SmartClient page. */
 	private static final String HELPER_RESOURCE = "org/skyve/sail/smartclient-sail.js";
+	/** The helper script, read from {@link #HELPER_RESOURCE} when this class is loaded. */
 	private static final String HELPER = loadHelper();
 
+	/** Locator of the OK button of a dialog. */
 	private static final String DIALOG_OK = Locator.sail(null, Kind.dialog, "ok", null, null, null, null);
 
-	// The reason the last locate() or verify call failed, for messages
+	/** The reason the last locate() or verify call failed, for messages. */
 	private String lastProblem;
 
 	/**
@@ -2185,7 +2209,7 @@ public class SmartClientSelenide extends Selenide<
 		});
 	}
 
-	// whether the last find() may succeed if tried again
+	/** Whether the last find() may succeed if tried again. */
 	private Boolean lastRetry;
 
 	/**

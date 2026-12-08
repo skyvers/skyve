@@ -18,9 +18,13 @@ import org.skyve.domain.messages.DomainException;
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
 
+/** Drives a PrimeFaces Skyve application in a browser with plain Selenium, for the tests that SAIL generates. */
 public class PrimeFacesSelenium extends CrossBrowserSelenium {
+	/** Banner line printed around a message that the page shows. */
 	private static final String BANNER = "**************";
+	/** Heading printed (and asserted) when the page shows an error. */
 	private static final String NOT_SUCCESSFUL = "Not successful";
+	/** The application's base URL, with which the browser was started. */
 	private String baseUrl;
 	
 	@Override
@@ -29,6 +33,11 @@ public class PrimeFacesSelenium extends CrossBrowserSelenium {
 		this.baseUrl = resolved.requireBaseUrl();
 	}
 	
+	/**
+	 * Opens a page of the application, and waits until the page's view state changes.
+	 *
+	 * @param url	the URL, relative to the application's base URL
+	 */
 	public void get(String url) {
 		String viewState = getViewState();
 		driver.get(baseUrl + url);
@@ -47,11 +56,23 @@ public class PrimeFacesSelenium extends CrossBrowserSelenium {
 		waitForAjaxResponse();
 	}
 
+	/**
+	 * Selects a wizard step by its link, as {@link #tab(String)} selects a tab.
+	 *
+	 * @param id	the step's client id
+	 */
 	public void step(String id) {
 		// a wizard step is selected by its link, like a tab
 		tab(id);
 	}
 
+	/**
+	 * Signs in on the sign in page, which asks for no customer.
+	 *
+	 * @param username	the user name
+	 * @param password	the password
+	 * @throws AssertionError	if the page has no field for a value given
+	 */
 	public void login(String username, String password) {
 		login(null, username, password);
 	}
@@ -104,6 +125,7 @@ public class PrimeFacesSelenium extends CrossBrowserSelenium {
 		driver.findElement(By.cssSelector("input[type=\"submit\"]")).click();
 	}
 
+	/** Signs out by opening the logged out page, and waits for it to load. */
 	public void logout() {
 		driver.get(baseUrl + "loggedOut");
 		WebDriverWait wait = new WebDriverWait(driver, Duration.ofSeconds(10));
@@ -153,6 +175,13 @@ public class PrimeFacesSelenium extends CrossBrowserSelenium {
 		}
 	}
 
+	/**
+	 * Enters text in the input of a PrimeFaces widget, the element whose id is the widget's id plus {@code _input}, replacing what it had.
+	 *
+	 * @param id	the widget's client id (without the {@code _input} suffix)
+	 * @param value	the text, or null to clear the field
+	 * @throws AssertionError	if the page has no such field, or it is not displayed, is disabled or is read only
+	 */
 	@SuppressWarnings("java:S100") // named for the _input suffix of the PrimeFaces widget it drives, and called by that name
 	public void _input(String id, String value) {
 		text(String.format("%s_input", id), value);
@@ -382,6 +411,13 @@ public class PrimeFacesSelenium extends CrossBrowserSelenium {
 		gridRow(listGridId, row);
 	}
 
+	/**
+	 * Clicks a grid's button, and waits for its ajax response or for the page to be replaced.
+	 *
+	 * @param buttonId	the button's client id
+	 * @param ajax	true to wait for the ajax response, false to wait for the view state to change
+	 * @throws AssertionError	if the page has no such button, or it is not displayed or is disabled
+	 */
 	private void gridButton(String buttonId, boolean ajax) {
 		WebElement element = usable(buttonId);
 		String viewState = getViewState();
@@ -394,6 +430,14 @@ public class PrimeFacesSelenium extends CrossBrowserSelenium {
 		}
 	}
 
+	/**
+	 * Clicks the first cell of a grid's row, and waits for the ajax response.
+	 *
+	 * @param gridId	the grid's client id
+	 * @param row	the row's index, from 0
+	 * @throws AssertionError	if the page has no such grid, or it is not displayed or is disabled
+	 * @throws org.openqa.selenium.NoSuchElementException	if the grid has no such row
+	 */
 	private void gridRow(String gridId, int row) {
 		WebElement element = usable(gridId).findElement(By.xpath(String.format(".//tr[%s]/td", String.valueOf(row + 1))));
 		click(element);
@@ -459,10 +503,21 @@ public class PrimeFacesSelenium extends CrossBrowserSelenium {
 		return true;
 	}
 
+	/**
+	 * Asserts that the page shows no error or fatal message.
+	 *
+	 * @throws org.opentest4j.AssertionFailedError	if {@link #verifySuccess()} is false
+	 */
 	public void assertSuccess() {
 		Assertions.assertTrue(verifySuccess(), NOT_SUCCESSFUL);
 	}
 
+	/**
+	 * Indicates whether the page shows an error or fatal message that contains a text, printing to standard error what it shows if it does not.
+	 *
+	 * @param messageToCheck	the text to look for, or null to accept any error or fatal message
+	 * @return true if the page shows such a message
+	 */
 	@SuppressWarnings("java:S106") // the harness reports its progress and failures on the console of the test run; there is no logger to send them to
 	public boolean verifyFailure(String messageToCheck) {
 		WebElement messages = present(By.id("messages"));
@@ -486,18 +541,34 @@ public class PrimeFacesSelenium extends CrossBrowserSelenium {
 		return false;
 	}
 
+	/**
+	 * Indicates whether the page shows an error or fatal message.
+	 *
+	 * @return true if the page shows such a message
+	 */
 	public boolean verifyFailure() {
 		return verifyFailure(null);
 	}
 
+	/**
+	 * Asserts that the page shows an error or fatal message that contains a text.
+	 *
+	 * @param messageToCheck	the text to look for, or null to accept any error or fatal message
+	 */
 	public void assertFailure(String messageToCheck) {
 		Assertions.assertTrue(verifyFailure(messageToCheck), "Successful");
 	}
 
+	/** Asserts that the page shows an error or fatal message. */
 	public void assertFailure() {
 		Assertions.assertTrue(verifyFailure(), "Successful");
 	}
 
+	/**
+	 * Clicks the OK button of the confirmation dialog, which the page must show within 2 seconds.
+	 *
+	 * @throws RuntimeException	if the dialog is not shown in time (its absence is printed first)
+	 */
 	@SuppressWarnings("java:S106") // the harness reports its progress and failures on the console of the test run; there is no logger to send them to
 	public void confirm() {
 		// Wait for confirm dialog to appear
@@ -514,6 +585,7 @@ public class PrimeFacesSelenium extends CrossBrowserSelenium {
 		click(byId("confirmOK"));
 	}
 
+	/** Waits up to 30 seconds for the ajax wheel of death, if the page has one, to be hidden. */
 	public void waitForAjaxResponse() {
 		// Wait until wheelOfDeath is invisible after AJAX
 		WebElement element = present(By.id("wheelOfDeath_start"));
@@ -523,6 +595,11 @@ public class PrimeFacesSelenium extends CrossBrowserSelenium {
 		}
 	}
 
+	/**
+	 * Waits for the page to be replaced by a new one: its view state must change (within 30 seconds), and the page then load (within 5 seconds).
+	 *
+	 * @param oldViewState	the view state of the page that is being replaced
+	 */
 	@SuppressWarnings("java:S106") // the harness reports its progress and failures on the console of the test run; there is no logger to send them to
 	public void waitForFullPageResponse(String oldViewState) {
 		WebDriverWait wait = new WebDriverWait(driver, Duration.ofSeconds(30));
@@ -548,11 +625,22 @@ public class PrimeFacesSelenium extends CrossBrowserSelenium {
 		waitForAjaxResponse();
 	}
 
+	/**
+	 * Prints a line of the test's progress to standard output.
+	 *
+	 * @param comment	the line
+	 */
 	@SuppressWarnings({"static-method", "java:S106"}) // the harness reports its progress and failures on the console of the test run; there is no logger to send them to
 	public void trace(String comment) {
 		System.out.println(comment);
 	}
 	
+	/**
+	 * Sleeps the current thread.
+	 *
+	 * @param millis	the time to sleep, in milliseconds
+	 * @throws DomainException	if the thread is interrupted (the interrupt flag is set again)
+	 */
 	@SuppressWarnings("static-method")
 	public void pause(long millis) {
 		try {
@@ -564,6 +652,11 @@ public class PrimeFacesSelenium extends CrossBrowserSelenium {
 		}
 	}
 
+	/**
+	 * Returns the value of the page's view state field.
+	 *
+	 * @return the view state, or null if the page has no such field
+	 */
 	public String getViewState() {
 		String result = null;
 
@@ -575,6 +668,14 @@ public class PrimeFacesSelenium extends CrossBrowserSelenium {
 		return result;
 	}
 
+	/**
+	 * Clicks an element, scrolling and retrying if the click is refused (for example because a floating element is over it).
+	 *
+	 * <p>The retries scroll the element into view, then to the top of the page, then to its bottom, and click again after each.
+	 *
+	 * @param element	the element
+	 * @throws org.openqa.selenium.WebDriverException	if the click is still refused after the last retry
+	 */
 	public void click(WebElement element) {
 		try {
 			element.click();
@@ -606,6 +707,12 @@ public class PrimeFacesSelenium extends CrossBrowserSelenium {
 		}
 	}
 
+	/**
+	 * Finds the elements with a CSS class, without waiting.
+	 *
+	 * @param className	the class
+	 * @return the elements, or null if the browser reports none
+	 */
 	@SuppressWarnings("java:S1168") // null is the result callers test for when the page has no such elements
 	public List<WebElement> byClass(String className) {
 		try {
@@ -616,6 +723,12 @@ public class PrimeFacesSelenium extends CrossBrowserSelenium {
 		}
 	}
 
+	/**
+	 * Finds the elements that match a CSS selector, without waiting.
+	 *
+	 * @param selector	the selector
+	 * @return the elements, or null if the browser reports none
+	 */
 	@SuppressWarnings("java:S1168") // null is the result callers test for when the page has no such elements
 	public List<WebElement> byCss(String selector) {
 		try {

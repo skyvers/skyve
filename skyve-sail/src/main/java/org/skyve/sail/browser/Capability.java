@@ -36,8 +36,14 @@ public enum Capability {
 	/** Recording a window as a stream of images, for video: {@link PageScreencast}. */
 	SCREENCAST(PageScreencast.class);
 
+	/** The interface that offers the capability's operations. */
 	private final Class<?> type;
 
+	/**
+	 * Makes a capability.
+	 *
+	 * @param type	the interface that offers its operations
+	 */
 	Capability(@Nonnull Class<?> type) {
 		this.type = type;
 	}

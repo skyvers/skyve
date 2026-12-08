@@ -16,6 +16,7 @@ import org.skyve.sail.browser.RequestInterception;
  * Its variable, if the step names one, is the number held. Needs {@code REQUEST_INTERCEPTION}.
  */
 public final class AwaitHeldRequests extends AbstractSailCall {
+	/** The name of the parameter that limits how long to wait. */
 	private static final String TIMEOUT_MILLIS = "timeoutMillis";
 
 	/** Takes count and timeoutMillis. */

@@ -44,11 +44,16 @@ public class BrowserConfiguration {
 	@Deprecated(since = "10")
 	public static final String HEADLESS_PROPERTY = SailSettings.HEADLESS;
 
+	/** The browsers SAIL can drive. */
 	@SuppressWarnings("java:S115") // Enum names are browser option identifiers.
 	public enum Browsers {
+		/** Google Chrome. */
 		chrome,
+		/** Mozilla Firefox. */
 		firefox,
+		/** Apple Safari. */
 		safari,
+		/** Microsoft Edge. */
 		edge
 	}
 
@@ -58,12 +63,19 @@ public class BrowserConfiguration {
 	private SailSettings.Code settings;
 	/** True to resolve only the values set here; see {@link #fixed()}. */
 	private boolean fixed;
+	/** The user agent string to send, or null for the browser's own. */
 	private String userAgentString;
+	/** The window size to set once the browser starts, or null to leave it. */
 	private Dimension resolution;
+	/** The page load timeout, or null for the resolved settings' timeout. */
 	private Duration pageLoadTimeout;
+	/** The implicit wait, or null for none. */
 	private Duration implicitlyWait;
+	/** The script timeout, or null to leave the browser's own. */
 	private Duration scriptTimeout;
+	/** The profile directory, or null for a fresh temporary profile. */
 	private Path profile;
+	/** The extra browser arguments, in order. */
 	private final List<String> arguments = new ArrayList<>();
 	
 	/**
@@ -90,6 +102,12 @@ public class BrowserConfiguration {
 		return this;
 	}
 	
+	/**
+	 * Sets the user agent string the browser sends (Chrome and Edge pass it as {@code --user-agent}).
+	 *
+	 * @param userAgentString	the user agent string, or null for the browser's own
+	 * @return this configuration
+	 */
 	public BrowserConfiguration userAgentString(@SuppressWarnings("hiding") String userAgentString) {
 		this.userAgentString = userAgentString;
 		return this;
@@ -147,7 +165,12 @@ public class BrowserConfiguration {
 		return resolve(SailSettings.Environment.current());
 	}
 
-	/** Resolves the settings from the given sources (none, for a {@link #fixed()} configuration); see {@link #resolve()}. */
+	/**
+	 * Resolves the settings from the given sources (none, for a {@link #fixed()} configuration); see {@link #resolve()}.
+	 *
+	 * @param environment	the {@code -D} properties and environment variables to read
+	 * @return	the settings
+	 */
 	@Nonnull SailSettings resolve(@Nonnull SailSettings.Environment environment) {
 		SailSettings.Layer own = values.layer(SailSettings.Level.CONFIGURATION, "BrowserConfiguration");
 		List<SailSettings.Layer> layers = ((settings == null) || fixed) ? List.of(own) : List.of(settings.layer(), own);
@@ -188,21 +211,46 @@ public class BrowserConfiguration {
 		return this;
 	}
 
+	/**
+	 * Sets the browser window's size once the browser starts. Headless Chrome otherwise opens at {@code 1920x1080}.
+	 *
+	 * @param width	the width in pixels
+	 * @param height	the height in pixels
+	 * @return this configuration
+	 */
 	public BrowserConfiguration resolution(int width, int height) {
 		this.resolution = new Dimension(width, height);
 		return this;
 	}
 	
+	/**
+	 * Sets the page load timeout.
+	 *
+	 * @param duration	the timeout, or null to use the resolved settings' timeout
+	 * @return this configuration
+	 */
 	public BrowserConfiguration pageLoadTimeout(Duration duration) {
 		this.pageLoadTimeout = duration;
 		return this;
 	}
 	
+	/**
+	 * Sets the implicit wait for finding elements.
+	 *
+	 * @param duration	the wait, or null for none (zero)
+	 * @return this configuration
+	 */
 	public BrowserConfiguration implicitlyWait(Duration duration) {
 		this.implicitlyWait = duration;
 		return this;
 	}
 	
+	/**
+	 * Sets the script timeout.
+	 *
+	 * @param duration	the timeout, or null to leave the browser's own
+	 * @return this configuration
+	 */
 	public BrowserConfiguration scriptTimeout(Duration duration) {
 		this.scriptTimeout = duration;
 		return this;
@@ -228,6 +276,11 @@ public class BrowserConfiguration {
 		return resolve().requireBaseUrl();
 	}
 
+	/**
+	 * Returns the user agent string the browser sends.
+	 *
+	 * @return the user agent string, or null for the browser's own
+	 */
 	public String getUserAgentString() {
 		return userAgentString;
 	}
@@ -241,6 +294,8 @@ public class BrowserConfiguration {
 	}
 	
 	/**
+	 * Returns the browser's profile directory.
+	 *
 	 * @return	the absolute directory, or null for a fresh temporary profile
 	 */
 	public @Nullable Path getProfile() {
@@ -248,24 +303,46 @@ public class BrowserConfiguration {
 	}
 
 	/**
+	 * Returns the extra browser arguments.
+	 *
 	 * @return	an unmodifiable view of the arguments given to {@link #arguments(String...)}, in order
 	 */
 	public @Nonnull List<String> getArguments() {
 		return Collections.unmodifiableList(arguments);
 	}
 
+	/**
+	 * Returns the browser window's size.
+	 *
+	 * @return the size, or null if none was set
+	 */
 	public Dimension getResolution() {
 		return resolution;
 	}
 
+	/**
+	 * Returns the page load timeout.
+	 *
+	 * @return the timeout, or null if none was set
+	 */
 	public Duration getPageLoadTimeout() {
 		return pageLoadTimeout;
 	}
 
+	/**
+	 * Returns the implicit wait for finding elements.
+	 *
+	 * @return the wait, or null if none was set
+	 */
 	public Duration getImplicitlyWait() {
 		return implicitlyWait;
 	}
 
+	/**
+	 * Returns the script timeout.
+	 *
+	 * @return the timeout, or null if none was set
+	 */
 	public Duration getScriptTimeout() {
 		return scriptTimeout;
 	}

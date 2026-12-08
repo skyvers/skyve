@@ -7,5 +7,10 @@ package org.skyve.sail.commands;
  */
 public interface LookupDescriptionBySearchCommand {
 
+	/**
+	 * Returns the text to search for in the lookup description.
+	 *
+	 * @return the text to search for in the lookup description
+	 */
 	String search();
 }

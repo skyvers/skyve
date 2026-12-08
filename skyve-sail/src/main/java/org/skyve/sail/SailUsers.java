@@ -24,6 +24,7 @@ import jakarta.annotation.Nullable;
  * @see SailViewRoles
  */
 public final class SailUsers {
+	/** Prevents construction. */
 	private SailUsers() {
 		// static only
 	}
@@ -95,6 +96,8 @@ public final class SailUsers {
 	/**
 	 * Returns the customer's module with the name.
 	 *
+	 * @param customer	the customer whose modules are searched
+	 * @param moduleName	the module name to find
 	 * @return the module, or null if the customer has no such module
 	 */
 	private static @Nullable Module module(@Nonnull Customer customer, @Nonnull String moduleName) {
@@ -109,6 +112,9 @@ public final class SailUsers {
 	/**
 	 * Creates a user with no roles that has the test user's customer, name, id, contact, data group, home module
 	 * and language.
+	 *
+	 * @param testUser	the user to copy from
+	 * @return the new user
 	 */
 	private static @Nonnull UserImpl copyOf(@Nonnull User testUser) {
 		UserImpl result = new UserImpl();
