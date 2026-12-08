@@ -40,6 +40,14 @@
 			<groupId>org.orbisgis</groupId>
 			<artifactId>h2gis</artifactId>
 			<scope>compile</scope>
+			<exclusions>
+				<!-- cts and poly2tri ask for JUnit at compile scope, but none of their classes uses it; without this, JUnit
+					 reaches the compile classpath, and the WAR, of every project that does not pin it at test scope -->
+				<exclusion>
+					<groupId>org.junit.jupiter</groupId>
+					<artifactId>junit-jupiter-api</artifactId>
+				</exclusion>
+			</exclusions>
 		</dependency>
 		<dependency>
 			<groupId>org.apache.poi</groupId>

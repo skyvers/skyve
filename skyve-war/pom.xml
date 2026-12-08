@@ -424,13 +424,6 @@
 			<version>${skyve.version}</version>
 			<scope>test</scope>
 		</dependency>
-		<!-- Declared at test scope so that it stays out of the WAR: h2gis (through skyve-ext) asks for it at compile scope -->
-		<dependency>
-			<groupId>org.junit.jupiter</groupId>
-			<artifactId>junit-jupiter-api</artifactId>
-			<version>${junit-jupiter.version}</version>
-			<scope>test</scope>
-		</dependency>
 		<dependency>
 			<groupId>org.mockito</groupId>
 			<artifactId>mockito-core</artifactId>
