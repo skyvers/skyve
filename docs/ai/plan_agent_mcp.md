@@ -254,6 +254,42 @@ The detail is in that plan, under the same P numbers.
     `structuredContent` with a text copy and an `outputSchema`; refusals are tool errors carrying a code.
 65. **(P9) The endpoint is `/mcp`.** Phase 0's `/conversation` stays as it is in 1a; 1b decides its future.
 
+### Decisions confirmed by Mike (9 December 2026, phase 1b)
+
+Phase 1b's plan ([plan_agent_mcp_1b.md](plan_agent_mcp_1b.md)) proposed these. Mike accepted them as recommended,
+except P6, where he made the configuration section required. The detail is in that plan, under the same P numbers.
+
+66. **(P1) 1b stops at grids.** The tools are `open`, `observe`, `set`, `get`, `action`, `find`, `save`, `cancel` and
+    `delete`. The observation gains labels, help, enum and domain options, lookup descriptions, group titles and
+    action confirm texts. Grids, repeaters, zoom, lookup edit and add, content, questions and background tasks stay
+    refused until phase 2.
+67. **(P2) Until the `agent` UX/UI exists, an agent's views are selected with the UX/UI name `agent`**, which falls
+    back to the generic view, and access is checked in any UX/UI (decision 60). No router change in 1b.
+68. **(P3) A token is issued `read` or `write`**, `read` by default; `write` includes `read`. Anyone who may issue a
+    token may issue either.
+69. **(P4) Human confirmation in 1b covers `delete` only.** A client that offers MCP form elicitation is asked
+    through it, with a single-use pending confirmation held on the server for 5 minutes and bound to the principal,
+    the conversation and the record. Every other client is refused `humanConfirmationRequired`, and the person
+    deletes in the UI. The upgrade note says that a form answer guards against the model's mistakes and prompt
+    injection, not against a client that lies.
+70. **(P5) Phase 0's `/conversation` is removed**, with `conversation.engine`, `admin.ConversationEngine` and
+    `ConversationRefusal`. Its tests are ported to the service and `/mcp`.
+71. **(P6) The agent conversation cache has a required `state.agentConversations` section** in skyve.json, with the
+    keys of `state.conversations`. Start-up fails, naming the section, when it is missing. Skyve ships it with 1,000
+    entries on heap, no disk, and 30 minutes idle. A token has at most 20 open conversations, and the oldest is
+    forgotten when a 21st opens.
+72. **(P7) In a cluster, `/mcp` is routed by the `Authorization` header** (header-hash affinity). A conversation that
+    is not on the node answers `conversationEnded`.
+73. **(P8) Agents never observe, set or get a `secret` attribute** (answered `notOnView`) and never open
+    `admin.AgentToken` (`notFound`). Everything else follows the user's permissions.
+74. **(P9) The action name and conversation id reach the audit through a transient audit context on the
+    persistence.** `qAudits` and the archived-audit grid show `actedBy`; `actionName` and `conversationId` stay in the
+    edit views.
+75. **(P10) The 120-a-minute limit is per user**, shared by all of their tokens. Failed token lookups are throttled
+    per remote address: after 20 in a minute, 429 before the database is read.
+76. **(P11) `set` takes an ordered list of up to 50 values**, applied all or nothing, and still accepts a single
+    binding.
+
 ### Open decisions
 
 None. The statement table's exact names are settled in the phase 3 plan, within decision 44.
@@ -1012,7 +1048,7 @@ For phase 1b, beyond the points above under Phase 0 results:
 - a `write` scope needs the token's scope column widened;
 - the audit grids should show `actedBy` once agents write.
 
-The draft 1b plan is in `~/skyve-sail-work/agent-1a/1b/` for Mike.
+Phase 1b's plan is [plan_agent_mcp_1b.md](plan_agent_mcp_1b.md) (decisions 66 to 76).
 
 ### Later phases
 
