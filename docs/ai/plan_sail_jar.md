@@ -1,6 +1,6 @@
 # Plan: ship the SAIL harness as a jar
 
-Status: agreed 2026-12-08, not started. Every decision (D1–D9) is settled.
+Status: implemented on branch `sail-jar`, 2026-12-08. Every decision (D1–D9) is settled.
 
 ## Goal
 
