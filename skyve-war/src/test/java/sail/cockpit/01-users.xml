@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <!--
 	Messages suite (messages.suite.xml), the last set-up: make the suite's four people through the admin screens, as a
-	workflow in PrimeFaces. Each holds admin.BasicUser, the demo customer's cockpit role, through a group:
+	scenario in PrimeFaces. Each holds admin.BasicUser, the demo customer's cockpit role, through a group:
 	- sailada (Ada Sail) and sailben (Ben Sail), in SAIL Messages Users, who talk to each other;
 	- sailcleo (Cleo Sail), in SAIL Messages Administrators, also a security administrator but not a message auditor;
 	- saildev (Dev Sail), in SAIL Messages Auditors, also a message auditor (admin.MessageAuditor), which no role or group
@@ -11,7 +11,7 @@
 	restore takes them away again. The suite's viewRoles register each one's roles. All four share one password, used
 	only on the suite's disposable server.
 -->
-<workflow testStrategy="Assert"
+<scenario testStrategy="Assert"
 			xsi:schemaLocation="http://www.skyve.org/xml/sail ../../../../main/java/schemas/sail.xsd"
 			xmlns="http://www.skyve.org/xml/sail"
 			xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
@@ -173,4 +173,4 @@
 			<logout />
 		</after>
 	</automation>
-</workflow>
+</scenario>

@@ -12,7 +12,7 @@ import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.web.UserAgentType;
 
 import modules.test.AbstractSkyveTest;
-import util.sail.SailUsers;
+import org.skyve.sail.SailUsers;
 
 /**
  * Tests that the Stop checks build the views of the UX/UI a recording targets: the Control Panel has a view of its own

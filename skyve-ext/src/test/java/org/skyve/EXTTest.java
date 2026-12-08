@@ -14,7 +14,8 @@ import static org.mockito.Mockito.withSettings;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -138,8 +139,8 @@ class EXTTest {
 
 	@Test
 	@SuppressWarnings("static-method")
-	void testReaperRemovesStaleReceiverAndClosesIt() {
-		AtomicBoolean closed = new AtomicBoolean(false);
+	void testReaperRemovesStaleReceiverAndClosesIt() throws InterruptedException {
+		CountDownLatch closed = new CountDownLatch(1);
 		PushMessageReceiver stale = new PushMessageReceiver() {
 			@Override
 			public String forUserId() {
@@ -158,7 +159,7 @@ class EXTTest {
 
 			@Override
 			public void close() {
-				closed.set(true);
+				closed.countDown();
 			}
 		};
 
@@ -166,13 +167,9 @@ class EXTTest {
 			PushMessage.RECEIVERS.add(stale);
 			PushMessage.startReaper(1);
 
-			long deadline = System.currentTimeMillis() + 4_000L;
-			while (PushMessage.RECEIVERS.contains(stale) && (System.currentTimeMillis() < deadline)) {
-				Thread.onSpinWait();
-			}
-
+			// The reaper runs on its own thread: wait for it to close the receiver, which it does after removing it
+			assertTrue(closed.await(4, TimeUnit.SECONDS), "The reaper did not close the stale receiver");
 			assertFalse(PushMessage.RECEIVERS.contains(stale));
-			assertTrue(closed.get());
 		}
 		finally {
 			PushMessage.stopReaper();

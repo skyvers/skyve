@@ -35,7 +35,7 @@ public class Interpreter {
 	private static final String CONTENT_DIRECTORY = "content/";
 
 	/**
-	 * Runs a standalone SAIL interpretation workflow against the configured local metadata repository.
+	 * Interprets SAIL automations, generated or read from a file, against the configured local metadata repository.
 	 *
 	 * @param args ignored command-line arguments
 	 * @throws Exception if repository/bootstrap/execution setup fails

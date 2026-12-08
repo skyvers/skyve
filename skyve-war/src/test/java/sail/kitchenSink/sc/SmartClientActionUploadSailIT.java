@@ -7,8 +7,8 @@ import org.junit.jupiter.api.Test;
 import com.codeborne.selenide.Selenide;
 
 import util.AbstractSmartClientInterpretedSail;
-import util.sail.BrowserConfiguration;
-import util.sail.BrowserConfiguration.Browsers;
+import org.skyve.sail.BrowserConfiguration;
+import org.skyve.sail.BrowserConfiguration.Browsers;
 
 /**
  * A SmartClient action upload that succeeds closes its upload window, refreshes the view and shows the upload page's

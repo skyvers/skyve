@@ -54,7 +54,7 @@ import org.skyve.impl.metadata.repository.view.ViewMetaData;
 import org.skyve.metadata.MetaDataException;
 import org.skyve.metadata.sail.language.Automation;
 import org.skyve.metadata.sail.language.Suite;
-import org.skyve.metadata.sail.language.Workflow;
+import org.skyve.metadata.sail.language.Scenario;
 import org.skyve.util.Util;
 import org.skyve.util.logging.SkyveLoggerFactory;
 import org.slf4j.Logger;
@@ -127,8 +127,8 @@ public class XMLMetaData {
 
 	private static final JAXBContext SAIL_CONTEXT;
 	private static final Schema SAIL_SCHEMA;
-	/** Knows both SAIL roots: a workflow, and an automation on its own. */
-	private static final JAXBContext SAIL_WORKFLOW_CONTEXT;
+	/** Knows both SAIL roots: a scenario, and an automation on its own. */
+	private static final JAXBContext SAIL_SCENARIO_CONTEXT;
 	private static final JAXBContext SAIL_SUITE_CONTEXT;
 
 	/**
@@ -137,11 +137,11 @@ public class XMLMetaData {
 	public enum SAILRoot {
 		/** A {@code <suite>}: unmarshal it with {@link XMLMetaData#unmarshalSAILSuiteString(String, String)}. */
 		SUITE,
-		/** A {@code <workflow>}: unmarshal it with {@link XMLMetaData#unmarshalSAILWorkflowString(String)}. */
-		WORKFLOW,
+		/** A {@code <scenario>}: unmarshal it with {@link XMLMetaData#unmarshalSAILScenarioString(String)}. */
+		SCENARIO,
 		/**
-		 * An {@code <automation>}: unmarshal it with {@link XMLMetaData#unmarshalSAILString(String)}, or as a workflow
-		 * of one with {@link XMLMetaData#unmarshalSAILWorkflowString(String)}.
+		 * An {@code <automation>}: unmarshal it with {@link XMLMetaData#unmarshalSAILString(String)}, or as a scenario
+		 * of one with {@link XMLMetaData#unmarshalSAILScenarioString(String)}.
 		 */
 		AUTOMATION
 	}
@@ -168,7 +168,7 @@ public class XMLMetaData {
 			BEHAVIOUR_SCHEMA = getSchema(UtilImpl.getAbsoluteBasePath() + "schemas/behaviour.xsd");
 
 			SAIL_CONTEXT = JAXBContext.newInstance(Automation.class);
-			SAIL_WORKFLOW_CONTEXT = JAXBContext.newInstance(Workflow.class, Automation.class);
+			SAIL_SCENARIO_CONTEXT = JAXBContext.newInstance(Scenario.class, Automation.class);
 			SAIL_SUITE_CONTEXT = JAXBContext.newInstance(Suite.class);
 			SAIL_SCHEMA = getSchema(UtilImpl.getAbsoluteBasePath() + "schemas/sail.xsd");
 		}
@@ -879,22 +879,22 @@ public class XMLMetaData {
 	}
 
 	/**
-	 * Marshals a SAIL workflow (several automations in one {@code <workflow>} document).
+	 * Marshals a SAIL scenario (several automations in one {@code <scenario>} document).
 	 *
-	 * @param workflow	the workflow
+	 * @param scenario	the scenario
 	 * @return the XML
-	 * @throws MetaDataException	if the workflow cannot be marshalled, or is not valid against sail.xsd
+	 * @throws MetaDataException	if the scenario cannot be marshalled, or is not valid against sail.xsd
 	 */
-	public static @Nonnull String marshalSAILWorkflow(@Nonnull Workflow workflow) {
+	public static @Nonnull String marshalSAILScenario(@Nonnull Scenario scenario) {
 		try {
-			Marshaller marshaller = SAIL_WORKFLOW_CONTEXT.createMarshaller();
+			Marshaller marshaller = SAIL_SCENARIO_CONTEXT.createMarshaller();
 			marshaller.setProperty(Marshaller.JAXB_FORMATTED_OUTPUT, Boolean.FALSE);
 			marshaller.setProperty(Marshaller.JAXB_SCHEMA_LOCATION,
 									SAIL_NAMESPACE + " http://www.skyve.org/xml/sail.xsd");
 			marshaller.setSchema(SAIL_SCHEMA);
 			// As marshalSAIL: straight into dom4j, so that tabs in attribute values survive
 			DocumentResult dom4j = new DocumentResult();
-			marshaller.marshal(workflow, dom4j);
+			marshaller.marshal(scenario, dom4j);
 
 			Document document = dom4j.getDocument();
 			Visitor visitor = new JAXBFixingVisitor(VIEW_NAMESPACE);
@@ -902,25 +902,25 @@ public class XMLMetaData {
 			return format(document, true);
 		}
 		catch (Exception e) {
-			throw new MetaDataException("Could not marshal SAIL workflow", e);
+			throw new MetaDataException("Could not marshal SAIL scenario", e);
 		}
 	}
 
 	/**
-	 * Unmarshals a SAIL file whose root is a {@code <workflow>} (several automations) or a single {@code <automation>},
-	 * which is returned as a workflow of one.
+	 * Unmarshals a SAIL file whose root is a {@code <scenario>} (several automations) or a single {@code <automation>},
+	 * which is returned as a scenario of one.
 	 *
 	 * @param file	the file's path
-	 * @return the workflow
+	 * @return the scenario
 	 * @throws MetaDataException	if the file cannot be read, or is not valid against sail.xsd
 	 */
-	public static @Nonnull Workflow unmarshalSAILWorkflowFile(@Nonnull String file) {
+	public static @Nonnull Scenario unmarshalSAILScenarioFile(@Nonnull String file) {
 		// As unmarshalSAILFile: read as UTF-8 explicitly
 		try (FileInputStream fis = new FileInputStream(file)) {
 			try (BufferedInputStream bis = new BufferedInputStream(fis)) {
 				try (InputStreamReader isr = new InputStreamReader(bis, StandardCharsets.UTF_8)) {
 					try (BufferedReader br = new BufferedReader(isr)) {
-						return workflow(unmarshalSAILWorkflow(br));
+						return scenario(unmarshalSAILScenario(br));
 					}
 				}
 			}
@@ -931,33 +931,33 @@ public class XMLMetaData {
 	}
 
 	/**
-	 * Unmarshals SAIL whose root is a {@code <workflow>} (several automations) or a single {@code <automation>},
-	 * which is returned as a workflow of one.
+	 * Unmarshals SAIL whose root is a {@code <scenario>} (several automations) or a single {@code <automation>},
+	 * which is returned as a scenario of one.
 	 *
 	 * @param sail	the XML
-	 * @return the workflow
+	 * @return the scenario
 	 * @throws MetaDataException	if the XML is not valid against sail.xsd
 	 */
-	public static @Nonnull Workflow unmarshalSAILWorkflowString(@Nonnull String sail) {
+	public static @Nonnull Scenario unmarshalSAILScenarioString(@Nonnull String sail) {
 		try (StringReader sr = new StringReader(sail)) {
-			return workflow(unmarshalSAILWorkflow(sr));
+			return scenario(unmarshalSAILScenario(sr));
 		}
 		catch (Exception e) {
 			throw new MetaDataException("Could not unmarshal SAIL " + sail, e);
 		}
 	}
 
-	private static @Nonnull Object unmarshalSAILWorkflow(@Nonnull Reader reader) throws JAXBException {
-		Unmarshaller unmarshaller = SAIL_WORKFLOW_CONTEXT.createUnmarshaller();
+	private static @Nonnull Object unmarshalSAILScenario(@Nonnull Reader reader) throws JAXBException {
+		Unmarshaller unmarshaller = SAIL_SCENARIO_CONTEXT.createUnmarshaller();
 		unmarshaller.setSchema(SAIL_SCHEMA);
 		return unmarshaller.unmarshal(reader);
 	}
 
-	private static @Nonnull Workflow workflow(@Nonnull Object root) {
-		if (root instanceof Workflow workflow) {
-			return workflow;
+	private static @Nonnull Scenario scenario(@Nonnull Object root) {
+		if (root instanceof Scenario scenario) {
+			return scenario;
 		}
-		Workflow result = new Workflow();
+		Scenario result = new Scenario();
 		result.getAutomations().add((Automation) root);
 		return result;
 	}
@@ -1021,13 +1021,13 @@ public class XMLMetaData {
 	}
 
 	/**
-	 * Returns the root element of a SAIL document, so that a generic runner can unmarshal a suite, a workflow or an
+	 * Returns the root element of a SAIL document, so that a generic runner can unmarshal a suite, a scenario or an
 	 * automation with the right method. Reads only up to the root element; the document is not validated.
 	 *
 	 * @param sail	the XML
 	 * @return the root
 	 * @throws MetaDataException	if the XML is not well formed up to its root, or its root is not a SAIL
-	 * 								{@code <suite>}, {@code <workflow>} or {@code <automation>}
+	 * 								{@code <suite>}, {@code <scenario>} or {@code <automation>}
 	 */
 	public static @Nonnull SAILRoot sailRootOfString(@Nonnull String sail) {
 		try (StringReader sr = new StringReader(sail)) {
@@ -1041,7 +1041,7 @@ public class XMLMetaData {
 	 * @param file	the file's path
 	 * @return the root
 	 * @throws MetaDataException	if the file cannot be read, is not well formed up to its root, or its root is not a
-	 * 								SAIL {@code <suite>}, {@code <workflow>} or {@code <automation>}
+	 * 								SAIL {@code <suite>}, {@code <scenario>} or {@code <automation>}
 	 */
 	public static @Nonnull SAILRoot sailRootOfFile(@Nonnull String file) {
 		try (FileInputStream fis = new FileInputStream(file)) {
@@ -1076,8 +1076,8 @@ public class XMLMetaData {
 				switch (element) {
 					case "suite":
 						return SAILRoot.SUITE;
-					case "workflow":
-						return SAILRoot.WORKFLOW;
+					case "scenario":
+						return SAILRoot.SCENARIO;
 					case "automation":
 						return SAILRoot.AUTOMATION;
 					default:
@@ -1086,7 +1086,7 @@ public class XMLMetaData {
 			}
 			String ns = (namespace == null) ? XMLConstants.NULL_NS_URI : namespace;
 			throw new MetaDataException("SAIL " + name + " has root {" + ns + "}" + element +
-											", not a <suite>, <workflow> or <automation> in " + SAIL_NAMESPACE);
+											", not a <suite>, <scenario> or <automation> in " + SAIL_NAMESPACE);
 		}
 		catch (XMLStreamException e) {
 			throw new MetaDataException("Could not read the root element of SAIL " + name, e);
@@ -1641,7 +1641,7 @@ public class XMLMetaData {
 															ViewMetaData.class,
 															Router.class,
 															Automation.class,
-															Workflow.class,
+															Scenario.class,
 															Suite.class);
 		jaxbContext.generateSchema(new SchemaOutputResolver() {
 			@Override

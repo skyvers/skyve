@@ -34,7 +34,7 @@ public interface SailCall {
 	 * Runs the step.
 	 *
 	 * <p>A handler that needs the browser casts {@code executor} to the harness's class (in Skyve's own tests,
-	 * {@code util.sail.InterpretedWebDriverExecutor}, whose {@code getDriver()} gives the {@code WebDriver}).
+	 * {@code org.skyve.sail.InterpretedWebDriverExecutor}, whose {@code getDriver()} gives the {@code WebDriver}).
 	 *
 	 * @param parameters	the {@code <parameter/>}s by name, with {@code {run}} and {@code {var:name}} substituted in
 	 * 						their values; a new map that the call may change

@@ -3,7 +3,7 @@ package sail.kitchenSink;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
-import util.AbstractInterpretedSailWorkflow;
+import util.AbstractInterpretedSailScenario;
 
 /**
  * Runs the cockpit's inbox suite, {@code sail/kitchenSink/inbox.suite.xml}: the Inbox tab filled by the kitchen sink's
@@ -12,7 +12,7 @@ import util.AbstractInterpretedSailWorkflow;
  * server's memory, so it writes no row and is not destructive.
  */
 @Tag("sail")
-class InboxSuiteSailIT extends AbstractInterpretedSailWorkflow {
+class InboxSuiteSailIT extends AbstractInterpretedSailScenario {
 	@Test
 	@SuppressWarnings("java:S2699") // the suite's test steps are the assertions: the harness fails the test when a member fails
 	void suite() {

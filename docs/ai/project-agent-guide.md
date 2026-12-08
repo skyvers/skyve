@@ -21,6 +21,7 @@ The current Maven reactor is defined by the root [pom.xml](../../pom.xml). The m
 - `skyve-war` for the assembled reference application, admin metadata, generated domain/test sources, and deployable WAR packaging.
 - `skyve-content` for content extraction and indexing add-ins.
 - `skyve-maven-plugin` for metadata validation, domain generation, scaffolding, and system-documentation generation.
+- `skyve-sail` for the SAIL test harness (`org.skyve.sail`), taken by Skyve and by apps as a test-scope dependency.
 - `skyve-tools` for supporting build/test tooling, including SAIL-related assets.
 - `skyve-jar` for standalone packaging around the web stack.
 

@@ -6,8 +6,8 @@ import org.openqa.selenium.WebElement;
 
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
-import util.sail.call.AbstractSailCall;
-import util.sail.call.SailCallParameters;
+import org.skyve.sail.call.AbstractSailCall;
+import org.skyve.sail.call.SailCallParameters;
 
 /**
  * Types text into an element of the page that is not a Skyve widget, such as a box of the cockpit's panel, as a

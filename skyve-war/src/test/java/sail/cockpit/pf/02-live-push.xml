@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <!--
 	Messages suite (messages.suite.xml), PrimeFaces: live push (the plan's member 4), seen with one person in two tabs of
-	one browser (util.sail.call.SwitchTab), so no second browser is needed. Ben sends Ada a direct message; Ada, signed in
+	one browser (org.skyve.sail.call.SwitchTab), so no second browser is needed. Ben sends Ada a direct message; Ada, signed in
 	with two tabs, reads it in the first and the second tab's badge and list follow; then she posts in the first tab and
 	the conversation open in the second shows it, with no page load in either.
 	The executor's contexts stay with the first tab, so the second is worked with script steps and calls only, and each
@@ -85,7 +85,7 @@
 				<parameter name="selector" value="#skyve-cockpit .skyve-cockpit-composer textarea" />
 				<parameter name="text" value="Ping from Ben {run}" />
 			</call>
-			<call className="util.sail.call.PressKey">
+			<call className="org.skyve.sail.call.PressKey">
 				<parameter name="key" value="ENTER" />
 			</call>
 			<comment>The server answers the post</comment>
@@ -117,7 +117,7 @@
 					SKYVE.cockpit.close();
 				}
 			]]></execute>
-			<call className="util.sail.call.SwitchTab">
+			<call className="org.skyve.sail.call.SwitchTab">
 				<parameter name="action" value="open" />
 				<parameter name="url" value="?a=e&amp;m=admin&amp;d=ChangePassword" />
 			</call>
@@ -145,7 +145,7 @@
 				const row = [...document.querySelectorAll('#skyve-cockpit li.skyve-cockpit-row')].find((li) => li.querySelector('.skyve-cockpit-row-title')?.textContent.trim() === 'Ben Sail');
 				return row.classList.contains('skyve-cockpit-unread') && (window.sailFirstTab === undefined);
 			]]></testScript>
-			<call className="util.sail.call.SwitchTab">
+			<call className="org.skyve.sail.call.SwitchTab">
 				<parameter name="action" value="switch" />
 				<parameter name="index" value="0" />
 			</call>
@@ -179,7 +179,7 @@
 				return [...document.querySelectorAll('#skyve-cockpit article.skyve-cockpit-message')].some((a) => a.textContent.includes(`Ping from Ben ${sail.run}`)) &&
 						[...document.querySelectorAll('#cockpitButton')].some((b) => (b.offsetParent !== null) && (b.getAttribute('aria-label') === 'Cockpit'));
 			]]></waitFor>
-			<call className="util.sail.call.SwitchTab">
+			<call className="org.skyve.sail.call.SwitchTab">
 				<parameter name="action" value="switch" />
 				<parameter name="index" value="1" />
 			</call>
@@ -199,7 +199,7 @@
 			<waitFor timeoutMillis="20000"><![CDATA[
 				return [...document.querySelectorAll('#skyve-cockpit article.skyve-cockpit-message')].some((a) => a.textContent.includes(`Ping from Ben ${sail.run}`));
 			]]></waitFor>
-			<call className="util.sail.call.SwitchTab">
+			<call className="org.skyve.sail.call.SwitchTab">
 				<parameter name="action" value="switch" />
 				<parameter name="index" value="0" />
 			</call>
@@ -212,7 +212,7 @@
 				<parameter name="selector" value="#skyve-cockpit .skyve-cockpit-composer textarea" />
 				<parameter name="text" value="Live from the first tab {run}" />
 			</call>
-			<call className="util.sail.call.PressKey">
+			<call className="org.skyve.sail.call.PressKey">
 				<parameter name="key" value="ENTER" />
 			</call>
 			<comment>The server answers the post</comment>
@@ -220,7 +220,7 @@
 				return [...document.querySelectorAll('#skyve-cockpit article.skyve-cockpit-message')].some((a) => a.textContent.includes(`Live from the first tab ${sail.run}`)) &&
 						(document.querySelector('#skyve-cockpit .skyve-cockpit-composer textarea').value === '');
 			]]></waitFor>
-			<call className="util.sail.call.SwitchTab">
+			<call className="org.skyve.sail.call.SwitchTab">
 				<parameter name="action" value="switch" />
 				<parameter name="index" value="1" />
 			</call>
@@ -234,7 +234,7 @@
 				return (window.sailSecondTab === true) && (live.length === 1) &&
 						(texts.findIndex((t) => t.includes(`Ping from Ben ${sail.run}`)) < texts.indexOf(live[0]));
 			]]></testScript>
-			<call className="util.sail.call.SwitchTab">
+			<call className="org.skyve.sail.call.SwitchTab">
 				<parameter name="action" value="close" />
 			</call>
 			<testScript message="Back in the first tab, which was not reloaded either"><![CDATA[

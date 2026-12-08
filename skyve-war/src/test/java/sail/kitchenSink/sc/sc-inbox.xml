@@ -195,7 +195,7 @@
 			<execute><![CDATA[
 				window.sailInboxFirstTab = true;
 			]]></execute>
-			<call className="util.sail.call.SwitchTab">
+			<call className="org.skyve.sail.call.SwitchTab">
 				<parameter name="action" value="open" />
 				<parameter name="url" value="?a=e&amp;m=admin&amp;d=ChangePassword" />
 			</call>
@@ -212,7 +212,7 @@
 			<waitFor timeoutMillis="20000"><![CDATA[
 				return document.querySelectorAll('#skyve-cockpit-tabpanel section li').length === 20;
 			]]></waitFor>
-			<call className="util.sail.call.SwitchTab">
+			<call className="org.skyve.sail.call.SwitchTab">
 				<parameter name="action" value="switch" />
 				<parameter name="index" value="0" />
 			</call>
@@ -220,7 +220,7 @@
 				return (window.sailInboxFirstTab === true) && (window.sailInboxSecondTab === undefined);
 			]]></testScript>
 			<action name="ClearInbox" />
-			<call className="util.sail.call.SwitchTab">
+			<call className="org.skyve.sail.call.SwitchTab">
 				<parameter name="action" value="switch" />
 				<parameter name="index" value="1" />
 			</call>
@@ -232,7 +232,7 @@
 				return (window.sailInboxSecondTab === true) && (document.querySelector('#skyve-cockpit-tabpanel section') === null) &&
 						(document.querySelector('#skyve-cockpit-tab-inbox .skyve-cockpit-count') === null);
 			]]></testScript>
-			<call className="util.sail.call.SwitchTab">
+			<call className="org.skyve.sail.call.SwitchTab">
 				<parameter name="action" value="close" />
 			</call>
 			<testScript message="Back in the first tab, which was not reloaded either"><![CDATA[

@@ -69,7 +69,7 @@
 				<parameter name="selector" value="#skyve-cockpit .skyve-cockpit-composer textarea" />
 				<parameter name="text" value="Secret plan {run}" />
 			</call>
-			<call className="util.sail.call.PressKey">
+			<call className="org.skyve.sail.call.PressKey">
 				<parameter name="key" value="ENTER" />
 			</call>
 			<comment>The server answers the post</comment>

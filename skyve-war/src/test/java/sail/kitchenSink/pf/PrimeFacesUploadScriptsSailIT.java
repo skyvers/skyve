@@ -14,9 +14,9 @@ import com.codeborne.selenide.WebDriverRunner;
 
 import jakarta.annotation.Nonnull;
 import util.AbstractPrimeFacesInterpretedSail;
-import util.sail.BrowserConfiguration;
-import util.sail.BrowserConfiguration.Browsers;
-import util.sail.Devices;
+import org.skyve.sail.BrowserConfiguration;
+import org.skyve.sail.BrowserConfiguration.Browsers;
+import org.skyve.sail.Devices;
 
 /**
  * The scripts of the upload page that only an image or a video upload loads: {@code upload-image.js} (the image editor,

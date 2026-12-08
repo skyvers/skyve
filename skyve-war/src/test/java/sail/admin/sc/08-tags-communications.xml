@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <!--
-	Admin suite (admin.suite.xml), SmartClient: Tags, a communication to a tag, and Snapshots, as workflows.
+	Admin suite (admin.suite.xml), SmartClient: Tags, a communication to a tag, and Snapshots, as scenarios.
 	Tags and Snapshots are SmartClient-only menu items (admin.xml), so there is no pf/08-tags-communications.xml for them.
 	The tags are loaded from sail/files/sail-tags.xlsx, whose cells name the contacts SAILTAGS Alpha to Delta (a spreadsheet cannot
 	hold the run token): the first interaction checks that no earlier run left a contact with that name. Tag A loads Alpha, Beta and

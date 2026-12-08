@@ -22,6 +22,7 @@ pipeline {
       archiveArtifacts artifacts: 'skyve-ext/target/skyve-ext-*.jar', fingerprint: true
       archiveArtifacts artifacts: 'skyve-tools/target/skyve-tools-*.jar', fingerprint: true
       archiveArtifacts artifacts: 'skyve-web/target/skyve-web-*.jar', fingerprint: true
+      archiveArtifacts artifacts: 'skyve-sail/target/skyve-sail-*.jar', fingerprint: true
     }
   }
 }

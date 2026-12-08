@@ -16,7 +16,7 @@
 	again. Members are independent: each signs in as the people it needs, makes its own conversations with names unique to
 	its run, and starts from counts it sets (it marks its people's conversations read first). Where they wait, they wait
 	for something asynchronous the step names (the cockpit loading, an answer of the server, a push over the stream); there
-	are no pauses. Live push is seen in a second tab of the same browser (util.sail.call.SwitchTab).
+	are no pauses. Live push is seen in a second tab of the same browser (org.skyve.sail.call.SwitchTab).
 
 	-Dsail.suite.only=pf/ or sc/ chooses one renderer's members; the set-ups and the restore always run. The gate runs each
 	renderer on a fresh database.
