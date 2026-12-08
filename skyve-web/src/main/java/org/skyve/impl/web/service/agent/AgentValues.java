@@ -1,11 +1,11 @@
 package org.skyve.impl.web.service.agent;
 
 import java.math.BigDecimal;
+import java.time.DateTimeException;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
-import java.time.format.DateTimeParseException;
 import java.time.format.ResolverStyle;
 import java.util.regex.Pattern;
 
@@ -32,9 +32,10 @@ import jakarta.annotation.Nullable;
  * <p>By attribute type: text, memo, markup, colour and id are JSON strings; integer and long integer are JSON integers;
  * decimal2, decimal5 and decimal10 are JSON numbers written at the type's scale in plain notation ({@code 20.00} for a
  * decimal2), or on input also strings in plain decimal notation, with no more decimal places or significant digits than
- * the type holds (never rounded); boolean is a JSON boolean; date is {@code yyyy-MM-dd}, date-time and timestamp {@code yyyy-MM-ddTHH:mm:ss}, and time
- * {@code HH:mm:ss}, as strings; an enumeration is its code; an association is the related bean's bizId. JSON
- * {@code null} clears any of them. Collections, inverses, content, images and geometry are not supported.
+ * the type holds (never rounded); boolean is a JSON boolean; date is {@code yyyy-MM-dd}, date-time and timestamp
+ * {@code yyyy-MM-ddTHH:mm:ss} (Skyve's date-times and timestamps hold whole seconds: they clear the milliseconds when
+ * made), and time {@code HH:mm:ss}, as strings; an enumeration is its code; an association is the related bean's
+ * bizId. JSON {@code null} clears any of them. Collections, inverses, content, images and geometry are not supported.
  *
  * <p>Threading: thread-safe; stateless.
  */
@@ -85,7 +86,8 @@ public final class AgentValues {
 	public static @Nullable Object decode(@Nonnull Attribute attribute, @Nonnull String binding, @Nullable Object json) {
 		AttributeType type = attribute.getAttributeType();
 		if (! isSupported(type)) {
-			throw new AgentRefusal(AgentRefusal.UNSUPPORTED, binding + " is a " + type + ", which cannot be set yet");
+			// phase 0's conversation endpoint answered this message, which its clients may match
+			throw new AgentRefusal(AgentRefusal.UNSUPPORTED, binding + " is a " + type + ", which a conversation cannot set yet");
 		}
 		if (json == null) {
 			return null;
@@ -161,7 +163,8 @@ public final class AgentValues {
 	 *
 	 * @param type the temporal type; must be {@code date}, {@code dateTime}, {@code timestamp} or {@code time}
 	 * @param json the JSON value; must not be {@code null}
-	 * @return the value, or {@code null} if the value is not a string in the type's format
+	 * @return the value, or {@code null} if the value is not a string in the type's format, or is a date that a Skyve
+	 * 			date cannot hold (a year so far off that its milliseconds overflow a {@code long})
 	 */
 	private static @Nullable Object temporal(@Nonnull AttributeType type, @Nonnull Object json) {
 		if (! (json instanceof String string)) {
@@ -175,7 +178,7 @@ public final class AgentValues {
 				default -> new TimeOnly(LocalTime.parse(string, TIME));
 			};
 		}
-		catch (@SuppressWarnings("unused") DateTimeParseException e) {
+		catch (@SuppressWarnings("unused") DateTimeException | ArithmeticException e) {
 			return null;
 		}
 	}

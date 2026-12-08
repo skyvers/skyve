@@ -17,10 +17,14 @@ import java.lang.reflect.Method;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.Month;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import org.junit.jupiter.api.Test;
 import org.skyve.domain.Bean;
+import org.skyve.domain.DynamicBean;
 import org.skyve.domain.types.DateOnly;
 import org.skyve.domain.types.DateTime;
 import org.skyve.domain.types.Enumeration;
@@ -29,16 +33,21 @@ import org.skyve.domain.types.Timestamp;
 import org.skyve.metadata.customer.Customer;
 import org.skyve.metadata.model.Attribute;
 import org.skyve.metadata.model.Attribute.AttributeType;
+import org.skyve.metadata.model.Attribute.UsageType;
 import org.skyve.metadata.model.document.Document;
 import org.skyve.metadata.module.Module;
+import org.skyve.metadata.module.query.MetaDataQueryColumn;
+import org.skyve.metadata.module.query.MetaDataQueryContentColumn;
+import org.skyve.metadata.module.query.MetaDataQueryDefinition;
 import org.skyve.metadata.module.query.MetaDataQueryProjectedColumn;
 import org.skyve.metadata.view.model.list.Filter;
 import org.skyve.metadata.view.model.list.ListModel;
 
 /**
  * Tests what of {@link AgentQuery} no list of the H2 tests' customer reaches: a filter on an association column, which
- * compares the related record's bizId, an expression column, and the values of columns with no attribute, converted
- * by their Java type.
+ * compares the related record's bizId, an expression column, the values of columns with no attribute, converted by
+ * their Java type, the columns an agent never sees (not projected, content, of a type it cannot convert, or bound to
+ * an attribute for views only), a parameter in a column's expression, and a row whose bizKey may not be sent.
  * {@code AgentQueryH2Test} tests the tool through real lists.
  */
 @SuppressWarnings("static-method") // JUnit test methods are instance methods
@@ -117,6 +126,140 @@ class AgentQueryTest {
 					() -> assertNull(column.attribute()),
 					() -> assertTrue(column.sortable()),
 					() -> assertFalse(column.filterable(), "an expression has no binding to filter on"));
+	}
+
+	@Test
+	void aColumnThatIsNotProjectedIsLeftOut() throws Exception {
+		Columns columns = new Columns();
+		MetaDataQueryProjectedColumn notSelected = columns.bound("notSelected", AttributeType.text, null);
+		doReturn(Boolean.FALSE).when(notSelected).isProjected();
+
+		assertEquals(List.of(Columns.GOOD), columns.keys());
+	}
+
+	@Test
+	void aContentColumnIsLeftOut() throws Exception {
+		Columns columns = new Columns();
+		columns.add(mock(MetaDataQueryContentColumn.class));
+
+		assertEquals(List.of(Columns.GOOD), columns.keys());
+	}
+
+	@Test
+	void aColumnOfATypeTheAgentCannotConvertIsLeftOut() throws Exception {
+		Columns columns = new Columns();
+		columns.bound("location", AttributeType.geometry, null);
+		columns.bound("photo", AttributeType.image, null);
+
+		assertEquals(List.of(Columns.GOOD), columns.keys());
+	}
+
+	@Test
+	void aColumnBoundToAnAttributeForViewsOnlyIsLeftOut() throws Exception {
+		Columns columns = new Columns();
+		columns.bound("forViews", AttributeType.text, UsageType.view);
+
+		assertEquals(List.of(Columns.GOOD), columns.keys());
+	}
+
+	@Test
+	void aParameterInAColumnsExpressionOrFilterIsUnsupported() {
+		MetaDataQueryProjectedColumn expression = mock(MetaDataQueryProjectedColumn.class);
+		when(expression.getExpression()).thenReturn("(select count(*) from adminContact c where c.name = :name)");
+		MetaDataQueryProjectedColumn filtered = mock(MetaDataQueryProjectedColumn.class);
+		when(filtered.getFilterExpression()).thenReturn(":who");
+		MetaDataQueryProjectedColumn plain = mock(MetaDataQueryProjectedColumn.class);
+		when(plain.getExpression()).thenReturn("(select count(*) from adminContact c)");
+
+		assertAll(() -> assertEquals("A list that takes parameters cannot be queried", AgentQuery.unsupported(query(expression))),
+					() -> assertEquals("A list that takes parameters cannot be queried", AgentQuery.unsupported(query(filtered))),
+					() -> assertNull(AgentQuery.unsupported(query(plain))));
+	}
+
+	@Test
+	void aRowsBizKeyIsLeftOutWhenItMayNotBeSent() throws Exception {
+		Map<String, Object> properties = new HashMap<>();
+		properties.put(Bean.DOCUMENT_ID, "id");
+		properties.put(Bean.BIZ_KEY, "key");
+		Bean bean = new DynamicBean("module", "Document", properties);
+		Method method = AgentQuery.class.getDeclaredMethod("row", Bean.class, List.class, boolean.class);
+		method.setAccessible(true);
+
+		Map<?, ?> hidden = (Map<?, ?>) method.invoke(null, bean, List.of(), Boolean.FALSE);
+		Map<?, ?> shown = (Map<?, ?>) method.invoke(null, bean, List.of(), Boolean.TRUE);
+
+		assertAll(() -> assertEquals("id", hidden.get("bizId")),
+					() -> assertFalse(hidden.containsKey("bizKey"), hidden.toString()),
+					() -> assertEquals("key", shown.get("bizKey")));
+	}
+
+	/**
+	 * A query with one column.
+	 */
+	private static MetaDataQueryDefinition query(MetaDataQueryColumn column) {
+		MetaDataQueryDefinition result = mock(MetaDataQueryDefinition.class);
+		when(result.getColumns()).thenReturn(List.of(column));
+		return result;
+	}
+
+	/**
+	 * The columns of a mocked list over a mocked document: one good text column, {@value #GOOD}, and those a test
+	 * adds, read as {@code AgentQuery.columns} reads them.
+	 */
+	private static final class Columns {
+		static final String GOOD = "good";
+
+		private final Customer customer = mock(Customer.class);
+		private final Module module = mock(Module.class);
+		private final Document document = mock(Document.class);
+		private final List<MetaDataQueryColumn> list = new ArrayList<>();
+
+		Columns() {
+			bound(GOOD, AttributeType.text, null);
+		}
+
+		/**
+		 * Adds a projected column bound to a new attribute of the document, and returns it.
+		 */
+		MetaDataQueryProjectedColumn bound(String binding, AttributeType type, UsageType usage) {
+			Attribute attribute = mock(Attribute.class);
+			when(attribute.getName()).thenReturn(binding);
+			when(attribute.getAttributeType()).thenReturn(type);
+			when(attribute.getUsage()).thenReturn(usage);
+			doReturn(String.class).when(attribute).getImplementingType();
+			when(document.getAttribute(binding)).thenReturn(attribute);
+			MetaDataQueryProjectedColumn result = mock(MetaDataQueryProjectedColumn.class);
+			when(result.getBinding()).thenReturn(binding);
+			doReturn(Boolean.TRUE).when(result).isProjected();
+			list.add(result);
+			return result;
+		}
+
+		/**
+		 * Adds a column.
+		 */
+		void add(MetaDataQueryColumn column) {
+			list.add(column);
+		}
+
+		/**
+		 * The keys of the columns an agent sees.
+		 */
+		List<String> keys() throws Exception {
+			MetaDataQueryDefinition query = mock(MetaDataQueryDefinition.class);
+			when(query.getDocumentModule(customer)).thenReturn(module);
+			when(query.getDocumentName()).thenReturn("Document");
+			when(module.getDocument(customer, "Document")).thenReturn(document);
+			ListModel<Bean> model = mock(ListModel.class);
+			when(model.getColumns()).thenReturn(list);
+			Method method = AgentQuery.class.getDeclaredMethod("columns", Customer.class, MetaDataQueryDefinition.class, ListModel.class);
+			method.setAccessible(true);
+			List<String> result = new ArrayList<>();
+			for (Object column : (List<?>) method.invoke(null, customer, query, model)) {
+				result.add(((AgentQuery.Column) column).key());
+			}
+			return result;
+		}
 	}
 
 	/**

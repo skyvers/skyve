@@ -241,6 +241,73 @@ class AgentQueryH2Test extends AbstractH2TestTruncate {
 	}
 
 	@Test
+	void aFilterAndASortTakeABoundedNumberOfTerms() {
+		AgentPrincipal dev = principal(commit(user("devUser", DEV)));
+		Map<String, Object> all = listAttributes();
+		List<Object> filters = Collections.nCopies(AgentTools.MAX_FILTER_TERMS, filter("text", "notEquals", "x"));
+		List<Object> tooManyFilters = Collections.nCopies(AgentTools.MAX_FILTER_TERMS + 1, filter("text", "notEquals", "x"));
+		List<Object> sorts = Collections.nCopies(AgentTools.MAX_SORT_TERMS, sort("text", null));
+		List<Object> tooManySorts = Collections.nCopies(AgentTools.MAX_SORT_TERMS + 1, sort("text", null));
+
+		AgentAnswer filtered = call(dev, AgentTools.QUERY, with(all, "filter", tooManyFilters));
+		AgentAnswer sorted = call(dev, AgentTools.QUERY, with(all, "sort", tooManySorts));
+		assertAll(() -> assertEquals(List.of(), list(result(dev, AgentTools.QUERY, with(all, "filter", filters)), "rows")),
+					() -> assertEquals(List.of(), list(result(dev, AgentTools.QUERY, with(all, "sort", sorts)), "rows")),
+					() -> assertRefused(AgentRefusal.BAD_REQUEST, filtered),
+					() -> assertEquals("A filter takes at most 20 terms", filtered.message()),
+					() -> assertRefused(AgentRefusal.BAD_REQUEST, sorted),
+					() -> assertEquals("A sort takes at most 5 terms", sorted.message()));
+	}
+
+	/**
+	 * Rows that tie on the sort come in bizId order, on every page, so that paging neither repeats nor skips one: they
+	 * are committed out of that order here.
+	 */
+	@Test
+	void rowsThatTieOnTheSortComeInBizIdOrder() {
+		AgentPrincipal dev = principal(commit(user("devUser", DEV)));
+		List<String> bizIds = List.of("agent-tie-c", "agent-tie-a", "agent-tie-b");
+		for (String bizId : bizIds) {
+			ListAttributes row = listAttributes("tie", 1);
+			row.setBizId(bizId);
+			commit(row);
+		}
+		Map<String, Object> sorted = with(listAttributes(), "sort", List.of(sort("normalInteger", "descending")));
+		List<Object> paged = new ArrayList<>();
+		for (long start = 0; start < bizIds.size(); start++) {
+			paged.addAll(bizIds(result(dev, AgentTools.QUERY, with(with(sorted, "start", Long.valueOf(start)), "limit", Long.valueOf(1)))));
+		}
+
+		List<Object> expected = List.of("agent-tie-a", "agent-tie-b", "agent-tie-c");
+		assertAll(() -> assertEquals(expected, bizIds(result(dev, AgentTools.QUERY, sorted)), "sorted"),
+					() -> assertEquals(expected, bizIds(result(dev, AgentTools.QUERY, listAttributes())), "in the list's own order"),
+					() -> assertEquals(expected, paged, "a page at a time"));
+	}
+
+	/**
+	 * A date-time or timestamp read is the value stored (Skyve clears the milliseconds when it makes one), so an equals
+	 * filter on it matches its row.
+	 */
+	@Test
+	void aDateTimeReadMatchesItselfInAnEqualsFilter() {
+		AgentPrincipal dev = principal(commit(user("devUser", DEV)));
+		ListAttributes row = listAttributes("precise", 1);
+		row.setTimestamp(new Timestamp(LocalDateTime.of(2026, Month.JANUARY, 2, 3, 4, 5, 250_000_000)));
+		row.setDateTime(new DateTime(LocalDateTime.of(2026, Month.JANUARY, 2, 3, 4, 5, 750_000_000)));
+		commit(row);
+		commit(listAttributes("imprecise", 2));
+
+		Map<?, ?> values = (Map<?, ?>) list(result(dev, AgentTools.QUERY, listAttributes(filter("text", "equals", "precise"))), "rows").get(0).get("values");
+		Object timestamp = values.get("timestamp");
+		Object dateTime = values.get("dateTime");
+
+		assertAll(() -> assertEquals("2026-01-02T03:04:05", timestamp),
+					() -> assertEquals("2026-01-02T03:04:05", dateTime),
+					() -> assertEquals(List.of("precise"), texts(dev, filter("timestamp", "equals", timestamp))),
+					() -> assertEquals(List.of("precise"), texts(dev, filter("dateTime", "equals", dateTime))));
+	}
+
+	@Test
 	void aCallNamesExactlyOneListAndNoOtherArguments() {
 		AgentPrincipal dev = principal(commit(user("devUser", DEV)));
 
@@ -479,6 +546,17 @@ class AgentQueryH2Test extends AbstractH2TestTruncate {
 		arguments.put("filter", terms);
 		arguments.put("sort", List.of(sort("text", null)));
 		return texts(result(principal, AgentTools.QUERY, arguments));
+	}
+
+	/**
+	 * The bizIds of a result's rows, in order.
+	 */
+	private static List<Object> bizIds(Map<String, Object> result) {
+		List<Object> bizIds = new ArrayList<>();
+		for (Map<String, Object> row : list(result, "rows")) {
+			bizIds.add(row.get("bizId"));
+		}
+		return bizIds;
 	}
 
 	/**

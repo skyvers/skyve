@@ -1,0 +1,91 @@
+package org.skyve.impl.web.service.agent;
+
+import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.skyve.impl.web.service.agent.AgentFixtures.DEV;
+import static org.skyve.impl.web.service.agent.AgentFixtures.commit;
+import static org.skyve.impl.web.service.agent.AgentFixtures.list;
+import static org.skyve.impl.web.service.agent.AgentFixtures.principal;
+import static org.skyve.impl.web.service.agent.AgentFixtures.result;
+import static org.skyve.impl.web.service.agent.AgentFixtures.user;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
+import org.skyve.agent.AgentPrincipal;
+import org.skyve.agent.AgentTool;
+import org.skyve.util.DataBuilder;
+import org.skyve.util.test.SkyveFixture.FixtureType;
+
+import modules.kitchensink.domain.KitchensinkDocument;
+import modules.kitchensink.domain.ListAttributes;
+import util.AbstractH2TestTruncate;
+
+/**
+ * Tests the tools' JSON Schemas, which an MCP client may compile and validate answers against: each is well formed, a
+ * real answer of each tool matches its output schema, and no caller can change them.
+ */
+@SuppressWarnings({"java:S5960", "static-method"}) // assertions are test-only; tests are instance methods
+class AgentSchemaH2Test extends AbstractH2TestTruncate {
+	private static final String KITCHENSINK = "kitchensink";
+	private static final String LIST_ATTRIBUTES = "ListAttributes";
+
+	@Test
+	void eachToolsSchemasAreWellFormed() {
+		AgentPrincipal dev = principal(commit(user("devUser", DEV)));
+		List<AgentTool> tools = AgentTools.tools(dev);
+
+		List<Executable> checks = new ArrayList<>();
+		for (AgentTool tool : tools) {
+			String name = tool.name();
+			Map<String, Object> input = tool.inputSchema();
+			Map<String, Object> output = tool.outputSchema();
+			checks.add(() -> AgentSchemas.assertWellFormed(input, name + " input"));
+			checks.add(() -> AgentSchemas.assertWellFormed(output, name + " output"));
+			checks.add(() -> assertEquals("object", input.get("type"), name + " takes an object"));
+			checks.add(() -> assertEquals("object", output.get("type"), name + " answers an object"));
+		}
+		assertEquals(4, tools.size());
+		assertAll(checks);
+	}
+
+	@Test
+	void aRealAnswerOfEachToolMatchesItsOutputSchema() {
+		AgentPrincipal dev = principal(commit(user("devUser", DEV)));
+		ListAttributes row = new DataBuilder().fixture(FixtureType.crud).build(KitchensinkDocument.LIST_ATTRIBUTES);
+		row.setBizDataGroupId(null);
+		commit(row);
+		Map<String, Object> listAttributes = Map.of("module", KITCHENSINK, "document", LIST_ATTRIBUTES);
+
+		// result() checks each answer against its tool's output schema
+		Map<String, Object> system = result(dev, AgentTools.DESCRIBE_SYSTEM, Map.of());
+		Map<String, Object> document = result(dev, AgentTools.DESCRIBE_DOCUMENT, listAttributes);
+		Map<String, Object> search = result(dev, AgentTools.SEARCH_METADATA, Map.of("text", "list"));
+		Map<String, Object> query = result(dev, AgentTools.QUERY, listAttributes);
+
+		assertAll(() -> assertFalse(list(system, "modules").isEmpty()),
+					() -> assertFalse(list(document, "attributes").isEmpty()),
+					() -> assertFalse(list(document, "queries").isEmpty()),
+					() -> assertFalse(list(search, "hits").isEmpty(), "hits to check"),
+					() -> assertEquals(1, list(query, "rows").size(), "a row to check"));
+	}
+
+	@Test
+	void noCallerCanChangeASchema() {
+		AgentTool tool = AgentTools.tool(AgentTools.QUERY);
+		Map<String, Object> input = (tool == null) ? Map.of() : tool.inputSchema();
+		Map<?, ?> properties = (Map<?, ?>) input.get("properties");
+		Map<?, ?> filter = (Map<?, ?>) properties.get("filter");
+		List<?> required = (List<?>) input.get("required");
+
+		assertAll(() -> assertThrows(UnsupportedOperationException.class, () -> input.put("$schema", "x")),
+					() -> assertThrows(UnsupportedOperationException.class, () -> properties.remove("module")),
+					() -> assertThrows(UnsupportedOperationException.class, filter::clear),
+					() -> assertThrows(UnsupportedOperationException.class, required::clear));
+	}
+}

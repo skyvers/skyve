@@ -52,6 +52,8 @@ public class DefaultAgentService implements AgentService {
 
 	/** The scheme of an {@code Authorization} header's bearer token, as RFC 6750 writes it, with its space. */
 	private static final String BEARER = "Bearer ";
+	/** The most characters of a name an agent sent (a tool, module, document or query) that a log line holds. */
+	static final int MAX_LOGGED_NAME = 100;
 
 	private static final Logger LOGGER = SkyveLoggerFactory.getLogger(DefaultAgentService.class);
 
@@ -76,8 +78,9 @@ public class DefaultAgentService implements AgentService {
 	 *
 	 * @implNote The token is hashed and looked up with {@link AgentTokens#find(String)} in the thread's transaction,
 	 * 			which is then committed; its user is resolved with {@code retrieveUser}, as a sign-in resolves it, and
-	 * 			{@link AgentTokens#touch(TokenRow)} records its use last. A refusal is logged with the token's bizId at
-	 * 			most, never the token.
+	 * 			{@link AgentTokens#touch(TokenRow)} records its use last. A failure to record the use is logged at WARN
+	 * 			with the token's bizId and does not refuse the request: when the token was last used is not part of
+	 * 			deciding who the caller is. A refusal is logged with the token's bizId at most, never the token.
 	 */
 	@Override
 	public @Nullable AgentPrincipal authenticate(@Nonnull String token) {
@@ -122,9 +125,20 @@ public class DefaultAgentService implements AgentService {
 			LOGGER.warn("Agent token {} refused: its user may not use agents", bizId);
 			throw new SecurityException("agents", userName);
 		}
+		// a sign-in would make the user change it first, before anything else
+		if (user.isPasswordChangeRequired()) {
+			LOGGER.warn("Agent token {} refused: its user must change their password", bizId);
+			throw new SecurityException("agents: change your password in Skyve first", userName);
+		}
 		String actedBy = "agent token " + row.name() + " (" + bizId.substring(0, 8) + ')';
 		user.setActedBy(actedBy);
-		AgentTokens.touch(row);
+		try {
+			AgentTokens.touch(row);
+		}
+		catch (RuntimeException e) {
+			// what failed, in one line: the update holds the token's bizId and the time, never the token
+			LOGGER.warn("Agent token {}: its use could not be recorded: {}", bizId, OWASP.sanitiseLog(e.toString()));
+		}
 		persistence.setUser(user);
 		return new AgentPrincipal(user, "token:" + bizId, actedBy, Set.of(AgentScope.valueOf(row.scope())));
 	}
@@ -267,7 +281,7 @@ public class DefaultAgentService implements AgentService {
 		String list = name(arguments, AgentTools.MODULE_KEY) + '.' + name(arguments, AgentTools.QUERY_KEY) + '/' + name(arguments, AgentTools.DOCUMENT_KEY);
 		String key = OWASP.sanitiseLog(principal.key());
 		String user = OWASP.sanitiseLog(principal.user().getName());
-		String toolName = OWASP.sanitiseLog(tool);
+		String toolName = loggable(tool);
 		if (answer == null) {
 			LOGGER.warn("Agent call {} by {} as {} on {} failed in {} ms", toolName, key, user, list, Long.valueOf(millis));
 			return;
@@ -288,11 +302,24 @@ public class DefaultAgentService implements AgentService {
 	 *
 	 * @param arguments the call's arguments; never {@code null}
 	 * @param name the argument's name; never {@code null}
-	 * @return the argument with control characters replaced, or {@code -} if it is not a string; never {@code null}
+	 * @return the argument as {@link #loggable(String)} makes it, or {@code -} if it is not a string; never
+	 * 			{@code null}
 	 */
 	private static @Nonnull String name(@Nonnull Map<String, Object> arguments, @Nonnull String name) {
 		Object value = arguments.get(name);
-		String result = (value instanceof String string) ? OWASP.sanitiseLog(string) : null;
+		return (value instanceof String string) ? loggable(string) : "-";
+	}
+
+	/**
+	 * Returns a name an agent sent as it can be logged: at most {@value #MAX_LOGGED_NAME} characters, then
+	 * {@code ...}, with control characters replaced, so that a call cannot flood or forge the log.
+	 *
+	 * @param name the name; never {@code null}
+	 * @return the loggable name; never {@code null}
+	 */
+	private static @Nonnull String loggable(@Nonnull String name) {
+		String bounded = (name.length() > MAX_LOGGED_NAME) ? name.substring(0, MAX_LOGGED_NAME) + "..." : name;
+		String result = OWASP.sanitiseLog(bounded);
 		return (result == null) ? "-" : result;
 	}
 }

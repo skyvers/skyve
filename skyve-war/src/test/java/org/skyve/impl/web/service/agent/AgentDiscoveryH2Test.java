@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.spy;
 import static org.skyve.impl.web.service.agent.AgentFixtures.APP_USER;
@@ -39,6 +40,7 @@ import org.skyve.metadata.model.Attribute.Sensitivity;
 import org.skyve.metadata.model.Attribute.UsageType;
 import org.skyve.metadata.model.document.Document;
 import org.skyve.metadata.module.Module;
+import org.skyve.metadata.user.UserAccess;
 import org.skyve.util.JSON;
 
 import modules.admin.domain.User;
@@ -124,6 +126,53 @@ class AgentDiscoveryH2Test extends AbstractH2TestTruncate {
 					() -> assertNotNull(defaultList, "the default list"),
 					() -> assertNotNull(entry(queries, "query", "qEscapingFixture"), "a module query over it"),
 					() -> assertNotNull(entry(list(defaultList, "columns"), "name", ListAttributes.textPropertyName)));
+	}
+
+	/**
+	 * A hidden column is in the list's data, which a SmartClient user can show in the record's detail, so an agent
+	 * gets it too, marked hidden.
+	 */
+	@Test
+	void aHiddenColumnIsDescribedAndMarkedHidden() {
+		AgentPrincipal admin = principal(commit(user("adminUser", SECURITY_ADMINISTRATOR)));
+
+		Map<String, Object> document = result(admin, AgentTools.DESCRIBE_DOCUMENT, Map.of("module", "admin", "document", "User"));
+
+		Map<String, Object> users = entry(list(document, "queries"), "query", "qUsers");
+		assertNotNull(users, "qUsers");
+		List<Map<String, Object>> columns = list(users, "columns");
+		Map<String, Object> inactive = entry(columns, "name", "inactive");
+		Map<String, Object> userName = entry(columns, "name", "userName");
+		assertNotNull(inactive, columns.toString());
+		assertNotNull(userName, columns.toString());
+		assertAll(() -> assertEquals(Boolean.TRUE, inactive.get("hidden")),
+					() -> assertEquals(Boolean.TRUE, inactive.get("filterable"), "as in SmartClient's list"),
+					() -> assertFalse(userName.containsKey("hidden"), "shown"),
+					() -> assertFalse(users.containsKey("unsupported"), "qUsers can be queried"));
+	}
+
+	/**
+	 * A list the query tool refuses is described with why, and offers no column to filter or sort on.
+	 */
+	@Test
+	void aListThatCannotBeQueriedSaysWhyAndOffersNoFilterOrSort() {
+		AgentPrincipal admin = principal(commit(user("adminUser", SECURITY_ADMINISTRATOR)));
+		// no role in the H2 customer reaches an aggregate list, so the administrator is granted one
+		UserImpl granted = spy((UserImpl) admin.user());
+		doReturn(Boolean.TRUE).when(granted).canAccess(UserAccess.queryAggregate("admin", "qContactsByContactType"));
+		AgentPrincipal aggregator = new AgentPrincipal(granted, admin.key(), admin.actedBy(), admin.scopes());
+
+		Map<String, Object> users = entry(list(result(admin, AgentTools.DESCRIBE_DOCUMENT, Map.of("module", "admin", "document", "User")), "queries"),
+											"query", "qUsersInGroup");
+		Map<String, Object> contacts = entry(list(result(aggregator, AgentTools.DESCRIBE_DOCUMENT, Map.of("module", "admin", "document", "Contact")), "queries"),
+												"query", "qContactsByContactType");
+
+		assertNotNull(users, "qUsersInGroup");
+		assertNotNull(contacts, "qContactsByContactType");
+		assertAll(() -> assertEquals("A list that takes parameters cannot be queried", users.get("unsupported")),
+					() -> assertEquals("An aggregate list cannot be queried", contacts.get("unsupported")),
+					() -> assertNothingToFilterOrSort(users),
+					() -> assertNothingToFilterOrSort(contacts));
 	}
 
 	/**
@@ -341,6 +390,18 @@ class AgentDiscoveryH2Test extends AbstractH2TestTruncate {
 			result.add((String) entry.get("name"));
 		}
 		return result;
+	}
+
+	/**
+	 * Asserts that a list has columns, none of them filterable or sortable.
+	 */
+	private static void assertNothingToFilterOrSort(Map<String, Object> entry) {
+		List<Map<String, Object>> columns = list(entry, "columns");
+		assertFalse(columns.isEmpty(), entry.toString());
+		for (Map<String, Object> column : columns) {
+			assertEquals(Boolean.FALSE, column.get("filterable"), column.toString());
+			assertEquals(Boolean.FALSE, column.get("sortable"), column.toString());
+		}
 	}
 
 	static void assertRefused(String code, AgentAnswer answer) {

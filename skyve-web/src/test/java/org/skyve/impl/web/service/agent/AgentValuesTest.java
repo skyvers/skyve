@@ -56,6 +56,14 @@ class AgentValuesTest {
 
 	@Test
 	@SuppressWarnings("static-method") // JUnit test methods are instance methods
+	void anUnsupportedTypeIsRefusedWithPhase0sMessage() {
+		AgentRefusal refusal = assertThrows(AgentRefusal.class, () -> decode(AttributeType.geometry, "POINT (0 0)"));
+
+		assertEquals("b is a geometry, which a conversation cannot set yet", refusal.getMessage());
+	}
+
+	@Test
+	@SuppressWarnings("static-method") // JUnit test methods are instance methods
 	void nullClearsAnySupportedType() {
 		for (AttributeType type : AttributeType.values()) {
 			if (AgentValues.isSupported(type)) {
@@ -190,6 +198,34 @@ class AgentValuesTest {
 					() -> assertRefused(AttributeType.timestamp, Long.valueOf(1), AgentRefusal.TYPE_MISMATCH),
 					() -> assertRefused(AttributeType.time, "9:30", AgentRefusal.TYPE_MISMATCH),
 					() -> assertRefused(AttributeType.time, Long.valueOf(1), AgentRefusal.TYPE_MISMATCH));
+	}
+
+	@Test
+	@SuppressWarnings("static-method") // JUnit test methods are instance methods
+	void aDateTooFarOffForASkyveDateIsATypeMismatch() {
+		assertAll(() -> assertRefused(AttributeType.date, "+999999999-01-01", AgentRefusal.TYPE_MISMATCH),
+					() -> assertRefused(AttributeType.dateTime, "+999999999-01-01T00:00:00", AgentRefusal.TYPE_MISMATCH),
+					() -> assertRefused(AttributeType.timestamp, "-999999999-01-01T00:00:00", AgentRefusal.TYPE_MISMATCH));
+	}
+
+	/**
+	 * Skyve's date-times and timestamps clear their milliseconds when made, so what is sent is the whole value, and
+	 * reads back equal to it, so that an equals filter on a value read matches.
+	 */
+	@Test
+	@SuppressWarnings("static-method") // JUnit test methods are instance methods
+	void aDateTimeReadBackEqualsTheValueSent() {
+		LocalDateTime moment = LocalDateTime.of(2026, Month.DECEMBER, 13, 9, 30, 15, 250_000_000);
+		DateTime dateTime = new DateTime(moment);
+		Timestamp timestamp = new Timestamp(moment);
+
+		Object encodedDateTime = AgentValues.encode(AttributeType.dateTime, dateTime);
+		Object encodedTimestamp = AgentValues.encode(AttributeType.timestamp, timestamp);
+		assertAll(() -> assertEquals("2026-12-13T09:30:15", encodedDateTime),
+					() -> assertEquals("2026-12-13T09:30:15", encodedTimestamp),
+					() -> assertEquals(dateTime, decode(AttributeType.dateTime, encodedDateTime)),
+					() -> assertEquals(timestamp, decode(AttributeType.timestamp, encodedTimestamp)),
+					() -> assertRefused(AttributeType.dateTime, "2026-12-13T09:30:15.250", AgentRefusal.TYPE_MISMATCH));
 	}
 
 	@Test
