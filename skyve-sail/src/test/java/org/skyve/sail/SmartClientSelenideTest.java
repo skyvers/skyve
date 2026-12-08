@@ -157,7 +157,17 @@ class SmartClientSelenideTest {
 			}
 		};
 		selenide.driver = driver;
-		selenide.settings = SailSettings.resolve(SailSettings.Environment.none(), List.of(SailSettings.code().timeoutSeconds(1).layer()));
+		// a wait that succeeds has the time a starved agent needs; a test that expects a wait to time out shortens it with timeoutAfter
+		timeoutAfter(30);
+	}
+
+	/**
+	 * Sets how long the driver's waits take before they time out.
+	 *
+	 * @param seconds	the timeout
+	 */
+	private void timeoutAfter(int seconds) {
+		selenide.settings = SailSettings.resolve(SailSettings.Environment.none(), List.of(SailSettings.code().timeoutSeconds(seconds).layer()));
 	}
 
 	/** Lets go of the fake browser and puts Selenide's configuration back. */
@@ -327,6 +337,7 @@ class SmartClientSelenideTest {
 	/** A wait that times out says what it waited for, the last problem seen and the browser's state. */
 	@Test
 	void aTimedOutWaitSaysWhatItWaitedFor() {
+		timeoutAfter(1); // the wait is expected to time out
 		answer("_sail.settled()", "busy");
 
 		IllegalStateException e = assertThrows(IllegalStateException.class, () -> selenide.settle());
@@ -457,6 +468,7 @@ class SmartClientSelenideTest {
 	/** A view that does not show in time fails, naming it. */
 	@Test
 	void aViewThatDoesNotShowFails() {
+		timeoutAfter(1); // the wait is expected to time out
 		answer("_sail.describe(_sail.topView())", "kitchensink.Other");
 
 		IllegalStateException e = assertThrows(IllegalStateException.class, () -> selenide.waitForView("kitchensink", "KitchenSink"));
@@ -1661,6 +1673,7 @@ class SmartClientSelenideTest {
 	/** A filter whose criteria do not change times out, saying the grid kept them. */
 	@Test
 	void aFilterThatChangesNothingTimesOut() {
+		timeoutAfter(1); // the wait is expected to time out
 		listStates("criteria", "a");
 		answer("_sail.listFilterPlan(", map("mode", "advanced", "criteria", "[x > 1]"));
 		answer("_sail.listAdvancedCriteria(", map("button", element("filter")));

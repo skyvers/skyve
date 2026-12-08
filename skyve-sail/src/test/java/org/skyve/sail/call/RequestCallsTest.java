@@ -7,7 +7,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.skyve.sail.call.AbstractSailCallTest.context;
 import static org.skyve.sail.call.AbstractSailCallTest.run;
 
-import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -199,18 +198,20 @@ class RequestCallsTest {
 		}
 	}
 
-	/** waitMillis keeps looking for the count wanted, so a request the page sends a little later is found. */
+	/**
+	 * waitMillis keeps looking for the count wanted, so a request the page sends a little later is found, and stops
+	 * looking once it is found. The log is read the first time, then once a poll until the request is there (the third
+	 * read), so a call that went on waiting would read it again. The wait is long, so a slow machine cannot time it out.
+	 */
 	@Test
 	void checkRequestsWaitsForARequestTheStepBeforeStarted() throws Exception {
 		LatePage waited = new LatePage();
-		long start = System.nanoTime();
-		String found = run(new CheckRequests(), context(waited), "matching", "/plain", "waitMillis", "5000");
-		Duration took = Duration.ofNanos(System.nanoTime() - start);
+		String found = run(new CheckRequests(), context(waited), "matching", "/plain", "waitMillis", "60000");
 		CheckRequests check = new CheckRequests();
 		AbstractSailCall.Context late = context(new LatePage());
 		AssertionError once = assertThrows(AssertionError.class, () -> run(check, late, "matching", "/plain"));
 		assertAll(() -> assertEquals("1", found),
-					() -> assertTrue(took.compareTo(Duration.ofSeconds(4)) < 0, "it stops waiting once found, after " + took),
+					() -> assertEquals(3, waited.reads, "it stops waiting once found"),
 					() -> assertTrue(once.getMessage().contains("but 0 matched"), "without waitMillis it looks once: " + once.getMessage()));
 	}
 

@@ -118,10 +118,10 @@ class PrimeFacesSelenideTest {
 		/** The driver under test. */
 		final PrimeFacesSelenide selenide = new PrimeFacesSelenide();
 
-		/** Makes the page Selenide's browser, with a short timeout. */
+		/** Makes the page Selenide's browser; a wait that succeeds has the time a starved agent needs (see {@link #timesOutAfter}). */
 		Page() {
 			selenide.driver = driver;
-			selenide.settings = SailSettings.resolve(SailSettings.Environment.none(), List.of(SailSettings.code().timeoutSeconds(1).layer()));
+			timesOutAfter(30);
 			WebDriverRunner.setWebDriver(driver);
 			// the page's plumbing, and a page that asks no question, answer nothing (these come first, so the page's other answers below override them)
 			script("window.sailHooked = true;", (Object) null);
@@ -136,6 +136,12 @@ class PrimeFacesSelenideTest {
 			script("if (document.readyState !== 'complete') return false;", Boolean.TRUE);
 			script("if ((r.width === 0) && (r.height === 0)) return true;", Boolean.TRUE);
 			script("return (! window.sailPage) && document.readyState === 'complete';", Boolean.TRUE);
+		}
+
+		/** Sets how long the driver's waits take before they time out, for a test that expects one to. */
+		Page timesOutAfter(int seconds) {
+			selenide.settings = SailSettings.resolve(SailSettings.Environment.none(), List.of(SailSettings.code().timeoutSeconds(seconds).layer()));
+			return this;
 		}
 
 		/** Makes the scripts that nothing answers answer null: a page with nothing on it. */
@@ -407,14 +413,14 @@ class PrimeFacesSelenideTest {
 	@Test
 	@SuppressWarnings("static-method")
 	void aClickAUserCouldNotMakeFails() {
-		Page covered = new Page();
+		Page covered = new Page().timesOutAfter(1); // the wait for the button to be uncovered is expected to time out
 		WebElement button = covered.element("b");
 		doThrow(new WebDriverException("Other element would receive the click\nmore detail")).when(button).click();
 		covered.script("the fixed action bar is", "<button id=b> at [0,0 10x10]");
 
 		WebElement gone = shown();
 		doThrow(new WebDriverException("gone")).when(gone).click();
-		Page stale = new Page();
+		Page stale = new Page().timesOutAfter(1); // the waits are expected to time out
 		stale.script("centre(arguments[0]);", inTurn(new WebDriverException("not scrollable")))
 				.script("if ((r.width === 0) && (r.height === 0)) return true;", inTurn(new StaleElementReferenceException("re-rendered")))
 				.script("the fixed action bar is", inTurn(new WebDriverException("gone")));
@@ -556,9 +562,9 @@ class PrimeFacesSelenideTest {
 	void aGridIsRefreshed() {
 		String vue = "return !! (e && e.querySelector('.skyve-vue-list-grid'));";
 		String spinner = "(e && e.querySelector('.skyve-vue-list-grid-spinner-active'))";
-		Page fetching = new Page().ignoreOthers();
+		Page fetching = new Page().ignoreOthers().timesOutAfter(1); // the wait for the spinner to go is expected to time out
 		fetching.script(vue, Boolean.TRUE).script(spinner, Boolean.TRUE);
-		Page fetched = new Page().ignoreOthers();
+		Page fetched = new Page().ignoreOthers().timesOutAfter(1); // the wait for the spinner to show is expected to time out
 		fetched.script(vue, Boolean.TRUE);
 		Page table = new Page().ignoreOthers();
 
@@ -816,12 +822,12 @@ class PrimeFacesSelenideTest {
 	@SuppressWarnings("static-method")
 	void aVueListGridFilterInputThatDoesNotTakeTheValueFails() {
 		String what = "column f of list grid g";
-		Page check = vueFilterMenu(shown(), false);
+		Page check = vueFilterMenu(shown(), false).timesOutAfter(1); // the waits for the filter to take the value are expected to time out
 		WebElement box = shown();
 		check.script("'.p-column-filter-constraint .p-column-filter-matchmode-dropdown');", dropdown("Equals", "modes"))
 				.script("c = arguments[2] ? c[c.length - 1] : c[0];", box)
 				.script("querySelector('[role=status]')", "Not Selected");
-		Page calendar = vueFilterMenu(shown(), false);
+		Page calendar = vueFilterMenu(shown(), false).timesOutAfter(1);
 		WebElement date = shown();
 		calendar.script("'.p-column-filter-constraint .p-column-filter-matchmode-dropdown');", dropdown("Equals", "modes"))
 				.script("c = arguments[2] ? c[c.length - 1] : c[0];", date)
@@ -980,7 +986,7 @@ class PrimeFacesSelenideTest {
 		WebElement menu = shown();
 		when(menu.getTagName()).thenReturn("div");
 		noItem.script(overlay, menu);
-		Page noLoad = new Page().ignoreOthers();
+		Page noLoad = new Page().ignoreOthers().timesOutAfter(1); // the wait for SmartClient to load is expected to time out
 		noLoad.element("avatar");
 		WebElement item = shown();
 		when(item.getTagName()).thenReturn("a");
