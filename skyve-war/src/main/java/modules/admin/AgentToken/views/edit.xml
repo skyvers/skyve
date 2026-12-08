@@ -14,12 +14,12 @@
 		</row>
 		<row>
 			<item>
-				<textField binding="name" disabled="created" />
+				<textField binding="name" disabled="persisted" />
 			</item>
 		</row>
 		<row>
 			<item>
-				<spinner binding="days" min="1" max="90" invisible="created" />
+				<spinner binding="days" min="1" max="90" invisible="persisted" />
 			</item>
 		</row>
 		<row>
@@ -29,24 +29,24 @@
 		</row>
 		<row>
 			<item>
-				<textField binding="issued" disabled="true" invisible="notCreated" />
+				<textField binding="issued" disabled="true" invisible="notPersisted" />
 			</item>
 		</row>
 		<row>
 			<item>
-				<textField binding="expires" disabled="true" invisible="notCreated" />
+				<textField binding="expires" disabled="true" invisible="notPersisted" />
 			</item>
 		</row>
 		<row>
 			<item>
-				<textField binding="lastUsed" disabled="true" invisible="notCreated" />
+				<textField binding="lastUsed" disabled="true" invisible="notPersisted" />
 			</item>
 		</row>
 	</form>
 	<actions>
 		<action className="Issue" displayName="admin.agentToken.actions.issue.displayName"
-			toolTip="admin.agentToken.actions.issue.toolTip" iconStyleClass="fa-solid fa-key" invisible="created" />
-		<delete invisible="notCreated" />
+			toolTip="admin.agentToken.actions.issue.toolTip" iconStyleClass="fa-solid fa-key" invisible="persisted" />
+		<delete invisible="notPersisted" />
 		<cancel />
 	</actions>
 </view>

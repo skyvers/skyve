@@ -30,11 +30,18 @@ import org.skyve.impl.agent.AgentTokens.TokenRow;
 import org.skyve.impl.cache.StateUtil;
 import org.skyve.impl.metadata.customer.CustomerImpl;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
+import org.skyve.impl.metadata.view.ActionAvailability;
+import org.skyve.impl.metadata.view.ViewGuard;
+import org.skyve.impl.metadata.view.ViewGuard.Field;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.impl.web.AbstractWebContext;
+import org.skyve.metadata.controller.ImplicitActionName;
 import org.skyve.metadata.controller.ServerSideActionResult;
+import org.skyve.metadata.model.document.Document;
 import org.skyve.metadata.user.User;
+import org.skyve.metadata.view.View;
+import org.skyve.metadata.view.View.ViewType;
 import org.skyve.persistence.Persistence;
 import org.skyve.util.Binder;
 import org.skyve.util.DataBuilder;
@@ -65,6 +72,8 @@ class AgentTokenH2Test extends AbstractH2TestTruncate {
 	private static final String BASIC_ROLE = "admin.BasicUser";
 	private static final String SECURITY_ROLE = "admin.SecurityAdministrator";
 	private static final long DAY_MILLIS = 24L * 60L * 60L * 1000L;
+	private static final String UXUI = "desktop";
+	private static final String ISSUE = "Issue";
 
 	private Set<String> agentRoles;
 	private boolean addedAgentRole;
@@ -497,6 +506,87 @@ class AgentTokenH2Test extends AbstractH2TestTruncate {
 					() -> assertNotNull(AgentTokens.find(bobToken)),
 					() -> assertEquals(4, securityLog.size(), securityLog::toString),
 					() -> assertTrue(contains(securityLog, aliceRow.bizId()), securityLog::toString));
+	}
+
+	@Test
+	void theViewOfANewTokenOffersIssueTheNameAndTheDaysAndHidesTheRest() {
+		User alice = signIn(commit(user("alice", AGENT_ROLE, BASIC_ROLE)));
+		AgentToken bean = AgentToken.newInstance();
+
+		ViewGuard guard = guard(alice, bean);
+
+		assertAll(() -> assertTrue(offered(alice, bean, ISSUE), "Issue"),
+					() -> assertTrue(enabled(guard, AgentToken.namePropertyName), "name enabled"),
+					() -> assertTrue(visible(guard, AgentToken.daysPropertyName), "days visible"),
+					() -> assertFalse(visible(guard, AgentToken.issuedPropertyName), "issued visible"),
+					() -> assertFalse(visible(guard, AgentToken.expiresPropertyName), "expires visible"),
+					() -> assertFalse(visible(guard, AgentToken.lastUsedPropertyName), "last used visible"),
+					() -> assertFalse(offered(alice, bean, ImplicitActionName.Delete), "Delete"));
+	}
+
+	@Test
+	void theViewOfASavedTokenOffersDeleteAndShowsItsTimesAndNothingToChange() {
+		User alice = signIn(commit(user("alice", AGENT_ROLE, BASIC_ROLE)));
+		AgentToken bean = issued(alice, "Claude");
+
+		ViewGuard guard = guard(alice, bean);
+
+		assertAll(() -> assertFalse(offered(alice, bean, ISSUE), "Issue"),
+					() -> assertFalse(enabled(guard, AgentToken.namePropertyName), "name enabled"),
+					() -> assertFalse(visible(guard, AgentToken.daysPropertyName), "days visible"),
+					() -> assertTrue(visible(guard, AgentToken.issuedPropertyName), "issued visible"),
+					() -> assertTrue(visible(guard, AgentToken.expiresPropertyName), "expires visible"),
+					() -> assertTrue(visible(guard, AgentToken.lastUsedPropertyName), "last used visible"),
+					() -> assertTrue(offered(alice, bean, ImplicitActionName.Delete), "Delete"));
+	}
+
+	/**
+	 * The guard of the token's view as it is shown for a bean (the edit view, as a bean is always created).
+	 */
+	private static ViewGuard guard(User user, AgentToken bean) {
+		Document document = bean.getDocumentMetaData();
+		return ViewGuard.guard(user, document, editView(user, document), UXUI, bean);
+	}
+
+	/**
+	 * Whether the token's view offers the user a class action on the bean.
+	 */
+	private static boolean offered(User user, AgentToken bean, String actionName) {
+		Document document = bean.getDocumentMetaData();
+		return ActionAvailability.isDirectlyReachable(user, document, editView(user, document), UXUI, bean, actionName);
+	}
+
+	/**
+	 * Whether the token's view offers the user an implicit action on the bean.
+	 */
+	private static boolean offered(User user, AgentToken bean, ImplicitActionName action) {
+		Document document = bean.getDocumentMetaData();
+		return ActionAvailability.isDirectlyReachable(user, document, editView(user, document), UXUI, bean, action);
+	}
+
+	/**
+	 * The token's edit view.
+	 */
+	private static View editView(User user, Document document) {
+		return document.getView(UXUI, user.getCustomer(), ViewType.edit.toString());
+	}
+
+	/**
+	 * Whether the view shows a binding's widget.
+	 */
+	private static boolean visible(ViewGuard guard, String binding) {
+		Field field = guard.getField(binding);
+		assertNotNull(field, binding);
+		return field.isVisible();
+	}
+
+	/**
+	 * Whether the view shows a binding's widget and lets the user type into it.
+	 */
+	private static boolean enabled(ViewGuard guard, String binding) {
+		Field field = guard.getField(binding);
+		assertNotNull(field, binding);
+		return field.isVisible() && field.isEnabled();
 	}
 
 	/**
