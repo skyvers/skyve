@@ -978,7 +978,7 @@ public class SmartClientInterpretedWebDriverExecutor extends InterpretedWebDrive
 	public void executeListGridNew(ListGridNew nu) {
 		listGridGesture(nu, null);
 
-		PushEditContext push = listGridContext(nu.getQueryName(), nu.getDocumentName(), nu.getModelName(), nu);
+		PushEditContext push = listGridContext(nu.getModuleName(), nu.getQueryName(), nu.getDocumentName(), nu.getModelName(), nu);
 		push.setCreateView(nu.getCreateView());
 		push.execute(this);
 
@@ -989,7 +989,7 @@ public class SmartClientInterpretedWebDriverExecutor extends InterpretedWebDrive
 	public void executeListGridZoom(ListGridZoom zoom) {
 		listGridGesture(zoom, zoom.getRow());
 
-		PushEditContext push = listGridContext(zoom.getQueryName(), zoom.getDocumentName(), zoom.getModelName(), zoom);
+		PushEditContext push = listGridContext(zoom.getModuleName(), zoom.getQueryName(), zoom.getDocumentName(), zoom.getModelName(), zoom);
 		push.execute(this);
 
 		selenide.waitForView(push.getModuleName(), push.getDocumentName());
@@ -1069,8 +1069,10 @@ public class SmartClientInterpretedWebDriverExecutor extends InterpretedWebDrive
 	/**
 	 * Works out the module and document of the edit view that a list grid's New or zoom opens: the view's own document
 	 * on a list view, else the document of the step's query, document or model (a document of the view's module when
-	 * the step names one without a module), or of the view's document when the step names none of them.
+	 * the step names one without a module), or of the view's document when the step names none of them. These are looked
+	 * up in the step's module, else the view's, as the step's identifier is.
 	 *
+	 * @param moduleName optional module to resolve metadata in, else the view's
 	 * @param queryName optional query name to resolve metadata
 	 * @param documentName optional document name to resolve metadata
 	 * @param modelName optional model name to resolve metadata
@@ -1081,7 +1083,8 @@ public class SmartClientInterpretedWebDriverExecutor extends InterpretedWebDrive
 		"null", // a null here fails the test; uses a nullable result where the API expects non-null
 		"java:S2637" // the argument comes from metadata lookups that this analysis cannot show are non-null here
 	})
-	private @Nonnull PushEditContext listGridContext(@Nullable String queryName,
+	private @Nonnull PushEditContext listGridContext(@Nullable String moduleName,
+														@Nullable String queryName,
 														@Nullable String documentName,
 														@Nullable String modelName,
 														@Nonnull Step step) {
@@ -1096,7 +1099,7 @@ public class SmartClientInterpretedWebDriverExecutor extends InterpretedWebDrive
 			String key = listKey(queryName, documentName, modelName, context);
 
 			Customer c = CORE.getUser().getCustomer();
-			Module m = c.getModule(context.getModuleName());
+			Module m = c.getModule((moduleName == null) ? context.getModuleName() : moduleName);
 			MetaDataQueryDefinition q = m.getMetaDataQuery(key);
 
 			if (q != null) {

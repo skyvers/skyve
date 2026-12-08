@@ -776,4 +776,29 @@ class SmartClientInterpretedWebDriverExecutorH2Test extends AbstractH2Test {
 
 		assertTrue(e.getMessage().contains("expected the members [A, B] in that order but they are [B, A]"), e.getMessage());
 	}
+
+	/**
+	 * New on an edit view's list grid looks up the list in the step's module, as the step's identifier does: a query of
+	 * another module opens its document, and a step that names no list means the view's document in that module, so it
+	 * fails when that module has no such document.
+	 */
+	@Test
+	void listGridNewOnAnEditViewLooksUpTheListInTheStepsModule() {
+		Locator newButton = Locator.widget(null, Kind.listGrid, null, Integer.valueOf(0), "new", null);
+		executor.show(new Page("KitchenSink").with("admin.KitchenSink.new", newButton));
+		ListGridNew unlisted = new ListGridNew();
+		unlisted.setModuleName("admin");
+		MetaDataException e = assertThrows(MetaDataException.class, () -> executor.executeListGridNew(unlisted));
+		executor.show(new Page("KitchenSink").with("admin.qContacts.new", newButton));
+		ListGridNew queried = new ListGridNew();
+		queried.setModuleName("admin");
+		queried.setQueryName("qContacts");
+
+		executor.executeListGridNew(queried);
+
+		assertAll(() -> assertEquals("Document KitchenSink does not exist in module admin", e.getMessage()),
+					() -> assertEquals("admin", context().getModuleName()),
+					() -> assertEquals("Contact", context().getDocumentName()),
+					() -> verify(selenide).waitForView("admin", "Contact"));
+	}
 }
