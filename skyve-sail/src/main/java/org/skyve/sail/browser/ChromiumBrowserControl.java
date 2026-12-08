@@ -91,7 +91,10 @@ public final class ChromiumBrowserControl extends WebDriverBrowserControl
 		implements RequestInterception, RequestLog, NetworkConditions, InitScripts, Dialogs, StorageQuota, PageLifecycle, TouchEmulation, PageScreencast {
 	private static final String FETCH_FAILREQUEST = "Fetch.failRequest";
 	private static final String ERRORREASON = "errorReason";
-	private static final String SESSIONID = "sessionId";
+	/** The parameter of a DevTools target event that names the session attached to the target. */
+	private static final String TARGET_SESSION_ID = "sessionId";
+	/** The field of a screencast frame, and the parameter of its acknowledgement, that numbers the frame. */
+	private static final String FRAME_SESSION_ID = "sessionId";
 	/** A DevTools session on one of the browser's targets. */
 	private record Target(@Nonnull String targetId, @Nonnull String type) {
 		boolean isPage() {
@@ -884,7 +887,7 @@ public final class ChromiumBrowserControl extends WebDriverBrowserControl
 		if ((sessionId == null) || (sink == null)) {
 			return; // stopped, or its page has closed: a frame already on its way is dropped
 		}
-		Object ack = frame.get(SESSIONID);
+		Object ack = frame.get(FRAME_SESSION_ID);
 		if (ack != null) {
 			acknowledge(sessionId, ack);
 		}
@@ -901,7 +904,7 @@ public final class ChromiumBrowserControl extends WebDriverBrowserControl
 		Connection c = connection;
 		if (c != null) {
 			try {
-				c.send(new SessionID(sessionId), new Command<>("Page.screencastFrameAck", Map.of(SESSIONID, frameId)));
+				c.send(new SessionID(sessionId), new Command<>("Page.screencastFrameAck", Map.of(FRAME_SESSION_ID, frameId)));
 			}
 			catch (RuntimeException e) {
 				System.out.println(PREFIX + "could not acknowledge a screencast frame: " + firstLine(e)); // the browser has gone
@@ -944,7 +947,7 @@ public final class ChromiumBrowserControl extends WebDriverBrowserControl
 	private void start() {
 		listen("Target.attachedToTarget", this::attached);
 		listen("Target.detachedFromTarget", params -> {
-			String sessionId = string(params, SESSIONID);
+			String sessionId = string(params, TARGET_SESSION_ID);
 			Target target = sessions.remove(sessionId);
 			if (target != null) {
 				closed(target.targetId());
@@ -1041,7 +1044,7 @@ public final class ChromiumBrowserControl extends WebDriverBrowserControl
 	/** Takes a new target: remembers it, applies the settings, has it attach its own children, then lets it run. */
 	@SuppressWarnings("java:S106") // the harness reports its progress and failures on the console of the test run; there is no logger to send them to
 	private void attached(@Nonnull Map<String, Object> params) {
-		String sessionId = string(params, SESSIONID);
+		String sessionId = string(params, TARGET_SESSION_ID);
 		Map<String, Object> info = map(params, "targetInfo");
 		Target target = new Target(string(info, "targetId"), string(info, "type"));
 		try {

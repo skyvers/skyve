@@ -8,9 +8,7 @@ package org.skyve.sail.commands;
 public interface DataGridSelectCommand {
 
 	/**
-	 * Returns the index of the data grid row to select.
-	 *
-	 * @return the index of the data grid row to select
+	 * Returns the zero-based index of the data grid row to select.
 	 */
 	int row();
 }

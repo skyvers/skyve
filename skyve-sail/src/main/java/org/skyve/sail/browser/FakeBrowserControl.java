@@ -32,27 +32,19 @@ import jakarta.annotation.Nullable;
 public class FakeBrowserControl extends SailBrowserControl
 								implements RequestInterception, RequestLog, NetworkConditions, InitScripts, Dialogs, Cookies,
 											StorageQuota, PageLifecycle, TouchEmulation, Tabs, Keys, Window, PageScreencast {
-	/** The capabilities the fake supports. */
 	private final Set<Capability> supported;
 	/** The operations the fake was asked for, as text, in order. */
 	private final List<String> calls = new ArrayList<>();
-	/** The request rules added. */
 	private final List<RequestRule> rules = new ArrayList<>();
-	/** The init scripts added. */
 	private final List<String> initScripts = new ArrayList<>();
-	/** The requests in the log. */
 	private final List<LoggedRequest> requests = new ArrayList<>();
-	/** The dialogs the pages opened. */
 	private final List<Dialog> dialogs = new ArrayList<>();
-	/** The cookies the browser has. */
 	private final List<BrowserCookie> cookies = new ArrayList<>();
-	/** How many requests are held. */
 	private int held;
 	/** Where a screencast's frames go, or null when none is on. */
 	private Consumer<Image> screencastSink;
 	/** What starting a screencast throws, or null to let it start. */
 	private RuntimeException screencastFailure;
-	/** How many tabs are open. */
 	private int tabs = 1;
 	/** When the request log and the dialogs began: long before any step, unless a test says otherwise. */
 	private Instant watchingSince = Instant.EPOCH;

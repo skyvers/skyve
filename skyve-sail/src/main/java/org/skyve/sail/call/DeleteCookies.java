@@ -13,21 +13,20 @@ import org.skyve.sail.browser.Cookies;
  * </ul>
  * Its variable, if the step names one, is how many cookies it deleted. Needs {@code COOKIES}, which every browser has.
  */
+@SuppressWarnings("java:S1192") // a call's parameter names are its published vocabulary, written as scripts write them
 public final class DeleteCookies extends AbstractSailCall {
-	/** The name of the parameter that lists the cookies to delete. */
-	private static final String NAMES = "names";
 
 	/** Takes names. */
 	public DeleteCookies() {
-		super(NAMES);
+		super("names");
 	}
 
 	@Override
 	protected @Nullable String run(@Nonnull SailCallParameters parameters, @Nonnull Context context) {
-		parameters.required(NAMES);
+		parameters.required("names");
 		Cookies cookies = require(context, Cookies.class);
 		int deleted = 0;
-		for (String name : parameters.list(NAMES)) {
+		for (String name : parameters.list("names")) {
 			deleted += cookies.deleteCookies(name);
 		}
 		return String.valueOf(deleted);

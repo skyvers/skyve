@@ -152,6 +152,8 @@ public final class SailSettings {
 	private static final Set<String> OTHER_SAIL_PROPERTIES = Set.of("sail.recording", "sail.personas", "sail.personaPassword", "sail.workflowData");
 	/** What a variable's value is shown as in descriptions. */
 	private static final String MASK = "********";
+	/** The name of the properties file in the user's {@code .skyve} folder, read when {@value #PROPERTIES} names none. */
+	private static final String PROPERTIES_FILE = "sail.properties";
 	/** A duration as a whole number and a unit, e.g. {@code 30s}. */
 	private static final Pattern DURATION = Pattern.compile("(\\d+)\\s*(ms|s|m|h)", Pattern.CASE_INSENSITIVE);
 	/** The prefix of a SAIL environment variable. */
@@ -646,47 +648,30 @@ public final class SailSettings {
 	private final List<String> ignored = new ArrayList<>();
 
 	// the parsed values, set once by parse()
-	/** The base URL, or null. */
 	private String url;
-	/** True for a headless browser. */
 	private boolean headlessBrowser = true;
-	/** The browser. */
 	private Browsers browserType = Browsers.chrome;
-	/** The timeout. */
 	private Duration waitTimeout = Duration.ofSeconds(DEFAULT_TIMEOUT_SECONDS);
-	/** The test strategy, or null. */
 	private TestStrategy strategy;
-	/** The failure directory, or null. */
 	private Path failureDirectory;
-	/** The snapshot directory, or null. */
 	private Path snapshotDirectory;
 	/** True to save a page's source with each snapshot. */
 	private boolean withPageSources;
-	/** The video directory, or null. */
 	private Path videoDirectory;
-	/** The evidence request. */
 	private Evidence evidenceRequest = Evidence.none;
-	/** Which media to keep. */
 	private KeepMedia mediaKept = KeepMedia.ALL;
 	/** The script name prefixes a suite runs only. */
 	private List<String> onlyPrefixes = List.of();
-	/** The scripts the run names. */
 	private List<String> runScripts = List.of();
-	/** The browser profiles directory, or null. */
 	private Path profilesDirectory;
-	/** Which browser profiles to keep. */
 	private KeepProfiles profilesKept = KeepProfiles.FAILED;
-	/** The hours to keep browser profiles. */
 	private int profilesHours = DEFAULT_PROFILES_KEEP_HOURS;
 	/** The number of virtual users of a load run; 0 if not set. */
 	private int virtualUsers;
-	/** The ramp-up time of a load run. */
 	private Duration rampUpTime = Duration.ZERO;
-	/** The duration of a load run, or null. */
 	private Duration loadTime;
 	/** The iterations per virtual user of a load run; 0 if not set. */
 	private int iterationCount;
-	/** The time limit of a load run, or null. */
 	private Duration loadLimit;
 	/** The failure rate, as a percentage, that a load run may reach. */
 	private double failureRate;
@@ -1054,7 +1039,7 @@ public final class SailSettings {
 	 * @return the layer, or null if there is no file
 	 * @throws IllegalArgumentException	if a named file is missing or unreadable, or holds a key that is not a setting
 	 */
-	@SuppressWarnings("java:S3776") // one linear sequence of steps and checks: splitting it would scatter the order it reads in
+	@SuppressWarnings("java:S3776") // locate the properties file, read it, then sort its keys: one sequence of validations
 	private @Nullable Layer fileLayer(@Nullable Setting named) {
 		Path file;
 		if (named == null) {
@@ -1062,7 +1047,7 @@ public final class SailSettings {
 			if (home == null) {
 				return null;
 			}
-			file = home.resolve(".skyve").resolve(PROPERTIES);
+			file = home.resolve(".skyve").resolve(PROPERTIES_FILE);
 			if (! Files.isRegularFile(file)) {
 				return null;
 			}

@@ -91,15 +91,10 @@ public abstract class AbstractVueListGridCall extends AbstractSailCall {
 	 * The grid a step names, found on the page when the call first asks for it.
 	 */
 	protected final class Grid {
-		/** The grid's module, or null. */
 		private final String module;
-		/** The grid's document, or null. */
 		private final String document;
-		/** The grid's query, or null. */
 		private final String query;
-		/** The grid's model, or null. */
 		private final String model;
-		/** The leg the call runs in. */
 		private final Context context;
 		/** The grid driver, made when first asked for. */
 		private PrimeFacesVueListGrid driver;

@@ -26,9 +26,8 @@ import jakarta.annotation.Nullable;
  * summary shows. Percentiles are nearest-rank (the smallest duration that at least that share of the samples do not
  * exceed), over every sample of the interaction, failed ones included.
  */
+@SuppressWarnings("java:S1192") // HTML written inline reads as the page it makes
 final class SailLoadReport {
-	/** Closes a table cell. */
-	private static final String TD_CLOSE = "</td>";
 	/** How many characters of a failure message the summary shows. */
 	private static final int MESSAGE_LENGTH = 400;
 
@@ -124,11 +123,8 @@ final class SailLoadReport {
 	 * Collects the samples and iterations from every virtual user's thread. Thread-safe.
 	 */
 	static final class Recorder {
-		/** The interaction samples recorded. */
 		private final List<Sample> samples = new ArrayList<>();
-		/** The iterations recorded. */
 		private final List<Iteration> iterations = new ArrayList<>();
-		/** The problems recorded. */
 		private final List<String> problems = new ArrayList<>();
 
 		/**
@@ -188,25 +184,20 @@ final class SailLoadReport {
 
 	/** What ran, for the heading. */
 	private final String name;
-	/** The run's plan, with its thresholds. */
 	private final SailLoad.Plan plan;
 	/** Every interaction's sample, in start order. */
 	private final List<Sample> samples;
 	/** Every ended iteration, in start order. */
 	private final List<Iteration> iterations;
-	/** How long the run took, in nanoseconds. */
 	private final long elapsedNanos;
 	/** What went wrong with the run itself, with login passwords hidden. */
 	private final List<String> problems;
 	/** The statistics of each interaction, in the order they first ran. */
 	private final List<InteractionStats> interactions;
-	/** What each virtual user's iterations did. */
 	private final List<UserStats> users;
 	/** Each kind of failure, in the order they first happened. */
 	private final List<FailureKind> failureKinds;
-	/** How many iterations failed. */
 	private final int failedIterations;
-	/** The users that never started. */
 	private final Set<Integer> neverStarted;
 
 	/**
@@ -343,7 +334,7 @@ final class SailLoadReport {
 	 * @param iterations	every ended iteration
 	 * @return the kinds, each with its first occurrence, in the order they first happened
 	 */
-	@SuppressWarnings("java:S3776") // one linear sequence of steps and checks: splitting it would scatter the order it reads in
+	@SuppressWarnings("java:S3776") // two passes over the iterations and samples that share the same failure maps
 	private static @Nonnull List<FailureKind> failureKinds(@Nonnull List<Sample> samples, @Nonnull List<Iteration> iterations) {
 		Map<String, Throwable> thrown = new LinkedHashMap<>();
 		for (Iteration iteration : iterations) {
@@ -432,7 +423,8 @@ final class SailLoadReport {
 	}
 
 	/**
-	 * Puts a message on one line, at most {@value #MESSAGE_LENGTH} characters, with any login password hidden.
+	 * Puts a message on one line, with any login password hidden, cut to {@value #MESSAGE_LENGTH} characters and
+	 * {@code ...} if it is longer.
 	 *
 	 * @param message	the message
 	 * @return the shortened message
@@ -532,7 +524,7 @@ final class SailLoadReport {
 	 *
 	 * @return the reasons, each with the first failure's cause if there is one; empty if the run passes
 	 */
-	@SuppressWarnings("java:S3776") // one linear sequence of steps and checks: splitting it would scatter the order it reads in
+	@SuppressWarnings("java:S3776") // one check per plan limit, each adding to the same list
 	@Nonnull List<Violation> violations() {
 		List<Violation> result = new ArrayList<>();
 		if (iterations.isEmpty()) {
@@ -742,7 +734,7 @@ final class SailLoadReport {
 		result.append("<h2>Interactions</h2>\n<table><tr><th>interaction</th><th>count</th><th>failed</th><th>median ms</th>")
 				.append("<th>p95 ms</th><th>max ms</th></tr>\n");
 		for (InteractionStats interaction : interactions) {
-			result.append("<tr><td>").append(SailMediaHtml.escape(interaction.name())).append(TD_CLOSE).append(cell(interaction.count()))
+			result.append("<tr><td>").append(SailMediaHtml.escape(interaction.name())).append("</td>").append(cell(interaction.count()))
 					.append(cell(interaction.failures())).append(cell(interaction.medianMillis())).append(cell(interaction.p95Millis()))
 					.append(cell(interaction.maxMillis())).append("</tr>\n");
 		}
@@ -754,7 +746,7 @@ final class SailLoadReport {
 		if (! failureKinds.isEmpty()) {
 			result.append("<h2>First failure of each kind</h2>\n<table><tr><th>kind</th><th>times</th><th>first</th><th>message</th></tr>\n");
 			for (FailureKind kind : failureKinds) {
-				result.append("<tr><td>").append(SailMediaHtml.escape(kind.kind())).append(TD_CLOSE).append(cell(kind.count()))
+				result.append("<tr><td>").append(SailMediaHtml.escape(kind.kind())).append("</td>").append(cell(kind.count()))
 						.append("<td>user ").append(kind.user()).append(" iteration ").append(kind.iteration()).append("</td><td>")
 						.append(SailMediaHtml.escape(kind.message())).append("</td></tr>\n");
 			}
@@ -772,7 +764,7 @@ final class SailLoadReport {
 	 * @return the cell's HTML
 	 */
 	private static @Nonnull String cell(long value) {
-		return "<td class=\"n\">" + value + TD_CLOSE;
+		return "<td class=\"n\">" + value + "</td>";
 	}
 
 }

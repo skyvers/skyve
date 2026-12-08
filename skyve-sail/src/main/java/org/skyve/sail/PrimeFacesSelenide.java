@@ -49,6 +49,7 @@ import org.skyve.sail.commands.impl.PrimeFacesTextCommand;
  *
  * @author mike
  */
+@SuppressWarnings("java:S1192") // trace lines and messages read whole where they are written
 public class PrimeFacesSelenide extends Selenide<
 	PrimeFacesButtonCommand,
 	PrimeFacesCheckboxCommand,
@@ -66,12 +67,8 @@ public class PrimeFacesSelenide extends Selenide<
 	private static final String COLUMN_OF_LIST_GRID = "column %s of list grid %s";
 	/** CSS selector of the label of a PrimeVue drop down. */
 	private static final String DROPDOWN_LABEL = ".p-dropdown-label";
-	/** Prefix of the trace line for a choice. */
-	private static final String CHOOSE = "    choose ";
 	/** Script that returns the element whose id is its first argument, or null. */
 	private static final String ELEMENT_BY_ID_SCRIPT = "return document.getElementById(arguments[0]);";
-	/** Prefix of the trace line for typed text. */
-	private static final String TYPE = "    type ";
 	/** Id of the OK button of the client-side confirmation dialog. */
 	private static final String CONFIRMOK = "confirmOK";
 	/** Name of the attribute that holds an element's style classes. */
@@ -84,8 +81,8 @@ public class PrimeFacesSelenide extends Selenide<
 	private static final String PANEL_XPATH = "//*[@id='%s_panel']";
 	/** Name of the attribute that marks an input read-only. */
 	private static final String READONLY = "readonly";
-	/** Severity (or outcome) name of an error. */
-	private static final String ERROR = "error";
+	/** Severity of an error message, as {@link #messagesOfType(String)} takes it and the upload page's growl reports it. */
+	private static final String ERROR_SEVERITY = "error";
 	/** Name of the attribute that marks an element disabled. */
 	private static final String DISABLED = "disabled";
 
@@ -105,6 +102,13 @@ public class PrimeFacesSelenide extends Selenide<
 	private static final Pattern WHITESPACE = Pattern.compile("\\s+");
 
 
+	/**
+	 * Clicks the command's button, answering yes to any confirmation or question that shows, and waits for the response.
+	 * The command's {@code confirm} cannot decline: false answers yes too, as true does.
+	 *
+	 * @param command	the button's client id and whether it makes an AJAX request
+	 * @return true if the button was on the page, enabled and clicked
+	 */
 	@Override
 	public boolean button(PrimeFacesButtonCommand command) {
 		return button(command.id(), command.ajax(), command.confirm() ? Boolean.TRUE : null);
@@ -165,7 +169,7 @@ public class PrimeFacesSelenide extends Selenide<
 	 * @return true if the gesture was declined, so there is no response to wait for
 	 * @throws IllegalStateException	if the answer is false but nothing asked
 	 */
-	@SuppressWarnings("java:S3776") // one linear sequence of steps and checks: splitting it would scatter the order it reads in
+	@SuppressWarnings("java:S3776") // a confirmation, then a loop over server questions, sharing the asked flag
 	private boolean answerQuestions(@Nullable Boolean answer) {
 		boolean positive = ! Boolean.FALSE.equals(answer);
 		boolean asked = false;
@@ -216,7 +220,7 @@ public class PrimeFacesSelenide extends Selenide<
 		return false;
 	}
 
-	@SuppressWarnings("java:S3776") // one linear sequence of steps and checks: splitting it would scatter the order it reads in
+	@SuppressWarnings("java:S3776") // one sequence of checks and clicks with the same try-at-most-twice loop for each case
 	@Override
 	public boolean checkbox(PrimeFacesCheckboxCommand command) {
 		String id = command.id();
@@ -1012,7 +1016,7 @@ public class PrimeFacesSelenide extends Selenide<
 		if (plan == null) {
 			throw new IllegalStateException("Cannot move a member of pick list " + id + ": it is not on the page");
 		}
-		Object error = plan.get(ERROR);
+		Object error = plan.get("error");
 		if (error != null) {
 			throw new IllegalStateException("Cannot move a member of pick list " + id + ": " + error);
 		}
@@ -1207,7 +1211,7 @@ public class PrimeFacesSelenide extends Selenide<
 		if (plan == null) {
 			throw new IllegalStateException("Cannot move row " + from + " of " + gridId + ": the grid is not on the page");
 		}
-		Object error = plan.get(ERROR);
+		Object error = plan.get("error");
 		if (error != null) {
 			throw new IllegalStateException("Cannot move row " + from + " of " + gridId + ": " + error);
 		}
@@ -1385,7 +1389,7 @@ public class PrimeFacesSelenide extends Selenide<
 		}
 		String shownMode = dropdown.findElement(By.cssSelector(DROPDOWN_LABEL)).getText().trim();
 		if (! shownMode.equals(matchMode)) {
-			trace(CHOOSE + matchMode);
+			trace("    choose " + matchMode);
 			chooseVueDropdownOption(dropdown, Objects.requireNonNull(matchMode));
 		}
 		enterVueFilterValue(overlayId, String.format(COLUMN_OF_LIST_GRID, field, gridId), value, input);
@@ -1432,7 +1436,7 @@ public class PrimeFacesSelenide extends Selenide<
 				throw new IllegalStateException(String.format("The filter menu of %s offers no choice of Match All or Match Any", what));
 			}
 			if (! operator.equals(dropdown.findElement(By.cssSelector(DROPDOWN_LABEL)).getText().trim())) {
-				trace(CHOOSE + operator);
+				trace("    choose " + operator);
 				chooseVueDropdownOption(dropdown, operator);
 			}
 		}
@@ -1452,7 +1456,7 @@ public class PrimeFacesSelenide extends Selenide<
 			throw new IllegalStateException(String.format("The new rule of %s offers no match modes", what));
 		}
 		if (! matchMode.equals(dropdown.findElement(By.cssSelector(DROPDOWN_LABEL)).getText().trim())) {
-			trace(CHOOSE + matchMode);
+			trace("    choose " + matchMode);
 			chooseVueDropdownOption(dropdown, matchMode);
 		}
 		enterVueFilterValue(overlayId, what, value, VueFilterInput.TEXT, true);
@@ -1487,7 +1491,7 @@ public class PrimeFacesSelenide extends Selenide<
 	 * @param last	true for the last constraint, false for the first
 	 * @throws IllegalStateException	if the menu has no such input, or the input does not take the value
 	 */
-	@SuppressWarnings("java:S3776") // one linear sequence of steps and checks: splitting it would scatter the order it reads in
+	@SuppressWarnings("java:S3776") // one branch per filter input kind, each a few lines
 	private void enterVueFilterValue(@Nonnull String overlayId,
 										@Nonnull String what,
 										@Nonnull String value,
@@ -1508,13 +1512,13 @@ public class PrimeFacesSelenide extends Selenide<
 		}
 		switch (input) {
 			case TEXT -> {
-				trace(TYPE + value);
+				trace("    type " + value);
 				click($(element));
 				element.sendKeys(Keys.chord(selectAllKey(), "a"));
 				element.sendKeys(value);
 			}
 			case OPTION -> {
-				trace(CHOOSE + value);
+				trace("    choose " + value);
 				chooseVueDropdownOption(element, value);
 			}
 			case CHECK -> {
@@ -1533,7 +1537,7 @@ public class PrimeFacesSelenide extends Selenide<
 				}
 			}
 			case CALENDAR -> {
-				trace(TYPE + value + " into the calendar, then Enter");
+				trace("    type " + value + " into the calendar, then Enter");
 				click($(element));
 				element.sendKeys(Keys.chord(selectAllKey(), "a"));
 				element.sendKeys(value, Keys.ENTER);
@@ -1863,7 +1867,10 @@ public class PrimeFacesSelenide extends Selenide<
 	 * @throws IllegalStateException	if the column is not on the page, the table has no rows (PrimeFaces does not sort
 	 * 									an empty table), or the column does not show the sort after three clicks
 	 */
-	@SuppressWarnings({"unchecked", "java:S3776"}) // one linear sequence of steps and checks: splitting it would scatter the order it reads in
+	@SuppressWarnings({
+		"unchecked", // the script returns a JavaScript array, which Selenium gives as a List
+		"java:S3776" // a click-and-recheck loop whose state read decides each exit
+	})
 	public void facesListGridSort(@Nonnull String gridId, @Nonnull String columnId, boolean descending) {
 		String wanted = descending ? "ui-icon-triangle-1-s" : "ui-icon-triangle-1-n";
 		for (int clicks = 0; clicks <= 3; clicks++) {
@@ -1946,7 +1953,7 @@ public class PrimeFacesSelenide extends Selenide<
 	 * @param value	the text to filter by, or null to delete the filter's text
 	 */
 	private void typeFacesFilter(@Nonnull WebElement input, @Nullable String value) {
-		trace((value == null) ? "    delete the filter's text" : TYPE + value);
+		trace((value == null) ? "    delete the filter's text" : "    type " + value);
 		scrollToCentre(input);
 		waitUntilUncovered(input);
 		markPage();
@@ -1972,7 +1979,7 @@ public class PrimeFacesSelenide extends Selenide<
 		String pf = "warning".equals(severity) ? "warn" : severity;
 		StringBuilder selector = new StringBuilder(128);
 		selector.append(".ui-messages-").append(pf).append(", .ui-growl-").append(pf).append(", .ui-message-").append(pf);
-		if (ERROR.equals(severity)) {
+		if (ERROR_SEVERITY.equals(severity)) {
 			selector.append(", .ui-messages-fatal, .ui-growl-fatal, .ui-message-fatal");
 		}
 		return messages(selector.toString());
@@ -2483,7 +2490,7 @@ public class PrimeFacesSelenide extends Selenide<
 	 * @return the refusal, or null if the upload page took the file
 	 * @throws IllegalStateException	if the upload page refuses the file and it is not refusable
 	 */
-	@SuppressWarnings("java:S3776") // one linear sequence of steps and checks: splitting it would scatter the order it reads in
+	@SuppressWarnings("java:S3776") // one upload gesture: open the page, choose the file, press Upload, then wait for the outcome
 	private @Nullable String upload(@Nonnull WebElement trigger, @Nonnull java.io.File file, boolean refusable) {
 		click($(trigger));
 		// Wait for the upload page's frame to be put in the page
@@ -2551,7 +2558,7 @@ public class PrimeFacesSelenide extends Selenide<
 			}
 			return result;
 		});
-		if (ERROR.equals(outcome.get(0))) {
+		if (ERROR_SEVERITY.equals(outcome.get(0))) {
 			if (! refusable) {
 				throw new IllegalStateException("The upload failed: " + outcome.get(1));
 			}
@@ -2622,6 +2629,7 @@ public class PrimeFacesSelenide extends Selenide<
 											"return (o && o.classList.contains('ui-connected-overlay-exit')) ? 'closing' : 'open';", frame);
 			return (result == null) ? UPLOAD_PAGE_CLOSED : result;
 		}
+		// a frame that has gone stale has left the page with the upload page: that is the answer, not an error to log
 		catch (@SuppressWarnings({"unused", "java:S1166"}) StaleElementReferenceException e) {
 			return UPLOAD_PAGE_CLOSED;
 		}
@@ -2770,7 +2778,8 @@ public class PrimeFacesSelenide extends Selenide<
 	 * Clicks a button that leads to another page, answering any confirmation or question as given, and waits for the page.
 	 *
 	 * @param id	the button's client id
-	 * @param confirm	true to answer positively, false to answer negatively
+	 * @param confirm	true to answer yes to a confirmation or question that shows; false is the same, as this overload
+	 * 					cannot decline (use {@link #redirectButton(String, Boolean)} with false to answer no)
 	 * @return true if the button was on the page, enabled and clicked
 	 */
 	public boolean redirectButton(String id, boolean confirm) {

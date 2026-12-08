@@ -414,6 +414,52 @@ class InterpretedWebDriverExecutorTest {
 	}
 
 	/**
+	 * An interrupted pause still leaves its screenshot and page source: the interrupt flag, which would fail the file
+	 * writes at once, is set aside while they are saved, and is set again afterwards for the code that runs the test.
+	 */
+	@Test
+	void anInterruptedPauseLeavesItsFailureFilesAndTheFlag(@TempDir Path directory) throws IOException {
+		WebDriver driver = mock(WebDriver.class, withSettings().extraInterfaces(TakesScreenshot.class));
+		// as a remote driver does: Selenium's HTTP client waits on a future, which a set interrupt flag ends at once
+		when(((TakesScreenshot) driver).getScreenshotAs(OutputType.BYTES)).thenAnswer(i -> {
+			if (Thread.currentThread().isInterrupted()) {
+				throw new WebDriverException("interrupted");
+			}
+			return new byte[] {1};
+		});
+		when(driver.getPageSource()).thenAnswer(i -> {
+			if (Thread.currentThread().isInterrupted()) {
+				throw new WebDriverException("interrupted");
+			}
+			return "<html/>";
+		});
+		executor.selenide.driver = driver;
+		executor.useSettings(SailSettings.resolve(SailSettings.Environment.none(), List.of(SailSettings.code().failureDir(directory).layer())));
+		// the pause is interrupted as it sleeps
+		doAnswer(i -> {
+			Thread.currentThread().interrupt();
+			return i.callRealMethod();
+		}).when(executor.selenide).pause(60_000L);
+		Automation automation = XMLMetaData.unmarshalSAILString("<automation uxui=\"desktop\" userAgentType=\"desktop\" xmlns=\"http://www.skyve.org/xml/sail\">" +
+																	"<interaction name=\"Wait\"><method><pause millis=\"60000\"/></method></interaction></automation>");
+		boolean interrupted;
+		try {
+			assertThrows(AssertionError.class, () -> executor.executeAutomation(automation));
+		}
+		finally {
+			interrupted = Thread.interrupted(); // reads and clears the flag
+		}
+		List<String> files;
+		try (Stream<Path> listed = Files.list(directory)) {
+			files = listed.map(f -> f.getFileName().toString()).sorted().toList();
+		}
+		String stem = executor.getRunToken() + "-01-Wait-step01";
+		boolean stillInterrupted = interrupted;
+		assertAll(() -> assertEquals(List.of(stem + ".html", stem + ".png"), files),
+					() -> assertTrue(stillInterrupted, "the interrupt flag is kept"));
+	}
+
+	/**
 	 * The automation's and each interaction's descriptions go to the trace, a line per paragraph, and the interaction's
 	 * to its steps' film strip group, under its name.
 	 */

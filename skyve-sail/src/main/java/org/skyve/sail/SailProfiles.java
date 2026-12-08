@@ -248,7 +248,8 @@ public final class SailProfiles {
 	 * Indicates whether a run folder holds nothing but its marker: no browser made a profile in it.
 	 *
 	 * @param folder	the run folder
-	 * @return true if only the marker is in it; false if something else is, or it could not be listed
+	 * @return true if nothing but the marker is in it (an empty folder too); false if something else is, or it could
+	 * 			not be listed
 	 */
 	private boolean onlyMarker(@Nonnull Path folder) {
 		try (Stream<Path> list = Files.list(folder)) {

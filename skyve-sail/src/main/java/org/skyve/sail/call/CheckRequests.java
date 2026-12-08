@@ -44,21 +44,20 @@ import org.skyve.sail.browser.SailBrowserControl;
  * Its variable, if the step names one, is the number counted. On failure the message lists the matching requests and
  * the last few in the log. Needs {@code REQUEST_LOG}.
  */
+@SuppressWarnings("java:S1192") // a call's parameter names are its published vocabulary, written as scripts write them
 public final class CheckRequests extends AbstractSailCall {
 	/** How many of the last requests in the log a failure lists. */
 	private static final int LAST = 8;
-	/** The name of the parameter that selects failed requests. */
-	private static final String FAILED = "failed";
 
 	/** Takes matching, failed, exactly, atLeast, atMost, waitMillis, clear and ignoreServiceWorkerCopies. */
 	public CheckRequests() {
-		super("matching", FAILED, "exactly", "atLeast", "atMost", "waitMillis", "clear", "ignoreServiceWorkerCopies");
+		super("matching", "failed", "exactly", "atLeast", "atMost", "waitMillis", "clear", "ignoreServiceWorkerCopies");
 	}
 
 	@Override
 	protected @Nullable String run(@Nonnull SailCallParameters parameters, @Nonnull Context context) {
 		Pattern pattern = pattern(parameters, "matching");
-		Boolean failed = (parameters.optional(FAILED) == null) ? null : Boolean.valueOf(parameters.bool(FAILED, false));
+		Boolean failed = (parameters.optional("failed") == null) ? null : Boolean.valueOf(parameters.bool("failed", false));
 		int exactly = parameters.integer("exactly", -1, 0);
 		int atLeast = parameters.integer("atLeast", -1, 0);
 		int atMost = parameters.integer("atMost", -1, 0);

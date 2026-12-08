@@ -24,7 +24,6 @@ import jakarta.annotation.Nullable;
 public final class SailCallParameters {
 	/** The call's name, for messages. */
 	private final String call;
-	/** The step's parameters, as given. */
 	private final Map<String, String> values;
 
 	/**

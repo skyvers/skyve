@@ -10,7 +10,7 @@ import org.skyve.sail.commands.ButtonCommand;
  *
  * @param id the component identifier
  * @param ajax whether the button triggers an AJAX request
- * @param confirm whether confirmation is required after clicking
+ * @param confirm true to answer yes to a confirmation that shows; PrimeFacesSelenide answers yes to one for false too
  */
 public record PrimeFacesButtonCommand(
 		String id,

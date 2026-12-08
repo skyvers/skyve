@@ -446,23 +446,35 @@ abstract class CrossBrowserSelenium {
 	}
 
 	/**
-	 * Starts Firefox with the configuration's window size.
+	 * Builds the options to start Firefox with: headless mode, and a fresh profile that overrides the user agent with the
+	 * configuration's, if it has one.
 	 *
-	 * @param config	the user agent, window size and timeouts
-	 * @param resolved	the settings: headless mode and the timeout
+	 * @param config	the user agent
+	 * @param headless	true for a headless browser
+	 * @return the options
 	 */
-	private void setupFirefox(BrowserConfiguration config, SailSettings resolved) {
+	static @Nonnull FirefoxOptions firefoxOptions(@Nonnull BrowserConfiguration config, boolean headless) {
 		FirefoxOptions options = new FirefoxOptions();
-		if (resolved.headless()) {
+		if (headless) {
 			options.addArguments("-headless");
 		}
 		FirefoxProfile profile = new FirefoxProfile();
 		String userAgentString = config.getUserAgentString();
 		if (userAgentString != null) {
-			profile.setPreference("general.useragent.override", "USER AGENT STRING");
+			profile.setPreference("general.useragent.override", userAgentString);
 		}
 		options.setProfile(profile);
-		driver = new FirefoxDriver(options);
+		return options;
+	}
+
+	/**
+	 * Starts Firefox with the configuration's user agent and window size.
+	 *
+	 * @param config	the user agent, window size and timeouts
+	 * @param resolved	the settings: headless mode and the timeout
+	 */
+	private void setupFirefox(BrowserConfiguration config, SailSettings resolved) {
+		driver = new FirefoxDriver(firefoxOptions(config, resolved.headless()));
 
 		setupBrowser(config, resolved);
 	}

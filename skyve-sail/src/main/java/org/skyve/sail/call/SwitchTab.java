@@ -26,17 +26,15 @@ public final class SwitchTab extends AbstractSailCall {
 		OPEN, SWITCH, CLOSE
 	}
 
-	/** The name of the parameter that says what to do to the tabs. */
-	private static final String ACTION = "action";
 
 	/** Takes action, url and index. */
 	public SwitchTab() {
-		super(ACTION, "url", "index");
+		super("action", "url", "index");
 	}
 
 	@Override
 	protected @Nullable String run(@Nonnull SailCallParameters parameters, @Nonnull Context context) {
-		Action action = parameters.requiredChoice(ACTION, Action.class);
+		Action action = parameters.requiredChoice("action", Action.class);
 		Tabs tabs = require(context, Tabs.class);
 		switch (action) {
 			case OPEN -> tabs.openTab(absolute(parameters.required("url").trim(), context));

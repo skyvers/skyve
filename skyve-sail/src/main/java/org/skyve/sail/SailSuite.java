@@ -62,7 +62,7 @@ import jakarta.annotation.Nullable;
  * Not thread-safe.
  */
 public final class SailSuite {
-	/** Starts each line the suite prints to the trace. */
+	/** Starts each line the suite prints to the trace, and each message it fails with. */
 	private static final String SAIL_SUITE = "SAIL suite ";
 	/**
 	 * System property naming the suite files (by prefix, comma separated) to run, e.g. {@code 03,04}.
@@ -177,7 +177,6 @@ public final class SailSuite {
 		}
 	}
 
-	/** The suite's model. */
 	private final Suite suite;
 	/** The suite's file or resource, for messages. */
 	private final String name;
@@ -458,7 +457,10 @@ public final class SailSuite {
 	 * @throws IllegalArgumentException	if a setting is invalid, or {@value SailSettings#SUITE_ONLY} chooses no member
 	 * @throws IllegalStateException	for the older builder, if the test strategy is overridden
 	 */
-	@SuppressWarnings({"java:S106", "java:S3776"}) // the harness reports its progress and failures on the console of the test run; there is no logger to send them to; one linear sequence of steps and checks: splitting it would scatter the order it reads in
+	@SuppressWarnings({
+		"java:S106", // the harness reports its progress and failures on the console of the test run; there is no logger to send them to
+		"java:S3776" // one loop over the members that records each outcome, with the clean-up in its finally
+	})
 	@Nonnull Summary execute() {
 		SailSettings resolved = SailSettings.resolve((environment == null) ? SailSettings.Environment.current() : environment,
 														List.of(settings.layer()));
@@ -576,7 +578,10 @@ public final class SailSuite {
 	 * @return the members to run, in the suite's order
 	 * @throws IllegalArgumentException	if a choice chooses no ordinary member
 	 */
-	@SuppressWarnings({"java:S106", "java:S3776"}) // the harness reports its progress and failures on the console of the test run; there is no logger to send them to; one linear sequence of steps and checks: splitting it would scatter the order it reads in
+	@SuppressWarnings({
+		"java:S106", // the harness reports its progress and failures on the console of the test run; there is no logger to send them to
+		"java:S3776" // choose the members, then pull in what they require, then keep suite order: one pass
+	})
 	private @Nonnull Set<SuiteMember> select(@Nonnull SailSettings resolved, @Nonnull List<String> notes) {
 		List<SuiteMember> all = suite.getAllMembers();
 		List<String> prefixes = resolved.suiteOnly();

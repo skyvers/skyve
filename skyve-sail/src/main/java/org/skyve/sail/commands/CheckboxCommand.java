@@ -8,9 +8,7 @@ package org.skyve.sail.commands;
 public interface CheckboxCommand {
 
 	/**
-	 * Returns the checked state to set.
-	 *
-	 * @return the checked state to set
+	 * Returns the state to set: checked, unchecked, or null for a tri-state check box's third state (neither).
 	 */
 	Boolean value();
 }

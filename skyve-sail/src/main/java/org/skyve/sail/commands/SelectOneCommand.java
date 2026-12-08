@@ -8,9 +8,7 @@ package org.skyve.sail.commands;
 public interface SelectOneCommand {
 
 	/**
-	 * Returns the index of the option to select.
-	 *
-	 * @return the index of the option to select
+	 * Returns the zero-based index of the option to select.
 	 */
 	int index();
 }

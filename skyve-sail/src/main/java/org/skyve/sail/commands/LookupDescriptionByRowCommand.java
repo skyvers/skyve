@@ -8,9 +8,7 @@ package org.skyve.sail.commands;
 public interface LookupDescriptionByRowCommand {
 
 	/**
-	 * Returns the index of the row to pick from the lookup description list.
-	 *
-	 * @return the index of the row to pick from the lookup description list
+	 * Returns the zero-based index of the row to pick from the lookup description's drop down list.
 	 */
 	int row();
 }

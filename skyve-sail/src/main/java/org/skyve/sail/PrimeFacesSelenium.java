@@ -6,7 +6,6 @@ import java.util.List;
 import org.junit.jupiter.api.Assertions;
 import org.openqa.selenium.By;
 import org.openqa.selenium.JavascriptExecutor;
-import org.openqa.selenium.NoSuchElementException;
 import org.openqa.selenium.StaleElementReferenceException;
 import org.openqa.selenium.TimeoutException;
 import org.openqa.selenium.WebDriverException;
@@ -140,7 +139,10 @@ public class PrimeFacesSelenium extends CrossBrowserSelenium {
 	 * @throws AssertionError	if the page has no such check box, or it is not displayed or is disabled
 	 * @throws IllegalStateException	if two clicks do not set the value
 	 */
-	@SuppressWarnings({"java:S3776", "java:S5960"}) // one linear sequence of steps and checks: splitting it would scatter the order it reads in; the harness is test support: a failed check must fail the test with a JUnit assertion
+	@SuppressWarnings({
+		"java:S3776", // one sequence of checks and clicks with the same try-at-most-twice loop for each case
+		"java:S5960" // the harness is test support: a failed check must fail the test with a JUnit assertion
+	})
 	public void checkbox(String id, Boolean value) {
 		WebElement element = usable(id);
 		if (byId(String.format("%s_input", id)) == null) {
@@ -271,8 +273,10 @@ public class PrimeFacesSelenium extends CrossBrowserSelenium {
 	 *
 	 * @param id	the button's client id
 	 * @param ajax	true to wait for an AJAX response, false for a new page
-	 * @param confirm	true to accept a confirmation
+	 * @param confirm	true to click OK on the confirmation the click raises, which must then show within 2 seconds;
+	 * 					false if the click raises none
 	 * @throws AssertionError	if the page has no such button, or it is not displayed or is disabled
+	 * @throws RuntimeException	if confirm is true and the confirmation does not show in time
 	 */
 	public void button(String id, boolean ajax, boolean confirm) {
 		WebElement element = usable(id);
@@ -293,8 +297,10 @@ public class PrimeFacesSelenium extends CrossBrowserSelenium {
 	 * Clicks a button that goes to another page, answers its confirmation, and waits for the page.
 	 *
 	 * @param id	the button's client id
-	 * @param confirm	true to accept a confirmation
+	 * @param confirm	true to click OK on the confirmation the click raises, which must then show within 2 seconds;
+	 * 					false if the click raises none
 	 * @throws AssertionError	if the page has no such button, or it is not displayed or is disabled
+	 * @throws RuntimeException	if confirm is true and the confirmation does not show in time
 	 */
 	public void redirectButton(String id, boolean confirm) {
 		WebElement element = usable(id);
@@ -485,13 +491,17 @@ public class PrimeFacesSelenium extends CrossBrowserSelenium {
 	 * information messages such as "Saved" too, so only its error and fatal messages count.
 	 *
 	 * @return	false if the page shows an error or fatal message (printed to standard error)
+	 * @throws IllegalStateException	if the shown messages element has no {@code innerHTML} to read
 	 */
 	@SuppressWarnings("java:S106") // the harness reports its progress and failures on the console of the test run; there is no logger to send them to
 	public boolean verifySuccess() {
 		WebElement messages = present(By.id("messages"));
 		if ((messages != null) && messages.isDisplayed()) {
 			String innerHTML = messages.getDomProperty("innerHTML");
-			if ((innerHTML != null) && (innerHTML.contains("ui-messages-error") || innerHTML.contains("ui-messages-fatal"))) {
+			if (innerHTML == null) {
+				throw new IllegalStateException("The messages element on the page has no innerHTML");
+			}
+			if (innerHTML.contains("ui-messages-error") || innerHTML.contains("ui-messages-fatal")) {
 				System.err.println(BANNER);
 				System.err.println(NOT_SUCCESSFUL);
 				System.err.println(innerHTML);
@@ -605,7 +615,11 @@ public class PrimeFacesSelenium extends CrossBrowserSelenium {
 		WebDriverWait wait = new WebDriverWait(driver, Duration.ofSeconds(30));
 		try {
 			wait.ignoring(StaleElementReferenceException.class)
-					.until(d -> ((getViewState() == null) || getViewState().equals(oldViewState)) ? Boolean.FALSE : Boolean.TRUE);
+					.until(d -> {
+						// read once: the old page can go between two reads
+						String viewState = getViewState();
+						return ((viewState == null) || viewState.equals(oldViewState)) ? Boolean.FALSE : Boolean.TRUE;
+					});
 		}
 		catch (RuntimeException e) {
 			System.err.println("Timed out waiting for a navigation from " + driver.getCurrentUrl() + " : oldViewState = " + oldViewState);
@@ -630,7 +644,10 @@ public class PrimeFacesSelenium extends CrossBrowserSelenium {
 	 *
 	 * @param comment	the line
 	 */
-	@SuppressWarnings({"static-method", "java:S106"}) // the harness reports its progress and failures on the console of the test run; there is no logger to send them to
+	@SuppressWarnings({
+		"static-method", // an instance method, so that callers trace through the browser they drive, and tests can mock it
+		"java:S106" // the harness reports its progress and failures on the console of the test run; there is no logger to send them to
+	})
 	public void trace(String comment) {
 		System.out.println(comment);
 	}
@@ -711,32 +728,20 @@ public class PrimeFacesSelenium extends CrossBrowserSelenium {
 	 * Finds the elements with a CSS class, without waiting.
 	 *
 	 * @param className	the class
-	 * @return the elements, or null if the browser reports none
+	 * @return the elements; an empty list if none match
 	 */
-	@SuppressWarnings("java:S1168") // null is the result callers test for when the page has no such elements
 	public List<WebElement> byClass(String className) {
-		try {
-			return driver.findElements(By.className(className));
-		}
-		catch (@SuppressWarnings("unused") NoSuchElementException e) {
-			return null;
-		}
+		return driver.findElements(By.className(className));
 	}
 
 	/**
 	 * Finds the elements that match a CSS selector, without waiting.
 	 *
 	 * @param selector	the selector
-	 * @return the elements, or null if the browser reports none
+	 * @return the elements; an empty list if none match
 	 */
-	@SuppressWarnings("java:S1168") // null is the result callers test for when the page has no such elements
 	public List<WebElement> byCss(String selector) {
-		try {
-			return driver.findElements(By.cssSelector(selector));
-		}
-		catch (@SuppressWarnings("unused") NoSuchElementException e) {
-			return null;
-		}
+		return driver.findElements(By.cssSelector(selector));
 	}
 
 	/**

@@ -215,7 +215,7 @@ public abstract class InterpretedWebDriverExecutor<
 	/** How often {@code <waitFor/>} and a timed {@code <testScript/>} run their script, in milliseconds: fixed, with no attribute. */
 	private static final long SCRIPT_POLLING_MILLIS = 250L;
 
-	/** The Selenide driver wrapper the steps run through; set by the renderer's test base before the automation runs. */
+	/** The Selenide driver wrapper the steps run through; set by the renderer's executor from its constructor's argument. */
 	protected S selenide;
 
 	/** Failures recorded under the Verify strategy, in order. */
@@ -268,7 +268,7 @@ public abstract class InterpretedWebDriverExecutor<
 	 * @throws TestAbortedException	when a step skips the test, such as a call that needs what the browser can't do,
 	 * 									under every strategy, and no later step runs
 	 */
-	@SuppressWarnings("java:S3776") // one linear sequence of steps and checks: splitting it would scatter the order it reads in
+	@SuppressWarnings("java:S3776") // one sequence: settings, the steps, the clean-up in finally, then the failure report
 	@Override
 	public void executeAutomation(@Nonnull Automation automation) {
 		// an invalid setting fails here, before any step runs
@@ -767,6 +767,9 @@ public abstract class InterpretedWebDriverExecutor<
 	/**
 	 * Saves a screenshot and the page source when the settings give a failure directory, named by the suite member (if
 	 * any), the run token, the failure's number, the interaction and the step.
+	 * <p>
+	 * A step that was interrupted (a pause, say) leaves the thread's interrupt flag set, and with it set the driver's
+	 * requests fail at once. The flag is set aside while the files are saved, and set again afterwards.
 	 */
 	private void diagnose() {
 		SailSettings resolved = automationSettings;
@@ -775,6 +778,7 @@ public abstract class InterpretedWebDriverExecutor<
 		if ((path == null) || (driver == null)) {
 			return;
 		}
+		boolean interrupted = Thread.interrupted(); // reads and clears the flag
 		try {
 			Files.createDirectories(path);
 			// the suite member and the run name the files, so that members and runs sharing the directory keep theirs
@@ -790,6 +794,11 @@ public abstract class InterpretedWebDriverExecutor<
 		}
 		catch (IOException | RuntimeException e) {
 			selenide.trace("Could not save failure diagnostics: " + e);
+		}
+		finally {
+			if (interrupted) {
+				Thread.currentThread().interrupt();
+			}
 		}
 	}
 
@@ -823,7 +832,10 @@ public abstract class InterpretedWebDriverExecutor<
 	 * @param step	the step
 	 * @return the properties, by name
 	 */
-	@SuppressWarnings({"java:S135", "java:S3776"}) // the loop's skip and exit conditions read in order; merging them would hide which one applies; one linear sequence of steps and checks: splitting it would scatter the order it reads in
+	@SuppressWarnings({
+		"java:S135", // the loop's skip and exit conditions read in order; merging them would hide which one applies
+		"java:S3776" // one reflection loop that skips non-getters before reading each property
+	})
 	static @Nonnull Map<String, String> properties(@Nonnull Step step) {
 		Map<String, String> result = new LinkedHashMap<>();
 		for (Method method : step.getClass().getMethods()) {
@@ -1387,7 +1399,7 @@ public abstract class InterpretedWebDriverExecutor<
 	 *
 	 * @param failure	the step
 	 */
-	@SuppressWarnings("java:S3776") // one linear sequence of steps and checks: splitting it would scatter the order it reads in
+	@SuppressWarnings("java:S3776") // one branch per kind of failure expected, each a trace and a check
 	@Override
 	public void executeTestFailure(TestFailure failure) {
 		if (isNoneStrategy()) {
@@ -1564,7 +1576,6 @@ public abstract class InterpretedWebDriverExecutor<
 	 * @throws TestAbortedException	what the call threw to skip the test, such as a
 	 * 									{@code org.skyve.sail.browser.SailCapabilityUnavailableException}
 	 */
-	@SuppressWarnings("java:S1193") // any other Exception is wrapped; the interrupt flag is restored only when it was an InterruptedException
 	@Override
 	public void executeCall(@Nonnull Call call) {
 		String className = call.getClassName();
@@ -1614,9 +1625,13 @@ public abstract class InterpretedWebDriverExecutor<
 			// needs, so the test is skipped, not failed
 			throw e;
 		}
-		catch (UIAssertionError e) {
-			// a Selenide wait or check failed: a step that throws, as it is for a gesture
-			throw new IllegalStateException(String.format("<call className=\"%s\" /> threw %s", className, reason(e)), e);
+		catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			throw callThrew(className, e);
+		}
+		// a Selenide wait or check that failed (UIAssertionError) is a step that throws, as it is for a gesture
+		catch (UIAssertionError | Exception e) {
+			throw callThrew(className, e);
 		}
 		catch (AssertionError e) {
 			// the failure message has no stack trace: the trace shows where the call's assertion failed
@@ -1625,13 +1640,18 @@ public abstract class InterpretedWebDriverExecutor<
 			check(false, () -> String.format("<call className=\"%s\" /> failed: %s", className, (message == null) ? e.toString() : message));
 			return;
 		}
-		catch (Exception e) {
-			if (e instanceof InterruptedException) {
-				Thread.currentThread().interrupt();
-			}
-			throw new IllegalStateException(String.format("<call className=\"%s\" /> threw %s", className, reason(e)), e);
-		}
 		keepResult("call className=\"" + className + '"', call.getVariable(), result);
+	}
+
+	/**
+	 * Returns the exception that fails a {@code <call />} step whose call threw.
+	 *
+	 * @param className	the call's class, for the message
+	 * @param t	what the call threw
+	 * @return the exception to throw, with what the call threw as its cause
+	 */
+	private static @Nonnull IllegalStateException callThrew(@Nonnull String className, @Nonnull Throwable t) {
+		return new IllegalStateException(String.format("<call className=\"%s\" /> threw %s", className, reason(t)), t);
 	}
 
 	/**
@@ -2136,7 +2156,7 @@ public abstract class InterpretedWebDriverExecutor<
 	 * @throws MetaDataException	if the list grid cannot be resolved, or the column is not one of its query, or
 	 * 								cannot be filtered or sorted
 	 */
-	@SuppressWarnings("java:S3776") // one linear sequence of steps and checks: splitting it would scatter the order it reads in
+	@SuppressWarnings("java:S3776") // a chain of lookups from the step to the query's column, each failing with its own message
 	private void checkListGridColumn(@Nonnull Step step,
 										@Nullable String moduleName,
 										@Nullable String documentName,
@@ -2389,7 +2409,6 @@ public abstract class InterpretedWebDriverExecutor<
 	 * A SAIL failure that already names its interaction and step.
 	 */
 	private static final class SailFailure extends AssertionError {
-		/** Serialization version. */
 		private static final long serialVersionUID = 4217359713946618402L;
 
 		/**
@@ -2455,7 +2474,7 @@ public abstract class InterpretedWebDriverExecutor<
 	 * @param itemPath	the path, or null for the module only
 	 * @return the path; its item is null if the path is not in the module's menu
 	 */
-	@SuppressWarnings("java:S3776") // one linear sequence of steps and checks: splitting it would scatter the order it reads in
+	@SuppressWarnings("java:S3776") // a walk down the menu levels that stops at the first missing name
 	protected static @Nonnull SailMenuPath resolveMenuPath(@Nonnull String moduleName, @Nullable String itemPath) {
 		org.skyve.metadata.customer.Customer c = org.skyve.CORE.getUser().getCustomer();
 		org.skyve.metadata.module.Module m = c.getModule(moduleName);
@@ -2505,28 +2524,45 @@ public abstract class InterpretedWebDriverExecutor<
 	 * @param shown	true if any rendering of the widget is shown
 	 * @param enabled	true if a shown rendering is enabled
 	 */
-	@SuppressWarnings("java:S3776") // one linear sequence of steps and checks: splitting it would scatter the order it reads in
 	protected final void checkWidget(@Nonnull TestWidget test, @Nonnull String identifier, boolean shown, boolean enabled) {
 		Boolean expectedEnabled = test.getEnabled();
 		if (expectedEnabled != null) {
-			String actualWhenShown = enabled ? ENABLED : DISABLED;
-			String actual = shown ? actualWhenShown : NOT_SHOWN;
-			selenide.trace(String.format("test [%s] is shown and %s", identifier, expectedEnabled.booleanValue() ? ENABLED : DISABLED));
-			check(shown && (enabled == expectedEnabled.booleanValue()),
-					() -> String.format("expected [%s] to be shown and %s but it is %s",
-											identifier,
-											expectedEnabled.booleanValue() ? ENABLED : DISABLED,
-											actual));
+			checkEnabled(identifier, shown, enabled, expectedEnabled.booleanValue());
 		}
 		else {
-			boolean expectedVisible = test.isExpectedVisible();
-			selenide.trace(String.format("test [%s] is %s", identifier, expectedVisible ? SHOWN : NOT_SHOWN));
-			check(shown == expectedVisible,
-					() -> String.format("expected [%s] to be %s but it is %s",
-											identifier,
-											expectedVisible ? SHOWN : NOT_SHOWN,
-											shown ? SHOWN : NOT_SHOWN));
+			checkShown(identifier, shown, test.isExpectedVisible());
 		}
+	}
+
+	/**
+	 * Checks that a widget is shown, and enabled or disabled, under the test strategy.
+	 *
+	 * @param identifier	the widget's identifier, for the messages
+	 * @param shown	true if any rendering of the widget is shown
+	 * @param enabled	true if a shown rendering is enabled
+	 * @param expectedEnabled	true if the widget should be enabled, false if disabled
+	 */
+	private void checkEnabled(@Nonnull String identifier, boolean shown, boolean enabled, boolean expectedEnabled) {
+		String expected = expectedEnabled ? ENABLED : DISABLED;
+		String actualWhenShown = enabled ? ENABLED : DISABLED;
+		String actual = shown ? actualWhenShown : NOT_SHOWN;
+		selenide.trace(String.format("test [%s] is shown and %s", identifier, expected));
+		check(shown && (enabled == expectedEnabled),
+				() -> String.format("expected [%s] to be shown and %s but it is %s", identifier, expected, actual));
+	}
+
+	/**
+	 * Checks that a widget is shown, or is not, under the test strategy.
+	 *
+	 * @param identifier	the widget's identifier, for the messages
+	 * @param shown	true if any rendering of the widget is shown
+	 * @param expectedVisible	true if the widget should be shown
+	 */
+	private void checkShown(@Nonnull String identifier, boolean shown, boolean expectedVisible) {
+		String expected = expectedVisible ? SHOWN : NOT_SHOWN;
+		selenide.trace(String.format("test [%s] is %s", identifier, expected));
+		check(shown == expectedVisible,
+				() -> String.format("expected [%s] to be %s but it is %s", identifier, expected, shown ? SHOWN : NOT_SHOWN));
 	}
 
 	/**

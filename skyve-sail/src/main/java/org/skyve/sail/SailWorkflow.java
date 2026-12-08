@@ -517,7 +517,10 @@ public final class SailWorkflow {
 	 * @param keepBrowser	true to keep the browser open for the next run if this one passes; false to stop it
 	 * @param ownBrowser	true to start in a browser of its own, leaving a kept one alone; false to carry on in the kept one
 	 */
-	@SuppressWarnings({"java:S106", "java:S3776"}) // the harness reports its progress and failures on the console of the test run; there is no logger to send them to; one linear sequence of steps and checks: splitting it would scatter the order it reads in
+	@SuppressWarnings({
+		"java:S106", // the harness reports its progress and failures on the console of the test run; there is no logger to send them to
+		"java:S3776" // the leg loop and its browser clean-up in the finally share the browser and pass state
+	})
 	private void run(@Nonnull List<Leg> legs, @Nullable Member member, boolean keepBrowser, boolean ownBrowser) {
 		if (legs.isEmpty()) {
 			throw new IllegalArgumentException("A SAIL workflow needs at least one automation");

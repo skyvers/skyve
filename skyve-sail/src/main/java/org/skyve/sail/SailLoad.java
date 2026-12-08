@@ -39,14 +39,14 @@ import org.skyve.impl.util.XMLMetaData;
 import org.skyve.impl.util.XMLMetaData.SAILRoot;
 import org.skyve.metadata.sail.language.Suite;
 import org.skyve.metadata.user.User;
-import org.skyve.web.UserAgentType;
-
-import jakarta.annotation.Nonnull;
-import jakarta.annotation.Nullable;
 import org.skyve.sail.SailLoadReport.Iteration;
 import org.skyve.sail.SailLoadReport.Recorder;
 import org.skyve.sail.SailLoadReport.Sample;
 import org.skyve.sail.SailLoadReport.Violation;
+import org.skyve.web.UserAgentType;
+
+import jakarta.annotation.Nonnull;
+import jakarta.annotation.Nullable;
 
 /**
  * Runs SAIL as many virtual users at once, for a load or stress test: a composable utility that any test can use, whatever
@@ -141,7 +141,6 @@ public final class SailLoad {
 	public static final class VirtualUser {
 		/** The user's number, from 1. */
 		private final int number;
-		/** The user's own engine. */
 		private final SailWorkflow workflow;
 		/** Reads the time in nanoseconds. */
 		private final LongSupplier clock;
@@ -289,7 +288,6 @@ public final class SailLoad {
 	 * The scheduler of a real run: a scheduled thread pool with a thread for each virtual user.
 	 */
 	static final class ExecutorScheduler implements Scheduler {
-		/** The pool that runs the users. */
 		private final ScheduledExecutorService executor;
 
 		/**
@@ -829,7 +827,12 @@ public final class SailLoad {
 	 * @return the report
 	 * @throws IllegalArgumentException	if a setting is invalid
 	 */
-	@SuppressWarnings({"resource", "java:S106", "java:S1141", "java:S2142"}) // the prefixing stream wraps standard output, which must stay open: it is put back, not closed; the harness reports its progress and failures on the console of the test run; there is no logger to send them to; the outer try owns the clean-up of what the inner one does: extracting the inner would split them; the interrupt is handled here: the flag is deliberately left clear so that the clean-up that follows can wait
+	@SuppressWarnings({
+		"resource", // the prefixing stream wraps standard output, which must stay open: it is put back, not closed
+		"java:S106", // the harness reports its progress and failures on the console of the test run; there is no logger to send them to
+		"java:S1141", // the outer try owns the clean-up of what the inner one does: extracting the inner would split them
+		"java:S2142" // the interrupt is handled here: the flag is deliberately left clear so that the clean-up that follows can wait
+	})
 	@Nonnull SailLoadReport execute(@Nonnull String name, @Nonnull VirtualUserTask task) {
 		SailSettings.Environment sources = (environment == null) ? SailSettings.Environment.current() : environment;
 		List<SailSettings.Layer> layers = (settings == load) ? List.of(load.layer()) : List.of(load.layer(), settings.layer());

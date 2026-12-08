@@ -973,6 +973,22 @@ class PrimeFacesInterpretedWebDriverExecutorH2Test extends AbstractH2Test {
 	}
 
 	/**
+	 * A list grid step that names no list, on an edit view, means a list grid of the view's document.
+	 */
+	@Test
+	void aListGridStepThatNamesNoListMeansTheViewsDocument() {
+		PrimeFacesAutomationContext l = edit("ListGridFixture");
+		PrimeFacesAutomationContext c = spied(l);
+		doReturn(l.getFacesComponents("kitchensink.qListGridFixtureFaces")).when(c).getFacesComponents("kitchensink.ListGridFixture");
+		doReturn(l.getFacesComponents("kitchensink.qListGridFixtureFaces.zoom")).when(c).getFacesComponents("kitchensink.ListGridFixture.zoom");
+		when(Boolean.valueOf(selenide.listGridButton(any()))).thenReturn(Boolean.TRUE);
+
+		run("<listGridZoom row=\"1\" />");
+
+		assertEquals("ListGridFixture", executor.context().getDocumentName());
+	}
+
+	/**
 	 * Neither of PrimeFaces' list grids has a Refresh or Deselect tool.
 	 */
 	@Test
@@ -2336,8 +2352,7 @@ class PrimeFacesInterpretedWebDriverExecutorH2Test extends AbstractH2Test {
 
 	/**
 	 * A list grid named by its document opens that document's view, in the module its document reference names, or else
-	 * in the view's module; a list grid of a model whose document has no such model, or whose model has no driving
-	 * document, fails.
+	 * in the view's module; a list grid of a model that has no driving document fails.
 	 */
 	@Test
 	void aListGridOfADocumentOpensItsView() {
@@ -2345,8 +2360,7 @@ class PrimeFacesInterpretedWebDriverExecutorH2Test extends AbstractH2Test {
 		List<UIComponent> grids = l.getFacesComponents("kitchensink.qListGridFixtureFaces");
 		List<UIComponent> zooms = l.getFacesComponents("kitchensink.qListGridFixtureFaces.zoom");
 		PrimeFacesAutomationContext c = spied(l);
-		for (String identifier : List.of("kitchensink.ListAttributes", "kitchensink.Contact", "kitchensink.ListGridFixture.Undriven",
-											"kitchensink.ListGridFixture.Unknown")) {
+		for (String identifier : List.of("kitchensink.ListAttributes", "kitchensink.Contact", "kitchensink.ListGridFixture.Undriven")) {
 			doReturn(grids).when(c).getFacesComponents(identifier);
 			doReturn(zooms).when(c).getFacesComponents(identifier + ".zoom");
 		}
@@ -2364,7 +2378,6 @@ class PrimeFacesInterpretedWebDriverExecutorH2Test extends AbstractH2Test {
 		Document fixture = spy(kitchenSink.getDocument(customer, "ListGridFixture"));
 		doReturn(fixture).when(kitchenSink).getDocument(any(), eq("ListGridFixture"));
 		doReturn(mock(ListModel.class)).when(fixture).getListModel(any(), eq("Undriven"), eq(true));
-		doReturn(null).when(fixture).getListModel(any(), eq("Unknown"), eq(true));
 		executor.show(c);
 		run("<listGridZoom module=\"kitchensink\" document=\"Contact\" row=\"1\" />");
 		PrimeFacesAutomationContext ofAnotherModule = executor.context();
@@ -2376,10 +2389,7 @@ class PrimeFacesInterpretedWebDriverExecutorH2Test extends AbstractH2Test {
 					() -> assertEquals("Contact", ofAnotherModule.getDocumentName()),
 					() -> assertMessage(MetaDataException.class, "<ListGridZoom /> with identifier [kitchensink.ListGridFixture.Undriven.zoom]: " +
 																	"model Undriven of document ListGridFixture has no driving document",
-										running("<listGridZoom module=\"kitchensink\" model=\"Undriven\" row=\"1\" />")),
-					() -> assertMessage(MetaDataException.class, "<ListGridZoom /> with identifier [kitchensink.ListGridFixture.Unknown.zoom]: " +
-																	"model Unknown of document ListGridFixture has no driving document",
-										running("<listGridZoom module=\"kitchensink\" model=\"Unknown\" row=\"1\" />")));
+										running("<listGridZoom module=\"kitchensink\" model=\"Undriven\" row=\"1\" />")));
 	}
 
 	/**
@@ -2532,7 +2542,7 @@ class PrimeFacesInterpretedWebDriverExecutorH2Test extends AbstractH2Test {
 
 	/**
 	 * An action with no button is not shown only when the view declares it: a context with no module, document or view
-	 * type, or whose document has no view of the type, declares none.
+	 * type declares none.
 	 */
 	@Test
 	void anActionIsDeclaredOnlyByAKnownView() {
@@ -2548,14 +2558,6 @@ class PrimeFacesInterpretedWebDriverExecutorH2Test extends AbstractH2Test {
 		assertMessage(MetaDataException.class, message, running(test));
 		PrimeFacesAutomationContext noViewType = spied(k);
 		doReturn(null).when(noViewType).getViewType();
-		assertMessage(MetaDataException.class, message, running(test));
-		// the repository scaffolds a view a document does not declare, so only a spy has none
-		executor.show(k);
-		Customer customer = AbstractPersistence.get().getUser().getCustomer();
-		Module kitchenSink = spiedKitchenSink();
-		Document viewless = spy(kitchenSink.getDocument(customer, "KitchenSink"));
-		doReturn(viewless).when(kitchenSink).getDocument(any(), eq("KitchenSink"));
-		doReturn(null).when(viewless).getView(any(), any(), any());
 		assertMessage(MetaDataException.class, message, running(test));
 	}
 

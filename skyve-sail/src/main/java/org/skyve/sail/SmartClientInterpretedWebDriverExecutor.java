@@ -332,7 +332,10 @@ public class SmartClientInterpretedWebDriverExecutor extends InterpretedWebDrive
 	 * everything else is typed. While a data grid row is being edited inline (after {@code dataGridEdit}
 	 * or {@code dataGridNew} on an inline grid), the binding is first tried as a column of that grid.
 	 */
-	@SuppressWarnings({"null", "java:S2589"}) // checks values the annotations say are non-null; a defensive null check on a value that XML, a library or the metadata can still leave null
+	@SuppressWarnings({
+		"null", // checks values the annotations say are non-null: SAIL XML turns a blank value into null
+		"java:S2589" // SAIL XML turns a blank value into null, though the getter says it is non-null
+	})
 	@Override
 	public void executeDataEnter(DataEnter dataEnter) {
 		Match match = dataEnter.getEffectiveMatch();
@@ -617,7 +620,10 @@ public class SmartClientInterpretedWebDriverExecutor extends InterpretedWebDrive
 		button(action, action.getActionName(), action.getConfirm(), action.getTestSuccess());
 	}
 
-	@SuppressWarnings({"java:S2583", "java:S2589"}) // a defensive null check on a value that XML, a library or the metadata can still leave null
+	@SuppressWarnings({
+		"java:S2583", // SAIL XML turns a blank value into null, though the getter says it is non-null
+		"java:S2589" // SAIL XML turns a blank value into null, though the getter says it is non-null
+	})
 	@Override
 	public void executeLookupDescriptionAutoComplete(LookupDescriptionAutoComplete complete) {
 		String search = complete.getSearch();
@@ -1061,7 +1067,9 @@ public class SmartClientInterpretedWebDriverExecutor extends InterpretedWebDrive
 	}
 
 	/**
-	 * Constructs a PushEditContext based on the current view type and provided identifiers.
+	 * Works out the module and document of the edit view that a list grid's New or zoom opens: the view's own document
+	 * on a list view, else the document of the step's query, document or model (a document of the view's module when
+	 * the step names one without a module), or of the view's document when the step names none of them.
 	 *
 	 * @param queryName optional query name to resolve metadata
 	 * @param documentName optional document name to resolve metadata
@@ -1069,7 +1077,10 @@ public class SmartClientInterpretedWebDriverExecutor extends InterpretedWebDrive
 	 * @param step the Step object providing context for error reporting
 	 * @return a PushEditContext with module and document names set appropriately
 	 */
-	@SuppressWarnings({"null", "java:S2637"}) // a null here fails the test; uses a nullable result where the API expects non-null; checks values the annotations say are non-null; the argument comes from metadata lookups that this analysis cannot show are non-null here
+	@SuppressWarnings({
+		"null", // a null here fails the test; uses a nullable result where the API expects non-null
+		"java:S2637" // the argument comes from metadata lookups that this analysis cannot show are non-null here
+	})
 	private @Nonnull PushEditContext listGridContext(@Nullable String queryName,
 														@Nullable String documentName,
 														@Nullable String modelName,
@@ -1082,14 +1093,7 @@ public class SmartClientInterpretedWebDriverExecutor extends InterpretedWebDrive
 			result.setModuleName(context.getModuleName());
 			result.setDocumentName(context.getDocumentName());
 		} else {
-			String key = null;
-			if (queryName != null) {
-				key = queryName;
-			} else if (documentName != null) {
-				key = documentName;
-			} else if (modelName != null) {
-				key = modelName;
-			}
+			String key = listKey(queryName, documentName, modelName, context);
 
 			Customer c = CORE.getUser().getCustomer();
 			Module m = c.getModule(context.getModuleName());
@@ -1101,7 +1105,9 @@ public class SmartClientInterpretedWebDriverExecutor extends InterpretedWebDrive
 			} else {
 				DocumentRef r = m.getDocumentRefs().get(key);
 				if (r != null) {
-					result.setModuleName(r.getReferencedModuleName());
+					// a document of this module has no referenced module
+					String referencedModuleName = r.getReferencedModuleName();
+					result.setModuleName((referencedModuleName == null) ? m.getName() : referencedModuleName);
 					result.setDocumentName(key);
 				} else {
 					Document d = m.getDocument(c, context.getDocumentName());
@@ -1118,13 +1124,39 @@ public class SmartClientInterpretedWebDriverExecutor extends InterpretedWebDrive
 	}
 
 	/**
+	 * Returns the name a list grid step finds its list by: its query, else its document, else its model, else the view's
+	 * document, as the step's identifier does when the step names no list.
+	 *
+	 * @param queryName	the step's query, or null
+	 * @param documentName	the step's document, or null
+	 * @param modelName	the step's model, or null
+	 * @param context	the view the step is on
+	 * @return the name
+	 */
+	private static String listKey(@Nullable String queryName,
+									@Nullable String documentName,
+									@Nullable String modelName,
+									@Nonnull SmartClientAutomationContext context) {
+		if (queryName != null) {
+			return queryName;
+		}
+		if (documentName != null) {
+			return documentName;
+		}
+		return (modelName != null) ? modelName : context.getDocumentName();
+	}
+
+	/**
 	 * Compares the value the widget bound to the binding displays with the expected value.
 	 * <p>
 	 * The displayed value is compared as a trimmed string: checkboxes display {@code true} or {@code false},
 	 * combos and radios their option's text, dates and times their formatted text, rich text its text
 	 * (or its HTML), sliders their number. A lookup description displays its description.
 	 */
-	@SuppressWarnings({"null", "java:S2583"}) // checks a value the annotations say is non-null: SAIL XML turns a blank value into null; a defensive null check on a value that XML, a library or the metadata can still leave null
+	@SuppressWarnings({
+		"null", // checks values the annotations say are non-null: SAIL XML turns a blank value into null
+		"java:S2583" // SAIL XML turns a blank value into null, though the getter says it is non-null
+	})
 	@Override
 	public void executeTestValue(TestValue test) {
 		if (isNoneStrategy()) {
