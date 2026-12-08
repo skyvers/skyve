@@ -9,6 +9,9 @@ public interface SelectOneCommand {
 
 	/**
 	 * Returns the zero-based index of the option to select.
+	 *
+	 * @return the option's position in the drop down list, from 0, as the list shows the options; a position the list
+	 * 			does not have fails the step
 	 */
 	int index();
 }

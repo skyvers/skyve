@@ -36,6 +36,14 @@ public final class SailViewRoles {
 	private final Map<String, List<String>> roleNamesByUserName = new HashMap<>();
 
 	/**
+	 * Creates a register with no users: until one is registered, the executors build every view as the every-role user
+	 * ({@link SailUsers#bootstrapLikeUser}).
+	 */
+	public SailViewRoles() {
+		// no user is registered yet
+	}
+
+	/**
 	 * Registers the roles of a user, replacing any roles registered for the user before.
 	 *
 	 * @param userName	the user name as the script signs in with it

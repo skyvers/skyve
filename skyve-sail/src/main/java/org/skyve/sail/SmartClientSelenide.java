@@ -87,6 +87,14 @@ public class SmartClientSelenide extends Selenide<
 	private String lastProblem;
 
 	/**
+	 * Creates a driver with no browser. It drives no page until {@link #startBrowser(BrowserConfiguration)} starts one;
+	 * {@link #stopBrowser()} quits it.
+	 */
+	public SmartClientSelenide() {
+		// the browser is set when it starts
+	}
+
+	/**
 	 * An element found for a locator, with what SmartClient says about the widget.
 	 *
 	 * @param element	the element

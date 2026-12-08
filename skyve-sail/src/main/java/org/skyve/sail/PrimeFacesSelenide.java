@@ -101,6 +101,13 @@ public class PrimeFacesSelenide extends Selenide<
 	/** Matches a run of white space, to collapse it to one space. */
 	private static final Pattern WHITESPACE = Pattern.compile("\\s+");
 
+	/**
+	 * Creates a driver with no browser. It drives no page until {@link #startBrowser(BrowserConfiguration)} starts one;
+	 * {@link #stopBrowser()} quits it.
+	 */
+	public PrimeFacesSelenide() {
+		// the browser is set when it starts
+	}
 
 	/**
 	 * Clicks the command's button, answering yes to any confirmation or question that shows, and waits for the response.
