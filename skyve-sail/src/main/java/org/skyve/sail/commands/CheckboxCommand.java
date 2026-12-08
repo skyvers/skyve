@@ -7,5 +7,10 @@ package org.skyve.sail.commands;
  */
 public interface CheckboxCommand {
 
+	/**
+	 * Returns the checked state to set.
+	 *
+	 * @return the checked state to set
+	 */
 	Boolean value();
 }

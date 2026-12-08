@@ -31,7 +31,10 @@ import org.openqa.selenium.safari.SafariOptions;
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
 
+/** Starts, tracks and stops the Selenium browser that a SAIL executor drives, whichever of Chrome, Firefox, Safari or Edge the resolved settings name. */
 abstract class CrossBrowserSelenium {
+	/** The name of the experimental option that holds Chrome's and Edge's browser preferences. */
+	private static final String PREFS = "prefs";
 	/** The Chrome and Edge argument that turns features off, followed by their names, comma separated. */
 	static final String DISABLE_FEATURES = "--disable-features=";
 	/**
@@ -45,8 +48,11 @@ abstract class CrossBrowserSelenium {
 	/** The page every browser opens on when it starts, whatever its profile. */
 	static final String START_PAGE = "about:blank";
 
+	/** The Selenium driver of the started browser; null before it starts. */
 	protected WebDriver driver;
+	/** The configuration the browser was started with; null before it starts. */
 	protected BrowserConfiguration configuration;
+	/** Selenium's gesture builder for the started browser; null before it starts. */
 	protected Actions actions;
 	/** The settings the browser was started with, resolved from its configuration; null before it starts. */
 	protected SailSettings settings;
@@ -139,6 +145,14 @@ abstract class CrossBrowserSelenium {
 		return changes.isEmpty() ? null : String.join(", ", changes);
 	}
 
+	/**
+	 * Adds a description of a difference to the list if the two values are not equal.
+	 *
+	 * @param changes	the list to add to
+	 * @param what	the name of the thing compared
+	 * @param from	the value the browser started with
+	 * @param to	the value the next script asks for
+	 */
 	private static void change(@Nonnull List<String> changes, @Nonnull String what, @Nullable Object from, @Nullable Object to) {
 		if (! Objects.equals(from, to)) {
 			changes.add(what + ' ' + from + " -> " + to);
@@ -309,8 +323,8 @@ abstract class CrossBrowserSelenium {
 	 */
 	static @Nullable Object chromiumPreferences(@Nonnull ChromiumOptions<?> options) {
 		for (Object value : options.asMap().values()) {
-			if ((value instanceof Map<?, ?> map) && map.containsKey("prefs")) {
-				return map.get("prefs");
+			if ((value instanceof Map<?, ?> map) && map.containsKey(PREFS)) {
+				return map.get(PREFS);
 			}
 		}
 		return null;
@@ -329,7 +343,7 @@ abstract class CrossBrowserSelenium {
 		if (existing instanceof Map) {
 			preferences.putAll((Map<String, Object>) existing);
 		}
-		options.setExperimentalOption("prefs", preferences);
+		options.setExperimentalOption(PREFS, preferences);
 	}
 
 	/**
@@ -362,7 +376,12 @@ abstract class CrossBrowserSelenium {
 		arguments.add(DISABLE_FEATURES + String.join(",", features));
 	}
 
-	/** Adds the profile's {@code --user-data-dir}, if any, then the extra arguments but {@code --disable-features}. */
+	/**
+	 * Adds the profile's {@code --user-data-dir}, if any, then the extra arguments but {@code --disable-features}.
+	 *
+	 * @param arguments	the browser arguments to append to
+	 * @param config	the profile and extra arguments
+	 */
 	private static void addProfileAndArguments(@Nonnull List<String> arguments, @Nonnull BrowserConfiguration config) {
 		Path profile = config.getProfile();
 		if (profile != null) {
@@ -462,12 +481,24 @@ abstract class CrossBrowserSelenium {
 		setupBrowser(config, resolved);
 	}
 
+	/**
+	 * Starts Edge and sets it up.
+	 *
+	 * @param config	the user agent, window size, profile, extra arguments and timeouts
+	 * @param resolved	the settings: the headless mode and the timeout
+	 */
 	private void setupEdge(BrowserConfiguration config, SailSettings resolved) {
 		driver = new EdgeDriver(edgeOptions(config, resolved.headless()));
 		
 		setupBrowser(config, resolved);
 	}
 	
+	/**
+	 * Applies the configuration's timeouts and window size to the started browser, and opens its start page.
+	 *
+	 * @param config	the timeouts and window size
+	 * @param resolved	the settings: the default page load timeout
+	 */
 	private void setupBrowser(BrowserConfiguration config, SailSettings resolved) {
 		Options manage = driver.manage();
 		

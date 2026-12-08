@@ -47,6 +47,7 @@ import org.skyve.sail.browser.SailBrowserControl;
 public final class CheckRequests extends AbstractSailCall {
 	/** How many of the last requests in the log a failure lists. */
 	private static final int LAST = 8;
+	/** The name of the parameter that selects failed requests. */
 	private static final String FAILED = "failed";
 
 	/** Takes matching, failed, exactly, atLeast, atMost, waitMillis, clear and ignoreServiceWorkerCopies. */
@@ -148,12 +149,27 @@ public final class CheckRequests extends AbstractSailCall {
 		return (value == null) ? null : compile(parameters, name, value);
 	}
 
-	/** Returns a required parameter that is a regular expression; see {@link #optionalPattern}. */
+	/**
+	 * Returns a required parameter that is a regular expression; see {@link #optionalPattern}.
+	 *
+	 * @param parameters	a call's parameters
+	 * @param name	the parameter's name
+	 * @return the expression
+	 * @throws IllegalArgumentException	if it is left out, or isn't a regular expression
+	 */
 	private static @Nonnull Pattern pattern(@Nonnull SailCallParameters parameters, @Nonnull String name) {
 		return compile(parameters, name, parameters.required(name));
 	}
 
-	/** Compiles a parameter's value as a regular expression, or says why it isn't one. */
+	/**
+	 * Compiles a parameter's value as a regular expression, or says why it isn't one.
+	 *
+	 * @param parameters	a call's parameters, for the message
+	 * @param name	the parameter's name, for the message
+	 * @param value	the parameter's value
+	 * @return the expression
+	 * @throws IllegalArgumentException	if the value isn't a regular expression
+	 */
 	private static @Nonnull Pattern compile(@Nonnull SailCallParameters parameters, @Nonnull String name, @Nonnull String value) {
 		try {
 			return Pattern.compile(value);
@@ -172,6 +188,12 @@ public final class CheckRequests extends AbstractSailCall {
 	 * @param atMost	the most
 	 */
 	private record Count(int exactly, int atLeast, int atMost) {
+		/**
+		 * Indicates whether a count satisfies every bound that was given.
+		 *
+		 * @param n	the count
+		 * @return true if it does
+		 */
 		boolean holds(int n) {
 			return ((exactly < 0) || (n == exactly)) && ((atLeast < 0) || (n >= atLeast)) && ((atMost < 0) || (n <= atMost));
 		}

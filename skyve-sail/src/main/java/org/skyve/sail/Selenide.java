@@ -66,11 +66,14 @@ public abstract class Selenide<
 		TABC extends TabCommand,
 		TXTC extends TextCommand,
 		SELC extends SelectOneCommand> extends CrossBrowserSelenium {
+	/** Name of the sign in page's password field. */
+	private static final String PASSWORD = "password";
 
 	/**
 	 * System property naming the timeout in seconds for every wait on the browser (default 30).
 	 * @deprecated	use {@link SailSettings#TIMEOUT_SECONDS}
 	 */
+	@SuppressWarnings("java:S1133") // deprecated on purpose: callers get a warning naming the replacement until a later release removes it
 	@Deprecated(since = "10")
 	public static final String TIMEOUT_PROPERTY = SailSettings.TIMEOUT_SECONDS;
 	/**
@@ -78,12 +81,20 @@ public abstract class Selenide<
 	 * properties file) when this class was loaded; the default if they were invalid then.
 	 * @deprecated	use {@link #timeout()}, the timeout of this browser's own settings, which code can set too
 	 */
+	@SuppressWarnings("java:S1133") // deprecated on purpose: callers get a warning naming the replacement until a later release removes it
 	@Deprecated(since = "10")
 	public static final Duration TIMEOUT = initialTimeout();
 
+	/** The application's base URL, taken from the settings when the browser starts. */
 	private String baseUrl;
+	/** The error the last sign in showed, or null if it showed none. */
 	private String loginError;
 
+	/**
+	 * Returns the timeout from the settings outside code, or the default if they are invalid.
+	 *
+	 * @return the timeout
+	 */
 	private static @Nonnull Duration initialTimeout() {
 		try {
 			return SailSettings.resolve().timeout();
@@ -101,11 +112,13 @@ public abstract class Selenide<
 	 *
 	 * @return the timeout; before the browser starts, the timeout of the settings outside code
 	 */
+	@SuppressWarnings("java:S1845") // the name is API that SAIL scripts and tests call: renaming it would break them
 	public @Nonnull Duration timeout() {
 		SailSettings resolved = settings;
 		return (resolved == null) ? TIMEOUT : resolved.timeout();
 	}
 
+	@SuppressWarnings("java:S2696") // Selenide's global timeout is Selenide's own static state: it is set to this browser's timeout when the browser starts or changes settings
 	@Override
 	public void startBrowser(@SuppressWarnings("hiding") BrowserConfiguration configuration, @Nonnull SailSettings resolved) {
 		super.startBrowser(configuration, resolved);
@@ -122,6 +135,7 @@ public abstract class Selenide<
 	 *
 	 * @param other	the instance whose browser to drive
 	 */
+	@SuppressWarnings("java:S2696") // Selenide's global timeout is Selenide's own static state: it is set to this browser's timeout when the browser starts or changes settings
 	@Override
 	public void useBrowserOf(@Nonnull CrossBrowserSelenium other) {
 		super.useBrowserOf(other);
@@ -145,6 +159,7 @@ public abstract class Selenide<
 	 * @param resolved	the next script's settings, resolved from the configuration
 	 * @param next	the next script's configuration
 	 */
+	@SuppressWarnings("java:S2696") // Selenide's global timeout is Selenide's own static state: it is set to this browser's timeout when the browser starts or changes settings
 	public void useSettings(@Nonnull SailSettings resolved, @Nonnull BrowserConfiguration next) {
 		String change = browserChange(resolved, next);
 		if (change == null) {
@@ -276,6 +291,7 @@ public abstract class Selenide<
 	 * @param password login password
 	 * @param remember true to tick the Remember me box, false to untick it, or null to leave it as the page shows it
 	 */
+	@SuppressWarnings("java:S3776") // one linear sequence of steps and checks: splitting it would scatter the order it reads in
 	public void login(@Nullable String customer, @Nonnull String username, @Nonnull String password, @Nullable Boolean remember) {
 		loginError = null;
 		open(baseUrl);
@@ -291,9 +307,9 @@ public abstract class Selenide<
 				$(byName("customer")).val(customer);
 			}
 			$(byName("user")).val(username);
-			$(byName("password")).val(password);
+			$(byName(PASSWORD)).val(password);
 			typed = username.equals($(byName("user")).getValue()) &&
-						password.equals($(byName("password")).getValue()) &&
+						password.equals($(byName(PASSWORD)).getValue()) &&
 						((customer == null) || customer.equals($(byName("customer")).getValue()));
 			if (! typed) {
 				trace("    the sign in fields did not take the typed values - type them again");
@@ -325,7 +341,7 @@ public abstract class Selenide<
 		waitFor(d -> Boolean.valueOf("complete".equals(((JavascriptExecutor) d).executeScript("return document.readyState"))));
 
 		// A failed sign in comes back to the sign in page with an error message
-		if ($("input[type=\"submit\"]").exists() && $(byName("password")).exists()) {
+		if ($("input[type=\"submit\"]").exists() && $(byName(PASSWORD)).exists()) {
 			SelenideElement error = $(".ui.error.message");
 			loginError = error.exists() ? error.text().replaceAll("\\s+", " ").trim() : "still on the sign in page";
 		}
@@ -888,7 +904,7 @@ public abstract class Selenide<
 	 * 
 	 * @param comment comment to output
 	 */
-	@SuppressWarnings("static-method")
+	@SuppressWarnings({"static-method", "java:S106"}) // the harness reports its progress and failures on the console of the test run; there is no logger to send them to
 	public void trace(String comment) {
 		System.out.println(comment);
 	}
@@ -904,6 +920,7 @@ public abstract class Selenide<
 		try {
 			Thread.sleep(millis);
 		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
 			throw new DomainException("Couldn't pause", e);
 		}
 	}

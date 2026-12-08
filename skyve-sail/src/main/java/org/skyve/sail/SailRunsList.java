@@ -35,6 +35,11 @@ import jakarta.annotation.Nullable;
  * ({@value SailMedia#RUNS_ORDER_JS}), from which each run page makes its previous and next run buttons.
  */
 final class SailRunsList {
+	private static final String INDEX_HTML = "index.html";
+	private static final String PLAYER_HTML = "player.html";
+	private static final String TD_END_ROW = "</td></tr>";
+	private static final String SPAN_CLOSE = "</span>";
+	private static final String TD_NEXT_CELL = "</td><td>";
 	/** The columns of a session's table, by heading; every row has one cell for each. */
 	private static final List<String> HEADINGS = List.of("#", "Started", "Run", "Result", "Steps", "Time", "");
 	/** A run or session folder's leading time, e.g. {@code 20261106-120000}. */
@@ -99,7 +104,7 @@ final class SailRunsList {
 		List<ListedRun> runs = new ArrayList<>();
 		try (DirectoryStream<Path> children = Files.newDirectoryStream(base, Files::isDirectory)) {
 			for (Path child : children) {
-				if (Files.exists(child.resolve("index.html")) || Files.exists(child.resolve("player.html"))) {
+				if (Files.exists(child.resolve(INDEX_HTML)) || Files.exists(child.resolve(PLAYER_HTML))) {
 					runs.add(new ListedRun(child, readRunJson(child)));
 				}
 			}
@@ -133,6 +138,7 @@ final class SailRunsList {
 	 *			when the list is in it
 	 * @return the page
 	 */
+	@SuppressWarnings("java:S127") // the loop moves past the entries its body has just consumed
 	static @Nonnull String runsIndexHtml(@Nonnull List<ListedRun> runs, @Nonnull String runsLink) {
 		long failedRuns = runs.stream().filter(ListedRun::failed).count();
 		StringBuilder result = new StringBuilder(4096 + (runs.size() * 768));
@@ -167,6 +173,7 @@ final class SailRunsList {
 	 * @param runsLink	the runs' directory relative to the list, or empty
 	 * @return the next group number (groups number the file and unit headings across the page, for the filters)
 	 */
+	@SuppressWarnings({"java:S127", "java:S3776"}) // the loop moves past the entries its body has just consumed; one linear sequence of steps and checks: splitting it would scatter the order it reads in
 	private static int sessionHtml(@Nonnull StringBuilder out, @Nonnull String session, @Nonnull List<ListedRun> runs, int firstGroup,
 									@Nonnull String runsLink) {
 		int group = firstGroup;
@@ -184,7 +191,7 @@ final class SailRunsList {
 				suiteGroup = (suite == null) ? 0 : ++group;
 				if (suite != null) {
 					out.append("<tr class=\"group suite\" data-header=\"g").append(suiteGroup).append("\"><td colspan=\"").append(HEADINGS.size())
-						.append("\">Suite ").append(escape(suite)).append(descriptionHtml(run.text("suiteDescription"), "desc")).append("</td></tr>");
+						.append("\">Suite ").append(escape(suite)).append(descriptionHtml(run.text("suiteDescription"), "desc")).append(TD_END_ROW);
 				}
 			}
 			String runLabel = run.label();
@@ -193,7 +200,7 @@ final class SailRunsList {
 				fileGroup = (label == null) ? 0 : ++group;
 				if (label != null) {
 					out.append("<tr class=\"group\" data-header=\"g").append(fileGroup).append("\"><td colspan=\"").append(HEADINGS.size()).append("\">")
-						.append(escape(label)).append("</td></tr>");
+						.append(escape(label)).append(TD_END_ROW);
 				}
 			}
 			int end = unitEnd(runs, i);
@@ -225,7 +232,7 @@ final class SailRunsList {
 		out.append("<section class=\"session\"><h2>")
 			.append(session.isEmpty() ? "Earlier runs" : "Session started " + escape(startedFromFolder(session)))
 			.append(" <span class=\"muted\">").append(runs.size()).append(" runs")
-			.append(tests.isEmpty() ? "" : " &middot; " + escape(String.join(", ", tests))).append("</span>")
+			.append(tests.isEmpty() ? "" : " &middot; " + escape(String.join(", ", tests))).append(SPAN_CLOSE)
 			.append((failed == 0) ? "" : " <span class=\"badge fail\">" + failed + " failed</span>")
 			.append("</h2><div class=\"card table-wrap\"><table class=\"runs\"><thead><tr>");
 		HEADINGS.forEach(heading -> out.append("<th>").append(heading).append("</th>"));
@@ -250,7 +257,7 @@ final class SailRunsList {
 		out.append("<tr class=\"unit").append(unitFailed ? " fail" : "").append("\" data-header=\"g").append(unitGroup)
 			.append("\"><td></td><td></td><td><div class=\"summary\">").append(escape(unitTitle(legs)))
 			.append("</div><div class=\"muted small\">workflow of ").append(legs.size()).append(" legs</div>")
-			.append(descriptionHtml(legs.get(0).text("workflowDescription"), "desc")).append("</td><td>")
+			.append(descriptionHtml(legs.get(0).text("workflowDescription"), "desc")).append(TD_NEXT_CELL)
 			.append(unitFailed ? "<span class=\"badge fail\">Failed</span>" : "<span class=\"badge pass\">Passed</span>")
 			.append("</td><td></td><td class=\"num\">")
 			.append(duration(legs.stream().mapToLong(ListedRun::millis).sum())).append("</td><td></td></tr>");
@@ -290,6 +297,7 @@ final class SailRunsList {
 	}
 
 	/** Writes one run's row, linking to its pages through the runs' directory ({@code runsLink}, or empty). */
+	@SuppressWarnings("java:S3776") // one linear sequence of steps and checks: splitting it would scatter the order it reads in
 	private static void runRowHtml(@Nonnull StringBuilder out, @Nonnull ListedRun run, @Nonnull RowPlace place, @Nonnull String runsLink) {
 		Map<String, Object> summary = run.summary();
 		boolean failed = run.failed();
@@ -301,7 +309,8 @@ final class SailRunsList {
 			.append((suiteGroup == 0) ? "" : " data-s=\"g" + suiteGroup + '"')
 			.append((fileGroup == 0) ? "" : " data-g=\"g" + fileGroup + '"')
 			.append((unitGroup == 0) ? "" : " data-u=\"g" + unitGroup + '"');
-		String classes = (failed ? "fail" : "") + ((leg == 0) ? "" : (failed ? " leg" : "leg"));
+		String legClass = failed ? " leg" : "leg";
+		String classes = (failed ? "fail" : "") + ((leg == 0) ? "" : legClass);
 		out.append(classes.isEmpty() ? "" : " class=\"" + classes + '"').append("><td class=\"num muted\">").append(place.sequence()).append("</td>");
 		if (summary == null) {
 			out.append("<td class=\"num\">").append(escape(startedFromFolder(run.name()))).append("</td><td><div class=\"summary\">")
@@ -311,29 +320,30 @@ final class SailRunsList {
 			String started = String.valueOf(summary.get("started"));
 			Object label = summary.get("label");
 			long failedSteps = number(summary.get("failed"));
+			String failedBadge = (failedSteps == 0) ? "Failed" : failedSteps + " failed";
 			out.append("<td class=\"num\">").append(escape(run.session().isEmpty() ? started : started.substring(started.indexOf(' ') + 1)))
-				.append("</td><td>").append((leg == 0) ? "" : "<span class=\"leg-no\">leg " + leg + "</span>")
+				.append(TD_NEXT_CELL).append((leg == 0) ? "" : "<span class=\"leg-no\">leg " + leg + SPAN_CLOSE)
 				.append("<div class=\"summary\">").append(escape(run.title())).append("</div><div class=\"muted small\">")
 				.append(escape(String.valueOf(summary.get("test")))).append((label == null) ? "" : " &middot; " + escape(String.valueOf(label)))
 				.append("</div>")
 				// a workflow of one has no unit heading, so its run shows the workflow's description
 				.append((leg == 0) ? descriptionHtml(run.text("workflowDescription"), "desc") : "")
 				.append(descriptionHtml(run.text("description"), "desc"))
-				.append("</td><td>")
-				.append(failed ? "<span class=\"badge fail\">" + ((failedSteps == 0) ? "Failed" : failedSteps + " failed") + "</span>"
+				.append(TD_NEXT_CELL)
+				.append(failed ? "<span class=\"badge fail\">" + failedBadge + SPAN_CLOSE
 								: "<span class=\"badge pass\">Passed</span>")
 				.append("</td><td class=\"num\">").append(number(summary.get("steps")))
 				.append("</td><td class=\"num\">").append(duration(run.millis())).append("</td>");
 		}
 		String href = escape(runsLink + run.name());
 		out.append("<td class=\"links\">");
-		if (Files.exists(run.folder().resolve("index.html"))) {
+		if (Files.exists(run.folder().resolve(INDEX_HTML))) {
 			out.append("<a class=\"btn\" href=\"").append(href).append("/index.html\">Steps</a>");
 		}
-		if (Files.exists(run.folder().resolve("player.html"))) {
+		if (Files.exists(run.folder().resolve(PLAYER_HTML))) {
 			out.append("<a class=\"btn\" href=\"").append(href).append("/player.html\">Video</a>");
 		}
-		out.append("</td></tr>");
+		out.append(TD_END_ROW);
 	}
 
 	/**
@@ -351,8 +361,8 @@ final class SailRunsList {
 			entry.put("n", run.name());
 			entry.put("t", run.title());
 			entry.put("e", run.session());
-			entry.put("s", Boolean.valueOf(Files.exists(run.folder().resolve("index.html"))));
-			entry.put("v", Boolean.valueOf(Files.exists(run.folder().resolve("player.html"))));
+			entry.put("s", Boolean.valueOf(Files.exists(run.folder().resolve(INDEX_HTML))));
+			entry.put("v", Boolean.valueOf(Files.exists(run.folder().resolve(PLAYER_HTML))));
 			entry.put("f", Boolean.valueOf(run.failed()));
 			order.add(entry);
 		}

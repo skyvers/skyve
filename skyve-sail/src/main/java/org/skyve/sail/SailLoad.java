@@ -10,6 +10,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -100,6 +101,7 @@ public final class SailLoad {
 	static final Duration DEFAULT_FINISH = Duration.ofMinutes(5);
 	/** Where the reports go, under the working directory. */
 	static final Path REPORT_DIR = Path.of("target", "sail", "load");
+	/** Formats the time that starts the name of a run's report folder. */
 	private static final DateTimeFormatter FOLDER_TIME = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS");
 	/** The virtual user of this thread, for the trace's prefix; null on other threads. */
 	private static final ThreadLocal<String> TRACE_USER = new ThreadLocal<>();
@@ -137,13 +139,28 @@ public final class SailLoad {
 	 * A virtual user, as its task sees it in an iteration.
 	 */
 	public static final class VirtualUser {
+		/** The user's number, from 1. */
 		private final int number;
+		/** The user's own engine. */
 		private final SailWorkflow workflow;
+		/** Reads the time in nanoseconds. */
 		private final LongSupplier clock;
+		/** Receives the samples of {@link #measure(String, Measured)}. */
 		private final Recorder recorder;
+		/** Set once the run is stopping. */
 		private final AtomicBoolean stopping;
+		/** The iteration being run, from 1. */
 		private int iteration;
 
+		/**
+		 * Creates the user.
+		 *
+		 * @param number	from 1
+		 * @param workflow	the user's own engine
+		 * @param clock	reads the time in nanoseconds
+		 * @param recorder	receives the user's samples
+		 * @param stopping	set once the run is stopping
+		 */
 		VirtualUser(int number,
 						@Nonnull SailWorkflow workflow,
 						@Nonnull LongSupplier clock,
@@ -272,6 +289,7 @@ public final class SailLoad {
 	 * The scheduler of a real run: a scheduled thread pool with a thread for each virtual user.
 	 */
 	static final class ExecutorScheduler implements Scheduler {
+		/** The pool that runs the users. */
 		private final ScheduledExecutorService executor;
 
 		/**
@@ -368,7 +386,13 @@ public final class SailLoad {
 							settings.timeout());
 		}
 
-		/** Returns a setting as {@code value (source)}. */
+		/**
+		 * Returns a setting as {@code value (source)}.
+		 *
+		 * @param settings	the resolved settings
+		 * @param key	the setting's key
+		 * @return the setting's value and where it came from, or {@code (default)} if it was not set
+		 */
 		private static @Nonnull String described(@Nonnull SailSettings settings, @Nonnull String key) {
 			SailSettings.Setting setting = settings.setting(key);
 			return (setting == null) ? "(default)" : setting.value() + " (" + setting.source() + ')';
@@ -414,18 +438,26 @@ public final class SailLoad {
 	private final SailSettings.Code load = SailSettings.code();
 	/** The settings the engines run with: the test's, if given. */
 	private SailSettings.Code settings = load;
+	/** The view role registrations: the user name, then its role names. */
 	private final List<String[]> viewRoles = new ArrayList<>();
+	/** Makes the browser configuration of each user agent type given to {@link #browser(UserAgentType, Supplier)}. */
 	private final Map<UserAgentType, Supplier<BrowserConfiguration>> browsers = new EnumMap<>(UserAgentType.class);
+	/** Whether a suite with a bracket may run. */
 	private boolean allowBracket;
+	/** Reads the time in nanoseconds. */
 	private LongSupplier clock = System::nanoTime;
+	/** Makes the scheduler for a number of users. */
 	private IntFunction<Scheduler> schedulers = ExecutorScheduler::new;
+	/** Where the settings are resolved from, or null for this JVM. */
 	private SailSettings.Environment environment;
+	/** Where the report is written, or null for {@code target/sail/load} under the working directory. */
 	private Path reportDirectory;
 	/** Prepares each user's thread, or null for a persistence with the test thread's user, as the test bases set it up. */
 	private UserThread userThread;
 	/** Stops a user's browser at the end of each iteration. */
 	private Consumer<SailWorkflow> browserCloser = SailWorkflow::closeBrowser;
 
+	/** Creates a run; see the factories. */
 	private SailLoad() {
 		// see the factories
 	}
@@ -547,7 +579,11 @@ public final class SailLoad {
 		return this;
 	}
 
-	/** Indicates if this run's own builder holds anything but the load settings, such as a variable. */
+	/**
+	 * Indicates if this run's own builder holds anything but the load settings, such as a variable.
+	 *
+	 * @return true if it does, or if something invalid was set on it
+	 */
 	private boolean ownSettingsUsed() {
 		try {
 			for (String setting : SailSettings.resolve(SailSettings.Environment.none(), List.of(load.layer())).describe()) {
@@ -604,37 +640,67 @@ public final class SailLoad {
 		return this;
 	}
 
-	/** Uses another clock, in nanoseconds, for tests. */
+	/**
+	 * Uses another clock, in nanoseconds, for tests.
+	 *
+	 * @param nanos	reads the time in nanoseconds
+	 * @return this run
+	 */
 	@Nonnull SailLoad clock(@Nonnull LongSupplier nanos) {
 		clock = nanos;
 		return this;
 	}
 
-	/** Uses another scheduler, made for the number of users, for tests. */
+	/**
+	 * Uses another scheduler, made for the number of users, for tests.
+	 *
+	 * @param factory	makes the scheduler for a number of users
+	 * @return this run
+	 */
 	@Nonnull SailLoad scheduler(@Nonnull IntFunction<Scheduler> factory) {
 		schedulers = factory;
 		return this;
 	}
 
-	/** Resolves the settings from the given sources instead of this JVM's, for tests. */
+	/**
+	 * Resolves the settings from the given sources instead of this JVM's, for tests.
+	 *
+	 * @param sources	where the settings come from
+	 * @return this run
+	 */
 	@Nonnull SailLoad environment(@Nonnull SailSettings.Environment sources) {
 		environment = sources;
 		return this;
 	}
 
-	/** Prepares the users' threads another way, for tests whose fake users need no persistence. */
+	/**
+	 * Prepares the users' threads another way, for tests whose fake users need no persistence.
+	 *
+	 * @param preparation	prepares a user's thread
+	 * @return this run
+	 */
 	@Nonnull SailLoad userThread(@Nonnull UserThread preparation) {
 		userThread = preparation;
 		return this;
 	}
 
-	/** Stops the users' browsers another way, for tests. */
+	/**
+	 * Stops the users' browsers another way, for tests.
+	 *
+	 * @param closer	stops an engine's browser
+	 * @return this run
+	 */
 	@Nonnull SailLoad browserCloser(@Nonnull Consumer<SailWorkflow> closer) {
 		browserCloser = closer;
 		return this;
 	}
 
-	/** Writes the report into the given directory instead of under the working directory's {@code target/sail/load}, for tests. */
+	/**
+	 * Writes the report into the given directory instead of under the working directory's {@code target/sail/load}, for tests.
+	 *
+	 * @param directory	where the report folder goes
+	 * @return this run
+	 */
 	@Nonnull SailLoad reportDirectory(@Nonnull Path directory) {
 		reportDirectory = directory;
 		return this;
@@ -672,6 +738,13 @@ public final class SailLoad {
 		verdict(execute("task", task));
 	}
 
+	/**
+	 * Fails the test with each reason the run failed, if there are any.
+	 *
+	 * @param report	the run's report
+	 * @throws AssertionError	if the report has violations
+	 */
+	@SuppressWarnings("java:S5960") // the harness is test support: a failed check must fail the test with a JUnit assertion
 	private static void verdict(@Nonnull SailLoadReport report) {
 		List<Executable> failures = new ArrayList<>();
 		for (Violation violation : report.violations()) {
@@ -685,6 +758,7 @@ public final class SailLoad {
 	/**
 	 * Checks that an entry is there, and that a suite has no bracket unless it is allowed: the one parse before the run.
 	 *
+	 * @param path	a file path that exists, else a classpath resource
 	 * @throws IllegalArgumentException	if it is neither a file nor a resource, or a suite's bracket is not allowed
 	 */
 	private void checkBracket(@Nonnull String path) {
@@ -712,6 +786,8 @@ public final class SailLoad {
 	 * Runs an iteration's entries, each independent of the others, as {@code SailRunIT} does
 	 * ({@link SailSuite#runEntry(String, SailWorkflow)}). Once the run is stopping, no further entry starts.
 	 *
+	 * @param user	the virtual user running the iteration
+	 * @param entries	the SAIL files to run, in order
 	 * @throws AssertionError	or a RuntimeException, what the one failed entry threw; a {@link MultipleFailuresError}
 	 * 			with each failure if several failed
 	 */
@@ -753,7 +829,7 @@ public final class SailLoad {
 	 * @return the report
 	 * @throws IllegalArgumentException	if a setting is invalid
 	 */
-	@SuppressWarnings("resource") // the prefixing stream wraps standard output, which must stay open: it is put back, not closed
+	@SuppressWarnings({"resource", "java:S106", "java:S1141", "java:S2142"}) // the prefixing stream wraps standard output, which must stay open: it is put back, not closed; the harness reports its progress and failures on the console of the test run; there is no logger to send them to; the outer try owns the clean-up of what the inner one does: extracting the inner would split them; the interrupt is handled here: the flag is deliberately left clear so that the clean-up that follows can wait
 	@Nonnull SailLoadReport execute(@Nonnull String name, @Nonnull VirtualUserTask task) {
 		SailSettings.Environment sources = (environment == null) ? SailSettings.Environment.current() : environment;
 		List<SailSettings.Layer> layers = (settings == load) ? List.of(load.layer()) : List.of(load.layer(), settings.layer());
@@ -814,7 +890,7 @@ public final class SailLoad {
 													problems, neverStarted);
 		out.println(result.describe());
 		Path folder = ((reportDirectory == null) ? sources.workingDirectory().resolve(REPORT_DIR) : reportDirectory)
-						.resolve(SailMedia.sanitise(FOLDER_TIME.format(LocalDateTime.now()) + '-' + name, 120));
+						.resolve(SailMedia.sanitise(FOLDER_TIME.format(LocalDateTime.now(ZoneId.systemDefault())) + '-' + name, 120));
 		try {
 			result.write(folder);
 			out.println("SAIL load report: " + folder.resolve("index.html"));
@@ -832,8 +908,12 @@ public final class SailLoad {
 	 * Interrupts the users still running and waits, up to the settings' timeout, for them to end. Called with this
 	 * thread's interrupt flag clear, so that the wait can happen.
 	 *
+	 * @param scheduler	holds the users
+	 * @param plan	gives the time to wait
+	 * @param problems	receives a note if some users do not stop, or the wait is interrupted
 	 * @return true if this thread was interrupted while it waited (its flag is then clear, for the caller to restore)
 	 */
+	@SuppressWarnings("java:S2142") // the interrupt is handled here: the flag is deliberately left clear so that the clean-up that follows can wait
 	private static boolean stop(@Nonnull Scheduler scheduler, @Nonnull Plan plan, @Nonnull List<String> problems) {
 		try {
 			if (! scheduler.stop(plan.stopLimit())) {
@@ -851,6 +931,7 @@ public final class SailLoad {
 	 * Returns the preparation of a real run's user threads: a persistence with the test thread's user, begun, as the test
 	 * bases set it up (the executors build views with it), and rolled back and closed when the user ends.
 	 *
+	 * @return the preparation
 	 * @throws IllegalStateException	if the test thread has no persistence with a user
 	 */
 	private static @Nonnull UserThread persistenceOfTheTestUser() {
@@ -874,6 +955,14 @@ public final class SailLoad {
 	/**
 	 * Runs one virtual user's iterations on its own thread, prepared as the test's thread is. Whatever it throws is noted
 	 * as a problem of the run: nothing reads a scheduled user's own failure.
+	 *
+	 * @param number	the user's number, from 1
+	 * @param plan	the run's shape
+	 * @param start	the run's start, in nanoseconds of the clock
+	 * @param task	the iteration
+	 * @param preparation	prepares this thread
+	 * @param recorder	receives the user's samples, iterations and problems
+	 * @param stopping	set once the run is stopping
 	 */
 	private void runUser(int number,
 							@Nonnull Plan plan,
@@ -913,6 +1002,15 @@ public final class SailLoad {
 		}
 	}
 
+	/**
+	 * Runs one iteration of a user, with its interactions timed, then closes the user's browser and records the iteration.
+	 *
+	 * @param user	the virtual user
+	 * @param iteration	from 1
+	 * @param task	the iteration
+	 * @param recorder	receives the interaction samples and the iteration
+	 */
+	@SuppressWarnings("java:S106") // the harness reports its progress and failures on the console of the test run; there is no logger to send them to
 	private void runIteration(@Nonnull VirtualUser user, int iteration, @Nonnull VirtualUserTask task, @Nonnull Recorder recorder) {
 		int number = user.number();
 		user.iteration = iteration;
@@ -953,6 +1051,9 @@ public final class SailLoad {
 	/**
 	 * Makes a virtual user's engine, with the test's settings and this run's view roles and browsers, that starts no
 	 * further leg or suite member once the run is stopping.
+	 *
+	 * @param stopping	set once the run is stopping
+	 * @return the engine
 	 */
 	@Nonnull SailWorkflow engine(@Nonnull AtomicBoolean stopping) {
 		SailViewRoles roles = new SailViewRoles();
@@ -968,6 +1069,12 @@ public final class SailLoad {
 		return result;
 	}
 
+	/**
+	 * Returns a virtual user's name.
+	 *
+	 * @param number	the user's number, from 1
+	 * @return e.g. {@code user 03}
+	 */
 	private static @Nonnull String userName(int number) {
 		return String.format("user %02d", Integer.valueOf(number));
 	}
@@ -977,6 +1084,11 @@ public final class SailLoad {
 	 * the users' interleaved traces can be told apart.
 	 */
 	private static final class UserPrefixedStream extends PrintStream {
+		/**
+		 * Wraps a stream.
+		 *
+		 * @param out	the stream that receives the lines
+		 */
 		UserPrefixedStream(@Nonnull OutputStream out) {
 			super(out, true, StandardCharsets.UTF_8);
 		}

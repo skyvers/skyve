@@ -153,8 +153,26 @@ import org.skyve.sail.commands.impl.PrimeFacesTextCommand;
  * @author mike
  */
 public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriverExecutor<PrimeFacesAutomationContext, PrimeFacesSelenide> {
+	/** Trace format for selecting a row: row index, the grid's binding or identifier and its client id. */
+	private static final String SELECT_ON_ROW = "Select on row %d on list grid [%s] (%s)";
+	/** The name of the {@code <listGridFilter/>} step, for messages. */
+	private static final String LIST_GRID_FILTER = "listGridFilter";
+	/** The name of the {@code <listGridSort/>} step, for messages. */
+	private static final String LIST_GRID_SORT = "listGridSort";
+	/** The label of the Equals match mode of a Vue list grid filter. */
+	private static final String EQUALS = "Equals";
+	/** The label of the Not Equals match mode of a Vue list grid filter. */
+	private static final String NOT_EQUALS = "Not Equals";
+	/** The list grid column type of numeric columns. */
+	private static final String NUMERIC = "numeric";
+	/** The list grid column type of boolean columns. */
+	private static final String BOOLEAN = "boolean";
+	/** Suffix of the client id of the input element inside a PrimeFaces composite widget. */
+	private static final String INPUT = "_input";
 	
+	/** Builds the view's PrimeFaces components for the contexts this executor generates. */
 	private ComponentBuilder componentBuilder;
+	/** Builds the view's layout for the contexts this executor generates. */
 	private LayoutBuilder layoutBuilder;
 
 	/**
@@ -174,6 +192,7 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 		/**
 		 * Returns the client id of a component in this row, if the component is one of the grid's cells.
 		 *
+		 * @param component	the component, from the collected component tree
 		 * @return the id with the row's index after the grid's id, or null if the component is not in the grid
 		 */
 		@Nullable String cellClientId(@Nonnull UIComponent component) {
@@ -230,10 +249,23 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 	private record Target(@Nonnull UIComponent component, @Nonnull String clientId) {
 	}
 
+	/**
+	 * Creates an executor that drives the given browser, building the view with the standard Skyve component builder
+	 * chain and the responsive layout builder.
+	 *
+	 * @param selenide	the browser to drive
+	 */
 	public PrimeFacesInterpretedWebDriverExecutor(PrimeFacesSelenide selenide) {
 		this(selenide, new SkyveComponentBuilderChain(), new ResponsiveLayoutBuilder());
 	}
 	
+	/**
+	 * Creates an executor that drives the given browser, building the view with the given builders.
+	 *
+	 * @param selenide	the browser to drive
+	 * @param componentBuilder	builds the view's PrimeFaces components
+	 * @param layoutBuilder	builds the view's layout
+	 */
 	public PrimeFacesInterpretedWebDriverExecutor(
 			PrimeFacesSelenide selenide,
 			ComponentBuilder componentBuilder,
@@ -400,7 +432,7 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 	 *
 	 * @param dataEnter	the step
 	 */
-	@SuppressWarnings("null") // checks values the annotations say are non-null
+	@SuppressWarnings({"null", "java:S3776"}) // checks values the annotations say are non-null; one linear sequence of steps and checks: splitting it would scatter the order it reads in
 	@Override
 	public void executeDataEnter(DataEnter dataEnter) {
 		Match match = dataEnter.getEffectiveMatch();
@@ -443,7 +475,7 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 					|| component instanceof InputMask) {
 				success = selenide.text(new PrimeFacesTextCommand(clientId, value, false));
 			} else if (component instanceof DatePicker) {
-				success = selenide.typeOver(clientId + "_input", value);
+				success = selenide.typeOver(clientId + INPUT, value);
 			} else if (component instanceof Spinner) {
 				// the old text deleted with Backspace, then the new typed (see PrimeFacesSelenide.spinner)
 				success = selenide.spinner(clientId, value);
@@ -547,6 +579,9 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 
 	/**
 	 * Indicates if a widget holds new lines: a text area or a rich text (or HTML) editor.
+	 *
+	 * @param component	the widget
+	 * @return true for a text area or a text editor
 	 */
 	private static boolean multiLine(@Nonnull UIComponent component) {
 		return (component instanceof InputTextarea) || (component instanceof TextEditor);
@@ -554,6 +589,11 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 
 	/**
 	 * Returns the widget metadata collected with the component at the index, or null.
+	 *
+	 * @param context	the context holding the collected widgets
+	 * @param identifier	the identifier the widgets were collected under
+	 * @param index	the position among them
+	 * @return the widget metadata, or null if there is none at the index
 	 */
 	private static @Nullable Object widgetAt(@Nonnull PrimeFacesAutomationContext context, @Nonnull String identifier, int index) {
 		List<Object> widgets = context.getSkyveWidgets(identifier);
@@ -562,6 +602,11 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 
 	/**
 	 * Parses a combo or radio index.
+	 *
+	 * @param binding	the binding, for the message
+	 * @param value	the text to parse
+	 * @return the index
+	 * @throws MetaDataException	if the value is not an integer
 	 */
 	private static int index(@Nonnull String binding, @Nullable String value) {
 		try {
@@ -576,6 +621,11 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 
 	/**
 	 * Finds the first descendant (or the component itself) of the given type.
+	 *
+	 * @param <T>	the component type
+	 * @param component	the component to search from, depth first
+	 * @param type	the type to find
+	 * @return the first match, or null if none is of the type
 	 */
 	private static @Nullable <T extends UIComponent> T findChild(@Nonnull UIComponent component, @Nonnull Class<T> type) {
 		if (type.isInstance(component)) {
@@ -599,7 +649,7 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 	 *
 	 * @param test	the step
 	 */
-	@SuppressWarnings("null") // a null here fails the test
+	@SuppressWarnings({"null", "java:S135", "java:S3776"}) // a null here fails the test; the loop's skip and exit conditions read in order; merging them would hide which one applies; one linear sequence of steps and checks: splitting it would scatter the order it reads in
 	@Override
 	public void executeTestValue(TestValue test) {
 		if (isNoneStrategy()) {
@@ -662,6 +712,12 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 		}
 	}
 
+	/**
+	 * Describes the values a widget showed, quoted and separated by slashes, for a failure.
+	 *
+	 * @param actuals	the values
+	 * @return the description
+	 */
 	private static @Nonnull String describeActuals(@Nonnull List<String> actuals) {
 		if (actuals.size() == 1) {
 			return "'" + actuals.get(0) + "'";
@@ -676,12 +732,15 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 	/**
 	 * Reads the representations of a widget's value that a {@code <testValue />} can match.
 	 *
+	 * @param component	the widget
+	 * @param clientId	the widget's client id
 	 * @return the values, or null if the widget is not on the page
 	 */
+	@SuppressWarnings("java:S3776") // one linear sequence of steps and checks: splitting it would scatter the order it reads in
 	private @Nullable List<String> actualValues(@Nonnull UIComponent component, @Nonnull String clientId) {
 		List<String> result = new ArrayList<>(3);
 		if (component instanceof SelectBooleanCheckbox || component instanceof TriStateCheckbox) {
-			if (selenide.inputValue(clientId + "_input") == null) {
+			if (selenide.inputValue(clientId + INPUT) == null) {
 				return null;
 			}
 			Boolean value = selenide.checkboxValue(clientId);
@@ -705,7 +764,7 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 			}
 			result.addAll(values);
 		} else if (component instanceof Spinner || component instanceof DatePicker || component instanceof AutoComplete) {
-			String value = selenide.inputValue(clientId + "_input");
+			String value = selenide.inputValue(clientId + INPUT);
 			if (value == null) {
 				return null;
 			}
@@ -727,6 +786,9 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 	 * land on another button. The ids are generated in order, so they shift when the page and this JVM's view differ
 	 * (for example when the browser's user cannot see an action).
 	 *
+	 * @param component	the component this JVM built for the button
+	 * @param clientId	the client id of the element on the page
+	 * @param tagName	the step's element name, for the message
 	 * @throws IllegalStateException	if the labels differ
 	 */
 	private void verifyLabel(@Nonnull UIComponent component, @Nonnull String clientId, @Nonnull String tagName) {
@@ -755,6 +817,14 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 	/**
 	 * Clicks the first clickable component for the step, waits, then checks for success unless the step's
 	 * {@code testSuccess} is false.
+	 *
+	 * @param button	the step
+	 * @param tagName	the step's element name, for messages
+	 * @param ajax	true if the click sends an ajax request rather than loading a page
+	 * @param answer	how to answer a confirmation the click raises, or null if none is expected
+	 * @param testSuccess	false to skip the check for error messages afterwards
+	 * @return true if a confirmation was declined, so the step did nothing
+	 * @throws DomainException	if no matching button on the page can be clicked
 	 */
 	private boolean button(Step button, String tagName, boolean ajax, Boolean answer, Boolean testSuccess) {
 		PrimeFacesAutomationContext context = peek();
@@ -795,6 +865,13 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 	/**
 	 * Clicks the first clickable component for the step, waits for the next page, then checks for success unless
 	 * the step's {@code testSuccess} is false.
+	 *
+	 * @param button	the step
+	 * @param tagName	the step's element name, for messages
+	 * @param answer	how to answer a confirmation the click raises, or null if none is expected
+	 * @param testSuccess	false to skip the check for error messages afterwards
+	 * @return true if a confirmation was declined, so the step did nothing
+	 * @throws DomainException	if no matching button on the page can be clicked
 	 */
 	private boolean redirectButton(Step button, String tagName, Boolean answer, Boolean testSuccess) {
 		PrimeFacesAutomationContext context = peek();
@@ -837,7 +914,7 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 		popIfClosed("ok", redirectButton(ok, "ok", ok.getConfirm(), ok.getTestSuccess()));
 	}
 
-	@SuppressWarnings("null") // a null here fails the test
+	@SuppressWarnings({"null", "java:S2589"}) // a null here fails the test; a defensive null check on a value that XML, a library or the metadata can still leave null
 	@Override
 	public void executeSave(Save save) {
 		if (button(save, "save", true, save.getConfirm(), save.getTestSuccess()) || (! selenide.verifySuccess())) {
@@ -898,6 +975,7 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 		button(action, action.getActionName(), true, action.getConfirm(), action.getTestSuccess());
 	}
 
+	@SuppressWarnings({"java:S2583", "java:S2589"}) // a defensive null check on a value that XML, a library or the metadata can still leave null
 	@Override
 	public void executeLookupDescriptionAutoComplete(LookupDescriptionAutoComplete complete) {
 		String search = complete.getSearch();
@@ -945,6 +1023,15 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 																edit.getBinding()));
 	}
 
+	/**
+	 * Picks a lookup description's option, by row of its drop down when a row is given, else by auto completing a search.
+	 *
+	 * @param step	the step, for messages
+	 * @param binding	the lookup description's binding
+	 * @param row	the zero-based row of the drop down to pick, or null to search
+	 * @param search	the text to auto complete when there is no row
+	 * @throws DomainException	if no lookup for the binding is on the page
+	 */
 	private void lookupDescription(Step step, String binding, Integer row, String search) {
 		PrimeFacesAutomationContext context = peek();
 		
@@ -1122,6 +1209,7 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 	 *
 	 * @param edit	the step
 	 */
+	@SuppressWarnings("java:S3776") // one linear sequence of steps and checks: splitting it would scatter the order it reads in
 	@Override
 	public void executeDataGridEdit(DataGridEdit edit) {
 		String binding = edit.getBinding();
@@ -1158,6 +1246,16 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 		throw new DomainException(String.format("<dataGridEdit /> with binding [%s] could not be done: the grid is not on the page", binding));
 	}
 
+	/**
+	 * Clicks a data grid's New button, or the button of a row (zoom, select or remove) when a row step is given. A
+	 * new row of an inline grid becomes the row that the following cell steps address.
+	 *
+	 * @param step	the data grid step
+	 * @param binding	the data grid's binding
+	 * @param rowStep	the step naming the row, or null for the New button
+	 * @throws DomainException	if the grid or its button is not on the page or is disabled
+	 */
+	@SuppressWarnings({"java:S135", "java:S3776"}) // the loop's skip and exit conditions read in order; merging them would hide which one applies; one linear sequence of steps and checks: splitting it would scatter the order it reads in
 	private void dataGridGesture(Step step, String binding, GridRowStep rowStep) {
 		PrimeFacesAutomationContext context = peek();
 		@SuppressWarnings("null") // uses a nullable result where the API expects non-null
@@ -1194,7 +1292,7 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 				if (step instanceof DataGridZoom) {
 					selenide.trace(String.format("Zoom on row %d on data grid [%s] (%s)", row, binding, dataGridClientId));
 				} else if (step instanceof DataGridSelect) {
-					selenide.trace(String.format("Select on row %d on list grid [%s] (%s)", row, binding, dataGridClientId));
+					selenide.trace(String.format(SELECT_ON_ROW, row, binding, dataGridClientId));
 				} else {
 					ajax = true;
 					selenide.trace(String.format("Remove on row %d on data grid [%s] (%s)", row, binding, dataGridClientId));
@@ -1266,6 +1364,8 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 	 * Resolves a grid step's row: its {@code row}, or the first row on the page with a cell containing its
 	 * {@code rowContaining} text (after {@code {run}} substitution).
 	 *
+	 * @param step	the step naming the row
+	 * @param gridClientId	the grid's client id
 	 * @return the zero-based row, or null if the grid is not on the page
 	 * @throws DomainException	if no row contains the text
 	 */
@@ -1286,6 +1386,12 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 		return Integer.valueOf(result);
 	}
 
+	/**
+	 * Describes the row a step names, for a failure.
+	 *
+	 * @param step	the step naming the row, or null for none
+	 * @return "it" for no step, else the row number or the text the row contains
+	 */
 	private String describeRow(@Nullable GridRowStep step) {
 		if (step == null) {
 			return "it";
@@ -1334,6 +1440,15 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 		listGridGesture(select, select);
 	}
 
+	/**
+	 * Clicks a list grid's New button, or the zoom or select button of a row when a row step is given, on a Vue or a
+	 * PrimeFaces list grid, then checks for error messages.
+	 *
+	 * @param step	the list grid step
+	 * @param rowStep	the step naming the row, or null for the New button
+	 * @throws DomainException	if the list, the row or its button is not on the page or is disabled
+	 */
+	@SuppressWarnings({"java:S135", "java:S3776"}) // the loop's skip and exit conditions read in order; merging them would hide which one applies; one linear sequence of steps and checks: splitting it would scatter the order it reads in
 	private void listGridGesture(Step step, GridRowStep rowStep) {
 		PrimeFacesAutomationContext context = peek();
 		@SuppressWarnings("null") // uses a nullable result where the API expects non-null
@@ -1385,7 +1500,7 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 						selenide.trace(
 								String.format("Zoom on row %d on list grid [%s] (%s)", row, listGridIdentifier, listGridClientId));
 					} else if (step instanceof ListGridSelect) {
-						selenide.trace(String.format("Select on row %d on list grid [%s] (%s)", row, listGridIdentifier, listGridClientId));
+						selenide.trace(String.format(SELECT_ON_ROW, row, listGridIdentifier, listGridClientId));
 					} else {
 						selenide.trace(String.format("Delete on row %d on list grid [%s] (%s)", row, listGridIdentifier, listGridClientId));
 					}
@@ -1425,6 +1540,10 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 	 * Does a list grid gesture on a Vue list grid: New with its New button, zoom with a row's View Detail button (or a
 	 * row click, when the grid zooms on a row click), select with a row click.
 	 *
+	 * @param step	the list grid step
+	 * @param rowStep	the step naming the row, or null for New
+	 * @param listGridIdentifier	the list grid's identifier, for the trace
+	 * @param gridClientId	the grid's client id
 	 * @return true if the gesture was done
 	 */
 	private boolean vueListGridGesture(@Nonnull Step step, @Nullable GridRowStep rowStep, @Nonnull String listGridIdentifier, @Nonnull String gridClientId) {
@@ -1437,14 +1556,25 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 			return false;
 		}
 		if (step instanceof ListGridSelect) {
-			selenide.trace(String.format("Select on row %d on list grid [%s] (%s)", row, listGridIdentifier, gridClientId));
+			selenide.trace(String.format(SELECT_ON_ROW, row, listGridIdentifier, gridClientId));
 			return selenide.vueListGridSelect(gridClientId, row.intValue());
 		}
 		selenide.trace(String.format("Zoom on row %d on list grid [%s] (%s)", row, listGridIdentifier, gridClientId));
 		return selenide.vueListGridZoom(gridClientId, row.intValue());
 	}
 
-	@SuppressWarnings("null") // a null here fails the test; uses a nullable result where the API expects non-null; checks values the annotations say are non-null
+	/**
+	 * Works out the module and document of the edit view that a list grid's New or zoom opens: the view's own document
+	 * on a list view, else the driving document of the step's query, document or model.
+	 *
+	 * @param queryName	the step's query, or null
+	 * @param documentName	the step's document, or null
+	 * @param modelName	the step's list model, or null
+	 * @param step	the step, for messages
+	 * @return the context to push, with its module and document set
+	 * @throws MetaDataException	if a model has no driving document
+	 */
+	@SuppressWarnings({"null", "java:S2583", "java:S2637", "java:S3776"}) // a null here fails the test; uses a nullable result where the API expects non-null; checks values the annotations say are non-null; a defensive null check on a value that XML, a library or the metadata can still leave null; the argument comes from metadata lookups that this analysis cannot show are non-null here; one linear sequence of steps and checks: splitting it would scatter the order it reads in
 	private PushEditContext listGridContext(String queryName, String documentName, String modelName, Step step) {
 		PushEditContext result = new PushEditContext();
 
@@ -1554,11 +1684,12 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 	 * @param value	the value, or null to clear the column's filter
 	 * @param operator	the comparison; ignored when the value is null
 	 */
+	@SuppressWarnings("java:S3776") // one linear sequence of steps and checks: splitting it would scatter the order it reads in
 	@Override
 	protected void filterListGrid(ListGridFilter filter, String column, @Nullable String value, FilterOperator operator) {
-		ListGridOnPage grid = listGridOnPage(filter, "listGridFilter");
+		ListGridOnPage grid = listGridOnPage(filter, LIST_GRID_FILTER);
 		if (grid.vue()) {
-			VueColumn vueColumn = vueColumn(grid, column, "listGridFilter", true);
+			VueColumn vueColumn = vueColumn(grid, column, LIST_GRID_FILTER, true);
 			String type = vueColumn.type();
 			VueFilterInput input = vueFilterInput(type);
 			if (input == null) {
@@ -1588,7 +1719,7 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 			selenide.vueListGridFilter(grid.clientId(), vueColumn.field(), matchMode, entered, input);
 		}
 		else {
-			UIComponent facesColumn = facesColumn(grid, column, "listGridFilter");
+			UIComponent facesColumn = facesColumn(grid, column, LIST_GRID_FILTER);
 			String toggleId = facesFilterToggleId(grid);
 			UIComponent chooser = facesColumn.getFacet("filter");
 			if ((chooser instanceof SelectOneMenu) || (chooser instanceof TriStateCheckbox)) {
@@ -1662,12 +1793,12 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 	 */
 	@Override
 	protected void sortListGrid(ListGridSort sort, String column, boolean descending) {
-		ListGridOnPage grid = listGridOnPage(sort, "listGridSort");
+		ListGridOnPage grid = listGridOnPage(sort, LIST_GRID_SORT);
 		if (grid.vue()) {
-			selenide.vueListGridSort(grid.clientId(), vueColumn(grid, column, "listGridSort", false).field(), descending);
+			selenide.vueListGridSort(grid.clientId(), vueColumn(grid, column, LIST_GRID_SORT, false).field(), descending);
 		}
 		else {
-			UIComponent facesColumn = facesColumn(grid, column, "listGridSort");
+			UIComponent facesColumn = facesColumn(grid, column, LIST_GRID_SORT);
 			selenide.facesListGridSort(grid.clientId(), PrimeFacesAutomationContext.clientId(facesColumn), descending);
 		}
 		checkSuccess("expected no error messages after <listGridSort />");
@@ -1676,6 +1807,9 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 	/**
 	 * Finds the list grid that a list grid step names, on the page.
 	 *
+	 * @param step	the list grid step
+	 * @param element	the step's element name, for messages
+	 * @return the list grid, and whether it is a Vue list grid
 	 * @throws MetaDataException	if the view has no such list grid
 	 * @throws DomainException	if the list grid is not on the page
 	 */
@@ -1704,6 +1838,11 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 	/**
 	 * Finds a column of a Vue list grid by its binding, and checks that it is shown and can be filtered or sorted.
 	 *
+	 * @param grid	the list grid
+	 * @param column	the column's binding
+	 * @param element	the step's element name, for messages
+	 * @param filter	true to check that the column can be filtered, false to check that it can be sorted
+	 * @return the column
 	 * @throws MetaDataException	if the grid has no such column, or it cannot be filtered or sorted
 	 * @throws DomainException	if the column is not shown
 	 */
@@ -1720,6 +1859,10 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 	/**
 	 * Finds a column of a Vue list grid by its binding, and checks that it is shown.
 	 *
+	 * @param grid	the list grid
+	 * @param column	the column's binding
+	 * @param element	the step's element name, for messages
+	 * @return the column, by the field the grid names it with
 	 * @throws MetaDataException	if the grid has no such column
 	 * @throws DomainException	if the column is not shown
 	 */
@@ -1749,6 +1892,11 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 	 * numeric column (the only ones with a typed filter value that PF SAIL enters).
 	 * A contains-only column (containsOnly, a variant domain's) offers Contains, and Not Contains for notEquals: the
 	 * server matches its values' descriptions as contains, and applies a negative comparison as not contains.
+	 *
+	 * @param type	the column's type in the grid (text, numeric, enum, boolean, date, dateTime, timestamp or time)
+	 * @param containsOnly	true for a contains-only column
+	 * @param operator	the step's operator
+	 * @return the menu label, or null if the column cannot compare that way
 	 */
 	static @Nullable String vueMatchMode(@Nonnull String type, boolean containsOnly, @Nonnull FilterOperator operator) {
 		if (containsOnly) {
@@ -1762,50 +1910,53 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 			return switch (operator) {
 				case contains -> "Contains";
 				case startsWith -> "Starts With";
-				case equals -> "Equals";
-				case notEquals -> "Not Equals";
+				case equals -> EQUALS;
+				case notEquals -> NOT_EQUALS;
 				default -> null;
 			};
 		}
-		if ("numeric".equals(type)) {
+		if (NUMERIC.equals(type)) {
 			return switch (operator) {
-				case equals -> "Equals";
-				case notEquals -> "Not Equals";
+				case equals -> EQUALS;
+				case notEquals -> NOT_EQUALS;
 				case lessThan -> "Less Than";
 				case greaterThan -> "Greater Than";
 				default -> null;
 			};
 		}
-		if ("enum".equals(type) || "boolean".equals(type)) {
+		if ("enum".equals(type) || BOOLEAN.equals(type)) {
 			return switch (operator) {
-				case equals -> "Equals";
-				case notEquals -> "Not Equals";
+				case equals -> EQUALS;
+				case notEquals -> NOT_EQUALS;
 				default -> null;
 			};
 		}
 		if ("date".equals(type) || "dateTime".equals(type) || "timestamp".equals(type)) {
 			return switch (operator) {
-				case equals -> "Equals";
-				case notEquals -> "Not Equals";
+				case equals -> EQUALS;
+				case notEquals -> NOT_EQUALS;
 				case lessThan -> "Before";
 				case greaterThan -> "After";
 				default -> null;
 			};
 		}
 		if ("time".equals(type)) {
-			return (operator == FilterOperator.equals) ? "Equals" : null;
+			return (operator == FilterOperator.equals) ? EQUALS : null;
 		}
 		return null;
 	}
 
 	/**
 	 * Returns how a Vue list grid's column filter of the type takes its value, or null if PF SAIL cannot enter one.
+	 *
+	 * @param type	the column's type in the grid
+	 * @return the kind of input, or null if there is none PF SAIL can use
 	 */
 	private static @Nullable VueFilterInput vueFilterInput(@Nonnull String type) {
 		return switch (type) {
-			case "text", "numeric" -> VueFilterInput.TEXT;
+			case "text", NUMERIC -> VueFilterInput.TEXT;
 			case "enum" -> VueFilterInput.OPTION;
-			case "boolean" -> VueFilterInput.CHECK;
+			case BOOLEAN -> VueFilterInput.CHECK;
 			case "date", "dateTime", "timestamp", "time" -> VueFilterInput.CALENDAR;
 			default -> null;
 		};
@@ -1815,6 +1966,11 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 	 * Returns the text to type into a Vue list grid's filter calendar for a value written as the column's attribute
 	 * shows it (its converter's format; see {@link #vueCalendarText(Converter, String, String, String)}).
 	 *
+	 * @param filter	the step
+	 * @param column	the column's binding
+	 * @param type	the column's type in the grid
+	 * @param value	the value as the column shows it
+	 * @return the text to type
 	 * @throws MetaDataException	if the value is not in the attribute's format
 	 */
 	private @Nonnull String vueCalendarText(@Nonnull ListGridFilter filter, @Nonnull String column, @Nonnull String type, @Nonnull String value) {
@@ -1833,6 +1989,7 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 	 * @param column	the column, for the message
 	 * @param type	the column's type in the grid (date, dateTime, timestamp or time), for the message
 	 * @param value	the value as the column shows it
+	 * @return the text to type
 	 * @throws MetaDataException	if the value is not in the converter's format
 	 */
 	static @Nonnull String vueCalendarText(@Nullable Converter<?> converter, @Nonnull String column, @Nonnull String type, @Nonnull String value) {
@@ -1855,6 +2012,12 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 
 	/**
 	 * Returns the display value read by the converter, as the converter writes it.
+	 *
+	 * @param <T>	the converter's value type
+	 * @param converter	the converter
+	 * @param displayValue	the value in the converter's display format
+	 * @return the display value written again by the converter
+	 * @throws ConversionException	if the converter cannot read the value
 	 */
 	private static @Nonnull <T> String redisplay(@Nonnull Converter<T> converter, @Nonnull String displayValue) throws ConversionException {
 		return converter.toDisplayValue(converter.fromDisplayValue(displayValue));
@@ -1866,8 +2029,10 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 	 * @param column	the column, for the messages
 	 * @param value	the label or code
 	 * @param options	the options' [code, label] pairs
+	 * @return the index into the options
 	 * @throws DomainException	if no option, or more than one, has the value as its label, or else as its code
 	 */
+	@SuppressWarnings("java:S3776") // one linear sequence of steps and checks: splitting it would scatter the order it reads in
 	private static int optionIndex(@Nonnull String column, @Nonnull String value, @Nonnull List<List<String>> options) {
 		for (int part = 1; part >= 0; part--) {
 			int index = -1;
@@ -1890,6 +2055,9 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 
 	/**
 	 * Describes options as {@code code=label} pairs, leaving out an empty option, for a failure.
+	 *
+	 * @param options	the options' [code, label] pairs
+	 * @return the description
 	 */
 	private static @Nonnull String describeOptions(@Nonnull List<List<String>> options) {
 		StringBuilder result = new StringBuilder(64);
@@ -1904,6 +2072,8 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 	/**
 	 * Checks a boolean filter value.
 	 *
+	 * @param column	the column, for the message
+	 * @param value	the value to check
 	 * @return true or false
 	 * @throws MetaDataException	if the value is not true or false
 	 */
@@ -1916,6 +2086,10 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 
 	/**
 	 * Describes the operators a Vue list grid column of the type can filter with, for a failure.
+	 *
+	 * @param type	the column's type in the grid
+	 * @param containsOnly	true for a contains-only column
+	 * @return the description
 	 */
 	private static @Nonnull String vueOperators(@Nonnull String type, boolean containsOnly) {
 		if (containsOnly) {
@@ -1924,10 +2098,10 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 		if ("text".equals(type)) {
 			return "a text column filters with contains, startsWith, equals or notEquals";
 		}
-		if ("numeric".equals(type)) {
+		if (NUMERIC.equals(type)) {
 			return "a numeric column filters with equals, notEquals, lessThan or greaterThan";
 		}
-		if ("enum".equals(type) || "boolean".equals(type)) {
+		if ("enum".equals(type) || BOOLEAN.equals(type)) {
 			return "an enum or boolean column filters with equals or notEquals";
 		}
 		if ("time".equals(type)) {
@@ -1939,6 +2113,10 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 	/**
 	 * Finds the column of a PrimeFaces data table with the binding as its field.
 	 *
+	 * @param grid	the list grid
+	 * @param column	the column's binding
+	 * @param element	the step's element name, for messages
+	 * @return the column component
 	 * @throws MetaDataException	if the table has no such column
 	 */
 	private static @Nonnull UIComponent facesColumn(@Nonnull ListGridOnPage grid, @Nonnull String column, @Nonnull String element) {
@@ -1956,6 +2134,9 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 	/**
 	 * Returns the client id of a PrimeFaces data table's filter toggle (in its action column's header), or null if it
 	 * has none.
+	 *
+	 * @param grid	the list grid
+	 * @return the toggle's client id, or null if the table has none
 	 */
 	private static @Nullable String facesFilterToggleId(@Nonnull ListGridOnPage grid) {
 		DataTable table = findChild(grid.component(), DataTable.class);
@@ -1983,6 +2164,8 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 	 * applies it: contains for text (without a constant domain), a variant domain's description and an association's
 	 * business key (and the implicit bizKey); equals otherwise.
 	 *
+	 * @param filter	the step
+	 * @param column	the column's binding
 	 * @return the comparison, or null if the column is filtered by choosing a value (a constant domain's combo or a
 	 * 			boolean's check box)
 	 */
@@ -2006,6 +2189,8 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 	/**
 	 * Returns the attribute that a list grid filter step's column binds to, in the list's driving document.
 	 *
+	 * @param filter	the step
+	 * @param column	the column's binding
 	 * @return the attribute, or null for an implicit attribute (such as bizKey)
 	 */
 	@SuppressWarnings("null") // a null here fails the test
@@ -2044,7 +2229,7 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 	 * @return the text
 	 * @throws DomainException	if no widget for the binding is shown
 	 */
-	@SuppressWarnings("null") // a null here fails the test
+	@SuppressWarnings({"null", "java:S135"}) // a null here fails the test; the loop's skip and exit conditions read in order; merging them would hide which one applies
 	@Override
 	protected @Nullable String readWidgetValue(CaptureValue capture) {
 		PrimeFacesAutomationContext context = peek();
@@ -2085,7 +2270,7 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 	 * @throws MetaDataException	if the widget is not a combo or radio
 	 * @throws DomainException	if no option, or more than one, has the code or label, or no widget is shown and enabled
 	 */
-	@SuppressWarnings("null") // a null here fails the test
+	@SuppressWarnings({"null", "java:S3776"}) // a null here fails the test; one linear sequence of steps and checks: splitting it would scatter the order it reads in
 	@Override
 	protected void enterOption(DataEnter dataEnter, String value, Match match) {
 		PrimeFacesAutomationContext context = peek();
@@ -2146,6 +2331,12 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 	/**
 	 * Picks the first row of a lookup description's drop down that contains the text, opening the drop down with its
 	 * button or with a search.
+	 *
+	 * @param step	the step, for messages
+	 * @param binding	the lookup description's binding
+	 * @param search	the text to auto complete to open the drop down, or null to open it with its button
+	 * @param text	the text the row to pick contains
+	 * @throws DomainException	if no lookup for the binding is on the page
 	 */
 	private void lookupDescriptionContaining(@Nonnull Step step, @Nonnull String binding, @Nullable String search, @Nonnull String text) {
 		PrimeFacesAutomationContext context = peek();
@@ -2197,7 +2388,7 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 	 * @return the cell's text
 	 * @throws DomainException	if the grid is not on the page, or the row or cell cannot be read
 	 */
-	@SuppressWarnings("null") // a null here fails the test
+	@SuppressWarnings({"null", "java:S135"}) // a null here fails the test; the loop's skip and exit conditions read in order; merging them would hide which one applies
 	@Override
 	protected @Nullable String readGridCell(CaptureCell capture) {
 		PrimeFacesAutomationContext context = peek();
@@ -2241,8 +2432,15 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 	 * Finds the column component of a PrimeFaces data table for a column binding: a data grid's by the column's place
 	 * among the grid's columns in the view's metadata, a list grid's by its field.
 	 *
+	 * @param context	the context holding the collected widgets
+	 * @param component	the grid's component
+	 * @param binding	the data grid's binding, or null for a list grid
+	 * @param column	the column's binding
+	 * @param gridId	the grid's client id
+	 * @return the column component
 	 * @throws MetaDataException	if the grid has no such column
 	 */
+	@SuppressWarnings("java:S3776") // one linear sequence of steps and checks: splitting it would scatter the order it reads in
 	private static @Nonnull UIComponent cellColumn(@Nonnull PrimeFacesAutomationContext context,
 													@Nonnull UIComponent component,
 													@Nullable String binding,
@@ -2296,7 +2494,7 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 	 * @return true if the action was declined
 	 * @throws DomainException	if the grid is not on the page
 	 */
-	@SuppressWarnings("null") // a null here fails the test
+	@SuppressWarnings({"null", "java:S135"}) // a null here fails the test; the loop's skip and exit conditions read in order; merging them would hide which one applies
 	@Override
 	protected boolean clickDataGridLink(DataGridLink link, String text, boolean action) {
 		PrimeFacesAutomationContext context = peek();
@@ -2328,7 +2526,7 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 	 *
 	 * @param upload	the step
 	 */
-	@SuppressWarnings("null") // a null here fails the test
+	@SuppressWarnings({"null", "java:S3776"}) // a null here fails the test; one linear sequence of steps and checks: splitting it would scatter the order it reads in
 	@Override
 	public void executeUpload(Upload upload) {
 		uploadRefused(null);
@@ -2430,7 +2628,7 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 	 *
 	 * @param test	the step
 	 */
-	@SuppressWarnings("null") // a null here fails the test
+	@SuppressWarnings({"null", "java:S3776"}) // a null here fails the test; one linear sequence of steps and checks: splitting it would scatter the order it reads in
 	@Override
 	public void executeTestGridRows(TestGridRows test) {
 		Integer timeout = test.getTimeoutMillis();
@@ -2521,8 +2719,12 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 
 	/**
 	 * Indicates if the context's view (in its UX/UI and view type) declares the action.
+	 *
+	 * @param context	the context whose view to look in
+	 * @param actionName	the action's name
+	 * @return true if the view declares the action; false if it does not, or the context has no view yet
 	 */
-	@SuppressWarnings("null") // a null here fails the test
+	@SuppressWarnings({"null", "java:S2589"}) // a null here fails the test; a defensive null check on a value that XML, a library or the metadata can still leave null
 	private static boolean viewHasAction(@Nonnull PrimeFacesAutomationContext context, @Nonnull String actionName) {
 		Customer c = CORE.getUser().getCustomer();
 		String moduleName = context.getModuleName();

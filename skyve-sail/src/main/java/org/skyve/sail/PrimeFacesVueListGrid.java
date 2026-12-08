@@ -29,6 +29,12 @@ import jakarta.annotation.Nullable;
  * Threading: thread-confined, as the Selenide it uses is.
  */
 public class PrimeFacesVueListGrid {
+	/** Suffix of the trace line for a gesture that is not needed because the grid shows the wanted state. */
+	private static final String ALREADY = " already";
+	/** Prefix of the trace line for a choice. */
+	private static final String CHOOSE = "    choose ";
+	/** Key of the Snapshot button's label in the grid state that the page reports. */
+	private static final String SNAPSHOT = "snapshot";
 	/**
 	 * Defines {@code grids}: each mounted Vue list grid on the page as {@code {id, c}}, its container's id and its
 	 * configuration ({@code skyveConfig}: owningModule, owningDocument, drivingModule, drivingDocument, query, model ...).
@@ -133,6 +139,7 @@ public class PrimeFacesVueListGrid {
 													"  var t = d.querySelector('.p-dialog-title');" +
 													"  return (d.getClientRects().length > 0) && t && (t.textContent.trim() === 'Warning');}) || null;";
 
+	/** The PrimeFaces harness whose browser, clicks and waits this class uses. */
 	private final PrimeFacesSelenide selenide;
 
 	/**
@@ -178,6 +185,15 @@ public class PrimeFacesVueListGrid {
 														matches.isEmpty() ? "No" : "More than one", named, result.get("all")));
 	}
 
+	/**
+	 * Describes the grid properties asked for, for the failure message.
+	 *
+	 * @param module	the owning or driving module, or null
+	 * @param document	the owning or driving document, or null
+	 * @param query	the query, or null
+	 * @param model	the model, or null
+	 * @return the properties given as {@code name=value} pairs, or {@code (any)} if all are null
+	 */
 	private static @Nonnull String describe(@Nullable String module, @Nullable String document, @Nullable String query, @Nullable String model) {
 		StringBuilder result = new StringBuilder(32);
 		if (module != null) {
@@ -269,6 +285,11 @@ public class PrimeFacesVueListGrid {
 		return (List<String>) state(gridId).get("columns");
 	}
 
+	/**
+	 * Closes the column chooser by clicking it, and waits for its options to close.
+	 *
+	 * @param chooser	the column chooser
+	 */
 	private void closeChooser(@Nonnull WebElement chooser) {
 		selenide.trace("    close the column chooser");
 		selenide.click($(chooser));
@@ -293,7 +314,7 @@ public class PrimeFacesVueListGrid {
 			throw new IllegalStateException("The Vue list grid " + gridId + " has no summary");
 		}
 		if (summary.equals(state(gridId).get("summary"))) {
-			selenide.trace("    the summary is " + (summary.isEmpty() ? "none" : summary) + " already");
+			selenide.trace("    the summary is " + (summary.isEmpty() ? "none" : summary) + ALREADY);
 			return;
 		}
 		selenide.trace("    choose the summary " + (summary.isEmpty() ? "(none)" : summary));
@@ -319,10 +340,10 @@ public class PrimeFacesVueListGrid {
 		String label = any ? "Match Any" : "Match All";
 		Map<String, Object> state = state(gridId);
 		if (label.equals(state.get("operator"))) {
-			selenide.trace("    it shows " + label + " already");
+			selenide.trace("    it shows " + label + ALREADY);
 			return;
 		}
-		selenide.trace("    choose " + label);
+		selenide.trace(CHOOSE + label);
 		// The operator is in the grid's request only when a column is filtered
 		boolean fetch = ! ((List<String>) Objects.requireNonNull(state.get("filtered"))).isEmpty();
 		long fetches = selenide.markVueListGridFetch();
@@ -380,7 +401,7 @@ public class PrimeFacesVueListGrid {
 		}
 		Object before = state(gridId).get("page");
 		if ((page == Page.NUMBER) && String.valueOf(number).equals(before)) {
-			selenide.trace("    it shows page " + number + " already");
+			selenide.trace("    it shows page " + number + ALREADY);
 			return;
 		}
 		selenide.trace("    go to the " + what);
@@ -411,7 +432,7 @@ public class PrimeFacesVueListGrid {
 			selenide.trace("    it shows " + rows + " rows per page already");
 			return;
 		}
-		selenide.trace("    choose " + rows + " rows per page");
+		selenide.trace(CHOOSE + rows + " rows per page");
 		long fetches = selenide.markVueListGridFetch();
 		selenide.chooseVueDropdownOption(dropdown, label);
 		selenide.waitForVueListGridFetch(fetches);
@@ -452,7 +473,7 @@ public class PrimeFacesVueListGrid {
 		}
 		// Deleting the chosen snapshot shows None once the snapshots are listed again
 		boolean deletingChosen = (action == Snapshot.DELETE) &&
-									truncated(Objects.requireNonNull(name, "name")).equals(String.valueOf(state(gridId).get("snapshot")));
+									truncated(Objects.requireNonNull(name, "name")).equals(String.valueOf(state(gridId).get(SNAPSHOT)));
 		long snaps = markSnapshotRequests();
 		selenide.trace("    open the Snapshot menu");
 		selenide.click($(button));
@@ -494,19 +515,29 @@ public class PrimeFacesVueListGrid {
 		};
 		if (expected != null) {
 			// Wait for the button to show the snapshot (the grid applies its state as it does)
-			selenide.waitFor("the Snapshot button to show " + expected, d -> String.valueOf(state(gridId).get("snapshot")).equals(truncated(expected)) ? Boolean.TRUE : null);
+			selenide.waitFor("the Snapshot button to show " + expected, d -> String.valueOf(state(gridId).get(SNAPSHOT)).equals(truncated(expected)) ? Boolean.TRUE : null);
 		}
 		// Applying a snapshot's state can fetch the rows: wait for the grid to settle
 		selenide.waitForRenderedFrame();
 		selenide.waitForAjaxResponse();
-		return String.valueOf(state(gridId).get("snapshot"));
+		return String.valueOf(state(gridId).get(SNAPSHOT));
 	}
 
-	/** A snapshot's label as the Snapshot menu and button show it: its name, cut at 45 characters with an ellipsis. */
+	/**
+	 * Returns a snapshot's label as the Snapshot menu and button show it: its name, cut at 45 characters with an ellipsis.
+	 *
+	 * @param name	the snapshot's name
+	 * @return the label
+	 */
 	static @Nonnull String truncated(@Nonnull String name) {
 		return (name.length() < 45) ? name : name.substring(0, 45) + '…';
 	}
 
+	/**
+	 * Types a name into the new snapshot dialog once it has opened, and presses its Save button.
+	 *
+	 * @param name	the snapshot's name
+	 */
 	private void nameNewSnapshot(@Nonnull String name) {
 		// Wait for the name dialog to open and its opening transition to end
 		WebElement input = selenide.waitFor("the new snapshot's name dialog to open", d -> (WebElement) selenide.js(
@@ -520,9 +551,15 @@ public class PrimeFacesVueListGrid {
 		selenide.click($(Objects.requireNonNull(save, "Save")));
 	}
 
+	/**
+	 * Clicks an item of the open Snapshot menu, once its opening transition has ended.
+	 *
+	 * @param label	the item's label (cut as {@link #truncated(String)} cuts it)
+	 * @throws IllegalStateException	if the item is disabled
+	 */
 	private void clickMenuItem(@Nonnull String label) {
 		String shownLabel = truncated(label);
-		selenide.trace("    choose " + shownLabel);
+		selenide.trace(CHOOSE + shownLabel);
 		// Wait for the item to be shown, and its menu's opening transition to end
 		Object found = selenide.waitFor(d -> selenide.js(
 				"var label = arguments[0], menu = document.querySelector('.p-tieredmenu-overlay');" +
@@ -539,6 +576,8 @@ public class PrimeFacesVueListGrid {
 
 	/**
 	 * Counts the snapshot service's answers the page has had, counting from the first call on the page.
+	 *
+	 * @return the number of answers
 	 */
 	private long markSnapshotRequests() {
 		// A resource timing entry is made for each request when its response has been received
@@ -552,6 +591,11 @@ public class PrimeFacesVueListGrid {
 		return (result == null) ? 0 : result.longValue();
 	}
 
+	/**
+	 * Waits for the snapshot service to have answered a number of requests.
+	 *
+	 * @param count	the number of answers, as {@link #markSnapshotRequests()} counts them
+	 */
 	private void waitForSnapshotRequests(long count) {
 		// Wait for the snapshot service to have answered the requests
 		selenide.waitFor("the snapshot service to answer", d -> Boolean.TRUE.equals(selenide.js("return window.sailSnaps >= arguments[0];", Long.valueOf(count))) ? Boolean.TRUE : null);
@@ -569,7 +613,7 @@ public class PrimeFacesVueListGrid {
 	 * 			{@code none} when no menu shows (the grid has no context menu)
 	 * @throws IllegalStateException	if the grid has no such row, or the item is not in the menu or is disabled
 	 */
-	@SuppressWarnings("unchecked")
+	@SuppressWarnings({"unchecked", "java:S3776"}) // one linear sequence of steps and checks: splitting it would scatter the order it reads in
 	public @Nonnull String contextMenu(@Nonnull String gridId, int row, @Nullable String item) {
 		selenide.waitForAjaxResponse();
 		WebElement cell = (WebElement) selenide.js(GRID_JS + "var r = rows[arguments[1]]; return r ? r.querySelector('td') : null;", gridId, Integer.valueOf(row));
@@ -618,7 +662,7 @@ public class PrimeFacesVueListGrid {
 		if (choice == null) {
 			throw new IllegalStateException(String.format("The context menu of row %d of %s has no enabled %s: it offers %s", Integer.valueOf(row), gridId, item, result));
 		}
-		selenide.trace("    choose " + item);
+		selenide.trace(CHOOSE + item);
 		if ("Popout Detail".equals(item)) {
 			selenide.click($(choice));
 		}
@@ -748,6 +792,10 @@ public class PrimeFacesVueListGrid {
 	/**
 	 * Chooses an option of a PrimeVue drop down by its label, including an empty one (which the drop down shows as its
 	 * placeholder).
+	 *
+	 * @param dropdown	the drop down
+	 * @param label	the option's label
+	 * @throws IllegalStateException	if the drop down has no option with the label
 	 */
 	private void chooseOption(@Nonnull WebElement dropdown, @Nonnull String label) {
 		WebElement trigger = dropdown.findElement(By.cssSelector(".p-dropdown-label"));

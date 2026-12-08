@@ -45,33 +45,57 @@ import org.skyve.sail.PrimeFacesVueListGrid;
  * property for each of the above (see {@link PrimeFacesVueListGrid#state(String)}), for a {@code testScript}.
  */
 public final class VueListGridCheck extends AbstractVueListGridCall {
+	/** The name of the parameter for the chosen summary. */
+	private static final String SUMMARY = "summary";
+	/** The name of the parameter for the empty message. */
+	private static final String EMPTY = "empty";
+	/** The name of the parameter for the summary footer. */
+	private static final String FOOTER = "footer";
+	/** The name of the parameter for whether a click on a row opens it. */
+	private static final String ROWCLICKZOOMS = "rowClickZooms";
+	/** The value that expects nothing to be shown. */
 	private static final String NONE = "none";
+	/** The parameters that are lists of column titles. */
 	private static final String[] LISTS = {"columns", "filterable", "filtered", "sortable", "sort"};
+	/** The parameters that are compared with the grid's text exactly. */
 	private static final String[] TEXTS = {"operator", "snapshot", "newButton", "fab", "zoom", "toolbar", "pager", "page", "pages",
 											"rowsPerPage", "chooser", "header"};
+	/** The parameters that are compared as text the grid's text contains. */
 	private static final String[] CONTAINS = {"selected", "error"};
+	/** The parameters that are counts. */
 	private static final String[] COUNTS = {"rows", "images", "links"};
-	private static final List<String> CONTROLS = List.of("chooser", "snapshot", "operator", "summary", "paginator");
+	/** The controls that the {@code absent} parameter may name. */
+	private static final List<String> CONTROLS = List.of("chooser", "snapshot", "operator", SUMMARY, "paginator");
 
 	/** Takes the expectations and the grid's names. */
 	public VueListGridCheck() {
 		super(names());
 	}
 
-	/** Takes the expectations, the grid's names, and how to get the grids' driver: for the unit tests. */
+	/**
+	 * Takes the expectations, the grid's names, and how to get the grids' driver: for the unit tests.
+	 *
+	 * @param grids	gives the driver for a leg
+	 */
 	VueListGridCheck(@Nonnull Function<Context, PrimeFacesVueListGrid> grids) {
 		super(grids, names());
 	}
 
+	/**
+	 * Returns the names of every parameter the call takes besides the grid's names.
+	 *
+	 * @return the names
+	 */
 	private static @Nonnull String[] names() {
 		List<String> result = new ArrayList<>(List.of(LISTS));
 		result.addAll(List.of(TEXTS));
 		result.addAll(List.of(CONTAINS));
 		result.addAll(List.of(COUNTS));
-		result.addAll(List.of("empty", "footer", "rowClickZooms", "summary", "absent"));
+		result.addAll(List.of(EMPTY, FOOTER, ROWCLICKZOOMS, SUMMARY, "absent"));
 		return result.toArray(String[]::new);
 	}
 
+	@SuppressWarnings("java:S3776") // one linear sequence of steps and checks: splitting it would scatter the order it reads in
 	@Override
 	protected @Nullable String run(@Nonnull SailCallParameters parameters, @Nonnull Grid grid) {
 		// Read every expectation before looking at the page
@@ -99,10 +123,10 @@ public final class VueListGridCheck extends AbstractVueListGridCall {
 				expected.put(name, Integer.valueOf(parameters.integer(name, 0, 0)));
 			}
 		}
-		String empty = parameters.optional("empty");
-		Map<String, String> footer = footer(parameters.optional("footer"));
-		Boolean rowClickZooms = (parameters.optional("rowClickZooms") == null) ? null : Boolean.valueOf(parameters.bool("rowClickZooms", false));
-		String summary = parameters.optional("summary");
+		String empty = parameters.optional(EMPTY);
+		Map<String, String> footer = footer(parameters.optional(FOOTER));
+		Boolean rowClickZooms = (parameters.optional(ROWCLICKZOOMS) == null) ? null : Boolean.valueOf(parameters.bool(ROWCLICKZOOMS, false));
+		String summary = parameters.optional(SUMMARY);
 		List<String> absent = parameters.list("absent");
 		for (String control : absent) {
 			if (! CONTROLS.contains(control)) {
@@ -133,19 +157,19 @@ public final class VueListGridCheck extends AbstractVueListGridCall {
 				wrong.add(String.format("%s should be %s but the grid shows %s", name, describe(wanted), describe(shown)));
 			}
 		}
-		if ((empty != null) && ((state.get("empty") == null) || (! state.get("empty").toString().contains(empty.trim())))) {
-			wrong.add(String.format("empty should contain '%s' but the grid shows %s", empty.trim(), describe(state.get("empty"))));
+		if ((empty != null) && ((state.get(EMPTY) == null) || (! state.get(EMPTY).toString().contains(empty.trim())))) {
+			wrong.add(String.format("empty should contain '%s' but the grid shows %s", empty.trim(), describe(state.get(EMPTY))));
 		}
 		if (footer != null) {
-			checkFooter(footer, state.get("footer"), wrong);
+			checkFooter(footer, state.get(FOOTER), wrong);
 		}
-		if ((rowClickZooms != null) && (! rowClickZooms.equals(state.get("rowClickZooms")))) {
-			wrong.add(String.format("rowClickZooms should be %s but the grid shows %s", rowClickZooms, describe(state.get("rowClickZooms"))));
+		if ((rowClickZooms != null) && (! rowClickZooms.equals(state.get(ROWCLICKZOOMS)))) {
+			wrong.add(String.format("rowClickZooms should be %s but the grid shows %s", rowClickZooms, describe(state.get(ROWCLICKZOOMS))));
 		}
 		if (summary != null) {
 			String wanted = NONE.equalsIgnoreCase(summary.trim()) ? "" : summary.trim();
-			if (! wanted.equals(state.get("summary"))) {
-				wrong.add(String.format("summary should be %s but the grid shows %s", wanted.isEmpty() ? NONE : wanted, describe(state.get("summary"))));
+			if (! wanted.equals(state.get(SUMMARY))) {
+				wrong.add(String.format("summary should be %s but the grid shows %s", wanted.isEmpty() ? NONE : wanted, describe(state.get(SUMMARY))));
 			}
 		}
 		for (String control : absent) {
@@ -160,7 +184,13 @@ public final class VueListGridCheck extends AbstractVueListGridCall {
 		return JSON.marshall(state);
 	}
 
-	/** Reads {@code Title=value; Title=value}, or {@code none} for no footer, or null when it is left out. */
+	/**
+	 * Reads {@code Title=value; Title=value}, or {@code none} for no footer, or null when it is left out.
+	 *
+	 * @param value	the parameter's value, or null
+	 * @return the cells by title; empty for no footer; null if the parameter is left out
+	 * @throws IllegalArgumentException	if a pair isn't {@code Title=value}
+	 */
 	private @Nullable Map<String, String> footer(@Nullable String value) {
 		if (value == null) {
 			return null;
@@ -181,6 +211,13 @@ public final class VueListGridCheck extends AbstractVueListGridCall {
 		return result;
 	}
 
+	/**
+	 * Adds to a list a message for each footer cell that differs from what is wanted.
+	 *
+	 * @param wanted	the footer cells wanted, by column title; empty for no footer
+	 * @param shown	the footer the grid shows, a map of cells by column title
+	 * @param wrong	the messages, to which one is added for each cell that differs
+	 */
 	private static void checkFooter(@Nonnull Map<String, String> wanted, @Nullable Object shown, @Nonnull List<String> wrong) {
 		Map<?, ?> cells = (shown instanceof Map<?, ?> map) ? map : Map.of();
 		if (wanted.isEmpty()) {
@@ -197,6 +234,12 @@ public final class VueListGridCheck extends AbstractVueListGridCall {
 		}
 	}
 
+	/**
+	 * Describes a value for a message.
+	 *
+	 * @param value	the value, or null
+	 * @return {@code none} for null, {@code []} for an empty list, a string in single quotes, or the value as text
+	 */
 	private static @Nonnull String describe(@Nullable Object value) {
 		if (value == null) {
 			return NONE;

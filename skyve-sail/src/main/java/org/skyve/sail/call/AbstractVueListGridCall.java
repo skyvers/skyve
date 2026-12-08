@@ -26,8 +26,10 @@ import org.skyve.sail.PrimeFacesVueListGrid;
  * Threading: the executor makes a new instance for each step; an instance is thread-confined.
  */
 public abstract class AbstractVueListGridCall extends AbstractSailCall {
+	/** The names that find the grid: module, document, query and model. */
 	private static final String[] GRID_NAMES = {"module", "document", "query", "model"};
 
+	/** Gives the grids' driver for a leg. */
 	private final Function<Context, PrimeFacesVueListGrid> grids;
 
 	/**
@@ -50,6 +52,13 @@ public abstract class AbstractVueListGridCall extends AbstractSailCall {
 		this.grids = grids;
 	}
 
+	/**
+	 * Makes the driver of the leg's Vue list grids.
+	 *
+	 * @param context	the leg
+	 * @return the driver
+	 * @throws IllegalStateException	if the leg is not PrimeFaces
+	 */
 	private static @Nonnull PrimeFacesVueListGrid grids(@Nonnull Context context) {
 		if (context.selenide() instanceof PrimeFacesSelenide selenide) {
 			return new PrimeFacesVueListGrid(selenide);
@@ -75,20 +84,37 @@ public abstract class AbstractVueListGridCall extends AbstractSailCall {
 	 * @return	the value for the step's {@code variable}, or null for none
 	 * @throws Exception	as {@link AbstractSailCall#run(SailCallParameters, Context)} says
 	 */
+	@SuppressWarnings("java:S112") // a call's own Java may throw anything: the harness turns it into a SAIL failure
 	protected abstract @Nullable String run(@Nonnull SailCallParameters parameters, @Nonnull Grid grid) throws Exception;
 
 	/**
 	 * The grid a step names, found on the page when the call first asks for it.
 	 */
 	protected final class Grid {
+		/** The grid's module, or null. */
 		private final String module;
+		/** The grid's document, or null. */
 		private final String document;
+		/** The grid's query, or null. */
 		private final String query;
+		/** The grid's model, or null. */
 		private final String model;
+		/** The leg the call runs in. */
 		private final Context context;
+		/** The grid driver, made when first asked for. */
 		private PrimeFacesVueListGrid driver;
+		/** The grid container's client id, found when first asked for. */
 		private String id;
 
+		/**
+		 * Makes the grid a step names.
+		 *
+		 * @param module	the grid's module, or null
+		 * @param document	the grid's document, or null
+		 * @param query	the grid's query, or null
+		 * @param model	the grid's model, or null
+		 * @param context	the leg the call runs in
+		 */
 		Grid(@Nullable String module, @Nullable String document, @Nullable String query, @Nullable String model, @Nonnull Context context) {
 			this.module = module;
 			this.document = document;

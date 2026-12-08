@@ -37,6 +37,7 @@ public abstract class SailBrowserControl {
 	/** The control of each driver, until the driver quits. Guarded by itself. */
 	private static final Map<WebDriver, SailBrowserControl> CONTROLS = new IdentityHashMap<>();
 
+	/** The browser's name, for messages. */
 	private final String browser;
 
 	/**
@@ -91,7 +92,12 @@ public abstract class SailBrowserControl {
 		return made;
 	}
 
-	/** Makes the control for a driver, chosen by its browser. */
+	/**
+	 * Makes the control for a driver, chosen by its browser.
+	 *
+	 * @param driver	the browser's driver
+	 * @return the control: Chromium's for Chrome and Edge, else plain WebDriver's
+	 */
 	private static @Nonnull SailBrowserControl create(@Nonnull WebDriver driver) {
 		if (driver instanceof ChromiumDriver) {
 			// Chrome and Edge
@@ -110,7 +116,12 @@ public abstract class SailBrowserControl {
 		// plain WebDriver holds nothing beyond its driver
 	}
 
-	/** Indicates whether a driver has quit: a remote driver forgets its session id when it quits. */
+	/**
+	 * Indicates whether a driver has quit: a remote driver forgets its session id when it quits.
+	 *
+	 * @param driver	the driver
+	 * @return true if the driver is a remote one with no session id
+	 */
 	private static boolean hasQuit(@Nonnull WebDriver driver) {
 		return (driver instanceof RemoteWebDriver remote) && (remote.getSessionId() == null);
 	}
@@ -121,6 +132,7 @@ public abstract class SailBrowserControl {
 	 * @param driver	the driver
 	 * @return the name, such as {@code chrome}, {@code MicrosoftEdge}, {@code firefox} or {@code Safari}
 	 */
+	@SuppressWarnings({"java:S2583", "java:S2589"}) // a defensive null check on a value that XML, a library or the metadata can still leave null
 	static @Nonnull String browserName(@Nonnull WebDriver driver) {
 		if (driver instanceof HasCapabilities has) {
 			Capabilities capabilities = has.getCapabilities();

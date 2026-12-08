@@ -61,7 +61,13 @@ public final class RewriteRequestHeaders extends AbstractSailCall {
 		return null;
 	}
 
-	/** Returns a header name, if it is one: Chrome refuses another, and the page's request would wait on. */
+	/**
+	 * Returns a header name, if it is one: Chrome refuses another, and the page's request would wait on.
+	 *
+	 * @param name	the header name
+	 * @return the name, unchanged
+	 * @throws IllegalArgumentException	if the name isn't an HTTP token
+	 */
 	private @Nonnull String headerName(@Nonnull String name) {
 		if (! HEADER_NAME.matcher(name).matches()) {
 			throw new IllegalArgumentException(name() + "'s header names must be HTTP tokens (letters, digits and !#$%&'*+-.^_`|~), not " + name);

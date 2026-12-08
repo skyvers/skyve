@@ -16,9 +16,9 @@ import jakarta.annotation.Nullable;
  * roles of each such user here, for example:
  *
  * <pre>
- * viewRoles("client", "todo.ToDoClient");
+ * viewRoles("client", "tasks.TasksClient");
  * viewRoles("tim", "timesheet.TimesheetUser", "admin.BasicUser");
- * sailResource("sail/apps/todo.xml");
+ * sailResource("sail/apps/tasks.xml");
  * </pre>
  *
  * On each {@code <login/>}, the executor builds the views for the rest of the run as a user with exactly the
@@ -32,6 +32,7 @@ import jakarta.annotation.Nullable;
  * Not thread-safe: a test registers its users before it runs a script.
  */
 public final class SailViewRoles {
+	/** The registered role names, by the user name as the script signs in with it. */
 	private final Map<String, List<String>> roleNamesByUserName = new HashMap<>();
 
 	/**

@@ -7,5 +7,10 @@ package org.skyve.sail.commands;
  */
 public interface RadioCommand {
 
+	/**
+	 * Returns the index of the radio option to select.
+	 *
+	 * @return the index of the radio option to select
+	 */
 	int index();
 }

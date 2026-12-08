@@ -30,6 +30,11 @@ import org.skyve.sail.SailMedia.Story;
  * description under its name.
  */
 final class SailRunPages {
+	private static final String DD_CLOSE = "</dd>";
+	private static final String SPAN_CLOSE = "</span>";
+	private static final String SPAN_OPEN = "<span>";
+	private static final String A_CLASS_BTN_HREF = "<a class=\"btn\" href=\"";
+	private static final String DIV_CLOSE = "</div>";
 	/** A setting as {@code name=value (source)}, as {@link SailSettings#describe()} writes it. */
 	private static final Pattern SETTING = Pattern.compile("^([\\w.]+)=(.*) \\(([^()]*)\\)$", Pattern.DOTALL);
 	/** The list of runs when it is in the directory of runs, beside the run's folder. */
@@ -59,14 +64,14 @@ final class SailRunPages {
 		int failed = (int) steps.stream().filter(StepRecord::failed).count();
 		out.append("<header class=\"top\"><div class=\"heading\"><h1>").append(escape(info.title())).append("</h1><div class=\"sub\">")
 			.append(outcomeBadge(failed))
-			.append("<span>").append(escape(info.test())).append((info.label() == null) ? "" : " &middot; " + escape(info.label())).append("</span>")
-			.append("<span>").append(escape(info.started())).append("</span>")
-			.append("<span>").append(steps.size()).append(" steps &middot; ").append(duration(SailMedia.runMillis(steps))).append("</span>")
+			.append(SPAN_OPEN).append(escape(info.test())).append((info.label() == null) ? "" : " &middot; " + escape(info.label())).append(SPAN_CLOSE)
+			.append(SPAN_OPEN).append(escape(info.started())).append(SPAN_CLOSE)
+			.append(SPAN_OPEN).append(steps.size()).append(" steps &middot; ").append(duration(SailMedia.runMillis(steps))).append(SPAN_CLOSE)
 			.append("<span id=\"runPos\" hidden></span>")
 			.append(extraSub).append("</div></div><nav class=\"nav\" data-run=\"").append(escape(info.name())).append("\" data-page=\"").append(page).append("\">")
 			.append(links)
 			.append("<a id=\"prevRun\" class=\"btn\" hidden>&lsaquo; Run</a>")
-			.append("<a class=\"btn\" href=\"").append(escape(runsLink)).append("\">All runs</a>")
+			.append(A_CLASS_BTN_HREF).append(escape(runsLink)).append("\">All runs</a>")
 			.append("<a id=\"nextRun\" class=\"btn\" hidden>Run &rsaquo;</a>")
 			.append("<button class=\"btn\" type=\"button\" popovertarget=\"settings\">Settings</button></nav></header>")
 			.append(SailMediaHtml.RUN_NAV_SCRIPT);
@@ -86,13 +91,13 @@ final class SailRunPages {
 		StringBuilder parts = new StringBuilder(512);
 		if (story.suiteDescription() != null) {
 			parts.append("<div class=\"story-part\"><h2>Suite <span class=\"muted\">").append(escape(story.suite())).append("</span></h2>")
-					.append(descriptionHtml(story.suiteDescription(), "desc")).append("</div>");
+					.append(descriptionHtml(story.suiteDescription(), "desc")).append(DIV_CLOSE);
 		}
 		if (story.workflowDescription() != null) {
-			parts.append("<div class=\"story-part\"><h2>Workflow</h2>").append(descriptionHtml(story.workflowDescription(), "desc")).append("</div>");
+			parts.append("<div class=\"story-part\"><h2>Workflow</h2>").append(descriptionHtml(story.workflowDescription(), "desc")).append(DIV_CLOSE);
 		}
 		if (story.description() != null) {
-			parts.append("<div class=\"story-part\"><h2>This run</h2>").append(descriptionHtml(story.description(), "desc")).append("</div>");
+			parts.append("<div class=\"story-part\"><h2>This run</h2>").append(descriptionHtml(story.description(), "desc")).append(DIV_CLOSE);
 		}
 		return parts.isEmpty() ? "" : '<' + tag + " class=\"" + cssClass + "\">" + parts + "</" + tag + '>';
 	}
@@ -101,12 +106,12 @@ final class SailRunPages {
 	private static void settingsPopup(@Nonnull StringBuilder out, @Nonnull RunInfo info) {
 		out.append("<div id=\"settings\" class=\"pop\" popover><div class=\"pop-head\"><h2>Run details</h2>")
 			.append("<button class=\"btn\" type=\"button\" popovertarget=\"settings\" popovertargetaction=\"hide\">Close</button></div><dl>")
-			.append("<dt>Test</dt><dd>").append(escape(info.test())).append("</dd>");
+			.append("<dt>Test</dt><dd>").append(escape(info.test())).append(DD_CLOSE);
 		if (info.label() != null) {
-			out.append("<dt>Script</dt><dd>").append(escape(info.label())).append("</dd>");
+			out.append("<dt>Script</dt><dd>").append(escape(info.label())).append(DD_CLOSE);
 		}
-		out.append("<dt>Started</dt><dd>").append(escape(info.started())).append("</dd>")
-			.append("<dt>UX/UI</dt><dd>").append(escape(info.uxui())).append("</dd>")
+		out.append("<dt>Started</dt><dd>").append(escape(info.started())).append(DD_CLOSE)
+			.append("<dt>UX/UI</dt><dd>").append(escape(info.uxui())).append(DD_CLOSE)
 			.append("<dt>Folder</dt><dd>").append(escape(info.name())).append("</dd></dl>")
 			.append("<h3>Settings that are not defaults</h3>");
 		if (info.settings().isEmpty()) {
@@ -121,12 +126,12 @@ final class SailRunPages {
 						.append(" <span class=\"muted\">(").append(escape(matcher.group(3))).append(")</span></dd>");
 				}
 				else {
-					out.append("<dt></dt><dd>").append(escape(setting)).append("</dd>");
+					out.append("<dt></dt><dd>").append(escape(setting)).append(DD_CLOSE);
 				}
 			}
 			out.append("</dl>");
 		}
-		out.append("</div>");
+		out.append(DIV_CLOSE);
 	}
 
 	/**
@@ -153,7 +158,7 @@ final class SailRunPages {
 		startPage(result, info.title() + " · steps", "", null);
 		runHeader(result, info, steps, "steps",
 					(firstFailure == null) ? "" : "<a href=\"#step-" + firstFailure.sequence() + "\">Jump to the first failure</a>",
-					(playerLink == null) ? "" : "<a class=\"btn\" href=\"" + escape(playerLink) + "\">Video</a>",
+					(playerLink == null) ? "" : A_CLASS_BTN_HREF + escape(playerLink) + "\">Video</a>",
 					runsLink);
 		result.append("<main class=\"content\">").append(storyHtml(info.story(), "section", "story card"))
 				.append("<div class=\"card table-wrap\"><table class=\"strip\"><thead><tr><th>#</th><th>Step</th>")
@@ -167,9 +172,9 @@ final class SailRunPages {
 			}
 			result.append("<tr id=\"step-").append(step.sequence()).append('"').append(step.failed() ? " class=\"fail\"" : "").append('>')
 					.append("<td class=\"num\">").append(step.sequence()).append("</td>")
-					.append("<td><div class=\"summary\">").append(escape(step.summary())).append("</div>");
+					.append("<td><div class=\"summary\">").append(escape(step.summary())).append(DIV_CLOSE);
 			if (step.failed()) {
-				result.append("<div class=\"failure\">").append(escape(step.failure())).append("</div>");
+				result.append("<div class=\"failure\">").append(escape(step.failure())).append(DIV_CLOSE);
 			}
 			result.append("<code class=\"xml\">").append(escape(step.xml())).append("</code></td><td>")
 					.append(step.failed() ? "<span class=\"badge fail\">failed</span>" : "<span class=\"badge pass\">passed</span>")
@@ -257,7 +262,7 @@ final class SailRunPages {
 		StringBuilder result = new StringBuilder(16384);
 		startPage(result, info.title() + " · video", SailMediaHtml.PLAYER_STYLE, "player-page");
 		runHeader(result, info, steps, "video", "",
-					(filmStripLink == null) ? "" : "<a class=\"btn\" href=\"" + escape(filmStripLink) + "\">Steps</a>",
+					(filmStripLink == null) ? "" : A_CLASS_BTN_HREF + escape(filmStripLink) + "\">Steps</a>",
 					runsLink);
 		String story = storyHtml(info.story(), "div", "story");
 		if (! story.isEmpty()) {

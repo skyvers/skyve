@@ -71,7 +71,12 @@ public final class RequestLog extends AbstractSailCall {
 		return json.toString();
 	}
 
-	/** Returns text as a JSON string, or {@code null}. */
+	/**
+	 * Returns text as a JSON string, or {@code null}.
+	 *
+	 * @param text	the text, or null
+	 * @return the text escaped and in double quotes, or {@code null} (unquoted) if the text is null
+	 */
 	private static @Nonnull String quote(@Nullable String text) {
 		return (text == null) ? "null" : ('"' + OWASP.escapeJsonString(text) + '"');
 	}

@@ -21,24 +21,37 @@ import org.skyve.sail.PrimeFacesVueListGrid;
  * Plus the grid's names ({@link AbstractVueListGridCall}). No variable.
  */
 public final class VueListGridFilterRule extends AbstractVueListGridCall {
+	/** The name of the parameter for the column's binding. */
+	private static final String COLUMN = "column";
+	/** The name of the parameter that chooses all or any. */
+	private static final String MATCH = "match";
+	/** The name of the parameter for the new rule's match mode. */
+	private static final String MATCHMODE = "matchMode";
+	/** The name of the parameter for the new rule's value. */
+	private static final String VALUE = "value";
 	/** Takes column, matchMode, value, match and the grid's names. */
 	public VueListGridFilterRule() {
-		super("column", "matchMode", "value", "match");
+		super(COLUMN, MATCHMODE, VALUE, MATCH);
 	}
 
-	/** For the unit tests. */
+	/**
+	 * Takes the same parameters as the public constructor, with how to get the grids' driver: for the unit tests.
+	 *
+	 * @param grids	gives the driver for a leg
+	 */
 	VueListGridFilterRule(@Nonnull Function<Context, PrimeFacesVueListGrid> grids) {
-		super(grids, "column", "matchMode", "value", "match");
+		super(grids, COLUMN, MATCHMODE, VALUE, MATCH);
 	}
 
 	@Override
 	protected @Nullable String run(@Nonnull SailCallParameters parameters, @Nonnull Grid grid) {
-		String column = parameters.required("column").trim();
-		String matchMode = parameters.required("matchMode").trim();
-		String value = parameters.required("value");
-		String match = (parameters.optional("match") == null) ?
-							null :
-							((parameters.requiredChoice("match", VueListGridOperator.Match.class) == VueListGridOperator.Match.ANY) ? "Match Any" : "Match All");
+		String column = parameters.required(COLUMN).trim();
+		String matchMode = parameters.required(MATCHMODE).trim();
+		String value = parameters.required(VALUE);
+		String match = null;
+		if (parameters.optional(MATCH) != null) {
+			match = (parameters.requiredChoice(MATCH, VueListGridOperator.Match.class) == VueListGridOperator.Match.ANY) ? "Match Any" : "Match All";
+		}
 		grid.driver().addFilterRule(grid.id(), column, match, matchMode, value);
 		return null;
 	}

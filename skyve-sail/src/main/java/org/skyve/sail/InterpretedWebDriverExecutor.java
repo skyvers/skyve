@@ -188,23 +188,34 @@ import jakarta.annotation.Nullable;
 public abstract class InterpretedWebDriverExecutor<
 	C extends AutomationContext<?, ?>,
 	S extends Selenide<?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?>> extends WebDriverExecutor<C> {
+	/** The word used for a disabled widget in failure messages. */
+	private static final String DISABLED = "disabled";
+	/** The word used for an enabled widget in failure messages. */
+	private static final String ENABLED = "enabled";
+	/** The word used for a widget that is not shown in failure messages. */
+	private static final String NOT_SHOWN = "not shown";
+	/** The word used for a widget that is shown in failure messages. */
+	private static final String SHOWN = "shown";
 
 	/**
 	 * System property naming a directory to save failure screenshots and page sources into.
 	 * @deprecated	use {@link SailSettings#FAILURE_DIR}
 	 */
+	@SuppressWarnings("java:S1133") // deprecated on purpose: callers get a warning naming the replacement until a later release removes it
 	@Deprecated(since = "10")
 	public static final String FAILURE_DIRECTORY_PROPERTY = SailSettings.FAILURE_DIR;
 	/**
 	 * System property that overrides the automation's test strategy (Assert, Verify or None), e.g. to list every failure.
 	 * @deprecated	use {@link SailSettings#TEST_STRATEGY}
 	 */
+	@SuppressWarnings("java:S1133") // deprecated on purpose: callers get a warning naming the replacement until a later release removes it
 	@Deprecated(since = "10")
 	public static final String TEST_STRATEGY_PROPERTY = SailSettings.TEST_STRATEGY;
 
 	/** How often {@code <waitFor/>} and a timed {@code <testScript/>} run their script, in milliseconds: fixed, with no attribute. */
 	private static final long SCRIPT_POLLING_MILLIS = 250L;
 
+	/** The Selenide driver wrapper the steps run through; set by the renderer's test base before the automation runs. */
 	protected S selenide;
 
 	/** Failures recorded under the Verify strategy, in order. */
@@ -257,6 +268,7 @@ public abstract class InterpretedWebDriverExecutor<
 	 * @throws TestAbortedException	when a step skips the test, such as a call that needs what the browser can't do,
 	 * 									under every strategy, and no later step runs
 	 */
+	@SuppressWarnings("java:S3776") // one linear sequence of steps and checks: splitting it would scatter the order it reads in
 	@Override
 	public void executeAutomation(@Nonnull Automation automation) {
 		// an invalid setting fails here, before any step runs
@@ -367,7 +379,11 @@ public abstract class InterpretedWebDriverExecutor<
 		}
 	}
 
-	/** Runs an interaction, as {@link #executeInteraction(Interaction)} describes. */
+	/**
+	 * Runs an interaction, as {@link #executeInteraction(Interaction)} describes.
+	 *
+	 * @param interaction	the interaction to run
+	 */
 	private void runInteraction(@Nonnull Interaction interaction) {
 		String name = interaction.getName();
 		selenide.trace("Interaction: " + name);
@@ -416,6 +432,7 @@ public abstract class InterpretedWebDriverExecutor<
 	 * @param halt	true to stop with an error at a step that throws, whatever the strategy
 	 * @return true if every step ran, false if a step threw and was recorded under Verify
 	 */
+	@SuppressWarnings("java:S3776") // one linear sequence of steps and checks: splitting it would scatter the order it reads in
 	private boolean runSteps(@Nonnull String name, @Nullable String description, @Nonnull List<Step> steps, boolean halt) {
 		procedureName = name;
 		previousStep = null;
@@ -541,7 +558,12 @@ public abstract class InterpretedWebDriverExecutor<
 		return testStrategyOverride(SailSettings.Environment.current());
 	}
 
-	/** Returns the test strategy override of the given sources; see {@link #testStrategyOverride()}. */
+	/**
+	 * Returns the test strategy override of the given sources; see {@link #testStrategyOverride()}.
+	 *
+	 * @param environment	the system properties and environment variables to read the settings from
+	 * @return the strategy, or null if none of them sets it
+	 */
 	static @Nullable TestStrategy testStrategyOverride(@Nonnull SailSettings.Environment environment) {
 		SailSettings resolved = SailSettings.resolve(environment, List.of());
 		return (resolved.runOverride(SailSettings.TEST_STRATEGY) == null) ? null : resolved.testStrategy();
@@ -562,6 +584,8 @@ public abstract class InterpretedWebDriverExecutor<
 
 	/**
 	 * Returns the settings the automations run with: those given, else the browser's, else the settings outside code.
+	 *
+	 * @return the settings; never null
 	 */
 	private @Nonnull SailSettings settings() {
 		SailSettings result = settings;
@@ -590,12 +614,23 @@ public abstract class InterpretedWebDriverExecutor<
 		// nothing by default
 	}
 
+	/**
+	 * Records a failure under the Verify strategy, traces it and runs the failure diagnostics.
+	 *
+	 * @param failure	the failure message
+	 */
 	private void recordFailure(@Nonnull String failure) {
 		failures.add(failure);
 		selenide.trace("FAILED: " + failure);
 		diagnose();
 	}
 
+	/**
+	 * Builds a failure message naming the interaction, step and reason, with the focus note and the current URL when known.
+	 *
+	 * @param reason	what went wrong
+	 * @return the message
+	 */
 	private @Nonnull String failureMessage(@Nonnull String reason) {
 		StringBuilder result = new StringBuilder(128);
 		result.append("Interaction \"").append(procedureName).append("\" step ").append(stepNumber);
@@ -666,6 +701,12 @@ public abstract class InterpretedWebDriverExecutor<
 		return "another window (such as another headed browser) took it, which can interrupt typing or close an open drop-down";
 	}
 
+	/**
+	 * Describes a throwable as its simple class name and the first line of its message.
+	 *
+	 * @param t	the throwable
+	 * @return the description
+	 */
 	private static @Nonnull String reason(@Nonnull Throwable t) {
 		String message = t.getMessage();
 		if (message == null) {
@@ -708,6 +749,11 @@ public abstract class InterpretedWebDriverExecutor<
 		return result.toString();
 	}
 
+	/**
+	 * Returns the browser's current URL.
+	 *
+	 * @return the URL, or null if there is no driver or it cannot say
+	 */
 	private @Nullable String currentUrl() {
 		try {
 			WebDriver driver = selenide.driver;
@@ -777,6 +823,7 @@ public abstract class InterpretedWebDriverExecutor<
 	 * @param step	the step
 	 * @return the properties, by name
 	 */
+	@SuppressWarnings({"java:S135", "java:S3776"}) // the loop's skip and exit conditions read in order; merging them would hide which one applies; one linear sequence of steps and checks: splitting it would scatter the order it reads in
 	static @Nonnull Map<String, String> properties(@Nonnull Step step) {
 		Map<String, String> result = new LinkedHashMap<>();
 		for (Method method : step.getClass().getMethods()) {
@@ -960,6 +1007,7 @@ public abstract class InterpretedWebDriverExecutor<
 	 * @param variables	the variables by name; copied
 	 * @deprecated	use {@link SailSettings.Code#variable(String, String)} in the test's {@code settings()}
 	 */
+	@SuppressWarnings("java:S1133") // deprecated on purpose: callers get a warning naming the replacement until a later release removes it
 	@Deprecated(since = "10")
 	public final void useVariables(@Nonnull Map<String, String> variables) {
 		SailSettings.Code code = SailSettings.code();
@@ -1339,6 +1387,7 @@ public abstract class InterpretedWebDriverExecutor<
 	 *
 	 * @param failure	the step
 	 */
+	@SuppressWarnings("java:S3776") // one linear sequence of steps and checks: splitting it would scatter the order it reads in
 	@Override
 	public void executeTestFailure(TestFailure failure) {
 		if (isNoneStrategy()) {
@@ -1515,6 +1564,7 @@ public abstract class InterpretedWebDriverExecutor<
 	 * @throws TestAbortedException	what the call threw to skip the test, such as a
 	 * 									{@code org.skyve.sail.browser.SailCapabilityUnavailableException}
 	 */
+	@SuppressWarnings("java:S1193") // any other Exception is wrapped; the interrupt flag is restored only when it was an InterruptedException
 	@Override
 	public void executeCall(@Nonnull Call call) {
 		String className = call.getClassName();
@@ -2000,11 +2050,23 @@ public abstract class InterpretedWebDriverExecutor<
 	 * Collects the links of the columns of the data grid bound to a binding.
 	 */
 	private static final class GridLinks extends NoOpViewVisitor {
+		/** The binding of the data grid whose links are collected. */
 		private final String binding;
 		/** The nesting depth inside the data grid, 0 when outside it. */
 		private int depth = 0;
+		/** The links found in the data grid's columns, in view order. */
 		final List<Link> links = new ArrayList<>();
 
+		/**
+		 * Creates a visitor that collects the links of the data grid bound to {@code binding} in the given view.
+		 *
+		 * @param customer	the customer the view belongs to
+		 * @param module	the view's module
+		 * @param document	the view's document
+		 * @param view	the view to visit
+		 * @param uxui	the UX/UI of the view
+		 * @param binding	the data grid's binding
+		 */
 		GridLinks(@Nonnull CustomerImpl customer,
 					@Nonnull ModuleImpl module,
 					@Nonnull DocumentImpl document,
@@ -2074,6 +2136,7 @@ public abstract class InterpretedWebDriverExecutor<
 	 * @throws MetaDataException	if the list grid cannot be resolved, or the column is not one of its query, or
 	 * 								cannot be filtered or sorted
 	 */
+	@SuppressWarnings("java:S3776") // one linear sequence of steps and checks: splitting it would scatter the order it reads in
 	private void checkListGridColumn(@Nonnull Step step,
 										@Nullable String moduleName,
 										@Nullable String documentName,
@@ -2098,8 +2161,10 @@ public abstract class InterpretedWebDriverExecutor<
 			return;
 		}
 		String element = Introspector.decapitalize(step.getClass().getSimpleName());
-		String m = (listModuleName != null) ? listModuleName : ((context == null) ? null : context.getModuleName());
-		String d = (listDocumentName != null) ? listDocumentName : ((context == null) ? null : context.getDocumentName());
+		String contextModuleName = (context == null) ? null : context.getModuleName();
+		String contextDocumentName = (context == null) ? null : context.getDocumentName();
+		String m = (listModuleName != null) ? listModuleName : contextModuleName;
+		String d = (listDocumentName != null) ? listDocumentName : contextDocumentName;
 		if ((m == null) || ((listQueryName == null) && (d == null))) {
 			throw new MetaDataException(String.format("<%s /> needs a module and a query or document, or a list context to take them from", element));
 		}
@@ -2324,8 +2389,15 @@ public abstract class InterpretedWebDriverExecutor<
 	 * A SAIL failure that already names its interaction and step.
 	 */
 	private static final class SailFailure extends AssertionError {
+		/** Serialization version. */
 		private static final long serialVersionUID = 4217359713946618402L;
 
+		/**
+		 * Creates a failure with its already-formatted message and underlying cause, if any.
+		 *
+		 * @param message	the message, naming the interaction and step
+		 * @param cause	what the step threw, or null
+		 */
 		SailFailure(@Nonnull String message, @Nullable Throwable cause) {
 			super(message, cause);
 		}
@@ -2383,6 +2455,7 @@ public abstract class InterpretedWebDriverExecutor<
 	 * @param itemPath	the path, or null for the module only
 	 * @return the path; its item is null if the path is not in the module's menu
 	 */
+	@SuppressWarnings("java:S3776") // one linear sequence of steps and checks: splitting it would scatter the order it reads in
 	protected static @Nonnull SailMenuPath resolveMenuPath(@Nonnull String moduleName, @Nullable String itemPath) {
 		org.skyve.metadata.customer.Customer c = org.skyve.CORE.getUser().getCustomer();
 		org.skyve.metadata.module.Module m = c.getModule(moduleName);
@@ -2432,24 +2505,27 @@ public abstract class InterpretedWebDriverExecutor<
 	 * @param shown	true if any rendering of the widget is shown
 	 * @param enabled	true if a shown rendering is enabled
 	 */
+	@SuppressWarnings("java:S3776") // one linear sequence of steps and checks: splitting it would scatter the order it reads in
 	protected final void checkWidget(@Nonnull TestWidget test, @Nonnull String identifier, boolean shown, boolean enabled) {
 		Boolean expectedEnabled = test.getEnabled();
 		if (expectedEnabled != null) {
-			selenide.trace(String.format("test [%s] is shown and %s", identifier, expectedEnabled.booleanValue() ? "enabled" : "disabled"));
+			String actualWhenShown = enabled ? ENABLED : DISABLED;
+			String actual = shown ? actualWhenShown : NOT_SHOWN;
+			selenide.trace(String.format("test [%s] is shown and %s", identifier, expectedEnabled.booleanValue() ? ENABLED : DISABLED));
 			check(shown && (enabled == expectedEnabled.booleanValue()),
 					() -> String.format("expected [%s] to be shown and %s but it is %s",
 											identifier,
-											expectedEnabled.booleanValue() ? "enabled" : "disabled",
-											(! shown) ? "not shown" : (enabled ? "enabled" : "disabled")));
+											expectedEnabled.booleanValue() ? ENABLED : DISABLED,
+											actual));
 		}
 		else {
 			boolean expectedVisible = test.isExpectedVisible();
-			selenide.trace(String.format("test [%s] is %s", identifier, expectedVisible ? "shown" : "not shown"));
+			selenide.trace(String.format("test [%s] is %s", identifier, expectedVisible ? SHOWN : NOT_SHOWN));
 			check(shown == expectedVisible,
 					() -> String.format("expected [%s] to be %s but it is %s",
 											identifier,
-											expectedVisible ? "shown" : "not shown",
-											shown ? "shown" : "not shown"));
+											expectedVisible ? SHOWN : NOT_SHOWN,
+											shown ? SHOWN : NOT_SHOWN));
 		}
 	}
 

@@ -30,6 +30,7 @@ import org.skyve.sail.browser.Tabs;
  * Its variable, if the step names one, is the new tab's address. Needs {@code TABS}, which every browser has.
  */
 public final class CheckOpenedTab extends AbstractSailCall {
+	/** The name of the parameter that limits how long to wait. */
 	private static final String TIMEOUT_MILLIS = "timeoutMillis";
 
 	/** Takes script, timeoutMillis and close. */
@@ -53,10 +54,14 @@ public final class CheckOpenedTab extends AbstractSailCall {
 	 * Waits for a script to return true in the tab in front: the event is the new tab loading and showing what it
 	 * should. A run that throws (the page may still be loading) counts as false.
 	 *
+	 * @param driver	the browser's driver, on the tab in front
+	 * @param script	the JavaScript to run, as the body of a function, that returns true once the tab shows what it should
+	 * @param timeout	how long to wait for the script to hold
 	 * @return the tab's address once the script holds
 	 * @throws AssertionError	if it doesn't hold in time, with the script's last error
 	 * @throws IllegalStateException	if the tab or the browser is gone
 	 */
+	@SuppressWarnings("java:S2637") // the argument comes from metadata lookups that this analysis cannot show are non-null here
 	private static @Nonnull String awaitScript(@Nonnull WebDriver driver, @Nonnull String script, @Nonnull Duration timeout) {
 		String[] lastError = new String[1];
 		try {

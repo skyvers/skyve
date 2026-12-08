@@ -22,26 +22,34 @@ import org.skyve.sail.PrimeFacesVueListGrid;
  * none, as one that continues the conversation).
  */
 public final class VueListGridContextMenu extends AbstractVueListGridCall {
+	/** The name of the parameter for the menu items expected. */
+	private static final String EXPECTED = "expected";
+	/** The name of the parameter for text in one of the row's cells. */
+	private static final String ROWCONTAINING = "rowContaining";
 	/** Takes row, rowContaining, item, expected and the grid's names. */
 	public VueListGridContextMenu() {
-		super("row", "rowContaining", "item", "expected");
+		super("row", ROWCONTAINING, "item", EXPECTED);
 	}
 
-	/** For the unit tests. */
+	/**
+	 * Takes row, rowContaining, item, expected and the grid's names, with how to get the grids' driver: for the unit tests.
+	 *
+	 * @param grids	gives the driver for a leg
+	 */
 	VueListGridContextMenu(@Nonnull Function<Context, PrimeFacesVueListGrid> grids) {
-		super(grids, "row", "rowContaining", "item", "expected");
+		super(grids, "row", ROWCONTAINING, "item", EXPECTED);
 	}
 
 	@Override
 	protected @Nullable String run(@Nonnull SailCallParameters parameters, @Nonnull Grid grid) {
-		String containing = parameters.optional("rowContaining");
+		String containing = parameters.optional(ROWCONTAINING);
 		boolean byNumber = parameters.optional("row") != null;
 		if (byNumber == (containing != null)) {
 			throw new IllegalArgumentException(name() + " takes either row or rowContaining");
 		}
 		int row = parameters.integer("row", 0, 0);
 		String item = parameters.optional("item");
-		String expected = parameters.optional("expected");
+		String expected = parameters.optional(EXPECTED);
 		if (containing != null) {
 			row = grid.driver().rowContaining(grid.id(), containing);
 			if (row < 0) {

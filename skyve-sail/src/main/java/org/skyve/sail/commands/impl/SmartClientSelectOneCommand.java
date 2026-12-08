@@ -8,7 +8,7 @@ import org.skyve.sail.commands.SelectOneCommand;
  * Contains parameters for identification and interaction.
  * Used by the SmartClient-specific implementation of the test framework.
  *
- * @param id the component locator
+ * @param locator the component locator
  * @param index the index to select
  */
 public record SmartClientSelectOneCommand(

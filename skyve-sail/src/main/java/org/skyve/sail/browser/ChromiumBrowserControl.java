@@ -86,8 +86,12 @@ import org.skyve.sail.browser.RequestRule.Stage;
  * that sent it (its loader id), not to a place in the order of events, so a navigation drops only the held requests of
  * other documents, and a request of a document its frame has already left isn't held.
  */
+@SuppressWarnings("java:S6539") // one class per browser-control implementation: the interfaces it implements are why it depends on so many types
 public final class ChromiumBrowserControl extends WebDriverBrowserControl
 		implements RequestInterception, RequestLog, NetworkConditions, InitScripts, Dialogs, StorageQuota, PageLifecycle, TouchEmulation, PageScreencast {
+	private static final String FETCH_FAILREQUEST = "Fetch.failRequest";
+	private static final String ERRORREASON = "errorReason";
+	private static final String SESSIONID = "sessionId";
 	/** A DevTools session on one of the browser's targets. */
 	private record Target(@Nonnull String targetId, @Nonnull String type) {
 		boolean isPage() {
@@ -204,6 +208,7 @@ public final class ChromiumBrowserControl extends WebDriverBrowserControl
 	 *
 	 * @param driver	a Chromium browser's driver
 	 */
+	@SuppressWarnings("java:S106") // the harness reports its progress and failures on the console of the test run; there is no logger to send them to
 	ChromiumBrowserControl(@Nonnull WebDriver driver) {
 		super(driver);
 		// Watch from now, as DevTools reports neither the requests before it attached nor a dialog already open.
@@ -454,7 +459,7 @@ public final class ChromiumBrowserControl extends WebDriverBrowserControl
 
 	@Override
 	public void failHeld(@Nonnull ErrorReason reason) {
-		finishHeld("Fetch.failRequest", Map.of("errorReason", devToolsName(reason)));
+		finishHeld(FETCH_FAILREQUEST, Map.of(ERRORREASON, devToolsName(reason)));
 	}
 
 	private void finishHeld(@Nonnull String method, @Nonnull Map<String, Object> params) {
@@ -590,6 +595,7 @@ public final class ChromiumBrowserControl extends WebDriverBrowserControl
 	 * command itself (a status or header Chrome won't take, which Chrome checks before the request id, so in every
 	 * session), the request is failed, so the page isn't left waiting for it, and the first such refusal is printed.
 	 */
+	@SuppressWarnings("java:S106") // the harness reports its progress and failures on the console of the test run; there is no logger to send them to
 	private void toOwner(@Nonnull String requestId, @Nonnull String method, @Nonnull Map<String, Object> params) {
 		RuntimeException refusal = null;
 		for (Entry<String, Target> session : sessions.entrySet()) {
@@ -612,9 +618,9 @@ public final class ChromiumBrowserControl extends WebDriverBrowserControl
 			return;
 		}
 		System.out.println(PREFIX + "Chrome refused " + method + " for request " + requestId + ", so it fails: " + firstLine(refusal));
-		Map<String, Object> fail = Map.of(REQUEST_ID, requestId, "errorReason", devToolsName(ErrorReason.FAILED));
+		Map<String, Object> fail = Map.of(REQUEST_ID, requestId, ERRORREASON, devToolsName(ErrorReason.FAILED));
 		// the session that refused may not be the request's, so each is told; the others refuse the request id
-		forEachSession(Target::hasNetwork, sessionId -> sendQuietly(sessionId, "Fetch.failRequest", fail));
+		forEachSession(Target::hasNetwork, sessionId -> sendQuietly(sessionId, FETCH_FAILREQUEST, fail));
 	}
 
 	/**
@@ -636,7 +642,7 @@ public final class ChromiumBrowserControl extends WebDriverBrowserControl
 							Map.of(REQUEST_ID, requestId));
 		}
 		if (rule.action() instanceof Fail fail) {
-			return command("Fetch.failRequest", Map.of(REQUEST_ID, requestId, "errorReason", devToolsName(fail.reason())));
+			return command(FETCH_FAILREQUEST, Map.of(REQUEST_ID, requestId, ERRORREASON, devToolsName(fail.reason())));
 		}
 		if (rule.action() instanceof Fulfil fulfil) {
 			return command("Fetch.fulfillRequest", Map.of(REQUEST_ID, requestId,
@@ -878,7 +884,7 @@ public final class ChromiumBrowserControl extends WebDriverBrowserControl
 		if ((sessionId == null) || (sink == null)) {
 			return; // stopped, or its page has closed: a frame already on its way is dropped
 		}
-		Object ack = frame.get("sessionId");
+		Object ack = frame.get(SESSIONID);
 		if (ack != null) {
 			acknowledge(sessionId, ack);
 		}
@@ -890,11 +896,12 @@ public final class ChromiumBrowserControl extends WebDriverBrowserControl
 	}
 
 	/** Acknowledges a frame without waiting for the answer, as a frame's turn on the DevTools thread should be short. */
+	@SuppressWarnings("java:S106") // the harness reports its progress and failures on the console of the test run; there is no logger to send them to
 	private void acknowledge(@Nonnull String sessionId, @Nonnull Object frameId) {
 		Connection c = connection;
 		if (c != null) {
 			try {
-				c.send(new SessionID(sessionId), new Command<>("Page.screencastFrameAck", Map.of("sessionId", frameId)));
+				c.send(new SessionID(sessionId), new Command<>("Page.screencastFrameAck", Map.of(SESSIONID, frameId)));
 			}
 			catch (RuntimeException e) {
 				System.out.println(PREFIX + "could not acknowledge a screencast frame: " + firstLine(e)); // the browser has gone
@@ -937,7 +944,7 @@ public final class ChromiumBrowserControl extends WebDriverBrowserControl
 	private void start() {
 		listen("Target.attachedToTarget", this::attached);
 		listen("Target.detachedFromTarget", params -> {
-			String sessionId = string(params, "sessionId");
+			String sessionId = string(params, SESSIONID);
 			Target target = sessions.remove(sessionId);
 			if (target != null) {
 				closed(target.targetId());
@@ -1032,8 +1039,9 @@ public final class ChromiumBrowserControl extends WebDriverBrowserControl
 	}
 
 	/** Takes a new target: remembers it, applies the settings, has it attach its own children, then lets it run. */
+	@SuppressWarnings("java:S106") // the harness reports its progress and failures on the console of the test run; there is no logger to send them to
 	private void attached(@Nonnull Map<String, Object> params) {
-		String sessionId = string(params, "sessionId");
+		String sessionId = string(params, SESSIONID);
 		Map<String, Object> info = map(params, "targetInfo");
 		Target target = new Target(string(info, "targetId"), string(info, "type"));
 		try {

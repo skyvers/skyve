@@ -18,20 +18,26 @@ import org.skyve.sail.PrimeFacesVueListGrid;
  * the columns shown afterwards, in order, comma separated.
  */
 public final class VueListGridColumns extends AbstractVueListGridCall {
+	/** The name of the parameter that resets the columns. */
+	private static final String RESET = "reset";
 	/** Takes show or reset, and the grid's names. */
 	public VueListGridColumns() {
-		super("show", "reset");
+		super("show", RESET);
 	}
 
-	/** For the unit tests. */
+	/**
+	 * Takes show or reset, and the grid's names, with how to get the grids' driver: for the unit tests.
+	 *
+	 * @param grids	gives the driver for a leg
+	 */
 	VueListGridColumns(@Nonnull Function<Context, PrimeFacesVueListGrid> grids) {
-		super(grids, "show", "reset");
+		super(grids, "show", RESET);
 	}
 
 	@Override
 	protected @Nullable String run(@Nonnull SailCallParameters parameters, @Nonnull Grid grid) {
 		List<String> show = parameters.list("show");
-		boolean reset = parameters.bool("reset", false);
+		boolean reset = parameters.bool(RESET, false);
 		if (show.isEmpty() == (! reset)) {
 			throw new IllegalArgumentException(name() + " takes either show (the columns' titles) or reset=true");
 		}

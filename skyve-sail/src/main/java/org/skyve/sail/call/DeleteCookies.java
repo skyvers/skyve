@@ -14,6 +14,7 @@ import org.skyve.sail.browser.Cookies;
  * Its variable, if the step names one, is how many cookies it deleted. Needs {@code COOKIES}, which every browser has.
  */
 public final class DeleteCookies extends AbstractSailCall {
+	/** The name of the parameter that lists the cookies to delete. */
 	private static final String NAMES = "names";
 
 	/** Takes names. */

@@ -19,7 +19,11 @@ public final class VueListGridUnselect extends AbstractVueListGridCall {
 		super();
 	}
 
-	/** For the unit tests. */
+	/**
+	 * Takes the same parameters as the public constructor, with how to get the grids' driver: for the unit tests.
+	 *
+	 * @param grids	gives the driver for a leg
+	 */
 	VueListGridUnselect(@Nonnull Function<Context, PrimeFacesVueListGrid> grids) {
 		super(grids);
 	}
