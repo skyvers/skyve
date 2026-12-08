@@ -49,6 +49,7 @@ public enum DocumentPermission {
 	_RU_C(false, true, true, false, DocumentPermissionScope.customer), 
 	_RUDC(false, true, true, true, DocumentPermissionScope.customer), 
 	_R_DC(false, true, false, true, DocumentPermissionScope.customer), 
+	CR_DC(true, true, false, true, DocumentPermissionScope.customer),
 
 	CRUDD(true, true, true, true, DocumentPermissionScope.dataGroup), 
 	CRU_D(true, true, true, false, DocumentPermissionScope.dataGroup), 
