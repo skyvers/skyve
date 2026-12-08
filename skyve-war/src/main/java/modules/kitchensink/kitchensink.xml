@@ -35,6 +35,8 @@
 		<document ref="ConvertersFixtureRow" />
 		<document ref="ConvertersDataTables" />
 		<document ref="RerenderFixture" />
+		<document ref="AgentFixtureCategory" />
+		<document ref="AgentFixture" />
 	</documents>
 	<roles>
 		<role name="dev">
@@ -150,6 +152,11 @@
 				<document name="RerenderFixture" permission="CRUDD">
 					<action name="ShowRerenderCount" />
 				</document>
+				<document name="AgentFixtureCategory" permission="CRUDD" />
+				<document name="AgentFixture" permission="CRUDD">
+					<action name="Approve" />
+					<action name="MarkReviewed" />
+				</document>
 			</privileges>
 		</role>
 	</roles>
@@ -210,6 +217,12 @@
 		<edit name="Converters Data Tables" document="ConvertersDataTables">
 			<role name="dev" />
 		</edit>
+		<edit name="Agent Fixture" document="AgentFixture">
+			<role name="dev" />
+		</edit>
+		<list name="Agent Fixture Categories" document="AgentFixtureCategory">
+			<role name="dev" />
+		</list>
 		<!-- A tree and a calendar menu item, for SAIL's navigateTree and navigateCalendar (SmartClient only: PrimeFaces has
 			 no tree or calendar page) -->
 		<tree name="Condition Node Tree" query="qConditionsFixtureNodes">
@@ -222,6 +235,20 @@
 		</calendar>
 	</menu>
 	<queries>
+		<query name="qAgentFixtureCategories" documentName="AgentFixtureCategory">
+			<description>The active agent fixture categories, by name: what Agent Fixture's Category offers (it adds a filter on Kind).</description>
+			<filter>
+				<![CDATA[
+					bean.active = true
+				]]>
+			</filter>
+			<columns>
+				<column binding="name" sortOrder="ascending" />
+				<column binding="kind" />
+				<column binding="taxRate" />
+				<column binding="taxable" />
+			</columns>
+		</query>
 		<query name="qEscapingFixture" documentName="ListAttributes">
 			<description>Small query used by the Kitchen Sink escaping fixture view.</description>
 			<columns>

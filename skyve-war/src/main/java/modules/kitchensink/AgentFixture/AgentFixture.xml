@@ -1,0 +1,124 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<document name="AgentFixture"
+			xmlns="http://www.skyve.org/xml/document"
+			xsi:schemaLocation="http://www.skyve.org/xml/document ../../../schemas/document.xsd"
+			xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<documentation>
+		<![CDATA[
+			Persistent Kitchen Sink fixture for the agent conversation engine: one edit view with a deliberate case
+			for each thing a conversation must handle, modelled on a Biz Hub Apps expense claim.
+
+			Kind is a combo. Category is a lookup description over qAgentFixtureCategories, filtered to the fixture's
+			Kind, so a category is offered only if it is active and of the fixture's kind. Amount rerenders the view when
+			it is left (clientValidation off): AgentFixtureBizlet.preRerender then sets the disabled Amount Ex Tax and
+			Amount Tax from the category's tax rate (10 percent with no category), as ExpenseClaimBizlet does.
+			Reference is disabled while Locked is set. Notes is invisible unless Show Notes is set. Internal Code is an
+			attribute that is not on the view. Approve is on the toolbar only while the fixture is approvable (an amount
+			above zero and a category), and sets the disabled Approved. Flagged runs the server action Mark Reviewed
+			from its change handler, which counts in the disabled Reviewed Count. Priority disables Priority Target on
+			the client when it changes, according to the referenceLocked condition (a setDisabled target must be a boolean).
+		]]>
+	</documentation>
+	<persistent name="KS_AgentFixture" />
+	<singularAlias>Agent Fixture</singularAlias>
+	<pluralAlias>Agent Fixtures</pluralAlias>
+	<bizKey expression="Agent Fixture" />
+	<attributes>
+		<enum name="kind">
+			<displayName>Kind</displayName>
+			<description>Chooses which categories Category offers.</description>
+			<values>
+				<value code="Travel" />
+				<value code="Office" />
+			</values>
+		</enum>
+		<association name="category" type="aggregation">
+			<displayName>Category</displayName>
+			<description>A category that is active and of this fixture's Kind. Its tax rate and Taxable decide the tax on Amount.</description>
+			<documentName>AgentFixtureCategory</documentName>
+		</association>
+		<decimal2 name="amount">
+			<displayName>Amount</displayName>
+			<description>The amount including tax. Leaving it rerenders the view, which sets Amount Ex Tax and Amount Tax.</description>
+		</decimal2>
+		<decimal2 name="amountExTax">
+			<displayName>Amount Ex Tax</displayName>
+			<description>Set from Amount by the bizlet's preRerender.</description>
+		</decimal2>
+		<decimal2 name="amountTax">
+			<displayName>Amount Tax</displayName>
+			<description>Set from Amount by the bizlet's preRerender.</description>
+		</decimal2>
+		<boolean name="locked">
+			<displayName>Locked</displayName>
+			<description>Disables Reference.</description>
+		</boolean>
+		<text name="reference">
+			<displayName>Reference</displayName>
+			<description>Disabled while the fixture is locked.</description>
+			<length>100</length>
+		</text>
+		<boolean name="showNotes">
+			<displayName>Show Notes</displayName>
+			<description>Shows Notes.</description>
+		</boolean>
+		<text name="notes">
+			<displayName>Notes</displayName>
+			<description>Invisible unless Show Notes is set.</description>
+			<length>200</length>
+		</text>
+		<text name="internalCode">
+			<displayName>Internal Code</displayName>
+			<description>An attribute of the document that is not on the view.</description>
+			<length>50</length>
+		</text>
+		<boolean name="approved">
+			<displayName>Approved</displayName>
+			<description>Set by the Approve action.</description>
+			<defaultValue>false</defaultValue>
+		</boolean>
+		<boolean name="flagged">
+			<displayName>Flagged</displayName>
+			<description>Changing it runs the server action Mark Reviewed.</description>
+		</boolean>
+		<integer name="reviewedCount">
+			<displayName>Reviewed Count</displayName>
+			<description>How many times Mark Reviewed has run.</description>
+			<defaultValue>0</defaultValue>
+		</integer>
+		<boolean name="priority">
+			<displayName>Priority</displayName>
+			<description>Changing it runs a client-only handler that disables Priority Target, according to the referenceLocked condition.</description>
+		</boolean>
+		<boolean name="priorityTarget">
+			<displayName>Priority Target</displayName>
+			<description>Nothing reads this. It is what Priority's client-only change handler disables, according to the referenceLocked condition. It is a checkbox because only a boolean attribute can be the target of a setDisabled event action.</description>
+		</boolean>
+	</attributes>
+	<conditions>
+		<condition name="referenceLocked">
+			<description>Locked is set, so Reference is disabled.</description>
+			<expression>
+				<![CDATA[
+					Boolean.TRUE.equals(getLocked())
+				]]>
+			</expression>
+		</condition>
+		<condition name="showingNotes">
+			<description>Show Notes is set, so Notes is shown.</description>
+			<expression>
+				<![CDATA[
+					Boolean.TRUE.equals(getShowNotes())
+				]]>
+			</expression>
+		</condition>
+		<condition name="approvable">
+			<description>Amount is above zero and a Category is chosen, so the Approve action is offered.</description>
+			<expression>
+				<![CDATA[
+					getAmount() != null && getAmount().compareTo(org.skyve.domain.types.Decimal2.ZERO) > 0 && getCategory() != null
+				]]>
+			</expression>
+		</condition>
+	</conditions>
+</document>
