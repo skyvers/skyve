@@ -33,7 +33,7 @@ The work branches off `skyve12`: ee11 (the Jakarta EE 11 upgrade) plus the list 
 | C0 | skyve-vue as ES modules: entry modules, lazy chunks, one shared Vue runtime; the list grid moved onto it; gzip for script and style | Nothing | Medium |
 | C1 | The panel, the badge, the Activity tab: notifications, reminders, `EXT` API, push and count refresh | C0 | Medium |
 | C2 | Messages: direct messages, channels, record threads, mentions, unread tracking, archiving | C1 | Large |
-| C3 | Inbox: the provider interface and the panel tab; the Skyve Flows provider when Flows is on Skyve 10 | C1; Flows for its provider | Small |
+| C3 | Inbox: the provider interface and the panel tab; the Skyve Flows provider when Flows is in Skyve's `admin` module (agent plan, phase F1) | C1; Flows for its provider | Small |
 | C4 | Assistant: chat on the user's open view, guidance, save as a task | C1, agent phases 0 to 2 (3 for tasks) | Large |
 
 C0 and C1 are specified closely enough to start. C2 is designed here and gets its own detailed plan when it is
@@ -427,7 +427,8 @@ None. CSRF was the last one; see decision 46.
 - C1 needs nothing new.
 - C2 needs the archive enabled for `admin.Message` in the JSON configuration of any installation that wants messages
   archived. Without it, messages simply stay in the database.
-- C3's Flows provider needs Skyve Flows on Skyve 10 (agent plan, phase P1).
+- C3's Flows provider needs Skyve Flows in Skyve's `admin` module on the `skyve12` line (agent plan, phase F1), which
+  starts once the cockpit is merged into `skyve12`.
 - C4 needs the browserless conversation engine and the service layer (agent plan, phases 0 to 2), and tasks (phase 3)
   for "save as a task".
 
@@ -964,7 +965,7 @@ C2 sends a catch-up digest by email, not one email per message (decision 17).
 - The Inbox tab lists items from every provider, grouped by provider. Opening an item opens its view in the page, and
   the action is taken there as for any view.
 - A provider calls `EXT.getCockpit().inboxChanged(user)` when a user's items change. That pushes `inbox`.
-- Skyve Flows becomes a provider when it is on Skyve 10. Applications can add their own, such as "timesheets to
+- Skyve Flows becomes a provider when it lands in `admin` (agent plan, phase F1). Applications can add their own, such as "timesheets to
   approve".
 
 ### Assistant (C4)

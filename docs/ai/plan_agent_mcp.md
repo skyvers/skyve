@@ -166,14 +166,35 @@ with the changes written into them below.
     `sailWorkflow(...)`, the suites, tests, recorder and `docs/sail.md`, on its own branch with a full SAIL pass, before
     phase 0 compares SAIL runs.
 
+### Decisions confirmed by Mike (8 December 2026)
+
+43. **A runtime process of the same name overrides the file process**, for that customer, recorded as a customisation
+    of a known version. Callers refer to a process by name (Call Process, tasks, steps), so an override keeps them
+    working where a clone under a new name would not. Two guards:
+    - *Trust is not inherited.* The override is a runtime definition: it starts with no role grants, whatever the
+      file process could do (decision 11).
+    - *Staleness is visible.* The override records the version of the file process it was made from. At startup, if
+      the file has changed since, the flow administrators are told, so that a fix shipped in the file is not silently
+      masked.
+
+    Saved tasks get the opposite default. Any user can save and share a task, so a saved task lives in its own
+    namespace and cannot mask a system task. Overriding a system task is a deliberate administrator act, with the
+    same two guards.
+44. **Task steps use domain names only.** SAIL step names are not accepted as aliases: they describe what a hand does
+    on a screen (`navigateMenu`, `tabSelect`, `dataEnter` with display text), which is the coupling and coercion
+    that typed operations remove. Two groups carry over unchanged: the behaviour statements (`if`, `set`), which are
+    the same statements, and the words that already mean the same in both (`action`, `save`, `ok`, `cancel`,
+    `delete`, `zoomOut`). Recorded SAIL reaches a task through a converter, SAIL itself runs on the browserless
+    executor, and "save as a task" records typed engine operations. See [Statements](#statements).
+45. **The model provider is chosen when the assistant is built; only its shape is fixed now.** The assistant waits on
+    phases 0 to 2, and third-party agents over MCP need no provider. The shape: a small provider interface in Skyve,
+    configured in the JSON with the model name as a setting; Skyve hosts the loop and runs the tools in-process as the
+    user, so it needs a model API with tool calls, not a hosted agent service; and a rule per customer for what
+    leaves the server, with redaction by `sensitivity`. See [Cockpit](#cockpit).
+
 ### Open decisions
 
-- **A file process and a runtime process of the same name.** Whether the runtime one overrides, or must be a clone
-  under a new name.
-- **Statement names.** Whether task steps use new domain-centric names only, or also accept SAIL step names. See
-  [Statements](#statements).
-- **Where the model lives for the cockpit**: a configured external service, with the provider pluggable. Which
-  providers are supported first is a product decision.
+None. The statement table's exact names are settled in the phase 3 plan, within decision 44.
 
 ### Out of scope
 
@@ -417,7 +438,9 @@ a failure part-way leaves what was already saved (see `onFailure`).
 **Two stores.** A task lives in a metadata file, written by a developer and validated by `generateDomain`, or in the
 database, saved by a user and shareable with others. A database task is a runtime definition and is validated like
 one (see [Validation of runtime definitions](#validation-of-runtime-definitions)). Sharing is safe because a task has
-no rights of its own: whoever runs it, it runs as them, through the view guard.
+no rights of its own: whoever runs it, it runs as them, through the view guard. Saved tasks have a namespace of their
+own, so one cannot mask a system task of the same name; an administrator can override a system task deliberately
+(decision 43).
 
 **Who runs it.** An agent, through the task catalogue. A person, through a generic UI generated from the contract,
 which asks for every input up front. The system, as the implementation of an activity in a process.
@@ -432,7 +455,7 @@ job a task with no steps.
 that saves part-way cannot preview past that point, and must say so.
 
 <a id="statements"></a>
-**Statements** (proposed; settle the names in the phase 3 plan):
+**Statements.** Domain names only (decision 44); the exact names below are settled in the phase 3 plan:
 
 | Statement | Meaning | From |
 |---|---|---|
@@ -483,7 +506,8 @@ The expense claim from the prototype, in this form:
 
 **Relationship to SAIL.** A SAIL `dataEnter` is a `set` whose display text is converted by the attribute's converter.
 A browserless SAIL executor can therefore be built on the engine, which gives fast functional tests, and a recorded
-SAIL script can be converted to a task draft mechanically.
+SAIL script can be converted to a task draft mechanically. The conversion is one way: a task does not accept SAIL
+step names (decision 44), and the converter flags what it cannot carry across, such as a row found by its text.
 
 **Validation.** `generateDomain` validates task files like other metadata: documents, bindings, actions, input types,
 and references between tasks.
@@ -495,6 +519,10 @@ activity types. What this plan adds or changes:
 
 - **Two stores** (decision 9). A process loads from a metadata file or from the database. The runtime editor reads and
   writes the same model. The same applies to the behaviour inside a Behaviour activity.
+- **Resolution by name, database first** (decision 43). A customer's runtime process overrides the file process of the
+  same name, as a customer override does for other metadata. It keeps the version of the file it was made from, runs
+  with its own role grants and none of the file's trust, and is reported at startup when the file has since changed.
+  Flows already started on the file version finish on it.
 - **As few tables as possible** (decision 37; the steps below are proposed, for F2). Nine tables can become three: a
   process definition, a flow and a flow activity.
   - *The database store holds the XML.* A runtime process is one row per version holding the same XML a file would,
@@ -591,7 +619,15 @@ the panel, notifications and reminders, messages and the inbox are built (its ph
 - **Save as a task**, as in Mining above.
 - **Inbox.** Activities waiting for the user, and for agents they are responsible for.
 
-Skyve is the MCP server; the model is an external service.
+Skyve is the MCP server; the model is an external service. Which provider comes first is decided when the assistant
+is built (decision 45). What is fixed now:
+
+- **A provider interface in Skyve**, selected and configured in the JSON configuration, with the model name as a
+  setting. No provider is built into the engine or the agent service.
+- **Skyve hosts the loop.** The assistant's endpoint sends the conversation and the tool definitions to the model, runs
+  each tool call in-process as the user, and streams the reply. It needs a model API with tool calls and streaming.
+- **A rule per customer for what leaves the server.** An observation carries record data, so the rule decides which
+  documents and attributes may be sent, with redaction by `sensitivity`.
 
 ### Security
 
