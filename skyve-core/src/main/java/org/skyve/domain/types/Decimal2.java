@@ -23,10 +23,13 @@ public class Decimal2 extends Decimal {
 	 */
 	private static final long serialVersionUID = -7826416961094239278L;
 
+	/** The most significant digits a Decimal2 keeps: arithmetic, and a value made from a double or from text, round to it. */
+	public static final int PRECISION = 20;
+
 	/**
 	 * The precision and rounding mode.
 	 */
-	private static final MathContext MC = new MathContext(20, RoundingMode.HALF_UP);
+	private static final MathContext MC = new MathContext(PRECISION, RoundingMode.HALF_UP);
 
 	/** Convenience constant for zero with 2 decimal places. */
 	public static final Decimal2 ZERO = new Decimal2(0);

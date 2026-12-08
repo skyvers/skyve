@@ -1684,8 +1684,8 @@ never more:
   (`20.00`), a date as `2026-12-09`, an enumeration as its code and an association as the related record's id.
 
 A document or list the user cannot see is answered as one that does not exist. Every request ends in a rollback,
-so an agent changes no data. A token may make 120 tool calls a minute; more are refused with status 429 and
-`Retry-After`. Each call is logged at `INFO` (tool, token, user, list, rows and time), never with its values.
+so an agent changes no data. A token may make 120 requests a minute, of any kind (a tool call, a tool list, a
+ping); more are refused with status 429 and `Retry-After`. Each call is logged at `INFO` (tool, token, user, list, rows and time), never with its values.
 
 **Tokens.** A user whose roles include one that the customer lists in `<agentRoles>` opens "Agent Tokens" in the
 admin menu, adds one, names it for the agent, chooses its lifetime (1 to 90 days, 30 by default), and presses

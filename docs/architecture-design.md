@@ -1255,8 +1255,9 @@ flowchart LR
 - **`DefaultAgentService`** (skyve-web) — finds the token by its SHA-256 hash, refuses an expired one, then loads a
   fresh copy of its user (`retrieveUser`, so an inactive user or one with no roles is refused) and refuses the public
   user and a user with no agent role. It marks the user with who is acting (`User.getActedBy()`), which
-  `RDBMSAuditInterceptor` writes to `ADM_Audit.actedBy`. Each call is checked against the token's scope and a limit
-  of 120 calls a minute per token, run with the user as the persistence's user, and logged once.
+  `RDBMSAuditInterceptor` writes to `ADM_Audit.actedBy`. Each authenticated request counts once against a limit of
+  120 requests a minute per token (over it, `authenticate` throws `AgentRateLimitException`). Each call is checked
+  against the token's scope, run with the user as the persistence's user, and logged once.
 - **The read tools** — `describeSystem`, `describeDocument`, `searchMetadata` and `query`. They see what the user's
   menus and document permissions allow, through the same access checks (`UserAccess`) and query scopes as the UI,
   and answer a document or list the user cannot see as one that does not exist. Values are typed JSON by attribute

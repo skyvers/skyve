@@ -23,10 +23,13 @@ public class Decimal5 extends Decimal {
 	 */
 	private static final long serialVersionUID = -3271778157707069682L;
 
+	/** The most significant digits a Decimal5 keeps: arithmetic, and a value made from a double or from text, round to it. */
+	public static final int PRECISION = 23;
+
 	/**
 	 * The precision and rounding mode.
 	 */
-	private static final MathContext MC = new MathContext(23, RoundingMode.HALF_UP);
+	private static final MathContext MC = new MathContext(PRECISION, RoundingMode.HALF_UP);
 
 	/** Convenience constant for zero with 5 decimal places. */
 	public static final Decimal5 ZERO = new Decimal5(0);

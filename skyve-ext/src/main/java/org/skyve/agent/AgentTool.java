@@ -23,5 +23,4 @@ public record AgentTool(@Nonnull String name,
 						@Nonnull Map<String, Object> inputSchema,
 						@Nonnull Map<String, Object> outputSchema,
 						@Nonnull AgentScope scope) {
-	// nothing more
 }

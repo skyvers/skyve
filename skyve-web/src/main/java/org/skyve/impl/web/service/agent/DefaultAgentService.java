@@ -8,6 +8,7 @@ import java.util.Set;
 
 import org.skyve.agent.AgentAnswer;
 import org.skyve.agent.AgentPrincipal;
+import org.skyve.agent.AgentRateLimitException;
 import org.skyve.agent.AgentScope;
 import org.skyve.agent.AgentService;
 import org.skyve.agent.AgentTool;
@@ -30,46 +31,50 @@ import jakarta.annotation.Nullable;
  * ({@link AgentDiscovery} and {@link AgentQuery}). {@code SkyveContextListener} installs it at startup.
  *
  * <p>The gate, for every call: the thread's persistence user must be the principal's user (fail loudly); the tool must
- * exist and the principal must have its scope ({@value AgentRefusal#NOT_FOUND} otherwise); the principal must be within
- * its rate limit ({@value AgentRefusal#RATE_LIMITED} otherwise); a {@link SecurityException} from Skyve answers
- * {@value AgentRefusal#SECURITY}. Each call is logged in one line at INFO (a refusal at WARN): the principal's key, the
- * user, the tool, the module and the document or query it named, the rows read and the milliseconds taken; never a
- * value sent or read.
+ * exist and the principal must have its scope ({@value AgentRefusal#NOT_FOUND} otherwise); a {@link SecurityException}
+ * from Skyve answers {@value AgentRefusal#SECURITY}. Each call is logged in one line at INFO (a refusal at WARN): the
+ * principal's key, the user, the tool, the module and the document or query it named, the rows read and the
+ * milliseconds taken; never a value sent or read.
  *
- * <p>The rate limit is {@value #CALLS_PER_MINUTE} calls a minute for each principal key, counted in a fixed window that
- * starts with the key's first call, in memory on each node: in a cluster the effective limit is the number of nodes
- * times this.
+ * <p>The rate limit is {@value #REQUESTS_PER_MINUTE} requests a minute for each principal key, counted when a request
+ * is authenticated, whatever it then does (a tool call, a tool list, a ping), so that a call counts once. It is a fixed
+ * window that starts with the key's first request, in memory on each node: in a cluster the effective limit is the
+ * number of nodes times this.
  *
  * <p>Thread-safe: the rate limit's windows are guarded by {@link #windows}; there is no other state.
  */
 public class DefaultAgentService implements AgentService {
-	/** The calls a principal key may make in a window. */
-	static final int CALLS_PER_MINUTE = 120;
+	/** The requests a principal key may make in a window. */
+	static final int REQUESTS_PER_MINUTE = 120;
 	/** The length of a window. */
 	private static final long WINDOW_MILLIS = 60_000L;
 	/** How long a window is kept after it starts, before it is forgotten. */
 	private static final long KEEP_MILLIS = 2 * WINDOW_MILLIS;
 
-	/** The scheme of an {@code Authorization} header's bearer token, as RFC 6750 writes it, with its space. */
-	private static final String BEARER = "Bearer ";
+	/** What a token's principal key starts with, before the token's bizId. */
+	private static final String TOKEN_KEY_PREFIX = "token:";
 	/** The most characters of a name an agent sent (a tool, module, document or query) that a log line holds. */
 	static final int MAX_LOGGED_NAME = 100;
 
+	/** The log of tokens refused and of tool calls; never a token, or a value sent or read. */
 	private static final Logger LOGGER = SkyveLoggerFactory.getLogger(DefaultAgentService.class);
 
 	/**
-	 * A principal key's current window: when it started and the calls made in it.
+	 * A principal key's current window: when it started and the requests made in it.
 	 * Guarded by {@link DefaultAgentService#windows}.
 	 */
-	private static final class Window {
+	static final class Window {
 		/** When the window started, in milliseconds since the epoch. */
 		private long start;
-		/** The calls made in the window. */
-		private int calls;
+		/** The requests made in the window. */
+		private int requests;
 	}
 
-	/** Each principal key's window, for the keys used in the last two windows' time; guarded by itself. */
-	private final Map<String, Window> windows = new HashMap<>();
+	/**
+	 * Each principal key's window, for the keys used in the last two windows' time; guarded by itself. Package-private
+	 * so that a test can see which keys are kept.
+	 */
+	final Map<String, Window> windows = new HashMap<>();
 	/** When windows were last forgotten, in milliseconds since the epoch; guarded by {@link #windows}. */
 	private long lastForgotten = 0L;
 
@@ -77,23 +82,21 @@ public class DefaultAgentService implements AgentService {
 	 * {@inheritDoc}
 	 *
 	 * @implNote The token is hashed and looked up with {@link AgentTokens#find(String)} in the thread's transaction,
-	 * 			which is then committed; its user is resolved with {@code retrieveUser}, as a sign-in resolves it, and
-	 * 			{@link AgentTokens#touch(TokenRow)} records its use last. A failure to record the use is logged at WARN
+	 * 			which is then committed; a scope this node does not know (a later version's) is dropped, and a token
+	 * 			left with none is refused with a WARN; the request is counted against the rate limit; its user is
+	 * 			resolved with {@code retrieveUser}, as a sign-in resolves it, and {@link AgentTokens#touch(TokenRow)}
+	 * 			records its use last. A failure to record the use is logged at WARN
 	 * 			with the token's bizId and does not refuse the request: when the token was last used is not part of
 	 * 			deciding who the caller is. A refusal is logged with the token's bizId at most, never the token.
 	 */
 	@Override
 	public @Nullable AgentPrincipal authenticate(@Nonnull String token) {
-		String bare = token.strip();
-		if (bare.regionMatches(true, 0, BEARER, 0, BEARER.length())) {
-			bare = bare.substring(BEARER.length()).strip();
-		}
-		if ((bare.length() != AgentTokens.TOKEN_LENGTH) || (! bare.startsWith(AgentTokens.TOKEN_PREFIX))) {
+		if ((token.length() != AgentTokens.TOKEN_LENGTH) || (! token.startsWith(AgentTokens.TOKEN_PREFIX))) {
 			LOGGER.warn("Agent token refused: it is not a Skyve token");
 			return null;
 		}
 		AbstractPersistence persistence = AbstractPersistence.get();
-		TokenRow row = AgentTokens.find(bare);
+		TokenRow row = AgentTokens.find(token);
 		// end the request's transaction, so that nothing below waits on its connection: the user is read, and the
 		// token's use recorded, on connections of their own
 		persistence.commit(false);
@@ -105,6 +108,21 @@ public class DefaultAgentService implements AgentService {
 		if (row.expires().getTime() <= System.currentTimeMillis()) {
 			LOGGER.warn("Agent token {} refused: expired", bizId);
 			return null;
+		}
+		String scopeCode = row.scope();
+		AgentScope scope = scope(scopeCode);
+		if (scope == null) {
+			String unknown = loggable(scopeCode);
+			LOGGER.warn("Agent token {} refused: its scope {} is not one this node knows", bizId, unknown);
+			return null;
+		}
+		String key = TOKEN_KEY_PREFIX + bizId;
+		int retryAfterSeconds = refuseOverLimit(key, System.currentTimeMillis());
+		if (retryAfterSeconds > 0) {
+			LOGGER.warn("Agent token {} refused: over its rate limit", bizId);
+			throw new AgentRateLimitException("More than " + REQUESTS_PER_MINUTE + " requests a minute; try again in " +
+												retryAfterSeconds + " seconds",
+												retryAfterSeconds);
 		}
 		String userName = row.userName();
 		ProvidedRepository repository = ProvidedRepositoryFactory.getNullSafe();
@@ -140,7 +158,22 @@ public class DefaultAgentService implements AgentService {
 			LOGGER.warn("Agent token {}: its use could not be recorded: {}", bizId, OWASP.sanitiseLog(e.toString()));
 		}
 		persistence.setUser(user);
-		return new AgentPrincipal(user, "token:" + bizId, actedBy, Set.of(AgentScope.valueOf(row.scope())));
+		return new AgentPrincipal(user, key, actedBy, Set.of(scope));
+	}
+
+	/**
+	 * Returns the scope a token stores, if this node knows it.
+	 *
+	 * @param code the scope's code, as the token stores it; never {@code null}
+	 * @return the scope, or {@code null} if this node knows no scope of that code (a later version's)
+	 */
+	private static @Nullable AgentScope scope(@Nonnull String code) {
+		for (AgentScope scope : AgentScope.values()) {
+			if (scope.name().equals(code)) {
+				return scope;
+			}
+		}
+		return null;
 	}
 
 	/**
@@ -162,7 +195,8 @@ public class DefaultAgentService implements AgentService {
 	/**
 	 * {@inheritDoc}
 	 *
-	 * @implNote A refusal by a tool is an {@link AgentRefusal}; any other exception propagates to the transport.
+	 * @implNote A refusal by a tool is an {@link AgentRefusal}; any other exception propagates to the transport. The
+	 * 			call is not counted against the rate limit: its request was, when it was authenticated.
 	 */
 	@Override
 	public @Nonnull AgentAnswer call(@Nonnull AgentPrincipal principal,
@@ -178,16 +212,7 @@ public class DefaultAgentService implements AgentService {
 			if ((agentTool == null) || (! principal.scopes().contains(agentTool.scope()))) {
 				throw new AgentRefusal(AgentRefusal.NOT_FOUND, "There is no tool " + tool);
 			}
-			int retryAfterSeconds = refuseOverLimit(principal.key(), started);
-			if (retryAfterSeconds > 0) {
-				result = new AgentAnswer(null,
-											AgentRefusal.RATE_LIMITED,
-											"More than " + CALLS_PER_MINUTE + " calls a minute; try again in " + retryAfterSeconds + " seconds",
-											retryAfterSeconds);
-			}
-			else {
-				result = new AgentAnswer(run(principal, tool, arguments), null, null, 0);
-			}
+			result = new AgentAnswer(run(principal, tool, arguments), null, null, 0);
 		}
 		catch (AgentRefusal e) {
 			result = new AgentAnswer(null, e.getCode(), e.getMessage(), 0);
@@ -234,18 +259,19 @@ public class DefaultAgentService implements AgentService {
 	}
 
 	/**
-	 * Counts a call against a principal key's rate limit.
+	 * Counts a request against a principal key's rate limit.
 	 *
-	 * <p>Side effects: starts a new window for the key when it has none or its window has ended, and counts the call
-	 * if it is within the limit; at most once a window, forgets the windows that started more than two windows ago.
+	 * <p>Side effects: starts a new window for the key when it has none or its window has ended, and counts the
+	 * request if it is within the limit; at most once a window, forgets the windows that started more than two windows
+	 * ago.
 	 *
 	 * <p>Complexity: O(1) time, and O(k) once a window, where k is the number of keys used in the last two windows.
 	 *
 	 * @param key the principal's key; never {@code null}
-	 * @param now the time of the call, in milliseconds since the epoch
-	 * @return 0 if the call is within the limit, else the seconds (at least 1) until the key's window ends
+	 * @param now the time of the request, in milliseconds since the epoch
+	 * @return 0 if the request is within the limit, else the seconds (at least 1) until the key's window ends
 	 */
-	private int refuseOverLimit(@Nonnull String key, long now) {
+	int refuseOverLimit(@Nonnull String key, long now) {
 		synchronized (windows) {
 			if (now - lastForgotten >= WINDOW_MILLIS) {
 				Iterator<Window> i = windows.values().iterator();
@@ -262,11 +288,11 @@ public class DefaultAgentService implements AgentService {
 				window.start = now;
 				windows.put(key, window);
 			}
-			if (window.calls >= CALLS_PER_MINUTE) {
+			if (window.requests >= REQUESTS_PER_MINUTE) {
 				long remaining = window.start + WINDOW_MILLIS - now;
 				return (int) Math.max(1L, (remaining + 999L) / 1000L);
 			}
-			window.calls++;
+			window.requests++;
 			return 0;
 		}
 	}
@@ -313,7 +339,7 @@ public class DefaultAgentService implements AgentService {
 	 * @return the argument as {@link #loggable(String)} makes it, or {@code -} if it is not a string; never
 	 * 			{@code null}
 	 */
-	private static @Nonnull String name(@Nonnull Map<String, Object> arguments, @Nonnull String name) {
+	static @Nonnull String name(@Nonnull Map<String, Object> arguments, @Nonnull String name) {
 		Object value = arguments.get(name);
 		return (value instanceof String string) ? loggable(string) : "-";
 	}

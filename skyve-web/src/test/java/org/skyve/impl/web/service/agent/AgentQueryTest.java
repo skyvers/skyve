@@ -3,7 +3,7 @@ package org.skyve.impl.web.service.agent;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -12,8 +12,6 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import java.lang.reflect.InvocationTargetException;
-import java.lang.reflect.Method;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.Month;
@@ -56,17 +54,17 @@ class AgentQueryTest {
 	private static final String FILTER_BINDING = "contact.bizId";
 
 	@Test
-	void aFilterOnAnAssociationComparesTheRelatedRecordsBizId() throws Exception {
+	void aFilterOnAnAssociationComparesTheRelatedRecordsBizId() {
 		AgentQuery.Column column = associationColumn();
 		Filter equals = mock(Filter.class);
 		Filter in = mock(Filter.class);
 		Filter none = mock(Filter.class);
 		Filter some = mock(Filter.class);
 
-		addTerm(equals, column, "equals", "related");
-		addTerm(in, column, "in", List.of("one", "two"));
-		addTerm(none, column, "null", null);
-		addTerm(some, column, "notNull", null);
+		AgentQuery.addTerm(equals, column, BINDING, FilterOp.EQUALS, "related");
+		AgentQuery.addTerm(in, column, BINDING, FilterOp.IN, List.of("one", "two"));
+		AgentQuery.addTerm(none, column, BINDING, FilterOp.NULL, null);
+		AgentQuery.addTerm(some, column, BINDING, FilterOp.NOT_NULL, null);
 
 		verify(equals).addEquals(FILTER_BINDING, "related");
 		verify(in).addIn(FILTER_BINDING, "one", "two");
@@ -78,9 +76,9 @@ class AgentQueryTest {
 	void anAssociationTakesNoRangeAndNoTextOperator() {
 		AgentQuery.Column column = associationColumn();
 
-		AgentRefusal range = assertInstanceOf(AgentRefusal.class, termRefusal(column, "greaterThan", "related"));
-		AgentRefusal text = assertInstanceOf(AgentRefusal.class, termRefusal(column, "contains", "related"));
-		AgentRefusal typed = assertInstanceOf(AgentRefusal.class, termRefusal(column, "equals", Long.valueOf(1)));
+		AgentRefusal range = termRefusal(column, FilterOp.GREATER_THAN, "related");
+		AgentRefusal text = termRefusal(column, FilterOp.CONTAINS, "related");
+		AgentRefusal typed = termRefusal(column, FilterOp.EQUALS, Long.valueOf(1));
 		assertAll(() -> assertEquals(AgentRefusal.BAD_REQUEST, range.getCode()),
 					() -> assertEquals(AgentRefusal.BAD_REQUEST, text.getCode()),
 					() -> assertEquals(AgentRefusal.TYPE_MISMATCH, typed.getCode()));
@@ -109,18 +107,17 @@ class AgentQueryTest {
 	}
 
 	@Test
-	void anExpressionColumnIsKeyedByItsNameSortableAndNeverFilterable() throws Exception {
+	void anExpressionColumnIsKeyedByItsNameSortableAndNeverFilterable() {
 		MetaDataQueryProjectedColumn expression = mock(MetaDataQueryProjectedColumn.class);
 		when(expression.getName()).thenReturn("total");
 		doReturn(Boolean.TRUE).when(expression).isSortable();
 		doReturn(Boolean.TRUE).when(expression).isFilterable();
 		ListModel<Bean> model = mock(ListModel.class);
 		when(model.determineColumnTitle(expression)).thenReturn("Total");
-		Method method = AgentQuery.class.getDeclaredMethod("column", Customer.class, Module.class, Document.class, ListModel.class, MetaDataQueryProjectedColumn.class);
-		method.setAccessible(true);
 
-		AgentQuery.Column column = (AgentQuery.Column) method.invoke(null, mock(Customer.class), mock(Module.class), mock(Document.class), model, expression);
+		AgentQuery.Column column = AgentQuery.column(mock(Customer.class), mock(Module.class), mock(Document.class), model, expression);
 
+		assertNotNull(column);
 		assertAll(() -> assertEquals("total", column.key()),
 					() -> assertEquals("Total", column.title()),
 					() -> assertNull(column.attribute()),
@@ -129,7 +126,7 @@ class AgentQueryTest {
 	}
 
 	@Test
-	void aColumnThatIsNotProjectedIsLeftOut() throws Exception {
+	void aColumnThatIsNotProjectedIsLeftOut() {
 		Columns columns = new Columns();
 		MetaDataQueryProjectedColumn notSelected = columns.bound("notSelected", AttributeType.text, null);
 		doReturn(Boolean.FALSE).when(notSelected).isProjected();
@@ -138,7 +135,7 @@ class AgentQueryTest {
 	}
 
 	@Test
-	void aContentColumnIsLeftOut() throws Exception {
+	void aContentColumnIsLeftOut() {
 		Columns columns = new Columns();
 		columns.add(mock(MetaDataQueryContentColumn.class));
 
@@ -146,7 +143,7 @@ class AgentQueryTest {
 	}
 
 	@Test
-	void aColumnOfATypeTheAgentCannotConvertIsLeftOut() throws Exception {
+	void aColumnOfATypeTheAgentCannotConvertIsLeftOut() {
 		Columns columns = new Columns();
 		columns.bound("location", AttributeType.geometry, null);
 		columns.bound("photo", AttributeType.image, null);
@@ -155,7 +152,7 @@ class AgentQueryTest {
 	}
 
 	@Test
-	void aColumnBoundToAnAttributeForViewsOnlyIsLeftOut() throws Exception {
+	void aColumnBoundToAnAttributeForViewsOnlyIsLeftOut() {
 		Columns columns = new Columns();
 		columns.bound("forViews", AttributeType.text, UsageType.view);
 
@@ -177,16 +174,14 @@ class AgentQueryTest {
 	}
 
 	@Test
-	void aRowsBizKeyIsLeftOutWhenItMayNotBeSent() throws Exception {
+	void aRowsBizKeyIsLeftOutWhenItMayNotBeSent() {
 		Map<String, Object> properties = new HashMap<>();
 		properties.put(Bean.DOCUMENT_ID, "id");
 		properties.put(Bean.BIZ_KEY, "key");
 		Bean bean = new DynamicBean("module", "Document", properties);
-		Method method = AgentQuery.class.getDeclaredMethod("row", Bean.class, List.class, boolean.class);
-		method.setAccessible(true);
 
-		Map<?, ?> hidden = (Map<?, ?>) method.invoke(null, bean, List.of(), Boolean.FALSE);
-		Map<?, ?> shown = (Map<?, ?>) method.invoke(null, bean, List.of(), Boolean.TRUE);
+		Map<String, Object> hidden = AgentQuery.row(bean, List.of(), false);
+		Map<String, Object> shown = AgentQuery.row(bean, List.of(), true);
 
 		assertAll(() -> assertEquals("id", hidden.get("bizId")),
 					() -> assertFalse(hidden.containsKey("bizKey"), hidden.toString()),
@@ -245,18 +240,14 @@ class AgentQueryTest {
 		/**
 		 * The keys of the columns an agent sees.
 		 */
-		List<String> keys() throws Exception {
-			MetaDataQueryDefinition query = mock(MetaDataQueryDefinition.class);
-			when(query.getDocumentModule(customer)).thenReturn(module);
-			when(query.getDocumentName()).thenReturn("Document");
-			when(module.getDocument(customer, "Document")).thenReturn(document);
+		List<String> keys() {
+			when(document.getOwningModuleName()).thenReturn("module");
+			when(customer.getModule("module")).thenReturn(module);
 			ListModel<Bean> model = mock(ListModel.class);
 			when(model.getColumns()).thenReturn(list);
-			Method method = AgentQuery.class.getDeclaredMethod("columns", Customer.class, MetaDataQueryDefinition.class, ListModel.class);
-			method.setAccessible(true);
 			List<String> result = new ArrayList<>();
-			for (Object column : (List<?>) method.invoke(null, customer, query, model)) {
-				result.add(((AgentQuery.Column) column).key());
+			for (AgentQuery.Column column : AgentQuery.columns(customer, document, model)) {
+				result.add(column.key());
 			}
 			return result;
 		}
@@ -272,28 +263,17 @@ class AgentQueryTest {
 	}
 
 	/**
-	 * Adds a filter term, as a call's filter adds it.
-	 */
-	private static void addTerm(Filter filter, AgentQuery.Column column, String op, Object value) throws Exception {
-		Method method = AgentQuery.class.getDeclaredMethod("addTerm", Filter.class, AgentQuery.Column.class, String.class, String.class, Object.class);
-		method.setAccessible(true);
-		method.invoke(null, filter, column, BINDING, op, value);
-	}
-
-	/**
 	 * Adds a filter term that must be refused, and returns the refusal.
 	 */
-	private static Throwable termRefusal(AgentQuery.Column column, String op, Object value) {
-		InvocationTargetException e = assertThrows(InvocationTargetException.class, () -> addTerm(mock(Filter.class), column, op, value));
-		return e.getCause();
+	private static AgentRefusal termRefusal(AgentQuery.Column column, FilterOp op, Object value) {
+		Filter filter = mock(Filter.class);
+		return assertThrows(AgentRefusal.class, () -> AgentQuery.addTerm(filter, column, BINDING, op, value));
 	}
 
 	/**
 	 * Converts the value of a column with no attribute.
 	 */
-	private static Object untyped(Object value) throws Exception {
-		Method method = AgentQuery.class.getDeclaredMethod("untyped", Object.class);
-		method.setAccessible(true);
-		return method.invoke(null, value);
+	private static Object untyped(Object value) {
+		return AgentValues.encodeByJavaType(value);
 	}
 }

@@ -40,6 +40,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 import org.skyve.CORE;
@@ -109,6 +110,31 @@ class AgentParityH2Test extends AbstractH2TestTruncate {
 	private static final ObjectMapper JSON = new ObjectMapper();
 	/** The customer whose rows no user of the H2 tests' customer may read. */
 	private static final String OTHER_CUSTOMER = "other";
+
+	/**
+	 * The rows {@link #foreign(PersistentBean, String)} moved to {@value #OTHER_CUSTOMER}, as table and bizId: the
+	 * truncate deletes only the H2 tests' customer's rows, so these would outlive the test in the fork's database.
+	 */
+	private final List<String[]> foreignRows = new ArrayList<>();
+
+	/**
+	 * Deletes the rows moved to {@value #OTHER_CUSTOMER}, in a transaction of its own, latest first, so that no later
+	 * test in the fork reads them.
+	 */
+	@AfterEach
+	void deleteForeignRows() {
+		Persistence p = CORE.getPersistence();
+		p.rollback();
+		p.begin();
+		for (int i = foreignRows.size() - 1; i >= 0; i--) {
+			String[] row = foreignRows.get(i);
+			p.newSQL("delete from " + row[0] + " where bizCustomer = :customer and bizId = :bizId")
+				.putParameter("customer", OTHER_CUSTOMER, false)
+				.putParameter("bizId", row[1], false)
+				.execute();
+		}
+		p.commit(false);
+	}
 
 	@Test
 	void anAppUsersAgentReadsNothingTheUserCannot() throws Exception {
@@ -561,10 +587,12 @@ class AgentParityH2Test extends AbstractH2TestTruncate {
 	}
 
 	/**
-	 * Moves a committed row to another customer, as if that customer had saved it, and answers its bizId.
+	 * Moves a committed row to another customer, as if that customer had saved it, and answers its bizId; the row is
+	 * deleted after the test.
 	 */
-	private static String foreign(PersistentBean bean, String table) {
+	private String foreign(PersistentBean bean, String table) {
 		String result = bean.getBizId();
+		foreignRows.add(new String[] {table, result});
 		Persistence p = CORE.getPersistence();
 		p.newSQL("update " + table + " set bizCustomer = :customer where bizId = :bizId")
 			.putParameter("customer", OTHER_CUSTOMER, false)
