@@ -105,6 +105,9 @@ here.
   disabled user's reset link reads as expired.
 - **Session revocation is enforced on every request**, and simultaneous sign-ins of one
   user each keep their session.
+- **A user whose roles merge to create, read and delete in the customer can sign in.**
+  Skyve had no `CR_DC` document permission, so a user given `CR_DU` on a document by one
+  role and `_R_DC` by another could not sign in. A role can now declare `CR_DC` too.
 - **Hardening:**
   - Restores are protected from zip bombs (`backup.restoreMaxExtract*`).
   - XEE fixed in the codified configuration.
