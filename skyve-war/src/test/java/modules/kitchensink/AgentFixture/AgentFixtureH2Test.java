@@ -231,7 +231,7 @@ class AgentFixtureH2Test extends AbstractH2Test {
 
 	/** The edit view has a deliberate case for each thing a conversation must handle. */
 	@Test
-	void editViewHasEachDeliberateCase() throws Exception {
+	void editViewHasEachDeliberateCase() {
 		String rerender = "/rerender[@clientValidation='false']";
 		assertAll(
 			// the lookup offers active categories of the fixture's kind, and rerenders when picked or cleared

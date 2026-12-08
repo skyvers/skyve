@@ -1611,3 +1611,36 @@ needs, or elevate for that read with `withDocumentPermissionScopes` (see its Jav
 extends another, until the elevation is over. A delete puts it back for the documents that refer to the one deleted. It always
 did, and the document at the top of the hierarchy is now the one put back. So elevate for a read after the save, and not
 around both.
+
+### The conversation engine
+
+A program can drive a view without a browser: it opens a record, reads what the view shows, sets fields, runs the
+view's actions, saves and deletes, through `POST /conversation`, a JSON endpoint. It sees and may do only what the
+signed-in user could in the view: a field the view hides or disables, an action the view does not offer, or a value
+a combo, lookup or spinner would not let the user choose is refused. It is a first step towards agents, and is **off
+by default**; nothing changes until you switch it on.
+
+**Settings.** `skyve.json` can have a `conversation` block (it is in Skyve's sample): `engine` (default `false`).
+With it off, the endpoint refuses every request. With it on in production (no `environment.identifier`), Skyve logs a
+warning at startup.
+
+**The role.** `admin.ConversationEngine` is a new role with no privileges. A user needs it, and the setting on, to
+use the endpoint; what the user may then read and change comes from the user's own roles.
+
+**Switching it on.**
+
+1. Take the endpoint's files, if your project keeps its own copies:
+   - `web.xml`: the `ConversationServlet` mapped to `/conversation`.
+   - Your project's `SpringSecurityConfig`: this line with the other servlets, before the rule that permits every
+     `GET`:
+
+     ```java
+     .requestMatchers("/conversation").authenticated()
+     ```
+   - The i18n bundles (`resources/i18n*.properties`), for the role's description
+     (`admin.adminRoles.conversationEngine.description`).
+2. Set `conversation.engine` to `true`, and give `admin.ConversationEngine` to the users who drive views this way.
+3. Restart.
+
+An application that copies `web.xml` or the Spring configuration and does not want the engine needs neither line:
+without them the endpoint does not exist.

@@ -58,6 +58,7 @@ import org.skyve.impl.metadata.view.widget.bound.tabular.DataGrid;
 import org.skyve.impl.metadata.view.widget.bound.tabular.DataGridBoundColumn;
 import org.skyve.impl.metadata.view.widget.bound.tabular.DataRepeater;
 import org.skyve.metadata.MetaData;
+import org.skyve.metadata.SerializableMetaData;
 import org.skyve.metadata.user.User;
 import org.skyve.metadata.view.View.ViewType;
 
@@ -113,7 +114,8 @@ class ViewGuardTest {
 		VBox box = new VBox();
 		box.setXmlInvisibleCondition("boxHidden");
 		box.getContained().add(form(new CheckBox(), "boxed"));
-		view.getContained().add(box);
+		List<SerializableMetaData> contained = view.getContained();
+		contained.add(box);
 		Tab tab = new Tab();
 		tab.setTitle("Tab");
 		tab.setXmlInvisibleCondition("tabHidden");
@@ -121,7 +123,7 @@ class ViewGuardTest {
 		tab.getContained().add(form(new Combo(), "tabbed"));
 		TabPane tabs = new TabPane();
 		tabs.getTabs().add(tab);
-		view.getContained().add(tabs);
+		contained.add(tabs);
 
 		assertAll(() -> assertState(view, Set.of("boxHidden"), "boxed", false, true),
 					() -> assertState(view, Set.of("tabHidden"), "tabbed", false, true),
@@ -140,10 +142,11 @@ class ViewGuardTest {
 		TextField editable = textField("editable");
 		editable.setEditable(Boolean.TRUE);
 		ViewImpl view = editView();
-		view.getContained().add(form(text));
-		view.getContained().add(form(area, "area"));
-		view.getContained().add(form(spinner, "spinner"));
-		view.getContained().add(form(editable));
+		List<SerializableMetaData> contained = view.getContained();
+		contained.add(form(text));
+		contained.add(form(area, "area"));
+		contained.add(form(spinner, "spinner"));
+		contained.add(form(editable));
 
 		assertAll(() -> assertState(view, Set.of(), "text", true, false),
 					() -> assertState(view, Set.of(), "area", true, false),
@@ -170,15 +173,16 @@ class ViewGuardTest {
 		repeater.setBinding("others");
 		repeater.getColumns().add(repeaterColumn);
 		ViewImpl view = editView();
-		view.getContained().add(grid);
-		view.getContained().add(repeater);
-		view.getContained().add(form(textField("after")));
+		List<SerializableMetaData> contained = view.getContained();
+		contained.add(grid);
+		contained.add(repeater);
+		contained.add(form(textField("after")));
 
 		ViewGuard guard = guard(view, Set.of());
 		assertAll(() -> assertNull(guard.getField("cell")),
 					() -> assertNull(guard.getField("repeated")),
 					() -> assertNull(guard.getField("rows")),
-					() -> assertEquals(Refusal.NOT_ON_VIEW, guard.refuseSet("cell", false)),
+					() -> assertNull(guard.getField("cell"), "not on the view"),
 					() -> assertEquals(Refusal.NOT_ON_VIEW, guard.refuseGet("repeated")),
 					() -> assertNotNull(guard.getField("after"), "widgets after a data widget are guarded"));
 	}
@@ -192,11 +196,12 @@ class ViewGuardTest {
 		TextField usable = textField("twice");
 		TextField later = textField("twice");
 		ViewImpl view = editView();
-		view.getContained().add(form(hidden));
-		view.getContained().add(form(disabled));
-		view.getContained().add(form(usable));
-		view.getContained().add(form(later));
-		view.getContained().add(form(textField("first")));
+		List<SerializableMetaData> contained = view.getContained();
+		contained.add(form(hidden));
+		contained.add(form(disabled));
+		contained.add(form(usable));
+		contained.add(form(later));
+		contained.add(form(textField("first")));
 
 		ViewGuard guard = guard(view, Set.of("hidden", "disabled"));
 		Field field = Objects.requireNonNull(guard.getField("twice"));
@@ -215,14 +220,15 @@ class ViewGuardTest {
 		TextField alsoHidden = textField("twice");
 		alsoHidden.setXmlInvisibleCondition("hidden");
 		ViewImpl view = editView();
-		view.getContained().add(form(hidden));
-		view.getContained().add(form(disabled));
-		view.getContained().add(form(alsoHidden));
+		List<SerializableMetaData> contained = view.getContained();
+		contained.add(form(hidden));
+		contained.add(form(disabled));
+		contained.add(form(alsoHidden));
 
 		ViewGuard guard = guard(view, Set.of("hidden", "disabled"));
 		Field field = Objects.requireNonNull(guard.getField("twice"));
 		assertAll(() -> assertSame(disabled, field.getWidget()),
-					() -> assertEquals(Refusal.DISABLED, guard.refuseSet("twice", false)),
+					() -> assertEquals(Refusal.DISABLED, refuseSet(guard, "twice", false)),
 					() -> assertNull(guard.refuseGet("twice"), "a disabled field can be read"));
 	}
 
@@ -233,22 +239,23 @@ class ViewGuardTest {
 		TextField disabled = textField("disabled");
 		disabled.setXmlDisabledCondition("isDisabled");
 		ViewImpl view = editView();
-		view.getContained().add(form(textField("usable")));
-		view.getContained().add(form(hidden));
-		view.getContained().add(form(disabled));
+		List<SerializableMetaData> contained = view.getContained();
+		contained.add(form(textField("usable")));
+		contained.add(form(hidden));
+		contained.add(form(disabled));
 
 		ViewGuard guard = guard(view, Set.of("isHidden", "isDisabled"));
 		List<String> visible = new ArrayList<>();
 		for (Field field : guard.getVisibleFields()) {
 			visible.add(field.getBinding());
 		}
-		assertAll(() -> assertNull(guard.refuseSet("usable", false)),
+		assertAll(() -> assertNull(refuseSet(guard, "usable", false)),
 					() -> assertNull(guard.refuseGet("usable")),
-					() -> assertEquals(Refusal.INVISIBLE, guard.refuseSet("hidden", false)),
+					() -> assertEquals(Refusal.INVISIBLE, refuseSet(guard, "hidden", false)),
 					() -> assertEquals(Refusal.INVISIBLE, guard.refuseGet("hidden")),
-					() -> assertEquals(Refusal.DISABLED, guard.refuseSet("disabled", false)),
+					() -> assertEquals(Refusal.DISABLED, refuseSet(guard, "disabled", false)),
 					() -> assertNull(guard.refuseGet("disabled")),
-					() -> assertEquals(Refusal.NOT_ON_VIEW, guard.refuseSet("missing", false)),
+					() -> assertNull(guard.getField("missing"), "not on the view"),
 					() -> assertEquals(Refusal.NOT_ON_VIEW, guard.refuseGet("missing")),
 					() -> assertEquals(List.of("usable", "disabled"), visible));
 	}
@@ -274,10 +281,11 @@ class ViewGuardTest {
 		map.setBinding("map");
 		map.getChangedActions().add(mapChange);
 		ViewImpl view = editView();
-		view.getContained().add(form(text));
-		view.getContained().add(form(lookup));
-		view.getContained().add(form(map));
-		view.getContained().add(form(new HTML(), "html"));
+		List<SerializableMetaData> contained = view.getContained();
+		contained.add(form(text));
+		contained.add(form(lookup));
+		contained.add(form(map));
+		contained.add(form(new HTML(), "html"));
 
 		ViewGuard guard = guard(view, Set.of());
 		Field textField = Objects.requireNonNull(guard.getField("text"));
@@ -303,45 +311,47 @@ class ViewGuardTest {
 		lookup.setXmlDisablePickCondition("pickDisabled");
 		lookup.setXmlDisableClearCondition("clearDisabled");
 		ViewImpl view = editView();
-		view.getContained().add(form(lookup));
-		view.getContained().add(form(textField("text")));
+		List<SerializableMetaData> contained = view.getContained();
+		contained.add(form(lookup));
+		contained.add(form(textField("text")));
 
 		ViewGuard neither = guard(view, Set.of());
 		ViewGuard pickDisabled = guard(view, Set.of("pickDisabled"));
 		ViewGuard clearDisabled = guard(view, Set.of("clearDisabled"));
-		assertAll(() -> assertNull(neither.refuseSet("lookup", false)),
-					() -> assertNull(neither.refuseSet("lookup", true)),
-					() -> assertEquals(Refusal.DISABLED, pickDisabled.refuseSet("lookup", false), "a pick"),
-					() -> assertNull(pickDisabled.refuseSet("lookup", true), "a clear while only the pick is disabled"),
-					() -> assertEquals(Refusal.DISABLED, clearDisabled.refuseSet("lookup", true), "a clear"),
-					() -> assertNull(clearDisabled.refuseSet("lookup", false), "a pick while only the clear is disabled"),
+		assertAll(() -> assertNull(refuseSet(neither, "lookup", false)),
+					() -> assertNull(refuseSet(neither, "lookup", true)),
+					() -> assertEquals(Refusal.DISABLED, refuseSet(pickDisabled, "lookup", false), "a pick"),
+					() -> assertNull(refuseSet(pickDisabled, "lookup", true), "a clear while only the pick is disabled"),
+					() -> assertEquals(Refusal.DISABLED, refuseSet(clearDisabled, "lookup", true), "a clear"),
+					() -> assertNull(refuseSet(clearDisabled, "lookup", false), "a pick while only the clear is disabled"),
 					() -> assertNull(clearDisabled.refuseGet("lookup"), "a lookup whose clear is disabled can be read"),
-					() -> assertNull(clearDisabled.refuseSet("text", true), "other widgets have no clear to disable"));
+					() -> assertNull(refuseSet(clearDisabled, "text", true), "other widgets have no clear to disable"));
 	}
 
 	@Test
 	void everyInputWidgetIsGuarded() {
 		ViewImpl view = editView();
-		view.getContained().add(form(new CheckBox(), "checkBox"));
-		view.getContained().add(form(new CheckMembership(), "checkMembership"));
-		view.getContained().add(form(new ColourPicker(), "colourPicker"));
-		view.getContained().add(form(new Combo(), "combo"));
-		view.getContained().add(form(new ContentUpload(), "content"));
-		view.getContained().add(form(new ContentSignature(), "signature"));
-		view.getContained().add(form(new HTML(), "html"));
-		view.getContained().add(form(new ListMembership(), "listMembership"));
-		view.getContained().add(form(new Comparison(), "comparison"));
-		view.getContained().add(form(new LookupDescription(), "lookup"));
-		view.getContained().add(form(new Password(), "password"));
-		view.getContained().add(form(new Radio(), "radio"));
-		view.getContained().add(form(new RichText(), "richText"));
-		view.getContained().add(form(new Slider(), "slider"));
-		view.getContained().add(form(new Spinner(), "spinner"));
-		view.getContained().add(form(new TextArea(), "textArea"));
-		view.getContained().add(form(new TextField(), "textField"));
-		view.getContained().add(form(new Geometry(), "geometry"));
-		view.getContained().add(form(new GeometryMap(), "geometryMap"));
-		view.getContained().add(form(new TextField(), null));
+		List<SerializableMetaData> contained = view.getContained();
+		contained.add(form(new CheckBox(), "checkBox"));
+		contained.add(form(new CheckMembership(), "checkMembership"));
+		contained.add(form(new ColourPicker(), "colourPicker"));
+		contained.add(form(new Combo(), "combo"));
+		contained.add(form(new ContentUpload(), "content"));
+		contained.add(form(new ContentSignature(), "signature"));
+		contained.add(form(new HTML(), "html"));
+		contained.add(form(new ListMembership(), "listMembership"));
+		contained.add(form(new Comparison(), "comparison"));
+		contained.add(form(new LookupDescription(), "lookup"));
+		contained.add(form(new Password(), "password"));
+		contained.add(form(new Radio(), "radio"));
+		contained.add(form(new RichText(), "richText"));
+		contained.add(form(new Slider(), "slider"));
+		contained.add(form(new Spinner(), "spinner"));
+		contained.add(form(new TextArea(), "textArea"));
+		contained.add(form(new TextField(), "textField"));
+		contained.add(form(new Geometry(), "geometry"));
+		contained.add(form(new GeometryMap(), "geometryMap"));
+		contained.add(form(new TextField(), null));
 
 		ViewGuard guard = guard(view, Set.of());
 		List<String> bindings = new ArrayList<>();
@@ -364,6 +374,11 @@ class ViewGuardTest {
 		String message = binding + " with " + trueConditions;
 		assertEquals(Boolean.valueOf(visible), Boolean.valueOf(field.isVisible()), message);
 		assertEquals(Boolean.valueOf(enabled), Boolean.valueOf(field.isEnabled()), message);
+	}
+
+	/** Decides a set as the engine does: through the binding's field, which must be on the view. */
+	private static Refusal refuseSet(ViewGuard guard, String binding, boolean clearing) {
+		return Objects.requireNonNull(guard.getField(binding), binding).refuseSet(clearing);
 	}
 
 	/** Returns a bean whose named conditions are true and every other condition false. */

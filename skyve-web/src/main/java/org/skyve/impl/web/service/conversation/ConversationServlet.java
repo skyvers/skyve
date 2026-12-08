@@ -11,11 +11,13 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.locks.ReentrantLock;
 
 import org.skyve.content.MimeType;
 import org.skyve.domain.messages.ConversationEndedException;
@@ -33,6 +35,7 @@ import org.skyve.impl.web.WebUtil;
 import org.skyve.impl.web.service.smartclient.SmartClientWebContext;
 import org.skyve.metadata.user.User;
 import org.skyve.util.JSON;
+import org.skyve.util.OWASP;
 import org.skyve.util.logging.SkyveLoggerFactory;
 import org.slf4j.Logger;
 
@@ -85,8 +88,6 @@ public class ConversationServlet extends HttpServlet {
 	public static final String ROLE_MODULE_NAME = "admin";
 	/** The role that may use the endpoint, in {@link #ROLE_MODULE_NAME}. */
 	public static final String ROLE_NAME = "ConversationEngine";
-	/** The status of a request that is well formed but cannot be processed. */
-	static final int SC_UNPROCESSABLE_CONTENT = 422;
 	/** The most a request's body may hold. */
 	static final int MAXIMUM_BODY_BYTES = 64 * 1024;
 	/** The reason code of a malformed request. */
@@ -97,8 +98,6 @@ public class ConversationServlet extends HttpServlet {
 	static final String CONVERSATION_NAME = "c";
 	/** The length of a conversation's key, which starts its {@code c}. */
 	private static final int CONVERSATION_KEY_LENGTH = 36;
-	/** The operations. */
-	private static final Set<String> OPS = Set.of("open", "observe", "set", "get", "action", "save", "delete");
 	/**
 	 * The session attribute that holds the keys of the conversations this endpoint opened in the session and has not
 	 * seen deleted, oldest first: an unmodifiable set, replaced on every change.
@@ -107,19 +106,34 @@ public class ConversationServlet extends HttpServlet {
 	/** The most conversations a session keeps open through the endpoint; opening another forgets the oldest. */
 	static final int MAXIMUM_OPENED = 100;
 	/** Serialises the changes to the sessions' opened conversations, in this server. */
-	private static final Object OPENED_LOCK = new Object();
+	private static final ReentrantLock OPENED_LOCK = new ReentrantLock();
 
 	/** The keys of the conversations a request is working on, in this server. */
 	private static final Set<String> BUSY = ConcurrentHashMap.newKeySet();
 
 	/**
+	 * Runs one operation on a conversation, or opens one (see {@link #post}). A request that cannot be read, or an
+	 * answer that cannot be written, as when the client has gone, is logged without the request's body.
+	 */
+	@Override
+	protected void doPost(HttpServletRequest request, HttpServletResponse response) {
+		try {
+			post(request, response);
+		}
+		catch (IOException e) {
+			LOGGER.warn("Could not read a conversation request or write its answer", e);
+		}
+	}
+
+	/**
 	 * Runs one operation on a conversation, or opens one: the gate, the CSRF check, the request's checks and the
 	 * per-conversation lock, then the operation.
 	 *
+	 * @param request the request; must not be {@code null}
+	 * @param response the response; must not be {@code null}
 	 * @throws IOException if the request cannot be read or the answer written
 	 */
-	@Override
-	protected void doPost(HttpServletRequest request, HttpServletResponse response) throws IOException {
+	private static void post(@Nonnull HttpServletRequest request, @Nonnull HttpServletResponse response) throws IOException {
 		noCache(response);
 		// the setting first, so that with the endpoint off nothing else runs
 		User user = UtilImpl.CONVERSATION_ENGINE ? user(request) : null;
@@ -131,7 +145,7 @@ public class ConversationServlet extends HttpServlet {
 
 		Map<?, ?> body = body(request);
 		if (body == null) {
-			write(response, SC_UNPROCESSABLE_CONTENT, error(BAD_REQUEST, "The request is not a JSON object"));
+			write(response, HttpServletResponse.SC_UNPROCESSABLE_CONTENT, error(BAD_REQUEST, "The request is not a JSON object"));
 			return;
 		}
 		HttpSession session = request.getSession(false);
@@ -140,20 +154,20 @@ public class ConversationServlet extends HttpServlet {
 			write(response, HttpServletResponse.SC_FORBIDDEN, error("csrf", "The request has no valid CSRF token"));
 			return;
 		}
-		String op = string(body, "op");
-		if ((op == null) || (! OPS.contains(op))) {
-			write(response, SC_UNPROCESSABLE_CONTENT, error(BAD_REQUEST, "op must be one of " + OPS));
+		Op op = Op.of(string(body, "op"));
+		if (op == null) {
+			write(response, HttpServletResponse.SC_UNPROCESSABLE_CONTENT, error(BAD_REQUEST, "op must be one of " + Op.names()));
 			return;
 		}
 
-		if ("open".equals(op)) {
+		if (op == Op.OPEN) {
 			Reply reply = process(request, session, user, body, op, null);
 			write(response, reply.status(), reply.body());
 			return;
 		}
 		String webId = string(body, CONVERSATION_NAME);
 		if ((webId == null) || (webId.length() < CONVERSATION_KEY_LENGTH)) {
-			write(response, SC_UNPROCESSABLE_CONTENT, error(BAD_REQUEST, op + " needs the conversation c"));
+			write(response, HttpServletResponse.SC_UNPROCESSABLE_CONTENT, error(BAD_REQUEST, op.wireName() + " needs the conversation c"));
 			return;
 		}
 		String key = webId.substring(0, CONVERSATION_KEY_LENGTH);
@@ -182,7 +196,7 @@ public class ConversationServlet extends HttpServlet {
 	 * @param session the request's session, whose CSRF token the request carried; must not be {@code null}
 	 * @param user the signed-in user the gate let through; must not be {@code null}
 	 * @param body the request's JSON object; must not be {@code null}
-	 * @param op the operation, one of {@link #OPS}; must not be {@code null}
+	 * @param op the operation; must not be {@code null}
 	 * @param webId the conversation's web id, or {@code null} to start one
 	 * @return the status and body to answer with; never {@code null}
 	 */
@@ -190,7 +204,7 @@ public class ConversationServlet extends HttpServlet {
 											@Nonnull HttpSession session,
 											@Nonnull User user,
 											@Nonnull Map<?, ?> body,
-											@Nonnull String op,
+											@Nonnull Op op,
 											@Nullable String webId) {
 		AbstractPersistence persistence = null;
 		boolean answered = false;
@@ -208,7 +222,7 @@ public class ConversationServlet extends HttpServlet {
 			if (webId == null) {
 				remember(session, key);
 			}
-			else if ("delete".equals(op)) {
+			else if (op == Op.DELETE) {
 				forget(session, key);
 			}
 			answered = true;
@@ -289,7 +303,8 @@ public class ConversationServlet extends HttpServlet {
 	 * @param key the conversation's key; must not be {@code null}
 	 */
 	private static void remember(@Nonnull HttpSession session, @Nonnull String key) {
-		synchronized (OPENED_LOCK) {
+		OPENED_LOCK.lock();
+		try {
 			Set<String> keys = opened(session);
 			keys.add(key);
 			Iterator<String> oldest = keys.iterator();
@@ -298,6 +313,9 @@ public class ConversationServlet extends HttpServlet {
 				oldest.remove();
 			}
 			session.setAttribute(OPENED_ATTRIBUTE_NAME, Collections.unmodifiableSet(keys));
+		}
+		finally {
+			OPENED_LOCK.unlock();
 		}
 	}
 
@@ -310,10 +328,14 @@ public class ConversationServlet extends HttpServlet {
 	 * @param key the conversation's key; must not be {@code null}
 	 */
 	private static void forget(@Nonnull HttpSession session, @Nonnull String key) {
-		synchronized (OPENED_LOCK) {
+		OPENED_LOCK.lock();
+		try {
 			Set<String> keys = opened(session);
 			keys.remove(key);
 			session.setAttribute(OPENED_ATTRIBUTE_NAME, Collections.unmodifiableSet(keys));
+		}
+		finally {
+			OPENED_LOCK.unlock();
 		}
 	}
 
@@ -322,43 +344,45 @@ public class ConversationServlet extends HttpServlet {
 	 *
 	 * @param engine the engine for the conversation; must not be {@code null}
 	 * @param body the request's JSON object; must not be {@code null}
-	 * @param op the operation, one of {@link #OPS}; must not be {@code null}
+	 * @param op the operation; must not be {@code null}
 	 * @return the answer; never {@code null}
 	 * @throws Exception if the operation fails
 	 */
-	private static @Nonnull Map<String, Object> run(@Nonnull ConversationEngine engine, @Nonnull Map<?, ?> body, @Nonnull String op)
+	private static @Nonnull Map<String, Object> run(@Nonnull ConversationEngine engine, @Nonnull Map<?, ?> body, @Nonnull Op op)
 	throws Exception {
 		return switch (op) {
-			case "open" -> engine.open(required(body, "module"), required(body, "document"), optional(body, "bizId"));
-			case "set" -> {
+			case OPEN -> engine.open(required(body, "module"), required(body, "document"), optional(body, "bizId"));
+			case SET -> {
 				if (! body.containsKey("value")) {
 					throw ConversationRefusal.unprocessable(BAD_REQUEST, "set needs a value, null to clear");
 				}
 				yield engine.set(required(body, "binding"), body.get("value"));
 			}
-			case "get" -> engine.get(required(body, "binding"));
-			case "action" -> engine.action(required(body, "name"));
-			case "save" -> engine.save();
-			case "delete" -> {
+			case GET -> engine.get(required(body, "binding"));
+			case ACTION -> engine.action(required(body, "name"));
+			case SAVE -> engine.save();
+			case DELETE -> {
 				engine.delete();
 				Map<String, Object> deleted = new LinkedHashMap<>();
 				deleted.put("deleted", Boolean.TRUE);
 				yield deleted;
 			}
-			default -> engine.observe();
+			case OBSERVE -> engine.observe();
 		};
 	}
 
 	/**
 	 * Answers a failure: a security refusal with status 403, an ended conversation or session with 409, messages
-	 * (such as validation) with 422 and the messages, and anything else with 500, logged, with a reference.
+	 * (such as validation) with 422 and the messages, and anything else with 500, logged, with a reference. Skyve's
+	 * messages are markup, so each goes out as its plain text. A refusal's message is the engine's own plain text
+	 * and is answered as it is.
 	 *
 	 * @param op the operation, for the log; must not be {@code null}
 	 * @param e the failure; must not be {@code null}
 	 * @return the status and body to answer with; never {@code null}
 	 */
-	private static @Nonnull Reply failure(@Nonnull String op, @Nonnull Exception e) {
-		String message = e.getMessage();
+	private static @Nonnull Reply failure(@Nonnull Op op, @Nonnull Exception e) {
+		String message = text(e.getMessage());
 		if (e instanceof SecurityException) {
 			return new Reply(HttpServletResponse.SC_FORBIDDEN, error("security", message));
 		}
@@ -369,16 +393,27 @@ public class ConversationServlet extends HttpServlet {
 			List<Message> messages = messageException.getMessages();
 			List<String> texts = new ArrayList<>(messages.size());
 			for (Message each : messages) {
-				texts.add(each.getText());
+				texts.add(text(each.getText()));
 			}
 			Map<String, Object> error = new LinkedHashMap<>();
 			error.put("code", "invalid");
 			error.put("message", message);
 			error.put("messages", texts);
-			return new Reply(SC_UNPROCESSABLE_CONTENT, JSON.marshall(Map.of(ERROR, error)));
+			return new Reply(HttpServletResponse.SC_UNPROCESSABLE_CONTENT, JSON.marshall(Map.of(ERROR, error)));
 		}
-		String reference = WebErrorUtil.logFailureAndGetReference(LOGGER, "Conversation request failed for op " + op, e);
+		String reference = WebErrorUtil.logFailureAndGetReference(LOGGER, "Conversation request failed for op " + op.wireName(), e);
 		return new Reply(HttpServletResponse.SC_INTERNAL_SERVER_ERROR, error(ERROR, "The request failed. Reference: " + reference));
+	}
+
+	/**
+	 * Returns a Skyve message as plain text: messages are markup (see {@link OWASP#messageText(String)}), and an agent
+	 * reads text.
+	 *
+	 * @param markup the message, or {@code null}
+	 * @return the text, or {@code null} for no message
+	 */
+	private static @Nullable String text(@Nullable String markup) {
+		return (markup == null) ? null : OWASP.messageText(markup);
 	}
 
 	/**
@@ -519,7 +554,63 @@ public class ConversationServlet extends HttpServlet {
 	 * @param status the HTTP status
 	 * @param body the JSON text
 	 */
-	private record Reply(int status, @Nonnull String body) {
-		// data only
+	private record Reply(int status, @Nonnull String body) {}
+
+	/**
+	 * The operations a request can name, each under its lower-case name ({@code open}, {@code observe}, ...).
+	 */
+	enum Op {
+		/** Opens a conversation on a new or existing record. */
+		OPEN,
+		/** Observes the conversation's bean through its view. */
+		OBSERVE,
+		/** Sets a binding. */
+		SET,
+		/** Reads a binding. */
+		GET,
+		/** Runs a custom action. */
+		ACTION,
+		/** Saves the bean. */
+		SAVE,
+		/** Deletes the bean. */
+		DELETE;
+
+		/**
+		 * Returns the name a request uses for the operation.
+		 *
+		 * @return the lower-case name; never {@code null}
+		 */
+		@Nonnull String wireName() {
+			return name().toLowerCase(Locale.ROOT);
+		}
+
+		/**
+		 * Finds the operation a request names.
+		 *
+		 * @param wireName the name in the request, or {@code null}
+		 * @return the operation, or {@code null} if the name is none of them
+		 */
+		static @Nullable Op of(@Nullable String wireName) {
+			for (Op op : values()) {
+				if (op.wireName().equals(wireName)) {
+					return op;
+				}
+			}
+			return null;
+		}
+
+		/**
+		 * Lists the names a request can use.
+		 *
+		 * @return the lower-case names, in declaration order; never {@code null}
+		 */
+		static @Nonnull List<String> names() {
+			Op[] ops = values();
+			List<String> result = new ArrayList<>(ops.length);
+			for (Op op : ops) {
+				result.add(op.wireName());
+			}
+			return result;
+		}
 	}
 }

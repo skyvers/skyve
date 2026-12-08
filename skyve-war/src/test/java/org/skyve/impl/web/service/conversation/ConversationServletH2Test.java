@@ -7,6 +7,11 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.spy;
 import static org.skyve.impl.web.service.conversation.ConversationClient.assertRefused;
 import static org.skyve.impl.web.service.conversation.ConversationClient.bizId;
 import static org.skyve.impl.web.service.conversation.ConversationClient.c;
@@ -18,6 +23,7 @@ import static org.skyve.impl.web.service.conversation.ConversationClient.value;
 
 import java.io.PrintWriter;
 import java.io.UnsupportedEncodingException;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -34,12 +40,24 @@ import org.junit.jupiter.api.Test;
 import org.skyve.CORE;
 import org.skyve.dialog.Question;
 import org.skyve.domain.Bean;
+import org.skyve.domain.messages.Message;
+import org.skyve.domain.messages.ValidationException;
 import org.skyve.impl.cache.StateUtil;
 import org.skyve.impl.dialog.DialogsStaticSingleton;
+import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
+import org.skyve.impl.metadata.view.ViewImpl;
+import org.skyve.impl.metadata.view.container.form.Form;
+import org.skyve.impl.metadata.view.container.form.FormItem;
+import org.skyve.impl.metadata.view.container.form.FormRow;
+import org.skyve.impl.metadata.view.event.RerenderEventAction;
+import org.skyve.impl.metadata.view.widget.bound.input.TextField;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.impl.web.service.smartclient.SmartClientWebContext;
+import org.skyve.metadata.MetaData;
+import org.skyve.metadata.repository.ProvidedRepository;
 import org.skyve.metadata.user.User;
+import org.skyve.metadata.view.View.ViewType;
 import org.skyve.persistence.DocumentQuery;
 import org.skyve.util.DataBuilder;
 import org.skyve.util.test.SkyveFixture.FixtureType;
@@ -72,6 +90,7 @@ class ConversationServletH2Test extends AbstractSkyveTest {
 	private static final String UNSUPPORTED = "unsupported";
 	private static final String CONVERSATION_ENDED = "conversationEnded";
 	private static final String NOT_OFFERED = "notOffered";
+	private static final String ACTION_NOT_OFFERED = "actionNotOffered";
 	/** The length of a conversation's key, a UUID, which starts its web id. */
 	private static final int KEY_LENGTH = 36;
 
@@ -162,18 +181,18 @@ class ConversationServletH2Test extends AbstractSkyveTest {
 		Map<String, Object> noValue = op(conversation, "set", "binding", "eventText");
 		Map<String, Object> numericBizId = open(ACTIONS_FIXTURE);
 		numericBizId.put(Bean.DOCUMENT_ID, Long.valueOf(123));
-		assertAll(() -> assertRefused(client.post(numericBizId), ConversationServlet.SC_UNPROCESSABLE_CONTENT, ConversationServlet.BAD_REQUEST),
-					() -> assertRefused(client.post(open(ConversationClient.KITCHEN_SINK, "Nonexistent", null)), ConversationServlet.SC_UNPROCESSABLE_CONTENT, ConversationServlet.BAD_REQUEST),
-					() -> assertRefused(client.post(open("nonexistent", ACTIONS_FIXTURE, null)), ConversationServlet.SC_UNPROCESSABLE_CONTENT, ConversationServlet.BAD_REQUEST),
-					() -> assertRefused(client.postText("not json"), ConversationServlet.SC_UNPROCESSABLE_CONTENT, ConversationServlet.BAD_REQUEST),
-					() -> assertRefused(client.postText("[1]"), ConversationServlet.SC_UNPROCESSABLE_CONTENT, ConversationServlet.BAD_REQUEST),
+		assertAll(() -> assertRefused(client.post(numericBizId), HttpServletResponse.SC_UNPROCESSABLE_CONTENT, ConversationServlet.BAD_REQUEST),
+					() -> assertRefused(client.post(open(ConversationClient.KITCHEN_SINK, "Nonexistent", null)), HttpServletResponse.SC_UNPROCESSABLE_CONTENT, ConversationServlet.BAD_REQUEST),
+					() -> assertRefused(client.post(open("nonexistent", ACTIONS_FIXTURE, null)), HttpServletResponse.SC_UNPROCESSABLE_CONTENT, ConversationServlet.BAD_REQUEST),
+					() -> assertRefused(client.postText("not json"), HttpServletResponse.SC_UNPROCESSABLE_CONTENT, ConversationServlet.BAD_REQUEST),
+					() -> assertRefused(client.postText("[1]"), HttpServletResponse.SC_UNPROCESSABLE_CONTENT, ConversationServlet.BAD_REQUEST),
 					() -> assertRefused(client.postText("{\"op\":\"" + "x".repeat(ConversationServlet.MAXIMUM_BODY_BYTES) + "\"}"),
-											ConversationServlet.SC_UNPROCESSABLE_CONTENT,
+											HttpServletResponse.SC_UNPROCESSABLE_CONTENT,
 											ConversationServlet.BAD_REQUEST),
-					() -> assertRefused(client.post(op(conversation, "fly")), ConversationServlet.SC_UNPROCESSABLE_CONTENT, ConversationServlet.BAD_REQUEST),
-					() -> assertRefused(client.post(Map.of("op", OBSERVE)), ConversationServlet.SC_UNPROCESSABLE_CONTENT, ConversationServlet.BAD_REQUEST),
-					() -> assertRefused(client.post(noModule), ConversationServlet.SC_UNPROCESSABLE_CONTENT, ConversationServlet.BAD_REQUEST),
-					() -> assertRefused(client.post(noValue), ConversationServlet.SC_UNPROCESSABLE_CONTENT, ConversationServlet.BAD_REQUEST));
+					() -> assertRefused(client.post(op(conversation, "fly")), HttpServletResponse.SC_UNPROCESSABLE_CONTENT, ConversationServlet.BAD_REQUEST),
+					() -> assertRefused(client.post(Map.of("op", OBSERVE)), HttpServletResponse.SC_UNPROCESSABLE_CONTENT, ConversationServlet.BAD_REQUEST),
+					() -> assertRefused(client.post(noModule), HttpServletResponse.SC_UNPROCESSABLE_CONTENT, ConversationServlet.BAD_REQUEST),
+					() -> assertRefused(client.post(noValue), HttpServletResponse.SC_UNPROCESSABLE_CONTENT, ConversationServlet.BAD_REQUEST));
 	}
 
 	@Test
@@ -243,11 +262,11 @@ class ConversationServletH2Test extends AbstractSkyveTest {
 		MockHttpServletResponse save = client.post(op(conversation, "save"));
 		Map<String, Object> after = ok(client.post(op(conversation, OBSERVE)));
 		Map<String, Object> image = field(observed, "contentImage");
-		assertAll(() -> assertRefused(get, ConversationServlet.SC_UNPROCESSABLE_CONTENT, UNSUPPORTED),
-					() -> assertRefused(set, ConversationServlet.SC_UNPROCESSABLE_CONTENT, UNSUPPORTED),
+		assertAll(() -> assertRefused(get, HttpServletResponse.SC_UNPROCESSABLE_CONTENT, UNSUPPORTED),
+					() -> assertRefused(set, HttpServletResponse.SC_UNPROCESSABLE_CONTENT, UNSUPPORTED),
 					() -> assertTrue(image.containsKey("type"), "shown without a value"),
 					() -> assertFalse(image.containsKey("value"), "shown without a value"),
-					() -> assertRefused(save, ConversationServlet.SC_UNPROCESSABLE_CONTENT, UNSUPPORTED),
+					() -> assertRefused(save, HttpServletResponse.SC_UNPROCESSABLE_CONTENT, UNSUPPORTED),
 					() -> assertEquals(observed.get("fields"), after.get("fields"), "the refusals changed nothing"),
 					() -> assertEquals(Boolean.FALSE, after.get("persisted"), "nothing was saved"));
 	}
@@ -256,7 +275,7 @@ class ConversationServletH2Test extends AbstractSkyveTest {
 	void anActionThatIsNotServerSideIsRefused() throws Exception {
 		String conversation = client.conversation(ACTIONS_FIXTURE);
 		// a download action is offered on the toolbar, but it is prepared and fetched, not run
-		assertRefused(client.post(op(conversation, "action", "name", "DownloadOnce")), ConversationServlet.SC_UNPROCESSABLE_CONTENT, UNSUPPORTED);
+		assertRefused(client.post(op(conversation, "action", "name", "DownloadOnce")), HttpServletResponse.SC_UNPROCESSABLE_CONTENT, UNSUPPORTED);
 	}
 
 	@Test
@@ -292,14 +311,7 @@ class ConversationServletH2Test extends AbstractSkyveTest {
 		MockHttpServletRequest first = client.request(client.json(op(conversation, OBSERVE)));
 		ExecutorService executor = Executors.newSingleThreadExecutor();
 		try {
-			Future<?> running = executor.submit(() -> {
-				try {
-					new ConversationServlet().doPost(first, held);
-				}
-				catch (Exception e) {
-					throw new IllegalStateException(e);
-				}
-			});
+			Future<?> running = executor.submit(() -> new ConversationServlet().doPost(first, held));
 			assertTrue(writing.await(30, TimeUnit.SECONDS), "the first request is holding the conversation");
 			MockHttpServletResponse second = client.post(op(conversation, OBSERVE));
 			release.countDown();
@@ -313,6 +325,18 @@ class ConversationServletH2Test extends AbstractSkyveTest {
 			release.countDown();
 			executor.shutdownNow();
 		}
+	}
+
+	/**
+	 * An answer that cannot be written, as when the client has gone, is logged rather than thrown to the container; the
+	 * operation itself ran.
+	 */
+	@Test
+	void anAnswerThatCannotBeWrittenIsLoggedNotThrown() {
+		MockHttpServletResponse post = unwritable();
+		new ConversationServlet().doPost(client.request(client.json(open(ACTIONS_FIXTURE))), post);
+		AbstractPersistence.get().setUser(u);
+		assertEquals(HttpServletResponse.SC_OK, post.getStatus(), "the open ran; only its answer was lost");
 	}
 
 	@Test
@@ -344,9 +368,9 @@ class ConversationServletH2Test extends AbstractSkyveTest {
 		DialogsStaticSingleton.set(new TestDialogs() {
 			@Override
 			public String ask(Question question) {
-				LookupDescription record = new DataBuilder().fixture(FixtureType.crud).build(KitchensinkDocument.LOOKUP_DESCRIPTION);
-				record.setDescription(written);
-				CORE.getPersistence().save(record);
+				LookupDescription description = new DataBuilder().fixture(FixtureType.crud).build(KitchensinkDocument.LOOKUP_DESCRIPTION);
+				description.setDescription(written);
+				CORE.getPersistence().save(description);
 				throw new AssertionError("Not an exception");
 			}
 		});
@@ -385,6 +409,99 @@ class ConversationServletH2Test extends AbstractSkyveTest {
 					() -> assertFalse(beyond.contains(oldest), "the oldest is forgotten"),
 					() -> assertTrue(beyond.contains(second), "the next oldest is kept"),
 					() -> assertTrue(beyond.contains(newest), "the newest is kept"));
+	}
+
+	/**
+	 * A visible input bound to an implicit attribute (bizKey, on a view built in code for a saved lookup description)
+	 * is observed as read-only text, as the browser shows it, so the view can be opened and driven; a set or get of it
+	 * is refused. The view offers no actions, so a save or delete is refused too.
+	 */
+	@Test
+	void anImplicitBindingIsObservedAsReadOnlyText() throws Exception {
+		LookupDescription saved = saveLookupDescription();
+		ViewImpl view = new ViewImpl();
+		view.setName(ViewType.edit.toString());
+		view.setTitle("Implicit");
+		Form form = new Form();
+		addToForm(form, textField(Bean.BIZ_KEY));
+		addToForm(form, textField(LookupDescription.descriptionPropertyName));
+		view.getContained().add(form);
+		ProvidedRepository original = substituteView(LookupDescription.DOCUMENT_NAME, view);
+		try {
+			Map<String, Object> opened = ok(client.post(open(LookupDescription.MODULE_NAME, LookupDescription.DOCUMENT_NAME, saved.getBizId())));
+			String conversation = c(opened);
+			Map<String, Object> bizKey = field(opened, Bean.BIZ_KEY);
+			MockHttpServletResponse get = client.get(conversation, Bean.BIZ_KEY);
+			MockHttpServletResponse set = client.set(conversation, Bean.BIZ_KEY, "typed");
+			Map<String, Object> described = ok(client.set(conversation, LookupDescription.descriptionPropertyName, "Described"));
+			String describedConversation = c(described);
+			MockHttpServletResponse save = client.post(op(describedConversation, "save"));
+			MockHttpServletResponse delete = client.post(op(describedConversation, "delete"));
+			assertAll(() -> assertEquals(ConversationEngine.IMPLICIT, bizKey.get("type")),
+						() -> assertEquals(saved.getBizKey(), bizKey.get("value")),
+						() -> assertEquals(Boolean.TRUE, bizKey.get("disabled")),
+						() -> assertEquals(Boolean.FALSE, bizKey.get("required")),
+						() -> assertRefused(get, HttpServletResponse.SC_UNPROCESSABLE_CONTENT, UNSUPPORTED),
+						() -> assertRefused(set, HttpServletResponse.SC_UNPROCESSABLE_CONTENT, UNSUPPORTED),
+						() -> assertEquals("Described", value(described, LookupDescription.descriptionPropertyName)),
+						() -> assertRefused(save, HttpServletResponse.SC_FORBIDDEN, ACTION_NOT_OFFERED),
+						() -> assertRefused(delete, HttpServletResponse.SC_FORBIDDEN, ACTION_NOT_OFFERED));
+		}
+		finally {
+			ProvidedRepositoryFactory.set(original);
+		}
+	}
+
+	/**
+	 * A set first runs the input's focus handlers, as the browser focuses an input before typing in it: on a view built
+	 * in code, as no fixture view has a server focus handler, Week Ending Date rerenders only when focused, so a set
+	 * rerenders once.
+	 */
+	@Test
+	void aFocusRerenderRunsBeforeTheValueIsSet() throws Exception {
+		TextField weekEndingDate = textField("weekEndingDate");
+		weekEndingDate.getFocusActions().add(new RerenderEventAction());
+		ViewImpl view = new ViewImpl();
+		view.setName(ViewType.edit.toString());
+		view.setTitle("Focus");
+		Form form = new Form();
+		addToForm(form, weekEndingDate);
+		view.getContained().add(form);
+		ProvidedRepository original = substituteView("RerenderFixture", view);
+		try {
+			Map<String, Object> opened = ok(client.post(open("RerenderFixture")));
+			Map<String, Object> set = ok(client.set(c(opened), "weekEndingDate", "2026-12-13"));
+			assertAll(() -> assertEquals("2026-12-13", value(set, "weekEndingDate")),
+						() -> assertEquals(1, RerenderFixtureBizlet.rerenders(bizId(opened))));
+		}
+		finally {
+			ProvidedRepositoryFactory.set(original);
+		}
+	}
+
+	/**
+	 * Skyve's messages are markup; an agent gets their plain text: a question's validation failure with an ampersand,
+	 * an element and an escaped angle bracket answers with the text the browser would show.
+	 */
+	@Test
+	void messagesAreAnsweredAsPlainText() throws Exception {
+		String conversation = client.conversation("DialogsFixture");
+		// the text's rerender asks a question, which these dialogs answer with a validation failure
+		DialogsStaticSingleton.set(new TestDialogs() {
+			@Override
+			public String ask(Question question) {
+				throw new ValidationException(new Message("Tom & Jerry <b>said</b> a &lt; b"));
+			}
+		});
+		MockHttpServletResponse invalid;
+		try {
+			invalid = client.set(conversation, "text", "typed");
+		}
+		finally {
+			DialogsStaticSingleton.set(new TestDialogs());
+		}
+		Map<String, Object> error = assertRefused(invalid, HttpServletResponse.SC_UNPROCESSABLE_CONTENT, "invalid");
+		assertEquals(List.of("Tom & Jerry said a < b"), error.get("messages"));
 	}
 
 	/**
@@ -440,6 +557,50 @@ class ConversationServletH2Test extends AbstractSkyveTest {
 		MockHttpSession result = new MockHttpSession();
 		result.setAttribute(WebContext.USER_SESSION_ATTRIBUTE_NAME, u);
 		return result;
+	}
+
+	/**
+	 * Makes the repository answer a view built in code for a document's views; the caller restores the original.
+	 *
+	 * @param documentName the document whose views are substituted
+	 * @param view the view built in code
+	 * @return the original repository
+	 */
+	private static ProvidedRepository substituteView(String documentName, ViewImpl view) {
+		ProvidedRepository result = ProvidedRepositoryFactory.get();
+		ProvidedRepository repository = spy(result);
+		doReturn(view).when(repository).getView(anyString(),
+												any(),
+												argThat(document -> documentName.equals(document.getName())),
+												anyString());
+		ProvidedRepositoryFactory.set(repository);
+		return result;
+	}
+
+	/** A response whose writer cannot be had, as when the client has gone. */
+	private static MockHttpServletResponse unwritable() {
+		return new MockHttpServletResponse() {
+			@Override
+			public PrintWriter getWriter() throws UnsupportedEncodingException {
+				throw new UnsupportedEncodingException("The client has gone");
+			}
+		};
+	}
+
+	/** Builds a text field for a binding. */
+	private static TextField textField(String binding) {
+		TextField result = new TextField();
+		result.setBinding(binding);
+		return result;
+	}
+
+	/** Adds a widget to a form, in a row of its own. */
+	private static void addToForm(Form form, MetaData widget) {
+		FormItem item = new FormItem();
+		item.setWidget(widget);
+		FormRow row = new FormRow();
+		row.getItems().add(item);
+		form.getRows().add(row);
 	}
 
 	/** Returns the key that starts a conversation's web id. */

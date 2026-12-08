@@ -30,6 +30,8 @@ import org.skyve.domain.types.Timestamp;
 import org.skyve.metadata.model.Attribute;
 import org.skyve.metadata.model.Attribute.AttributeType;
 
+import jakarta.servlet.http.HttpServletResponse;
+
 /**
  * Tests {@link ConversationValues}: each attribute type takes only its own JSON type and format, with no coercion, and
  * encodes back to the same wire form.
@@ -212,6 +214,6 @@ class ConversationValuesTest {
 													() -> ConversationValues.decode(attribute, BINDING, json),
 													String.valueOf(json));
 		assertEquals(code, refusal.getCode(), refusal.getMessage());
-		assertEquals(ConversationServlet.SC_UNPROCESSABLE_CONTENT, refusal.getStatus());
+		assertEquals(HttpServletResponse.SC_UNPROCESSABLE_CONTENT, refusal.getStatus());
 	}
 }

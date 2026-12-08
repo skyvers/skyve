@@ -11,7 +11,9 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
@@ -31,7 +33,7 @@ import org.skyve.metadata.model.document.DomainType;
 
 /**
  * Tests the value checks of {@link ConversationEngine} on widgets and domain values built in code: a spinner's or
- * slider's range, how domain codes match a value, and a dynamic domain with no owning bean.
+ * slider's range, how domain codes match a value, a dynamic domain with no owning bean, and growls as text.
  */
 class ConversationEngineTest {
 	private static final String BINDING = "b";
@@ -108,6 +110,20 @@ class ConversationEngineTest {
 					() -> verifyNoInteractions(unasked),
 					() -> assertSame(constantValues, ConversationEngine.domainValues(customer, document, constant, null, BINDING)),
 					() -> assertSame(dynamicValues, ConversationEngine.domainValues(customer, document, dynamic, owner, BINDING)));
+	}
+
+	/**
+	 * Growls and messages, which the web context holds as markup, are observed as their plain text, with their
+	 * severity.
+	 */
+	@Test
+	@SuppressWarnings("static-method") // JUnit test methods are instance methods
+	void growlsAndMessagesAreObservedAsPlainText() {
+		List<Map<String, String>> result = new ArrayList<>();
+		ConversationEngine.addTexts(result, List.of(Map.of("severity", "info", "summary", "Tom &amp; Jerry<br/><b>said</b> a &lt; b")));
+		ConversationEngine.addTexts(result, null);
+		ConversationEngine.addTexts(result, List.of(Map.of("severity", "warning")));
+		assertEquals(List.of(Map.of("severity", "info", "summary", "Tom & Jerry\nsaid a < b"), Map.of("severity", "warning")), result);
 	}
 
 	private static Spinner spinner(Double min, Double max) {

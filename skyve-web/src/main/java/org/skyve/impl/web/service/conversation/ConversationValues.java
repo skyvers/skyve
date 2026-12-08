@@ -60,7 +60,6 @@ final class ConversationValues {
 	 * Prevents instances: the conversions are static.
 	 */
 	private ConversationValues() {
-		// static only
 	}
 
 	/**
@@ -202,10 +201,20 @@ final class ConversationValues {
 			case dateTime -> ((DateTime) value).toLocalDateTime().format(DATE_TIME);
 			case timestamp -> ((Timestamp) value).toLocalDateTime().format(DATE_TIME);
 			case time -> ((TimeOnly) value).toLocalTime().format(TIME);
-			case enumeration -> (value instanceof Enumeration enumeration) ? enumeration.toCode() : value.toString();
+			case enumeration -> code(value);
 			case association -> ((Bean) value).getBizId();
 			default -> value;
 		};
+	}
+
+	/**
+	 * Returns the code a value has on the wire and in a domain: an enumeration's code, else the value's text.
+	 *
+	 * @param value the value; must not be {@code null}
+	 * @return the code; never {@code null}
+	 */
+	static @Nonnull String code(@Nonnull Object value) {
+		return (value instanceof Enumeration enumeration) ? enumeration.toCode() : value.toString();
 	}
 
 	/**

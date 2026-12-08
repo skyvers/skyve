@@ -1206,7 +1206,7 @@ class SkyveContextListenerTest {
 	 */
 	@Test
 	@SuppressWarnings("static-method")
-	void testPopulateUtilImplConversationEngineDefaultsToFalse() throws Exception {
+	void testPopulateUtilImplConversationEngineDefaultsToFalse() {
 		String originalEnvironment = UtilImpl.ENVIRONMENT_IDENTIFIER;
 		try {
 			assertAll(() -> assertEquals("off", populateConversationEngine("\"conversation\":{}", true, false)),

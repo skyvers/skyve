@@ -7,7 +7,9 @@ import jakarta.servlet.http.HttpServletResponse;
  * Refuses a conversation operation for a reason the caller can act on, answered as
  * {@code {"error":{"code":code,"message":message}}} with an HTTP status.
  *
- * <p>A refusal is expected: the conversation is rolled back and not cached again, and no error is logged.
+ * <p>A refusal is expected: the conversation is rolled back and not cached again, and no error is logged. Its message
+ * is plain text, not markup like Skyve's messages, so it is answered as it is (a value it quotes keeps its {@code <}
+ * and {@code &}).
  *
  * <p>Threading: immutable.
  */
@@ -52,7 +54,7 @@ final class ConversationRefusal extends RuntimeException {
 	 * @return the refusal; never {@code null}
 	 */
 	static @Nonnull ConversationRefusal unprocessable(@Nonnull String code, @Nonnull String message) {
-		return new ConversationRefusal(ConversationServlet.SC_UNPROCESSABLE_CONTENT, code, message);
+		return new ConversationRefusal(HttpServletResponse.SC_UNPROCESSABLE_CONTENT, code, message);
 	}
 
 	/**

@@ -344,19 +344,6 @@ public final class ViewGuard extends NoOpViewVisitor {
 	}
 
 	/**
-	 * Decides whether the user can set a binding: an input widget for it is visible and enabled, and for a lookup,
-	 * its pick (or, when clearing, its clear) is not disabled (see {@link Field#refuseSet(boolean)}).
-	 *
-	 * @param binding the binding as the view declares it; must not be {@code null}
-	 * @param clearing {@code true} when the value is being cleared (set to {@code null})
-	 * @return why the set is refused, or {@code null} if it is allowed
-	 */
-	public @Nullable Refusal refuseSet(@Nonnull String binding, boolean clearing) {
-		Field field = fields.get(binding);
-		return (field == null) ? Refusal.NOT_ON_VIEW : field.refuseSet(clearing);
-	}
-
-	/**
 	 * Decides whether the user can read a binding: an input widget for it is visible, enabled or not.
 	 *
 	 * @param binding the binding as the view declares it; must not be {@code null}

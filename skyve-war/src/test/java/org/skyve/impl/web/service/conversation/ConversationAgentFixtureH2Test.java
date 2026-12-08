@@ -30,11 +30,13 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.skyve.domain.types.Decimal2;
 import org.skyve.domain.types.Decimal5;
+import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.user.DocumentPrivilege;
 import org.skyve.impl.metadata.user.RoleImpl;
 import org.skyve.impl.metadata.user.UserImpl;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.util.UtilImpl;
+import org.skyve.metadata.module.Module;
 import org.skyve.metadata.user.DocumentPermission;
 import org.skyve.metadata.user.User;
 import org.skyve.util.DataBuilder;
@@ -128,7 +130,7 @@ class ConversationAgentFixtureH2Test extends AbstractSkyveTest {
 					() -> assertEquals(Boolean.TRUE, value(reopened, AgentFixture.approvedPropertyName)),
 					() -> assertEquals(Boolean.TRUE, deleted.get("deleted")),
 					() -> assertRefused(ended, HttpServletResponse.SC_CONFLICT, "conversationEnded"),
-					() -> assertEquals(List.of(GONE_MESSAGE), assertRefused(gone, ConversationServlet.SC_UNPROCESSABLE_CONTENT, "invalid").get("messages")));
+					() -> assertEquals(List.of(GONE_MESSAGE), assertRefused(gone, HttpServletResponse.SC_UNPROCESSABLE_CONTENT, "invalid").get("messages")));
 	}
 
 	@Test
@@ -242,11 +244,11 @@ class ConversationAgentFixtureH2Test extends AbstractSkyveTest {
 		MockHttpServletResponse locked = client.set(conversation, AgentFixture.lockedPropertyName, "true");
 		MockHttpServletResponse reference = client.set(conversation, AgentFixture.referencePropertyName, Long.valueOf(5));
 		Map<String, Object> after = ok(client.post(op(conversation, OBSERVE)));
-		assertAll(() -> assertRefused(amount, ConversationServlet.SC_UNPROCESSABLE_CONTENT, TYPE_MISMATCH),
-					() -> assertRefused(rounded, ConversationServlet.SC_UNPROCESSABLE_CONTENT, TYPE_MISMATCH),
-					() -> assertRefused(kind, ConversationServlet.SC_UNPROCESSABLE_CONTENT, TYPE_MISMATCH),
-					() -> assertRefused(locked, ConversationServlet.SC_UNPROCESSABLE_CONTENT, TYPE_MISMATCH),
-					() -> assertRefused(reference, ConversationServlet.SC_UNPROCESSABLE_CONTENT, TYPE_MISMATCH),
+		assertAll(() -> assertRefused(amount, HttpServletResponse.SC_UNPROCESSABLE_CONTENT, TYPE_MISMATCH),
+					() -> assertRefused(rounded, HttpServletResponse.SC_UNPROCESSABLE_CONTENT, TYPE_MISMATCH),
+					() -> assertRefused(kind, HttpServletResponse.SC_UNPROCESSABLE_CONTENT, TYPE_MISMATCH),
+					() -> assertRefused(locked, HttpServletResponse.SC_UNPROCESSABLE_CONTENT, TYPE_MISMATCH),
+					() -> assertRefused(reference, HttpServletResponse.SC_UNPROCESSABLE_CONTENT, TYPE_MISMATCH),
 					() -> assertEquals(before.get("fields"), after.get("fields"), "the refusals changed nothing"));
 	}
 
@@ -259,7 +261,7 @@ class ConversationAgentFixtureH2Test extends AbstractSkyveTest {
 		String body = client.json(op(conversation, "set", "binding", AgentFixture.amountPropertyName, "value", "VALUE"))
 							.replace("\"VALUE\"", "1e10000000");
 		MockHttpServletResponse refused = assertTimeout(Duration.ofSeconds(1), () -> client.postText(body));
-		assertRefused(refused, ConversationServlet.SC_UNPROCESSABLE_CONTENT, TYPE_MISMATCH);
+		assertRefused(refused, HttpServletResponse.SC_UNPROCESSABLE_CONTENT, TYPE_MISMATCH);
 	}
 
 	/**
@@ -287,6 +289,24 @@ class ConversationAgentFixtureH2Test extends AbstractSkyveTest {
 		client.signIn(withoutAccess);
 		assertAll(() -> assertRefused(client.post(op(conversation, OBSERVE)), HttpServletResponse.SC_FORBIDDEN, SECURITY),
 					() -> assertRefused(client.set(conversation, AgentFixture.referencePropertyName, "R-1"), HttpServletResponse.SC_FORBIDDEN, SECURITY));
+	}
+
+	/**
+	 * With access control on, as in production, a user whose role's menu reaches the fixture's edit view can open it,
+	 * and a user with every permission on the fixture but no menu item for it cannot.
+	 */
+	@Test
+	void accessControlLetsOnlyAUserWhoseMenuReachesTheViewOpenIt() {
+		// made first: saving a user on the thread's persistence once the engine has used it fails its unique check
+		User throughMenu = engineUserWithRole("dev");
+		User withoutMenu = engineUser(DocumentPermission.CRUDD);
+		UtilImpl.ACCESS_CONTROL = true;
+		client.signIn(throughMenu);
+		MockHttpServletResponse allowed = client.post(open(AGENT_FIXTURE));
+		client.signIn(withoutMenu);
+		MockHttpServletResponse refused = client.post(open(AGENT_FIXTURE));
+		assertAll(() -> assertEquals("Agent Fixture", ok(allowed).get("title")),
+					() -> assertRefused(refused, HttpServletResponse.SC_FORBIDDEN, SECURITY));
 	}
 
 	@Test
@@ -321,8 +341,8 @@ class ConversationAgentFixtureH2Test extends AbstractSkyveTest {
 		String changedC = c(ok(client.post(open(KITCHEN_SINK, AGENT_FIXTURE, changedElsewhere))));
 		elsewhere(deletedElsewhere, true);
 		elsewhere(changedElsewhere, false);
-		Map<String, Object> deleted = assertRefused(client.post(op(deletedC, "delete")), ConversationServlet.SC_UNPROCESSABLE_CONTENT, "invalid");
-		Map<String, Object> changed = assertRefused(client.post(op(changedC, "delete")), ConversationServlet.SC_UNPROCESSABLE_CONTENT, "invalid");
+		Map<String, Object> deleted = assertRefused(client.post(op(deletedC, "delete")), HttpServletResponse.SC_UNPROCESSABLE_CONTENT, "invalid");
+		Map<String, Object> changed = assertRefused(client.post(op(changedC, "delete")), HttpServletResponse.SC_UNPROCESSABLE_CONTENT, "invalid");
 		List<?> changedMessages = (List<?>) changed.get("messages");
 		String changedBy = u.getName();
 		AgentFixture kept = retrieve(changedElsewhere);
@@ -389,20 +409,22 @@ class ConversationAgentFixtureH2Test extends AbstractSkyveTest {
 	}
 
 	/**
+	 * A user with the conversation engine role and a kitchen sink role, whose menu gives the user's accesses.
+	 */
+	private static User engineUserWithRole(String kitchenSinkRoleName) {
+		UserImpl result = savedEngineUser();
+		Module kitchenSink = result.getCustomer().getModule(KITCHEN_SINK);
+		result.addRole((RoleImpl) Objects.requireNonNull(kitchenSink.getRole(kitchenSinkRoleName)));
+		Objects.requireNonNull(ProvidedRepositoryFactory.get()).resetMenus(result);
+		return result;
+	}
+
+	/**
 	 * A user with the conversation engine role and, if a permission is given, that permission on the agent fixture
-	 * and no action privileges.
+	 * and no action privileges or menu.
 	 */
 	private static User engineUser(DocumentPermission permission) {
-		AbstractPersistence persistence = AbstractPersistence.get();
-		modules.admin.User.UserExtension user = new DataBuilder().fixture(FixtureType.crud).build(AdminDocument.USER);
-		user.setUserName("agent." + System.nanoTime());
-		user.getGroups().clear();
-		user.getRoles().clear();
-		UserRole role = UserRole.newInstance();
-		role.setRoleName(ConversationServlet.ROLE_MODULE_NAME + '.' + ConversationServlet.ROLE_NAME);
-		user.addRolesElement(role);
-		user = persistence.save(user);
-		UserImpl result = (UserImpl) Objects.requireNonNull(user.toMetaDataUser());
+		UserImpl result = savedEngineUser();
 		if (permission != null) {
 			DocumentPrivilege privilege = new DocumentPrivilege();
 			privilege.setName(AGENT_FIXTURE);
@@ -414,5 +436,19 @@ class ConversationAgentFixtureH2Test extends AbstractSkyveTest {
 			result.addRole(readOnly);
 		}
 		return result;
+	}
+
+	/** Saves a user with the conversation engine role only. */
+	private static UserImpl savedEngineUser() {
+		AbstractPersistence persistence = AbstractPersistence.get();
+		modules.admin.User.UserExtension user = new DataBuilder().fixture(FixtureType.crud).build(AdminDocument.USER);
+		user.setUserName("agent." + System.nanoTime());
+		user.getGroups().clear();
+		user.getRoles().clear();
+		UserRole role = UserRole.newInstance();
+		role.setRoleName(ConversationServlet.ROLE_MODULE_NAME + '.' + ConversationServlet.ROLE_NAME);
+		user.addRolesElement(role);
+		user = persistence.save(user);
+		return (UserImpl) Objects.requireNonNull(user.toMetaDataUser());
 	}
 }

@@ -147,7 +147,7 @@ class SpringSecurityConfigAccessTest {
 	@Test
 	void theChangePasswordPageAndTheDataServletsSendAnAnonymousUserToTheLoginPage() throws Exception {
 		for (String path : List.of("/pages/changePassword.jsp", "/smartedit", "/smartlist", "/smartsnap", "/smarttag", "/export",
-				"/report", "/chart", "/meta", "/dynamic.png", "/loggedIn.jsp", "/sse/events")) {
+				"/report", "/chart", "/meta", "/dynamic.png", "/loggedIn.jsp", "/sse/events", "/conversation")) {
 			Outcome outcome = get("GET", path, null);
 			assertFalse(outcome.reachedTheApplication, path + " must not be reachable anonymously");
 			assertEquals("http://localhost/login", outcome.response.getRedirectedUrl(), path);

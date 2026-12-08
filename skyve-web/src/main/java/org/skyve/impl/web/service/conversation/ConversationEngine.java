@@ -18,7 +18,6 @@ import org.skyve.domain.messages.OptimisticLockException.OperationType;
 import org.skyve.domain.messages.SecurityException;
 import org.skyve.domain.messages.ValidationException;
 import org.skyve.domain.types.Decimal;
-import org.skyve.domain.types.Enumeration;
 import org.skyve.domain.types.OptimisticLock;
 import org.skyve.impl.bind.BindUtil;
 import org.skyve.impl.cache.StateUtil;
@@ -62,6 +61,7 @@ import org.skyve.metadata.view.View.ViewType;
 import org.skyve.metadata.view.model.list.Filter;
 import org.skyve.metadata.view.model.list.ListModel;
 import org.skyve.util.Binder.TargetMetaData;
+import org.skyve.util.OWASP;
 
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
@@ -94,6 +94,12 @@ final class ConversationEngine {
 	static final String ACTION_NOT_OFFERED = "actionNotOffered";
 	/** The reason code of a number outside a spinner's or slider's range. */
 	static final String OUT_OF_RANGE = "outOfRange";
+	/** The observation's type of a field bound to an implicit attribute, such as {@code bizKey}. */
+	static final String IMPLICIT = "implicit";
+	/** The key of a growl's or message's text. */
+	private static final String SUMMARY = "summary";
+	/** The member that holds a binding's typed value. */
+	private static final String VALUE = "value";
 
 	/** The requesting user. */
 	private final @Nonnull User user;
@@ -283,7 +289,7 @@ final class ConversationEngine {
 			throw ConversationRefusal.unprocessable(ConversationValues.UNSUPPORTED, binding + " is a " + type + ", which a conversation cannot read yet");
 		}
 		Map<String, Object> result = observation(bean, document, view);
-		result.put("value", ConversationValues.encode(type, BindUtil.get(bean, binding)));
+		result.put(VALUE, ConversationValues.encode(type, BindUtil.get(bean, binding)));
 		return result;
 	}
 
@@ -482,7 +488,7 @@ final class ConversationEngine {
 		InputWidget widget = field.getWidget();
 		if ((widget instanceof Combo) || (widget instanceof Radio)) {
 			if (! offers(domainValues(document, bean, binding), value)) {
-				throw ConversationRefusal.forbidden(NOT_OFFERED, binding + " does not offer " + code(value));
+				throw ConversationRefusal.forbidden(NOT_OFFERED, binding + " does not offer " + ConversationValues.code(value));
 			}
 		}
 		else {
@@ -493,7 +499,7 @@ final class ConversationEngine {
 
 	/**
 	 * Decides whether domain values hold a value. A decimal matches a code that is the same number, whatever its
-	 * scale ({@code 1.50} matches {@code 1.5}); any other value matches a code equal to its {@link #code}.
+	 * scale ({@code 1.50} matches {@code 1.5}); any other value matches a code equal to its {@link ConversationValues#code}.
 	 *
 	 * <p>Complexity: O(d) time, where d is the number of domain values.
 	 *
@@ -503,7 +509,7 @@ final class ConversationEngine {
 	 */
 	static boolean offers(@Nonnull List<DomainValue> domainValues, @Nonnull Object value) {
 		BigDecimal number = (value instanceof Decimal decimal) ? decimal.bigDecimalValue() : null;
-		String code = code(value);
+		String code = ConversationValues.code(value);
 		for (DomainValue domainValue : domainValues) {
 			String domainCode = domainValue.getCode();
 			if ((number == null) ? code.equals(domainCode) : sameNumber(number, domainCode)) {
@@ -511,16 +517,6 @@ final class ConversationEngine {
 			}
 		}
 		return false;
-	}
-
-	/**
-	 * Returns the code a domain value has for a value: an enumeration's code, else the value's text.
-	 *
-	 * @param value the decoded value; must not be {@code null}
-	 * @return the code; never {@code null}
-	 */
-	private static @Nonnull String code(@Nonnull Object value) {
-		return (value instanceof Enumeration enumeration) ? enumeration.toCode() : value.toString();
 	}
 
 	/**
@@ -893,16 +889,26 @@ final class ConversationEngine {
 		List<Map<String, Object>> fields = new ArrayList<>(visibleFields.size());
 		for (Field field : visibleFields) {
 			String binding = field.getBinding();
-			Attribute attribute = attribute(document, binding);
-			AttributeType type = attribute.getAttributeType();
+			Attribute attribute = targetAttribute(document, binding);
+			Object value = BindUtil.get(bean, binding);
 			Map<String, Object> entry = new LinkedHashMap<>();
 			entry.put("binding", binding);
-			entry.put("type", type.name());
-			if (ConversationValues.isSupported(type)) {
-				entry.put("value", ConversationValues.encode(type, BindUtil.get(bean, binding)));
+			if (attribute == null) {
+				// an implicit attribute (bizKey, bizId...), which the browser shows as text and never posts back
+				entry.put("type", IMPLICIT);
+				entry.put(VALUE, (value == null) ? null : value.toString());
+				entry.put("required", Boolean.FALSE);
+				entry.put("disabled", Boolean.TRUE);
 			}
-			entry.put("required", Boolean.valueOf(attribute.isRequired()));
-			entry.put("disabled", Boolean.valueOf(! field.isEnabled()));
+			else {
+				AttributeType type = attribute.getAttributeType();
+				entry.put("type", type.name());
+				if (ConversationValues.isSupported(type)) {
+					entry.put(VALUE, ConversationValues.encode(type, value));
+				}
+				entry.put("required", Boolean.valueOf(attribute.isRequired()));
+				entry.put("disabled", Boolean.valueOf(! field.isEnabled()));
+			}
 			if (field.getWidget() instanceof LookupDescription lookup) {
 				String modelName = lookup.getModelName();
 				entry.put("lookup", (modelName == null) ? lookupQuery(lookup, document, binding).getName() : modelName);
@@ -913,16 +919,33 @@ final class ConversationEngine {
 		result.put("actions", availableActions(document, view, bean));
 
 		List<Map<String, String>> messages = new ArrayList<>();
-		List<Map<String, String>> growls = webContext.getGrowls();
-		if (growls != null) {
-			messages.addAll(growls);
-		}
-		List<Map<String, String>> viewMessages = webContext.getMessages();
-		if (viewMessages != null) {
-			messages.addAll(viewMessages);
-		}
+		addTexts(messages, webContext.getGrowls());
+		addTexts(messages, webContext.getMessages());
 		result.put("messages", messages);
 		return result;
+	}
+
+	/**
+	 * Adds growls or messages as plain text: each is copied with its {@code summary}, which the web context holds as
+	 * markup, converted with {@link OWASP#messageText(String)}, as an agent reads text, not markup.
+	 *
+	 * <p>Complexity: O(m) time and space, where m is the total length of the messages.
+	 *
+	 * @param result the list to add to; must not be {@code null}
+	 * @param markup the web context's growls or messages, each with a {@code severity} and a {@code summary}, or
+	 * 			{@code null} for none
+	 */
+	static void addTexts(@Nonnull List<Map<String, String>> result, @Nullable List<Map<String, String>> markup) {
+		if (markup != null) {
+			for (Map<String, String> message : markup) {
+				Map<String, String> text = new LinkedHashMap<>(message);
+				String summary = message.get(SUMMARY);
+				if (summary != null) {
+					text.put(SUMMARY, OWASP.messageText(summary));
+				}
+				result.add(text);
+			}
+		}
 	}
 
 	/**
@@ -974,6 +997,17 @@ final class ConversationEngine {
 	}
 
 	/**
+	 * Resolves the attribute a binding of the view names, if it names a declared one.
+	 *
+	 * @param document the view's document; must not be {@code null}
+	 * @param binding the binding; must not be {@code null}
+	 * @return the attribute, or {@code null} for an implicit one (such as {@code bizKey})
+	 */
+	private @Nullable Attribute targetAttribute(@Nonnull Document document, @Nonnull String binding) {
+		return BindUtil.getMetaDataForBinding(customer, customer.getModule(document.getOwningModuleName()), document, binding).getAttribute();
+	}
+
+	/**
 	 * Resolves the attribute a binding of the view names.
 	 *
 	 * @param document the view's document; must not be {@code null}
@@ -982,8 +1016,7 @@ final class ConversationEngine {
 	 * @throws ConversationRefusal {@code unsupported} if the binding names no attribute, such as an implicit one
 	 */
 	private @Nonnull Attribute attribute(@Nonnull Document document, @Nonnull String binding) {
-		TargetMetaData target = BindUtil.getMetaDataForBinding(customer, customer.getModule(document.getOwningModuleName()), document, binding);
-		Attribute result = target.getAttribute();
+		Attribute result = targetAttribute(document, binding);
 		if (result == null) {
 			throw ConversationRefusal.unprocessable(ConversationValues.UNSUPPORTED, binding + " is not an attribute");
 		}
