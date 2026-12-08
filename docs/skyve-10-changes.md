@@ -158,7 +158,7 @@ here.
   receiver limits, and the stale receiver timeout.
 - **No more JVM switches** for Skyve's Byte Buddy proxies, which now use `MethodHandles`.
 - `AbstractResourceServlet` can be extended to serve your own resources and thumbnails.
-- **Upgraded libraries:** JasperReports 7, OmniFaces 4.7, Spring Security 6.5.9, Tika 3.3,
+- **Upgraded libraries:** JasperReports 7, OmniFaces 4.7, Spring Framework 6.2.19, Spring Security 6.5.11, Tika 3.3,
   Jackson 2.18 and FreeMarker 2.3.35. A Hibernate 5.6 CVE (CVE-2026-0603) is mitigated.
 
 ## Admin module
@@ -188,10 +188,12 @@ here.
   - Deployed integration tests can be reused. See [Deployed Integration Testing](deployed-integration-testing.md).
 - **SAIL:**
   - A point-and-click recorder for SmartClient and PrimeFaces.
-  - Suites, workflows, tags and tiers, and a `SailLoad` load runner.
+  - Suites, scenarios, tags and tiers, and a `SailLoad` load runner.
   - Browser control and 25 standard calls (`Offline`, `Throttle`, `FailRequests`,
     `SwitchTab`, `StartDevice` and more).
   - Per-member browsers, device profiles, step snapshots and video, and HTML evidence pages.
+  - The harness is the `skyve-sail` jar, one test-scope dependency, in the package
+    `org.skyve.sail` (it was `util.sail`, source copied into each app).
   - See [SAIL](sail.md).
 
 ## Removed
@@ -250,6 +252,7 @@ Work through this list. Each item links to the detail.
     - A script that passed while signed out now fails.
     - A `<call>` that throws `TestAbortedException` is skipped, not failed.
     - Device profiles have moved.
+    - The harness is now the `skyve-sail` jar: see [The SAIL harness is a jar](#the-sail-harness-is-a-jar).
     - See [SAIL](sail.md#remember-me-and-signed-out).
 
 ---
@@ -513,6 +516,58 @@ The rules are in the Converters subsection of [SAIL](sail.md). What changes:
   validate the form first unless the action sets `clientValidation="false"`.
 - **PrimeFaces:** the `disabled` condition of a grid row's action link is now evaluated
   against the row. See [Inline Conditions](inline-conditions.md).
+
+### The SAIL Harness Is a Jar
+
+The SAIL harness engine used to be test source under `util/sail`, which `skyve:assemble`
+copied into every app. It is now the `skyve-sail` jar, in the package `org.skyve.sail`
+(with `org.skyve.sail.browser`, `org.skyve.sail.call`, `org.skyve.sail.commands` and
+`org.skyve.sail.commands.impl`). Fixes to it arrive with the
+Skyve version. The test bases in `util` (the H2 bases and the three SAIL bases) are still
+source that assemble copies, so you can still customise them.
+
+To migrate an app (every app that assembles Skyve's `util` bases needs step 1, even with no
+SAIL tests):
+
+1. **Add `skyve-sail` to the app's `pom.xml`**, at test scope and after `skyve-web`, and
+   assemble again:
+   ```xml
+   <dependency>
+   	<groupId>org.skyve</groupId>
+   	<artifactId>skyve-sail</artifactId>
+   	<version>${skyve.version}</version>
+   	<scope>test</scope>
+   </dependency>
+   ```
+   Do not use compile scope: it would put Selenide, Weld and JUnit in the WAR. Declared
+   before `skyve-web`, it changes the commons-io version in the WAR.
+   `skyve-web` no longer brings `weld-se-core` transitively (it is optional there). An app
+   that used Weld SE outside its tests must now declare it. Tests get it from `skyve-sail`.
+2. **Rename `util.sail` to `org.skyve.sail`** in the app's own SAIL test classes and in its
+   scripts, for example `className="util.sail.call.Offline"` becomes
+   `className="org.skyve.sail.call.Offline"`. A script that still names a `util.sail` class
+   fails to load, like any `<call>` whose class is missing.
+3. **Optional: keep or remove your pins** of the dependencies that `skyve-sail` brings. If
+   you remove them, build the WAR before and after and compare `WEB-INF/lib`: Maven's
+   nearest-wins choices shift, for example commons-io 2.21.0 to 2.11.0 and
+   `jakarta.activation-api` 2.1.2 to 2.1.0 (details: SAIL, Dependencies).
+4. **Check what assemble removed.** It deletes the files in the app's `src/test/java/util/sail` and
+   `src/test/resources/util/sail` copies (it may leave the empty folders, which git does not
+   track). Changes you made to the bases in `util` are
+   merged back as usual.
+5. **Move the app's own calls out of `util`.** Assemble deletes every file under
+   `src/test/java/util` before it copies, so keep them in your own test package.
+6. **Rename SAIL's workflow to scenario** in the app's own SAIL tests and scripts. The
+   `<workflow>` element is now `<scenario>`, `SailWorkflow` is `SailScenario`, and the base
+   `AbstractInterpretedSailWorkflow` is `AbstractInterpretedSailScenario` (assemble removes the
+   old base with the rest of `util`), with `sailWorkflow(...)`, `sailWorkflowString(...)` and
+   `sailWorkflowFile(...)` now `sailScenario(...)`, `sailScenarioString(...)` and
+   `sailScenarioFile(...)`. In `XMLMetaData`, the `...SAILWorkflow...` methods are
+   `...SAILScenario...` and `SAILRoot.WORKFLOW` is `SAILRoot.SCENARIO`; in a load run,
+   `VirtualUser.workflow()` is `scenario()`. A script that still says `<workflow>` fails to
+   load with the parser's error.
+
+See [SAIL: Adding SAIL to an Application](sail.md#adding-sail-to-an-application).
 
 ### The `external` Layout Family Is Gone
 

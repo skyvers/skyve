@@ -130,13 +130,13 @@ class SailLanguageXmlTest {
 			"<login user=\"jane{run}\" password=\"x\" customer=\"{var:customer}\"/>" +
 			TAIL;
 
-	private static final String WORKFLOW = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>" +
-			"<workflow xmlns=\"http://www.skyve.org/xml/sail\">" +
+	private static final String SCENARIO = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>" +
+			"<scenario xmlns=\"http://www.skyve.org/xml/sail\">" +
 			"<automation uxui=\"tablet\" userAgentType=\"tablet\"><interaction name=\"pf\"><method>" +
 			"<captureTitle variable=\"title\"/></method></interaction></automation>" +
 			"<automation uxui=\"desktop\" userAgentType=\"desktop\" testStrategy=\"Verify\"><interaction name=\"sc\"><method>" +
 			"<dataGridLink binding=\"rows\" row=\"0\" text=\"Go\"/></method></interaction></automation>" +
-			"</workflow>";
+			"</scenario>";
 
 	@Test
 	void unmarshalsTheAppsGaps() {
@@ -150,65 +150,65 @@ class SailLanguageXmlTest {
 	}
 
 	@Test
-	void unmarshalsAWorkflowOfAutomations() {
-		assertWorkflow(XMLMetaData.unmarshalSAILWorkflowString(WORKFLOW));
+	void unmarshalsAScenarioOfAutomations() {
+		assertScenario(XMLMetaData.unmarshalSAILScenarioString(SCENARIO));
 	}
 
 	@Test
-	void marshalsAndUnmarshalsAWorkflow() {
-		String xml = XMLMetaData.marshalSAILWorkflow(XMLMetaData.unmarshalSAILWorkflowString(WORKFLOW));
-		assertAll(() -> assertTrue(xml.contains(":workflow "), xml),
-					() -> assertWorkflow(XMLMetaData.unmarshalSAILWorkflowString(xml)));
+	void marshalsAndUnmarshalsAScenario() {
+		String xml = XMLMetaData.marshalSAILScenario(XMLMetaData.unmarshalSAILScenarioString(SCENARIO));
+		assertAll(() -> assertTrue(xml.contains(":scenario "), xml),
+					() -> assertScenario(XMLMetaData.unmarshalSAILScenarioString(xml)));
 	}
 
 	@Test
-	void aSingleAutomationIsAWorkflowOfOne() {
-		Workflow workflow = XMLMetaData.unmarshalSAILWorkflowString(LANGUAGE_GAPS);
-		assertAll(() -> assertEquals(1, workflow.getAutomations().size()),
-					() -> assertEquals(11, workflow.getAutomations().get(0).getInteractions().get(0).getSteps().size()));
+	void aSingleAutomationIsAScenarioOfOne() {
+		Scenario scenario = XMLMetaData.unmarshalSAILScenarioString(LANGUAGE_GAPS);
+		assertAll(() -> assertEquals(1, scenario.getAutomations().size()),
+					() -> assertEquals(11, scenario.getAutomations().get(0).getInteractions().get(0).getSteps().size()));
 	}
 
 	@Test
-	void aWorkflowIsNotAnAutomation() {
-		assertAll(() -> assertThrows(MetaDataException.class, () -> XMLMetaData.unmarshalSAILString(WORKFLOW)),
+	void aScenarioIsNotAnAutomation() {
+		assertAll(() -> assertThrows(MetaDataException.class, () -> XMLMetaData.unmarshalSAILString(SCENARIO)),
 					() -> assertThrows(MetaDataException.class,
-											() -> XMLMetaData.unmarshalSAILWorkflowString("<workflow xmlns=\"http://www.skyve.org/xml/sail\"/>")));
+											() -> XMLMetaData.unmarshalSAILScenarioString("<scenario xmlns=\"http://www.skyve.org/xml/sail\"/>")));
 	}
 
-	private static final String WORKFLOW_WITH_DEFAULT = "<workflow xmlns=\"http://www.skyve.org/xml/sail\" testStrategy=\"Verify\">" +
+	private static final String SCENARIO_WITH_DEFAULT = "<scenario xmlns=\"http://www.skyve.org/xml/sail\" testStrategy=\"Verify\">" +
 			"<automation uxui=\"external\" userAgentType=\"desktop\"><interaction name=\"a\"><method>" +
 			"<comment>a</comment></method></interaction></automation>" +
 			"<automation uxui=\"desktop\" userAgentType=\"desktop\" testStrategy=\"None\"><interaction name=\"b\"><method>" +
 			"<comment>b</comment></method></interaction></automation>" +
-			"</workflow>";
+			"</scenario>";
 
 	@Test
-	void aWorkflowsTestStrategyIsTheDefaultForItsAutomations() {
-		Workflow workflow = XMLMetaData.unmarshalSAILWorkflowString(WORKFLOW_WITH_DEFAULT);
-		List<Automation> automations = workflow.getAutomations();
-		assertAll(() -> assertEquals(TestStrategy.Verify, workflow.getTestStrategy()),
+	void aScenariosTestStrategyIsTheDefaultForItsAutomations() {
+		Scenario scenario = XMLMetaData.unmarshalSAILScenarioString(SCENARIO_WITH_DEFAULT);
+		List<Automation> automations = scenario.getAutomations();
+		assertAll(() -> assertEquals(TestStrategy.Verify, scenario.getTestStrategy()),
 					() -> assertThat(automations.get(0).getTestStrategy(), is(nullValue())),
-					() -> assertEquals(TestStrategy.Verify, workflow.getEffectiveTestStrategy(automations.get(0))),
-					() -> assertEquals(TestStrategy.None, workflow.getEffectiveTestStrategy(automations.get(1))));
+					() -> assertEquals(TestStrategy.Verify, scenario.getEffectiveTestStrategy(automations.get(0))),
+					() -> assertEquals(TestStrategy.None, scenario.getEffectiveTestStrategy(automations.get(1))));
 	}
 
 	@Test
-	void aWorkflowsTestStrategyMarshalsAndUnmarshals() {
-		String xml = XMLMetaData.marshalSAILWorkflow(XMLMetaData.unmarshalSAILWorkflowString(WORKFLOW_WITH_DEFAULT));
+	void aScenariosTestStrategyMarshalsAndUnmarshals() {
+		String xml = XMLMetaData.marshalSAILScenario(XMLMetaData.unmarshalSAILScenarioString(SCENARIO_WITH_DEFAULT));
 		assertAll(() -> assertTrue(xml.contains("testStrategy=\"Verify\""), xml),
-					() -> assertEquals(TestStrategy.Verify, XMLMetaData.unmarshalSAILWorkflowString(xml).getTestStrategy()));
+					() -> assertEquals(TestStrategy.Verify, XMLMetaData.unmarshalSAILScenarioString(xml).getTestStrategy()));
 	}
 
 	@Test
-	void aWorkflowWithoutTestStrategyAndASingleAutomationHaveNoDefault() {
-		Workflow workflow = XMLMetaData.unmarshalSAILWorkflowString("<automation xmlns=\"http://www.skyve.org/xml/sail\" uxui=\"desktop\" " +
+	void aScenarioWithoutTestStrategyAndASingleAutomationHaveNoDefault() {
+		Scenario scenario = XMLMetaData.unmarshalSAILScenarioString("<automation xmlns=\"http://www.skyve.org/xml/sail\" uxui=\"desktop\" " +
 																		"userAgentType=\"desktop\"><interaction name=\"i\"><method>" +
 																		"<comment>c</comment></method></interaction></automation>");
-		Automation automation = workflow.getAutomations().get(0);
-		String unknownStrategy = WORKFLOW_WITH_DEFAULT.replace("testStrategy=\"Verify\"", "testStrategy=\"Maybe\"");
-		assertAll(() -> assertThat(workflow.getTestStrategy(), is(nullValue())),
-					() -> assertThat(workflow.getEffectiveTestStrategy(automation), is(nullValue())),
-					() -> assertThrows(MetaDataException.class, () -> XMLMetaData.unmarshalSAILWorkflowString(unknownStrategy)));
+		Automation automation = scenario.getAutomations().get(0);
+		String unknownStrategy = SCENARIO_WITH_DEFAULT.replace("testStrategy=\"Verify\"", "testStrategy=\"Maybe\"");
+		assertAll(() -> assertThat(scenario.getTestStrategy(), is(nullValue())),
+					() -> assertThat(scenario.getEffectiveTestStrategy(automation), is(nullValue())),
+					() -> assertThrows(MetaDataException.class, () -> XMLMetaData.unmarshalSAILScenarioString(unknownStrategy)));
 	}
 
 	@Test
@@ -303,8 +303,8 @@ class SailLanguageXmlTest {
 					() -> assertEquals("{var:customer}", login.getCustomer()));
 	}
 
-	private static void assertWorkflow(Workflow workflow) {
-		List<Automation> automations = workflow.getAutomations();
+	private static void assertScenario(Scenario scenario) {
+		List<Automation> automations = scenario.getAutomations();
 		assertEquals(2, automations.size());
 		Automation pf = automations.get(0);
 		Automation sc = automations.get(1);

@@ -22,18 +22,25 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 
 /**
- * Guards that the SAIL harness can be assembled into an application. {@code skyve:assemble} copies only
+ * Guards that the SAIL test bases can be assembled into an application. {@code skyve:assemble} copies only
  * {@code src/test/java/util/**} and {@code src/test/resources/util/**} (see {@code MavenSkyveProject}: its
  * {@code getSkyveTestFiles} and {@code getSkyveTestResourceFiles}); the rest of Skyve's tests, its other modules and its
  * test fixtures stay behind. A file under {@code util} that uses any of them compiles in Skyve and fails in an application.
+ * The bases may use the harness itself ({@code org.skyve.sail}), as it is the {@code skyve-sail} jar that every
+ * application takes as a test dependency, and Skyve's main code; {@code skyve-sail}'s own {@code SailSelfContainedTest}
+ * guards that the jar never refers back to the bases.
  *
  * <p>The references that this test refuses are derived from the folders, not listed by hand:
  * <ul>
- * <li>every class under {@code src/test/java} outside {@code util}, by its qualified name;</li>
+ * <li>every class under {@code src/test/java} outside {@code util}, by its qualified name (such as Skyve's own tests of
+ * the harness in {@code org.skyve.sail});</li>
  * <li>every folder of {@code src/test/java} and {@code src/test/resources} outside {@code util} that no module's
- * {@code src/main} or {@code src/generated} has (such as {@code sail/kitchenSink} and {@code sail/admin}), as a
- * package or a path; a top level folder is replaced by its sub-folders, as {@code sail} is also the first word of the
- * settings' names;</li>
+ * {@code src/main} or {@code src/generated} has (such as {@code sail/kitchenSink}, {@code sail/admin} and the harness
+ * tests' fixtures in {@code org/skyve/sail/fixtures}), as a package or a path; a top level folder is replaced by its
+ * sub-folders, as {@code sail} is also the first word of the settings' names;</li>
+ * <li>every file of {@code src/test/resources} outside {@code util} in a folder that a module's {@code src/main} or
+ * {@code src/generated} also has, by its path (such as the harness tests' {@code org/skyve/sail/browser/page.html}, whose
+ * folder is a package of {@code skyve-sail}, but which the jar does not ship);</li>
  * <li>every module of Skyve's other than {@code admin}, as a package or a path ({@code modules.test.}, {@code modules/test/}).</li>
  * </ul>
  * Comments are not code: a mention in a comment or Javadoc passes. A reference in a string does not, because a path or a
@@ -78,7 +85,7 @@ class HarnessSelfContainedTest {
 				}
 			}
 		}
-		assertAll("The harness (src/test/java/util and src/test/resources/util) uses what assembly leaves behind", checks);
+		assertAll("The test bases (src/test/java/util and src/test/resources/util) use what assembly leaves behind", checks);
 	}
 
 	/**
@@ -108,6 +115,15 @@ class HarnessSelfContainedTest {
 			result.put("test folder " + folder, folderPattern(folder));
 		}
 
+		// every test resource outside util in a folder that the application's own source shares, as a path
+		for (Path resource : files(TEST_RESOURCES)) {
+			Path relative = TEST_RESOURCES.relativize(resource);
+			Path parent = relative.getParent();
+			if ((parent != null) && (! relative.startsWith(HARNESS)) && shared(parent.toString())) {
+				result.put("test resource " + relative, folderPattern(relative.toString()));
+			}
+		}
+
 		// Skyve's own modules, but the one that every application has
 		TreeSet<String> modules = new TreeSet<>();
 		for (Path root : List.of(TEST_JAVA, SRC.resolve("main/java"), SRC.resolve("generated/java"), SRC.resolve("generatedTest/java"))) {
@@ -122,6 +138,7 @@ class HarnessSelfContainedTest {
 		for (String module : modules) {
 			result.put("Skyve module " + module, folderPattern("modules/" + module));
 		}
+
 		return result;
 	}
 
@@ -191,14 +208,15 @@ class HarnessSelfContainedTest {
 	}
 
 	/**
-	 * A folder as a path ({@code a/b}), or as a package ({@code a.b}) of a class: followed by any sub-packages and a class
-	 * name, which starts with a capital. A dotted name that no class follows is not refused, because it can be a setting
-	 * such as {@code sail.load.users}, whose first words are a folder's.
+	 * A folder or a file as a path ({@code a/b}, also as an absolute classpath path {@code /a/b}), or a folder as a package
+	 * ({@code a.b}) of a class: followed by any sub-packages and a class name, which starts with a capital. The same folder
+	 * deeper in a path ({@code x/a/b}, {@code ../a/b}) is not refused. A dotted name that no class follows is not refused
+	 * either, because it can be a setting such as {@code sail.load.users}, whose first words are a folder's.
 	 */
 	private static Pattern folderPattern(String folder) {
 		String path = Pattern.quote(folder);
 		String pkg = Pattern.quote(folder.replace('/', '.'));
-		return Pattern.compile("(?<![\\w./])" + path + "(?![\\w])|(?<![\\w.])" + pkg + "(?:\\.[a-z]\\w*)*\\.(?=[A-Z])");
+		return Pattern.compile("(?<![\\w.])(?<![\\w.]/)" + path + "(?![\\w])|(?<![\\w.])" + pkg + "(?:\\.[a-z]\\w*)*\\.(?=[A-Z])");
 	}
 
 	private static List<Path> files(Path root) throws IOException {

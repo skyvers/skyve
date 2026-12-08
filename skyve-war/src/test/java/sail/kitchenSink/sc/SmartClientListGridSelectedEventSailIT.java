@@ -7,8 +7,8 @@ import org.junit.jupiter.api.Test;
 import com.codeborne.selenide.Selenide;
 
 import util.AbstractSmartClientInterpretedSail;
-import util.sail.BrowserConfiguration;
-import util.sail.BrowserConfiguration.Browsers;
+import org.skyve.sail.BrowserConfiguration;
+import org.skyve.sail.BrowserConfiguration.Browsers;
 
 /**
  * Selecting a SmartClient list grid row whose selected event rerenders the view runs the event once, keeps the row

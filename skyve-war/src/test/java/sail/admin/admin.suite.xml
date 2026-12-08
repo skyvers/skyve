@@ -5,9 +5,9 @@
 	changes, truncates and restores the data. AdminSuiteSailIT runs it; so can SailRunIT (-Dsail.run=sail/admin/admin.suite.xml).
 
 	The bracket, across both renderers: 00-precondition.xml (PrimeFaces) checks that no earlier run left its restore
-	marker; 00-backup.xml (a workflow) clears the completed jobs list and backs up in PrimeFaces, then clears it again and
+	marker; 00-backup.xml (a scenario) clears the completed jobs list and backs up in PrimeFaces, then clears it again and
 	backs up in SmartClient; 00-marker.xml (SmartClient) leaves the marker that the restore must remove. Every member
-	requires the set-ups, so when one fails nothing else runs. 99-restore.xml (a workflow) first restores the newest backup
+	requires the set-ups, so when one fails nothing else runs. 99-restore.xml (a scenario) first restores the newest backup
 	(SmartClient's), once; then both renderers check the marker has gone and each deletes its backup; it runs
 	last, after failures too, but only when the precondition and the backup passed (otherwise the newest backup could be
 	another one).
@@ -16,7 +16,7 @@
 	The order still matters for one thing: the 05-reports-misc.xml members check the backup job's row in the completed jobs
 	list, and the 11-user-list.xml and 98-destructive.xml members clear that list, so both 11 members run after both 05
 	members, the destructive members run after every other one, and sc/99-truncate.xml (SmartClient's Truncate) runs last,
-	just before the restore. pf/07-reports.xml is a workflow of SmartClient and PrimeFaces legs (report design is
+	just before the restore. pf/07-reports.xml is a scenario of SmartClient and PrimeFaces legs (report design is
 	SmartClient only; the Reports list and scheduling are PrimeFaces only). The 06 and 08 members share fixed contact names
 	(their spreadsheets cannot hold the run token), and the 11 members a generated user name family, so neither pair may run at
 	the same time; a suite runs its members one at a time.

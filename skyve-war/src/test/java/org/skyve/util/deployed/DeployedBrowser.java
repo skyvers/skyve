@@ -11,9 +11,9 @@ import org.openqa.selenium.OutputType;
 import org.openqa.selenium.TakesScreenshot;
 import org.openqa.selenium.WebDriverException;
 
-import util.sail.BrowserConfiguration;
-import util.sail.BrowserConfiguration.Browsers;
-import util.sail.PrimeFacesSelenium;
+import org.skyve.sail.BrowserConfiguration;
+import org.skyve.sail.BrowserConfiguration.Browsers;
+import org.skyve.sail.PrimeFacesSelenium;
 
 /** Reuses the SAIL PrimeFaces browser lifecycle for deployed integration suites. */
 public final class DeployedBrowser extends PrimeFacesSelenium implements AutoCloseable {

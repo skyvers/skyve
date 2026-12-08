@@ -7,8 +7,8 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import util.AbstractH2Test;
-import util.sail.SailLoad;
-import util.sail.SailServerLock;
+import org.skyve.sail.SailLoad;
+import org.skyve.sail.SailServerLock;
 
 /**
  * A load run of the kitchen sink conformance suite ({@code sail/kitchenSink/kitchensink.suite.xml}): 5 virtual users,
@@ -35,7 +35,7 @@ class KitchenSinkLoadSailIT extends AbstractH2Test {
 		SailLoad load = SailLoad.users(5).rampUp(Duration.ofSeconds(20)).iterations(1).timeLimit(Duration.ofMinutes(20));
 		// the bootstrap user's password on a test server; never in the scripts
 		load.settings().variable("password", "admin")
-				.suiteOnly("pf/pf-kitchensink-row-link.xml", "sc/", "workflow/");
+				.suiteOnly("pf/pf-kitchensink-row-link.xml", "sc/", "scenario/");
 		load.run("sail/kitchenSink/kitchensink.suite.xml");
 	}
 

@@ -34,7 +34,7 @@ class DownloadSAILTest {
 	void theBrowserIsTheUserAgentTypesDefaultWithTheBaseUrlAsItsOwnValue() {
 		String tablet = DownloadSAIL.sailSource(METHODS, BASE_URL, UserAgentType.tablet);
 		String phone = DownloadSAIL.sailSource(METHODS, BASE_URL, UserAgentType.phone);
-		String expected = "startBrowser(SailWorkflow.defaultBrowser(UserAgentType.%s).baseUrl(\"" + BASE_URL + "\"));";
+		String expected = "startBrowser(SailScenario.defaultBrowser(UserAgentType.%s).baseUrl(\"" + BASE_URL + "\"));";
 		assertAll(() -> assertTrue(tablet.contains(String.format(expected, "tablet")), tablet),
 					() -> assertTrue(phone.contains(String.format(expected, "phone")), phone),
 					() -> assertFalse(tablet.contains("chromedriver") || tablet.contains("pathToDriver") ||

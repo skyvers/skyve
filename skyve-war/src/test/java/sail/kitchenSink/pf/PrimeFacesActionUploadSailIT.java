@@ -3,7 +3,7 @@ package sail.kitchenSink.pf;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
-import util.AbstractInterpretedSailWorkflow;
+import util.AbstractInterpretedSailScenario;
 
 /**
  * An action upload that succeeds closes its upload page, which refreshes the view, and shows the page's messages in the
@@ -16,23 +16,23 @@ import util.AbstractInterpretedSailWorkflow;
  * fix. So the script first hides the close icons: an upload page that does not close itself then fails the step.
  */
 @Tag("sail")
-class PrimeFacesActionUploadSailIT extends AbstractInterpretedSailWorkflow {
+class PrimeFacesActionUploadSailIT extends AbstractInterpretedSailScenario {
 	@Test
 	@SuppressWarnings("java:S2699") // the SAIL script's test steps are the assertions: the harness fails the test when one fails
 	void tablet() {
-		sailWorkflowString(automation("tablet", "tablet"));
+		sailScenarioString(automation("tablet", "tablet"));
 	}
 
 	@Test
 	@SuppressWarnings("java:S2699") // the SAIL script's test steps are the assertions: the harness fails the test when one fails
 	void phone() {
-		sailWorkflowString(automation("phone", "phone"));
+		sailScenarioString(automation("phone", "phone"));
 	}
 
 	@Test
 	@SuppressWarnings("java:S2699") // the SAIL script's test steps are the assertions: the harness fails the test when one fails
 	void external() {
-		sailWorkflowString(automation("external", "desktop"));
+		sailScenarioString(automation("external", "desktop"));
 	}
 
 	private static String automation(String uxui, String userAgentType) {

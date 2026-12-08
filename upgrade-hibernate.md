@@ -26,8 +26,8 @@ to EE 11 pulls in mandatory upgrades across the rest of the stack:
 | PrimeFaces | 13.0.10 | 15.x | (14 never existed) |
 | OmniFaces | 4.3 | 5.x | XHTML namespace changes required |
 | Weld | 5.1.2.Final | 6.0.4.Final | |
-| Spring Framework | 6.2.17 | 7.x | **Requires Java 21** |
-| Spring Security | 6.5.9 | 7.0.5 | |
+| Spring Framework | 6.2.19 | 7.x | **Requires Java 21** |
+| Spring Security | 6.5.11 | 7.0.5 | |
 
 The Spring Framework 7 requirement to move to **Java 21** (from the current Java 17
 baseline) significantly widens the scope.

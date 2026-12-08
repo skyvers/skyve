@@ -13,14 +13,14 @@ import org.skyve.impl.util.XMLMetaData;
 import org.skyve.metadata.MetaDataException;
 
 /**
- * The {@code <description>} of a suite, a workflow, an automation and an interaction: through sail.xsd, tidied, and
+ * The {@code <description>} of a suite, a scenario, an automation and an interaction: through sail.xsd, tidied, and
  * marshalled back. This depends on skyve-core/src/test/resources/schemas/sail.xsd being in sync with
  * skyve-war/src/main/java/schemas/sail.xsd.
  */
 @SuppressWarnings("static-method")
 class DescriptionXmlTest {
-	private static final String WORKFLOW = """
-			<workflow xmlns="http://www.skyve.org/xml/sail">
+	private static final String SCENARIO = """
+			<scenario xmlns="http://www.skyve.org/xml/sail">
 				<description>
 					Ben claims a taxi fare,
 					and Rob approves it.
@@ -38,7 +38,7 @@ class DescriptionXmlTest {
 					</interaction>
 					<interaction name="No description"><method><comment>b</comment></method></interaction>
 				</automation>
-			</workflow>
+			</scenario>
 			""";
 
 	private static final String SUITE = """
@@ -52,11 +52,11 @@ class DescriptionXmlTest {
 
 	@Test
 	void eachLevelUnmarshalsItsDescriptionTidied() {
-		Workflow workflow = XMLMetaData.unmarshalSAILWorkflowString(WORKFLOW);
-		Automation automation = workflow.getAutomations().get(0);
+		Scenario scenario = XMLMetaData.unmarshalSAILScenarioString(SCENARIO);
+		Automation automation = scenario.getAutomations().get(0);
 		List<Interaction> interactions = automation.getInteractions();
 		assertAll(() -> assertEquals("Ben claims a taxi fare, and Rob approves it.\n\nThe claim then shows on the next pay run for {run}.",
-										workflow.getDescription()),
+										scenario.getDescription()),
 					() -> assertEquals("Ben lodges the claim.", automation.getDescription()),
 					() -> assertEquals("Signs in, adds the line and submits.", interactions.get(0).getDescription()),
 					() -> assertNull(interactions.get(1).getDescription()),
@@ -64,19 +64,19 @@ class DescriptionXmlTest {
 	}
 
 	@Test
-	void aWorkflowMarshalsItsDescriptionsAndReadsThemBack() {
-		String xml = XMLMetaData.marshalSAILWorkflow(XMLMetaData.unmarshalSAILWorkflowString(WORKFLOW));
-		Workflow again = XMLMetaData.unmarshalSAILWorkflowString(xml);
+	void aScenarioMarshalsItsDescriptionsAndReadsThemBack() {
+		String xml = XMLMetaData.marshalSAILScenario(XMLMetaData.unmarshalSAILScenarioString(SCENARIO));
+		Scenario again = XMLMetaData.unmarshalSAILScenarioString(xml);
 		Automation automation = again.getAutomations().get(0);
 		assertAll(() -> assertTrue(xml.contains("description>"), xml),
-					() -> assertEquals(XMLMetaData.unmarshalSAILWorkflowString(WORKFLOW).getDescription(), again.getDescription()),
+					() -> assertEquals(XMLMetaData.unmarshalSAILScenarioString(SCENARIO).getDescription(), again.getDescription()),
 					() -> assertEquals("Ben lodges the claim.", automation.getDescription()),
 					() -> assertEquals("Signs in, adds the line and submits.", automation.getInteractions().get(0).getDescription()));
 	}
 
 	@Test
 	void anAutomationMarshalsItsDescription() {
-		Automation automation = XMLMetaData.unmarshalSAILWorkflowString(WORKFLOW).getAutomations().get(0);
+		Automation automation = XMLMetaData.unmarshalSAILScenarioString(SCENARIO).getAutomations().get(0);
 		Automation again = XMLMetaData.unmarshalSAILString(XMLMetaData.marshalSAIL(automation));
 		assertAll(() -> assertEquals("Ben lodges the claim.", again.getDescription()),
 					() -> assertEquals("Signs in, adds the line and submits.", again.getInteractions().get(0).getDescription()));
@@ -90,13 +90,13 @@ class DescriptionXmlTest {
 				</automation>
 				""";
 		String twice = """
-				<workflow xmlns="http://www.skyve.org/xml/sail">
+				<scenario xmlns="http://www.skyve.org/xml/sail">
 					<description>one</description>
 					<description>two</description>
 					<automation uxui="desktop" userAgentType="desktop">
 						<interaction name="a"><method><comment>a</comment></method></interaction>
 					</automation>
-				</workflow>
+				</scenario>
 				""";
 		String afterViewRoles = """
 				<suite xmlns="http://www.skyve.org/xml/sail">
@@ -106,13 +106,13 @@ class DescriptionXmlTest {
 				</suite>
 				""";
 		assertAll(() -> assertThrows(MetaDataException.class, () -> XMLMetaData.unmarshalSAILString(late)),
-					() -> assertThrows(MetaDataException.class, () -> XMLMetaData.unmarshalSAILWorkflowString(twice)),
+					() -> assertThrows(MetaDataException.class, () -> XMLMetaData.unmarshalSAILScenarioString(twice)),
 					() -> assertThrows(MetaDataException.class, () -> XMLMetaData.unmarshalSAILSuiteString(afterViewRoles, "suite.xml")));
 	}
 
 	@Test
 	void anEmptyDescriptionIsNone() {
-		Workflow workflow = XMLMetaData.unmarshalSAILWorkflowString(WORKFLOW.replaceFirst("(?s)<description>.*?</description>", "<description>  \n  </description>"));
-		assertNull(workflow.getDescription());
+		Scenario scenario = XMLMetaData.unmarshalSAILScenarioString(SCENARIO.replaceFirst("(?s)<description>.*?</description>", "<description>  \n  </description>"));
+		assertNull(scenario.getDescription());
 	}
 }
