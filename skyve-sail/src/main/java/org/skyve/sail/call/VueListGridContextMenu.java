@@ -21,14 +21,11 @@ import org.skyve.sail.PrimeFacesVueListGrid;
  * followed by {@code (disabled)} when it is disabled; or {@code none} when the row shows no context menu (the grid has
  * none, as one that continues the conversation).
  */
+@SuppressWarnings("java:S1192") // a call's parameter names are its published vocabulary, written as scripts write them
 public final class VueListGridContextMenu extends AbstractVueListGridCall {
-	/** The name of the parameter for the menu items expected. */
-	private static final String EXPECTED = "expected";
-	/** The name of the parameter for text in one of the row's cells. */
-	private static final String ROWCONTAINING = "rowContaining";
 	/** Takes row, rowContaining, item, expected and the grid's names. */
 	public VueListGridContextMenu() {
-		super("row", ROWCONTAINING, "item", EXPECTED);
+		super("row", "rowContaining", "item", "expected");
 	}
 
 	/**
@@ -37,19 +34,19 @@ public final class VueListGridContextMenu extends AbstractVueListGridCall {
 	 * @param grids	gives the driver for a leg
 	 */
 	VueListGridContextMenu(@Nonnull Function<Context, PrimeFacesVueListGrid> grids) {
-		super(grids, "row", ROWCONTAINING, "item", EXPECTED);
+		super(grids, "row", "rowContaining", "item", "expected");
 	}
 
 	@Override
 	protected @Nullable String run(@Nonnull SailCallParameters parameters, @Nonnull Grid grid) {
-		String containing = parameters.optional(ROWCONTAINING);
+		String containing = parameters.optional("rowContaining");
 		boolean byNumber = parameters.optional("row") != null;
 		if (byNumber == (containing != null)) {
 			throw new IllegalArgumentException(name() + " takes either row or rowContaining");
 		}
 		int row = parameters.integer("row", 0, 0);
 		String item = parameters.optional("item");
-		String expected = parameters.optional(EXPECTED);
+		String expected = parameters.optional("expected");
 		if (containing != null) {
 			row = grid.driver().rowContaining(grid.id(), containing);
 			if (row < 0) {

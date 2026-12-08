@@ -29,21 +29,20 @@ import org.skyve.sail.browser.Tabs;
  * </ul>
  * Its variable, if the step names one, is the new tab's address. Needs {@code TABS}, which every browser has.
  */
+@SuppressWarnings("java:S1192") // a call's parameter names are its published vocabulary, written as scripts write them
 public final class CheckOpenedTab extends AbstractSailCall {
-	/** The name of the parameter that limits how long to wait. */
-	private static final String TIMEOUT_MILLIS = "timeoutMillis";
 
 	/** Takes script, timeoutMillis and close. */
 	public CheckOpenedTab() {
-		super("script", TIMEOUT_MILLIS, "close");
+		super("script", "timeoutMillis", "close");
 	}
 
 	@Override
 	protected @Nullable String run(@Nonnull SailCallParameters parameters, @Nonnull Context context) {
 		String script = parameters.required("script");
-		Duration timeout = (parameters.optional(TIMEOUT_MILLIS) == null) ?
+		Duration timeout = (parameters.optional("timeoutMillis") == null) ?
 								context.timeout() :
-								Duration.ofMillis(parameters.integer(TIMEOUT_MILLIS, 1, 1));
+								Duration.ofMillis(parameters.integer("timeoutMillis", 1, 1));
 		boolean close = parameters.bool("close", true);
 		Tabs tabs = require(context, Tabs.class);
 		WebDriver driver = context.driver();

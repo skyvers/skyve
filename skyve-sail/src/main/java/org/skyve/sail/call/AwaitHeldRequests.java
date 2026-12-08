@@ -15,20 +15,19 @@ import org.skyve.sail.browser.RequestInterception;
  * </ul>
  * Its variable, if the step names one, is the number held. Needs {@code REQUEST_INTERCEPTION}.
  */
+@SuppressWarnings("java:S1192") // a call's parameter names are its published vocabulary, written as scripts write them
 public final class AwaitHeldRequests extends AbstractSailCall {
-	/** The name of the parameter that limits how long to wait. */
-	private static final String TIMEOUT_MILLIS = "timeoutMillis";
 
 	/** Takes count and timeoutMillis. */
 	public AwaitHeldRequests() {
-		super("count", TIMEOUT_MILLIS);
+		super("count", "timeoutMillis");
 	}
 
 	@Override
 	protected @Nullable String run(@Nonnull SailCallParameters parameters, @Nonnull Context context) {
 		int count = parameters.integer("count", 1, 1);
-		String timeoutMillis = parameters.optional(TIMEOUT_MILLIS);
-		Duration timeout = (timeoutMillis == null) ? context.timeout() : Duration.ofMillis(parameters.integer(TIMEOUT_MILLIS, 1, 1));
+		String timeoutMillis = parameters.optional("timeoutMillis");
+		Duration timeout = (timeoutMillis == null) ? context.timeout() : Duration.ofMillis(parameters.integer("timeoutMillis", 1, 1));
 		RequestInterception interception = require(context, RequestInterception.class);
 		interception.awaitHeld(count, timeout);
 		return String.valueOf(interception.heldCount());

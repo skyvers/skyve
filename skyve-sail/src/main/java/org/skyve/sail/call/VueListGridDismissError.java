@@ -14,12 +14,11 @@ import org.skyve.sail.PrimeFacesVueListGrid;
  * </ul>
  * Its variable is the dialog's text. It fails with an {@link AssertionError} if no such dialog shows, or it lacks the text.
  */
+@SuppressWarnings("java:S1192") // a call's parameter names are its published vocabulary, written as scripts write them
 public final class VueListGridDismissError extends AbstractVueListGridCall {
-	/** The name of the parameter for text the dialog must show. */
-	private static final String CONTAINS = "contains";
 	/** Takes contains and the grid's names (which it doesn't need: the dialog is the page's). */
 	public VueListGridDismissError() {
-		super(CONTAINS);
+		super("contains");
 	}
 
 	/**
@@ -28,12 +27,12 @@ public final class VueListGridDismissError extends AbstractVueListGridCall {
 	 * @param grids	gives the driver for a leg
 	 */
 	VueListGridDismissError(@Nonnull Function<Context, PrimeFacesVueListGrid> grids) {
-		super(grids, CONTAINS);
+		super(grids, "contains");
 	}
 
 	@Override
 	protected @Nullable String run(@Nonnull SailCallParameters parameters, @Nonnull Grid grid) {
-		String contains = parameters.optional(CONTAINS);
+		String contains = parameters.optional("contains");
 		PrimeFacesVueListGrid driver = grid.driver();
 		String result;
 		try {

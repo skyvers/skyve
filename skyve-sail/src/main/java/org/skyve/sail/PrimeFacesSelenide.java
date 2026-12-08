@@ -49,6 +49,7 @@ import org.skyve.sail.commands.impl.PrimeFacesTextCommand;
  *
  * @author mike
  */
+@SuppressWarnings("java:S1192") // trace lines and messages read whole where they are written
 public class PrimeFacesSelenide extends Selenide<
 	PrimeFacesButtonCommand,
 	PrimeFacesCheckboxCommand,
@@ -66,12 +67,8 @@ public class PrimeFacesSelenide extends Selenide<
 	private static final String COLUMN_OF_LIST_GRID = "column %s of list grid %s";
 	/** CSS selector of the label of a PrimeVue drop down. */
 	private static final String DROPDOWN_LABEL = ".p-dropdown-label";
-	/** Prefix of the trace line for a choice. */
-	private static final String CHOOSE = "    choose ";
 	/** Script that returns the element whose id is its first argument, or null. */
 	private static final String ELEMENT_BY_ID_SCRIPT = "return document.getElementById(arguments[0]);";
-	/** Prefix of the trace line for typed text. */
-	private static final String TYPE = "    type ";
 	/** Id of the OK button of the client-side confirmation dialog. */
 	private static final String CONFIRMOK = "confirmOK";
 	/** Name of the attribute that holds an element's style classes. */
@@ -84,8 +81,8 @@ public class PrimeFacesSelenide extends Selenide<
 	private static final String PANEL_XPATH = "//*[@id='%s_panel']";
 	/** Name of the attribute that marks an input read-only. */
 	private static final String READONLY = "readonly";
-	/** Severity (or outcome) name of an error. */
-	private static final String ERROR = "error";
+	/** Severity of an error message, as {@link #messagesOfType(String)} takes it and the upload page's growl reports it. */
+	private static final String ERROR_SEVERITY = "error";
 	/** Name of the attribute that marks an element disabled. */
 	private static final String DISABLED = "disabled";
 
@@ -1012,7 +1009,7 @@ public class PrimeFacesSelenide extends Selenide<
 		if (plan == null) {
 			throw new IllegalStateException("Cannot move a member of pick list " + id + ": it is not on the page");
 		}
-		Object error = plan.get(ERROR);
+		Object error = plan.get("error");
 		if (error != null) {
 			throw new IllegalStateException("Cannot move a member of pick list " + id + ": " + error);
 		}
@@ -1207,7 +1204,7 @@ public class PrimeFacesSelenide extends Selenide<
 		if (plan == null) {
 			throw new IllegalStateException("Cannot move row " + from + " of " + gridId + ": the grid is not on the page");
 		}
-		Object error = plan.get(ERROR);
+		Object error = plan.get("error");
 		if (error != null) {
 			throw new IllegalStateException("Cannot move row " + from + " of " + gridId + ": " + error);
 		}
@@ -1385,7 +1382,7 @@ public class PrimeFacesSelenide extends Selenide<
 		}
 		String shownMode = dropdown.findElement(By.cssSelector(DROPDOWN_LABEL)).getText().trim();
 		if (! shownMode.equals(matchMode)) {
-			trace(CHOOSE + matchMode);
+			trace("    choose " + matchMode);
 			chooseVueDropdownOption(dropdown, Objects.requireNonNull(matchMode));
 		}
 		enterVueFilterValue(overlayId, String.format(COLUMN_OF_LIST_GRID, field, gridId), value, input);
@@ -1432,7 +1429,7 @@ public class PrimeFacesSelenide extends Selenide<
 				throw new IllegalStateException(String.format("The filter menu of %s offers no choice of Match All or Match Any", what));
 			}
 			if (! operator.equals(dropdown.findElement(By.cssSelector(DROPDOWN_LABEL)).getText().trim())) {
-				trace(CHOOSE + operator);
+				trace("    choose " + operator);
 				chooseVueDropdownOption(dropdown, operator);
 			}
 		}
@@ -1452,7 +1449,7 @@ public class PrimeFacesSelenide extends Selenide<
 			throw new IllegalStateException(String.format("The new rule of %s offers no match modes", what));
 		}
 		if (! matchMode.equals(dropdown.findElement(By.cssSelector(DROPDOWN_LABEL)).getText().trim())) {
-			trace(CHOOSE + matchMode);
+			trace("    choose " + matchMode);
 			chooseVueDropdownOption(dropdown, matchMode);
 		}
 		enterVueFilterValue(overlayId, what, value, VueFilterInput.TEXT, true);
@@ -1508,13 +1505,13 @@ public class PrimeFacesSelenide extends Selenide<
 		}
 		switch (input) {
 			case TEXT -> {
-				trace(TYPE + value);
+				trace("    type " + value);
 				click($(element));
 				element.sendKeys(Keys.chord(selectAllKey(), "a"));
 				element.sendKeys(value);
 			}
 			case OPTION -> {
-				trace(CHOOSE + value);
+				trace("    choose " + value);
 				chooseVueDropdownOption(element, value);
 			}
 			case CHECK -> {
@@ -1533,7 +1530,7 @@ public class PrimeFacesSelenide extends Selenide<
 				}
 			}
 			case CALENDAR -> {
-				trace(TYPE + value + " into the calendar, then Enter");
+				trace("    type " + value + " into the calendar, then Enter");
 				click($(element));
 				element.sendKeys(Keys.chord(selectAllKey(), "a"));
 				element.sendKeys(value, Keys.ENTER);
@@ -1949,7 +1946,7 @@ public class PrimeFacesSelenide extends Selenide<
 	 * @param value	the text to filter by, or null to delete the filter's text
 	 */
 	private void typeFacesFilter(@Nonnull WebElement input, @Nullable String value) {
-		trace((value == null) ? "    delete the filter's text" : TYPE + value);
+		trace((value == null) ? "    delete the filter's text" : "    type " + value);
 		scrollToCentre(input);
 		waitUntilUncovered(input);
 		markPage();
@@ -1975,7 +1972,7 @@ public class PrimeFacesSelenide extends Selenide<
 		String pf = "warning".equals(severity) ? "warn" : severity;
 		StringBuilder selector = new StringBuilder(128);
 		selector.append(".ui-messages-").append(pf).append(", .ui-growl-").append(pf).append(", .ui-message-").append(pf);
-		if (ERROR.equals(severity)) {
+		if (ERROR_SEVERITY.equals(severity)) {
 			selector.append(", .ui-messages-fatal, .ui-growl-fatal, .ui-message-fatal");
 		}
 		return messages(selector.toString());
@@ -2554,7 +2551,7 @@ public class PrimeFacesSelenide extends Selenide<
 			}
 			return result;
 		});
-		if (ERROR.equals(outcome.get(0))) {
+		if (ERROR_SEVERITY.equals(outcome.get(0))) {
 			if (! refusable) {
 				throw new IllegalStateException("The upload failed: " + outcome.get(1));
 			}

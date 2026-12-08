@@ -48,6 +48,7 @@ import org.skyve.sail.commands.impl.SmartClientTextCommand;
  *
  * @author simeonsolomou
  */
+@SuppressWarnings("java:S1192") // the keys of the helper script's results are smartclient-sail.js's property names, written as the script writes them, and trace lines read whole
 public class SmartClientSelenide extends Selenide<
 	SmartClientButtonCommand,
 	SmartClientCheckboxCommand,
@@ -65,44 +66,14 @@ public class SmartClientSelenide extends Selenide<
 	private static final String CLOSED = "closed";
 	/** Script that scrolls a grid to a row (its arguments are the grid and the row's index). */
 	private static final String SCROLL_TO_ROW_SCRIPT = "return _sail.scrollToRow(arguments[0], arguments[1])";
-	/** Key of a dialog's message in what the helper script describes. */
-	private static final String MESSAGE = "message";
-	/** Key of the button in what the helper script returns for a gesture. */
-	private static final String BUTTON = "button";
-	/** Prefix of the trace line for a click. */
-	private static final String CLICK = "    click ";
 	/** Script that describes the top view of the page. */
 	private static final String DESCRIBE_TOP_VIEW_SCRIPT = "return _sail.describe(_sail.topView())";
 	/** Pattern of the part of a row or button locator after the grid's closing brace, which is replaced by a closing brace to give the grid's locator. */
 	private static final String GRID_LOCATOR_TAIL = "\\}/.*$";
-	/** Suffix of the description of waiting for the rows of a grid to load. */
-	private static final String TO_LOAD = " to load";
-	/** Prefix of the description of waiting for the rows of a grid. */
-	private static final String ROWS_OF = "the rows of ";
-	/** Key of the error in what the helper script returns. */
-	private static final String ERROR = "error";
-	/** Key that says whether a grid has loaded in what the helper script returns. */
-	private static final String LOADED = "loaded";
-	/** Key of a grid's filter criteria in what the helper script returns. */
-	private static final String CRITERIA = "criteria";
-	/** Suffix of the description of waiting for something to show. */
-	private static final String TO_SHOW = " to show";
-	/** Key that says whether the gesture may succeed if tried again in what the helper script returns. */
-	private static final String RETRY = "retry";
-	/** Key of the element in what the helper script returns. */
-	private static final String ELEMENT = "element";
-	/** Key that says whether the widget is disabled in what the helper script returns. */
-	private static final String DISABLED = "disabled";
-	/** Key (and trace word) of a descending sort. */
-	private static final String DESCENDING = "descending";
-	/** Key of a column or group header in what the helper script returns. */
-	private static final String HEADER = "header";
 	/** Trace line for a lookup description that is disabled. */
 	private static final String LOOKUP_DESCRIPTION_DISABLED = "    The lookup description is disabled";
 	/** Script that finds the menu of a module (its arguments are the module's title and the menu labels). */
 	private static final String MENU_SCRIPT = "return _sail.menu(arguments[0], arguments[1])";
-	/** Key of the menu group to open in what the helper script returns. */
-	private static final String FOLDER = "folder";
 
 	/** Classpath resource of the helper script that is injected into the SmartClient page. */
 	private static final String HELPER_RESOURCE = "org/skyve/sail/smartclient-sail.js";
@@ -234,7 +205,7 @@ public class SmartClientSelenide extends Selenide<
 			trace("    The button is disabled");
 			return false;
 		}
-		requireShown(found, BUTTON);
+		requireShown(found, "button");
 		SelenideElement element = found.element();
 		prepare(element);
 		click(element);
@@ -410,7 +381,7 @@ public class SmartClientSelenide extends Selenide<
 		require(grid);
 		waitForFullPageResponse();
 		// Waits for the grid's rows to arrive (a list grid fetches them after it is drawn)
-		Number row = until(ROWS_OF + grid + TO_LOAD, d -> {
+		Number row = until("the rows of " + grid + " to load", d -> {
 			Map<String, Object> result = map(script("return _sail.rowIndex(arguments[0], arguments[1])", grid, text));
 			if (result.get("row") instanceof Number found) {
 				if (found.intValue() < 0) {
@@ -418,7 +389,7 @@ public class SmartClientSelenide extends Selenide<
 				}
 				return found;
 			}
-			lastProblem = String.valueOf(result.get(ERROR));
+			lastProblem = String.valueOf(result.get("error"));
 			return null;
 		});
 		trace(String.format("    Row %d contains '%s'", Integer.valueOf(row.intValue()), text));
@@ -437,13 +408,13 @@ public class SmartClientSelenide extends Selenide<
 		require(grid);
 		waitForFullPageResponse();
 		// Waits for the grid's rows to arrive (a list grid fetches them after it is drawn, or after a refresh)
-		Number count = until(ROWS_OF + grid + TO_LOAD, d -> {
+		Number count = until("the rows of " + grid + " to load", d -> {
 			Map<String, Object> result = map(script("return _sail.countRows(arguments[0], arguments[1])", grid, text));
-			Object error = result.get(ERROR);
+			Object error = result.get("error");
 			if (error != null) {
 				throw new IllegalStateException("Could not count the rows of " + grid + ": " + error);
 			}
-			return Boolean.TRUE.equals(result.get(LOADED)) ? (Number) result.get("count") : null;
+			return Boolean.TRUE.equals(result.get("loaded")) ? (Number) result.get("count") : null;
 		});
 		return count.intValue();
 	}
@@ -501,13 +472,13 @@ public class SmartClientSelenide extends Selenide<
 		require(grid);
 		waitForFullPageResponse();
 		// Waits for the list grid's rows to arrive (it fetches them after it is drawn)
-		return until(ROWS_OF + grid + TO_LOAD, d -> {
+		return until("the rows of " + grid + " to load", d -> {
 			Map<String, Object> state = map(script("return _sail.listState(arguments[0])", grid));
-			if (state.get(ERROR) != null) {
-				lastProblem = String.valueOf(state.get(ERROR));
+			if (state.get("error") != null) {
+				lastProblem = String.valueOf(state.get("error"));
 				return null;
 			}
-			return Boolean.TRUE.equals(state.get(LOADED)) ? state : null;
+			return Boolean.TRUE.equals(state.get("loaded")) ? state : null;
 		});
 	}
 
@@ -528,8 +499,8 @@ public class SmartClientSelenide extends Selenide<
 		until(what, d -> {
 			waitForFullPageResponse();
 			Map<String, Object> state = map(script("return _sail.listState(arguments[0])", grid));
-			if (state.get(ERROR) != null) {
-				lastProblem = String.valueOf(state.get(ERROR));
+			if (state.get("error") != null) {
+				lastProblem = String.valueOf(state.get("error"));
 				return null;
 			}
 			if (change && Objects.equals(before, state.get(key))) {
@@ -537,7 +508,7 @@ public class SmartClientSelenide extends Selenide<
 				return null;
 			}
 			lastProblem = "the grid's rows are loading";
-			return Boolean.TRUE.equals(state.get(LOADED)) ? Boolean.TRUE : null;
+			return Boolean.TRUE.equals(state.get("loaded")) ? Boolean.TRUE : null;
 		});
 		lastProblem = null;
 	}
@@ -564,14 +535,14 @@ public class SmartClientSelenide extends Selenide<
 	 */
 	public void filterListGrid(@Nonnull String locator, @Nonnull String column, @Nullable String value, @Nonnull String operator) {
 		String grid = root(locator);
-		Object before = listState(grid).get(CRITERIA);
+		Object before = listState(grid).get("criteria");
 		// Waits for the grid's filter row or advanced filter to be drawn
-		Map<String, Object> plan = until("the filter of " + grid + TO_SHOW, d -> {
+		Map<String, Object> plan = until("the filter of " + grid + " to show", d -> {
 			Map<String, Object> result = map(script("return _sail.listFilterPlan(arguments[0], arguments[1], arguments[2], arguments[3])",
 														grid, column, value, operator));
-			Object error = result.get(ERROR);
+			Object error = result.get("error");
 			if (error != null) {
-				if (! Boolean.TRUE.equals(result.get(RETRY))) {
+				if (! Boolean.TRUE.equals(result.get("retry"))) {
 					throw new IllegalStateException("Cannot filter " + grid + ": " + error);
 				}
 				lastProblem = String.valueOf(error);
@@ -580,7 +551,7 @@ public class SmartClientSelenide extends Selenide<
 			return result;
 		});
 		boolean change = "row".equals(plan.get("mode")) ? filterInRow(grid, plan, column, value) : filterInAdvanced(grid, plan, operator);
-		awaitList(grid, CRITERIA, before, change, "the list grid to fetch its rows with the new filter");
+		awaitList(grid, "criteria", before, change, "the list grid to fetch its rows with the new filter");
 	}
 
 	/**
@@ -608,7 +579,7 @@ public class SmartClientSelenide extends Selenide<
 			for (int i = 0; i < clicks; i++) {
 				// the check box redraws as it changes, so find it again for each click
 				Map<String, Object> again = map(script("return _sail.listFilterPlan(arguments[0], arguments[1], arguments[2], 'equals')", grid, column, value));
-				SelenideElement box = $((WebElement) ((i == 0) ? plan.get(ELEMENT) : again.get(ELEMENT)));
+				SelenideElement box = $((WebElement) ((i == 0) ? plan.get("element") : again.get("element")));
 				prepare(box);
 				click(box);
 				waitForFullPageResponse();
@@ -630,7 +601,7 @@ public class SmartClientSelenide extends Selenide<
 			result = ! current.equals((value == null) ? "" : value);
 		}
 		trace("    Press the filter row's Filter button");
-		SelenideElement button = $((WebElement) plan.get(BUTTON));
+		SelenideElement button = $((WebElement) plan.get("button"));
 		prepare(button);
 		click(button);
 		return result;
@@ -663,9 +634,9 @@ public class SmartClientSelenide extends Selenide<
 			// Waits for the select's pick list to show its options (a select of records fetches them)
 			Map<String, Object> rows = until("the options of the " + column + " select to show", d -> {
 				Map<String, Object> result = map(script("return _sail.listSelectRows(arguments[0], arguments[1], arguments[2])", grid, column, value));
-				Object error = result.get(ERROR);
+				Object error = result.get("error");
 				if (error != null) {
-					if (! Boolean.TRUE.equals(result.get(RETRY))) {
+					if (! Boolean.TRUE.equals(result.get("retry"))) {
 						throw new IllegalStateException("Cannot filter " + grid + ": " + error);
 					}
 					lastProblem = String.valueOf(error);
@@ -711,10 +682,10 @@ public class SmartClientSelenide extends Selenide<
 			// switching fetches the rows with the advanced filter's (empty) criteria
 			waitForFullPageResponse();
 		}
-		trace("    Set the advanced filter's clauses to " + plan.get(CRITERIA));
+		trace("    Set the advanced filter's clauses to " + plan.get("criteria"));
 		Map<String, Object> result = map(script("return _sail.listAdvancedCriteria(arguments[0])", grid));
-		if (! (result.get(BUTTON) instanceof WebElement filter)) {
-			throw new IllegalStateException("Cannot filter " + grid + " with the advanced filter: " + result.get(ERROR));
+		if (! (result.get("button") instanceof WebElement filter)) {
+			throw new IllegalStateException("Cannot filter " + grid + " with the advanced filter: " + result.get("error"));
 		}
 		trace("    Press the advanced filter's Filter button");
 		SelenideElement element = $(filter);
@@ -732,17 +703,17 @@ public class SmartClientSelenide extends Selenide<
 		String grid = root(locator);
 		Map<String, Object> state = listState(grid);
 		Map<String, Object> result = map(script("return _sail.listClearButton(arguments[0])", grid));
-		if (! (result.get(BUTTON) instanceof WebElement clear)) {
-			throw new IllegalStateException("Cannot clear the filters of " + grid + ": " + result.get(ERROR));
+		if (! (result.get("button") instanceof WebElement clear)) {
+			throw new IllegalStateException("Cannot clear the filters of " + grid + ": " + result.get("error"));
 		}
-		if (Boolean.TRUE.equals(result.get(DISABLED))) {
+		if (Boolean.TRUE.equals(result.get("disabled"))) {
 			throw new IllegalStateException("The Clear filter button of " + grid + " is disabled");
 		}
 		trace("    Press the list grid's Clear filter button");
 		SelenideElement element = $(clear);
 		prepare(element);
 		click(element);
-		awaitList(grid, CRITERIA, state.get(CRITERIA), Boolean.TRUE.equals(state.get("filtered")),
+		awaitList(grid, "criteria", state.get("criteria"), Boolean.TRUE.equals(state.get("filtered")),
 					"the list grid to fetch its rows without filters");
 	}
 
@@ -759,17 +730,17 @@ public class SmartClientSelenide extends Selenide<
 		for (int clicks = 0; clicks < 3; clicks++) {
 			Object before = listState(grid).get("sort");
 			Map<String, Object> plan = map(script("return _sail.listSortPlan(arguments[0], arguments[1])", grid, column));
-			if (plan.get(ERROR) != null) {
-				throw new IllegalStateException("Cannot sort " + grid + ": " + plan.get(ERROR));
+			if (plan.get("error") != null) {
+				throw new IllegalStateException("Cannot sort " + grid + ": " + plan.get("error"));
 			}
-			if (Boolean.TRUE.equals(plan.get("sorted")) && (descending == Boolean.TRUE.equals(plan.get(DESCENDING)))) {
-				trace(String.format("    Sorted by %s %s", column, descending ? DESCENDING : "ascending"));
+			if (Boolean.TRUE.equals(plan.get("sorted")) && (descending == Boolean.TRUE.equals(plan.get("descending")))) {
+				trace(String.format("    Sorted by %s %s", column, descending ? "descending" : "ascending"));
 				return;
 			}
 			if (! Boolean.TRUE.equals(plan.get("canSort"))) {
 				throw new IllegalStateException("The list grid " + grid + " cannot be sorted by " + column);
 			}
-			if (! (plan.get(HEADER) instanceof WebElement header)) {
+			if (! (plan.get("header") instanceof WebElement header)) {
 				throw new IllegalStateException("The list grid " + grid + " shows no header for " + column);
 			}
 			trace("    Click the header of " + column);
@@ -779,7 +750,7 @@ public class SmartClientSelenide extends Selenide<
 			awaitList(grid, "sort", before, true, "the list grid to show its rows sorted by " + column);
 		}
 		throw new IllegalStateException(String.format("Clicking the header of %s did not sort %s by it alone, %s", column, grid,
-														descending ? DESCENDING : "ascending"));
+														descending ? "descending" : "ascending"));
 	}
 
 	/**
@@ -799,7 +770,7 @@ public class SmartClientSelenide extends Selenide<
 			return index.intValue();
 		}
 		throw new IllegalStateException(String.format("Cannot choose an option of %s: %s (the options, code=label, are %s)",
-														locator, result.get(ERROR), result.get("options")));
+														locator, result.get("error"), result.get("options")));
 	}
 
 	/**
@@ -841,7 +812,7 @@ public class SmartClientSelenide extends Selenide<
 				}
 				return number;
 			}
-			lastProblem = String.valueOf(result.get(ERROR));
+			lastProblem = String.valueOf(result.get("error"));
 			return null;
 		});
 		trace(String.format("    Row %d contains '%s'", Integer.valueOf(row.intValue()), text));
@@ -874,7 +845,7 @@ public class SmartClientSelenide extends Selenide<
 		waitForFullPageResponse();
 		// Waits for the view the locator expects, as when locating: on another view the widget's state is unknown,
 		// which must fail the step rather than read as "not shown"
-		Map<String, Object> result = until("the view of " + locator + TO_SHOW, d -> {
+		Map<String, Object> result = until("the view of " + locator + " to show", d -> {
 			Map<String, Object> state = map(script("return _sail.widgetState(arguments[0])", root(locator)));
 			return Boolean.TRUE.equals(state.get("wrongView")) ? null : state;
 		});
@@ -923,7 +894,7 @@ public class SmartClientSelenide extends Selenide<
 		if (! click) {
 			return true;
 		}
-		if ((! Boolean.TRUE.equals(result.get("expanded"))) && (result.get(HEADER) instanceof WebElement header)) {
+		if ((! Boolean.TRUE.equals(result.get("expanded"))) && (result.get("header") instanceof WebElement header)) {
 			trace("    Open the " + moduleTitle + " menu");
 			SelenideElement element = $(header);
 			prepare(element);
@@ -932,11 +903,11 @@ public class SmartClientSelenide extends Selenide<
 			result = map(script(MENU_SCRIPT, moduleTitle, labels));
 		}
 		// Open each closed group on the way, as a user does: double-click its row (a menu tree has no open icons)
-		for (int i = 0; (i < labels.size()) && (result.get(FOLDER) != null); i++) {
+		for (int i = 0; (i < labels.size()) && (result.get("folder") != null); i++) {
 			if (! (result.get("folderRow") instanceof WebElement folder)) {
-				throw new IllegalStateException("The menu group " + result.get(FOLDER) + " is not shown");
+				throw new IllegalStateException("The menu group " + result.get("folder") + " is not shown");
 			}
-			trace("    Open the " + result.get(FOLDER) + " menu group");
+			trace("    Open the " + result.get("folder") + " menu group");
 			SelenideElement element = $(folder);
 			prepare(element);
 			doubleClick(element);
@@ -979,7 +950,7 @@ public class SmartClientSelenide extends Selenide<
 		List<String> members = (List<String>) state.get("members");
 		List<String> candidates = (List<String>) state.get("candidates");
 		if ((members == null) || (candidates == null)) {
-			throw new IllegalStateException("Could not read list membership " + locator + ": " + state.get(ERROR));
+			throw new IllegalStateException("Could not read list membership " + locator + ": " + state.get("error"));
 		}
 		for (String member : new java.util.ArrayList<>(members)) {
 			if (! wanted.contains(member)) {
@@ -1042,7 +1013,7 @@ public class SmartClientSelenide extends Selenide<
 		}
 		Map<String, Object> editor = map(script("return _sail.htmlEditor(arguments[0])", locator));
 		if (! (editor.get("edit") instanceof WebElement edit)) {
-			throw new IllegalStateException("No Edit button for " + locator + ": " + editor.get(ERROR));
+			throw new IllegalStateException("No Edit button for " + locator + ": " + editor.get("error"));
 		}
 		SelenideElement element = $(edit);
 		prepare(element);
@@ -1162,7 +1133,7 @@ public class SmartClientSelenide extends Selenide<
 			if (result.isEmpty()) {
 				return null;
 			}
-			if (ERROR.equals(result.get(0))) {
+			if ("error".equals(result.get(0))) {
 				if (! refusable) {
 					throw new IllegalStateException("The upload failed: " + result.get(1));
 				}
@@ -1235,10 +1206,10 @@ public class SmartClientSelenide extends Selenide<
 		require(locator);
 		waitForFullPageResponse();
 		Map<String, Object> result = map(script("return _sail.uploadButton(arguments[0])", locator));
-		if ((result.get(ELEMENT) instanceof WebElement button) && (! Boolean.TRUE.equals(result.get(DISABLED)))) {
+		if ((result.get("element") instanceof WebElement button) && (! Boolean.TRUE.equals(result.get("disabled")))) {
 			return button;
 		}
-		throw new IllegalStateException("No enabled Upload button for " + locator + ": " + result.get(ERROR));
+		throw new IllegalStateException("No enabled Upload button for " + locator + ": " + result.get("error"));
 	}
 
 	/**
@@ -1302,7 +1273,7 @@ public class SmartClientSelenide extends Selenide<
 		require(membership);
 		Map<String, Object> plan = map(script("return _sail.membershipMovePlan(arguments[0], arguments[1], arguments[2], arguments[3])",
 												membership, Integer.valueOf(row), text, Integer.valueOf(to)));
-		Object error = plan.get(ERROR);
+		Object error = plan.get("error");
 		if (error != null) {
 			throw new IllegalStateException("Cannot move a member of " + membership + ": " + error);
 		}
@@ -1314,9 +1285,9 @@ public class SmartClientSelenide extends Selenide<
 		}
 		// Waits for the member list to draw the rows it scrolled to
 		waitForFullPageResponse();
-		SelenideElement source = $((WebElement) until("member " + from + " of " + membership + TO_SHOW,
+		SelenideElement source = $((WebElement) until("member " + from + " of " + membership + " to show",
 														d -> script("return _sail.memberCell(arguments[0], arguments[1])", membership, Integer.valueOf(from))));
-		SelenideElement target = $((WebElement) until("member " + to + " of " + membership + TO_SHOW,
+		SelenideElement target = $((WebElement) until("member " + to + " of " + membership + " to show",
 														d -> script("return _sail.memberCell(arguments[0], arguments[1])", membership, Integer.valueOf(to))));
 		prepare(source);
 		prepare(target);
@@ -1358,14 +1329,14 @@ public class SmartClientSelenide extends Selenide<
 		// a header click sorts ascending, and a click on the sorted column turns the sort round: at most two clicks
 		for (int i = 0; i < 3; i++) {
 			Map<String, Object> plan = map(script("return _sail.gridHeader(arguments[0], arguments[1])", grid, column));
-			Object error = plan.get(ERROR);
+			Object error = plan.get("error");
 			if (error != null) {
 				throw new IllegalStateException("Cannot sort " + grid + " by " + column + ": " + error);
 			}
-			if (Boolean.TRUE.equals(plan.get("sorted")) && (Boolean.TRUE.equals(plan.get(DESCENDING)) == descending)) {
+			if (Boolean.TRUE.equals(plan.get("sorted")) && (Boolean.TRUE.equals(plan.get("descending")) == descending)) {
 				return;
 			}
-			SelenideElement header = $((WebElement) plan.get(HEADER));
+			SelenideElement header = $((WebElement) plan.get("header"));
 			prepare(header);
 			click(header);
 			waitForFullPageResponse();
@@ -1390,7 +1361,7 @@ public class SmartClientSelenide extends Selenide<
 		require(grid);
 		Map<String, Object> plan = map(script("return _sail.dataGridMovePlan(arguments[0], arguments[1], arguments[2])",
 												grid, Integer.valueOf(from), Integer.valueOf(to)));
-		Object error = plan.get(ERROR);
+		Object error = plan.get("error");
 		if (error != null) {
 			throw new IllegalStateException("Cannot move row " + from + " of " + grid + ": " + error);
 		}
@@ -1545,7 +1516,7 @@ public class SmartClientSelenide extends Selenide<
 
 		if (found.disabled() ||
 				(! element.isEnabled()) ||
-				(element.attr(DISABLED) != null) ||
+				(element.attr("disabled") != null) ||
 				(element.attr("readonly") != null)) {
 			trace("    The field is disabled or read only");
 			return false;
@@ -1673,14 +1644,14 @@ public class SmartClientSelenide extends Selenide<
 	 */
 	private void commit(@Nonnull String locator, @Nullable String value) {
 		Map<String, Object> result = map(script("return _sail.commit(arguments[0])", locator));
-		Object error = result.get(ERROR);
+		Object error = result.get("error");
 		if (error != null) {
 			throw new IllegalStateException("Could not commit " + locator + ": " + error);
 		}
 		if (! Boolean.TRUE.equals(result.get("focused"))) {
 			trace("    (the browser window does not have focus; committed the value through SmartClient)");
 		}
-		String element = String.valueOf(result.get(ELEMENT));
+		String element = String.valueOf(result.get("element"));
 		if ((value != null) && (! value.isEmpty()) && element.isEmpty()) {
 			throw new IllegalStateException(String.format("Typed '%s' into %s but the field shows nothing", value, locator));
 		}
@@ -1710,7 +1681,7 @@ public class SmartClientSelenide extends Selenide<
 		}
 		prepare(found.element());
 		Map<String, Object> result = map(script("return _sail.slide(arguments[0], arguments[1])", locator, value));
-		Object error = result.get(ERROR);
+		Object error = result.get("error");
 		if (error != null) {
 			throw new IllegalStateException("Could not set slider " + locator + ": " + error);
 		}
@@ -1785,7 +1756,7 @@ public class SmartClientSelenide extends Selenide<
 	@Override
 	public boolean verifyFailure(String messageToCheck) {
 		// Error messages only (the Problems dialog, field errors, error growls), once the page has settled, as PrimeFaces
-		List<String> found = messages(ERROR);
+		List<String> found = messages("error");
 		if (found.isEmpty()) {
 			lastProblem = "no error message or field error is showing (" + describeMessages() + ')';
 		}
@@ -1869,7 +1840,7 @@ public class SmartClientSelenide extends Selenide<
 			String kind = String.valueOf(d.get("kind"));
 			if (includeInfo || (! "say".equals(kind))) {
 				String prefix = "ask".equals(kind) ? "unanswered question: " : (kind + " message: ");
-				result.add(prefix + d.get(MESSAGE));
+				result.add(prefix + d.get("message"));
 			}
 		}
 		Object errors = problems.get("errors");
@@ -1889,7 +1860,7 @@ public class SmartClientSelenide extends Selenide<
 	public @Nullable String dialogMessage() {
 		Object dialog = script("return window._sail ? _sail.dialog() : null");
 		if (dialog instanceof Map<?, ?> d) {
-			return d.get("kind") + " '" + d.get(MESSAGE) + "'";
+			return d.get("kind") + " '" + d.get("message") + "'";
 		}
 		return null;
 	}
@@ -1933,16 +1904,16 @@ public class SmartClientSelenide extends Selenide<
 		require(grid);
 		waitForFullPageResponse();
 		// Waits for the grid's rows to arrive (a list grid fetches them after it is drawn)
-		return until(ROWS_OF + grid + TO_LOAD, d -> {
+		return until("the rows of " + grid + " to load", d -> {
 			Map<String, Object> result = map(script("return _sail.cellText(arguments[0], arguments[1], arguments[2])", grid, Integer.valueOf(row), field));
 			Object text = result.get("text");
 			if (text != null) {
 				return String.valueOf(text);
 			}
-			if (! Boolean.TRUE.equals(result.get(RETRY))) {
-				throw new IllegalStateException(String.format("Could not read field %s of row %d of %s: %s", field, Integer.valueOf(row), grid, result.get(ERROR)));
+			if (! Boolean.TRUE.equals(result.get("retry"))) {
+				throw new IllegalStateException(String.format("Could not read field %s of row %d of %s: %s", field, Integer.valueOf(row), grid, result.get("error")));
 			}
-			lastProblem = String.valueOf(result.get(ERROR));
+			lastProblem = String.valueOf(result.get("error"));
 			return null;
 		});
 	}
@@ -1979,21 +1950,21 @@ public class SmartClientSelenide extends Selenide<
 		// Waits for the row to be drawn once the grid has scrolled to it
 		Map<String, Object> found = until("row " + row + " of " + grid + " to be drawn", d -> {
 			Map<String, Object> result = map(script("return _sail.rowLink(arguments[0], arguments[1], arguments[2])", grid, Integer.valueOf(row), text));
-			if (result.get(ERROR) == null) {
+			if (result.get("error") == null) {
 				return result;
 			}
-			if (! Boolean.TRUE.equals(result.get(RETRY))) {
-				throw new IllegalStateException(String.format("Row %d of %s: %s", Integer.valueOf(row), grid, result.get(ERROR)));
+			if (! Boolean.TRUE.equals(result.get("retry"))) {
+				throw new IllegalStateException(String.format("Row %d of %s: %s", Integer.valueOf(row), grid, result.get("error")));
 			}
-			lastProblem = String.valueOf(result.get(ERROR));
+			lastProblem = String.valueOf(result.get("error"));
 			return null;
 		});
-		if (! (found.get(ELEMENT) instanceof WebElement element)) {
+		if (! (found.get("element") instanceof WebElement element)) {
 			throw new IllegalStateException(String.format("Row %d of %s has no displayed link containing '%s': its links are %s",
 															Integer.valueOf(row), grid, text, found.get("links")));
 		}
 		boolean newPage = (! action) && Boolean.TRUE.equals(found.get("newPage"));
-		trace(CLICK + found.get("href"));
+		trace("    click " + found.get("href"));
 		if (newPage) {
 			// mark this page, so that the new page can be told from it
 			script("window._sailOldPage = true;");
@@ -2046,7 +2017,7 @@ public class SmartClientSelenide extends Selenide<
 	public boolean followLinkContaining(@Nonnull String text, boolean exact) {
 		waitForFullPageResponse();
 		Map<String, Object> link = map(script("return _sail.link(arguments[0], arguments[1])", text, Boolean.valueOf(exact)));
-		if (! (link.get(ELEMENT) instanceof WebElement element)) {
+		if (! (link.get("element") instanceof WebElement element)) {
 			return false;
 		}
 		String target = String.valueOf(link.get("target"));
@@ -2055,7 +2026,7 @@ public class SmartClientSelenide extends Selenide<
 															text, target));
 		}
 		boolean newPage = Boolean.TRUE.equals(link.get("newPage"));
-		trace(CLICK + link.get("href"));
+		trace("    click " + link.get("href"));
 		// mark this page, so that the new page can be told from it
 		script("window._sailOldPage = true;");
 		SelenideElement anchor = $(element);
@@ -2091,10 +2062,10 @@ public class SmartClientSelenide extends Selenide<
 	public @Nullable String followLinkContainingIntoNewWindow(@Nonnull String text, boolean exact) {
 		waitForFullPageResponse();
 		Map<String, Object> link = map(script("return _sail.link(arguments[0], arguments[1])", text, Boolean.valueOf(exact)));
-		if (! (link.get(ELEMENT) instanceof WebElement element)) {
+		if (! (link.get("element") instanceof WebElement element)) {
 			return null;
 		}
-		trace(CLICK + link.get("href") + " into a new window");
+		trace("    click " + link.get("href") + " into a new window");
 		SelenideElement anchor = $(element);
 		prepare(anchor);
 		return openNewWindow(() -> click(anchor), "The link containing '" + text + "'");
@@ -2125,10 +2096,10 @@ public class SmartClientSelenide extends Selenide<
 		String grid = root(locator);
 		listState(grid); // its first fetch has ended, so that the refresh's fetch is the one waited for below
 		Map<String, Object> result = map(script("return _sail.listToolButton(arguments[0], arguments[1])", grid, tool));
-		if (! (result.get(BUTTON) instanceof WebElement button)) {
-			throw new IllegalStateException("Cannot press the " + tool + " tool of " + grid + ": " + result.get(ERROR));
+		if (! (result.get("button") instanceof WebElement button)) {
+			throw new IllegalStateException("Cannot press the " + tool + " tool of " + grid + ": " + result.get("error"));
 		}
-		if (Boolean.TRUE.equals(result.get(DISABLED))) {
+		if (Boolean.TRUE.equals(result.get("disabled"))) {
 			throw new IllegalStateException("The " + result.get("title") + " tool of " + grid + " is disabled");
 		}
 		trace("    Press the list grid's " + result.get("title") + " tool");
@@ -2180,7 +2151,7 @@ public class SmartClientSelenide extends Selenide<
 	public @Nonnull List<String> values(@Nonnull String locator) {
 		require(locator.replaceFirst(GRID_LOCATOR_TAIL, "}")); // wait for the item to exist
 		Map<String, Object> result = map(script("return _sail.value(arguments[0])", locator));
-		Object error = result.get(ERROR);
+		Object error = result.get("error");
 		if (error != null) {
 			throw new IllegalStateException("Could not read " + locator + ": " + error);
 		}
@@ -2237,16 +2208,16 @@ public class SmartClientSelenide extends Selenide<
 	private @Nullable Found find(@Nonnull String locator) {
 		lastRetry = Boolean.TRUE;
 		Map<String, Object> result = map(script("return _sail.find(arguments[0])", locator));
-		Object element = result.get(ELEMENT);
+		Object element = result.get("element");
 		if (element instanceof WebElement webElement) {
 			lastProblem = null;
 			return new Found($(webElement),
 								Boolean.TRUE.equals(result.get("shown")),
-								Boolean.TRUE.equals(result.get(DISABLED)),
+								Boolean.TRUE.equals(result.get("disabled")),
 								String.valueOf(result.get("locator")));
 		}
-		lastProblem = String.valueOf(result.get(ERROR));
-		lastRetry = Boolean.valueOf(Boolean.TRUE.equals(result.get(RETRY)));
+		lastProblem = String.valueOf(result.get("error"));
+		lastRetry = Boolean.valueOf(Boolean.TRUE.equals(result.get("retry")));
 		return null;
 	}
 
@@ -2301,7 +2272,7 @@ public class SmartClientSelenide extends Selenide<
 		waitForFullPageResponse();
 		// Waits for the view the step opens: the harness creates it after the page loads (its smartgen request,
 		// then the bean's fetch), or the window stack shows it after a zoom
-		until("the view " + expected + TO_SHOW, d -> {
+		until("the view " + expected + " to show", d -> {
 			waitForFullPageResponse();
 			return expected.equals(script(DESCRIBE_TOP_VIEW_SCRIPT)) ? Boolean.TRUE : null;
 		});
@@ -2540,9 +2511,9 @@ public class SmartClientSelenide extends Selenide<
 		}
 		if (script("return _sail.dialogInTheWay(arguments[0])", target) instanceof Map<?, ?> dialog) {
 			if ("ask".equals(dialog.get("kind"))) {
-				throw new IllegalStateException("An unanswered question is showing: " + dialog.get(MESSAGE));
+				throw new IllegalStateException("An unanswered question is showing: " + dialog.get("message"));
 			}
-			trace("    Dismiss the " + dialog.get("kind") + " message '" + dialog.get(MESSAGE) + "' left by an earlier step");
+			trace("    Dismiss the " + dialog.get("kind") + " message '" + dialog.get("message") + "' left by an earlier step");
 			ok();
 		}
 	}

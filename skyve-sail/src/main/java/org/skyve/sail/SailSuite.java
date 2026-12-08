@@ -62,7 +62,7 @@ import jakarta.annotation.Nullable;
  * Not thread-safe.
  */
 public final class SailSuite {
-	/** Starts each line the suite prints to the trace. */
+	/** Starts each line the suite prints to the trace, and each message it fails with. */
 	private static final String SAIL_SUITE = "SAIL suite ";
 	/**
 	 * System property naming the suite files (by prefix, comma separated) to run, e.g. {@code 03,04}.

@@ -24,17 +24,15 @@ public final class FreezeTab extends AbstractSailCall {
 		FREEZE, RESUME
 	}
 
-	/** The name of the parameter that says whether to freeze or resume. */
-	private static final String ACTION = "action";
 
 	/** Takes action and index. */
 	public FreezeTab() {
-		super(ACTION, "index");
+		super("action", "index");
 	}
 
 	@Override
 	protected @Nullable String run(@Nonnull SailCallParameters parameters, @Nonnull Context context) {
-		Action action = parameters.requiredChoice(ACTION, Action.class);
+		Action action = parameters.requiredChoice("action", Action.class);
 		int index = parameters.requiredInteger("index", 0);
 		PageLifecycle lifecycle = require(context, PageLifecycle.class);
 		List<String> handles = new ArrayList<>(context.driver().getWindowHandles());

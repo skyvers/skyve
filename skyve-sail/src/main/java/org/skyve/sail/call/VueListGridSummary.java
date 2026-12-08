@@ -19,9 +19,8 @@ import org.skyve.sail.PrimeFacesVueListGrid;
  * Plus the grid's names ({@link AbstractVueListGridCall}). Its variable is the footer afterwards, as
  * {@code Title=value; Title=value}, the form {@link VueListGridCheck}'s footer takes.
  */
+@SuppressWarnings("java:S1192") // a call's parameter names are its published vocabulary, written as scripts write them
 public final class VueListGridSummary extends AbstractVueListGridCall {
-	/** The name of the parameter that chooses the summary. */
-	private static final String SUMMARY = "summary";
 	/** The summaries, as the drop down offers them. */
 	enum Summary {
 		/** No summary. */
@@ -52,7 +51,7 @@ public final class VueListGridSummary extends AbstractVueListGridCall {
 
 	/** Takes summary and the grid's names. */
 	public VueListGridSummary() {
-		super(SUMMARY);
+		super("summary");
 	}
 
 	/**
@@ -61,12 +60,12 @@ public final class VueListGridSummary extends AbstractVueListGridCall {
 	 * @param grids	gives the driver for a leg
 	 */
 	VueListGridSummary(@Nonnull Function<Context, PrimeFacesVueListGrid> grids) {
-		super(grids, SUMMARY);
+		super(grids, "summary");
 	}
 
 	@Override
 	protected @Nullable String run(@Nonnull SailCallParameters parameters, @Nonnull Grid grid) {
-		Summary summary = parameters.requiredChoice(SUMMARY, Summary.class);
+		Summary summary = parameters.requiredChoice("summary", Summary.class);
 		PrimeFacesVueListGrid driver = grid.driver();
 		driver.summary(grid.id(), summary.label);
 		Map<String, Object> state = driver.state(grid.id());

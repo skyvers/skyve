@@ -1062,7 +1062,7 @@ public final class SailSettings {
 			if (home == null) {
 				return null;
 			}
-			file = home.resolve(".skyve").resolve(PROPERTIES);
+			file = home.resolve(".skyve").resolve("sail.properties");
 			if (! Files.isRegularFile(file)) {
 				return null;
 			}

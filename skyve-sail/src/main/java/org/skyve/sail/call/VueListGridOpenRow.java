@@ -17,12 +17,11 @@ import org.skyve.sail.PrimeFacesVueListGrid;
  * </ul>
  * Plus the grid's names ({@link AbstractVueListGridCall}). Its variable is the text of the row's first cell.
  */
+@SuppressWarnings("java:S1192") // a call's parameter names are its published vocabulary, written as scripts write them
 public final class VueListGridOpenRow extends AbstractVueListGridCall {
-	/** The name of the parameter for text in one of the row's cells. */
-	private static final String ROWCONTAINING = "rowContaining";
 	/** Takes row, rowContaining and the grid's names. */
 	public VueListGridOpenRow() {
-		super("row", ROWCONTAINING);
+		super("row", "rowContaining");
 	}
 
 	/**
@@ -31,12 +30,12 @@ public final class VueListGridOpenRow extends AbstractVueListGridCall {
 	 * @param grids	gives the driver for a leg
 	 */
 	VueListGridOpenRow(@Nonnull Function<Context, PrimeFacesVueListGrid> grids) {
-		super(grids, "row", ROWCONTAINING);
+		super(grids, "row", "rowContaining");
 	}
 
 	@Override
 	protected @Nullable String run(@Nonnull SailCallParameters parameters, @Nonnull Grid grid) {
-		String containing = parameters.optional(ROWCONTAINING);
+		String containing = parameters.optional("rowContaining");
 		if ((parameters.optional("row") != null) == (containing != null)) {
 			throw new IllegalArgumentException(name() + " takes either row or rowContaining");
 		}

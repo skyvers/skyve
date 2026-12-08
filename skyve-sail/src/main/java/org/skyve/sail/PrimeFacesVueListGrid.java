@@ -28,11 +28,8 @@ import jakarta.annotation.Nullable;
  * <p>
  * Threading: thread-confined, as the Selenide it uses is.
  */
+@SuppressWarnings("java:S1192") // trace lines and messages read whole where they are written
 public class PrimeFacesVueListGrid {
-	/** Suffix of the trace line for a gesture that is not needed because the grid shows the wanted state. */
-	private static final String ALREADY = " already";
-	/** Prefix of the trace line for a choice. */
-	private static final String CHOOSE = "    choose ";
 	/** Key of the Snapshot button's label in the grid state that the page reports. */
 	private static final String SNAPSHOT = "snapshot";
 	/**
@@ -314,7 +311,7 @@ public class PrimeFacesVueListGrid {
 			throw new IllegalStateException("The Vue list grid " + gridId + " has no summary");
 		}
 		if (summary.equals(state(gridId).get("summary"))) {
-			selenide.trace("    the summary is " + (summary.isEmpty() ? "none" : summary) + ALREADY);
+			selenide.trace("    the summary is " + (summary.isEmpty() ? "none" : summary) + " already");
 			return;
 		}
 		selenide.trace("    choose the summary " + (summary.isEmpty() ? "(none)" : summary));
@@ -340,10 +337,10 @@ public class PrimeFacesVueListGrid {
 		String label = any ? "Match Any" : "Match All";
 		Map<String, Object> state = state(gridId);
 		if (label.equals(state.get("operator"))) {
-			selenide.trace("    it shows " + label + ALREADY);
+			selenide.trace("    it shows " + label + " already");
 			return;
 		}
-		selenide.trace(CHOOSE + label);
+		selenide.trace("    choose " + label);
 		// The operator is in the grid's request only when a column is filtered
 		boolean fetch = ! ((List<String>) Objects.requireNonNull(state.get("filtered"))).isEmpty();
 		long fetches = selenide.markVueListGridFetch();
@@ -401,7 +398,7 @@ public class PrimeFacesVueListGrid {
 		}
 		Object before = state(gridId).get("page");
 		if ((page == Page.NUMBER) && String.valueOf(number).equals(before)) {
-			selenide.trace("    it shows page " + number + ALREADY);
+			selenide.trace("    it shows page " + number + " already");
 			return;
 		}
 		selenide.trace("    go to the " + what);
@@ -432,7 +429,7 @@ public class PrimeFacesVueListGrid {
 			selenide.trace("    it shows " + rows + " rows per page already");
 			return;
 		}
-		selenide.trace(CHOOSE + rows + " rows per page");
+		selenide.trace("    choose " + rows + " rows per page");
 		long fetches = selenide.markVueListGridFetch();
 		selenide.chooseVueDropdownOption(dropdown, label);
 		selenide.waitForVueListGridFetch(fetches);
@@ -559,7 +556,7 @@ public class PrimeFacesVueListGrid {
 	 */
 	private void clickMenuItem(@Nonnull String label) {
 		String shownLabel = truncated(label);
-		selenide.trace(CHOOSE + shownLabel);
+		selenide.trace("    choose " + shownLabel);
 		// Wait for the item to be shown, and its menu's opening transition to end
 		Object found = selenide.waitFor(d -> selenide.js(
 				"var label = arguments[0], menu = document.querySelector('.p-tieredmenu-overlay');" +
@@ -665,7 +662,7 @@ public class PrimeFacesVueListGrid {
 		if (choice == null) {
 			throw new IllegalStateException(String.format("The context menu of row %d of %s has no enabled %s: it offers %s", Integer.valueOf(row), gridId, item, result));
 		}
-		selenide.trace(CHOOSE + item);
+		selenide.trace("    choose " + item);
 		if ("Popout Detail".equals(item)) {
 			selenide.click($(choice));
 		}

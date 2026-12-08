@@ -20,12 +20,11 @@ import org.skyve.sail.PrimeFacesVueListGrid.Snapshot;
  * Plus the grid's names ({@link AbstractVueListGridCall}). Its variable is the snapshot the grid's Snapshot button
  * shows afterwards ({@code None} for none).
  */
+@SuppressWarnings("java:S1192") // a call's parameter names are its published vocabulary, written as scripts write them
 public final class VueListGridSnapshot extends AbstractVueListGridCall {
-	/** The name of the parameter for what to do with the snapshot. */
-	private static final String ACTION = "action";
 	/** Takes action, name and the grid's names. */
 	public VueListGridSnapshot() {
-		super(ACTION, "name");
+		super("action", "name");
 	}
 
 	/**
@@ -34,12 +33,12 @@ public final class VueListGridSnapshot extends AbstractVueListGridCall {
 	 * @param grids	gives the driver for a leg
 	 */
 	VueListGridSnapshot(@Nonnull Function<Context, PrimeFacesVueListGrid> grids) {
-		super(grids, ACTION, "name");
+		super(grids, "action", "name");
 	}
 
 	@Override
 	protected @Nullable String run(@Nonnull SailCallParameters parameters, @Nonnull Grid grid) {
-		Snapshot action = parameters.requiredChoice(ACTION, Snapshot.class);
+		Snapshot action = parameters.requiredChoice("action", Snapshot.class);
 		String name = (action == Snapshot.NONE) ? parameters.optional("name") : parameters.required("name");
 		if ((action == Snapshot.NONE) && (name != null)) {
 			throw new IllegalArgumentException(name() + " takes no name with action none");
