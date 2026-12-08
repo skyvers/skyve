@@ -19,7 +19,7 @@ import org.skyve.sail.BrowserConfiguration.Browsers;
 
 /**
  * Tests the device profile and extra browser arguments of {@link BrowserConfiguration}, the arguments that
- * {@link CrossBrowserSelenium} builds from them, and how the workflow tells two devices apart, without a browser.
+ * {@link CrossBrowserSelenium} builds from them, and how the scenario tells two devices apart, without a browser.
  */
 class DeviceProfileTest {
 	private static final Path DIR = Path.of("target", "device-profile-test", "phone-1").toAbsolutePath();

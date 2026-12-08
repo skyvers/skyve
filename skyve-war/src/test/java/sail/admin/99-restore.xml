@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <!--
-	Admin suite (admin.suite.xml), the restore, as a workflow across both renderers. The one real restore comes first, so
+	Admin suite (admin.suite.xml), the restore, as a scenario across both renderers. The one real restore comes first, so
 	that nothing can fail before the data is back (sc/99-truncate.xml may have just truncated it):
 	- SmartClient restores the newest backup (its own, from 00-backup.xml), declining it once first, waits for the job,
 	  signs in again, checks that 00-marker.xml's marker has gone, and deletes its backup;
@@ -9,7 +9,7 @@
 	The suite runs this even when members fail (sc/99-truncate.xml too), but only once 00-precondition.xml and
 	00-backup.xml passed.
 -->
-<workflow testStrategy="Assert"
+<scenario testStrategy="Assert"
 			xsi:schemaLocation="http://www.skyve.org/xml/sail ../../../../main/java/schemas/sail.xsd"
 			xmlns="http://www.skyve.org/xml/sail"
 			xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
@@ -133,4 +133,4 @@
 			<logout />
 		</after>
 	</automation>
-</workflow>
+</scenario>

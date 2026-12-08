@@ -188,7 +188,7 @@ here.
   - Deployed integration tests can be reused. See [Deployed Integration Testing](deployed-integration-testing.md).
 - **SAIL:**
   - A point-and-click recorder for SmartClient and PrimeFaces.
-  - Suites, workflows, tags and tiers, and a `SailLoad` load runner.
+  - Suites, scenarios, tags and tiers, and a `SailLoad` load runner.
   - Browser control and 25 standard calls (`Offline`, `Throttle`, `FailRequests`,
     `SwitchTab`, `StartDevice` and more).
   - Per-member browsers, device profiles, step snapshots and video, and HTML evidence pages.
@@ -557,6 +557,15 @@ SAIL tests):
    merged back as usual.
 5. **Move the app's own calls out of `util`.** Assemble deletes every file under
    `src/test/java/util` before it copies, so keep them in your own test package.
+6. **Rename SAIL's workflow to scenario** in the app's own SAIL tests and scripts. The
+   `<workflow>` element is now `<scenario>`, `SailWorkflow` is `SailScenario`, and the base
+   `AbstractInterpretedSailWorkflow` is `AbstractInterpretedSailScenario` (assemble removes the
+   old base with the rest of `util`), with `sailWorkflow(...)`, `sailWorkflowString(...)` and
+   `sailWorkflowFile(...)` now `sailScenario(...)`, `sailScenarioString(...)` and
+   `sailScenarioFile(...)`. In `XMLMetaData`, the `...SAILWorkflow...` methods are
+   `...SAILScenario...` and `SAILRoot.WORKFLOW` is `SAILRoot.SCENARIO`; in a load run,
+   `VirtualUser.workflow()` is `scenario()`. A script that still says `<workflow>` fails to
+   load with the parser's error.
 
 See [SAIL: Adding SAIL to an Application](sail.md#adding-sail-to-an-application).
 

@@ -30,7 +30,7 @@ import org.skyve.metadata.sail.language.Automation;
 import org.skyve.metadata.sail.language.Automation.TestStrategy;
 import org.skyve.metadata.sail.language.Suite;
 import org.skyve.metadata.sail.language.Suite.Evidence;
-import org.skyve.metadata.sail.language.Workflow;
+import org.skyve.metadata.sail.language.Scenario;
 
 import org.skyve.sail.SailSuite.Outcome;
 import org.skyve.sail.SailSuite.Summary;
@@ -190,7 +190,7 @@ class SailSuiteTest {
 		Suite suite = XMLMetaData.unmarshalSAILSuiteString(SUITE, "s.suite.xml");
 		return SailSuite.of(suite, "s.suite.xml", member -> {
 			if (member.path().equals(skipped)) {
-				throw new TestAbortedException("SAIL workflow: " + skipped + " skipped: Offline needs NETWORK_CONDITIONS, which firefox doesn't support");
+				throw new TestAbortedException("SAIL scenario: " + skipped + " skipped: Offline needs NETWORK_CONDITIONS, which firefox doesn't support");
 			}
 			if (member.path().equals(failed)) {
 				throw new AssertionError(failed + " failed its step");
@@ -208,7 +208,7 @@ class SailSuiteTest {
 		TestAbortedException e = assertThrows(TestAbortedException.class, sailSuite::run);
 		String message = e.getMessage();
 		assertAll(() -> assertTrue(message.startsWith("SAIL suite s.suite.xml: 6 passed, 0 failed, 3 skipped\n"), message),
-					() -> assertTrue(message.contains("\n  skipped: pf/02-users.xml: SAIL workflow: pf/02-users.xml skipped: Offline needs NETWORK_CONDITIONS"),
+					() -> assertTrue(message.contains("\n  skipped: pf/02-users.xml: SAIL scenario: pf/02-users.xml skipped: Offline needs NETWORK_CONDITIONS"),
 										message),
 					() -> assertTrue(message.contains("\n  skipped: pf/03-uses-users.xml: requires pf/02-users.xml, which was skipped"), message),
 					() -> assertTrue(e.getCause() instanceof TestAbortedException, "the member's skip is the cause"));
@@ -223,7 +223,7 @@ class SailSuiteTest {
 		assertAll(() -> assertEquals(1, e.getFailures().size()),
 					() -> assertEquals("SAIL suite s.suite.xml: sc/03-security.xml failed: sc/03-security.xml failed its step", e.getFailures().get(0).getMessage()),
 					() -> assertTrue(eMessage.startsWith("SAIL suite s.suite.xml: 5 passed, 1 failed, 3 skipped"), eMessage),
-					() -> assertTrue(eMessage.contains("\n  skipped: pf/02-users.xml: SAIL workflow: pf/02-users.xml skipped: "), eMessage));
+					() -> assertTrue(eMessage.contains("\n  skipped: pf/02-users.xml: SAIL scenario: pf/02-users.xml skipped: "), eMessage));
 	}
 
 	/**
@@ -286,20 +286,20 @@ class SailSuiteTest {
 	@Test
 	void aLegsSettingsTakeTheSuiteDefaultTheOverrideAndTheLock() {
 		Suite suite = XMLMetaData.unmarshalSAILSuiteString(SUITE, "s.suite.xml");
-		Workflow workflow = new Workflow();
+		Scenario scenario = new Scenario();
 		Automation automation = new Automation();
-		workflow.getAutomations().add(automation);
+		scenario.getAutomations().add(automation);
 		SailSettings.Environment override = new SailSettings.Environment(Map.of(SailSettings.TEST_STRATEGY, "None"), Map.of(), null,
 																		Path.of("").toAbsolutePath());
 		SailSettings.Environment none = SailSettings.Environment.none();
-		SailWorkflow.Member ordinary = new SailWorkflow.Member(suite, "s.suite.xml", suite.getMembers().get(0), null);
-		SailWorkflow.Member locked = new SailWorkflow.Member(suite, "s.suite.xml", suite.getSetUps().get(0), "set-up");
+		SailScenario.Member ordinary = new SailScenario.Member(suite, "s.suite.xml", suite.getMembers().get(0), null);
+		SailScenario.Member locked = new SailScenario.Member(suite, "s.suite.xml", suite.getSetUps().get(0), "set-up");
 
-		SailSettings suiteDefault = SailWorkflow.legSettings(SailSettings.resolve(none, List.of()), "pf/01-session.xml", workflow, automation, ordinary);
-		SailSettings overridden = SailWorkflow.legSettings(SailSettings.resolve(override, List.of()), "pf/01-session.xml", workflow, automation, ordinary);
-		SailSettings kept = SailWorkflow.legSettings(SailSettings.resolve(override, List.of()), "00-precondition.xml", workflow, automation, locked);
-		workflow.setTestStrategy(TestStrategy.Verify);
-		SailSettings workflowDefault = SailWorkflow.legSettings(SailSettings.resolve(override, List.of()), "00-precondition.xml", workflow, automation, locked)
+		SailSettings suiteDefault = SailScenario.legSettings(SailSettings.resolve(none, List.of()), "pf/01-session.xml", scenario, automation, ordinary);
+		SailSettings overridden = SailScenario.legSettings(SailSettings.resolve(override, List.of()), "pf/01-session.xml", scenario, automation, ordinary);
+		SailSettings kept = SailScenario.legSettings(SailSettings.resolve(override, List.of()), "00-precondition.xml", scenario, automation, locked);
+		scenario.setTestStrategy(TestStrategy.Verify);
+		SailSettings scenarioDefault = SailScenario.legSettings(SailSettings.resolve(override, List.of()), "00-precondition.xml", scenario, automation, locked)
 											.with(SailSettings.automation(null, null));
 		assertAll(() -> assertEquals(TestStrategy.Verify, suiteDefault.testStrategy()),
 					() -> assertEquals("suite s.suite.xml", strategySource(suiteDefault)),
@@ -310,8 +310,8 @@ class SailSuiteTest {
 					() -> assertEquals("suite s.suite.xml", source(kept, SailSettings.EVIDENCE), "only the strategy is locked"),
 					() -> assertEquals("testStrategy override None from -Dsail.testStrategy not applied: locked (set-up)",
 										kept.describe().get(kept.describe().size() - 1)),
-					() -> assertEquals(TestStrategy.Verify, workflowDefault.testStrategy(), "the lock survives with(): the workflow's own default"),
-					() -> assertNull(SailWorkflow.lockOf(suite, suite.getMembers().get(0))));
+					() -> assertEquals(TestStrategy.Verify, scenarioDefault.testStrategy(), "the lock survives with(): the scenario's own default"),
+					() -> assertNull(SailScenario.lockOf(suite, suite.getMembers().get(0))));
 	}
 
 	/** Only the locked members that run are noted: a choice leaves out an unchosen locked member's note. */
@@ -336,7 +336,7 @@ class SailSuiteTest {
 					<restore file="99-gone.xml"/>
 				</suite>
 				""");
-		SailWorkflow engine = new SailWorkflow(new SailViewRoles());
+		SailScenario engine = new SailScenario(new SailViewRoles());
 		String path = file.toString();
 		IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> SailSuite.file(path, engine));
 		assertEquals("SAIL suite " + path + " names member files that do not exist: [pf/02-gone.xml, 99-gone.xml]", e.getMessage());
@@ -345,7 +345,7 @@ class SailSuiteTest {
 	/** A test's settings given to an engine-loaded suite are the engine's too, which runs the members. */
 	@Test
 	void aSuitesSettingsAreItsEnginesToo() {
-		SailWorkflow engine = new SailWorkflow(new SailViewRoles());
+		SailScenario engine = new SailScenario(new SailViewRoles());
 		SailSettings.Code code = SailSettings.code();
 		SailSuite.resource("org/skyve/sail/fixtures/plain.suite.xml", engine).settings(code);
 		assertSame(code, engine.settings());
@@ -353,7 +353,7 @@ class SailSuiteTest {
 
 	@Test
 	void anEntryThatIsNeitherAFileNorAResourceSaysSo() {
-		SailWorkflow engine = new SailWorkflow(new SailViewRoles());
+		SailScenario engine = new SailScenario(new SailViewRoles());
 		IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> SailSuite.runEntry("no/such/entry.xml", engine));
 		assertEquals("no/such/entry.xml is neither a file nor a resource on the test classpath", e.getMessage());
 	}
@@ -367,8 +367,8 @@ class SailSuiteTest {
 	 * Gives an engine that starts mock browsers and only records the automations it runs, with the given
 	 * registered users' roles, so that suites can be run from files and resources.
 	 */
-	private static SailWorkflow engine(List<String> legs) {
-		return new SailWorkflow(new SailViewRoles(),
+	private static SailScenario engine(List<String> legs) {
+		return new SailScenario(new SailViewRoles(),
 								(smartClient, configuration, resolved) -> mock(PrimeFacesSelenide.class),
 								(automation, browser, run, settings) -> legs.add(automation.getInteractions().get(0).getName()),
 								new SailSettings.Environment(Map.of(SailSettings.BASE_URL, "http://localhost:1/sail-suite-test/"), Map.of(), null,
@@ -388,7 +388,7 @@ class SailSuiteTest {
 	 * @param entry	the entry
 	 * @param engine	the engine that runs it
 	 */
-	private void runEntry(String entry, SailWorkflow engine) {
+	private void runEntry(String entry, SailScenario engine) {
 		JvmSettings.isolated(emptyHome, () -> {
 			SailSuite.runEntry(entry, engine);
 			return null;
@@ -408,7 +408,7 @@ class SailSuiteTest {
 				</suite>
 				""");
 		List<String> legs = new ArrayList<>();
-		SailWorkflow engine = engine(legs);
+		SailScenario engine = engine(legs);
 
 		runEntry(suite.toString(), engine);
 
@@ -417,23 +417,23 @@ class SailSuiteTest {
 	}
 
 	@Test
-	void anEntryThatIsAWorkflowFileRunsItsAutomations(@TempDir Path folder) throws IOException {
-		Path workflow = Files.writeString(folder.resolve("w.xml"), "<workflow xmlns=\"http://www.skyve.org/xml/sail\">" +
-																		MEMBER.formatted("one").replace(" xmlns=\"http://www.skyve.org/xml/sail\"", "") + "</workflow>");
+	void anEntryThatIsAScenarioFileRunsItsAutomations(@TempDir Path folder) throws IOException {
+		Path scenario = Files.writeString(folder.resolve("w.xml"), "<scenario xmlns=\"http://www.skyve.org/xml/sail\">" +
+																		MEMBER.formatted("one").replace(" xmlns=\"http://www.skyve.org/xml/sail\"", "") + "</scenario>");
 		List<String> legs = new ArrayList<>();
-		runEntry(workflow.toString(), engine(legs));
+		runEntry(scenario.toString(), engine(legs));
 		assertEquals(List.of("one"), legs);
 	}
 
-	/** An entry on the classpath is a suite (its members found in its own folder) or a workflow. */
+	/** An entry on the classpath is a suite (its members found in its own folder) or a scenario. */
 	@Test
-	void anEntryThatIsAResourceRunsAsASuiteOrAsAWorkflow() {
+	void anEntryThatIsAResourceRunsAsASuiteOrAsAScenario() {
 		List<String> suiteLegs = new ArrayList<>();
-		List<String> workflowLegs = new ArrayList<>();
+		List<String> scenarioLegs = new ArrayList<>();
 		runEntry("org/skyve/sail/fixtures/plain.suite.xml", engine(suiteLegs));
-		runEntry("org/skyve/sail/fixtures/workflow.xml", engine(workflowLegs));
+		runEntry("org/skyve/sail/fixtures/scenario.xml", engine(scenarioLegs));
 		assertAll(() -> assertEquals(5, suiteLegs.size(), suiteLegs.toString()),
-					() -> assertEquals(List.of("i"), workflowLegs));
+					() -> assertEquals(List.of("i"), scenarioLegs));
 	}
 
 	/** A suite resource at the top of the classpath finds its members at the top too. */

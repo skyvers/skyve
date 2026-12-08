@@ -3,7 +3,7 @@ package sail.kitchenSink.pf;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
-import util.AbstractInterpretedSailWorkflow;
+import util.AbstractInterpretedSailScenario;
 
 /**
  * When PrimeFaces shows required-field messages, in each PrimeFaces
@@ -14,23 +14,23 @@ import util.AbstractInterpretedSailWorkflow;
  * desktop browser for {@code external}.
  */
 @Tag("sail")
-class PrimeFacesRequiredMessagesSailIT extends AbstractInterpretedSailWorkflow {
+class PrimeFacesRequiredMessagesSailIT extends AbstractInterpretedSailScenario {
 	@Test
 	@SuppressWarnings("java:S2699") // the SAIL script's test steps are the assertions: the harness fails the test when one fails
 	void tablet() {
-		sailWorkflowString(automation("tablet", "tablet"));
+		sailScenarioString(automation("tablet", "tablet"));
 	}
 
 	@Test
 	@SuppressWarnings("java:S2699") // the SAIL script's test steps are the assertions: the harness fails the test when one fails
 	void phone() {
-		sailWorkflowString(automation("phone", "phone"));
+		sailScenarioString(automation("phone", "phone"));
 	}
 
 	@Test
 	@SuppressWarnings("java:S2699") // the SAIL script's test steps are the assertions: the harness fails the test when one fails
 	void external() {
-		sailWorkflowString(automation("external", "desktop"));
+		sailScenarioString(automation("external", "desktop"));
 	}
 
 	/**

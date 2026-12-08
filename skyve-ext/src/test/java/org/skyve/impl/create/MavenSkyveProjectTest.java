@@ -757,7 +757,8 @@ class MavenSkyveProjectTest {
 	/**
 	 * An application assembled while the SAIL harness was source under {@code util/sail} is assembled again from a
 	 * Skyve whose {@code util} holds only the test bases (the harness is now the skyve-sail jar): the old harness
-	 * source and resources go, the bases come, and the application's own tests stay.
+	 * source and resources go, the bases come, and the application's own tests stay. A base Skyve renamed since (the
+	 * workflow base, now the scenario base) goes too, as every file in the application's {@code util} is replaced.
 	 */
 	@Test
 	void reassemblingRemovesTheOldUtilSailHarnessAndKeepsOnlyTheBases() throws IOException {
@@ -765,6 +766,7 @@ class MavenSkyveProjectTest {
 		Path skyveUtil = skyveDir.toPath().resolve("skyve-war/src/test/java/util");
 		Files.writeString(skyveUtil.resolve("InternalBaseH2Test.java"), "customer = \"bizhub\";");
 		Files.writeString(skyveUtil.resolve("AbstractH2Test.java"), "base");
+		Files.writeString(skyveUtil.resolve("AbstractInterpretedSailScenario.java"), "scenario base");
 		File projectDir = Files.createDirectory(tempFolder.resolve("project")).toFile();
 		for (String rel : new String[]{
 				"src/main/java/modules/admin",
@@ -783,6 +785,7 @@ class MavenSkyveProjectTest {
 		Path appTestResources = projectDir.toPath().resolve("src/test/resources");
 		List<Path> oldHarness = List.of(appTest.resolve("util/sail/SailWorkflow.java"),
 										appTest.resolve("util/sail/call/SwitchTab.java"),
+										appTest.resolve("util/AbstractInterpretedSailWorkflow.java"),
 										appTestResources.resolve("util/sail/smartclient-sail.js"),
 										appTestResources.resolve("util/sail/media/player.js"));
 		for (Path file : oldHarness) {
@@ -812,7 +815,7 @@ class MavenSkyveProjectTest {
 		try (Stream<Path> walk = Files.walk(appTestResources)) {
 			testResources = walk.filter(Files::isRegularFile).map(f -> appTestResources.relativize(f).toString()).toList();
 		}
-		assertAll(() -> assertEquals(List.of("util/AbstractH2Test.java", "util/InternalBaseH2Test.java"), utilFiles,
+		assertAll(() -> assertEquals(List.of("util/AbstractH2Test.java", "util/AbstractInterpretedSailScenario.java", "util/InternalBaseH2Test.java"), utilFiles,
 										"only the bases are in util"),
 					() -> assertEquals(List.of(), testResources, "no old harness resource is left"),
 					() -> assertEquals("customer = \"testCustomer\";", Files.readString(appTest.resolve("util/InternalBaseH2Test.java")),

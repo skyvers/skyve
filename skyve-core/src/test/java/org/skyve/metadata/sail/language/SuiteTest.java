@@ -117,18 +117,18 @@ class SuiteTest {
 	}
 
 	@Test
-	void theAutomationsStrategyWinsThenTheWorkflowsThenTheSuitesForAnUnlockedMember() {
+	void theAutomationsStrategyWinsThenTheScenariosThenTheSuitesForAnUnlockedMember() {
 		Suite suite = suite("", "01-c.xml", null);
 		OrdinarySuiteMember member = suite.getMembers().get(0);
-		Workflow workflow = new Workflow();
+		Scenario scenario = new Scenario();
 		Automation automation = new Automation();
-		assertNull(suite.getEffectiveTestStrategy(member, workflow, automation));
+		assertNull(suite.getEffectiveTestStrategy(member, scenario, automation));
 		suite.setTestStrategy(TestStrategy.None);
-		assertEquals(TestStrategy.None, suite.getEffectiveTestStrategy(member, workflow, automation));
-		workflow.setTestStrategy(TestStrategy.Verify);
-		assertEquals(TestStrategy.Verify, suite.getEffectiveTestStrategy(member, workflow, automation));
+		assertEquals(TestStrategy.None, suite.getEffectiveTestStrategy(member, scenario, automation));
+		scenario.setTestStrategy(TestStrategy.Verify);
+		assertEquals(TestStrategy.Verify, suite.getEffectiveTestStrategy(member, scenario, automation));
 		automation.setTestStrategy(TestStrategy.Assert);
-		assertEquals(TestStrategy.Assert, suite.getEffectiveTestStrategy(member, workflow, automation));
+		assertEquals(TestStrategy.Assert, suite.getEffectiveTestStrategy(member, scenario, automation));
 	}
 
 	@Test
@@ -139,18 +139,18 @@ class SuiteTest {
 		locked.setLockTestStrategy(Boolean.TRUE);
 		SuiteMember setUp = suite.getSetUps().get(0);
 		SuiteMember restore = restore(suite);
-		Workflow workflow = new Workflow();
+		Scenario scenario = new Scenario();
 		Automation automation = new Automation();
 		// with nothing stated, a locked member resolves to Assert, never to null or the suite's None
-		assertAll(() -> assertEquals(TestStrategy.Assert, suite.getEffectiveTestStrategy(setUp, workflow, automation)),
-					() -> assertEquals(TestStrategy.Assert, suite.getEffectiveTestStrategy(locked, workflow, automation)),
-					() -> assertEquals(TestStrategy.Assert, suite.getEffectiveTestStrategy(restore, workflow, automation)));
+		assertAll(() -> assertEquals(TestStrategy.Assert, suite.getEffectiveTestStrategy(setUp, scenario, automation)),
+					() -> assertEquals(TestStrategy.Assert, suite.getEffectiveTestStrategy(locked, scenario, automation)),
+					() -> assertEquals(TestStrategy.Assert, suite.getEffectiveTestStrategy(restore, scenario, automation)));
 		suite.setTestStrategy(null);
-		assertEquals(TestStrategy.Assert, suite.getEffectiveTestStrategy(setUp, workflow, automation));
-		workflow.setTestStrategy(TestStrategy.Verify);
-		assertEquals(TestStrategy.Verify, suite.getEffectiveTestStrategy(setUp, workflow, automation));
+		assertEquals(TestStrategy.Assert, suite.getEffectiveTestStrategy(setUp, scenario, automation));
+		scenario.setTestStrategy(TestStrategy.Verify);
+		assertEquals(TestStrategy.Verify, suite.getEffectiveTestStrategy(setUp, scenario, automation));
 		automation.setTestStrategy(TestStrategy.None);
-		assertEquals(TestStrategy.None, suite.getEffectiveTestStrategy(locked, workflow, automation));
+		assertEquals(TestStrategy.None, suite.getEffectiveTestStrategy(locked, scenario, automation));
 	}
 
 	@Test

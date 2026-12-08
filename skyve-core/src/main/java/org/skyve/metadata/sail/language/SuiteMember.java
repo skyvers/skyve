@@ -12,7 +12,7 @@ import jakarta.xml.bind.annotation.XmlList;
 import jakarta.xml.bind.annotation.XmlType;
 
 /**
- * A SAIL file that a {@link Suite} runs: a {@code <workflow>} file, or an {@code <automation>} file (a workflow of one).
+ * A SAIL file that a {@link Suite} runs: a {@code <scenario>} file, or an {@code <automation>} file (a scenario of one).
  * This type is a suite's {@code <setUp>} and {@code <restore>}; an ordinary {@code <member>} is an
  * {@link OrdinarySuiteMember}.
  *
@@ -33,7 +33,7 @@ public class SuiteMember {
 	private final List<String> requires = new ArrayList<>();
 
 	/**
-	 * Returns the workflow or automation file, relative to the suite file's folder.
+	 * Returns the scenario or automation file, relative to the suite file's folder.
 	 *
 	 * @return the file; never {@code null} in a suite that passed {@link Suite#validate(String)}
 	 */
@@ -42,7 +42,7 @@ public class SuiteMember {
 	}
 
 	/**
-	 * Sets the workflow or automation file, relative to the suite file's folder.
+	 * Sets the scenario or automation file, relative to the suite file's folder.
 	 *
 	 * @param file	the file; a blank value is stored as {@code null}, which {@link Suite#validate(String)} rejects
 	 */

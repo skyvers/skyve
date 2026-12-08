@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <!--
-	Admin suite (admin.suite.xml), PrimeFaces: Reports, as a workflow, because PrimeFaces only runs and schedules reports: a report
+	Admin suite (admin.suite.xml), PrimeFaces: Reports, as a scenario, because PrimeFaces only runs and schedules reports: a report
 	is designed in SmartClient (its Report Designer, and the wizard that creates one, are desktop only), listed in the Reports
 	menu item (tablet and external only) and run and scheduled in PrimeFaces, and Report Schedules (desktop only) shows the
 	schedule. Automations, in order: SmartClient designs a report whose parameter is required; PrimeFaces lists it, runs it with
@@ -10,7 +10,7 @@
 	The Reports menu item is the only Reports one PrimeFaces shows. Downloads are requested but their content is not
 	checked: SAIL has no step for downloads (docs/sail.md, Known Limitations).
 -->
-<workflow testStrategy="Assert"
+<scenario testStrategy="Assert"
 			xsi:schemaLocation="http://www.skyve.org/xml/sail ../../../../../main/java/schemas/sail.xsd"
 			xmlns="http://www.skyve.org/xml/sail"
 			xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
@@ -180,4 +180,4 @@
 			<logout />
 		</after>
 	</automation>
-</workflow>
+</scenario>

@@ -42,7 +42,7 @@ import org.skyve.sail.SailMedia.Story;
  * stepping with the buttons and the arrow keys, seeking, and playing to the end; its run has a step during which no
  * frame was drawn, which must still be the step shown when it is clicked (it once showed the step before). The list of
  * runs: its "Failed only" and text filters, which hide the runs, headings and sessions with nothing to show, and
- * match the suite's, workflow's and runs' descriptions. The pages come from a JDK {@link HttpServer}, so this needs
+ * match the suite's, scenario's and runs' descriptions. The pages come from a JDK {@link HttpServer}, so this needs
  * no Skyve server; it needs Chrome. The frames are not real images: the test reads which one the player shows from
  * its source.
  */
@@ -186,7 +186,7 @@ class SailMediaPagesSailIT {
 	}
 
 	/**
-	 * Writes a list of two sessions: the newer has a suite file with a run and a workflow of two legs (the second
+	 * Writes a list of two sessions: the newer has a suite file with a run and a scenario of two legs (the second
 	 * failed), then a second suite file with one run; the older has one run.
 	 */
 	private void openTheListOfRuns() throws IOException {
@@ -219,7 +219,7 @@ class SailMediaPagesSailIT {
 		openTheListOfRuns();
 		driver.findElement(By.id("failedOnly")).click();
 		assertAll(() -> assertEquals(List.of("HM2 office: recalls it"), shownRuns()),
-					() -> assertEquals(List.of("10-home.xml", "HM2"), shownHeadings(), "its file and its workflow"),
+					() -> assertEquals(List.of("10-home.xml", "HM2"), shownHeadings(), "its file and its scenario"),
 					() -> assertEquals(1L, shownSessions(), "the older session has no failed run"),
 					() -> assertEquals("1 shown", driver.findElement(By.id("shown")).getText()));
 		driver.findElement(By.id("failedOnly")).click();
@@ -239,8 +239,8 @@ class SailMediaPagesSailIT {
 					() -> assertEquals(List.of("20-checkout.xml"), shownHeadings()),
 					() -> assertEquals(1L, shownSessions()));
 		find.clear();
-		find.sendKeys("workflow");
-		assertAll("a workflow heading's text",
+		find.sendKeys("scenario");
+		assertAll("a scenario heading's text",
 					() -> assertEquals(List.of("HM2 phone: works offline", "HM2 office: recalls it"), shownRuns()),
 					() -> assertEquals(List.of("10-home.xml", "HM2"), shownHeadings()),
 					() -> assertEquals("2 shown", driver.findElement(By.id("shown")).getText()));
@@ -253,7 +253,7 @@ class SailMediaPagesSailIT {
 	}
 
 	/**
-	 * Writes a list of one session: a suite with a description, whose member file has a run and a workflow of two legs,
+	 * Writes a list of one session: a suite with a description, whose member file has a run and a scenario of two legs,
 	 * each with descriptions; then a run outside the suite.
 	 */
 	private void openTheListOfStories() throws IOException {
@@ -272,7 +272,7 @@ class SailMediaPagesSailIT {
 	}
 
 	/**
-	 * The text filter matches a suite's, a workflow's and a run's descriptions, and text that runs on from one paragraph
+	 * The text filter matches a suite's, a scenario's and a run's descriptions, and text that runs on from one paragraph
 	 * to the next; the suite's heading shows while any of its runs does.
 	 */
 	@Test
@@ -288,12 +288,12 @@ class SailMediaPagesSailIT {
 		assertEquals(3, shownRuns().size(), "across the suite's two paragraphs");
 		find.clear();
 		find.sendKeys("office recalls");
-		assertEquals(List.of("HM2 phone: works offline", "HM2 office: recalls it"), shownRuns(), "the workflow's description");
+		assertEquals(List.of("HM2 phone: works offline", "HM2 office: recalls it"), shownRuns(), "the scenario's description");
 		find.clear();
 		find.sendKeys("day's inspections");
 		assertAll("a run's own description",
 					() -> assertEquals(List.of("HM1 home lists inspections"), shownRuns()),
-					() -> assertEquals(2, shownHeadings().size(), "the suite and its file; not the workflow, which has no run shown"));
+					() -> assertEquals(2, shownHeadings().size(), "the suite and its file; not the scenario, which has no run shown"));
 		find.clear();
 		find.sendKeys("checks out");
 		assertAll("a run outside the suite: no suite heading",
@@ -362,7 +362,7 @@ class SailMediaPagesSailIT {
 						.map(row -> row.findElement(By.cssSelector(".summary")).getText()).toList();
 	}
 
-	/** The file and workflow headings shown, in order (a workflow by its title). */
+	/** The file and scenario headings shown, in order (a scenario by its title). */
 	private List<String> shownHeadings() {
 		return driver.findElements(By.cssSelector("tr[data-header]")).stream().filter(WebElement::isDisplayed)
 						.map(row -> row.findElements(By.cssSelector(".summary")).isEmpty() ? row.getText()

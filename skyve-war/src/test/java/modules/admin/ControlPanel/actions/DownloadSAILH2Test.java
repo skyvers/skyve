@@ -79,7 +79,7 @@ class DownloadSAILH2Test extends AbstractH2TestTruncate {
 		assertAll(() -> assertEquals("Sail.java", download.getFileName()),
 					() -> assertEquals(MimeType.plain, download.getMimeType()),
 					() -> assertTrue(source.contains("public class Sail extends PrimeFacesSelenium {"), source),
-					() -> assertTrue(source.contains("startBrowser(SailWorkflow.defaultBrowser(UserAgentType.tablet).baseUrl(\"" +
+					() -> assertTrue(source.contains("startBrowser(SailScenario.defaultBrowser(UserAgentType.tablet).baseUrl(\"" +
 														ControlPanelSAILFixture.BASE_URL + "\"));"), source),
 					() -> assertTrue(source.contains("login(null, \"TestUser\", \"pass\\\"word\");"), source),
 					() -> assertNull(bean.getUnescapedResults(), "the results are cleared"));
@@ -107,7 +107,7 @@ class DownloadSAILH2Test extends AbstractH2TestTruncate {
 
 		assertEquals("Sail.java", download.getFileName());
 		String source = text(download);
-		assertTrue(source.contains("SailWorkflow.defaultBrowser(UserAgentType.desktop)"), source);
+		assertTrue(source.contains("SailScenario.defaultBrowser(UserAgentType.desktop)"), source);
 		assertCompiles(source, classes);
 	}
 

@@ -43,17 +43,17 @@ import org.skyve.impl.util.XMLMetaData;
 import org.skyve.metadata.sail.language.Automation;
 import org.skyve.metadata.sail.language.Suite;
 import org.skyve.metadata.sail.language.SuiteMember;
-import org.skyve.metadata.sail.language.Workflow;
+import org.skyve.metadata.sail.language.Scenario;
 import org.skyve.web.UserAgentType;
 
 /**
- * Tests the browser's lifecycle in the workflow engine, without a browser: the browsers are mocks, and each leg only
+ * Tests the browser's lifecycle in the scenario engine, without a browser: the browsers are mocks, and each leg only
  * records that it ran. A suite member that passes keeps its browser for the next, unless the suite opts in to a browser
- * per member, which stops it; one that fails stops it; a workflow on its own stops its browser when it ends; a browser
+ * per member, which stops it; one that fails stops it; a scenario on its own stops its browser when it ends; a browser
  * that fails to start is never reused.
  */
 @SuppressWarnings("java:S5960") // test-only assertions
-class SailWorkflowTest {
+class SailScenarioTest {
 	private static final String AUTOMATION = "<automation uxui=\"tablet\" userAgentType=\"tablet\" xmlns=\"http://www.skyve.org/xml/sail\">" +
 												"<interaction name=\"i\"><method><comment>a step</comment></method></interaction></automation>";
 	private static final String SMART_CLIENT_AUTOMATION = AUTOMATION.replace("uxui=\"tablet\" userAgentType=\"tablet\"",
@@ -85,7 +85,7 @@ class SailWorkflowTest {
 	@TempDir
 	Path profiles;
 
-	private final SailWorkflow engine = new SailWorkflow(new SailViewRoles(),
+	private final SailScenario engine = new SailScenario(new SailViewRoles(),
 															(smartClient, configuration, resolved) -> start(smartClient, configuration, resolved),
 															(automation, browser, run, settings) -> {
 																String which = ids.containsKey(browser) ? String.valueOf(ids.get(browser)) : browser.getClass().getSimpleName();
@@ -104,7 +104,7 @@ class SailWorkflowTest {
 																	throw new TestAbortedException(current + " skipped its step");
 																}
 															},
-															new SailSettings.Environment(Map.of(SailSettings.BASE_URL, "http://localhost:1/sail-workflow-test/"),
+															new SailSettings.Environment(Map.of(SailSettings.BASE_URL, "http://localhost:1/sail-scenario-test/"),
 																							Map.of(), null, Path.of("").toAbsolutePath()));
 	private Selenide<?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?> start(boolean smartClient, BrowserConfiguration configuration, SailSettings resolved) {
 		if (startFails) {
@@ -160,10 +160,10 @@ class SailWorkflowTest {
 
 	private void member(String file, String automation) {
 		current = file;
-		Workflow workflow = XMLMetaData.unmarshalSAILWorkflowString(automation);
+		Scenario scenario = XMLMetaData.unmarshalSAILScenarioString(automation);
 		SuiteMember member = SUITE.getMember(file);
 		assertNotNull(member, file);
-		engine.runMember(file, workflow, new SailWorkflow.Member(SUITE, "s.suite.xml", member, null));
+		engine.runMember(file, scenario, new SailScenario.Member(SUITE, "s.suite.xml", member, null));
 	}
 
 	@AfterEach
@@ -186,11 +186,11 @@ class SailWorkflowTest {
 	void aFailedMemberThatOptsInStopsItsBrowser() {
 		failing.add("a.xml");
 		current = "a.xml";
-		Workflow workflow = XMLMetaData.unmarshalSAILWorkflowString(AUTOMATION);
+		Scenario scenario = XMLMetaData.unmarshalSAILScenarioString(AUTOMATION);
 		SuiteMember a = SUITE.getMember("a.xml");
 		assertNotNull(a);
-		SailWorkflow.Member member = new SailWorkflow.Member(SUITE, "s.suite.xml", a, null);
-		assertThrows(AssertionError.class, () -> engine.runMember("a.xml", workflow, member, true));
+		SailScenario.Member member = new SailScenario.Member(SUITE, "s.suite.xml", a, null);
+		assertThrows(AssertionError.class, () -> engine.runMember("a.xml", scenario, member, true));
 		assertEquals(List.of("start 1", "run 1 a.xml", "stop 1"), events);
 	}
 
@@ -205,10 +205,10 @@ class SailWorkflowTest {
 
 	private void ownBrowserMember(String file) {
 		current = file;
-		Workflow workflow = XMLMetaData.unmarshalSAILWorkflowString(AUTOMATION);
+		Scenario scenario = XMLMetaData.unmarshalSAILScenarioString(AUTOMATION);
 		SuiteMember member = SUITE.getMember(file);
 		assertNotNull(member, file);
-		engine.runMember(file, workflow, new SailWorkflow.Member(SUITE, "s.suite.xml", member, null), true);
+		engine.runMember(file, scenario, new SailScenario.Member(SUITE, "s.suite.xml", member, null), true);
 	}
 
 	private static final List<String> HANDED_ON = List.of("start 1", "stop 1");
@@ -216,7 +216,7 @@ class SailWorkflowTest {
 
 	/** Runs a suite of two members on the engine, and returns the browsers started and stopped. */
 	private List<String> browsersOfSuite(String resource, boolean optInInCode) {
-		SailSettings.Environment environment = new SailSettings.Environment(Map.of(SailSettings.BASE_URL, "http://localhost:1/sail-workflow-test/"),
+		SailSettings.Environment environment = new SailSettings.Environment(Map.of(SailSettings.BASE_URL, "http://localhost:1/sail-scenario-test/"),
 																			Map.of(), null, Path.of("").toAbsolutePath());
 		events.clear();
 		ids.clear();
@@ -278,23 +278,23 @@ class SailWorkflowTest {
 	}
 
 	@Test
-	void aWorkflowOnItsOwnStopsItsBrowserWhenItEnds() {
+	void aScenarioOnItsOwnStopsItsBrowserWhenItEnds() {
 		current = "w.xml";
-		engine.runWorkflow("w.xml", XMLMetaData.unmarshalSAILWorkflowString(AUTOMATION));
+		engine.runScenario("w.xml", XMLMetaData.unmarshalSAILScenarioString(AUTOMATION));
 		engine.closeBrowser();
 		assertEquals(List.of("start 1", "run 1 w.xml", "stop 1"), events);
 	}
 
 	/**
-	 * A workflow of several files is described by its files' workflow descriptions, each once, in order, while its legs
+	 * A scenario of several files is described by its files' scenario descriptions, each once, in order, while its legs
 	 * run; and by none once it ends.
 	 */
 	@Test
-	void aWorkflowOfSeveralFilesIsDescribedByEachFilesDescriptionOnce() {
-		String first = "<workflow xmlns=\"http://www.skyve.org/xml/sail\"><description>First.</description>" + AUTOMATION + "</workflow>";
+	void aScenarioOfSeveralFilesIsDescribedByEachFilesDescriptionOnce() {
+		String first = "<scenario xmlns=\"http://www.skyve.org/xml/sail\"><description>First.</description>" + AUTOMATION + "</scenario>";
 		String second = first.replace("First.", "Second.");
 		List<String> seen = new ArrayList<>();
-		step = browser -> seen.add(SailMedia.story(new Automation()).workflowDescription());
+		step = browser -> seen.add(SailMedia.story(new Automation()).scenarioDescription());
 		PrintStream original = System.out;
 		ByteArrayOutputStream captured = new ByteArrayOutputStream();
 		try (PrintStream capture = new PrintStream(captured, true, StandardCharsets.UTF_8)) {
@@ -307,20 +307,20 @@ class SailWorkflowTest {
 		engine.closeBrowser();
 		String out = captured.toString(StandardCharsets.UTF_8);
 		assertAll(() -> assertEquals(Collections.nCopies(4, "First.\n\nSecond."), seen),
-					() -> assertTrue(out.startsWith("SAIL workflow description: First.\nSAIL workflow description: Second.\n"),
+					() -> assertTrue(out.startsWith("SAIL scenario description: First.\nSAIL scenario description: Second.\n"),
 										"a line per paragraph, before the first leg: " + out),
-					() -> assertEquals(2, out.split("SAIL workflow description: ", -1).length - 1, "once: " + out),
-					() -> assertNull(SailMedia.story(new Automation()).workflowDescription(), "cleared when the workflow ends"));
+					() -> assertEquals(2, out.split("SAIL scenario description: ", -1).length - 1, "once: " + out),
+					() -> assertNull(SailMedia.story(new Automation()).scenarioDescription(), "cleared when the scenario ends"));
 	}
 
-	/** A leg that a step skips makes the workflow skipped, not failed, naming the leg; and its browser is stopped. */
+	/** A leg that a step skips makes the scenario skipped, not failed, naming the leg; and its browser is stopped. */
 	@Test
-	void aSkippedLegSkipsTheWorkflowAndStopsItsBrowser() {
+	void aSkippedLegSkipsTheScenarioAndStopsItsBrowser() {
 		current = "w.xml";
 		skipping.add("w.xml");
 		TestAbortedException e = assertThrows(TestAbortedException.class, () -> engine.runStrings(AUTOMATION));
 		engine.closeBrowser(); // nothing is left to stop
-		assertAll(() -> assertEquals("SAIL workflow: script 1 skipped: w.xml skipped its step", e.getMessage()),
+		assertAll(() -> assertEquals("SAIL scenario: script 1 skipped: w.xml skipped its step", e.getMessage()),
 					() -> assertEquals("w.xml skipped its step", e.getCause().getMessage(), "the skip is the cause"),
 					() -> assertEquals(List.of("start 1", "run 1 w.xml", "stop 1"), events));
 	}
@@ -356,16 +356,16 @@ class SailWorkflowTest {
 	/** Each call is a run of its own, so the run token differs between calls, unless the runner shares its run. */
 	@Test
 	void callsShareARunOnlyWhenTheRunnerIsToldTo() {
-		Workflow workflow = XMLMetaData.unmarshalSAILWorkflowString(AUTOMATION);
+		Scenario scenario = XMLMetaData.unmarshalSAILScenarioString(AUTOMATION);
 		current = "w.xml";
-		engine.runWorkflow("w.xml", workflow);
-		engine.runWorkflow("w.xml", workflow);
+		engine.runScenario("w.xml", scenario);
+		engine.runScenario("w.xml", scenario);
 		RunState first = runs.get(0);
 		RunState second = runs.get(1);
 		assertNotSame(first, second, "without sharing, each call has its own run");
 		engine.shareRunAcrossCalls();
-		engine.runWorkflow("w.xml", workflow);
-		engine.runWorkflow("w.xml", workflow);
+		engine.runScenario("w.xml", scenario);
+		engine.runScenario("w.xml", scenario);
 		member("a.xml");
 		assertAll(() -> assertEquals(5, runs.size()),
 					() -> assertSame(runs.get(2), runs.get(3), "a shared run is the same in the next call"),
@@ -393,11 +393,11 @@ class SailWorkflowTest {
 			}
 		};
 		current = "w.xml";
-		Workflow threeLegs = XMLMetaData.unmarshalSAILWorkflowString("<workflow xmlns=\"http://www.skyve.org/xml/sail\">" +
+		Scenario threeLegs = XMLMetaData.unmarshalSAILScenarioString("<scenario xmlns=\"http://www.skyve.org/xml/sail\">" +
 																		AUTOMATION.replace(" xmlns=\"http://www.skyve.org/xml/sail\"", "").repeat(3) +
-																		"</workflow>");
+																		"</scenario>");
 
-		engine.runWorkflow("w.xml", threeLegs);
+		engine.runScenario("w.xml", threeLegs);
 
 		assertEquals(List.of("start 1", "run 1 w.xml", "stop 1", "start 1", "run 1 w.xml",
 								"stop 1", "start 2", "run 2 w.xml", "stop 2"),
@@ -417,28 +417,28 @@ class SailWorkflowTest {
 		verify(driver).quit();
 	}
 
-	/** A workflow run after a suite member on the same engine carries on in the kept browser, then stops it. */
+	/** A scenario run after a suite member on the same engine carries on in the kept browser, then stops it. */
 	@Test
-	void aWorkflowAfterASuiteMemberUsesItsBrowserThenStopsIt() {
+	void aScenarioAfterASuiteMemberUsesItsBrowserThenStopsIt() {
 		member("a.xml");
 		current = "w.xml";
-		engine.runWorkflow("w.xml", XMLMetaData.unmarshalSAILWorkflowString(AUTOMATION));
+		engine.runScenario("w.xml", XMLMetaData.unmarshalSAILScenarioString(AUTOMATION));
 		engine.closeBrowser();
 		assertEquals(List.of("start 1", "run 1 a.xml", "run 1 w.xml", "stop 1"), events);
 	}
 
-	/** A load run that stops during a workflow: no further leg starts, so no new browser either. */
+	/** A load run that stops during a scenario: no further leg starts, so no new browser either. */
 	@Test
 	void aStoppingEngineStartsNoFurtherLeg() {
 		current = "w.xml";
 		engine.stopWhen(() -> ! events.isEmpty() && events.get(events.size() - 1).startsWith("run")); // stops after a leg ran
-		Workflow twoLegs = XMLMetaData.unmarshalSAILWorkflowString("<workflow xmlns=\"http://www.skyve.org/xml/sail\">" +
+		Scenario twoLegs = XMLMetaData.unmarshalSAILScenarioString("<scenario xmlns=\"http://www.skyve.org/xml/sail\">" +
 																		AUTOMATION.replace(" xmlns=\"http://www.skyve.org/xml/sail\"", "").repeat(2) +
-																		"</workflow>");
+																		"</scenario>");
 
-		IllegalStateException e = assertThrows(IllegalStateException.class, () -> engine.runWorkflow("w.xml", twoLegs));
+		IllegalStateException e = assertThrows(IllegalStateException.class, () -> engine.runScenario("w.xml", twoLegs));
 
-		assertEquals("SAIL workflow: w.xml automation 2 of 2 did not start: the run is stopping", e.getMessage());
+		assertEquals("SAIL scenario: w.xml automation 2 of 2 did not start: the run is stopping", e.getMessage());
 		assertEquals(List.of("start 1", "run 1 w.xml", "stop 1"), events);
 	}
 
@@ -469,13 +469,13 @@ class SailWorkflowTest {
 					() -> assertTrue(Files.isDirectory(runFolder(1).resolve("phone1")), "the failed run's folder is kept"));
 	}
 
-	/** A shared run's device profiles survive from call to call, and are deleted when the workflow closes after passing calls. */
+	/** A shared run's device profiles survive from call to call, and are deleted when the scenario closes after passing calls. */
 	@Test
 	void aSharedRunsProfilesSurviveItsCallsAndAreDeletedOnClose() {
 		engine.settings().profiles(profiles);
 		makeProfile = true;
 		current = "w.xml";
-		SailWorkflow shared = engine.shareRunAcrossCalls();
+		SailScenario shared = engine.shareRunAcrossCalls();
 		boolean kept;
 		boolean keptAgain;
 		try {
@@ -493,13 +493,13 @@ class SailWorkflowTest {
 					() -> assertFalse(Files.exists(runFolder(0)), "deleted on close"));
 	}
 
-	/** A shared run with a call that failed keeps its device profiles when the workflow closes. */
+	/** A shared run with a call that failed keeps its device profiles when the scenario closes. */
 	@Test
 	void aSharedRunWithAFailedCallKeepsItsProfilesOnClose() {
 		engine.settings().profiles(profiles);
 		makeProfile = true;
 		current = "w.xml";
-		SailWorkflow shared = engine.shareRunAcrossCalls();
+		SailScenario shared = engine.shareRunAcrossCalls();
 		try {
 			shared.runStrings(AUTOMATION);
 			failing.add("w.xml");
@@ -594,9 +594,9 @@ class SailWorkflowTest {
 	@Test
 	@SuppressWarnings("static-method")
 	void theDefaultBrowserFollowsTheUserAgentType() {
-		BrowserConfiguration desktop = SailWorkflow.defaultBrowser(UserAgentType.desktop);
-		BrowserConfiguration tablet = SailWorkflow.defaultBrowser(UserAgentType.tablet);
-		BrowserConfiguration phone = SailWorkflow.defaultBrowser(UserAgentType.phone);
+		BrowserConfiguration desktop = SailScenario.defaultBrowser(UserAgentType.desktop);
+		BrowserConfiguration tablet = SailScenario.defaultBrowser(UserAgentType.tablet);
+		BrowserConfiguration phone = SailScenario.defaultBrowser(UserAgentType.phone);
 		assertAll(() -> assertNull(desktop.getUserAgentString()),
 					() -> assertNull(desktop.getResolution()),
 					() -> assertEquals(Devices.ipad.userAgentString, tablet.getUserAgentString()),
@@ -605,12 +605,12 @@ class SailWorkflowTest {
 					() -> assertEquals(Devices.iphone.resolution, phone.getResolution()));
 	}
 
-	/** Scripts in files run in order, each as a workflow (or a single automation). */
+	/** Scripts in files run in order, each as a scenario (or a single automation). */
 	@Test
 	void scriptFilesRunInOrder(@TempDir Path directory) throws IOException {
 		Path first = Files.writeString(directory.resolve("first.xml"), AUTOMATION);
 		Path second = Files.writeString(directory.resolve("second.xml"),
-										"<workflow xmlns=\"http://www.skyve.org/xml/sail\">" + AUTOMATION.replace(" xmlns=\"http://www.skyve.org/xml/sail\"", "") + "</workflow>");
+										"<scenario xmlns=\"http://www.skyve.org/xml/sail\">" + AUTOMATION.replace(" xmlns=\"http://www.skyve.org/xml/sail\"", "") + "</scenario>");
 		current = "files";
 
 		engine.runFiles(first.toString(), second.toString());
@@ -625,7 +625,7 @@ class SailWorkflowTest {
 	void aResourceThatIsMissingOrUnreadableFailsNamingIt() {
 		ClassLoader original = Thread.currentThread().getContextClassLoader();
 		try {
-			IllegalArgumentException missing = assertThrows(IllegalArgumentException.class, () -> SailWorkflow.resource("sail/not/there.xml"));
+			IllegalArgumentException missing = assertThrows(IllegalArgumentException.class, () -> SailScenario.resource("sail/not/there.xml"));
 			Thread.currentThread().setContextClassLoader(new ClassLoader(original) {
 				@Override
 				@SuppressWarnings("resource") // the stream is the test's stand-in for an unreadable resource, closed by the reader
@@ -638,7 +638,7 @@ class SailWorkflowTest {
 					};
 				}
 			});
-			IllegalArgumentException unreadable = assertThrows(IllegalArgumentException.class, () -> SailWorkflow.resource("sail/broken.xml"));
+			IllegalArgumentException unreadable = assertThrows(IllegalArgumentException.class, () -> SailScenario.resource("sail/broken.xml"));
 			assertAll(() -> assertEquals("SAIL resource sail/not/there.xml is not on the test classpath", missing.getMessage()),
 						() -> assertEquals("Could not read resource sail/broken.xml", unreadable.getMessage()),
 						() -> assertEquals("disk on fire", unreadable.getCause().getMessage()));
@@ -649,19 +649,19 @@ class SailWorkflowTest {
 	}
 
 	@Test
-	void aWorkflowWithNoAutomationFails() {
-		Workflow empty = new Workflow();
-		IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> engine.runWorkflow("empty.xml", empty));
-		assertAll(() -> assertEquals("A SAIL workflow needs at least one automation", e.getMessage()),
+	void aScenarioWithNoAutomationFails() {
+		Scenario empty = new Scenario();
+		IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> engine.runScenario("empty.xml", empty));
+		assertAll(() -> assertEquals("A SAIL scenario needs at least one automation", e.getMessage()),
 					() -> assertEquals(List.of(), events, "no browser started"));
 	}
 
-	/** Scripts on the classpath run in order, each as a workflow. */
+	/** Scripts on the classpath run in order, each as a scenario. */
 	@Test
 	void scriptResourcesRunInOrder() {
 		current = "resources";
 
-		engine.runResources("org/skyve/sail/fixtures/workflow.xml", "org/skyve/sail/fixtures/workflow.xml");
+		engine.runResources("org/skyve/sail/fixtures/scenario.xml", "org/skyve/sail/fixtures/scenario.xml");
 		engine.closeBrowser();
 
 		assertEquals(List.of("start 1", "run 1 resources", "run 1 resources", "stop 1"), events);
@@ -690,14 +690,14 @@ class SailWorkflowTest {
 		AbstractPersistence previous = local.get();
 		local.set(persistence);
 		try {
-			java.lang.reflect.Method execute = SailWorkflow.class.getDeclaredMethod("execute", Automation.class, Selenide.class, RunState.class, SailSettings.class);
+			java.lang.reflect.Method execute = SailScenario.class.getDeclaredMethod("execute", Automation.class, Selenide.class, RunState.class, SailSettings.class);
 			execute.setAccessible(true);
-			SailWorkflow workflow = new SailWorkflow(new SailViewRoles());
+			SailScenario scenario = new SailScenario(new SailViewRoles());
 			SailSettings settings = SailSettings.resolve(SailSettings.Environment.none(), List.of());
 			SmartClientSelenide smartClient = mock(SmartClientSelenide.class);
 			PrimeFacesSelenide primeFaces = mock(PrimeFacesSelenide.class);
-			execute.invoke(workflow, XMLMetaData.unmarshalSAILString(SMART_CLIENT_AUTOMATION), smartClient, new RunState(), settings);
-			execute.invoke(workflow, XMLMetaData.unmarshalSAILString(AUTOMATION), primeFaces, new RunState(), settings);
+			execute.invoke(scenario, XMLMetaData.unmarshalSAILString(SMART_CLIENT_AUTOMATION), smartClient, new RunState(), settings);
+			execute.invoke(scenario, XMLMetaData.unmarshalSAILString(AUTOMATION), primeFaces, new RunState(), settings);
 			assertAll(() -> verify(smartClient).trace("a step"),
 						() -> verify(primeFaces).trace("a step"),
 						() -> assertEquals(4, users.size(), "every role in, the test user back, twice"),

@@ -11,7 +11,7 @@ import jakarta.annotation.Nullable;
  * What a SAIL run shares between its steps: the run token that {@code {run}} stands for, and the variables that the
  * capture steps set for {@code {var:name}}.
  *
- * <p>Each automation normally makes its own run. A workflow shares one run between its automations, even when they are
+ * <p>Each automation normally makes its own run. A scenario shares one run between its automations, even when they are
  * executed by different executors (one per renderer), by giving each executor the same state with
  * {@link ContextualExecutor#shareRun(RunState)}.
  *

@@ -35,7 +35,7 @@ class KitchenSinkLoadSailIT extends AbstractH2Test {
 		SailLoad load = SailLoad.users(5).rampUp(Duration.ofSeconds(20)).iterations(1).timeLimit(Duration.ofMinutes(20));
 		// the bootstrap user's password on a test server; never in the scripts
 		load.settings().variable("password", "admin")
-				.suiteOnly("pf/pf-kitchensink-row-link.xml", "sc/", "workflow/");
+				.suiteOnly("pf/pf-kitchensink-row-link.xml", "sc/", "scenario/");
 		load.run("sail/kitchenSink/kitchensink.suite.xml");
 	}
 

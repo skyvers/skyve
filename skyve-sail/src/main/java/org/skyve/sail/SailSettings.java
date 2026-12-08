@@ -35,12 +35,12 @@ import org.skyve.sail.BrowserConfiguration.Browsers;
  * The settings of a SAIL run, resolved from every place a setting can come from, each value with its source.
  * <p>
  * <b>Precedence</b>, highest first: a {@code -D} system property, an environment variable, the test's code (see
- * {@link #code()}), the user's properties file, a {@link BrowserConfiguration}'s own values, the suite, the workflow,
+ * {@link #code()}), the user's properties file, a {@link BrowserConfiguration}'s own values, the suite, the scenario,
  * the automation, and the default. The test's code beats the properties file so that a developer's quick change in a
  * test takes effect even with a personal file; only an explicit {@code -D} or environment variable for this run beats
  * it. A browser configuration's own values (an IT's boilerplate {@code .browser(chrome)}) come below the file, so that
  * the file can choose the browser. Of the script levels, the innermost explicit value wins: an automation's own
- * {@code testStrategy} beats its workflow's, which beats its suite's, as the outer ones are defaults for the
+ * {@code testStrategy} beats its scenario's, which beats its suite's, as the outer ones are defaults for the
  * automations that state none.
  * <ul>
  * <li><b>Environment variables</b> are {@code SAIL_} and the upper snake case of the key after {@code sail.}:
@@ -49,7 +49,7 @@ import org.skyve.sail.BrowserConfiguration.Browsers;
  * <li><b>The properties file</b> is the one {@value #PROPERTIES} names (from {@code -D}, the environment or code),
  * 		else {@code ~/.skyve/sail.properties} if it exists. It holds the same {@code sail.*} keys; a key it does not
  * 		know is refused, as it is most likely a typing error.</li>
- * <li><b>The script levels</b> set only what they own: an automation or workflow its {@code testStrategy}, a suite
+ * <li><b>The script levels</b> set only what they own: an automation or scenario its {@code testStrategy}, a suite
  * 		its {@code testStrategy} and {@code evidence}. The base URL is never in a script.</li>
  * </ul>
  * A blank value counts as not set, so a higher level cannot clear a value that a lower level sets: to turn a
@@ -57,7 +57,7 @@ import org.skyve.sail.BrowserConfiguration.Browsers;
  * starts, with an {@link IllegalArgumentException} naming each invalid key, its value, its source and the valid
  * values. A {@code sail.*} system property or {@code SAIL_*} environment variable that is not a setting is ignored,
  * and listed in the run's trace (except the names that other SAIL code reads: {@code sail.recording},
- * {@code sail.personas}, {@code sail.personaPassword} and {@code sail.workflowData}).
+ * {@code sail.personas}, {@code sail.personaPassword} and {@code sail.scenarioData}).
  * <p>
  * A resolved {@code SailSettings} is an immutable snapshot of the sources as they were when it was resolved.
  */
@@ -149,7 +149,7 @@ public final class SailSettings {
 														PROPERTIES, LOAD_USERS, LOAD_RAMP_UP, LOAD_DURATION, LOAD_ITERATIONS, LOAD_TIME_LIMIT, LOAD_MAX_FAILURE_RATE,
 														LOAD_MAX_P95);
 	/** The {@code sail.*} system properties that other SAIL code reads, so that they are not listed as ignored. */
-	private static final Set<String> OTHER_SAIL_PROPERTIES = Set.of("sail.recording", "sail.personas", "sail.personaPassword", "sail.workflowData");
+	private static final Set<String> OTHER_SAIL_PROPERTIES = Set.of("sail.recording", "sail.personas", "sail.personaPassword", "sail.scenarioData");
 	/** What a variable's value is shown as in descriptions. */
 	private static final String MASK = "********";
 	/** The name of the properties file in the user's {@code .skyve} folder, read when {@value #PROPERTIES} names none. */
@@ -165,7 +165,7 @@ public final class SailSettings {
 	public enum KeepMedia {
 		/** Every run keeps them. */
 		ALL,
-		/** A run that passed deletes them when the unit it belongs to (a test's script, a workflow) passed. */
+		/** A run that passed deletes them when the unit it belongs to (a test's script, a scenario) passed. */
 		FAILED
 	}
 
@@ -193,8 +193,8 @@ public final class SailSettings {
 		CONFIGURATION,
 		/** An automation's own attribute. */
 		AUTOMATION,
-		/** A workflow's default. */
-		WORKFLOW,
+		/** A scenario's default. */
+		SCENARIO,
 		/** A suite's default or request. */
 		SUITE,
 		/** The setting's default. */
@@ -316,7 +316,7 @@ public final class SailSettings {
 
 	/**
 	 * The values one source gives, at one level. Code layers come from {@link Code}; script layers from
-	 * {@link SailSettings#automation}, {@link SailSettings#workflow} and {@link SailSettings#suite}, which allow only
+	 * {@link SailSettings#automation}, {@link SailSettings#scenario} and {@link SailSettings#suite}, which allow only
 	 * what each level owns.
 	 */
 	static final class Layer {
@@ -387,7 +387,7 @@ public final class SailSettings {
 	/**
 	 * The code level: a fluent builder of the settings a test gives in code, e.g.
 	 * {@code SailSettings.code().headless(false).timeoutSeconds(60).videoDir(Path.of("/tmp/v")).variable("password", "x")}.
-	 * The test bases, {@link SailWorkflow} and {@link SailSuite} each have one, from {@code settings()}. A value set here
+	 * The test bases, {@link SailScenario} and {@link SailSuite} each have one, from {@code settings()}. A value set here
 	 * beats the properties file, a browser configuration's own values and the scripts, but not a {@code -D} system
 	 * property or an environment variable. Values are checked when the settings are resolved.
 	 * <p>
@@ -717,14 +717,14 @@ public final class SailSettings {
 	}
 
 	/**
-	 * Makes a workflow's layer: its default test strategy for the automations that state none.
+	 * Makes a scenario's layer: its default test strategy for the automations that state none.
 	 *
-	 * @param name	the workflow, for messages, e.g. its file
-	 * @param testStrategy	the workflow's {@code testStrategy}, or null
+	 * @param name	the scenario, for messages, e.g. its file
+	 * @param testStrategy	the scenario's {@code testStrategy}, or null
 	 * @return the layer
 	 */
-	static @Nonnull Layer workflow(@Nonnull String name, @Nullable TestStrategy testStrategy) {
-		return scriptLayer(Level.WORKFLOW, "workflow " + name, testStrategy, null);
+	static @Nonnull Layer scenario(@Nonnull String name, @Nullable TestStrategy testStrategy) {
+		return scriptLayer(Level.SCENARIO, "scenario " + name, testStrategy, null);
 	}
 
 	/**

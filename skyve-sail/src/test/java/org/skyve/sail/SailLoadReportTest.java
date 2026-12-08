@@ -62,7 +62,7 @@ class SailLoadReportTest {
 		List<Sample> samples = List.of(new Sample("Save", 2, 1, 10L, 20L, true, "Interaction \"Save\" step 2: first"),
 										new Sample("Save", 1, 1, 30L, 40L, true, null),
 										new Sample("Open", 1, 2, 50L, 60L, false, null));
-		AssertionError thrown = new AssertionError("SAIL workflow: x.xml failed: Interaction \"Save\" step 2: second");
+		AssertionError thrown = new AssertionError("SAIL scenario: x.xml failed: Interaction \"Save\" step 2: second");
 		List<Iteration> iterations = List.of(new Iteration(2, 1, 0L, 25L, new AssertionError("verify")),
 												new Iteration(1, 1, 0L, 45L, thrown),
 												new Iteration(1, 2, 45L, 70L, new IllegalStateException("outside", new IOException("disk"))));

@@ -3,7 +3,7 @@ package sail.kitchenSink;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
-import util.AbstractInterpretedSailWorkflow;
+import util.AbstractInterpretedSailScenario;
 
 /**
  * Runs the Vue list grid regression suite, {@code sail/kitchenSink/vueListGrid.suite.xml}: skyve-vue's list grid in
@@ -14,7 +14,7 @@ import util.AbstractInterpretedSailWorkflow;
  * {@code -Dsail.suite.only=pf/pf-vue-list-grid-tools} (or another member) runs part of it.
  */
 @Tag("sail")
-class VueListGridSuiteSailIT extends AbstractInterpretedSailWorkflow {
+class VueListGridSuiteSailIT extends AbstractInterpretedSailScenario {
 	@Test
 	@SuppressWarnings("java:S2699") // the suite's test steps are the assertions: the harness fails the test when a member fails
 	void suite() {

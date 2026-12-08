@@ -149,13 +149,13 @@ class SailRunsListTest {
 	@Test
 	void legsOfAUnitAreListedUnderTheUnitAndASuiteAndFileHeading(@TempDir Path base) throws IOException {
 		Map<String, Object> common = summary("session", "20261106-115900-000", "suite", "s.xml", "label", "07.xml", "suiteDescription", "Suite words",
-												"workflowDescription", "Workflow words", "description", "Run words", "unit", Long.valueOf(7L));
+												"scenarioDescription", "Scenario words", "description", "Run words", "unit", Long.valueOf(7L));
 		Map<String, Object> first = new HashMap<>(common);
 		first.putAll(summary("title", "W1 first", "started", "2026-11-06 12:00:00", "passed", Boolean.TRUE));
 		Map<String, Object> second = new HashMap<>(common);
 		second.putAll(summary("title", "W1 second", "started", "2026-11-06 12:01:00", "passed", Boolean.FALSE));
 		Map<String, Object> single = summary("session", "20261106-115900-000", "suite", "s.xml", "label", "08.xml", "title", "Solo", "unit", Long.valueOf(8L),
-												"workflowDescription", "Solo workflow", "started", "2026-11-06 12:02:00");
+												"scenarioDescription", "Solo scenario", "started", "2026-11-06 12:02:00");
 
 		String html = SailRunsList.runsIndexHtml(List.of(new ListedRun(folder(base, "r1", true, false), first),
 															new ListedRun(folder(base, "r2", true, false), second),
@@ -163,11 +163,11 @@ class SailRunsListTest {
 
 		assertAll(() -> assertTrue(html.contains("Suite s.xml<div class=\"desc\"><p>Suite words</p></div>"), html),
 					() -> assertTrue(html.contains(">07.xml</td>") && html.contains(">08.xml</td>"), "a heading for each suite file"),
-					() -> assertTrue(html.contains("<div class=\"summary\">W1</div><div class=\"muted small\">workflow of 2 legs</div>"), html),
+					() -> assertTrue(html.contains("<div class=\"summary\">W1</div><div class=\"muted small\">scenario of 2 legs</div>"), html),
 					() -> assertTrue(html.contains("<span class=\"leg-no\">leg 1</span>") && html.contains("<span class=\"leg-no\">leg 2</span>"), html),
 					() -> assertTrue(html.contains("class=\"unit fail\""), "a failed leg fails its unit"),
-					// a workflow of one has no unit heading, so its run shows the workflow's description
-					() -> assertTrue(html.contains("Solo</div><div class=\"muted small\">null &middot; 08.xml</div><div class=\"desc\"><p>Solo workflow</p></div>"), html));
+					// a scenario of one has no unit heading, so its run shows the scenario's description
+					() -> assertTrue(html.contains("Solo</div><div class=\"muted small\">null &middot; 08.xml</div><div class=\"desc\"><p>Solo scenario</p></div>"), html));
 	}
 
 	@Test
@@ -192,6 +192,6 @@ class SailRunsListTest {
 		String html = SailRunsList.runsIndexHtml(List.of(new ListedRun(folder(base, "r1", true, false), inFirst),
 															new ListedRun(folder(base, "r2", true, false), inSecond)));
 		assertAll(() -> assertEquals("HM2", SailRunsList.unitTitle(List.of(longer, shorter))),
-					() -> assertFalse(html.contains("workflow of 2 legs"), "the runs of two sessions are not one unit: " + html));
+					() -> assertFalse(html.contains("scenario of 2 legs"), "the runs of two sessions are not one unit: " + html));
 	}
 }
