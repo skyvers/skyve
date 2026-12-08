@@ -542,10 +542,13 @@ To migrate an app that has SAIL tests:
    scripts, for example `className="util.sail.call.Offline"` becomes
    `className="org.skyve.sail.call.Offline"`. A script that still names a `util.sail` class
    fails to load, like any `<call>` whose class is missing.
-3. **Remove the app's own pins** of the dependencies that `skyve-sail` brings: Selenide,
-   Mojarra, JUnit Jupiter, JUnit Vintage (and JUnit 4 and Hamcrest 1.3 with it), Weld, Angus
-   Mail, Expressly and `spring-test`. The app's pin wins
-   over the jar's, and an old Mojarra or Selenium can break the harness.
+3. **Your pins of the dependencies that `skyve-sail` brings** (Selenide, Mojarra, JUnit
+   Jupiter, JUnit Vintage with JUnit 4 and Hamcrest 1.3, Weld, Angus Mail, Expressly and
+   `spring-test`) are harmless to keep: your declaration wins. Removing them is optional.
+   It changes Maven's nearest-wins choices, so if you remove them, build the WAR before and
+   after and compare `WEB-INF/lib`. In one app an older commons-lang3 from wiremock broke
+   compilation until it was excluded, and commons-io fell from 2.21.0 to 2.11.0. Weld and
+   JUnit no longer reach the WAR when the pins go.
 4. **Check what assemble removed.** It deletes the files in the app's `src/test/java/util/sail` and
    `src/test/resources/util/sail` copies (it may leave the empty folders, which git does not
    track). Changes you made to the bases in `util` are
