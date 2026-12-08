@@ -9,6 +9,8 @@ import org.skyve.metadata.user.ModuleRole;
  */
 @Generated(value = "org.skyve.impl.generate.OverridableDomainGenerator")
 public enum AdminRole implements ModuleRole {
+	/** The "AgentUser" role. */
+	AGENT_USER("AgentUser"),
 	/** The "Anonymous" role. */
 	ANONYMOUS("Anonymous"),
 	/** The "AppUser" role. */

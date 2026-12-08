@@ -38,6 +38,7 @@ import org.skyve.impl.metadata.model.document.field.validator.TextValidator;
 import org.skyve.impl.metadata.model.document.field.validator.TextValidator.ValidatorType;
 import org.skyve.impl.metadata.repository.behaviour.ActionMetaData;
 import org.skyve.impl.metadata.repository.behaviour.BizletMetaData;
+import org.skyve.impl.metadata.repository.customer.CustomerFeatureRoleMetaData;
 import org.skyve.impl.metadata.repository.customer.CustomerMetaData;
 import org.skyve.impl.metadata.repository.customer.HTMLResourcesMetaData;
 import org.skyve.impl.metadata.repository.document.BizKey;
@@ -1150,6 +1151,34 @@ class XMLMetaDataTest {
 	}
 
 	@Test
+	void testCustomerAgentRolesRoundTripBetweenCockpitRolesAndInterceptors() {
+		String input = "<customer xmlns='http://www.skyve.org/xml/customer' name='test'>"
+				+ "<defaultDateConverter>DD_MMM_YYYY</defaultDateConverter>"
+				+ "<defaultTimeConverter>HH24_MI</defaultTimeConverter>"
+				+ "<defaultDateTimeConverter>DD_MMM_YYYY_HH24_MI</defaultDateTimeConverter>"
+				+ "<defaultTimestampConverter>DD_MMM_YYYY_HH24_MI_SS</defaultTimestampConverter>"
+				+ "<modules homeModule='test'><module name='test'/></modules>"
+				+ "<cockpitRoles><role module='test' name='Pilot'/></cockpitRoles>"
+				+ "<agentRoles><role module='test' name='Delegator'/></agentRoles>"
+				+ "<interceptors><interceptor className='test.Interceptor'/></interceptors>"
+				+ "</customer>";
+
+		CustomerMetaData customer = XMLMetaData.unmarshalCustomerString(input);
+
+		List<CustomerFeatureRoleMetaData> agentRoles = customer.getAgentRoles();
+		CustomerFeatureRoleMetaData agentRole = agentRoles.get(0);
+		assertEquals(1, agentRoles.size());
+		assertEquals("test", agentRole.getModuleName());
+		assertEquals("Delegator", agentRole.getName());
+		String xml = XMLMetaData.marshalCustomer(customer);
+		int agentRolesAt = xml.indexOf("<agentRoles>");
+		assertTrue(agentRolesAt >= 0, xml);
+		assertTrue(xml.indexOf("<cockpitRoles>") < agentRolesAt, xml);
+		assertTrue(agentRolesAt < xml.indexOf("<interceptors>"), xml);
+		assertEquals(xml, XMLMetaData.marshalCustomer(XMLMetaData.unmarshalCustomerString(xml)));
+	}
+
+	@Test
 	void testConstraintFieldReferencesRoundTripEmptyAndPopulated() {
 		for (boolean populated : new boolean[] { false, true }) {
 			String fields = populated ? "<fieldReferences><ref>name</ref></fieldReferences>" : "";
@@ -1249,6 +1278,7 @@ class XMLMetaDataTest {
 		assertFalse(result.contains("<flagRoles"), "XML should not contain 'flagRoles'");
 		assertFalse(result.contains("<switchModeRoles"), "XML should not contain 'switchModeRoles'");
 		assertFalse(result.contains("<cockpitRoles"), "XML should not contain 'cockpitRoles'");
+		assertFalse(result.contains("<agentRoles"), "XML should not contain 'agentRoles'");
 		assertFalse(result.contains("<interceptors"), "XML should not contain 'interceptors'");
 		assertFalse(result.contains("<observers"), "XML should not contain 'observers'");
 	}

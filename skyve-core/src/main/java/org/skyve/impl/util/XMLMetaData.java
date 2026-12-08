@@ -1427,6 +1427,7 @@ public class XMLMetaData {
 																"flagRoles",
 																"switchModeRoles",
 																"cockpitRoles",
+																"agentRoles",
 																"interceptors",
 																"observers" });
 			}

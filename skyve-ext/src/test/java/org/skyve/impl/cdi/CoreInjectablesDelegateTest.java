@@ -1,5 +1,6 @@
 package org.skyve.impl.cdi;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
@@ -78,6 +79,8 @@ class CoreInjectablesDelegateTest {
 		when(user.canTextSearch()).thenReturn(Boolean.TRUE);
 		when(user.canSwitchMode()).thenReturn(Boolean.TRUE);
 		when(user.canUseCockpit()).thenReturn(Boolean.TRUE);
+		when(user.canUseAgents()).thenReturn(Boolean.TRUE);
+		when(user.getActedBy()).thenReturn("agent token Claude (3f9c1a2b)");
 		when(user.canUpdateDocument(document)).thenReturn(Boolean.TRUE);
 		when(user.canDeleteDocument(document)).thenReturn(Boolean.TRUE);
 		when(user.canExecuteAction(document, "go")).thenReturn(Boolean.TRUE);
@@ -120,6 +123,8 @@ class CoreInjectablesDelegateTest {
 			assertTrue(injectable.canTextSearch());
 			assertTrue(injectable.canSwitchMode());
 			assertTrue(injectable.canUseCockpit());
+			assertTrue(injectable.canUseAgents());
+			assertEquals("agent token Claude (3f9c1a2b)", injectable.getActedBy());
 			assertTrue(injectable.canUpdateDocument(document));
 			assertTrue(injectable.canDeleteDocument(document));
 			assertTrue(injectable.canExecuteAction(document, "go"));

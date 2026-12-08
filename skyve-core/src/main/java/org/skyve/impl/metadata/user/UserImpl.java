@@ -80,6 +80,12 @@ public class UserImpl implements User {
 	private String legacyId;
 
 	/**
+	 * The agent acting for this user in this request, as the audit records it, or null when the user acts.
+	 * Set only on a user built for one agent request, never on a session's user.
+	 */
+	private String actedBy;
+
+	/**
 	 * Locale either derived from the language tag or from the Http Servlet Request.
 	 * Note that this is not serialized.
 	 */
@@ -482,6 +488,27 @@ public class UserImpl implements User {
 	 */
 	public void setLegacyId(@Nullable String legacyId) {
 		this.legacyId = legacyId;
+	}
+
+	/**
+	 * Returns the agent acting for this user in this request, as the audit records it.
+	 *
+	 * @return who is acting for this user, or {@code null} when the user acts for themselves.
+	 */
+	@Override
+	public @Nullable String getActedBy() {
+		return actedBy;
+	}
+
+	/**
+	 * Sets the agent acting for this user in this request, as the audit records it.
+	 * Set it only on a user built for one agent request (such as one from {@code retrieveUser}),
+	 * never on a session's user, or every save in the session would be recorded as the agent's.
+	 *
+	 * @param actedBy who is acting for this user, or {@code null} when the user acts for themselves.
+	 */
+	public void setActedBy(@Nullable String actedBy) {
+		this.actedBy = actedBy;
 	}
 
 	/**
@@ -923,6 +950,17 @@ public class UserImpl implements User {
 	@Override
 	public boolean canUseCockpit() {
 		return ! Collections.disjoint(((CustomerImpl) getCustomer()).getCockpitRoles(), roleNames);
+	}
+
+	/**
+	 * Indicates whether agents may act for the user.
+	 *
+	 * @return {@code true} when the user has at least one configured agent role,
+	 * 			so always {@code false} for a customer with no agent roles.
+	 */
+	@Override
+	public boolean canUseAgents() {
+		return ! Collections.disjoint(((CustomerImpl) getCustomer()).getAgentRoles(), roleNames);
 	}
 
 	/**

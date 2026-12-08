@@ -25,6 +25,20 @@ public class AuditDocumentConverter implements DocumentConverter {
     }
 
     /**
+     * Indexes a field for search and sort, when it has a value; an audit without the value has no such field.
+     *
+     * @param doc the Lucene document to add to
+     * @param binding the field's binding
+     * @param value the field's value, or null to add nothing
+     */
+    private static void addWhenSet(Document doc, String binding, String value) {
+        if (value != null) {
+            doc.add(new TextField(binding, value, Store.YES));
+            doc.add(sortField(binding, value));
+        }
+    }
+
+    /**
      * Converts an audited bean into a Lucene document suitable for archive indexing.
      *
      * @param bean the bean to index; must be an {@link Audit}
@@ -77,6 +91,11 @@ public class AuditDocumentConverter implements DocumentConverter {
         // bizId of the document being audited
         doc.add(new TextField(Audit.auditBizIdPropertyName, audit.getAuditBizId(), Store.YES));
         doc.add(sortField(Audit.auditBizIdPropertyName, audit.getAuditBizId()));
+
+        // who acted for the user, the action and the conversation, each only when the audit has it
+        addWhenSet(doc, Audit.actedByPropertyName, audit.getActedBy());
+        addWhenSet(doc, Audit.actionNamePropertyName, audit.getActionName());
+        addWhenSet(doc, Audit.conversationIdPropertyName, audit.getConversationId());
 
         return doc;
     }

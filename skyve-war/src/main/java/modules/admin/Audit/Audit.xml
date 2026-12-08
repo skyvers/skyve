@@ -52,6 +52,21 @@
 			<displayName>admin.audit.userName.displayName</displayName>
 			<length>254</length>
 		</text>
+		<text name="actedBy" sensitivity="personal">
+			<documentation>Who acted for the user whose permissions were used (userName), such as an agent's token; null when the user acted.</documentation>
+			<displayName>admin.audit.actedBy.displayName</displayName>
+			<length>254</length>
+		</text>
+		<text name="actionName">
+			<documentation>The action that made the change, when it is known. Not yet filled.</documentation>
+			<displayName>admin.audit.actionName.displayName</displayName>
+			<length>128</length>
+		</text>
+		<text name="conversationId">
+			<documentation>The agent conversation that made the change, when there was one. Not yet filled.</documentation>
+			<displayName>admin.audit.conversationId.displayName</displayName>
+			<length>36</length>
+		</text>
 		<memo name="auditDetail" required="true">
 			<displayName>admin.audit.auditDetail.displayName</displayName>
 			<index>none</index>

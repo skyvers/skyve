@@ -476,6 +476,63 @@ class UserImplTest {
 		assertFalse(canUseCockpit(Set.of("admin.Pilot"), "BasicUser"));
 	}
 
+	/**
+	 * Answers {@link UserImpl#canUseAgents()}, or its override, for the given user, made a user of a customer with the given
+	 * agent roles who holds the given admin module roles.
+	 */
+	static boolean canUseAgents(UserImpl user, Set<String> agentRoles, String... userRoleNames) {
+		CustomerImpl customer = new CustomerImpl();
+		customer.getAgentRoles().addAll(agentRoles);
+		// admin.BasicUser is also a cockpit role, so agents are shown to follow only their own roles
+		customer.getCockpitRoles().add("admin.BasicUser");
+		ProvidedRepository repository = mock(ProvidedRepository.class);
+		// lenient: SuperUserTest runs this under MockitoExtension's strict stubs, and SuperUser never reads its customer
+		lenient().when(repository.getCustomer("acme")).thenReturn(customer);
+		ProvidedRepository previousRepository = ProvidedRepositoryFactory.get();
+		ProvidedRepositoryFactory.set(repository);
+		try {
+			Module module = mock(Module.class);
+			when(module.getName()).thenReturn("admin");
+			user.setCustomerName("acme");
+			for (String userRoleName : userRoleNames) {
+				user.addRole(buildRole(module, userRoleName, "User", DocumentPermission._R__G));
+			}
+			return user.canUseAgents();
+		}
+		finally {
+			ProvidedRepositoryFactory.set(previousRepository);
+		}
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void canUseAgentsIsFalseForACustomerWithNoAgentRoles() {
+		assertFalse(canUseAgents(new UserImpl(), Set.of(), "BasicUser"));
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void canUseAgentsIsTrueForAUserWithAnAgentRole() {
+		assertTrue(canUseAgents(new UserImpl(), Set.of("admin.Clerk", "admin.AgentUser"), "BasicUser", "AgentUser"));
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void canUseAgentsIsFalseForAUserWithoutAnAgentRole() {
+		assertFalse(canUseAgents(new UserImpl(), Set.of("admin.AgentUser"), "BasicUser"));
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
+	void actedByIsNullUntilSetAndThenReturnsWhatWasSet() {
+		UserImpl user = new UserImpl();
+		String before = user.getActedBy();
+		user.setActedBy("agent token Claude Desktop (3f9c1a2b)");
+		String after = user.getActedBy();
+		assertNull(before);
+		assertEquals("agent token Claude Desktop (3f9c1a2b)", after);
+	}
+
 	@Test
 	@SuppressWarnings("static-method")
 	void testAddRoleIdempotent() {

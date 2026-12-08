@@ -96,5 +96,36 @@ class AuditDocumentConverterTest {
 
 		assertThat(doc.get(Audit.auditBizKeyPropertyName), is((String) null));
 		assertThat(doc.getField(DocumentConverter.toSortBinding(Audit.auditBizKeyPropertyName)), is((org.apache.lucene.index.IndexableField) null));
+		// an audit of a user acting for themselves has no acted by, action or conversation
+		for (String binding : new String[] {Audit.actedByPropertyName, Audit.actionNamePropertyName, Audit.conversationIdPropertyName}) {
+			assertThat(binding, doc.get(binding), is((String) null));
+			assertThat(binding, doc.getField(DocumentConverter.toSortBinding(binding)), is((org.apache.lucene.index.IndexableField) null));
+		}
+	}
+
+	@Test
+	void convertIndexesActedByActionAndConversationWhenSet() {
+		AuditDocumentConverter converter = new AuditDocumentConverter();
+		Audit audit = new Audit();
+		audit.setBizId("audit-3");
+		audit.setBizUserId("user-3");
+		audit.setTimestamp(new Timestamp());
+		audit.setUserName("admin");
+		audit.setActedBy("agent token Claude (3f9c1a2b)");
+		audit.setActionName("Approve");
+		audit.setConversationId("0193a3c4-0000-7000-8000-000000000001");
+		audit.setOperation(Operation.update);
+		audit.setAuditModuleName("crm");
+		audit.setAuditDocumentName("Account");
+		audit.setAuditBizId("account-3");
+
+		Document doc = converter.convert(audit);
+
+		assertThat(doc.get(Audit.actedByPropertyName), is("agent token Claude (3f9c1a2b)"));
+		assertThat(doc.get(Audit.actionNamePropertyName), is("Approve"));
+		assertThat(doc.get(Audit.conversationIdPropertyName), is("0193a3c4-0000-7000-8000-000000000001"));
+		assertThat(doc.getField(DocumentConverter.toSortBinding(Audit.actedByPropertyName)), notNullValue());
+		assertThat(doc.getField(DocumentConverter.toSortBinding(Audit.actionNamePropertyName)), notNullValue());
+		assertThat(doc.getField(DocumentConverter.toSortBinding(Audit.conversationIdPropertyName)), notNullValue());
 	}
 }

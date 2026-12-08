@@ -116,6 +116,11 @@ class CustomerMetaDataTest {
 	}
 
 	@Test
+	void testGetAgentRolesIsEmptyByDefault() {
+		assertTrue(new CustomerMetaData().getAgentRoles().isEmpty());
+	}
+
+	@Test
 	void testGetInterceptorsNotNull() {
 		CustomerMetaData customer = new CustomerMetaData();
 		assertNotNull(customer.getInterceptors());
@@ -512,6 +517,61 @@ class CustomerMetaDataTest {
 		CustomerImpl result = customer.convert("test");
 
 		assertTrue(result.getCockpitRoles().isEmpty());
+	}
+
+	@Test
+	void convertPopulatesAgentRolesByModuleName() {
+		CustomerMetaData customer = createMinimalCustomerMetaData();
+		CustomerFeatureRoleMetaData featureRole = new CustomerFeatureRoleMetaData();
+		featureRole.setName("BasicUser");
+		featureRole.setModuleName("admin");
+		customer.getAgentRoles().add(featureRole);
+
+		CustomerImpl result = customer.convert("test");
+
+		assertEquals(Set.of("admin.BasicUser"), result.getAgentRoles());
+		assertTrue(result.getCockpitRoles().isEmpty());
+	}
+
+	@Test
+	void convertPopulatesAgentRolesFromCustomerRole() {
+		CustomerMetaData customer = createMinimalCustomerMetaData();
+		CustomerRolesMetaData rolesMetaData = new CustomerRolesMetaData();
+		CustomerRoleMetaData role = new CustomerRoleMetaData();
+		role.setName("Delegator");
+		role.setDescription("Lets agents act for the user");
+		CustomerModuleRoleMetaData moduleRole = new CustomerModuleRoleMetaData();
+		moduleRole.setName("BasicUser");
+		moduleRole.setModuleName("admin");
+		role.getRoles().add(moduleRole);
+		rolesMetaData.getRoles().add(role);
+		customer.setRoles(rolesMetaData);
+		CustomerFeatureRoleMetaData featureRole = new CustomerFeatureRoleMetaData();
+		featureRole.setName("Delegator");
+		customer.getAgentRoles().add(featureRole);
+
+		CustomerImpl result = customer.convert("test");
+
+		assertEquals(Set.of("admin.BasicUser"), result.getAgentRoles());
+	}
+
+	@Test
+	void convertLeavesAgentRolesEmptyWithoutAgentRoles() {
+		CustomerMetaData customer = createMinimalCustomerMetaData();
+
+		CustomerImpl result = customer.convert("test");
+
+		assertTrue(result.getAgentRoles().isEmpty());
+	}
+
+	@Test
+	void convertThrowsWhenAgentRoleModuleIsInvalid() {
+		CustomerMetaData customer = createMinimalCustomerMetaData();
+		CustomerFeatureRoleMetaData featureRole = new CustomerFeatureRoleMetaData();
+		featureRole.setName("BasicUser");
+		featureRole.setModuleName("nonExistentModule");
+		customer.getAgentRoles().add(featureRole);
+		assertThrows(MetaDataException.class, () -> customer.convert("test"));
 	}
 
 	@Test

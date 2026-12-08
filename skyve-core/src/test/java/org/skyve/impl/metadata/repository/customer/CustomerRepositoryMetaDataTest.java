@@ -318,6 +318,11 @@ class CustomerRepositoryMetaDataTest {
 	}
 
 	@Test
+	void customerMetaDataAgentRolesNotNull() {
+		assertThat(new CustomerMetaData().getAgentRoles(), notNullValue());
+	}
+
+	@Test
 	void customerMetaDataJFreeChartPostProcessorClassNameRoundTrips() {
 		CustomerMetaData c = new CustomerMetaData();
 		c.setJFreeChartPostProcessorClassName("com.example.Processor");

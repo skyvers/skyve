@@ -1,11 +1,17 @@
 package org.skyve.metadata.user;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.is;
 
+import java.util.ArrayList;
+import java.util.List;
+
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 
 class DocumentPermissionTest {
 
@@ -78,5 +84,31 @@ class DocumentPermissionTest {
 	@SuppressWarnings("static-method")
 	void userPermissionScope() {
 		assertThat(DocumentPermission.CRUDU.getScope(), is(DocumentPermissionScope.user));
+	}
+
+	/**
+	 * A user's own create, read and delete merged with read and delete over the customer (the agent token roles
+	 * {@code AgentUser} and {@code SecurityAdministrator} held together) is create, read and delete over the customer.
+	 */
+	@Test
+	@SuppressWarnings("static-method")
+	void createReadDeleteForTheUserMergedWithReadDeleteForTheCustomerIsCreateReadDeleteForTheCustomer() {
+		assertAll(() -> assertEquals(DocumentPermission.CR_DC, DocumentPermission.CR_DU.mergePermission(DocumentPermission._R_DC)),
+					() -> assertEquals(DocumentPermission.CR_DC, DocumentPermission._R_DC.mergePermission(DocumentPermission.CR_DU)));
+	}
+
+	/**
+	 * Every two permissions merge, either way round, to the same permission: there is a constant for every merge.
+	 */
+	@Test
+	@SuppressWarnings("static-method")
+	void everyTwoPermissionsMergeToAPermissionEitherWayRound() {
+		List<Executable> merges = new ArrayList<>();
+		for (DocumentPermission one : DocumentPermission.values()) {
+			for (DocumentPermission other : DocumentPermission.values()) {
+				merges.add(() -> assertEquals(one.mergePermission(other), other.mergePermission(one), one + " with " + other));
+			}
+		}
+		assertAll(merges);
 	}
 }

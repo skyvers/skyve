@@ -72,6 +72,15 @@ public class Audit extends AbstractPersistentBean implements org.skyve.archive.s
 	public static final String userNamePropertyName = "userName";
 
 	/** @hidden */
+	public static final String actedByPropertyName = "actedBy";
+
+	/** @hidden */
+	public static final String actionNamePropertyName = "actionName";
+
+	/** @hidden */
+	public static final String conversationIdPropertyName = "conversationId";
+
+	/** @hidden */
 	public static final String auditDetailPropertyName = "auditDetail";
 
 	/** @hidden */
@@ -199,6 +208,27 @@ public class Audit extends AbstractPersistentBean implements org.skyve.archive.s
 	 * User
 	 **/
 	private String userName;
+
+	/**
+	 * Acted By
+	 * <br/>
+	 * Who acted for the user whose permissions were used (userName), such as an agent's token; null when the user acted.
+	 **/
+	private String actedBy;
+
+	/**
+	 * Action
+	 * <br/>
+	 * The action that made the change, when it is known. Not yet filled.
+	 **/
+	private String actionName;
+
+	/**
+	 * Conversation
+	 * <br/>
+	 * The agent conversation that made the change, when there was one. Not yet filled.
+	 **/
+	private String conversationId;
 
 	/**
 	 * Audit
@@ -411,6 +441,60 @@ public class Audit extends AbstractPersistentBean implements org.skyve.archive.s
 	public void setUserName(String userName) {
 		preset(userNamePropertyName, userName);
 		this.userName = userName;
+	}
+
+	/**
+	 * {@link #actedBy} accessor.
+	 * @return	The value.
+	 **/
+	public String getActedBy() {
+		return actedBy;
+	}
+
+	/**
+	 * {@link #actedBy} mutator.
+	 * @param actedBy	The new value.
+	 **/
+	@XmlElement
+	public void setActedBy(String actedBy) {
+		preset(actedByPropertyName, actedBy);
+		this.actedBy = actedBy;
+	}
+
+	/**
+	 * {@link #actionName} accessor.
+	 * @return	The value.
+	 **/
+	public String getActionName() {
+		return actionName;
+	}
+
+	/**
+	 * {@link #actionName} mutator.
+	 * @param actionName	The new value.
+	 **/
+	@XmlElement
+	public void setActionName(String actionName) {
+		preset(actionNamePropertyName, actionName);
+		this.actionName = actionName;
+	}
+
+	/**
+	 * {@link #conversationId} accessor.
+	 * @return	The value.
+	 **/
+	public String getConversationId() {
+		return conversationId;
+	}
+
+	/**
+	 * {@link #conversationId} mutator.
+	 * @param conversationId	The new value.
+	 **/
+	@XmlElement
+	public void setConversationId(String conversationId) {
+		preset(conversationIdPropertyName, conversationId);
+		this.conversationId = conversationId;
 	}
 
 	/**

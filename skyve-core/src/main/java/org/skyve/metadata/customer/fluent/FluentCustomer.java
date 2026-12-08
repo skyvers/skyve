@@ -504,6 +504,79 @@ public class FluentCustomer {
 	}
 
 	/**
+	 * Adds an agent feature role.
+	 *
+	 * @param role feature role wrapper
+	 * @return this builder
+	 */
+	public @Nonnull FluentCustomer addAgentRole(@Nonnull FluentCustomerFeatureRole role) {
+		customer.getAgentRoles().add(role.get());
+		return this;
+	}
+
+	/**
+	 * Removes one module-scoped agent role.
+	 *
+	 * @param moduleName module name
+	 * @param name role name
+	 * @return this builder
+	 */
+	public @Nonnull FluentCustomer removeAgentModuleRole(@Nonnull String moduleName, @Nonnull String name) {
+		customer.getAgentRoles().removeIf(r -> moduleName.equals(r.getModuleName()) && name.equals(r.getName()));
+		return this;
+	}
+
+	/**
+	 * Removes one customer-scoped agent role.
+	 *
+	 * @param name role name
+	 * @return this builder
+	 */
+	public @Nonnull FluentCustomer removeAgentCustomerRole(@Nonnull String name) {
+		customer.getAgentRoles().removeIf(r -> (r.getModuleName() == null) && name.equals(r.getName()));
+		return this;
+	}
+
+	/**
+	 * Removes all agent roles.
+	 *
+	 * @return this builder
+	 */
+	public @Nonnull FluentCustomer clearAgentRoles() {
+		customer.getAgentRoles().clear();
+		return this;
+	}
+
+	/**
+	 * Finds a module-scoped agent role.
+	 *
+	 * @param moduleName module name
+	 * @param name role name
+	 * @return matching role wrapper, or {@code null}
+	 */
+	public @Nullable FluentCustomerFeatureRole findAgentModuleRole(@Nonnull String moduleName, @Nonnull String name) {
+		CustomerFeatureRoleMetaData result = customer.getAgentRoles().stream().filter(r -> moduleName.equals(r.getModuleName()) && name.equals(r.getName())).findAny().orElse(null);
+		if (result != null) {
+			return new FluentCustomerFeatureRole(result);
+		}
+		return null;
+	}
+
+	/**
+	 * Finds a customer-scoped agent role.
+	 *
+	 * @param name role name
+	 * @return matching role wrapper, or {@code null}
+	 */
+	public @Nullable FluentCustomerFeatureRole findAgentCustomerRole(@Nonnull String name) {
+		CustomerFeatureRoleMetaData result = customer.getAgentRoles().stream().filter(r -> (r.getModuleName() == null) && name.equals(r.getName())).findAny().orElse(null);
+		if (result != null) {
+			return new FluentCustomerFeatureRole(result);
+		}
+		return null;
+	}
+
+	/**
 	 * Adds an interceptor class by fully qualified class name.
 	 *
 	 * @param fullyQualifiedClassName interceptor class name

@@ -23,6 +23,7 @@
 		<job name="DumpHeapJob" displayName="Dump Heap" className="modules.admin.HeapDumpList.jobs.DumpHeapJob" />
 	</jobs>
 	<documents>
+		<document ref="AgentToken" defaultQueryName="qAgentTokens" />
 		<document ref="Audit" defaultQueryName="qAudits" />
 		<document ref="AuditList" />
 		<document ref="ChangePassword" />
@@ -90,6 +91,19 @@
 		<document ref="UserToken" defaultQueryName="qUserTokens" />
 	</documents>
 	<roles>
+		<role name="AgentUser">
+			<documentation>
+				Lets agents act for the user, with the user's own permissions, through tokens the user issues, when the customer
+				lists this role in &lt;agentRoles&gt;. Its only privileges are over the user's own agent tokens: issuing, listing
+				and revoking them. What an agent can then see is what the user's other roles allow, or less.
+			</documentation>
+			<description>admin.adminRoles.agentUser.description</description>
+			<privileges>
+				<document name="AgentToken" permission="CR_DU">
+					<action name="Issue" />
+				</document>
+			</privileges>
+		</role>
 		<role name="Anonymous">
 			<description>admin.adminRoles.anonymous.description</description>
 			<privileges>
@@ -441,6 +455,7 @@
 			</documentation>
 			<description>admin.adminRoles.securityAdministrator.description</description>
 			<privileges>
+				<document name="AgentToken" permission="_R_DC" />
 				<document name="Audit" permission="_R__C" />
 				<document name="AuditList" permission="_____"/>
 				<document name="ChangePassword" permission="_____">
@@ -570,6 +585,10 @@
 		<list document="Contact" name="admin.adminMenu.contact.list.displayName">
 			<role name="ContactViewer" />
 			<role name="ContactManager" />
+			<role name="SecurityAdministrator" />
+		</list>
+		<list document="AgentToken" name="admin.adminMenu.agentTokens.list.displayName">
+			<role name="AgentUser" />
 			<role name="SecurityAdministrator" />
 		</list>
 		<group name="admin.adminMenu.communication.group.displayName">
@@ -916,11 +935,23 @@
 				<column binding="visible" />
 			</columns>
 		</query>
+		<query name="qAgentTokens" documentName="AgentToken">
+			<description>Agent tokens: your own, or every one of the customer for a security administrator.</description>
+			<columns>
+				<column binding="user.userName" />
+				<column binding="name" />
+				<column binding="scope" />
+				<column binding="issued" sortOrder="descending" />
+				<column binding="expires" />
+				<column binding="lastUsed" />
+			</columns>
+		</query>
 		<query name="qAudits" documentName="Audit">
 			<description>The list of all Audits.</description>
 			<columns>
 				<column binding="timestamp" />
 				<column binding="userName" />
+				<column binding="actedBy" hidden="true" />
 				<column binding="operation" />
 				<column binding="auditModuleName" />
 				<column binding="auditDocumentName" />

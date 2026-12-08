@@ -120,6 +120,14 @@ class SuperUserTest {
 
 	@Test
 	@SuppressWarnings("static-method")
+	void canUseAgentsIsFalseEvenWhenTheSuperUserHoldsAnAgentRole() {
+		// the same customer and role let agents act for an ordinary user
+		assertTrue(UserImplTest.canUseAgents(new UserImpl(), Set.of("admin.AgentUser"), "AgentUser"));
+		assertFalse(UserImplTest.canUseAgents(new SuperUser(), Set.of("admin.AgentUser"), "AgentUser"));
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
 	void copyingConstructorCopiesContactId() {
 		User mockUser = mock(User.class);
 		when(mockUser.getContactId()).thenReturn("contact-123");

@@ -295,6 +295,30 @@ class LocalDesignRepositoryTest {
 	}
 
 	@Test
+	void validateCustomerForGenerateDomainThrowsForInvalidAgentRole() {
+		LocalDesignRepository repository = spy(new LocalDesignRepository());
+		CustomerImpl customer = mock(CustomerImpl.class);
+		Module homeModule = mock(Module.class);
+		Module module = mock(Module.class);
+
+		when(customer.getName()).thenReturn("testCustomer");
+		when(customer.getHomeModule()).thenReturn(homeModule);
+		when(customer.getModuleEntries()).thenReturn(Map.of());
+		when(customer.getRoles()).thenReturn(List.of());
+		when(customer.getTextSearchRoles()).thenReturn(Set.of());
+		when(customer.getFlagRoles()).thenReturn(Set.of());
+		when(customer.getSwitchModeRoles()).thenReturn(Set.of());
+		when(customer.getCockpitRoles()).thenReturn(Set.of());
+		when(customer.getAgentRoles()).thenReturn(Set.of("admin.missingRole"));
+		when(module.getRole("missingRole")).thenReturn(null);
+
+		doReturn(module).when(repository).getModule(customer, "admin");
+
+		MetaDataException e = assertThrows(MetaDataException.class, () -> repository.validateCustomerForGenerateDomain(customer));
+		assertTrue(e.getMessage().contains("missingRole"), e.getMessage());
+	}
+
+	@Test
 	void validateCustomerForGenerateDomainThrowsForUnknownModuleEntry() {
 		LocalDesignRepository repository = spy(new LocalDesignRepository());
 		CustomerImpl customer = mock(CustomerImpl.class);

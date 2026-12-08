@@ -16,6 +16,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 import org.mockito.InOrder;
@@ -140,6 +141,17 @@ class CustomerImplTest {
 		CustomerImpl customer = new CustomerImpl();
 		customer.getCockpitRoles().add("admin.BasicUser");
 		assertTrue(customer.getCockpitRoles().contains("admin.BasicUser"));
+	}
+
+	@Test
+	void testGetAgentRolesIsEmptyByDefaultAndLive() {
+		CustomerImpl customer = new CustomerImpl();
+		Set<String> agentRoles = customer.getAgentRoles();
+		boolean emptyByDefault = agentRoles.isEmpty();
+		agentRoles.add("admin.AgentUser");
+		assertTrue(emptyByDefault);
+		assertEquals(Set.of("admin.AgentUser"), customer.getAgentRoles());
+		assertTrue(customer.getCockpitRoles().isEmpty());
 	}
 
 	@Test

@@ -142,6 +142,7 @@ public class CustomerImpl implements Customer {
 	private Set<String> flagRoles = new TreeSet<>();
 	private Set<String> switchModeRoles = new TreeSet<>();
 	private Set<String> cockpitRoles = new TreeSet<>();
+	private Set<String> agentRoles = new TreeSet<>();
 	private boolean allowModuleRoles = true;
 	private Map<String, InterceptorMetaData> interceptors = new LinkedHashMap<>();
 	private List<InterceptorMetaData> reversedInterceptors = new ArrayList<>();
@@ -1628,6 +1629,16 @@ public class CustomerImpl implements Customer {
 	 */
 	public @Nonnull Set<String> getCockpitRoles() {
 		return cockpitRoles;
+	}
+
+	/**
+	 * Returns the roles whose users agents may act for, for this customer.
+	 * An empty set means agents are off for every user of this customer.
+	 *
+	 * @return the live role-name set.
+	 */
+	public @Nonnull Set<String> getAgentRoles() {
+		return agentRoles;
 	}
 
 	/**

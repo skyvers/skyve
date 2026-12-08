@@ -327,6 +327,32 @@ class FluentCustomerTest {
 		assertTrue(fc.get().getCockpitRoles().isEmpty());
 	}
 
+	@Test
+	void agentRoleAddFindRemoveClear() {
+		FluentCustomer fc = new FluentCustomer();
+		List<CustomerFeatureRoleMetaData> agentRoles = fc.get().getAgentRoles();
+		FluentCustomerFeatureRole moduleRole = new FluentCustomerFeatureRole().moduleName("admin").name("AgentUser");
+		FluentCustomerFeatureRole customerRole = new FluentCustomerFeatureRole().name("AgentGlobal");
+		fc.addAgentRole(moduleRole).addAgentRole(customerRole)
+				.addAgentRole(new FluentCustomerFeatureRole().moduleName("admin").name("Other"))
+				.addAgentRole(new FluentCustomerFeatureRole().name("OtherGlobal"));
+		assertEquals(4, agentRoles.size());
+		assertThat(fc.findAgentModuleRole("admin", "AgentUser"), notNullValue());
+		assertThat(fc.findAgentCustomerRole("AgentGlobal"), notNullValue());
+		assertThat(fc.findAgentModuleRole("admin", "Missing"), nullValue());
+		assertThat(fc.findAgentCustomerRole("Missing"), nullValue());
+		fc.removeAgentModuleRole("admin", "AgentUser");
+		assertThat(fc.findAgentModuleRole("admin", "AgentUser"), nullValue());
+		assertThat(fc.findAgentCustomerRole("AgentGlobal"), notNullValue());
+		fc.removeAgentCustomerRole("AgentGlobal");
+		assertThat(fc.findAgentCustomerRole("AgentGlobal"), nullValue());
+		assertThat(fc.findAgentModuleRole("admin", "Other"), notNullValue());
+		assertThat(fc.findAgentCustomerRole("OtherGlobal"), notNullValue());
+		assertTrue(fc.get().getCockpitRoles().isEmpty());
+		fc.addAgentRole(customerRole).clearAgentRoles();
+		assertTrue(agentRoles.isEmpty());
+	}
+
         @Test
         void removeTextSearchCustomerRole() {
                 FluentCustomer fc = new FluentCustomer();

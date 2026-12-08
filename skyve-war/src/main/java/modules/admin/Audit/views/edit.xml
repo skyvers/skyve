@@ -14,6 +14,21 @@
             </item>
 		</row>
         <row>
+            <item showLabel="true" label="admin.audit.actedBy.displayName">
+            	<blurb>{sourceVersion.actedBy}</blurb>
+            </item>
+		</row>
+        <row>
+            <item showLabel="true" label="admin.audit.actionName.displayName">
+            	<blurb>{sourceVersion.actionName}</blurb>
+            </item>
+		</row>
+        <row>
+            <item showLabel="true" label="admin.audit.conversationId.displayName">
+            	<blurb>{sourceVersion.conversationId}</blurb>
+            </item>
+		</row>
+        <row>
             <item showLabel="true" label="Timestamp">
             	<blurb>{sourceVersion.timestamp}</blurb>
             </item>

@@ -200,6 +200,16 @@ public class SuperUser extends UserImpl {
 	}
 
 	/**
+	 * Denies agents: the super user runs jobs, and no agent may act for it.
+	 *
+	 * @return always {@code false}.
+	 */
+	@Override
+	public boolean canUseAgents() {
+		return false;
+	}
+
+	/**
 	 * Allows update access to every document type.
 	 *
 	 * @param document the target document metadata.

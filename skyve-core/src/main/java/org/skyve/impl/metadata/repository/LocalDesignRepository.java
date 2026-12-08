@@ -381,6 +381,9 @@ public class LocalDesignRepository extends FileSystemRepository {
 		// Validate cockpit roles point to valid module roles
 		validateFeatureRoles(customer, customerImpl.getCockpitRoles());
 
+		// Validate agent roles point to valid module roles
+		validateFeatureRoles(customer, customerImpl.getAgentRoles());
+
 		// TODO check the converter type corresponds to the type required.
 	}
 

@@ -390,6 +390,26 @@ public class UserInjectable implements User {
 	}
 
 	/**
+	 * Indicates whether agents may act for the user.
+	 *
+	 * @return true if agents are allowed; otherwise false.
+	 */
+	@Override
+	public boolean canUseAgents() {
+		return CORE.getUser().canUseAgents();
+	}
+
+	/**
+	 * Returns the agent acting for the user in this request, as the audit records it.
+	 *
+	 * @return who is acting for the user, or null when the user acts for themselves.
+	 */
+	@Override
+	public @Nullable String getActedBy() {
+		return CORE.getUser().getActedBy();
+	}
+
+	/**
 	 * Indicates whether the user can update instances of the supplied document.
 	 *
 	 * @param document the document metadata.

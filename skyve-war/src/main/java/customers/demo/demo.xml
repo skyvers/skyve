@@ -23,6 +23,9 @@
 	<cockpitRoles>
 		<role module="admin" name="BasicUser" />
 	</cockpitRoles>
+	<agentRoles>
+		<role module="admin" name="AgentUser" />
+	</agentRoles>
 	<interceptors>
 		<interceptor className="modules.admin.RDBMSAuditInterceptor" />
 	</interceptors>

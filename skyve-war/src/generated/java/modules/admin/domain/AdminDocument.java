@@ -10,6 +10,8 @@ import org.skyve.metadata.model.document.ModuleDocument;
  */
 @Generated(value = "org.skyve.impl.generate.OverridableDomainGenerator")
 public enum AdminDocument implements ModuleDocument {
+	/** The "AgentToken" document. */
+	AGENT_TOKEN("AgentToken"),
 	/** The "Audit" document. */
 	AUDIT("Audit"),
 	/** The "AuditList" document. */

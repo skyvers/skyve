@@ -53,6 +53,7 @@ import jakarta.xml.bind.annotation.adapters.XmlJavaTypeAdapter;
 							"flagRoles",
 							"switchModeRoles",
 							"cockpitRoles",
+							"agentRoles",
 							"interceptors",
 							"observers",
 							"JFreeChartPostProcessorClassName",
@@ -90,6 +91,7 @@ public class CustomerMetaData extends NamedMetaData implements ConvertibleMetaDa
 	private List<CustomerFeatureRoleMetaData> flagRoles = new ArrayList<>();
 	private List<CustomerFeatureRoleMetaData> switchModeRoles = new ArrayList<>();
 	private List<CustomerFeatureRoleMetaData> cockpitRoles = new ArrayList<>();
+	private List<CustomerFeatureRoleMetaData> agentRoles = new ArrayList<>();
 	private List<InterceptorMetaDataImpl> interceptors = new ArrayList<>();
 	private List<ObserverMetaDataImpl> observers = new ArrayList<>();
 	private String fullyQualifiedJFreeChartPostProcessorClassName;
@@ -333,7 +335,18 @@ public class CustomerMetaData extends NamedMetaData implements ConvertibleMetaDa
 	public @Nonnull List<CustomerFeatureRoleMetaData> getCockpitRoles() {
 		return cockpitRoles;
 	}
-	
+
+	/**
+	 * Returns feature roles whose users agents may act for.
+	 *
+	 * @return mutable list of agent feature roles
+	 */
+	@XmlElementWrapper(namespace = XMLMetaData.CUSTOMER_NAMESPACE, name = "agentRoles")
+	@XmlElement(namespace = XMLMetaData.CUSTOMER_NAMESPACE, name = "role", required = true)
+	public @Nonnull List<CustomerFeatureRoleMetaData> getAgentRoles() {
+		return agentRoles;
+	}
+
 	/**
 	 * Returns interceptor metadata declarations for this customer.
 	 *
@@ -592,7 +605,13 @@ public class CustomerMetaData extends NamedMetaData implements ConvertibleMetaDa
 			Set<String> cockpitModuleRoles = result.getCockpitRoles();
 			populateFeatureRoles(cockpitRoles, cockpitModuleRoles, metaDataName, roles, moduleEntries);
 		}
-		
+
+		// Populate Agent Roles
+		if (agentRoles != null) {
+			Set<String> agentModuleRoles = result.getAgentRoles();
+			populateFeatureRoles(agentRoles, agentModuleRoles, metaDataName, roles, moduleEntries);
+		}
+
 		// Populate Interceptors
 		List<InterceptorMetaDataImpl> repositoryInterceptors = getInterceptors();
 		for (InterceptorMetaDataImpl interceptor : repositoryInterceptors) {

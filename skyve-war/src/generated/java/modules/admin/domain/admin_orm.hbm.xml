@@ -11,6 +11,32 @@
 	<typedef name="TimeOnly" class="org.skyve.impl.domain.types.TimeOnlyUserType" />
 	<typedef name="Timestamp" class="org.skyve.impl.domain.types.TimestampUserType" />
 	<typedef name="Enum" class="org.skyve.impl.domain.types.EnumUserType" />
+	<class name="modules.admin.domain.AgentToken" table="ADM_AgentToken" entity-name="adminAgentToken">
+		<id name="bizId" length="36" />
+		<version name="bizVersion" unsaved-value="null" />
+		<property name="bizLock" type="OptimisticLock" length="271" not-null="true" />
+		<property name="bizKey" length="1024" not-null="true" />
+		<property name="bizCustomer" length="50" not-null="true" />
+		<property name="bizFlagComment" length="1024" />
+		<property name="bizDataGroupId" length="36" />
+		<property name="bizUserId" length="36" not-null="true" />
+		<many-to-one name="user" entity-name="adminUser" column="user_id" cascade="persist,save-update,refresh,merge" foreign-key="FK_ADM_AgentToken_user"/>
+		<property name="name" length="100" />
+		<property name="tokenHash" length="64" index="IDX_ADM_AgentToken_tokenHash" />
+		<property name="scope" length="4">
+			<type name="Enum">
+				<param name="enumClass">modules.admin.domain.AgentToken$Scope</param>
+			</type>
+		</property>
+		<property name="issued" type="Timestamp" />
+		<property name="expires" type="Timestamp" />
+		<property name="lastUsed" type="Timestamp" />
+		<filter name="adminAgentTokenNoneFilter" condition="1=0"/>
+		<filter name="adminAgentTokenCustomerFilter" condition="bizCustomer=:customerParam"/>
+		<filter name="adminAgentTokenDataGroupIdFilter" condition="bizDataGroupId=:dataGroupIdParam"/>
+		<filter name="adminAgentTokenUserIdFilter" condition="bizUserId=:userIdParam"/>
+	</class>
+
 	<class name="modules.admin.domain.Audit" table="ADM_Audit" entity-name="adminAudit">
 		<id name="bizId" length="36" />
 		<version name="bizVersion" unsaved-value="null" />
@@ -32,6 +58,9 @@
 		<property name="timestamp" type="Timestamp" />
 		<property name="millis" index="IDX_ADM_Audit_millis" />
 		<property name="userName" length="254" />
+		<property name="actedBy" length="254" />
+		<property name="actionName" length="128" />
+		<property name="conversationId" length="36" />
 		<property name="auditDetail" type="text" />
 		<property name="archiveTimestamp" type="Timestamp" index="IDX_ADM_Audit_archiveTimestamp" />
 		<property name="archiveFilename" length="500" />
@@ -1107,6 +1136,16 @@
 		<filter name="adminUserTokenUserIdFilter" condition="bizUserId=:userIdParam"/>
 	</class>
 
+	<filter-def name="adminAgentTokenNoneFilter" />
+	<filter-def name="adminAgentTokenCustomerFilter">
+		<filter-param name="customerParam" type="string"/>
+	</filter-def>
+	<filter-def name="adminAgentTokenDataGroupIdFilter">
+		<filter-param name="dataGroupIdParam" type="string"/>
+	</filter-def>
+	<filter-def name="adminAgentTokenUserIdFilter">
+		<filter-param name="userIdParam" type="string"/>
+	</filter-def>
 	<filter-def name="adminAuditNoneFilter" />
 	<filter-def name="adminAuditCustomerFilter">
 		<filter-param name="customerParam" type="string"/>

@@ -396,7 +396,34 @@ public interface User extends NamedMetaData {
 	default boolean canUseCockpit() {
 		return false;
 	}
-	
+
+	/**
+	 * Returns {@code true} if agents may act for this user, through tokens the user issues.
+	 * Agents are off unless the user's customer lists one of the user's roles in its
+	 * {@code <agentRoles>}.
+	 *
+	 * <p>The default is {@code false}, so that an implementation written before agents
+	 * keeps compiling and its users get no agents; Skyve's own users answer from their roles.
+	 *
+	 * @return {@code true} if agents may act for this user
+	 */
+	default boolean canUseAgents() {
+		return false;
+	}
+
+	/**
+	 * Returns the agent acting for this user in this request, as the audit records it
+	 * (for a token, {@code agent token <name> (<first 8 characters of its bizId>)}),
+	 * or {@code null} when the user acts for themselves.
+	 *
+	 * <p>The default is {@code null}: only an agent request sets it, on a user built for that request.
+	 *
+	 * @return who is acting for this user, or {@code null}
+	 */
+	default @Nullable String getActedBy() {
+		return null;
+	}
+
 	/**
 	 * Returns {@code true} if this user may update existing instances of the given document.
 	 *

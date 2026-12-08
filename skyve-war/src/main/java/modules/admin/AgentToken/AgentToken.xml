@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<document name="AgentToken"
+			xmlns="http://www.skyve.org/xml/document"
+			xsi:schemaLocation="http://www.skyve.org/xml/document ../../../schemas/document.xsd"
+			xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<documentation>
+		<![CDATA[
+			A bearer token a user issued for an agent (an MCP client, say), so that the agent can act for the user with the
+			user's own permissions, or fewer. Tokens are issued only by the Issue action (org.skyve.impl.agent.AgentTokens),
+			and only to a user whose customer lists one of the user's roles in its agentRoles. The token itself is shown once,
+			in the action's message; only its SHA-256 hash is stored. Revoking a token deletes its row.
+			Users hold their own tokens (user scope); a security administrator sees and deletes every token of the customer.
+		]]>
+	</documentation>
+	<persistent name="ADM_AgentToken" />
+	<singularAlias>Agent Token</singularAlias>
+	<pluralAlias>Agent Tokens</pluralAlias>
+	<audited>true</audited>
+	<iconStyleClass>fa-solid fa-key</iconStyleClass>
+	<bizKey expression="{name}" />
+	<attributes>
+		<association name="user" type="aggregation" required="true">
+			<documentation>The user the agent acts for: who issued the token. Set when the token is issued, never changed.</documentation>
+			<displayName>admin.agentToken.association.user.displayName</displayName>
+			<documentName>User</documentName>
+		</association>
+		<text name="name" required="true">
+			<documentation>What the user calls the agent the token is for, as the audit shows it.</documentation>
+			<displayName>admin.agentToken.name.displayName</displayName>
+			<length>100</length>
+		</text>
+		<integer name="days" persistent="false" usage="view" required="true" trackChanges="false">
+			<documentation>The token's lifetime in days, chosen when it is issued.</documentation>
+			<displayName>admin.agentToken.days.displayName</displayName>
+			<defaultValue>30</defaultValue>
+			<validator min="1" max="90" validationMessage="admin.agentToken.days.validationMessage" />
+		</integer>
+		<text name="tokenHash" required="true" sensitivity="secret" audited="false">
+			<documentation>The SHA-256 hash of the token, in lower case hexadecimal. The token itself is never stored. Indexed to find the token of a request.</documentation>
+			<displayName>admin.agentToken.tokenHash.displayName</displayName>
+			<index>database</index>
+			<length>64</length>
+		</text>
+		<enum name="scope" required="true">
+			<documentation>What the token lets an agent do. Phase 1b adds write.</documentation>
+			<displayName>admin.agentToken.scope.displayName</displayName>
+			<defaultValue>read</defaultValue>
+			<values>
+				<value code="read" name="read" description="admin.agentToken.scope.read.description" />
+			</values>
+		</enum>
+		<timestamp name="issued" required="true">
+			<displayName>admin.agentToken.issued.displayName</displayName>
+		</timestamp>
+		<timestamp name="expires" required="true">
+			<documentation>When the token stops working.</documentation>
+			<displayName>admin.agentToken.expires.displayName</displayName>
+		</timestamp>
+		<timestamp name="lastUsed">
+			<documentation>When an agent last used the token, recorded at most every 5 minutes.</documentation>
+			<displayName>admin.agentToken.lastUsed.displayName</displayName>
+		</timestamp>
+	</attributes>
+</document>

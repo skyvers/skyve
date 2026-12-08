@@ -2,6 +2,7 @@ package org.skyve.metadata.user;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.doReturn;
@@ -44,5 +45,17 @@ class UserTest {
 		User user = mock(UserDouble.class, withSettings().defaultAnswer(CALLS_REAL_METHODS));
 
 		assertFalse(user.canUseCockpit());
+	}
+
+	/**
+	 * A {@code User} implementation written before agents (that overrides neither canUseAgents nor getActedBy)
+	 * gets no agents, and nobody acts for its users.
+	 */
+	@Test
+	void anImplementationThatDoesNotSayGetsNoAgents() {
+		User user = mock(UserDouble.class, withSettings().defaultAnswer(CALLS_REAL_METHODS));
+
+		assertAll(() -> assertFalse(user.canUseAgents()),
+					() -> assertNull(user.getActedBy()));
 	}
 }

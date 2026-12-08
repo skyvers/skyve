@@ -52,6 +52,19 @@
                 <textField binding="sourceVersion.auditBizKey" disabled="true" />
             </item>
         </row>
+        <row>
+            <item colspan="3">
+                <textField binding="sourceVersion.actedBy" disabled="true" />
+            </item>
+        </row>
+        <row>
+            <item>
+                <textField binding="sourceVersion.actionName" disabled="true" />
+            </item>
+            <item>
+                <textField binding="sourceVersion.conversationId" disabled="true" />
+            </item>
+        </row>
     </form>
     <comparison binding="me" modelName="AuditComparisonModel" editable="false" />
     <actions>

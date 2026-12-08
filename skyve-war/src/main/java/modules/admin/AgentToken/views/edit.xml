@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<view name="edit"
+		title="admin.agentToken.edit.title"
+		xsi:schemaLocation="http://www.skyve.org/xml/view ../../../../schemas/view.xsd"
+		xmlns="http://www.skyve.org/xml/view"
+		xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<form border="true" percentageWidth="60" responsiveWidth="12">
+		<column percentageWidth="30" responsiveWidth="4" />
+		<column />
+		<row>
+			<item>
+				<textField binding="user.userName" disabled="true" />
+			</item>
+		</row>
+		<row>
+			<item>
+				<textField binding="name" disabled="created" />
+			</item>
+		</row>
+		<row>
+			<item>
+				<spinner binding="days" min="1" max="90" invisible="created" />
+			</item>
+		</row>
+		<row>
+			<item>
+				<combo binding="scope" disabled="true" />
+			</item>
+		</row>
+		<row>
+			<item>
+				<textField binding="issued" disabled="true" invisible="notCreated" />
+			</item>
+		</row>
+		<row>
+			<item>
+				<textField binding="expires" disabled="true" invisible="notCreated" />
+			</item>
+		</row>
+		<row>
+			<item>
+				<textField binding="lastUsed" disabled="true" invisible="notCreated" />
+			</item>
+		</row>
+	</form>
+	<actions>
+		<action className="Issue" displayName="admin.agentToken.actions.issue.displayName"
+			toolTip="admin.agentToken.actions.issue.toolTip" iconStyleClass="fa-solid fa-key" invisible="created" />
+		<delete invisible="notCreated" />
+		<cancel />
+	</actions>
+</view>
