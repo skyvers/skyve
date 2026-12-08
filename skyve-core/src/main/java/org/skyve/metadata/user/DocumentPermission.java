@@ -49,7 +49,6 @@ public enum DocumentPermission {
 	_RU_C(false, true, true, false, DocumentPermissionScope.customer), 
 	_RUDC(false, true, true, true, DocumentPermissionScope.customer), 
 	_R_DC(false, true, false, true, DocumentPermissionScope.customer), 
-	/** Create, read and delete in the customer; also what {@code CR_DU} merged with {@code _R_DC} gives. */
 	CR_DC(true, true, false, true, DocumentPermissionScope.customer),
 
 	CRUDD(true, true, true, true, DocumentPermissionScope.dataGroup), 

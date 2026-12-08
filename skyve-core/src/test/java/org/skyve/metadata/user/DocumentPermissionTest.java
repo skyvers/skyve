@@ -87,8 +87,8 @@ class DocumentPermissionTest {
 	}
 
 	/**
-	 * A user's own create, read and delete merged with read and delete over the customer (the agent token roles
-	 * {@code AgentUser} and {@code SecurityAdministrator} held together) is create, read and delete over the customer.
+	 * A user's own create, read and delete merged with read and delete over the customer (two roles on the same
+	 * document, one granting {@code CR_DU} and the other {@code _R_DC}) is create, read and delete over the customer.
 	 */
 	@Test
 	@SuppressWarnings("static-method")

@@ -105,10 +105,17 @@ here.
   disabled user's reset link reads as expired.
 - **Session revocation is enforced on every request**, and simultaneous sign-ins of one
   user each keep their session.
+- **A user whose roles merge to create, read and delete in the customer can sign in.**
+  Skyve had no `CR_DC` document permission, so a user given `CR_DU` on a document by one
+  role and `_R_DC` by another could not sign in. A role can now declare `CR_DC` too.
 - **Hardening:**
   - Restores are protected from zip bombs (`backup.restoreMaxExtract*`).
   - XEE fixed in the codified configuration.
   - Logs are sanitised against log injection (`SkyveLoggerFactory`).
+  - The HTTP trace (`trace.http`) writes the `Authorization`, `Proxy-Authorization` and
+    `Cookie` headers as `***`. It masks a parameter whose name contains `password` or
+    `token` in the query string, which it wrote whole before, as well as in the parameters,
+    which masked only passwords before.
   - View boilerplate is escaped (see [View Boilerplate Escaping](view-boilerplate-escaping.md)).
   - MetaDataServlet JSON is escaped, and the error page's "try again" link breaks out of
     frames.
