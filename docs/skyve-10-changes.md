@@ -158,7 +158,7 @@ here.
   receiver limits, and the stale receiver timeout.
 - **No more JVM switches** for Skyve's Byte Buddy proxies, which now use `MethodHandles`.
 - `AbstractResourceServlet` can be extended to serve your own resources and thumbnails.
-- **Upgraded libraries:** JasperReports 7, OmniFaces 4.7, Spring Security 6.5.9, Tika 3.3,
+- **Upgraded libraries:** JasperReports 7, OmniFaces 4.7, Spring Framework 6.2.19, Spring Security 6.5.11, Tika 3.3,
   Jackson 2.18 and FreeMarker 2.3.35. A Hibernate 5.6 CVE (CVE-2026-0603) is mitigated.
 
 ## Admin module
@@ -526,7 +526,8 @@ copied into every app. It is now the `skyve-sail` jar, in the package `org.skyve
 Skyve version. The test bases in `util` (the H2 bases and the three SAIL bases) are still
 source that assemble copies, so you can still customise them.
 
-To migrate an app that has SAIL tests:
+To migrate an app (every app that assembles Skyve's `util` bases needs step 1, even with no
+SAIL tests):
 
 1. **Add `skyve-sail` to the app's `pom.xml`**, at test scope, and assemble again:
    ```xml
@@ -538,17 +539,16 @@ To migrate an app that has SAIL tests:
    </dependency>
    ```
    Do not use compile scope: it would put Selenide, Weld and JUnit in the WAR.
+   `skyve-web` no longer brings `weld-se-core` transitively (it is optional there). An app
+   that used Weld SE outside its tests must now declare it. Tests get it from `skyve-sail`.
 2. **Rename `util.sail` to `org.skyve.sail`** in the app's own SAIL test classes and in its
    scripts, for example `className="util.sail.call.Offline"` becomes
    `className="org.skyve.sail.call.Offline"`. A script that still names a `util.sail` class
    fails to load, like any `<call>` whose class is missing.
-3. **Your pins of the dependencies that `skyve-sail` brings** (Selenide, Mojarra, JUnit
-   Jupiter, JUnit Vintage with JUnit 4 and Hamcrest 1.3, Weld, Angus Mail, Expressly and
-   `spring-test`) are harmless to keep: your declaration wins. Removing them is optional.
-   It changes Maven's nearest-wins choices, so if you remove them, build the WAR before and
-   after and compare `WEB-INF/lib`. In one app an older commons-lang3 from wiremock broke
-   compilation until it was excluded, and commons-io fell from 2.21.0 to 2.11.0. Weld and
-   JUnit no longer reach the WAR when the pins go.
+3. **Optional: keep or remove your pins** of the dependencies that `skyve-sail` brings. If
+   you remove them, build the WAR before and after and compare `WEB-INF/lib`: Maven's
+   nearest-wins choices shift, for example commons-io 2.21.0 to 2.11.0 and
+   `jakarta.activation-api` 2.1.2 to 2.1.0 (details: SAIL, Dependencies).
 4. **Check what assemble removed.** It deletes the files in the app's `src/test/java/util/sail` and
    `src/test/resources/util/sail` copies (it may leave the empty folders, which git does not
    track). Changes you made to the bases in `util` are

@@ -145,7 +145,7 @@ package `org.skyve.sail`, which apps take as a test-scope dependency. Tests of t
 Those that need `skyve-war`'s metadata (tests that parse SAIL need its `schemas/*.xsd`), H2 or a Skyve server go in
 `skyve-war/src/test/java/org/skyve/sail/**`, in the same package so they can use package-private hooks; the test of the
 `util` workflow base, `AbstractInterpretedSailWorkflowTest`, is in skyve-war's `sail` package. Put other framework
-tests and internal test support under `org/skyve/` (including `org/skyve/util/deployed/` for the deployed harness).
+tests and internal test support under `org/skyve/` (including `org/skyve/util/deployed/` for the deployed harness). The exception is `skyve-war/src/test/java/sailcov/NamedByTheTest.java`, which must sit outside `org.skyve`, because `SailMedia` skips `org.skyve.` stack frames when it names a run.
 `sail.HarnessSelfContainedTest` (skyve-war) fails if anything under `util` uses more than `org.skyve.sail`, Skyve's
 main code and other `util` classes. `org.skyve.sail.SailSelfContainedTest` (skyve-sail) fails if the jar's main source
 or resources refer to `util` or `modules`.

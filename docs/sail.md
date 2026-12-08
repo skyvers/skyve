@@ -1531,7 +1531,9 @@ A list step that names no `module`, `document`, `query` or `model` uses the
 list the context shows: the one `navigateList` or a list menu item opened, with
 its query or model. On an edit view, which has no such list, a step that names no
 `module`, `document`, `query` or `model` means the view's own document, in both
-renderers. A `document` of the view's own module works without a `module`. Name the
+renderers. Its module is the step's `module` when it has one, and otherwise the
+view's module, so it agrees with the identifier `navigateList` gives. A `document` of
+the view's own module works without a `module`. Name the
 list when the view shows more than one, such as an edit view's list grids.
 
 `listGridFilter` and `listGridSort` check `column` against the list's query
@@ -3605,7 +3607,7 @@ that show it, relative to the repository root:
 | Refusing a test strategy override | `skyve-war/src/test/java/sail/kitchenSink/pf/PrimeFacesSailTestStrategyIT.java` (`refuseTestStrategyOverride`) |
 | A fixed browser configuration | `skyve-war/src/test/java/org/skyve/util/deployed/DeployedBrowser.java` (`fixed()`) |
 | The generic runner | `skyve-war/src/test/java/sail/SailRunIT.java` |
-| Tags | every `*SailIT` and `*IT` under `skyve-war/src/test/java/sail/`, for example `skyve-war/src/test/java/sail/admin/AdminSuiteSailIT.java`, and the two under `skyve-sail/src/test/java/org/skyve/sail/`: `SelenideFocusProbeSailIT.java` and `PrimeFacesSelenideClickSailIT.java` |
+| Tags | every `*SailIT` and `*IT` under `skyve-war/src/test/java/sail/`, for example `skyve-war/src/test/java/sail/admin/AdminSuiteSailIT.java`, and those under `skyve-sail/src/test/java/org/skyve/sail/`, for example `SelenideFocusProbeSailIT.java` and `PrimeFacesSelenideClickSailIT.java` |
 | The Maven profile | the `sail` profile in `pom.xml` |
 | Snapshots, the film strip, video, `keepMedia` and media units | `skyve-war/src/test/java/org/skyve/sail/SailMediaTest.java` |
 | The video player's controls, the list of runs' filters and the previous and next run buttons, in a browser | `skyve-sail/src/test/java/org/skyve/sail/SailMediaPagesSailIT.java` |
@@ -3614,7 +3616,7 @@ that show it, relative to the repository root:
 | A suite's browser lifecycle: handed on, stopped after a failure, closed at the end | `skyve-war/src/test/java/org/skyve/sail/SailWorkflowTest.java` |
 | A click on a covered element | `skyve-sail/src/test/java/org/skyve/sail/PrimeFacesSelenideClickSailIT.java` |
 | A load run | `skyve-war/src/test/java/sail/load/KitchenSinkLoadSailIT.java`; the runner's shape, thresholds and stopping: `skyve-war/src/test/java/org/skyve/sail/SailLoadTest.java`; its statistics and report: `skyve-sail/src/test/java/org/skyve/sail/SailLoadReportTest.java` |
-| Java from the Control Panel | `skyve-war/src/test/java/modules/admin/ControlPanel/actions/DownloadSAILH2Test.java` and `ExecuteSAILH2Test.java` (the generated source compiles against the harness), `DownloadSAILTest.java`, `ExecuteSAILTest.java`; the generator: `skyve-web/src/test/java/org/skyve/impl/sail/execution/pf/PrimeFacesInlineWebDriverExecutorTest.java`; the generated test's gestures: `skyve-war/src/test/java/org/skyve/sail/PrimeFacesSeleniumTest.java` |
+| Java from the Control Panel | `skyve-war/src/test/java/modules/admin/ControlPanel/actions/DownloadSAILH2Test.java` and `ExecuteSAILH2Test.java` (the generated source compiles against the harness), `DownloadSAILTest.java`, `ExecuteSAILTest.java`; the generator: `skyve-web/src/test/java/org/skyve/impl/sail/execution/pf/PrimeFacesInlineWebDriverExecutorTest.java`; the generated test's gestures: `skyve-sail/src/test/java/org/skyve/sail/PrimeFacesSeleniumTest.java` |
 | What generation leaves out, and the rollback | `skyve-ext/src/test/java/org/skyve/impl/generate/sail/GenerateViewVisitorTest.java`; `skyve-war/src/test/java/modules/admin/ControlPanel/actions/GenerateMenuSAILH2Test.java` and `GenerateSAILRollbackH2Test.java` |
 
 ## Synchronisation Rules
