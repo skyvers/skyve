@@ -49,7 +49,7 @@ import org.skyve.sail.browser.RequestRule.ErrorReason;
  * Proves {@link ChromiumBrowserControl} in a real Chrome against a small local server with a service worker, so it
  * needs no Skyve server, only Chrome. The browser starts as other SAIL browsers do, headless unless
  * {@code -Dsail.headless=false}. Run it with
- * {@code mvn -o -pl skyve-war -am test -Dtest=ChromiumBrowserControlIT -Dsurefire.failIfNoSpecifiedTests=false -Dsurefire.rerunFailingTestsCount=0 -DforkCount=1}.
+ * {@code mvn -o -pl skyve-sail -am test -Dtest=ChromiumBrowserControlIT -Dsurefire.failIfNoSpecifiedTests=false -Dsurefire.rerunFailingTestsCount=0 -DforkCount=1}.
  * <p>
  * The page ({@code page.html}) registers the worker ({@code sw.js}), which passes {@code /sw/*} requests to the network
  * with its own {@code fetch}, so those prove what reaches a service worker; it answers {@code /sw/whoami} itself with
