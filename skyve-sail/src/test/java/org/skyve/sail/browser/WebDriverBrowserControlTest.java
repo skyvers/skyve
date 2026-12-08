@@ -74,6 +74,16 @@ class WebDriverBrowserControlTest {
 						control.cookies());
 	}
 
+	/** A cookie that gives no path or domain is listed with none. */
+	@Test
+	void aCookieWithNoPathOrDomainIsListedWithNone() {
+		Cookie bare = mock(Cookie.class);
+		when(bare.getName()).thenReturn("bare");
+		when(bare.getValue()).thenReturn("1");
+		when(options.getCookies()).thenReturn(new LinkedHashSet<>(List.of(bare)));
+		assertEquals(List.of(new BrowserCookie("bare", "1", "", "", true)), control.cookies());
+	}
+
 	@Test
 	void deletingCookiesCountsThoseWithTheNameAndDeletesThemOnce() {
 		when(options.getCookies()).thenReturn(new LinkedHashSet<>(List.of(new Cookie("remember", "1"), new Cookie("JSESSIONID", "2"))));

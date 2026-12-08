@@ -11,12 +11,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -34,6 +37,9 @@ import java.util.function.LongSupplier;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
+import org.skyve.impl.persistence.AbstractPersistence;
+import org.skyve.metadata.user.User;
+import org.skyve.web.UserAgentType;
 import org.openqa.selenium.WebDriver;
 import org.junit.jupiter.api.io.TempDir;
 import org.opentest4j.MultipleFailuresError;
@@ -830,5 +836,351 @@ class SailLoadTest {
 
 	private SailSettings resolve(Map<String, String> systemProperties, Map<String, String> environment) {
 		return SailSettings.resolve(new SailSettings.Environment(systemProperties, environment, null, folder), List.of());
+	}
+
+	/** The real scheduler runs each user on a thread of its own, waits for them all to end, and does so without a limit when given none. */
+	@Test
+	void theRealSchedulerRunsEachUserOnAThreadOfItsOwnAndWaitsForTheEnd() throws InterruptedException {
+		SailLoad.ExecutorScheduler real = new SailLoad.ExecutorScheduler(2);
+		Set<String> threads = ConcurrentHashMap.newKeySet();
+		AtomicInteger ran = new AtomicInteger();
+		for (int i = 0; i < 2; i++) {
+			real.schedule(() -> {
+				threads.add(Thread.currentThread().getName());
+				ran.incrementAndGet();
+			}, Duration.ZERO);
+		}
+
+		boolean ended = real.awaitEnd(null); // returns when both users have ended
+
+		assertAll(() -> assertTrue(ended), () -> assertEquals(2, ran.get()),
+					() -> assertTrue(threads.stream().allMatch(name -> name.startsWith("sail-load-")), threads.toString()));
+	}
+
+	/** The real scheduler gives up waiting at a limit that a user outlasts, and interrupts the users still running when told to stop. */
+	@Test
+	void theRealSchedulerStopsUsersStillRunningByInterruptingThem() throws InterruptedException {
+		SailLoad.ExecutorScheduler real = new SailLoad.ExecutorScheduler(1);
+		CountDownLatch running = new CountDownLatch(1);
+		AtomicBoolean interrupted = new AtomicBoolean();
+		real.schedule(() -> {
+			running.countDown();
+			try {
+				new CountDownLatch(1).await(); // a user's blocked wait, which nothing ends but the interrupt
+			}
+			catch (@SuppressWarnings("unused") InterruptedException e) {
+				interrupted.set(true);
+			}
+		}, Duration.ZERO);
+		assertTrue(running.await(30, TimeUnit.SECONDS), "the user started"); // the event this waits for: the user thread running
+
+		boolean endedInTime = real.awaitEnd(Duration.ofMillis(1));
+		boolean stopped = real.stop(Duration.ofSeconds(30)); // returns once the interrupted user ends
+
+		assertAll(() -> assertFalse(endedInTime, "the user outlasts the limit"), () -> assertTrue(stopped), () -> assertTrue(interrupted.get()));
+	}
+
+	@Test
+	void aNewRunStartsWithItsOwnSettingsAndIsNotSharedWithAnother() {
+		SailLoad first = SailLoad.create();
+		SailLoad second = SailLoad.create();
+		assertAll(() -> assertNotNull(first.settings()), () -> assertTrue(first != second), () -> assertTrue(first.settings() != second.settings()));
+	}
+
+	/** Settings that cannot be resolved count as settings the run's own builder holds, so a test's settings are refused, not lost. */
+	@Test
+	void anInvalidSettingOnTheRunsOwnBuilderIsRefusedNotLost() {
+		SailLoad used = SailLoad.users(1);
+		used.settings().set(SailSettings.BASE_URL, "not a url");
+		SailSettings.Code tests = SailSettings.code();
+		IllegalStateException e = assertThrows(IllegalStateException.class, () -> used.settings(tests));
+		assertTrue(e.getMessage().contains("call settings(Code) first"), e.getMessage());
+	}
+
+	/** Each virtual user's engine has the roles the run was given, and the browsers it was given. */
+	@Test
+	void eachUsersEngineHasTheRunsViewRolesAndBrowsers() throws ReflectiveOperationException {
+		BrowserConfiguration tablet = new BrowserConfiguration();
+		SailWorkflow engine = SailLoad.users(1)
+										.viewRoles("jane{run}", "admin.BasicUser", "admin.Other")
+										.viewRoles("joe", "admin.Third")
+										.browser(UserAgentType.tablet, () -> tablet)
+										.engine(new AtomicBoolean());
+		Method configuration = SailWorkflow.class.getDeclaredMethod("configuration", UserAgentType.class);
+		configuration.setAccessible(true);
+		assertAll(() -> assertEquals(List.of("admin.BasicUser", "admin.Other"), engine.viewRoles().roleNames("jane{run}", "jane1")),
+					() -> assertEquals(List.of("admin.Third"), engine.viewRoles().roleNames("joe", "joe")),
+					() -> assertSame(tablet, configuration.invoke(engine, UserAgentType.tablet)),
+					() -> assertTrue(tablet != configuration.invoke(engine, UserAgentType.desktop), "another type has the default"));
+	}
+
+	/** Prints on a thread that is not a virtual user's, and an object, while the run lasts: the first has no prefix. */
+	@Test
+	void anotherThreadsTraceAndAnObjectsAreHandledByThePrefixingStream() {
+		PrintStream original = System.out;
+		ByteArrayOutputStream captured = new ByteArrayOutputStream();
+		try (PrintStream capture = new PrintStream(captured, true, StandardCharsets.UTF_8)) {
+			System.setOut(capture);
+			fake(SailLoad.users(1)).run(user -> {
+				System.out.println(new StringBuilder("an object"));
+				Thread other = new Thread(() -> System.out.println("from another thread"));
+				other.start();
+				other.join(); // ends when it has printed
+			});
+		}
+		finally {
+			System.setOut(original);
+		}
+		String trace = captured.toString(StandardCharsets.UTF_8);
+		assertAll(() -> assertTrue(trace.contains("[user 01] an object"), trace),
+					() -> assertTrue(trace.contains("\nfrom another thread\n"), "no prefix: " + trace));
+	}
+
+	/** Without a given report directory, the report goes under target/sail/load of the working directory. */
+	@Test
+	void theReportGoesUnderTheWorkingDirectoryWhenNoDirectoryIsGiven() throws IOException {
+		SailLoad load = SailLoad.users(1).clock(clock)
+								.scheduler(users -> scheduler = new FakeScheduler(clock))
+								.environment(new SailSettings.Environment(Map.of(), Map.of(), null, folder))
+								.userThread(() -> () -> {
+									// fake users need no persistence
+								});
+		load.run(user -> clock.advance(Duration.ofSeconds(1)));
+		try (Stream<Path> reports = Files.walk(folder.resolve("target").resolve("sail").resolve("load"))) {
+			assertTrue(reports.anyMatch(path -> path.getFileName().toString().equals("index.html")));
+		}
+	}
+
+	/** A report that cannot be written is said so on the trace, and the verdict is the run's. */
+	@Test
+	void aReportThatCannotBeWrittenIsSaidSoAndNotFatal() throws IOException {
+		Path inTheWay = Files.writeString(folder.resolve("not-a-folder"), "a file");
+		PrintStream original = System.out;
+		ByteArrayOutputStream captured = new ByteArrayOutputStream();
+		try (PrintStream capture = new PrintStream(captured, true, StandardCharsets.UTF_8)) {
+			System.setOut(capture);
+			fake(SailLoad.users(1)).reportDirectory(inTheWay).run(user -> clock.advance(Duration.ofSeconds(1)));
+		}
+		finally {
+			System.setOut(original);
+		}
+		String trace = captured.toString(StandardCharsets.UTF_8);
+		assertTrue(trace.contains("SAIL load: could not write the report in " + inTheWay), trace);
+	}
+
+	/**
+	 * Without a given environment a run resolves its settings from this JVM's own sources, whose properties file is in
+	 * a home directory of the test's here, so that the developer's own is never read.
+	 */
+	@Test
+	void aRunWithoutAnEnvironmentResolvesItsSettingsFromThisJvm() throws IOException {
+		Path home = Files.createDirectories(folder.resolve("home").resolve(".skyve"));
+		Files.writeString(home.resolve("sail.properties"), "sail.load.users=3\n");
+		String previous = System.getProperty("user.home");
+		System.setProperty("user.home", folder.resolve("home").toString());
+		try {
+			Map<Integer, List<Integer>> iterations = new HashMap<>();
+			SailLoad.create().clock(clock)
+								.scheduler(users -> scheduler = new FakeScheduler(clock))
+								.reportDirectory(folder.resolve("reports"))
+								.userThread(() -> () -> {
+									// fake users need no persistence
+								})
+								.run(taking(Duration.ofSeconds(1), iterations));
+			assertEquals(3, iterations.size(), "the file's three users ran");
+		}
+		finally {
+			System.setProperty("user.home", previous);
+		}
+	}
+
+	/** With the test's persistence present, each user's thread gets one with the test's user, begun, and rolled back and closed at the end. */
+	@Test
+	void eachUsersThreadHasAPersistenceWithTheTestsUserWhileItRuns() throws ReflectiveOperationException {
+		AbstractPersistence persistence = mock(AbstractPersistence.class);
+		User testUser = mock(User.class);
+		when(persistence.getUser()).thenReturn(testUser);
+		Field field = AbstractPersistence.class.getDeclaredField("threadLocalPersistence");
+		field.setAccessible(true);
+		@SuppressWarnings("unchecked")
+		ThreadLocal<AbstractPersistence> threadLocal = (ThreadLocal<AbstractPersistence>) field.get(null);
+		AbstractPersistence previous = threadLocal.get();
+		threadLocal.set(persistence);
+		try {
+			SailLoad.users(1).clock(clock)
+							.scheduler(users -> scheduler = new FakeScheduler(clock))
+							.environment(new SailSettings.Environment(Map.of(), Map.of(), null, folder))
+							.reportDirectory(folder.resolve("reports"))
+							.run(user -> clock.advance(Duration.ofSeconds(1)));
+			org.mockito.InOrder order = org.mockito.Mockito.inOrder(persistence);
+			order.verify(persistence).setUser(testUser);
+			order.verify(persistence).begin();
+			order.verify(persistence).rollback();
+			order.verify(persistence).commit(true);
+		}
+		finally {
+			if (previous == null) {
+				threadLocal.remove();
+			}
+			else {
+				threadLocal.set(previous);
+			}
+		}
+	}
+
+	private static final String LOAD_AUTOMATION = "<automation uxui=\"tablet\" userAgentType=\"tablet\" xmlns=\"http://www.skyve.org/xml/sail\">" +
+													"<interaction name=\"%s\"><method><comment>a step</comment></method></interaction></automation>";
+
+	/** A user whose engine runs each automation by a runner that throws what the test says for the automation. */
+	private SailLoad.VirtualUser failingUser(Map<String, Throwable> failures) {
+		SailWorkflow engine = new SailWorkflow(new SailViewRoles(),
+												(smartClient, configuration, resolved) -> mock(PrimeFacesSelenide.class),
+												(automation, browser, run, settings) -> {
+													Throwable failure = failures.get(automation.getInteractions().get(0).getName());
+													if (failure instanceof Error error) {
+														throw error;
+													}
+													if (failure instanceof RuntimeException runtime) {
+														throw runtime;
+													}
+												},
+												new SailSettings.Environment(Map.of(SailSettings.BASE_URL, "http://localhost:1/sail-load-test/"), Map.of(), null, folder));
+		return new SailLoad.VirtualUser(1, engine, clock, new SailLoadReport.Recorder(), new AtomicBoolean());
+	}
+
+	private String entry(String name) throws IOException {
+		return Files.writeString(folder.resolve(name + ".xml"), LOAD_AUTOMATION.formatted(name)).toString();
+	}
+
+	/** One entry that fails fails the iteration with the failure the workflow reports, which keeps what the script threw as its cause. */
+	@Test
+	void aSingleFailedEntryFailsTheIterationWithTheWorkflowsFailure() throws IOException {
+		AssertionError broken = new AssertionError("broken script");
+		IllegalStateException crashed = new IllegalStateException("crashed script");
+		SailLoad.VirtualUser user = failingUser(Map.of("broken", broken, "crashed", crashed));
+		List<String> passing = List.of(entry("fine"));
+		List<String> assertion = List.of(entry("fine"), entry("broken"));
+		List<String> runtime = List.of(entry("crashed"));
+		try {
+			SailLoad.runEntries(user, passing);
+			AssertionError asserted = assertThrows(AssertionError.class, () -> SailLoad.runEntries(user, assertion));
+			AssertionError thrown = assertThrows(AssertionError.class, () -> SailLoad.runEntries(user, runtime));
+			assertAll(() -> assertTrue(asserted.getMessage().endsWith("failed: broken script"), asserted.getMessage()),
+						() -> assertSame(broken, asserted.getCause()),
+						() -> assertTrue(thrown.getMessage().endsWith("failed: crashed script"), thrown.getMessage()),
+						() -> assertSame(crashed, thrown.getCause()));
+		}
+		finally {
+			SailServerLock.releaseAll();
+		}
+	}
+
+	/** Several failed entries fail the iteration together, each failure kept, and the entries after one still run. */
+	@Test
+	void severalFailedEntriesFailTogetherAndEachOneRuns() throws IOException {
+		SailLoad.VirtualUser user = failingUser(Map.of("one", new AssertionError("first broke"), "two", new IllegalStateException("second broke")));
+		List<String> entries = List.of(entry("one"), entry("two"), "no/such/entry.xml");
+		try {
+			MultipleFailuresError e = assertThrows(MultipleFailuresError.class, () -> SailLoad.runEntries(user, entries));
+			List<String> messages = messages(e);
+			assertAll(() -> assertTrue(e.getMessage().startsWith("SAIL load: 3 of 3 entries failed"), e.getMessage()),
+						() -> assertEquals(3, messages.size(), messages.toString()),
+						() -> assertTrue(messages.get(0).endsWith("failed: first broke"), messages.get(0)),
+						() -> assertTrue(messages.get(1).endsWith("failed: second broke"), messages.get(1)),
+						() -> assertEquals("no/such/entry.xml is neither a file nor a resource on the test classpath", messages.get(2)));
+		}
+		finally {
+			SailServerLock.releaseAll();
+		}
+	}
+
+	/** A file suite with a bracket is refused as a resource one is, and a workflow file or a suite file without one is accepted. */
+	@Test
+	void aFileSuiteIsCheckedForABracketLikeAResourceOne() throws IOException {
+		Files.writeString(folder.resolve("a.xml"), LOAD_AUTOMATION.formatted("a"));
+		Files.writeString(folder.resolve("s.xml"), LOAD_AUTOMATION.formatted("s"));
+		Path bracketed = Files.writeString(folder.resolve("bracketed.suite.xml"),
+											"<suite xmlns=\"http://www.skyve.org/xml/sail\"><setUp file=\"s.xml\"/><member file=\"a.xml\"/></suite>");
+		Path plain = Files.writeString(folder.resolve("plain.suite.xml"), "<suite xmlns=\"http://www.skyve.org/xml/sail\"><member file=\"a.xml\"/></suite>");
+		Path workflow = Files.writeString(folder.resolve("w.xml"), LOAD_AUTOMATION.formatted("w"));
+		SailLoad load = fake(SailLoad.users(1));
+		SailLoad allowing = fake(SailLoad.users(1)).allowSuiteBracket();
+		IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> load.run(bracketed.toString()));
+		assertAll(() -> assertTrue(e.getMessage().startsWith("SAIL load: the suite " + bracketed + " has a bracket"), e.getMessage()),
+					() -> assertNull(scheduler, "refused before any user starts"),
+					// the plain suite, the workflow and the allowed bracket get past the check: the run then ends with no iteration (no user ran here)
+					() -> assertThrows(MultipleFailuresError.class, () -> fake(SailLoad.users(1)).scheduler(users -> new FakeScheduler(clock) {
+								@Override
+								public void schedule(Runnable user, Duration delay) {
+									// no user runs: only the check is under test
+								}
+
+								@Override
+								public boolean awaitEnd(Duration limit) {
+									return true;
+								}
+							}).run(plain.toString(), workflow.toString())),
+					() -> assertThrows(MultipleFailuresError.class, () -> allowing.scheduler(users -> new FakeScheduler(clock) {
+								@Override
+								public void schedule(Runnable user, Duration delay) {
+									// no user runs
+								}
+
+								@Override
+								public boolean awaitEnd(Duration limit) {
+									return true;
+								}
+							}).run(bracketed.toString())));
+	}
+
+	/** A browser that will not stop does not hide the failure the iteration already had. */
+	@Test
+	void aBrowserThatWillNotStopDoesNotHideTheIterationsOwnFailure() {
+		SailLoadReport report = fake(SailLoad.users(1))
+									.browserCloser(workflow -> {
+										throw new AssertionError("quit failed");
+									})
+									.execute("test", user -> {
+										throw new AssertionError("the iteration broke");
+									});
+
+		assertEquals("the iteration broke", report.failureKinds().get(0).message());
+	}
+
+	/** Users that cannot be scheduled, and a wait for the ones that were that is interrupted, keep the interrupt for the test's caller. */
+	@Test
+	void anInterruptedStopAfterAUserCouldNotBeScheduledKeepsTheInterrupt() {
+		IllegalStateException refused = new IllegalStateException("rejected");
+		SailLoad load = fake(SailLoad.users(2)).scheduler(users -> new SailLoad.Scheduler() {
+			@Override
+			public void schedule(Runnable user, Duration delay) {
+				throw refused;
+			}
+
+			@Override
+			public boolean awaitEnd(Duration limit) {
+				return true;
+			}
+
+			@Override
+			public boolean stop(Duration limit) throws InterruptedException {
+				throw new InterruptedException("the stop was interrupted");
+			}
+		});
+		try {
+			IllegalStateException e = assertThrows(IllegalStateException.class, () -> load.execute("test", user -> clock.advance(Duration.ofSeconds(1))));
+			assertSame(refused, e);
+		}
+		finally {
+			assertTrue(Thread.interrupted(), "the interrupt is kept for the test's caller"); // and cleared, for the next test
+		}
+	}
+
+	/** Files run for each iteration by their names; with no server to sign in to, each iteration fails before any browser starts. */
+	@Test
+	void filesNamedToRunAreRunByEachIterationAndFailWithNoServer() throws IOException {
+		Path file = Files.writeString(folder.resolve("a.xml"), LOAD_AUTOMATION.formatted("a"));
+		AssertionError e = assertThrows(AssertionError.class, () -> fake(SailLoad.users(1)).run(file.toString()));
+		assertTrue(e.getMessage().contains("1 virtual users, 1 iterations (0 passed, 1 failed"), e.getMessage());
 	}
 }

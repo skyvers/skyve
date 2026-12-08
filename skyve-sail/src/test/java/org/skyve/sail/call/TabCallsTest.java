@@ -120,4 +120,16 @@ class TabCallsTest {
 					() -> assertEquals("CheckOpenedTab needs the parameter script",
 										message(IllegalArgumentException.class, () -> run(new CheckOpenedTab(), context))));
 	}
+
+	/** A script that returns something false, without ever failing, is not blamed on a failure of the script. */
+	@Test
+	void checkOpenedTabSaysNothingOfAFailureWhenItsScriptJustNeverHolds() {
+		WebDriver driver = mock(WebDriver.class, withSettings().extraInterfaces(JavascriptExecutor.class));
+		when(((JavascriptExecutor) driver).executeScript(SCRIPT)).thenReturn(Boolean.FALSE);
+		when(driver.getCurrentUrl()).thenReturn("http://h/app/opened");
+		FakeBrowserControl browser = FakeBrowserControl.supportingAll().withTabs(2);
+		String never = message(AssertionError.class,
+								() -> run(new CheckOpenedTab(), context(driver, browser), "script", SCRIPT, "timeoutMillis", "300"));
+		assertEquals("The new tab (http://h/app/opened) did not show what was expected within PT0.3S: " + SCRIPT, never);
+	}
 }

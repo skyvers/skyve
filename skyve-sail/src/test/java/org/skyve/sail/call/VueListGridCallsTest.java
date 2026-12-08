@@ -334,14 +334,49 @@ class VueListGridCallsTest {
 					() -> verify(grids, never()).find(any(), any(), any(), any()));
 	}
 
+	/** A footer with columns the grid does not list is given in the order it came; a dialog is not checked when no text is asked for. */
+	@Test
+	void aFooterWithoutColumnsAndADialogWithoutExpectedText() throws Exception {
+		Map<String, Object> state = state();
+		state.put("columns", null);
+		state.put("footer", new LinkedHashMap<>(Map.of("Only", "1")));
+		when(grids.state(GRID)).thenReturn(state);
+		when(grids.dismissError()).thenReturn("Warning Could not load the rows");
+		assertAll(() -> assertEquals("Only=1", run(new VueListGridSummary(driver), context, "summary", "sum")),
+					() -> assertEquals("Warning Could not load the rows", run(new VueListGridDismissError(driver), context)));
+	}
+
+	/** Only the rows per page may be given, and then the page is left as it is. */
+	@Test
+	void pageCanChooseOnlyTheRowsPerPage() throws Exception {
+		Map<String, Object> state = state();
+		when(grids.state(GRID)).thenReturn(state);
+		run(new VueListGridPage(driver), context, "rowsPerPage", "100");
+		verify(grids).rowsPerPage(GRID, 100);
+		verify(grids, never()).page(any(), any(), org.mockito.ArgumentMatchers.anyInt());
+	}
+
+	/** A grid of a PrimeFaces leg is driven through its Selenide. */
+	@Test
+	@SuppressWarnings("static-method")
+	void aPrimeFacesLegGetsItsGridDriver() throws Exception {
+		AbstractSailCall.Context primeFaces = new AbstractSailCall.Context(() -> mock(WebDriver.class), mockSelenide(),
+																			d -> FakeBrowserControl.supportingAll(), () -> "run1");
+		java.lang.reflect.Method gridsMethod = AbstractVueListGridCall.class.getDeclaredMethod("grids", AbstractSailCall.Context.class);
+		gridsMethod.setAccessible(true);
+		assertTrue(gridsMethod.invoke(null, primeFaces) instanceof PrimeFacesVueListGrid);
+	}
+
 	@Test
 	void filterRuleAddsARuleWithTheChosenMatch() throws Exception {
 		run(new VueListGridFilterRule(driver), context, "column", "text", "matchMode", "Equals", "value", "vt1 12", "match", "any");
+		run(new VueListGridFilterRule(driver), context, "column", "text", "matchMode", "Contains", "value", "vt", "match", "all");
 		run(new VueListGridFilterRule(driver), context, "column", "normalInteger", "matchMode", "Less Than", "value", "6");
 		VueListGridFilterRule rule = new VueListGridFilterRule(driver);
 		String noValue = message(IllegalArgumentException.class, () -> run(rule, context, "column", "text", "matchMode", "Equals"));
 		String badMatch = message(IllegalArgumentException.class, () -> run(rule, context, "column", "text", "matchMode", "Equals", "value", "x", "match", "some"));
 		assertAll(() -> verify(grids).addFilterRule(GRID, "text", "Match Any", "Equals", "vt1 12"),
+					() -> verify(grids).addFilterRule(GRID, "text", "Match All", "Contains", "vt"),
 					() -> verify(grids).addFilterRule(GRID, "normalInteger", null, "Less Than", "6"),
 					() -> assertTrue(noValue.contains("value"), noValue),
 					() -> assertTrue(badMatch.contains("some"), badMatch));
@@ -362,5 +397,36 @@ class VueListGridCallsTest {
 					() -> assertEquals("vl1 37", byNumber),
 					() -> assertEquals("VueListGridOpenRow takes either row or rowContaining", neither),
 					() -> assertEquals("VueListGridOpenRow: the Vue list grid s12 has no row containing 'nope'", missing));
+	}
+
+	/** A check whose expectations all hold gives the state, whatever mix of lists, texts, counts and footers it makes. */
+	@Test
+	void aCheckWhoseExpectationsAllHoldGivesTheState() throws Exception {
+		Map<String, Object> state = state();
+		state.put("empty", "No rows to show");
+		state.put("selected", "vue1 03");
+		state.put("error", "The refusal: text");
+		when(grids.state(GRID)).thenReturn(state);
+		VueListGridCheck check = new VueListGridCheck(driver);
+		String shown = run(check, context,
+							"rows", "12",
+							"empty", "No rows",
+							"selected", "vue1",
+							"error", "refusal",
+							"footer", "Normal Integer=78;; Decimal 2=97.50",
+							"summary", "Sum",
+							"rowClickZooms", "true",
+							"columns", "Text, Doubled");
+		assertTrue(shown.contains("\"rows\""), shown);
+	}
+
+	/** A check of no footer holds on a grid that shows none. */
+	@Test
+	void aCheckOfNoFooterHoldsOnAGridWithNoFooter() throws Exception {
+		Map<String, Object> state = state();
+		state.put("footer", Map.of());
+		when(grids.state(GRID)).thenReturn(state);
+		String shown = run(new VueListGridCheck(driver), context, "footer", "none");
+		assertTrue(shown.contains("\"footer\""), shown);
 	}
 }

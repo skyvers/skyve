@@ -10,7 +10,9 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.ArgumentMatchers.startsWith;
@@ -80,7 +82,17 @@ import org.skyve.metadata.sail.language.step.Execute;
 import org.skyve.metadata.sail.language.step.ExecuteAsync;
 import org.skyve.metadata.sail.language.step.TestScript;
 import org.skyve.metadata.sail.language.step.WaitFor;
+import org.skyve.metadata.sail.language.step.Pause;
+import org.skyve.metadata.sail.language.step.TestGridRows;
+import org.skyve.metadata.sail.language.step.TestMessage;
+import org.skyve.metadata.sail.language.step.TestWidget;
+import org.skyve.metadata.sail.language.step.context.PushListContext;
 import org.skyve.metadata.sail.language.step.interaction.Upload;
+import org.skyve.metadata.sail.language.step.interaction.navigation.NavigateMenu;
+import org.skyve.metadata.sail.language.step.interaction.navigation.TestMenu;
+import org.skyve.metadata.sail.language.step.interaction.session.Logout;
+import org.skyve.metadata.sail.language.step.interaction.session.SwitchMode;
+import org.skyve.metadata.sail.language.Automation.TestStrategy;
 import org.skyve.metadata.sail.language.step.interaction.grids.DataGridLink;
 import org.skyve.metadata.sail.language.step.interaction.DataEnter;
 import org.skyve.metadata.sail.language.step.interaction.DataEnter.Match;
@@ -998,7 +1010,7 @@ class InterpretedWebDriverExecutorTest {
 	 * Gives the test user's customer a module {@code kitchensink} with a query {@code qThings} whose columns are
 	 * {@code name} (filterable, not sortable) and {@code amount} (sortable, not filterable).
 	 */
-	private void bindQuery() {
+	private Module bindQuery() {
 		Module module = mock(Module.class);
 		when(fixture.customer.getModule("kitchensink")).thenReturn(module);
 		MetaDataQueryDefinition query = mock(MetaDataQueryDefinition.class);
@@ -1014,6 +1026,7 @@ class InterpretedWebDriverExecutorTest {
 		List<MetaDataQueryColumn> columns = List.of(name, amount);
 		when(query.getColumns()).thenReturn(columns);
 		when(module.getMetaDataQuery("qThings")).thenReturn(query);
+		return module;
 	}
 
 	/** An interaction that a load run's probe was told about. */
@@ -1686,5 +1699,1048 @@ class InterpretedWebDriverExecutorTest {
 	void getDriverGivesTheBrowser() {
 		browser(Boolean.TRUE);
 		assertSame(executor.selenide.driver, executor.getDriver());
+	}
+
+	// ---- procedures, media, settings, failure reports and the steps that only navigate
+
+	/** The automation's and the interaction's procedures run around their steps, in order. */
+	@Test
+	void theBeforeAndAfterProceduresRunAroundTheStepsInOrder() {
+		Automation automation = automation("Assert", "<before><comment>automation before</comment></before>" +
+								"<interaction name=\"i\"><before><comment>interaction before</comment></before>" +
+								"<method><comment>the step</comment></method>" +
+								"<after><comment>interaction after</comment></after></interaction>" +
+								"<after><comment>automation after</comment></after>");
+		executor.executeAutomation(automation);
+		InOrder order = inOrder(executor.selenide);
+		order.verify(executor.selenide).trace("automation before");
+		order.verify(executor.selenide).trace("interaction before");
+		order.verify(executor.selenide).trace("the step");
+		order.verify(executor.selenide).trace("interaction after");
+		order.verify(executor.selenide).trace("automation after");
+	}
+
+	/** An interaction's after procedure runs even when its steps failed, under Verify. */
+	@Test
+	void anInteractionsAfterProcedureRunsEvenWhenItsStepsFailed() {
+		doThrow(new IllegalStateException("There is no earlier page")).when(executor.selenide).back();
+		Automation automation = automation("Verify", "<interaction name=\"i\"><method><navigateBack/></method>" +
+								"<after><comment>cleaning up</comment></after></interaction>");
+		assertThrows(AssertionError.class, () -> executor.executeAutomation(automation));
+		verify(executor.selenide).trace("cleaning up");
+	}
+
+	/** The film strip records each step's outcome: a failed check, a skipped test, a step that threw, and one that passed. */
+	@Test
+	void theFilmStripRecordsEachStepsOutcome(@TempDir Path directory) throws IOException {
+		executor.useSettings(SailSettings.resolve(SailSettings.Environment.none(), List.of(SailSettings.code().snapshotDir(directory).layer())));
+		browser(Boolean.FALSE);
+		Automation failedCheck = automation("Assert", "<interaction name=\"check\"><method><testScript>return false;</testScript></method></interaction>");
+		Automation skipped = automation("Assert", "<interaction name=\"skip\"><method><call className=\"" + SkippingCall.class.getName() + "\"/></method></interaction>");
+		Automation threw = automation("Assert", "<interaction name=\"threw\"><method><execute>throw new Error('boom');</execute></method></interaction>");
+		Automation passed = automation("Assert", "<interaction name=\"passed\"><method><comment>fine</comment></method></interaction>");
+		doThrow(new IllegalStateException("script broke")).when(executor.selenide).pause(anyLong());
+		Automation pausing = automation("Assert", "<interaction name=\"pausing\"><method><pause millis=\"1\"/></method></interaction>");
+		assertThrows(AssertionError.class, () -> executor.executeAutomation(failedCheck));
+		assertThrows(TestAbortedException.class, () -> executor.executeAutomation(skipped));
+		assertThrows(AssertionError.class, () -> executor.executeAutomation(pausing));
+		executor.executeAutomation(passed);
+		assertNotNull(threw);
+		List<String> strips = new ArrayList<>();
+		try (Stream<Path> runs = Files.list(directory)) {
+			for (Path run : runs.filter(Files::isDirectory).toList()) {
+				strips.add(Files.readString(run.resolve("index.html")));
+			}
+		}
+		String all = String.join("\n", strips);
+		assertAll(() -> assertEquals(4, strips.size()),
+					() -> assertTrue(all.contains("&lt;testScript /&gt; did not hold: return false;"), "the failed check"),
+					() -> assertTrue(all.contains("skipped: " + SKIP.replace("'", "&#39;")), "the skipped test"),
+					() -> assertTrue(all.contains("IllegalStateException: script broke"), "the step that threw"));
+	}
+
+	/** The settings are the browser's when none were given, and the settings outside code when the browser has none. */
+	@Test
+	@SuppressWarnings("static-method")
+	void theSettingsFallBackToTheBrowsersThenToTheEnvironments() {
+		InterpretedWebDriverExecutor<SmartClientAutomationContext, SmartClientSelenide> fresh =
+				mock(InterpretedWebDriverExecutor.class, withSettings().useConstructor().defaultAnswer(CALLS_REAL_METHODS));
+		fresh.selenide = mock(SmartClientSelenide.class);
+		when(fresh.selenide.getSettings()).thenReturn(SailSettings.resolve(SailSettings.Environment.none(),
+																			List.of(SailSettings.code().testStrategy(TestStrategy.Verify).layer())));
+		TestStrategy browsers = fresh.getTestStrategy();
+		when(fresh.selenide.getSettings()).thenReturn(null);
+		TestStrategy environments = withEmptyHome(() -> fresh.getTestStrategy());
+		assertAll(() -> assertEquals(TestStrategy.Verify, browsers, "the browser's settings, with a strategy in code, decide"),
+					() -> assertNull(environments, "no automation has started and nothing overrides"));
+	}
+
+	/** The strategy override is read from the settings outside code. */
+	@Test
+	@SuppressWarnings("static-method")
+	void theStrategyOverrideIsReadFromTheSystemSettings() {
+		String key = SailSettings.TEST_STRATEGY;
+		String before = System.getProperty(key);
+		try {
+			System.setProperty(key, "Verify");
+			assertEquals(TestStrategy.Verify, withEmptyHome(InterpretedWebDriverExecutor::testStrategyOverride));
+			System.clearProperty(key);
+			assertNull(withEmptyHome(InterpretedWebDriverExecutor::testStrategyOverride));
+		}
+		finally {
+			if (before == null) {
+				System.clearProperty(key);
+			}
+			else {
+				System.setProperty(key, before);
+			}
+		}
+	}
+
+	/** Runs something that reads the settings outside code with no properties file in the user's home. */
+	private static <T> T withEmptyHome(java.util.function.Supplier<T> action) {
+		String home = System.getProperty("user.home");
+		try {
+			System.setProperty("user.home", Files.createTempDirectory("sail-home").toString());
+			return action.get();
+		}
+		catch (IOException e) {
+			throw new java.io.UncheckedIOException(e);
+		}
+		finally {
+			System.setProperty("user.home", home);
+		}
+	}
+
+	/** A failure says where the browser was, and what it threw down to its causes, however little the exception says. */
+	@Test
+	void aFailureNamesTheUrlAndEveryCauseHoweverLittleTheExceptionSays() {
+		browser(Boolean.TRUE);
+		when(executor.selenide.driver.getCurrentUrl()).thenReturn("http://h/skyve/?a=e");
+		doThrow(new IllegalStateException(null, new IllegalArgumentException("line one\nline two"))).when(executor).clickLinkContaining(any(), anyString());
+		Automation automation = automation("Verify", "<interaction name=\"i\"><method><navigateLink text=\"x\"/></method></interaction>");
+		AssertionError e = assertThrows(AssertionError.class, () -> executor.executeAutomation(automation));
+		assertAll(() -> assertTrue(e.getMessage().contains("IllegalStateException [at http://h/skyve/?a=e]"), e.getMessage()),
+					() -> verify(executor.selenide).trace(contains("Cause: IllegalStateException <- caused by IllegalArgumentException: line one\n")));
+	}
+
+	/** A browser that cannot give its address leaves it out of the failure. */
+	@Test
+	void aFailureLeavesOutAnAddressTheBrowserCannotGive() {
+		browser(Boolean.TRUE);
+		when(executor.selenide.driver.getCurrentUrl()).thenThrow(new org.openqa.selenium.NoSuchWindowException("closed"));
+		doThrow(new IllegalStateException("boom")).when(executor).clickLinkContaining(any(), anyString());
+		Automation automation = automation("Assert", "<interaction name=\"i\"><method><navigateLink text=\"x\"/></method></interaction>");
+		AssertionError e = assertThrows(AssertionError.class, () -> executor.executeAutomation(automation));
+		assertFalse(e.getMessage().contains(" [at "), e.getMessage());
+	}
+
+	/** A failure directory that cannot be made does not hide the failure: it is traced. */
+	@Test
+	void failureFilesThatCannotBeSavedAreTraced(@TempDir Path directory) throws IOException {
+		browser(Boolean.TRUE);
+		Path file = Files.writeString(directory.resolve("not-a-folder"), "x");
+		executor.useSettings(SailSettings.resolve(SailSettings.Environment.none(), List.of(SailSettings.code().failureDir(file).layer())));
+		doThrow(new IllegalStateException("boom")).when(executor).clickLinkContaining(any(), anyString());
+		Automation automation = automation("Assert", "<interaction name=\"i\"><method><navigateLink text=\"x\"/></method></interaction>");
+		assertThrows(AssertionError.class, () -> executor.executeAutomation(automation));
+		verify(executor.selenide).trace(contains("Could not save failure diagnostics: "));
+	}
+
+	/** A step is described with its simple properties, a password masked, and what cannot be read left out. */
+	@Test
+	@SuppressWarnings("static-method")
+	void aStepIsDescribedByItsSimplePropertiesWithPasswordsMasked() {
+		Login login = new Login();
+		login.setUser("admin");
+		login.setPassword("secret");
+		login.setRemember(Boolean.TRUE);
+		TestWidget widget = new TestWidget();
+		widget.setBinding("name");
+		DataEnter broken = new DataEnter() {
+			@Override
+			public String getBinding() {
+				throw new IllegalStateException("not readable");
+			}
+		};
+		Map<String, String> loginProperties = InterpretedWebDriverExecutor.properties(login);
+		assertAll(() -> assertEquals("admin", loginProperties.get("user")),
+					() -> assertEquals("****", loginProperties.get("password")),
+					() -> assertEquals("true", loginProperties.get("remember")),
+					() -> assertTrue(InterpretedWebDriverExecutor.describe(widget).contains("expectedVisible=\"true\""), InterpretedWebDriverExecutor.describe(widget)),
+					() -> assertFalse(InterpretedWebDriverExecutor.properties(broken).containsKey("binding")));
+	}
+
+	/** A refused sign in fails the step unless a failure is expected next, or no assertions are made. */
+	@Test
+	void aRefusedSignInFailsTheStepUnlessAFailureIsExpectedOrNothingIsChecked() {
+		when(executor.selenide.getLoginError()).thenReturn("Invalid credentials");
+		String login = "<login user=\"a\" password=\"x\"/>";
+		Automation refused = automation("Assert", "<interaction name=\"i\"><method>" + login + "<comment>never</comment></method></interaction>");
+		Automation expected = automation("Assert", "<interaction name=\"i\"><method>" + login + "<testFailure message=\"Invalid\"/></method></interaction>");
+		Automation unchecked = automation("None", "<interaction name=\"i\"><method>" + login + "<comment>carried on</comment></method></interaction>");
+		AssertionError e = assertThrows(AssertionError.class, () -> executor.executeAutomation(refused));
+		assertTrue(e.getMessage().contains("Login as a failed: Invalid credentials"), e.getMessage());
+		executor.executeAutomation(expected);
+		executor.executeAutomation(unchecked);
+		verify(executor.selenide).trace("carried on");
+		verify(executor.selenide, never()).trace("never");
+	}
+
+	/** A successful sign in is traced as checked after it, and a sign in not followed by a check is not. */
+	@Test
+	void testSuccessAfterALoginChecksTheLogin() {
+		when(executor.selenide.getLoginError()).thenReturn(null);
+		Automation afterLogin = automation("Verify", "<interaction name=\"i\"><method><login user=\"a\" password=\"x\"/><testSuccess/></method></interaction>");
+		executor.executeAutomation(afterLogin);
+		verify(executor.selenide).trace("Test login success");
+	}
+
+	/** A failure that was expected after a login must have a refusal that contains the message. */
+	@Test
+	void testFailureAfterALoginChecksTheErrorTheLoginGave() {
+		when(executor.selenide.getLoginError()).thenReturn(null);
+		String login = "<login user=\"a\" password=\"x\"/>";
+		Automation succeeded = automation("Verify", "<interaction name=\"i\"><method>" + login + "<testFailure/></method></interaction>");
+		AssertionError none = assertThrows(AssertionError.class, () -> executor.executeAutomation(succeeded));
+		when(executor.selenide.getLoginError()).thenReturn("Invalid credentials");
+		Automation another = automation("Verify", "<interaction name=\"i\"><method>" + login + "<testFailure message=\"Locked\"/></method></interaction>");
+		AssertionError different = assertThrows(AssertionError.class, () -> executor.executeAutomation(another));
+		Automation any = automation("Verify", "<interaction name=\"i\"><method>" + login + "<testFailure/></method></interaction>");
+		executor.executeAutomation(any);
+		assertAll(() -> assertTrue(none.getMessage().contains("expected the login to fail but it succeeded"), none.getMessage()),
+					() -> assertTrue(different.getMessage().contains("expected the login error to contain 'Locked' but it was: Invalid credentials"), different.getMessage()));
+	}
+
+	/** A failure that is expected on the page, with or without a message, is checked against the page's messages. */
+	@Test
+	void testFailureChecksThePagesMessagesWithOrWithoutAMessage() {
+		when(executor.selenide.describeMessages()).thenReturn("(none)");
+		String body = "<testFailure/><testFailure message=\"nope {run}\"/>";
+		Automation automation = automation("Verify", "<interaction name=\"i\"><method>" + body + "</method></interaction>");
+		AssertionError e = assertThrows(AssertionError.class, () -> executor.executeAutomation(automation));
+		assertAll(() -> assertTrue(e.getMessage().contains("with 2 failure(s)"), e.getMessage()),
+					() -> assertTrue(e.getMessage().contains("expected an error message but found: (none)"), e.getMessage()),
+					() -> assertTrue(e.getMessage().contains("expected an error message containing 'nope " + executor.getRunToken() + "' but found: (none)"), e.getMessage()));
+	}
+
+	/** A comment with no text writes an empty line, and a pause is the browser's. */
+	@Test
+	void anEmptyCommentAndAPauseGoToTheBrowser() {
+		executor.executeComment(new Comment());
+		Pause pause = new Pause();
+		pause.setMillis(250L);
+		executor.executePause(pause);
+		verify(executor.selenide).trace("");
+		verify(executor.selenide).pause(250L);
+	}
+
+	/** A script that never holds says nothing of a poll that threw when none did. */
+	@Test
+	void aWaitThatNeverHoldsSaysNothingOfAThrowingPollWhenNoneThrew() {
+		browser(Boolean.FALSE);
+		Automation automation = automation("Assert", "<interaction name=\"i\"><method><waitFor timeoutMillis=\"300\">return false;</waitFor></method></interaction>");
+		AssertionError e = assertThrows(AssertionError.class, () -> executor.executeAutomation(automation));
+		assertTrue(e.getMessage().contains("<waitFor /> did not hold within 300 ms: return false;"), e.getMessage());
+		assertFalse(e.getMessage().contains("the last poll threw"), e.getMessage());
+	}
+
+	/** A call that names a class whose initialiser throws, and a call that asserts nothing, or is interrupted. */
+	public static final class FailingInitCall implements SailCall {
+		/** Throws as the class is initialised. */
+		static final int NUMBER = Integer.parseInt("not a number");
+
+		@Override
+		public String call(Map<String, String> parameters, Executor executor) {
+			return String.valueOf(NUMBER);
+		}
+	}
+
+	/** A call that fails an assertion with no message. */
+	public static final class MuteAssertionCall implements SailCall {
+		@Override
+		public String call(Map<String, String> parameters, Executor executor) {
+			throw new AssertionError();
+		}
+	}
+
+	/** A call that is interrupted. */
+	public static final class InterruptedCall implements SailCall {
+		@Override
+		public String call(Map<String, String> parameters, Executor executor) throws InterruptedException {
+			throw new InterruptedException("stop");
+		}
+	}
+
+	@Test
+	void aCallWhoseClassCannotBeInitialisedAnAssertionWithNoMessageAndAnInterruptAreReported() {
+		browser(Boolean.TRUE);
+		Call init = call(FailingInitCall.class.getName(), null);
+		MetaDataException initialiser = assertThrows(MetaDataException.class, () -> init.execute(executor));
+		Automation mute = automation("Verify", "<interaction name=\"i\"><method><call className=\"" + MuteAssertionCall.class.getName() + "\"/></method></interaction>");
+		AssertionError muted = assertThrows(AssertionError.class, () -> executor.executeAutomation(mute));
+		Call interrupted = call(InterruptedCall.class.getName(), null);
+		try {
+			IllegalStateException e = assertThrows(IllegalStateException.class, () -> interrupted.execute(executor));
+			assertAll(() -> assertTrue(initialiser.getMessage().contains("names a class whose static initialiser threw java.lang.NumberFormatException"), initialiser.getMessage()),
+						() -> assertTrue(muted.getMessage().contains("failed: java.lang.AssertionError"), muted.getMessage()),
+						() -> assertTrue(e.getMessage().contains("threw InterruptedException: stop"), e.getMessage()),
+						() -> assertTrue(Thread.currentThread().isInterrupted(), "the interrupt is kept"));
+		}
+		finally {
+			Thread.interrupted(); // the test's own thread goes on
+		}
+	}
+
+	// ---- the navigation steps
+
+	@Test
+	void logoutSignsTheBrowserOut() {
+		executor.executeLogout(new Logout());
+		verify(executor.selenide).logout();
+	}
+
+	@Test
+	@SuppressWarnings("deprecation")
+	void variablesGivenByCodeAreKeptForTheRun() {
+		executor.useVariables(Map.of("who", "Ben"));
+		Automation automation = automation("Assert", "<interaction name=\"i\"><method><comment>hello {var:who}</comment></method></interaction>");
+		executor.executeAutomation(automation);
+		verify(executor.selenide).trace("hello Ben");
+	}
+
+	private static <T extends NavigateList> T listStep(T step, String query, String document, String model) {
+		step.setModuleName("admin");
+		step.setQueryName(query);
+		step.setDocumentName(document);
+		step.setModelName(model);
+		return step;
+	}
+
+	/** A list, tree, map and calendar are opened by the web action's URL, from a query, or a document with or without a model. */
+	@Test
+	void theListLikeStepsOpenTheUrlsOfTheirWebActions() {
+		doNothing().when(executor).executePushListContext(any());
+		NavigateMap byGeometry = new NavigateMap();
+		byGeometry.setGeometryBinding("boundary");
+		executor.executeNavigateList(listStep(new NavigateList(), "qContacts", null, null));
+		executor.executeNavigateTree(listStep(new NavigateTree(), null, "Contact", null));
+		executor.executeNavigateMap(listStep(byGeometry, null, "Contact", "Places"));
+		executor.executeNavigateCalendar(listStep(new NavigateCalendar(), null, "Contact", null));
+		verify(executor.selenide).get("?a=l&m=admin&q=qContacts");
+		verify(executor.selenide).get("?a=t&m=admin&q=Contact");
+		verify(executor.selenide).get("?a=m&m=admin&d=Contact&q=Places&b=boundary");
+		verify(executor.selenide).get("?a=c&m=admin&q=Contact");
+	}
+
+	/** A list-like step with nothing to list, and a map with no geometry, fail before opening anything. */
+	@Test
+	void aListLikeStepWithNothingToListOrAMapWithNoGeometryFails() {
+		doNothing().when(executor).executePushListContext(any());
+		NavigateList nothing = listStep(new NavigateList(), null, null, null);
+		NavigateMap noGeometry = new NavigateMap();
+		listStep(noGeometry, "qContacts", null, null);
+		MetaDataException none = assertThrows(MetaDataException.class, () -> executor.executeNavigateList(nothing));
+		MetaDataException map = assertThrows(MetaDataException.class, () -> executor.executeNavigateMap(noGeometry));
+		assertAll(() -> assertEquals("<navigateList /> needs a query, or a document with an optional model", none.getMessage()),
+					() -> assertEquals("<navigateMap /> needs a geometryBinding unless it names a model", map.getMessage()),
+					() -> verify(executor.selenide, never()).get(anyString()));
+	}
+
+	/** An edit of a new instance opens the document with no id. */
+	@Test
+	void navigateEditOfANewInstanceOpensTheDocumentWithNoId() {
+		doNothing().when(executor).executePushEditContext(any());
+		NavigateEdit edit = new NavigateEdit();
+		edit.setModuleName("admin");
+		edit.setDocumentName("Contact");
+		executor.executeNavigateEdit(edit);
+		verify(executor.selenide).get("?a=e&m=admin&d=Contact");
+	}
+
+	/** A link into a new window by its href opens an absolute URL as it is, or one relative to the base URL. */
+	@Test
+	void aLinkIntoANewWindowByHrefOpensAbsoluteOrRelativeUrls() {
+		NavigateLink absolute = new NavigateLink();
+		absolute.setHref("https://example.com/x");
+		absolute.setWindow(NavigateLink.Window.newWindow);
+		when(executor.selenide.openUrlInNewWindow(anyString())).thenReturn("opener");
+		executor.executeNavigateLink(absolute);
+		verify(executor.selenide).openUrlInNewWindow("https://example.com/x");
+	}
+
+	/** A window that cannot be closed after a failure is traced, and the rest are still closed. */
+	@Test
+	void aWindowThatCannotBeClosedAfterAFailureIsTraced() {
+		doReturn("first").when(executor).clickLinkIntoNewWindow(any(), eq("Print"));
+		doThrow(new IllegalStateException("gone")).when(executor.selenide).closeWindowAndReturnTo("first");
+		Automation automation = automation("Assert", "<interaction name=\"i\"><method><navigateLink text=\"Print\" window=\"new\"/></method></interaction>");
+		executor.executeAutomation(automation);
+		verify(executor.selenide).trace("    could not close it: java.lang.IllegalStateException: gone");
+	}
+
+	/** A link that is not into a new window is followed after the context forgets its view. */
+	@Test
+	void backForgetsTheViewOfTheContextOnTop() {
+		doNothing().when(executor).executePushListContext(any());
+		NavigateList list = listStep(new NavigateList(), "qContacts", null, null);
+		executor.executeNavigateList(list);
+		executor.executeNavigateBack(new NavigateBack());
+		verify(executor.selenide).back();
+		NavigateLink link = new NavigateLink();
+		link.setHref("?a=l");
+		executor.executeNavigateLink(link);
+		verify(executor.selenide).get("?a=l");
+	}
+
+	/** The steps that a renderer must implement say so until it does. */
+	@Test
+	void theStepsARendererMustImplementFailUntilItDoes() {
+		assertAll(() -> assertThrows(UnsupportedOperationException.class, () -> executor.executeUpload(new Upload())),
+					() -> assertThrows(UnsupportedOperationException.class, () -> executor.executeTestMessage(new TestMessage())),
+					() -> assertThrows(UnsupportedOperationException.class, () -> executor.executeTestGridRows(new TestGridRows())),
+					() -> assertThrows(UnsupportedOperationException.class, () -> executor.executeTestWidget(new TestWidget())),
+					() -> assertThrows(UnsupportedOperationException.class, () -> executor.executeNavigateMenu(new NavigateMenu())),
+					() -> assertThrows(UnsupportedOperationException.class, () -> executor.executeTestMenu(new TestMenu())),
+					() -> assertThrows(UnsupportedOperationException.class, () -> executor.executeSwitchMode(new SwitchMode())),
+					() -> assertThrows(UnsupportedOperationException.class, () -> executor.executeListGridClearFilter(new ListGridClearFilter())));
+	}
+
+	// ---- helpers the renderers share: resources, menus and widget, grid and menu checks
+
+	/** A resource is a file on the test classpath, or it is not, or it is where no file is (inside a jar). */
+	@Test
+	@SuppressWarnings("static-method")
+	void aTestResourceIsAFileOnTheClasspathOrIsRefused(@TempDir Path directory) throws IOException {
+		Files.writeString(directory.resolve("up.txt"), "x");
+		Path jar = directory.resolve("res.jar");
+		try (java.util.jar.JarOutputStream out = new java.util.jar.JarOutputStream(Files.newOutputStream(jar))) {
+			out.putNextEntry(new java.util.jar.JarEntry("packed.txt"));
+			out.write('y');
+			out.closeEntry();
+		}
+		ClassLoader original = Thread.currentThread().getContextClassLoader();
+		try (java.net.URLClassLoader loader = new java.net.URLClassLoader(new java.net.URL[] {directory.toUri().toURL(), jar.toUri().toURL()}, null)) {
+			Thread.currentThread().setContextClassLoader(loader);
+			java.io.File found = InterpretedWebDriverExecutor.testResourceFile("up.txt");
+			MetaDataException missing = assertThrows(MetaDataException.class, () -> InterpretedWebDriverExecutor.testResourceFile("nope.txt"));
+			MetaDataException packed = assertThrows(MetaDataException.class, () -> InterpretedWebDriverExecutor.testResourceFile("packed.txt"));
+			assertAll(() -> assertEquals(directory.resolve("up.txt").toRealPath(), found.toPath().toRealPath()),
+						() -> assertEquals("<upload /> file nope.txt is not on the test classpath", missing.getMessage()),
+						() -> assertTrue(packed.getMessage().startsWith("<upload /> file packed.txt is not a file on disk: jar:file:"), packed.getMessage()));
+		}
+		finally {
+			Thread.currentThread().setContextClassLoader(original);
+		}
+	}
+
+	/** A menu of a module with a group holding an item, as the customer's module gives it. */
+	private org.skyve.metadata.module.Module menuModule() {
+		org.skyve.metadata.module.Module module = mock(org.skyve.metadata.module.Module.class);
+		org.skyve.metadata.module.menu.MenuItem item = mock(org.skyve.metadata.module.menu.MenuItem.class);
+		when(item.getName()).thenReturn("Contacts");
+		when(item.getLocalisedName()).thenReturn("Les Contacts");
+		org.skyve.metadata.module.menu.MenuItem unnamed = mock(org.skyve.metadata.module.menu.MenuItem.class);
+		when(unnamed.getName()).thenReturn("Plain");
+		org.skyve.metadata.module.menu.MenuGroup group = mock(org.skyve.metadata.module.menu.MenuGroup.class);
+		when(group.getName()).thenReturn("Admin");
+		when(group.getLocalisedName()).thenReturn("Administration");
+		when(group.getItems()).thenReturn(List.of(item, unnamed));
+		org.skyve.metadata.module.menu.Menu menu = mock(org.skyve.metadata.module.menu.Menu.class);
+		when(menu.getItems()).thenReturn(List.of(group, unnamed));
+		when(module.getMenu()).thenReturn(menu);
+		when(module.getLocalisedTitle()).thenReturn("Shop");
+		when(fixture.customer.getModule("shop")).thenReturn(module);
+		return module;
+	}
+
+	/** A menu path is resolved by the names the metadata gives or the labels shown, down through the groups. */
+	@Test
+	void aMenuPathIsResolvedByNamesOrLabels() {
+		menuModule();
+		InterpretedWebDriverExecutor.SailMenuPath moduleOnly = InterpretedWebDriverExecutor.resolveMenuPath("shop", null);
+		InterpretedWebDriverExecutor.SailMenuPath byName = InterpretedWebDriverExecutor.resolveMenuPath("shop", "Admin/Contacts");
+		InterpretedWebDriverExecutor.SailMenuPath byLabel = InterpretedWebDriverExecutor.resolveMenuPath("shop", "Administration / Les Contacts");
+		InterpretedWebDriverExecutor.SailMenuPath unlabelled = InterpretedWebDriverExecutor.resolveMenuPath("shop", "Admin/Plain");
+		InterpretedWebDriverExecutor.SailMenuPath topLevel = InterpretedWebDriverExecutor.resolveMenuPath("shop", "Plain");
+		InterpretedWebDriverExecutor.SailMenuPath missingItem = InterpretedWebDriverExecutor.resolveMenuPath("shop", "Admin/Nothing");
+		InterpretedWebDriverExecutor.SailMenuPath missingGroup = InterpretedWebDriverExecutor.resolveMenuPath("shop", "Nothing/Contacts");
+		InterpretedWebDriverExecutor.SailMenuPath notAGroup = InterpretedWebDriverExecutor.resolveMenuPath("shop", "Plain/Contacts");
+		assertAll(() -> assertEquals("Shop", moduleOnly.moduleTitle),
+					() -> assertNull(moduleOnly.item),
+					() -> assertEquals(List.of("Administration", "Les Contacts"), byName.labels()),
+					() -> assertNotNull(byName.item),
+					() -> assertEquals(byName.labels(), byLabel.labels()),
+					() -> assertEquals(List.of("Administration", "Plain"), unlabelled.labels(), "no label shown: the name"),
+					() -> assertEquals(List.of("Plain"), topLevel.labels()),
+					() -> assertNull(missingItem.item),
+					() -> assertEquals(List.of("Administration"), missingItem.labels()),
+					() -> assertNull(missingGroup.item),
+					() -> assertEquals(List.of(), missingGroup.labels()),
+					() -> assertNull(notAGroup.item));
+	}
+
+	/** A widget check names what was expected and what was found, for both the enabled and the visible expectations. */
+	@Test
+	void aWidgetCheckSaysWhatWasExpectedAndWhatWasFound() {
+		TestWidget enabled = new TestWidget();
+		enabled.setEnabled(Boolean.TRUE);
+		TestWidget disabled = new TestWidget();
+		disabled.setEnabled(Boolean.FALSE);
+		TestWidget shown = new TestWidget();
+		TestWidget hidden = new TestWidget();
+		hidden.setVisible(Boolean.FALSE);
+		executor.checkWidget(enabled, "w", true, true);
+		executor.checkWidget(disabled, "w", true, false);
+		executor.checkWidget(shown, "w", true, true);
+		executor.checkWidget(hidden, "w", false, false);
+		AssertionError notEnabled = assertThrows(AssertionError.class, () -> executor.checkWidget(enabled, "w", true, false));
+		AssertionError notShown = assertThrows(AssertionError.class, () -> executor.checkWidget(disabled, "w", false, false));
+		AssertionError notEnabledEither = assertThrows(AssertionError.class, () -> executor.checkWidget(disabled, "w", true, true));
+		AssertionError shouldBeShown = assertThrows(AssertionError.class, () -> executor.checkWidget(shown, "w", false, false));
+		AssertionError shouldBeHidden = assertThrows(AssertionError.class, () -> executor.checkWidget(hidden, "w", true, true));
+		assertAll(() -> assertTrue(notEnabled.getMessage().contains("expected [w] to be shown and enabled but it is disabled"), notEnabled.getMessage()),
+					() -> assertTrue(notShown.getMessage().contains("expected [w] to be shown and disabled but it is not shown"), notShown.getMessage()),
+					() -> assertTrue(notEnabledEither.getMessage().contains("expected [w] to be shown and disabled but it is enabled"), notEnabledEither.getMessage()),
+					() -> assertTrue(shouldBeShown.getMessage().contains("expected [w] to be shown but it is not shown"), shouldBeShown.getMessage()),
+					() -> assertTrue(shouldBeHidden.getMessage().contains("expected [w] to be not shown but it is shown"), shouldBeHidden.getMessage()));
+	}
+
+	/** A row count is held by the step's bounds, and a count that is not says so with the text the rows contain. */
+	@Test
+	void aRowCountIsCheckedAgainstTheStepsBounds() {
+		TestGridRows atLeastOne = new TestGridRows();
+		TestGridRows twoToThree = new TestGridRows();
+		twoToThree.setMinRows(Integer.valueOf(2));
+		twoToThree.setMaxRows(Integer.valueOf(3));
+		executor.checkRowCount(atLeastOne, "g", null, 1);
+		executor.checkRowCount(twoToThree, "g", "Ben", 3);
+		AssertionError none = assertThrows(AssertionError.class, () -> executor.checkRowCount(atLeastOne, "g", null, 0));
+		AssertionError many = assertThrows(AssertionError.class, () -> executor.checkRowCount(twoToThree, "g", "Ben", 4));
+		assertAll(() -> assertTrue(InterpretedWebDriverExecutor.rowCountHolds(twoToThree, 2)),
+					() -> assertFalse(InterpretedWebDriverExecutor.rowCountHolds(twoToThree, 1)),
+					() -> assertFalse(InterpretedWebDriverExecutor.rowCountHolds(twoToThree, 4)),
+					() -> assertTrue(none.getMessage().contains("expected grid [g] to have 1 or more rows but it has 0"), none.getMessage()),
+					() -> assertTrue(many.getMessage().contains("expected grid [g] to have 2 to 3 rows containing 'Ben' but it has 4"), many.getMessage()));
+	}
+
+	/** A menu check names the module and the path, whether the menu should show it or not. */
+	@Test
+	void aMenuCheckNamesWhatTheMenuShouldShow() {
+		menuModule();
+		InterpretedWebDriverExecutor.SailMenuPath found = InterpretedWebDriverExecutor.resolveMenuPath("shop", "Admin/Contacts");
+		InterpretedWebDriverExecutor.SailMenuPath moduleOnly = InterpretedWebDriverExecutor.resolveMenuPath("shop", null);
+		TestMenu present = new TestMenu();
+		present.setModuleName("shop");
+		present.setItemName("Admin/Contacts");
+		TestMenu absent = new TestMenu();
+		absent.setModuleName("shop");
+		absent.setItemName("Admin/Contacts");
+		absent.setPresent(Boolean.FALSE);
+		TestMenu module = new TestMenu();
+		module.setModuleName("shop");
+		executor.checkMenu(present, found, true);
+		executor.checkMenu(absent, found, false);
+		executor.checkMenu(module, moduleOnly, true);
+		AssertionError notShown = assertThrows(AssertionError.class, () -> executor.checkMenu(present, found, false));
+		AssertionError shown = assertThrows(AssertionError.class, () -> executor.checkMenu(absent, found, true));
+		AssertionError noModule = assertThrows(AssertionError.class, () -> executor.checkMenu(module, moduleOnly, false));
+		assertAll(() -> assertTrue(notShown.getMessage().contains("expected the menu Shop / Administration / Les Contacts to show but it does not"), notShown.getMessage()),
+					() -> assertTrue(shown.getMessage().contains("expected the menu Shop / Administration / Les Contacts not to show but it does"), shown.getMessage()),
+					() -> assertTrue(noModule.getMessage().contains("expected the menu Shop to show but it does not"), noModule.getMessage()));
+	}
+
+	/** A binding names an ordered collection only in a context with a document; elsewhere it names none. */
+	@Test
+	void aBindingIsAnOrderedCollectionOnlyInAContextWithADocument() {
+		assertFalse(executor.isOrderedCollection("anything"), "no context");
+	}
+
+	/** An exception that is its own cause. */
+	private static final class LoopingException extends IllegalStateException {
+		private static final long serialVersionUID = 1L;
+
+		LoopingException() {
+			super("went round");
+		}
+
+		@Override
+		public synchronized Throwable getCause() {
+			return this;
+		}
+	}
+
+	/** A call that fails with an exception that is its own cause. */
+	public static final class SelfCausedCall implements SailCall {
+		@Override
+		public String call(Map<String, String> parameters, Executor executor) {
+			throw new LoopingException();
+		}
+	}
+
+	/** Makes a context for the module and document and pushes it on the executor's stack, as a push step does. */
+	private SmartClientAutomationContext pushContext(String moduleName, String documentName) throws ReflectiveOperationException {
+		SmartClientAutomationContext context = new SmartClientAutomationContext();
+		context.setModuleName(moduleName);
+		context.setDocumentName(documentName);
+		context.setViewType(org.skyve.metadata.view.View.ViewType.edit);
+		java.lang.reflect.Method push = org.skyve.impl.sail.execution.ContextualExecutor.class.getDeclaredMethod("push", org.skyve.impl.sail.execution.AutomationContext.class);
+		push.setAccessible(true);
+		push.invoke(executor, context);
+		return context;
+	}
+
+	/** Returns the context on top of the executor's stack, or null. */
+	private SmartClientAutomationContext topContext() throws ReflectiveOperationException {
+		java.lang.reflect.Method peek = org.skyve.impl.sail.execution.ContextualExecutor.class.getDeclaredMethod("peek");
+		peek.setAccessible(true);
+		return (SmartClientAutomationContext) peek.invoke(executor);
+	}
+
+	/** Settings that are not SAIL's are traced as ignored, and a variable an earlier automation captured is not replaced by the one code starts with. */
+	@Test
+	@SuppressWarnings("deprecation")
+	void ignoredSettingsAreTracedAndACapturedVariableIsKept() {
+		executor.useSettings(SailSettings.resolve(new SailSettings.Environment(Map.of("sail.bogus", "1"), Map.of(), null, Path.of("")), List.of()));
+		RunState run = new RunState();
+		run.putVariable("who", "Jane");
+		executor.shareRun(run);
+		executor.useVariables(Map.of("who", "Ben", "other", "Rob"));
+		executor.executeAutomation(automation("Assert", "<interaction name=\"i\"><method><comment>{var:who} {var:other}</comment></method></interaction>"));
+		verify(executor.selenide).trace("Jane Rob");
+		verify(executor.selenide).trace(contains("ignored, as they are not SAIL settings: -Dsail.bogus"));
+	}
+
+	/** An interaction whose after procedure fails fails as a whole, even though its steps passed. */
+	@Test
+	void anInteractionWhoseAfterProcedureFailsFails() {
+		doThrow(new IllegalStateException("There is no earlier page")).when(executor.selenide).back();
+		Automation automation = automation("Verify", "<interaction name=\"i\"><method><comment>the step</comment></method>" +
+								"<after><navigateBack/></after></interaction>");
+		AssertionError e = assertThrows(AssertionError.class, () -> executor.executeAutomation(automation));
+		assertAll(() -> assertTrue(e.getMessage().contains("There is no earlier page"), e.getMessage()),
+					() -> verify(executor.selenide).trace("the step"));
+	}
+
+	/** A check that fails under Verify is the outcome the film strip records for its step. */
+	@Test
+	void theFilmStripRecordsTheFailureOfACheckThatDidNotThrow(@TempDir Path directory) throws IOException {
+		executor.useSettings(SailSettings.resolve(SailSettings.Environment.none(), List.of(SailSettings.code().snapshotDir(directory).layer())));
+		browser(Boolean.FALSE);
+		Automation automation = automation("Verify", "<interaction name=\"check\"><method><testScript>return false;</testScript></method></interaction>");
+		assertThrows(AssertionError.class, () -> executor.executeAutomation(automation));
+		List<String> strips = new ArrayList<>();
+		try (Stream<Path> runs = Files.list(directory)) {
+			for (Path run : runs.filter(Files::isDirectory).toList()) {
+				strips.add(Files.readString(run.resolve("index.html")));
+			}
+		}
+		assertTrue(String.join("\n", strips).contains("&lt;testScript /&gt; did not hold: return false;"), strips.toString());
+	}
+
+	/** A failure whose exception is its own cause is described once, not forever. */
+	@Test
+	void anExceptionThatIsItsOwnCauseIsDescribedOnce() {
+		browser(Boolean.TRUE);
+		Automation automation = automation("Verify", "<interaction name=\"i\"><method><call className=\"" + SelfCausedCall.class.getName() + "\"/></method></interaction>");
+		assertThrows(AssertionError.class, () -> executor.executeAutomation(automation));
+		org.mockito.ArgumentCaptor<String> traced = org.mockito.ArgumentCaptor.forClass(String.class);
+		verify(executor.selenide, org.mockito.Mockito.atLeastOnce()).trace(traced.capture());
+		List<String> causes = traced.getAllValues().stream().filter(t -> t.startsWith("    Cause: ")).toList();
+		assertAll(() -> assertEquals(1, causes.size(), causes.toString()),
+					() -> assertTrue(causes.get(0).contains("LoopingException: went round"), causes.get(0)),
+					() -> assertEquals(1, causes.get(0).split(" <- caused by ", -1).length - 1, "the loop is followed once: " + causes.get(0)));
+	}
+
+	/** Failure files are named by the run alone when the run belongs to no suite member. */
+	@Test
+	void failureFilesAreNamedByTheRunAloneOutsideASuite(@TempDir Path directory) throws IOException {
+		WebDriver driver = mock(WebDriver.class, withSettings().extraInterfaces(TakesScreenshot.class));
+		when(((TakesScreenshot) driver).getScreenshotAs(OutputType.BYTES)).thenReturn(new byte[] {1});
+		when(driver.getPageSource()).thenReturn("<html/>");
+		executor.selenide.driver = driver;
+		executor.useSettings(SailSettings.resolve(SailSettings.Environment.none(), List.of(SailSettings.code().failureDir(directory).layer())));
+		doThrow(new IllegalStateException("There is no earlier page")).when(executor.selenide).back();
+		Automation automation = automation("Verify", "<interaction name=\"Go back\"><method><navigateBack/></method></interaction>");
+		assertThrows(AssertionError.class, () -> executor.executeAutomation(automation));
+		List<String> files;
+		try (Stream<Path> listed = Files.list(directory)) {
+			files = listed.map(f -> f.getFileName().toString()).sorted().toList();
+		}
+		String stem = executor.getRunToken() + "-01-Go_back-step01";
+		assertEquals(List.of(stem + ".html", stem + ".png"), files);
+	}
+
+	/** Clearing the contexts empties the stack, and popping takes the top one off. */
+	@Test
+	void clearAndPopContextEmptyAndShortenTheStack() throws ReflectiveOperationException {
+		pushContext("admin", "User");
+		SmartClientAutomationContext second = pushContext("admin", "Contact");
+		assertSame(second, topContext());
+		executor.executePopContext(new org.skyve.metadata.sail.language.step.context.PopContext());
+		assertEquals("User", topContext().getDocumentName());
+		executor.executeClearContext(new org.skyve.metadata.sail.language.step.context.ClearContext());
+		assertNull(topContext());
+	}
+
+	/** A map that names a model needs no geometry binding. */
+	@Test
+	void aMapThatNamesAModelNeedsNoGeometry() {
+		doNothing().when(executor).executePushListContext(any());
+		executor.executeNavigateMap(listStep(new NavigateMap(), null, "Contact", "Places"));
+		verify(executor.selenide).get("?a=m&m=admin&d=Contact&q=Places");
+	}
+
+	/** A link followed from a context, and going back, leave the context with no view. */
+	@Test
+	void followingALinkOrGoingBackForgetsTheContextsView() throws ReflectiveOperationException {
+		SmartClientAutomationContext context = pushContext("admin", "User");
+		doNothing().when(executor).clickLinkContaining(any(), anyString());
+		NavigateLink link = new NavigateLink();
+		link.setText("Elsewhere");
+		executor.executeNavigateLink(link);
+		assertNull(context.getDocumentName(), "the link left the view");
+		context.setDocumentName("User");
+		executor.executeNavigateBack(new org.skyve.metadata.sail.language.step.interaction.navigation.NavigateBack());
+		assertNull(context.getDocumentName(), "back left the view");
+	}
+
+	/** A success is not checked against the sign in page after a logout, which is where a signed out browser is. */
+	@Test
+	void testSuccessAfterALogoutAcceptsTheSignInPage() {
+		when(Boolean.valueOf(executor.selenide.isLoginPage())).thenReturn(Boolean.TRUE);
+		when(Boolean.valueOf(executor.selenide.verifySuccess())).thenReturn(Boolean.TRUE);
+		Automation signedOut = automation("Verify", "<interaction name=\"i\"><method><logout/><testSuccess/></method></interaction>");
+		executor.executeAutomation(signedOut);
+		Automation stillIn = automation("Verify", "<interaction name=\"i\"><method><comment>x</comment><testSuccess/></method></interaction>");
+		AssertionError e = assertThrows(AssertionError.class, () -> executor.executeAutomation(stillIn));
+		assertTrue(e.getMessage().contains("the browser is on the login page (signed out)"), e.getMessage());
+	}
+
+	/** An upload refused on its upload page counts as an error for a failure expected with no message. */
+	@Test
+	void testFailureWithNoMessageAfterARefusedUploadAcceptsTheRefusal() {
+		doAnswer(i -> {
+			executor.uploadRefused("The file f.txt already exists");
+			return null;
+		}).when(executor).executeUpload(any(Upload.class));
+		Automation automation = automation("Verify", "<interaction name=\"i\"><method>" +
+								"<upload action=\"Up\" file=\"f.txt\" testSuccess=\"false\"/><testFailure/></method></interaction>");
+		executor.executeAutomation(automation);
+		verify(executor.selenide).trace("    The upload was refused: The file f.txt already exists");
+		verify(executor.selenide).trace("Test failure");
+	}
+
+	/** A binding names an ordered collection only when the collection is ordered. */
+	@Test
+	void aBindingNamesAnOrderedCollectionOnlyWhenTheCollectionIsOrdered() throws ReflectiveOperationException {
+		pushContext("shop", "Order");
+		Module module = mock(Module.class);
+		org.skyve.metadata.model.document.Document document = mock(org.skyve.metadata.model.document.Document.class);
+		org.skyve.metadata.model.document.Collection ordered = mock(org.skyve.metadata.model.document.Collection.class);
+		when(ordered.getOrdered()).thenReturn(Boolean.TRUE);
+		org.skyve.metadata.model.document.Collection unordered = mock(org.skyve.metadata.model.document.Collection.class);
+		when(unordered.getOrdered()).thenReturn(Boolean.FALSE);
+		when(fixture.customer.getModule("shop")).thenReturn(module);
+		when(module.getDocument(fixture.customer, "Order")).thenReturn(document);
+		when(document.getAttribute("lines")).thenReturn(ordered);
+		when(document.getAttribute("tags")).thenReturn(unordered);
+		assertAll(() -> assertTrue(executor.isOrderedCollection("lines")),
+					() -> assertFalse(executor.isOrderedCollection("tags")),
+					() -> assertFalse(executor.isOrderedCollection("bizKey"), "an implicit attribute is no collection"));
+	}
+
+	/** A list grid step's column is looked up in the query it names, the document's default query, or the context's list's. */
+	@Test
+	void aListGridColumnIsLookedUpInTheStepsOrTheContextsListsQuery() throws ReflectiveOperationException {
+		Module module = bindQuery();
+		MetaDataQueryDefinition query = module.getMetaDataQuery("qThings");
+		when(module.getDocumentDefaultQuery(fixture.customer, "Thing")).thenReturn(query);
+		doNothing().when(executor).sortListGrid(any(), anyString(), anyBoolean());
+		ListGridSort byDocument = new ListGridSort();
+		byDocument.setModuleName("kitchensink");
+		byDocument.setDocumentName("Thing");
+		byDocument.setColumn("amount");
+		ListGridSort byUndefinedQuery = new ListGridSort();
+		byUndefinedQuery.setModuleName("kitchensink");
+		byUndefinedQuery.setQueryName("Thing");
+		byUndefinedQuery.setColumn("amount");
+		executor.executeListGridSort(byDocument);
+		executor.executeListGridSort(byUndefinedQuery);
+		SmartClientAutomationContext context = pushContext("kitchensink", "Thing");
+		PushListContext list = new PushListContext();
+		list.setModuleName("kitchensink");
+		list.setQueryName("qThings");
+		context.setList(list);
+		ListGridSort fromList = new ListGridSort();
+		fromList.setColumn("amount");
+		ListGridSort fromContext = new ListGridSort();
+		fromContext.setQueryName("qThings");
+		fromContext.setColumn("amount");
+		executor.executeListGridSort(fromList);
+		executor.executeListGridSort(fromContext);
+		verify(executor, times(4)).sortListGrid(any(), eq("amount"), eq(false));
+	}
+
+	/** A column named by no binding is found by its name, and a step that gives no module, query or document, or an unknown one, fails. */
+	@Test
+	void aListGridColumnNeedsAQueryAndIsFoundByItsNameWhenItHasNoBinding() {
+		Module module = bindQuery();
+		MetaDataQueryDefinition calculated = mock(MetaDataQueryDefinition.class);
+		when(calculated.getName()).thenReturn("qCalc");
+		MetaDataQueryColumn column = mock(MetaDataQueryColumn.class);
+		when(column.getName()).thenReturn("calc");
+		when(calculated.getColumns()).thenReturn(List.of(column));
+		when(module.getMetaDataQuery("qCalc")).thenReturn(calculated);
+		doNothing().when(executor).sortListGrid(any(), anyString(), anyBoolean());
+		ListGridSort found = new ListGridSort();
+		found.setModuleName("kitchensink");
+		found.setQueryName("qCalc");
+		found.setColumn("calc");
+		ListGridSort notFound = new ListGridSort();
+		notFound.setModuleName("kitchensink");
+		notFound.setQueryName("qCalc");
+		notFound.setColumn("other");
+		ListGridSort noModule = new ListGridSort();
+		noModule.setColumn("calc");
+		ListGridSort noDocumentOrQuery = new ListGridSort();
+		noDocumentOrQuery.setModuleName("kitchensink");
+		noDocumentOrQuery.setColumn("calc");
+		ListGridSort noQuery = new ListGridSort();
+		noQuery.setModuleName("kitchensink");
+		noQuery.setDocumentName("Unknown");
+		noQuery.setColumn("calc");
+		executor.executeListGridSort(found);
+		MetaDataException missing = assertThrows(MetaDataException.class, () -> executor.executeListGridSort(notFound));
+		MetaDataException none = assertThrows(MetaDataException.class, () -> executor.executeListGridSort(noModule));
+		MetaDataException nothing = assertThrows(MetaDataException.class, () -> executor.executeListGridSort(noDocumentOrQuery));
+		MetaDataException unknown = assertThrows(MetaDataException.class, () -> executor.executeListGridSort(noQuery));
+		assertAll(() -> verify(executor).sortListGrid(found, "calc", false),
+					() -> assertTrue(missing.getMessage().contains("column [other] is not a column of query kitchensink.qCalc: its columns are [calc]"), missing.getMessage()),
+					() -> assertTrue(none.getMessage().contains("needs a module and a query or document"), none.getMessage()),
+					() -> assertTrue(nothing.getMessage().contains("needs a module and a query or document"), nothing.getMessage()),
+					() -> assertEquals("<listGridSort /> has no list grid query in module kitchensink", unknown.getMessage()));
+	}
+
+	/** Clearing a list grid's filters is traced and handed to the renderer. */
+	@Test
+	void clearingAListGridsFiltersIsTracedAndHandedToTheRenderer() {
+		ListGridClearFilter clear = new ListGridClearFilter();
+		doNothing().when(executor).clearListGridFilters(clear);
+		executor.executeListGridClearFilter(clear);
+		verify(executor.selenide).trace("Clear the list grid's filters");
+		verify(executor).clearListGridFilters(clear);
+	}
+
+	/** A link in a data grid's rows that runs an action is pressed, its success checked unless declined or not wanted. */
+	@Test
+	void aDataGridLinkThatRunsAnActionIsPressedAndItsSuccessChecked() {
+		DataGridLink checked = link(null);
+		DataGridLink unchecked = link(Boolean.FALSE);
+		DataGridLink declined = link(null);
+		when(Boolean.valueOf(executor.selenide.verifySuccess())).thenReturn(Boolean.TRUE);
+		doReturn(Boolean.FALSE).when(executor).clickDataGridLink(eq(checked), anyString(), eq(true));
+		doReturn(Boolean.FALSE).when(executor).clickDataGridLink(eq(unchecked), anyString(), eq(true));
+		doReturn(Boolean.TRUE).when(executor).clickDataGridLink(eq(declined), anyString(), eq(true));
+		executor.putVariable("verb", "Grant");
+		executor.executeDataGridLink(checked);
+		executor.executeDataGridLink(unchecked);
+		executor.executeDataGridLink(declined);
+		verify(executor.selenide, times(3)).trace("Click the link containing 'Grant Access' in a row of data grid [rows]");
+		verify(executor.selenide).trace("    Declined: the action did not run");
+		verify(executor.selenide, times(1)).verifySuccess();
+	}
+
+	/** Makes a link, as a view declares it, with the shown value and the reference it leads to. */
+	private static org.skyve.impl.metadata.view.widget.Link viewLink(String value, org.skyve.impl.metadata.view.reference.Reference reference) {
+		org.skyve.impl.metadata.view.widget.Link result = new org.skyve.impl.metadata.view.widget.Link();
+		result.setValue(value);
+		result.setReference(reference);
+		return result;
+	}
+
+	/**
+	 * Gives the test user's customer a module {@code kitchensink} whose document {@code Thing} has an edit view with a data
+	 * grid {@code rows} whose links are given, and makes the context the edit view of that document.
+	 */
+	private SmartClientAutomationContext contextOfAViewWithGridLinks(org.skyve.impl.metadata.view.widget.Link... links) throws ReflectiveOperationException {
+		org.skyve.impl.metadata.customer.CustomerImpl customer = mock(org.skyve.impl.metadata.customer.CustomerImpl.class);
+		org.skyve.impl.metadata.model.document.DocumentImpl document = mock(org.skyve.impl.metadata.model.document.DocumentImpl.class);
+		org.skyve.impl.metadata.module.ModuleImpl module = mock(org.skyve.impl.metadata.module.ModuleImpl.class);
+		org.skyve.impl.metadata.view.ViewImpl view = new org.skyve.impl.metadata.view.ViewImpl();
+		view.setName("edit");
+		org.skyve.impl.metadata.view.widget.bound.tabular.DataGrid grid = new org.skyve.impl.metadata.view.widget.bound.tabular.DataGrid();
+		grid.setBinding("rows");
+		org.skyve.impl.metadata.view.widget.bound.tabular.DataGridContainerColumn column = new org.skyve.impl.metadata.view.widget.bound.tabular.DataGridContainerColumn();
+		column.getWidgets().addAll(List.of(links));
+		grid.getColumns().add(column);
+		view.getContained().add(grid);
+		when(fixture.testUser.getCustomer()).thenReturn(customer);
+		when(customer.getModule("kitchensink")).thenReturn(module);
+		when(module.getDocument(customer, "Thing")).thenReturn(document);
+		when(document.getView(any(), any(), anyString())).thenReturn(view);
+		return pushContext("kitchensink", "Thing");
+	}
+
+	/** A link in a data grid's rows that the view shows leading to another page is followed, not pressed as an action. */
+	@Test
+	void aDataGridLinkThatLeadsToAnotherPageIsFollowedAndTheContextLosesItsView() throws ReflectiveOperationException {
+		SmartClientAutomationContext context = contextOfAViewWithGridLinks(
+				viewLink("Grant Access", new org.skyve.impl.metadata.view.reference.ActionReference()),
+				viewLink("Open Contact", new org.skyve.impl.metadata.view.reference.ExternalReference()),
+				viewLink("Run", new org.skyve.impl.metadata.view.reference.ImplicitActionReference()),
+				viewLink(null, new org.skyve.impl.metadata.view.reference.ExternalReference()));
+		DataGridLink open = link(null);
+		open.setText("Open");
+		doReturn(Boolean.FALSE).when(executor).clickDataGridLink(eq(open), eq("Open"), eq(false));
+		executor.executeDataGridLink(open);
+		assertAll(() -> verify(executor.selenide).trace("Click the link containing 'Open' in a row of data grid [rows] (it leads to another page)"),
+					() -> assertNull(context.getDocumentName(), "the page it reaches is not the view's"),
+					() -> assertNull(context.getViewType()),
+					() -> assertNull(context.getList()),
+					() -> verify(executor.selenide, never()).verifySuccess());
+	}
+
+	/** Links whose shown value matches the text decide whether it is an action, else every link of the grid does. */
+	@Test
+	void aDataGridLinkIsAnActionWhenEveryLinkItMatchesIsOne() throws ReflectiveOperationException {
+		SmartClientAutomationContext context = contextOfAViewWithGridLinks(
+				viewLink("Grant Access", new org.skyve.impl.metadata.view.reference.ActionReference()),
+				viewLink("Run", new org.skyve.impl.metadata.view.reference.ImplicitActionReference()),
+				viewLink("Open Contact", new org.skyve.impl.metadata.view.reference.ExternalReference()));
+		context.setUxui("desktop");
+		when(Boolean.valueOf(executor.selenide.verifySuccess())).thenReturn(Boolean.TRUE);
+		DataGridLink grant = link(null);
+		grant.setText("Grant");
+		DataGridLink run = link(null);
+		run.setText("Run");
+		DataGridLink computed = link(null);
+		computed.setText("made by an expression");
+		DataGridLink elsewhere = link(null);
+		elsewhere.setBinding("other");
+		elsewhere.setText("Anything");
+		doReturn(Boolean.FALSE).when(executor).clickDataGridLink(any(), anyString(), anyBoolean());
+		executor.executeDataGridLink(grant);
+		executor.executeDataGridLink(run);
+		executor.executeDataGridLink(elsewhere);
+		executor.executeDataGridLink(computed);
+		verify(executor).clickDataGridLink(grant, "Grant", true);
+		verify(executor).clickDataGridLink(run, "Run", true);
+		verify(executor).clickDataGridLink(elsewhere, "Anything", true);
+		// no link matches the computed text, so every link of the grid counts, and one leads elsewhere
+		verify(executor).clickDataGridLink(computed, "made by an expression", false);
+	}
+
+	/** A failure in the automation's before procedure stops the run, whatever the strategy, so no interaction runs. */
+	@Test
+	void aFailureInTheBeforeProcedureStopsTheRunEvenUnderVerify() {
+		doThrow(new IllegalStateException("There is no earlier page")).when(executor.selenide).back();
+		Automation automation = automation("Verify", "<before><navigateBack/></before>" +
+								"<interaction name=\"i\"><method><comment>never</comment></method></interaction>");
+		AssertionError e = assertThrows(AssertionError.class, () -> executor.executeAutomation(automation));
+		assertAll(() -> assertTrue(e.getMessage().contains("There is no earlier page"), e.getMessage()),
+					() -> verify(executor.selenide, never()).trace("never"));
+	}
+
+	/** A failure with no browser window to photograph leaves no failure files. */
+	@Test
+	void aFailureWithNoBrowserWindowLeavesNoFailureFiles(@TempDir Path directory) throws IOException {
+		executor.useSettings(SailSettings.resolve(SailSettings.Environment.none(), List.of(SailSettings.code().failureDir(directory).layer())));
+		doThrow(new IllegalStateException("There is no earlier page")).when(executor.selenide).back();
+		Automation automation = automation("Assert", "<interaction name=\"i\"><method><navigateBack/></method></interaction>");
+		assertThrows(AssertionError.class, () -> executor.executeAutomation(automation));
+		try (Stream<Path> listed = Files.list(directory)) {
+			assertEquals(List.of(), listed.toList());
+		}
+	}
+
+	/** A step with static, short-named and unreadable methods describes only its properties. */
+	@SuppressWarnings("static-method")
+	public static class OddStep extends DataEnter {
+		/** A static getter: not a property. */
+		public static String getStatic() {
+			return "static";
+		}
+
+		/** A getter with no name after the get: not a property. */
+		public String get() {
+			return "bare";
+		}
+
+		/** A boolean property. */
+		public boolean isLoud() {
+			return true;
+		}
+
+		/** A boolean getter with no name after the is: not a property. */
+		public boolean is() {
+			return true;
+		}
+	}
+
+	/** Only a step's own getters are its properties. */
+	@Test
+	@SuppressWarnings("static-method")
+	void onlyAStepsOwnGettersAreItsProperties() {
+		OddStep step = new OddStep();
+		step.setBinding("name");
+		Map<String, String> properties = InterpretedWebDriverExecutor.properties(step);
+		assertAll(() -> assertEquals("true", properties.get("loud")),
+					() -> assertEquals("name", properties.get("binding")),
+					() -> assertFalse(properties.containsKey("static"), properties.toString()),
+					() -> assertFalse(properties.containsKey(""), properties.toString()));
+	}
+
+	/** Under no strategy the checks after a step check nothing. */
+	@Test
+	void underNoStrategyTheChecksAfterAStepCheckNothing() {
+		Automation automation = automation("None", "<interaction name=\"i\"><method><comment>x</comment><testSuccess/><testFailure/></method></interaction>");
+		executor.executeAutomation(automation);
+		verify(executor.selenide, never()).verifySuccess();
+		verify(executor.selenide, never()).verifyFailure();
+	}
+
+	/** A membership's value is split into its members, whose blanks are left out. */
+	@Test
+	@SuppressWarnings("static-method")
+	void aMembershipsValueIsSplitIntoItsMembers() {
+		assertAll(() -> assertEquals(List.of("A", "B"), InterpretedWebDriverExecutor.membershipItems(" A | |B|")),
+					() -> assertEquals(List.of(), InterpretedWebDriverExecutor.membershipItems(null)));
+	}
+
+	/** A context with no document has no ordered collection. */
+	@Test
+	void aContextWithNoDocumentHasNoOrderedCollection() throws ReflectiveOperationException {
+		pushContext("shop", null);
+		assertFalse(executor.isOrderedCollection("lines"));
+	}
+
+	/** A success is checked after an ordinary step, and after an upload that was not refused. */
+	@Test
+	void testSuccessAfterAnOrdinaryStepOrAnUploadThatWasNotRefusedChecksThePage() {
+		when(Boolean.valueOf(executor.selenide.verifySuccess())).thenReturn(Boolean.TRUE);
+		doNothing().when(executor).executeUpload(any(Upload.class));
+		executor.executeAutomation(automation("Verify", "<interaction name=\"i\"><method><comment>x</comment><testSuccess/></method></interaction>"));
+		executor.executeAutomation(automation("Verify", "<interaction name=\"i\"><method><upload action=\"Up\" file=\"f.txt\"/><testSuccess/></method></interaction>"));
+		verify(executor.selenide, times(2)).trace("Test success");
+		verify(executor.selenide, times(2)).verifySuccess();
+	}
+
+	/** An upload that was not refused on its page says nothing of a refusal. */
+	@Test
+	void anUploadThatWasNotRefusedSaysNothing() {
+		executor.uploadRefused(null);
+		verify(executor.selenide, never()).trace(startsWith("    The upload was refused"));
+	}
+
+	/** A data grid link in a context with no document is pressed as an action: there is no view to say it is not one. */
+	@Test
+	void aDataGridLinkInAContextWithNoDocumentIsPressedAsAnAction() throws ReflectiveOperationException {
+		pushContext("kitchensink", null);
+		executor.putVariable("verb", "Grant");
+		DataGridLink grant = link(Boolean.FALSE);
+		doReturn(Boolean.FALSE).when(executor).clickDataGridLink(any(), anyString(), anyBoolean());
+		executor.executeDataGridLink(grant);
+		verify(executor).clickDataGridLink(grant, "Grant Access", true);
 	}
 }

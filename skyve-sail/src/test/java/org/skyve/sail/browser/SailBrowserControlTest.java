@@ -138,4 +138,38 @@ class SailBrowserControlTest {
 					() -> assertEquals(List.of("offline", "press CONTROL+a"), all.calls()),
 					() -> assertTrue(Stream.of(Capability.values()).allMatch(all::supports), "every capability"));
 	}
+
+	/** Two threads that ask for the control of one driver at once get the one that was stored first, and the other is let go. */
+	@Test
+	void aControlMadeWhileAnotherWasBeingMadeIsLetGoOfForTheOneStored() {
+		WebDriver driver = named("chrome");
+		SailBrowserControl[] inner = new SailBrowserControl[1];
+		boolean[] racing = {true};
+		// the capabilities are read as the outer control is made: another thread's control for the driver is stored by then
+		when(((HasCapabilities) driver).getCapabilities()).thenAnswer(invocation -> {
+			if (racing[0]) {
+				racing[0] = false;
+				inner[0] = SailBrowserControl.of(driver);
+			}
+			return new ImmutableCapabilities("browserName", "chrome");
+		});
+		SailBrowserControl outer = SailBrowserControl.of(driver);
+		assertAll(() -> assertSame(inner[0], outer),
+					() -> assertSame(inner[0], SailBrowserControl.of(driver)));
+	}
+
+	/** The fake notes the dialogs it is told to answer, keeps each init script once, and wants a key to press. */
+	@Test
+	void theFakeNotesAnsweredDialogsKeepsEachInitScriptOnceAndWantsAKey() {
+		FakeBrowserControl fake = FakeBrowserControl.supportingAll();
+		fake.answerDialog(true, "yes");
+		fake.answerDialog(false, null);
+		fake.addInitScript("one();");
+		fake.addInitScript("one();");
+		IllegalArgumentException noKey = assertThrows(IllegalArgumentException.class, () -> fake.press());
+		assertAll(() -> assertEquals(List.of("answerDialog true yes", "answerDialog false null", "addInitScript one();", "addInitScript one();"),
+										fake.calls()),
+					() -> assertEquals(List.of("one();"), fake.initScripts()),
+					() -> assertEquals("Press needs at least one key", noKey.getMessage()));
+	}
 }

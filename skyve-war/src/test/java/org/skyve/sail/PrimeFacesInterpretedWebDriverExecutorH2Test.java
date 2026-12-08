@@ -15,9 +15,11 @@ import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -25,7 +27,9 @@ import static org.mockito.Mockito.when;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.TreeMap;
 import java.util.function.Function;
 
 import org.junit.jupiter.api.AfterEach;
@@ -38,22 +42,34 @@ import org.mockito.InOrder;
 import org.openqa.selenium.TimeoutException;
 import org.openqa.selenium.WebDriver;
 import org.openqa.selenium.WebElement;
+import org.primefaces.component.autocomplete.AutoComplete;
+import org.primefaces.component.button.Button;
 import org.primefaces.component.column.Column;
+import org.primefaces.component.commandbutton.CommandButton;
 import org.primefaces.component.datatable.DataTable;
+import org.primefaces.component.inputmask.InputMask;
+import org.primefaces.component.password.Password;
 import org.primefaces.component.slider.Slider;
 import org.skyve.domain.messages.DomainException;
 import org.skyve.impl.bind.BindUtil;
+import org.skyve.impl.metadata.view.widget.bound.input.TextField;
+import org.skyve.impl.metadata.view.widget.bound.tabular.DataGrid;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.sail.execution.pf.PrimeFacesAutomationContext;
 import org.skyve.impl.util.XMLMetaData;
 import org.skyve.impl.web.faces.FacesUtil;
 import org.skyve.metadata.MetaDataException;
+import org.skyve.metadata.customer.Customer;
+import org.skyve.metadata.model.document.Document;
+import org.skyve.metadata.module.Module;
+import org.skyve.metadata.module.Module.DocumentRef;
 import org.skyve.metadata.sail.language.Automation;
 import org.skyve.metadata.sail.language.Automation.TestStrategy;
 import org.skyve.metadata.sail.language.Step;
 import org.skyve.metadata.sail.language.step.interaction.grids.ListGridFilter.FilterOperator;
 import org.skyve.metadata.user.User;
 import org.skyve.metadata.view.View.ViewType;
+import org.skyve.metadata.view.model.list.ListModel;
 import org.skyve.sail.PrimeFacesSelenide.VueFilterInput;
 import org.skyve.sail.commands.impl.PrimeFacesCheckboxCommand;
 import org.skyve.sail.commands.impl.PrimeFacesDataGridButtonCommand;
@@ -68,8 +84,11 @@ import org.skyve.sail.commands.impl.PrimeFacesTabCommand;
 import org.skyve.sail.commands.impl.PrimeFacesTextCommand;
 
 import jakarta.annotation.Nonnull;
+import jakarta.el.ValueExpression;
 import jakarta.faces.component.UIComponent;
 import jakarta.faces.component.html.HtmlInputHidden;
+import jakarta.faces.component.html.HtmlOutputText;
+import jakarta.faces.component.html.HtmlPanelGroup;
 import util.AbstractH2Test;
 
 /**
@@ -122,6 +141,11 @@ class PrimeFacesInterpretedWebDriverExecutorH2Test extends AbstractH2Test {
 		/** Returns the hint a failure gives when the browser window may have lost the focus. */
 		String hint() {
 			return focusLossHint();
+		}
+
+		/** Makes the context the current one, as a push step does. */
+		void show(@Nonnull PrimeFacesAutomationContext context) {
+			push(context);
 		}
 	}
 
@@ -2054,6 +2078,485 @@ class PrimeFacesInterpretedWebDriverExecutorH2Test extends AbstractH2Test {
 		assertAll(() -> verify(selenide).lookupDescriptionBySearch(new PrimeFacesLookupDescriptionBySearchCommand(id(c, "lookupDescription"), null)),
 					() -> assertMessage(MetaDataException.class, "<testWidget /> [nothing] is not in the view",
 										running("<testWidget binding=\"nothing\" />")));
+	}
+
+	// views the kitchen sink does not have
+
+	/**
+	 * Shows a spy of a view's context as the current context, so that a test can give identifiers the components and
+	 * widgets of a view the kitchen sink does not have.
+	 *
+	 * @param view	the view's context
+	 * @return the spy, now the current context
+	 */
+	private @Nonnull PrimeFacesAutomationContext spied(@Nonnull PrimeFacesAutomationContext view) {
+		PrimeFacesAutomationContext result = spy(view);
+		executor.show(result);
+		return result;
+	}
+
+	/**
+	 * Gives a component built in the test an id, as the view's builder gives each component one.
+	 *
+	 * @param component	the component
+	 * @param id	its id
+	 * @return the component
+	 */
+	private static @Nonnull <T extends UIComponent> T withId(@Nonnull T component, @Nonnull String id) {
+		component.setId(id);
+		return component;
+	}
+
+	/**
+	 * Makes the user's kitchen sink module a spy, so that a test can give it metadata the kitchen sink does not have. The
+	 * test's user is restored after each test.
+	 *
+	 * @return the spy
+	 */
+	private static @Nonnull Module spiedKitchenSink() {
+		AbstractPersistence persistence = AbstractPersistence.get();
+		User user = spy(persistence.getUser());
+		Customer customer = spy(user.getCustomer());
+		Module result = spy(customer.getModule("kitchensink"));
+		doReturn(customer).when(user).getCustomer();
+		doReturn(result).when(customer).getModule("kitchensink");
+		persistence.setUser(user);
+		return result;
+	}
+
+	/**
+	 * A tab built twice for its path is clicked once: the first click selects it.
+	 */
+	@Test
+	void aTabBuiltTwiceIsClickedOnce() {
+		PrimeFacesAutomationContext k = edit("KitchenSink");
+		List<UIComponent> tabs = k.getFacesComponents("Widgets Tab");
+		assertTrue(tabs != null);
+		String tab = id(k, "Widgets Tab");
+		PrimeFacesAutomationContext c = spied(k);
+		doReturn(List.of(tabs.get(0), tabs.get(0))).when(c).getFacesComponents("Widgets Tab");
+		when(Boolean.valueOf(selenide.tab(new PrimeFacesTabCommand(tab)))).thenReturn(Boolean.TRUE);
+
+		run("<tabSelect path=\"Widgets\" />");
+
+		verify(selenide).tab(new PrimeFacesTabCommand(tab));
+	}
+
+	/**
+	 * An input mask and a password take typed text, as does an autocomplete built for a text field (a text field with
+	 * suggestions); an autocomplete whose text field metadata is missing is a lookup description, which data entry refuses.
+	 */
+	@Test
+	void dataEnterTypesIntoMasksPasswordsAndSuggestions() {
+		PrimeFacesAutomationContext c = spied(edit("KitchenSink"));
+		doReturn(List.of(withId(new InputMask(), "mask"), withId(new Password(), "password"))).when(c).getFacesComponents("text");
+		doReturn(List.of(withId(new AutoComplete(), "suggest"))).when(c).getFacesComponents("memo");
+		doReturn(List.of(new TextField())).when(c).getSkyveWidgets("memo");
+		doReturn(List.of(withId(new AutoComplete(), "unknown"))).when(c).getFacesComponents("markup");
+		doReturn(null).when(c).getSkyveWidgets("markup");
+		doReturn(List.of(withId(new AutoComplete(), "unmatched"))).when(c).getFacesComponents("colour");
+		doReturn(List.of()).when(c).getSkyveWidgets("colour");
+		when(Boolean.valueOf(selenide.text(new PrimeFacesTextCommand("password", "secret", false)))).thenReturn(Boolean.TRUE);
+		when(Boolean.valueOf(selenide._input("suggest", "one two", false))).thenReturn(Boolean.TRUE);
+
+		run("<dataEnter binding=\"text\" value=\"secret\" /><dataEnter binding=\"memo\" value=\"one&#10;two\" />");
+
+		assertAll(() -> verify(selenide).text(new PrimeFacesTextCommand("mask", "secret", false)),
+					() -> verify(selenide).text(new PrimeFacesTextCommand("password", "secret", false)),
+					() -> verify(selenide)._input("suggest", "one two", false),
+					() -> assertMessage(MetaDataException.class, "<dataEnter /> with binding [markup] is a lookup description",
+										running("<dataEnter binding=\"markup\" value=\"x\" />")),
+					() -> assertMessage(MetaDataException.class, "<dataEnter /> with binding [colour] is a lookup description",
+										running("<dataEnter binding=\"colour\" value=\"x\" />")));
+	}
+
+	/**
+	 * A colour is compared ignoring case, so another colour still fails.
+	 */
+	@Test
+	void anotherColourFails() {
+		PrimeFacesAutomationContext k = edit("KitchenSink");
+		when(selenide.inputValue(id(k, "colour"))).thenReturn("#00ff00");
+
+		assertMessage(AssertionError.class, "expected [colour] to be '#FF0000' but it was",
+						running("<testValue binding=\"colour\" value=\"#FF0000\" />"));
+	}
+
+	/**
+	 * Only a button whose label is literal text is checked against the page: a link, and a button whose label is bound
+	 * or is not text, are clicked unchecked, as is one whose label is blank or whose page label cannot be read.
+	 */
+	@Test
+	void onlyALiteralLabelIsCheckedAgainstThePage() {
+		PrimeFacesAutomationContext c = spied(edit("ListGridFixture"));
+		CommandButton bound = withId(new CommandButton(), "bound");
+		bound.setValueExpression("value", mock(ValueExpression.class));
+		CommandButton number = withId(new CommandButton(), "number");
+		number.setValue(Integer.valueOf(1));
+		CommandButton blank = withId(new CommandButton(), "blank");
+		blank.setValue("<b> </b>");
+		CommandButton unread = withId(new CommandButton(), "unread");
+		unread.setValue("Save");
+		CommandButton empty = withId(new CommandButton(), "empty");
+		empty.setValue("Save");
+		doReturn(List.of(withId(new Button(), "link"), bound, number, blank, unread, empty)).when(c).getFacesComponents("Save");
+		when(selenide.label("empty")).thenReturn("");
+		when(Boolean.valueOf(selenide.button("empty", true, null))).thenReturn(Boolean.TRUE);
+
+		run("<save />");
+
+		assertAll(() -> verify(selenide).label("blank"),
+					() -> verify(selenide).label("unread"),
+					() -> verify(selenide).label("empty"),
+					() -> verify(selenide, times(3)).label(anyString()),
+					() -> verify(selenide, times(6)).button(anyString(), eq(true), isNull()));
+	}
+
+	/**
+	 * Zoom in, and a data grid's New, on a binding that is not a relation (an implicit attribute) stay in the view: there
+	 * is no related document to open.
+	 */
+	@Test
+	void aGestureOnABindingThatIsNotARelationStays() {
+		clickable();
+		List<UIComponent> zoomIns = edit("ConditionsFixture").getFacesComponents("zoomIn1.zoomIn");
+		PrimeFacesAutomationContext k = edit("KitchenSink");
+		String grid = id(k, "containerGrid");
+		PrimeFacesAutomationContext c = spied(k);
+		doReturn(k.getFacesComponents("containerGrid")).when(c).getFacesComponents("bizKey");
+		doReturn(k.getFacesComponents("containerGrid.new")).when(c).getFacesComponents("bizKey.new");
+		doReturn(zoomIns).when(c).getFacesComponents("bizKey.zoomIn");
+		when(Boolean.valueOf(selenide.dataGridButton(any()))).thenReturn(Boolean.TRUE);
+
+		run("<zoomIn binding=\"bizKey\" /><dataGridNew binding=\"bizKey\" />");
+
+		assertAll(() -> assertSame(c, executor.context()),
+					() -> verify(selenide).dataGridButton(new PrimeFacesDataGridButtonCommand(grid, id(k, "containerGrid.new"), false)));
+	}
+
+	/**
+	 * Data grid steps read the grid's widget: a binding whose widget is missing or is not a data grid has no row select or
+	 * inline row, so it is not on the view; a grid whose widget is missing, is not a data grid or is not inline zooms
+	 * without ajax; a grid built twice is zoomed once; an inline grid that is not on the view has no row to edit.
+	 */
+	@Test
+	void dataGridStepsReadTheGridsWidget() {
+		PrimeFacesAutomationContext k = edit("KitchenSink");
+		String grid = id(k, "containerGrid");
+		List<UIComponent> grids = k.getFacesComponents("containerGrid");
+		assertTrue(grids != null);
+		PrimeFacesAutomationContext c = spied(k);
+		doReturn(List.of()).when(c).getSkyveWidgets("empty");
+		doReturn(List.of(new TextField())).when(c).getSkyveWidgets("other");
+		doReturn(null).when(c).getFacesComponents("inlineGrid");
+		doReturn(List.of(grids.get(0), grids.get(0))).when(c).getFacesComponents("containerGrid");
+		doReturn(null).doReturn(List.of()).doReturn(List.of(new TextField())).doReturn(List.of(new DataGrid()))
+				.when(c).getSkyveWidgets("containerGrid");
+		when(Boolean.valueOf(selenide.dataGridButton(any()))).thenReturn(Boolean.TRUE);
+
+		for (int i = 0; i < 4; i++) {
+			executor.show(c);
+			run("<dataGridZoom binding=\"containerGrid\" row=\"1\" />");
+		}
+		executor.show(c);
+
+		assertAll(() -> verify(selenide, times(4)).dataGridButton(new PrimeFacesDataGridButtonCommand(grid, rowId(k, "containerGrid.zoom", 1), false)),
+					() -> assertMessage(MetaDataException.class, "<DataGridSelect /> with binding [empty] is not on the view",
+										running("<dataGridSelect binding=\"empty\" row=\"0\" />")),
+					() -> assertMessage(MetaDataException.class, "<DataGridSelect /> with binding [other] is not on the view",
+										running("<dataGridSelect binding=\"other\" row=\"0\" />")),
+					() -> assertMessage(UnsupportedOperationException.class, "<dataGridEdit /> on [empty] is not available in PrimeFaces",
+										running("<dataGridEdit binding=\"empty\" row=\"0\" />")),
+					() -> assertMessage(UnsupportedOperationException.class, "<dataGridEdit /> on [other] is not available in PrimeFaces",
+										running("<dataGridEdit binding=\"other\" row=\"0\" />")),
+					() -> assertMessage(DomainException.class, "<dataGridEdit /> with binding [inlineGrid] could not be done: the grid is not on the page",
+										running("<dataGridEdit binding=\"inlineGrid\" row=\"0\" />")));
+	}
+
+	/**
+	 * List grid steps read the grid's widget: a select whose widget is missing or is not a list grid is tried as a select;
+	 * a grid built twice is zoomed once; a grid with no New or select button cannot be gestured on.
+	 */
+	@Test
+	void listGridStepsReadTheGridsWidget() {
+		PrimeFacesAutomationContext l = edit("ListGridFixture");
+		String identifier = "kitchensink.qListGridFixtureFaces";
+		String grid = id(l, identifier);
+		List<UIComponent> grids = l.getFacesComponents(identifier);
+		assertTrue(grids != null);
+		PrimeFacesAutomationContext c = spied(l);
+		doReturn(null).doReturn(List.of()).doReturn(List.of(new TextField())).when(c).getSkyveWidgets(identifier + ".select");
+		doReturn(List.of(grids.get(0), grids.get(0))).when(c).getFacesComponents(identifier);
+		when(Boolean.valueOf(selenide.listGridSelect(any()))).thenReturn(Boolean.TRUE);
+		when(Boolean.valueOf(selenide.listGridButton(any()))).thenReturn(Boolean.TRUE);
+		String select = "<listGridSelect module=\"kitchensink\" query=\"qListGridFixtureFaces\" row=\"0\" />";
+
+		run(select + select + select + "<listGridZoom module=\"kitchensink\" query=\"qListGridFixtureFaces\" row=\"1\" />");
+		executor.show(c);
+		doReturn(null).when(c).getFacesComponents(identifier + ".select");
+		doReturn(null).when(c).getFacesComponents(identifier + ".new");
+
+		assertAll(() -> verify(selenide, times(3)).listGridSelect(new PrimeFacesListGridSelectCommand(grid, 0)),
+					() -> verify(selenide).listGridButton(new PrimeFacesListGridButtonCommand(grid, rowId(l, identifier + ".zoom", 1), false)),
+					() -> assertMessage(DomainException.class, "<ListGridSelect /> on [" + identifier + "] could not be done", running(select)),
+					() -> assertMessage(DomainException.class, "<ListGridNew /> on [" + identifier + "] could not be done",
+										running("<listGridNew module=\"kitchensink\" query=\"qListGridFixtureFaces\" />")));
+	}
+
+	/**
+	 * A grid's button is clicked once, in the grid: a button for the identifier outside the grid is passed over, and a
+	 * button built twice is not clicked again once the gesture is done.
+	 */
+	@Test
+	void aGridsButtonIsClickedOnceInTheGrid() {
+		PrimeFacesAutomationContext k = edit("KitchenSink");
+		String dataGrid = id(k, "containerGrid");
+		List<UIComponent> dataZooms = k.getFacesComponents("containerGrid.zoom");
+		assertTrue(dataZooms != null);
+		PrimeFacesAutomationContext c = spied(k);
+		doReturn(List.of(withId(new CommandButton(), "elsewhere"), dataZooms.get(0), dataZooms.get(0))).when(c).getFacesComponents("containerGrid.zoom");
+		when(Boolean.valueOf(selenide.dataGridButton(any()))).thenReturn(Boolean.TRUE);
+		run("<dataGridZoom binding=\"containerGrid\" row=\"1\" />");
+
+		PrimeFacesAutomationContext l = edit("ListGridFixture");
+		String identifier = "kitchensink.qListGridFixtureFaces";
+		String listGrid = id(l, identifier);
+		List<UIComponent> listZooms = l.getFacesComponents(identifier + ".zoom");
+		assertTrue(listZooms != null);
+		PrimeFacesAutomationContext f = spied(l);
+		doReturn(List.of(withId(new CommandButton(), "elsewhere"), listZooms.get(0), listZooms.get(0))).when(f).getFacesComponents(identifier + ".zoom");
+		when(Boolean.valueOf(selenide.listGridButton(any()))).thenReturn(Boolean.TRUE);
+		run("<listGridZoom module=\"kitchensink\" query=\"qListGridFixtureFaces\" row=\"1\" />");
+
+		assertAll(() -> verify(selenide).dataGridButton(new PrimeFacesDataGridButtonCommand(dataGrid, rowId(k, "containerGrid.zoom", 1), false)),
+					() -> verify(selenide).dataGridButton(any()),
+					() -> verify(selenide).listGridButton(new PrimeFacesListGridButtonCommand(listGrid, rowId(l, identifier + ".zoom", 1), false)),
+					() -> verify(selenide).listGridButton(any()));
+	}
+
+	/**
+	 * A list grid named by its document opens that document's view, in the module its document reference names, or else
+	 * in the view's module; a list grid of a model whose document has no such model, or whose model has no driving
+	 * document, fails.
+	 */
+	@Test
+	void aListGridOfADocumentOpensItsView() {
+		PrimeFacesAutomationContext l = edit("ListGridFixture");
+		List<UIComponent> grids = l.getFacesComponents("kitchensink.qListGridFixtureFaces");
+		List<UIComponent> zooms = l.getFacesComponents("kitchensink.qListGridFixtureFaces.zoom");
+		PrimeFacesAutomationContext c = spied(l);
+		for (String identifier : List.of("kitchensink.ListAttributes", "kitchensink.Contact", "kitchensink.ListGridFixture.Undriven",
+											"kitchensink.ListGridFixture.Unknown")) {
+			doReturn(grids).when(c).getFacesComponents(identifier);
+			doReturn(zooms).when(c).getFacesComponents(identifier + ".zoom");
+		}
+		when(Boolean.valueOf(selenide.listGridButton(any()))).thenReturn(Boolean.TRUE);
+		run("<listGridZoom module=\"kitchensink\" document=\"ListAttributes\" row=\"1\" />");
+		PrimeFacesAutomationContext ofThisModule = executor.context();
+
+		Customer customer = AbstractPersistence.get().getUser().getCustomer();
+		Module kitchenSink = spiedKitchenSink();
+		Map<String, DocumentRef> refs = new TreeMap<>(kitchenSink.getDocumentRefs());
+		DocumentRef contact = new DocumentRef();
+		contact.setReferencedModuleName("admin");
+		refs.put("Contact", contact);
+		doReturn(refs).when(kitchenSink).getDocumentRefs();
+		Document fixture = spy(kitchenSink.getDocument(customer, "ListGridFixture"));
+		doReturn(fixture).when(kitchenSink).getDocument(any(), eq("ListGridFixture"));
+		doReturn(mock(ListModel.class)).when(fixture).getListModel(any(), eq("Undriven"), eq(true));
+		doReturn(null).when(fixture).getListModel(any(), eq("Unknown"), eq(true));
+		executor.show(c);
+		run("<listGridZoom module=\"kitchensink\" document=\"Contact\" row=\"1\" />");
+		PrimeFacesAutomationContext ofAnotherModule = executor.context();
+		executor.show(c);
+
+		assertAll(() -> assertEquals("kitchensink", ofThisModule.getModuleName()),
+					() -> assertEquals("ListAttributes", ofThisModule.getDocumentName()),
+					() -> assertEquals("admin", ofAnotherModule.getModuleName()),
+					() -> assertEquals("Contact", ofAnotherModule.getDocumentName()),
+					() -> assertMessage(MetaDataException.class, "<ListGridZoom /> with identifier [kitchensink.ListGridFixture.Undriven.zoom]: " +
+																	"model Undriven of document ListGridFixture has no driving document",
+										running("<listGridZoom module=\"kitchensink\" model=\"Undriven\" row=\"1\" />")),
+					() -> assertMessage(MetaDataException.class, "<ListGridZoom /> with identifier [kitchensink.ListGridFixture.Unknown.zoom]: " +
+																	"model Unknown of document ListGridFixture has no driving document",
+										running("<listGridZoom module=\"kitchensink\" model=\"Unknown\" row=\"1\" />")));
+	}
+
+	/**
+	 * A PrimeFaces data table's typed filter takes the comparison its column's attribute gives: contains for the business
+	 * key, a variant domain, an association and text, memo, markup or colour without a domain; equals for another implicit
+	 * attribute, text with a domain and a number. A constant domain or boolean column without its combo or check box has
+	 * no typed filter; a column the table does not have fails.
+	 */
+	@Test
+	void aDataTablesTypedFilterComparesAsItsAttributeSays() {
+		PrimeFacesAutomationContext t = facesTableShown();
+		String identifier = "kitchensink.qListGridFixtureFacesAttributes";
+		String tableId = id(t, identifier);
+		List<UIComponent> grids = t.getFacesComponents(identifier);
+		assertTrue(grids != null);
+		UIComponent table = descendant(grids.get(0), DataTable.class);
+		assertTrue(table != null);
+		String tableClientId = PrimeFacesAutomationContext.clientId(table);
+		facesColumn(t, identifier, "constantDomain").getFacets().remove("filter");
+		facesColumn(t, identifier, "booleanFlag").getFacets().remove("filter");
+		for (String field : List.of("bizKey", "bizId", "variantDomain", "colour", "memo", "markup", "dynamicDomain", "normalInteger", "selection")) {
+			Column column = withId(new Column(), field + "Column");
+			column.setField(field);
+			table.getChildren().add(0, column);
+		}
+		// the steps name lists whose queries (or model) have the columns, all shown by the fixture's data table
+		PrimeFacesAutomationContext c = spied(t);
+		for (String list : List.of("ModelLookupFixture.LookupValuesModel", "qModelLookupValues", "qListGridFixtureVueAttributes", "ListAttributes",
+									"qVueListGridRows", "qModelLookupFixtures")) {
+			doReturn(grids).when(c).getFacesComponents("kitchensink." + list);
+		}
+		String model = "module=\"kitchensink\" document=\"ModelLookupFixture\" model=\"LookupValuesModel\"";
+		String values = "module=\"kitchensink\" query=\"qModelLookupValues\"";
+		String rows = "module=\"kitchensink\" query=\"qVueListGridRows\"";
+		String byDocument = "module=\"kitchensink\" query=\"ListAttributes\"";
+
+		run("<listGridFilter " + model + " column=\"bizKey\" operator=\"contains\" value=\"k\" />" +
+				"<listGridFilter " + values + " column=\"bizId\" operator=\"equals\" value=\"i\" />" +
+				"<listGridFilter " + VUE + " column=\"variantDomain\" operator=\"contains\" value=\"v\" />" +
+				"<listGridFilter " + byDocument + " column=\"colour\" operator=\"contains\" value=\"c\" />" +
+				"<listGridFilter " + rows + " column=\"memo\" operator=\"contains\" value=\"m\" />" +
+				"<listGridFilter " + rows + " column=\"markup\" operator=\"contains\" value=\"u\" />" +
+				"<listGridFilter " + byDocument + " column=\"dynamicDomain\" operator=\"equals\" value=\"d\" />" +
+				"<listGridFilter " + rows + " column=\"normalInteger\" operator=\"equals\" value=\"1\" />" +
+				"<listGridFilter module=\"kitchensink\" query=\"qModelLookupFixtures\" column=\"selection\" operator=\"contains\" value=\"s\" />" +
+				"<listGridFilter " + byDocument + " column=\"memo\" operator=\"contains\" value=\"q\" />");
+
+		assertAll(() -> verify(selenide).facesListGridFilter(eq(tableClientId + ":bizKeyColumn"), any(), eq("k")),
+					() -> verify(selenide).facesListGridFilter(eq(tableClientId + ":bizIdColumn"), any(), eq("i")),
+					() -> verify(selenide).facesListGridFilter(eq(tableClientId + ":variantDomainColumn"), any(), eq("v")),
+					() -> verify(selenide).facesListGridFilter(eq(tableClientId + ":colourColumn"), any(), eq("c")),
+					() -> verify(selenide).facesListGridFilter(eq(tableClientId + ":memoColumn"), any(), eq("m")),
+					() -> verify(selenide).facesListGridFilter(eq(tableClientId + ":markupColumn"), any(), eq("u")),
+					() -> verify(selenide).facesListGridFilter(eq(tableClientId + ":dynamicDomainColumn"), any(), eq("d")),
+					() -> verify(selenide).facesListGridFilter(eq(tableClientId + ":normalIntegerColumn"), any(), eq("1")),
+					() -> verify(selenide).facesListGridFilter(eq(tableClientId + ":selectionColumn"), any(), eq("s")),
+					() -> verify(selenide).facesListGridFilter(eq(tableClientId + ":memoColumn"), any(), eq("q")),
+					() -> assertMessage(UnsupportedOperationException.class, "column [bizId] of the PrimeFaces data table " + tableId + " filters with equals only",
+										running("<listGridFilter " + values + " column=\"bizId\" operator=\"contains\" value=\"i\" />")),
+					() -> assertMessage(UnsupportedOperationException.class, "column [constantDomain] of the PrimeFaces data table " + tableId + " has no typed filter",
+										running("<listGridFilter " + FACES + " column=\"constantDomain\" operator=\"equals\" value=\"a\" />")),
+					() -> assertMessage(UnsupportedOperationException.class, "column [booleanFlag] of the PrimeFaces data table " + tableId + " has no typed filter",
+										running("<listGridFilter " + FACES + " column=\"booleanFlag\" operator=\"equals\" value=\"true\" />")),
+					() -> assertMessage(MetaDataException.class, "<listGridFilter /> column [decimal2] is not a column of the PrimeFaces data table " + tableId,
+										running("<listGridFilter " + rows + " column=\"decimal2\" operator=\"equals\" value=\"1\" />")));
+	}
+
+	/**
+	 * A data table's filter toggle is in its last column's header: a grid without a table, a table without columns, a last
+	 * column without a header, and a header without the toggle button have none, and the filters are cleared without it.
+	 * A column is only found among the table's columns.
+	 */
+	@Test
+	void aDataTableWithoutAFilterToggleIsClearedWithoutIt() {
+		PrimeFacesAutomationContext c = spied(edit("ListGridFixture"));
+		WebElement shown = mock(WebElement.class);
+		when(Boolean.valueOf(shown.isDisplayed())).thenReturn(Boolean.TRUE);
+		when(selenide.elementById(anyString())).thenReturn(shown);
+
+		HtmlPanelGroup none = withId(new HtmlPanelGroup(), "none");
+		HtmlPanelGroup empty = withId(new HtmlPanelGroup(), "empty");
+		empty.getChildren().add(withId(new DataTable(), "emptyTable"));
+		HtmlPanelGroup headless = withId(new HtmlPanelGroup(), "headless");
+		DataTable headlessTable = withId(new DataTable(), "headlessTable");
+		headlessTable.getChildren().add(withId(new HtmlOutputText(), "notAColumn"));
+		Column text = withId(new Column(), "text");
+		text.setField("text");
+		headlessTable.getChildren().add(text);
+		headless.getChildren().add(headlessTable);
+		HtmlPanelGroup toggleless = withId(new HtmlPanelGroup(), "toggleless");
+		DataTable togglelessTable = withId(new DataTable(), "togglelessTable");
+		Column actions = withId(new Column(), "actions");
+		HtmlPanelGroup header = withId(new HtmlPanelGroup(), "header");
+		header.getChildren().add(withId(new HtmlOutputText(), "title"));
+		header.getChildren().add(withId(new Button(), "unclickable"));
+		Button other = withId(new Button(), "other");
+		other.setOnclick("PF('other').show()");
+		header.getChildren().add(other);
+		actions.getFacets().put("header", header);
+		togglelessTable.getChildren().add(actions);
+		toggleless.getChildren().add(togglelessTable);
+		for (HtmlPanelGroup grid : List.of(none, empty, headless, toggleless)) {
+			doReturn(List.of(grid)).when(c).getFacesComponents("kitchensink." + grid.getId());
+		}
+
+		run("<listGridClearFilter module=\"kitchensink\" query=\"none\" />" +
+				"<listGridClearFilter module=\"kitchensink\" query=\"empty\" />" +
+				"<listGridClearFilter module=\"kitchensink\" query=\"headless\" />" +
+				"<listGridClearFilter module=\"kitchensink\" query=\"toggleless\" />");
+		// a sort names a query with the column: the fixture's data table query, here shown by a grid without the column
+		doReturn(List.of(none)).when(c).getFacesComponents("kitchensink.qListGridFixtureFacesAttributes");
+		doReturn(List.of(headless)).when(c).getFacesComponents("kitchensink.qListGridFixtureVueAttributes");
+
+		assertAll(() -> verify(selenide).facesListGridClearFilters("none", null),
+					() -> verify(selenide).facesListGridClearFilters("empty", null),
+					() -> verify(selenide).facesListGridClearFilters("headless", null),
+					() -> verify(selenide).facesListGridClearFilters("toggleless", null),
+					() -> assertMessage(MetaDataException.class, "<listGridSort /> column [text] is not a column of the PrimeFaces data table none",
+										running("<listGridSort " + FACES + " column=\"text\" />")),
+					() -> assertMessage(MetaDataException.class, "<listGridSort /> column [date] is not a column of the PrimeFaces data table headless",
+										running("<listGridSort " + VUE + " column=\"date\" />")));
+	}
+
+	/**
+	 * A cell is captured from a data grid by its column's place in the grid's widget: a grid whose widget is missing or is
+	 * not a data grid is not a data grid; a column past the table's columns is not one of its columns.
+	 */
+	@Test
+	void aCellIsCapturedByItsPlaceInTheDataGridsWidget() {
+		PrimeFacesAutomationContext k = edit("KitchenSink");
+		List<Object> widgets = k.getSkyveWidgets("inlineGrid");
+		List<UIComponent> grids = k.getFacesComponents("inlineGrid");
+		assertTrue(grids != null);
+		UIComponent table = descendant(grids.get(0), DataTable.class);
+		assertTrue(table != null);
+		PrimeFacesAutomationContext c = spied(k);
+		when(Integer.valueOf(selenide.countRows(anyString(), isNull()))).thenReturn(Integer.valueOf(2));
+		doReturn(null).doReturn(List.of()).doReturn(List.of(new TextField())).doReturn(widgets).when(c).getSkyveWidgets("inlineGrid");
+		String capture = "<captureCell binding=\"inlineGrid\" column=\"date\" row=\"1\" variable=\"v\" />";
+
+		assertAll(() -> assertMessage(MetaDataException.class, "<captureCell /> [inlineGrid] is not a data grid", running(capture)),
+					() -> assertMessage(MetaDataException.class, "<captureCell /> [inlineGrid] is not a data grid", running(capture)),
+					() -> assertMessage(MetaDataException.class, "<captureCell /> [inlineGrid] is not a data grid", running(capture)));
+		// date is the inline grid's sixth column: the table keeps the first five
+		table.getChildren().subList(5, table.getChildCount()).clear();
+		assertMessage(MetaDataException.class, "<captureCell /> column [date] is not a column of data grid [inlineGrid]: " +
+												"its columns are [constantEnum, constantDomain, variantDomain, dynamicDomain, booleanFlag]",
+						running(capture));
+	}
+
+	/**
+	 * An action with no button is not shown only when the view declares it: a context with no module, document or view
+	 * type, or whose document has no view of the type, declares none.
+	 */
+	@Test
+	void anActionIsDeclaredOnlyByAKnownView() {
+		PrimeFacesAutomationContext k = edit("KitchenSink");
+		String test = "<testWidget action=\"Nothing\" visible=\"false\" />";
+		String message = "<testWidget /> [Nothing] is not in the view";
+
+		PrimeFacesAutomationContext noModule = spied(k);
+		doReturn(null).when(noModule).getModuleName();
+		assertMessage(MetaDataException.class, message, running(test));
+		PrimeFacesAutomationContext noDocument = spied(k);
+		doReturn(null).when(noDocument).getDocumentName();
+		assertMessage(MetaDataException.class, message, running(test));
+		PrimeFacesAutomationContext noViewType = spied(k);
+		doReturn(null).when(noViewType).getViewType();
+		assertMessage(MetaDataException.class, message, running(test));
+		// the repository scaffolds a view a document does not declare, so only a spy has none
+		executor.show(k);
+		Customer customer = AbstractPersistence.get().getUser().getCustomer();
+		Module kitchenSink = spiedKitchenSink();
+		Document viewless = spy(kitchenSink.getDocument(customer, "KitchenSink"));
+		doReturn(viewless).when(kitchenSink).getDocument(any(), eq("KitchenSink"));
+		doReturn(null).when(viewless).getView(any(), any(), any());
+		assertMessage(MetaDataException.class, message, running(test));
 	}
 
 	// helpers

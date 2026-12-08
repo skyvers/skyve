@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -12,11 +13,13 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.withSettings;
 
 import java.awt.image.BufferedImage;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -29,6 +32,7 @@ import javax.imageio.ImageIO;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
+import org.openqa.selenium.JavascriptException;
 import org.openqa.selenium.JavascriptExecutor;
 import org.openqa.selenium.WebDriver;
 
@@ -257,5 +261,63 @@ class SailTestFilesTest {
 																			"the name '" + name + "'")));
 		assertAll(() -> assertThrows(IllegalArgumentException.class, () -> SailTestFiles.file("test-negative.bin", -1L), "-1 bytes"),
 					() -> assertTrue(Files.notExists(SailTestFiles.FOLDER.resolve("test-negative.bin")), "nothing is written"));
+	}
+
+	/** A file that is not a JPEG, or is a JPEG cut short, has no dimensions: it is made again, not trusted. */
+	@Test
+	@SuppressWarnings("static-method")
+	void aFileThatIsNotAReadableJpegHasNoDimensions() throws IOException {
+		Files.createDirectories(SailTestFiles.FOLDER);
+		Path text = SailTestFiles.FOLDER.resolve("photo-not-an-image.jpg");
+		Files.writeString(text, "plain text, not an image", StandardCharsets.US_ASCII);
+		byte[] jpeg = Files.readAllBytes(SailTestFiles.photo(40, 30));
+		Path cut = SailTestFiles.FOLDER.resolve("photo-cut-short.jpg");
+		Files.write(cut, java.util.Arrays.copyOf(jpeg, 24)); // the start of image and the JFIF header, then nothing
+		assertAll(() -> assertNull(SailTestFiles.dimensions(text), "not an image"),
+					() -> assertNull(SailTestFiles.dimensions(cut), "cut short"),
+					() -> assertNull(SailTestFiles.dimensions(SailTestFiles.FOLDER.resolve("photo-not-there.jpg")), "not a file"),
+					() -> assertArrayEquals(new int[] {40, 30}, SailTestFiles.dimensions(SailTestFiles.photo(40, 30))));
+	}
+
+	/** A file that cannot be moved into place (a folder of that name is in the way) fails naming it, and leaves no temporary file. */
+	@Test
+	@SuppressWarnings("static-method")
+	void aFileThatCannotBeMovedIntoPlaceFailsNamingItAndLeavesNoTemporaryFile() throws IOException {
+		Path inTheWay = SailTestFiles.FOLDER.resolve("in-the-way.bin");
+		Files.createDirectories(inTheWay);
+		Files.writeString(inTheWay.resolve("keeps the folder from being replaced"), "x");
+		UncheckedIOException e = assertThrows(UncheckedIOException.class, () -> SailTestFiles.file("in-the-way.bin", 5));
+		assertAll(() -> assertEquals("Could not make " + inTheWay, e.getMessage()),
+					() -> org.junit.jupiter.api.Assertions.assertInstanceOf(IOException.class, e.getCause()),
+					() -> assertTrue(Files.isDirectory(inTheWay), "the folder is left"),
+					() -> assertTrue(noPartials(), "no temporary files are left"));
+	}
+
+	/** A browser whose script fails to record says why, naming the size; and the script timeout is put back. */
+	@Test
+	@SuppressWarnings("static-method")
+	void aBrowserThatFailsToRecordTheVideoSaysWhyAndRestoresTheScriptTimeout() throws IOException {
+		Files.deleteIfExists(SailTestFiles.FOLDER.resolve("video-7777.webm"));
+		WebDriver driver = mock(WebDriver.class, withSettings().extraInterfaces(JavascriptExecutor.class).defaultAnswer(RETURNS_DEEP_STUBS));
+		WebDriver.Timeouts timeouts = driver.manage().timeouts();
+		when(timeouts.getScriptTimeout()).thenReturn(java.time.Duration.ofSeconds(30));
+		when(((JavascriptExecutor) driver).executeScript(anyString(), any(), any())).thenThrow(new JavascriptException("MediaRecorder is not defined"));
+		IllegalStateException e = assertThrows(IllegalStateException.class, () -> SailTestFiles.video(driver, 7777L, java.time.Duration.ofSeconds(5)));
+		assertAll(() -> assertEquals("The browser could not record a SAIL test video of 7777 bytes: " + e.getCause().getMessage(), e.getMessage()),
+					() -> assertTrue(e.getCause() instanceof JavascriptException),
+					() -> verify(timeouts).scriptTimeout(java.time.Duration.ofSeconds(15)),
+					() -> verify(timeouts).scriptTimeout(java.time.Duration.ofSeconds(30)),
+					() -> assertTrue(Files.notExists(SailTestFiles.FOLDER.resolve("video-7777.webm"))));
+	}
+
+	/** A recording that gives fewer bytes than asked for is a failure that says what the browser gave. */
+	@Test
+	@SuppressWarnings("static-method")
+	void aRecordingShorterThanAskedForFails() throws IOException {
+		Files.deleteIfExists(SailTestFiles.FOLDER.resolve("video-8888.webm"));
+		WebDriver driver = mock(WebDriver.class, withSettings().extraInterfaces(JavascriptExecutor.class).defaultAnswer(RETURNS_DEEP_STUBS));
+		when(((JavascriptExecutor) driver).executeScript(anyString(), any(), any())).thenReturn(Long.valueOf(100L));
+		IllegalStateException e = assertThrows(IllegalStateException.class, () -> SailTestFiles.video(driver, 8888L, java.time.Duration.ofSeconds(5)));
+		assertEquals("The browser could not record a SAIL test video of 8888 bytes: it gave 100", e.getMessage());
 	}
 }
