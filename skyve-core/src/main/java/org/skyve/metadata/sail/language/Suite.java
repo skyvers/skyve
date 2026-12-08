@@ -21,8 +21,8 @@ import jakarta.xml.bind.annotation.XmlTransient;
 import jakarta.xml.bind.annotation.XmlType;
 
 /**
- * A SAIL suite: an execution plan of independent members, each a {@link Workflow} file (an {@link Automation} file is
- * a workflow of one), for example
+ * A SAIL suite: an execution plan of independent members, each a {@link Scenario} file (an {@link Automation} file is
+ * a scenario of one), for example
  * <pre>
  * &lt;suite xmlns="http://www.skyve.org/xml/sail" testStrategy="Assert" evidence="video"&gt;
  * 	&lt;viewRoles user="sail{run}"&gt;
@@ -51,12 +51,12 @@ import jakarta.xml.bind.annotation.XmlType;
  *
  * <p>Set-up members, the restore and ordinary members with {@code lockTestStrategy="true"} are locked to their own test
  * strategy (see {@link #isTestStrategyLocked(SuiteMember)}). {@code testStrategy} is a default for the automations of
- * every unlocked member that states none; an automation's own attribute, then its workflow's, wins (see
- * {@link #getEffectiveTestStrategy(SuiteMember, Workflow, Automation)}). {@code evidence}
+ * every unlocked member that states none; an automation's own attribute, then its scenario's, wins (see
+ * {@link #getEffectiveTestStrategy(SuiteMember, Scenario, Automation)}). {@code evidence}
  * is a request for the run's evidence, which the run can override. {@code viewRoles} register the roles that the
  * runner builds views with for the users the members sign in as.
  *
- * <p>Like a workflow, a suite is not an {@link Executable}: a runner such as the interpreted harness's
+ * <p>Like a scenario, a suite is not an {@link Executable}: a runner such as the interpreted harness's
  * {@code org.skyve.sail.SailSuite} resolves each member's file relative to the suite file's folder and runs it. Unmarshal one
  * with {@link XMLMetaData#unmarshalSAILSuiteFile(String)}, which also calls {@link #validate(String)}.
  *
@@ -319,22 +319,22 @@ public class Suite {
 
 	/**
 	 * Returns the test strategy that an automation of one of this suite's members runs with before any run override:
-	 * the automation's own, else its workflow's default; then, for an unlocked member, this suite's default, or for a
+	 * the automation's own, else its scenario's default; then, for an unlocked member, this suite's default, or for a
 	 * locked member, {@link TestStrategy#Assert}. A locked member therefore never resolves to {@code null}, so a run's
 	 * override cannot reach it as a missing default.
 	 *
-	 * @param member	the member whose workflow it is
-	 * @param workflow	the member's workflow
-	 * @param automation	one of the workflow's automations
+	 * @param member	the member whose scenario it is
+	 * @param scenario	the member's scenario
+	 * @param automation	one of the scenario's automations
 	 * @return the strategy; {@code null} only for an unlocked member when none of them states one (the run's
 	 * 			override or the runner's default applies)
-	 * @see Workflow#getEffectiveTestStrategy(Automation)
+	 * @see Scenario#getEffectiveTestStrategy(Automation)
 	 * @see #isTestStrategyLocked(SuiteMember)
 	 */
 	public @Nullable TestStrategy getEffectiveTestStrategy(@Nonnull SuiteMember member,
-															@Nonnull Workflow workflow,
+															@Nonnull Scenario scenario,
 															@Nonnull Automation automation) {
-		TestStrategy result = workflow.getEffectiveTestStrategy(automation);
+		TestStrategy result = scenario.getEffectiveTestStrategy(automation);
 		if (result == null) {
 			result = isTestStrategyLocked(member) ? TestStrategy.Assert : testStrategy;
 		}

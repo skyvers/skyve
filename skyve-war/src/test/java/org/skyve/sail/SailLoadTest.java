@@ -266,7 +266,7 @@ class SailLoadTest {
 			clock.advance(Duration.ofMillis(1500));
 			probe.interaction("Widgets", started, user.iteration() == 2, (user.iteration() == 2) ? "Interaction \"Widgets\" step 1: no" : null);
 			if (user.iteration() == 2) {
-				throw new AssertionError("SAIL workflow: x.xml failed");
+				throw new AssertionError("SAIL scenario: x.xml failed");
 			}
 		});
 
@@ -419,7 +419,7 @@ class SailLoadTest {
 	@Test
 	void aBrowserThatWillNotStopFailsItsIteration() {
 		SailLoadReport report = fake(SailLoad.users(1).iterations(2))
-									.browserCloser(workflow -> {
+									.browserCloser(scenario -> {
 										throw new AssertionError("quit failed");
 									})
 									.execute("test", user -> clock.advance(Duration.ofSeconds(1)));
@@ -575,9 +575,9 @@ class SailLoadTest {
 
 	@Test
 	void noEntryStartsOnceTheRunIsStopping() {
-		SailLoad.VirtualUser stopped = new SailLoad.VirtualUser(1, new SailWorkflow(new SailViewRoles()), clock,
+		SailLoad.VirtualUser stopped = new SailLoad.VirtualUser(1, new SailScenario(new SailViewRoles()), clock,
 																new SailLoadReport.Recorder(), new AtomicBoolean(true));
-		List<String> entries = List.of("org/skyve/sail/fixtures/plain.suite.xml", "org/skyve/sail/fixtures/workflow.xml");
+		List<String> entries = List.of("org/skyve/sail/fixtures/plain.suite.xml", "org/skyve/sail/fixtures/scenario.xml");
 
 		IllegalStateException e = assertThrows(IllegalStateException.class, () -> SailLoad.runEntries(stopped, entries));
 
@@ -610,7 +610,7 @@ class SailLoadTest {
 	@Test
 	void aUsersEngineStartsNothingOnceTheRunIsStopping() {
 		AtomicBoolean stopping = new AtomicBoolean();
-		SailWorkflow engine = SailLoad.users(1).engine(stopping);
+		SailScenario engine = SailLoad.users(1).engine(stopping);
 
 		boolean before = engine.stopping();
 		stopping.set(true);
@@ -790,7 +790,7 @@ class SailLoadTest {
 	}
 
 	@Test
-	void aSuiteWithoutABracketAWorkflowAndAnAllowedBracketAreAccepted() {
+	void aSuiteWithoutABracketAScenarioAndAnAllowedBracketAreAccepted() {
 		IllegalStateException started = new IllegalStateException("the users would start now");
 		SailLoad.Scheduler refusing = new SailLoad.Scheduler() {
 			@Override
@@ -814,7 +814,7 @@ class SailLoadTest {
 
 		assertAll(() -> assertSame(started, assertThrows(IllegalStateException.class,
 															() -> plain.run("org/skyve/sail/fixtures/plain.suite.xml",
-																			"org/skyve/sail/fixtures/workflow.xml"))),
+																			"org/skyve/sail/fixtures/scenario.xml"))),
 					() -> assertSame(started, assertThrows(IllegalStateException.class, () -> allowing.run("org/skyve/sail/fixtures/bracket.suite.xml"))));
 	}
 
@@ -905,12 +905,12 @@ class SailLoadTest {
 	@Test
 	void eachUsersEngineHasTheRunsViewRolesAndBrowsers() throws ReflectiveOperationException {
 		BrowserConfiguration tablet = new BrowserConfiguration();
-		SailWorkflow engine = SailLoad.users(1)
+		SailScenario engine = SailLoad.users(1)
 										.viewRoles("jane{run}", "admin.BasicUser", "admin.Other")
 										.viewRoles("joe", "admin.Third")
 										.browser(UserAgentType.tablet, () -> tablet)
 										.engine(new AtomicBoolean());
-		Method configuration = SailWorkflow.class.getDeclaredMethod("configuration", UserAgentType.class);
+		Method configuration = SailScenario.class.getDeclaredMethod("configuration", UserAgentType.class);
 		configuration.setAccessible(true);
 		assertAll(() -> assertEquals(List.of("admin.BasicUser", "admin.Other"), engine.viewRoles().roleNames("jane{run}", "jane1")),
 					() -> assertEquals(List.of("admin.Third"), engine.viewRoles().roleNames("joe", "joe")),
@@ -1034,7 +1034,7 @@ class SailLoadTest {
 
 	/** A user whose engine runs each automation by a runner that throws what the test says for the automation. */
 	private SailLoad.VirtualUser failingUser(Map<String, Throwable> failures) {
-		SailWorkflow engine = new SailWorkflow(new SailViewRoles(),
+		SailScenario engine = new SailScenario(new SailViewRoles(),
 												(smartClient, configuration, resolved) -> mock(PrimeFacesSelenide.class),
 												(automation, browser, run, settings) -> {
 													Throwable failure = failures.get(automation.getInteractions().get(0).getName());
@@ -1053,9 +1053,9 @@ class SailLoadTest {
 		return Files.writeString(folder.resolve(name + ".xml"), LOAD_AUTOMATION.formatted(name)).toString();
 	}
 
-	/** One entry that fails fails the iteration with the failure the workflow reports, which keeps what the script threw as its cause. */
+	/** One entry that fails fails the iteration with the failure the scenario reports, which keeps what the script threw as its cause. */
 	@Test
-	void aSingleFailedEntryFailsTheIterationWithTheWorkflowsFailure() throws IOException {
+	void aSingleFailedEntryFailsTheIterationWithTheScenariosFailure() throws IOException {
 		AssertionError broken = new AssertionError("broken script");
 		IllegalStateException crashed = new IllegalStateException("crashed script");
 		SailLoad.VirtualUser user = failingUser(Map.of("broken", broken, "crashed", crashed));
@@ -1098,7 +1098,7 @@ class SailLoadTest {
 		}
 	}
 
-	/** A file suite with a bracket is refused as a resource one is, and a workflow file or a suite file without one is accepted. */
+	/** A file suite with a bracket is refused as a resource one is, and a scenario file or a suite file without one is accepted. */
 	@Test
 	void aFileSuiteIsCheckedForABracketLikeAResourceOne() throws IOException {
 		Files.writeString(folder.resolve("a.xml"), LOAD_AUTOMATION.formatted("a"));
@@ -1106,14 +1106,14 @@ class SailLoadTest {
 		Path bracketed = Files.writeString(folder.resolve("bracketed.suite.xml"),
 											"<suite xmlns=\"http://www.skyve.org/xml/sail\"><setUp file=\"s.xml\"/><member file=\"a.xml\"/></suite>");
 		Path plain = Files.writeString(folder.resolve("plain.suite.xml"), "<suite xmlns=\"http://www.skyve.org/xml/sail\"><member file=\"a.xml\"/></suite>");
-		Path workflow = Files.writeString(folder.resolve("w.xml"), LOAD_AUTOMATION.formatted("w"));
+		Path scenario = Files.writeString(folder.resolve("w.xml"), LOAD_AUTOMATION.formatted("w"));
 		SailLoad load = fake(SailLoad.users(1));
 		SailLoad allowing = fake(SailLoad.users(1)).allowSuiteBracket();
 		IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> load.run(bracketed.toString()));
 		String eMessage = e.getMessage();
 		assertAll(() -> assertTrue(eMessage.startsWith("SAIL load: the suite " + bracketed + " has a bracket"), eMessage),
 					() -> assertNull(scheduler, "refused before any user starts"),
-					// the plain suite, the workflow and the allowed bracket get past the check: the run then ends with no iteration (no user ran here)
+					// the plain suite, the scenario and the allowed bracket get past the check: the run then ends with no iteration (no user ran here)
 					() -> assertThrows(MultipleFailuresError.class, () -> fake(SailLoad.users(1)).scheduler(users -> new FakeScheduler(clock) {
 								@Override
 								public void schedule(Runnable user, Duration delay) {
@@ -1124,7 +1124,7 @@ class SailLoadTest {
 								public boolean awaitEnd(Duration limit) {
 									return true;
 								}
-							}).run(plain.toString(), workflow.toString())),
+							}).run(plain.toString(), scenario.toString())),
 					() -> assertThrows(MultipleFailuresError.class, () -> allowing.scheduler(users -> new FakeScheduler(clock) {
 								@Override
 								public void schedule(Runnable user, Duration delay) {
@@ -1142,7 +1142,7 @@ class SailLoadTest {
 	@Test
 	void aBrowserThatWillNotStopDoesNotHideTheIterationsOwnFailure() {
 		SailLoadReport report = fake(SailLoad.users(1))
-									.browserCloser(workflow -> {
+									.browserCloser(scenario -> {
 										throw new AssertionError("quit failed");
 									})
 									.execute("test", user -> {

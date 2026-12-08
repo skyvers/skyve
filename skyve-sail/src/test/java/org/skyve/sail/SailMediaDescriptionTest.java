@@ -23,7 +23,7 @@ import org.skyve.sail.SailMedia.StepRecord;
 import org.skyve.sail.SailMedia.Story;
 
 /**
- * Tests how the SAIL media pages show the descriptions of a run's suite, workflow, automation and interactions: the
+ * Tests how the SAIL media pages show the descriptions of a run's suite, scenario, automation and interactions: the
  * film strip, the player and its data, the run's summary and the list of runs. No browser is needed.
  */
 @SuppressWarnings({"static-method", "java:S5960"}) // test-only assertions
@@ -45,7 +45,7 @@ class SailMediaDescriptionTest {
 		assertAll(() -> assertTrue(html.contains("<main class=\"content\"><section class=\"story card\">"), "the story, above the steps"),
 					() -> assertTrue(html.contains("<h2>Suite <span class=\"muted\">app.suite.xml</span></h2>" +
 													"<div class=\"desc\"><p>The admin &lt;module&gt;.</p><p>End to end.</p></div>"), "the suite's, escaped, by paragraph"),
-					() -> assertTrue(html.contains("<h2>Workflow</h2><div class=\"desc\"><p>Ben claims, Rob approves.</p></div>"), "the workflow's"),
+					() -> assertTrue(html.contains("<h2>Scenario</h2><div class=\"desc\"><p>Ben claims, Rob approves.</p></div>"), "the scenario's"),
 					() -> assertTrue(html.contains("<h2>This run</h2><div class=\"desc\"><p>Ben lodges the claim.</p></div>"), "the automation's"),
 					() -> assertTrue(html.contains("<td colspan=\"5\">Lodge<div class=\"desc\"><p>Signs in &amp; submits.</p></div></td>"), "the interaction's"),
 					() -> assertTrue(html.contains("<td colspan=\"5\">Lodge (after)</td>"), "an after procedure has none"),
@@ -59,7 +59,7 @@ class SailMediaDescriptionTest {
 		String html = SailRunPages.filmStripHtml(info, STEPS, null);
 		assertAll(() -> assertTrue(html.contains("<section class=\"story card\"><div class=\"story-part\"><h2>This run</h2>"), html),
 					() -> assertFalse(html.contains("<h2>Suite"), "a suite with no description"),
-					() -> assertFalse(html.contains("<h2>Workflow</h2>")));
+					() -> assertFalse(html.contains("<h2>Scenario</h2>")));
 	}
 
 	@Test
@@ -90,7 +90,7 @@ class SailMediaDescriptionTest {
 		Map<String, Object> run = new Json().toType(SailMedia.runJson(INFO, new Place("s", 0, 0), STEPS, true), Json.MAP_TYPE);
 		assertAll(() -> assertEquals("app.suite.xml", run.get("suite")),
 					() -> assertEquals("The admin <module>.\n\nEnd to end.", run.get("suiteDescription")),
-					() -> assertEquals("Ben claims, Rob approves.", run.get("workflowDescription")),
+					() -> assertEquals("Ben claims, Rob approves.", run.get("scenarioDescription")),
 					() -> assertEquals("Ben lodges the claim.", run.get("description")));
 	}
 
@@ -102,7 +102,7 @@ class SailMediaDescriptionTest {
 		Story outside = SailMedia.story(automation);
 		Story inside;
 		SailMedia.suite("suite.xml", "The suite.");
-		SailMedia.beginUnit("The workflow.");
+		SailMedia.beginUnit("The scenario.");
 		try {
 			inside = SailMedia.story(automation);
 		}
@@ -112,13 +112,13 @@ class SailMediaDescriptionTest {
 		}
 		Story after = SailMedia.story(new Automation());
 		assertAll(() -> assertEquals(new Story(null, null, null, "The automation."), outside),
-					() -> assertEquals(new Story("suite.xml", "The suite.", "The workflow.", "The automation."), inside),
+					() -> assertEquals(new Story("suite.xml", "The suite.", "The scenario.", "The automation."), inside),
 					() -> assertEquals(NO_STORY, after, "cleared"));
 	}
 
 	/**
-	 * The list of runs heads a suite's runs with the suite and its description, once; a workflow's heading has its
-	 * description; a run has its own, and a workflow of one (no heading) its workflow's too.
+	 * The list of runs heads a suite's runs with the suite and its description, once; a scenario's heading has its
+	 * description; a run has its own, and a scenario of one (no heading) its scenario's too.
 	 */
 	@Test
 	void theListOfRunsTellsTheStory(@TempDir Path base) throws IOException {
@@ -129,7 +129,7 @@ class SailMediaDescriptionTest {
 		listedRun(base, "20261120-120200-000-A.test-w2.xml", new Place("20261120-110000-000", 2, 2),
 					new Story("admin.suite.xml", "The admin suite.", "Ben claims, Rob approves.", "Rob approves."), "w2.xml");
 		listedRun(base, "20261120-120300-000-A.test-one.xml", new Place("20261120-110000-000", 3, 1),
-					new Story("admin.suite.xml", "The admin suite.", "A workflow of one.", null), "one.xml");
+					new Story("admin.suite.xml", "The admin suite.", "A scenario of one.", null), "one.xml");
 		listedRun(base, "20261120-120400-000-B.test", new Place("20261120-110000-000", 0, 0), NO_STORY, null);
 		String html = SailRunsList.runsIndexHtml(SailRunsList.listedRuns(base));
 		assertAll(() -> assertEquals(1, html.split("<tr class=\"group suite\"", -1).length - 1, "one suite heading"),
@@ -137,10 +137,10 @@ class SailMediaDescriptionTest {
 													"<div class=\"desc\"><p>The admin suite.</p></div></td></tr>"), html),
 					() -> assertTrue(html.contains("<tr class=\"group\" data-header=\"g2\"><td colspan=\"7\">setup.xml</td></tr>"), "the member file under it"),
 					() -> assertTrue(html.contains("<tr data-run data-failed=\"false\" data-s=\"g1\" data-g=\"g2\">"), "a run names its suite's group"),
-					() -> assertTrue(html.contains("workflow of 2 legs</div><div class=\"desc\"><p>Ben claims, Rob approves.</p></div>"), "the workflow's, on its heading"),
+					() -> assertTrue(html.contains("scenario of 2 legs</div><div class=\"desc\"><p>Ben claims, Rob approves.</p></div>"), "the scenario's, on its heading"),
 					() -> assertEquals(1, html.split("Ben claims, Rob approves", -1).length - 1, "not repeated on its legs"),
 					() -> assertTrue(html.contains("<div class=\"desc\"><p>Rob approves.</p></div>"), "a leg's own"),
-					() -> assertTrue(html.contains("<div class=\"desc\"><p>A workflow of one.</p></div>"), "a workflow of one's, on its run"),
+					() -> assertTrue(html.contains("<div class=\"desc\"><p>A scenario of one.</p></div>"), "a scenario of one's, on its run"),
 					() -> assertTrue(html.contains("<tr data-run data-failed=\"false\"><td"), "a run outside a suite has no suite group"));
 	}
 

@@ -178,7 +178,7 @@ public abstract class ContextualExecutor<T extends AutomationContext> implements
 	/**
 	 * Shares a run with other automations, which may be executed by other executors: this executor's automations
 	 * use the run's token for {@value #RUN_TOKEN} and read and set its variables, instead of starting a run of their own.
-	 * Call it before the automation is executed. A workflow runner gives every executor it uses the same run.
+	 * Call it before the automation is executed. A scenario runner gives every executor it uses the same run.
 	 *
 	 * <p>Side effects: replaces this executor's run, and keeps it for every later automation.
 	 *

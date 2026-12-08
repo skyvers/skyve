@@ -161,7 +161,7 @@ abstract class CrossBrowserSelenium {
 
 	/**
 	 * Drives the browser that another instance started, instead of starting one: for example a SmartClient executor's
-	 * gestures in the browser that a PrimeFaces script used, when a workflow moves to SmartClient on the same device.
+	 * gestures in the browser that a PrimeFaces script used, when a scenario moves to SmartClient on the same device.
 	 * The browser stays the other instance's too; whichever is used last stops it.
 	 *
 	 * @param other	the instance whose browser to drive

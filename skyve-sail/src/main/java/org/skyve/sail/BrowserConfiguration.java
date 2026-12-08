@@ -148,7 +148,7 @@ public class BrowserConfiguration {
 
 	/**
 	 * Uses this configuration under a test's code-level settings, which beat the values set here.
-	 * The test bases and {@link SailWorkflow} call it with their {@code settings()}.
+	 * The test bases and {@link SailScenario} call it with their {@code settings()}.
 	 *
 	 * <p>Side effects: replaces the settings given before.
 	 *

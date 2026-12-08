@@ -26,7 +26,7 @@ import org.skyve.sail.SailMedia.Story;
  * A run's pages, for {@link SailMedia}: the film strip ({@code index.html}) and the video player ({@code player.html})
  * with its data ({@code video.js}). Each has a header with the run's title, outcome and timing, links to the other
  * pages, and a Settings pop-up with the run's details and its settings that are not defaults. What the run's suite,
- * workflow and automation say they are for (their descriptions) comes under the header, and each interaction's
+ * scenario and automation say they are for (their descriptions) comes under the header, and each interaction's
  * description under its name.
  */
 @SuppressWarnings("java:S1192") // HTML written inline reads as the page it makes
@@ -75,7 +75,7 @@ final class SailRunPages {
 	}
 
 	/**
-	 * Writes what a run's suite, workflow and automation say they are for, each under its heading, in an element of the
+	 * Writes what a run's suite, scenario and automation say they are for, each under its heading, in an element of the
 	 * given tag and class.
 	 *
 	 * @param story	the run's story
@@ -89,8 +89,8 @@ final class SailRunPages {
 			parts.append("<div class=\"story-part\"><h2>Suite <span class=\"muted\">").append(escape(story.suite())).append("</span></h2>")
 					.append(descriptionHtml(story.suiteDescription(), "desc")).append("</div>");
 		}
-		if (story.workflowDescription() != null) {
-			parts.append("<div class=\"story-part\"><h2>Workflow</h2>").append(descriptionHtml(story.workflowDescription(), "desc")).append("</div>");
+		if (story.scenarioDescription() != null) {
+			parts.append("<div class=\"story-part\"><h2>Scenario</h2>").append(descriptionHtml(story.scenarioDescription(), "desc")).append("</div>");
 		}
 		if (story.description() != null) {
 			parts.append("<div class=\"story-part\"><h2>This run</h2>").append(descriptionHtml(story.description(), "desc")).append("</div>");

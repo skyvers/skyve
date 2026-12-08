@@ -28,7 +28,7 @@ import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 
 import jakarta.annotation.Nonnull;
-import util.AbstractInterpretedSailWorkflow;
+import util.AbstractInterpretedSailScenario;
 
 /**
  * Runs the standard calls from SAIL scripts, through {@code <call className="org.skyve.sail.call.…">}, against a small local
@@ -48,7 +48,7 @@ import util.AbstractInterpretedSailWorkflow;
  * folder when it passes. The server counts the requests it gets by path, to show which reached it.
  */
 @Tag("sail")
-class StandardCallsSailIT extends AbstractInterpretedSailWorkflow {
+class StandardCallsSailIT extends AbstractInterpretedSailScenario {
 	/** The requests the server got, by path. */
 	private static final Map<String, AtomicInteger> HITS = new ConcurrentHashMap<>();
 	/** The device profile folder a script reported to the server. */
@@ -136,7 +136,7 @@ class StandardCallsSailIT extends AbstractInterpretedSailWorkflow {
 	/** Cookies, the window, keys and tabs: plain WebDriver has them, so this passes in every browser. */
 	@Test
 	void theCallsEveryBrowserHasRun() {
-		sailWorkflowString(automation("every browser", """
+		sailScenarioString(automation("every browser", """
 				<navigateLink href="{var:origin}/" />
 				<executeAsync variable="set"><![CDATA[ return (await fetch('/cookies', {cache: 'no-store'})).text(); ]]></executeAsync>
 				<call className="org.skyve.sail.call.DeleteCookies" variable="deleted">
@@ -221,7 +221,7 @@ class StandardCallsSailIT extends AbstractInterpretedSailWorkflow {
 	 */
 	@Test
 	void theNetworkCallsReachThePageAndItsWorker() {
-		sailWorkflowString(automation("network", """
+		sailScenarioString(automation("network", """
 				<navigateLink href="{var:origin}/" />
 				<call className="org.skyve.sail.call.Online" />
 				<waitFor><![CDATA[ return await window.serviceWorkerReady; ]]></waitFor>
@@ -251,7 +251,7 @@ class StandardCallsSailIT extends AbstractInterpretedSailWorkflow {
 	/** Requests are failed, held and released or failed, answered, lost and rewritten, then the rules cleared (Chromium). */
 	@Test
 	void theRequestRulesApplyUntilCleared() {
-		sailWorkflowString(automation("request rules", """
+		sailScenarioString(automation("request rules", """
 				<navigateLink href="{var:origin}/" />
 				<call className="org.skyve.sail.call.FailRequests">
 					<parameter name="url" value="*/fail*" />
@@ -320,7 +320,7 @@ class StandardCallsSailIT extends AbstractInterpretedSailWorkflow {
 	/** The request log is counted, waited on and read (Chromium). */
 	@Test
 	void theRequestChecksCountWaitAndRead() {
-		sailWorkflowString(automation("request checks", """
+		sailScenarioString(automation("request checks", """
 				<navigateLink href="{var:origin}/" />
 				<call className="org.skyve.sail.call.RequestLog">
 					<parameter name="clear" value="true" />
@@ -384,7 +384,7 @@ class StandardCallsSailIT extends AbstractInterpretedSailWorkflow {
 				const bytes = new Uint8Array(3000000);
 				for (let i = 0; i < bytes.length; i += 65536) { crypto.getRandomValues(bytes.subarray(i, i + 65536)); }
 				return await caches.open('quota').then(c => c.put('/big' + Math.random(), new Response(bytes))).then(() => 'stored', (e) => e.name);""";
-		sailWorkflowString(automation("browser", """
+		sailScenarioString(automation("browser", """
 				<navigateLink href="{var:origin}/" />
 				<call className="org.skyve.sail.call.LowerQuota" variable="quota">
 					<parameter name="headroomKb" value="500" />
@@ -465,7 +465,7 @@ class StandardCallsSailIT extends AbstractInterpretedSailWorkflow {
 	 */
 	@Test
 	void aDeviceKeepsItsProfileAcrossARestart() {
-		sailWorkflowString(automation("devices", """
+		sailScenarioString(automation("devices", """
 				<call className="org.skyve.sail.call.StartDevice" variable="device">
 					<parameter name="profile" value="phone1" />
 					<parameter name="touch" value="true" />

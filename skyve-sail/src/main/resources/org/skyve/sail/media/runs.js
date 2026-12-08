@@ -1,4 +1,4 @@
-/* The list of runs' filters: only failed runs, or the runs whose text (or suite, file or workflow heading, with its
+/* The list of runs' filters: only failed runs, or the runs whose text (or suite, file or scenario heading, with its
    description) has what is typed; a heading, or a session, with none of its runs shown is hidden too. SailMediaHtml
    inlines it into index.html. */
 (function () {

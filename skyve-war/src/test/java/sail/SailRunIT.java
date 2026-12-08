@@ -10,14 +10,14 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 
-import util.AbstractInterpretedSailWorkflow;
+import util.AbstractInterpretedSailScenario;
 import org.skyve.sail.SailLoad;
 import org.skyve.sail.SailSettings;
 
 /**
  * The generic SAIL runner: runs the scripts and suites that {@value SailSettings#RUN} names, so a recorded script or a
  * suite file runs with no Java. Each entry is a file path (if such a file exists) or a classpath resource, and may be a
- * {@code <suite>}, a {@code <workflow>} or an {@code <automation>}, e.g.
+ * {@code <suite>}, a {@code <scenario>} or an {@code <automation>}, e.g.
  * <pre>
  * mvn -pl skyve-war -am verify -Psail -Dit.test=SailRunIT -Dfailsafe.failIfNoSpecifiedTests=false \
  * 	-Dsail.baseUrl=http://localhost:8080/skyve/ \
@@ -34,7 +34,7 @@ import org.skyve.sail.SailSettings;
  * is refused.
  */
 @Tag("sail")
-class SailRunIT extends AbstractInterpretedSailWorkflow {
+class SailRunIT extends AbstractInterpretedSailScenario {
 	@Test
 	void run() {
 		SailSettings resolved = settings().resolve();
