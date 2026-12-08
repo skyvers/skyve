@@ -47,6 +47,12 @@
 					<groupId>org.junit.jupiter</groupId>
 					<artifactId>junit-jupiter-api</artifactId>
 				</exclusion>
+				<!-- h2gis's jackson-core 2.17 is nearer than JasperReports' 2.18 Jackson set, so a project without
+					 Skyve's jackson-bom would pair it with jackson-databind 2.18 -->
+				<exclusion>
+					<groupId>com.fasterxml.jackson.core</groupId>
+					<artifactId>jackson-core</artifactId>
+				</exclusion>
 			</exclusions>
 		</dependency>
 		<dependency>

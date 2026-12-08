@@ -366,6 +366,12 @@
 						<groupId>org.hibernate</groupId>
 						<artifactId>hibernate-core</artifactId>
 					</exclusion>
+					<!-- geolatte-geom's jts-core 1.18.2 otherwise beats skyve-core's own jts-core in projects that do
+						 not inherit this parent -->
+					<exclusion>
+						<groupId>org.locationtech.jts</groupId>
+						<artifactId>jts-core</artifactId>
+					</exclusion>
 				</exclusions>
 			</dependency>
 			<!-- vulnerability in hibernate spatial transitive dependency -->
