@@ -6,7 +6,6 @@ import java.util.List;
 import org.junit.jupiter.api.Assertions;
 import org.openqa.selenium.By;
 import org.openqa.selenium.JavascriptExecutor;
-import org.openqa.selenium.NoSuchElementException;
 import org.openqa.selenium.StaleElementReferenceException;
 import org.openqa.selenium.TimeoutException;
 import org.openqa.selenium.WebDriverException;
@@ -140,7 +139,10 @@ public class PrimeFacesSelenium extends CrossBrowserSelenium {
 	 * @throws AssertionError	if the page has no such check box, or it is not displayed or is disabled
 	 * @throws IllegalStateException	if two clicks do not set the value
 	 */
-	@SuppressWarnings({"java:S3776", "java:S5960"}) // one linear sequence of steps and checks: splitting it would scatter the order it reads in; the harness is test support: a failed check must fail the test with a JUnit assertion
+	@SuppressWarnings({
+		"java:S3776", // one sequence of checks and clicks with the same try-at-most-twice loop for each case
+		"java:S5960" // the harness is test support: a failed check must fail the test with a JUnit assertion
+	})
 	public void checkbox(String id, Boolean value) {
 		WebElement element = usable(id);
 		if (byId(String.format("%s_input", id)) == null) {
@@ -638,7 +640,10 @@ public class PrimeFacesSelenium extends CrossBrowserSelenium {
 	 *
 	 * @param comment	the line
 	 */
-	@SuppressWarnings({"static-method", "java:S106"}) // the harness reports its progress and failures on the console of the test run; there is no logger to send them to
+	@SuppressWarnings({
+		"static-method", // an instance method, so that callers trace through the browser they drive, and tests can mock it
+		"java:S106" // the harness reports its progress and failures on the console of the test run; there is no logger to send them to
+	})
 	public void trace(String comment) {
 		System.out.println(comment);
 	}
@@ -719,32 +724,20 @@ public class PrimeFacesSelenium extends CrossBrowserSelenium {
 	 * Finds the elements with a CSS class, without waiting.
 	 *
 	 * @param className	the class
-	 * @return the elements, or null if the browser reports none
+	 * @return the elements; an empty list if none match
 	 */
-	@SuppressWarnings("java:S1168") // null is the result callers test for when the page has no such elements
 	public List<WebElement> byClass(String className) {
-		try {
-			return driver.findElements(By.className(className));
-		}
-		catch (@SuppressWarnings("unused") NoSuchElementException e) {
-			return null;
-		}
+		return driver.findElements(By.className(className));
 	}
 
 	/**
 	 * Finds the elements that match a CSS selector, without waiting.
 	 *
 	 * @param selector	the selector
-	 * @return the elements, or null if the browser reports none
+	 * @return the elements; an empty list if none match
 	 */
-	@SuppressWarnings("java:S1168") // null is the result callers test for when the page has no such elements
 	public List<WebElement> byCss(String selector) {
-		try {
-			return driver.findElements(By.cssSelector(selector));
-		}
-		catch (@SuppressWarnings("unused") NoSuchElementException e) {
-			return null;
-		}
+		return driver.findElements(By.cssSelector(selector));
 	}
 
 	/**

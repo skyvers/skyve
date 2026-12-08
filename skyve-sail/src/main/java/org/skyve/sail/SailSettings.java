@@ -1054,7 +1054,7 @@ public final class SailSettings {
 	 * @return the layer, or null if there is no file
 	 * @throws IllegalArgumentException	if a named file is missing or unreadable, or holds a key that is not a setting
 	 */
-	@SuppressWarnings("java:S3776") // one linear sequence of steps and checks: splitting it would scatter the order it reads in
+	@SuppressWarnings("java:S3776") // locate the properties file, read it, then sort its keys: one sequence of validations
 	private @Nullable Layer fileLayer(@Nullable Setting named) {
 		Path file;
 		if (named == null) {

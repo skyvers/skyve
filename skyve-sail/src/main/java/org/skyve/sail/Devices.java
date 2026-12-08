@@ -3,7 +3,10 @@ package org.skyve.sail;
 import org.openqa.selenium.Dimension;
 
 /** Selects the emulated mobile device that a SAIL browser session mimics. */
-@SuppressWarnings({"java:S115", "java:S1192"}) // Enum names are SAIL device identifiers; several devices share one user agent text
+@SuppressWarnings({
+	"java:S115", // the names are SAIL device identifiers that scripts use
+	"java:S1192" // several devices share one user agent text, and an enum constant cannot name a constant declared after it
+})
 public enum Devices {
 	/** An iPhone ({@code 375x667}). */
 	iphone("Mozilla/5.0 (iPhone; CPU iPhone OS 11_0 like Mac OS X) AppleWebKit/604.1.38 (KHTML, like Gecko) Version/11.0 Mobile/15A372 Safari/604.1", new Dimension(375, 667)),
@@ -21,11 +24,9 @@ public enum Devices {
 	galaxyS5("Mozilla/5.0 (Linux; Android 5.0; SM-G900P Build/LRX21T) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/65.0.3325.181 Mobile Safari/537.36", new Dimension(360, 640));
 	
 	/** The device's screen size in pixels. */
-	@SuppressWarnings("java:S3066") // public fields that apps read: changing them to getters would break callers
-	public Dimension resolution;
+	public final Dimension resolution;
 	/** The user agent string the device's browser sends. */
-	@SuppressWarnings("java:S3066") // public fields that apps read: changing them to getters would break callers
-	public String userAgentString;
+	public final String userAgentString;
 	
 	/**
 	 * Creates a device with its user agent string and screen size.

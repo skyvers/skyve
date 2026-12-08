@@ -613,7 +613,10 @@ public class PrimeFacesVueListGrid {
 	 * 			{@code none} when no menu shows (the grid has no context menu)
 	 * @throws IllegalStateException	if the grid has no such row, or the item is not in the menu or is disabled
 	 */
-	@SuppressWarnings({"unchecked", "java:S3776"}) // one linear sequence of steps and checks: splitting it would scatter the order it reads in
+	@SuppressWarnings({
+		"unchecked", // the script returns a JavaScript array, which Selenium gives as a List
+		"java:S3776" // one right-click gesture: find the row, open the menu, then close it or choose an item
+	})
 	public @Nonnull String contextMenu(@Nonnull String gridId, int row, @Nullable String item) {
 		selenide.waitForAjaxResponse();
 		WebElement cell = (WebElement) selenide.js(GRID_JS + "var r = rows[arguments[1]]; return r ? r.querySelector('td') : null;", gridId, Integer.valueOf(row));

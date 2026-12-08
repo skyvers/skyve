@@ -343,7 +343,7 @@ final class SailLoadReport {
 	 * @param iterations	every ended iteration
 	 * @return the kinds, each with its first occurrence, in the order they first happened
 	 */
-	@SuppressWarnings("java:S3776") // one linear sequence of steps and checks: splitting it would scatter the order it reads in
+	@SuppressWarnings("java:S3776") // two passes over the iterations and samples that share the same failure maps
 	private static @Nonnull List<FailureKind> failureKinds(@Nonnull List<Sample> samples, @Nonnull List<Iteration> iterations) {
 		Map<String, Throwable> thrown = new LinkedHashMap<>();
 		for (Iteration iteration : iterations) {
@@ -532,7 +532,7 @@ final class SailLoadReport {
 	 *
 	 * @return the reasons, each with the first failure's cause if there is one; empty if the run passes
 	 */
-	@SuppressWarnings("java:S3776") // one linear sequence of steps and checks: splitting it would scatter the order it reads in
+	@SuppressWarnings("java:S3776") // one check per plan limit, each adding to the same list
 	@Nonnull List<Violation> violations() {
 		List<Violation> result = new ArrayList<>();
 		if (iterations.isEmpty()) {

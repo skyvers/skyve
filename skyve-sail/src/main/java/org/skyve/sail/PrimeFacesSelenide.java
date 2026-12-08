@@ -165,7 +165,7 @@ public class PrimeFacesSelenide extends Selenide<
 	 * @return true if the gesture was declined, so there is no response to wait for
 	 * @throws IllegalStateException	if the answer is false but nothing asked
 	 */
-	@SuppressWarnings("java:S3776") // one linear sequence of steps and checks: splitting it would scatter the order it reads in
+	@SuppressWarnings("java:S3776") // a confirmation, then a loop over server questions, sharing the asked flag
 	private boolean answerQuestions(@Nullable Boolean answer) {
 		boolean positive = ! Boolean.FALSE.equals(answer);
 		boolean asked = false;
@@ -216,7 +216,7 @@ public class PrimeFacesSelenide extends Selenide<
 		return false;
 	}
 
-	@SuppressWarnings("java:S3776") // one linear sequence of steps and checks: splitting it would scatter the order it reads in
+	@SuppressWarnings("java:S3776") // one sequence of checks and clicks with the same try-at-most-twice loop for each case
 	@Override
 	public boolean checkbox(PrimeFacesCheckboxCommand command) {
 		String id = command.id();
@@ -1487,7 +1487,7 @@ public class PrimeFacesSelenide extends Selenide<
 	 * @param last	true for the last constraint, false for the first
 	 * @throws IllegalStateException	if the menu has no such input, or the input does not take the value
 	 */
-	@SuppressWarnings("java:S3776") // one linear sequence of steps and checks: splitting it would scatter the order it reads in
+	@SuppressWarnings("java:S3776") // one branch per filter input kind, each a few lines
 	private void enterVueFilterValue(@Nonnull String overlayId,
 										@Nonnull String what,
 										@Nonnull String value,
@@ -1863,7 +1863,10 @@ public class PrimeFacesSelenide extends Selenide<
 	 * @throws IllegalStateException	if the column is not on the page, the table has no rows (PrimeFaces does not sort
 	 * 									an empty table), or the column does not show the sort after three clicks
 	 */
-	@SuppressWarnings({"unchecked", "java:S3776"}) // one linear sequence of steps and checks: splitting it would scatter the order it reads in
+	@SuppressWarnings({
+		"unchecked", // the script returns a JavaScript array, which Selenium gives as a List
+		"java:S3776" // a click-and-recheck loop whose state read decides each exit
+	})
 	public void facesListGridSort(@Nonnull String gridId, @Nonnull String columnId, boolean descending) {
 		String wanted = descending ? "ui-icon-triangle-1-s" : "ui-icon-triangle-1-n";
 		for (int clicks = 0; clicks <= 3; clicks++) {
@@ -2483,7 +2486,7 @@ public class PrimeFacesSelenide extends Selenide<
 	 * @return the refusal, or null if the upload page took the file
 	 * @throws IllegalStateException	if the upload page refuses the file and it is not refusable
 	 */
-	@SuppressWarnings("java:S3776") // one linear sequence of steps and checks: splitting it would scatter the order it reads in
+	@SuppressWarnings("java:S3776") // one upload gesture: open the page, choose the file, press Upload, then wait for the outcome
 	private @Nullable String upload(@Nonnull WebElement trigger, @Nonnull java.io.File file, boolean refusable) {
 		click($(trigger));
 		// Wait for the upload page's frame to be put in the page
@@ -2622,6 +2625,7 @@ public class PrimeFacesSelenide extends Selenide<
 											"return (o && o.classList.contains('ui-connected-overlay-exit')) ? 'closing' : 'open';", frame);
 			return (result == null) ? UPLOAD_PAGE_CLOSED : result;
 		}
+		// a frame that has gone stale has left the page with the upload page: that is the answer, not an error to log
 		catch (@SuppressWarnings({"unused", "java:S1166"}) StaleElementReferenceException e) {
 			return UPLOAD_PAGE_CLOSED;
 		}

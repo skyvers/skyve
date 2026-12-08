@@ -291,7 +291,7 @@ public abstract class Selenide<
 	 * @param password login password
 	 * @param remember true to tick the Remember me box, false to untick it, or null to leave it as the page shows it
 	 */
-	@SuppressWarnings("java:S3776") // one linear sequence of steps and checks: splitting it would scatter the order it reads in
+	@SuppressWarnings("java:S3776") // one sign-in sequence: type with retry, submit, wait for the next page, read any error
 	public void login(@Nullable String customer, @Nonnull String username, @Nonnull String password, @Nullable Boolean remember) {
 		loginError = null;
 		open(baseUrl);
@@ -904,7 +904,10 @@ public abstract class Selenide<
 	 * 
 	 * @param comment comment to output
 	 */
-	@SuppressWarnings({"static-method", "java:S106"}) // the harness reports its progress and failures on the console of the test run; there is no logger to send them to
+	@SuppressWarnings({
+		"static-method", // an instance method, so that callers trace through the browser they drive, and tests can mock it
+		"java:S106" // the harness reports its progress and failures on the console of the test run; there is no logger to send them to
+	})
 	public void trace(String comment) {
 		System.out.println(comment);
 	}

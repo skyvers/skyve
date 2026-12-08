@@ -59,7 +59,7 @@ public final class SailUsers {
 	 * @return the user
 	 * @throws IllegalArgumentException	if a name is not a role of the test user's customer
 	 */
-	@SuppressWarnings("java:S3776") // one linear sequence of steps and checks: splitting it would scatter the order it reads in
+	@SuppressWarnings("java:S3776") // a module role branch and a customer role branch, each a lookup with its own error
 	public static @Nonnull UserImpl userWithRoles(@Nonnull User testUser, @Nonnull Collection<String> roleNames) {
 		UserImpl result = copyOf(testUser);
 		Customer customer = testUser.getCustomer();

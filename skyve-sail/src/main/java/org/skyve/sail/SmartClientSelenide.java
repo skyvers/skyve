@@ -255,7 +255,7 @@ public class SmartClientSelenide extends Selenide<
 	 * @return {@code true} if a question was answered
 	 * @throws IllegalStateException if {@code confirm} is false and no question showed
 	 */
-	@SuppressWarnings("java:S3776") // one linear sequence of steps and checks: splitting it would scatter the order it reads in
+	@SuppressWarnings("java:S3776") // one loop answering the questions an action asks, then the checks after it
 	public boolean answer(@Nullable Boolean confirm, @Nonnull String what) {
 		boolean yes = ! Boolean.FALSE.equals(confirm);
 		int answered = 0;
@@ -348,7 +348,8 @@ public class SmartClientSelenide extends Selenide<
 
 	@Override
 	public boolean dataGridSelect(SmartClientDataGridSelectCommand command) {
-		return row(command.locator(), command.row());
+		row(command.locator(), command.row());
+		return true;
 	}
 
 	@Override
@@ -358,7 +359,8 @@ public class SmartClientSelenide extends Selenide<
 
 	@Override
 	public boolean listGridSelect(SmartClientListGridSelectCommand command) {
-		return row(command.locator(), command.row());
+		row(command.locator(), command.row());
+		return true;
 	}
 
 	/**
@@ -592,7 +594,7 @@ public class SmartClientSelenide extends Selenide<
 	 * @param value		the value, or {@code null} to clear the cell
 	 * @return whether the filter changes
 	 */
-	@SuppressWarnings("java:S3776") // one linear sequence of steps and checks: splitting it would scatter the order it reads in
+	@SuppressWarnings("java:S3776") // one branch per kind of filter cell, then the Filter button shared by all
 	private boolean filterInRow(@Nonnull String grid, @Nonnull Map<String, Object> plan, @Nonnull String column, @Nullable String value) {
 		Object cell = plan.get("cell");
 		boolean result;
@@ -644,7 +646,11 @@ public class SmartClientSelenide extends Selenide<
 	 * @param value		the option's label or code, or {@code null} to choose none
 	 * @return whether the selection changed
 	 */
-	@SuppressWarnings({"unchecked", "java:S135", "java:S3776"}) // the loop's skip and exit conditions read in order; merging them would hide which one applies; one linear sequence of steps and checks: splitting it would scatter the order it reads in
+	@SuppressWarnings({
+		"unchecked", // the helper script's result holds JavaScript arrays, which Selenium gives as Lists
+		"java:S135", // the loop's skip and exit conditions read in order; merging them would hide which one applies
+		"java:S3776" // the pick-list loop re-reads the redrawn rows and shares its flags with the clean-up after it
+	})
 	private boolean selectInRow(@Nonnull String grid, @Nonnull Map<String, Object> plan, @Nonnull String column, @Nullable String value) {
 		trace(String.format("    In the filter row, open the select of column %s and choose %s", column, (value == null) ? "nothing" : "'" + value + "'"));
 		SelenideElement opener = $((WebElement) plan.get("opener"));
@@ -955,7 +961,10 @@ public class SmartClientSelenide extends Selenide<
 	 * @param value		the members' descriptions, separated by {@code |}
 	 * @return {@code true} once the members are as given
 	 */
-	@SuppressWarnings({"unchecked", "java:S3776"}) // one linear sequence of steps and checks: splitting it would scatter the order it reads in
+	@SuppressWarnings({
+		"unchecked", // the helper script's result holds JavaScript arrays, which Selenium gives as Lists
+		"java:S3776" // one sequence: read the lists, unassign extras, assign missing, then read back
+	})
 	public boolean membership(@Nonnull String locator, @Nullable String value) {
 		require(locator);
 		List<String> wanted = new java.util.ArrayList<>();
@@ -1100,7 +1109,7 @@ public class SmartClientSelenide extends Selenide<
 	 * @param refusable	true to return a refusal (and close the upload window), false to fail with it
 	 * @return the refusal, or null if the upload page took the file
 	 */
-	@SuppressWarnings("java:S3776") // one linear sequence of steps and checks: splitting it would scatter the order it reads in
+	@SuppressWarnings("java:S3776") // one upload gesture: open the page, choose the file, press Upload, then wait for the outcome
 	private @Nullable String upload(@Nonnull WebElement trigger, @Nonnull java.io.File file, boolean refusable) {
 		SelenideElement element = $(trigger);
 		prepare(element);
@@ -1249,10 +1258,8 @@ public class SmartClientSelenide extends Selenide<
 	 *
 	 * @param locator	the row locator, with {@code %d} placeholders for the row and column
 	 * @param row		the zero-based row
-	 * @return {@code true} once clicked
 	 */
-	@SuppressWarnings("java:S3516") // the return value is part of the signature that callers use
-	private boolean row(@Nonnull String locator, int row) {
+	private void row(@Nonnull String locator, int row) {
 		int column = 0;
 		if (locator.startsWith(Locator.SAIL_PREFIX)) {
 			String grid = locator.replaceFirst(GRID_LOCATOR_TAIL, "}");
@@ -1261,7 +1268,7 @@ public class SmartClientSelenide extends Selenide<
 			column = (index instanceof Number number) ? number.intValue() : 0;
 			if (Boolean.TRUE.equals(script("return _sail.rowSelected(arguments[0], arguments[1])", grid, Integer.valueOf(row)))) {
 				trace("    Row " + row + " is already selected");
-				return true;
+				return;
 			}
 		}
 		if (locator.startsWith(Locator.SAIL_PREFIX)) {
@@ -1274,8 +1281,6 @@ public class SmartClientSelenide extends Selenide<
 		prepare(element);
 		click(element);
 		waitForFullPageResponse();
-
-		return true;
 	}
 
 	/**
@@ -1528,7 +1533,7 @@ public class SmartClientSelenide extends Selenide<
 		return true;
 	}
 
-	@SuppressWarnings("java:S3776") // one linear sequence of steps and checks: splitting it would scatter the order it reads in
+	@SuppressWarnings("java:S3776") // one typing gesture: check the field, clear it, type, leave it and commit
 	@Override
 	public boolean text(SmartClientTextCommand command) {
 		String locator = command.locator();

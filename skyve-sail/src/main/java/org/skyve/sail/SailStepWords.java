@@ -36,7 +36,7 @@ final class SailStepWords {
 	 * @param step	the step
 	 * @return the summary
 	 */
-	@SuppressWarnings("java:S3776") // one linear sequence of steps and checks: splitting it would scatter the order it reads in
+	@SuppressWarnings("java:S3776") // a type dispatch chain with one short branch per step type
 	static @Nonnull String summary(@Nonnull Step step) {
 		if (step instanceof Comment comment) {
 			return shorten(text(comment.getComment()), 400);

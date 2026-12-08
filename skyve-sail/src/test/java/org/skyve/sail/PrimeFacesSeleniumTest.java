@@ -616,7 +616,8 @@ class PrimeFacesSeleniumTest {
 	}
 
 	/**
-	 * Elements are found by class, CSS selector, XPath and name; a finder that throws finds nothing.
+	 * Elements are found by class, CSS selector, XPath and name; a class or selector that matches nothing finds an empty
+	 * list.
 	 */
 	@Test
 	@SuppressWarnings("static-method")
@@ -625,15 +626,15 @@ class PrimeFacesSeleniumTest {
 		WebElement found = element(true, true, null, null);
 		when(page.driver.findElements(By.className("ui-button"))).thenReturn(List.of(found));
 		when(page.driver.findElements(By.cssSelector(".ui-button"))).thenReturn(List.of(found));
-		when(page.driver.findElements(By.className("gone"))).thenThrow(new NoSuchElementException("gone"));
-		when(page.driver.findElements(By.cssSelector(".gone"))).thenThrow(new NoSuchElementException("gone"));
+		when(page.driver.findElements(By.className("gone"))).thenReturn(List.of());
+		when(page.driver.findElements(By.cssSelector(".gone"))).thenReturn(List.of());
 		WebElement byXpath = page.element(By.xpath("//div"));
 		WebElement byName = page.element(By.name("user"));
 
 		assertAll(() -> assertEquals(List.of(found), page.selenium.byClass("ui-button")),
 					() -> assertEquals(List.of(found), page.selenium.byCss(".ui-button")),
-					() -> assertNull(page.selenium.byClass("gone")),
-					() -> assertNull(page.selenium.byCss(".gone")),
+					() -> assertEquals(List.of(), page.selenium.byClass("gone")),
+					() -> assertEquals(List.of(), page.selenium.byCss(".gone")),
 					() -> assertSame(byXpath, page.selenium.byXpath("//div")),
 					() -> assertSame(byName, page.selenium.byName("user")));
 	}

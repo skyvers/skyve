@@ -427,7 +427,7 @@ public final class SailMedia {
 	 *
 	 * @param failure	why it failed, or null when it passed
 	 */
-	@SuppressWarnings("java:S3776") // one linear sequence of steps and checks: splitting it would scatter the order it reads in
+	@SuppressWarnings("java:S3776") // a step's snapshot saving, its clean-up on failure and its record share the local file names
 	void stepEnded(@Nullable String failure) {
 		if (xml == null) {
 			return; // no step is running (it has been ended already)
