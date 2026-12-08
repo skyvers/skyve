@@ -31,7 +31,7 @@ final class SailMediaHtml {
 	/** The list of runs' filters. */
 	static final String RUNS_SCRIPT = "<script>" + resource("runs.js") + "</script>\n";
 
-	/** Reads one of the pages' styles or scripts from {@code org/skyve/sail/media/} (assembly copies it with the harness). */
+	/** Reads one of the pages' styles or scripts from {@code org/skyve/sail/media/} (in the skyve-sail jar). */
 	private static @Nonnull String resource(@Nonnull String name) {
 		String path = "org/skyve/sail/media/" + name;
 		try (InputStream stream = SailMediaHtml.class.getClassLoader().getResourceAsStream(path)) {
