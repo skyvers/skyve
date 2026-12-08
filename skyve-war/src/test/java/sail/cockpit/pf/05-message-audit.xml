@@ -61,7 +61,7 @@
 				<parameter name="selector" value="#skyve-cockpit .skyve-cockpit-composer textarea" />
 				<parameter name="text" value="Audit me {run} &lt;img src=x onerror=&quot;window.sailInjected=true&quot;&gt;" />
 			</call>
-			<call className="util.sail.call.PressKey">
+			<call className="org.skyve.sail.call.PressKey">
 				<parameter name="key" value="ENTER" />
 			</call>
 			<comment>The server answers the post</comment>

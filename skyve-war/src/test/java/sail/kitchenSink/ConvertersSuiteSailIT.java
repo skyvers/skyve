@@ -3,7 +3,7 @@ package sail.kitchenSink;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
-import util.AbstractInterpretedSailWorkflow;
+import util.AbstractInterpretedSailScenario;
 
 /**
  * Runs the converters conformance suite, {@code sail/kitchenSink/converters.suite.xml}: a script per group of converters
@@ -15,7 +15,7 @@ import util.AbstractInterpretedSailWorkflow;
  * {@code -Dsail.suite.only=pf/} (or {@code sc/}, or a file such as {@code pf/pf-converters-dates}) runs part of it.
  */
 @Tag("sail")
-class ConvertersSuiteSailIT extends AbstractInterpretedSailWorkflow {
+class ConvertersSuiteSailIT extends AbstractInterpretedSailScenario {
 	@Test
 	@SuppressWarnings("java:S2699") // the suite's test steps are the assertions: the harness fails the test when a member fails
 	void suite() {

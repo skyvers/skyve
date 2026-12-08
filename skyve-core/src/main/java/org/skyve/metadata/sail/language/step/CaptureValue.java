@@ -20,7 +20,7 @@ import jakarta.xml.bind.annotation.XmlType;
  * must find again. The value captured is the displayed text, trimmed, as {@link TestValue} compares it.
  * Capturing a widget that shows no value fails the step, as a blank variable would match anything.
  * Capturing the same variable again replaces its value. Variables last for one automation run, or for a whole
- * workflow when the automations share their run.
+ * scenario when the automations share their run.
  *
  * <p>With a {@code pattern}, only the part of the text that the regular expression picks is kept (its first group, or
  * the whole match); see {@link CaptureStep#extract(String, String)}. For example

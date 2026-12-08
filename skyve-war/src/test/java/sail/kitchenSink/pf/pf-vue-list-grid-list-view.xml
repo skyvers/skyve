@@ -25,7 +25,7 @@
 			<testValue binding="outcome" value="Made 40 rows" />
 			<navigateList module="kitchensink" query="qVueListGridRows" />
 			<listGridFilter module="kitchensink" query="qVueListGridRows" column="text" value="vl{run}" />
-			<call className="util.sail.call.VueListGridCheck">
+			<call className="org.skyve.sail.call.VueListGridCheck">
 				<parameter name="query" value="qVueListGridRows" />
 				<parameter name="rows" value="40" />
 				<parameter name="columns" value="Text, Normal Integer, Decimal 2, Constant Enum, Boolean Flag, Date, Markup, Image, Doubled" />
@@ -50,7 +50,7 @@
 				return images.filter(function(i) {return i.src.indexOf('UnknownContact') < 0;}).length === 1;
 			]]></testScript>
 			<comment>Memo is hidden by the query: the column chooser shows it</comment>
-			<call className="util.sail.call.VueListGridColumns">
+			<call className="org.skyve.sail.call.VueListGridColumns">
 				<parameter name="query" value="qVueListGridRows" />
 				<parameter name="show" value="Text, Memo" />
 			</call>
@@ -58,11 +58,11 @@
 			<testScript message="The Memo column should show the row's memo"><![CDATA[
 				return sail.vars.memo === 'Memo 2';
 			]]></testScript>
-			<call className="util.sail.call.VueListGridColumns">
+			<call className="org.skyve.sail.call.VueListGridColumns">
 				<parameter name="query" value="qVueListGridRows" />
 				<parameter name="reset" value="true" />
 			</call>
-			<call className="util.sail.call.VueListGridCheck">
+			<call className="org.skyve.sail.call.VueListGridCheck">
 				<parameter name="query" value="qVueListGridRows" />
 				<parameter name="columns" value="Text, Normal Integer, Decimal 2, Constant Enum, Boolean Flag, Date, Markup, Image, Doubled" />
 			</call>
@@ -73,43 +73,43 @@
 		<method>
 			<comment>Scrolled down the 40 rows, the header stays in view</comment>
 			<execute>window.scrollTo(0, 900);</execute>
-			<call className="util.sail.call.VueListGridCheck">
+			<call className="org.skyve.sail.call.VueListGridCheck">
 				<parameter name="query" value="qVueListGridRows" />
 				<parameter name="header" value="pinned" />
 			</call>
 			<execute>window.scrollTo(0, 0);</execute>
-			<call className="util.sail.call.VueListGridCheck">
+			<call className="org.skyve.sail.call.VueListGridCheck">
 				<parameter name="query" value="qVueListGridRows" />
 				<parameter name="header" value="inPlace" />
 			</call>
 			<comment>In a window 560 pixels wide the toolbar stacks its controls; the paginator's one page fits on a row without its controls centred, and five rows a page (eight pages of links) puts them on a row of their own (pf-vue-list-grid-conditions.xml checks the compact paginator, in a box narrower than a window can be)</comment>
-			<call className="util.sail.call.ResizeWindow">
+			<call className="org.skyve.sail.call.ResizeWindow">
 				<parameter name="width" value="560" />
 				<parameter name="height" value="900" />
 			</call>
-			<call className="util.sail.call.VueListGridCheck">
+			<call className="org.skyve.sail.call.VueListGridCheck">
 				<parameter name="query" value="qVueListGridRows" />
 				<parameter name="toolbar" value="stacked" />
 				<parameter name="pager" value="uncentred" />
 			</call>
-			<call className="util.sail.call.VueListGridPage">
+			<call className="org.skyve.sail.call.VueListGridPage">
 				<parameter name="query" value="qVueListGridRows" />
 				<parameter name="rowsPerPage" value="5" />
 			</call>
-			<call className="util.sail.call.VueListGridCheck">
+			<call className="org.skyve.sail.call.VueListGridCheck">
 				<parameter name="query" value="qVueListGridRows" />
 				<parameter name="pager" value="stacked" />
 			</call>
-			<call className="util.sail.call.ResizeWindow">
+			<call className="org.skyve.sail.call.ResizeWindow">
 				<parameter name="width" value="1920" />
 				<parameter name="height" value="1080" />
 			</call>
-			<call className="util.sail.call.VueListGridCheck">
+			<call className="org.skyve.sail.call.VueListGridCheck">
 				<parameter name="query" value="qVueListGridRows" />
 				<parameter name="toolbar" value="row" />
 				<parameter name="pager" value="centred" />
 			</call>
-			<call className="util.sail.call.VueListGridPage">
+			<call className="org.skyve.sail.call.VueListGridPage">
 				<parameter name="query" value="qVueListGridRows" />
 				<parameter name="rowsPerPage" value="50" />
 			</call>
@@ -119,24 +119,24 @@
 		<description>Sorts the list, shows 25 rows a page and opens a row with a click on it; back on the list, it has kept its filter, sort and page size.</description>
 		<method>
 			<!-- The window's full size again, should Layout have stopped before it put it back -->
-			<call className="util.sail.call.ResizeWindow">
+			<call className="org.skyve.sail.call.ResizeWindow">
 				<parameter name="width" value="1920" />
 				<parameter name="height" value="1080" />
 			</call>
 			<listGridSort module="kitchensink" query="qVueListGridRows" column="doubled" descending="true" />
-			<call className="util.sail.call.VueListGridPage">
+			<call className="org.skyve.sail.call.VueListGridPage">
 				<parameter name="query" value="qVueListGridRows" />
 				<parameter name="rowsPerPage" value="25" />
 			</call>
 			<comment>A click on the row opens it</comment>
-			<call className="util.sail.call.VueListGridOpenRow">
+			<call className="org.skyve.sail.call.VueListGridOpenRow">
 				<parameter name="query" value="qVueListGridRows" />
 				<parameter name="rowContaining" value="vl{run} 40" />
 			</call>
 			<pushEditContext module="kitchensink" document="ListAttributes" />
 			<testValue binding="text" value="vl{run} 40" />
 			<navigateList module="kitchensink" query="qVueListGridRows" />
-			<call className="util.sail.call.VueListGridCheck">
+			<call className="org.skyve.sail.call.VueListGridCheck">
 				<parameter name="query" value="qVueListGridRows" />
 				<parameter name="filtered" value="Text" />
 				<parameter name="sort" value="Doubled descending" />
@@ -147,7 +147,7 @@
 			<testScript message="Sorted by Doubled descending, the first row should be row 40"><![CDATA[
 				return sail.vars.first === 'vl' + sail.run + ' 40';
 			]]></testScript>
-			<call className="util.sail.call.VueListGridPage">
+			<call className="org.skyve.sail.call.VueListGridPage">
 				<parameter name="query" value="qVueListGridRows" />
 				<parameter name="rowsPerPage" value="50" />
 			</call>

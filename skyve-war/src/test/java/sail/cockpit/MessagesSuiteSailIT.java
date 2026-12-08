@@ -3,7 +3,7 @@ package sail.cockpit;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
-import util.AbstractInterpretedSailWorkflow;
+import util.AbstractInterpretedSailScenario;
 
 /**
  * Runs the cockpit's Messages suite, {@code sail/cockpit/messages.suite.xml}, across both renderers: channels, direct
@@ -18,7 +18,7 @@ import util.AbstractInterpretedSailWorkflow;
  */
 @Tag("sail")
 @Tag("destructive")
-class MessagesSuiteSailIT extends AbstractInterpretedSailWorkflow {
+class MessagesSuiteSailIT extends AbstractInterpretedSailScenario {
 	@Test
 	@SuppressWarnings("java:S2699") // the suite's test steps are the assertions: the harness fails the test when a member fails
 	void suite() {

@@ -308,7 +308,7 @@ A submits, B signs in, finds the item in the inbox, opens it and approves it. `d
 - **Follow-up:** the PF and SC messages scripts are near copies (`01-conversations.xml` differs in 19 diff lines of about
   360), mostly by the button's selector. `data-skyve-cockpit-button` makes that selector common. SAIL cannot share
   steps between files, so the copies stay.
-- **Follow-up:** promote `sail.cockpit.TypeText` to `util.sail.call` if an application needs to type outside Skyve's
+- **Follow-up:** promote `sail.cockpit.TypeText` to `org.skyve.sail.call` if an application needs to type outside Skyve's
   widgets.
 - **Follow-up:** open lists from inbox rows (`navigateCockpit` with a list context), if an application's provider links to
   lists.

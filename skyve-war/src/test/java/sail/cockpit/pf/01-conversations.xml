@@ -6,7 +6,7 @@
 	conversations are bold, the direct one shows the "New messages" line, and he replies and edits his reply inside its
 	window.
 	The panel is not a Skyve view, so it is worked with script steps (clicks) and with sail.cockpit.TypeText and
-	util.sail.call.PressKey (keys, as a user types them, so that the mention list and Enter work as they do for a user).
+	org.skyve.sail.call.PressKey (keys, as a user types them, so that the mention list and Enter work as they do for a user).
 	Each wait is for something asynchronous the step names: the cockpit module loading, the server's answer to a fetch or
 	a post, or a push. Ben's conversations are marked read first, so the counts below are this run's.
 -->
@@ -114,7 +114,7 @@
 			<waitFor timeoutMillis="20000"><![CDATA[
 				return [...document.querySelectorAll('#skyve-cockpit .skyve-cockpit-mentions option')].some((o) => o.textContent.trim() === 'Ben Sail');
 			]]></waitFor>
-			<call className="util.sail.call.PressKey">
+			<call className="org.skyve.sail.call.PressKey">
 				<parameter name="key" value="ENTER" />
 			</call>
 			<testScript message="Enter chose Ben from the mention list, and the list closed"><![CDATA[
@@ -125,7 +125,7 @@
 				<parameter name="selector" value="#skyve-cockpit .skyve-cockpit-composer textarea" />
 				<parameter name="text" value="please? {run}" />
 			</call>
-			<call className="util.sail.call.PressKey">
+			<call className="org.skyve.sail.call.PressKey">
 				<parameter name="key" value="ENTER" />
 			</call>
 			<comment>The server answers the post, and the panel shows the message and empties the composer</comment>
@@ -185,7 +185,7 @@
 				<parameter name="selector" value="#skyve-cockpit .skyve-cockpit-composer textarea" />
 				<parameter name="text" value="A direct word for you {run}" />
 			</call>
-			<call className="util.sail.call.PressKey">
+			<call className="org.skyve.sail.call.PressKey">
 				<parameter name="key" value="ENTER" />
 			</call>
 			<comment>The server answers the post</comment>
@@ -202,7 +202,7 @@
 				<parameter name="selector" value="#skyve-cockpit .skyve-cockpit-composer textarea" />
 				<parameter name="text" value="&lt;script&gt;window.sailInjected = true&lt;/script&gt; **bold {run}** [a link](javascript:window.sailInjected=true) &lt;img src=x onerror=&quot;window.sailInjected=true&quot;&gt;" />
 			</call>
-			<call className="util.sail.call.PressKey">
+			<call className="org.skyve.sail.call.PressKey">
 				<parameter name="key" value="ENTER" />
 			</call>
 			<comment>The server answers the post</comment>
@@ -308,7 +308,7 @@
 				<parameter name="selector" value="#skyve-cockpit .skyve-cockpit-composer textarea" />
 				<parameter name="text" value="Thanks Ada, on it {run}" />
 			</call>
-			<call className="util.sail.call.PressKey">
+			<call className="org.skyve.sail.call.PressKey">
 				<parameter name="key" value="ENTER" />
 			</call>
 			<comment>The server answers the post</comment>
@@ -331,7 +331,7 @@
 				<parameter name="selector" value="#skyve-cockpit textarea[id^=&quot;skyve-cockpit-edit-&quot;]" />
 				<parameter name="text" value="Thanks Ada, all done {run}" />
 			</call>
-			<call className="util.sail.call.PressKey">
+			<call className="org.skyve.sail.call.PressKey">
 				<parameter name="key" value="ENTER" />
 			</call>
 			<comment>The server answers the edit, and the panel fetches the conversation again</comment>

@@ -3,7 +3,7 @@ package sail.kitchenSink;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
-import util.AbstractInterpretedSailWorkflow;
+import util.AbstractInterpretedSailScenario;
 
 /**
  * Runs the cockpit suite, {@code sail/kitchenSink/cockpit.suite.xml}: a push to the badge, the panel docking and staying
@@ -11,7 +11,7 @@ import util.AbstractInterpretedSailWorkflow;
  * {@code -Dsail.baseUrl} (required), signed in as the demo customer's admin.
  */
 @Tag("sail")
-class CockpitSuiteSailIT extends AbstractInterpretedSailWorkflow {
+class CockpitSuiteSailIT extends AbstractInterpretedSailScenario {
 	@Test
 	@SuppressWarnings("java:S2699") // the suite's test steps are the assertions: the harness fails the test when a member fails
 	void suite() {

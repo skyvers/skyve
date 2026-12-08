@@ -7,8 +7,8 @@ import org.junit.jupiter.api.Test;
 import com.codeborne.selenide.Selenide;
 
 import util.AbstractSmartClientInterpretedSail;
-import util.sail.BrowserConfiguration;
-import util.sail.BrowserConfiguration.Browsers;
+import org.skyve.sail.BrowserConfiguration;
+import org.skyve.sail.BrowserConfiguration.Browsers;
 
 /**
  * A growl pushed to a SmartClient page is added to the growls showing, and does not replace them.

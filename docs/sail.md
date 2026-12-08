@@ -8,7 +8,7 @@ application's metadata, not HTML ids or CSS selectors.
 
 The interpreted executors run a script in a real browser through Selenide,
 against a running Skyve server. One executor drives PrimeFaces (PF) and one
-drives SmartClient (SC). This guide covers writing scripts, workflows and
+drives SmartClient (SC). This guide covers writing scripts, scenarios and
 suites, the complete op-code set and how each renderer supports it, adding
 SAIL to an application, running the tests and configuring a run, load
 testing, recording, Java tests from the Control Panel, and adding an op-code.
@@ -153,24 +153,24 @@ A suite file lists the scripts to run:
   has its own `{run}` value, so a member cannot find what another member made.
   A member that fails does not stop the others.
 - A journey whose parts must share data, such as a record made in one
-  renderer and found in the other, is one recording, or one `<workflow>` file
+  renderer and found in the other, is one recording, or one `<scenario>` file
   that holds its scripts' `<automation>` elements in order. The automations of
-  a workflow share one `{run}` value and the values they capture
-  ([Workflows](#workflows)):
+  a scenario share one `{run}` value and the values they capture
+  ([Scenarios](#scenarios)):
 
   ```xml
-  <workflow xmlns="http://www.skyve.org/xml/sail">
+  <scenario xmlns="http://www.skyve.org/xml/sail">
   	<automation uxui="tablet" userAgentType="tablet">
   		<!-- the first recording's <before>, interactions and <after> -->
   	</automation>
   	<automation uxui="desktop" userAgentType="desktop">
   		<!-- the second recording's -->
   	</automation>
-  </workflow>
+  </scenario>
   ```
 
   Paste each recording's `<automation>` element, with its contents, in place
-  of one of these, and make the workflow file a member of the suite.
+  of one of these, and make the scenario file a member of the suite.
 - Only where one member really needs another to have passed, say so with
   `requires`, naming an earlier member's `file`. For example, a member that
   signs in as a user whom an earlier member creates with a fixed name (no
@@ -211,7 +211,7 @@ mvn -pl skyve-war -am verify -Psail \
   tests, the admin suite included, which backs up, truncates and restores the
   server's data.
 - `sail.run` names what to run, comma separated. Each entry is a suite, a
-  `<workflow>` or a single script. Give a full path: a relative path is taken
+  `<scenario>` or a single script. Give a full path: a relative path is taken
   from the `skyve-war` folder. An entry can also be a script that Skyve ships,
   such as `sail/kitchenSink/kitchensink.suite.xml`.
 - Maven builds the modules first, then runs the scripts.
@@ -331,7 +331,7 @@ skyve-war/target/sail/
 
 - The list of runs shows each session (one `mvn` run) newest first, and its
   runs in the order they ran: a suite's runs under a heading for the suite,
-  and under it each member file's name, with a workflow's legs grouped
+  and under it each member file's name, with a scenario's legs grouped
   together. Each run is named by its first
   interaction, with its outcome, steps and time. "Failed only" and a filter
   box narrow it.
@@ -344,9 +344,9 @@ skyve-war/target/sail/
   12". They come from `runs-order.js`, which is rewritten with the list; a run
   page from before it shows no buttons.
 - A script's [descriptions](#descriptions) tell the story of the run: the
-  list of runs shows the suite's under the suite, the workflow's under the
-  workflow and the automation's under each run; the film strip shows the
-  suite's, the workflow's and the automation's above the steps, and each
+  list of runs shows the suite's under the suite, the scenario's under the
+  scenario and the automation's under each run; the film strip shows the
+  suite's, the scenario's and the automation's above the steps, and each
   interaction's under its name.
 - The video player has play, pause, previous and next step, a speed control
   and a list of the steps, in words, to jump to.
@@ -419,7 +419,7 @@ driver, downloading it over the network if the agent has none.
 | Tag | Tests |
 |---|---|
 | `sail` | Every SAIL IT |
-| `smoke` | Non-destructive: the kitchen sink suite and ITs, the test strategy IT, the workflow IT |
+| `smoke` | Non-destructive: the kitchen sink suite and ITs, the test strategy IT, the scenario IT |
 | `admin` | The admin module: the admin suite, and the SmartClient admin ITs |
 | `destructive` | Backs up, changes and restores the data: the admin suite (`AdminSuiteSailIT`, which also truncates) and the cockpit's Messages suite (`MessagesSuiteSailIT`) |
 | `recording` | Needs `"recording": true` in the server's `sail` section: the recorder round trips and `SmartClientServerRolesSailIT` |
@@ -460,7 +460,7 @@ name in upper snake case ([Settings](#settings)):
 | Variable | For |
 |---|---|
 | `SAIL_BASE_URL` | The disposable server, for example `http://localhost:8180/skyve/`. Required. |
-| `SAIL_VAR_PASSWORD` | `{var:password}` in an application's own scripts; `SAIL_VAR_<NAME>` for any other variable. In Skyve's own tests, `{var:password}` is used only by `kitchensink-workflow.xml` (supplied by `KitchenSinkSuiteSailIT` and `KitchenSinkLoadSailIT`) and by the recorder round trips' recordings (supplied by `PrimeFacesRecorderRoundTripSailIT` and `SmartClientRecorderRoundTripSailIT`), all in code as `admin`. The other shipped scripts hard-code `admin`/`admin`, so Skyve's own tiers need a server whose admin password is `admin`. |
+| `SAIL_VAR_PASSWORD` | `{var:password}` in an application's own scripts; `SAIL_VAR_<NAME>` for any other variable. In Skyve's own tests, `{var:password}` is used only by `kitchensink-scenario.xml` (supplied by `KitchenSinkSuiteSailIT` and `KitchenSinkLoadSailIT`) and by the recorder round trips' recordings (supplied by `PrimeFacesRecorderRoundTripSailIT` and `SmartClientRecorderRoundTripSailIT`), all in code as `admin`. The other shipped scripts hard-code `admin`/`admin`, so Skyve's own tiers need a server whose admin password is `admin`. |
 | `SAIL_EVIDENCE`, `SAIL_KEEP_MEDIA` | What evidence to keep |
 | `SAIL_TIMEOUT_SECONDS` | The limit for each wait |
 | `SAIL_LOAD_USERS`, `SAIL_LOAD_DURATION`, ... | A load run's shape and thresholds ([Load Testing](#load-testing)) |
@@ -495,7 +495,7 @@ The kitchen sink suite asks for failure evidence itself (`evidence="failures"`).
 `SAIL_EVIDENCE=all` adds step snapshots and video for every test, and replaces
 each suite's own request; `SAIL_EVIDENCE=none` turns requests off. With
 `SAIL_KEEP_MEDIA=failed`, the snapshots and video of a unit that passed are
-deleted when it ends: a whole workflow, a whole suite member, or one script of
+deleted when it ends: a whole scenario, a whole suite member, or one script of
 a plain IT. Failure screenshots are always kept. `SAIL_EVIDENCE=all` with
 `SAIL_KEEP_MEDIA=failed` keeps storage small and still shows each failure's
 whole run.
@@ -601,20 +601,20 @@ script from the test classpath and runs it with an interpreted executor:
 | Class | Role |
 |---|---|
 | `util.AbstractPrimeFacesInterpretedSail`, `util.AbstractSmartClientInterpretedSail` | Test bases. Take the server lock, start and stop the browser, unmarshal the script (`sailResource`, `sailFile`, `sailString`) and run it. |
-| `util.AbstractInterpretedSailWorkflow` | Test base for [workflows](#workflows) and [suites](#suites): `sailWorkflow(...)` runs several scripts, or a `<workflow>` file, as one run across renderers; `sailSuite(...)` runs a `<suite>` file. |
-| `util.sail.SailWorkflow` | Runs a workflow: picks the executor for each automation, starts a browser only when the device changes, and shares the run token and variables. |
-| `util.sail.SailSuite` | Runs a `<suite>`: its independent members in order, each a run of its own on the `SailWorkflow` engine, with requirements, selection, strategy locks and a summary; see [Suites](#suites). |
-| `util.sail.SailSettings` | Resolves every SAIL setting from `-D`, the environment, the test's code, the properties file, the browser configuration and the scripts; see [Settings](#settings). |
-| `util.sail.SailServerLock` | A cross-JVM file lock per base URL, so that only one SAIL IT at a time uses a server; see [One test per server](#one-test-per-server). |
-| `util.sail.SailMedia` | Step snapshots, the film strip, and the video and its player; see [Snapshots and video](#snapshots-and-video). |
-| `util.sail.SailRunPages`, `util.sail.SailRunsList`, `util.sail.SailStepWords`, `util.sail.SailMediaHtml` | The media pages: a run's film strip and player, each directory's list of runs, each step in words, and the pages' shared parts. Their CSS and JavaScript are files in `skyve-war/src/test/resources/util/sail/media/`, inlined into each page; the data a page needs is a script beside it that it loads (`video.js` for the player, the directory's `runs-order.js` for the previous and next run buttons). |
-| `util.sail.SailLoad` | Runs SAIL as many virtual users at once, with a summary, a report and thresholds; see [Load Testing](#load-testing). |
+| `util.AbstractInterpretedSailScenario` | Test base for [scenarios](#scenarios) and [suites](#suites): `sailScenario(...)` runs several scripts, or a `<scenario>` file, as one run across renderers; `sailSuite(...)` runs a `<suite>` file. |
+| `org.skyve.sail.SailScenario` | Runs a scenario: picks the executor for each automation, starts a browser only when the device changes, and shares the run token and variables. |
+| `org.skyve.sail.SailSuite` | Runs a `<suite>`: its independent members in order, each a run of its own on the `SailScenario` engine, with requirements, selection, strategy locks and a summary; see [Suites](#suites). |
+| `org.skyve.sail.SailSettings` | Resolves every SAIL setting from `-D`, the environment, the test's code, the properties file, the browser configuration and the scripts; see [Settings](#settings). |
+| `org.skyve.sail.SailServerLock` | A cross-JVM file lock per base URL, so that only one SAIL IT at a time uses a server; see [One test per server](#one-test-per-server). |
+| `org.skyve.sail.SailMedia` | Step snapshots, the film strip, and the video and its player; see [Snapshots and video](#snapshots-and-video). |
+| `org.skyve.sail.SailRunPages`, `org.skyve.sail.SailRunsList`, `org.skyve.sail.SailStepWords`, `org.skyve.sail.SailMediaHtml` | The media pages: a run's film strip and player, each directory's list of runs, each step in words, and the pages' shared parts. Their CSS and JavaScript are files in `skyve-sail/src/main/resources/org/skyve/sail/media/`, inlined into each page; the data a page needs is a script beside it that it loads (`video.js` for the player, the directory's `runs-order.js` for the previous and next run buttons). |
+| `org.skyve.sail.SailLoad` | Runs SAIL as many virtual users at once, with a summary, a report and thresholds; see [Load Testing](#load-testing). |
 | `sail.SailRunIT` | The generic runner: runs the suites and scripts that `sail.run` names, with no Java; see [For BAs and testers](#for-bas-and-testers). |
-| `util.sail.InterpretedWebDriverExecutor` | Shared executor base. Runs the automation, applies the test strategy, records failures, and implements login, logout, URL navigation, the context steps, `testSuccess`, `testFailure`, `comment`, the [script and call steps](#scripts-and-calls) and `pause`. It also keeps the [variables](#the-run-token-and-variables), checks the list grid steps' columns, and switches the [view roles](#the-test-user) at each login. |
-| `util.sail.PrimeFacesInterpretedWebDriverExecutor`, `util.sail.SmartClientInterpretedWebDriverExecutor` | Renderer executors. They locate widgets and implement the remaining steps, and the base's renderer hooks; see [Renderer hooks](#renderer-hooks). |
-| `util.sail.SailUsers`, `util.sail.SailViewRoles` | The users the views are built as; see [The test user](#the-test-user). |
-| `util.sail.PrimeFacesSelenide`, `util.sail.SmartClientSelenide`, `util.sail.Selenide` | Browser gestures and waits. |
-| `util.sail.BrowserConfiguration`, `util.sail.CrossBrowserSelenium`, `util.sail.Devices` | Browser, user agent, window size and Chrome options. |
+| `org.skyve.sail.InterpretedWebDriverExecutor` | Shared executor base. Runs the automation, applies the test strategy, records failures, and implements login, logout, URL navigation, the context steps, `testSuccess`, `testFailure`, `comment`, the [script and call steps](#scripts-and-calls) and `pause`. It also keeps the [variables](#the-run-token-and-variables), checks the list grid steps' columns, and switches the [view roles](#the-test-user) at each login. |
+| `org.skyve.sail.PrimeFacesInterpretedWebDriverExecutor`, `org.skyve.sail.SmartClientInterpretedWebDriverExecutor` | Renderer executors. They locate widgets and implement the remaining steps, and the base's renderer hooks; see [Renderer hooks](#renderer-hooks). |
+| `org.skyve.sail.SailUsers`, `org.skyve.sail.SailViewRoles` | The users the views are built as; see [The test user](#the-test-user). |
+| `org.skyve.sail.PrimeFacesSelenide`, `org.skyve.sail.SmartClientSelenide`, `org.skyve.sail.Selenide` | Browser gestures and waits. |
+| `org.skyve.sail.BrowserConfiguration`, `org.skyve.sail.CrossBrowserSelenium`, `org.skyve.sail.Devices` | Browser, user agent, window size and Chrome options. |
 
 ### Metadata in the test JVM
 
@@ -649,19 +649,18 @@ server's data.
   the property grid by grid; a custom builder must render one of these two.
 - **SmartClient.** The SC executor generates `sail:` locators: a JSON spec such
   as `{"view":"kitchensink.KitchenSink","kind":"item","name":"text"}`. A browser
-  helper, `util/sail/smartclient-sail.js`, resolves each spec against the live
-  view through Skyve's client object model and `isc.AutoTest`. No component
+  helper, `org/skyve/sail/smartclient-sail.js`, resolves each spec against the
+  live view through Skyve's client object model and `isc.AutoTest`. No component
   counters or window indexes are derived in Java.
-  The helper is a test resource in `skyve-war/src/test/resources`. An app
-  gets it from `skyve:assemble`, which copies `src/test/resources/util/**`
-  as well as `src/test/java/util/**`.
+  The helper is a resource of the `skyve-sail` jar, so an app gets it with the
+  dependency ([The harness](#the-harness)).
 
 ### The test user
 
 Generated ids depend on what the user may see. A Save button that the user
 cannot use is not rendered, and every later id shifts. The executor therefore
 builds views as a user with every role of every module, as Skyve's bootstrap
-user has (`util.sail.SailUsers.bootstrapLikeUser`).
+user has (`org.skyve.sail.SailUsers.bootstrapLikeUser`).
 
 A script that signs in as a user with fewer roles needs the views built with
 that user's roles. The test JVM cannot read the server's users, so the IT
@@ -669,15 +668,15 @@ registers each such user's roles before it runs the script:
 
 ```java
 @Test
-void clientWorkflow() {
+void clientScenario() {
 	viewRoles("client", "todo.ToDoClient");
 	viewRoles("tim", "timesheet.TimesheetUser", "admin.BasicUser");
 	sailResource("sail/apps/todo-client.xml");
 }
 ```
 
-- `viewRoles(user, roles...)` is on the test bases, the workflow base
-  included. It fills a `util.sail.SailViewRoles`. A [suite](#suites) file
+- `viewRoles(user, roles...)` is on the test bases, the scenario base
+  included. It fills a `org.skyve.sail.SailViewRoles`. A [suite](#suites) file
   registers the same with `<viewRoles user="..."><role>...</role></viewRoles>`,
   one element per user.
 - A role is `module.Role`, or the name of a customer role. A customer role
@@ -767,49 +766,49 @@ see [Examples](#examples).
 |---|---|---|
 | `uxui` | yes | The UX/UI the script targets: `desktop` (SmartClient), or a PrimeFaces UX/UI such as `external`, `tablet` or `phone`. It must match what the server renders for the IT's user agent. `<switchMode/>` uses it to choose the renderer. |
 | `userAgentType` | yes | `desktop`, `tablet`, `phone` or `other`. It selects the device variant of the views built in the test JVM. |
-| `testStrategy` | no | `Assert`, `Verify` or `None`; see [Test Strategies](#test-strategies-and-failure-reports). If it is absent, the automation takes its [workflow's](#workflows) default, else its [suite's](#suites), else Assert. A run's `sail.testStrategy` overrides all of these, except in a locked suite member. |
+| `testStrategy` | no | `Assert`, `Verify` or `None`; see [Test Strategies](#test-strategies-and-failure-reports). If it is absent, the automation takes its [scenario's](#scenarios) default, else its [suite's](#suites), else Assert. A run's `sail.testStrategy` overrides all of these, except in a locked suite member. |
 
 The children are an optional `<description>`
 ([Descriptions](#descriptions)), an optional `<before>`, one or more
 `<interaction>` elements and an optional `<after>`.
 
-### Workflows
+### Scenarios
 
-A workflow is several automations run in order as one run. Each automation
-keeps its own `uxui`, `userAgentType` and `testStrategy`, so a workflow can move
+A scenario is several automations run in order as one run. Each automation
+keeps its own `uxui`, `userAgentType` and `testStrategy`, so a scenario can move
 between renderers: a client raises a request in a PrimeFaces UX/UI, then staff
 handle it in SmartClient. The automations share the
 [run token and the variables](#the-run-token-and-variables), so a later
 automation finds what an earlier one made, by `{run}` or by a captured value.
 
-A workflow is either several script files or one file whose root is
-`<workflow>`, holding the `<automation>` elements:
+A scenario is either several script files or one file whose root is
+`<scenario>`, holding the `<automation>` elements:
 
 ```xml
-<workflow xmlns="http://www.skyve.org/xml/sail" testStrategy="Assert">
+<scenario xmlns="http://www.skyve.org/xml/sail" testStrategy="Assert">
 	<automation uxui="tablet" userAgentType="tablet">
 		<interaction name="Client: raise a request">...</interaction>
 	</automation>
 	<automation uxui="desktop" userAgentType="desktop">
 		<interaction name="Staff: find it by {var:number}">...</interaction>
 	</automation>
-</workflow>
+</scenario>
 ```
 
-The `<workflow>`'s optional `testStrategy` is the default for its automations
+The `<scenario>`'s optional `testStrategy` is the default for its automations
 that state none; an automation's own `testStrategy` wins. Its optional
-`<description>`, before the automations, says what the workflow tests
+`<description>`, before the automations, says what the scenario tests
 ([Descriptions](#descriptions)).
 
-An IT runs a workflow with `util.AbstractInterpretedSailWorkflow`:
+An IT runs a scenario with `util.AbstractInterpretedSailScenario`:
 
 ```java
-class RequestWorkflowSailIT extends AbstractInterpretedSailWorkflow {
+class RequestScenarioSailIT extends AbstractInterpretedSailScenario {
 	@Test
 	void request() {
 		viewRoles("client{run}", "todo.ToDoClient");
-		sailWorkflow("sail/apps/request-1-client.xml", "sail/apps/request-2-staff.xml");
-		// or sailWorkflow("sail/apps/request-workflow.xml") for a <workflow> file
+		sailScenario("sail/apps/request-1-client.xml", "sail/apps/request-2-staff.xml");
+		// or sailScenario("sail/apps/request-scenario.xml") for a <scenario> file
 	}
 }
 ```
@@ -826,24 +825,24 @@ class RequestWorkflowSailIT extends AbstractInterpretedSailWorkflow {
 - The server lock is taken once, by the first automation, and held until the
   test class has finished.
 - [View roles](#the-test-user) work as in a single script, including users
-  named with `{run}`, which is the workflow's token.
-- The workflow stops at the first automation that fails, and the failure names
+  named with `{run}`, which is the scenario's token.
+- The scenario stops at the first automation that fails, and the failure names
   the file and the automation.
-- `util.sail.SailWorkflow` does the work, so a test that extends another base
+- `org.skyve.sail.SailScenario` does the work, so a test that extends another base
   (as the Biz Hub Apps ITs extend `AbstractH2Test`) can use it directly.
 - The settings are resolved, and checked, for each automation as it starts,
   with the test's `settings()` ([Settings](#settings)). With
-  `sail.keepMedia=failed`, a workflow's snapshots and video are deleted only if
-  the whole workflow passed.
+  `sail.keepMedia=failed`, a scenario's snapshots and video are deleted only if
+  the whole scenario passed.
 
-`XMLMetaData.unmarshalSAILWorkflowFile` and `unmarshalSAILWorkflowString` read a
-`<workflow>`, or a single `<automation>` as a workflow of one. The existing
+`XMLMetaData.unmarshalSAILScenarioFile` and `unmarshalSAILScenarioString` read a
+`<scenario>`, or a single `<automation>` as a scenario of one. The existing
 `unmarshalSAIL*` methods read an `<automation>` only.
 
 ### Suites
 
 A suite is an execution plan of independent members. Each member is a
-workflow file, or an automation file (a workflow of one). Set-up members run
+scenario file, or an automation file (a scenario of one). Set-up members run
 first, then the ordinary members, then an optional restore. The admin suite,
 `sail/admin/admin.suite.xml`, is the complete example of a suite with a
 backup and restore bracket; the kitchen sink suite,
@@ -870,7 +869,7 @@ such requirement.
 
 | Element or attribute | Meaning |
 |---|---|
-| `suite@testStrategy` | The default strategy for the automations of unlocked members, when neither the automation nor its workflow states one |
+| `suite@testStrategy` | The default strategy for the automations of unlocked members, when neither the automation nor its scenario states one |
 | `suite@evidence` | `none`, `failures`, `snapshots`, `video` or `all`: the evidence the suite asks its run to keep. A run's `sail.evidence` replaces it; see [Settings](#settings). |
 | `description` | What the suite tests, in words, before the `<viewRoles>`. At most one. See [Descriptions](#descriptions). |
 | `viewRoles@user`, `role` | The roles the views are built with for a user that the members sign in as, as `viewRoles(...)` registers them ([The test user](#the-test-user)). One `<viewRoles>` per user, with at least one `<role>`. The user can hold `{run}` and `{var:name}`. |
@@ -887,9 +886,9 @@ to it exactly as written. A file may be listed once.
 **Independence.** Each member is a run of its own: it has its own `{run}` token
 and starts with no captured variables, and it signs in for itself. Data that
 one member makes cannot be found by `{run}` in the next. A journey whose steps
-share data is one member: a [workflow](#workflows). A member that passes hands
+share data is one member: a [scenario](#scenarios). A member that passes hands
 its browser to the next member when the next needs the same configuration, as
-a workflow's automations do; a member that fails has its browser stopped, so
+a scenario's automations do; a member that fails has its browser stopped, so
 the next starts clean. The suite stops its last browser when it ends, even
 after a failure.
 
@@ -910,7 +909,7 @@ code:
 or from code, call `browserPerMember()` on the suite before `run()`:
 
 ```java
-SailSuite.resource("sail/admin/admin.suite.xml", workflow).browserPerMember().run();
+SailSuite.resource("sail/admin/admin.suite.xml", scenario).browserPerMember().run();
 ```
 
 An example of carried-over state is Chrome's "Change your password" prompt,
@@ -944,11 +943,11 @@ restore always run. A choice that chooses no member fails before anything
 runs, listing the members.
 
 **Test strategies and locks.** An automation's strategy is its own, else its
-workflow's, else, for an unlocked member, the suite's. A run's override
+scenario's, else, for an unlocked member, the suite's. A run's override
 (`sail.testStrategy` from `-D`, the environment, code or the properties file)
 applies to unlocked members. Set-up members and the restore are always
 locked, and `lockTestStrategy="true"` locks an ordinary member. A locked member
-runs with its automation's or workflow's strategy, else Assert: it ignores both
+runs with its automation's or scenario's strategy, else Assert: it ignores both
 the run's override and the suite's default. Each chosen locked member that an
 override does not reach is noted in the trace and the summary:
 `override Verify from -Dsail.testStrategy not applied to 00-backup.xml: locked (set-up)`.
@@ -992,15 +991,15 @@ files exist.
 
 | From | Call |
 |---|---|
-| An IT that extends `util.AbstractInterpretedSailWorkflow` | `sailSuite("sail/admin/admin.suite.xml")` for a classpath resource, `sailSuiteFile(path)` for a file |
-| Any test, with a `SailWorkflow` engine | `SailSuite.resource(name, engine).run()` or `SailSuite.file(path, engine).run()`; the suite uses the engine's settings, view roles and browsers. `settings(code)` on the suite gives it and its engine a test's settings. |
-| Any test, for an entry of any kind | `SailSuite.runEntry(entry, engine)`: a `<suite>` as a suite, a `<workflow>` or `<automation>` as a workflow; a file path if such a file exists, else a classpath resource (as `SailRunIT` and `sailRun(entry)` on the workflow base do) |
+| An IT that extends `util.AbstractInterpretedSailScenario` | `sailSuite("sail/admin/admin.suite.xml")` for a classpath resource, `sailSuiteFile(path)` for a file |
+| Any test, with a `SailScenario` engine | `SailSuite.resource(name, engine).run()` or `SailSuite.file(path, engine).run()`; the suite uses the engine's settings, view roles and browsers. `settings(code)` on the suite gives it and its engine a test's settings. |
+| Any test, for an entry of any kind | `SailSuite.runEntry(entry, engine)`: a `<suite>` as a suite, a `<scenario>` or `<automation>` as a scenario; a file path if such a file exists, else a classpath resource (as `SailRunIT` and `sailRun(entry)` on the scenario base do) |
 | No Java | `sail.SailRunIT` with `-Dsail.run=...`; see [For BAs and testers](#for-bas-and-testers) |
 
 `XMLMetaData.unmarshalSAILSuiteFile(file)` and
 `unmarshalSAILSuiteString(xml, name)` read and validate a `<suite>`.
 `XMLMetaData.sailRootOfFile` and `sailRootOfString` say whether a SAIL
-document is a `SUITE`, a `WORKFLOW` or an `AUTOMATION`.
+document is a `SUITE`, a `SCENARIO` or an `AUTOMATION`.
 
 **The older builder is deprecated.** The builder
 `new SailSuite(folder).setUp(...).files(...).restore(file, requires...).run(Consumer)`
@@ -1030,14 +1029,14 @@ in the [op-code reference](#op-code-reference).
 
 ### Descriptions
 
-A `<description>` says, in words, what a suite, a workflow, an automation or
+A `<description>` says, in words, what a suite, a scenario, an automation or
 an interaction is for, so that someone reading the results, who may never
 see the XML, can follow the story of the testing: who does what, in which UI,
 and what is checked. It is optional, at most one, and the first child of its
 element:
 
 ```xml
-<workflow xmlns="http://www.skyve.org/xml/sail">
+<scenario xmlns="http://www.skyve.org/xml/sail">
 	<description>
 		Ben claims a taxi fare with a receipt, and Rob approves it.
 
@@ -1050,7 +1049,7 @@ element:
 			<method>...</method>
 		</interaction>
 	</automation>
-</workflow>
+</scenario>
 ```
 
 - It is plain text. A blank line starts a new paragraph. Other line breaks and
@@ -1058,9 +1057,9 @@ element:
 - It is shown as written: `{run}` and `{var:name}` are not substituted, so it
   reads the same in every run. Use a [`comment`](#other-steps) step for a line
   that shows the run's values.
-- A workflow of several files has no `<workflow>` element to describe it:
-  each file's `<automation>` describes its leg. When several `<workflow>`
-  files run as one workflow, their descriptions are shown together, each
+- A scenario of several files has no `<scenario>` element to describe it:
+  each file's `<automation>` describes its leg. When several `<scenario>`
+  files run as one scenario, their descriptions are shown together, each
   once, in order.
 - It is not a step: it has no number, no outcome and no screenshot, and it
   does nothing in the browser.
@@ -1073,18 +1072,18 @@ Where it shows:
 | Description of | List of runs (`index.html`) | Film strip and video player | Build log |
 |---|---|---|---|
 | The suite | Under a heading for the suite, over its members' runs | Above the steps, headed "Suite" and the suite's file | When the suite starts, and again just before its summary, as `SAIL suite <file> description: <paragraph>` |
-| The workflow | Under the workflow's heading; on its run for a workflow of one | Above the steps, headed "Workflow" | When the workflow starts, as `SAIL workflow description: <paragraph>` |
+| The scenario | Under the scenario's heading; on its run for a scenario of one | Above the steps, headed "Scenario" | When the scenario starts, as `SAIL scenario description: <paragraph>` |
 | The automation | Under the run's title | Above the steps, headed "This run" | After the settings, as `  Automation: <paragraph>` |
 | The interaction | | Under the interaction's name, in the film strip and in the player's list of steps | Under `Interaction: <name>`, as `  About: <paragraph>` |
 
-In the video player, the suite's, workflow's and automation's descriptions are
+In the video player, the suite's, scenario's and automation's descriptions are
 folded under "What this run tests", so that the video keeps the window's
-height. The list of runs' filter also matches the suite's and the workflow's
+height. The list of runs' filter also matches the suite's and the scenario's
 descriptions.
 
 `Descriptions.normalise` (skyve-core,
 `org.skyve.metadata.sail.language`) tidies the text as it is read, and
-`getDescription()` on `Suite`, `Workflow`, `Automation` and `Interaction`
+`getDescription()` on `Suite`, `Scenario`, `Automation` and `Interaction`
 returns it (or `null`).
 
 ### Contexts
@@ -1138,7 +1137,7 @@ then it is the millisecond after the last token's, so runs started at once (a
 load test's virtual users) get different tokens, and a token can be a few
 milliseconds ahead of the clock. A new token is made for each automation, which
 means once per script file, unless the automation is part of a
-[workflow](#workflows), whose automations share one token. Each member of a
+[scenario](#scenarios), whose automations share one token. Each member of a
 [suite](#suites) is a run of its own, so a value created with `{run}` in one
 member cannot be found with `{run}` in the next.
 
@@ -1173,7 +1172,7 @@ again:
 - A name is a letter, then letters, digits or underscores.
 - Capturing the same variable again replaces its value.
 - Variables last for one automation, which means one script file, or for a
-  whole [workflow](#workflows). A suite's next member starts with none
+  whole [scenario](#scenarios). A suite's next member starts with none
   captured.
 - Using a variable that has not been captured or supplied fails the step, and
   the message lists the variables that are defined.
@@ -1185,7 +1184,7 @@ again:
   `AbstractSmartClientInterpretedSail` and `AbstractPrimeFacesInterpretedSail`
   is the same). Passwords belong there, never in a script. A recorded script
   signs in with `{var:password}`, so its run supplies `password`. A value a
-  step captures replaces a supplied one, and a workflow keeps what an earlier
+  step captures replaces a supplied one, and a scenario keeps what an earlier
   automation captured. The executor's `useVariables` is deprecated.
 
 `{run}` and `{var:name}` are substituted in:
@@ -1225,7 +1224,7 @@ the table under [Other steps](#other-steps) says, except `waitFor` and
 `testScript`, which only read.
 
 ```xml
-<call className="util.sail.EchoCall" variable="echo">
+<call className="org.skyve.sail.EchoCall" variable="echo">
 	<parameter name="text" value="made {run}" />
 </call>
 <executeAsync variable="status"><![CDATA[
@@ -1313,7 +1312,7 @@ only.
   assertion follows the test strategy (under Assert it stops the run, as that
   step's failure), and a step that throws makes the call throw.
 - A handler that needs the browser casts the executor to
-  `util.sail.InterpretedWebDriverExecutor` and calls its `getDriver()`, which
+  `org.skyve.sail.InterpretedWebDriverExecutor` and calls its `getDriver()`, which
   gives the `WebDriver`, or its `getSelenide()`, which gives the leg's Selenide,
   to restart the browser on another device (see
   [Devices and browser profiles](#devices-and-browser-profiles)). Those are the
@@ -1384,7 +1383,7 @@ box as the page shows it. The harness sets the box as a user does, by clicking
 its label: the box itself is hidden, and a script that set its `checked` would
 not fire the page's own `change` handling. It fails the step if the click does
 not set the box. Generated PrimeFaces code calls `login(customer, user,
-password, remember)` on `util.sail.PrimeFacesSelenium` when `remember` is set.
+password, remember)` on `org.skyve.sail.PrimeFacesSelenium` when `remember` is set.
 
 A signed out browser is sent to the sign in page, which has no error messages,
 so a script used to pass while signed out. The harness now checks:
@@ -1536,8 +1535,12 @@ of these defaults from the current context.
 
 A list step that names no `module`, `document`, `query` or `model` uses the
 list the context shows: the one `navigateList` or a list menu item opened, with
-its query or model. Name the list when the view shows more than one, such as an
-edit view's list grids.
+its query or model. On an edit view, which has no such list, a step that names no
+`module`, `document`, `query` or `model` means the view's own document, in both
+renderers. Its module is the step's `module` when it has one, and otherwise the
+view's module, so it agrees with the identifier `navigateList` gives. A `document` of
+the view's own module works without a `module`. Name the
+list when the view shows more than one, such as an edit view's list grids.
 
 `listGridFilter` and `listGridSort` check `column` against the list's query
 before they touch the page. A column that is not in the query, or that the
@@ -1748,70 +1751,82 @@ Foundry. Skyve's own tests are set up in `skyve-war` already.
 
 ### The harness
 
-The harness is not a jar. It is test source in `skyve-war/src/test/java/util/**`
-and `skyve-war/src/test/resources/util/**`, and `skyve:assemble` copies both
-folders into the app's `src/test` tree with the rest of the Skyve template.
-Assemble also changes the customer in `util.InternalBaseH2Test` to the app's
-customer, so the views are built for it.
-
-- Do not edit the harness in an app. Assemble deletes the app's files under
-  both `util` folders before it copies, so changes are lost. Fix the harness
-  in Skyve instead.
-- Keep the app's own tests out of `util`, for example in a `sail` package.
-- An app assembled before Skyve 10 has no `util/sail/smartclient-sail.js`, and
-  every SC test fails saying it is not on the test classpath. Assemble again.
-
-### Dependencies
-
-The harness needs these test-scope dependencies, as `skyve-war/pom.xml` has
-them. Most Skyve apps have all but Selenide and Mojarra. Use the versions the
-app's pom manages, or else Skyve's root `pom.xml`.
+The harness engine is the `skyve-sail` jar, package `org.skyve.sail` (with
+`org.skyve.sail.browser`, `org.skyve.sail.call`, `org.skyve.sail.commands` and
+`org.skyve.sail.commands.impl`). An app adds it as one
+dependency, at test scope, with the version Skyve has:
 
 ```xml
-<!-- JUnit 5 -->
 <dependency>
-	<groupId>org.junit.jupiter</groupId>
-	<artifactId>junit-jupiter-engine</artifactId>
-	<scope>test</scope>
-</dependency>
-<!-- CDI for Skyve on H2 in the test JVM -->
-<dependency>
-	<groupId>org.jboss.weld.se</groupId>
-	<artifactId>weld-se-core</artifactId>
-	<scope>test</scope>
-</dependency>
-<!-- The browser driver -->
-<dependency>
-	<groupId>com.codeborne</groupId>
-	<artifactId>selenide</artifactId>
-	<version>7.12.1</version>
-	<scope>test</scope>
-</dependency>
-<!-- Mojarra, for the PF executor's component trees; without it:
-     ClassNotFoundException: com.sun.faces.util.Util -->
-<dependency>
-	<groupId>org.glassfish</groupId>
-	<artifactId>jakarta.faces</artifactId>
-	<version>4.0.11</version> <!-- Skyve's mojarra.version -->
-	<scope>test</scope>
-</dependency>
-<!-- Jakarta Mail and EL implementations, and mocks for the OmniFaces CDI bootstrap -->
-<dependency>
-	<groupId>org.eclipse.angus</groupId>
-	<artifactId>jakarta.mail</artifactId>
-	<scope>test</scope>
-</dependency>
-<dependency>
-	<groupId>org.glassfish.expressly</groupId>
-	<artifactId>expressly</artifactId>
-	<scope>test</scope>
-</dependency>
-<dependency>
-	<groupId>org.springframework</groupId>
-	<artifactId>spring-test</artifactId>
+	<groupId>org.skyve</groupId>
+	<artifactId>skyve-sail</artifactId>
+	<version>${skyve.version}</version>
 	<scope>test</scope>
 </dependency>
 ```
+
+Keep `<scope>test</scope>`. The jar carries Selenide, Weld, JUnit and the rest of
+the [dependencies](#dependencies) at compile scope so that they reach the app
+at test scope. At compile scope they would go into the WAR.
+
+Declare it after `skyve-web`. Maven settles a tie between two equally deep
+versions by declaration order, and a version that a test dependency wins still goes
+into the WAR when a compile dependency needs the same library. Declared first, it
+gives Selenide's newer commons-io to the WAR.
+
+The test bases are not in the jar. They are source in `skyve-war/src/test/java/util`:
+the H2 bases (`InternalBaseH2Test`, `AbstractH2Test`, `AbstractDomainTest` and the
+rest), `AbstractPrimeFacesInterpretedSail` and the other two SAIL bases.
+`skyve:assemble` copies them into the app's `src/test/java/util` with the rest of the
+Skyve template, and changes the customer in `util.InternalBaseH2Test` to the app's
+customer, so the views are built for it. The bases are the app's to customise: the
+SAIL bases decide how the browser user is built, and several of their methods are
+`final`, so a change is made in the app's copy. Assemble keeps its usual rule for
+`util`: it deletes every file under the app's `src/test/java/util` before it copies,
+so back up a changed base first and merge Skyve's changes back as usual. Bases
+refer only to `org.skyve.sail`, Skyve's main code and each other.
+
+- Do not edit the harness engine in an app. It is a jar. Fix it in Skyve instead.
+- Keep the app's own tests and calls out of `util`, for example in a `sail`
+  package.
+- The jar's tests are in Skyve's repository and do not run in an app's build.
+  They are in `skyve-sail/src/test/java/org/skyve/sail/**` when they need nothing
+  from `skyve-war`, and in `skyve-war/src/test/java/org/skyve/sail/**` (same
+  package) when they need its metadata (such as `schemas/*.xsd`, for tests that
+  parse SAIL), H2 or a Skyve server. Two tests guard the split:
+  `sail.HarnessSelfContainedTest` (skyve-war) fails when a base in `util` uses more
+  than `org.skyve.sail`, Skyve's main code and other `util` classes, and
+  `org.skyve.sail.SailSelfContainedTest` (skyve-sail) fails when the jar's main
+  source or resources refer to `util` or `modules`.
+
+### Dependencies
+
+Adding `skyve-sail` is all an app needs. It brings these test-scope dependencies,
+so an app does not list them, and need not pin them:
+
+- `skyve-web` and `skyve-ext`;
+- Selenide (`com.codeborne:selenide`), the browser driver;
+- Mojarra (`org.glassfish:jakarta.faces`), for the PF executor's component trees;
+  without it the harness fails with `ClassNotFoundException: com.sun.faces.util.Util`;
+- JUnit 5 (`org.junit.jupiter:junit-jupiter-engine`);
+- Weld (`org.jboss.weld.se:weld-se-core`), CDI for Skyve on H2 in the test JVM;
+- Jakarta Mail (`org.eclipse.angus:jakarta.mail`) and Expressly
+  (`org.glassfish.expressly:expressly`), the mail and EL implementations;
+- `org.springframework:spring-test`, mocks for the OmniFaces CDI bootstrap;
+- `org.junit.vintage:junit-vintage-engine`, with JUnit 4.13.2, Hamcrest 1.3 and the
+  JUnit 4 runner, which the assembled `AbstractH2TestForJUnit4` and
+  `AbstractDomainTest` need.
+
+H2 comes through `skyve-ext`.
+
+Their versions come from Skyve's root `pom.xml`, through the jar's parent. An app's
+own pin of one of them is harmless to keep: the app's declaration wins. Removing the
+pins is optional, and it changes which version Maven picks where several are on offer
+(the nearest wins). An app that removes them should build its WAR before and after,
+and compare `WEB-INF/lib`. In one app, an older commons-lang3 from wiremock broke
+compilation until it was excluded, and commons-io fell from 2.21.0 to 2.11.0. Weld and
+JUnit do not reach the WAR when the pins go: `skyve-web`'s Weld is optional, and
+`skyve-ext` excludes the JUnit and `jackson-core` that h2gis brings.
 
 ### Where scripts go
 
@@ -1842,7 +1857,7 @@ Declaring `testResources` replaces Maven's default, so repeat
 To catch schema errors in the unit build, add a test like
 `sail.SailScriptsUnmarshalTest`, which finds each script's root with
 `XMLMetaData.sailRootOfFile`, then unmarshals it with
-`unmarshalSAILSuiteFile`, `unmarshalSAILWorkflowFile` or `unmarshalSAILFile`.
+`unmarshalSAILSuiteFile`, `unmarshalSAILScenarioFile` or `unmarshalSAILFile`.
 
 ### Keeping SAIL out of the build
 
@@ -1889,8 +1904,8 @@ services.
 Skyve's own build has a fuller profile, `sail` in the root `pom.xml`, that runs
 the ITs through failsafe by JUnit tag ([Commands](#commands)), and a generic
 runner, `sail.SailRunIT`, for scripts and suites with no Java
-([For BAs and testers](#for-bas-and-testers)). `skyve:assemble` copies neither
-(they are outside `util`): an app that wants them copies `SailRunIT` into its
+([For BAs and testers](#for-bas-and-testers)). Neither is in the jar nor in `util`, so
+`skyve:assemble` copies neither: an app that wants them copies `SailRunIT` into its
 own `sail` package, tags its ITs, and adds a profile like Skyve's.
 
 ### A test class
@@ -1906,9 +1921,9 @@ package sail;
 import org.junit.jupiter.api.Test;
 
 import util.AbstractPrimeFacesInterpretedSail;
-import util.sail.BrowserConfiguration;
-import util.sail.BrowserConfiguration.Browsers;
-import util.sail.Devices;
+import org.skyve.sail.BrowserConfiguration;
+import org.skyve.sail.BrowserConfiguration.Browsers;
+import org.skyve.sail.Devices;
 
 class ContactsSailIT extends AbstractPrimeFacesInterpretedSail {
 	ContactsSailIT() {
@@ -1935,8 +1950,8 @@ class ContactsSailIT extends AbstractPrimeFacesInterpretedSail {
 - `sailResource`, `sailFile` and `sailString` run a script from the classpath,
   a file or a string. `viewRoles` is described in [The test user](#the-test-user)
   and `variable` in [The run token and variables](#the-run-token-and-variables).
-  Workflows and suites use `AbstractInterpretedSailWorkflow` (see
-  [Workflows](#workflows) and [Suites](#suites)).
+  Scenarios and suites use `AbstractInterpretedSailScenario` (see
+  [Scenarios](#scenarios) and [Suites](#suites)).
 - `settings()` is the test's code level of the [settings](#settings): every
   `-D` option can be set there, for a quick change without touching the
   command, e.g. `settings().timeoutSeconds(60)` in the constructor.
@@ -2031,16 +2046,31 @@ ITs where you meant to run unit tests.
 
 ### The SAIL ITs
 
+The ITs marked `org/skyve/sail` test the harness itself. They are in that package, in
+Skyve's test source and not in the `skyve-sail` jar, so an app has none of them. The ones
+that need no Skyve server (here `SelenideFocusProbeSailIT`,
+`PrimeFacesSelenideClickSailIT`, `PasswordPromptSailIT` and `SailMediaPagesSailIT`) are in
+`skyve-sail/src/test/java/org/skyve/sail/`; the ones that sign in to a server are in
+`skyve-war/src/test/java/org/skyve/sail/`. Run a server-free one from `skyve-sail`, and its
+evidence goes under `skyve-sail/target/sail/`:
+
+```bash
+mvn -o -pl skyve-sail -am verify -Psail -Dsail.baseUrl=http://localhost:1/skyve/ \
+	-Dit.test=SelenideFocusProbeSailIT -Dfailsafe.failIfNoSpecifiedTests=false
+```
+
+A `-pl skyve-war -am -Psail` run includes them too.
+
 | IT | Script | Renderer | Tags |
 |---|---|---|---|
-| `KitchenSinkSuiteSailIT` | `sail/kitchenSink/kitchensink.suite.xml`: the PF and SC conformance scripts, the PF row link script, the SC find script and a one-file workflow; see [Kitchen sink: conformance](#kitchen-sink-conformance). It supplies `{var:password}` in code. | both | `sail` `smoke` |
+| `KitchenSinkSuiteSailIT` | `sail/kitchenSink/kitchensink.suite.xml`: the PF and SC conformance scripts, the PF row link script, the SC find script and a one-file scenario; see [Kitchen sink: conformance](#kitchen-sink-conformance). It supplies `{var:password}` in code. | both | `sail` `smoke` |
 | `PrimeFacesKitchenSinkSailIT` | the kitchen sink checks that need Java: a switch to SmartClient with PrimeFaces' user menu and `<switchMode/>` back (`switchModeFromSmartClient`), the find and option steps' failures (`unmatchedOptionsColumnsAndRowsFail`), and the window steps' and `listGridTool`'s failures (`windowAndToolFailures`) | PF, tablet | `sail` `smoke` |
 | `ConvertersSuiteSailIT` | `sail/kitchenSink/converters.suite.xml`: a member per group of converters and renderer (`pf/pf-converters-*.xml`, `sc/sc-converters-*.xml`): entry in fields and inline grid cells, then Vue list grid and data table filters (PF) or list grid filters (SC); see [Kitchen sink: converters](#kitchen-sink-converters) | both, PF tablet | `sail` |
 | `CockpitSuiteSailIT` | `sail/kitchenSink/cockpit.suite.xml`: the cockpit in each renderer (`pf/pf-cockpit.xml`, `sc/sc-cockpit.xml`): a push to the badge, docking, staying open across a page load, refused record links (SC), mark read; see [Kitchen sink: cockpit](#kitchen-sink-cockpit) | both, PF tablet | `sail` |
 | `InboxSuiteSailIT` | `sail/kitchenSink/inbox.suite.xml`: the cockpit's Inbox tab in each renderer (`pf/pf-inbox.xml`, `sc/sc-inbox.xml`), filled by the kitchen sink's stand-in provider: a push fills it, Show more, inert text, overdue items, the three kinds of link and a bad one, a change seen in a second tab, a failing provider and Try again; `99-clear.xml` clears the inbox last, whatever failed; see [Kitchen sink: inbox](#kitchen-sink-inbox) | both, PF tablet | `sail` |
 | `VueListGridSuiteSailIT` | `sail/kitchenSink/vueListGrid.suite.xml`: three members (`pf/pf-vue-list-grid-*.xml`) that drive the Vue list grid in an edit view and a list view with the list grid steps and the Vue list grid calls; see [Kitchen sink: Vue list grid](#kitchen-sink-vue-list-grid) | PF, tablet | `sail` |
 | `SmartClientKitchenSinkSailIT` | inline scripts that check the find steps' failures (`findFailures`) and the window steps' failures (`windowFailures`) | SC | `sail` `smoke` |
-| `KitchenSinkWorkflowSailIT` | `sail/kitchenSink/workflow/workflow-1..3`: a workflow of three files (PF tablet, SC, PF tablet); the one-file workflow is a member of the kitchen sink suite | both | `sail` `smoke` |
+| `KitchenSinkScenarioSailIT` | `sail/kitchenSink/scenario/scenario-1..3`: a scenario of three files (PF tablet, SC, PF tablet); the one-file scenario is a member of the kitchen sink suite | both | `sail` `smoke` |
 | `PrimeFacesSailTestStrategyIT` | inline scripts, 3 tests, one per strategy; refuses a `sail.testStrategy` override | PF, tablet | `sail` `smoke` |
 | `PrimeFacesFocusSailIT` | where a page puts the focus: a rerender low in a long view keeps the scroll and the focus; a loaded view focuses its first input | PF, tablet | `sail` |
 | `PrimeFacesRequiredMessagesSailIT` | when required-field messages show: not when a view first renders, after a rerender without client validation or for an action with `clientValidation="false"`; only for an action with client validation. One inline script per UX/UI | PF, tablet, phone and external | `sail` |
@@ -2056,25 +2086,25 @@ ITs where you meant to run unit tests.
 | `SmartClientServerRolesSailIT` | `sail/admin/sc/03-security-admin.xml` with no `viewRoles` registration: the new user's views are built with the roles the server reports. Needs `sail.recording` on. | SC | `sail` `admin` `recording` |
 | `SmartClientRecorderRoundTripSailIT` | records `sail/kitchenSink/sc/sc-recorder-round-trip.xml`, `sc-recorder-round-trip-more.xml` (grids, lookups, uploads, list filters, captures, questions), `sc-recorder-round-trip-windows.xml` (new windows, list grid tools, back and refresh), `sc-recorder-round-trip-converters.xml` (dates, times and numbers on other converters than the defaults, and a decimal with no converter), an ordered list membership, an admin contacts workflow and checks added through the panel, and replays the recordings; also checks that the home page is unchanged unless recording. See [Recording](#recording). Needs `sail.recording` on. | SC | `sail` `recording` |
 | `PrimeFacesRecorderRoundTripSailIT` | records `sail/kitchenSink/pf/pf-recorder-round-trip.xml`, `pf-recorder-round-trip-more.xml` (grids, lookups, uploads, list filters and a data table's filters and sorts, captures, questions), `pf-recorder-round-trip-windows.xml` (new windows, back and refresh), `pf-recorder-round-trip-converters.xml` (dates, times and numbers on other converters than the defaults, and a decimal with no converter), an admin contacts workflow and checks added through the panel, and replays the recordings; also checks the sign out warning and that pages are unchanged unless recording. See [Recording](#recording). Needs `sail.recording` on. | PF, tablet | `sail` `recording` |
-| `SelenideFocusProbeSailIT` (`util/sail`) | what counts as the window losing the OS focus, on a `data:` page with a frame; needs Chrome but no server | none | `sail` |
+| `SelenideFocusProbeSailIT` (`org/skyve/sail`) | what counts as the window losing the OS focus, on a `data:` page with a frame; needs Chrome but no server | none | `sail` |
 | `SailRunIT` | the suites and scripts that `sail.run` names; skipped when it is not set. See [For BAs and testers](#for-bas-and-testers). | per script | `sail` |
 | `KitchenSinkLoadSailIT` (`sail/load`) | a [load run](#load-testing) of the kitchen sink suite: 5 virtual users over 20 seconds, one iteration each, a 20 minute time limit; leaves out `pf-kitchensink-sail.xml`, whose wrong-password sign in would lock admin out for every user | both | `sail` `performance` |
-| `PrimeFacesSelenideClickSailIT` (`util/sail`) | a click on a tab that a scrolled tab strip puts under a fixed side menu: the harness centres the covered element across as well as down, as a user would scroll it into view; on a `data:` page, so it needs Chrome but no server | none | `sail` |
-| `SailSuiteLoginSailIT` (`util/sail`) | a suite of two members in a real browser, opted in with `browserPerMember()`: the first signs in and out in several automations and leaves a local storage entry, and the second signs in first and does not find it | PF, desktop | `sail` |
-| `LoginRememberSailIT` (`util/sail`) | `<login remember="true"/>` on a Chrome profile: after a restart on the profile the browser is still signed in; with `remember="false"` it is signed out, the next `navigateList` fails with the signed out message, and `<testSuccess/>` on the sign in page fails | PF, tablet | `sail` |
-| `RememberMePerDeviceSailIT` (`util/sail`) | two Chrome profiles (a phone and a PC) sign in as `admin` with `<login remember="true"/>`; `<logout/>` on the PC; after a restart the phone is still signed in (signing out ends Remember me in that browser only) and the PC is signed out | PF | `sail` |
-| `TwoFactorRememberSailIT` (`util/sail`) | a two-factor (email) sign in as `admin` with Remember me, entering the code the server logged, is signed in after a restart with no code asked (also after a mistyped code); without Remember me it is signed out. Needs the server set up for email two-factor with bogus mail, and `-Dsail.serverLog` (or `SAIL_SERVER_LOG`) naming its log; skipped without it | PF | `sail` |
-| `SignOutOtherSessionsSailIT` (`util/sail`) | two Chrome profiles (a phone and a PC) sign in as `admin` with `<login remember="true"/>`; on the PC, My Current Sessions, `SignOutOtherSessions` confirmed; after a restart the phone is signed out and the PC is still signed in. A second test does the same with the administrator's `SignOutEverywhere` on their own user (it keeps this browser) | PF | `sail` |
-| `SignOutOtherSessionsSmartClientSailIT` (`util/sail`) | the same two actions in SmartClient: the confirmation, the message and that this browser's own session carries on | SC | `sail` |
-| `PasswordPromptSailIT` (`util/sail`) | real typing reaches a page 3 s after a sign in as `setup` / `setup`, a leaked pair whose Chrome prompt otherwise blocks all input; a JDK `HttpServer` serves the form, so it needs Chrome (headed) and the network but no Skyve server | none | `sail` |
-| `SailMediaPagesSailIT` (`util/sail`) | the media pages in a headless Chrome. The video player: the steps in words by interaction, a clicked step is the step shown, as it finished (also one during which no frame was drawn), the step buttons and arrow keys, seeking, and playing to the end. The list of runs: "Failed only" and the text filter hide the runs, suite, file and workflow headings and sessions with nothing to show, and the filter matches the suite's, workflow's and runs' descriptions. A run page's previous and next run buttons: to the neighbours' pages of the same kind (else the other), across sessions, with the run's place in its session, opened by URL and from the file system; none without `runs-order.js`. A JDK `HttpServer` serves the generated pages, so it needs Chrome but no Skyve server | none | `sail` |
+| `PrimeFacesSelenideClickSailIT` (`org/skyve/sail`) | a click on a tab that a scrolled tab strip puts under a fixed side menu: the harness centres the covered element across as well as down, as a user would scroll it into view; on a `data:` page, so it needs Chrome but no server | none | `sail` |
+| `SailSuiteLoginSailIT` (`org/skyve/sail`) | a suite of two members in a real browser, opted in with `browserPerMember()`: the first signs in and out in several automations and leaves a local storage entry, and the second signs in first and does not find it | PF, desktop | `sail` |
+| `LoginRememberSailIT` (`org/skyve/sail`) | `<login remember="true"/>` on a Chrome profile: after a restart on the profile the browser is still signed in; with `remember="false"` it is signed out, the next `navigateList` fails with the signed out message, and `<testSuccess/>` on the sign in page fails | PF, tablet | `sail` |
+| `RememberMePerDeviceSailIT` (`org/skyve/sail`) | two Chrome profiles (a phone and a PC) sign in as `admin` with `<login remember="true"/>`; `<logout/>` on the PC; after a restart the phone is still signed in (signing out ends Remember me in that browser only) and the PC is signed out | PF | `sail` |
+| `TwoFactorRememberSailIT` (`org/skyve/sail`) | a two-factor (email) sign in as `admin` with Remember me, entering the code the server logged, is signed in after a restart with no code asked (also after a mistyped code); without Remember me it is signed out. Needs the server set up for email two-factor with bogus mail, and `-Dsail.serverLog` (or `SAIL_SERVER_LOG`) naming its log; skipped without it | PF | `sail` |
+| `SignOutOtherSessionsSailIT` (`org/skyve/sail`) | two Chrome profiles (a phone and a PC) sign in as `admin` with `<login remember="true"/>`; on the PC, My Current Sessions, `SignOutOtherSessions` confirmed; after a restart the phone is signed out and the PC is still signed in. A second test does the same with the administrator's `SignOutEverywhere` on their own user (it keeps this browser) | PF | `sail` |
+| `SignOutOtherSessionsSmartClientSailIT` (`org/skyve/sail`) | the same two actions in SmartClient: the confirmation, the message and that this browser's own session carries on | SC | `sail` |
+| `PasswordPromptSailIT` (`org/skyve/sail`) | real typing reaches a page 3 s after a sign in as `setup` / `setup`, a leaked pair whose Chrome prompt otherwise blocks all input; a JDK `HttpServer` serves the form, so it needs Chrome (headed) and the network but no Skyve server | none | `sail` |
+| `SailMediaPagesSailIT` (`org/skyve/sail`) | the media pages in a headless Chrome. The video player: the steps in words by interaction, a clicked step is the step shown, as it finished (also one during which no frame was drawn), the step buttons and arrow keys, seeking, and playing to the end. The list of runs: "Failed only" and the text filter hide the runs, suite, file and scenario headings and sessions with nothing to show, and the filter matches the suite's, scenario's and runs' descriptions. A run page's previous and next run buttons: to the neighbours' pages of the same kind (else the other), across sessions, with the run's place in its session, opened by URL and from the file system; none without `runs-order.js`. A JDK `HttpServer` serves the generated pages, so it needs Chrome but no Skyve server | none | `sail` |
 
 To run the SAIL unit tests without any browser IT, exclude ITs and give a base
 URL that nothing answers:
 
 ```bash
-mvn -pl skyve-core,skyve-ext,skyve-web,skyve-war -am test \
-	-Dtest='org/skyve/impl/sail/**/*Test,org/skyve/metadata/sail/**/*Test,org/skyve/impl/generate/sail/**/*Test,modules/admin/ControlPanel/actions/*SAIL*,sail/SailScriptsUnmarshalTest,sail/SailLanguageCoverageTest,util/sail/*Test,!*IT' \
+mvn -pl skyve-core,skyve-ext,skyve-web,skyve-sail,skyve-war -am test \
+	-Dtest='org/skyve/impl/sail/**/*Test,org/skyve/metadata/sail/**/*Test,org/skyve/impl/generate/sail/**/*Test,modules/admin/ControlPanel/actions/*SAIL*,sail/SailScriptsUnmarshalTest,sail/SailLanguageCoverageTest,org/skyve/sail/**/*Test,!*IT' \
 	-Dsurefire.failIfNoSpecifiedTests=false \
 	-Dsurefire.rerunFailingTestsCount=0 \
 	-Dsail.baseUrl=http://localhost:1/skyve/
@@ -2085,7 +2115,7 @@ support does), run Maven in a copy of the checkout instead.
 
 ### Settings
 
-`util.sail.SailSettings` resolves every SAIL setting, from every place one can
+`org.skyve.sail.SailSettings` resolves every SAIL setting, from every place one can
 come from, and keeps each value's source. A developer can set every `-D`
 option in a test's code too, for a quick change without touching the command.
 
@@ -2098,7 +2128,7 @@ option in a test's code too, for a quick change without touching the command.
 | Test code | the test's `settings()` | `settings().timeoutSeconds(60)` |
 | Properties file | the file `sail.properties` names, else `~/.skyve/sail.properties` if it exists; a named file replaces the home one, they are not merged | `sail.timeoutSeconds=60` |
 | Browser configuration | a `BrowserConfiguration`'s own browser, base URL and headless mode | `new BrowserConfiguration().browser(Browsers.chrome)` |
-| Script | an automation's `testStrategy`, else its workflow's, else its suite's; a suite's `evidence` | `<suite testStrategy="Verify" evidence="failures">` |
+| Script | an automation's `testStrategy`, else its scenario's, else its suite's; a suite's `evidence` | `<suite testStrategy="Verify" evidence="failures">` |
 | Default | the table below | |
 
 - The test's code beats the properties file, so that a quick change in a test
@@ -2128,7 +2158,7 @@ key after `sail.`.
 | `sail.snapshotSource` | `SAIL_SNAPSHOT_SOURCE` | `false` | `true` also saves each step's page source with its snapshot |
 | `sail.videoDir` | `SAIL_VIDEO_DIR` | none | Directory for a video of the run (Chrome's screencast) and its player |
 | `sail.evidence` | `SAIL_EVIDENCE` | none, or the suite's `evidence` | What to keep in the default directories when no directory is set: `none`, `failures`, `snapshots` (and failures), `video` (and failures) or `all`. Failures go to `target/sail/failures`, snapshots and video to `target/sail/media`, under the working directory. A directory that is set always turns its kind on. |
-| `sail.keepMedia` | `SAIL_KEEP_MEDIA` | `all` | `failed` deletes the snapshot and video folders of a unit that passed when it ends: a whole workflow, a whole suite member, or one script of a plain IT. Failure screenshots are never deleted. |
+| `sail.keepMedia` | `SAIL_KEEP_MEDIA` | `all` | `failed` deletes the snapshot and video folders of a unit that passed when it ends: a whole scenario, a whole suite member, or one script of a plain IT. Failure screenshots are never deleted. |
 | `sail.suite.only` | `SAIL_SUITE_ONLY` | all members | Comma-separated prefixes of the suite members to run, by their file or file name, for example `pf/,03`; see [Suites](#suites) |
 | `sail.run` | `SAIL_RUN` | none | Comma-separated suites and scripts for `SailRunIT`: test classpath resources or file paths |
 | `sail.var.<name>` | `SAIL_VAR_<NAME>` | none | The value of `{var:name}`, such as a password. Shown as `********`. |
@@ -2165,7 +2195,7 @@ The last three are Maven properties, not SAIL settings.
 - **Unknown names.** A `-Dsail.*` system property or `SAIL_*` environment
   variable that is not a setting is ignored, and listed on the `SAIL settings:`
   line, except the names other SAIL code reads: `sail.recording`,
-  `sail.personas`, `sail.personaPassword` and `sail.workflowData` (and their
+  `sail.personas`, `sail.personaPassword` and `sail.scenarioData` (and their
   `SAIL_` forms). A key that is not a setting in the properties file, or in
   `settings().set(key, value)`, fails, as it is most likely a typing error.
 - **Variables from the environment.** `SAIL_VAR_<NAME>` sets the variable that
@@ -2196,8 +2226,8 @@ SAIL settings: baseUrl=http://localhost:8180/skyve/ (-Dsail.baseUrl); browser=ch
 
 **Settings in code.** `settings()` returns the test's code-level builder, a
 `SailSettings.Code`. It is on the test bases (`AbstractPrimeFacesInterpretedSail`,
-`AbstractSmartClientInterpretedSail`, `AbstractInterpretedSailWorkflow`), on
-`SailWorkflow` and on `SailSuite`; `settings(code)` on the last two shares a
+`AbstractSmartClientInterpretedSail`, `AbstractInterpretedSailScenario`), on
+`SailScenario` and on `SailSuite`; `settings(code)` on the last two shares a
 test's builder. `SailSettings.code()` makes a new one.
 
 ```java
@@ -2242,8 +2272,8 @@ class ContactsSailIT extends AbstractPrimeFacesInterpretedSail {
   `SAIL: the browser's settings changed (...): starting a new browser`, and the
   harness stops the browser, takes the server lock for the new base URL and
   starts another. A timeout change applies without a restart, to the waits and,
-  unless the configuration gives its own, to page loads. The workflow
-  base, `SailWorkflow` and suites start each browser as an automation needs
+  unless the configuration gives its own, to page loads. The scenario
+  base, `SailScenario` and suites start each browser as an automation needs
   it, so their settings can be set anywhere before the run.
 - `BrowserConfiguration.baseUrl(...)`, `headless(...)` and `browser(...)` set
   the configuration level, and its getters return the resolved values.
@@ -2279,7 +2309,7 @@ user. Worse, one suite's backup or restore would undo the other's work.
 
 The skyve-war pom sets `forkCount` to 2, so surefire runs two test classes at
 once in separate JVMs. To keep SAIL ITs serial anyway, the test bases and
-`SailWorkflow` take `util.sail.SailServerLock` for their base URL before the
+`SailScenario` take `org.skyve.sail.SailServerLock` for their base URL before the
 browser starts. They hold it until the IT class has finished.
 
 - The lock is an operating-system file lock on
@@ -2373,7 +2403,7 @@ strip and the player into the same folder.
   (not Chromium) has no video; the run carries on and the trace says so.
 - **Folders.** Each automation run gets its own folder under each directory,
   named by its start time, the test (`Class.method`) and, in a suite, the
-  member's file. Suites, workflows and ITs with several tests therefore keep
+  member's file. Suites, scenarios and ITs with several tests therefore keep
   every run. Each directory's `index.html` lists the runs by session (the
   JVM's run of tests), newest first. For the default directory
   (`target/sail/media`, from [`sail.evidence`](#settings)) the list is one
@@ -2381,7 +2411,7 @@ strip and the player into the same folder.
   the one page to open; it removes a list that an earlier version left in
   `media/`. For a directory that is set, the list is in the directory. In a
   session, the runs are in the order they ran, under their suite and its
-  member file (the script that labelled them) and, for a workflow's legs, under the workflow. Each run shows its
+  member file (the script that labelled them) and, for a scenario's legs, under the scenario. Each run shows its
   first interaction, outcome, steps and time, and its
   [description](#descriptions). This comes from each run's
   `run.json`; runs written before that file existed come last, by their
@@ -2396,8 +2426,8 @@ strip and the player into the same folder.
   sources, as the `SAIL settings:` line does.
 - **Keeping only failures.** With `sail.keepMedia=failed`, a unit that passed
   deletes its folders when it ends, and the directory's list of runs is
-  written again. The unit is a whole workflow, a whole suite member, or one
-  script of a plain IT, so a failed workflow keeps every leg's media.
+  written again. The unit is a whole scenario, a whole suite member, or one
+  script of a plain IT, so a failed scenario keeps every leg's media.
 
 Snapshots slow a run by the time each screenshot takes. The screencast
 costs little. The pages show a login's password as `********` (a
@@ -2408,7 +2438,7 @@ the repository.
 
 ## Devices and browser profiles
 
-A workflow can treat a device as a persistent browser profile. Give a
+A scenario can treat a device as a persistent browser profile. Give a
 `BrowserConfiguration` a profile directory and the browser keeps its state
 between runs of that configuration, so a leg on "phone 1" can stop, a desktop
 leg can run, and "phone 1" can start again as the same device. Two profiles are
@@ -2416,8 +2446,8 @@ two devices.
 
 ```java
 Path phone1 = Path.of("target/devices/phone-1");
-SailWorkflow workflow = new SailWorkflow(viewRoles)
-		.browser(UserAgentType.phone, () -> SailWorkflow.defaultBrowser(UserAgentType.phone)
+SailScenario scenario = new SailScenario(viewRoles)
+		.browser(UserAgentType.phone, () -> SailScenario.defaultBrowser(UserAgentType.phone)
 				.profile(phone1)
 				.arguments("--use-fake-device-for-media-stream"));
 ```
@@ -2433,7 +2463,7 @@ SailWorkflow workflow = new SailWorkflow(viewRoles)
   `--user-data-dir`, which is `profile`'s.
 - Two configurations are the same device only if their browser, headless mode,
   server, user agent, window size, profile and extra arguments are the same.
-  Otherwise the workflow stops the browser and starts another.
+  Otherwise the scenario stops the browser and starts another.
 
 What survives a stop and start on the same profile: IndexedDB, CacheStorage,
 the service worker registration, `localStorage` and persistent cookies. Session
@@ -2451,7 +2481,7 @@ browser without starting it again is not supported.
 
 Each `runResources`, `runFiles` or `runStrings` call, and each suite member,
 is a run of its own, with its own `{run}` token and variables. To carry them
-from one call to the next, call `SailWorkflow.shareRunAcrossCalls()` on the
+from one call to the next, call `SailScenario.shareRunAcrossCalls()` on the
 runner first. It covers suite members too, and is for one thread.
 
 `DeviceProfileSailIT` shows the persistence and isolation in a real headless
@@ -2462,13 +2492,16 @@ server: `mvn -o -pl skyve-war -am test -Dtest=DeviceProfileSailIT
 ## Browser control and standard calls
 
 WebDriver can click, type and read, but it cannot take a browser offline,
-fail one request, answer a dialog or shrink a storage quota. `util.sail.browser`
-gives tests those controls, and `util.sail.call` has a library of
+fail one request, answer a dialog or shrink a storage quota. `org.skyve.sail.browser`
+gives tests those controls, and `org.skyve.sail.call` has a library of
 [`<call>`](#scripts-and-calls) steps that use them, so a script can test a
 slow network, a failing server, a lost response or a second tab without any Java.
 
-Both packages are test code in skyve-war, so `skyve:assemble` copies them into an
-app with the rest of `util/**`.
+Both packages are in the `skyve-sail` jar, so an app has them with the dependency
+([The harness](#the-harness)). Their tests are in Skyve: the `*CallsTest` classes,
+`AbstractSailCallTest`, `SailCallParametersTest` and the browser control tests in
+`skyve-sail/src/test/java/org/skyve/sail/{call,browser}`, and `StandardCallsSailIT` in
+`skyve-war/src/test/java/org/skyve/sail/call`.
 
 ### Capabilities
 
@@ -2534,8 +2567,8 @@ Offline needs NETWORK_CONDITIONS, which firefox doesn't support
 (the call's class name, the capability, the browser). The harness lets it
 through as a skip:
 
-- The step after it does not run, under every test strategy. The workflow's
-  message is `SAIL workflow: <automation> skipped: <message>`.
+- The step after it does not run, under every test strategy. The scenario's
+  message is `SAIL scenario: <automation> skipped: <message>`.
 - A [suite](#suites) counts the member as skipped, and the suite's own result is
   skipped, as long as no member failed. If one did, the suite fails.
 - Under **Verify**, a failure recorded before the skip wins. The test fails with
@@ -2552,7 +2585,7 @@ through as a skip:
 
 ### The standard calls
 
-A call is named in `<call className="util.sail.call.X">`. Parameters are the
+A call is named in `<call className="org.skyve.sail.call.X">`. Parameters are the
 `<parameter name value/>` children; `{run}` and `{var:name}` are substituted as in
 any call. An unknown parameter name is an error that names the call and the names
 it takes, and a missing required one, or a value of the wrong type, says so by name.
@@ -2590,7 +2623,7 @@ character, `\` escapes), such as `*/api/orders/*`. Where a call waits, its
 | `StartDevice` | `profile` (required), `offline`, `touch`, `remembered` (default true) | the profile's folder | Chrome or Edge; `offline` needs `NETWORK_CONDITIONS`, `touch` needs `TOUCH` |
 | `RestartDevice` | `offline`, `touch` | the profile's folder | Chrome or Edge |
 
-`util.sail.call.RequestLog` is the call; `util.sail.browser.RequestLog` is the
+`org.skyve.sail.call.RequestLog` is the call; `org.skyve.sail.browser.RequestLog` is the
 capability's interface that it reads.
 
 Notes on the less obvious ones:
@@ -2641,7 +2674,7 @@ In Firefox it is skipped at the first call that needs interception.
 	<interaction name="request rules">
 		<method>
 			<navigateLink href="{var:origin}/" />
-			<call className="util.sail.call.FailRequests">
+			<call className="org.skyve.sail.call.FailRequests">
 				<parameter name="url" value="*/fail*" />
 				<parameter name="times" value="1" />
 			</call>
@@ -2651,17 +2684,17 @@ In Firefox it is skipped at the first call that needs interception.
 				return first === 'ERR' && second === 200;
 			]]></testScript>
 
-			<call className="util.sail.call.HoldRequests">
+			<call className="org.skyve.sail.call.HoldRequests">
 				<parameter name="url" value="*/held*" />
 			</call>
 			<execute><![CDATA[ window.held = fetch('/held', {cache: 'no-store'}).then(r => r.text(), () => 'ERR'); ]]></execute>
-			<call className="util.sail.call.AwaitHeldRequests" variable="held" />
-			<call className="util.sail.call.ReleaseRequests" />
+			<call className="org.skyve.sail.call.AwaitHeldRequests" variable="held" />
+			<call className="org.skyve.sail.call.ReleaseRequests" />
 			<testScript message="The request was held, then let through"><![CDATA[
 				return sail.vars.held === '1' && (await window.held) === 'real';
 			]]></testScript>
 
-			<call className="util.sail.call.RespondToRequests">
+			<call className="org.skyve.sail.call.RespondToRequests">
 				<parameter name="url" value="*/answer*" />
 				<parameter name="status" value="503" />
 				<parameter name="body" value="busy" />
@@ -2671,7 +2704,7 @@ In Firefox it is skipped at the first call that needs interception.
 				const r = await fetch('/answer', {cache: 'no-store'});
 				return r.status === 503 && (await r.text()) === 'busy';
 			]]></testScript>
-			<call className="util.sail.call.ClearRequestRules" />
+			<call className="org.skyve.sail.call.ClearRequestRules" />
 		</method>
 	</interaction>
 </automation>
@@ -2682,7 +2715,7 @@ In Firefox it is skipped at the first call that needs interception.
 PrimeFaces renders list views and list grids with skyve-vue's list grid. The list
 grid steps (`listGridFilter`, `listGridSort`, `listGridSelect`, `listGridZoom`,
 `listGridNew`, `testGridRows`, `captureCell`) do with it what they do with every
-renderer's grid. These calls, also in `util.sail.call`, reach the rest of it, as a
+renderer's grid. These calls, also in `org.skyve.sail.call`, reach the rest of it, as a
 user does. They run in a PrimeFaces leg only, and need no capability.
 
 Each takes the grid's names as the list grid steps take them, all optional: `query`
@@ -2740,7 +2773,7 @@ see [Kitchen sink: Vue list grid](#kitchen-sink-vue-list-grid).
 ### Writing your own call
 
 An application's own call can use the browser control the same way the standard
-calls do, by extending `util.sail.call.AbstractSailCall` instead of implementing
+calls do, by extending `org.skyve.sail.call.AbstractSailCall` instead of implementing
 [`SailCall`](#scripts-and-calls) directly. The base:
 
 - checks the step's parameters against the names the call takes, so an unknown
@@ -2750,9 +2783,9 @@ calls do, by extending `util.sail.call.AbstractSailCall` instead of implementing
   `{run}` gives) and `timeout()` (`sail.timeoutSeconds`, for a wait that takes no `timeoutMillis`);
 - fails with an `IllegalStateException` if the automation runs without a browser.
 
-Put the class in the application's own test package, not under `util`:
-`skyve:assemble` deletes every file under the application's `src/test/java/util`
-before it copies Skyve's in.
+Put the class in the application's own test source, in its own package, not under
+`util`: `skyve:assemble` deletes every file under the application's
+`src/test/java/util` before it copies the bases in.
 
 ```java
 package sail.calls;
@@ -2761,12 +2794,12 @@ import java.time.Duration;
 
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
-import util.sail.browser.NetworkConditions;
-import util.sail.call.AbstractSailCall;
-import util.sail.call.SailCallParameters;
+import org.skyve.sail.browser.NetworkConditions;
+import org.skyve.sail.call.AbstractSailCall;
+import org.skyve.sail.call.SailCallParameters;
 
 /**
- * Slows the leg's browser to a mobile network, until {@code util.sail.call.Online}.
+ * Slows the leg's browser to a mobile network, until {@code org.skyve.sail.call.Online}.
  * <ul>
  * <li>{@code speed}: {@code slow3g} (the default) or {@code fast3g}</li>
  * </ul>
@@ -2831,7 +2864,7 @@ The standard calls follow these rules, and an application's calls should too:
 - **Document it the way the standard calls are.** The class Javadoc lists each
   parameter with its default, the variable, and what the call needs.
 
-**Testing a call without a browser.** `util.sail.browser.FakeBrowserControl`
+**Testing a call without a browser.** `org.skyve.sail.browser.FakeBrowserControl`
 implements every capability's interface and records each operation called, in order,
 as text. `FakeBrowserControl.supportingAll()` has every capability;
 `new FakeBrowserControl("firefox")` has none. The `with...` methods give it the
@@ -2853,7 +2886,7 @@ Test what is in `run` itself, reading the parameters and the skip, in a SAIL IT,
 
 ### Test files
 
-`util.sail.SailTestFiles` makes files for upload steps, so a test does not need
+`org.skyve.sail.SailTestFiles` makes files for upload steps, so a test does not need
 a fixture in the repository (JPEG photos, a file of zeros of any name and size, and a WebM video). It is separate from `SailMedia`, which writes a run's
 evidence. Every method returns the file's absolute `Path`.
 
@@ -2890,7 +2923,7 @@ Chromium-only until BiDi settles.
 
 `StartDevice` and `RestartDevice` put a leg on a named browser profile (see
 [Devices and browser profiles](#devices-and-browser-profiles) for what survives a
-restart). `util.sail.SailProfiles` owns where those profiles live and when they go.
+restart). `org.skyve.sail.SailProfiles` owns where those profiles live and when they go.
 
 **Where.** Every profile is the folder `<root>/<run token>-<pid>/<profile>`, the pid being
 the JVM's. The root is the setting `sail.profiles` (`-Dsail.profiles=...`, `SAIL_PROFILES`,
@@ -2910,14 +2943,14 @@ builds its own `BrowserConfiguration.profile(Path)` still owns and deletes its f
   marker (no browser started on a profile in it) is deleted either way.
 - A run of its own ends when its `runResources`, `runFiles` or `runStrings` call returns,
   or its suite member does. A run shared with `shareRunAcrossCalls()` ends when the
-  workflow is closed: `SailWorkflow.close()` (a plain method; `SailWorkflow` is not `AutoCloseable`)
+  scenario is closed: `SailScenario.close()` (a plain method; `SailScenario` is not `AutoCloseable`)
   stops a kept browser, then ends the shared run's profiles. That run failed if any of its calls threw.
   Calling `shareRunAcrossCalls()` again ends the run shared so far in the same way, and after `close()` no
-  run is shared. `AbstractInterpretedSailWorkflow` closes its workflows in its `@AfterAll`
-  (`closeWorkflowsAndReleaseServer()`), each even if closing another fails; a test that builds its own
-  shared workflow closes it itself, in a `finally`.
+  run is shared. `AbstractInterpretedSailScenario` closes its scenarios in its `@AfterAll`
+  (`closeScenariosAndReleaseServer()`), each even if closing another fails; a test that builds its own
+  shared scenario closes it itself, in a `finally`.
 - The single-renderer bases, `AbstractPrimeFacesInterpretedSail` and `AbstractSmartClientInterpretedSail`, don't run
-  through `SailWorkflow`, so a `StartDevice` in one of their tests leaves its folder to the sweep.
+  through `SailScenario`, so a `StartDevice` in one of their tests leaves its folder to the sweep.
 
 **Settings.**
 
@@ -2931,7 +2964,7 @@ Set `sail.profiles.keep=all` to open a profile after a run that passed.
 
 **The sweep.** Once for each root in a JVM, before the first profile folder under it is given out, `SailProfiles`
 deletes the run folders under the root that are old enough and not in use. This catches runs that
-were killed, stopped with Ctrl-C or ended in a JVM that never closed its workflow, and the
+were killed, stopped with Ctrl-C or ended in a JVM that never closed its scenario, and the
 failed runs that were kept. A folder is deleted only if it:
 
 - is a real folder (a link is never followed) named like a run folder, `<run token>-<pid>` (`[0-9a-z]{8,13}`, the
@@ -2990,7 +3023,7 @@ fixtures. They are the members of the kitchen sink suite,
 | `pf/pf-kitchensink-row-link.xml` | PrimeFaces: a data grid row's Run From Row link, declined and confirmed, by the row's text and, in a second row, by its number. Its own `testStrategy="Assert"`. |
 | `sc/sc-kitchensink-sail.xml` | SmartClient conformance (below) |
 | `sc/sc-kitchensink-sail-find.xml` | SmartClient: finding by content: list grid filters and sorting, values the server generates (`captureValue`, one with a `pattern`, and `{var:name}`), combo and radio options by code or label, lookup rows by their text, a model's list grid (filtered, sorted and read by `captureCell`), and a delete refused because another record refers to the row. Its own `testStrategy="Assert"`. |
-| `workflow/kitchensink-workflow.xml` | A one-file workflow: PrimeFaces' external UX/UI makes a lookup value and keeps its number, then SmartClient, in the same browser, finds it by the number and `{run}` and deletes it. Locked (`lockTestStrategy="true"`). |
+| `scenario/kitchensink-scenario.xml` | A one-file scenario: PrimeFaces' external UX/UI makes a lookup value and keeps its number, then SmartClient, in the same browser, finds it by the number and `{run}` and deletes it. Locked (`lockTestStrategy="true"`). |
 
 The suite shows the suite features that the admin suite does not need:
 
@@ -3002,14 +3035,14 @@ The suite shows the suite features that the admin suite does not need:
   failure. The find and row link scripts state their own `Assert`, which wins.
   Run on their own, outside the suite, the conformance scripts run under
   Assert, the default.
-- **A lock.** The workflow member is locked: its second automation deletes the
+- **A lock.** The scenario member is locked: its second automation deletes the
   row it found, which must not carry on after a failed check, so a run's
-  `-Dsail.testStrategy` is not applied to it. The workflow's own
+  `-Dsail.testStrategy` is not applied to it. The scenario's own
   `testStrategy="Assert"` is the default for its automations.
 - **Evidence.** `evidence="failures"` keeps a screenshot and the page of each
   failure in `target/sail/failures`, unless the run names a directory or asks
   for more with `sail.evidence`.
-- **A supplied variable.** The workflow signs in with `{var:password}`.
+- **A supplied variable.** The scenario signs in with `{var:password}`.
   `KitchenSinkSuiteSailIT` supplies it in code,
   `settings().variable("password", "admin")`; `-Dsail.var.password` or
   `SAIL_VAR_PASSWORD` beats that, and is how `SailRunIT` supplies it:
@@ -3019,7 +3052,7 @@ The kitchen sink ITs keep only what needs Java: `PrimeFacesKitchenSinkSailIT`
 switches to SmartClient with PrimeFaces' own user menu and checks
 `<switchMode/>` back, and checks the find and window steps' failure messages;
 `SmartClientKitchenSinkSailIT` checks the find and window steps' failure
-messages. `KitchenSinkWorkflowSailIT` runs the workflow of three files.
+messages. `KitchenSinkScenarioSailIT` runs the scenario of three files.
 
 `pf-kitchensink-sail.xml` has these interactions:
 
@@ -3144,8 +3177,8 @@ Kitchen sink fixtures for the newer steps:
   the conversation, so two sent at once count as two, and Show Rerender Count
   shows the count, for `SmartClientRerenderOnceSailIT`.
 
-`KitchenSinkWorkflowSailIT` and the suite's workflow member are the
-conformance for [workflows](#workflows): in the three files, PrimeFaces makes a
+`KitchenSinkScenarioSailIT` and the suite's scenario member are the
+conformance for [scenarios](#scenarios): in the three files, PrimeFaces makes a
 lookup value and keeps its number, then SmartClient finds it by the number and
 `{run}` and changes it, and PrimeFaces finds the change and deletes it.
 
@@ -3244,7 +3277,7 @@ in PrimeFaces by a page load with the panel still open; in SmartClient opens the
 contact, the tags query's list and the contacts list in the desktop with no page
 load, the contacts list with the data source of the admin menu's Contacts item
 (`admin_qContacts`, the document's default query); opens a second tab
-(`util.sail.call.SwitchTab`) on the Inbox tab, clears the inbox from the first,
+(`org.skyve.sail.call.SwitchTab`) on the Inbox tab, clears the inbox from the first,
 and waits for the second tab to empty on the push with no reload; and runs Break My Inbox, checks the group says it
 could not be loaded with Try again and no banner, presses Try again (it waits for
 the browser to report the new answer of `GET cockpit/inbox`), and clears the
@@ -3382,7 +3415,7 @@ PrimeFaces (`pf/`, tablet, and one phone member) and SmartClient (`sc/`).
 | Member | Role | Covers |
 |---|---|---|
 | `00-precondition.xml` | set-up, PF | No "SAIL restore marker" data group is left over from an earlier run |
-| `00-backup.xml` | set-up, a workflow: PF, then SC | In each renderer: clears the completed jobs list (PF with its Refresh button), backs up with no redaction, and waits for the backup job. SC then checks that both backups are listed; its view has no Refresh Backup List button, so the timed `testGridRows` fetches the list again. |
+| `00-backup.xml` | set-up, a scenario: PF, then SC | In each renderer: clears the completed jobs list (PF with its Refresh button), backs up with no redaction, and waits for the backup job. SC then checks that both backups are listed; its view has no Refresh Backup List button, so the timed `testGridRows` fetches the list again. |
 | `00-marker.xml` | set-up, SC | Leaves the restore marker data group, after the backups, for the restore to remove |
 | `pf/01-session.xml`, `sc/01-session.xml` | member | User Dashboard and Update My Details; sign in with a bad password, an unknown user and the right one; sign out and in; Update My Details again |
 | `pf/02-contacts-communications.xml`, `sc/02-…` | member | Contact create, find, change and delete, with an image upload and a declined delete; Communication Templates; Communications: every tab, attachments, and the send actions' refusals; generated contacts (`testDataEnter`) from the contacts query |
@@ -3390,7 +3423,7 @@ PrimeFaces (`pf/`, tablet, and one phone member) and SmartClient (`sc/`).
 | `pf/04-devops.xml`, `sc/04-…` | member | Control Panel (every tab, a query, cache statistics, generated SAIL); Data Maintenance (the backup list, import/export; in PF also a save and the upload backup page); Document Creator, and its Submit refused (PF without a module, SC without an output location); Monitoring Dashboard |
 | `pf/05-reports-misc.xml`, `sc/05-…` | member | Audits, System Dashboard, Document Numbers (and generated ones), and that the backup job completed |
 | `pf/06-import-export.xml`, `sc/06-…` | member | Data Maintenance Import/Export for Contact: an import definition from an uploaded spreadsheet (`sail/files/sail-import-contacts.xlsx`), Clear Import and Run Import each declined then confirmed, the three imported contacts found in the Contacts list; an export definition, Reset Columns and Run Export; both definitions and the contacts deleted |
-| `pf/07-reports.xml` (a workflow: SC, PF, SC, PF, SC), `sc/07-…` | member | SC: the report tools in the menu; a report designed with constant and BizQL datasets, the BizQL parameter added for the query and refused until typed; a duplicate name refused; Test Query (and its refusal for a missing class), Test Report, the template download and specification export; Report Schedules following the enabled flag; Report Manager export (refused with nothing selected), validate-only import, an invalid file refused, import and re-import. PF (the Reports list and scheduling are PF only): the report listed and run with a parameter; scheduling refused while a parameter is required, then without Run As or a recipient; a schedule saved and read back. SC then finds it in Report Schedules and deletes it |
+| `pf/07-reports.xml` (a scenario: SC, PF, SC, PF, SC), `sc/07-…` | member | SC: the report tools in the menu; a report designed with constant and BizQL datasets, the BizQL parameter added for the query and refused until typed; a duplicate name refused; Test Query (and its refusal for a missing class), Test Report, the template download and specification export; Report Schedules following the enabled flag; Report Manager export (refused with nothing selected), validate-only import, an invalid file refused, import and re-import. PF (the Reports list and scheduling are PF only): the report listed and run with a parameter; scheduling refused while a parameter is required, then without Run As or a recipient; a schedule saved and read back. SC then finds it in Report Schedules and deletes it |
 | `pf/08-tags-communications.xml`, `sc/08-…` | member | Two tags loaded from a spreadsheet (`sail/files/sail-tags.xlsx`) and combined (intersect, union, except, an untagging upload, Clear), each count asserted; Tag All on a third tag; Copy Tag To User; a communication to a tag: Get Count, Get Results, Create Files, the batch listed, zipped, its delete declined then confirmed; a Bulk Document Action that deletes the tagged contacts. SC also: Snapshots made, reordered, copied and deleted. Tags and Snapshots are SC menu items; PF reaches Tags through the `qTags` list |
 | `pf/09-operations.xml`, `sc/09-…` | member | Data Refresh refused without an option, then run and read through its job; a refresh notification logged, not sent, in the Mail Log (mail settings restored afterwards); Control Panel cache eviction by its entry counts, and a built-in cache refusing to stop; Monitoring Dashboard Save and Purge. SC also: User Hits counting, a content item in the Content list, Reindex Data, Reindex Content and Reindex read through their jobs |
 | `pf/10-phone-smoke.xml` | member | The admin menu items the phone UX/UI shows, in a phone browser |
@@ -3398,13 +3431,13 @@ PrimeFaces (`pf/`, tablet, and one phone member) and SmartClient (`sc/`).
 | `pf/11-user-list.xml`, `sc/11-…` | member | Create Users refused without a group, without addresses and with a bad address; then run as a job whose log and the Users list show two users, one of whom signs in once given a password; Invite Users (with `mailBogusSend` on, which it leaves on) and its invitations in the Mail Log; the User wizard's Back steps and password mismatch; Generate Unique User Name and Generate Password, whose password signs in to the change password page |
 | `pf/98-destructive.xml`, `sc/98-…` | member | Clears the completed jobs list; Configuration saved with safe values (`mailBogusSend` on, so mail is only logged); a mail send that is refused; generate tagged test data, check that its job cannot be rerun, and delete the data; delete completed jobs (declined, then confirmed) |
 | `sc/99-truncate.xml` | member | Checks that a backup is listed, then truncates all data, keeping the bootstrap user, and checks the result |
-| `99-restore.xml` | restore, a workflow: SC, PF, SC | SC restores the newest backup, its own (declined, then confirmed), waits for the restore job, signs in again, checks that the marker has gone and deletes its backup. PF checks that the marker has gone, selects its own backup, declines a restore of it and deletes it, then uses Update My Details. SC then uses Update My Details. |
+| `99-restore.xml` | restore, a scenario: SC, PF, SC | SC restores the newest backup, its own (declined, then confirmed), waits for the restore job, signs in again, checks that the marker has gone and deletes its backup. PF checks that the marker has gone, selects its own backup, declines a restore of it and deletes it, then uses Update My Details. SC then uses Update My Details. |
 
 The SC members mirror the PF ones file by file and interaction by
 interaction. They also cover the menu items and actions that only SmartClient
 has, among them User Hits, Heap Dumps, Report Manager, Snapshots and Tags. SC's
 98 also drops the content index and reindexes, and truncates the audit log.
-Where a function is split between the renderers, a member is a workflow:
+Where a function is split between the renderers, a member is a scenario:
 report design is SmartClient only, and the Reports list and scheduling are
 PrimeFaces only, so `pf/07-reports.xml` moves between them.
 
@@ -3511,9 +3544,9 @@ mvn -o -B -pl skyve-war -am verify -Psail -Dsail.baseUrl=http://localhost:8180/s
 | `00-precondition.xml` | set-up, PF | No "SAIL messages restore marker" data group is left over from an earlier run |
 | `00-backup.xml` | set-up, PF | Clears the completed jobs list, backs up with no redaction, and waits for the backup job |
 | `00-marker.xml` | set-up, PF | Leaves the restore marker data group, after the backup, for the restore to remove |
-| `01-users.xml` | set-up, a workflow of two PF legs | admin makes two groups and, with the user wizard, Ada, Ben and Cleo; then Cleo, a security administrator, grants `admin.MessageAuditor` by making a group that holds it, and Dev in that group |
+| `01-users.xml` | set-up, a scenario of two PF legs | admin makes two groups and, with the user wizard, Ada, Ben and Cleo; then Cleo, a security administrator, grants `admin.MessageAuditor` by making a group that holds it, and Dev in that group |
 | `pf/01-conversations.xml`, `sc/01-…` | member | Ada makes a channel with Ben, mentions him (chosen from the mention list with Enter) and sends him direct messages, one holding a script tag, strong emphasis, a `javascript:` link and an image with an `onerror` handler, which show as text and emphasis only. Ben's badge and Messages tab count what is unread, both conversations are bold with their counts, the direct one shows the "New messages" line before the first new message, and he replies and edits his reply inside its window. It checks last that the New form closed after making the channel, and where the line was, so that the rest of the member runs either way |
-| `pf/02-live-push.xml`, `sc/02-…` | member | Ben sends Ada a direct message. Ada, with two tabs open (`util.sail.call.SwitchTab`), reads it in the first, and the second tab's badge and list catch up; she posts in the first, and the conversation open in the second shows it; neither tab reloads |
+| `pf/02-live-push.xml`, `sc/02-…` | member | Ben sends Ada a direct message. Ada, with two tabs open (`org.skyve.sail.call.SwitchTab`), reads it in the first, and the second tab's badge and list catch up; she posts in the first, and the conversation open in the second shows it; neither tab reloads |
 | `pf/03-record-discussion.xml`, `sc/03-…` | member | A new tag offers no discussion until it is saved, then "Start a discussion"; Ada posts, opens the tag again and finds the discussion as "This record"; `?t=<thread>` and the tag's link with `t` open the panel on the discussion, and `t` leaves the address |
 | `pf/04-channel-list.xml`, `sc/04-…` | member | Ada makes a channel and posts in it; Cleo, who is not a message auditor, finds it in Messages/Channels with its owner, members and count and no message, has no Message Audit in her menu, and the cockpit answers 404 for the channel and its messages |
 | `pf/05-message-audit.xml`, `sc/05-…` | member | Ada sends Ben a message holding an image with an `onerror` handler; Dev finds it with Message Audit's search, with the tag inert, opens its conversation on the Thread tab, and finds both reads, by what he searched for and by the conversation's id, in the Message Audit Log |
@@ -3554,7 +3587,7 @@ as the kitchen sink's cockpit scripts do: clicks are `execute` steps and
 checks are `testScript` steps. Typing is real keys, so the mention list and
 Enter to send behave as they do for a user: `sail.cockpit.TypeText` types
 into the element a CSS selector finds (an element that has the focus keeps
-its caret and selection), and `util.sail.call.PressKey` presses Enter. Each
+its caret and selection), and `org.skyve.sail.call.PressKey` presses Enter. Each
 `waitFor` names the asynchronous event it waits for: the cockpit module
 loading, the server's answer to a fetch or a post, or, in the second tab, what
 a push makes the panel fetch. There are no pauses. The PrimeFaces Message
@@ -3568,7 +3601,7 @@ are the `pf/` ones, step for step, in the SmartClient desktop (a
 
 ## Load Testing
 
-`util.sail.SailLoad` runs SAIL as many virtual users at once, for a load or
+`org.skyve.sail.SailLoad` runs SAIL as many virtual users at once, for a load or
 stress test. It is a utility, not a test base, so any test can use it; this is
 for developers. A BA can run the same through `SailRunIT`
 ([For BAs and testers](#for-bas-and-testers), step 9), and CI as its own tier
@@ -3599,19 +3632,19 @@ class ContactsLoadSailIT extends AbstractH2Test {
 `sail/load/KitchenSinkLoadSailIT.java` is the shipped example.
 
 **Virtual users.** Each user is a thread of its own, with its own browser and
-its own `SailWorkflow` engine, which has the test's settings and the view roles
+its own `SailScenario` engine, which has the test's settings and the view roles
 and browsers given to the load run (`viewRoles(user, roles...)`,
 `browser(userAgentType, configuration)`). A user runs iterations one after
 another:
 
 - `run(entries...)`: an iteration runs each entry in order, a `<suite>`, a
-  `<workflow>` or an `<automation>`, a file path if such a file exists, else a
+  `<scenario>` or an `<automation>`, a file path if such a file exists, else a
   classpath resource. The entries are independent: each runs, and the
-  iteration fails if any failed. Each workflow run has its own run token, so
+  iteration fails if any failed. Each scenario run has its own run token, so
   `{run}` data never collides between users or iterations.
 - `run(VirtualUserTask)`: custom Java, for example
-  `user -> user.workflow().runResources("sail/x.xml")`. The `VirtualUser` gives
-  its `number()`, `name()` (such as `user 03`), `iteration()` and `workflow()`,
+  `user -> user.scenario().runResources("sail/x.xml")`. The `VirtualUser` gives
+  its `number()`, `name()` (such as `user 03`), `iteration()` and `scenario()`,
   its engine with its own browser. `measure(name, work)` times work as an
   interaction of the summary, as the executor times each SAIL interaction.
   `stopping()` is true once the run is stopping (its time limit passed, or it
@@ -3705,9 +3738,9 @@ that show it, relative to the repository root:
 | Mechanism | Shown in |
 |---|---|
 | Every element and attribute of `sail.xsd`, or the reason one is unused | `skyve-war/src/test/java/sail/SailLanguageCoverageTest.java` (its allow-list, 33 entries, each with its reason) |
-| [Descriptions](#descriptions) | Every shipped suite and SAIL file, and the scripts built in the ITs under `skyve-war/src/test/java/sail/`, for example `skyve-war/src/test/java/sail/kitchenSink/kitchensink.suite.xml` (a suite's, in paragraphs), `skyve-war/src/test/java/sail/kitchenSink/workflow/kitchensink-workflow.xml` (a workflow's and its automations') and `skyve-war/src/test/java/sail/kitchenSink/pf/PrimeFacesActionUploadSailIT.java` (a script built in Java) |
+| [Descriptions](#descriptions) | Every shipped suite and SAIL file, and the scripts built in the ITs under `skyve-war/src/test/java/sail/`, for example `skyve-war/src/test/java/sail/kitchenSink/kitchensink.suite.xml` (a suite's, in paragraphs), `skyve-war/src/test/java/sail/kitchenSink/scenario/kitchensink-scenario.xml` (a scenario's and its automations') and `skyve-war/src/test/java/sail/kitchenSink/pf/PrimeFacesActionUploadSailIT.java` (a script built in Java) |
 | A suite of independent scripts per renderer | `skyve-war/src/test/java/sail/kitchenSink/converters.suite.xml` |
-| Calls that drive a component the steps don't reach, and a fixture that makes its rows | `skyve-war/src/test/java/sail/kitchenSink/vueListGrid.suite.xml` and its members, with `util.sail.call.VueListGrid*` and `modules/kitchensink/VueListGridFixture` |
+| Calls that drive a component the steps don't reach, and a fixture that makes its rows | `skyve-war/src/test/java/sail/kitchenSink/vueListGrid.suite.xml` and its members, with `org.skyve.sail.call.VueListGrid*` and `modules/kitchensink/VueListGridFixture` |
 | Op-codes: [Session](#session) | `skyve-war/src/test/java/sail/kitchenSink/pf/pf-kitchensink-sail.xml`: "Login", "Switch mode" and "Logout"; `skyve-war/src/test/java/sail/kitchenSink/sc/sc-kitchensink-sail.xml`: "Login" (with `switchMode`) and "Logout" |
 | Op-codes: [Navigation](#navigation) | `skyve-war/src/test/java/sail/kitchenSink/pf/pf-kitchensink-sail.xml`: "Windows, back and refresh", "Menus", "Contexts, links, maps and scripts" (`navigateMap`); `skyve-war/src/test/java/sail/kitchenSink/sc/sc-kitchensink-sail.xml`: "Windows, back, refresh and list grid tools", "A tree and a calendar", "Menus" |
 | Op-codes: [Contexts](#contexts-1) | `skyve-war/src/test/java/sail/kitchenSink/pf/pf-kitchensink-sail.xml`: "Contexts, links, maps and scripts"; `skyve-war/src/test/java/sail/kitchenSink/sc/sc-kitchensink-sail-find.xml`: "Links: a link in page markup, and tokens in href and bizId" |
@@ -3725,26 +3758,26 @@ that show it, relative to the repository root:
 | Recording and replay | `skyve-war/src/test/java/sail/kitchenSink/pf/PrimeFacesRecorderRoundTripSailIT.java`, `skyve-war/src/test/java/sail/kitchenSink/sc/SmartClientRecorderRoundTripSailIT.java` |
 | Failure messages, checked in Java | `skyve-war/src/test/java/sail/kitchenSink/pf/PrimeFacesKitchenSinkSailIT.java`, `skyve-war/src/test/java/sail/kitchenSink/sc/SmartClientKitchenSinkSailIT.java` |
 | Test strategies | `skyve-war/src/test/java/sail/kitchenSink/pf/PrimeFacesSailTestStrategyIT.java` |
-| A workflow in one file, with a `testStrategy` default and `{var:password}` | `skyve-war/src/test/java/sail/kitchenSink/workflow/kitchensink-workflow.xml` |
-| A workflow across files, sharing `{run}` and captured values | `skyve-war/src/test/java/sail/kitchenSink/workflow/KitchenSinkWorkflowSailIT.java` with `workflow-1-pf-create.xml`, `workflow-2-sc-change.xml`, `workflow-3-pf-delete.xml` |
+| A scenario in one file, with a `testStrategy` default and `{var:password}` | `skyve-war/src/test/java/sail/kitchenSink/scenario/kitchensink-scenario.xml` |
+| A scenario across files, sharing `{run}` and captured values | `skyve-war/src/test/java/sail/kitchenSink/scenario/KitchenSinkScenarioSailIT.java` with `scenario-1-pf-create.xml`, `scenario-2-sc-change.xml`, `scenario-3-pf-delete.xml` |
 | A suite with a bracket: set-ups, a restore with `requires`, `viewRoles`, PF and SC members, a phone member | `skyve-war/src/test/java/sail/admin/admin.suite.xml`, run by `skyve-war/src/test/java/sail/admin/AdminSuiteSailIT.java` |
 | A suite without one: a `testStrategy` default, `evidence`, `lockTestStrategy` | `skyve-war/src/test/java/sail/kitchenSink/kitchensink.suite.xml`, run by `skyve-war/src/test/java/sail/kitchenSink/KitchenSinkSuiteSailIT.java` |
-| `requires`, skips, selection and locks | `skyve-war/src/test/java/util/sail/SailSuiteTest.java`; the model and its validation: `skyve-core/src/test/java/org/skyve/metadata/sail/language/SuiteTest.java` and `SuiteXmlTest.java` |
-| Settings from `-D`, the environment, code, the properties file, a browser configuration and the scripts | `skyve-war/src/test/java/util/sail/SailSettingsTest.java` |
+| `requires`, skips, selection and locks | `skyve-war/src/test/java/org/skyve/sail/SailSuiteTest.java`; the model and its validation: `skyve-core/src/test/java/org/skyve/metadata/sail/language/SuiteTest.java` and `SuiteXmlTest.java` |
+| Settings from `-D`, the environment, code, the properties file, a browser configuration and the scripts | `skyve-sail/src/test/java/org/skyve/sail/SailSettingsTest.java` |
 | A variable supplied in code | `skyve-war/src/test/java/sail/kitchenSink/KitchenSinkSuiteSailIT.java` (`settings().variable(...)`) |
 | Refusing a test strategy override | `skyve-war/src/test/java/sail/kitchenSink/pf/PrimeFacesSailTestStrategyIT.java` (`refuseTestStrategyOverride`) |
 | A fixed browser configuration | `skyve-war/src/test/java/org/skyve/util/deployed/DeployedBrowser.java` (`fixed()`) |
 | The generic runner | `skyve-war/src/test/java/sail/SailRunIT.java` |
-| Tags | every `*SailIT` and `*IT` under `skyve-war/src/test/java/sail/`, for example `skyve-war/src/test/java/sail/admin/AdminSuiteSailIT.java`, and the two under `skyve-war/src/test/java/util/sail/`: `SelenideFocusProbeSailIT.java` and `PrimeFacesSelenideClickSailIT.java` |
+| Tags | every `*SailIT` and `*IT` under `skyve-war/src/test/java/sail/`, for example `skyve-war/src/test/java/sail/admin/AdminSuiteSailIT.java`, and those under `skyve-sail/src/test/java/org/skyve/sail/`, for example `SelenideFocusProbeSailIT.java` and `PrimeFacesSelenideClickSailIT.java` |
 | The Maven profile | the `sail` profile in `pom.xml` |
-| Snapshots, the film strip, video, `keepMedia` and media units | `skyve-war/src/test/java/util/sail/SailMediaTest.java` |
-| The video player's controls, the list of runs' filters and the previous and next run buttons, in a browser | `skyve-war/src/test/java/util/sail/SailMediaPagesSailIT.java` |
-| The runs' order for the previous and next run buttons (`runs-order.js`): its order, deleted runs, separate snapshot and video directories | `skyve-war/src/test/java/util/sail/SailRunNavTest.java` |
-| The media pages' CSS and JavaScript | `skyve-war/src/test/resources/util/sail/media/` |
-| A suite's browser lifecycle: handed on, stopped after a failure, closed at the end | `skyve-war/src/test/java/util/sail/SailWorkflowTest.java` |
-| A click on a covered element | `skyve-war/src/test/java/util/sail/PrimeFacesSelenideClickSailIT.java` |
-| A load run | `skyve-war/src/test/java/sail/load/KitchenSinkLoadSailIT.java`; the runner's shape, thresholds and stopping: `skyve-war/src/test/java/util/sail/SailLoadTest.java`; its statistics and report: `skyve-war/src/test/java/util/sail/SailLoadReportTest.java` |
-| Java from the Control Panel | `skyve-war/src/test/java/modules/admin/ControlPanel/actions/DownloadSAILH2Test.java` and `ExecuteSAILH2Test.java` (the generated source compiles against the harness), `DownloadSAILTest.java`, `ExecuteSAILTest.java`; the generator: `skyve-web/src/test/java/org/skyve/impl/sail/execution/pf/PrimeFacesInlineWebDriverExecutorTest.java`; the generated test's gestures: `skyve-war/src/test/java/util/sail/PrimeFacesSeleniumTest.java` |
+| Snapshots, the film strip, video, `keepMedia` and media units | `skyve-war/src/test/java/org/skyve/sail/SailMediaTest.java` |
+| The video player's controls, the list of runs' filters and the previous and next run buttons, in a browser | `skyve-sail/src/test/java/org/skyve/sail/SailMediaPagesSailIT.java` |
+| The runs' order for the previous and next run buttons (`runs-order.js`): its order, deleted runs, separate snapshot and video directories | `skyve-sail/src/test/java/org/skyve/sail/SailRunNavTest.java` |
+| The media pages' CSS and JavaScript | `skyve-sail/src/main/resources/org/skyve/sail/media/` |
+| A suite's browser lifecycle: handed on, stopped after a failure, closed at the end | `skyve-war/src/test/java/org/skyve/sail/SailScenarioTest.java` |
+| A click on a covered element | `skyve-sail/src/test/java/org/skyve/sail/PrimeFacesSelenideClickSailIT.java` |
+| A load run | `skyve-war/src/test/java/sail/load/KitchenSinkLoadSailIT.java`; the runner's shape, thresholds and stopping: `skyve-war/src/test/java/org/skyve/sail/SailLoadTest.java`; its statistics and report: `skyve-sail/src/test/java/org/skyve/sail/SailLoadReportTest.java` |
+| Java from the Control Panel | `skyve-war/src/test/java/modules/admin/ControlPanel/actions/DownloadSAILH2Test.java` and `ExecuteSAILH2Test.java` (the generated source compiles against the harness), `DownloadSAILTest.java`, `ExecuteSAILTest.java`; the generator: `skyve-web/src/test/java/org/skyve/impl/sail/execution/pf/PrimeFacesInlineWebDriverExecutorTest.java`; the generated test's gestures: `skyve-sail/src/test/java/org/skyve/sail/PrimeFacesSeleniumTest.java` |
 | What generation leaves out, and the rollback | `skyve-ext/src/test/java/org/skyve/impl/generate/sail/GenerateViewVisitorTest.java`; `skyve-war/src/test/java/modules/admin/ControlPanel/actions/GenerateMenuSAILH2Test.java` and `GenerateSAILRollbackH2Test.java` |
 
 ## Synchronisation Rules
@@ -4148,7 +4181,7 @@ Java through `SailRunIT`, alone or as a member of a suite file
   - An app whose UX/UI selector routes by role can send the every-role user
     somewhere the script does not expect. Biz Hub Apps, for example, routes
     any user with a client role to its support centre UX/UI. Sign in as a
-    user with the roles the workflow needs, and register them.
+    user with the roles the scenario needs, and register them.
 - **Two Save buttons.** `<save/>` presses the first Save button of the view.
   A view with `<defaults/>` and its own Save action shows two, so
   `<save confirm="..."/>` presses the default one, which asks nothing. The
@@ -4240,7 +4273,7 @@ server changed on commit and deferred its server events as a blur handler's
 do. Mike reverted that fix for this release: the deferred change handler raced
 the field's blur rerender, so a field with a rerender in both its change and
 blur handlers sent its two rerenders at once on one conversation. That broke
-the Biz Hub Apps weekly timesheet's W6b workflow: its week ending date has a
+the Biz Hub Apps weekly timesheet's W6b scenario: its week ending date has a
 rerender in both handlers, the rerender rebuilds the timesheet's lines, and the
 view then showed lines the conversation did not hold. Before it, and again now,
 typing a value and leaving with Tab sends the change's rerender at once and the
@@ -4274,9 +4307,9 @@ then, under **Execute**:
   generates: one method per interaction, and a `@Test` method that calls them.
   The **Executor** combo has that one value, and defaults to it.
 - **Download** gives the same as `Sail.java`: a JUnit 5 class `Sail`, in the
-  default package, tagged `sail`, that extends `util.sail.PrimeFacesSelenium`.
+  default package, tagged `sail`, that extends `org.skyve.sail.PrimeFacesSelenium`.
   Before each test it starts the browser that
-  `SailWorkflow.defaultBrowser(...)` gives the automation's user agent type,
+  `SailScenario.defaultBrowser(...)` gives the automation's user agent type,
   and stops it after.
 - The external (PrimeFaces) Control Panel's **Download** does the same for the
   chosen module's menu: it generates the menu SAIL for the external UX/UI and
@@ -4304,7 +4337,7 @@ What the generated test does:
   of the repository.
 
 To run `Sail.java`, save it as `src/test/java/Sail.java` in a project that has
-the SAIL harness (`util.sail`) in its tests:
+`skyve-sail` (`org.skyve.sail`) in its test dependencies:
 
 - in the Skyve repository:
 
@@ -4475,7 +4508,7 @@ Report any runtime bug the suites find as a Skyve issue. Finally, run
 The SAIL language changes are additive for script authors. Code that
 implements `Executor` directly is affected.
 
-- `<description>` is new and optional on `<suite>`, `<workflow>`,
+- `<description>` is new and optional on `<suite>`, `<scenario>`,
   `<automation>` and `<interaction>` ([Descriptions](#descriptions)). A
   script that uses it needs this version's `sail.xsd`: an older Skyve rejects
   it when the script loads.
@@ -4495,7 +4528,7 @@ implements `Executor` directly is affected.
   through `CaptureValue`.
 - `ContextualExecutor` keeps `{run}` and the variables in a `RunState`.
   `shareRun(RunState)` makes an executor use another's run for every
-  automation, which is how a workflow shares them; without it, each automation
+  automation, which is how a scenario shares them; without it, each automation
   starts its own run, as before.
 - `upload`'s new `testSuccess`, the capture steps' `pattern` and
   `navigateLink`'s `exact` and `window` are optional, so existing scripts are
@@ -4520,19 +4553,19 @@ implements `Executor` directly is affected.
 - `<login/>` does not switch renderers. Scripts for SmartClient follow it with
   `<switchMode/>`.
 - An app that runs the PrimeFaces SAIL harness needs Mojarra on its test
-  classpath, as skyve-war has: add `org.glassfish:jakarta.faces` with
-  `<scope>test</scope>`, at the version Skyve uses. Without it the harness
-  fails with `ClassNotFoundException: com.sun.faces.util.Util`.
-- `skyve:assemble` now also copies `src/test/resources/util/**`, which holds
-  the SmartClient helper. It deletes an app's own files under that folder, as
-  it already did under `src/test/java/util`.
+  classpath. `skyve-sail` brings it ([Dependencies](#dependencies)); an app's
+  own older pin of `org.glassfish:jakarta.faces` still wins, so it must be new enough.
+- The harness is the `skyve-sail` jar, so assembling copies only the bases in
+  `util`. It deletes an app's own files under `src/test/java/util` and
+  `src/test/resources/util` first, so the copies of the harness an app has from
+  an older Skyve go.
 
 **The harness, suites and settings.** These changes keep existing ITs
 compiling and running:
 
 - New in the language: the `<suite>` root ([Suites](#suites)) and the
-  `<workflow>`'s `testStrategy` default. Existing scripts are unchanged.
-- Settings come from `util.sail.SailSettings` ([Settings](#settings)). The old
+  `<scenario>`'s `testStrategy` default. Existing scripts are unchanged.
+- Settings come from `org.skyve.sail.SailSettings` ([Settings](#settings)). The old
   property constants (`BrowserConfiguration.BASE_URL_PROPERTY` and
   `HEADLESS_PROPERTY`, `InterpretedWebDriverExecutor.FAILURE_DIRECTORY_PROPERTY`
   and `TEST_STRATEGY_PROPERTY`, `SailMedia`'s `*_PROPERTY` constants,
@@ -4555,7 +4588,7 @@ compiling and running:
   `Sail.java` instead of compiling a jar on the server, so the SAIL client kit
   in `skyve-tools/tools/sail` is gone too
   ([Java Tests from the Control Panel](#java-tests-from-the-control-panel)).
-  `util.sail.PrimeFacesSelenium` asserts with JUnit 5, waits for elements up to
+  `org.skyve.sail.PrimeFacesSelenium` asserts with JUnit 5, waits for elements up to
   `sail.timeoutSeconds`, and fails a gesture on a missing, hidden or disabled
   element.
 - `util.JUnitMultiThreadedRunner` and its two companion classes are removed;
@@ -4578,15 +4611,13 @@ Existing scripts are unchanged, but code outside the language is affected:
 - `RunState.variables()` is now public.
 - `InterpretedWebDriverExecutor.getDriver()` is new. It gives a `SailCall` the
   `WebDriver`. `getSelenide()` gives it the leg's Selenide.
-- The harness tests' `<call/>` fixture is `util.sail.EchoCall` (it was
-  `sail.kitchenSink.EchoCall`), and their suites are under
-  `src/test/resources/util/sail/fixtures/`, so an app that assembles `util/sail`
-  runs them without Skyve's kitchen sinks.
+- The `<call/>` example is `org.skyve.sail.EchoCall` (it was
+  `sail.kitchenSink.EchoCall`), so an app that has `skyve-sail` has it.
 - `PrimeFacesSelenide.runScript(String)` is now `runScript(Runnable)`: it runs
   the step (an `execute`, `executeAsync` or `call`), then waits for any
   request or page load the step started.
-- An app that copies the `util/sail` harness must copy these harness changes
-  too, or it fails to compile against the new `Executor`.
+- An app's own `Executor` implementation fails to compile against the new
+  `Executor` until it implements these changes.
 - The XSD's `execute` is now a complex type with simple content, to carry
   `variable`. Documents that validated before still validate.
 
@@ -4595,10 +4626,10 @@ Existing scripts are unchanged, but code outside the language is affected:
 use it are unchanged, with one behaviour change: a script that passed while the
 browser was signed out now fails. The navigate steps fail on the sign in page,
 and `<testSuccess/>` fails on it unless it follows a `<logout/>` or a `<login/>`.
-Skyve's own scripts do not rely on it. An app that copies the `util/sail`
-harness needs `Selenide.login(customer, user, password, remember)` and
-`isLoginPage()`, `PrimeFacesSelenium.login(customer, user, password, remember)`
-and the executors' checks. `SmartClientSelenide` overrides the four-argument
+Skyve's own scripts do not rely on it. The harness has
+`Selenide.login(customer, user, password, remember)` and `isLoginPage()`,
+`PrimeFacesSelenium.login(customer, user, password, remember)` and the
+executors' checks. `SmartClientSelenide` overrides the four-argument
 `login`, not the three-argument one that calls it, so a subclass that overrode
 the three-argument `login` must override the four-argument one.
 
@@ -4637,15 +4668,15 @@ SAIL:
   conformance scripts no longer state a `testStrategy`: the kitchen sink suite's
   default applies.
 
-**Browser control and standard calls.** `util.sail.browser` and `util.sail.call` are new
+**Browser control and standard calls.** `org.skyve.sail.browser` and `org.skyve.sail.call` are new
 ([Browser control and standard calls](#browser-control-and-standard-calls)); the
 SAIL XML is unchanged. Four behaviours change for existing tests:
 
 - A `<call>` that throws a `TestAbortedException` is now **skipped**, not failed. Before,
   `InterpretedWebDriverExecutor` wrapped it into an `IllegalStateException` and a `SailFailure`, and
-  `SailWorkflow` into an `AssertionError`. Now `executeCall` and `runSteps` rethrow it as it is, under every
-  strategy, so no later step runs; `SailWorkflow.run` throws a `TestAbortedException`
-  (`SAIL workflow: <automation> skipped: ...`); and `SailSuite` counts the member as skipped, and throws one from
+  `SailScenario` into an `AssertionError`. Now `executeCall` and `runSteps` rethrow it as it is, under every
+  strategy, so no later step runs; `SailScenario.run` throws a `TestAbortedException`
+  (`SAIL scenario: <automation> skipped: ...`); and `SailSuite` counts the member as skipped, and throws one from
   `run()` when no member failed. Under Verify, failures recorded before the skip win: the test fails with them and
   its message names the skip. A call that threw `TestAbortedException` to stop a test must now expect a skip where it
   reported a failure.
@@ -4657,10 +4688,10 @@ SAIL XML is unchanged. Four behaviours change for existing tests:
   `--disable-features=OptimizationGuideModelDownloading,...`, so Chrome downloads no components or models: measured on
   Chrome 158 (W0), a profile fell from 151 MB to 12 MB. Edge gets the same flags but wasn't measured. Tests don't
   depend on those downloads. A configuration's own `--disable-features` argument is merged with the built-in one.
-- `SailWorkflow` has a plain `close()` (it is not `AutoCloseable`). A test that builds its own workflow and calls
+- `SailScenario` has a plain `close()` (it is not `AutoCloseable`). A test that builds its own scenario and calls
   `shareRunAcrossCalls()` must close it (in a `finally`), or its profile folders wait for the sweep. Calling
-  `shareRunAcrossCalls()` again ends the run shared so far. Tests that extend `AbstractInterpretedSailWorkflow` change
-  nothing: its `@AfterAll`, now `closeWorkflowsAndReleaseServer()` (it was `releaseServer()`), closes their workflows.
+  `shareRunAcrossCalls()` again ends the run shared so far. Tests that extend `AbstractInterpretedSailScenario` change
+  nothing: its `@AfterAll`, now `closeScenariosAndReleaseServer()` (it was `releaseServer()`), closes their scenarios.
 - New `SailSettings` keys: `sail.profiles`, `sail.profiles.keep` and `sail.profiles.keepHours`.
 
 ## Troubleshooting
@@ -4678,8 +4709,8 @@ SAIL XML is unchanged. Four behaviours change for existing tests:
 | `SailRunIT` is skipped | Set `-Dsail.run` (or `SAIL_RUN`) to the suites and scripts to run |
 | `... is neither a file nor a resource on the test classpath` | A `sail.run` entry was not found: give a file's full path (a relative one is taken from `skyve-war`) |
 | The test prints a lock file's name and waits | Another SAIL test is using the server ([One test per server](#one-test-per-server)) |
-| `ClassNotFoundException: com.sun.faces.util.Util` | Add Mojarra ([Dependencies](#dependencies)) |
-| `util/sail/smartclient-sail.js` is not on the test classpath | Assemble the app again with Skyve 10 ([The harness](#the-harness)) |
+| `ClassNotFoundException: com.sun.faces.util.Util` | Add `skyve-sail` at test scope, and check any Mojarra pin is not older ([Dependencies](#dependencies)) |
+| `org/skyve/sail/smartclient-sail.js` is not on the test classpath | Add `skyve-sail` at test scope ([The harness](#the-harness)) |
 | Every sign in fails on a new server | The content add-in is missing from `<content directory>/addins/` |
 | `admin`'s first sign in goes to the setup page | Set `environment.showSetup` to `false` |
 | A PF step finds the wrong or no button | The views were built for another user, or the script's `uxui` is not what the server renders: [The test user](#the-test-user), [UX/UI and user agent](#uxui-and-user-agent) |

@@ -7,8 +7,8 @@ import org.junit.jupiter.api.Test;
 import com.codeborne.selenide.Selenide;
 
 import util.AbstractSmartClientInterpretedSail;
-import util.sail.BrowserConfiguration;
-import util.sail.BrowserConfiguration.Browsers;
+import org.skyve.sail.BrowserConfiguration;
+import org.skyve.sail.BrowserConfiguration.Browsers;
 
 /**
  * Leaving a SmartClient field whose change handler and blur handler both rerender the view sends the two rerenders one
@@ -23,7 +23,7 @@ import util.sail.BrowserConfiguration.Browsers;
  * change and blur handling is redone). The fast-typing change (c42551e257) deferred the change handler's rerender as
  * the blur handler's is, so both were sent at once on one conversation: the server kept whichever finished last, the
  * view showed whichever response arrived last, and a rerender that rebuilds a collection could leave the view showing
- * rows the conversation did not hold. That is how the Biz Hub Apps weekly timesheet's W6b workflow failed (a staff
+ * rows the conversation did not hold. That is how the Biz Hub Apps weekly timesheet's W6b scenario failed (a staff
  * timesheet resubmitted, then zoomed into). The fixture has no collection, so the test measures the overlap, not
  * that symptom.
  * <p>

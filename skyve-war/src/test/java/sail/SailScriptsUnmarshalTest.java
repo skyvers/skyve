@@ -19,12 +19,12 @@ import org.skyve.impl.util.XMLMetaData;
 import org.skyve.impl.util.XMLMetaData.SAILRoot;
 import org.skyve.metadata.sail.language.Suite;
 import org.skyve.metadata.sail.language.SuiteMember;
-import org.skyve.metadata.sail.language.Workflow;
+import org.skyve.metadata.sail.language.Scenario;
 
 /**
  * Checks that every shipped SAIL script still validates against sail.xsd and unmarshals,
- * so that language changes stay backward compatible. A script whose root is {@code <workflow>} is unmarshalled as a
- * workflow of automations, a {@code <suite>} as a suite whose member files exist next to it, and an
+ * so that language changes stay backward compatible. A script whose root is {@code <scenario>} is unmarshalled as a
+ * scenario of automations, a {@code <suite>} as a suite whose member files exist next to it, and an
  * {@code <automation>} as before.
  */
 class SailScriptsUnmarshalTest {
@@ -44,17 +44,17 @@ class SailScriptsUnmarshalTest {
 	}
 
 	/**
-	 * The shipped workflow file holds its automations, and is refused as a single automation.
+	 * The shipped scenario file holds its automations, and is refused as a single automation.
 	 */
 	@Test
 	@SuppressWarnings("static-method")
-	void theKitchenSinkWorkflowFileHoldsItsAutomations() {
-		String file = SCRIPTS.resolve("kitchenSink/workflow/kitchensink-workflow.xml").toString();
-		Workflow workflow = XMLMetaData.unmarshalSAILWorkflowFile(file);
-		assertAll(() -> assertEquals(2, workflow.getAutomations().size()),
-					() -> assertEquals("external", workflow.getAutomations().get(0).getUxui()),
-					() -> assertEquals("desktop", workflow.getAutomations().get(1).getUxui()),
-					() -> assertEquals(SAILRoot.WORKFLOW, XMLMetaData.sailRootOfFile(file)));
+	void theKitchenSinkScenarioFileHoldsItsAutomations() {
+		String file = SCRIPTS.resolve("kitchenSink/scenario/kitchensink-scenario.xml").toString();
+		Scenario scenario = XMLMetaData.unmarshalSAILScenarioFile(file);
+		assertAll(() -> assertEquals(2, scenario.getAutomations().size()),
+					() -> assertEquals("external", scenario.getAutomations().get(0).getUxui()),
+					() -> assertEquals("desktop", scenario.getAutomations().get(1).getUxui()),
+					() -> assertEquals(SAILRoot.SCENARIO, XMLMetaData.sailRootOfFile(file)));
 	}
 
 	private static void unmarshal(Path script) {
@@ -67,8 +67,8 @@ class SailScriptsUnmarshalTest {
 				assertTrue(Files.isRegularFile(memberFile), file + " names " + member.getFile() + ", which does not exist");
 			}
 		}
-		else if (root == SAILRoot.WORKFLOW) {
-			assertFalse(XMLMetaData.unmarshalSAILWorkflowFile(file).getAutomations().isEmpty(), file);
+		else if (root == SAILRoot.SCENARIO) {
+			assertFalse(XMLMetaData.unmarshalSAILScenarioFile(file).getAutomations().isEmpty(), file);
 		}
 		else {
 			XMLMetaData.unmarshalSAILFile(file);
