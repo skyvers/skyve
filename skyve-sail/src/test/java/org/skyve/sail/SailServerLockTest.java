@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -24,6 +25,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -31,29 +33,66 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
  * Tests {@link SailServerLock}: the lock is an operating system lock on a file in {@code java.io.tmpdir} named for the
- * server's base URL, so the tests make their own server names (by process id and test) and use that file directly
- * to stand in for another test that is using the server, in this JVM and in another one.
+ * server's base URL, so the tests use that file directly to stand in for another test that is using the server, in this
+ * JVM and in another one. Each test points {@code java.io.tmpdir} at a folder of its own, so its lock files are
+ * deleted with it and cannot meet another test's, and finds the file's name by taking the lock once (so it is the name
+ * the lock uses, not a copy of how the lock makes it).
  */
 class SailServerLockTest {
-	private final String prefix = "http://localhost:1/sail-lock-test-" + ProcessHandle.current().pid() + "-";
+	private final String prefix = "http://localhost:1/sail-lock-test-";
+	/** The folder of this test's lock files, which is {@code java.io.tmpdir} while the test runs. */
+	@TempDir
+	Path locks;
+	/** {@code java.io.tmpdir} before the test. */
+	private String tmpdir;
+	/** The lock files found, by base URL. */
+	private final Map<String, Path> lockFiles = new HashMap<>();
 
-	@AfterEach
-	@SuppressWarnings("static-method")
-	void release() {
-		SailServerLock.releaseAll();
+	/** Makes the test's folder the place the lock puts its files. */
+	@BeforeEach
+	void useAFolderForTheLockFiles() {
+		tmpdir = System.getProperty("java.io.tmpdir");
+		System.setProperty("java.io.tmpdir", locks.toString());
 	}
 
-	/** The lock file for a base URL: the URL without its trailing slashes, each run of other characters as an underscore. */
-	private static Path lockFile(String baseUrl) {
-		String key = baseUrl.trim().toLowerCase().replaceAll("/+$", "").replaceAll("[^a-z0-9]+", "_");
-		return Path.of(System.getProperty("java.io.tmpdir"), "skyve-sail-" + key + ".lock");
+	/** Lets go of every lock, and puts {@code java.io.tmpdir} back. */
+	@AfterEach
+	void release() {
+		SailServerLock.releaseAll();
+		System.setProperty("java.io.tmpdir", tmpdir);
+	}
+
+	/**
+	 * Returns the lock file for a base URL, as the lock names it: found by taking the lock once, then releasing every
+	 * lock this JVM holds and deleting the file, so the test finds it as it would before any lock was taken. Call it before
+	 * the test takes any lock.
+	 *
+	 * @param baseUrl	the server's base URL
+	 * @return the file
+	 */
+	private Path lockFile(String baseUrl) throws IOException {
+		Path known = lockFiles.get(baseUrl);
+		if (known != null) {
+			return known;
+		}
+		SailServerLock.acquire(baseUrl);
+		SailServerLock.releaseAll();
+		Path result;
+		try (Stream<Path> files = Files.list(locks)) {
+			result = files.filter(f -> f.getFileName().toString().endsWith(".lock")).findFirst().orElseThrow();
+		}
+		Files.delete(result);
+		lockFiles.put(baseUrl, result);
+		return result;
 	}
 
 	/** Takes the lock file in this JVM, as another test of this JVM would. The caller owns the channel, and closes it to release the lock. */
@@ -65,8 +104,11 @@ class SailServerLockTest {
 		return channel;
 	}
 
-	/** A JVM of its own that takes the lock file and holds it until its input is closed. */
-	private static Process holdInAnotherJvm(Path directory, Path file) throws IOException {
+	/**
+	 * Starts a JVM of its own that tries to take the lock file: if it does it says "locked" and holds the lock until its
+	 * input is closed, and if it cannot it exits with 3.
+	 */
+	private static Process startHolder(Path directory, Path file) throws IOException {
 		Path holder = directory.resolve("Holder.java");
 		Files.writeString(holder, """
 				import java.nio.channels.FileChannel;
@@ -87,7 +129,12 @@ class SailServerLockTest {
 				}
 				""");
 		String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
-		Process result = new ProcessBuilder(java, holder.toString(), file.toString()).redirectErrorStream(true).start();
+		return new ProcessBuilder(java, holder.toString(), file.toString()).redirectErrorStream(true).start();
+	}
+
+	/** A JVM of its own that takes the lock file and holds it until its input is closed. */
+	private static Process holdInAnotherJvm(Path directory, Path file) throws IOException {
+		Process result = startHolder(directory, file);
 		// the other JVM says so once it holds the lock: the one event to wait for before trying
 		try (BufferedReader reader = new BufferedReader(new InputStreamReader(result.getInputStream(), StandardCharsets.UTF_8))) {
 			assertEquals("locked", reader.readLine());
@@ -203,6 +250,35 @@ class SailServerLockTest {
 		assertDoesNotThrow(() -> SailServerLock.acquire(baseUrl));
 	}
 
+	/**
+	 * A lock this JVM holds keeps another JVM out, however many times it is taken here, and another JVM can take it once
+	 * this one has released it.
+	 */
+	@Test
+	void aHeldLockKeepsAnotherJvmOutUntilItIsReleased(@TempDir Path directory) throws Exception {
+		String baseUrl = prefix + "held/";
+		Path file = lockFile(baseUrl);
+		SailServerLock.acquire(baseUrl);
+		SailServerLock.acquire(baseUrl); // again in this JVM: no wait
+		Process refused = startHolder(directory, file);
+		int refusedExit;
+		try (BufferedReader reader = new BufferedReader(new InputStreamReader(refused.getInputStream(), StandardCharsets.UTF_8))) {
+			// the other JVM's output ends when it exits: the event to wait for
+			assertNull(reader.readLine(), "another JVM took a lock this one holds");
+			assertTrue(refused.waitFor(60, TimeUnit.SECONDS), "the other JVM did not exit");
+			refusedExit = refused.exitValue();
+		}
+		finally {
+			refused.destroyForcibly();
+		}
+		SailServerLock.releaseAll();
+		Process taken = holdInAnotherJvm(directory, file);
+		taken.getOutputStream().close(); // the other JVM exits
+		assertAll(() -> assertEquals(3, refusedExit, "the other JVM found the file locked"),
+					() -> assertTrue(taken.waitFor(60, TimeUnit.SECONDS), "the other JVM did not exit once it held the lock"),
+					() -> assertEquals(0, taken.exitValue(), "the other JVM took the lock once it was released"));
+	}
+
 	@Test
 	void aLockFileThatCannotBeOpenedIsAnUncheckedIoExceptionNamingTheFileAndTheServer() throws IOException {
 		String baseUrl = prefix + "directory/";
@@ -210,8 +286,9 @@ class SailServerLockTest {
 		Files.createDirectories(file); // a directory cannot be opened for writing
 		try {
 			UncheckedIOException e = assertThrows(UncheckedIOException.class, () -> SailServerLock.acquire(baseUrl));
-			assertAll(() -> assertTrue(e.getMessage().contains(file.toString()), e.getMessage()),
-						() -> assertTrue(e.getMessage().contains(baseUrl), e.getMessage()),
+			String eMessage = e.getMessage();
+			assertAll(() -> assertTrue(eMessage.contains(file.toString()), eMessage),
+						() -> assertTrue(eMessage.contains(baseUrl), eMessage),
 						() -> assertInstanceOf(IOException.class, e.getCause()));
 		}
 		finally {
@@ -221,13 +298,14 @@ class SailServerLockTest {
 
 	@Test
 	@SuppressWarnings("resource") // the second lock is refused, so there is none to close
-	void theSameServerIsTakenOnceAndTrailingSlashAndCaseDoNotMatter() {
+	void theSameServerIsTakenOnceAndTrailingSlashAndCaseDoNotMatter() throws IOException {
 		String baseUrl = prefix + "same/";
+		Path file = lockFile(baseUrl);
 		SailServerLock.acquire(baseUrl);
 		SailServerLock.acquire(baseUrl.toUpperCase() + "/"); // the same key: no second lock to wait for
-		assertAll(() -> assertTrue(Files.exists(lockFile(baseUrl))),
+		assertAll(() -> assertTrue(Files.exists(file)),
 					() -> assertThrows(OverlappingFileLockException.class, () -> {
-						try (FileChannel again = FileChannel.open(lockFile(baseUrl), StandardOpenOption.WRITE)) {
+						try (FileChannel again = FileChannel.open(file, StandardOpenOption.WRITE)) {
 							again.tryLock();
 						}
 					}));
