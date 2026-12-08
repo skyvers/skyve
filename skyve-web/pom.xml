@@ -60,10 +60,13 @@
 			<artifactId>thumbnailator</artifactId>
 			<scope>compile</scope>
 		</dependency>
+		<!-- Only org.skyve.impl.sail.interpret.Interpreter, a developer's main, boots Weld SE; optional so that Weld
+			 stays out of apps' wars (the container provides CDI). skyve-sail brings it to tests. -->
 		<dependency>
 			<groupId>org.jboss.weld.se</groupId>
 			<artifactId>weld-se-core</artifactId>
 			<scope>compile</scope>
+			<optional>true</optional>
 		</dependency>
 		<dependency>
 			<groupId>org.springframework.security</groupId>
