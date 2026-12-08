@@ -64,6 +64,64 @@
 		<filter name="kitchensinkActionsFixtureRowUserIdFilter" condition="bizUserId=:userIdParam"/>
 	</class>
 
+	<class name="modules.kitchensink.domain.AgentFixture" table="KS_AgentFixture" entity-name="kitchensinkAgentFixture">
+		<id name="bizId" length="36" />
+		<version name="bizVersion" unsaved-value="null" />
+		<property name="bizLock" type="OptimisticLock" length="271" not-null="true" />
+		<property name="bizKey" length="1024" not-null="true" />
+		<property name="bizCustomer" length="50" not-null="true" />
+		<property name="bizFlagComment" length="1024" />
+		<property name="bizDataGroupId" length="36" />
+		<property name="bizUserId" length="36" not-null="true" />
+		<property name="kind" length="6">
+			<type name="Enum">
+				<param name="enumClass">modules.kitchensink.domain.AgentFixture$Kind</param>
+			</type>
+		</property>
+		<many-to-one name="category" entity-name="kitchensinkAgentFixtureCategory" column="category_id" cascade="persist,save-update,refresh,merge" foreign-key="FK_KS_AgentFixture_category"/>
+		<property name="amount" type="Decimal2" precision="20" scale="2" />
+		<property name="amountExTax" type="Decimal2" precision="20" scale="2" />
+		<property name="amountTax" type="Decimal2" precision="20" scale="2" />
+		<property name="locked" />
+		<property name="reference" length="100" />
+		<property name="showNotes" />
+		<property name="notes" length="200" />
+		<property name="internalCode" length="50" />
+		<property name="approved" />
+		<property name="flagged" />
+		<property name="reviewedCount" />
+		<property name="priority" />
+		<property name="priorityTarget" />
+		<filter name="kitchensinkAgentFixtureNoneFilter" condition="1=0"/>
+		<filter name="kitchensinkAgentFixtureCustomerFilter" condition="bizCustomer=:customerParam"/>
+		<filter name="kitchensinkAgentFixtureDataGroupIdFilter" condition="bizDataGroupId=:dataGroupIdParam"/>
+		<filter name="kitchensinkAgentFixtureUserIdFilter" condition="bizUserId=:userIdParam"/>
+	</class>
+
+	<class name="modules.kitchensink.domain.AgentFixtureCategory" table="KS_AgentFixtureCategory" entity-name="kitchensinkAgentFixtureCategory">
+		<id name="bizId" length="36" />
+		<version name="bizVersion" unsaved-value="null" />
+		<property name="bizLock" type="OptimisticLock" length="271" not-null="true" />
+		<property name="bizKey" length="1024" not-null="true" />
+		<property name="bizCustomer" length="50" not-null="true" />
+		<property name="bizFlagComment" length="1024" />
+		<property name="bizDataGroupId" length="36" />
+		<property name="bizUserId" length="36" not-null="true" />
+		<property name="name" length="100" />
+		<property name="kind" length="6">
+			<type name="Enum">
+				<param name="enumClass">modules.kitchensink.domain.AgentFixtureCategory$Kind</param>
+			</type>
+		</property>
+		<property name="taxRate" type="Decimal5" precision="23" scale="5" />
+		<property name="taxable" />
+		<property name="active" />
+		<filter name="kitchensinkAgentFixtureCategoryNoneFilter" condition="1=0"/>
+		<filter name="kitchensinkAgentFixtureCategoryCustomerFilter" condition="bizCustomer=:customerParam"/>
+		<filter name="kitchensinkAgentFixtureCategoryDataGroupIdFilter" condition="bizDataGroupId=:dataGroupIdParam"/>
+		<filter name="kitchensinkAgentFixtureCategoryUserIdFilter" condition="bizUserId=:userIdParam"/>
+	</class>
+
 	<class name="modules.kitchensink.domain.ConditionsFixtureNode" table="KS_ConditionsFixtureNode" entity-name="kitchensinkConditionsFixtureNode">
 		<id name="bizId" length="36" />
 		<version name="bizVersion" unsaved-value="null" />
@@ -483,6 +541,26 @@
 		<filter-param name="dataGroupIdParam" type="string"/>
 	</filter-def>
 	<filter-def name="kitchensinkActionsFixtureRowUserIdFilter">
+		<filter-param name="userIdParam" type="string"/>
+	</filter-def>
+	<filter-def name="kitchensinkAgentFixtureNoneFilter" />
+	<filter-def name="kitchensinkAgentFixtureCustomerFilter">
+		<filter-param name="customerParam" type="string"/>
+	</filter-def>
+	<filter-def name="kitchensinkAgentFixtureDataGroupIdFilter">
+		<filter-param name="dataGroupIdParam" type="string"/>
+	</filter-def>
+	<filter-def name="kitchensinkAgentFixtureUserIdFilter">
+		<filter-param name="userIdParam" type="string"/>
+	</filter-def>
+	<filter-def name="kitchensinkAgentFixtureCategoryNoneFilter" />
+	<filter-def name="kitchensinkAgentFixtureCategoryCustomerFilter">
+		<filter-param name="customerParam" type="string"/>
+	</filter-def>
+	<filter-def name="kitchensinkAgentFixtureCategoryDataGroupIdFilter">
+		<filter-param name="dataGroupIdParam" type="string"/>
+	</filter-def>
+	<filter-def name="kitchensinkAgentFixtureCategoryUserIdFilter">
 		<filter-param name="userIdParam" type="string"/>
 	</filter-def>
 	<filter-def name="kitchensinkConditionsFixtureNodeNoneFilter" />

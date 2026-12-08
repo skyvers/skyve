@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<document name="AgentFixtureCategory"
+			xmlns="http://www.skyve.org/xml/document"
+			xsi:schemaLocation="http://www.skyve.org/xml/document ../../../schemas/document.xsd"
+			xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<documentation>
+		<![CDATA[
+			Kitchen Sink fixture for the agent conversation engine: an expense category, as the Biz Hub Apps expense
+			claim's category is. Agent Fixture offers a category only if it is active and of the fixture's kind
+			(qAgentFixtureCategories, with a filter parameter on Kind), and takes its tax rate and whether it is taxable
+			from the category.
+		]]>
+	</documentation>
+	<persistent name="KS_AgentFixtureCategory" />
+	<singularAlias>Agent Fixture Category</singularAlias>
+	<pluralAlias>Agent Fixture Categories</pluralAlias>
+	<bizKey expression="{name}" />
+	<attributes>
+		<text name="name" required="true">
+			<displayName>Name</displayName>
+			<length>100</length>
+		</text>
+		<enum name="kind">
+			<displayName>Kind</displayName>
+			<values>
+				<value code="Travel" />
+				<value code="Office" />
+			</values>
+		</enum>
+		<decimal5 name="taxRate">
+			<displayName>Tax Rate</displayName>
+			<description>The tax rate as a fraction: 0.10000 is 10 percent.</description>
+		</decimal5>
+		<boolean name="taxable">
+			<displayName>Taxable</displayName>
+			<defaultValue>true</defaultValue>
+		</boolean>
+		<boolean name="active">
+			<displayName>Active</displayName>
+			<description>Only active categories are offered by Agent Fixture's Category.</description>
+			<defaultValue>true</defaultValue>
+		</boolean>
+	</attributes>
+</document>

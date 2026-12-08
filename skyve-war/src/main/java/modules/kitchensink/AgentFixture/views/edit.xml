@@ -1,0 +1,104 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<view name="edit"
+		title="Agent Fixture"
+		xmlns="http://www.skyve.org/xml/view"
+		xsi:schemaLocation="http://www.skyve.org/xml/view ../../../../schemas/view.xsd"
+		xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<blurb>
+		A fixture for the agent conversation engine, modelled on an expense claim: Category is offered by Kind,
+		Amount rerenders the tax, and Approve is offered once there is an amount and a category.
+	</blurb>
+	<form border="true" borderTitle="Agent Fixture">
+		<column responsiveWidth="3" />
+		<column responsiveWidth="9" />
+		<row>
+			<item>
+				<combo binding="kind" />
+			</item>
+		</row>
+		<row>
+			<item>
+				<lookupDescription binding="category" descriptionBinding="name" query="qAgentFixtureCategories">
+					<filterParameter filterBinding="kind" operator="equal" valueBinding="kind" />
+				</lookupDescription>
+			</item>
+		</row>
+		<row>
+			<item>
+				<textField binding="amount">
+					<onBlurHandlers>
+						<rerender clientValidation="false" />
+					</onBlurHandlers>
+				</textField>
+			</item>
+		</row>
+		<row>
+			<item>
+				<textField binding="amountExTax" enabled="false" />
+			</item>
+		</row>
+		<row>
+			<item>
+				<textField binding="amountTax" enabled="false" />
+			</item>
+		</row>
+		<row>
+			<item>
+				<checkBox binding="locked" triState="false" />
+			</item>
+		</row>
+		<row>
+			<item>
+				<textField binding="reference" disabled="referenceLocked" />
+			</item>
+		</row>
+		<row>
+			<item>
+				<checkBox binding="showNotes" triState="false" />
+			</item>
+		</row>
+		<row>
+			<item>
+				<textField binding="notes" visible="showingNotes" />
+			</item>
+		</row>
+		<row>
+			<item>
+				<checkBox binding="approved" triState="false" enabled="false" />
+			</item>
+		</row>
+		<row>
+			<item>
+				<checkBox binding="flagged" triState="false">
+					<onChangedHandlers>
+						<server action="MarkReviewed" />
+					</onChangedHandlers>
+				</checkBox>
+			</item>
+		</row>
+		<row>
+			<item>
+				<textField binding="reviewedCount" enabled="false" />
+			</item>
+		</row>
+		<row>
+			<item>
+				<checkBox binding="priority" triState="false">
+					<onChangedHandlers>
+						<setDisabled binding="priorityTarget" disabled="referenceLocked" />
+					</onChangedHandlers>
+				</checkBox>
+			</item>
+		</row>
+		<row>
+			<item>
+				<checkBox binding="priorityTarget" triState="false" />
+			</item>
+		</row>
+	</form>
+	<actions>
+		<defaults />
+		<action className="Approve" displayName="Approve" visible="approvable" />
+		<action className="MarkReviewed" displayName="Mark Reviewed" inActionPanel="false" />
+	</actions>
+</view>

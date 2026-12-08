@@ -14,6 +14,10 @@ public enum KitchensinkDocument implements ModuleDocument {
 	ACTIONS_FIXTURE("ActionsFixture"),
 	/** The "ActionsFixtureRow" document. */
 	ACTIONS_FIXTURE_ROW("ActionsFixtureRow"),
+	/** The "AgentFixture" document. */
+	AGENT_FIXTURE("AgentFixture"),
+	/** The "AgentFixtureCategory" document. */
+	AGENT_FIXTURE_CATEGORY("AgentFixtureCategory"),
 	/** The "ConditionsFixture" document. */
 	CONDITIONS_FIXTURE("ConditionsFixture"),
 	/** The "ConditionsFixtureNode" document. */
