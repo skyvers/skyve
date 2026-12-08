@@ -23,6 +23,8 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.openqa.selenium.WebElement;
+import org.openqa.selenium.support.ui.ExpectedConditions;
 
 import jakarta.annotation.Nonnull;
 import util.AbstractPrimeFacesInterpretedSail;
@@ -133,9 +135,12 @@ class TwoFactorRememberSailIT extends AbstractPrimeFacesInterpretedSail {
 		for (int i = 0; i < code.length(); i++) {
 			$("#tfaCode" + (i + 1)).setValue(String.valueOf(code.charAt(i)));
 		}
+		WebElement codePage = $("html").toWebElement();
 		$("input[type=\"submit\"]").click();
-		// the page is replaced by home (signed in), or by the code page again (a bad code)
-		selenium.waitFor("the code to be checked", d -> (! $("#tfaCode1").exists() || $(".ui.error.message").exists()) ? Boolean.TRUE : null);
+		// The form posts, so the server's answer replaces the page: home (signed in), or the code page again (a bad code).
+		// Wait for this page to go, not for what the next one shows: after a bad code this page already has the error
+		// message and the code fields, so a check of those passes before the server has answered.
+		selenium.waitFor("the server to answer the code", ExpectedConditions.stalenessOf(codePage));
 		selenium.waitFor(d -> "complete".equals(((org.openqa.selenium.JavascriptExecutor) d).executeScript("return document.readyState")) ? Boolean.TRUE : null);
 	}
 
