@@ -30,7 +30,8 @@ import modules.admin.domain.UserRole;
 /**
  * Users and calls for the agent service's H2 tests: security users committed to H2 with chosen roles, resolved by the
  * real repository (with their menus, permissions and data scope) as a token request resolves its user, and tool calls
- * through {@link EXT#getAgentService()} with the user as the thread's persistence user.
+ * through {@link EXT#getAgentService()} with the user as the thread's persistence user, whose results are checked
+ * against the tool's output schema.
  */
 final class AgentFixtures {
 	/** The H2 tests' customer. */
@@ -123,12 +124,15 @@ final class AgentFixtures {
 	}
 
 	/**
-	 * Calls a tool that must answer a result, and returns the result.
+	 * Calls a tool that must answer a result, checks the result against the tool's output schema, as an MCP client
+	 * may, and returns it.
 	 */
 	static Map<String, Object> result(AgentPrincipal principal, String tool, Map<String, Object> arguments) {
 		AgentAnswer answer = call(principal, tool, arguments);
 		assertNull(answer.code(), answer.code() + ": " + answer.message());
-		return Objects.requireNonNull(answer.result());
+		Map<String, Object> result = Objects.requireNonNull(answer.result());
+		AgentSchemas.assertValid(result, Objects.requireNonNull(AgentTools.tool(tool), tool).outputSchema(), tool);
+		return result;
 	}
 
 	/**

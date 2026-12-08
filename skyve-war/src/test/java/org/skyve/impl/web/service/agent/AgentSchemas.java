@@ -1,0 +1,141 @@
+package org.skyve.impl.web.service.agent;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * A structural check of the JSON Schema (2020-12) subset that the agent service's tools are described in, and of
+ * answers against it: {@code type} (object, array, string, integer, number, boolean), {@code properties},
+ * {@code required}, {@code additionalProperties}, {@code items}, {@code enum}, {@code minimum}, {@code maximum},
+ * {@code minLength}, {@code maxLength} and {@code maxItems}. An empty schema allows anything. Any other keyword fails
+ * the check, so that a schema cannot use more than this checks.
+ */
+final class AgentSchemas {
+	/** The keywords a tool's schema may use. */
+	private static final Set<String> KEYWORDS = Set.of("type", "properties", "required", "additionalProperties", "items",
+														"enum", "minimum", "maximum", "minLength", "maxLength",
+														"maxItems");
+	/** The types a tool's schema may name. */
+	private static final Set<String> TYPES = Set.of("object", "array", "string", "integer", "number", "boolean");
+
+	private AgentSchemas() {
+	}
+
+	/**
+	 * Asserts that a schema is well formed: only the keywords above, each with a value of the right kind, every
+	 * property a schema, and every required property one of the properties.
+	 */
+	static void assertWellFormed(Map<?, ?> schema, String path) {
+		for (Object keyword : schema.keySet()) {
+			assertTrue(KEYWORDS.contains(keyword), path + ": unknown keyword " + keyword);
+		}
+		Object type = schema.get("type");
+		if (type != null) {
+			assertTrue(TYPES.contains(type), path + ": unknown type " + type);
+		}
+		Object properties = schema.get("properties");
+		if (properties != null) {
+			assertEquals("object", type, path + ": properties of a non-object");
+			Map<?, ?> declared = assertInstanceOf(Map.class, properties, path);
+			for (Map.Entry<?, ?> property : declared.entrySet()) {
+				String name = assertInstanceOf(String.class, property.getKey(), path);
+				assertWellFormed(assertInstanceOf(Map.class, property.getValue(), path + '.' + name + " is not a schema"), path + '.' + name);
+			}
+		}
+		Object required = schema.get("required");
+		if (required != null) {
+			Map<?, ?> declared = assertInstanceOf(Map.class, properties, path + ": required with no properties");
+			List<?> names = assertInstanceOf(List.class, required, path);
+			for (Object name : names) {
+				assertTrue(declared.containsKey(name), path + ": required " + name + " is not a property");
+			}
+		}
+		Object additional = schema.get("additionalProperties");
+		if (additional != null) {
+			assertInstanceOf(Boolean.class, additional, path);
+		}
+		Object items = schema.get("items");
+		if (items != null) {
+			assertEquals("array", type, path + ": items of a non-array");
+			assertWellFormed(assertInstanceOf(Map.class, items, path + "[] is not a schema"), path + "[]");
+		}
+		Object values = schema.get("enum");
+		if (values != null) {
+			assertFalse(assertInstanceOf(List.class, values, path).isEmpty(), path + ": an empty enum");
+		}
+		for (String bound : List.of("minimum", "maximum", "minLength", "maxLength", "maxItems")) {
+			Object value = schema.get(bound);
+			if (value != null) {
+				assertInstanceOf(Integer.class, value, path + '.' + bound);
+			}
+		}
+	}
+
+	/**
+	 * Asserts that a value, as a tool answers it in Java (maps, lists, strings, numbers, booleans and {@code null}),
+	 * matches a schema.
+	 */
+	static void assertValid(Object value, Map<?, ?> schema, String path) {
+		Object type = schema.get("type");
+		if (type == null) {
+			return;
+		}
+		switch ((String) type) {
+			case "object" -> assertValidObject(assertInstanceOf(Map.class, value, path), schema, path);
+			case "array" -> {
+				List<?> list = assertInstanceOf(List.class, value, path);
+				Object maxItems = schema.get("maxItems");
+				if (maxItems != null) {
+					assertTrue(list.size() <= ((Integer) maxItems).intValue(), path + ": too many items");
+				}
+				Map<?, ?> items = (Map<?, ?>) schema.get("items");
+				for (int i = 0; i < list.size(); i++) {
+					assertValid(list.get(i), items, path + '[' + i + ']');
+				}
+			}
+			case "string" -> {
+				String string = assertInstanceOf(String.class, value, path);
+				Object values = schema.get("enum");
+				if (values != null) {
+					assertTrue(((List<?>) values).contains(string), path + ": " + string + " is not one of " + values);
+				}
+			}
+			case "integer" -> assertTrue((value instanceof Integer) || (value instanceof Long), path + ": not an integer: " + value);
+			case "number" -> assertInstanceOf(Number.class, value, path);
+			case "boolean" -> assertInstanceOf(Boolean.class, value, path);
+			default -> fail(path + ": unknown type " + type);
+		}
+	}
+
+	/**
+	 * Asserts that an object has its required properties, no others if none are allowed, and each property matches
+	 * its schema.
+	 */
+	private static void assertValidObject(Map<?, ?> object, Map<?, ?> schema, String path) {
+		Map<?, ?> properties = (Map<?, ?>) schema.get("properties");
+		Object required = schema.get("required");
+		if (required != null) {
+			for (Object name : (List<?>) required) {
+				assertTrue(object.containsKey(name), path + ": no " + name);
+			}
+		}
+		for (Map.Entry<?, ?> property : object.entrySet()) {
+			Object name = property.getKey();
+			Object propertySchema = (properties == null) ? null : properties.get(name);
+			if (propertySchema == null) {
+				assertNotEquals(Boolean.FALSE, schema.get("additionalProperties"), path + ": no property " + name + " in the schema");
+			}
+			else {
+				assertValid(property.getValue(), (Map<?, ?>) propertySchema, path + '.' + name);
+			}
+		}
+	}
+}

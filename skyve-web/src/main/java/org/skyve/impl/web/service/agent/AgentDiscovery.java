@@ -8,6 +8,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import org.skyve.domain.types.Decimal10;
 import org.skyve.domain.types.Decimal2;
@@ -19,6 +21,7 @@ import org.skyve.impl.metadata.module.menu.AbstractDocumentOrQueryOrModelMenuIte
 import org.skyve.impl.metadata.module.menu.ListItem;
 import org.skyve.impl.metadata.user.UserImpl;
 import org.skyve.impl.util.UtilImpl;
+import org.skyve.metadata.MetaDataException;
 import org.skyve.metadata.customer.Customer;
 import org.skyve.metadata.model.Attribute;
 import org.skyve.metadata.model.Attribute.AttributeType;
@@ -36,6 +39,7 @@ import org.skyve.metadata.module.query.MetaDataQueryDefinition;
 import org.skyve.metadata.module.query.QueryDefinition;
 import org.skyve.metadata.user.User;
 import org.skyve.metadata.user.UserAccess;
+import org.skyve.util.Binder;
 
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
@@ -52,11 +56,19 @@ import jakarta.annotation.Nullable;
  * <li>a document's default list, which the user can list, over a document the user can read.</li>
  * </ul>
  * Anything else answers {@value AgentRefusal#NOT_FOUND}, as something that does not exist does, so that names do not
- * leak. An attribute that is {@code secret}, or for views only, is never described.
+ * leak. An attribute that is {@code secret}, or for views only, is never described; nor is a related document the
+ * user cannot see, nor a bizKey whose expression names such an attribute.
  *
  * <p>Threading: thread-confined; an instance serves one call, for the thread's persistence user.
  */
 final class AgentDiscovery {
+	/** An expression's part in braces, such as {@code {contact.name}} or {@code {el:bean.total}}. */
+	private static final Pattern EXPRESSION = Pattern.compile("\\{([^}]*)}");
+	/** A binding, or what could be one, in an expression: names joined by dots (possessive: it never backtracks). */
+	private static final Pattern BINDING = Pattern.compile("[A-Za-z_]\\w*+(?:\\.[A-Za-z_]\\w*+)*+");
+	/** How an EL expression names the bean it is evaluated on. */
+	private static final String BEAN_PREFIX = "bean.";
+
 	/** The user the agent acts for. */
 	private final @Nonnull User user;
 	/** The user's customer. */
@@ -169,6 +181,73 @@ final class AgentDiscovery {
 	 */
 	static boolean isDescribed(@Nonnull Attribute attribute) {
 		return (attribute.getSensitivity() != Sensitivity.secret) && (attribute.getUsage() != UsageType.view);
+	}
+
+	/**
+	 * Indicates whether a document's bizKey may be described or sent to an agent: it has no expression (it is made by
+	 * code, which is the metadata author's to keep clear of secrets), or nothing in braces in its expression names an
+	 * attribute that is not {@linkplain #isDescribed(Attribute) described}, at any step of a binding. A name in braces
+	 * that does not resolve to an attribute (an expression prefix such as {@code el}, or {@code bean} in EL, whose
+	 * remainder is checked too) is not one; a binding past a collection index is not resolved, and so not checked.
+	 *
+	 * <p>Complexity: O(n) time, where n is the number of steps of the bindings in the expression.
+	 *
+	 * @param customer the user's customer; never {@code null}
+	 * @param module the document's module; never {@code null}
+	 * @param document the document; never {@code null}
+	 * @return {@code true} if it may
+	 */
+	static boolean isBizKeyDescribed(@Nonnull Customer customer, @Nonnull Module module, @Nonnull Document document) {
+		String expression = document.getBizKeyExpression();
+		if (expression == null) {
+			return true;
+		}
+		Matcher part = EXPRESSION.matcher(expression);
+		while (part.find()) {
+			Matcher binding = BINDING.matcher(part.group(1));
+			while (binding.find()) {
+				String path = binding.group();
+				if (namesUndescribed(customer, module, document, path) ||
+						(path.startsWith(BEAN_PREFIX) &&
+							namesUndescribed(customer, module, document, path.substring(BEAN_PREFIX.length())))) {
+					return false;
+				}
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * Indicates whether a binding, at any of its steps, resolves to an attribute that may not be described.
+	 *
+	 * @param customer the user's customer; never {@code null}
+	 * @param module the document's module; never {@code null}
+	 * @param document the document; never {@code null}
+	 * @param path names joined by dots; never {@code null}
+	 * @return {@code true} if a step does; {@code false} if none does, or the binding does not resolve that far
+	 */
+	private static boolean namesUndescribed(@Nonnull Customer customer,
+												@Nonnull Module module,
+												@Nonnull Document document,
+												@Nonnull String path) {
+		int end = 0;
+		while (end < path.length()) {
+			int dot = path.indexOf('.', end);
+			end = (dot < 0) ? path.length() : dot;
+			Attribute attribute = null;
+			try {
+				attribute = Binder.getMetaDataForBinding(customer, module, document, path.substring(0, end)).getAttribute();
+			}
+			catch (@SuppressWarnings("unused") MetaDataException e) {
+				// not a binding of the document: an expression prefix, a literal or a method
+				return false;
+			}
+			if ((attribute != null) && (! isDescribed(attribute))) {
+				return true;
+			}
+			end++;
+		}
+		return false;
 	}
 
 	/**
@@ -344,7 +423,9 @@ final class AgentDiscovery {
 		result.put(AgentTools.SINGULAR_ALIAS_KEY, document.getLocalisedSingularAlias());
 		result.put(AgentTools.PLURAL_ALIAS_KEY, document.getLocalisedPluralAlias());
 		putIfNotNull(result, AgentTools.DESCRIPTION_KEY, document.getLocalisedDescription());
-		putIfNotNull(result, "bizKey", document.getBizKeyExpression());
+		if (isBizKeyDescribed(customer, module, document)) {
+			putIfNotNull(result, "bizKey", document.getBizKeyExpression());
+		}
 		List<Map<String, Object>> attributes = new ArrayList<>();
 		for (Attribute attribute : document.getAllAttributes(customer)) {
 			if (isDescribed(attribute)) {
@@ -357,7 +438,8 @@ final class AgentDiscovery {
 	}
 
 	/**
-	 * Describes an attribute, as {@value AgentTools#DESCRIBE_DOCUMENT} lists it.
+	 * Describes an attribute, as {@value AgentTools#DESCRIBE_DOCUMENT} lists it: a relation names its related document
+	 * and module only if the user can see that document.
 	 *
 	 * @param module the document's module; never {@code null}
 	 * @param document the document; never {@code null}
@@ -399,14 +481,16 @@ final class AgentDiscovery {
 		}
 		if (attribute instanceof Relation relation) {
 			Document related = module.getDocument(customer, relation.getDocumentName());
-			result.put(AgentTools.DOCUMENT_KEY, related.getName());
-			result.put(AgentTools.MODULE_KEY, related.getOwningModuleName());
+			if (isVisible(related)) {
+				result.put(AgentTools.DOCUMENT_KEY, related.getName());
+				result.put(AgentTools.MODULE_KEY, related.getOwningModuleName());
+			}
 		}
 		return result;
 	}
 
 	/**
-	 * Describes the lists over a document that the user can query: its default list, then the module queries over it
+	 * Describes the lists over a document that the user can reach: its default list, then the module queries over it
 	 * in module and name order, each with the columns {@link AgentQuery} answers.
 	 *
 	 * @param module the document's module; never {@code null}
@@ -418,13 +502,10 @@ final class AgentDiscovery {
 		String documentName = document.getName();
 		List<Map<String, Object>> result = new ArrayList<>();
 		if (isDefaultListVisible(moduleName, document)) {
-			MetaDataQueryDefinition query = module.getDocumentDefaultQuery(customer, documentName);
 			Map<String, Object> entry = new LinkedHashMap<>(8);
 			entry.put(AgentTools.MODULE_KEY, moduleName);
 			entry.put(AgentTools.DOCUMENT_KEY, documentName);
-			putIfNotNull(entry, AgentTools.DESCRIPTION_KEY, query.getLocalisedDescription());
-			entry.put(AgentTools.COLUMNS_KEY, AgentQuery.describe(AgentQuery.columns(this, query)));
-			result.add(entry);
+			result.add(describe(entry, module.getDocumentDefaultQuery(customer, documentName)));
 		}
 		for (Module queryModule : customer.getModules()) {
 			String queryModuleName = queryModule.getName();
@@ -435,13 +516,31 @@ final class AgentDiscovery {
 					Map<String, Object> entry = new LinkedHashMap<>(8);
 					entry.put(AgentTools.MODULE_KEY, queryModuleName);
 					entry.put(AgentTools.QUERY_KEY, query.getName());
-					putIfNotNull(entry, AgentTools.DESCRIPTION_KEY, query.getLocalisedDescription());
-					entry.put(AgentTools.COLUMNS_KEY, AgentQuery.describe(AgentQuery.columns(this, query)));
-					result.add(entry);
+					result.add(describe(entry, query));
 				}
 			}
 		}
 		return result;
+	}
+
+	/**
+	 * Completes the entry of a list: its description, why it cannot be queried if it cannot, and its columns, which
+	 * are neither sortable nor filterable if it cannot.
+	 *
+	 * @param entry the entry, which names the list; never {@code null}
+	 * @param query the list's query; never {@code null}
+	 * @return the entry; never {@code null}
+	 */
+	private @Nonnull Map<String, Object> describe(@Nonnull Map<String, Object> entry, @Nonnull MetaDataQueryDefinition query) {
+		putIfNotNull(entry, AgentTools.DESCRIPTION_KEY, query.getLocalisedDescription());
+		String unsupported = AgentQuery.unsupported(query);
+		List<AgentQuery.Column> columns = AgentQuery.columns(this, query);
+		if (unsupported != null) {
+			entry.put(AgentTools.UNSUPPORTED_KEY, unsupported);
+			columns.replaceAll(AgentQuery.Column::unqueryable);
+		}
+		entry.put(AgentTools.COLUMNS_KEY, AgentQuery.describe(columns));
+		return entry;
 	}
 
 	/**

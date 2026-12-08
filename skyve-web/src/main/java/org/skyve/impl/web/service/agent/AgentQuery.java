@@ -24,6 +24,7 @@ import org.skyve.metadata.module.Module;
 import org.skyve.metadata.module.query.MetaDataQueryColumn;
 import org.skyve.metadata.module.query.MetaDataQueryDefinition;
 import org.skyve.metadata.module.query.MetaDataQueryProjectedColumn;
+import org.skyve.metadata.view.model.list.DocumentQueryListModel;
 import org.skyve.metadata.view.model.list.Filter;
 import org.skyve.metadata.view.model.list.ListModel;
 import org.skyve.metadata.view.model.list.Page;
@@ -42,12 +43,14 @@ import jakarta.annotation.Nullable;
  * binding: a filter or a sort here may name only a column of the list that is filterable or sortable (and a filter
  * not an expression column), so that an agent cannot probe values the list does not show. A column bound to a
  * {@code secret} attribute, or to an attribute type the agent service cannot convert, is left out of the list
- * altogether. Aggregate queries and queries whose from or filter clause takes a parameter are refused.
+ * altogether. Aggregate queries, and queries whose from or filter clause or a column's expression or filter takes a
+ * parameter, are refused. A page is in a total order: the list's sort, then bizId, so that paging neither repeats nor
+ * skips a row.
  *
  * <p>Threading: thread-confined; an instance serves one call, on the thread's persistence.
  */
 final class AgentQuery {
-	/** A named parameter in a query's from or filter clause, such as {@code :contactId}. */
+	/** A named parameter in a query's from or filter clause or a column's expression, such as {@code :contactId}. */
 	private static final Pattern PARAMETER = Pattern.compile(":[A-Za-z_]");
 
 	/** What the user can see. */
@@ -71,7 +74,43 @@ final class AgentQuery {
 					@Nullable Attribute attribute,
 					boolean sortable,
 					boolean filterable) {
-		// nothing more
+		/**
+		 * Returns the column as a list that cannot be queried shows it: neither sortable nor filterable.
+		 *
+		 * @return a new column; never {@code null}
+		 */
+		@Nonnull Column unqueryable() {
+			return new Column(key, column, title, attribute, false, false);
+		}
+	}
+
+	/**
+	 * A list model of a query over a persistent document whose detail query orders by bizId last, after the list's
+	 * own orderings and a call's sort, so that every page of it is in a total order.
+	 */
+	private static final class TotalOrderListModel extends DocumentQueryListModel<Bean> {
+		/**
+		 * Creates the model.
+		 *
+		 * @param query the query; never {@code null}
+		 */
+		TotalOrderListModel(@Nonnull MetaDataQueryDefinition query) {
+			super(query);
+		}
+
+		/**
+		 * {@inheritDoc}
+		 *
+		 * @implNote Appends an ordering by bizId to the detail query; a call's sort is inserted ahead of the query's
+		 * 			own orderings, and both are ahead of this one.
+		 */
+		@Override
+		public @Nonnull Page fetch() throws Exception {
+			establishQueries();
+			Objects.requireNonNull(getDetailQuery(), "A list model established no detail query")
+					.addBoundOrdering(Bean.DOCUMENT_ID, SortDirection.ascending);
+			return super.fetch();
+		}
 	}
 
 	/**
@@ -163,6 +202,8 @@ final class AgentQuery {
 	/**
 	 * Describes columns as {@value AgentTools#DESCRIBE_DOCUMENT} and {@value AgentTools#QUERY} answer them.
 	 *
+	 * <p>A hidden column is marked {@code "hidden": true}.
+	 *
 	 * @param columns the columns; never {@code null}
 	 * @return a new list; never {@code null}
 	 */
@@ -178,11 +219,37 @@ final class AgentQuery {
 			if (attribute != null) {
 				entry.put("type", attribute.getAttributeType().name());
 			}
+			// a hidden column is in the list's data, which a SmartClient user can show, but not in its grid
+			if (queryColumn.isHidden()) {
+				entry.put("hidden", Boolean.TRUE);
+			}
 			entry.put("sortable", Boolean.valueOf(column.sortable()));
 			entry.put("filterable", Boolean.valueOf(column.filterable()));
 			result.add(entry);
 		}
 		return result;
+	}
+
+	/**
+	 * Says why a query cannot be queried, if it cannot: it is an aggregate, or its from or filter clause, or a column's
+	 * expression or filter, takes a named parameter, which an agent has no way to give.
+	 *
+	 * <p>Complexity: O(c) time, where c is the number of the query's columns.
+	 *
+	 * @param query the query; never {@code null}
+	 * @return why, or {@code null} if it can be queried
+	 */
+	static @Nullable String unsupported(@Nonnull MetaDataQueryDefinition query) {
+		if (query.isAggregate()) {
+			return "An aggregate list cannot be queried";
+		}
+		boolean parameter = hasParameter(query.getFromClause()) || hasParameter(query.getFilterClause());
+		for (MetaDataQueryColumn column : query.getColumns()) {
+			parameter = parameter ||
+							hasParameter(column.getFilterExpression()) ||
+							((column instanceof MetaDataQueryProjectedColumn projected) && hasParameter(projected.getExpression()));
+		}
+		return parameter ? "A list that takes parameters cannot be queried" : null;
 	}
 
 	/**
@@ -196,7 +263,8 @@ final class AgentQuery {
 	 * @return the result; never {@code null}
 	 * @throws AgentRefusal {@value AgentRefusal#NOT_FOUND} for a list the user cannot reach (or that does not exist),
 	 * 			{@value AgentRefusal#UNSUPPORTED} for an aggregate query or one that takes parameters,
-	 * 			{@value AgentRefusal#BAD_REQUEST} for arguments the tool does not take, and
+	 * 			{@value AgentRefusal#BAD_REQUEST} for arguments the tool does not take, more than
+	 * 			{@value AgentTools#MAX_FILTER_TERMS} filter or {@value AgentTools#MAX_SORT_TERMS} sort terms, and
 	 * 			{@value AgentRefusal#TYPE_MISMATCH} for a filter value of the wrong type
 	 * @throws Exception if the list cannot be read
 	 */
@@ -212,16 +280,17 @@ final class AgentQuery {
 		int limit = AgentTools.integer(arguments, AgentTools.LIMIT_KEY, AgentTools.DEFAULT_QUERY_LIMIT, 1, AgentTools.MAX_QUERY_LIMIT);
 
 		MetaDataQueryDefinition query = query(moduleName, queryName, documentName);
-		if (query.isAggregate()) {
-			throw new AgentRefusal(AgentRefusal.UNSUPPORTED, "An aggregate list cannot be queried");
-		}
-		if (hasParameter(query.getFromClause()) || hasParameter(query.getFilterClause())) {
-			throw new AgentRefusal(AgentRefusal.UNSUPPORTED, "A list that takes parameters cannot be queried");
+		String unsupported = unsupported(query);
+		if (unsupported != null) {
+			throw new AgentRefusal(AgentRefusal.UNSUPPORTED, unsupported);
 		}
 
 		Customer customer = discovery.getCustomer();
-		ListModel<Bean> model = EXT.newListModel(query);
+		Module documentModule = query.getDocumentModule(customer);
+		Document document = documentModule.getDocument(customer, query.getDocumentName());
+		ListModel<Bean> model = newListModel(customer, query, document);
 		List<Column> columns = columns(customer, query, model);
+		boolean bizKey = AgentDiscovery.isBizKeyDescribed(customer, documentModule, document);
 		addFilter(model, columns, arguments.get(AgentTools.FILTER_KEY));
 		model.setSortParameters(sorts(columns, arguments.get(AgentTools.SORT_KEY)));
 		model.setStartRow(start);
@@ -233,19 +302,39 @@ final class AgentQuery {
 
 		List<Map<String, Object>> rows = new ArrayList<>(beans.size());
 		for (Bean bean : beans) {
-			rows.add(row(bean, columns));
+			rows.add(row(bean, columns, bizKey));
 		}
 		long totalRows = page.getTotalRows();
 		Map<String, Object> result = new LinkedHashMap<>(16);
 		result.put(AgentTools.MODULE_KEY, moduleName);
 		AgentDiscovery.putIfNotNull(result, AgentTools.QUERY_KEY, queryName);
-		result.put(AgentTools.DOCUMENT_KEY, query.getDocumentName());
+		result.put(AgentTools.DOCUMENT_KEY, document.getName());
 		result.put(AgentTools.COLUMNS_KEY, describe(columns));
 		result.put(AgentTools.ROWS_KEY, rows);
 		result.put(AgentTools.START_KEY, Integer.valueOf(start));
 		result.put(AgentTools.LIMIT_KEY, Integer.valueOf(limit));
 		result.put("totalRows", Long.valueOf(totalRows));
 		result.put("more", Boolean.valueOf(start + (long) rows.size() < totalRows));
+		return result;
+	}
+
+	/**
+	 * Returns a list model of a query whose pages are in a total order.
+	 *
+	 * @param customer the user's customer; never {@code null}
+	 * @param query the query; never {@code null}
+	 * @param document the query's driving document; never {@code null}
+	 * @return the model; never {@code null}
+	 */
+	private static @Nonnull ListModel<Bean> newListModel(@Nonnull Customer customer,
+															@Nonnull MetaDataQueryDefinition query,
+															@Nonnull Document document) {
+		if (document.isDynamic()) {
+			// a dynamic list reads its rows in bizId order and sorts them in memory, stably: bizId breaks ties already
+			return EXT.newListModel(query);
+		}
+		TotalOrderListModel result = new TotalOrderListModel(query);
+		result.postConstruct(customer, true);
 		return result;
 	}
 
@@ -299,9 +388,9 @@ final class AgentQuery {
 	 * @param model the list; never {@code null}
 	 * @param columns the list's columns as the agent sees them; never {@code null}
 	 * @param filter the {@code filter} argument: a JSON array of terms, or {@code null} for none
-	 * @throws AgentRefusal {@value AgentRefusal#BAD_REQUEST} for a term that is malformed or does not name a
-	 * 			filterable column, or an operator the column's type does not take; {@value AgentRefusal#TYPE_MISMATCH}
-	 * 			for a value of the wrong type
+	 * @throws AgentRefusal {@value AgentRefusal#BAD_REQUEST} for more than {@value AgentTools#MAX_FILTER_TERMS} terms, a
+	 * 			term that is malformed or does not name a filterable column, or an operator the column's type does not
+	 * 			take; {@value AgentRefusal#TYPE_MISMATCH} for a value of the wrong type
 	 */
 	private static void addFilter(@Nonnull ListModel<Bean> model, @Nonnull List<Column> columns, @Nullable Object filter) {
 		if (filter == null) {
@@ -312,6 +401,9 @@ final class AgentQuery {
 		}
 		if (terms.isEmpty()) {
 			return;
+		}
+		if (terms.size() > AgentTools.MAX_FILTER_TERMS) {
+			throw new AgentRefusal(AgentRefusal.BAD_REQUEST, "A filter takes at most " + AgentTools.MAX_FILTER_TERMS + " terms");
 		}
 		Filter modelFilter = Objects.requireNonNull(model.getFilter(), "A list model has no filter");
 		for (Object term : terms) {
@@ -490,8 +582,8 @@ final class AgentQuery {
 	 * @param columns the list's columns as the agent sees them; never {@code null}
 	 * @param sort the {@code sort} argument: a JSON array of terms, or {@code null} for the list's own order
 	 * @return the sort parameters, or {@code null} for none
-	 * @throws AgentRefusal {@value AgentRefusal#BAD_REQUEST} for a term that is malformed or does not name a sortable
-	 * 			column
+	 * @throws AgentRefusal {@value AgentRefusal#BAD_REQUEST} for more than {@value AgentTools#MAX_SORT_TERMS} terms, or
+	 * 			a term that is malformed or does not name a sortable column
 	 */
 	private static @Nullable SortParameter[] sorts(@Nonnull List<Column> columns, @Nullable Object sort) {
 		if (sort == null) {
@@ -502,6 +594,9 @@ final class AgentQuery {
 		}
 		if (terms.isEmpty()) {
 			return null;
+		}
+		if (terms.size() > AgentTools.MAX_SORT_TERMS) {
+			throw new AgentRefusal(AgentRefusal.BAD_REQUEST, "A sort takes at most " + AgentTools.MAX_SORT_TERMS + " terms");
 		}
 		SortParameter[] result = new SortParameter[terms.size()];
 		for (int i = 0; i < result.length; i++) {
@@ -563,13 +658,15 @@ final class AgentQuery {
 	}
 
 	/**
-	 * Answers one row: its bizId, bizKey and each column's value, typed.
+	 * Answers one row: its bizId, bizKey (unless its expression names an attribute an agent may not see) and each
+	 * column's value, typed.
 	 *
 	 * @param bean the row; never {@code null}
 	 * @param columns the list's columns as the agent sees them; never {@code null}
+	 * @param bizKey whether the row's bizKey may be sent (see {@link AgentDiscovery#isBizKeyDescribed})
 	 * @return a new row; never {@code null}
 	 */
-	private static @Nonnull Map<String, Object> row(@Nonnull Bean bean, @Nonnull List<Column> columns) {
+	private static @Nonnull Map<String, Object> row(@Nonnull Bean bean, @Nonnull List<Column> columns, boolean bizKey) {
 		Map<String, Object> values = new LinkedHashMap<>(columns.size() * 4 / 3 + 1);
 		for (Column column : columns) {
 			String key = column.key();
@@ -579,7 +676,9 @@ final class AgentQuery {
 		}
 		Map<String, Object> result = new LinkedHashMap<>(4);
 		result.put(Bean.DOCUMENT_ID, bean.getBizId());
-		AgentDiscovery.putIfNotNull(result, Bean.BIZ_KEY, Binder.get(bean, Bean.BIZ_KEY));
+		if (bizKey) {
+			AgentDiscovery.putIfNotNull(result, Bean.BIZ_KEY, Binder.get(bean, Bean.BIZ_KEY));
+		}
 		result.put(AgentTools.VALUES_KEY, values);
 		return result;
 	}

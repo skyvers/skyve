@@ -42,9 +42,10 @@ import util.AbstractH2TestTruncate;
 /**
  * Tests {@link AgentService#authenticate(String)} against tokens issued by {@link AgentTokens} to security users
  * committed to H2, in a customer that lists {@code admin.AgentUser} in its agent roles: a good token answers its user's
- * principal, records who acted and when the token was used; a malformed, unknown, revoked or expired token, or one
- * whose user is inactive, answers {@code null}; the public user, a user without an agent role, and a customer with
- * agents switched off are refused with a {@link SecurityException}.
+ * principal, records who acted and when the token was used, and is not refused when that record fails; a malformed,
+ * unknown, revoked or expired token, or one whose user is inactive, answers {@code null}; the public user, a user
+ * without an agent role, a user who must change their password, and a customer with agents switched off are refused
+ * with a {@link SecurityException}.
  */
 @SuppressWarnings({"java:S5960", "static-method"}) // assertions are test-only; tests are instance methods
 class AgentAuthenticateH2Test extends AbstractH2TestTruncate {
@@ -201,6 +202,40 @@ class AgentAuthenticateH2Test extends AbstractH2TestTruncate {
 	}
 
 	@Test
+	void aUserWhoMustChangeTheirPasswordIsRefused() {
+		String token = issue(commit(user("aliceAgent", AGENT_USER, BASIC_USER)));
+		CORE.getPersistence().newSQL("update ADM_SecurityUser set passwordExpired = true").execute();
+		AgentFixtures.commit();
+
+		SecurityException e = assertThrows(SecurityException.class, () -> authenticate(token));
+		assertEquals("aliceAgent does not have access to agents: change your password in Skyve first", e.getMessage());
+	}
+
+	/**
+	 * Recording when the token was used is not part of deciding who the caller is: a failure to record it, here an
+	 * update of the token that the database refuses, is logged and the request goes on.
+	 */
+	@Test
+	void aFailureToRecordTheTokensUseDoesNotRefuseIt() {
+		String token = issue(commit(user("aliceAgent", AGENT_USER, BASIC_USER)));
+		CORE.getPersistence().newSQL("create trigger agent_test_touch_fails before update on ADM_AgentToken for each row call \"" +
+										TouchFails.class.getName() + "\"").execute();
+		AgentFixtures.commit();
+		AgentPrincipal principal = null;
+		try {
+			principal = authenticate(token);
+		}
+		finally {
+			CORE.getPersistence().newSQL("drop trigger agent_test_touch_fails").execute();
+			AgentFixtures.commit();
+		}
+
+		AgentPrincipal authenticated = principal;
+		assertAll(() -> assertNotNull(authenticated),
+					() -> assertNull(lastUsed(), "the use was not recorded"));
+	}
+
+	@Test
 	void aCustomerWithAgentsSwitchedOffRefusesTheUser() {
 		String token = issue(commit(user("aliceAgent", AGENT_USER, BASIC_USER)));
 		agentRoles.remove(AGENT_USER);
@@ -225,6 +260,16 @@ class AgentAuthenticateH2Test extends AbstractH2TestTruncate {
 		ProvidedRepositoryFactory.getNullSafe().resetPublicUserName(CUSTOMER);
 
 		assertThrows(SecurityException.class, () -> authenticate(token));
+	}
+
+	/**
+	 * An H2 trigger that refuses every update of the table it is on, as a lock timeout would.
+	 */
+	public static final class TouchFails implements org.h2.api.Trigger {
+		@Override
+		public void fire(java.sql.Connection connection, Object[] oldRow, Object[] newRow) throws java.sql.SQLException {
+			throw new java.sql.SQLException("test: the update fails");
+		}
 	}
 
 	/**

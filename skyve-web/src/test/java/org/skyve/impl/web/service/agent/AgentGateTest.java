@@ -2,6 +2,7 @@ package org.skyve.impl.web.service.agent;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -158,6 +159,27 @@ class AgentGateTest {
 		// the mock user has no customer, so describing the system fails
 		AgentPrincipal principal = principal("a", AgentScope.read);
 		assertThrows(NullPointerException.class, () -> service.call(principal, AgentTools.DESCRIBE_SYSTEM, Map.of()));
+	}
+
+	/**
+	 * A name an agent sends is logged at most {@value DefaultAgentService#MAX_LOGGED_NAME} characters long, with no
+	 * control character, so that a call cannot flood or forge the log.
+	 */
+	@Test
+	void aLoggedNameIsBoundedAndSanitised() throws Exception {
+		Method method = DefaultAgentService.class.getDeclaredMethod("name", Map.class, String.class);
+		method.setAccessible(true);
+		String longName = "m".repeat(DefaultAgentService.MAX_LOGGED_NAME + 50);
+
+		Object bounded = method.invoke(null, Map.of("module", longName), "module");
+		Object exact = method.invoke(null, Map.of("module", "m".repeat(DefaultAgentService.MAX_LOGGED_NAME)), "module");
+		Object forged = method.invoke(null, Map.of("module", "admin\nINFO forged"), "module");
+		Object missing = method.invoke(null, Map.of("module", Long.valueOf(1)), "module");
+
+		assertAll(() -> assertEquals("m".repeat(DefaultAgentService.MAX_LOGGED_NAME) + "...", bounded),
+					() -> assertEquals("m".repeat(DefaultAgentService.MAX_LOGGED_NAME), exact),
+					() -> assertFalse(String.valueOf(forged).contains("\n"), String.valueOf(forged)),
+					() -> assertEquals("-", missing));
 	}
 
 	private AgentPrincipal principal(String key, AgentScope... scopes) {

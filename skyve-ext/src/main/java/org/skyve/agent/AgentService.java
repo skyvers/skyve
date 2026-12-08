@@ -24,9 +24,10 @@ public interface AgentService {
 	 * token is refused before the database is read. A token answers a fresh copy of its user, with the user's roles,
 	 * menus and data scope, and that user records the token as who acted ({@code getActedBy()}).
 	 *
-	 * <p>Precondition: the thread's persistence has begun. Postcondition: its transaction has ended (committed), so
-	 * that recording the token's use, on a connection of its own, never waits on it; the caller begins another
-	 * before it calls a tool.
+	 * <p>Precondition: the thread's persistence has begun. Postcondition: once the token has been looked up, its
+	 * transaction has ended (committed), so that recording the token's use, on a connection of its own, never waits on
+	 * it; the caller begins another before it calls a tool. A malformed token is refused before the lookup, and then
+	 * the transaction is left as it was, not ended.
 	 *
 	 * <p>Side effects: reads the token and its user; records when the token was last used, in a transaction of its
 	 * own, at most every few minutes; sets the thread's persistence user; logs why a token is refused (never the
@@ -36,7 +37,8 @@ public interface AgentService {
 	 * @return the principal, or {@code null} for a malformed, unknown, expired or revoked token, or a token whose user
 	 * 			is inactive or has no roles (a transport answers 401)
 	 * @throws org.skyve.domain.messages.SecurityException if the token is good but its user may not use agents: the
-	 * 			customer's public user, or a user with no agent role (a transport answers 403)
+	 * 			customer's public user, a user with no agent role, or a user who must change their password, as a
+	 * 			sign-in would make them first (a transport answers 403)
 	 */
 	@Nullable AgentPrincipal authenticate(@Nonnull String token);
 
@@ -60,8 +62,10 @@ public interface AgentService {
 	 *
 	 * @param principal the agent; never {@code null}
 	 * @param tool the tool's name; never {@code null}
-	 * @param arguments the tool's arguments, as {@link org.skyve.util.JSON#unmarshall(String)} reads them; never
-	 * 			{@code null}
+	 * @param arguments the tool's arguments, as
+	 * 			{@link org.skyve.util.JSON#unmarshall(String, Class) JSON.unmarshall(body, Map.class)} reads them;
+	 * 			never {@code null}. Not the one-argument {@link org.skyve.util.JSON#unmarshall(String)}: it reads a
+	 * 			leading {@code "class"} key as a Java type, which it loads and instantiates, and agents write the body.
 	 * @return the result, or a refusal (see {@link AgentAnswer}); never {@code null}
 	 * @throws IllegalStateException if the thread's persistence user is not the principal's user
 	 */

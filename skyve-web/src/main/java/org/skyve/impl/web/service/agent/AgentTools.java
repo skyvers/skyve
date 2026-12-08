@@ -1,6 +1,7 @@
 package org.skyve.impl.web.service.agent;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -17,7 +18,7 @@ import jakarta.annotation.Nullable;
  * The agent service's tool registry: the four read tools with their JSON Schemas, the instructions a transport gives
  * an agent, and the reading of a call's arguments, which refuses anything a tool's input schema does not allow.
  *
- * <p>Threading: thread-safe; the tools and their schemas are built once and never changed.
+ * <p>Threading: thread-safe; the tools are built once, and their schemas are unmodifiable all the way down.
  */
 final class AgentTools {
 	/** The tool that maps what the user can reach. */
@@ -66,6 +67,8 @@ final class AgentTools {
 	static final String ROWS_KEY = "rows";
 	/** The argument or result field {@value}. */
 	static final String KIND_KEY = "kind";
+	/** The result field {@value}, which says why a list cannot be queried. */
+	static final String UNSUPPORTED_KEY = "unsupported";
 
 	/** The most rows a page of {@value #QUERY} answers. */
 	static final int MAX_QUERY_LIMIT = 100;
@@ -73,6 +76,16 @@ final class AgentTools {
 	static final int DEFAULT_QUERY_LIMIT = 25;
 	/** The most values an {@code in} filter of {@value #QUERY} takes. */
 	static final int MAX_IN_VALUES = 100;
+	/**
+	 * The most terms a filter of {@value #QUERY} takes: more than a list has filterable columns in practice, and at most
+	 * 2,000 bind parameters with {@value #MAX_IN_VALUES}-value {@code in} terms, under SQL Server's 2,100.
+	 */
+	static final int MAX_FILTER_TERMS = 20;
+	/**
+	 * The most terms a sort of {@value #QUERY} takes: a further key seldom changes the order, and each adds an
+	 * ordering, and perhaps a join, to the statement.
+	 */
+	static final int MAX_SORT_TERMS = 5;
 	/** The most hits {@value #SEARCH_METADATA} answers. */
 	static final int MAX_SEARCH_LIMIT = 50;
 	/** The hits {@value #SEARCH_METADATA} answers when the call does not say. */
@@ -97,11 +110,11 @@ final class AgentTools {
 										"and the lists over it, and searchMetadata to find one by name. Read rows with " +
 										"query, a page at a time: start at 0, and ask for the next page from start + " +
 										"limit while more is true. Filter and sort only on a list's own columns marked " +
-										"filterable or sortable. Values are typed: decimals are numbers at their " +
-										"type's scale, dates are yyyy-MM-dd, times HH:mm:ss, date-times and timestamps " +
-										"yyyy-MM-ddTHH:mm:ss, enumerations their codes, and associations the related " +
-										"record's bizId. A refusal of notFound also means that the thing is not yours " +
-										"to see.";
+										"filterable or sortable; a list marked unsupported cannot be queried. Values are " +
+										"typed: decimals are numbers at their type's scale, dates are yyyy-MM-dd, times " +
+										"HH:mm:ss, date-times and timestamps yyyy-MM-ddTHH:mm:ss, enumerations their " +
+										"codes, and associations the related record's bizId. A refusal of notFound also " +
+										"means that the thing is not yours to see.";
 
 	/** The tools, in the order they are listed. */
 	private static final List<AgentTool> TOOLS = List.of(describeSystem(), describeDocument(), searchMetadata(), query());
@@ -244,8 +257,8 @@ final class AgentTools {
 								"Describe the system",
 								"Lists the modules you can reach, in menu order, each with the lists (queries and " +
 									"document lists) its menu offers and the documents you can read. Start here.",
-								object(map()),
-								output,
+								freeze(object(map())),
+								freeze(output),
 								AgentScope.read);
 	}
 
@@ -262,7 +275,8 @@ final class AgentTools {
 													DOCUMENT_KEY, string(), MODULE_KEY, string()),
 												NAME_KEY, "displayName", "type", REQUIRED_KEY);
 		Map<String, Object> query = object(map(MODULE_KEY, string(), QUERY_KEY, string(), DOCUMENT_KEY, string(),
-												DESCRIPTION_KEY, string(), COLUMNS_KEY, array(column())),
+												DESCRIPTION_KEY, string(), UNSUPPORTED_KEY, string(),
+												COLUMNS_KEY, array(column())),
 											MODULE_KEY, COLUMNS_KEY);
 		Map<String, Object> output = object(map(MODULE_KEY, string(), DOCUMENT_KEY, string(), SINGULAR_ALIAS_KEY, string(),
 												PLURAL_ALIAS_KEY, string(), DESCRIPTION_KEY, string(), "bizKey", string(),
@@ -272,9 +286,9 @@ final class AgentTools {
 								"Describe a document",
 								"Describes a document you can read: its attributes with their Skyve types, required " +
 									"flags, lengths, enumeration values and related documents, and the lists over it " +
-									"you can query, with their columns.",
-								object(map(MODULE_KEY, string(), DOCUMENT_KEY, string()), MODULE_KEY, DOCUMENT_KEY),
-								output,
+									"you can reach, with their columns; a list that cannot be queried says why.",
+								freeze(object(map(MODULE_KEY, string(), DOCUMENT_KEY, string()), MODULE_KEY, DOCUMENT_KEY)),
+								freeze(output),
 								AgentScope.read);
 	}
 
@@ -296,8 +310,8 @@ final class AgentTools {
 								"Finds the modules, documents, lists and attributes you can see whose names, titles, " +
 									"aliases or descriptions contain some text, ignoring case: modules first, then " +
 									"documents, lists and attributes.",
-								object(map("text", text, LIMIT_KEY, integer(1, MAX_SEARCH_LIMIT)), "text"),
-								object(map("hits", array(object(hit))), "hits"),
+								freeze(object(map("text", text, LIMIT_KEY, integer(1, MAX_SEARCH_LIMIT)), "text")),
+								freeze(object(map("hits", array(hit)), "hits")),
 								AgentScope.read);
 	}
 
@@ -315,8 +329,11 @@ final class AgentTools {
 												"direction", enumeration(List.of("ascending", "descending"))),
 											BINDING_KEY);
 		Map<String, Object> filters = array(filter);
+		filters.put("maxItems", Integer.valueOf(MAX_FILTER_TERMS));
+		Map<String, Object> sorts = array(sort);
+		sorts.put("maxItems", Integer.valueOf(MAX_SORT_TERMS));
 		Map<String, Object> input = object(map(MODULE_KEY, string(), QUERY_KEY, string(), DOCUMENT_KEY, string(),
-												FILTER_KEY, filters, SORT_KEY, array(sort),
+												FILTER_KEY, filters, SORT_KEY, sorts,
 												START_KEY, integer(0, Integer.MAX_VALUE),
 												LIMIT_KEY, integer(1, MAX_QUERY_LIMIT)),
 											MODULE_KEY);
@@ -332,9 +349,10 @@ final class AgentTools {
 								"Reads a page of rows of a list you can reach: a query by its name, or a document's " +
 									"default list by the document's name (give one of query and document). Filters " +
 									"(all must match) and sorts may name only the list's filterable and sortable " +
-									"columns. Rows come as the list shows them, with your data permissions applied.",
-								input,
-								output,
+									"columns. Rows come as the list shows them, with your data permissions applied, " +
+									"in a total order: the list's sort, then bizId.",
+								freeze(input),
+								freeze(output),
 								AgentScope.read);
 	}
 
@@ -345,8 +363,44 @@ final class AgentTools {
 	 */
 	private static @Nonnull Map<String, Object> column() {
 		return object(map(NAME_KEY, string(), BINDING_KEY, string(), TITLE_KEY, string(), "type", string(),
-							"sortable", bool(), "filterable", bool()),
+							"hidden", bool(), "sortable", bool(), "filterable", bool()),
 						NAME_KEY, TITLE_KEY, "sortable", "filterable");
+	}
+
+	/**
+	 * Returns an unmodifiable copy of a schema, all the way down, so that no caller of {@link #tools(AgentPrincipal)}
+	 * can change a schema that every request shares.
+	 *
+	 * @param schema the schema; never {@code null}
+	 * @return the copy, in the same order; never {@code null}
+	 */
+	@SuppressWarnings("unchecked") // a schema is a map of strings to schema values
+	private static @Nonnull Map<String, Object> freeze(@Nonnull Map<String, Object> schema) {
+		return (Map<String, Object>) frozen(schema);
+	}
+
+	/**
+	 * Returns an unmodifiable copy of a schema value: a map or list copied all the way down, or the scalar itself.
+	 *
+	 * @param value the value; never {@code null}
+	 * @return the copy, or the value if it is a scalar; never {@code null}
+	 */
+	private static @Nonnull Object frozen(@Nonnull Object value) {
+		if (value instanceof Map<?, ?> map) {
+			Map<Object, Object> result = new LinkedHashMap<>(map.size() * 4 / 3 + 1);
+			for (Map.Entry<?, ?> entry : map.entrySet()) {
+				result.put(entry.getKey(), frozen(entry.getValue()));
+			}
+			return Collections.unmodifiableMap(result);
+		}
+		if (value instanceof List<?> list) {
+			List<Object> result = new ArrayList<>(list.size());
+			for (Object item : list) {
+				result.add(frozen(item));
+			}
+			return Collections.unmodifiableList(result);
+		}
+		return value;
 	}
 
 	/**
