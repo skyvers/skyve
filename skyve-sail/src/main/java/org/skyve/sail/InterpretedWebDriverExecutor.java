@@ -767,6 +767,9 @@ public abstract class InterpretedWebDriverExecutor<
 	/**
 	 * Saves a screenshot and the page source when the settings give a failure directory, named by the suite member (if
 	 * any), the run token, the failure's number, the interaction and the step.
+	 * <p>
+	 * A step that was interrupted (a pause, say) leaves the thread's interrupt flag set, and with it set the driver's
+	 * requests fail at once. The flag is set aside while the files are saved, and set again afterwards.
 	 */
 	private void diagnose() {
 		SailSettings resolved = automationSettings;
@@ -775,6 +778,7 @@ public abstract class InterpretedWebDriverExecutor<
 		if ((path == null) || (driver == null)) {
 			return;
 		}
+		boolean interrupted = Thread.interrupted(); // reads and clears the flag
 		try {
 			Files.createDirectories(path);
 			// the suite member and the run name the files, so that members and runs sharing the directory keep theirs
@@ -790,6 +794,11 @@ public abstract class InterpretedWebDriverExecutor<
 		}
 		catch (IOException | RuntimeException e) {
 			selenide.trace("Could not save failure diagnostics: " + e);
+		}
+		finally {
+			if (interrupted) {
+				Thread.currentThread().interrupt();
+			}
 		}
 	}
 

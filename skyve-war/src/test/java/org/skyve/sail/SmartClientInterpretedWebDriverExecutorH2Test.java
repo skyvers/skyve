@@ -29,6 +29,7 @@ import org.junit.jupiter.api.Test;
 import org.skyve.domain.messages.DomainException;
 import org.skyve.impl.sail.execution.sc.Locator;
 import org.skyve.impl.sail.execution.sc.Locator.InputType;
+import org.skyve.impl.sail.execution.sc.Locator.Kind;
 import org.skyve.impl.sail.execution.sc.SmartClientAutomationContext;
 import org.skyve.metadata.MetaDataException;
 import org.skyve.metadata.router.UxUi;
@@ -575,6 +576,30 @@ class SmartClientInterpretedWebDriverExecutorH2Test extends AbstractH2Test {
 
 		assertAll(() -> assertEquals("ListAttributes", queried),
 					() -> assertEquals("LookupDescription", context().getDocumentName()));
+	}
+
+	/** New on an edit view's list grid that names a document of the view's own module opens that document. */
+	@Test
+	void listGridNewOnAnEditViewOpensTheDocumentItNames() {
+		executor.show(new Page("KitchenSink").with("kitchensink.LookupDescription.new", Locator.widget(null, Kind.listGrid, null, Integer.valueOf(0), "new", null)));
+		ListGridNew nu = new ListGridNew();
+		nu.setDocumentName("LookupDescription");
+
+		executor.executeListGridNew(nu);
+
+		assertAll(() -> assertEquals(MODULE, context().getModuleName()),
+					() -> assertEquals("LookupDescription", context().getDocumentName()),
+					() -> verify(selenide).waitForView(MODULE, "LookupDescription"));
+	}
+
+	/** New on an edit view's list grid that names nothing fails with a reason: an edit view has no list of its own. */
+	@Test
+	void listGridNewOnAnEditViewNamingNothingFails() {
+		executor.show(new Page("KitchenSink").with("kitchensink.KitchenSink.new", Locator.widget(null, Kind.listGrid, null, Integer.valueOf(0), "new", null)));
+
+		MetaDataException e = assertThrows(MetaDataException.class, () -> executor.executeListGridNew(new ListGridNew()));
+
+		assertEquals("<ListGridNew /> on an edit view needs the query, document or model that its list grid lists", e.getMessage());
 	}
 
 	/** Of an action's or a lookup's renderings, the first that takes the step ends it: the rest are not tried. */

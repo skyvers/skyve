@@ -1572,7 +1572,8 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 	 * @param modelName	the step's list model, or null
 	 * @param step	the step, for messages
 	 * @return the context to push, with its module and document set
-	 * @throws MetaDataException	if a model has no driving document
+	 * @throws MetaDataException	if a model has no driving document, or if the view is not a list view and the step
+	 * 								names no query, document or model
 	 */
 	@SuppressWarnings({"null", "java:S2583", "java:S2637", "java:S3776"}) // a null here fails the test; uses a nullable result where the API expects non-null; checks values the annotations say are non-null; a defensive null check on a value that XML, a library or the metadata can still leave null; the argument comes from metadata lookups that this analysis cannot show are non-null here; one linear sequence of steps and checks: splitting it would scatter the order it reads in
 	private PushEditContext listGridContext(String queryName, String documentName, String modelName, Step step) {
@@ -1607,6 +1608,10 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 
 			if (key == null) {
 				key = modelName;
+			}
+			if (key == null) {
+				throw new MetaDataException(String.format("<%s /> on an edit view needs the query, document or model that its list grid lists",
+															step.getClass().getSimpleName()));
 			}
 
 			Customer c = CORE.getUser().getCustomer();

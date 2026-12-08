@@ -161,9 +161,9 @@ class PrimeFacesSeleniumTest {
 			stillInterrupted = Thread.interrupted(); // reads and clears the flag
 		}
 
-		// the view state is read once before the click, then twice by the one condition check
+		// the view state is read once before the click, then once by the one condition check
 		assertAll(() -> assertTrue(stillInterrupted, "nothing slept"),
-					() -> verify(driver, times(3)).findElements(By.name("jakarta.faces.ViewState")),
+					() -> verify(driver, times(2)).findElements(By.name("jakarta.faces.ViewState")),
 					() -> verify((JavascriptExecutor) driver, times(1)).executeScript("return document.readyState"));
 	}
 
@@ -243,7 +243,7 @@ class PrimeFacesSeleniumTest {
 		page.selenium.get("?a=e&m=admin&d=User");
 
 		assertAll(() -> verify(page.driver).get(BASE_URL + "?a=e&m=admin&d=User"),
-					() -> verify(page.driver, times(3)).findElements(By.name("jakarta.faces.ViewState")));
+					() -> verify(page.driver, times(2)).findElements(By.name("jakarta.faces.ViewState")));
 	}
 
 	/**
@@ -719,7 +719,7 @@ class PrimeFacesSeleniumTest {
 		Page page = new Page();
 		WebElement after = viewState("after");
 		WebElement before = viewState("before");
-		// The wait reads the view state twice when it is there: once to check it is, once to compare it
+		// The wait reads the view state once per check
 		when(page.driver.findElements(By.name("jakarta.faces.ViewState"))).thenReturn(List.of())
 																			.thenReturn(List.of(before))
 																			.thenReturn(List.of(before))
@@ -729,6 +729,39 @@ class PrimeFacesSeleniumTest {
 		page.selenium.waitForFullPageResponse("before");
 
 		verify(page.js(), times(2)).executeScript("return document.readyState");
+	}
+
+	/**
+	 * A view state that goes between checks (the old page being replaced) is waited past: each check reads the view
+	 * state once, so a check never compares a view state other than the one it read.
+	 */
+	@Test
+	@SuppressWarnings("static-method")
+	void aViewStateThatGoesWhileTheNewPageIsWaitedForIsReadOncePerCheck() throws ReflectiveOperationException {
+		Page page = new Page();
+		WebElement before = viewState("before");
+		WebElement after = viewState("after");
+		when(page.driver.findElements(By.name("jakarta.faces.ViewState"))).thenReturn(List.of(before))
+																			.thenReturn(List.of())
+																			.thenReturn(List.of(after));
+		page.readyState("complete");
+
+		page.selenium.waitForFullPageResponse("before");
+
+		verify(page.driver, times(3)).findElements(By.name("jakarta.faces.ViewState"));
+	}
+
+	/**
+	 * A shown messages element whose content cannot be read fails the check, rather than passing it unread.
+	 */
+	@Test
+	@SuppressWarnings("static-method")
+	void unreadableMessagesAreNotSuccess() {
+		PrimeFacesSelenium selenium = withMessages(null);
+
+		IllegalStateException e = assertThrows(IllegalStateException.class, selenium::verifySuccess);
+
+		assertEquals("The messages element on the page has no innerHTML", e.getMessage());
 	}
 
 	/**

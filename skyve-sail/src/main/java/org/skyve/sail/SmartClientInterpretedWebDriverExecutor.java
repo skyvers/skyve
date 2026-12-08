@@ -1061,13 +1061,16 @@ public class SmartClientInterpretedWebDriverExecutor extends InterpretedWebDrive
 	}
 
 	/**
-	 * Constructs a PushEditContext based on the current view type and provided identifiers.
+	 * Works out the module and document of the edit view that a list grid's New or zoom opens: the view's own document
+	 * on a list view, else the document of the step's query, document or model (a document of the view's module when
+	 * the step names one without a module).
 	 *
 	 * @param queryName optional query name to resolve metadata
 	 * @param documentName optional document name to resolve metadata
 	 * @param modelName optional model name to resolve metadata
 	 * @param step the Step object providing context for error reporting
 	 * @return a PushEditContext with module and document names set appropriately
+	 * @throws MetaDataException	if the view is not a list view and the step names no query, document or model
 	 */
 	@SuppressWarnings({"null", "java:S2637"}) // a null here fails the test; uses a nullable result where the API expects non-null; checks values the annotations say are non-null; the argument comes from metadata lookups that this analysis cannot show are non-null here
 	private @Nonnull PushEditContext listGridContext(@Nullable String queryName,
@@ -1082,13 +1085,16 @@ public class SmartClientInterpretedWebDriverExecutor extends InterpretedWebDrive
 			result.setModuleName(context.getModuleName());
 			result.setDocumentName(context.getDocumentName());
 		} else {
-			String key = null;
+			String key;
 			if (queryName != null) {
 				key = queryName;
 			} else if (documentName != null) {
 				key = documentName;
 			} else if (modelName != null) {
 				key = modelName;
+			} else {
+				throw new MetaDataException(String.format("<%s /> on an edit view needs the query, document or model that its list grid lists",
+															step.getClass().getSimpleName()));
 			}
 
 			Customer c = CORE.getUser().getCustomer();
@@ -1101,7 +1107,9 @@ public class SmartClientInterpretedWebDriverExecutor extends InterpretedWebDrive
 			} else {
 				DocumentRef r = m.getDocumentRefs().get(key);
 				if (r != null) {
-					result.setModuleName(r.getReferencedModuleName());
+					// a document of this module has no referenced module
+					String referencedModuleName = r.getReferencedModuleName();
+					result.setModuleName((referencedModuleName == null) ? m.getName() : referencedModuleName);
 					result.setDocumentName(key);
 				} else {
 					Document d = m.getDocument(c, context.getDocumentName());

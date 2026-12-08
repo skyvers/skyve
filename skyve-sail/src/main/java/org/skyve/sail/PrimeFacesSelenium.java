@@ -485,13 +485,17 @@ public class PrimeFacesSelenium extends CrossBrowserSelenium {
 	 * information messages such as "Saved" too, so only its error and fatal messages count.
 	 *
 	 * @return	false if the page shows an error or fatal message (printed to standard error)
+	 * @throws IllegalStateException	if the shown messages element has no {@code innerHTML} to read
 	 */
 	@SuppressWarnings("java:S106") // the harness reports its progress and failures on the console of the test run; there is no logger to send them to
 	public boolean verifySuccess() {
 		WebElement messages = present(By.id("messages"));
 		if ((messages != null) && messages.isDisplayed()) {
 			String innerHTML = messages.getDomProperty("innerHTML");
-			if ((innerHTML != null) && (innerHTML.contains("ui-messages-error") || innerHTML.contains("ui-messages-fatal"))) {
+			if (innerHTML == null) {
+				throw new IllegalStateException("The messages element on the page has no innerHTML");
+			}
+			if (innerHTML.contains("ui-messages-error") || innerHTML.contains("ui-messages-fatal")) {
 				System.err.println(BANNER);
 				System.err.println(NOT_SUCCESSFUL);
 				System.err.println(innerHTML);
@@ -605,7 +609,11 @@ public class PrimeFacesSelenium extends CrossBrowserSelenium {
 		WebDriverWait wait = new WebDriverWait(driver, Duration.ofSeconds(30));
 		try {
 			wait.ignoring(StaleElementReferenceException.class)
-					.until(d -> ((getViewState() == null) || getViewState().equals(oldViewState)) ? Boolean.FALSE : Boolean.TRUE);
+					.until(d -> {
+						// read once: the old page can go between two reads
+						String viewState = getViewState();
+						return ((viewState == null) || viewState.equals(oldViewState)) ? Boolean.FALSE : Boolean.TRUE;
+					});
 		}
 		catch (RuntimeException e) {
 			System.err.println("Timed out waiting for a navigation from " + driver.getCurrentUrl() + " : oldViewState = " + oldViewState);
