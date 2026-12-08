@@ -7,8 +7,8 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import util.AbstractH2Test;
-import util.sail.SailLoad;
-import util.sail.SailServerLock;
+import org.skyve.sail.SailLoad;
+import org.skyve.sail.SailServerLock;
 
 /**
  * A load run of the kitchen sink conformance suite ({@code sail/kitchenSink/kitchensink.suite.xml}): 5 virtual users,

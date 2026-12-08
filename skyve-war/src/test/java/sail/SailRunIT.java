@@ -11,8 +11,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 
 import util.AbstractInterpretedSailWorkflow;
-import util.sail.SailLoad;
-import util.sail.SailSettings;
+import org.skyve.sail.SailLoad;
+import org.skyve.sail.SailSettings;
 
 /**
  * The generic SAIL runner: runs the scripts and suites that {@value SailSettings#RUN} names, so a recorded script or a

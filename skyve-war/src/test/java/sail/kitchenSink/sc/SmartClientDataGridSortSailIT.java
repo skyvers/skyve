@@ -9,16 +9,16 @@ import org.skyve.impl.sail.execution.sc.Locator.Kind;
 import com.codeborne.selenide.Selenide;
 
 import util.AbstractSmartClientInterpretedSail;
-import util.sail.BrowserConfiguration;
-import util.sail.BrowserConfiguration.Browsers;
-import util.sail.commands.impl.SmartClientButtonCommand;
+import org.skyve.sail.BrowserConfiguration;
+import org.skyve.sail.BrowserConfiguration.Browsers;
+import org.skyve.sail.commands.impl.SmartClientButtonCommand;
 
 /**
  * Sorting an unordered SmartClient data grid by a column header only changes what the grid shows: saving afterwards
  * keeps the collection's own order.
  * <p>
  * No SAIL step sorts a data grid, so after a script has made a saved fixture with three rows, the header click is made
- * through {@link util.sail.SmartClientSelenide#sortDataGrid}, a real click, and so is the Save that follows. The Save's
+ * through {@link org.skyve.sail.SmartClientSelenide#sortDataGrid}, a real click, and so is the Save that follows. The Save's
  * response lists the collection as the server holds it after the save, which the test checks. (Reopening the record
  * would not show it, as a reload lists unordered rows in the database's order.)
  * <p>

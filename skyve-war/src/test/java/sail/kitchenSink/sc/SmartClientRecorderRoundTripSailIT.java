@@ -17,8 +17,8 @@ import org.openqa.selenium.interactions.Actions;
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
 import util.AbstractSmartClientInterpretedSail;
-import util.sail.BrowserConfiguration;
-import util.sail.BrowserConfiguration.Browsers;
+import org.skyve.sail.BrowserConfiguration;
+import org.skyve.sail.BrowserConfiguration.Browsers;
 
 /**
  * The SAIL recorder's round trip in SmartClient: run a script with recording on, download the recording, and replay

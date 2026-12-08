@@ -19,9 +19,9 @@ import org.openqa.selenium.interactions.Actions;
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
 import util.AbstractPrimeFacesInterpretedSail;
-import util.sail.BrowserConfiguration;
-import util.sail.BrowserConfiguration.Browsers;
-import util.sail.Devices;
+import org.skyve.sail.BrowserConfiguration;
+import org.skyve.sail.BrowserConfiguration.Browsers;
+import org.skyve.sail.Devices;
 
 /**
  * The SAIL recorder's round trip in PrimeFaces (the tablet UX/UI): run a script with recording on, download the

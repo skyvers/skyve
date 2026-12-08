@@ -6,7 +6,7 @@
 	(-Dsail.run=sail/kitchenSink/vueListGrid.suite.xml).
 
 	The list grid steps (listGridFilter, listGridSort, listGridSelect, listGridZoom, listGridNew, testGridRows,
-	captureCell) cover what every renderer's grid does; the standard calls util.sail.call.VueListGrid* cover the rest of
+	captureCell) cover what every renderer's grid does; the standard calls org.skyve.sail.call.VueListGrid* cover the rest of
 	the Vue grid: its column chooser, summary, Match All or Any, Snapshot menu, paginator, row context menu, unselecting
 	a row, its load error dialog, and VueListGridCheck, which checks what the grid shows.
 

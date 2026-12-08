@@ -13,6 +13,7 @@
 		<module>skyve-ext</module>
 		<module>skyve-war</module>
 		<module>skyve-web</module>
+		<module>skyve-sail</module>
 		<module>skyve-content</module>
 		<module>skyve-tools</module>
 		<module>skyve-maven-plugin</module>
@@ -64,6 +65,7 @@
 		<primefaces-extensions.version>13.0.14</primefaces-extensions.version>
 		<primefaces-allthemes.version>1.0.10</primefaces-allthemes.version>
 		<quartz.version>2.3.2</quartz.version>
+		<selenide.version>7.12.1</selenide.version>
 		<slf4j-api.version>2.0.11</slf4j-api.version>
 		<spatial4j.version>0.4.1</spatial4j.version>
 		<super-csv.version>2.4.0</super-csv.version>
@@ -80,7 +82,7 @@
 		<jacoco-maven-plugin.version>0.8.13</jacoco-maven-plugin.version>
 		<weld.version>5.1.2.Final</weld.version>
 		<spring-security.version>6.5.11</spring-security.version>
-		<spring.version>6.2.17</spring.version>
+		<spring.version>6.2.19</spring.version>
 		<!-- freemarker report versions -->
 		<flying-saucer.version>9.6.1</flying-saucer.version>
 		<freemarker.version>2.3.35</freemarker.version>
@@ -363,6 +365,12 @@
 					<exclusion>
 						<groupId>org.hibernate</groupId>
 						<artifactId>hibernate-core</artifactId>
+					</exclusion>
+					<!-- geolatte-geom's jts-core 1.18.2 otherwise beats skyve-core's own jts-core in projects that do
+						 not inherit this parent -->
+					<exclusion>
+						<groupId>org.locationtech.jts</groupId>
+						<artifactId>jts-core</artifactId>
 					</exclusion>
 				</exclusions>
 			</dependency>
@@ -686,6 +694,13 @@
 				<groupId>org.jboss.weld.se</groupId>
 				<artifactId>weld-se-core</artifactId>
 				<version>${weld.version}</version>
+				<scope>test</scope>
+			</dependency>
+			<!-- The browser driver of the SAIL harness (skyve-sail) -->
+			<dependency>
+				<groupId>com.codeborne</groupId>
+				<artifactId>selenide</artifactId>
+				<version>${selenide.version}</version>
 				<scope>test</scope>
 			</dependency>
 

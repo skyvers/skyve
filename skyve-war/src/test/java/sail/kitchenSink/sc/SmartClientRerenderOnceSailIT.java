@@ -7,8 +7,8 @@ import org.junit.jupiter.api.Test;
 import com.codeborne.selenide.Selenide;
 
 import util.AbstractSmartClientInterpretedSail;
-import util.sail.BrowserConfiguration;
-import util.sail.BrowserConfiguration.Browsers;
+import org.skyve.sail.BrowserConfiguration;
+import org.skyve.sail.BrowserConfiguration.Browsers;
 
 /**
  * Leaving a SmartClient field whose change handler and blur handler both rerender the view sends the two rerenders one

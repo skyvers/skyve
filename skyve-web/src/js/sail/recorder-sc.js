@@ -108,7 +108,7 @@
 
 	// ---------------------------------------------------------------- what the page shows
 
-	/** The text of markup as the SAIL SmartClient helper (util/sail/smartclient-sail.js) compares it. */
+	/** The text of markup as the SAIL SmartClient helper (org/skyve/sail/smartclient-sail.js) compares it. */
 	function strip(html) {
 		return String(html == null ? "" : html)
 			.replace(/<[^>]*>/g, "")
@@ -339,7 +339,7 @@
 
 	/**
 	 * A list membership's members, in the order shown: { key, text } for each, the key its bizId and the text its
-	 * description as the SAIL helper reads it (util/sail/smartclient-sail.js).
+	 * description as the SAIL helper reads it (org/skyve/sail/smartclient-sail.js).
 	 */
 	function membersOf(membership) {
 		return (membership._memberList.getData() || []).map(function (record) {

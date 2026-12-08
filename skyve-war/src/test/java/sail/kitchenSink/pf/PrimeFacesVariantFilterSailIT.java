@@ -16,9 +16,9 @@ import com.codeborne.selenide.WebDriverRunner;
 
 import jakarta.annotation.Nonnull;
 import util.AbstractPrimeFacesInterpretedSail;
-import util.sail.BrowserConfiguration;
-import util.sail.BrowserConfiguration.Browsers;
-import util.sail.Devices;
+import org.skyve.sail.BrowserConfiguration;
+import org.skyve.sail.BrowserConfiguration.Browsers;
+import org.skyve.sail.Devices;
 
 /**
  * The Vue list grid's filter on a variant domain column (List Attributes' variantDomain), which the server matches

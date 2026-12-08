@@ -27,7 +27,7 @@ import org.skyve.util.JSON;
 import org.skyve.web.UserAgentType;
 
 import modules.test.AbstractSkyveTest;
-import util.sail.SailUsers;
+import org.skyve.sail.SailUsers;
 
 /**
  * Tests the PrimeFaces recorder's client-id map against kitchen sink and admin views: each element a step acts on is

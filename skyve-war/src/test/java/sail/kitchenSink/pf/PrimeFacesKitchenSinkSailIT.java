@@ -10,9 +10,9 @@ import org.junit.jupiter.api.Test;
 
 import sail.kitchenSink.ScriptStepFailures;
 import util.AbstractPrimeFacesInterpretedSail;
-import util.sail.BrowserConfiguration;
-import util.sail.BrowserConfiguration.Browsers;
-import util.sail.Devices;
+import org.skyve.sail.BrowserConfiguration;
+import org.skyve.sail.BrowserConfiguration.Browsers;
+import org.skyve.sail.Devices;
 
 /**
  * The PrimeFaces kitchen sink tests that need Java: the switch back from SmartClient, and the failure messages of the
