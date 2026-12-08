@@ -1529,8 +1529,10 @@ of these defaults from the current context.
 
 A list step that names no `module`, `document`, `query` or `model` uses the
 list the context shows: the one `navigateList` or a list menu item opened, with
-its query or model. Name the list when the view shows more than one, such as an
-edit view's list grids.
+its query or model. On an edit view, which has no such list, a step that names no
+`module`, `document`, `query` or `model` means the view's own document, in both
+renderers. A `document` of the view's own module works without a `module`. Name the
+list when the view shows more than one, such as an edit view's list grids.
 
 `listGridFilter` and `listGridSort` check `column` against the list's query
 before they touch the page. A column that is not in the query, or that the
@@ -1804,9 +1806,14 @@ so an app does not list them, and need not pin them:
 
 H2 comes through `skyve-ext`.
 
-Their versions come from Skyve's root `pom.xml`, through the jar's parent. If the
-app pins one of them itself, Maven uses the app's version, and an old Mojarra or
-Selenium can break the harness: remove the pin.
+Their versions come from Skyve's root `pom.xml`, through the jar's parent. An app's
+own pin of one of them is harmless to keep: the app's declaration wins. Removing the
+pins is optional, and it changes which version Maven picks where several are on offer
+(the nearest wins). An app that removes them should build its WAR before and after,
+and compare `WEB-INF/lib`. In one app, an older commons-lang3 from wiremock broke
+compilation until it was excluded, and commons-io fell from 2.21.0 to 2.11.0. Weld and
+JUnit do not reach the WAR when the pins go: `skyve-web`'s Weld is optional, and
+`skyve-ext` excludes the JUnit and `jackson-core` that h2gis brings.
 
 ### Where scripts go
 
@@ -4384,7 +4391,7 @@ implements `Executor` directly is affected.
   `<switchMode/>`.
 - An app that runs the PrimeFaces SAIL harness needs Mojarra on its test
   classpath. `skyve-sail` brings it ([Dependencies](#dependencies)); an app's
-  own older pin of `org.glassfish:jakarta.faces` can break the harness.
+  own older pin of `org.glassfish:jakarta.faces` still wins, so it must be new enough.
 - The harness is the `skyve-sail` jar, so assembling copies only the bases in
   `util`. It deletes an app's own files under `src/test/java/util` and
   `src/test/resources/util` first, so the copies of the harness an app has from
@@ -4539,7 +4546,7 @@ SAIL XML is unchanged. Four behaviours change for existing tests:
 | `SailRunIT` is skipped | Set `-Dsail.run` (or `SAIL_RUN`) to the suites and scripts to run |
 | `... is neither a file nor a resource on the test classpath` | A `sail.run` entry was not found: give a file's full path (a relative one is taken from `skyve-war`) |
 | The test prints a lock file's name and waits | Another SAIL test is using the server ([One test per server](#one-test-per-server)) |
-| `ClassNotFoundException: com.sun.faces.util.Util` | Add `skyve-sail` at test scope, and remove any older Mojarra pin ([Dependencies](#dependencies)) |
+| `ClassNotFoundException: com.sun.faces.util.Util` | Add `skyve-sail` at test scope, and check any Mojarra pin is not older ([Dependencies](#dependencies)) |
 | `org/skyve/sail/smartclient-sail.js` is not on the test classpath | Add `skyve-sail` at test scope ([The harness](#the-harness)) |
 | Every sign in fails on a new server | The content add-in is missing from `<content directory>/addins/` |
 | `admin`'s first sign in goes to the setup page | Set `environment.showSetup` to `false` |
