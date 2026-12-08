@@ -355,6 +355,11 @@ Everything is additive and off by default.
 - **Push.** skyve-web has a server-sent events package (`service/sse`), which the cockpit can use to rerender.
 - **MCP.** The current specification revision (2026-07-28) is stateless and has no `initialize` handshake. Clients on
   the 2025 revisions still send one. The prototype serves both.
+- **Weaknesses phase 1a found, outside the agent code.** `SmartClientListServlet` and `DocumentQueryListModel`
+  accept a filter or sort on any binding of the document, and the list servlet does not check `canReadDocument`;
+  `RestService.query` does not call `EXT.checkAccess`. Not fixed. Two more were fixed in 1a: customer scope had no
+  `CR_DC` document permission, so roles merging to it failed sign-in; and the HTTP trace (`trace.http`) logged
+  `Authorization` and `Cookie` headers.
 
 ### Skyve Flows
 
@@ -955,7 +960,9 @@ change to any renderer, and the guard is small and separate. Phase 1b should sta
 
 - **The observation is not yet fit for a model.** It lacks widget labels, help text, enum and domain options, a
   `find` for lookup candidates, group titles and grids. These are 1b's first items (decision 51). Decimals come back
-  as `20.0`; 1b writes them at the type's scale, with Skyve's type names on the wire (decision 50).
+  as `20.0`; 1b writes them at the type's scale, with Skyve's type names on the wire (decision 50). Phase 1a did
+  this already: `AgentValues` writes every decimal at its type's scale (a decimal10 zero as `0.0000000000`, not
+  `0E-10`), and an agent principal's key is `token:<bizId>`.
 - **Identity and the cache.** Conversations are bound to an HTTP session and its CSRF token, and they share the
   browser's `conversations` cache, where an agent opening at speed can push browser users' conversations out. The
   100-conversation cap bounds only the session's list. Decisions 48 and 49 move agent conversations to an Ehcache of
@@ -972,6 +979,40 @@ change to any renderer, and the guard is small and separate. Phase 1b should sta
 - `delete` answers `{"deleted": true}`, not an observation.
 - Messages, growls and exception texts are returned as plain text (`OWASP.messageText`); the engine's own refusal
   texts are plain already.
+
+### Phase 1a results
+
+Phase 1a was built on branch `agent-1a` on 9 December 2026, to [plan_agent_mcp_1a.md](plan_agent_mcp_1a.md), whose
+"AI validation results" give the evidence. Every item of its acceptance checklist is met. Two are met differently:
+user scope is proven on a list other than `admin.Contact`, and the rollback with a substitute service.
+
+What exists now:
+- `<agentRoles>` in the customer file and the shipped `admin.AgentUser` role. Off by default.
+- `admin.AgentToken`: a user issues their own opaque bearer tokens (`skyve_` plus 43 characters, SHA-256 stored,
+  1 to 90 days, at most 10 live). The user or a security administrator revokes them. A token is never changed after
+  issue, and deleting a user, or changing or resetting their password, revokes theirs.
+- The protocol-neutral `org.skyve.agent.AgentService`, reached through `EXT.getAgentService()`, with
+  `DefaultAgentService`:
+  - `authenticate` with an in-memory limit of 120 requests a minute per token and node;
+  - a gate that runs each tool as the token's user;
+  - the read tools `describeSystem`, `describeDocument`, `searchMetadata` and `query`, which see what the user can
+    see and nothing more, checked row for row against `SmartClientListServlet`.
+- `McpServlet` at `/mcp`: MCP's Streamable HTTP for the 2026-07-28 revision and the 2025 ones. It runs on its own
+  stateless Spring chain, with no session, and every request is rolled back.
+- `ADM_Audit.actedBy`, `actionName` and `conversationId`. They stay empty in 1a, because nothing an agent does is
+  saved.
+
+It works with the official MCP SDK clients, the MCP Inspector and Claude Code against a deployed server. A tool call
+costs about 9 ms beyond the tool itself, which is mostly loading the user.
+
+For phase 1b, beyond the points above under Phase 0 results:
+- the engine needs a web context with no HTTP session for token clients;
+- decision 55's sticky sessions do not reach a client with no cookie;
+- `SuperUser(User)` drops `actedBy`;
+- a `write` scope needs the token's scope column widened;
+- the audit grids should show `actedBy` once agents write.
+
+The draft 1b plan is in `~/skyve-sail-work/agent-1a/1b/` for Mike.
 
 ### Later phases
 

@@ -37,7 +37,7 @@ decisions 57 to 65 of plan_agent_mcp.md.
    (decision 20). `User.canUseAgents()` is true when the user holds one. A customer that lists none has no agent
    access, and every token request for its users is refused. Skyve ships `admin.AgentUser`, a role whose only privileges
    are over the user's own tokens, to list there (P3).
-2. **Tokens.** A user who can use agents issues a token for an agent from a new admin list, "Agent tokens": a name, a
+2. **Tokens.** A user who can use agents issues a token for an agent from a new admin list, "Agent Tokens": a name, a
    lifetime, the scope `read`. The token is shown once and stored only as its SHA-256 hash. The user lists and revokes
    their own; a security administrator lists and revokes any in the customer. A token stops working when it expires,
    is revoked, or its user is inactive, loses every agent role or becomes the public user (P1, P2).
@@ -434,7 +434,7 @@ template for the new ones.
 
 In admin.xml, the role `AgentUser`: documentation ("Lets agents act for the user, with the user's own permissions,
 through tokens the user issues, when the customer lists this role in `<agentRoles>`"), the description key, and
-privileges `AgentToken` `CR_DU` (create, read, delete, own rows only) plus a menu item "Agent tokens" (list of
+privileges `AgentToken` `CR_DU` (create, read, delete, own rows only) plus a menu item "Agent Tokens" (list of
 `AgentToken`). `SecurityAdministrator` gains `AgentToken` `_R_DC` and the same menu item. `demo.xml` lists
 `admin.AgentUser` in `<agentRoles>`.
 
@@ -445,7 +445,7 @@ privileges `AgentToken` `CR_DU` (create, read, delete, own rows only) plus a men
   (text 100, required: what the user calls the agent), `days` (integer, not persistent, `usage="view"`, 1 to 90,
   default 30), `tokenHash` (text 64, `sensitivity="secret"`, `audited="false"`, `<index>database</index>`), `scope`
   (enum, one value `read`, required), `issued`, `expires` (timestamps, required), `lastUsed` (timestamp).
-- **Issue**: the user opens "Agent tokens", New, names it and picks the days, and presses the `Issue` action, which
+- **Issue**: the user opens "Agent Tokens", New, names it and picks the days, and presses the `Issue` action, which
   refuses (fail loudly, a validation message) unless the user can use agents, is not the public user, and holds fewer
   than 10 unexpired tokens. It calls `AgentTokens.issue` (32 bytes from `SecureRandom`, `skyve_` + base64url,
   SHA-256 hex stored), saves, and shows the plaintext once **in the response's message, not in a bean attribute**: the
@@ -650,52 +650,56 @@ S1 owns all metadata and generated code, because two streams regenerating the ad
 
 The switch and tokens:
 
-- [ ] A customer with no `<agentRoles>` (`test`, `test2`) refuses every `/mcp` request of its users with 403, even with
+- [x] A customer with no `<agentRoles>` (`test`, `test2`) refuses every `/mcp` request of its users with 403, even with
       a valid token row (made directly in the test). Off by default.
-- [ ] In `demo`, a user without `admin.AgentUser` cannot issue a token; with it, can; the token works; with the role
+- [x] In `demo`, a user without `admin.AgentUser` cannot issue a token; with it, can; the token works; with the role
       removed, the same token answers 403 on the next request.
-- [ ] A token is shown once and stored only as its hash; the cached conversation holds no plaintext.
-- [ ] An expired token, a revoked (deleted) token, an unknown token, a token in the query string and no token each
+- [x] A token is shown once and stored only as its hash; the cached conversation holds no plaintext.
+- [x] An expired token, a revoked (deleted) token, an unknown token, a token in the query string and no token each
       answer 401 with `WWW-Authenticate: Bearer`; an inactive user's token answers 401.
-- [ ] The public user cannot be issued a token, and a public user's token row (made directly) answers 403.
-- [ ] A user sees and deletes only their own tokens; a security administrator sees and deletes all of the customer's.
-- [ ] Issuing and revoking each write a `SecurityLog` entry with no token text.
+- [x] The public user cannot be issued a token, and a public user's token row (made directly) answers 403.
+- [x] A user sees and deletes only their own tokens; a security administrator sees and deletes all of the customer's.
+- [x] Issuing and revoking each write a `SecurityLog` entry with no token text.
 
 No more than the user (the read path):
 
-- [ ] For each of an `AppUser`, a `BasicUser` and a security administrator in `demo`, the modules, lists and documents
+- [x] For each of an `AppUser`, a `BasicUser` and a security administrator in `demo`, the modules, lists and documents
       that `describeSystem` and `searchMetadata` show are exactly those the user's ACL and permissions allow (computed
       independently in the test from `canAccess` and `canReadDocument`).
-- [ ] For each of those users and every query and document list they can reach, `query` returns the same rows (bizIds,
+- [x] For each of those users and every query and document list they can reach, `query` returns the same rows (bizIds,
       order) and `totalRows` as `SmartClientListServlet` gives that user for the same list, page and sort.
-- [ ] An `AppUser`'s agent sees only their own `admin.Contact` rows (user scope); a data-group user only their group's.
-- [ ] A query, document or module the user cannot reach answers `notFound`, as one that does not exist does.
-- [ ] A filter or sort on a binding that is not a filterable or sortable column of the query is refused, including a
+- [x] An `AppUser`'s agent sees only their own `admin.Contact` rows (user scope); a data-group user only their group's.
+      Different: the H2 customer gives `AppUser` no Contact list, so user scope is proven on `BasicUser`'s Tag list
+      and data-group scope on `kitchensink.ListAttributes` for a user in a group.
+- [x] A query, document or module the user cannot reach answers `notFound`, as one that does not exist does.
+- [x] A filter or sort on a binding that is not a filterable or sortable column of the query is refused, including a
       binding of the document that the list does not show.
-- [ ] No `secret` attribute is sent by `describeDocument`, `searchMetadata` or `query`.
-- [ ] An aggregate query and a query with parameters are refused `unsupported`.
-- [ ] A tool call ends in a rollback: a test list model that saves a bean during `fetch` leaves no row.
+- [x] No `secret` attribute is sent by `describeDocument`, `searchMetadata` or `query`.
+- [x] An aggregate query and a query with parameters are refused `unsupported`.
+- [x] A tool call ends in a rollback: a test list model that saves a bean during `fetch` leaves no row.
+      Different: shown with a substitute service that saves during the call, through the real servlet.
 
 The transport:
 
-- [ ] A 2026-07-28 client works with no `initialize`: `server/discover`, `tools/list`, `tools/call`, each result with
+- [x] A 2026-07-28 client works with no `initialize`: `server/discover`, `tools/list`, `tools/call`, each result with
       `resultType`.
-- [ ] A 2025-11-25 client works: `initialize`, `notifications/initialized` (202), `tools/list`, `tools/call`; no
+- [x] A 2025-11-25 client works: `initialize`, `notifications/initialized` (202), `tools/list`, `tools/call`; no
       `Mcp-Session-Id` minted.
-- [ ] Missing or mismatched `MCP-Protocol-Version`, `Mcp-Method` or `Mcp-Name` on a modern request → 400 -32020; a
+- [x] Missing or mismatched `MCP-Protocol-Version`, `Mcp-Method` or `Mcp-Name` on a modern request → 400 -32020; a
       base64 `Mcp-Name` is decoded; an unknown version → 400 -32022 with `supported`; an unknown method → 404 -32601;
       an unknown tool → -32602.
-- [ ] A foreign `Origin` → 403; GET and DELETE → 405; a batch → 400; a body over 64 KiB → 400.
-- [ ] The 121st call in a minute on one token → 429 with `Retry-After`; another token is not affected.
-- [ ] No HTTP session is created by any `/mcp` request, and a session cookie on the request is ignored.
-- [ ] A real MCP client (the official SDK or Inspector, and Claude Code) lists the tools and runs each against a
+- [x] A foreign `Origin` → 403; GET and DELETE → 405; a batch → 400; a body over 64 KiB → 400.
+- [x] The 121st call in a minute on one token → 429 with `Retry-After`; another token is not affected.
+      Changed at the phase gate: every authenticated request counts, not only tool calls (FOR-MIKE 8).
+- [x] No HTTP session is created by any `/mcp` request, and a session cookie on the request is ignored.
+- [x] A real MCP client (the official SDK or Inspector, and Claude Code) lists the tools and runs each against a
       deployed server, for the modern era and, where the client allows, the legacy one.
 
 Values and audit:
 
-- [ ] Decimals come back at scale (`20.00`) in `query` rows and in phase 0's observations; dates, times, enums and
+- [x] Decimals come back at scale (`20.00`) in `query` rows and in phase 0's observations; dates, times, enums and
       associations as `AgentValues` says.
-- [ ] `ADM_Audit` has the three nullable columns after `ddlSync` on H2; an audited save by a user with `actedBy`
+- [x] `ADM_Audit` has the three nullable columns after `ddlSync` on H2; an audited save by a user with `actedBy`
       records it; any other save leaves the three null; the Audit view shows them.
 
 Refusals shown red: each check named in the AI validation plan's "red" list fails its test with the check patched
@@ -791,11 +795,88 @@ or explained.
 
 ## AI validation results
 
-(Filled in during execution.)
+Built on branch `agent-1a` from `8afb5aaaae` (this plan) in three streams and a phase gate, 9 December 2026. Every
+stream worked in its own worktree and rsync'd Maven mirror; the orchestrator merged them. Logs, decisions, review
+reports and red evidence are in `~/skyve-sail-work/agent-1a/` (`ORCHESTRATION.md`, `decisions-*.md`, `gates/`).
+
+**Commits.**
+
+| Stream | Commits |
+|---|---|
+| S1 identity (steps 1 to 4) | `c98aff0f9f` the switch, tokens, audit columns; `a3832bf80c` review fixes; `ad29cbbd32` the token view used `created` (always true), so Issue never showed; `592a5f785a` phase-gate fixes; `fe9dec0621` list title |
+| S2 service (steps 5 to 7) | `be6cb904d6` the contract, the gate, `authenticate` and the four tools; `099da76501` review fixes; `ba27f04b5c` phase-gate fixes |
+| S3 MCP (steps 8 to 10) | `a5aba7d56e` `AgentService.instructions()`; `5ab7a6cc09` `McpServlet`, tests, docs; `647ff18aff` phase-gate fixes; `18b7bcc11e` the rate limit at authentication; `0c14ab0d7f` a test of what the trace writes |
+
+**Final gate** (on `fe9dec0621`; `gates/final/r2`):
+
+- Whole unit and H2 suite: 26,479 tests, 0 failures, 0 errors, 0 flakes (77 skipped, as on the base).
+- Changed executable lines: 1,546 of 1,559 covered. Uncovered: 12 fail-loudly lines no test can reach (the wrap of
+  `Document.newInstance`'s checked exception, no admin module, a non-persistent admin document, SHA-256 missing, the
+  `default` of the decimal scale and precision switches, the wrap of a list model's checked exception, two phase 0
+  refusals in `ConversationEngine`); and `AgentQuery.java:329`, the list model for a dynamic document, which no H2
+  test lists.
+- Eclipse (ECJ 3.41, every problem kind): 0 new against the base's 919.
+- SonarQube: 0 issues on changed lines.
+
+**Refusals shown red on the final tree** (`gates/final/reds/SUMMARY.txt`). Every one of the 15 in the plan's list,
+and six added at the phase gate (revoke on password change, the token's user-id check, the stateless `/mcp` security
+chain, trace redaction, token immutability, the bizKey rule), fails its test with the check patched out. Two variants
+stayed green and were dealt with:
+- removing `STATELESS` alone from the `/mcp` chain changes nothing, because nothing in that chain asks for a session;
+  each way a session could be made is pinned by its own red;
+- `log()` not calling the trace's masking helpers was not caught; a test now captures the trace output.
+
+The streams showed their own refusals red as they built (S1 29, S2 60, S3 33 mutations; `gates/<stream>/red/`).
+
+**Real clients** (`~/skyve-sail-work/agent-1a/real-client/RESULTS.md`). Deployed on WildFly 41.0.1 (offset 640), demo
+customer, access control on, a token issued through the Agent Tokens view.
+
+| Client | Protocol | Result |
+|---|---|---|
+| `@modelcontextprotocol/client` 2.5.0 | 2026-07-28 (`server/discover`, pinned and negotiated) | list, the four tools with output schema validation, a refused call (`isError`), an unknown tool (-32602) |
+| `@modelcontextprotocol/sdk` 1.32.2 | 2025-11-25 (`initialize`, no session id) | the same |
+| MCP Inspector CLI 2.18.0 | legacy and `--protocol-era modern` | list, calls, refused call |
+| Claude Code 2.1.337, headless, `--mcp-config` (no change to the user's configuration) | | Sonnet called `describeSystem`, then a filtered, sorted `query` on `admin.Contact`, and answered correctly (3 turns) |
+
+The 2026-07-28 client refused `tools/list` without the caching hints the revision requires (`ttlMs`, `cacheScope`),
+so both discover and tools/list send them. The first run found `searchMetadata`'s output schema malformed; after the
+fix every client validates all four. A SmartClient user sees the issued token in a modal note that stays until OK and
+can be copied whole. A browser's session cookie sent to `/mcp` makes no session.
+
+Latency with `trace.http` off (100 calls, warm): `query` P50 13.6 ms, P95 17.0 ms; `describeSystem` P50 44.0 ms, P95
+53.8 ms; `ping` P50 8.5 ms. The tools themselves take 2 to 4 ms (`query`) and 33 to 37 ms (`describeSystem`); the
+rest is `authenticate` on every request (token lookup, `retrieveUser`) and the transport. The per-token user cache in
+Better engineering notes is the lever if this matters.
+
+**Reviews.** One combined review per stream (Sonnet), then at the phase gate one Opus correctness review of the token
+path, the gate and `McpServlet`, and the review-miner rubric, PR and code-slop reviews. No blocker in any. The
+findings fixed include:
+- `touch` leaked a connection on a failed write;
+- a token could be rewritten through a generic save;
+- `describeDocument` named documents the user cannot see;
+- filters and sorts were uncapped;
+- an exception during authentication fell through to the HTML error page;
+- `/mcp` ran on the main Spring chain, where a browser's remember-me cookie made a session;
+- the HTTP trace logged bearer tokens and cookies;
+- a token outlived a password change.
+
+**Found on the way, beyond the plan.**
+- Customer scope lacked the `CR_DC` document permission, so a user holding `AgentUser` and `SecurityAdministrator`
+  could not sign in (fixed in skyve-core).
+- `Decimal2`, `Decimal5` and `Decimal10` gained a public `PRECISION`.
+- A parity test left rows in another customer, which made an older test flaky (fixed).
+
+**Changed from the plan.**
+- Every authenticated request counts against the 120-a-minute limit, not only tool calls (decision 61 said calls).
+- `authenticate` takes the bare token; the transport strips `Bearer`.
+- A password change or reset revokes the user's tokens.
+- A token's scope column is `varchar(4)`, which 1b's `write` will not fit.
+
+These, and the open items, are in `FOR-MIKE.md` for Mike to confirm.
 
 ## User validation suggestions
 
-1. In `demo`, give your user `admin.AgentUser`, open Admin, "Agent tokens", issue one called "Claude Code" for 7 days,
+1. In `demo`, give your user `admin.AgentUser`, open Admin, "Agent Tokens", issue one called "Claude Code" for 7 days,
    and copy it. Check that reopening the token shows no plaintext.
 2. `claude mcp add --transport http skyve http://localhost:8080/skyve/mcp --header "Authorization: Bearer <token>"`,
    then ask Claude what it can see, and for contacts whose name starts with a letter, sorted by name.
