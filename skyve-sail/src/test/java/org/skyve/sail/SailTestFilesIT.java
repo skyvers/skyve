@@ -38,7 +38,7 @@ import jakarta.annotation.Nonnull;
  * Proves that {@link SailTestFiles#video(WebDriver, long)} records a video that plays, in a real Chrome against a page
  * from a local server, so it needs no Skyve server, only Chrome. The browser starts as other SAIL browsers do,
  * headless unless {@code -Dsail.headless=false}. Run it with
- * {@code mvn -o -pl skyve-war -am test -Dtest=SailTestFilesIT -Dsurefire.failIfNoSpecifiedTests=false -Dsurefire.rerunFailingTestsCount=0 -DforkCount=1}.
+ * {@code mvn -o -pl skyve-sail -am test -Dtest=SailTestFilesIT -Dsurefire.failIfNoSpecifiedTests=false -Dsurefire.rerunFailingTestsCount=0 -DforkCount=1}.
  * <p>
  * The video is chosen in a file input, as an upload would be, and played from there in a {@code <video>}. Every wait
  * is on a named event, bounded by the browser's SAIL timeout.

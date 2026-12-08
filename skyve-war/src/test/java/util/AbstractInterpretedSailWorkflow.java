@@ -5,15 +5,15 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.function.Supplier;
 
 import org.junit.jupiter.api.AfterAll;
-import org.skyve.web.UserAgentType;
-
-import jakarta.annotation.Nonnull;
 import org.skyve.sail.BrowserConfiguration;
 import org.skyve.sail.SailServerLock;
 import org.skyve.sail.SailSettings;
 import org.skyve.sail.SailSuite;
 import org.skyve.sail.SailViewRoles;
 import org.skyve.sail.SailWorkflow;
+import org.skyve.web.UserAgentType;
+
+import jakarta.annotation.Nonnull;
 
 /**
  * Base test class for SAIL workflows: several automations that run in order as one run, moving between renderers
