@@ -46,6 +46,7 @@ class PrimeFacesListGridContextH2Test extends AbstractH2Test {
 	/** The test's user, restored after each test. */
 	private User testUser;
 	/** The faces context the executor generates views in, closed after each test. */
+	@SuppressWarnings("resource") // closed in tearDownExecutor()
 	private FacesUtil.SailFacesContextScope faces;
 
 	/**

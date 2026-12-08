@@ -2779,7 +2779,6 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 	 * @param actionName	the action's name
 	 * @return true if the view declares the action; false if it does not, or the context has no view yet
 	 */
-	@SuppressWarnings("null") // a null here fails the test
 	private static boolean viewHasAction(@Nonnull PrimeFacesAutomationContext context, @Nonnull String actionName) {
 		Customer c = CORE.getUser().getCustomer();
 		String moduleName = context.getModuleName();

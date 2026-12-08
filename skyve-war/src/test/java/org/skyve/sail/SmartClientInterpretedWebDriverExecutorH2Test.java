@@ -599,7 +599,8 @@ class SmartClientInterpretedWebDriverExecutorH2Test extends AbstractH2Test {
 	@Test
 	void listGridNewOnAnEditViewNamingNoListMeansTheViewsDocument() {
 		executor.show(new Page("KitchenSink"));
-		MetaDataException e = assertThrows(MetaDataException.class, () -> executor.executeListGridNew(new ListGridNew()));
+		ListGridNew unlocated = new ListGridNew();
+		MetaDataException e = assertThrows(MetaDataException.class, () -> executor.executeListGridNew(unlocated));
 		executor.show(new Page("KitchenSink").with("kitchensink.KitchenSink.new", Locator.widget(null, Kind.listGrid, null, Integer.valueOf(0), "new", null)));
 
 		executor.executeListGridNew(new ListGridNew());
