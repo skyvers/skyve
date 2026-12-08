@@ -79,6 +79,10 @@ public class ConversationServlet extends HttpServlet {
 	static final int SC_UNPROCESSABLE_CONTENT = 422;
 	/** The most a request's body may hold. */
 	static final int MAXIMUM_BODY_BYTES = 64 * 1024;
+	/** The reason code of a malformed request. */
+	private static final String BAD_REQUEST = "badRequest";
+	/** The key of a refusal's object in an answer, and the reason code of an unexpected failure. */
+	private static final String ERROR = "error";
 	/** The name of the conversation's web id, in a request and in an observation. */
 	static final String CONVERSATION_NAME = "c";
 	/** The length of a conversation's key, which starts its {@code c}. */
@@ -103,7 +107,23 @@ public class ConversationServlet extends HttpServlet {
 	 * Refuses a {@code GET}: with status 403 when the gate does not pass, else with status 405.
 	 */
 	@Override
-	protected void doGet(@Nonnull HttpServletRequest request, @Nonnull HttpServletResponse response) throws IOException {
+	protected void doGet(HttpServletRequest request, HttpServletResponse response) {
+		try {
+			get(request, response);
+		}
+		catch (IOException e) {
+			LOGGER.warn("Could not answer a conversation GET", e);
+		}
+	}
+
+	/**
+	 * Answers a {@code GET}, refusing it.
+	 *
+	 * @param request the request; must not be {@code null}
+	 * @param response the response; must not be {@code null}
+	 * @throws IOException if the answer cannot be written
+	 */
+	private static void get(@Nonnull HttpServletRequest request, @Nonnull HttpServletResponse response) throws IOException {
 		noCache(response);
 		if (! isAllowed(user(request))) {
 			write(response, HttpServletResponse.SC_FORBIDDEN, error("forbidden", "The conversation engine is not available"));
@@ -116,7 +136,24 @@ public class ConversationServlet extends HttpServlet {
 	 * Runs one operation on a conversation, or opens one.
 	 */
 	@Override
-	protected void doPost(@Nonnull HttpServletRequest request, @Nonnull HttpServletResponse response) throws IOException {
+	protected void doPost(HttpServletRequest request, HttpServletResponse response) {
+		try {
+			post(request, response);
+		}
+		catch (IOException e) {
+			LOGGER.warn("Could not answer a conversation request", e);
+		}
+	}
+
+	/**
+	 * Runs one operation on a conversation, or opens one: the gate, the CSRF check, the request's checks and the
+	 * per-conversation lock, then the operation.
+	 *
+	 * @param request the request; must not be {@code null}
+	 * @param response the response; must not be {@code null}
+	 * @throws IOException if the request cannot be read or the answer written
+	 */
+	private static void post(@Nonnull HttpServletRequest request, @Nonnull HttpServletResponse response) throws IOException {
 		noCache(response);
 		User user = user(request);
 		if ((user == null) || (! isAllowed(user))) {
@@ -127,7 +164,7 @@ public class ConversationServlet extends HttpServlet {
 
 		Map<?, ?> body = body(request);
 		if (body == null) {
-			write(response, SC_UNPROCESSABLE_CONTENT, error("badRequest", "The request is not a JSON object"));
+			write(response, SC_UNPROCESSABLE_CONTENT, error(BAD_REQUEST, "The request is not a JSON object"));
 			return;
 		}
 		if (! StateUtil.checkSessionToken(request.getSession(false), string(body, AbstractWebContext.CSRF_TOKEN_NAME))) {
@@ -137,7 +174,7 @@ public class ConversationServlet extends HttpServlet {
 		}
 		String op = string(body, "op");
 		if ((op == null) || (! OPS.contains(op))) {
-			write(response, SC_UNPROCESSABLE_CONTENT, error("badRequest", "op must be one of " + OPS));
+			write(response, SC_UNPROCESSABLE_CONTENT, error(BAD_REQUEST, "op must be one of " + OPS));
 			return;
 		}
 
@@ -148,7 +185,7 @@ public class ConversationServlet extends HttpServlet {
 		}
 		String webId = string(body, CONVERSATION_NAME);
 		if ((webId == null) || (webId.length() < CONVERSATION_KEY_LENGTH)) {
-			write(response, SC_UNPROCESSABLE_CONTENT, error("badRequest", op + " needs the conversation c"));
+			write(response, SC_UNPROCESSABLE_CONTENT, error(BAD_REQUEST, op + " needs the conversation c"));
 			return;
 		}
 		String key = webId.substring(0, CONVERSATION_KEY_LENGTH);
@@ -209,7 +246,7 @@ public class ConversationServlet extends HttpServlet {
 				case "open" -> engine.open(required(body, "module"), required(body, "document"), string(body, "bizId"));
 				case "set" -> {
 					if (! body.containsKey("value")) {
-						throw ConversationRefusal.unprocessable("badRequest", "set needs a value, null to clear");
+						throw ConversationRefusal.unprocessable(BAD_REQUEST, "set needs a value, null to clear");
 					}
 					yield engine.set(required(body, "binding"), body.get("value"));
 				}
@@ -266,10 +303,10 @@ public class ConversationServlet extends HttpServlet {
 			error.put("code", "invalid");
 			error.put("message", e.getMessage());
 			error.put("messages", texts);
-			return new Reply(SC_UNPROCESSABLE_CONTENT, JSON.marshall(Map.of("error", error)));
+			return new Reply(SC_UNPROCESSABLE_CONTENT, JSON.marshall(Map.of(ERROR, error)));
 		}
 		String reference = WebErrorUtil.logFailureAndGetReference(LOGGER, "Conversation request failed for op " + op, e);
-		return new Reply(HttpServletResponse.SC_INTERNAL_SERVER_ERROR, error("error", "The request failed. Reference: " + reference));
+		return new Reply(HttpServletResponse.SC_INTERNAL_SERVER_ERROR, error(ERROR, "The request failed. Reference: " + reference));
 	}
 
 	/**
@@ -352,7 +389,7 @@ public class ConversationServlet extends HttpServlet {
 	private static @Nonnull String required(@Nonnull Map<?, ?> body, @Nonnull String name) {
 		String result = string(body, name);
 		if (result == null) {
-			throw ConversationRefusal.unprocessable("badRequest", "The request needs the string " + name);
+			throw ConversationRefusal.unprocessable(BAD_REQUEST, "The request needs the string " + name);
 		}
 		return result;
 	}
@@ -368,7 +405,7 @@ public class ConversationServlet extends HttpServlet {
 		Map<String, Object> error = new LinkedHashMap<>();
 		error.put("code", code);
 		error.put("message", message);
-		return JSON.marshall(Map.of("error", error));
+		return JSON.marshall(Map.of(ERROR, error));
 	}
 
 	/**

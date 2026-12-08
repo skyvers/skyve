@@ -78,11 +78,32 @@ public final class ViewGuard extends NoOpViewVisitor {
 	 */
 	public enum Refusal {
 		/** No input widget of the view outside data grids and repeaters has the binding. */
-		notOnView,
+		NOT_ON_VIEW("notOnView"),
 		/** The binding's widget, or a container of it, is invisible for the bean. */
-		invisible,
+		INVISIBLE("invisible"),
 		/** The binding's widget, or a form or tab holding it, is disabled for the bean, or a text widget is not editable. */
-		disabled
+		DISABLED("disabled");
+
+		/** The reason code callers report the refusal with. */
+		private final @Nonnull String code;
+
+		/**
+		 * Creates a refusal with its reason code.
+		 *
+		 * @param code the reason code; must not be {@code null}
+		 */
+		Refusal(@Nonnull String code) {
+			this.code = code;
+		}
+
+		/**
+		 * Returns the reason code callers report the refusal with, such as {@code notOnView}.
+		 *
+		 * @return the code; never {@code null}
+		 */
+		public @Nonnull String getCode() {
+			return code;
+		}
 	}
 
 	/**
@@ -283,13 +304,13 @@ public final class ViewGuard extends NoOpViewVisitor {
 	public @Nullable Refusal refuseSet(@Nonnull String binding) {
 		Field field = fields.get(binding);
 		if (field == null) {
-			return Refusal.notOnView;
+			return Refusal.NOT_ON_VIEW;
 		}
 		if (! field.isVisible()) {
-			return Refusal.invisible;
+			return Refusal.INVISIBLE;
 		}
 		if (! field.isEnabled()) {
-			return Refusal.disabled;
+			return Refusal.DISABLED;
 		}
 		return null;
 	}
@@ -303,10 +324,10 @@ public final class ViewGuard extends NoOpViewVisitor {
 	public @Nullable Refusal refuseGet(@Nonnull String binding) {
 		Field field = fields.get(binding);
 		if (field == null) {
-			return Refusal.notOnView;
+			return Refusal.NOT_ON_VIEW;
 		}
 		if (! field.isVisible()) {
-			return Refusal.invisible;
+			return Refusal.INVISIBLE;
 		}
 		return null;
 	}
@@ -338,7 +359,7 @@ public final class ViewGuard extends NoOpViewVisitor {
 	 * @param parentEnabled whether all ancestor metadata is enabled
 	 * @param editable the text widget's {@code editable} attribute, or {@code null} when it has none or does not apply
 	 */
-	private void record(@Nonnull InputWidget widget, boolean parentVisible, boolean parentEnabled, @Nullable Boolean editable) {
+	private void recordField(@Nonnull InputWidget widget, boolean parentVisible, boolean parentEnabled, @Nullable Boolean editable) {
 		String binding = widget.getBinding();
 		if (inDataWidget || (binding == null)) {
 			return;
@@ -387,114 +408,114 @@ public final class ViewGuard extends NoOpViewVisitor {
 	/** Records the check box's state. */
 	@Override
 	public void visitCheckBox(@Nonnull CheckBox checkBox, boolean parentVisible, boolean parentEnabled) {
-		record(checkBox, parentVisible, parentEnabled, null);
+		recordField(checkBox, parentVisible, parentEnabled, null);
 	}
 
 	/** Records the check membership's state. */
 	@Override
 	public void visitCheckMembership(@Nonnull CheckMembership membership, boolean parentVisible, boolean parentEnabled) {
-		record(membership, parentVisible, parentEnabled, null);
+		recordField(membership, parentVisible, parentEnabled, null);
 	}
 
 	/** Records the colour picker's state. */
 	@Override
 	public void visitColourPicker(@Nonnull ColourPicker colour, boolean parentVisible, boolean parentEnabled) {
-		record(colour, parentVisible, parentEnabled, null);
+		recordField(colour, parentVisible, parentEnabled, null);
 	}
 
 	/** Records the combo's state. */
 	@Override
 	public void visitCombo(@Nonnull Combo combo, boolean parentVisible, boolean parentEnabled) {
-		record(combo, parentVisible, parentEnabled, null);
+		recordField(combo, parentVisible, parentEnabled, null);
 	}
 
 	/** Records the content upload's state. */
 	@Override
 	public void visitContent(@Nonnull ContentUpload content, boolean parentVisible, boolean parentEnabled) {
-		record(content, parentVisible, parentEnabled, null);
+		recordField(content, parentVisible, parentEnabled, null);
 	}
 
 	/** Records the content signature's state. */
 	@Override
 	public void visitContentSignature(@Nonnull ContentSignature signature, boolean parentVisible, boolean parentEnabled) {
-		record(signature, parentVisible, parentEnabled, null);
+		recordField(signature, parentVisible, parentEnabled, null);
 	}
 
 	/** Records the HTML editor's state. */
 	@Override
 	public void visitHTML(@Nonnull HTML html, boolean parentVisible, boolean parentEnabled) {
-		record(html, parentVisible, parentEnabled, null);
+		recordField(html, parentVisible, parentEnabled, null);
 	}
 
 	/** Records the list membership's state. */
 	@Override
 	public void visitListMembership(@Nonnull ListMembership membership, boolean parentVisible, boolean parentEnabled) {
-		record(membership, parentVisible, parentEnabled, null);
+		recordField(membership, parentVisible, parentEnabled, null);
 	}
 
 	/** Records the comparison's state. */
 	@Override
 	public void visitComparison(@Nonnull Comparison comparison, boolean parentVisible, boolean parentEnabled) {
-		record(comparison, parentVisible, parentEnabled, null);
+		recordField(comparison, parentVisible, parentEnabled, null);
 	}
 
 	/** Records the lookup's state. */
 	@Override
 	public void visitLookupDescription(@Nonnull LookupDescription lookup, boolean parentVisible, boolean parentEnabled) {
-		record(lookup, parentVisible, parentEnabled, null);
+		recordField(lookup, parentVisible, parentEnabled, null);
 	}
 
 	/** Records the password field's state. */
 	@Override
 	public void visitPassword(@Nonnull Password password, boolean parentVisible, boolean parentEnabled) {
-		record(password, parentVisible, parentEnabled, null);
+		recordField(password, parentVisible, parentEnabled, null);
 	}
 
 	/** Records the radio group's state. */
 	@Override
 	public void visitRadio(@Nonnull Radio radio, boolean parentVisible, boolean parentEnabled) {
-		record(radio, parentVisible, parentEnabled, null);
+		recordField(radio, parentVisible, parentEnabled, null);
 	}
 
 	/** Records the rich text editor's state. */
 	@Override
 	public void visitRichText(@Nonnull RichText richText, boolean parentVisible, boolean parentEnabled) {
-		record(richText, parentVisible, parentEnabled, null);
+		recordField(richText, parentVisible, parentEnabled, null);
 	}
 
 	/** Records the slider's state. */
 	@Override
 	public void visitSlider(@Nonnull Slider slider, boolean parentVisible, boolean parentEnabled) {
-		record(slider, parentVisible, parentEnabled, null);
+		recordField(slider, parentVisible, parentEnabled, null);
 	}
 
 	/** Records the spinner's state; as when SmartClient applies values, its {@code editable} attribute is ignored. */
 	@Override
 	public void visitSpinner(@Nonnull Spinner spinner, boolean parentVisible, boolean parentEnabled) {
-		record(spinner, parentVisible, parentEnabled, null);
+		recordField(spinner, parentVisible, parentEnabled, null);
 	}
 
 	/** Records the text area's state, which is disabled when it is not editable. */
 	@Override
 	public void visitTextArea(@Nonnull TextArea text, boolean parentVisible, boolean parentEnabled) {
-		record(text, parentVisible, parentEnabled, text.getEditable());
+		recordField(text, parentVisible, parentEnabled, text.getEditable());
 	}
 
 	/** Records the text field's state, which is disabled when it is not editable. */
 	@Override
 	public void visitTextField(@Nonnull TextField text, boolean parentVisible, boolean parentEnabled) {
-		record(text, parentVisible, parentEnabled, text.getEditable());
+		recordField(text, parentVisible, parentEnabled, text.getEditable());
 	}
 
 	/** Records the geometry field's state. */
 	@Override
 	public void visitGeometry(@Nonnull Geometry geometry, boolean parentVisible, boolean parentEnabled) {
-		record(geometry, parentVisible, parentEnabled, null);
+		recordField(geometry, parentVisible, parentEnabled, null);
 	}
 
 	/** Records the geometry map's state. */
 	@Override
 	public void visitGeometryMap(@Nonnull GeometryMap geometry, boolean parentVisible, boolean parentEnabled) {
-		record(geometry, parentVisible, parentEnabled, null);
+		recordField(geometry, parentVisible, parentEnabled, null);
 	}
 }

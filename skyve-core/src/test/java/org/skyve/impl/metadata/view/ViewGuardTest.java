@@ -13,6 +13,7 @@ import static org.mockito.Mockito.when;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -177,8 +178,8 @@ class ViewGuardTest {
 		assertAll(() -> assertNull(guard.getField("cell")),
 					() -> assertNull(guard.getField("repeated")),
 					() -> assertNull(guard.getField("rows")),
-					() -> assertEquals(Refusal.notOnView, guard.refuseSet("cell")),
-					() -> assertEquals(Refusal.notOnView, guard.refuseGet("repeated")),
+					() -> assertEquals(Refusal.NOT_ON_VIEW, guard.refuseSet("cell")),
+					() -> assertEquals(Refusal.NOT_ON_VIEW, guard.refuseGet("repeated")),
 					() -> assertNotNull(guard.getField("after"), "widgets after a data widget are guarded"));
 	}
 
@@ -198,9 +199,8 @@ class ViewGuardTest {
 		view.getContained().add(form(textField("first")));
 
 		ViewGuard guard = guard(view, Set.of("hidden", "disabled"));
-		Field field = guard.getField("twice");
-		assertAll(() -> assertNotNull(field),
-					() -> assertSame(usable, field.getWidget(), "the first of the most capable widgets is kept"),
+		Field field = Objects.requireNonNull(guard.getField("twice"));
+		assertAll(() -> assertSame(usable, field.getWidget(), "the first of the most capable widgets is kept"),
 					() -> assertEquals("twice", field.getBinding()),
 					() -> assertTrue(field.isVisible()),
 					() -> assertTrue(field.isEnabled()));
@@ -220,10 +220,9 @@ class ViewGuardTest {
 		view.getContained().add(form(alsoHidden));
 
 		ViewGuard guard = guard(view, Set.of("hidden", "disabled"));
-		Field field = guard.getField("twice");
-		assertAll(() -> assertNotNull(field),
-					() -> assertSame(disabled, field.getWidget()),
-					() -> assertEquals(Refusal.disabled, guard.refuseSet("twice")),
+		Field field = Objects.requireNonNull(guard.getField("twice"));
+		assertAll(() -> assertSame(disabled, field.getWidget()),
+					() -> assertEquals(Refusal.DISABLED, guard.refuseSet("twice")),
 					() -> assertNull(guard.refuseGet("twice"), "a disabled field can be read"));
 	}
 
@@ -245,12 +244,12 @@ class ViewGuardTest {
 		}
 		assertAll(() -> assertNull(guard.refuseSet("usable")),
 					() -> assertNull(guard.refuseGet("usable")),
-					() -> assertEquals(Refusal.invisible, guard.refuseSet("hidden")),
-					() -> assertEquals(Refusal.invisible, guard.refuseGet("hidden")),
-					() -> assertEquals(Refusal.disabled, guard.refuseSet("disabled")),
+					() -> assertEquals(Refusal.INVISIBLE, guard.refuseSet("hidden")),
+					() -> assertEquals(Refusal.INVISIBLE, guard.refuseGet("hidden")),
+					() -> assertEquals(Refusal.DISABLED, guard.refuseSet("disabled")),
 					() -> assertNull(guard.refuseGet("disabled")),
-					() -> assertEquals(Refusal.notOnView, guard.refuseSet("missing")),
-					() -> assertEquals(Refusal.notOnView, guard.refuseGet("missing")),
+					() -> assertEquals(Refusal.NOT_ON_VIEW, guard.refuseSet("missing")),
+					() -> assertEquals(Refusal.NOT_ON_VIEW, guard.refuseGet("missing")),
 					() -> assertEquals(List.of("usable", "disabled"), visible));
 	}
 
@@ -279,10 +278,10 @@ class ViewGuardTest {
 		view.getContained().add(form(new HTML(), "html"));
 
 		ViewGuard guard = guard(view, Set.of());
-		Field textField = guard.getField("text");
-		Field lookupField = guard.getField("lookup");
-		Field mapField = guard.getField("map");
-		Field htmlField = guard.getField("html");
+		Field textField = Objects.requireNonNull(guard.getField("text"));
+		Field lookupField = Objects.requireNonNull(guard.getField("lookup"));
+		Field mapField = Objects.requireNonNull(guard.getField("map"));
+		Field htmlField = Objects.requireNonNull(guard.getField("html"));
 		assertAll(() -> assertEquals(List.of(change, blur), textField.getSetActions(false)),
 					() -> assertEquals(List.of(change, blur), textField.getSetActions(true)),
 					() -> assertEquals(List.of(picked), lookupField.getSetActions(false)),
@@ -332,11 +331,10 @@ class ViewGuardTest {
 	}
 
 	private void assertState(ViewImpl view, Set<String> trueConditions, String binding, boolean visible, boolean enabled) {
-		Field field = guard(view, trueConditions).getField(binding);
-		assertNotNull(field, binding);
+		Field field = Objects.requireNonNull(guard(view, trueConditions).getField(binding), binding);
 		String message = binding + " with " + trueConditions;
-		assertEquals(visible, field.isVisible(), message);
-		assertEquals(enabled, field.isEnabled(), message);
+		assertEquals(Boolean.valueOf(visible), Boolean.valueOf(field.isVisible()), message);
+		assertEquals(Boolean.valueOf(enabled), Boolean.valueOf(field.isEnabled()), message);
 	}
 
 	/** Returns a bean whose named conditions are true and every other condition false. */

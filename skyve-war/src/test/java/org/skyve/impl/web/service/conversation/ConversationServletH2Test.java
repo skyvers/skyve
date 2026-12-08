@@ -36,8 +36,10 @@ import org.skyve.impl.util.UtilImpl;
 import org.skyve.metadata.user.User;
 import org.skyve.util.DataBuilder;
 import org.skyve.util.test.SkyveFixture.FixtureType;
+import org.skyve.web.WebContext;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.mock.web.MockHttpSession;
 
 import jakarta.servlet.http.HttpServletResponse;
 import modules.admin.domain.AdminDocument;
@@ -83,7 +85,7 @@ class ConversationServletH2Test extends AbstractSkyveTest {
 	}
 
 	@Test
-	void theGateRefusesEveryRequestWhenTheEngineIsOff() throws Exception {
+	void theGateRefusesEveryRequestWhenTheEngineIsOff() {
 		UtilImpl.CONVERSATION_ENGINE = false;
 		MockHttpServletResponse post = client.post(open(ACTIONS_FIXTURE));
 		MockHttpServletResponse get = client.get();
@@ -110,12 +112,37 @@ class ConversationServletH2Test extends AbstractSkyveTest {
 	}
 
 	@Test
+	void theGateRefusesASessionTheUserDoesNotKnow() {
+		// the login registers each session with its user; this one was never registered
+		MockHttpSession unknown = new MockHttpSession();
+		unknown.setAttribute(WebContext.USER_SESSION_ATTRIBUTE_NAME, u);
+		MockHttpServletRequest request = client.request("{}");
+		request.setSession(unknown);
+		MockHttpServletResponse response = new MockHttpServletResponse();
+		new ConversationServlet().doPost(request, response);
+		AbstractPersistence.get().setUser(u);
+		assertAll(() -> assertRefused(response, HttpServletResponse.SC_FORBIDDEN, "forbidden"),
+					() -> assertTrue(unknown.isInvalid(), "the unknown session is ended"));
+	}
+
+	@Test
+	void anAnswerThatCannotBeWrittenIsLoggedNotThrown() {
+		MockHttpServletResponse get = unwritable();
+		MockHttpServletResponse post = unwritable();
+		new ConversationServlet().doGet(client.request(""), get);
+		new ConversationServlet().doPost(client.request(client.json(open(ACTIONS_FIXTURE))), post);
+		AbstractPersistence.get().setUser(u);
+		assertAll(() -> assertEquals(HttpServletResponse.SC_METHOD_NOT_ALLOWED, get.getStatus()),
+					() -> assertEquals(HttpServletResponse.SC_OK, post.getStatus(), "the open ran; only its answer was lost"));
+	}
+
+	@Test
 	void aGetIsRefused() throws Exception {
 		assertRefused(client.get(), HttpServletResponse.SC_METHOD_NOT_ALLOWED, "methodNotAllowed");
 	}
 
 	@Test
-	void aMissingOrWrongCsrfTokenIsRefused() throws Exception {
+	void aMissingOrWrongCsrfTokenIsRefused() {
 		Map<String, Object> missing = open(ACTIONS_FIXTURE);
 		missing.put("_csrf", null);
 		Map<String, Object> wrong = open(ACTIONS_FIXTURE);
@@ -129,23 +156,23 @@ class ConversationServletH2Test extends AbstractSkyveTest {
 
 	@Test
 	void malformedRequestsAreRefused() throws Exception {
-		String c = client.conversation(ACTIONS_FIXTURE);
+		String conversation = client.conversation(ACTIONS_FIXTURE);
 		Map<String, Object> noModule = open(ACTIONS_FIXTURE);
 		noModule.remove("module");
-		Map<String, Object> noValue = op(c, "set", "binding", "eventText");
+		Map<String, Object> noValue = op(conversation, "set", "binding", "eventText");
 		assertAll(() -> assertRefused(client.postText("not json"), ConversationServlet.SC_UNPROCESSABLE_CONTENT, "badRequest"),
 					() -> assertRefused(client.postText("[1]"), ConversationServlet.SC_UNPROCESSABLE_CONTENT, "badRequest"),
 					() -> assertRefused(client.postText("{\"op\":\"" + "x".repeat(ConversationServlet.MAXIMUM_BODY_BYTES) + "\"}"),
 											ConversationServlet.SC_UNPROCESSABLE_CONTENT,
 											"badRequest"),
-					() -> assertRefused(client.post(op(c, "fly")), ConversationServlet.SC_UNPROCESSABLE_CONTENT, "badRequest"),
+					() -> assertRefused(client.post(op(conversation, "fly")), ConversationServlet.SC_UNPROCESSABLE_CONTENT, "badRequest"),
 					() -> assertRefused(client.post(Map.of("op", "observe")), ConversationServlet.SC_UNPROCESSABLE_CONTENT, "badRequest"),
 					() -> assertRefused(client.post(noModule), ConversationServlet.SC_UNPROCESSABLE_CONTENT, "badRequest"),
 					() -> assertRefused(client.post(noValue), ConversationServlet.SC_UNPROCESSABLE_CONTENT, "badRequest"));
 	}
 
 	@Test
-	void anUnknownConversationHasEnded() throws Exception {
+	void anUnknownConversationHasEnded() {
 		// a key alone names no current bean; a key and a bizId names a conversation that is not in the cache
 		String key = UUID.randomUUID().toString();
 		assertAll(() -> assertRefused(client.post(op(key, "observe")), HttpServletResponse.SC_CONFLICT, "conversationEnded"),
@@ -163,9 +190,9 @@ class ConversationServletH2Test extends AbstractSkyveTest {
 	@Test
 	void aLookupWithNoQueryOffersWhatTheDefaultQueryLists() throws Exception {
 		LookupDescription offered = saveLookupDescription();
-		String c = client.conversation(KITCHEN_SINK_DOCUMENT);
-		MockHttpServletResponse missing = client.set(c, "lookupDescription", StateUtil.createToken());
-		Map<String, Object> picked = ok(client.set(c, "lookupDescription", offered.getBizId()));
+		String conversation = client.conversation(KITCHEN_SINK_DOCUMENT);
+		MockHttpServletResponse missing = client.set(conversation, "lookupDescription", StateUtil.createToken());
+		Map<String, Object> picked = ok(client.set(conversation, "lookupDescription", offered.getBizId()));
 		Map<String, Object> cleared = ok(client.set(c(picked), "lookupDescription", null));
 		assertAll(() -> assertRefused(missing, HttpServletResponse.SC_FORBIDDEN, "notOffered"),
 					() -> assertEquals(offered.getBizId(), value(picked, "lookupDescription")),
@@ -175,9 +202,9 @@ class ConversationServletH2Test extends AbstractSkyveTest {
 	@Test
 	void aModelLookupOffersWhatItsModelLists() throws Exception {
 		LookupDescription offered = saveLookupDescription();
-		String c = client.conversation("ModelLookupFixture");
-		MockHttpServletResponse missing = client.set(c, "selection", StateUtil.createToken());
-		Map<String, Object> picked = ok(client.set(c, "selection", offered.getBizId()));
+		String conversation = client.conversation("ModelLookupFixture");
+		MockHttpServletResponse missing = client.set(conversation, "selection", StateUtil.createToken());
+		Map<String, Object> picked = ok(client.set(conversation, "selection", offered.getBizId()));
 		// the single selection's picked handler rerenders
 		Map<String, Object> rerendered = ok(client.set(c(picked), "singleSelection", offered.getBizId()));
 		assertAll(() -> assertRefused(missing, HttpServletResponse.SC_FORBIDDEN, "notOffered"),
@@ -188,38 +215,39 @@ class ConversationServletH2Test extends AbstractSkyveTest {
 
 	@Test
 	void unsupportedTypesAndTransientSavesAreRefused() throws Exception {
-		String c = client.conversation(KITCHEN_SINK_DOCUMENT);
-		Map<String, Object> observed = ok(client.post(op(c, "observe")));
-		assertAll(() -> assertRefused(client.get(c, "contentImage"), ConversationServlet.SC_UNPROCESSABLE_CONTENT, "unsupported"),
-					() -> assertRefused(client.set(c, "contentImage", null), ConversationServlet.SC_UNPROCESSABLE_CONTENT, "unsupported"),
+		String conversation = client.conversation(KITCHEN_SINK_DOCUMENT);
+		Map<String, Object> observed = ok(client.post(op(conversation, "observe")));
+		assertAll(() -> assertRefused(client.get(conversation, "contentImage"), ConversationServlet.SC_UNPROCESSABLE_CONTENT, "unsupported"),
+					() -> assertRefused(client.set(conversation, "contentImage", null), ConversationServlet.SC_UNPROCESSABLE_CONTENT, "unsupported"),
 					() -> assertTrue(field(observed, "contentImage").containsKey("type"), "shown without a value"),
 					() -> assertFalse(field(observed, "contentImage").containsKey("value"), "shown without a value"),
-					() -> assertRefused(client.post(op(c, "save")), ConversationServlet.SC_UNPROCESSABLE_CONTENT, "unsupported"));
+					() -> assertRefused(client.post(op(conversation, "save")), ConversationServlet.SC_UNPROCESSABLE_CONTENT, "unsupported"));
 	}
 
 	@Test
 	void anActionThatIsNotServerSideIsRefused() throws Exception {
-		String c = client.conversation(ACTIONS_FIXTURE);
+		String conversation = client.conversation(ACTIONS_FIXTURE);
 		// a download action is offered on the toolbar, but it is prepared and fetched, not run
-		assertRefused(client.post(op(c, "action", "name", "DownloadOnce")), ConversationServlet.SC_UNPROCESSABLE_CONTENT, "unsupported");
+		assertRefused(client.post(op(conversation, "action", "name", "DownloadOnce")), ConversationServlet.SC_UNPROCESSABLE_CONTENT, "unsupported");
 	}
 
 	@Test
 	void theGrowlsOfAnActionAreObserved() throws Exception {
-		String c = c(ok(client.post(open("admin", "ControlPanel", null))));
-		c = client.setOk(c, "selectedCache", UtilImpl.CONVERSATION_CACHE.getName());
-		Map<String, Object> evicted = ok(client.post(op(c, "action", "name", "EvictSelectedCache")));
+		String conversation = c(ok(client.post(open("admin", "ControlPanel", null))));
+		conversation = client.setOk(conversation, "selectedCache", UtilImpl.CONVERSATION_CACHE.getName());
+		Map<String, Object> evicted = ok(client.post(op(conversation, "action", "name", "EvictSelectedCache")));
 		assertTrue(String.valueOf(evicted.get("messages")).contains(UtilImpl.CONVERSATION_CACHE.getName()), evicted.toString());
 	}
 
 	@Test
 	void aConcurrentRequestOnOneConversationIsRefusedAsBusy() throws Exception {
-		String c = client.conversation(ACTIONS_FIXTURE);
+		String conversation = client.conversation(ACTIONS_FIXTURE);
 		CountDownLatch writing = new CountDownLatch(1);
 		CountDownLatch release = new CountDownLatch(1);
 		// the first request holds the conversation while it writes its answer
 		MockHttpServletResponse held = new MockHttpServletResponse() {
 			@Override
+			@SuppressWarnings("resource") // the response owns its writer
 			public PrintWriter getWriter() throws UnsupportedEncodingException {
 				writing.countDown();
 				try {
@@ -232,7 +260,7 @@ class ConversationServletH2Test extends AbstractSkyveTest {
 				return super.getWriter();
 			}
 		};
-		MockHttpServletRequest first = client.request(client.json(op(c, "observe")));
+		MockHttpServletRequest first = client.request(client.json(op(conversation, "observe")));
 		ExecutorService executor = Executors.newSingleThreadExecutor();
 		try {
 			Future<?> running = executor.submit(() -> {
@@ -244,10 +272,10 @@ class ConversationServletH2Test extends AbstractSkyveTest {
 				}
 			});
 			assertTrue(writing.await(30, TimeUnit.SECONDS), "the first request is holding the conversation");
-			MockHttpServletResponse second = client.post(op(c, "observe"));
+			MockHttpServletResponse second = client.post(op(conversation, "observe"));
 			release.countDown();
 			running.get(30, TimeUnit.SECONDS);
-			MockHttpServletResponse third = client.post(op(c, "observe"));
+			MockHttpServletResponse third = client.post(op(conversation, "observe"));
 			assertAll(() -> assertRefused(second, HttpServletResponse.SC_CONFLICT, "busy"),
 						() -> assertEquals(HttpServletResponse.SC_OK, held.getStatus(), held.getContentAsString()),
 						() -> assertEquals(HttpServletResponse.SC_OK, third.getStatus(), "free once the first has answered"));
@@ -260,22 +288,32 @@ class ConversationServletH2Test extends AbstractSkyveTest {
 
 	@Test
 	void anErrorRollsBackAndLeavesTheConversationAsItWas() throws Exception {
-		String c = client.conversation("DialogsFixture");
+		String conversation = client.conversation("DialogsFixture");
 		// the text's rerender asks a question, which the engine cannot ask
 		DialogsStaticSingleton.setDefault();
 		MockHttpServletResponse failed;
 		try {
-			failed = client.set(c, "text", "typed");
+			failed = client.set(conversation, "text", "typed");
 		}
 		finally {
 			DialogsStaticSingleton.set(new TestDialogs());
 		}
-		Map<String, Object> observed = ok(client.post(op(c, "observe")));
+		Map<String, Object> observed = ok(client.post(op(conversation, "observe")));
 		assertAll(() -> assertRefused(failed, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "error"),
 					() -> assertNull(value(observed, "text"), "the conversation keeps its last good state"));
 	}
 
 	// harness
+
+	/** A response whose body cannot be written, as when the client has gone. */
+	private static MockHttpServletResponse unwritable() {
+		return new MockHttpServletResponse() {
+			@Override
+			public PrintWriter getWriter() throws UnsupportedEncodingException {
+				throw new UnsupportedEncodingException("The client has gone");
+			}
+		};
+	}
 
 	private LookupDescription saveLookupDescription() {
 		LookupDescription result = new DataBuilder().fixture(FixtureType.crud).build(KitchensinkDocument.LOOKUP_DESCRIPTION);

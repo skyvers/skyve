@@ -195,7 +195,7 @@ final class ConversationEngine {
 				// the view validator requires an event's action to be declared in the view
 				Action viewAction = Objects.requireNonNull(view.getAction(server.getActionName()), "The event's view action");
 				// the browser requests an event's action by its class, as for a button
-				bean = runAction(document, view, bean, viewAction.getResourceName());
+				bean = runAction(document, view, bean, Objects.requireNonNull(viewAction.getResourceName(), "The event's action class"));
 				// the action can replace the bean, and change its view
 				view = view(document, bean);
 			}
@@ -294,11 +294,11 @@ final class ConversationEngine {
 	private static void refuse(@Nullable Refusal refusal, @Nonnull String binding) {
 		if (refusal != null) {
 			String reason = switch (refusal) {
-				case notOnView -> " is not on the view";
-				case invisible -> " is not visible";
-				case disabled -> " is disabled";
+				case NOT_ON_VIEW -> " is not on the view";
+				case INVISIBLE -> " is not visible";
+				case DISABLED -> " is disabled";
 			};
-			throw ConversationRefusal.forbidden(refusal.name(), binding + reason);
+			throw ConversationRefusal.forbidden(refusal.getCode(), binding + reason);
 		}
 	}
 
@@ -570,8 +570,8 @@ final class ConversationEngine {
 								result.getBizUserId())) {
 			throw new SecurityException("read this data", user.getName());
 		}
-		OptimisticLock lock = result.getBizLock();
-		if ((lock == null) || (! lock.equals(bean.getBizLock()))) {
+		OptimisticLock lock = Objects.requireNonNull(result.getBizLock(), "The persisted bean's optimistic lock");
+		if (! lock.equals(bean.getBizLock())) {
 			throw new OptimisticLockException(user, OperationType.delete, lock);
 		}
 		return result;

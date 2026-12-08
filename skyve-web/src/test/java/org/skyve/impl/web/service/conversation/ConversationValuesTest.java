@@ -32,7 +32,7 @@ import org.skyve.metadata.model.Attribute.AttributeType;
  * Tests {@link ConversationValues}: each attribute type takes only its own JSON type and format, with no coercion, and
  * encodes back to the same wire form.
  */
-@SuppressWarnings("java:S5960") // assertions in tests
+@SuppressWarnings({ "java:S5960", "static-method" }) // assertions in tests; JUnit test methods are instance methods
 class ConversationValuesTest {
 	private static final String BINDING = "b";
 

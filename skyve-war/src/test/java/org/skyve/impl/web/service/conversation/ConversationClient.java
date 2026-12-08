@@ -101,12 +101,12 @@ final class ConversationClient {
 	}
 
 	/** Sets a binding. */
-	MockHttpServletResponse set(String c, String binding, Object value) throws Exception {
+	MockHttpServletResponse set(String c, String binding, Object value) {
 		return post(op(c, "set", "binding", binding, "value", value));
 	}
 
 	/** Reads a binding. */
-	MockHttpServletResponse get(String c, String binding) throws Exception {
+	MockHttpServletResponse get(String c, String binding) {
 		return post(op(c, "get", "binding", binding));
 	}
 
@@ -116,7 +116,7 @@ final class ConversationClient {
 	}
 
 	/** Posts a request, adding the session's CSRF token unless the body names one. */
-	MockHttpServletResponse post(Map<String, Object> body) throws Exception {
+	MockHttpServletResponse post(Map<String, Object> body) {
 		return postText(json(body));
 	}
 
@@ -130,7 +130,7 @@ final class ConversationClient {
 	}
 
 	/** Posts a body as it is. */
-	MockHttpServletResponse postText(String body) throws Exception {
+	MockHttpServletResponse postText(String body) {
 		MockHttpServletResponse result = new MockHttpServletResponse();
 		new ConversationServlet().doPost(request(body), result);
 		AbstractPersistence.get().setUser(testUser);
@@ -138,7 +138,7 @@ final class ConversationClient {
 	}
 
 	/** Sends a GET. */
-	MockHttpServletResponse get() throws Exception {
+	MockHttpServletResponse get() {
 		MockHttpServletRequest request = request("");
 		request.setMethod("GET");
 		MockHttpServletResponse result = new MockHttpServletResponse();
@@ -164,11 +164,10 @@ final class ConversationClient {
 	}
 
 	/** Asserts the answer is 200 and returns its JSON object. */
-	@SuppressWarnings("unchecked")
 	static Map<String, Object> ok(MockHttpServletResponse response) throws Exception {
 		String body = body(response);
 		assertEquals(HttpServletResponse.SC_OK, response.getStatus(), body);
-		return (Map<String, Object>) Objects.requireNonNull(JSON.unmarshall(body, Map.class), body);
+		return map(body);
 	}
 
 	/** Asserts the answer is a refusal with a status and code, and returns its error object. */
@@ -176,11 +175,17 @@ final class ConversationClient {
 	static Map<String, Object> assertRefused(MockHttpServletResponse response, int status, String code) throws Exception {
 		String body = body(response);
 		assertEquals(status, response.getStatus(), body);
-		Map<String, Object> answer = (Map<String, Object>) Objects.requireNonNull(JSON.unmarshall(body, Map.class), body);
-		Map<String, Object> error = (Map<String, Object>) answer.get("error");
+		Map<String, Object> error = (Map<String, Object>) map(body).get("error");
 		assertNotNull(error, body);
 		assertEquals(code, error.get("code"), body);
 		return error;
+	}
+
+	/** Reads a JSON object. */
+	@SuppressWarnings("unchecked")
+	private static Map<String, Object> map(String json) throws Exception {
+		Map<?, ?> result = Objects.requireNonNull(JSON.unmarshall(json, Map.class), json);
+		return (Map<String, Object>) result;
 	}
 
 	/** Returns an observation's conversation. */
