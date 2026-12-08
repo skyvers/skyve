@@ -2157,7 +2157,7 @@ public class SmartClientSelenide extends Selenide<
 	 */
 	@SuppressWarnings("unchecked")
 	public @Nonnull List<String> values(@Nonnull String locator) {
-		require(locator.replaceFirst(GRID_LOCATOR_TAIL, "}")); // wait for the item to exist
+		require(locator.replaceFirst(GRID_LOCATOR_TAIL, "}"));
 		Map<String, Object> result = map(script("return _sail.value(arguments[0])", locator));
 		Object error = result.get("error");
 		if (error != null) {
