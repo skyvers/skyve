@@ -56,7 +56,8 @@ import jakarta.servlet.http.Cookie;
 /**
  * Who can reach what, through the real Spring Security filter chain Skyve builds: the pages for signing in
  * and resetting a password are open, the pages and servlets behind a login send an anonymous user to the
- * login page, methods other than GET and POST are refused, a sign in changes the session id (so a session
+ * login page, methods other than GET and POST are refused (but the MCP endpoint, which authenticates its own requests,
+ * takes any), a sign in changes the session id (so a session
  * id planted before the sign in is useless) and signing out ends the session and its cookie.
  */
 class SpringSecurityConfigAccessTest {
@@ -201,6 +202,27 @@ class SpringSecurityConfigAccessTest {
 			Outcome signedIn = get(method, "/cockpit/counts", signedInSession());
 			assertFalse(signedIn.reachedTheApplication, method);
 			assertEquals(403, signedIn.response.getStatus(), method);
+		}
+	}
+
+	/**
+	 * The agent service's MCP endpoint reaches its servlet with any method and no sign in, as McpServlet authenticates
+	 * its bearer token itself and answers GET and DELETE with 405; the chain neither sends it to the login page nor makes
+	 * a session for it.
+	 */
+	@Test
+	void theMcpEndpointReachesItsServletWithNoSignInAndNoSession() throws Exception {
+		for (String method : List.of("POST", "GET", "DELETE")) {
+			MockHttpServletRequest request = new MockHttpServletRequest(method, "/mcp");
+			request.setServletPath("/mcp");
+			request.addHeader("Authorization", "Bearer skyve_token");
+			MockHttpServletResponse response = new MockHttpServletResponse();
+			MockFilterChain end = new MockFilterChain();
+			proxy.doFilter(request, response, end);
+
+			assertNotNull(end.getRequest(), method + " reaches the servlet");
+			assertNull(response.getRedirectedUrl(), method);
+			assertNull(request.getSession(false), method + " makes no session");
 		}
 	}
 

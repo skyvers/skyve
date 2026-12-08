@@ -106,6 +106,9 @@ public class SpringSecurityConfig {
 			c.requestMatchers("/h2/**").permitAll()
 				// Enable access to all rest endpoints as these will have Servlet Filters to secure.
 				.requestMatchers("/rest/**").permitAll()
+				// Permit the agent service's MCP endpoint, as McpServlet authenticates its bearer token itself, with no session:
+				// any method, so that a POST is not sent to the login page and GET and DELETE reach the servlet's 405
+				.requestMatchers("/mcp").permitAll()
 				// Permit the login servlet resource
 				.requestMatchers(HttpMethod.GET, LoginServlet.LOGIN_PATH, LoginServlet.LOGGED_OUT_PATH).permitAll()
 				// Permit the spring login mechanism

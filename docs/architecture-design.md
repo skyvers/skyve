@@ -1232,6 +1232,47 @@ flowchart TD
 - **`RestRemoteContentManagerClient`** — HTTP client forwarding content manager calls to another Skyve server.
 - **`JDBCRemoteContentManagerServer`** — JDBC-callable function bridge for remote content operations.
 
+### Agent service
+
+An AI agent acts for a user, with that user's permissions or fewer, through a bearer token the user issued. It is off
+unless the customer lists roles in `<agentRoles>` (`User.canUseAgents()`); phase 1a's agents only read.
+
+```mermaid
+flowchart LR
+    Client["MCP client<br/>(agent)"] -->|"POST /mcp<br/>Bearer token"| Mcp["McpServlet<br/>(transport)"]
+    Mcp -->|authenticate| Service["AgentService<br/>(EXT.getAgentService)"]
+    Mcp -->|"tools, call"| Service
+    Service --> Tokens["AgentTokens<br/>(ADM_AgentToken)"]
+    Service --> Gate["Gate: scope,<br/>rate limit, log"]
+    Gate --> Tools["Read tools<br/>(AgentDiscovery, AgentQuery)"]
+    Tools --> Access["UserImpl access checks<br/>+ document permission scopes"]
+```
+
+- **`AgentService`** (skyve-ext, `org.skyve.agent`) — the protocol-neutral contract: `authenticate` a token to an
+  `AgentPrincipal` (the user, a stable key per token, who acted, the token's scopes), list the `tools` a principal may
+  call, `call` one, and the `instructions` that tell an agent where to start. Installed by `SkyveContextListener` as a
+  static singleton (`AgentServiceStaticSingleton`); every transport goes through it, so every tool passes one gate.
+- **`DefaultAgentService`** (skyve-web) — finds the token by its SHA-256 hash, refuses an expired one, then loads a
+  fresh copy of its user (`retrieveUser`, so an inactive user or one with no roles is refused) and refuses the public
+  user and a user with no agent role. It marks the user with who is acting (`User.getActedBy()`), which
+  `RDBMSAuditInterceptor` writes to `ADM_Audit.actedBy`. Each call is checked against the token's scope and a limit
+  of 120 calls a minute per token, run with the user as the persistence's user, and logged once.
+- **The read tools** — `describeSystem`, `describeDocument`, `searchMetadata` and `query`. They see what the user's
+  menus and document permissions allow, through the same access checks (`UserAccess`) and query scopes as the UI,
+  and answer a document or list the user cannot see as one that does not exist. Values are typed JSON by attribute
+  type (`AgentValues`, shared with the conversation engine), never display text.
+- **`McpServlet`** (skyve-web, `/mcp`) — the Model Context Protocol's Streamable HTTP transport with JSON answers,
+  for both protocol eras on one endpoint (revision 2026-07-28, and 2025-03-26 to 2025-11-25 through `initialize`).
+  It is stateless: no HTTP session is created or read, and Spring Security permits the path because the servlet
+  authenticates the `Authorization: Bearer` token itself (never one in the URL). It checks, in order, the `Origin`
+  (a browser page of another site is refused), the body (one JSON-RPC message of at most 64 KiB, read as typed JSON so
+  no class is instantiated), the token, then the request metadata headers (`MCP-Protocol-Version`, `Mcp-Method`,
+  `Mcp-Name`, `McpHeaders`). Every request ends in a rollback, so a token changes no data; only the token's last use
+  is written, on a connection of its own. An unexpected failure answers a logged reference, never its message.
+- **Tokens** — `admin.AgentToken` rows, issued by the user (`admin.AgentUser`), shown once and stored as a hash, at
+  most 10 live per user and 90 days each; revoking deletes the row. See
+  [The agent service](skyve-12-changes.md#the-agent-service) for switching it on.
+
 ---
 
 ## 27. Scaffolding & Tooling
