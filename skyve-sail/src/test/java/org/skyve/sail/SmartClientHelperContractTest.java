@@ -27,7 +27,6 @@ class SmartClientHelperContractTest {
 	 * ({@code S.name = ...}).
 	 */
 	@Test
-	@SuppressWarnings("static-method")
 	void everyHelperFunctionTheJavaCallsIsDefinedInTheScript() throws IOException {
 		Set<String> called = new TreeSet<>();
 		// Maven runs a module's tests with the module as the working directory

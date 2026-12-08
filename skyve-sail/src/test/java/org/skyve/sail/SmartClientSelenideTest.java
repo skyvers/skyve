@@ -98,7 +98,7 @@ class SmartClientSelenideTest {
 	/** The browser's frame and window switching. */
 	private TargetLocator switchTo;
 	/** The page's answers to the scripts, by a fragment of the script they answer. */
-	private final FakePage page = new FakePage();
+	private final FakePage fakePage = new FakePage();
 	/** The helper's find results, by locator; any other locator finds a shown, enabled element. */
 	private final Map<String, Function<Object[], Object>> finds = new LinkedHashMap<>();
 	/** The elements the page has, by name (a locator, or a test's name for it). */
@@ -122,7 +122,7 @@ class SmartClientSelenideTest {
 		when(driver.switchTo()).thenReturn(switchTo);
 		when(driver.getCurrentUrl()).thenReturn("http://localhost/skyve/");
 		when(driver.getTitle()).thenReturn("Skyve");
-		when(((JavascriptExecutor) driver).executeScript(anyString(), any())).thenAnswer(invocation -> page.run(invocation.getArguments()));
+		when(((JavascriptExecutor) driver).executeScript(anyString(), any())).thenAnswer(invocation -> fakePage.run(invocation.getArguments()));
 		answer("return document.readyState", "complete");
 		answer("window.isc.WindowStack", Boolean.TRUE);
 		answer("_sail.settled()", "settled");
@@ -198,7 +198,7 @@ class SmartClientSelenideTest {
 	 * @param result	the answer, from the script's arguments
 	 */
 	private void answerWith(@Nonnull String fragment, @Nonnull Function<Object[], Object> result) {
-		page.script(fragment, result);
+		fakePage.script(fragment, result);
 	}
 
 	/**
@@ -282,7 +282,7 @@ class SmartClientSelenideTest {
 	 * @return the count
 	 */
 	private long ran(@Nonnull String fragment) {
-		return page.ran(fragment);
+		return fakePage.ran(fragment);
 	}
 
 	/**
@@ -340,7 +340,7 @@ class SmartClientSelenideTest {
 		try (InputStream stream = getClass().getClassLoader().getResourceAsStream("org/skyve/sail/smartclient-sail.js")) {
 			helper = new String(stream.readAllBytes(), StandardCharsets.UTF_8);
 		}
-		assertAll(() -> assertTrue(page.scripts().contains(helper), "the helper was injected"),
+		assertAll(() -> assertTrue(fakePage.scripts().contains(helper), "the helper was injected"),
 					() -> assertEquals(5, ran("_sail.settled()")));
 	}
 
