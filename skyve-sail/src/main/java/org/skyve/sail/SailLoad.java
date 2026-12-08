@@ -39,14 +39,14 @@ import org.skyve.impl.util.XMLMetaData;
 import org.skyve.impl.util.XMLMetaData.SAILRoot;
 import org.skyve.metadata.sail.language.Suite;
 import org.skyve.metadata.user.User;
-import org.skyve.web.UserAgentType;
-
-import jakarta.annotation.Nonnull;
-import jakarta.annotation.Nullable;
 import org.skyve.sail.SailLoadReport.Iteration;
 import org.skyve.sail.SailLoadReport.Recorder;
 import org.skyve.sail.SailLoadReport.Sample;
 import org.skyve.sail.SailLoadReport.Violation;
+import org.skyve.web.UserAgentType;
+
+import jakarta.annotation.Nonnull;
+import jakarta.annotation.Nullable;
 
 /**
  * Runs SAIL as many virtual users at once, for a load or stress test: a composable utility that any test can use, whatever
@@ -141,7 +141,6 @@ public final class SailLoad {
 	public static final class VirtualUser {
 		/** The user's number, from 1. */
 		private final int number;
-		/** The user's own engine. */
 		private final SailWorkflow workflow;
 		/** Reads the time in nanoseconds. */
 		private final LongSupplier clock;
@@ -289,7 +288,6 @@ public final class SailLoad {
 	 * The scheduler of a real run: a scheduled thread pool with a thread for each virtual user.
 	 */
 	static final class ExecutorScheduler implements Scheduler {
-		/** The pool that runs the users. */
 		private final ScheduledExecutorService executor;
 
 		/**

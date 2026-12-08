@@ -828,7 +828,7 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 	 * @param button	the step
 	 * @param tagName	the step's element name, for messages
 	 * @param ajax	true if the click sends an ajax request rather than loading a page
-	 * @param answer	how to answer a confirmation the click raises, or null if none is expected
+	 * @param answer	true or null to answer positively if asked, false to answer negatively (which must be asked)
 	 * @param testSuccess	false to skip the check for error messages afterwards
 	 * @return true if a confirmation was declined, so the step did nothing
 	 * @throws DomainException	if no matching button on the page can be clicked
@@ -875,7 +875,7 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 	 *
 	 * @param button	the step
 	 * @param tagName	the step's element name, for messages
-	 * @param answer	how to answer a confirmation the click raises, or null if none is expected
+	 * @param answer	true or null to answer positively if asked, false to answer negatively (which must be asked)
 	 * @param testSuccess	false to skip the check for error messages afterwards
 	 * @return true if a confirmation was declined, so the step did nothing
 	 * @throws DomainException	if no matching button on the page can be clicked

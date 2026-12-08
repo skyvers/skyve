@@ -29,7 +29,6 @@ import jakarta.annotation.Nullable;
  * Threading: thread-confined, as its driver is.
  */
 public class WebDriverBrowserControl extends SailBrowserControl implements Cookies, Tabs, Keys, Window {
-	/** The browser's driver. */
 	private final WebDriver driver;
 
 	/**

@@ -8,16 +8,13 @@ package org.skyve.sail.commands;
 public interface TextCommand {
 
 	/**
-	 * Returns the text to enter.
-	 *
-	 * @return the text to enter
+	 * Returns the text to enter, or null to clear the field.
 	 */
 	String value();
 
 	/**
-	 * Returns whether the text is typed key by key rather than set as a value.
-	 *
-	 * @return whether the text is typed key by key rather than set as a value
+	 * Returns true to type the text key by key, false to enter it as a value (set, or typed and committed, as the
+	 * renderer does).
 	 */
 	boolean keyPresses();
 }

@@ -8,9 +8,7 @@ package org.skyve.sail.commands;
 public interface LookupDescriptionBySearchCommand {
 
 	/**
-	 * Returns the text to search for in the lookup description.
-	 *
-	 * @return the text to search for in the lookup description
+	 * Returns the text to type into the lookup description, whose first suggestion is then picked.
 	 */
 	String search();
 }

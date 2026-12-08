@@ -102,6 +102,13 @@ public class PrimeFacesSelenide extends Selenide<
 	private static final Pattern WHITESPACE = Pattern.compile("\\s+");
 
 
+	/**
+	 * Clicks the command's button, answering yes to any confirmation or question that shows, and waits for the response.
+	 * The command's {@code confirm} cannot decline: false answers yes too, as true does.
+	 *
+	 * @param command	the button's client id and whether it makes an AJAX request
+	 * @return true if the button was on the page, enabled and clicked
+	 */
 	@Override
 	public boolean button(PrimeFacesButtonCommand command) {
 		return button(command.id(), command.ajax(), command.confirm() ? Boolean.TRUE : null);
@@ -2771,7 +2778,8 @@ public class PrimeFacesSelenide extends Selenide<
 	 * Clicks a button that leads to another page, answering any confirmation or question as given, and waits for the page.
 	 *
 	 * @param id	the button's client id
-	 * @param confirm	true to answer positively, false to answer negatively
+	 * @param confirm	true to answer yes to a confirmation or question that shows; false is the same, as this overload
+	 * 					cannot decline (use {@link #redirectButton(String, Boolean)} with false to answer no)
 	 * @return true if the button was on the page, enabled and clicked
 	 */
 	public boolean redirectButton(String id, boolean confirm) {

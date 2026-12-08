@@ -502,7 +502,7 @@ public final class SailTestFiles {
 	 *
 	 * @param jpeg	the JPEG
 	 * @param padding	how many bytes to add: 0, or at least {@value #SEGMENT_HEADER}
-	 * @return the JPEG, or a copy of it with the padding
+	 * @return the JPEG itself when the padding is 0, else a copy of it with the padding
 	 */
 	static @Nonnull byte[] pad(@Nonnull byte[] jpeg, int padding) {
 		if (padding == 0) {

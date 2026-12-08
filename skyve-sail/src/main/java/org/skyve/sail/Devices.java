@@ -2,7 +2,7 @@ package org.skyve.sail;
 
 import org.openqa.selenium.Dimension;
 
-/** Selects the emulated mobile device that a SAIL browser session mimics. */
+/** Names mobile devices by their user agent string and screen size, for a {@link BrowserConfiguration}. */
 @SuppressWarnings({
 	"java:S115", // the names are SAIL device identifiers that scripts use
 	"java:S1192" // several devices share one user agent text, and an enum constant cannot name a constant declared after it

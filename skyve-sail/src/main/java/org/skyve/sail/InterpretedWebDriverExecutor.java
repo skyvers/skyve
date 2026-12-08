@@ -215,7 +215,7 @@ public abstract class InterpretedWebDriverExecutor<
 	/** How often {@code <waitFor/>} and a timed {@code <testScript/>} run their script, in milliseconds: fixed, with no attribute. */
 	private static final long SCRIPT_POLLING_MILLIS = 250L;
 
-	/** The Selenide driver wrapper the steps run through; set by the renderer's test base before the automation runs. */
+	/** The Selenide driver wrapper the steps run through; set by the renderer's executor from its constructor's argument. */
 	protected S selenide;
 
 	/** Failures recorded under the Verify strategy, in order. */
@@ -2409,7 +2409,6 @@ public abstract class InterpretedWebDriverExecutor<
 	 * A SAIL failure that already names its interaction and step.
 	 */
 	private static final class SailFailure extends AssertionError {
-		/** Serialization version. */
 		private static final long serialVersionUID = 4217359713946618402L;
 
 		/**

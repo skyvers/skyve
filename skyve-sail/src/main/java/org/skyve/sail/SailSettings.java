@@ -648,47 +648,30 @@ public final class SailSettings {
 	private final List<String> ignored = new ArrayList<>();
 
 	// the parsed values, set once by parse()
-	/** The base URL, or null. */
 	private String url;
-	/** True for a headless browser. */
 	private boolean headlessBrowser = true;
-	/** The browser. */
 	private Browsers browserType = Browsers.chrome;
-	/** The timeout. */
 	private Duration waitTimeout = Duration.ofSeconds(DEFAULT_TIMEOUT_SECONDS);
-	/** The test strategy, or null. */
 	private TestStrategy strategy;
-	/** The failure directory, or null. */
 	private Path failureDirectory;
-	/** The snapshot directory, or null. */
 	private Path snapshotDirectory;
 	/** True to save a page's source with each snapshot. */
 	private boolean withPageSources;
-	/** The video directory, or null. */
 	private Path videoDirectory;
-	/** The evidence request. */
 	private Evidence evidenceRequest = Evidence.none;
-	/** Which media to keep. */
 	private KeepMedia mediaKept = KeepMedia.ALL;
 	/** The script name prefixes a suite runs only. */
 	private List<String> onlyPrefixes = List.of();
-	/** The scripts the run names. */
 	private List<String> runScripts = List.of();
-	/** The browser profiles directory, or null. */
 	private Path profilesDirectory;
-	/** Which browser profiles to keep. */
 	private KeepProfiles profilesKept = KeepProfiles.FAILED;
-	/** The hours to keep browser profiles. */
 	private int profilesHours = DEFAULT_PROFILES_KEEP_HOURS;
 	/** The number of virtual users of a load run; 0 if not set. */
 	private int virtualUsers;
-	/** The ramp-up time of a load run. */
 	private Duration rampUpTime = Duration.ZERO;
-	/** The duration of a load run, or null. */
 	private Duration loadTime;
 	/** The iterations per virtual user of a load run; 0 if not set. */
 	private int iterationCount;
-	/** The time limit of a load run, or null. */
 	private Duration loadLimit;
 	/** The failure rate, as a percentage, that a load run may reach. */
 	private double failureRate;

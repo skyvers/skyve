@@ -273,8 +273,10 @@ public class PrimeFacesSelenium extends CrossBrowserSelenium {
 	 *
 	 * @param id	the button's client id
 	 * @param ajax	true to wait for an AJAX response, false for a new page
-	 * @param confirm	true to accept a confirmation
+	 * @param confirm	true to click OK on the confirmation the click raises, which must then show within 2 seconds;
+	 * 					false if the click raises none
 	 * @throws AssertionError	if the page has no such button, or it is not displayed or is disabled
+	 * @throws RuntimeException	if confirm is true and the confirmation does not show in time
 	 */
 	public void button(String id, boolean ajax, boolean confirm) {
 		WebElement element = usable(id);
@@ -295,8 +297,10 @@ public class PrimeFacesSelenium extends CrossBrowserSelenium {
 	 * Clicks a button that goes to another page, answers its confirmation, and waits for the page.
 	 *
 	 * @param id	the button's client id
-	 * @param confirm	true to accept a confirmation
+	 * @param confirm	true to click OK on the confirmation the click raises, which must then show within 2 seconds;
+	 * 					false if the click raises none
 	 * @throws AssertionError	if the page has no such button, or it is not displayed or is disabled
+	 * @throws RuntimeException	if confirm is true and the confirmation does not show in time
 	 */
 	public void redirectButton(String id, boolean confirm) {
 		WebElement element = usable(id);

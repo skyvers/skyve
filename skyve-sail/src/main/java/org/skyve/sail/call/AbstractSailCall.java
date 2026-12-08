@@ -165,11 +165,8 @@ public abstract class AbstractSailCall implements SailCall {
 	public static final class Context {
 		/** Gives the driver of the browser running now. */
 		private final Supplier<WebDriver> driver;
-		/** The leg's Selenide. */
 		private final Selenide<?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?> selenide;
-		/** Gives a driver's control. */
 		private final Function<WebDriver, SailBrowserControl> controls;
-		/** Gives the run token. */
 		private final Supplier<String> runToken;
 		/** When the step started, as a check compares when what it reads began. */
 		private final Instant started = Instant.now();

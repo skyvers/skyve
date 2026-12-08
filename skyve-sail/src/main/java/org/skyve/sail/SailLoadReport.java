@@ -123,11 +123,8 @@ final class SailLoadReport {
 	 * Collects the samples and iterations from every virtual user's thread. Thread-safe.
 	 */
 	static final class Recorder {
-		/** The interaction samples recorded. */
 		private final List<Sample> samples = new ArrayList<>();
-		/** The iterations recorded. */
 		private final List<Iteration> iterations = new ArrayList<>();
-		/** The problems recorded. */
 		private final List<String> problems = new ArrayList<>();
 
 		/**
@@ -187,25 +184,20 @@ final class SailLoadReport {
 
 	/** What ran, for the heading. */
 	private final String name;
-	/** The run's plan, with its thresholds. */
 	private final SailLoad.Plan plan;
 	/** Every interaction's sample, in start order. */
 	private final List<Sample> samples;
 	/** Every ended iteration, in start order. */
 	private final List<Iteration> iterations;
-	/** How long the run took, in nanoseconds. */
 	private final long elapsedNanos;
 	/** What went wrong with the run itself, with login passwords hidden. */
 	private final List<String> problems;
 	/** The statistics of each interaction, in the order they first ran. */
 	private final List<InteractionStats> interactions;
-	/** What each virtual user's iterations did. */
 	private final List<UserStats> users;
 	/** Each kind of failure, in the order they first happened. */
 	private final List<FailureKind> failureKinds;
-	/** How many iterations failed. */
 	private final int failedIterations;
-	/** The users that never started. */
 	private final Set<Integer> neverStarted;
 
 	/**
@@ -431,7 +423,8 @@ final class SailLoadReport {
 	}
 
 	/**
-	 * Puts a message on one line, at most {@value #MESSAGE_LENGTH} characters, with any login password hidden.
+	 * Puts a message on one line, with any login password hidden, cut to {@value #MESSAGE_LENGTH} characters and
+	 * {@code ...} if it is longer.
 	 *
 	 * @param message	the message
 	 * @return the shortened message

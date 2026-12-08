@@ -177,7 +177,6 @@ public final class SailSuite {
 		}
 	}
 
-	/** The suite's model. */
 	private final Suite suite;
 	/** The suite's file or resource, for messages. */
 	private final String name;
