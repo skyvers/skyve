@@ -221,7 +221,7 @@ All decisions are Mike's, 2026-12-08.
 - `grep` finds no `util.sail` outside generated or minified files.
 - Assembling a sample app:
   - `src/test/java/util` has only the bases;
-  - `src/test/java/util/sail` and `src/test/resources/util/sail` are gone;
+  - `src/test/java/util/sail` and `src/test/resources/util/sail` hold no files (assemble deletes files, not folders; Mike accepted the empty folders, 2026-12-08);
   - `InternalBaseH2Test` names the app's customer;
   - the app's SAIL tests run with only `skyve-sail` added to its pom, and none of the test dependencies listed
     in S1.
