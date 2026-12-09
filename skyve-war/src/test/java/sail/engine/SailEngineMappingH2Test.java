@@ -420,6 +420,26 @@ class SailEngineMappingH2Test extends AbstractEngineSail {
 	}
 
 	@Test
+	void aCallStillHeldAfterTheMostConfirmationsFailsTheStep() {
+		fake.answer(root(false));
+		for (int i = 0; i < 6; i++) {
+			fake.answers.add(new AgentAnswer(null, AgentAnswer.HUMAN_CONFIRMATION_REQUIRED, "Confirm", null,
+												new AgentConfirmation("k" + i, "Run Hold?", "Hold")));
+		}
+		EngineRun held = engineString("mapping", automation("<action name=\"Hold\" />"));
+		String reason = held.steps().get(2).reason();
+		assertTrue(Objects.requireNonNull(reason).endsWith("The engine held action again after 5 confirmations: Run Hold?"), held.table());
+	}
+
+	@Test
+	void anOkThatGoesOnWithNoRecordBelowFails() {
+		fake.answer(root(false), Map.of("saved", Boolean.TRUE, "bizId", "f1", "c", C1));
+		EngineRun run = engineString("mapping", automation("<ok />"));
+		String reason = run.steps().get(2).reason();
+		assertTrue(Objects.requireNonNull(reason).endsWith("The engine went back to the record below, but no context shows it"), run.table());
+	}
+
+	@Test
 	void anActionNotForAgentsFailsTheStep() {
 		fake.answer(root(false));
 		fake.answers.add(new AgentAnswer(null, AgentRefusal.NOT_FOR_AGENTS, "Never is not for agents"));
