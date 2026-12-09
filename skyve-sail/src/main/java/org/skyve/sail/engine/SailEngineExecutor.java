@@ -768,12 +768,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	}
 
 	/**
-	 * Fails: there is no other renderer to switch to without a browser.
-	 *
-	 * @param switchMode the step; never {@code null}
-	 */
-	/**
-	 * Fails the step as not yet supported: the executor has no mapping for it.
+	 * Fails the step as not yet supported: there is no other renderer to switch to without a browser.
 	 *
 	 * @param switchMode the step; never {@code null}
 	 */
