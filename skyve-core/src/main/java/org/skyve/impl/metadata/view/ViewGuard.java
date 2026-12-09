@@ -8,6 +8,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 import org.skyve.domain.Bean;
 import org.skyve.impl.bind.BindUtil;
@@ -885,22 +886,12 @@ public final class ViewGuard extends NoOpViewVisitor {
 	 * One cell of a data grid or repeater, addressed by an element binding (see {@link ViewGuard#getCell(String)}).
 	 *
 	 * @param grid the grid; never {@code null}
-	 * @param column the cell's column, which has a field; never {@code null}
+	 * @param column the cell's column; never {@code null}
+	 * @param field the rule for the cell: the column's field, whose binding is the column's; never {@code null}
 	 * @param rowId the row's bizId, as the binding gives it; never {@code null}
 	 */
-	public record Cell(@Nonnull Grid grid, @Nonnull Column column, @Nonnull String rowId) {
-		/**
-		 * Returns the rule for the cell: the column's field, whose binding is the column's.
-		 *
-		 * @return the field; never {@code null}
-		 */
-		public @Nonnull Field field() {
-			Field result = column.getField();
-			if (result == null) { // a cell is made only for a column with a field
-				throw new IllegalStateException("Column " + column.getBinding() + " has no field");
-			}
-			return result;
-		}
+	public record Cell(@Nonnull Grid grid, @Nonnull Column column, @Nonnull Field field, @Nonnull String rowId) {
+		// a record of the cell's parts
 	}
 
 	/**
@@ -1201,8 +1192,8 @@ public final class ViewGuard extends NoOpViewVisitor {
 			if (gridBinding.equals(grid.getBinding())) {
 				Column column = grid.getColumn(columnBinding);
 				Field field = (column == null) ? null : column.getField();
-				if ((field != null) && ((result == null) || (field.rank() > result.field().rank()))) {
-					result = new Cell(grid, column, rowId);
+				if ((column != null) && (field != null) && ((result == null) || (field.rank() > result.field().rank()))) {
+					result = new Cell(grid, column, field, rowId);
 				}
 			}
 		}
@@ -1236,7 +1227,7 @@ public final class ViewGuard extends NoOpViewVisitor {
 	 * @param binding the lookup's binding as the view declares it; must not be {@code null}
 	 * @return the referenced document, or {@code null} when no lookup outside data widgets has the binding
 	 * @throws org.skyve.metadata.MetaDataException if the binding cannot be resolved against the view's document
-	 * @throws IllegalStateException if the binding does not end in a reference, which the view validator does not allow
+	 * @throws ClassCastException if the binding does not end in a reference, which the view validator does not allow
 	 * 			for a lookup
 	 */
 	public @Nullable Document getLookupDocument(@Nonnull String binding) {
@@ -1245,9 +1236,8 @@ public final class ViewGuard extends NoOpViewVisitor {
 			return null;
 		}
 		TargetMetaData target = BindUtil.getMetaDataForBinding(customer, module, document, binding);
-		if (! (target.getAttribute() instanceof Reference reference)) {
-			throw new IllegalStateException("The lookup binding " + binding + " does not end in a reference");
-		}
+		// the view validator allows a lookup only on a reference, so the cast fails loudly otherwise
+		Reference reference = Objects.requireNonNull((Reference) target.getAttribute(), binding);
 		return target.getDocument().getRelatedDocument(customer, reference.getName());
 	}
 

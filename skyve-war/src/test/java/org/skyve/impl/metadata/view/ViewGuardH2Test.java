@@ -52,6 +52,7 @@ import util.AbstractH2Test;
  * repository: a field in an admin view's component, the kitchen sink agent grid fixture the engine is tested with, and
  * the tags of admin and fixture actions as the customer resolves their classes.
  */
+@SuppressWarnings("static-method") // JUnit test methods
 class ViewGuardH2Test extends AbstractH2Test {
 	private static final String UXUI = "desktop";
 
@@ -60,7 +61,7 @@ class ViewGuardH2Test extends AbstractH2Test {
 	 * theirs, as the renderers send them.
 	 */
 	@Test
-	void aFieldInAnAdminComponentIsFoundByTheGuard() throws Exception {
+	void aFieldInAnAdminComponentIsFoundByTheGuard() {
 		Group group = Group.newInstance();
 		Configuration configuration = Configuration.newInstance();
 		ViewGuard groupGuard = guard(Group.MODULE_NAME, Group.DOCUMENT_NAME, group);
@@ -77,13 +78,12 @@ class ViewGuardH2Test extends AbstractH2Test {
 	}
 
 	/**
-	 * The agent grid fixture offers what its documentation says: Name in a component, a Rows grid that adds, zooms and
-	 * removes until Lock Rows is set, an inline Lines grid whose Code cannot be edited and which has a secret column,
-	 * three list grids on one query (the third continuing the conversation), a Category lookup with Edit and New,
-	 * server handlers and its referenced document, and a zoomIn that is refused while Category is empty.
+	 * The agent grid fixture's grids offer what its documentation says: a Rows grid that adds, zooms and removes until
+	 * Lock Rows is set, an inline Lines grid whose Code cannot be edited and which has a secret column, and three list
+	 * grids on one query (the third continuing the conversation).
 	 */
 	@Test
-	void theAgentGridFixtureOffersItsGridsCellsLookupAndZoom() throws Exception {
+	void theAgentGridFixturesGridsAndCellsOfferWhatItsDocumentationSays() {
 		AgentGridFixture fixture = AgentGridFixture.newInstance();
 		fixture.setKind(AgentGridFixture.Kind.travel);
 		AgentGridFixtureLine line = AgentGridFixtureLine.newInstance();
@@ -96,20 +96,15 @@ class ViewGuardH2Test extends AbstractH2Test {
 		}
 		Grid rows = Objects.requireNonNull(open.getGrid(AgentGridFixture.rowsPropertyName));
 		Grid lines = Objects.requireNonNull(open.getGrid(AgentGridFixture.linesPropertyName));
+		Grid conversation = Objects.requireNonNull(open.getGrid("qAgentFixtureCategories#3"));
 		Cell lineName = Objects.requireNonNull(open.getCell(lineBinding + AgentGridFixtureLine.namePropertyName));
 		Cell lineCode = Objects.requireNonNull(open.getCell(lineBinding + AgentGridFixtureLine.codePropertyName));
-		Field category = Objects.requireNonNull(open.getField(AgentGridFixture.categoryPropertyName));
-		Zoomable emptyZoom = Objects.requireNonNull(open.getZoomable(AgentGridFixture.categoryPropertyName));
 		fixture.setLockRows(Boolean.TRUE);
-		fixture.setCategory(AgentFixtureCategory.newInstance());
-		ViewGuard locked = fixtureGuard(fixture);
-		Grid lockedRows = Objects.requireNonNull(locked.getGrid(AgentGridFixture.rowsPropertyName));
-		Zoomable fullZoom = Objects.requireNonNull(locked.getZoomable(AgentGridFixture.categoryPropertyName));
+		Grid lockedRows = Objects.requireNonNull(fixtureGuard(fixture).getGrid(AgentGridFixture.rowsPropertyName));
 		assertAll(() -> assertEquals(List.of("rows", "lines", "qAgentFixtureCategories", "qAgentFixtureCategories#2", "qAgentFixtureCategories#3"),
 										names),
-					() -> assertTrue(Objects.requireNonNull(open.getGrid("qAgentFixtureCategories#3")).isContinueConversation()),
-					() -> assertNull(Objects.requireNonNull(open.getGrid("qAgentFixtureCategories#3")).refuse(Grid.Operation.ZOOM)),
-					() -> assertNull(refuseSet(open, AgentGridFixture.namePropertyName), "Name, in the _agentGridName component"),
+					() -> assertTrue(conversation.isContinueConversation()),
+					() -> assertNull(conversation.refuse(Grid.Operation.ZOOM)),
 					() -> assertNotNull(lines.getColumn(AgentGridFixtureLine.pinPropertyName), "the secret PIN column"),
 					() -> assertNull(rows.refuse(Grid.Operation.ADD)),
 					() -> assertNull(rows.refuse(Grid.Operation.ZOOM)),
@@ -125,7 +120,22 @@ class ViewGuardH2Test extends AbstractH2Test {
 					() -> assertNull(lineName.field().refuseSet(false)),
 					() -> assertEquals(Refusal.DISABLED, lineCode.field().refuseSet(false), "Code is not editable"),
 					() -> assertEquals(List.of("NeverAction"),
-										serverActions(Objects.requireNonNull(open.getGrid("qAgentFixtureCategories#2")).getSelectedActions())),
+										serverActions(Objects.requireNonNull(open.getGrid("qAgentFixtureCategories#2")).getSelectedActions())));
+	}
+
+	/**
+	 * The agent grid fixture's Name is in a component, its Category lookup has Edit and New, server handlers and a
+	 * referenced document, and its zoomIn is refused while Category is empty.
+	 */
+	@Test
+	void theAgentGridFixturesComponentLookupAndZoomOfferWhatItsDocumentationSays() {
+		AgentGridFixture fixture = AgentGridFixture.newInstance();
+		ViewGuard open = fixtureGuard(fixture);
+		Field category = Objects.requireNonNull(open.getField(AgentGridFixture.categoryPropertyName));
+		Zoomable emptyZoom = Objects.requireNonNull(open.getZoomable(AgentGridFixture.categoryPropertyName));
+		fixture.setCategory(AgentFixtureCategory.newInstance());
+		Zoomable fullZoom = Objects.requireNonNull(fixtureGuard(fixture).getZoomable(AgentGridFixture.categoryPropertyName));
+		assertAll(() -> assertNull(refuseSet(open, AgentGridFixture.namePropertyName), "Name, in the _agentGridName component"),
 					() -> assertNull(category.refuseEdit()),
 					() -> assertNull(category.refuseAdd()),
 					() -> assertEquals(List.of("LookupEdited"), serverActions(category.getEditedActions())),
@@ -142,7 +152,7 @@ class ViewGuardH2Test extends AbstractH2Test {
 	 * ZoomOut and Remove, not OK or Cancel.
 	 */
 	@Test
-	void theFixtureOffersFrameActionsByItsFrame() throws Exception {
+	void theFixtureOffersFrameActionsByItsFrame() {
 		User user = CORE.getUser();
 		Customer customer = user.getCustomer();
 		AgentGridFixture fixture = AgentGridFixture.newInstance();

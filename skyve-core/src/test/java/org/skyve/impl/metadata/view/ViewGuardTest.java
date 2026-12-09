@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
@@ -444,6 +445,7 @@ class ViewGuardTest {
 		grid.setXmlDisableZoomCondition("zoomDisabled");
 		grid.setXmlDisableEditCondition("editDisabled");
 		grid.setXmlDisableRemoveCondition("removeDisabled");
+		grid.setTitle("Rows");
 		ViewImpl view = editView();
 		view.getContained().add(grid);
 
@@ -452,6 +454,7 @@ class ViewGuardTest {
 					() -> assertEquals("dataGrid", usable.getKind().getCode()),
 					() -> assertSame(grid, usable.getWidget()),
 					() -> assertEquals("rows", usable.getBinding()),
+					() -> assertEquals("Rows", usable.getTitle()),
 					() -> assertNull(usable.getQueryName()),
 					() -> assertNull(usable.getModelName()),
 					() -> assertTrue(usable.isVisible()),
@@ -524,6 +527,18 @@ class ViewGuardTest {
 					() -> assertFalse(grid(view, Set.of("boxHidden"), "boxed").isVisible()),
 					() -> assertRefusals(view, Set.of("tabDisabled"), "qTabbed", disabled, disabled, disabled, disabled, disabled),
 					() -> assertFalse(grid(view, Set.of("tabDisabled"), "qTabbed").isEnabled()));
+	}
+
+	/** A data widget without a binding, or a list widget without a query or model, fails the walk loudly. */
+	@Test
+	void aGridWithoutTheMetadataThatNamesItFailsLoudly() {
+		ViewImpl unbound = editView();
+		unbound.getContained().add(new DataGrid());
+		ViewImpl unqueried = editView();
+		unqueried.getContained().add(new ListGrid());
+
+		assertAll(() -> assertThrows(IllegalStateException.class, () -> guard(unbound, Set.of())),
+					() -> assertThrows(IllegalStateException.class, () -> guard(unqueried, Set.of())));
 	}
 
 	/**
