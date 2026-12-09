@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test;
  * Tests {@link AgentPolicy.Kind#of(Class)}: a class's own tag, a tag inherited from a superclass, a subclass's own tag
  * over its superclass's, and an untagged class.
  */
+@SuppressWarnings("static-method") // JUnit test methods
 class AgentPolicyTest {
 	@AgentPolicy(AgentPolicy.Kind.human)
 	private static class Human {

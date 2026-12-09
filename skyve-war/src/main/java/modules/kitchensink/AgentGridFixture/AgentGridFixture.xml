@@ -15,7 +15,8 @@
 			bean); selecting one sets Selected Category Id and runs Note Selection. The second runs Never Action on
 			selection, and the third continues the conversation (it adds and zooms in the fixture's conversation).
 			Category is a lookup description whose Edit and New run Lookup Edited and Lookup Added, and a zoomIn on
-			Category zooms into the chosen category. Name is in the component fragment _agentGridName. A line's PIN
+			Category zooms into the chosen category. Nodes is a tree grid over the conditions fixture's hierarchical
+			nodes. Name is in the component fragment _agentGridName. A line's PIN
 			is secret and has a column in Lines.
 			Human Action is tagged @AgentPolicy(human) and Never Action @AgentPolicy(never). Each is reachable from a
 			button, from a check box's change handler (Run Human, Run Never) and from a grid's selected handler.

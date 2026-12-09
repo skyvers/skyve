@@ -10,8 +10,8 @@ import org.skyve.sail.BrowserConfiguration;
 import org.skyve.sail.BrowserConfiguration.Browsers;
 
 /**
- * The SmartClient kitchen sink tests that need Java: the failure messages of the steps that cannot do what they say.
- * The conformance scripts themselves ({@code sc-kitchensink-sail.xml}, {@code sc-kitchensink-sail-find.xml}) run in
+ * The SmartClient kitchen sink tests that need Java: the failure messages of the steps that cannot do what they say,
+ * and the client-side event handler script ({@code sc-event-handlers.xml}). The conformance scripts themselves ({@code sc-kitchensink-sail.xml}, {@code sc-kitchensink-sail-find.xml}) run in
  * the kitchen sink suite ({@code KitchenSinkSuiteSailIT}).
  * <p>
  * Runs against the server named by {@code -Dsail.baseUrl} (required),
@@ -148,6 +148,16 @@ class SmartClientKitchenSinkSailIT extends AbstractSmartClientInterpretedSail {
 								() -> Assertions.assertTrue(message.contains("\"The failed interaction's window was closed\" step 3 <closeWindow />: MetaDataException: " +
 																				"<closeWindow /> has no window to close"), message),
 								() -> Assertions.assertEquals(2, message.split("has no window to close", -1).length - 1, message));
+	}
+
+	/**
+	 * Client-side event handlers ({@code sc-event-handlers.xml}): a {@code setDisabled} change handler disables its
+	 * target, and zooming out of a lookup's New and Edit runs the lookup's added and edited handlers.
+	 */
+	@Test
+	@SuppressWarnings("java:S2699") // the script's test steps are the assertions: the harness fails the test when one fails
+	void eventHandlers() {
+		sailResource("sail/kitchenSink/sc/sc-event-handlers.xml");
 	}
 
 	/**
