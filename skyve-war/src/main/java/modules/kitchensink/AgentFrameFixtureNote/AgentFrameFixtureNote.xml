@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<document name="AgentFrameFixtureNote"
+			xmlns="http://www.skyve.org/xml/document"
+			xsi:schemaLocation="http://www.skyve.org/xml/document ../../../schemas/document.xsd"
+			xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<documentation>
+		<![CDATA[
+			A note listed in the agent frame fixture's Notes grid. Its edit view declares Fixture, Kind and Category as
+			new parameters, so a note added from Notes takes them from the grid's filter parameters: Fixture and Category
+			by bizId (retrieved), Kind by its code.
+		]]>
+	</documentation>
+	<persistent name="KS_AgentFrameFixtureNote" />
+	<singularAlias>Agent Frame Fixture Note</singularAlias>
+	<pluralAlias>Agent Frame Fixture Notes</pluralAlias>
+	<bizKey expression="{text}" />
+	<attributes>
+		<text name="text">
+			<displayName>Text</displayName>
+			<length>100</length>
+		</text>
+		<association name="fixture" type="aggregation">
+			<displayName>Fixture</displayName>
+			<documentName>AgentFrameFixture</documentName>
+		</association>
+		<enum name="kind">
+			<displayName>Kind</displayName>
+			<values>
+				<value code="Travel" />
+				<value code="Office" />
+			</values>
+		</enum>
+		<association name="category" type="aggregation">
+			<displayName>Category</displayName>
+			<documentName>AgentFixtureCategory</documentName>
+		</association>
+	</attributes>
+</document>

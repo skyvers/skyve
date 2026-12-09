@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<view name="edit"
+		title="Agent Frame Fixture Note"
+		xmlns="http://www.skyve.org/xml/view"
+		xsi:schemaLocation="http://www.skyve.org/xml/view ../../../../schemas/view.xsd"
+		xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<form border="true" borderTitle="Agent Frame Fixture Note">
+		<column responsiveWidth="3" />
+		<column responsiveWidth="9" />
+		<row>
+			<item>
+				<textField binding="text" />
+			</item>
+		</row>
+		<row>
+			<item>
+				<lookupDescription binding="fixture" descriptionBinding="name" />
+			</item>
+		</row>
+		<row>
+			<item>
+				<combo binding="kind" />
+			</item>
+		</row>
+		<row>
+			<item>
+				<lookupDescription binding="category" descriptionBinding="name" query="qAgentFixtureCategories" />
+			</item>
+		</row>
+	</form>
+	<actions>
+		<defaults />
+	</actions>
+	<newParameters>
+		<parameter fromBinding="fixture" boundTo="fixture" />
+		<parameter fromBinding="kind" boundTo="kind" />
+		<parameter fromBinding="category" boundTo="category" />
+	</newParameters>
+</view>

@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<document name="AgentFrameFixture"
+			xmlns="http://www.skyve.org/xml/document"
+			xsi:schemaLocation="http://www.skyve.org/xml/document ../../../schemas/document.xsd"
+			xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<documentation>
+		<![CDATA[
+			Persistent Kitchen Sink fixture for the agent conversation engine's frames: handlers that need a person's
+			confirmation when a frame closes, application code that replaces the bean, and a list grid whose new record
+			receives the grid's parameters. It sits beside Agent Grid Fixture, whose grids and handlers it leaves alone.
+
+			Rows is a data grid that adds, zooms and removes; its edited handler (after a zoomed-in row is zoomed out of)
+			and its removed handler each run Human Handler, which is tagged @AgentPolicy(human). Item is a lookup
+			description whose Edit and New also run Human Handler. Human Count counts each run.
+
+			Replace Beans is off by default. While it is set, the row bizlet returns a copy of the row (same bizId, a new
+			instance, Copy Count one more) from preExecute Add, Edit and ZoomOut, and the fixture bizlet returns a copy of
+			the fixture from preExecute OK and Save. The item's own Replace Beans does the same for the item's preExecute
+			Edit and ZoomOut, and the fixture's for the item's preExecute Add.
+
+			Notes is a list grid over qAgentFrameFixtureNotes (the notes whose fixture is this one, chosen by the fixtureId
+			parameter) that continues the conversation. Its filter parameters give a new note this fixture (by bizId),
+			this fixture's Kind and this fixture's Category, which the note's edit view takes as new parameters.
+		]]>
+	</documentation>
+	<persistent name="KS_AgentFrameFixture" />
+	<singularAlias>Agent Frame Fixture</singularAlias>
+	<pluralAlias>Agent Frame Fixtures</pluralAlias>
+	<bizKey expression="{name}" />
+	<attributes>
+		<text name="name">
+			<displayName>Name</displayName>
+			<length>100</length>
+		</text>
+		<enum name="kind">
+			<displayName>Kind</displayName>
+			<description>Given to a new note added from Notes.</description>
+			<values>
+				<value code="Travel" />
+				<value code="Office" />
+			</values>
+		</enum>
+		<association name="category" type="aggregation">
+			<displayName>Category</displayName>
+			<description>Given to a new note added from Notes.</description>
+			<documentName>AgentFixtureCategory</documentName>
+		</association>
+		<association name="item" type="aggregation">
+			<displayName>Item</displayName>
+			<description>A lookup description whose Edit and New run Human Handler.</description>
+			<documentName>AgentFrameFixtureItem</documentName>
+		</association>
+		<collection name="rows" type="child">
+			<displayName>Rows</displayName>
+			<description>A data grid whose edited and removed handlers run Human Handler.</description>
+			<documentName>AgentFrameFixtureRow</documentName>
+			<minCardinality>0</minCardinality>
+		</collection>
+		<boolean name="replaceBeans">
+			<displayName>Replace Beans</displayName>
+			<description>While set, the bizlets return copies: a row's for Add, Edit and ZoomOut, a new item's for Add, and the fixture's for OK and Save.</description>
+			<defaultValue>false</defaultValue>
+		</boolean>
+		<integer name="humanCount">
+			<displayName>Human Count</displayName>
+			<description>How many times Human Handler has run.</description>
+			<defaultValue>0</defaultValue>
+		</integer>
+		<integer name="copyCount">
+			<displayName>Copy Count</displayName>
+			<description>How many times the fixture bizlet has copied the fixture (preExecute OK or Save with Replace Beans set).</description>
+			<defaultValue>0</defaultValue>
+		</integer>
+	</attributes>
+</document>

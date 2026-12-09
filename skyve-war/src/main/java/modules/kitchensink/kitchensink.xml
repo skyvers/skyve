@@ -40,6 +40,10 @@
 		<document ref="AgentGridFixture" />
 		<document ref="AgentGridFixtureRow" />
 		<document ref="AgentGridFixtureLine" />
+		<document ref="AgentFrameFixture" />
+		<document ref="AgentFrameFixtureRow" />
+		<document ref="AgentFrameFixtureItem" />
+		<document ref="AgentFrameFixtureNote" />
 	</documents>
 	<roles>
 		<role name="dev">
@@ -169,6 +173,12 @@
 				</document>
 				<document name="AgentGridFixtureRow" permission="CRUDD" />
 				<document name="AgentGridFixtureLine" permission="CRUDD" />
+				<document name="AgentFrameFixture" permission="CRUDD">
+					<action name="HumanHandler" />
+				</document>
+				<document name="AgentFrameFixtureRow" permission="CRUDD" />
+				<document name="AgentFrameFixtureItem" permission="CRUDD" />
+				<document name="AgentFrameFixtureNote" permission="CRUDD" />
 			</privileges>
 		</role>
 	</roles>
@@ -238,6 +248,9 @@
 		<edit name="Agent Grid Fixture" document="AgentGridFixture">
 			<role name="dev" />
 		</edit>
+		<edit name="Agent Frame Fixture" document="AgentFrameFixture">
+			<role name="dev" />
+		</edit>
 		<!-- A tree and a calendar menu item, for SAIL's navigateTree and navigateCalendar (SmartClient only: PrimeFaces has
 			 no tree or calendar page) -->
 		<tree name="Condition Node Tree" query="qConditionsFixtureNodes">
@@ -250,6 +263,19 @@
 		</calendar>
 	</menu>
 	<queries>
+		<query name="qAgentFrameFixtureNotes" documentName="AgentFrameFixtureNote">
+			<description>The notes of one agent frame fixture, chosen by a parameter, the fixture's bizId: what its Notes grid lists.</description>
+			<filter>
+				<![CDATA[
+					bean.fixture.bizId = :fixtureId
+				]]>
+			</filter>
+			<columns>
+				<column binding="text" sortOrder="ascending" />
+				<column binding="kind" />
+				<column binding="category.name" displayName="Category" />
+			</columns>
+		</query>
 		<query name="qAgentFixtureCategories" documentName="AgentFixtureCategory">
 			<description>The active agent fixture categories, by name: what Agent Fixture's Category offers (it adds a filter on Kind).</description>
 			<filter>

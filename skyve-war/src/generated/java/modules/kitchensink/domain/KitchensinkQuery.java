@@ -9,6 +9,8 @@ import org.skyve.metadata.module.query.ModuleQuery;
  */
 @Generated(value = "org.skyve.impl.generate.OverridableDomainGenerator")
 public enum KitchensinkQuery implements ModuleQuery {
+	/** The "qAgentFrameFixtureNotes" metadata query. */
+	Q_AGENT_FRAME_FIXTURE_NOTES("qAgentFrameFixtureNotes"),
 	/** The "qAgentFixtureCategories" metadata query. */
 	Q_AGENT_FIXTURE_CATEGORIES("qAgentFixtureCategories"),
 	/** The "qEscapingFixture" metadata query. */

@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<view name="edit"
+		title="Agent Frame Fixture"
+		xmlns="http://www.skyve.org/xml/view"
+		xsi:schemaLocation="http://www.skyve.org/xml/view ../../../../schemas/view.xsd"
+		xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<blurb>
+		A fixture for the agent conversation engine's frames: a data grid and a lookup whose handlers need a person's
+		confirmation, bizlets that replace the bean while Replace Beans is set, and a list grid whose new note takes this
+		fixture, its Kind and its Category. The counters show what ran.
+	</blurb>
+	<form border="true" borderTitle="Agent Frame Fixture">
+		<column responsiveWidth="3" />
+		<column responsiveWidth="9" />
+		<row>
+			<item>
+				<textField binding="name" />
+			</item>
+		</row>
+		<row>
+			<item>
+				<combo binding="kind" />
+			</item>
+		</row>
+		<row>
+			<item>
+				<lookupDescription binding="category" descriptionBinding="name" query="qAgentFixtureCategories" />
+			</item>
+		</row>
+		<row>
+			<item>
+				<lookupDescription binding="item" descriptionBinding="name">
+					<onEditedHandlers>
+						<server action="HumanHandler" />
+					</onEditedHandlers>
+					<onAddedHandlers>
+						<server action="HumanHandler" />
+					</onAddedHandlers>
+				</lookupDescription>
+			</item>
+		</row>
+		<row>
+			<item>
+				<checkBox binding="replaceBeans" triState="false" />
+			</item>
+		</row>
+	</form>
+	<dataGrid binding="rows" title="Rows">
+		<boundColumn binding="name" />
+		<boundColumn binding="copyCount" editable="false" />
+		<onEditedHandlers>
+			<server action="HumanHandler" />
+		</onEditedHandlers>
+		<onRemovedHandlers>
+			<server action="HumanHandler" />
+		</onRemovedHandlers>
+	</dataGrid>
+	<listGrid query="qAgentFrameFixtureNotes" title="Notes" continueConversation="true">
+		<filterParameter filterBinding="fixture" operator="equal" valueBinding="bizId" />
+		<filterParameter filterBinding="kind" operator="equal" valueBinding="kind" />
+		<filterParameter filterBinding="category" operator="equal" valueBinding="category" />
+		<parameter name="fixtureId" valueBinding="bizId" />
+	</listGrid>
+	<form border="true" borderTitle="Counters">
+		<column responsiveWidth="3" />
+		<column responsiveWidth="9" />
+		<row>
+			<item>
+				<textField binding="humanCount" enabled="false" />
+			</item>
+		</row>
+		<row>
+			<item>
+				<textField binding="copyCount" enabled="false" />
+			</item>
+		</row>
+	</form>
+	<actions>
+		<defaults />
+		<action className="HumanHandler" displayName="Human Handler" inActionPanel="false" />
+	</actions>
+</view>
