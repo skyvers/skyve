@@ -6962,6 +6962,64 @@ class TabularComponentBuilderTest {
 		verify(component).addClientBehavior(eq("change"), same(ajax));
 	}
 
+	/**
+	 * A handler made only of the client-only actions, which PrimeFaces does not apply, adds no Ajax behaviour: before,
+	 * it called the view's action "null", which failed on the server at every event.
+	 */
+	@Test
+	void testAddAjaxBehaviorWithOnlyClientOnlyActionsAddsNoBehavior() {
+		NoOpTabularComponentBuilder builder = new NoOpTabularComponentBuilder();
+		builder.setManagedBeanForTest(mock(FacesView.class));
+		jakarta.faces.component.UIComponentBase component = mock(jakarta.faces.component.UIComponentBase.class);
+
+		org.skyve.impl.metadata.view.event.SetDisabledEventAction setDisabled = new org.skyve.impl.metadata.view.event.SetDisabledEventAction();
+		setDisabled.setBinding("target");
+		setDisabled.setXmlDisabledCondition("locked");
+		org.skyve.impl.metadata.view.event.SetInvisibleEventAction setInvisible = new org.skyve.impl.metadata.view.event.SetInvisibleEventAction();
+		setInvisible.setBinding("target");
+		setInvisible.setXmlInvisibleCondition("hidden");
+		org.skyve.impl.metadata.view.event.ToggleDisabledEventAction toggleDisabled = new org.skyve.impl.metadata.view.event.ToggleDisabledEventAction();
+		toggleDisabled.setBinding("target");
+		org.skyve.impl.metadata.view.event.ToggleVisibilityEventAction toggleVisibility = new org.skyve.impl.metadata.view.event.ToggleVisibilityEventAction();
+		toggleVisibility.setBinding("target");
+		List<org.skyve.impl.metadata.view.event.EventAction> actions = List.of(setDisabled, setInvisible, toggleDisabled, toggleVisibility);
+
+		builder.addAjaxBehavior(component, "change", null, null, "source", actions);
+		verify(component, never()).addClientBehavior(anyString(), any());
+	}
+
+	/**
+	 * Client-only actions before a rerender leave the handler as it was: one Ajax behaviour that rerenders from the
+	 * source, without validation as the rerender says.
+	 */
+	@Test
+	void testAddAjaxBehaviorWithClientOnlyActionsThenRerenderRerenders() {
+		NoOpTabularComponentBuilder builder = new NoOpTabularComponentBuilder();
+		FacesView managedBean = mock(FacesView.class);
+		when(managedBean.nextId()).thenReturn("ajaxId4");
+		builder.setManagedBeanForTest(managedBean);
+
+		AjaxBehavior ajax = new AjaxBehavior();
+		when(mockApplication.createBehavior(AjaxBehavior.BEHAVIOR_ID)).thenReturn(ajax);
+		clearInvocations(mockExpressionFactory);
+
+		jakarta.faces.component.UIComponentBase component = mock(jakarta.faces.component.UIComponentBase.class);
+
+		org.skyve.impl.metadata.view.event.SetDisabledEventAction setDisabled = new org.skyve.impl.metadata.view.event.SetDisabledEventAction();
+		setDisabled.setBinding("target");
+		setDisabled.setXmlDisabledCondition("locked");
+		org.skyve.impl.metadata.view.event.RerenderEventAction rerender = new org.skyve.impl.metadata.view.event.RerenderEventAction();
+		rerender.setClientValidation(Boolean.FALSE);
+		List<org.skyve.impl.metadata.view.event.EventAction> actions = List.of(setDisabled, rerender);
+
+		builder.addAjaxBehavior(component, "change", null, null, "source", actions);
+		verify(component).addClientBehavior(eq("change"), same(ajax));
+		verify(mockExpressionFactory).createMethodExpression(any(ELContext.class),
+																argThat((String expression) -> expression.endsWith(".rerender('source',false)}")),
+																isNull(),
+																any(Class[].class));
+	}
+
 	@Test
 	void testOutputLinkWithNullDataWidgetVarAndNullTarget() {
 		NoOpTabularComponentBuilder builder = new NoOpTabularComponentBuilder();

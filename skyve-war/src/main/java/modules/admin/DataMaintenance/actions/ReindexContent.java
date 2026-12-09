@@ -3,6 +3,7 @@ package modules.admin.DataMaintenance.actions;
 import org.skyve.CORE;
 import org.skyve.EXT;
 import org.skyve.domain.messages.MessageSeverity;
+import org.skyve.metadata.controller.AgentPolicy;
 import org.skyve.metadata.controller.ServerSideAction;
 import org.skyve.metadata.controller.ServerSideActionResult;
 import org.skyve.metadata.customer.Customer;
@@ -16,6 +17,7 @@ import modules.admin.domain.DataMaintenance;
 /**
  * Rebuilds content index entries for stored binary content.
  */
+@AgentPolicy(AgentPolicy.Kind.human)
 public class ReindexContent implements ServerSideAction<DataMaintenance> {
 	/**
 	 * Performs the execute operation.

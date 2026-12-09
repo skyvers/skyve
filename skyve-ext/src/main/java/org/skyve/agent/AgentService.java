@@ -80,9 +80,10 @@ public interface AgentService {
 	 * the call holds one database connection, the conversation's, not two. It then makes the conversation's persistence
 	 * the thread's, runs in its transaction, and commits and closes that transaction, keeping the conversation for the
 	 * principal's next call, when the operation changed the conversation; a refused or failed operation is rolled back
-	 * and the conversation stays as it was. Two exceptions: a delete refused
-	 * {@value AgentAnswer#HUMAN_CONFIRMATION_REQUIRED} keeps one write, the pending confirmation, kept with the
-	 * conversation; and application code that commits and keeps the conversation itself (with
+	 * and the conversation stays as it was. Two exceptions: an operation refused
+	 * {@value AgentAnswer#HUMAN_CONFIRMATION_REQUIRED} (a delete, or a call that would run an action tagged
+	 * {@code @AgentPolicy(human)}) keeps one write, the pending confirmation, kept with the conversation as it was
+	 * before the call; and application code that commits and keeps the conversation itself (with
 	 * {@link org.skyve.web.WebContext#cacheConversationAndCycleTransaction()}) has kept what it had done by then, even
 	 * if the operation is refused later, as in a browser. Either way the caller's persistence is the thread's again when the
 	 * call returns, even if closing the conversation's failed; after a write tool it has no transaction, so the
@@ -104,11 +105,14 @@ public interface AgentService {
 	@Nonnull AgentAnswer call(@Nonnull AgentPrincipal principal, @Nonnull String tool, @Nonnull Map<String, Object> arguments);
 
 	/**
-	 * Runs, once, an operation the person confirmed: one that {@link #call} refused
-	 * {@value AgentAnswer#HUMAN_CONFIRMATION_REQUIRED} with an {@link AgentConfirmation}. The id must be the
-	 * principal's, pending, unexpired, and for this tool and these arguments' conversation; anything else, a second use
-	 * included, is refused {@code confirmationExpired}. Else the operation runs as {@link #call} would run it, through
-	 * the same gate, and the confirmation is used up whatever it answers.
+	 * Runs, once, an operation the person confirmed: the whole tool call that {@link #call} refused
+	 * {@value AgentAnswer#HUMAN_CONFIRMATION_REQUIRED} with an {@link AgentConfirmation}, replayed. The id must be the
+	 * principal's, pending and unexpired, and for this tool with these arguments (the same names and values, in any
+	 * order) on the conversation the call named, which must not have changed since the person was asked; anything
+	 * else, a second use included, is refused {@code confirmationExpired}. Else the operation runs as {@link #call}
+	 * would run it, through the same gate, with what the person confirmed allowed, and the confirmation is used up
+	 * whatever it answers. Should the replay reach a further operation that needs the person, it is held again, with a
+	 * new confirmation, as {@link #call} holds it.
 	 *
 	 * <p>Preconditions and the transactions are as for {@link #call}.
 	 *

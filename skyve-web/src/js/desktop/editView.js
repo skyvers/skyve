@@ -275,6 +275,8 @@ isc.EditView.addMethods({
 		completedCallback,
 	) {
 		this._openedFromDataGrid = openedFromDataGrid;
+		// A new instance carries a bizId too, so this is how Zoom Out tells a lookup's New from its Edit
+		this._new = true;
 
 		// Skip if the view model has no members (not data-bound)
 		if (!this._vm.members) {
@@ -359,6 +361,7 @@ isc.EditView.addMethods({
 		completedCallback,
 	) {
 		this._saved = false;
+		this._new = false;
 		this._editInstance(
 			null,
 			bizId,
@@ -570,52 +573,52 @@ isc.EditView.addMethods({
 				let success = false;
 				if (dsResponse.status >= 0) {
 					this._csrf = dsResponse.httpHeaders["x-csrf-token"];
+					// the lookup description zoomed out of, if any, whose added or edited handlers run below
+					let lookupDescription = null;
 					if (action === "ZoomOut") {
 						const opener = isc.WindowStack.getOpener();
 						const openerValues = opener.gather(false);
 						openerValues._c = data._c;
 
-						const childBinding = this._b;
-						const index = childBinding.lastIndexOf(".");
-						const parentBinding = opener._b;
-
+						// The child's binding in the opener: without the opener's own binding prefix,
+						// and without the ElementById(...) of a grid row
+						let childBinding = this._b;
+						const prefixIndex = childBinding.lastIndexOf(".");
+						if (prefixIndex >= 0) {
+							childBinding = childBinding.substring(prefixIndex + 1);
+						}
 						if (childBinding.endsWith(")")) {
-							const lastIndex = childBinding.lastIndexOf("ElementById");
-							if (lastIndex >= 0) {
-								const gridBinding = childBinding.substring(0, lastIndex);
-								const openerValue = openerValues[gridBinding];
-								if (isc.isAn.Array(openerValue)) {
-									isc.WindowStack.popoff(true);
-									opener._source = null;
-									return;
-								} else {
-									openerValues[gridBinding] = data.bizId;
-									const lookupDescription = opener._vm.getItem(gridBinding);
-									if (lookupDescription) {
-										// Make sure we refresh the option list next time
-										let optionDataSource = lookupDescription.getOptionDataSource();
-										if (optionDataSource) {
-											if (optionDataSource.compareCriteria) {
-												optionDataSource._drop = true;
-											}
-										}
+							const elementIndex = childBinding.lastIndexOf("ElementById");
+							if (elementIndex >= 0) {
+								childBinding = childBinding.substring(0, elementIndex);
+							}
+						}
 
-										// Do the callback
-										if (instance.bizId) {
-											lookupDescription.bizEdited(
-												lookupDescription.form,
-												lookupDescription,
-												data.bizId,
-											);
-										} else {
-											lookupDescription.bizAdded(
-												lookupDescription.form,
-												lookupDescription,
-												data.bizId,
-											);
-										}
-									}
-								}
+						if (isc.isAn.Array(openerValues[childBinding])) {
+							// Zoomed in from a grid: rerender the opener
+							isc.WindowStack.popoff(true);
+							opener._source = null;
+							return;
+						}
+
+						// Zoomed in from a lookup description's Edit or New: set its value, rerender the opener
+						// with the lookup as the source, and run its edited or added handlers
+						const item = opener._vm.getItem(childBinding);
+						if (isc.isA.BizLookupDescriptionItem(item)) {
+							lookupDescription = item;
+							openerValues[childBinding] = data.bizId;
+							opener._source = childBinding;
+
+							// Make sure we refresh the option list next time
+							const optionDataSource = lookupDescription.getOptionDataSource();
+							if (optionDataSource?.compareCriteria) {
+								optionDataSource._drop = true;
+							}
+
+							if (this._new) {
+								lookupDescription.bizAdded(lookupDescription.form, lookupDescription, data.bizId);
+							} else {
+								lookupDescription.bizEdited(lookupDescription.form, lookupDescription, data.bizId);
 							}
 						}
 
@@ -631,7 +634,15 @@ isc.EditView.addMethods({
 					} else if (action) {
 						const opener = isc.WindowStack.getOpener();
 						if (opener) {
-							isc.WindowStack.popoff(true);
+							// A lookup's handler with a rerender or server action runs it in place of the opener's rerender
+							const forServer = lookupDescription &&
+								(this._new ? lookupDescription.bizAddedForServer : lookupDescription.bizEditedForServer);
+							if (forServer) {
+								isc.WindowStack.popoff(false);
+								forServer.call(lookupDescription, lookupDescription.form, lookupDescription, data.bizId);
+							} else {
+								isc.WindowStack.popoff(true);
+							}
 							opener._source = null;
 						}
 					} else {
@@ -1630,7 +1641,7 @@ isc.EditView.addMethods({
 		}
 
 		const values = this.gather(false);
-		this._updateDisabledState(widget, null, disabledCondition, values);
+		this._setDisabled(widget, null, disabledCondition, values);
 	},
 
 	/**

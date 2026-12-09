@@ -620,6 +620,100 @@ class ActionAvailabilityTest {
 		assertEquals("This action is no longer available.", e.getMessages().get(0).getText());
 	}
 
+	/**
+	 * OK and Cancel are offered only at the root and ZoomOut and Remove only in a zoomed-in view, each while its
+	 * toolbar action is visible and enabled, or through a reachable button. {@code check} answers as before: the
+	 * frame-only actions are not reachable through it.
+	 */
+	@Test
+	void frameActionsAreOfferedInTheirFrameUnderTheirConditions() {
+		ViewImpl view = editView();
+		ActionImpl defaults = new ActionImpl();
+		defaults.setImplicitName(ImplicitActionName.DEFAULTS);
+		defaults.setXmlDisabledCondition("defaultsDisabled");
+		defaults.setXmlInvisibleCondition("defaultsHidden");
+		view.putAction(defaults);
+
+		Predicate<Map<String, Boolean>> expected = t -> (! is(t, "defaultsDisabled")) && (! is(t, "defaultsHidden"));
+		List<Stream<Executable>> streams = new ArrayList<>();
+		for (ImplicitActionName name : new ImplicitActionName[] {ImplicitActionName.OK, ImplicitActionName.Cancel}) {
+			streams.add(cases(name + " at the root", expected, t -> frame(view, t, name, false), "defaultsDisabled", "defaultsHidden"));
+			streams.add(cases(name + " zoomed in", t -> false, t -> frame(view, t, name, true), "defaultsDisabled", "defaultsHidden"));
+		}
+		for (ImplicitActionName name : new ImplicitActionName[] {ImplicitActionName.ZoomOut, ImplicitActionName.Remove}) {
+			streams.add(cases(name + " zoomed in", expected, t -> frame(view, t, name, true), "defaultsDisabled", "defaultsHidden"));
+			streams.add(cases(name + " at the root", t -> false, t -> frame(view, t, name, false), "defaultsDisabled", "defaultsHidden"));
+		}
+		for (ImplicitActionName name : new ImplicitActionName[] {ImplicitActionName.Cancel, ImplicitActionName.ZoomOut, ImplicitActionName.Remove}) {
+			streams.add(cases("check " + name + " is unchanged", t -> false, t -> passes(view, t, name), "defaultsDisabled", "defaultsHidden"));
+		}
+		Map<String, Boolean> none = Map.of("defaultsDisabled", Boolean.FALSE, "defaultsHidden", Boolean.FALSE);
+		streams.add(Stream.of(() -> assertThrows(IllegalArgumentException.class, () -> frame(view, none, ImplicitActionName.Save, false))));
+		assertAll(streams.stream().flatMap(Function.identity()));
+	}
+
+	/**
+	 * A frame action declared outside the action panel is offered only through a button, which needs its form to be
+	 * visible and enabled.
+	 */
+	@Test
+	void aFrameActionOutsideTheActionPanelNeedsAButton() {
+		ViewImpl view = editView();
+		ActionImpl zoomOut = new ActionImpl();
+		zoomOut.setImplicitName(ImplicitActionName.ZoomOut);
+		zoomOut.setInActionPanel(Boolean.FALSE);
+		view.putAction(zoomOut);
+		ActionImpl cancel = new ActionImpl();
+		cancel.setImplicitName(ImplicitActionName.Cancel);
+		cancel.setInActionPanel(Boolean.FALSE);
+		view.putAction(cancel);
+		Form form = new Form();
+		form.setXmlDisabledCondition("formDisabled");
+		addToForm(form, button(ImplicitActionName.ZoomOut.toString()));
+		view.getContained().add(form);
+
+		assertAll(Stream.concat(cases("ZoomOut by button", t -> ! is(t, "formDisabled"), t -> frame(view, t, ImplicitActionName.ZoomOut, true), "formDisabled"),
+								cases("Cancel with no button", t -> false, t -> frame(view, t, ImplicitActionName.Cancel, false), "formDisabled")));
+	}
+
+	/**
+	 * refuseGridOperation answers as the guard's grid does, and refuses a grid the view does not have as not on the
+	 * view.
+	 */
+	@Test
+	void aGridOperationIsRefusedAsTheGuardsGridRefusesIt() {
+		ViewImpl view = editView();
+		DataGrid grid = grid("gridHidden");
+		grid.setXmlDisableAddCondition("addDisabled");
+		view.getContained().add(grid);
+
+		List<Stream<Executable>> streams = new ArrayList<>();
+		for (ViewGuard.Grid.Operation operation : ViewGuard.Grid.Operation.values()) {
+			streams.add(assignments("gridHidden", "addDisabled").stream()
+								.map(t -> () -> assertEquals(expectedRefusal(t, operation),
+																ActionAvailability.refuseGridOperation(user, document, view, UXUI, truthTableBean(t), "rows", operation),
+																operation + " with " + t)));
+		}
+		Map<String, Boolean> none = Map.of("gridHidden", Boolean.FALSE, "addDisabled", Boolean.FALSE);
+		streams.add(Stream.of(() -> assertEquals(ViewGuard.Refusal.NOT_ON_VIEW,
+													ActionAvailability.refuseGridOperation(user, document, view, UXUI, truthTableBean(none), "missing", ViewGuard.Grid.Operation.SELECT))));
+		assertAll(streams.stream().flatMap(Function.identity()));
+	}
+
+	/** The refusal a visible, enabled data grid that is not inline gives, written as plain logic. */
+	private static ViewGuard.Refusal expectedRefusal(Map<String, Boolean> table, ViewGuard.Grid.Operation operation) {
+		if (is(table, "gridHidden")) {
+			return ViewGuard.Refusal.INVISIBLE;
+		}
+		if (operation == ViewGuard.Grid.Operation.EDIT) {
+			return ViewGuard.Refusal.NOT_ON_VIEW;
+		}
+		if ((operation == ViewGuard.Grid.Operation.ADD) && is(table, "addDisabled")) {
+			return ViewGuard.Refusal.DISABLED;
+		}
+		return null;
+	}
+
 	private static ViewImpl editView() {
 		ViewImpl result = new ViewImpl();
 		result.setName(ViewType.edit.toString());
@@ -793,6 +887,10 @@ class ActionAvailabilityTest {
 
 	private boolean direct(ViewImpl view, Map<String, Boolean> table, ImplicitActionName implicitName) {
 		return ActionAvailability.isDirectlyReachable(user, document, view, UXUI, truthTableBean(table), implicitName);
+	}
+
+	private boolean frame(ViewImpl view, Map<String, Boolean> table, ImplicitActionName implicitName, boolean zoomed) {
+		return ActionAvailability.isFrameActionOffered(user, document, view, UXUI, truthTableBean(table), implicitName, zoomed);
 	}
 
 	/** Checks a row link with the form conditions on the form bean and the row conditions on the row bean only. */

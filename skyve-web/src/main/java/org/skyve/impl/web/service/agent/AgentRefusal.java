@@ -57,8 +57,17 @@ public final class AgentRefusal extends RuntimeException {
 	public static final String CONFIRMATION_REQUIRED = "confirmationRequired";
 	/** The code of a change the person, not the agent, must confirm. */
 	public static final String HUMAN_CONFIRMATION_REQUIRED = AgentAnswer.HUMAN_CONFIRMATION_REQUIRED;
-	/** The code of a confirmation that is unknown, used, expired, or not the principal's or the call's. */
+	/**
+	 * The code of a confirmation that is unknown, used, expired, not the principal's, or for another operation: another
+	 * tool, other arguments, or a conversation changed since the person was asked.
+	 */
 	public static final String CONFIRMATION_EXPIRED = "confirmationExpired";
+	/** The code of a save, ok or delete called while zoomed in below the record: zoom out first. */
+	public static final String ZOOMED_IN = "zoomedIn";
+	/** The code of a zoom out called at the record itself, with nothing zoomed in. */
+	public static final String NOT_ZOOMED_IN = "notZoomedIn";
+	/** The code of an action whose {@code @AgentPolicy} is {@code never}: no agent may run it, confirmed or not. */
+	public static final String NOT_FOR_AGENTS = "notForAgents";
 
 	/** The detail key of {@value #INVALID}'s messages, as plain text. */
 	public static final String MESSAGES_KEY = "messages";

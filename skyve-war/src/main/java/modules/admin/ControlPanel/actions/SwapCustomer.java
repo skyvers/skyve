@@ -5,6 +5,7 @@ import org.skyve.domain.messages.Message;
 import org.skyve.domain.messages.ValidationException;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.user.UserImpl;
+import org.skyve.metadata.controller.AgentPolicy;
 import org.skyve.metadata.controller.ServerSideAction;
 import org.skyve.metadata.controller.ServerSideActionResult;
 import org.skyve.web.WebContext;
@@ -15,6 +16,7 @@ import modules.admin.domain.ControlPanel;
 /**
  * Swap to the given customer.
  */
+@AgentPolicy(AgentPolicy.Kind.never)
 public class SwapCustomer implements ServerSideAction<ControlPanelExtension> {
 	/**
 	 * Performs the execute operation.

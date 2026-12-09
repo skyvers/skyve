@@ -6,6 +6,7 @@ import org.skyve.CORE;
 import org.skyve.EXT;
 import org.skyve.domain.messages.AccessException;
 import org.skyve.domain.messages.MessageSeverity;
+import org.skyve.metadata.controller.AgentPolicy;
 import org.skyve.metadata.controller.ServerSideAction;
 import org.skyve.metadata.controller.ServerSideActionResult;
 import org.skyve.metadata.user.User;
@@ -26,6 +27,7 @@ import modules.admin.domain.UserProxy;
  * If the administrator targets themself, this browser's session and Remember me stay (as "Sign out of all other
  * sessions" in their account), so the request does not end its own session.
  */
+@AgentPolicy(AgentPolicy.Kind.human)
 public class SignOutEverywhere implements ServerSideAction<UserExtension> {
 	/**
 	 * Signs the user out everywhere.

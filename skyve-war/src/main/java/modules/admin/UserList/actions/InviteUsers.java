@@ -1,5 +1,6 @@
 package modules.admin.UserList.actions;
 
+import org.skyve.metadata.controller.AgentPolicy;
 import org.skyve.metadata.controller.ServerSideAction;
 import org.skyve.metadata.controller.ServerSideActionResult;
 import org.skyve.web.WebContext;
@@ -10,6 +11,7 @@ import modules.admin.domain.UserList;
 /**
  * Starts bulk user creation with invitation email delivery enabled.
  */
+@AgentPolicy(AgentPolicy.Kind.human)
 public class InviteUsers implements ServerSideAction<UserList> {
 	/**
 	 * Sets invitation mode and submits the bulk creation job.

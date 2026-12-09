@@ -57,11 +57,13 @@ import jakarta.servlet.http.HttpServletResponse;
  * implement). A 401 or 403 counts as a failed authentication of the remote address. A tool's refusal is a tool result
  * with {@code isError}; an unexpected failure answers status 500 with a logged reference and never its message.
  *
- * <p>A delete that the service holds for the person's confirmation is asked of the person through form elicitation
- * when the request is of revision {@value McpHeaders#MODERN_VERSION} and its client declares form elicitation: the
- * answer is {@code input_required} with an {@code elicitation/create} form and the confirmation's id as the
- * {@code requestState}, and the client's retry with the person's {@code accept} runs the delete through
- * {@link AgentService#confirm}. Any other client is refused {@code humanConfirmationRequired}, and never sees the id.
+ * <p>A call that the service holds for the person's confirmation (a delete, or a call that reaches an action tagged
+ * {@code @AgentPolicy(human)}) is asked of the person through form elicitation when the request is of revision
+ * {@value McpHeaders#MODERN_VERSION} and its client declares form elicitation: the answer is {@code input_required}
+ * with an {@code elicitation/create} form, whose message names the operation and whose field is titled with the
+ * record, and the confirmation's id as the {@code requestState}; the client's retry with the person's {@code accept}
+ * runs the held call again through {@link AgentService#confirm}. Any other client is refused
+ * {@code humanConfirmationRequired}, and never sees the id.
  *
  * <p>Every request runs on the thread's persistence and ends in a rollback, so a read changes no data even if code it
  * reaches tries to; the service itself records the token's use, and a conversation tool commits on its conversation's
@@ -179,7 +181,7 @@ public class McpServlet extends HttpServlet {
 	private static final String FORM = "form";
 	/** The member of a JSON Schema naming its type. */
 	private static final String TYPE = "type";
-	/** The tool error code of a delete the person did not confirm when asked; the transport's, not the service's. */
+	/** The tool error code of a held call the person did not confirm when asked; the transport's, not the service's. */
 	static final String HUMAN_DECLINED = "humanDeclined";
 
 	/** A legacy client's first request. */
@@ -564,10 +566,10 @@ public class McpServlet extends HttpServlet {
 	 * {@code {"error":{"code":..., "message":..., ...detail}}} with {@code isError} (and no {@code structuredContent},
 	 * which would have to match the tool's output schema).
 	 *
-	 * <p>A delete held for the person's confirmation is answered {@code input_required} when the request can ask the
+	 * <p>A call held for the person's confirmation is answered {@code input_required} when the request can ask the
 	 * person (see {@link #formElicitation(Map)}), else refused with its code and message and never its id. A retry
 	 * carrying a {@code requestState} is the person's answer: an {@code accept} whose form says {@code true} runs the
-	 * held delete through {@link AgentService#confirm}; any other answer is refused {@value #HUMAN_DECLINED} without
+	 * held call through {@link AgentService#confirm}; any other answer is refused {@value #HUMAN_DECLINED}, naming the tool, without
 	 * calling the service; a retry with no answer to the form is called again, so that the person is asked again, as
 	 * MCP's multi round-trip pattern says. An answer with no {@code requestState} answers nothing the server asked, so
 	 * the call is made afresh, but malformed {@code inputResponses} are refused with or without one.
@@ -603,7 +605,7 @@ public class McpServlet extends HttpServlet {
 		AgentAnswer answer;
 		if ((requestState != null) && (personsAnswer == PersonsAnswer.DECLINED)) {
 			LOGGER.info("MCP tools/call {}: the person did not confirm it", name);
-			answer = new AgentAnswer(null, HUMAN_DECLINED, "The person did not confirm it, so nothing was changed");
+			answer = new AgentAnswer(null, HUMAN_DECLINED, "The person did not confirm the " + name + ", so nothing was changed");
 		}
 		else {
 			// authenticate ended its transaction: the tool runs in another, as the principal's user, which the
@@ -709,9 +711,10 @@ public class McpServlet extends HttpServlet {
 	}
 
 	/**
-	 * Answers a held delete as a request for the person's confirmation: {@code input_required} with one
-	 * {@code elicitation/create} form, of one required boolean titled with what is confirmed, and the confirmation's
-	 * id as the {@code requestState} for the client to send back with the person's answer.
+	 * Answers a held call as a request for the person's confirmation: {@code input_required} with one
+	 * {@code elicitation/create} form, whose message names the operation, of one required boolean titled with the
+	 * record it is on, and the confirmation's id as the {@code requestState} for the client to send back with the
+	 * person's answer.
 	 *
 	 * @param confirmation what the person must confirm; must not be {@code null}
 	 * @return a new mutable result; never {@code null}

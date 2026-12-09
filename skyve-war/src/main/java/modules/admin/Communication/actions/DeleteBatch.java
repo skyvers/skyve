@@ -2,6 +2,7 @@ package modules.admin.Communication.actions;
 
 import java.io.File;
 
+import org.skyve.metadata.controller.AgentPolicy;
 import org.skyve.metadata.controller.ServerSideAction;
 import org.skyve.metadata.controller.ServerSideActionResult;
 import org.skyve.util.FileUtil;
@@ -12,6 +13,7 @@ import modules.admin.domain.Communication;
 /**
  * Deletes generated output files for a selected communication batch.
  */
+@AgentPolicy(AgentPolicy.Kind.human)
 public class DeleteBatch implements ServerSideAction<Communication> {
 	/**
 	 * Performs the execute operation.

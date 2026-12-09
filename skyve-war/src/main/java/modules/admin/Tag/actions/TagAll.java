@@ -5,6 +5,7 @@ import java.util.List;
 import org.skyve.CORE;
 import org.skyve.EXT;
 import org.skyve.domain.Bean;
+import org.skyve.metadata.controller.AgentPolicy;
 import org.skyve.metadata.controller.ServerSideAction;
 import org.skyve.metadata.controller.ServerSideActionResult;
 import org.skyve.persistence.DocumentQuery;
@@ -18,6 +19,7 @@ import modules.admin.Tag.TagExtension;
  * Queries all instances of the configured module and document, adds them
  * to the tag, and updates the tag's count statistics.
  */
+@AgentPolicy(AgentPolicy.Kind.human)
 public class TagAll implements ServerSideAction<TagExtension> {
 	/**
 	 * Tags every bean for the configured upload module/document pair.

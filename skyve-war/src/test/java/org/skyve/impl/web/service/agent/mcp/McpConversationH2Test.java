@@ -62,7 +62,8 @@ class McpConversationH2Test extends AbstractH2TestTruncate {
 	private static final String EXPIRED = "confirmationExpired";
 	private static final Map<String, Object> FORM_ELICITATION = Map.of("elicitation", Map.of("form", Map.of()));
 	private static final List<String> READ_TOOLS = List.of("describeSystem", "describeDocument", "searchMetadata", "query");
-	private static final List<String> CONVERSATION_TOOLS = List.of("open", "observe", "set", "get", "action", "find", "save", "cancel", DELETE);
+	private static final List<String> CONVERSATION_TOOLS = List.of("open", "observe", "set", "get", "action", "find", "save", "cancel", DELETE,
+																	"zoomIn", "zoomOut", "add", "remove", "select", "rows", "ok");
 
 	private User superUser;
 	private boolean addedAgentRole;
@@ -125,7 +126,7 @@ class McpConversationH2Test extends AbstractH2TestTruncate {
 	}
 
 	/**
-	 * A write token lists the read tools and the nine conversation tools, and can still call a read tool.
+	 * A write token lists the read tools and the sixteen conversation tools, and can still call a read tool.
 	 */
 	@Test
 	void aWriteTokenListsEveryTool() throws Exception {
@@ -379,7 +380,80 @@ class McpConversationH2Test extends AbstractH2TestTruncate {
 		assertEquals(Boolean.TRUE, structured(DELETE, deleted).get("deleted"), "the state was not used by the malformed retries");
 	}
 
+	/**
+	 * Human Action, reached through Run Human's server change handler, is asked of the person through a form whose
+	 * message names the action and whose field is titled with the record; the person's acceptance runs the held set
+	 * once. A person who declines the button's Human Action is told nothing changed, naming the tool, and a client that
+	 * cannot ask the person is refused {@code humanConfirmationRequired}.
+	 */
+	@Test
+	void aHumanActionIsAskedOfThePersonThroughAForm() throws Exception {
+		String conversation = gridFixture(client, "Mcp");
+		Map<String, Object> setArgs = args(conversation, "binding", "runHuman", "value", Boolean.TRUE);
+		Map<String, Object> asked = result(client.post(client.call("set", setArgs)));
+		Object state = asked.get("requestState");
+		Map<String, Object> accepted = structured("set", result(client.post(client.retry("set", setArgs, state, accept(true)))));
+		Map<String, Object> actionArgs = args(c(accepted), "name", "HumanAction");
+		Object actionState = result(client.post(client.call("action", actionArgs))).get("requestState");
+		Map<String, Object> declined = refusal(result(client.post(client.retry("action", actionArgs, actionState, answer("decline", null)))));
+		Map<String, Object> observed = ok("observe", args(c(accepted)));
+		McpClient noElicitation = new McpClient(superUser).token(issue(agentUser, AgentTokens.WRITE_SCOPE));
+		String plain = gridFixture(noElicitation, "Plain");
+		MockHttpServletResponse refused = noElicitation.post(noElicitation.call("set", args(plain, "binding", "runHuman", "value", Boolean.TRUE)));
+
+		Map<?, ?> request = (Map<?, ?>) ((Map<?, ?>) asked.get("inputRequests")).get("confirm");
+		Map<?, ?> params = (Map<?, ?>) request.get("params");
+		Map<?, ?> schema = (Map<?, ?>) params.get("requestedSchema");
+		Map<?, ?> field = (Map<?, ?>) ((Map<?, ?>) schema.get("properties")).get("confirm");
+		assertAll(() -> assertEquals("input_required", asked.get("resultType")),
+					() -> assertEquals("Run Human Action?", params.get("message")),
+					() -> assertEquals("Agent Grid Fixture: Mcp", field.get("title")),
+					() -> assertEquals("1", String.valueOf(value(accepted, "humanCount"))),
+					() -> assertEquals(Boolean.TRUE, value(accepted, "runHuman")),
+					() -> assertEquals(McpServlet.HUMAN_DECLINED, declined.get("code")),
+					() -> assertEquals("The person did not confirm the action, so nothing was changed", declined.get("message")),
+					() -> assertEquals("1", String.valueOf(value(observed, "humanCount")), "the declined action did not run"),
+					() -> assertHumanConfirmationRequired(refused, "no elicitation"));
+	}
+
+	/**
+	 * Every new tool answers structured content that its output schema, as {@code tools/list} gave it, accepts: rows
+	 * are added through a grid and filled, paged with rows, selected, removed, zoomed into and out of, and the record
+	 * saved with ok.
+	 */
+	@Test
+	void theGridToolsAnswerWhatTheirSchemasSay() throws Exception {
+		String conversation = gridFixture(client, "Schemas");
+		String zoomed = c(ok("add", args(conversation, "binding", "rows")));
+		zoomed = c(ok("set", args(zoomed, "binding", "name", "value", "A row")));
+		Map<String, Object> out = ok("zoomOut", args(zoomed));
+		Map<String, Object> paged = ok("rows", args(c(out), "binding", "rows", "limit", Integer.valueOf(10)));
+		String row = (String) list(list(paged, "grids").get(0), "rows").get(0).get("bizId");
+		Map<String, Object> selected = ok("select", args(c(paged), "binding", "rows", "row", row));
+		Map<String, Object> in = ok("zoomIn", args(c(selected), "binding", "rows", "row", row));
+		Map<String, Object> removed = ok("remove", args(c(in)));
+		Map<String, Object> saved = ok("ok", args(c(removed)));
+
+		assertAll(() -> assertEquals("1", String.valueOf(value(selected, "selectedCount"))),
+					() -> assertEquals(row, in.get("bizId")),
+					() -> assertEquals(Boolean.TRUE, saved.get("saved")),
+					() -> assertNotNull(saved.get("bizId")));
+	}
+
 	// harness
+
+	/**
+	 * Opens a new agent grid fixture with a client, names it, and returns the conversation.
+	 */
+	private static String gridFixture(McpClient opener, String name) throws Exception {
+		Map<String, Object> opened = result(opener.post(opener.call("open", Map.of("module", KITCHEN_SINK, "document", "AgentGridFixture"))));
+		@SuppressWarnings("unchecked")
+		Map<String, Object> structured = (Map<String, Object>) Objects.requireNonNull(opened.get("structuredContent"), opened.toString());
+		Map<String, Object> named = result(opener.post(opener.call("set", args(c(structured), "binding", "name", "value", name))));
+		@SuppressWarnings("unchecked")
+		Map<String, Object> namedStructured = (Map<String, Object>) Objects.requireNonNull(named.get("structuredContent"), named.toString());
+		return c(namedStructured);
+	}
 
 	/**
 	 * Calls a tool with the write token, asserts it answered a result, checks the result against the tool's output

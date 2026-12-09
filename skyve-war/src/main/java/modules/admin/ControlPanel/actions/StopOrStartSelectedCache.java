@@ -9,6 +9,7 @@ import org.skyve.cache.EHCacheConfig;
 import org.skyve.cache.JCacheConfig;
 import org.skyve.domain.messages.MessageSeverity;
 import org.skyve.impl.util.UtilImpl;
+import org.skyve.metadata.controller.AgentPolicy;
 import org.skyve.metadata.controller.ServerSideAction;
 import org.skyve.metadata.controller.ServerSideActionResult;
 import org.skyve.util.OWASP;
@@ -19,6 +20,7 @@ import modules.admin.ControlPanel.ControlPanelExtension;
 /**
  * Starts or stops selected caches in the cache provider.
  */
+@AgentPolicy(AgentPolicy.Kind.human)
 public class StopOrStartSelectedCache implements ServerSideAction<ControlPanelExtension> {
 	private static final String CACHE_PREFIX = "Cache ";
 	private static final String HAS_BEEN_STARTED = " has been started";

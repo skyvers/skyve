@@ -17,7 +17,7 @@ import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
 
 /**
- * The agent service's tool registry: the four read tools and the nine conversation tools with their JSON Schemas, the
+ * The agent service's tool registry: the four read tools and the sixteen conversation tools with their JSON Schemas, the
  * instructions a transport gives an agent, and the reading of a call's arguments, which refuses anything a tool's
  * input schema does not allow.
  *
@@ -50,6 +50,20 @@ final class AgentTools {
 	static final String CANCEL = "cancel";
 	/** The conversation tool that deletes the record. */
 	static final String DELETE = "delete";
+	/** The conversation tool that zooms into a grid's row or an association. */
+	static final String ZOOM_IN = "zoomIn";
+	/** The conversation tool that zooms out of the current frame, back to the one it was zoomed into from. */
+	static final String ZOOM_OUT = "zoomOut";
+	/** The conversation tool that adds a row to a grid, or a new record to a lookup. */
+	static final String ADD = "add";
+	/** The conversation tool that removes a grid's row, or the zoomed-in row or association itself. */
+	static final String REMOVE = "remove";
+	/** The conversation tool that selects a grid's row. */
+	static final String SELECT = "select";
+	/** The conversation tool that reads more rows of a grid than the observation shows. */
+	static final String ROWS = "rows";
+	/** The conversation tool that saves the record as the view's OK does, and ends the conversation. */
+	static final String OK = "ok";
 
 	// the names of arguments and of the fields of results, which the tools share
 	/** The argument or result field {@value}. */
@@ -180,6 +194,50 @@ final class AgentTools {
 	static final String SEVERITY_KEY = "severity";
 	/** The field {@value} of a message: its text. */
 	static final String SUMMARY_KEY = "summary";
+	/** The argument or field {@value}: a grid row's bizId. */
+	static final String ROW_KEY = "row";
+	/** The argument {@value} of {@value #SET}: the grid an inline cell is in. */
+	static final String GRID_KEY = "grid";
+	/** The argument or grid field {@value} of {@value #ROWS}: the first row, from 0. */
+	static final String OFFSET_KEY = "offset";
+	/** The observation field {@value}: the path from the record to the current frame, outermost first. */
+	static final String ZOOM_KEY = "zoom";
+	/** The observation field {@value}: the grids of the current frame's view. */
+	static final String GRIDS_KEY = "grids";
+	/** The observation field {@value}: the conversation the agent opened this one from, by a list grid's zoom or add. */
+	static final String OPENED_FROM_KEY = "openedFrom";
+	/** The result field {@value} of {@value #OK}. */
+	static final String SAVED_KEY = "saved";
+	/** The field {@value} of a grid: a list grid's model. */
+	static final String MODEL_KEY = "model";
+	/** The field {@value} of a grid: whether its cells are edited in the grid. */
+	static final String INLINE_KEY = "inline";
+	/** The field {@value} of a grid: whether it offers add. */
+	static final String CAN_ADD_KEY = "canAdd";
+	/** The field {@value} of a grid: whether it offers select. */
+	static final String CAN_SELECT_KEY = "canSelect";
+	/** The field {@value} of a grid's row: whether it offers zoom. */
+	static final String CAN_ZOOM_KEY = "canZoom";
+	/** The field {@value} of a grid's row: whether it offers remove. */
+	static final String CAN_REMOVE_KEY = "canRemove";
+	/** The field {@value} of a grid's column: whether its cells can be set inline. */
+	static final String EDITABLE_KEY = "editable";
+	/** The field {@value} of a grid: how many rows it has. */
+	static final String TOTAL_KEY = "total";
+	/** The field {@value} of a grid: whether it has rows after those shown. */
+	static final String TRUNCATED_KEY = "truncated";
+	/** The field {@value} of a tree grid's row: its parent's bizId. */
+	static final String PARENT_ID_KEY = "parentId";
+	/** The kind of a grid that is a data grid. */
+	static final String DATA_GRID_KIND = "dataGrid";
+	/** The kind of a grid that is a data repeater, which offers nothing. */
+	static final String DATA_REPEATER_KIND = "dataRepeater";
+	/** The kind of a grid that is a list grid. */
+	static final String LIST_GRID_KIND = "listGrid";
+	/** The kind of a grid that is a list repeater, which offers nothing. */
+	static final String LIST_REPEATER_KIND = "listRepeater";
+	/** The kind of a grid that is a tree grid, a list grid whose rows have parents. */
+	static final String TREE_GRID_KIND = "treeGrid";
 
 	/** The JSON Schema keyword that names a value's types. */
 	private static final String SCHEMA_TYPE = "type";
@@ -230,6 +288,12 @@ final class AgentTools {
 	static final int MAX_FIND_LIMIT = 50;
 	/** The rows a page of {@value #FIND} answers when the call does not say. */
 	static final int DEFAULT_FIND_LIMIT = 20;
+	/** The most rows of each grid an observation shows. */
+	static final int MAX_GRID_ROWS = 50;
+	/** The most rows a page of {@value #ROWS} answers. */
+	static final int MAX_ROWS_LIMIT = 200;
+	/** The rows a page of {@value #ROWS} answers when the call does not say. */
+	static final int DEFAULT_ROWS_LIMIT = MAX_GRID_ROWS;
 
 	/**
 	 * What a transport tells an agent about this server, in {@code initialize} and {@code server/discover}.
@@ -251,13 +315,20 @@ final class AgentTools {
 										"record (new, or by bizId) to start a conversation, then pass the c of the latest " +
 										"answer to each call on it. Observe shows the fields you can see, with their " +
 										"labels, help, options and whether they are disabled, and the actions you can " +
-										"run. Set fields, several at once in order if you like; for a lookup, call find " +
-										"first and set the bizId of one of its rows (its text is matched as the database " +
-										"matches text, so case may matter). An action, save or delete whose observation " +
-										"shows confirm text needs confirmed: true, once you have checked that the user " +
-										"wants it. A delete then needs the person themselves: if they cannot be asked, " +
-										"tell them to delete it in Skyve. Save keeps your changes; call cancel when you " +
-										"are done with a conversation, as each token keeps at most " +
+										"run, and its grids with their columns and first rows. Set fields, several at " +
+										"once in order if you like; for a lookup, call find first and set the bizId of " +
+										"one of its rows (its text is matched as the database matches text, so case may " +
+										"matter); set an inline grid's cell with grid and row. Rows are named by bizId. " +
+										"Add a row to a grid, zoomIn on a row (or on a lookup or association), fill it in, " +
+										"then zoomOut, which checks it and runs the view's handlers; zoom shows where you " +
+										"are. A list grid's zoomIn or add may answer another conversation, with openedFrom " +
+										"naming this one, which stays open. Use rows for more rows of a grid than the " +
+										"observation shows. An action, save, ok or delete whose observation shows confirm " +
+										"text needs confirmed: true, once you have checked that the user wants it. A " +
+										"delete, and some actions, then need the person themselves: if they cannot be " +
+										"asked, tell them to do it in Skyve; notForAgents means no agent may run it. Save " +
+										"and ok (which also ends the conversation) work at the record, not zoomed in. " +
+										"Call cancel when you are done with a conversation, as each token keeps at most " +
 										AgentConversations.MAX_PER_PRINCIPAL + " open, forgetting the oldest. A refusal " +
 										"of notOnView also means that the field is not yours to see, and " +
 										"conversationEnded that you must open the record again.";
@@ -485,25 +556,9 @@ final class AgentTools {
 	 *
 	 * @return the tool; never {@code null}
 	 */
-	private static @Nonnull AgentTool query() {
-		Map<String, Object> filterValue = map(SCHEMA_TYPE, List.of(STRING_TYPE, NUMBER_TYPE, BOOLEAN_TYPE, NULL_TYPE, ARRAY_TYPE),
-												"items", map(SCHEMA_TYPE, List.of(STRING_TYPE, NUMBER_TYPE, BOOLEAN_TYPE)),
-												MAX_ITEMS, Integer.valueOf(MAX_IN_VALUES));
-		Map<String, Object> filter = object(map(BINDING_KEY, string(), OP_KEY, enumeration(FilterOp.codes()),
-												VALUE_KEY, filterValue),
-											BINDING_KEY, OP_KEY);
-		List<String> directions = new ArrayList<>(2);
-		for (SortDirection direction : SortDirection.values()) {
-			directions.add(direction.name());
-		}
-		Map<String, Object> sort = object(map(BINDING_KEY, string(), DIRECTION_KEY, enumeration(directions)),
-											BINDING_KEY);
-		Map<String, Object> filters = array(filter);
-		filters.put(MAX_ITEMS, Integer.valueOf(MAX_FILTER_TERMS));
-		Map<String, Object> sorts = array(sort);
-		sorts.put(MAX_ITEMS, Integer.valueOf(MAX_SORT_TERMS));
+		private static @Nonnull AgentTool query() {
 		Map<String, Object> input = object(map(MODULE_KEY, string(), QUERY_KEY, string(), DOCUMENT_KEY, string(),
-												FILTER_KEY, filters, SORT_KEY, sorts,
+												FILTER_KEY, filters(), SORT_KEY, sorts(),
 												START_KEY, integer(0, Integer.MAX_VALUE),
 												LIMIT_KEY, integer(1, MAX_QUERY_LIMIT)),
 											MODULE_KEY);
@@ -527,7 +582,43 @@ final class AgentTools {
 	}
 
 	/**
-	 * Returns the read tools followed by the nine conversation tools, each needing {@link AgentScope#write}.
+	 * Returns the schema of a list's filter, as {@value #QUERY} and {@value #ROWS} take it: terms that must all match,
+	 * each a binding, an operator and a value.
+	 *
+	 * @return a new schema; never {@code null}
+	 */
+	private static @Nonnull Map<String, Object> filters() {
+		Map<String, Object> filterValue = map(SCHEMA_TYPE, List.of(STRING_TYPE, NUMBER_TYPE, BOOLEAN_TYPE, NULL_TYPE, ARRAY_TYPE),
+												"items", map(SCHEMA_TYPE, List.of(STRING_TYPE, NUMBER_TYPE, BOOLEAN_TYPE)),
+												MAX_ITEMS, Integer.valueOf(MAX_IN_VALUES));
+		Map<String, Object> filter = object(map(BINDING_KEY, string(), OP_KEY, enumeration(FilterOp.codes()),
+												VALUE_KEY, filterValue),
+											BINDING_KEY, OP_KEY);
+		Map<String, Object> result = array(filter);
+		result.put(MAX_ITEMS, Integer.valueOf(MAX_FILTER_TERMS));
+		return result;
+	}
+
+	/**
+	 * Returns the schema of a list's sort, as {@value #QUERY} and {@value #ROWS} take it: terms in order, each a
+	 * binding and a direction.
+	 *
+	 * @return a new schema; never {@code null}
+	 */
+	private static @Nonnull Map<String, Object> sorts() {
+		List<String> directions = new ArrayList<>(2);
+		for (SortDirection direction : SortDirection.values()) {
+			directions.add(direction.name());
+		}
+		Map<String, Object> sort = object(map(BINDING_KEY, string(), DIRECTION_KEY, enumeration(directions)),
+											BINDING_KEY);
+		Map<String, Object> result = array(sort);
+		result.put(MAX_ITEMS, Integer.valueOf(MAX_SORT_TERMS));
+		return result;
+	}
+
+	/**
+	 * Returns the read tools followed by the sixteen conversation tools, each needing {@link AgentScope#write}.
 	 *
 	 * @param readTools the read tools, in order; never {@code null}
 	 * @return the tools, in the order they are listed; never {@code null}
@@ -535,7 +626,8 @@ final class AgentTools {
 	private static @Nonnull List<AgentTool> conversationTools(@Nonnull List<AgentTool> readTools) {
 		Map<String, Object> observation = observation(false);
 		Map<String, Object> c = map(CONVERSATION_KEY, string());
-		Map<String, Object> pair = object(map(BINDING_KEY, string(), VALUE_KEY, value()), BINDING_KEY, VALUE_KEY);
+		Map<String, Object> pair = object(map(BINDING_KEY, string(), VALUE_KEY, value(), GRID_KEY, string(), ROW_KEY, string()),
+											BINDING_KEY, VALUE_KEY);
 		Map<String, Object> pairs = array(pair);
 		pairs.put(MAX_ITEMS, Integer.valueOf(MAX_SET_VALUES));
 		Map<String, Object> text = string();
@@ -564,8 +656,11 @@ final class AgentTools {
 							"Set fields",
 							"Sets one field (binding and value) or several in order (values), each as the user would " +
 								"type it and leave the field, running the view's handlers; all or nothing. Clear with " +
-								"null; set a lookup to the bizId of a row that find answers.",
-							object(map(CONVERSATION_KEY, string(), BINDING_KEY, string(), VALUE_KEY, value(), VALUES_KEY, pairs), CONVERSATION_KEY),
+								"null; set a lookup to the bizId of a row that find answers. For a cell of an inline " +
+								"grid, give the grid's binding as grid, the row's bizId as row, and the column's binding.",
+							object(map(CONVERSATION_KEY, string(), BINDING_KEY, string(), VALUE_KEY, value(), GRID_KEY, string(),
+											ROW_KEY, string(), VALUES_KEY, pairs),
+									CONVERSATION_KEY),
 							observation));
 		result.add(write(GET,
 							"Get a field",
@@ -589,21 +684,92 @@ final class AgentTools {
 		result.add(write(SAVE,
 							"Save the record",
 							"Saves the record as the view's Save does, with its validation, and answers the saved " +
-								"record's observation; a Save with confirm text needs confirmed: true.",
+								"record's observation; a Save with confirm text needs confirmed: true. Not while zoomed " +
+								"in below the record (zoomedIn): zoom out first.",
 							object(map(CONVERSATION_KEY, string(), CONFIRMED_KEY, bool()), CONVERSATION_KEY),
 							observation));
 		result.add(write(CANCEL,
 							"End the conversation",
-							"Ends the conversation, discarding what was not saved.",
+							"Ends the conversation, discarding what was not saved. In a list grid's record opened in " +
+								"this conversation, closes that record unsaved, goes back to the record below and " +
+								"answers c.",
 							object(c, CONVERSATION_KEY),
-							object(map(CANCELLED_KEY, bool()), CANCELLED_KEY)));
+							object(map(CANCELLED_KEY, bool(), CONVERSATION_KEY, string()), CANCELLED_KEY)));
 		result.add(write(DELETE,
 							"Delete the record",
 							"Deletes the record as the view's Delete does, which ends the conversation; it needs " +
-								"confirmed: true, and then the person's own confirmation.",
+								"confirmed: true, and then the person's own confirmation. Not while zoomed in below the " +
+								"record (zoomedIn). In a list grid's record opened in this conversation, it goes back to " +
+								"the record below and answers c.",
 							object(map(CONVERSATION_KEY, string(), CONFIRMED_KEY, bool()), CONVERSATION_KEY),
-							object(map(DELETED_KEY, bool()), DELETED_KEY)));
+							object(map(DELETED_KEY, bool(), CONVERSATION_KEY, string()), DELETED_KEY)));
+		rowTools(result, observation);
 		return List.copyOf(result);
+	}
+
+	/**
+	 * Adds the seven tools of grids and zoom: {@value #ZOOM_IN}, {@value #ZOOM_OUT}, {@value #ADD}, {@value #REMOVE},
+	 * {@value #SELECT}, {@value #ROWS} and {@value #OK}.
+	 *
+	 * @param result the tools so far, to add to; never {@code null}
+	 * @param observation the schema of an observation; never {@code null}
+	 */
+	private static void rowTools(@Nonnull List<AgentTool> result, @Nonnull Map<String, Object> observation) {
+		result.add(write(ZOOM_IN,
+							"Zoom in",
+							"Zooms into a row of a grid (binding and row, the row's bizId), or into an association " +
+								"(the binding of a zoomIn widget, or of a lookup to edit its record), and answers its " +
+								"view's observation; observe, set, get, find and action then work there until zoomOut. A " +
+								"list grid's row opens in a new conversation, whose observation names this one in " +
+								"openedFrom, unless the grid continues this conversation.",
+							object(map(CONVERSATION_KEY, string(), BINDING_KEY, string(), ROW_KEY, string()), CONVERSATION_KEY, BINDING_KEY),
+							observation));
+		result.add(write(ZOOM_OUT,
+							"Zoom out",
+							"Leaves the zoomed-in row or record as the view's ZoomOut does: checks it (refused invalid " +
+								"with its messages, still zoomed in), keeps it in the record below, runs that view's " +
+								"handlers, and answers its observation. Refused notZoomedIn at the record itself.",
+							object(map(CONVERSATION_KEY, string()), CONVERSATION_KEY),
+							observation));
+		result.add(write(ADD,
+							"Add a row",
+							"Adds a new row to a grid (by its binding, or a list grid's name) and zooms into it, unless " +
+								"the grid is inline; or a new record for a lookup (by its binding), attached to it and " +
+								"zoomed into. A list grid's new record opens as zoomIn says. A data grid's added " +
+								"handlers are not run, as neither browser runs them.",
+							object(map(CONVERSATION_KEY, string(), BINDING_KEY, string()), CONVERSATION_KEY, BINDING_KEY),
+							observation));
+		result.add(write(REMOVE,
+							"Remove a row",
+							"Removes a row of a grid (binding and row), or, with neither, the row or association " +
+								"zoomed into, which zooms out; runs the bizlet's Remove and the grid's removed handlers. " +
+								"Nothing is deleted from the database until the record is saved.",
+							object(map(CONVERSATION_KEY, string(), BINDING_KEY, string(), ROW_KEY, string()), CONVERSATION_KEY),
+							observation));
+		result.add(write(SELECT,
+							"Select a row",
+							"Selects a row of a grid (binding, or a list grid's name, and row), as clicking it does: " +
+								"runs the grid's selected handlers.",
+							object(map(CONVERSATION_KEY, string(), BINDING_KEY, string(), ROW_KEY, string()),
+									CONVERSATION_KEY, BINDING_KEY, ROW_KEY),
+							observation));
+		result.add(write(ROWS,
+							"Read a grid's rows",
+							"Answers the observation with a page of a grid's rows (binding, or a list grid's name), " +
+								"from offset, at most " + MAX_ROWS_LIMIT + "; a list grid's rows may be filtered and " +
+								"sorted on its filterable and sortable columns. Changes nothing.",
+							object(map(CONVERSATION_KEY, string(), BINDING_KEY, string(), FILTER_KEY, filters(), SORT_KEY, sorts(),
+											OFFSET_KEY, integer(0, Integer.MAX_VALUE), LIMIT_KEY, integer(1, MAX_ROWS_LIMIT)),
+									CONVERSATION_KEY, BINDING_KEY),
+							observation));
+		result.add(write(OK,
+							"Save and close",
+							"Saves the record as the view's OK does, with its validation, and ends the conversation; " +
+								"answers saved and the record's bizId. One with confirm text needs confirmed: true. Not " +
+								"while zoomed in below the record (zoomedIn). In a list grid's record opened in this " +
+								"conversation, it goes back to the record below and answers c.",
+							object(map(CONVERSATION_KEY, string(), CONFIRMED_KEY, bool()), CONVERSATION_KEY),
+							object(map(SAVED_KEY, bool(), Bean.DOCUMENT_ID, string(), CONVERSATION_KEY, string()), SAVED_KEY, Bean.DOCUMENT_ID)));
 	}
 
 	/**
@@ -639,10 +805,13 @@ final class AgentTools {
 											BINDING_KEY, LABEL_KEY, TYPE_KEY, REQUIRED_KEY, DISABLED_KEY);
 		Map<String, Object> action = object(map(NAME_KEY, string(), LABEL_KEY, string(), AgentRefusal.CONFIRM_KEY, string()), NAME_KEY, LABEL_KEY);
 		Map<String, Object> message = object(map(SEVERITY_KEY, string(), SUMMARY_KEY, string()), SEVERITY_KEY);
+		Map<String, Object> frame = object(map(BINDING_KEY, string(), ROW_KEY, string(), DOCUMENT_KEY, string(), TITLE_KEY, string()),
+											BINDING_KEY, DOCUMENT_KEY, TITLE_KEY);
 		Map<String, Object> properties = map(CONVERSATION_KEY, string(), TITLE_KEY, string(), MODULE_KEY, string(),
 												DOCUMENT_KEY, string(), Bean.DOCUMENT_ID, string(), CREATED_KEY, bool(),
-												PERSISTED_KEY, bool(), FIELDS_KEY, array(field), ACTIONS_KEY, array(action),
-												MESSAGES_KEY, array(message));
+												PERSISTED_KEY, bool(), ZOOM_KEY, array(frame), FIELDS_KEY, array(field),
+												ACTIONS_KEY, array(action), MESSAGES_KEY, array(message), GRIDS_KEY, array(grid()),
+												OPENED_FROM_KEY, string());
 		List<String> required = new ArrayList<>(List.of(CONVERSATION_KEY, TITLE_KEY, MODULE_KEY, DOCUMENT_KEY, Bean.DOCUMENT_ID,
 														CREATED_KEY, PERSISTED_KEY, FIELDS_KEY, ACTIONS_KEY, MESSAGES_KEY));
 		if (value) {
@@ -650,6 +819,30 @@ final class AgentTools {
 			required.add(VALUE_KEY);
 		}
 		return object(properties, required.toArray(new String[required.size()]));
+	}
+
+	/**
+	 * Returns the schema of a grid of an observation: a data grid or repeater by its binding, or a list grid, list
+	 * repeater or tree grid by its name with its query or model; its columns, its rows (each with its bizId, its typed
+	 * values, and what it offers; a list grid's with its module and document, a tree grid's with its parent's bizId) and
+	 * what it offers.
+	 *
+	 * @return a new schema; never {@code null}
+	 */
+	private static @Nonnull Map<String, Object> grid() {
+		Map<String, Object> column = object(map(BINDING_KEY, string(), LABEL_KEY, string(), TYPE_KEY, string(), EDITABLE_KEY, bool(),
+													SORTABLE_KEY, bool(), FILTERABLE_KEY, bool()),
+												BINDING_KEY, LABEL_KEY, EDITABLE_KEY);
+		Map<String, Object> row = object(map(Bean.DOCUMENT_ID, string(), MODULE_KEY, string(), DOCUMENT_KEY, string(),
+												PARENT_ID_KEY, string(), VALUES_KEY, map(SCHEMA_TYPE, OBJECT_TYPE),
+												CAN_ZOOM_KEY, bool(), CAN_REMOVE_KEY, bool()),
+											Bean.DOCUMENT_ID, VALUES_KEY, CAN_ZOOM_KEY, CAN_REMOVE_KEY);
+		List<String> kinds = List.of(DATA_GRID_KIND, DATA_REPEATER_KIND, LIST_GRID_KIND, LIST_REPEATER_KIND, TREE_GRID_KIND);
+		return object(map(BINDING_KEY, string(), NAME_KEY, string(), KIND_KEY, enumeration(kinds), LABEL_KEY, string(),
+							QUERY_KEY, string(), MODEL_KEY, string(), INLINE_KEY, bool(), CAN_ADD_KEY, bool(),
+							CAN_SELECT_KEY, bool(), COLUMNS_KEY, array(column), ROWS_KEY, array(row), OFFSET_KEY, integer(),
+							TOTAL_KEY, integer(), TRUNCATED_KEY, bool()),
+						KIND_KEY, INLINE_KEY, CAN_ADD_KEY, CAN_SELECT_KEY, COLUMNS_KEY, ROWS_KEY, TOTAL_KEY, TRUNCATED_KEY);
 	}
 
 	/**

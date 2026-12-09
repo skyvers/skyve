@@ -5,6 +5,7 @@ import java.util.Objects;
 import org.skyve.CORE;
 import org.skyve.EXT;
 import org.skyve.domain.messages.MessageSeverity;
+import org.skyve.metadata.controller.AgentPolicy;
 import org.skyve.metadata.controller.ServerSideAction;
 import org.skyve.metadata.controller.ServerSideActionResult;
 import org.skyve.metadata.user.User;
@@ -22,6 +23,7 @@ import modules.admin.domain.UserAccount;
  * Removes all the user's remember-me tokens but the one in this browser's cookie, and ends all their sessions but this
  * one. The user is always the signed-in user, never a parameter. Plain "Sign out" in the user menu still ends this device only.
  */
+@AgentPolicy(AgentPolicy.Kind.human)
 public class SignOutOtherSessions implements ServerSideAction<UserAccount> {
 	/**
 	 * Signs out the other devices and refreshes the sessions list.

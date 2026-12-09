@@ -2,6 +2,7 @@ package modules.admin.Tag.actions;
 
 import org.skyve.domain.messages.Message;
 import org.skyve.domain.messages.ValidationException;
+import org.skyve.metadata.controller.AgentPolicy;
 import org.skyve.metadata.controller.ServerSideAction;
 import org.skyve.metadata.controller.ServerSideActionResult;
 import org.skyve.web.WebContext;
@@ -16,6 +17,7 @@ import modules.admin.domain.Tag;
  * Supports union (combine all items), except (remove operand items),
  * and intersect (keep only common items) operations.
  */
+@AgentPolicy(AgentPolicy.Kind.human)
 public class PerformCombination implements ServerSideAction<TagExtension> {
 	@Inject
 	@SuppressWarnings("java:S6813") // allow member injection

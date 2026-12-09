@@ -321,7 +321,7 @@ final class AgentQuery {
 	 * @param document the query's driving document; never {@code null}
 	 * @return the model; never {@code null}
 	 */
-	private static @Nonnull ListModel<Bean> newListModel(@Nonnull Customer customer,
+	static @Nonnull ListModel<Bean> newListModel(@Nonnull Customer customer,
 															@Nonnull MetaDataQueryDefinition query,
 															@Nonnull Document document) {
 		if (document.isDynamic()) {
@@ -427,7 +427,7 @@ final class AgentQuery {
 	 * 			term that is malformed or does not name a filterable column, or an operator the column's type does not
 	 * 			take; {@value AgentRefusal#TYPE_MISMATCH} for a value of the wrong type
 	 */
-	private static void addFilter(@Nonnull ListModel<Bean> model, @Nonnull List<Column> columns, @Nullable Object filter) {
+	static void addFilter(@Nonnull ListModel<Bean> model, @Nonnull List<Column> columns, @Nullable Object filter) {
 		if (filter == null) {
 			return;
 		}
@@ -625,7 +625,7 @@ final class AgentQuery {
 	 * @throws AgentRefusal {@value AgentRefusal#BAD_REQUEST} for more than {@value AgentTools#MAX_SORT_TERMS} terms, or
 	 * 			a term that is malformed or does not name a sortable column
 	 */
-	private static @Nullable SortParameter[] sorts(@Nonnull List<Column> columns, @Nullable Object sort) {
+	static @Nullable SortParameter[] sorts(@Nonnull List<Column> columns, @Nullable Object sort) {
 		if (sort == null) {
 			return null;
 		}

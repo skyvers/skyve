@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.TreeMap;
 
 import org.skyve.domain.Bean;
@@ -21,8 +22,9 @@ import jakarta.annotation.Nullable;
  * The web context of an agent's conversation: a conversation with no HTTP session, which the agent service keeps in
  * the agent conversation cache ({@link AgentConversations}), never in the browser's.
  *
- * <p>It records the key of the principal that opened it, which alone may resume it, and the delete awaiting the
- * person's confirmation, if there is one. Growls and messages are kept as sanitised markup, as the SmartClient web
+ * <p>It records the key of the principal that opened it, which alone may resume it, the operation awaiting the
+ * person's confirmation, if there is one, and the zoom stack: the frames the agent zoomed into below the record (its
+ * current bean), outermost first, each serialised with it. Growls and messages are kept as sanitised markup, as the SmartClient web
  * context keeps them, for the observation to answer as text; they are not serialised, so each request answers its own.
  * A background task reads its conversation from the browser's cache, so {@link #background(Class)} and
  * {@link #backgroundWithoutCachingConversation(Class)} are refused.
@@ -35,19 +37,28 @@ final class AgentWebContext extends AbstractWebContext {
 	private static final long serialVersionUID = -2385614426771053517L;
 
 	/**
-	 * A delete awaiting the person's confirmation, as the conversation keeps it until it is used or expires.
+	 * An operation awaiting the person's confirmation, as the conversation keeps it until it is used, expires, or the
+	 * conversation changes: the tool call that was held, which the confirmation replays.
 	 *
 	 * <p>Threading: immutable.
 	 *
 	 * @param id the confirmation's id: random, opaque and single use; never {@code null}
-	 * @param bizId the bizId of the bean to delete; never {@code null}
-	 * @param bizLock the bean's optimistic lock when the confirmation was asked for, or {@code null} for a bean never
-	 * 			saved
+	 * @param tool the held call's tool; never {@code null}
+	 * @param digest the digest of the held call's arguments ({@link DefaultAgentService#digest(Map)}); never
+	 * 			{@code null}
+	 * @param operations what the person confirms by it: the names of the actions tagged {@code @AgentPolicy(human)}
+	 * 			that the call reached, or {@code Delete}, with those confirmed by an earlier confirmation of the same
+	 * 			call; never {@code null} or empty
+	 * @param bizId the bizId of the conversation's record (the root bean) when the person was asked; never {@code null}
+	 * @param bizLock the record's optimistic lock when the person was asked, or {@code null} for a record never saved
 	 * @param expires when the confirmation stops working, in milliseconds since the epoch
 	 * @param message what the person is asked, in plain text; never {@code null}
-	 * @param title a short plain-text title of what is deleted; never {@code null}
+	 * @param title a short plain-text title of the record the operation is on; never {@code null}
 	 */
 	record PendingConfirmation(@Nonnull String id,
+								@Nonnull String tool,
+								@Nonnull String digest,
+								@Nonnull Set<String> operations,
 								@Nonnull String bizId,
 								@Nullable String bizLock,
 								long expires,
@@ -56,18 +67,67 @@ final class AgentWebContext extends AbstractWebContext {
 		/**
 		 * Returns the pending confirmation as text without its id, so that logging or printing it never shows the id.
 		 *
-		 * @return the bean, expiry, message and title; never {@code null}
+		 * @return the tool, operations, bean, expiry and title; never {@code null}
 		 */
 		@Override
 		public @Nonnull String toString() {
-			return "PendingConfirmation[bizId=" + bizId + ", expires=" + expires + ", title=" + title + ']';
+			return "PendingConfirmation[tool=" + tool + ", operations=" + operations + ", bizId=" + bizId +
+					", expires=" + expires + ", title=" + title + ']';
+		}
+	}
+
+	/**
+	 * How a frame of the zoom stack was opened, which says where its bean is and what leaving it runs.
+	 */
+	enum FrameKind {
+		/** A data grid's row: the bean is the row's element of the parent's collection at the binding. */
+		ROW,
+		/** The {@code zoomIn} widget: the bean is the parent's association at the binding. */
+		ASSOCIATION,
+		/** A lookup's Edit: the bean is the parent's association at the binding, as it was. */
+		LOOKUP_EDIT,
+		/** A lookup's New: the bean is a new record the parent's association at the binding was set to. */
+		LOOKUP_NEW,
+		/** A list grid's row or new record, in a grid that continues the conversation: the frame holds the bean. */
+		LIST_ROW
+	}
+
+	/**
+	 * One frame of the zoom stack: a bean the agent zoomed into from the frame below (the root bean below the first).
+	 *
+	 * <p>Threading: immutable; its bean, if it holds one, is the conversation's.
+	 *
+	 * @param kind how the frame was opened; never {@code null}
+	 * @param binding the grid's, lookup's or widget's binding relative to the frame below's bean, or a list grid's
+	 * 			name; never {@code null}
+	 * @param row the row's bizId for a {@link FrameKind#ROW} or {@link FrameKind#LIST_ROW}, else {@code null}
+	 * @param bean the frame's bean for a {@link FrameKind#LIST_ROW}, which no binding reaches, else {@code null}
+	 */
+	record Frame(@Nonnull FrameKind kind,
+					@Nonnull String binding,
+					@Nullable String row,
+					@Nullable Bean bean) implements Serializable {
+		/**
+		 * Returns the frame with another bean in it: for a {@link FrameKind#LIST_ROW} the bean itself, else only its
+		 * bizId as the row, when the frame is a row's.
+		 *
+		 * @param replacement the bean that replaced the frame's; never {@code null}
+		 * @return the frame; never {@code null}
+		 */
+		@Nonnull Frame with(@Nonnull Bean replacement) {
+			return new Frame(kind,
+								binding,
+								(row == null) ? null : replacement.getBizId(),
+								(kind == FrameKind.LIST_ROW) ? replacement : null);
 		}
 	}
 
 	/** The key of the principal that opened the conversation, which alone may resume it. */
 	private final @Nonnull String principalKey;
-	/** The delete awaiting the person's confirmation, or {@code null} for none. */
+	/** The operation awaiting the person's confirmation, or {@code null} for none. */
 	private @Nullable PendingConfirmation pendingConfirmation;
+	/** The zoom stack, outermost first; empty at the record itself. */
+	private final @Nonnull ArrayList<Frame> frames = new ArrayList<>();
 
 	/** The growls of this request, as sanitised markup, or {@code null} until the first. */
 	private transient @Nullable List<Map<String, String>> growls;
@@ -95,7 +155,7 @@ final class AgentWebContext extends AbstractWebContext {
 	}
 
 	/**
-	 * Returns the delete awaiting the person's confirmation.
+	 * Returns the operation awaiting the person's confirmation.
 	 *
 	 * @return the pending confirmation, or {@code null} for none
 	 */
@@ -104,12 +164,21 @@ final class AgentWebContext extends AbstractWebContext {
 	}
 
 	/**
-	 * Sets, or clears, the delete awaiting the person's confirmation.
+	 * Sets, or clears, the operation awaiting the person's confirmation.
 	 *
 	 * @param pendingConfirmation the pending confirmation, or {@code null} to clear it
 	 */
 	void setPendingConfirmation(@Nullable PendingConfirmation pendingConfirmation) {
 		this.pendingConfirmation = pendingConfirmation;
+	}
+
+	/**
+	 * Returns the zoom stack, outermost first, for the engine to push, pop and replace frames on.
+	 *
+	 * @return the frames, empty at the record itself; never {@code null}
+	 */
+	@Nonnull List<Frame> getFrames() {
+		return frames;
 	}
 
 	/**

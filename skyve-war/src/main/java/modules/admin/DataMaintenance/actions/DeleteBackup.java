@@ -4,6 +4,7 @@ import java.io.File;
 
 import org.skyve.CORE;
 import org.skyve.impl.backup.ExternalBackup;
+import org.skyve.metadata.controller.AgentPolicy;
 import org.skyve.metadata.controller.ServerSideAction;
 import org.skyve.metadata.controller.ServerSideActionResult;
 import org.skyve.util.FileUtil;
@@ -17,6 +18,7 @@ import modules.admin.domain.DataMaintenance;
 /**
  * Deletes selected backup files from the maintenance backup location.
  */
+@AgentPolicy(AgentPolicy.Kind.human)
 public class DeleteBackup implements ServerSideAction<DataMaintenance> {
     private static final Logger LOGGER = SkyveLoggerFactory.getLogger(DeleteBackup.class);
 

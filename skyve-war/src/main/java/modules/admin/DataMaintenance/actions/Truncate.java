@@ -4,6 +4,7 @@ import org.skyve.CORE;
 import org.skyve.EXT;
 import org.skyve.domain.messages.Message;
 import org.skyve.domain.messages.ValidationException;
+import org.skyve.metadata.controller.AgentPolicy;
 import org.skyve.metadata.controller.ServerSideAction;
 import org.skyve.metadata.controller.ServerSideActionResult;
 import org.skyve.web.WebContext;
@@ -15,6 +16,7 @@ import modules.admin.domain.DataMaintenance;
 /**
  * Truncates selected persisted data as part of maintenance operations.
  */
+@AgentPolicy(AgentPolicy.Kind.never)
 public class Truncate implements ServerSideAction<DataMaintenance> {
 	@Inject
 	@SuppressWarnings("java:S6813") // allow member injection

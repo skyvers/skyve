@@ -86,9 +86,11 @@ What is new in Skyve 12, and what an application has to do to take it.
 - **Agents, off until you switch them on.** An AI agent (an MCP client such as Claude Code) can find and read what
   a user can see, as that user, through `POST /mcp` and a token the user issues in the new "Agent Tokens" list. With
   a read token it describes the user's modules, documents and lists, searches them, and queries the user's lists;
-  with a read and write token it also opens records in their views, fills them in, runs their actions and saves
-  them, through the view as the user would, and deletes only with the person's confirmation. A customer has it only
-  when its customer XML lists `<agentRoles>`. See [The agent service](#the-agent-service).
+  with a read and write token it also opens records in their views, fills them in (grids, zoomed-in rows and lookups'
+  records included), runs their actions and saves them, through the view as the user would, and deletes, or runs an
+  action tagged `@AgentPolicy(human)`, only with the person's confirmation; an action tagged `@AgentPolicy(never)` is
+  never run by an agent. A customer has it only when its customer XML lists `<agentRoles>`. See
+  [The agent service](#the-agent-service).
 
 ## Upgrading: what breaks
 
@@ -245,9 +247,11 @@ Work through this list. Each item links to the detail.
     project that keeps its own copy of the schemas needs the new `customer.xsd` (`<agentRoles>`) and `module.xsd`
     (the `CR_DC` permission). See [The agent service](#the-agent-service).
 35. **To switch agents on, take the `/mcp` servlet and its Spring Security chain, then add `<agentRoles>`.**
-    Without `<agentRoles>` nothing changes, and without the servlet `/mcp` does not exist. Only a delete waits for
-    a person: every other view action, your application's own included, runs on the agent's `confirmed: true`, so
-    review what the views your agent users reach let them run. See [Switching agents on](#switching-agents-on) and
+    Without `<agentRoles>` nothing changes, and without the servlet `/mcp` does not exist. Only a delete and an
+    action tagged `@AgentPolicy(human)` wait for a person, and an action tagged `@AgentPolicy(never)` is refused to
+    agents: every other view action, your application's own included, runs on the agent's `confirmed: true`, so tag
+    your own destructive or externally visible actions before your agent users reach them. See
+    [Switching agents on](#switching-agents-on), [Tagging actions for agents](#tagging-actions-for-agents) and
     [The agent service](#the-agent-service).
 36. **The conversation engine's values class moved**, from `org.skyve.impl.web.service.conversation.ConversationValues`
     to `org.skyve.impl.web.service.agent.AgentValues`, and writes every decimal in plain notation: a `Decimal10` zero
@@ -1694,7 +1698,7 @@ more. Four tools read, with any token:
 A document or list the user cannot see is answered as one that does not exist. A read changes no data: its
 request ends in a rollback.
 
-Nine more tools work on records, with a `write` token only (a `read` token does not list them, and calling one
+Sixteen more tools work on records, with a `write` token only (a `read` token does not list them, and calling one
 answers "Unknown tool"). Each works through the record's view, which is the guard: an agent sees and changes only
 what the view shows the user and lets the user change, and runs only the actions the view offers.
 
@@ -1707,13 +1711,32 @@ what the view shows the user and lets the user change, and runs only the actions
 - `set`: one field, or several in order in one call (up to 50), each as the user would set it, with its change
   handlers and rerenders. A value the widget would not offer (a combo's or lookup's), a field the view hides or
   disables, or a number outside a spinner's range is refused; if one value of a call is refused, none of the call is
-  kept.
+  kept. A cell of an inline data grid is set with the grid's binding and the row's id (`grid` and `row`) beside the
+  column's binding.
 - `find`: the records a lookup would offer for a search text, a page at a time, as the lookup's own list (its filter
   parameters included) shows them. The text is matched as PrimeFaces' lookup matches it, so case matters where the
   database compares text with case (H2 and PostgreSQL). `set` of a lookup takes one of their ids.
 - `action`: a view action, as its button would run it.
-- `save`, which also needs `confirmed: true` when the view gives Save a confirm text; `cancel`, which ends the
-  conversation and discards what was not saved; `delete`.
+- `save`, which also needs `confirmed: true` when the view gives Save a confirm text; `ok`, which saves as the view's
+  OK does (its bizlet's `preExecute(OK)`) and ends the conversation, answering the saved record's id; `cancel`, which
+  ends the conversation and discards what was not saved; `delete`.
+- Grids: the observation lists the view's data grids, data repeaters, list grids, list repeaters and tree grids
+  (`grids`), each with its columns, at most 50 of its rows (each row's id, typed values, and whether it may be zoomed
+  into or removed) and what it offers. `rows` reads more of a grid's rows (up to 200 a call), and a list grid's rows
+  filtered and sorted on its filterable and sortable columns; the list's own parameters come from the record, never
+  from the agent. `add` adds a row to a data grid (with the row bizlet's `preExecute(Add)`; a grid's added handlers
+  are not run, as no browser runs them) and zooms into it unless the grid is inline; `remove` removes a row, or the
+  row zoomed into, running the bizlet's `preExecute(Remove)` and the grid's removed handlers; `select` selects a row,
+  setting the grid's selected id binding and running its selected handlers. A list grid's zoom and add open its
+  record in a new conversation, whose observation names the one it came from (`openedFrom`), or in the same
+  conversation when the grid continues it.
+- Zoom: `zoomIn` zooms into a data grid's row (with `preExecute(Edit)`), a lookup's record with its Edit (for a user
+  who may update it), or a `zoomIn` widget's record; `add` of a lookup makes a new record with its New, attached to
+  the lookup. The observation then shows the zoomed-in record's view, with the path from the record (`zoom`), and the
+  other tools work there. `zoomOut` runs the bizlet's `preExecute(ZoomOut)`, validates the zoomed-in record (refused
+  `invalid` with its messages, still zoomed in), and runs the grid's edited handlers, or the lookup's edited or added
+  handlers. Below the record, `save`, `ok` and `delete` are refused `zoomedIn`; at the record `zoomOut` is refused
+  `notZoomedIn`. An empty association cannot be zoomed into.
 
 Values are written as `query` writes them. A conversation keeps the record's unsaved changes between calls, as a
 browser's does; work that application code does during a call (a bizlet that saves another record, say) is committed
@@ -1725,28 +1748,32 @@ validation as in the browser; Skyve's validation messages come back as the refus
 Views are chosen for the UX/UI name `agent`: until Skyve has that UX/UI, an agent sees the generic view (or an
 application's own `views/agent/` view, if it has one: rename any such folder that means something else), and the
 user's access to a document is checked in any UX/UI. An agent never sees or sets an attribute marked `secret` (such
-as a password), which is answered as a field the view does not show, and cannot open `admin.AgentToken`. Grids,
-zoom, a lookup's edit and add buttons, content, background tasks, client-only event actions and bizlet questions
-are not available to agents yet: they are refused, and the agent is told why.
+as a password), which is answered as a field the view does not show, nor a grid column bound to one, and cannot open
+`admin.AgentToken`. Content, background tasks, client-only event actions, a list grid's remove and bizlet questions are
+not available to agents yet: they are refused, and the agent is told why.
 
 **Confirmations.** An action or a save whose view asks the user to confirm it (`confirm="..."`, which the observation
-shows with the action) is refused `confirmationRequired`, with the text, until the agent calls it again with
-`confirmed: true`, having asked its user or read the text itself; a delete likewise, with the browser's text ("Do you
-want to delete this ...?") unless the view gives its own. **Only a delete waits for a person.** Every other action, an
-application's own actions that delete or change data in bulk included, runs on the agent's `confirmed: true` alone, so
-review what the actions of the views your agent users reach can do. A delete needs the person, not the agent: it is
-refused `humanConfirmationRequired` and the record is left alone, so that the person deletes it in Skyve, unless the
-agent's MCP client can ask the person. A record changed or deleted elsewhere since the conversation read it is refused
-`invalid` at the agent's delete, before anyone is asked. A client of MCP revision 2026-07-28 that declares form
-elicitation is asked instead (`input_required`, with a form of one yes-or-no question naming the record), and the delete
-runs when the person accepts with yes; if the record has changed since they were asked, it is refused `invalid` then.
-The client's retry must carry the refused call's arguments unchanged, `confirmed: true` included, as MCP clients do. The
-question is for the token that asked, for 5 minutes, and is used up by the first accepted answer, whatever the delete
-then answers (a retry without `confirmed: true` uses it up and deletes nothing). A decline answers `humanDeclined` and
-changes nothing, but does not withdraw the question: it can still be accepted for the rest of its 5 minutes. **Form
-elicitation is not proof of a person**: the MCP client relays the answer, and a client could answer by itself. It guards
-against a model's mistake or a prompt injection, not against a client that lies; a token is only as trustworthy as the
-client its user gives it to.
+shows with the action) is refused `confirmationRequired`, with the text, until the agent calls it again with `confirmed:
+true`, having asked its user or read the text itself; a delete likewise, with the browser's text ("Do you want to delete
+this ...?") unless the view gives its own. **Only a delete and an action tagged `@AgentPolicy(human)` wait for a
+person**, and an action tagged `@AgentPolicy(never)` is refused `notForAgents` wherever the agent reaches it (a button,
+a field's or grid's server handler); see [Tagging actions for agents](#tagging-actions-for-agents). Every other action
+runs on the agent's `confirmed: true` alone. A delete, or a call that reaches a `human` action (its button, or a `set`,
+`select`, `add`, `remove` or `zoomOut` whose handlers run it), needs the person, not the agent: it is refused
+`humanConfirmationRequired` and nothing of the call is kept, so that the person does it in Skyve, unless the agent's MCP
+client can ask the person. A record changed or deleted elsewhere since the conversation read it is refused `invalid` at
+the agent's delete, before anyone is asked. A client of MCP revision 2026-07-28 that declares form elicitation is asked
+instead (`input_required`, with a form whose message names the operation, such as "Run Send Now?", and one yes-or-no
+question naming the record), and the call runs again when the person accepts with yes; if the record has changed since
+they were asked, it is refused `invalid` then. The answer is for that call only: the same tool with the same arguments,
+on the conversation as the person saw it (any change the agent makes to the conversation in between withdraws the
+question). The client's retry must carry the refused call's arguments, `confirmed: true` included, as MCP clients do.
+The question is for the token that asked, for 5 minutes, and is used up by the first accepted answer, whatever the call
+then answers (a retry of a delete without `confirmed: true` uses it up and deletes nothing). A decline answers
+`humanDeclined` and changes nothing, but does not withdraw the question: it can still be accepted for the rest of its 5
+minutes. **Form elicitation is not proof of a person**: the MCP client relays the answer, and a client could answer by
+itself. It guards against a model's mistake or a prompt injection, not against a client that lies; a token is only as
+trustworthy as the client its user gives it to.
 
 **Conversations.** An agent's conversations are kept in the `agentConversations` cache (below), each owned by the token
 that opened it: another token, even of the same user, is told the conversation has ended. A token keeps at most 20 open
@@ -1859,6 +1886,54 @@ alter table ADM_AgentToken alter column scope varchar(5);
 -- H2
 alter table ADM_AgentToken alter column scope varchar(5);
 ```
+
+#### Tagging actions for agents
+
+`org.skyve.metadata.controller.AgentPolicy` (new) tags a server-side action class with what an agent may do with it:
+
+```java
+@AgentPolicy(AgentPolicy.Kind.human) // an agent may run it only once a person confirms it
+public class SendNow implements ServerSideAction<Communication> { ... }
+
+@AgentPolicy(AgentPolicy.Kind.never) // an agent never runs it
+public class Truncate implements ServerSideAction<DataMaintenance> { ... }
+```
+
+An untagged action runs as any other: when the view offers it to the user, on the agent's `confirmed: true` if the
+view asks for a confirmation. The policy is checked wherever an agent can reach the action: its button or link
+(`action`), a field's `server` event action during `set`, and a grid's or lookup's handlers during `select`, `add`,
+`remove` and `zoomOut`. A `never` action is refused `notForAgents` before anything of the call runs. A `human` action
+holds the whole call for the person's confirmation (see Confirmations above); once confirmed, the same call runs
+again with that action allowed, and another `human` action it then reaches is asked about in turn. The tag is
+`@Inherited`: a customer override that extends a tagged class keeps the tag unless it declares its own, and an
+override that does not extend the module's class must tag itself (`AgentPolicy.Kind.of(actionClass)` reads it).
+
+Tag your application's destructive or externally visible actions (bulk deletes, sending mail or SMS, payments, schema
+or configuration changes): `never` for what an agent must not do even with a person's confirmation, `human` for what
+needs one. Skyve tags its admin module's:
+
+- `never`: DataMaintenance Truncate, TruncateAuditLog, Drop, Create and Sync; ControlPanel DeleteTestData,
+  GenerateTestData, SwapCustomer, ExecuteQuery and ExecuteSAIL; Startup SaveChanges. They change the schema, wipe
+  data, swap the customer, run raw queries or scripts, or rewrite the server's configuration.
+- `human`: DataMaintenance Restore, DeleteBackup, Backup, DropIndexing, Reindex, ReindexData, ReindexContent,
+  RefreshDocumentTuples and CollectContentGarbage; Communication SendNow, TestSend, CreateFiles and DeleteBatch;
+  UserList InviteUsers and CreateUsers; User ResendActivation, SignOutEverywhere and GeneratePassword;
+  SelfRegistration ResendActivation; Job CancelJob and RerunJob; Jobs DeleteCompletedJobs; MonitoringDashboard Purge;
+  ControlPanel EvictFromCache, EvictSelectedCache and StopOrStartSelectedCache; Tag Clear, TagAll,
+  PerformCombination and BulkDocumentAction; Configuration SendMail; JobSchedule RunJobNow; UserAccount
+  SignOutOtherSessions; ImportExport RunImport. They delete or rebuild data or indexes, send mail, end sessions,
+  change passwords, or act in bulk.
+
+What an agent sees of a view, grids included, follows the view as the user is shown it: every condition is evaluated
+against the record the view is shown for (a zoomed-in row's own record when zoomed in), and a grid's conditions
+against the record that owns the grid, never the row, as both renderers do. A data grid offers add, zoom and remove
+unless it is `editable="false"`, the operation's `show...` is false or its disable condition is true; its cells can be
+set only in an `inline` grid, through a column that is not `editable="false"` and whose widget is not disabled. A
+disabled grid offers nothing, zoom included (SmartClient alone lets a user zoom into a disabled grid's row), and data
+and list repeaters are read-only. A lookup's Edit and New are offered when the lookup is visible, enabled, not
+`editable="false"` and the button is not disabled; a `zoomIn` when it is visible, enabled and has a record. List
+widgets are named by their query (or model), with `#2` for a second one on the same query in a view; data widgets by
+their binding.
 
 #### The agent conversations cache (required)
 

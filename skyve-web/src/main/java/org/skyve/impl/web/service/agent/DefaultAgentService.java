@@ -1,14 +1,18 @@
 package org.skyve.impl.web.service.agent;
 
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.AbstractMap.SimpleImmutableEntry;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.UUID;
 
 import org.skyve.agent.AgentAnswer;
@@ -27,10 +31,13 @@ import org.skyve.domain.messages.SecurityException;
 import org.skyve.domain.types.OptimisticLock;
 import org.skyve.impl.agent.AgentTokens;
 import org.skyve.impl.agent.AgentTokens.TokenRow;
+import org.skyve.impl.bind.BindUtil;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.user.UserImpl;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.web.service.agent.AgentWebContext.PendingConfirmation;
+import org.skyve.impl.web.service.agent.ConversationEngine.Hold;
+import org.skyve.impl.web.service.agent.ConversationEngine.Opening;
 import org.skyve.metadata.repository.ProvidedRepository;
 import org.skyve.metadata.user.User;
 import org.skyve.util.OWASP;
@@ -57,7 +64,8 @@ import jakarta.annotation.Nullable;
  * transaction, runs the engine as the principal's user, keeps the conversation (committing its transaction) when the
  * operation changed it, else rolls back, then closes that persistence and makes the caller's the thread's again. A
  * refused or failed operation is rolled back and the conversation is not kept, so it stays as it was; the one
- * exception is a delete held for the person's confirmation, whose pending confirmation is kept.
+ * exception is an operation held for the person's confirmation (a delete, or a call reaching an action tagged
+ * {@code @AgentPolicy(human)}), whose pending confirmation is kept.
  *
  * <p>The rate limit is {@value #REQUESTS_PER_MINUTE} requests a minute for each user, all of the user's tokens
  * together, counted when a request is authenticated, whatever it then does (a tool call, a tool list, a ping), so that
@@ -224,8 +232,11 @@ public class DefaultAgentService implements AgentService {
 	 * {@inheritDoc}
 	 *
 	 * @implNote The confirmation is checked in the conversation, held by this request: its id (compared in constant
-	 * 			time), its expiry, and the bean and optimistic lock it was asked for. It is then cleared and the
-	 * 			conversation kept, before the delete runs, so that it is used up whatever the delete answers.
+	 * 			time), its expiry, the tool and the digest of the arguments ({@link #digest(Map)}) of the call it
+	 * 			holds, and the record and optimistic lock it was asked for. It is then cleared and the conversation
+	 * 			kept, before the call runs again, so that it is used up whatever the call answers. Any change kept to
+	 * 			the conversation after the person was asked clears the confirmation, so that the call is replayed on
+	 * 			the state the person saw.
 	 */
 	@Override
 	public @Nonnull AgentAnswer confirm(@Nonnull AgentPrincipal principal,
@@ -260,7 +271,7 @@ public class DefaultAgentService implements AgentService {
 			if ((scope == null) || (! principal.scopes().contains(scope))) {
 				throw new AgentRefusal(AgentRefusal.NOT_FOUND, "There is no tool " + tool);
 			}
-			if ((confirmationId != null) && (! AgentTools.DELETE.equals(tool))) {
+			if ((confirmationId != null) && (scope != AgentScope.write)) {
 				throw expired();
 			}
 			Map<String, Object> answer = (scope == AgentScope.write) ?
@@ -327,33 +338,72 @@ public class DefaultAgentService implements AgentService {
 	}
 
 	/**
-	 * Runs a conversation tool on its conversation: rolls back the caller's transaction, which has nothing left to do,
-	 * so that the call holds one database connection; opens a conversation, or holds and resumes the principal's; runs
-	 * the operation in the conversation's own transaction, as the principal's user; keeps the conversation when the
-	 * operation changed it (or ends it for {@value AgentTools#DELETE} and {@value AgentTools#CANCEL}), else rolls back;
-	 * then closes the conversation's persistence, releases the conversation, and makes the caller's persistence the
-	 * thread's again, whatever failed before.
-	 *
-	 * <p>A refusal or failure rolls back and leaves the conversation as it was, except a delete held for the person's
-	 * confirmation, whose pending confirmation is kept and answered as an {@link AgentConfirmation}.
+	 * Runs a conversation tool on its conversation (see {@link #conversation}); when the operation opens a record in a
+	 * new conversation, as a list grid's zoom or add does unless the grid continues the conversation, then opens it
+	 * (after the first conversation's call has ended, so that the call still holds one connection at a time) and
+	 * answers the new conversation's observation, with {@value AgentTools#OPENED_FROM_KEY} naming the first.
 	 *
 	 * @param principal the agent; never {@code null}
 	 * @param tool the conversation tool; never {@code null}
 	 * @param arguments the tool's arguments; never {@code null}
 	 * @param confirmationId the id of the confirmation the person gave, or {@code null} for a call
 	 * @return the tool's result; never {@code null}
-	 * @throws AgentRefusal for the tool's refusals; {@value AgentRefusal#CONFIRMATION_EXPIRED} for a confirmation that
-	 * 			is not the conversation's pending one (and the caller answers one for a conversation that cannot be
-	 * 			resumed so too)
+	 * @throws AgentRefusal for the tool's refusals
 	 * @throws IllegalStateException wrapping a checked exception of application code
 	 */
 	private static @Nonnull Map<String, Object> converse(@Nonnull AgentPrincipal principal,
 															@Nonnull String tool,
 															@Nonnull Map<String, Object> arguments,
 															@Nullable String confirmationId) {
+		Conversed first = conversation(principal, tool, arguments, confirmationId, null);
+		Opening opening = first.opening();
+		if (opening == null) {
+			return first.result();
+		}
+		Map<String, Object> result = conversation(principal, AgentTools.OPEN, arguments, null, opening).result();
+		result.put(AgentTools.OPENED_FROM_KEY, arguments.get(AgentTools.CONVERSATION_KEY));
+		return result;
+	}
+
+	/**
+	 * What a call on a conversation answered: its result, or the record it opens in a new conversation.
+	 *
+	 * @param result the tool's result; never {@code null}
+	 * @param opening the record to open in a new conversation, or {@code null} for none
+	 */
+	private record Conversed(@Nonnull Map<String, Object> result, @Nullable Opening opening) {}
+
+	/**
+	 * Runs a conversation tool on its conversation: rolls back the caller's transaction, which has nothing left to do,
+	 * so that the call holds one database connection; opens a conversation, or holds and resumes the principal's; runs
+	 * the operation in the conversation's own transaction, as the principal's user; keeps the conversation when the
+	 * operation changed it (or ends it when it ended: a cancel, or a delete or ok of the record), else rolls back;
+	 * then closes the conversation's persistence, releases the conversation, and makes the caller's persistence the
+	 * thread's again, whatever failed before.
+	 *
+	 * <p>A refusal or failure rolls back and leaves the conversation as it was, except a call held for the person's
+	 * confirmation, whose pending confirmation is kept and answered as an {@link AgentConfirmation}.
+	 *
+	 * @param principal the agent; never {@code null}
+	 * @param tool the conversation tool; never {@code null}
+	 * @param arguments the tool's arguments; never {@code null}
+	 * @param confirmationId the id of the confirmation the person gave, or {@code null} for a call
+	 * @param opening the record to open in a new conversation, which only the engine's answer gives, or {@code null}
+	 * 			to run the tool
+	 * @return the tool's result or the record to open; never {@code null}
+	 * @throws AgentRefusal for the tool's refusals; {@value AgentRefusal#CONFIRMATION_EXPIRED} for a confirmation that
+	 * 			is not the conversation's pending one for this call (and the caller answers one for a conversation that
+	 * 			cannot be resumed so too)
+	 * @throws IllegalStateException wrapping a checked exception of application code
+	 */
+	private static @Nonnull Conversed conversation(@Nonnull AgentPrincipal principal,
+													@Nonnull String tool,
+													@Nonnull Map<String, Object> arguments,
+													@Nullable String confirmationId,
+													@Nullable Opening opening) {
 		String principalKey = principal.key();
-		boolean opening = AgentTools.OPEN.equals(tool);
-		String webId = opening ? null : AgentTools.requiredString(arguments, AgentTools.CONVERSATION_KEY);
+		boolean opens = AgentTools.OPEN.equals(tool);
+		String webId = opens ? null : AgentTools.requiredString(arguments, AgentTools.CONVERSATION_KEY);
 		String key = (webId == null) ? UUID.randomUUID().toString() : AgentConversations.key(webId);
 		AbstractPersistence caller = AbstractPersistence.get();
 		// the caller's work is done once the agent is authenticated: end its transaction, and with it its connection,
@@ -376,23 +426,27 @@ public class DefaultAgentService implements AgentService {
 			conversation.begin();
 			User user = principal.user();
 			conversation.setUser(user);
-			if (confirmationId != null) {
-				useConfirmation(context, confirmationId);
-			}
-			ConversationEngine engine = new ConversationEngine(user, context, conversation);
+			Set<String> confirmed = (confirmationId == null) ? Set.of() : useConfirmation(context, confirmationId, tool, arguments);
+			ConversationEngine engine = new ConversationEngine(user, context, conversation, confirmed);
 			Map<String, Object> result;
 			try {
-				result = run(engine, tool, arguments, confirmationId != null);
+				result = (opening == null) ? run(engine, tool, arguments) : open(engine, opening);
 			}
 			catch (AgentRefusal e) {
-				if (AgentRefusal.HUMAN_CONFIRMATION_REQUIRED.equals(e.getCode())) {
+				Hold hold = engine.getHold();
+				if (hold != null) {
 					kept = true;
-					throw hold(context, conversation, Objects.requireNonNull(webId, "A held delete's conversation"), e);
+					throw hold(context, conversation, Objects.requireNonNull(webId, "A held call's conversation"), tool, arguments, hold, e);
 				}
 				throw e;
 			}
+			Opening next = engine.getOpening();
+			if (next != null) {
+				// the conversation is left as it was: its call only decided what to open
+				return new Conversed(Map.of(), next);
+			}
 			kept = keep(tool, engine, context, conversation);
-			return result;
+			return new Conversed(result, null);
 		}
 		finally {
 			// nested, so that the conversation is released and the caller's persistence restored even if ending the
@@ -434,41 +488,60 @@ public class DefaultAgentService implements AgentService {
 	}
 
 	/**
-	 * Keeps the one write of a delete held for the person's confirmation, its pending confirmation, with nothing else
-	 * of the request: rolls the request back, and keeps the conversation as it was cached before the request (which
-	 * the busy lock has kept as it was) with the pending confirmation set on it. Not the request's conversation, whose
-	 * session the delete cleared to read the stored copy: a conversation kept so would have its bean and its lazy
-	 * state detached.
+	 * Keeps the one write of a call held for the person's confirmation, its pending confirmation, with nothing else of
+	 * the call: rolls the call back, and keeps the conversation as it was cached before the call (which the busy lock
+	 * has kept as it was) with the pending confirmation set on it, bound to the tool, a digest of the arguments, and the
+	 * record and optimistic lock of the conversation as cached, which is what the person is asked about. Not the call's
+	 * conversation, whose state the call may have half changed, and whose session a delete cleared to read the stored
+	 * copy: a conversation kept so would have its bean and its lazy state detached.
 	 *
-	 * @param context the request's conversation, holding the pending confirmation; never {@code null}
-	 * @param conversation the request's persistence; never {@code null}
+	 * @param context the call's conversation; never {@code null}
+	 * @param conversation the call's persistence; never {@code null}
 	 * @param webId the conversation's web id, as the call named it; never {@code null}
+	 * @param tool the held call's tool; never {@code null}
+	 * @param arguments the held call's arguments; never {@code null}
+	 * @param hold what the engine holds for the person; never {@code null}
 	 * @param refusal the engine's {@value AgentRefusal#HUMAN_CONFIRMATION_REQUIRED} refusal; never {@code null}
 	 * @return the refusal to answer, with the person's confirmation; never {@code null}
 	 */
 	private static @Nonnull AgentRefusal hold(@Nonnull AgentWebContext context,
 												@Nonnull AbstractPersistence conversation,
 												@Nonnull String webId,
+												@Nonnull String tool,
+												@Nonnull Map<String, Object> arguments,
+												@Nonnull Hold hold,
 												@Nonnull AgentRefusal refusal) {
 		conversation.rollback();
-		PendingConfirmation pending = Objects.requireNonNull(context.getPendingConfirmation(), "The held delete's confirmation");
 		AgentWebContext before = AgentConversations.get(context.getPrincipalKey(), webId);
 		AbstractPersistence beforePersistence = Objects.requireNonNull(before.getConversation(), CONVERSATION_PERSISTENCE);
 		try {
+			Bean cached = before.getCurrentBean();
+			OptimisticLock lock = (cached instanceof PersistentBean persistent) ? persistent.getBizLock() : null;
+			PendingConfirmation pending = new PendingConfirmation(UUID.randomUUID().toString(),
+																	tool,
+																	digest(arguments),
+																	hold.operations(),
+																	cached.getBizId(),
+																	(lock == null) ? null : lock.toString(),
+																	System.currentTimeMillis() + ConversationEngine.CONFIRMATION_MILLIS,
+																	hold.message(),
+																	hold.title());
 			before.setPendingConfirmation(pending);
 			AgentConversations.put(before);
+			return new AgentRefusal(Objects.requireNonNull(refusal.getMessage()),
+									new AgentConfirmation(pending.id(), pending.message(), pending.title()));
 		}
 		finally {
-			// closes the copy's session, which was never begun; the request's persistence is closed by the caller
+			// closes the copy's session, which was never begun; the call's persistence is closed by the caller
 			beforePersistence.commit(true);
 		}
-		return new AgentRefusal(Objects.requireNonNull(refusal.getMessage()),
-								new AgentConfirmation(pending.id(), pending.message(), pending.title()));
 	}
 
 	/**
-	 * Ends or keeps a conversation after its tool answered: a delete commits and a cancel rolls back, and either
-	 * forgets the conversation; any other tool keeps it if it changed.
+	 * Ends or keeps a conversation after its tool answered: an operation that ended the conversation commits (a delete
+	 * or ok of the record) or rolls back (a cancel), and forgets the conversation; otherwise the conversation is kept if
+	 * it changed (a cancel, ok or delete of a list grid's record opened in it goes back to the record below), clearing
+	 * a pending confirmation, which is for the conversation as the person saw it.
 	 *
 	 * @param tool the conversation tool; never {@code null}
 	 * @param engine the conversation's engine; never {@code null}
@@ -481,9 +554,8 @@ public class DefaultAgentService implements AgentService {
 								@Nonnull ConversationEngine engine,
 								@Nonnull AgentWebContext context,
 								@Nonnull AbstractPersistence conversation) {
-		boolean cancel = AgentTools.CANCEL.equals(tool);
-		if (cancel || AgentTools.DELETE.equals(tool)) {
-			if (cancel) {
+		if (engine.isEnded()) {
+			if (AgentTools.CANCEL.equals(tool)) {
 				conversation.rollback();
 			}
 			conversation.commit(false);
@@ -491,6 +563,7 @@ public class DefaultAgentService implements AgentService {
 			return true;
 		}
 		if (engine.isChanged()) {
+			context.setPendingConfirmation(null);
 			AgentConversations.put(context);
 			return true;
 		}
@@ -498,23 +571,31 @@ public class DefaultAgentService implements AgentService {
 	}
 
 	/**
-	 * Uses up the person's confirmation of a held delete: the conversation's pending confirmation must have the id, be
-	 * unexpired, and be for the conversation's bean as it was when the confirmation was asked for. It is then cleared
-	 * and the conversation kept, so that it cannot be used again whatever the delete answers, and a new transaction is
-	 * begun for the delete.
+	 * Uses up the person's confirmation of a held call: the conversation's pending confirmation must have the id, be
+	 * unexpired, be for this tool and these arguments, and be for the conversation's record as it was when the
+	 * confirmation was asked for. It is then cleared and the conversation kept, so that it cannot be used again
+	 * whatever the call answers, and a new transaction is begun for the call.
 	 *
 	 * @param context the conversation, its persistence begun; never {@code null}
 	 * @param id the confirmation's id, as the person's answer carried it back; never {@code null}
+	 * @param tool the tool called; never {@code null}
+	 * @param arguments the call's arguments; never {@code null}
+	 * @return what the person confirmed: the operations the call may now run; never {@code null}
 	 * @throws AgentRefusal {@value AgentRefusal#CONFIRMATION_EXPIRED} if the conversation has no such pending
 	 * 			confirmation
 	 */
-	private static void useConfirmation(@Nonnull AgentWebContext context, @Nonnull String id) {
+	private static @Nonnull Set<String> useConfirmation(@Nonnull AgentWebContext context,
+														@Nonnull String id,
+														@Nonnull String tool,
+														@Nonnull Map<String, Object> arguments) {
 		PendingConfirmation pending = context.getPendingConfirmation();
 		Bean bean = context.getCurrentBean();
 		OptimisticLock lock = (bean instanceof PersistentBean persistent) ? persistent.getBizLock() : null;
 		if ((pending == null) ||
 				(! MessageDigest.isEqual(pending.id().getBytes(StandardCharsets.UTF_8), id.getBytes(StandardCharsets.UTF_8))) ||
 				(System.currentTimeMillis() >= pending.expires()) ||
+				(! pending.tool().equals(tool)) ||
+				(! pending.digest().equals(digest(arguments))) ||
 				(! pending.bizId().equals(bean.getBizId())) ||
 				(! Objects.equals(pending.bizLock(), (lock == null) ? null : lock.toString()))) {
 			throw expired();
@@ -522,6 +603,68 @@ public class DefaultAgentService implements AgentService {
 		context.setPendingConfirmation(null);
 		AgentConversations.put(context);
 		Objects.requireNonNull(context.getConversation(), CONVERSATION_PERSISTENCE).begin();
+		return pending.operations();
+	}
+
+	/**
+	 * Returns a digest of a call's arguments, the same for the same names and values in any order of names: SHA-256,
+	 * Base64, of a canonical form in which each object's members are sorted by name, each string is prefixed by its
+	 * length, and each number is written as its plain decimal with no trailing zeros.
+	 *
+	 * @param arguments the arguments, as read from JSON; never {@code null}
+	 * @return the digest; never {@code null}
+	 */
+	static @Nonnull String digest(@Nonnull Map<String, Object> arguments) {
+		StringBuilder canonical = new StringBuilder(256);
+		canonical(canonical, arguments);
+		try {
+			byte[] hash = MessageDigest.getInstance("SHA-256").digest(canonical.toString().getBytes(StandardCharsets.UTF_8));
+			return Base64.getEncoder().encodeToString(hash);
+		}
+		catch (NoSuchAlgorithmException e) {
+			// every Java platform has SHA-256
+			throw new IllegalStateException(e);
+		}
+	}
+
+	/**
+	 * Appends the canonical form of a JSON value (see {@link #digest(Map)}).
+	 *
+	 * <p>Complexity: O(n log n) time, where n is the number of members, for the sorting.
+	 *
+	 * @param result what to append to; never {@code null}
+	 * @param value a map, list, string, number, boolean or {@code null}
+	 */
+	private static void canonical(@Nonnull StringBuilder result, @Nullable Object value) {
+		if (value instanceof Map<?, ?> map) {
+			Map<String, Object> sorted = new TreeMap<>();
+			for (Map.Entry<?, ?> entry : map.entrySet()) {
+				sorted.put(String.valueOf(entry.getKey()), entry.getValue());
+			}
+			result.append('{');
+			for (Map.Entry<String, Object> entry : sorted.entrySet()) {
+				canonical(result, entry.getKey());
+				canonical(result, entry.getValue());
+			}
+			result.append('}');
+		}
+		else if (value instanceof List<?> list) {
+			result.append('[');
+			for (Object item : list) {
+				canonical(result, item);
+			}
+			result.append(']');
+		}
+		else if (value instanceof String string) {
+			result.append('s').append(string.length()).append(':').append(string);
+		}
+		else if (value instanceof Number number) {
+			result.append('n').append(new BigDecimal(number.toString()).stripTrailingZeros().toPlainString()).append(';');
+		}
+		else {
+			// a boolean or null
+			result.append('b').append(value).append(';');
+		}
 	}
 
 	/**
@@ -539,15 +682,13 @@ public class DefaultAgentService implements AgentService {
 	 * @param engine the engine on the conversation; never {@code null}
 	 * @param tool the conversation tool; never {@code null}
 	 * @param arguments the tool's arguments; never {@code null}
-	 * @param humanConfirmed whether the person confirmed this call (a delete)
 	 * @return the tool's result; never {@code null}
 	 * @throws AgentRefusal for the tool's refusals
 	 * @throws IllegalStateException wrapping a checked exception of application code
 	 */
 	private static @Nonnull Map<String, Object> run(@Nonnull ConversationEngine engine,
 													@Nonnull String tool,
-													@Nonnull Map<String, Object> arguments,
-													boolean humanConfirmed) {
+													@Nonnull Map<String, Object> arguments) {
 		try {
 			return switch (tool) {
 				case AgentTools.OPEN -> {
@@ -573,16 +714,51 @@ public class DefaultAgentService implements AgentService {
 				}
 				case AgentTools.CANCEL -> {
 					AgentTools.refuseOtherArguments(arguments, AgentTools.CONVERSATION_KEY);
-					yield Map.of(AgentTools.CANCELLED_KEY, Boolean.TRUE);
+					yield engine.cancel();
 				}
 				case AgentTools.DELETE -> {
 					AgentTools.refuseOtherArguments(arguments, AgentTools.CONVERSATION_KEY, AgentTools.CONFIRMED_KEY);
-					engine.delete(AgentTools.optionalBoolean(arguments, AgentTools.CONFIRMED_KEY), humanConfirmed);
-					yield Map.of(AgentTools.DELETED_KEY, Boolean.TRUE);
+					yield engine.delete(AgentTools.optionalBoolean(arguments, AgentTools.CONFIRMED_KEY));
 				}
 				case AgentTools.OBSERVE -> {
 					AgentTools.refuseOtherArguments(arguments, AgentTools.CONVERSATION_KEY);
 					yield engine.observe();
+				}
+				case AgentTools.ZOOM_IN -> {
+					AgentTools.refuseOtherArguments(arguments, AgentTools.CONVERSATION_KEY, AgentTools.BINDING_KEY, AgentTools.ROW_KEY);
+					yield engine.zoomIn(AgentTools.requiredString(arguments, AgentTools.BINDING_KEY),
+										AgentTools.optionalString(arguments, AgentTools.ROW_KEY));
+				}
+				case AgentTools.ZOOM_OUT -> {
+					AgentTools.refuseOtherArguments(arguments, AgentTools.CONVERSATION_KEY);
+					yield engine.zoomOut();
+				}
+				case AgentTools.ADD -> {
+					AgentTools.refuseOtherArguments(arguments, AgentTools.CONVERSATION_KEY, AgentTools.BINDING_KEY);
+					yield engine.add(AgentTools.requiredString(arguments, AgentTools.BINDING_KEY));
+				}
+				case AgentTools.REMOVE -> {
+					AgentTools.refuseOtherArguments(arguments, AgentTools.CONVERSATION_KEY, AgentTools.BINDING_KEY, AgentTools.ROW_KEY);
+					yield engine.remove(AgentTools.optionalString(arguments, AgentTools.BINDING_KEY),
+										AgentTools.optionalString(arguments, AgentTools.ROW_KEY));
+				}
+				case AgentTools.SELECT -> {
+					AgentTools.refuseOtherArguments(arguments, AgentTools.CONVERSATION_KEY, AgentTools.BINDING_KEY, AgentTools.ROW_KEY);
+					yield engine.select(AgentTools.requiredString(arguments, AgentTools.BINDING_KEY),
+										AgentTools.requiredString(arguments, AgentTools.ROW_KEY));
+				}
+				case AgentTools.ROWS -> {
+					AgentTools.refuseOtherArguments(arguments, AgentTools.CONVERSATION_KEY, AgentTools.BINDING_KEY, AgentTools.FILTER_KEY,
+														AgentTools.SORT_KEY, AgentTools.OFFSET_KEY, AgentTools.LIMIT_KEY);
+					yield engine.rows(AgentTools.requiredString(arguments, AgentTools.BINDING_KEY),
+										arguments.get(AgentTools.FILTER_KEY),
+										arguments.get(AgentTools.SORT_KEY),
+										AgentTools.integer(arguments, AgentTools.OFFSET_KEY, 0, 0, Integer.MAX_VALUE),
+										AgentTools.integer(arguments, AgentTools.LIMIT_KEY, AgentTools.DEFAULT_ROWS_LIMIT, 1, AgentTools.MAX_ROWS_LIMIT));
+				}
+				case AgentTools.OK -> {
+					AgentTools.refuseOtherArguments(arguments, AgentTools.CONVERSATION_KEY, AgentTools.CONFIRMED_KEY);
+					yield engine.ok(AgentTools.optionalBoolean(arguments, AgentTools.CONFIRMED_KEY));
 				}
 				default -> throw new IllegalStateException("The conversation tool " + tool + " has no operation");
 			};
@@ -598,18 +774,44 @@ public class DefaultAgentService implements AgentService {
 	}
 
 	/**
+	 * Opens the record a list grid's zoom or add opens in a new conversation.
+	 *
+	 * @param engine the engine on the new conversation; never {@code null}
+	 * @param opening the record; never {@code null}
+	 * @return the observation; never {@code null}
+	 * @throws AgentRefusal as {@link ConversationEngine#open(Opening)} refuses
+	 * @throws IllegalStateException wrapping a checked exception of application code
+	 */
+	private static @Nonnull Map<String, Object> open(@Nonnull ConversationEngine engine, @Nonnull Opening opening) {
+		try {
+			return engine.open(opening);
+		}
+		catch (RuntimeException e) {
+			// refusals, Skyve's exceptions and programming errors as they are
+			throw e;
+		}
+		catch (Exception e) {
+			// application code's checked exception
+			throw new IllegalStateException("Opening " + opening.moduleName() + '.' + opening.documentName() + " failed", e);
+		}
+	}
+
+	/**
 	 * Reads the bindings and values of a {@value AgentTools#SET}: one {@code binding} with its {@code value}, or an
-	 * ordered list of them under {@code values}, at most {@value AgentTools#MAX_SET_VALUES}.
+	 * ordered list of them under {@code values}, at most {@value AgentTools#MAX_SET_VALUES}. A binding given with a
+	 * {@code grid} and a {@code row} is a data grid's cell: the column's binding in the row of that bizId, which is read
+	 * as the element binding {@code <grid>ElementById(<row>).<binding>} ({@link BindUtil#createIdBinding}).
 	 *
 	 * @param arguments the tool's arguments; never {@code null}
 	 * @return the bindings each with its value, in order; never {@code null} or empty
 	 * @throws AgentRefusal {@value AgentRefusal#BAD_REQUEST} for arguments that are neither a binding and a value nor
-	 * 			a list of them
+	 * 			a list of them, or a cell without both its grid and its row
 	 */
 	static @Nonnull List<Map.Entry<String, Object>> values(@Nonnull Map<String, Object> arguments) {
 		Object values = arguments.get(AgentTools.VALUES_KEY);
 		if (values == null) {
-			AgentTools.refuseOtherArguments(arguments, AgentTools.CONVERSATION_KEY, AgentTools.BINDING_KEY, AgentTools.VALUE_KEY);
+			AgentTools.refuseOtherArguments(arguments, AgentTools.CONVERSATION_KEY, AgentTools.BINDING_KEY, AgentTools.VALUE_KEY,
+												AgentTools.GRID_KEY, AgentTools.ROW_KEY);
 			return List.of(value(arguments));
 		}
 		AgentTools.refuseOtherArguments(arguments, AgentTools.CONVERSATION_KEY, AgentTools.VALUES_KEY);
@@ -626,25 +828,52 @@ public class DefaultAgentService implements AgentService {
 			for (Map.Entry<?, ?> entry : map.entrySet()) {
 				pair.put(String.valueOf(entry.getKey()), entry.getValue());
 			}
-			AgentTools.refuseOtherArguments(pair, AgentTools.BINDING_KEY, AgentTools.VALUE_KEY);
+			AgentTools.refuseOtherArguments(pair, AgentTools.BINDING_KEY, AgentTools.VALUE_KEY, AgentTools.GRID_KEY, AgentTools.ROW_KEY);
 			result.add(value(pair));
 		}
 		return result;
 	}
 
 	/**
-	 * Reads one binding and its value, which must be given, {@code null} to clear.
+	 * Reads one binding and its value, which must be given, {@code null} to clear; with a grid and a row, a data grid's
+	 * cell, as its element binding.
 	 *
 	 * @param arguments the arguments or one item of {@code values}; never {@code null}
 	 * @return the binding with its value; never {@code null}
-	 * @throws AgentRefusal {@value AgentRefusal#BAD_REQUEST} if the binding or the value is not given
+	 * @throws AgentRefusal {@value AgentRefusal#BAD_REQUEST} if the binding or the value is not given, one of the grid
+	 * 			and the row is given without the other, or the row is not a bizId
 	 */
 	private static @Nonnull Map.Entry<String, Object> value(@Nonnull Map<String, Object> arguments) {
 		String binding = AgentTools.requiredString(arguments, AgentTools.BINDING_KEY);
 		if (! arguments.containsKey(AgentTools.VALUE_KEY)) {
 			throw new AgentRefusal(AgentRefusal.BAD_REQUEST, "The argument value is required, null to clear");
 		}
+		String grid = AgentTools.optionalString(arguments, AgentTools.GRID_KEY);
+		String row = AgentTools.optionalString(arguments, AgentTools.ROW_KEY);
+		if ((grid == null) != (row == null)) {
+			throw new AgentRefusal(AgentRefusal.BAD_REQUEST, "A cell needs both its grid and its row");
+		}
+		if ((grid != null) && (row != null)) {
+			binding = BindUtil.createIdBinding(grid, rowId(row)) + '.' + binding;
+		}
 		return new SimpleImmutableEntry<>(binding, arguments.get(AgentTools.VALUE_KEY));
+	}
+
+	/**
+	 * Checks that a row argument is a bizId as an element binding can hold it: no brackets, dots or quotes.
+	 *
+	 * @param row the row argument; never {@code null}
+	 * @return the row; never {@code null}
+	 * @throws AgentRefusal {@value AgentRefusal#BAD_REQUEST} if it is not
+	 */
+	static @Nonnull String rowId(@Nonnull String row) {
+		for (int i = 0, l = row.length(); i < l; i++) {
+			char c = row.charAt(i);
+			if ((c == '(') || (c == ')') || (c == '.') || (c == '\'') || (c == '"')) {
+				throw new AgentRefusal(AgentRefusal.BAD_REQUEST, "A row is a bizId");
+			}
+		}
+		return row;
 	}
 
 	/**

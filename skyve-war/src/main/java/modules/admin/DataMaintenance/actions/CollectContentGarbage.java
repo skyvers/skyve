@@ -2,6 +2,7 @@ package modules.admin.DataMaintenance.actions;
 
 import org.skyve.EXT;
 import org.skyve.domain.messages.MessageSeverity;
+import org.skyve.metadata.controller.AgentPolicy;
 import org.skyve.metadata.controller.ServerSideAction;
 import org.skyve.metadata.controller.ServerSideActionResult;
 import org.skyve.web.WebContext;
@@ -11,6 +12,7 @@ import modules.admin.domain.DataMaintenance;
 /**
  * Runs content garbage collection to remove orphaned content entries.
  */
+@AgentPolicy(AgentPolicy.Kind.human)
 public class CollectContentGarbage implements ServerSideAction<DataMaintenance> {
 	/**
 	 * Performs the execute operation.

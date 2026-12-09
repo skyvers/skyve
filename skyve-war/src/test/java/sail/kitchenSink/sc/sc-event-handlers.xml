@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!--
+	SmartClient client-side event handlers that went wrong in the SmartClient JavaScript modernisation (#231, 0e644f4974):
+	- a setDisabled event action threw a TypeError (it called _updateDisabledState, which nothing defines), so the target
+	  was never disabled and the handler's later actions never ran;
+	- zooming out of a lookup description's New or Edit no longer ran the lookup's added or edited handlers.
+	SmartClientKitchenSinkSailIT runs it. It saves nothing: the fixtures are new instances, left unsaved.
+
+	The lookup's handlers only disable and hide Event Target under conditions that hold while the lookup can be used, and
+	the opener's rerender after Zoom Out resets Event Target anyway, so nothing on the page shows that they ran. The second
+	interaction counts the calls of the lookup's generated handler functions instead, with execute and testScript.
+-->
+<automation uxui="desktop" userAgentType="desktop" testStrategy="Verify"
+	xsi:schemaLocation="http://www.skyve.org/xml/sail ../../../../main/java/schemas/sail.xsd"
+	xmlns="http://www.skyve.org/xml/sail"
+	xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<description>Signs in as admin in SmartClient and checks two kinds of client-side event handler: a check box whose change handler disables another check box, and a lookup whose added and edited handlers run when the user zooms out of the lookup's New and Edit. Nothing is saved.</description>
+	<before>
+		<login user="admin" password="admin" />
+		<switchMode />
+	</before>
+	<interaction name="A setDisabled change handler">
+		<description>Opens a new Agent Fixture, ticks Locked (so the referenceLocked condition holds), then ticks Priority, whose change handler disables Priority Target according to referenceLocked. Priority Target must then be disabled.</description>
+		<method>
+			<navigateEdit module="kitchensink" document="AgentFixture" />
+			<dataEnter binding="locked" value="true" />
+			<testWidget binding="priorityTarget" enabled="true" />
+			<dataEnter binding="priority" value="true" />
+			<testWidget binding="priorityTarget" enabled="false" />
+		</method>
+	</interaction>
+	<interaction name="A lookup's added and edited handlers">
+		<description>Opens a new Conditions Fixture and counts the calls of lookupDescription 1's added and edited handlers. It makes a new Lookup Description with the lookup's New and zooms out, which must run the added handler once; then edits it with the lookup's Edit, changes its description and zooms out, which must run the edited handler once.</description>
+		<method>
+			<navigateEdit module="kitchensink" document="ConditionsFixture" />
+			<execute><![CDATA[
+				const item = isc.BizUtil.getCurrentView()._vm.getItem('lookupDescription1');
+				const added = item.bizAdded;
+				const edited = item.bizEdited;
+				window._sailLookupHandlers = { added: 0, edited: 0 };
+				item.bizAdded = function () {
+					window._sailLookupHandlers.added++;
+					return added.apply(this, arguments);
+				};
+				item.bizEdited = function () {
+					window._sailLookupHandlers.edited++;
+					return edited.apply(this, arguments);
+				};
+			]]></execute>
+			<lookupDescriptionNew binding="lookupDescription1" />
+			<dataEnter binding="description" value="SAIL handlers {run}" />
+			<zoomOut />
+			<testValue binding="lookupDescription1" value="SAIL handlers {run}" />
+			<testScript message="Zooming out of the lookup's New ran its added handler once, and not its edited handler"><![CDATA[
+				const calls = window._sailLookupHandlers;
+				return (calls.added === 1) && (calls.edited === 0);
+			]]></testScript>
+			<lookupDescriptionEdit binding="lookupDescription1" />
+			<dataEnter binding="description" value="SAIL handlers {run} edited" />
+			<zoomOut />
+			<testValue binding="lookupDescription1" value="SAIL handlers {run} edited" />
+			<testScript message="Zooming out of the lookup's Edit ran its edited handler once"><![CDATA[
+				const calls = window._sailLookupHandlers;
+				return (calls.added === 1) && (calls.edited === 1);
+			]]></testScript>
+		</method>
+	</interaction>
+	<after>
+		<logout />
+	</after>
+</automation>

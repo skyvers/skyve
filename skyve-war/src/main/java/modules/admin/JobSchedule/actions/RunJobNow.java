@@ -4,6 +4,7 @@ import org.skyve.CORE;
 import org.skyve.EXT;
 import org.skyve.domain.messages.Message;
 import org.skyve.domain.messages.ValidationException;
+import org.skyve.metadata.controller.AgentPolicy;
 import org.skyve.metadata.controller.ServerSideAction;
 import org.skyve.metadata.controller.ServerSideActionResult;
 import org.skyve.metadata.customer.Customer;
@@ -22,6 +23,7 @@ import modules.admin.domain.JobSchedule;
 /**
  * Runs a configured scheduled job immediately as a one-shot execution.
  */
+@AgentPolicy(AgentPolicy.Kind.human)
 public class RunJobNow implements ServerSideAction<JobSchedule> {
     private static final Logger LOGGER = SkyveLoggerFactory.getLogger(RunJobNow.class);
 

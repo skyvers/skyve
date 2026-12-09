@@ -111,6 +111,13 @@ public final class ActionAvailability extends NoOpViewVisitor {
 	private boolean directOnly;
 
 	/**
+	 * Whether the toolbar's Cancel, ZoomOut and Remove count as triggers, as for
+	 * {@link #isFrameActionOffered(User, Document, View, String, Bean, ImplicitActionName, boolean)}; the other entry
+	 * points never recognise them on the toolbar.
+	 */
+	private boolean frameActions;
+
+	/**
 	 * The widget whose event handler was entered last, or {@code null} before the first.
 	 * The walk enters a handler before visiting its event actions, and handlers do not nest, so it is the widget
 	 * of any event action being visited.
@@ -261,6 +268,86 @@ public final class ActionAvailability extends NoOpViewVisitor {
 		availability.directOnly = true;
 		availability.visit();
 		return availability.reachable;
+	}
+
+	/**
+	 * Indicates whether the view offers the user a built-in action that leaves or ends the view: OK and Cancel at the
+	 * root of a conversation, ZoomOut and Remove in a zoomed-in view.
+	 *
+	 * <p>As SmartClient's toolbar ({@code editView.js} {@code _handleToolVisibility}), a zoomed-in view never offers OK,
+	 * Save, Cancel or Delete, and a view at the root never offers ZoomOut or Remove. Otherwise the action is offered when
+	 * a trigger the user can use directly is reachable by the rules of
+	 * {@link #check(User, Document, View, String, Bean, ImplicitActionName)}: the toolbar action (declared, or expanded
+	 * from {@code <defaults/>}) is in the action panel, visible and enabled; or a button or link for it is reachable. A
+	 * {@code <server>} event action does not count. Whether a zoomed-in row may be removed (the user's right to delete
+	 * it, or that it is not yet saved) is the caller's to decide, as SmartClient decides it from the row.
+	 *
+	 * <p>Complexity: as for {@link #check(User, Document, View, String, Bean, ImplicitActionName)}.
+	 *
+	 * @param user the user the view is shown to; must not be {@code null}
+	 * @param document the document owning the view; must not be {@code null}
+	 * @param view the view the user is shown, for the UX/UI; must not be {@code null}
+	 * @param uxui the UX/UI, which resolves component fragments; must not be {@code null}
+	 * @param bean the bean the view is rendered for: the conversation's bean at the root, the zoomed-in bean in a
+	 * 			zoomed-in view; must not be {@code null}
+	 * @param implicitName {@link ImplicitActionName#OK}, {@link ImplicitActionName#Cancel},
+	 * 			{@link ImplicitActionName#ZoomOut} or {@link ImplicitActionName#Remove}; must not be {@code null}
+	 * @param zoomed whether the view is shown zoomed into a row or an association, rather than at the root
+	 * @return {@code true} if the view offers the action
+	 * @throws IllegalArgumentException if {@code implicitName} is another action
+	 */
+	@SuppressWarnings("java:S107") // the view's context and the frame it is shown in
+	public static boolean isFrameActionOffered(@Nonnull User user,
+												@Nonnull Document document,
+												@Nonnull View view,
+												@Nonnull String uxui,
+												@Nonnull Bean bean,
+												@Nonnull ImplicitActionName implicitName,
+												boolean zoomed) {
+		boolean zoomedAction = switch (implicitName) {
+			case OK, Cancel -> false;
+			case ZoomOut, Remove -> true;
+			default -> throw new IllegalArgumentException(implicitName + " is not an action that leaves or ends a view");
+		};
+		// Rule: a zoomed-in view offers only ZoomOut and Remove of these, and the root only OK and Cancel
+		if (zoomedAction != zoomed) {
+			return false;
+		}
+		ActionAvailability availability = new ActionAvailability((CustomerImpl) user.getCustomer(), document, view, uxui, bean, implicitName.name());
+		availability.requestedImplicitName = implicitName;
+		availability.directOnly = true;
+		availability.frameActions = true;
+		availability.visit();
+		return availability.reachable;
+	}
+
+	/**
+	 * Decides whether a grid of the view offers the user an operation: add, zoom, edit, remove or select, by the rules
+	 * of {@link ViewGuard.Grid}, with the view's conditions evaluated against the bean. The user's rights on the grid's
+	 * row document, and whether a row is in the grid, are the caller's to check.
+	 *
+	 * <p>Complexity: as for {@link ViewGuard#guard(User, Document, View, String, Bean)}.
+	 *
+	 * @param user the user the view is shown to; must not be {@code null}
+	 * @param document the document owning the view; must not be {@code null}
+	 * @param view the view the user is shown, for the UX/UI; must not be {@code null}
+	 * @param uxui the UX/UI, which resolves component fragments; must not be {@code null}
+	 * @param bean the bean the view is rendered for; must not be {@code null}
+	 * @param gridName the grid's name ({@link ViewGuard.Grid#getName()}); must not be {@code null}
+	 * @param operation the operation; must not be {@code null}
+	 * @return why the operation is refused ({@link ViewGuard.Refusal#NOT_ON_VIEW} when the view has no grid of that
+	 * 			name), or {@code null} if it is offered
+	 */
+	@SuppressWarnings("java:S107") // the view's context, the grid and the operation
+	public static @Nullable ViewGuard.Refusal refuseGridOperation(@Nonnull User user,
+																	@Nonnull Document document,
+																	@Nonnull View view,
+																	@Nonnull String uxui,
+																	@Nonnull Bean bean,
+																	@Nonnull String gridName,
+																	@Nonnull ViewGuard.Grid.Operation operation) {
+		ViewGuard.Grid grid = ViewGuard.guard(user, document, view, uxui, bean).getGrid(gridName);
+		return (grid == null) ? ViewGuard.Refusal.NOT_ON_VIEW : grid.refuse(operation);
 	}
 
 	/**
@@ -475,6 +562,48 @@ public final class ActionAvailability extends NoOpViewVisitor {
 	@Override
 	public void visitDeleteAction(@Nonnull ActionImpl action) {
 		visitToolbarAction(action, ImplicitActionName.Delete);
+	}
+
+	/**
+	 * Records the toolbar Cancel action, declared or expanded from {@code <defaults/>}, as reachable when it is requested,
+	 * available and in the action panel; only for
+	 * {@link #isFrameActionOffered(User, Document, View, String, Bean, ImplicitActionName, boolean)}.
+	 *
+	 * @param action the declaring action metadata, which may be the {@code <defaults/>} action; must not be {@code null}
+	 */
+	@Override
+	public void visitCancelAction(@Nonnull ActionImpl action) {
+		if (frameActions) {
+			visitToolbarAction(action, ImplicitActionName.Cancel);
+		}
+	}
+
+	/**
+	 * Records the toolbar ZoomOut action, declared or expanded from {@code <defaults/>}, as reachable when it is
+	 * requested, available and in the action panel; only for
+	 * {@link #isFrameActionOffered(User, Document, View, String, Bean, ImplicitActionName, boolean)}.
+	 *
+	 * @param action the declaring action metadata, which may be the {@code <defaults/>} action; must not be {@code null}
+	 */
+	@Override
+	public void visitZoomOutAction(@Nonnull ActionImpl action) {
+		if (frameActions) {
+			visitToolbarAction(action, ImplicitActionName.ZoomOut);
+		}
+	}
+
+	/**
+	 * Records the toolbar Remove action, declared or expanded from {@code <defaults/>}, as reachable when it is
+	 * requested, available and in the action panel; only for
+	 * {@link #isFrameActionOffered(User, Document, View, String, Bean, ImplicitActionName, boolean)}.
+	 *
+	 * @param action the declaring action metadata, which may be the {@code <defaults/>} action; must not be {@code null}
+	 */
+	@Override
+	public void visitRemoveAction(@Nonnull ActionImpl action) {
+		if (frameActions) {
+			visitToolbarAction(action, ImplicitActionName.Remove);
+		}
 	}
 
 	/**

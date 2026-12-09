@@ -1270,18 +1270,39 @@ flowchart LR
   menus and document permissions allow, through the same access checks (`UserAccess`) and query scopes as the UI,
   and answer a document or list the user cannot see as one that does not exist. Values are typed JSON by attribute
   type (`AgentValues`), never display text. A read's transaction is the caller's, which rolls it back.
-- **The conversation tools** (`write` scope) — `open`, `observe`, `set` (one binding or an ordered list, all or
-  nothing), `get`, `action`, `find`, `save`, `cancel` and `delete`, defined with their JSON schemas in `AgentTools` and
-  run by `ConversationEngine` (skyve-web, package-private). The engine drives a view as a browser would, with the view
-  as the guard: `ViewGuard` (skyve-core) records what the view shows, hides and disables, with each field's label,
-  help and group titles; `ActionAvailability.isDirectlyReachable` decides which actions the view offers; a combo's,
-  radio group's or lookup's value must be one the widget would offer (`find` lists a lookup's candidates through its
-  own list model and filter parameters). Views are selected for the UX/UI name `agent`, which no router names yet, so
-  the generic view is used; access is checked in any UX/UI. A `secret` attribute is never observed, set or got, and
-  `admin.AgentToken` cannot be opened. Around each operation the engine sets the persistence's audit context
-  (`AbstractPersistence.setAuditContext`), from which `RDBMSAuditInterceptor` fills `ADM_Audit.actionName` (the
-  action's class name, `Save` or `Delete`; none for `open`, or for a `set` whose change handlers run no action) and
+- **The conversation tools** (`write` scope) — `open`, `observe`, `set` (one binding or an ordered list, all or nothing;
+  a cell of an inline grid by `grid` and `row`), `get`, `action`, `find`, `save`, `ok`, `cancel` and `delete`, and the
+  grid and zoom tools `rows`, `select`, `add`, `remove`, `zoomIn` and `zoomOut`, defined with their JSON schemas in
+  `AgentTools` and run by `ConversationEngine` (skyve-web, package-private). The engine drives a view as a browser
+  would, with the view as the guard: `ViewGuard` (skyve-core) records what the view shows, hides and disables, with each
+  field's label, help and group titles; `ActionAvailability.isDirectlyReachable` decides which actions the view offers;
+  a combo's, radio group's or lookup's value must be one the widget would offer (`find` lists a lookup's candidates
+  through its own list model and filter parameters). Views are selected for the UX/UI name `agent`, which no router
+  names yet, so the generic view is used; access is checked in any UX/UI. A `secret` attribute is never observed, set or
+  got, and `admin.AgentToken` cannot be opened. Around each operation the engine sets the persistence's audit context
+  (`AbstractPersistence.setAuditContext`), from which `RDBMSAuditInterceptor` fills `ADM_Audit.actionName` (the action's
+  class name, `Save` or `Delete`; none for `open`, or for a `set` whose change handlers run no action) and
   `conversationId`. `find` matches its text as PrimeFaces' lookup does (a `LIKE`, so case follows the database).
+- **Grids and zoom** — an observation lists the view's visible grids last (`grids`): a data grid's rows (bizId,
+  column values, `canZoom`, `canRemove`) and a list or tree grid's (with module, document and, for a tree, `parentId`),
+  at most 50 a grid with `total` and `truncated`; `rows` pages one grid (at most 200 a page) and filters and sorts a
+  list grid on its filterable and sortable columns. A secret column is never listed. `ViewGuard.Grid` decides what a
+  grid offers and `ActionAvailability.isFrameActionOffered` the OK, Cancel, ZoomOut and Remove buttons. Zooming
+  pushes a frame on the conversation's `AgentWebContext` (`Frame`: a data grid row, an association's `zoomIn`, a
+  lookup's Edit or New, or a list grid row in a `continueConversation` list grid); the observed record, view and
+  guard are the top frame's, and its bean is reached from the root each call. `zoomIn` and `add` run the child's
+  bizlet `preExecute` (`Edit` or `Add`); `zoomOut` runs `preExecute(ZoomOut)`, validates the child against its
+  document and bizlet (an invalid child keeps the frame), pops it, orders a data grid's collection, and runs the
+  grid's edited or the lookup's edited or added handlers; `remove` runs `preExecute(Remove)` and the grid's removed
+  handlers. Save, ok and delete are refused `zoomedIn` below the record, and zoomOut `notZoomedIn` at it. A list grid
+  that does not continue the conversation opens its row (zoom) or a new record (add, with the grid's filter
+  parameters as new parameters) in a new conversation whose answer names the one it came from (`openedFrom`); the
+  old one is unchanged. Every operation checks the user's rights on the row's document as the renderers do (read to
+  zoom, update to edit through a lookup, create to add, delete to remove a persisted child of a child collection).
+- **Agent policy** — `@AgentPolicy` (skyve-core, `org.skyve.metadata.controller`, `@Inherited`) tags an action class
+  `human` or `never`; untagged is `agent`. The engine checks it, before anything of the call runs, wherever the
+  call can reach the action: its button, a `server` event handler during `set`, and a grid's or lookup's handlers
+  during `select`, `add`, `remove` and `zoomOut`. `never` is refused `notForAgents`; `human` holds the whole call.
 - **`AgentWebContext` and `AgentConversations`** (skyve-web) — a conversation is an `AgentWebContext`, an
   `AbstractWebContext` with no HTTP session: it keeps growls and messages as text, refuses background tasks, holds
   the principal key that opened it and a pending confirmation, and its `cacheConversationAndCycleTransaction()` keeps
@@ -1297,15 +1318,18 @@ flowchart LR
   and locks are in the node's memory (a restart forgets them), so a cluster routes `/mcp` by the `Authorization`
   header.
 - **Confirmations** — an action, a save or a delete with a view confirmation text is refused `confirmationRequired`
-  (with the text in `detail`) until the agent sends `confirmed: true`. Only a delete then waits for the person: every
-  other action runs on `confirmed: true` alone. The engine reads the record as stored (a record changed or deleted
-  elsewhere is refused `invalid` there, before the person is asked), stores a `PendingConfirmation` in the conversation
-  (5 minutes, for the stored bizId and optimistic lock, titled with its business key) and the service answers
-  `humanConfirmationRequired` with an `AgentConfirmation`, keeping only that write. `AgentService.confirm`, with the
-  confirmation's id and the refused call's arguments unchanged, checks the pending entry (compared in constant time),
-  clears it, and runs the delete, so the confirmation is used up whatever the delete answers (a retry without
-  `confirmed: true` included). Nothing withdraws it otherwise: a person's decline, which the transport answers itself,
-  leaves it until it expires. A transport that cannot ask the person never shows the id.
+  (with the text in `detail`) until the agent sends `confirmed: true`. A delete, and any call that reaches a `human`
+  action, then waits for the person: every other action runs on `confirmed: true` alone. A held call is rolled back
+  (nothing of it is kept); for a delete the engine reads the record as stored (a record changed or deleted elsewhere is
+  refused `invalid` there, before the person is asked). It stores a `PendingConfirmation` in the conversation (5
+  minutes, bound to the tool, a digest of the call's arguments that ignores their order, the operations confirmed, and
+  the root record's bizId and optimistic lock, titled with its business key) and the service answers
+  `humanConfirmationRequired` with an `AgentConfirmation`, keeping only that write; any kept change to the conversation
+  clears it. `AgentService.confirm`, with the confirmation's id, the same tool and the refused call's arguments, checks
+  the pending entry (compared in constant time) against the conversation as cached, clears it, and runs the whole call
+  again with those operations allowed, so the confirmation is used up whatever the call answers; another `human` action
+  the call then reaches is held in turn. Nothing withdraws it otherwise: a person's decline, which the transport answers
+  itself, leaves it until it expires. A transport that cannot ask the person never shows the id.
 - **`McpServlet`** (skyve-web, `/mcp`) — the Model Context Protocol's Streamable HTTP transport with JSON answers, for
   both protocol eras on one endpoint (revision 2026-07-28, and 2025-03-26 to 2025-11-25 through `initialize`). It is
   stateless towards clients: Spring Security gives `/mcp` a chain of its own (`mcpFilterChain`, before the main chain)
@@ -1314,15 +1338,15 @@ flowchart LR
   `RequestLoggingAndStatisticsFilter` neither reads the session nor counts a hit for it, and its HTTP trace masks
   credential headers and token parameters. It checks, in order, the `Origin` (a browser page of another site is
   refused), the body (one JSON-RPC message of at most 64 KiB, read as typed JSON so no class is instantiated), the
-  remote address (20 failed authentications a minute, then 429 before the token is looked up; a 401 or 403 counts),
-  the token, then the request metadata headers (`MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name`, checked in
+  remote address (20 failed authentications a minute, then 429 before the token is looked up; a 401 or 403 counts), the
+  token, then the request metadata headers (`MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name`, checked in
   `McpHeaders`), even for a notification. A refusal is a tool error whose JSON carries the code, the message and the
-  detail's members. A held delete is asked of the person through MCP's multi round-trip form elicitation when the
-  request is of revision 2026-07-28 and declares form elicitation: `input_required` with one boolean field and the
-  confirmation's id as `requestState`; the retry's `accept` with `true` calls `confirm`, any other answer is refused
-  `humanDeclined` without calling the service. The request's own transaction ends in a rollback (a conversation
-  tool has already ended it); only the token's last use and a conversation's own work are written. An unexpected
-  failure answers a logged reference, never its message.
+  detail's members. A held call is asked of the person through MCP's multi round-trip form elicitation when the request
+  is of revision 2026-07-28 and declares form elicitation: `input_required` with one boolean field and the
+  confirmation's id as `requestState`, its message naming the operation and the record; the retry's `accept` with `true`
+  calls `confirm`, any other answer is refused `humanDeclined` without calling the service. The request's own
+  transaction ends in a rollback (a conversation tool has already ended it); only the token's last use and a
+  conversation's own work are written. An unexpected failure answers a logged reference, never its message.
 - **Tokens** — `admin.AgentToken` rows, issued by the user (`admin.AgentUser`) with the scope `read` or `write`, shown
   once and stored as a hash, at most 10 live per user and 90 days each; revoking deletes the row. See
   [The agent service](skyve-12-changes.md#the-agent-service) for switching it on.
