@@ -126,6 +126,8 @@ import org.skyve.metadata.view.View.ViewType;
 import org.skyve.sail.InterpretedWebDriverExecutor;
 import org.skyve.sail.SailUsers;
 import org.skyve.sail.SailViewRoles;
+import org.skyve.sail.engine.EngineStepResult.HoldAnswer;
+import org.skyve.sail.engine.EngineStepResult.HoldKind;
 import org.skyve.util.JSON;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -287,6 +289,8 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	private @Nullable String unsupportedBefore;
 	/** The inline grid row whose cells the steps address, or {@code null} when they address the view's fields. */
 	private @Nullable InlineRow inlineRow;
+	/** The confirmations the step being run has met and how it answered them, in the order met. */
+	private final List<EngineStepResult.Hold> holds = new ArrayList<>();
 
 	/** The procedure being run, for failure messages. */
 	private @Nonnull String procedureName = BEFORE_AUTOMATION;
@@ -471,6 +475,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	 */
 	private void executeStep(@Nonnull Step step) {
 		startingStep(step);
+		holds.clear();
 		if (! CHECKS_THE_STEP_BEFORE.contains(step.getClass())) {
 			lastAnswer = null;
 			unsupportedBefore = null;
@@ -555,14 +560,14 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	}
 
 	/**
-	 * Records what a step of the current procedure did.
+	 * Records what a step of the current procedure did, with the confirmations it met.
 	 *
 	 * @param step the step; never {@code null}
 	 * @param outcome what it did; never {@code null}
 	 * @param reason why it failed, or {@code null}
 	 */
 	private void recordStep(@Nonnull Step step, @Nonnull EngineStepResult.Outcome outcome, @Nullable String reason) {
-		results.add(new EngineStepResult(procedureName, stepNumber, opCode(step), InterpretedWebDriverExecutor.describe(step), outcome, reason));
+		results.add(new EngineStepResult(procedureName, stepNumber, opCode(step), InterpretedWebDriverExecutor.describe(step), outcome, reason, List.copyOf(holds)));
 	}
 
 	/**
@@ -579,7 +584,8 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 												opCode(step),
 												InterpretedWebDriverExecutor.describe(step),
 												EngineStepResult.Outcome.NOT_RUN,
-												"step " + stepNumber + " threw"));
+												"step " + stepNumber + " threw",
+												List.of()));
 		}
 	}
 
@@ -1441,9 +1447,9 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	}
 
 	/**
-	 * Runs a custom action, confirmed as a person clicking OK on its confirmation would, unless the step declines it
-	 * ({@code confirm="false"} on an action with confirmation text, which then does not run); then checks for error
-	 * messages unless {@code testSuccess="false"}. The engine names actions by the class they run, so the step's view
+	 * Runs a custom action, confirming any confirmation it meets as a person clicking OK would, or declining it
+	 * ({@code confirm="false"}, see {@link #confirming}), when it does not run; then checks for error messages unless
+	 * {@code testSuccess="false"}. The engine names actions by the class they run, so the step's view
 	 * action is named by its class.
 	 *
 	 * @param action the step; never {@code null}
@@ -1453,13 +1459,13 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		EngineContext context = editContext(action);
 		EngineContext.Conversation conversation = conversation(context, action);
 		String name = actionClassName(context, action.getActionName());
-		if (declined(conversation, name, action.getConfirm())) {
-			return;
-		}
 		Map<String, Object> arguments = conversationArguments(conversation);
 		arguments.put(Observations.NAME, name);
 		arguments.put(CONFIRMED, Boolean.TRUE);
-		succeeded(action, conversation, call(ACTION, arguments));
+		AgentAnswer answer = confirming(action.getConfirm(), conversation, name, ACTION, arguments);
+		if (answer != null) {
+			succeeded(action, conversation, answer);
+		}
 	}
 
 	/**
@@ -1507,36 +1513,35 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	}
 
 	/**
-	 * Saves, confirmed unless declined; then checks for error messages unless {@code testSuccess="false"}.
+	 * Saves, confirming any confirmation it meets or declining it ({@code confirm="false"}, see {@link #confirming});
+	 * then checks for error messages unless {@code testSuccess="false"}.
 	 *
 	 * @param save the step; never {@code null}
 	 */
 	@Override
 	public void executeSave(@Nonnull Save save) {
 		EngineContext.Conversation conversation = conversation(editContext(save), save);
-		if (declined(conversation, "Save", save.getConfirm())) {
-			return;
-		}
 		Map<String, Object> arguments = conversationArguments(conversation);
 		arguments.put(CONFIRMED, Boolean.TRUE);
-		succeeded(save, conversation, call(SAVE, arguments));
+		AgentAnswer answer = confirming(save.getConfirm(), conversation, "Save", SAVE, arguments);
+		if (answer != null) {
+			succeeded(save, conversation, answer);
+		}
 	}
 
 	/**
-	 * Saves and ends the conversation, confirmed unless declined, and pops its contexts if it ended.
+	 * Saves and ends the conversation, confirming any confirmation it meets or declining it ({@code confirm="false"},
+	 * see {@link #confirming}), and pops its contexts if it ended.
 	 *
 	 * @param ok the step; never {@code null}
 	 */
 	@Override
 	public void executeOk(@Nonnull Ok ok) {
 		EngineContext.Conversation conversation = conversation(editContext(ok), ok);
-		if (declined(conversation, "Save", ok.getConfirm())) {
-			return;
-		}
 		Map<String, Object> arguments = conversationArguments(conversation);
 		arguments.put(CONFIRMED, Boolean.TRUE);
-		AgentAnswer answer = call(OK, arguments);
-		if (succeeded(ok, conversation, answer)) {
+		AgentAnswer answer = confirming(ok.getConfirm(), conversation, "OK", OK, arguments);
+		if ((answer != null) && succeeded(ok, conversation, answer)) {
 			closed(conversation, answer);
 		}
 	}
@@ -1556,51 +1561,49 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	}
 
 	/**
-	 * Deletes the record, confirmed unless declined: the engine holds the delete for the person, and {@link #call}
-	 * confirms it, standing in for the person (P13). Pops the conversation's contexts if it ended.
+	 * Deletes the record: the engine holds the delete for the person, and the step confirms it, standing in for the
+	 * person (P13), or declines it ({@code confirm="false"}, see {@link #confirming}). Pops the conversation's contexts
+	 * if it ended.
 	 *
 	 * @param delete the step; never {@code null}
 	 */
 	@Override
 	public void executeDelete(@Nonnull Delete delete) {
 		EngineContext.Conversation conversation = conversation(editContext(delete), delete);
-		if (declined(conversation, "Delete", delete.getConfirm())) {
-			return;
-		}
 		Map<String, Object> arguments = conversationArguments(conversation);
 		arguments.put(CONFIRMED, Boolean.TRUE);
-		AgentAnswer answer = call(DELETE, arguments);
-		if (succeeded(delete, conversation, answer)) {
+		AgentAnswer answer = confirming(delete.getConfirm(), conversation, "Delete", DELETE, arguments);
+		if ((answer != null) && succeeded(delete, conversation, answer)) {
 			closed(conversation, answer);
 		}
 	}
 
 	/**
-	 * Leaves the zoom: the engine validates the frame's bean, and pops it; the context is popped if it did.
+	 * Leaves the zoom: the engine validates the frame's bean, and pops it; the context is popped if it did. A
+	 * confirmation is confirmed or declined as for any step with {@code confirm} (see {@link #confirming}).
 	 *
 	 * @param zoomOut the step; never {@code null}
 	 */
 	@Override
 	public void executeZoomOut(@Nonnull ZoomOut zoomOut) {
 		EngineContext.Conversation conversation = conversation(editContext(zoomOut), zoomOut);
-		if (succeeded(zoomOut, conversation, call(ZOOM_OUT, conversationArguments(conversation)))) {
+		AgentAnswer answer = confirming(zoomOut.getConfirm(), conversation, "ZoomOut", ZOOM_OUT, conversationArguments(conversation));
+		if ((answer != null) && succeeded(zoomOut, conversation, answer)) {
 			pop();
 		}
 	}
 
 	/**
-	 * Removes the zoomed-in row from its grid, unless declined ({@code confirm="false"}, as the browsers ask first), and
-	 * pops the context if it did.
+	 * Removes the zoomed-in row from its grid, confirming any confirmation it meets or declining it
+	 * ({@code confirm="false"}, see {@link #confirming}), and pops the context if it did.
 	 *
 	 * @param remove the step; never {@code null}
 	 */
 	@Override
 	public void executeRemove(@Nonnull Remove remove) {
 		EngineContext.Conversation conversation = conversation(editContext(remove), remove);
-		if (Boolean.FALSE.equals(remove.getConfirm())) {
-			return;
-		}
-		if (succeeded(remove, conversation, call(REMOVE, conversationArguments(conversation)))) {
+		AgentAnswer answer = confirming(remove.getConfirm(), conversation, "Remove", REMOVE, conversationArguments(conversation));
+		if ((answer != null) && succeeded(remove, conversation, answer)) {
 			pop();
 		}
 	}
@@ -1622,20 +1625,73 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	}
 
 	/**
-	 * Indicates whether an action step declines the action's confirmation: {@code confirm="false"} on an action the
-	 * observation shows with confirmation text, which a browser then does not run.
+	 * Calls the tool of a step that has a {@code confirm}, answering the confirmations it meets as the step says.
+	 *
+	 * <p>With {@code confirm} absent or {@code true} every confirmation is confirmed, as a person clicking OK: the view
+	 * action's own confirmation text (the call carries {@code confirmed}), and each hold the engine keeps for the
+	 * person, through {@link #call}. With {@code confirm="false"} the step declines every confirmation it meets, as a
+	 * browser's No does, and what it asked for does not run: an action whose view confirmation text the observation
+	 * shows is not called; otherwise the call is made and its hold is left unconfirmed (the service has no decline
+	 * call: the hold expires with its conversation unused), and the conversation is observed before and after to check
+	 * that nothing ran. A step that declines and meets no confirmation fails, as a browser step fails when no
+	 * confirmation shows. Each confirmation is recorded in the step's result.
+	 *
+	 * @param confirm the step's {@code confirm}, or {@code null}
+	 * @param conversation the conversation; never {@code null}
+	 * @param viewAction the name the observation gives the step's action, to find its confirmation text; never
+	 * 			{@code null}
+	 * @param tool the tool the step calls; never {@code null}
+	 * @param arguments the tool's arguments; never {@code null}
+	 * @return the engine's answer, or {@code null} if the step declined a confirmation and nothing ran
+	 * @throws IllegalStateException if the step declines and meets no confirmation, or the declined call changed the
+	 * 			conversation
+	 */
+	private @Nullable AgentAnswer confirming(@Nullable Boolean confirm,
+												@Nonnull EngineContext.Conversation conversation,
+												@Nonnull String viewAction,
+												@Nonnull String tool,
+												@Nonnull Map<String, Object> arguments) {
+		boolean declining = Boolean.FALSE.equals(confirm);
+		HoldAnswer answered = declining ? HoldAnswer.DECLINED : HoldAnswer.CONFIRMED;
+		Map<String, Object> action = Observations.entry(conversation.observation(), Observations.ACTIONS, Observations.NAME, viewAction);
+		Object text = (action == null) ? null : action.get(Observations.CONFIRM);
+		if (text != null) {
+			holds.add(new EngineStepResult.Hold(HoldKind.VIEW_CONFIRMATION, tool, viewAction, text.toString(), answered));
+			LOGGER.info("Confirmation of {} {}", viewAction, answered);
+			if (declining) {
+				return null;
+			}
+		}
+		if (! declining) {
+			return call(tool, arguments, true);
+		}
+		Map<String, Object> before = observation(conversation);
+		AgentAnswer answer = call(tool, arguments, false);
+		if (answer.confirmation() == null) {
+			refuseEngineGap(answer);
+			throw new IllegalStateException("Nothing was held for <" + tool + "/> to decline: " + describeAnswer(answer));
+		}
+		Map<String, Object> after = observation(conversation);
+		if (! before.equals(after)) {
+			throw new IllegalStateException("<" + tool + "/> declined its hold but the conversation changed");
+		}
+		return null;
+	}
+
+	/**
+	 * Reads the conversation's view afresh, as it is now, without keeping it.
 	 *
 	 * @param conversation the conversation; never {@code null}
-	 * @param name the action's name in the observation; never {@code null}
-	 * @param confirm the step's {@code confirm}, or {@code null}
-	 * @return {@code true} if the action is declined and does not run
+	 * @return the observation; never {@code null}
+	 * @throws IllegalStateException if the engine refuses
 	 */
-	private static boolean declined(@Nonnull EngineContext.Conversation conversation, @Nonnull String name, @Nullable Boolean confirm) {
-		if (! Boolean.FALSE.equals(confirm)) {
-			return false;
+	private @Nonnull Map<String, Object> observation(@Nonnull EngineContext.Conversation conversation) {
+		AgentAnswer answer = call(OBSERVE, conversationArguments(conversation), true);
+		Map<String, Object> result = answer.result();
+		if (result == null) {
+			throw new IllegalStateException("The view cannot be observed: " + describeAnswer(answer));
 		}
-		Map<String, Object> action = Observations.entry(conversation.observation(), Observations.ACTIONS, Observations.NAME, name);
-		return (action != null) && (action.get(Observations.CONFIRM) != null);
+		return result;
 	}
 
 	/**
@@ -2567,11 +2623,37 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	 * 			confirmations
 	 */
 	private @Nonnull AgentAnswer call(@Nonnull String tool, @Nonnull Map<String, Object> arguments) {
+		return call(tool, arguments, true);
+	}
+
+	/**
+	 * Calls a tool as {@link #call(String, Map)} does, but, if {@code confirming} is {@code false}, leaves a hold
+	 * unconfirmed and answers the held refusal: a person's No. The service has no decline call, so the hold is not used
+	 * and expires with the conversation. Each hold met is recorded in the step's result, never with its id.
+	 *
+	 * @param tool the tool; never {@code null}
+	 * @param arguments the arguments; never {@code null}
+	 * @param confirming {@code true} to confirm each hold, {@code false} to decline the first
+	 * @return the answer, as an MCP client reads it; the held refusal if declined; never {@code null}
+	 * @throws IllegalStateException if no one is signed in, or the engine still holds the call after the most
+	 * 			confirmations
+	 */
+	private @Nonnull AgentAnswer call(@Nonnull String tool, @Nonnull Map<String, Object> arguments, boolean confirming) {
 		AgentPrincipal agent = signedIn();
 		AgentAnswer answer = keep(inTransaction(agent, () -> EXT.getAgentService().call(agent, tool, json(arguments))));
 		AgentConfirmation confirmation = answer.confirmation();
 		int confirmed = 0;
 		while (confirmation != null) {
+			HoldAnswer answered = confirming ? HoldAnswer.CONFIRMED : HoldAnswer.DECLINED;
+			holds.add(new EngineStepResult.Hold(DELETE.equals(tool) ? HoldKind.DELETE : HoldKind.HUMAN_ACTION,
+													tool,
+													confirmation.title(),
+													confirmation.message(),
+													answered));
+			LOGGER.info("Hold of {} {}", tool, answered);
+			if (! confirming) {
+				return answer;
+			}
 			// a replay that reaches more runs than the engine counted is held again, with the count raised
 			if (confirmed == MAX_CONFIRMATIONS) {
 				throw new IllegalStateException(String.format("The engine held %s again after %d confirmations: %s",

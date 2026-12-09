@@ -242,6 +242,16 @@ class SailEngineMappingH2Test extends AbstractEngineSail {
 		return result;
 	}
 
+	/**
+	 * Lists the confirmations the steps of a run met, each as the table describes it.
+	 *
+	 * @param run the run
+	 * @return each hold, described
+	 */
+	private static List<String> holds(EngineRun run) {
+		return run.steps().stream().flatMap(step -> step.holds().stream()).map(EngineStepResult.Hold::describe).toList();
+	}
+
 	@Test
 	void aDataGridsNewRowAndZoomsAreFramesOfTheConversation() {
 		fake.answer(root(false, R1, R2),
@@ -387,8 +397,11 @@ class SailEngineMappingH2Test extends AbstractEngineSail {
 		fake.answers.add(new AgentAnswer(null, AgentAnswer.HUMAN_CONFIRMATION_REQUIRED, "Confirm", null,
 											new AgentConfirmation("k1", "Delete this?", "Delete")));
 		fake.answer(Map.of("deleted", Boolean.TRUE));
-		run("<delete />");
-		assertEquals(List.of(OPEN_CALL, "delete {c=c1, confirmed=true}", "confirm k1 delete {c=c1, confirmed=true}"), fake.calls);
+		EngineRun run = run("<delete />");
+		assertAll(() -> assertEquals(List.of(OPEN_CALL, "delete {c=c1, confirmed=true}", "confirm k1 delete {c=c1, confirmed=true}"), fake.calls),
+					() -> assertEquals(List.of("view confirmation held by delete on Delete (Delete this?): confirmed",
+												"delete held by delete on Delete (Delete this?): confirmed"),
+										holds(run), run.table()));
 	}
 
 	@Test
@@ -397,9 +410,10 @@ class SailEngineMappingH2Test extends AbstractEngineSail {
 		fake.answers.add(new AgentAnswer(null, AgentAnswer.HUMAN_CONFIRMATION_REQUIRED, "Confirm", null,
 											new AgentConfirmation("k2", "Run this?", "Hold")));
 		fake.answer(root(false));
-		run("<action name=\"Hold\" />");
-		assertEquals(List.of(OPEN_CALL, "action {c=c1, confirmed=true, name=Hold}", "confirm k2 action {c=c1, confirmed=true, name=Hold}"),
-						fake.calls);
+		EngineRun run = run("<action name=\"Hold\" />");
+		assertAll(() -> assertEquals(List.of(OPEN_CALL, "action {c=c1, confirmed=true, name=Hold}", "confirm k2 action {c=c1, confirmed=true, name=Hold}"),
+										fake.calls),
+					() -> assertEquals(List.of("human action held by action on Hold (Run this?): confirmed"), holds(run), run.table()));
 	}
 
 	@Test
@@ -411,12 +425,15 @@ class SailEngineMappingH2Test extends AbstractEngineSail {
 		fake.answers.add(new AgentAnswer(null, AgentAnswer.HUMAN_CONFIRMATION_REQUIRED, "Confirm", null,
 											new AgentConfirmation("k2", "Run Hold (2 times)?", "Hold")));
 		fake.answer(root(false));
-		run("<action name=\"Hold\" />");
-		assertEquals(List.of(OPEN_CALL,
-								"action {c=c1, confirmed=true, name=Hold}",
-								"confirm k1 action {c=c1, confirmed=true, name=Hold}",
-								"confirm k2 action {c=c1, confirmed=true, name=Hold}"),
-						fake.calls);
+		EngineRun run = run("<action name=\"Hold\" />");
+		assertAll(() -> assertEquals(List.of(OPEN_CALL,
+												"action {c=c1, confirmed=true, name=Hold}",
+												"confirm k1 action {c=c1, confirmed=true, name=Hold}",
+												"confirm k2 action {c=c1, confirmed=true, name=Hold}"),
+										fake.calls),
+					() -> assertEquals(List.of("human action held by action on Hold (Run Hold?): confirmed",
+												"human action held by action on Hold (Run Hold (2 times)?): confirmed"),
+										holds(run), run.table()));
 	}
 
 	@Test
@@ -452,8 +469,91 @@ class SailEngineMappingH2Test extends AbstractEngineSail {
 	@Test
 	void aDeclinedDeleteCallsNothing() {
 		fake.answer(root(false));
-		run("<delete confirm=\"false\" />");
-		assertEquals(List.of(OPEN_CALL), fake.calls);
+		EngineRun run = run("<delete confirm=\"false\" />");
+		assertAll(() -> assertEquals(List.of(OPEN_CALL), fake.calls),
+					() -> assertEquals(List.of("view confirmation held by delete on Delete (Delete this?): declined"), holds(run), run.table()));
+	}
+
+	@Test
+	void aHeldActionTheStepDeclinesIsNeverConfirmedAndTheConversationIsChecked() {
+		// the open, the observation before the call, the hold, the observation after it
+		fake.answer(root(false), root(false));
+		fake.answers.add(new AgentAnswer(null, AgentAnswer.HUMAN_CONFIRMATION_REQUIRED, "Confirm", null,
+											new AgentConfirmation("k1", "Run Hold?", "Hold")));
+		fake.answer(root(false));
+		EngineRun run = run("<action name=\"Hold\" confirm=\"false\" />", "<testSuccess />");
+		assertAll(() -> assertEquals(List.of(OPEN_CALL,
+												"observe {c=c1}",
+												"action {c=c1, confirmed=true, name=Hold}",
+												"observe {c=c1}"),
+										fake.calls),
+					() -> assertEquals(List.of("human action held by action on Hold (Run Hold?): declined"), holds(run), run.table()));
+	}
+
+	@Test
+	void aStepThatDeclinesAndMeetsNoConfirmationFails() {
+		fake.answer(root(false), root(false), root(false));
+		EngineRun run = engineString("mapping", automation("<action name=\"Hold\" confirm=\"false\" />"));
+		String reason = run.steps().get(2).reason();
+		assertAll(() -> assertEquals(Outcome.FAILED, run.steps().get(2).outcome(), run.table()),
+					() -> assertTrue(Objects.requireNonNull(reason).startsWith("IllegalStateException: Nothing was held for <action/> to decline: "), reason),
+					() -> assertEquals(List.of(), holds(run), run.table()));
+	}
+
+	@Test
+	void everyStepWithConfirmFailsWhenItDeclinesAndNothingIsHeld() {
+		// each step's tool, its steps, and the answers it takes after the open: a zoom's frame and the observation before
+		Map<String, List<String>> steps = new LinkedHashMap<>();
+		steps.put("action", List.of("<action name=\"Hold\" confirm=\"false\" />"));
+		steps.put("save", List.of("<save confirm=\"false\" />"));
+		steps.put("ok", List.of("<ok confirm=\"false\" />"));
+		steps.put("zoomOut", List.of("<dataGridZoom binding=\"rows\" row=\"0\" />", "<zoomOut confirm=\"false\" />"));
+		steps.put("remove", List.of("<dataGridZoom binding=\"rows\" row=\"0\" />", "<remove confirm=\"false\" />"));
+		Map<String, String> reasons = new LinkedHashMap<>();
+		for (Map.Entry<String, List<String>> step : steps.entrySet()) {
+			fake.calls.clear();
+			fake.answers.clear();
+			boolean zooms = step.getValue().size() > 1;
+			fake.answer(root(false, R1));
+			if (zooms) {
+				fake.answer(frame());
+			}
+			// the observation before the call, and the call's answer, which is no hold
+			fake.answer(zooms ? frame() : root(false, R1), zooms ? frame() : root(false, R1));
+			EngineRun run = engineString("mapping", automation(step.getValue().toArray(String[]::new)));
+			EngineStepResult last = run.steps().get(run.steps().size() - 1);
+			reasons.put(step.getKey(), last.outcome() + " " + last.reason() + " " + last.holds());
+		}
+		String nothing = "FAILED IllegalStateException: Nothing was held for <";
+		assertEquals(List.of(nothing + "action/> to decline: it answered with the messages [] []",
+								nothing + "save/> to decline: it answered with the messages [] []",
+								nothing + "ok/> to decline: it answered with the messages [] []",
+								nothing + "zoomOut/> to decline: it answered with the messages [] []",
+								nothing + "remove/> to decline: it answered with the messages [] []"),
+						List.copyOf(reasons.values()), reasons.toString());
+	}
+
+	@Test
+	void aDeclineThatCannotObserveTheConversationFails() {
+		fake.answer(root(false));
+		fake.refuse("No view");
+		EngineRun run = engineString("mapping", automation("<action name=\"Hold\" confirm=\"false\" />"));
+		assertEquals("IllegalStateException: The view cannot be observed: invalid: No view", run.steps().get(2).reason(), run.table());
+	}
+
+	@Test
+	void aDeclinedHoldThatLeftTheConversationChangedFails() {
+		Map<String, Object> changed = root(false);
+		changed.put("messages", List.of(Map.of("severity", "info", "text", "It ran")));
+		fake.answer(root(false), root(false));
+		fake.answers.add(new AgentAnswer(null, AgentAnswer.HUMAN_CONFIRMATION_REQUIRED, "Confirm", null,
+											new AgentConfirmation("k1", "Run Hold?", "Hold")));
+		fake.answer(changed);
+		EngineRun run = engineString("mapping", automation("<action name=\"Hold\" confirm=\"false\" />"));
+		String reason = run.steps().get(2).reason();
+		assertAll(() -> assertEquals(Outcome.FAILED, run.steps().get(2).outcome(), run.table()),
+					() -> assertEquals("IllegalStateException: <action/> declined its hold but the conversation changed", reason, run.table()),
+					() -> assertEquals(List.of("human action held by action on Hold (Run Hold?): declined"), holds(run), run.table()));
 	}
 
 	@Test
@@ -467,14 +567,19 @@ class SailEngineMappingH2Test extends AbstractEngineSail {
 
 	@Test
 	void aDeclinedSaveOkOrRemoveCallsNothing() {
-		List<Map<String, Object>> confirming = List.of(Map.of("name", "Save", "confirm", "Save this?"));
+		List<Map<String, Object>> confirming = List.of(Map.of("name", "Save", "confirm", "Save this?"),
+														Map.of("name", "OK", "confirm", "Save and close?"),
+														Map.of("name", "Remove", "confirm", "Remove this row?"));
 		Map<String, Object> root = root(false, R1);
 		root.put("actions", confirming);
 		Map<String, Object> zoomed = frame();
 		zoomed.put("actions", confirming);
 		fake.answer(root, zoomed);
-		run("<save confirm=\"false\" />", "<dataGridZoom binding=\"rows\" row=\"0\" />", "<remove confirm=\"false\" />", "<ok confirm=\"false\" />");
-		assertEquals(List.of(OPEN_CALL, "zoomIn {binding=rows, c=c1, row=r1}"), fake.calls);
+		EngineRun run = run("<save confirm=\"false\" />", "<dataGridZoom binding=\"rows\" row=\"0\" />", "<remove confirm=\"false\" />", "<ok confirm=\"false\" />");
+		assertAll(() -> assertEquals(List.of(OPEN_CALL, "zoomIn {binding=rows, c=c1, row=r1}"), fake.calls),
+					() -> assertEquals(List.of("view confirmation held by save on Save (Save this?): declined",
+															"view confirmation held by remove on Remove (Remove this row?): declined",
+															"view confirmation held by ok on OK (Save and close?): declined"), holds(run), run.table()));
 	}
 
 	@Test

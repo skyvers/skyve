@@ -49,6 +49,8 @@ class SailEngineExecutorH2Test extends AbstractEngineSail {
 	private static final String ADMIN_PASSWORD = "admin";
 	/** The steps that sign in, before each script's own. */
 	private static final String LOGIN = "<login user=\"admin\" password=\"admin\" />";
+	/** The step that opens a new grid fixture, whose HumanAction is held for a person. */
+	private static final String NEW_GRID_FIXTURE = "<navigateEdit module=\"kitchensink\" document=\"AgentGridFixture\" />";
 	/** The step that opens a new claim. */
 	private static final String NEW_CLAIM = "<navigateEdit module=\"kitchensink\" document=\"AgentFixture\" />";
 
@@ -205,6 +207,74 @@ class SailEngineExecutorH2Test extends AbstractEngineSail {
 					() -> assertEquals(Outcome.FAILED, run.steps().get(8).outcome(), run.table()),
 					() -> assertEquals("IllegalStateException: <testValue/> has no context: navigate to a view first", reason(run, 8)),
 					() -> assertEquals(0, claims()));
+	}
+
+	/**
+	 * Lists the confirmations a step met, each as the table describes it.
+	 *
+	 * @param run the run
+	 * @param index the step's position from 0
+	 * @return each hold, described
+	 */
+	private static List<String> holds(EngineRun run, int index) {
+		return run.steps().get(index).holds().stream().map(EngineStepResult.Hold::describe).toList();
+	}
+
+	@Test
+	void aHeldActionAndADeleteAreConfirmedWithNoConfirmOrConfirmTrueAndTheTraceShowsEach() {
+		EngineRun run = engineString("holds", automation(TestStrategy.Assert,
+															LOGIN,
+															NEW_GRID_FIXTURE,
+															"<action name=\"HumanAction\" />",
+															"<testValue binding=\"humanCount\" value=\"1\" />",
+															"<action name=\"HumanAction\" confirm=\"true\" />",
+															"<testValue binding=\"humanCount\" value=\"2\" />",
+															NEW_CLAIM,
+															"<dataEnter binding=\"reference\" value=\"R-{run}\" />",
+															"<save />",
+															"<delete />",
+															"<testSuccess />"));
+		assertAll(() -> assertNull(run.failure(), run.table()),
+					() -> assertEquals(Outcome.PASSED, run.steps().get(2).outcome(), run.table()),
+					() -> assertEquals(1, holds(run, 2).size(), run.table()),
+					() -> assertTrue(holds(run, 2).get(0).startsWith("human action held by action on "), run.table()),
+					() -> assertTrue(holds(run, 2).get(0).endsWith(": confirmed"), run.table()),
+					() -> assertEquals(holds(run, 2), holds(run, 4), run.table()),
+					() -> assertEquals(List.of(), holds(run, 3), run.table()),
+					() -> assertEquals(2, holds(run, 9).size(), run.table()),
+					() -> assertTrue(holds(run, 9).get(0).startsWith("view confirmation held by delete on Delete ("), run.table()),
+					() -> assertTrue(holds(run, 9).get(1).startsWith("delete held by delete on Agent Fixture"), run.table()),
+					() -> assertTrue(holds(run, 9).get(1).endsWith(": confirmed"), run.table()),
+					() -> assertEquals(0, claims()));
+	}
+
+	@Test
+	void aHeldActionTheStepDeclinesDoesNotRunAndAnotherCallIsNotBlockedByIt() {
+		EngineRun run = engineString("declined", automation(TestStrategy.Assert,
+															LOGIN,
+															NEW_GRID_FIXTURE,
+															"<action name=\"HumanAction\" confirm=\"false\" />",
+															"<testSuccess />",
+															"<testValue binding=\"humanCount\" value=\"0\" />",
+															"<action name=\"HumanAction\" />",
+															"<testValue binding=\"humanCount\" value=\"1\" />"));
+		assertAll(() -> assertNull(run.failure(), run.table()),
+					() -> assertEquals(List.of(), run.steps(Outcome.FAILED), run.table()),
+					() -> assertEquals(1, holds(run, 2).size(), run.table()),
+					() -> assertTrue(holds(run, 2).get(0).startsWith("human action held by action on "), run.table()),
+					() -> assertTrue(holds(run, 2).get(0).endsWith(": declined"), run.table()),
+					() -> assertTrue(holds(run, 5).get(0).endsWith(": confirmed"), run.table()));
+	}
+
+	@Test
+	void aStepThatDeclinesButMeetsNoConfirmationFails() {
+		EngineRun action = engineString("not held", automation(TestStrategy.Assert, LOGIN, NEW_GRID_FIXTURE, "<action name=\"NoteSelection\" confirm=\"false\" />"));
+		EngineRun save = engineString("not held", automation(TestStrategy.Assert, LOGIN, NEW_GRID_FIXTURE, "<save confirm=\"false\" />"));
+		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.FAILED), outcomes(action), action.table()),
+					() -> assertTrue(reason(action, 2).startsWith("IllegalStateException: Nothing was held for <action/> to decline: "), reason(action, 2)),
+					() -> assertEquals(List.of(), holds(action, 2), action.table()),
+					() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.FAILED), outcomes(save), save.table()),
+					() -> assertTrue(reason(save, 2).startsWith("IllegalStateException: Nothing was held for <save/> to decline: "), reason(save, 2)));
 	}
 
 	@Test
