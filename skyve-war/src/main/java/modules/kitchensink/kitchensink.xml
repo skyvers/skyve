@@ -37,6 +37,9 @@
 		<document ref="RerenderFixture" />
 		<document ref="AgentFixtureCategory" />
 		<document ref="AgentFixture" />
+		<document ref="AgentGridFixture" />
+		<document ref="AgentGridFixtureRow" />
+		<document ref="AgentGridFixtureLine" />
 	</documents>
 	<roles>
 		<role name="dev">
@@ -157,6 +160,15 @@
 					<action name="Approve" />
 					<action name="MarkReviewed" />
 				</document>
+				<document name="AgentGridFixture" permission="CRUDD">
+					<action name="HumanAction" />
+					<action name="NeverAction" />
+					<action name="NoteSelection" />
+					<action name="LookupEdited" />
+					<action name="LookupAdded" />
+				</document>
+				<document name="AgentGridFixtureRow" permission="CRUDD" />
+				<document name="AgentGridFixtureLine" permission="CRUDD" />
 			</privileges>
 		</role>
 	</roles>
@@ -223,6 +235,9 @@
 		<list name="Agent Fixture Categories" document="AgentFixtureCategory">
 			<role name="dev" />
 		</list>
+		<edit name="Agent Grid Fixture" document="AgentGridFixture">
+			<role name="dev" />
+		</edit>
 		<!-- A tree and a calendar menu item, for SAIL's navigateTree and navigateCalendar (SmartClient only: PrimeFaces has
 			 no tree or calendar page) -->
 		<tree name="Condition Node Tree" query="qConditionsFixtureNodes">

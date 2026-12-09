@@ -6,6 +6,7 @@ import org.skyve.domain.Bean;
 import org.skyve.domain.app.admin.Communication.ActionType;
 import org.skyve.domain.messages.Message;
 import org.skyve.domain.messages.ValidationException;
+import org.skyve.metadata.controller.AgentPolicy;
 import org.skyve.metadata.controller.ServerSideAction;
 import org.skyve.metadata.controller.ServerSideActionResult;
 import org.skyve.util.CommunicationUtil;
@@ -21,6 +22,7 @@ import modules.admin.domain.Contact;
  * Server-side action for testing communication sending by overriding the recipient
  * to the current user's email address and sending to the first tagged item.
  */
+@AgentPolicy(AgentPolicy.Kind.human)
 public class TestSend implements ServerSideAction<Communication> {
 	@Inject
 	@SuppressWarnings("java:S6813") // allow member injection

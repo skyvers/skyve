@@ -18,6 +18,12 @@ public enum KitchensinkDocument implements ModuleDocument {
 	AGENT_FIXTURE("AgentFixture"),
 	/** The "AgentFixtureCategory" document. */
 	AGENT_FIXTURE_CATEGORY("AgentFixtureCategory"),
+	/** The "AgentGridFixture" document. */
+	AGENT_GRID_FIXTURE("AgentGridFixture"),
+	/** The "AgentGridFixtureLine" document. */
+	AGENT_GRID_FIXTURE_LINE("AgentGridFixtureLine"),
+	/** The "AgentGridFixtureRow" document. */
+	AGENT_GRID_FIXTURE_ROW("AgentGridFixtureRow"),
 	/** The "ConditionsFixture" document. */
 	CONDITIONS_FIXTURE("ConditionsFixture"),
 	/** The "ConditionsFixtureNode" document. */

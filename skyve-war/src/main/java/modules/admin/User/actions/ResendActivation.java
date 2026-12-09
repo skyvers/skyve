@@ -3,6 +3,7 @@ package modules.admin.User.actions;
 import org.skyve.CORE;
 import org.skyve.domain.messages.DomainException;
 import org.skyve.domain.messages.MessageSeverity;
+import org.skyve.metadata.controller.AgentPolicy;
 import org.skyve.metadata.controller.ServerSideAction;
 import org.skyve.metadata.controller.ServerSideActionResult;
 import org.skyve.util.OWASP;
@@ -14,6 +15,7 @@ import modules.admin.User.UserExtension;
  * Resends the registration email with the activation code to the user. Used when a user
  * has lost or did not receive their activation email upon registration.
  */
+@AgentPolicy(AgentPolicy.Kind.human)
 public class ResendActivation implements ServerSideAction<UserExtension> {
 	/**
 	 * Regenerates activation details and sends a replacement activation email.

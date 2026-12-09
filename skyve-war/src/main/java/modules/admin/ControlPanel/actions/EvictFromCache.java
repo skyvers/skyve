@@ -2,6 +2,7 @@ package modules.admin.ControlPanel.actions;
 
 import org.skyve.CORE;
 import org.skyve.impl.util.UtilImpl;
+import org.skyve.metadata.controller.AgentPolicy;
 import org.skyve.metadata.controller.ServerSideAction;
 import org.skyve.metadata.controller.ServerSideActionResult;
 import org.skyve.metadata.repository.CachedRepository;
@@ -12,6 +13,7 @@ import modules.admin.ControlPanel.ControlPanelExtension;
 /**
  * Evicts a specific cache entry identified by cache name and key.
  */
+@AgentPolicy(AgentPolicy.Kind.human)
 public class EvictFromCache implements ServerSideAction<ControlPanelExtension> {
 	/**
 	 * Performs the execute operation.

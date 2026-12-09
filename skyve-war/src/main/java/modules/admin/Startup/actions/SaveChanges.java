@@ -1,5 +1,6 @@
 package modules.admin.Startup.actions;
 
+import org.skyve.metadata.controller.AgentPolicy;
 import org.skyve.metadata.controller.ServerSideAction;
 import org.skyve.metadata.controller.ServerSideActionResult;
 import org.skyve.web.WebContext;
@@ -9,6 +10,7 @@ import modules.admin.Startup.StartupExtension;
 /**
  * Persists startup configuration changes to the override configuration file.
  */
+@AgentPolicy(AgentPolicy.Kind.never)
 public class SaveChanges implements ServerSideAction<StartupExtension> {
 	/**
 	 * Saves startup configuration updates.

@@ -1,6 +1,7 @@
 package modules.admin.SelfRegistration.actions;
 
 import org.skyve.CORE;
+import org.skyve.metadata.controller.AgentPolicy;
 import org.skyve.metadata.controller.ServerSideAction;
 import org.skyve.metadata.controller.ServerSideActionResult;
 import org.skyve.web.WebContext;
@@ -14,6 +15,7 @@ import modules.admin.domain.AdminDocument;
  * Resends the registration email with the activation code to the user. Used when a user
  * attempts to register an account which already exists but has not been activated.
  */
+@AgentPolicy(AgentPolicy.Kind.human)
 public class ResendActivation implements ServerSideAction<SelfRegistrationExtension> {
 	/**
 	 * Reissues activation details and sends a fresh registration email.

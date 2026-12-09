@@ -1,6 +1,7 @@
 package modules.admin.Jobs.actions;
 
 import org.skyve.CORE;
+import org.skyve.metadata.controller.AgentPolicy;
 import org.skyve.metadata.controller.ServerSideAction;
 import org.skyve.metadata.controller.ServerSideActionResult;
 import org.skyve.persistence.Persistence;
@@ -11,6 +12,7 @@ import modules.admin.domain.Jobs;
 /**
  * Deletes completed job history entries from the admin job log document.
  */
+@AgentPolicy(AgentPolicy.Kind.human)
 public class DeleteCompletedJobs implements ServerSideAction<Jobs> {
 	/**
 	 * Removes persisted job log rows and returns the current jobs bean.

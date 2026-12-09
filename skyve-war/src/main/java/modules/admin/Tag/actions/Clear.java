@@ -1,6 +1,7 @@
 package modules.admin.Tag.actions;
 
 import org.skyve.CORE;
+import org.skyve.metadata.controller.AgentPolicy;
 import org.skyve.metadata.controller.ServerSideAction;
 import org.skyve.metadata.controller.ServerSideActionResult;
 import org.skyve.persistence.Persistence;
@@ -12,6 +13,7 @@ import modules.admin.Tag.TagExtension;
  * Server-side action that clears all tagged items from a tag by deleting
  * all entries in the ADM_Tagged table and resetting the tag counts to zero.
  */
+@AgentPolicy(AgentPolicy.Kind.human)
 public class Clear implements ServerSideAction<TagExtension> {
 	/**
 	 * Removes all tagged rows associated with the current tag.

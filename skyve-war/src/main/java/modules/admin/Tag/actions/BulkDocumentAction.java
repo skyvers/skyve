@@ -3,6 +3,7 @@ package modules.admin.Tag.actions;
 import org.skyve.CORE;
 import org.skyve.EXT;
 import org.skyve.domain.messages.MessageSeverity;
+import org.skyve.metadata.controller.AgentPolicy;
 import org.skyve.metadata.controller.ServerSideAction;
 import org.skyve.metadata.controller.ServerSideActionResult;
 import org.skyve.metadata.customer.Customer;
@@ -22,6 +23,7 @@ import modules.admin.domain.AdminJob;
  * Launches the PerformDocumentActionForTagJob to execute the configured action
  * (custom or default) on all tagged items, optionally filtered by condition.
  */
+@AgentPolicy(AgentPolicy.Kind.human)
 public class BulkDocumentAction implements ServerSideAction<TagExtension> {
 	/**
 	 * Schedules the perform-document-action job and records a human-readable summary.

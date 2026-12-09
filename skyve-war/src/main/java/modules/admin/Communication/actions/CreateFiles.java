@@ -1,6 +1,7 @@
 package modules.admin.Communication.actions;
 
 import org.skyve.domain.app.admin.Communication.ActionType;
+import org.skyve.metadata.controller.AgentPolicy;
 import org.skyve.metadata.controller.ServerSideAction;
 import org.skyve.metadata.controller.ServerSideActionResult;
 import org.skyve.util.CommunicationUtil;
@@ -11,6 +12,7 @@ import modules.admin.domain.Communication;
 /**
  * Generates output files for the configured communication batch.
  */
+@AgentPolicy(AgentPolicy.Kind.human)
 public class CreateFiles implements ServerSideAction<Communication> {
 	/**
 	 * Kick off the job to generate email files for bulk send.
