@@ -11,8 +11,9 @@ import org.skyve.sail.BrowserConfiguration.Browsers;
 
 /**
  * The SmartClient kitchen sink tests that need Java: the failure messages of the steps that cannot do what they say,
- * and the client-side event handler script ({@code sc-event-handlers.xml}). The conformance scripts themselves ({@code sc-kitchensink-sail.xml}, {@code sc-kitchensink-sail-find.xml}) run in
- * the kitchen sink suite ({@code KitchenSinkSuiteSailIT}).
+ * and the client-side event handler script ({@code sc-event-handlers.xml}). The conformance scripts themselves
+ * ({@code sc-kitchensink-sail.xml}, {@code sc-kitchensink-sail-find.xml}) run in the kitchen sink suite
+ * ({@code KitchenSinkSuiteSailIT}).
  * <p>
  * Runs against the server named by {@code -Dsail.baseUrl} (required),
  * headless unless {@code -Dsail.headless=false}.

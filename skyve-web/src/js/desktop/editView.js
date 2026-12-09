@@ -261,6 +261,7 @@ isc.EditView.addMethods({
 
 	/**
 	 * Creates a new instance.
+	 * Sets the view's `_new` flag, which Zoom Out reads to run a lookup's added handlers (see `saveInstance`).
 	 * @param {Object} newParams - parameters to seed the new instance.
 	 * @param {string} formBinding - the binding of the datagrid or lookup.
 	 * @param {string} parentContext - the parent web context.
@@ -347,6 +348,7 @@ isc.EditView.addMethods({
 
 	/**
 	 * Edits an instance.
+	 * Clears the view's `_new` flag, so Zoom Out runs a lookup's edited handlers (see `saveInstance`).
 	 * @param {string} bizId - the ID of the bean to edit.
 	 * @param {string} formBinding - the binding of the datagrid or lookup.
 	 * @param {string} parentContext - the parent context.
@@ -523,6 +525,9 @@ isc.EditView.addMethods({
 
 	/**
 	 * Saves the instance.
+	 * After a successful Zoom Out, a grid row's view rerenders the opener; a lookup description's view sets the
+	 * lookup's value and runs its added handlers (the view was opened by `newInstance`, `_new`) or its edited handlers
+	 * (by `editInstance`), whose rerender or server action then replaces the opener's own rerender.
 	 * @param {boolean} validate - whether to validate.
 	 * @param {string} action - the action name.
 	 * @param {Function} completedCallback(instance, success) - callback function on completion.
@@ -573,10 +578,10 @@ isc.EditView.addMethods({
 				let success = false;
 				if (dsResponse.status >= 0) {
 					this._csrf = dsResponse.httpHeaders["x-csrf-token"];
+					const opener = isc.WindowStack.getOpener();
 					// the lookup description zoomed out of, if any, whose added or edited handlers run below
 					let lookupDescription = null;
 					if (action === "ZoomOut") {
-						const opener = isc.WindowStack.getOpener();
 						const openerValues = opener.gather(false);
 						openerValues._c = data._c;
 
@@ -602,7 +607,9 @@ isc.EditView.addMethods({
 						}
 
 						// Zoomed in from a lookup description's Edit or New: set its value, rerender the opener
-						// with the lookup as the source, and run its edited or added handlers
+						// with the lookup as the source, and run its edited or added handlers.
+						// A binding with no lookup description in the opener (a zoomIn's, unless a lookup
+						// shows the same association) only rerenders the opener.
 						const item = opener._vm.getItem(childBinding);
 						if (isc.isA.BizLookupDescriptionItem(item)) {
 							lookupDescription = item;
@@ -632,7 +639,6 @@ isc.EditView.addMethods({
 						this.scatter(data);
 						this.refreshListGrids(true, false, data);
 					} else if (action) {
-						const opener = isc.WindowStack.getOpener();
 						if (opener) {
 							// A lookup's handler with a rerender or server action runs it in place of the opener's rerender
 							const forServer = lookupDescription &&
