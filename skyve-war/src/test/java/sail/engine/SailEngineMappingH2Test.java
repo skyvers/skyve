@@ -36,19 +36,14 @@ import util.AbstractEngineSail;
  * grid of rows, each with a name) and Agent Fixture (a category lookup), so the executor's metadata lookups are real.
  */
 class SailEngineMappingH2Test extends AbstractEngineSail {
-	/** The conversation the fake opens. */
+	// the fake's conversations (the second opened from a list grid), the fixture, its grid's row document and binding,
+	// and the grid's rows
 	private static final String C1 = "c1";
-	/** A second conversation, opened from a list grid. */
 	private static final String C2 = "c2";
-	/** The fixture with the grid. */
 	private static final String FIXTURE = "OrderedGridFixture";
-	/** The grid's row document. */
 	private static final String ROW = "OrderedGridFixtureRow";
-	/** The grid's binding. */
 	private static final String ROWS = "rows";
-	/** The grid rows' bizIds. */
 	private static final String R1 = "r1";
-	/** The second row's bizId. */
 	private static final String R2 = "r2";
 	/** The steps that sign in and open the fixture. */
 	private static final String OPEN = "<login user=\"admin\" password=\"admin\" /><navigateEdit module=\"kitchensink\" document=\"OrderedGridFixture\" />";
@@ -408,6 +403,43 @@ class SailEngineMappingH2Test extends AbstractEngineSail {
 	}
 
 	@Test
+	void aReplayHeldAgainIsConfirmedAgain() {
+		fake.answer(root(false));
+		fake.answers.add(new AgentAnswer(null, AgentAnswer.HUMAN_CONFIRMATION_REQUIRED, "Confirm", null,
+											new AgentConfirmation("k1", "Run Hold?", "Hold")));
+		// the replay reached a second run, so the engine holds it again with the count raised
+		fake.answers.add(new AgentAnswer(null, AgentAnswer.HUMAN_CONFIRMATION_REQUIRED, "Confirm", null,
+											new AgentConfirmation("k2", "Run Hold (2 times)?", "Hold")));
+		fake.answer(root(false));
+		run("<action name=\"Hold\" />");
+		assertEquals(List.of(OPEN_CALL,
+								"action {c=c1, confirmed=true, name=Hold}",
+								"confirm k1 action {c=c1, confirmed=true, name=Hold}",
+								"confirm k2 action {c=c1, confirmed=true, name=Hold}"),
+						fake.calls);
+	}
+
+	@Test
+	void aCallStillHeldAfterTheMostConfirmationsFailsTheStep() {
+		fake.answer(root(false));
+		for (int i = 0; i < 6; i++) {
+			fake.answers.add(new AgentAnswer(null, AgentAnswer.HUMAN_CONFIRMATION_REQUIRED, "Confirm", null,
+												new AgentConfirmation("k" + i, "Run Hold?", "Hold")));
+		}
+		EngineRun held = engineString("mapping", automation("<action name=\"Hold\" />"));
+		String reason = held.steps().get(2).reason();
+		assertTrue(Objects.requireNonNull(reason).endsWith("The engine held action again after 5 confirmations: Run Hold?"), held.table());
+	}
+
+	@Test
+	void anOkThatGoesOnWithNoRecordBelowFails() {
+		fake.answer(root(false), Map.of("saved", Boolean.TRUE, "bizId", "f1", "c", C1));
+		EngineRun run = engineString("mapping", automation("<ok />"));
+		String reason = run.steps().get(2).reason();
+		assertTrue(Objects.requireNonNull(reason).endsWith("The engine went back to the record below, but no context shows it"), run.table());
+	}
+
+	@Test
 	void anActionNotForAgentsFailsTheStep() {
 		fake.answer(root(false));
 		fake.answers.add(new AgentAnswer(null, AgentRefusal.NOT_FOR_AGENTS, "Never is not for agents"));
@@ -549,6 +581,31 @@ class SailEngineMappingH2Test extends AbstractEngineSail {
 					() -> assertEquals("IllegalStateException: [name] cannot be read: invalid: No value", read.steps().get(2).reason(), read.table()),
 					() -> assertEquals("IllegalStateException: The list cannot be read: invalid: No query", queried.steps().get(3).reason(), queried.table()),
 					() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED), outcomes(searched), searched.table()));
+	}
+
+	@Test
+	void anInlineCellsComboIsMatchedByCodeOrLabelFromItsColumnsOptions() {
+		Map<String, Object> cells = root(true, R1, "new1");
+		@SuppressWarnings("unchecked")
+		Map<String, Object> grid = new LinkedHashMap<>(((List<Map<String, Object>>) cells.get("grids")).get(0));
+		grid.put("columns", List.of(Map.of("binding", "name", "options", List.of(Map.of("code", "first", "description", "The first"),
+																					Map.of("code", "second", "description", "The second"))),
+									Map.of("binding", "kind")));
+		cells.put("grids", List.of(grid));
+		fake.answer(root(true, R1), cells, cells, cells);
+		EngineRun run = engineString("mapping", automationUnder("Verify",
+																"<dataGridNew binding=\"rows\" />",
+																"<dataEnter binding=\"name\" value=\"second\" match=\"code\" />",
+																"<dataEnter binding=\"name\" value=\"The first\" match=\"label\" />",
+																"<dataEnter binding=\"kind\" value=\"x\" match=\"code\" />"));
+		assertAll(() -> assertEquals(List.of(OPEN_CALL,
+												"add {binding=rows, c=c1}",
+												"set {c=c1, values=[{binding=name, value=second, grid=rows, row=new1}]}",
+												"set {c=c1, values=[{binding=name, value=first, grid=rows, row=new1}]}"),
+										fake.calls, run.table()),
+					// a column with no options (a dynamic domain's) has nothing to match
+					() -> assertEquals(List.of("dataEnter"), opCodes(run, Outcome.NOT_SUPPORTED), run.table()),
+					() -> assertEquals(List.of(), opCodes(run, Outcome.FAILED), run.table()));
 	}
 
 	@Test
