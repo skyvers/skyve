@@ -1169,6 +1169,59 @@ What phase 2 inherits:
 
 Phase 2's plan is [plan_agent_mcp_2.md](plan_agent_mcp_2.md) (decisions 77 to 91).
 
+### Phase 2a results
+
+Phase 2a ("Rows and zoom") was built on branch `agent-2` on 9 and 10 December 2026, to
+[plan_agent_mcp_2.md](plan_agent_mcp_2.md), whose "AI validation results" give the evidence. Every item of its 2a
+acceptance checklist is met; the notes there say where one is met differently. The final tree passed 26,785 tests with no failure or flake; 2,687 of 2,699 changed lines are covered (the other 12 are defensive or need a test seam), ECJ has 0 new problems and Sonar 0 on changed lines (Java and JavaScript). Every refusal check was shown red on the final tree, apart from one the shared `WebUtil.addNewElement` refuses first; four engine fix rounds after the phase-gate reviews closed two blockers of the Opus review and two that its re-checks found in the fixes.
+
+What exists now:
+- **`@AgentPolicy(human|never)`** on a server action class (skyve-core, inherited). `never` answers `notForAgents`
+  wherever an agent reaches the action, before anything runs; `human` holds the call for a person. 35 admin actions are
+  `human` (among them Restore, Backup, Run Job Now and the password and activation actions) and 15 `never` (among them
+  Truncate, Truncate Audit Log, Test Query and Bulk Document Action); a test fails when an admin server-side action is
+  neither tagged nor listed as reviewed. An untagged action needs only the 1b rules. Each `actions` entry in an
+  observation carries its `policy`.
+- **The guard's grids and zoom.** `ViewGuard` records each data grid, data repeater, list grid, list repeater and tree
+  grid with what it offers (add, zoom, edit, remove, select) as the browsers decide it, its columns and inline cell
+  rules, the lookups' Edit and New, and the zoomIn widgets; `ActionAvailability` gains the frame actions (OK, Cancel,
+  ZoomOut, Remove).
+- **Seven conversation tools** (`zoomIn`, `zoomOut`, `add`, `remove`, `select`, `rows`, `ok`; a write token lists 20)
+  over frames on `AgentWebContext`: a grid row, an association, a lookup's Edit or New, and a list grid's row. Each
+  check runs before anything changes; grid rights follow the browsers (a cell needs update on the row's document, a
+  remove delete on it, the parent's update only at save). Inline grid columns list their `options`. `rows` pages a
+  collection or a list grid's model, built only by the engine from the grid's model or query and the bean's
+  parameters. New refusal codes: `zoomedIn`, `notZoomedIn`, `notForAgents`.
+- **The generalised hold.** 1b's delete hold now covers any operation that reaches a `human` action: it is raised
+  before any handler or action of the call runs, titled from the record as the call's own values leave it, counts the
+  runs it will make, and is bound to the tool, a SHA-256 digest of the canonical arguments, the record and its lock,
+  the conversation and 5 minutes, single use. A client with form elicitation asks the person; any other is refused
+  `humanConfirmationRequired`.
+- **A list grid that continues the conversation** opens its record as a record of its own, as SmartClient does, only
+  while the conversation has no unsaved changes; leaving it clears the session and reads the records below again.
+- **The SAIL engine executor** (`org.skyve.sail.engine.SailEngineExecutor`) runs SAIL scripts in-process on H2
+  through the agent service; skyve-war's `util.AbstractEngineSail` runs a script file. On the kitchen-sink scripts
+  PrimeFaces passes 469 of 838 steps and SmartClient 275 of 436; every other step is named with its reason.
+- **SmartClient fixes (P15)** on branch `cockpit-p15-fixes` (merged into `agent-2`): four `editView.js` regressions of
+  #231 in event handlers and the lookup's New and Edit.
+
+It works with the official MCP SDK clients (2.5.0 for 2026-07-28 with form elicitation, 1.32.2 for 2025-11-25), the
+MCP Inspector 2.18.0 (`--strict`: 0 errors, 19 warnings, all of 1b's "type is an array" kind) and Claude Code 2.1.340
+headless against a deployed server (WildFly 41.0.1, H2, access control on): Claude Code made a three-line order in 9
+turns, and declined Restore's form itself; through the TS SDK a person declined Restore, then accepted it for a backup
+made in the same run.
+
+What 2b inherits:
+- the handler routine, the hold and the frames as they are now (see 2b's kick-off for the seams);
+- `ConversationEngine` is about 4,000 lines; 2b adds three streams' work to it, so splitting the policy and hold code
+  out first is cheap;
+- the known limits: a value refusal that only a handler's effect would cause is found on the confirmed call; leaving
+  a list-row frame loses values the records below held only in memory; an agent that edits the record below through a
+  list-row frame can leave it only by `ok`; an action reached only on a bean an earlier action in the same list put in
+  place is checked for the user's right when it runs, after the person was asked;
+- FOR-MIKE items 1 to 20 of the 2a run (among them the SmartClient grid zoom-out that no longer sends `_s`, and a
+  read-only document changed through a zoomIn and the parent's save in both browsers and the engine).
+
 ### Later phases
 
 Each gets its own plan. Notes for them:

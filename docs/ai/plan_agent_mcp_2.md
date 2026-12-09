@@ -306,6 +306,9 @@ background tasks; `comparison`; chart and map data. Their refusals name the kind
   `desktop` or `tablet` view has is a listed difference. (b) The executor names the script's UX/UI, which needs a UX/UI
   carried on `AgentPrincipal` for tests only: a test seam in production code. 
 - *Decided, as recommended: in-process, (a) for deletes, (a) for views.*
+- *Corrected in 2a (FOR-MIKE 17): a script also reaches `human` actions (a kitchen-sink button, Data Maintenance's
+  Restore), so the executor confirms any held operation through `AgentService.confirm`, as a person running the script
+  would; a hold that comes back with a higher count is confirmed again, at most five times, then the step fails.*
 
 **P14. Parity.**
 
@@ -447,8 +450,9 @@ question is a sibling record using the same binding (principal, conversation, th
   conditions for add, zoom, edit and remove (after `ActionVisitor`'s default expansion), selected id binding, the
   handler lists (added, edited, removed, selected), and columns (bound columns with `editable`; container columns'
   buttons and links as action triggers). Per row the engine adds the document permissions (`canCreateDocument`,
-  `canReadDocument`, `canUpdateDocument`, `canDeleteDocument` on the child; update on the parent for an inline edit
-  or remove).
+  `canReadDocument`, `canUpdateDocument`, `canDeleteDocument` on the child). *Corrected in 2a (FOR-MIKE 12): as both
+  browsers do, an inline cell needs update on the row's document and a remove needs delete on it; the parent's update
+  is checked only when it is saved.*
 - **Inline cells** go through the same field rules as `recordField`, with the prefix
   `<binding>ElementById(<bizId>).` (BindUtil's element form).
 - **Associations**: a `Zoomable` record for the `zoomIn` widget (visible, enabled, non-empty value) and, on a lookup's
@@ -469,13 +473,19 @@ question is a sibling record using the same binding (principal, conversation, th
 | `zoomIn` association | `zoomIn` widget or lookup Edit offered; value not null; update on the referenced document for a lookup Edit | `preExecute(Edit)`; push |
 | `add` data grid | add offered; create on the child | `WebUtil.addNewElement`; `preExecute(Add)`; push unless inline |
 | `add` lookup | New offered; create on the referenced document | new instance, `SmartClientEditServlet.applyNewParameters`, `preExecute(Add)`, `BindUtil.setAssociation`; push |
-| `add` list grid | add offered; create | a new conversation (or a frame if the grid continues the conversation) with the grid's new parameters |
-| `zoomIn` list grid row | zoom offered; the row in the grid's list | a new conversation by bizId (or a frame) |
-| `remove` | remove offered for the row, or the current frame is a grid row; delete on the child or update on the parent | `preExecute(Remove)`; remove the element; the grid's removed handlers; pop if it was the frame |
+| `add` list grid | add offered; create; for a grid that continues the conversation, no unsaved changes (as SmartClient) | a new conversation (or a list-row frame if the grid continues the conversation) with the grid's new parameters |
+| `zoomIn` list grid row | zoom offered; the row in the grid's list; for a grid that continues the conversation, no unsaved changes (as SmartClient) | a new conversation by bizId (or a list-row frame) |
+| `remove` | remove offered for the row, or the current frame is a grid row whose grid offers remove; delete on the row's document (corrected in 2a, FOR-MIKE 12) | `preExecute(Remove)`; remove the element; the grid's removed handlers; pop if it was the frame |
 | `select` | select offered; the row in the grid (collection or list) | set `selectedIdBinding`; the grid's selected handlers |
-| `zoomOut` | a frame is open | apply; `validateBeanAgainstDocument` and the bizlet's `validate` on the child (errors answer `invalid`, frame kept); `preExecute(ZoomOut)`; pop; the grid's edited handlers or the lookup's edited/added handlers |
+| `zoomOut` | a frame is open | apply; `preExecute(ZoomOut)`; `validateBeanAgainstDocument` and the bizlet's `validate` on the child (errors answer `invalid`, frame kept); pop; the grid's edited handlers or the lookup's edited/added handlers (order corrected in 2a, FOR-MIKE 11: both renderers run `preExecute(ZoomOut)` first) |
 | `ok` | at the root; OK offered | as `save` with `preExecute(OK)`; end the conversation |
 | `save`, `delete` | refused `zoomedIn` below the root | as 1b |
+
+*Corrected in 2a (FOR-MIKE 16): a list-row frame (a record opened from a list grid that continues the conversation)
+is a record of its own, as in SmartClient: it can `save`, `ok` and `delete` itself, and `ok`, `delete` and `cancel`
+pop that one frame. Because it shares the persistence with the records below, it opens only while they have no
+unsaved changes, and leaving it clears the session and reads the records below again; a cancel or delete that would
+lose a change below that is not its own is refused.*
 
 - **The policy** is checked before any action runs: in `action`, in `handle` for a `server` event action, and in
   every handler list a grid operation runs. `human` calls the generalised hold; `never` refuses `notForAgents`.
@@ -562,24 +572,30 @@ phase gate; streams touch only the files they own.
 
 2a:
 
-- [ ] An agent adds a row to `OrderedGridFixture`'s grid, fills it in the zoomed view, zooms out, saves, and the row is
-      in the database; the same through `InlineGrid` with an inline `set`.
-- [ ] `zoomOut` with a required child field empty answers `invalid` with the field's message, and the frame stays.
-- [ ] `remove` runs `preExecute(Remove)`; a grid whose remove condition is true refuses.
-- [ ] `save` and `delete` in a frame answer `zoomedIn`; `zoomOut` at the root `notZoomedIn`.
-- [ ] A list grid on a view lists the rows its model gives with the bean's parameters, and `select` of a row the list
+- [x] An agent adds a row to `OrderedGridFixture`'s grid, fills it in the zoomed view, zooms out, saves, and the row is
+      in the database; the same through `InlineGrid` with an inline `set`. *H2 on the new `AgentGridFixture`
+      (`AgentGridH2Test`); over MCP on `OrderedGridFixture` with three rows and three inline lines, the second of each
+      removed (real-client run).*
+- [x] `zoomOut` with a required child field empty answers `invalid` with the field's message, and the frame stays.
+- [x] `remove` runs `preExecute(Remove)`; a grid whose remove condition is true refuses.
+- [x] `save` and `delete` in a frame answer `zoomedIn`; `zoomOut` at the root `notZoomedIn`. *Except in a list-row
+      frame, which is a record of its own (FOR-MIKE 16).*
+- [x] A list grid on a view lists the rows its model gives with the bean's parameters, and `select` of a row the list
       does not give is refused.
-- [ ] A `human` action reached through a grid's selected handler asks a person (form elicitation), and is refused
+- [x] A `human` action reached through a grid's selected handler asks a person (form elicitation), and is refused
       `humanConfirmationRequired` for a client without it; a `never` action answers `notForAgents`; a `server` handler
       that runs a `human` action holds the operation. On the deployed server of the real-client run, Restore on Data
-      Maintenance asks a person and `Truncate` answers `notForAgents`.
-- [ ] A person's confirmation of one operation cannot run another (a different tool or arguments answers
-      `confirmationExpired`).
-- [ ] A lookup's Edit and New, and the `zoomIn` widget, zoom in the same conversation; New on an association attaches
+      Maintenance asks a person and `Truncate` answers `notForAgents`. *Restore was declined, then accepted for a
+      backup made in the same run; Truncate and Truncate Audit Log answered `notForAgents`.*
+- [x] A person's confirmation of one operation cannot run another (a different tool or arguments answers
+      `confirmationExpired`). *A confirmation also covers exactly the runs the question counted.*
+- [x] A lookup's Edit and New, and the `zoomIn` widget, zoom in the same conversation; New on an association attaches
       the new record and it is saved with the parent.
-- [ ] `ok` runs `preExecute(OK)` and ends the conversation.
-- [ ] A field inside a `component` is set and got.
-- [ ] The kitchen-sink scripts' grid, zoom and lookup steps run through the skeleton executor.
+- [x] `ok` runs `preExecute(OK)` and ends the conversation. *Audited as `Save`, as the browsers record it; in a
+      list-row frame `ok` pops that frame.*
+- [x] A field inside a `component` is set and got. *On a fixture view.*
+- [x] The kitchen-sink scripts' grid, zoom and lookup steps run through the skeleton executor. *Every step that does
+      not pass is named in `KitchenSinkEngineH2Test`'s tables (PF 469 passed of 838, SC 275 of 436).*
 
 2b:
 
@@ -630,7 +646,40 @@ phase gate; streams touch only the files they own.
 
 ## AI validation results
 
-To be filled in by each sub-phase.
+### 2a (9 and 10 December 2026, branch `agent-2`)
+
+- **Streams.** S0 `p15-fixes` (on `cockpit-p15-fixes`, merged into `agent-2`), S1 `2a-guard`, S2 `2a-engine`, S3
+  `2a-sail`, each with its own worktree, mirror and full gate, one combined review and one fix round; S1 and S2 merged
+  before their reviews so the next stream could start (S1's early commit seam was used five times).
+- **Reviews at the phase gate.** The Opus correctness review found two blockers (a list-row frame's record and the
+  record below shared a session, so either's save stored the other's changes; a held action was titled from the
+  stored record but ran on the changed one) and five should-fix items, each proved by a probe test. The rubric,
+  PR and code-slop reviews found no blocker; their should-fix items were fixed or recorded (FOR-MIKE 16 to 20). Four
+  fix rounds of the engine followed, each re-checked by the Opus reviewer with probes: round 1's delete eviction let a
+  delete store another record's change, and round 2's deferred hold ran application code before the person agreed;
+  both were fixed, and the re-check of round 3 closed with nits only. Round 4 added the tests the final reds asked for.
+- **Refusals red on the final tree**, split across three Sonnet agents in their own mirrors: the guard and the SAIL
+  executor 51 of 52 (one replaced by a mapping test); the engine's first round 39 of 40 (the create right on a
+  persistent `add` is refused first by `WebUtil.addNewElement`; removing both is red); the engine's fix rounds all red
+  after round 4, four replaced by later mechanisms and pinned by their own reds. Six mutations first survived because
+  the tests pinned the outcome, not that nothing ran before consent; round 4's tests make each red.
+- **Full gate on the final head.** 26,785 tests with no failure and no flake (one earlier run of the same suite had a flake in `SelfRegistrationActivationExpiryH2Test`, a test 2a did not touch: the data builder's random group names collided); 2,687 of 2,699 changed lines are covered (the other 12 are defensive or need a test seam: a null parent with no frame, a binding the view validation already requires to be a relation, SHA-256 missing from the platform, and eight in the SAIL executor's sign-in and failure paths); ECJ 0 new problems against the base; Sonar 0 issues on changed lines in Java and in JavaScript.
+- **Real client** (WildFly 41.0.1 at offset 670, demo customer, H2, access control on, one `write` token): 20 tools;
+  MCP Inspector 2.18.0 `--strict` 0 errors and 19 warnings (1b's 11 plus 8 of the same "type is an array" kind on the
+  new tools' typed values); the TS SDK 2.5.0 (2026-07-28, form elicitation) made an `OrderedGridFixture` order with
+  three rows and three inline lines and removed the second of each, used a lookup's New and a list grid's `select`,
+  saw a continuing list grid refused while unsaved, and set a combo cell by its code; on Data Maintenance, Truncate and
+  Truncate Audit Log answered `notForAgents`, Backup and Restore asked the person, Restore was declined and then
+  accepted for a backup made in the same run; sdk 1.32.2 (2025-11-25) got `humanConfirmationRequired`; Claude Code
+  2.1.340 headless made a three-line order in 9 turns and declined Restore's form itself. The token was revoked
+  (then 401), the server stopped, and no evidence file holds a token.
+- **SAIL engine executor on the kitchen-sink scripts:** PrimeFaces 469 passed of 838 (76 failed, 152 not supported,
+  141 not run after the step that ended their interaction), SmartClient 275 of 436 (11, 72, 78); every non-passing
+  step is named with its reason in `KitchenSinkEngineH2Test`. Some steps pass after a step that did nothing (PF 236, SC
+  136), which 2c's parity must not count.
+- **Not verified:** a cluster, a database other than H2, an interactive client answering a form by hand (the TS SDK
+  answered for the person), Run Job Now through the engine (its bizlet schedules real jobs), and SmartClient's own
+  behaviour after the P15 fixes beyond the kitchen-sink SAIL suites and S0's browser checks.
 
 ## User validation suggestions
 
