@@ -3,6 +3,7 @@ package org.skyve.impl.web.service.agent;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.skyve.impl.web.service.agent.AgentConversationClient.AGENT_USER;
 import static org.skyve.impl.web.service.agent.AgentConversationClient.KITCHEN_SINK;
@@ -199,7 +200,7 @@ class AgentPolicyH2Test extends AbstractSkyveTest {
 		assertAll(() -> assertEquals("Agent Grid Fixture: Renamed in the call", confirmation(held).title()),
 					() -> assertEquals("Renamed in the call", value(ran, NAME)),
 					() -> assertEquals(Integer.valueOf(1), value(ran, HUMAN_COUNT)),
-					() -> assertFalse(AgentRefusal.HUMAN_CONFIRMATION_REQUIRED.equals(refused.code()), refused.message()));
+					() -> assertNotEquals(AgentRefusal.HUMAN_CONFIRMATION_REQUIRED, refused.code(), refused.message()));
 	}
 
 	/**
