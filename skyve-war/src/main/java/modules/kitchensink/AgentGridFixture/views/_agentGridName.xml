@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<view name="_agentGridName"
+		title="Agent Grid Fixture Name"
+		xmlns="http://www.skyve.org/xml/view"
+		xsi:schemaLocation="http://www.skyve.org/xml/view ../../../../schemas/view.xsd"
+		xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<!-- A component fragment of the agent grid fixture's edit view, so a field inside a component can be set and got -->
+	<form border="true" borderTitle="Name">
+		<column responsiveWidth="3" />
+		<column responsiveWidth="9" />
+		<row>
+			<item>
+				<textField binding="name" />
+			</item>
+		</row>
+	</form>
+</view>

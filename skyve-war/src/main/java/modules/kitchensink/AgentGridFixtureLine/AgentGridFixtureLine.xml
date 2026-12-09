@@ -6,6 +6,7 @@
 	<documentation>
 		<![CDATA[
 			A line of the agent grid fixture's inline Lines grid: Name and Amount are editable in the grid, Code is not.
+			Pin is secret, and has a column in the grid, so a test can see that a secret column is never sent.
 		]]>
 	</documentation>
 	<persistent name="KS_AgentGridFixtureLine" />
@@ -24,6 +25,11 @@
 		<text name="code">
 			<displayName>Code</displayName>
 			<description>Shown in the Lines grid, but not editable there.</description>
+			<length>20</length>
+		</text>
+		<text name="pin" sensitivity="secret">
+			<displayName>PIN</displayName>
+			<description>A secret value with a column in the Lines grid.</description>
 			<length>20</length>
 		</text>
 	</attributes>

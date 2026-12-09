@@ -2,28 +2,36 @@ package org.skyve.impl.metadata.view;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.skyve.domain.Bean;
+import org.skyve.domain.DynamicBean;
 import org.skyve.impl.metadata.customer.CustomerImpl;
 import org.skyve.impl.metadata.model.document.DocumentImpl;
 import org.skyve.impl.metadata.module.ModuleImpl;
+import org.skyve.impl.metadata.view.ViewGuard.Cell;
+import org.skyve.impl.metadata.view.ViewGuard.Column;
 import org.skyve.impl.metadata.view.ViewGuard.Field;
+import org.skyve.impl.metadata.view.ViewGuard.Grid;
 import org.skyve.impl.metadata.view.ViewGuard.Refusal;
+import org.skyve.impl.metadata.view.ViewGuard.Zoomable;
 import org.skyve.impl.metadata.view.container.Collapsible;
 import org.skyve.impl.metadata.view.container.Tab;
 import org.skyve.impl.metadata.view.container.TabPane;
@@ -35,6 +43,11 @@ import org.skyve.impl.metadata.view.event.EventAction;
 import org.skyve.impl.metadata.view.event.RerenderEventAction;
 import org.skyve.impl.metadata.view.event.ServerSideActionEventAction;
 import org.skyve.impl.metadata.view.event.SetDisabledEventAction;
+import org.skyve.impl.metadata.view.reference.ActionReference;
+import org.skyve.impl.metadata.view.reference.ExternalReference;
+import org.skyve.impl.metadata.view.widget.Button;
+import org.skyve.impl.metadata.view.widget.Link;
+import org.skyve.impl.metadata.view.widget.bound.ZoomIn;
 import org.skyve.impl.metadata.view.widget.bound.input.CheckBox;
 import org.skyve.impl.metadata.view.widget.bound.input.CheckMembership;
 import org.skyve.impl.metadata.view.widget.bound.input.ColourPicker;
@@ -57,7 +70,12 @@ import org.skyve.impl.metadata.view.widget.bound.input.TextArea;
 import org.skyve.impl.metadata.view.widget.bound.input.TextField;
 import org.skyve.impl.metadata.view.widget.bound.tabular.DataGrid;
 import org.skyve.impl.metadata.view.widget.bound.tabular.DataGridBoundColumn;
+import org.skyve.impl.metadata.view.widget.bound.tabular.DataGridColumn;
+import org.skyve.impl.metadata.view.widget.bound.tabular.DataGridContainerColumn;
 import org.skyve.impl.metadata.view.widget.bound.tabular.DataRepeater;
+import org.skyve.impl.metadata.view.widget.bound.tabular.ListGrid;
+import org.skyve.impl.metadata.view.widget.bound.tabular.ListRepeater;
+import org.skyve.impl.metadata.view.widget.bound.tabular.TreeGrid;
 import org.skyve.metadata.MetaData;
 import org.skyve.metadata.SerializableMetaData;
 import org.skyve.metadata.user.User;
@@ -66,7 +84,8 @@ import org.skyve.metadata.view.View.ViewType;
 /**
  * Tests {@link ViewGuard} against views built in code: which bindings it finds, whether each is visible and enabled
  * through its containers for the bean's conditions, which widget wins when a binding is shown twice, and which event
- * actions a set runs.
+ * actions a set runs; which operations each grid offers, which cells can be set, and when a zoomIn and a lookup's Edit
+ * and New are offered.
  */
 class ViewGuardTest {
 	private static final String UXUI = "desktop";
@@ -411,6 +430,421 @@ class ViewGuardTest {
 						"an unbound widget is left out");
 	}
 
+	/**
+	 * A data grid offers add, zoom, edit, remove and select only while it is visible and enabled, and each of add, zoom,
+	 * edit and remove only while its own disable condition is false; every condition is the bean's.
+	 */
+	@Test
+	void aDataGridOffersAnOperationOnlyWhileVisibleEnabledAndNotDisabled() {
+		DataGrid grid = dataGrid("rows", column("name", textField(null)));
+		grid.setInline(Boolean.TRUE);
+		grid.setXmlInvisibleCondition("gridHidden");
+		grid.setXmlDisabledCondition("gridDisabled");
+		grid.setXmlDisableAddCondition("addDisabled");
+		grid.setXmlDisableZoomCondition("zoomDisabled");
+		grid.setXmlDisableEditCondition("editDisabled");
+		grid.setXmlDisableRemoveCondition("removeDisabled");
+		ViewImpl view = editView();
+		view.getContained().add(grid);
+
+		Grid usable = grid(view, Set.of(), "rows");
+		assertAll(() -> assertEquals(Grid.Kind.DATA_GRID, usable.getKind()),
+					() -> assertEquals("dataGrid", usable.getKind().getCode()),
+					() -> assertSame(grid, usable.getWidget()),
+					() -> assertEquals("rows", usable.getBinding()),
+					() -> assertNull(usable.getQueryName()),
+					() -> assertNull(usable.getModelName()),
+					() -> assertTrue(usable.isVisible()),
+					() -> assertTrue(usable.isEnabled()),
+					() -> assertTrue(usable.isInline()),
+					() -> assertFalse(usable.isContinueConversation()),
+					() -> assertRefusals(view, Set.of(), "rows", null, null, null, null, null),
+					() -> assertRefusals(view, Set.of("gridHidden"), "rows", Refusal.INVISIBLE, Refusal.INVISIBLE, Refusal.INVISIBLE, Refusal.INVISIBLE, Refusal.INVISIBLE),
+					() -> assertRefusals(view, Set.of("gridDisabled"), "rows", Refusal.DISABLED, Refusal.DISABLED, Refusal.DISABLED, Refusal.DISABLED, Refusal.DISABLED),
+					() -> assertRefusals(view, Set.of("addDisabled"), "rows", Refusal.DISABLED, null, null, null, null),
+					() -> assertRefusals(view, Set.of("zoomDisabled"), "rows", null, Refusal.DISABLED, null, null, null),
+					() -> assertRefusals(view, Set.of("editDisabled"), "rows", null, null, Refusal.DISABLED, null, null),
+					() -> assertRefusals(view, Set.of("removeDisabled"), "rows", null, null, null, Refusal.DISABLED, null));
+	}
+
+	/**
+	 * A data grid that does not show an operation refuses it as not on the view: add, zoom and remove by their show
+	 * attributes, all four when the grid is not editable, and edit unless the grid is inline, whatever showEdit says.
+	 */
+	@Test
+	void aDataGridRefusesAnOperationItDoesNotShowAsNotOnTheView() {
+		DataGrid noAdd = dataGrid("noAdd", column("name", textField(null)));
+		noAdd.setShowAdd(Boolean.FALSE);
+		DataGrid noZoom = dataGrid("noZoom", column("name", textField(null)));
+		noZoom.setShowZoom(Boolean.FALSE);
+		DataGrid noRemove = dataGrid("noRemove", column("name", textField(null)));
+		noRemove.setShowRemove(Boolean.FALSE);
+		DataGrid noShowEdit = dataGrid("noShowEdit", column("name", textField(null)));
+		noShowEdit.setInline(Boolean.TRUE);
+		noShowEdit.setShowEdit(Boolean.FALSE);
+		DataGrid readOnly = dataGrid("readOnly", column("name", textField(null)));
+		readOnly.setInline(Boolean.TRUE);
+		readOnly.setEditable(Boolean.FALSE);
+		ViewImpl view = editView();
+		List<SerializableMetaData> contained = view.getContained();
+		contained.add(noAdd);
+		contained.add(noZoom);
+		contained.add(noRemove);
+		contained.add(noShowEdit);
+		contained.add(readOnly);
+
+		Set<String> none = Set.of();
+		Refusal absent = Refusal.NOT_ON_VIEW;
+		assertAll(() -> assertRefusals(view, none, "noAdd", absent, null, absent, null, null),
+					() -> assertRefusals(view, none, "noZoom", null, absent, absent, null, null),
+					() -> assertRefusals(view, none, "noRemove", null, null, absent, absent, null),
+					() -> assertRefusals(view, none, "noShowEdit", null, null, null, null, null),
+					() -> assertRefusals(view, none, "readOnly", absent, absent, absent, absent, null));
+	}
+
+	@Test
+	void aGridInAHiddenOrDisabledContainerOffersNothing() {
+		VBox box = new VBox();
+		box.setXmlInvisibleCondition("boxHidden");
+		box.getContained().add(dataGrid("boxed", column("name", textField(null))));
+		Tab tab = new Tab();
+		tab.setTitle("Tab");
+		tab.setXmlDisabledCondition("tabDisabled");
+		tab.getContained().add(listGrid("qTabbed", null));
+		TabPane tabs = new TabPane();
+		tabs.getTabs().add(tab);
+		ViewImpl view = editView();
+		List<SerializableMetaData> contained = view.getContained();
+		contained.add(box);
+		contained.add(tabs);
+
+		Refusal hidden = Refusal.INVISIBLE;
+		Refusal disabled = Refusal.DISABLED;
+		assertAll(() -> assertRefusals(view, Set.of("boxHidden"), "boxed", hidden, hidden, hidden, hidden, hidden),
+					() -> assertFalse(grid(view, Set.of("boxHidden"), "boxed").isVisible()),
+					() -> assertRefusals(view, Set.of("tabDisabled"), "qTabbed", disabled, disabled, disabled, disabled, disabled),
+					() -> assertFalse(grid(view, Set.of("tabDisabled"), "qTabbed").isEnabled()));
+	}
+
+	/**
+	 * A data or list repeater is read-only: it offers no operation, not even select, and a data repeater's cells can be
+	 * read while it is visible but never set.
+	 */
+	@Test
+	void aRepeaterOffersNothingAndItsCellsCannotBeSet() {
+		DataRepeater repeater = new DataRepeater();
+		repeater.setBinding("others");
+		repeater.getColumns().add(column("repeated", textField(null)));
+		repeater.setXmlInvisibleCondition("repeaterHidden");
+		ListRepeater listRepeater = new ListRepeater();
+		listRepeater.setQueryName("qRepeated");
+		ViewImpl view = editView();
+		List<SerializableMetaData> contained = view.getContained();
+		contained.add(repeater);
+		contained.add(listRepeater);
+
+		ViewGuard guard = guard(view, Set.of());
+		Field cell = Objects.requireNonNull(guard.getCell("othersElementById(1).repeated")).field();
+		Field hiddenCell = Objects.requireNonNull(guard(view, Set.of("repeaterHidden")).getCell("othersElementById(1).repeated")).field();
+		Refusal absent = Refusal.NOT_ON_VIEW;
+		Refusal hidden = Refusal.INVISIBLE;
+		assertAll(() -> assertEquals("dataRepeater", grid(view, Set.of(), "others").getKind().getCode()),
+					() -> assertEquals("listRepeater", grid(view, Set.of(), "qRepeated").getKind().getCode()),
+					() -> assertRefusals(view, Set.of(), "others", absent, absent, absent, absent, absent),
+					() -> assertRefusals(view, Set.of(), "qRepeated", absent, absent, absent, absent, absent),
+					() -> assertRefusals(view, Set.of("repeaterHidden"), "others", hidden, hidden, hidden, hidden, hidden),
+					() -> assertTrue(cell.isVisible()),
+					() -> assertEquals(Refusal.DISABLED, cell.refuseSet(false), "a repeater's cell"),
+					() -> assertEquals(Refusal.INVISIBLE, hiddenCell.refuseSet(false), "a hidden repeater's cell"),
+					() -> assertEquals(List.of(), grid(view, Set.of(), "others").getSelectedActions()),
+					() -> assertEquals(List.of(), grid(view, Set.of(), "qRepeated").getColumns(), "a list widget's columns are its query's"));
+	}
+
+	/**
+	 * A list or tree grid is named by its query, or else its model, with {@code #2} and so on when the name repeats, and
+	 * shows each operation unless its show attribute is false.
+	 */
+	@Test
+	void listAndTreeGridsAreNamedByQueryOrModelAndShowWhatTheirAttributesSay() {
+		ListGrid first = listGrid("q", null);
+		first.setShowAdd(Boolean.FALSE);
+		first.setShowZoom(Boolean.FALSE);
+		first.setShowEdit(Boolean.FALSE);
+		first.setXmlDisableRemoveCondition("removeDisabled");
+		first.setSelectedIdBinding("selected");
+		first.setContinueConversation(true);
+		ListGrid second = listGrid("q", null);
+		second.setShowRemove(Boolean.FALSE);
+		ListGrid model = listGrid(null, "Model");
+		model.setXmlDisableAddCondition("addDisabled");
+		model.setXmlDisableZoomCondition("zoomDisabled");
+		model.setXmlDisableEditCondition("editDisabled");
+		TreeGrid tree = new TreeGrid();
+		tree.setQueryName("qTree");
+		tree.setRootIdBinding("root");
+		ViewImpl view = editView();
+		List<SerializableMetaData> contained = view.getContained();
+		contained.add(first);
+		contained.add(second);
+		contained.add(model);
+		contained.add(tree);
+
+		ViewGuard guard = guard(view, Set.of());
+		List<String> names = new ArrayList<>();
+		for (Grid grid : guard.getGrids()) {
+			names.add(grid.getName());
+		}
+		Grid firstGrid = grid(view, Set.of(), "q");
+		Grid treeGrid = grid(view, Set.of(), "qTree");
+		Refusal absent = Refusal.NOT_ON_VIEW;
+		Refusal disabled = Refusal.DISABLED;
+		assertAll(() -> assertEquals(List.of("q", "q#2", "Model", "qTree"), names),
+					() -> assertNull(guard.getGrid("missing")),
+					() -> assertEquals(Grid.Kind.LIST_GRID, firstGrid.getKind()),
+					() -> assertEquals("q", firstGrid.getQueryName()),
+					() -> assertNull(firstGrid.getBinding()),
+					() -> assertEquals("selected", firstGrid.getSelectedIdBinding()),
+					() -> assertTrue(firstGrid.isContinueConversation()),
+					() -> assertFalse(firstGrid.isInline()),
+					() -> assertNull(firstGrid.getRootIdBinding()),
+					() -> assertEquals("Model", grid(view, Set.of(), "Model").getModelName()),
+					() -> assertEquals("treeGrid", treeGrid.getKind().getCode()),
+					() -> assertEquals("root", treeGrid.getRootIdBinding()),
+					() -> assertRefusals(view, Set.of(), "q", absent, absent, absent, null, null),
+					() -> assertRefusals(view, Set.of("removeDisabled"), "q", absent, absent, absent, disabled, null),
+					() -> assertRefusals(view, Set.of(), "q#2", null, null, null, absent, null),
+					() -> assertRefusals(view, Set.of("addDisabled", "zoomDisabled", "editDisabled"), "Model", disabled, disabled, disabled, null, null),
+					() -> assertRefusals(view, Set.of(), "qTree", null, null, null, null, null));
+	}
+
+	@Test
+	void aGridGivesItsHandlersActions() {
+		EventAction added = new RerenderEventAction();
+		EventAction edited = new ServerSideActionEventAction();
+		EventAction removed = new SetDisabledEventAction();
+		EventAction selected = new ServerSideActionEventAction();
+		DataGrid dataGrid = dataGrid("rows", column("name", textField(null)));
+		dataGrid.getAddedActions().add(added);
+		dataGrid.getEditedActions().add(edited);
+		dataGrid.getRemovedActions().add(removed);
+		dataGrid.getSelectedActions().add(selected);
+		ListGrid listGrid = listGrid("q", null);
+		listGrid.getEditedActions().add(edited);
+		listGrid.getRemovedActions().add(removed);
+		listGrid.getSelectedActions().add(selected);
+		DataRepeater repeater = new DataRepeater();
+		repeater.setBinding("others");
+		ViewImpl view = editView();
+		List<SerializableMetaData> contained = view.getContained();
+		contained.add(dataGrid);
+		contained.add(listGrid);
+		contained.add(repeater);
+
+		Grid data = grid(view, Set.of(), "rows");
+		Grid list = grid(view, Set.of(), "q");
+		Grid repeated = grid(view, Set.of(), "others");
+		assertAll(() -> assertEquals(List.of(added), data.getAddedActions()),
+					() -> assertEquals(List.of(edited), data.getEditedActions()),
+					() -> assertEquals(List.of(removed), data.getRemovedActions()),
+					() -> assertEquals(List.of(selected), data.getSelectedActions()),
+					() -> assertEquals(List.of(), list.getAddedActions(), "a list grid has no added handler"),
+					() -> assertEquals(List.of(edited), list.getEditedActions()),
+					() -> assertEquals(List.of(removed), list.getRemovedActions()),
+					() -> assertEquals(List.of(selected), list.getSelectedActions()),
+					() -> assertEquals(List.of(), repeated.getEditedActions()),
+					() -> assertEquals(List.of(), repeated.getRemovedActions()),
+					() -> assertNull(repeated.getSelectedIdBinding()));
+	}
+
+	/**
+	 * A cell can be set only in an inline, editable grid that offers edit, through a column that is not
+	 * {@code editable="false"}, whose widget is not disabled nor a read-only text widget, and whose binding is not an
+	 * implicit attribute. It is visible while its grid is, whatever its widget's own invisible condition says.
+	 */
+	@Test
+	void aCellCanBeSetOnlyInAnInlineGridThroughAnEditableColumnAndWidget() {
+		DataGridBoundColumn code = column("code", textField(null));
+		code.setEditable(Boolean.FALSE);
+		TextField locked = textField(null);
+		locked.setXmlDisabledCondition("lockedDisabled");
+		TextField fixed = textField(null);
+		fixed.setEditable(Boolean.FALSE);
+		TextField hiddenWidget = textField(null);
+		hiddenWidget.setXmlInvisibleCondition("widgetHidden");
+		DataGridBoundColumn name = column("name", textField(null));
+		name.setTitle("Line name");
+		Button button = new Button();
+		button.setActionName("Act");
+		Link actionLink = new Link();
+		actionLink.setReference(new ActionReference());
+		Link externalLink = new Link();
+		externalLink.setReference(new ExternalReference());
+		DataGridContainerColumn container = new DataGridContainerColumn();
+		container.getWidgets().add(button);
+		container.getWidgets().add(actionLink);
+		container.getWidgets().add(externalLink);
+		DataGrid inline = dataGrid("lines",
+									name,
+									code,
+									column("locked", locked),
+									column("fixed", fixed),
+									column(Bean.BIZ_KEY, textField(null)),
+									column("hiddenWidget", hiddenWidget),
+									container);
+		inline.setInline(Boolean.TRUE);
+		inline.setXmlInvisibleCondition("linesHidden");
+		inline.setXmlDisableEditCondition("editDisabled");
+		DataGrid notInline = dataGrid("rows", column("name", textField(null)));
+		ViewImpl view = editView();
+		List<SerializableMetaData> contained = view.getContained();
+		contained.add(inline);
+		contained.add(notInline);
+
+		Set<String> none = Set.of();
+		ViewGuard usable = guard(view, none);
+		Grid lines = Objects.requireNonNull(usable.getGrid("lines"));
+		Column nameColumn = Objects.requireNonNull(lines.getColumn("name"));
+		Column containerColumn = lines.getColumns().get(lines.getColumns().size() - 1);
+		Cell cell = Objects.requireNonNull(usable.getCell("linesElementById(row1).name"));
+		assertAll(() -> assertNull(cellRefusal(view, none, "lines", "name")),
+					() -> assertEquals("row1", cell.rowId()),
+					() -> assertEquals("lines", cell.grid().getName()),
+					() -> assertEquals("name", cell.column().getBinding()),
+					() -> assertEquals("Line name", cell.field().getLabel(), "a cell's label is its column's title"),
+					() -> assertEquals("name", cell.field().getBinding()),
+					() -> assertNull(usable.getField("name"), "a cell is not a field of the view"),
+					() -> assertTrue(nameColumn.isEditable()),
+					() -> assertSame(nameColumn.getField(), cell.field()),
+					() -> assertEquals(Refusal.DISABLED, cellRefusal(view, none, "lines", "code"), "a column that is not editable"),
+					() -> assertEquals(Refusal.DISABLED, cellRefusal(view, Set.of("lockedDisabled"), "lines", "locked"), "a disabled widget"),
+					() -> assertNull(cellRefusal(view, none, "lines", "locked")),
+					() -> assertEquals(Refusal.DISABLED, cellRefusal(view, none, "lines", "fixed"), "a read-only text widget"),
+					() -> assertEquals(Refusal.DISABLED, cellRefusal(view, none, "lines", Bean.BIZ_KEY), "a read-only binding"),
+					() -> assertNull(cellRefusal(view, Set.of("widgetHidden"), "lines", "hiddenWidget"), "the widget's invisible condition is ignored"),
+					() -> assertEquals(Refusal.DISABLED, cellRefusal(view, Set.of("editDisabled"), "lines", "name"), "a grid whose edit is disabled"),
+					() -> assertEquals(Refusal.INVISIBLE, cellRefusal(view, Set.of("linesHidden"), "lines", "name"), "a hidden grid"),
+					() -> assertEquals(Refusal.DISABLED, cellRefusal(view, none, "rows", "name"), "a grid that is not inline"),
+					() -> assertNull(containerColumn.getBinding()),
+					() -> assertNull(containerColumn.getField()),
+					() -> assertFalse(containerColumn.isEditable()),
+					() -> assertEquals(List.of(button, actionLink), containerColumn.getTriggers(), "a link without an action is not a trigger"));
+	}
+
+	@Test
+	void getCellNeedsTheElementBindingOfABoundColumnOfAGrid() {
+		DataGrid hidden = dataGrid("lines", column("name", textField(null)));
+		hidden.setXmlInvisibleCondition("firstHidden");
+		DataGrid shown = dataGrid("lines", column("name", textField(null)));
+		shown.setInline(Boolean.TRUE);
+		ViewImpl view = editView();
+		List<SerializableMetaData> contained = view.getContained();
+		contained.add(hidden);
+		contained.add(shown);
+		contained.add(listGrid("q", null));
+
+		ViewGuard guard = guard(view, Set.of("firstHidden"));
+		Cell cell = Objects.requireNonNull(guard.getCell("linesElementById(1).name"));
+		assertAll(() -> assertEquals("lines#2", cell.grid().getName(), "the cell the user can do most with"),
+					() -> assertNull(cell.field().refuseSet(false)),
+					() -> assertNull(guard.getCell("lines")),
+					() -> assertNull(guard.getCell("ElementById(1).name"), "no grid binding"),
+					() -> assertNull(guard.getCell("linesElementById().name"), "no row id"),
+					() -> assertNull(guard.getCell("linesElementById(1"), "not closed"),
+					() -> assertNull(guard.getCell("linesElementById(1)"), "no column"),
+					() -> assertNull(guard.getCell("linesElementById(1)."), "an empty column"),
+					() -> assertNull(guard.getCell("linesElementById(1)name"), "no dot after the row id"),
+					() -> assertNull(guard.getCell("linesElementById(1).missing"), "no such column"),
+					() -> assertNull(guard.getCell("othersElementById(1).name"), "no such grid"),
+					() -> assertNull(guard.getCell("qElementById(1).name"), "a list grid has no cells"));
+	}
+
+	/**
+	 * A zoomIn widget outside data widgets is offered while it is visible and enabled and its association has a value;
+	 * of several for one binding, the one the user can do most with is kept.
+	 */
+	@Test
+	void aZoomInIsRefusedWhenHiddenDisabledOrItsAssociationIsEmpty() {
+		ZoomIn full = zoomIn("full");
+		full.setXmlInvisibleCondition("fullHidden");
+		full.setXmlDisabledCondition("fullDisabled");
+		ZoomIn hiddenTwice = zoomIn("twice");
+		hiddenTwice.setXmlInvisibleCondition("fullHidden");
+		ZoomIn usableTwice = zoomIn("twice");
+		DataGridContainerColumn container = new DataGridContainerColumn();
+		container.getWidgets().add(zoomIn("inGrid"));
+		DataGrid grid = dataGrid("rows", container);
+		ViewImpl view = editView();
+		List<SerializableMetaData> contained = view.getContained();
+		contained.add(form(full));
+		contained.add(form(zoomIn("empty")));
+		contained.add(form(hiddenTwice));
+		contained.add(form(usableTwice));
+		contained.add(grid);
+
+		Map<String, Object> values = Map.of("full", "value", "twice", "value");
+		ViewGuard usable = zoomGuard(view, Set.of(), values);
+		Zoomable fullZoom = Objects.requireNonNull(usable.getZoomable("full"));
+		Zoomable emptyZoom = Objects.requireNonNull(usable.getZoomable("empty"));
+		Zoomable twiceZoom = Objects.requireNonNull(zoomGuard(view, Set.of("fullHidden"), values).getZoomable("twice"));
+		List<String> bindings = new ArrayList<>();
+		for (Zoomable zoomable : usable.getZoomables()) {
+			bindings.add(zoomable.getBinding());
+		}
+		assertAll(() -> assertNull(fullZoom.refuseZoomIn()),
+					() -> assertSame(full, fullZoom.getWidget()),
+					() -> assertTrue(fullZoom.isVisible()),
+					() -> assertTrue(fullZoom.isEnabled()),
+					() -> assertFalse(fullZoom.isEmpty()),
+					() -> assertTrue(emptyZoom.isEmpty()),
+					() -> assertEquals(Refusal.DISABLED, emptyZoom.refuseZoomIn(), "an empty association"),
+					() -> assertEquals(Refusal.INVISIBLE, refuseZoomIn(view, Set.of("fullHidden"), values, "full")),
+					() -> assertEquals(Refusal.DISABLED, refuseZoomIn(view, Set.of("fullDisabled"), values, "full")),
+					() -> assertSame(usableTwice, twiceZoom.getWidget(), "the visible one of the two"),
+					() -> assertNull(usable.getZoomable("inGrid"), "a zoomIn in a grid row is the row's"),
+					() -> assertEquals(List.of("full", "empty", "twice"), bindings));
+	}
+
+	/**
+	 * A lookup's Edit and New are offered while the lookup is visible, enabled and editable and the button's own
+	 * disable condition is false; any other widget has neither.
+	 */
+	@Test
+	void aLookupsEditAndNewAreRefusedWhenNotEditableHiddenOrDisabled() {
+		EventAction edited = new ServerSideActionEventAction();
+		EventAction added = new RerenderEventAction();
+		LookupDescription lookup = new LookupDescription();
+		lookup.setXmlInvisibleCondition("lookupHidden");
+		lookup.setXmlDisabledCondition("lookupDisabled");
+		lookup.setXmlDisableEditCondition("editDisabled");
+		lookup.setXmlDisableAddCondition("addDisabled");
+		lookup.getEditedActions().add(edited);
+		lookup.getAddedActions().add(added);
+		LookupDescription fixed = new LookupDescription();
+		fixed.setEditable(Boolean.FALSE);
+		ViewImpl view = editView();
+		List<SerializableMetaData> contained = view.getContained();
+		contained.add(form(lookup, "lookup"));
+		contained.add(form(fixed, "fixed"));
+		contained.add(form(textField("text")));
+
+		Field lookupField = Objects.requireNonNull(guard(view, Set.of()).getField("lookup"));
+		Field textField = Objects.requireNonNull(guard(view, Set.of()).getField("text"));
+		assertAll(() -> assertLookupButtons(view, Set.of(), "lookup", null, null),
+					() -> assertLookupButtons(view, Set.of("editDisabled"), "lookup", Refusal.DISABLED, null),
+					() -> assertLookupButtons(view, Set.of("addDisabled"), "lookup", null, Refusal.DISABLED),
+					() -> assertLookupButtons(view, Set.of("lookupHidden"), "lookup", Refusal.INVISIBLE, Refusal.INVISIBLE),
+					() -> assertLookupButtons(view, Set.of("lookupDisabled"), "lookup", Refusal.DISABLED, Refusal.DISABLED),
+					() -> assertLookupButtons(view, Set.of(), "fixed", Refusal.NOT_ON_VIEW, Refusal.NOT_ON_VIEW),
+					() -> assertLookupButtons(view, Set.of(), "text", Refusal.NOT_ON_VIEW, Refusal.NOT_ON_VIEW),
+					() -> assertNull(refuseSet(guard(view, Set.of("editDisabled", "addDisabled")), "lookup", false), "Edit and New do not govern a pick"),
+					() -> assertEquals(List.of(edited), lookupField.getEditedActions()),
+					() -> assertEquals(List.of(added), lookupField.getAddedActions()),
+					() -> assertEquals(List.of(), textField.getEditedActions()),
+					() -> assertEquals(List.of(), textField.getAddedActions()),
+					() -> assertNull(guard(view, Set.of()).getLookupDocument("text"), "not a lookup"),
+					() -> assertNull(guard(view, Set.of()).getLookupDocument("missing"), "not on the view"));
+	}
+
 	private ViewGuard guard(ViewImpl view, Set<String> trueConditions) {
 		return ViewGuard.guard(user, document, view, UXUI, bean(trueConditions));
 	}
@@ -427,6 +861,58 @@ class ViewGuardTest {
 		return Objects.requireNonNull(guard.getField(binding), binding).refuseSet(clearing);
 	}
 
+	/** Returns a grid of the view by its name, which must be there. */
+	private Grid grid(ViewImpl view, Set<String> trueConditions, String name) {
+		return Objects.requireNonNull(guard(view, trueConditions).getGrid(name), name);
+	}
+
+	/** Asserts why a grid refuses add, zoom, edit, remove and select, in that order ({@code null} for offered). */
+	@SuppressWarnings("java:S107") // one expected refusal for each operation
+	private void assertRefusals(ViewImpl view,
+								Set<String> trueConditions,
+								String name,
+								Refusal add,
+								Refusal zoom,
+								Refusal edit,
+								Refusal remove,
+								Refusal select) {
+		Grid grid = grid(view, trueConditions, name);
+		String message = name + " with " + trueConditions + " ";
+		assertEquals(add, grid.refuse(Grid.Operation.ADD), message + "add");
+		assertEquals(zoom, grid.refuse(Grid.Operation.ZOOM), message + "zoom");
+		assertEquals(edit, grid.refuse(Grid.Operation.EDIT), message + "edit");
+		assertEquals(remove, grid.refuse(Grid.Operation.REMOVE), message + "remove");
+		assertEquals(select, grid.refuse(Grid.Operation.SELECT), message + "select");
+	}
+
+	/** Decides a set of a cell as the engine does: through the cell's field, which must be on the view. */
+	private Refusal cellRefusal(ViewImpl view, Set<String> trueConditions, String gridBinding, String columnBinding) {
+		String binding = gridBinding + "ElementById(1)." + columnBinding;
+		return Objects.requireNonNull(guard(view, trueConditions).getCell(binding), binding).field().refuseSet(false);
+	}
+
+	/** Asserts why a field's lookup Edit and New are refused ({@code null} for offered). */
+	private void assertLookupButtons(ViewImpl view, Set<String> trueConditions, String binding, Refusal edit, Refusal add) {
+		Field field = Objects.requireNonNull(guard(view, trueConditions).getField(binding), binding);
+		String message = binding + " with " + trueConditions;
+		assertEquals(edit, field.refuseEdit(), message + " edit");
+		assertEquals(add, field.refuseAdd(), message + " new");
+	}
+
+	/** Guards a view for a bean whose named conditions are true and whose properties have the values given. */
+	private ViewGuard zoomGuard(ViewImpl view, Set<String> trueConditions, Map<String, Object> values) {
+		DynamicBean bean = mock(DynamicBean.class);
+		doAnswer(i -> Boolean.valueOf(trueConditions.contains(i.getArgument(0)))).when(bean).evaluateCondition(anyString());
+		doReturn(Boolean.TRUE).when(bean).isProperty(anyString());
+		doAnswer(i -> values.get(i.getArgument(0))).when(bean).get(anyString());
+		return ViewGuard.guard(user, document, view, UXUI, bean);
+	}
+
+	/** Returns why a zoomIn widget, which must be on the view, is refused. */
+	private Refusal refuseZoomIn(ViewImpl view, Set<String> trueConditions, Map<String, Object> values, String binding) {
+		return Objects.requireNonNull(zoomGuard(view, trueConditions, values).getZoomable(binding), binding).refuseZoomIn();
+	}
+
 	/** Returns a bean whose named conditions are true and every other condition false. */
 	private static Bean bean(Set<String> trueConditions) {
 		Bean result = mock(Bean.class);
@@ -437,6 +923,35 @@ class ViewGuardTest {
 	private static ViewImpl editView() {
 		ViewImpl result = new ViewImpl();
 		result.setName(ViewType.edit.toString());
+		return result;
+	}
+
+	private static DataGrid dataGrid(String binding, DataGridColumn... columns) {
+		DataGrid result = new DataGrid();
+		result.setBinding(binding);
+		result.getColumns().addAll(List.of(columns));
+		return result;
+	}
+
+	private static DataGridBoundColumn column(String binding, InputWidget widget) {
+		DataGridBoundColumn result = new DataGridBoundColumn();
+		result.setBinding(binding);
+		WidgetReference input = new WidgetReference();
+		input.setWidget(widget);
+		result.setInputWidget(input);
+		return result;
+	}
+
+	private static ListGrid listGrid(String queryName, String modelName) {
+		ListGrid result = new ListGrid();
+		result.setQueryName(queryName);
+		result.setModelName(modelName);
+		return result;
+	}
+
+	private static ZoomIn zoomIn(String binding) {
+		ZoomIn result = new ZoomIn();
+		result.setBinding(binding);
 		return result;
 	}
 

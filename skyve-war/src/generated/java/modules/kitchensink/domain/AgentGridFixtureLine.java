@@ -18,6 +18,7 @@ import org.skyve.impl.domain.types.jaxb.Decimal2Mapper;
  * Agent Grid Fixture Line
  * <br/>
  * A line of the agent grid fixture's inline Lines grid: Name and Amount are editable in the grid, Code is not.
+			Pin is secret, and has a column in the grid, so a test can see that a secret column is never sent.
  * 
  * @stereotype "persistent child"
  */
@@ -46,6 +47,9 @@ public class AgentGridFixtureLine extends AbstractPersistentBean implements Chil
 	/** @hidden */
 	public static final String codePropertyName = "code";
 
+	/** @hidden */
+	public static final String pinPropertyName = "pin";
+
 	/**
 	 * Name
 	 **/
@@ -62,6 +66,13 @@ public class AgentGridFixtureLine extends AbstractPersistentBean implements Chil
 	 * Shown in the Lines grid, but not editable there.
 	 **/
 	private String code;
+
+	/**
+	 * PIN
+	 * <br/>
+	 * A secret value with a column in the Lines grid.
+	 **/
+	private String pin;
 
 	private AgentGridFixture parent;
 
@@ -155,6 +166,24 @@ public class AgentGridFixtureLine extends AbstractPersistentBean implements Chil
 	public void setCode(String code) {
 		preset(codePropertyName, code);
 		this.code = code;
+	}
+
+	/**
+	 * {@link #pin} accessor.
+	 * @return	The value.
+	 **/
+	public String getPin() {
+		return pin;
+	}
+
+	/**
+	 * {@link #pin} mutator.
+	 * @param pin	The new value.
+	 **/
+	@XmlElement
+	public void setPin(String pin) {
+		preset(pinPropertyName, pin);
+		this.pin = pin;
 	}
 
 	@Override

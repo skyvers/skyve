@@ -1,0 +1,315 @@
+package org.skyve.impl.metadata.view;
+
+import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
+import org.skyve.CORE;
+import org.skyve.domain.Bean;
+import org.skyve.impl.metadata.view.ViewGuard.Cell;
+import org.skyve.impl.metadata.view.ViewGuard.Field;
+import org.skyve.impl.metadata.view.ViewGuard.Grid;
+import org.skyve.impl.metadata.view.ViewGuard.Refusal;
+import org.skyve.impl.metadata.view.ViewGuard.Zoomable;
+import org.skyve.impl.metadata.view.event.EventAction;
+import org.skyve.impl.metadata.view.event.ServerSideActionEventAction;
+import org.skyve.metadata.controller.AgentPolicy;
+import org.skyve.metadata.controller.ImplicitActionName;
+import org.skyve.metadata.customer.Customer;
+import org.skyve.metadata.model.document.Document;
+import org.skyve.metadata.user.User;
+import org.skyve.metadata.view.View;
+import org.skyve.metadata.view.View.ViewType;
+import org.skyve.web.WebContext;
+
+import modules.admin.domain.Configuration;
+import modules.admin.domain.Group;
+import modules.kitchensink.AgentGridFixture.AgentGridFixtureBizlet;
+import modules.kitchensink.AgentGridFixture.actions.HumanAction;
+import modules.kitchensink.AgentGridFixture.actions.LookupAdded;
+import modules.kitchensink.AgentGridFixture.actions.LookupEdited;
+import modules.kitchensink.AgentGridFixture.actions.NeverAction;
+import modules.kitchensink.AgentGridFixture.actions.NoteSelection;
+import modules.kitchensink.AgentGridFixtureRow.AgentGridFixtureRowBizlet;
+import modules.kitchensink.domain.AgentFixtureCategory;
+import modules.kitchensink.domain.AgentGridFixture;
+import modules.kitchensink.domain.AgentGridFixtureLine;
+import modules.kitchensink.domain.AgentGridFixtureRow;
+import util.AbstractH2Test;
+
+/**
+ * Tests {@link ViewGuard}, {@link ActionAvailability}'s frame and grid answers and {@link AgentPolicy} against the real
+ * repository: a field in an admin view's component, the kitchen sink agent grid fixture the engine is tested with, and
+ * the tags of admin and fixture actions as the customer resolves their classes.
+ */
+class ViewGuardH2Test extends AbstractH2Test {
+	private static final String UXUI = "desktop";
+
+	/**
+	 * A named component's fields are found by their own bindings, and a bound component's by its binding followed by
+	 * theirs, as the renderers send them.
+	 */
+	@Test
+	void aFieldInAnAdminComponentIsFoundByTheGuard() throws Exception {
+		Group group = Group.newInstance();
+		Configuration configuration = Configuration.newInstance();
+		ViewGuard groupGuard = guard(Group.MODULE_NAME, Group.DOCUMENT_NAME, group);
+		ViewGuard configurationGuard = guard(Configuration.MODULE_NAME, Configuration.DOCUMENT_NAME, configuration);
+		Field name = groupGuard.getField(Group.namePropertyName);
+		Field roles = groupGuard.getField(Group.rolesPropertyName);
+		Field minLength = configurationGuard.getField(Configuration.passwordMinLengthPropertyName);
+		Field environment = configurationGuard.getField(Configuration.startupPropertyName + ".environmentIdentifier");
+		assertAll(() -> assertNotNull(name, "Group's _groupCreator component"),
+					() -> assertTrue(Objects.requireNonNull(name).isVisible()),
+					() -> assertNotNull(roles, "Group's _groupCreator component's list membership"),
+					() -> assertNotNull(minLength, "Configuration's _tabGeneral component"),
+					() -> assertNotNull(environment, "Configuration's component bound to startup"));
+	}
+
+	/**
+	 * The agent grid fixture offers what its documentation says: Name in a component, a Rows grid that adds, zooms and
+	 * removes until Lock Rows is set, an inline Lines grid whose Code cannot be edited and which has a secret column,
+	 * three list grids on one query (the third continuing the conversation), a Category lookup with Edit and New,
+	 * server handlers and its referenced document, and a zoomIn that is refused while Category is empty.
+	 */
+	@Test
+	void theAgentGridFixtureOffersItsGridsCellsLookupAndZoom() throws Exception {
+		AgentGridFixture fixture = AgentGridFixture.newInstance();
+		fixture.setKind(AgentGridFixture.Kind.travel);
+		AgentGridFixtureLine line = AgentGridFixtureLine.newInstance();
+		fixture.addLinesElement(line);
+		String lineBinding = AgentGridFixture.linesPropertyName + "ElementById(" + line.getBizId() + ").";
+		ViewGuard open = fixtureGuard(fixture);
+		List<String> names = new ArrayList<>();
+		for (Grid grid : open.getGrids()) {
+			names.add(grid.getName());
+		}
+		Grid rows = Objects.requireNonNull(open.getGrid(AgentGridFixture.rowsPropertyName));
+		Grid lines = Objects.requireNonNull(open.getGrid(AgentGridFixture.linesPropertyName));
+		Cell lineName = Objects.requireNonNull(open.getCell(lineBinding + AgentGridFixtureLine.namePropertyName));
+		Cell lineCode = Objects.requireNonNull(open.getCell(lineBinding + AgentGridFixtureLine.codePropertyName));
+		Field category = Objects.requireNonNull(open.getField(AgentGridFixture.categoryPropertyName));
+		Zoomable emptyZoom = Objects.requireNonNull(open.getZoomable(AgentGridFixture.categoryPropertyName));
+		fixture.setLockRows(Boolean.TRUE);
+		fixture.setCategory(AgentFixtureCategory.newInstance());
+		ViewGuard locked = fixtureGuard(fixture);
+		Grid lockedRows = Objects.requireNonNull(locked.getGrid(AgentGridFixture.rowsPropertyName));
+		Zoomable fullZoom = Objects.requireNonNull(locked.getZoomable(AgentGridFixture.categoryPropertyName));
+		assertAll(() -> assertEquals(List.of("rows", "lines", "qAgentFixtureCategories", "qAgentFixtureCategories#2", "qAgentFixtureCategories#3"),
+										names),
+					() -> assertTrue(Objects.requireNonNull(open.getGrid("qAgentFixtureCategories#3")).isContinueConversation()),
+					() -> assertNull(Objects.requireNonNull(open.getGrid("qAgentFixtureCategories#3")).refuse(Grid.Operation.ZOOM)),
+					() -> assertNull(refuseSet(open, AgentGridFixture.namePropertyName), "Name, in the _agentGridName component"),
+					() -> assertNotNull(lines.getColumn(AgentGridFixtureLine.pinPropertyName), "the secret PIN column"),
+					() -> assertNull(rows.refuse(Grid.Operation.ADD)),
+					() -> assertNull(rows.refuse(Grid.Operation.ZOOM)),
+					() -> assertNull(rows.refuse(Grid.Operation.REMOVE)),
+					() -> assertNull(rows.refuse(Grid.Operation.SELECT)),
+					() -> assertEquals(Refusal.NOT_ON_VIEW, rows.refuse(Grid.Operation.EDIT), "Rows is not inline"),
+					() -> assertEquals(AgentGridFixture.selectedRowIdPropertyName, rows.getSelectedIdBinding()),
+					() -> assertEquals(List.of("NoteSelection"), serverActions(rows.getSelectedActions())),
+					() -> assertEquals(Refusal.DISABLED, lockedRows.refuse(Grid.Operation.REMOVE), "Lock Rows"),
+					() -> assertNull(lockedRows.refuse(Grid.Operation.ADD), "Lock Rows locks only Remove"),
+					() -> assertNull(lines.refuse(Grid.Operation.EDIT)),
+					() -> assertEquals(List.of("HumanAction"), serverActions(lines.getSelectedActions())),
+					() -> assertNull(lineName.field().refuseSet(false)),
+					() -> assertEquals(Refusal.DISABLED, lineCode.field().refuseSet(false), "Code is not editable"),
+					() -> assertEquals(List.of("NeverAction"),
+										serverActions(Objects.requireNonNull(open.getGrid("qAgentFixtureCategories#2")).getSelectedActions())),
+					() -> assertNull(category.refuseEdit()),
+					() -> assertNull(category.refuseAdd()),
+					() -> assertEquals(List.of("LookupEdited"), serverActions(category.getEditedActions())),
+					() -> assertEquals(List.of("LookupAdded"), serverActions(category.getAddedActions())),
+					() -> assertEquals(AgentFixtureCategory.DOCUMENT_NAME,
+										Objects.requireNonNull(open.getLookupDocument(AgentGridFixture.categoryPropertyName)).getName()),
+					() -> assertNull(open.getLookupDocument(AgentGridFixture.namePropertyName), "not a lookup"),
+					() -> assertEquals(Refusal.DISABLED, emptyZoom.refuseZoomIn(), "no category yet"),
+					() -> assertNull(fullZoom.refuseZoomIn()));
+	}
+
+	/**
+	 * At the root the fixture offers OK and Cancel, not ZoomOut or Remove; zoomed into a row, the row's view offers
+	 * ZoomOut and Remove, not OK or Cancel.
+	 */
+	@Test
+	void theFixtureOffersFrameActionsByItsFrame() throws Exception {
+		User user = CORE.getUser();
+		Customer customer = user.getCustomer();
+		AgentGridFixture fixture = AgentGridFixture.newInstance();
+		AgentGridFixtureRow row = AgentGridFixtureRow.newInstance();
+		fixture.addRowsElement(row);
+		Document fixtureDocument = document(AgentGridFixture.MODULE_NAME, AgentGridFixture.DOCUMENT_NAME);
+		View fixtureView = fixtureDocument.getView(UXUI, customer, ViewType.edit.toString());
+		Document rowDocument = document(AgentGridFixtureRow.MODULE_NAME, AgentGridFixtureRow.DOCUMENT_NAME);
+		View rowView = rowDocument.getView(UXUI, customer, ViewType.edit.toString());
+		assertAll(() -> assertTrue(ActionAvailability.isFrameActionOffered(user, fixtureDocument, fixtureView, UXUI, fixture, ImplicitActionName.OK, false)),
+					() -> assertTrue(ActionAvailability.isFrameActionOffered(user, fixtureDocument, fixtureView, UXUI, fixture, ImplicitActionName.Cancel, false)),
+					() -> assertFalse(ActionAvailability.isFrameActionOffered(user, fixtureDocument, fixtureView, UXUI, fixture, ImplicitActionName.ZoomOut, false)),
+					() -> assertFalse(ActionAvailability.isFrameActionOffered(user, fixtureDocument, fixtureView, UXUI, fixture, ImplicitActionName.Remove, false)),
+					() -> assertTrue(ActionAvailability.isFrameActionOffered(user, rowDocument, rowView, UXUI, row, ImplicitActionName.ZoomOut, true)),
+					() -> assertTrue(ActionAvailability.isFrameActionOffered(user, rowDocument, rowView, UXUI, row, ImplicitActionName.Remove, true)),
+					() -> assertFalse(ActionAvailability.isFrameActionOffered(user, rowDocument, rowView, UXUI, row, ImplicitActionName.OK, true)),
+					() -> assertNull(ActionAvailability.refuseGridOperation(user, fixtureDocument, fixtureView, UXUI, fixture, "rows", Grid.Operation.ADD)),
+					() -> assertEquals(Refusal.NOT_ON_VIEW,
+										ActionAvailability.refuseGridOperation(user, fixtureDocument, fixtureView, UXUI, fixture, "missing", Grid.Operation.ADD)));
+	}
+
+	/**
+	 * Each hook of the fixture counts on the fixture: the row bizlet's Add, Edit, Remove and ZoomOut (with or without
+	 * the parent bean given), the fixture bizlet's OK, and each action; other implicit actions count nothing.
+	 */
+	@Test
+	void theFixturesHooksCountWhatRan() throws Exception {
+		AgentGridFixture fixture = AgentGridFixture.newInstance();
+		AgentGridFixtureRow row = AgentGridFixtureRow.newInstance();
+		fixture.addRowsElement(row);
+		WebContext webContext = mock(WebContext.class);
+		AgentGridFixtureRowBizlet rowBizlet = new AgentGridFixtureRowBizlet();
+		rowBizlet.preExecute(ImplicitActionName.Add, row, fixture, webContext);
+		rowBizlet.preExecute(ImplicitActionName.Edit, row, fixture, webContext);
+		rowBizlet.preExecute(ImplicitActionName.Remove, row, null, webContext);
+		rowBizlet.preExecute(ImplicitActionName.ZoomOut, row, null, webContext);
+		rowBizlet.preExecute(ImplicitActionName.Save, row, fixture, webContext);
+		AgentGridFixtureBizlet fixtureBizlet = new AgentGridFixtureBizlet();
+		fixtureBizlet.preExecute(ImplicitActionName.OK, fixture, null, webContext);
+		fixtureBizlet.preExecute(ImplicitActionName.Save, fixture, null, webContext);
+		new HumanAction().execute(fixture, webContext);
+		new NeverAction().execute(fixture, webContext);
+		new NoteSelection().execute(fixture, webContext);
+		new LookupEdited().execute(fixture, webContext);
+		new LookupAdded().execute(fixture, webContext);
+		Integer one = Integer.valueOf(1);
+		assertAll(() -> assertEquals(one, fixture.getAddCount()),
+					() -> assertEquals(one, fixture.getEditCount()),
+					() -> assertEquals(one, fixture.getRemoveCount()),
+					() -> assertEquals(one, fixture.getZoomOutCount()),
+					() -> assertEquals(one, fixture.getOkCount()),
+					() -> assertEquals(one, fixture.getHumanCount()),
+					() -> assertEquals(one, fixture.getNeverCount()),
+					() -> assertEquals(one, fixture.getSelectedCount()),
+					() -> assertEquals(one, fixture.getLookupEditedCount()),
+					() -> assertEquals(one, fixture.getLookupAddedCount()));
+	}
+
+	/**
+	 * The tag of an action class as the customer resolves it: each admin action tagged, the fixture's tagged actions,
+	 * and untagged ones.
+	 */
+	@Test
+	void anActionsTagIsFoundOnTheClassTheCustomerResolves() {
+		List<String> never = List.of("admin.DataMaintenance.Truncate",
+									"admin.DataMaintenance.TruncateAuditLog",
+									"admin.DataMaintenance.Drop",
+									"admin.DataMaintenance.Create",
+									"admin.DataMaintenance.Sync",
+									"admin.ControlPanel.DeleteTestData",
+									"admin.ControlPanel.GenerateTestData",
+									"admin.ControlPanel.SwapCustomer",
+									"admin.ControlPanel.ExecuteQuery",
+									"admin.ControlPanel.ExecuteSAIL",
+									"admin.Startup.SaveChanges",
+									"kitchensink.AgentGridFixture.NeverAction");
+		List<String> human = List.of("admin.DataMaintenance.Restore",
+									"admin.DataMaintenance.DeleteBackup",
+									"admin.DataMaintenance.Backup",
+									"admin.DataMaintenance.DropIndexing",
+									"admin.DataMaintenance.Reindex",
+									"admin.DataMaintenance.ReindexData",
+									"admin.DataMaintenance.ReindexContent",
+									"admin.DataMaintenance.RefreshDocumentTuples",
+									"admin.DataMaintenance.CollectContentGarbage",
+									"admin.Communication.SendNow",
+									"admin.Communication.TestSend",
+									"admin.Communication.CreateFiles",
+									"admin.Communication.DeleteBatch",
+									"admin.UserList.InviteUsers",
+									"admin.UserList.CreateUsers",
+									"admin.User.ResendActivation",
+									"admin.User.SignOutEverywhere",
+									"admin.User.GeneratePassword",
+									"admin.SelfRegistration.ResendActivation",
+									"admin.Job.CancelJob",
+									"admin.Job.RerunJob",
+									"admin.Jobs.DeleteCompletedJobs",
+									"admin.MonitoringDashboard.Purge",
+									"admin.ControlPanel.EvictFromCache",
+									"admin.ControlPanel.EvictSelectedCache",
+									"admin.ControlPanel.StopOrStartSelectedCache",
+									"admin.Tag.Clear",
+									"admin.Tag.TagAll",
+									"admin.Tag.PerformCombination",
+									"admin.Tag.BulkDocumentAction",
+									"admin.Configuration.SendMail",
+									"admin.JobSchedule.RunJobNow",
+									"admin.UserAccount.SignOutOtherSessions",
+									"admin.ImportExport.RunImport",
+									"kitchensink.AgentGridFixture.HumanAction");
+		List<String> untagged = List.of("admin.Tag.CopyTagToUser",
+										"admin.Snapshot.CopySnapshotToUser",
+										"admin.DataMaintenance.CheckContent",
+										"kitchensink.AgentGridFixture.NoteSelection",
+										"kitchensink.AgentFixture.MarkReviewed");
+		List<Executable> checks = new ArrayList<>();
+		for (String key : never) {
+			checks.add(() -> assertEquals(AgentPolicy.Kind.never, AgentPolicy.Kind.of(actionClass(key)), key));
+		}
+		for (String key : human) {
+			checks.add(() -> assertEquals(AgentPolicy.Kind.human, AgentPolicy.Kind.of(actionClass(key)), key));
+		}
+		for (String key : untagged) {
+			checks.add(() -> assertNull(AgentPolicy.Kind.of(actionClass(key)), key));
+		}
+		assertAll(checks);
+	}
+
+	/** Returns the class the customer resolves for {@code module.Document.ActionClass}. */
+	private static Class<?> actionClass(String key) {
+		String[] parts = key.split("\\.");
+		Customer customer = CORE.getUser().getCustomer();
+		return document(parts[0], parts[1]).getServerSideAction(customer, parts[2], true).getClass();
+	}
+
+	/** Decides a set of a field, which must be on the view, as the engine does. */
+	private static Refusal refuseSet(ViewGuard guard, String binding) {
+		return Objects.requireNonNull(guard.getField(binding), binding).refuseSet(false);
+	}
+
+	/** Guards the agent grid fixture's edit view for a fixture. */
+	private static ViewGuard fixtureGuard(AgentGridFixture fixture) {
+		return guard(AgentGridFixture.MODULE_NAME, AgentGridFixture.DOCUMENT_NAME, fixture);
+	}
+
+	/** Guards a document's edit view for a bean, as the current user sees it. */
+	private static ViewGuard guard(String moduleName, String documentName, Bean bean) {
+		User user = CORE.getUser();
+		Document document = document(moduleName, documentName);
+		View view = document.getView(UXUI, user.getCustomer(), ViewType.edit.toString());
+		return ViewGuard.guard(user, document, view, UXUI, bean);
+	}
+
+	private static Document document(String moduleName, String documentName) {
+		Customer customer = CORE.getUser().getCustomer();
+		return customer.getModule(moduleName).getDocument(customer, documentName);
+	}
+
+	/** Returns the action names of the server event actions among a handler's actions, in order. */
+	private static List<String> serverActions(List<EventAction> actions) {
+		List<String> result = new ArrayList<>();
+		for (EventAction action : actions) {
+			if (action instanceof ServerSideActionEventAction server) {
+				result.add(server.getActionName());
+			}
+		}
+		return result;
+	}
+}

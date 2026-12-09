@@ -57,10 +57,12 @@ import org.skyve.impl.metadata.view.widget.bound.tabular.ListRepeater;
 import org.skyve.impl.metadata.view.widget.bound.tabular.TreeGrid;
 import org.skyve.metadata.MetaData;
 import org.skyve.metadata.model.document.Document;
+import org.skyve.metadata.model.document.Reference;
 import org.skyve.metadata.user.User;
 import org.skyve.metadata.view.Disableable;
 import org.skyve.metadata.view.Invisible;
 import org.skyve.metadata.view.View;
+import org.skyve.util.Binder.TargetMetaData;
 
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
@@ -1225,6 +1227,28 @@ public final class ViewGuard extends NoOpViewVisitor {
 	 */
 	public @Nonnull Collection<Zoomable> getZoomables() {
 		return Collections.unmodifiableCollection(zoomables.values());
+	}
+
+	/**
+	 * Returns the document a lookup on the view references, which its Edit opens and its New creates: the document of
+	 * the reference the lookup is bound to, for the user's customer.
+	 *
+	 * @param binding the lookup's binding as the view declares it; must not be {@code null}
+	 * @return the referenced document, or {@code null} when no lookup outside data widgets has the binding
+	 * @throws org.skyve.metadata.MetaDataException if the binding cannot be resolved against the view's document
+	 * @throws IllegalStateException if the binding does not end in a reference, which the view validator does not allow
+	 * 			for a lookup
+	 */
+	public @Nullable Document getLookupDocument(@Nonnull String binding) {
+		Field field = fields.get(binding);
+		if ((field == null) || (! (field.getWidget() instanceof LookupDescription))) {
+			return null;
+		}
+		TargetMetaData target = BindUtil.getMetaDataForBinding(customer, module, document, binding);
+		if (! (target.getAttribute() instanceof Reference reference)) {
+			throw new IllegalStateException("The lookup binding " + binding + " does not end in a reference");
+		}
+		return target.getDocument().getRelatedDocument(customer, reference.getName());
 	}
 
 	/**

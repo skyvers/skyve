@@ -28,8 +28,10 @@ import org.skyve.util.Util;
 			an inline data grid: Name and Amount are editable, Code is not; selecting a line runs Human Action.
 			The first Categories list grid lists the active categories of the fixture's Kind (so its rows depend on the
 			bean); selecting one sets Selected Category Id and runs Note Selection. The second runs Never Action on
-			selection. Category is a lookup description whose Edit and New run Lookup Edited and Lookup Added, and a
-			zoomIn on Category zooms into the chosen category.
+			selection, and the third continues the conversation (it adds and zooms in the fixture's conversation).
+			Category is a lookup description whose Edit and New run Lookup Edited and Lookup Added, and a zoomIn on
+			Category zooms into the chosen category. Name is in the component fragment _agentGridName. A line's PIN
+			is secret and has a column in Lines.
 			Human Action is tagged @AgentPolicy(human) and Never Action @AgentPolicy(never). Each is reachable from a
 			button, from a check box's change handler (Run Human, Run Never) and from a grid's selected handler.
 			Each action, handler and bizlet hook counts in a disabled counter on the view, so a test sees what ran:

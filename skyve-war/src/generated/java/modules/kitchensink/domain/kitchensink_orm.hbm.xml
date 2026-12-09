@@ -181,6 +181,7 @@
 		<property name="name" length="100" />
 		<property name="amount" type="Decimal2" precision="20" scale="2" />
 		<property name="code" length="20" />
+		<property name="pin" length="20" />
 		<filter name="kitchensinkAgentGridFixtureLineNoneFilter" condition="1=0"/>
 		<filter name="kitchensinkAgentGridFixtureLineCustomerFilter" condition="bizCustomer=:customerParam"/>
 		<filter name="kitchensinkAgentGridFixtureLineDataGroupIdFilter" condition="bizDataGroupId=:dataGroupIdParam"/>
