@@ -2354,9 +2354,9 @@ final class ConversationEngine {
 			}
 		}
 		for (Bean bean : below) {
-			ChangedOutside changed = new ChangedOutside(reached.beans());
-			changed.visit(document(bean), bean, customer);
-			if (changed.isChanged()) {
+			ChangedOutside outside = new ChangedOutside(reached.beans());
+			outside.visit(document(bean), bean, customer);
+			if (outside.isChanged()) {
 				String alias = document(listed).getLocalisedSingularAlias();
 				throw new AgentRefusal(AgentRefusal.UNSUPPORTED,
 										operation + " would lose changes below this " + alias + " that are not its own, so nothing was changed: " +
