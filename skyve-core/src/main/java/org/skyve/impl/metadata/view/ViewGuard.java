@@ -1238,12 +1238,13 @@ public final class ViewGuard extends NoOpViewVisitor {
 
 	/**
 	 * Indicates whether a row id from an element binding can be a bizId: it is not empty and has none of the characters
-	 * that bindings use for steps, element ids and indexes.
+	 * that bindings use for steps, element ids and indexes. This is the one row-id rule: the agent engine checks the row
+	 * ids it is given with it too.
 	 *
 	 * @param rowId the row id; must not be {@code null}
-	 * @return {@code true} if it has no {@code .}, {@code (}, {@code )}, {@code [} or {@code ]}
+	 * @return {@code true} if it is not empty and has no {@code .}, {@code (}, {@code )}, {@code [} or {@code ]}
 	 */
-	private static boolean isRowId(@Nonnull String rowId) {
+	public static boolean isRowId(@Nonnull String rowId) {
 		for (int i = 0, l = rowId.length(); i < l; i++) {
 			if (".()[]".indexOf(rowId.charAt(i)) >= 0) {
 				return false;
