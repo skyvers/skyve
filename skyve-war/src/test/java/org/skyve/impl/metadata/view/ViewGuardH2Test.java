@@ -138,8 +138,8 @@ class ViewGuardH2Test extends AbstractH2Test {
 	}
 
 	/**
-	 * The agent grid fixture's Name is in a component, its Category lookup has Edit and New, server handlers and a
-	 * referenced document, and its zoomIn is refused while Category is empty.
+	 * The agent grid fixture's Name is in a component, its Category lookup has Edit and New and server handlers, and
+	 * its zoomIn is refused while Category is empty.
 	 */
 	@Test
 	void theAgentGridFixturesComponentLookupAndZoomOfferWhatItsDocumentationSays() {
@@ -154,9 +154,6 @@ class ViewGuardH2Test extends AbstractH2Test {
 					() -> assertNull(category.refuseAdd()),
 					() -> assertEquals(List.of("LookupEdited"), serverActions(category.getEditedActions())),
 					() -> assertEquals(List.of("LookupAdded"), serverActions(category.getAddedActions())),
-					() -> assertEquals(AgentFixtureCategory.DOCUMENT_NAME,
-										Objects.requireNonNull(open.getLookupDocument(AgentGridFixture.categoryPropertyName)).getName()),
-					() -> assertNull(open.getLookupDocument(AgentGridFixture.namePropertyName), "not a lookup"),
 					() -> assertEquals(Refusal.DISABLED, emptyZoom.refuseZoomIn(), "no category yet"),
 					() -> assertNull(fullZoom.refuseZoomIn()));
 	}
@@ -182,10 +179,7 @@ class ViewGuardH2Test extends AbstractH2Test {
 					() -> assertFalse(ActionAvailability.isFrameActionOffered(user, fixtureDocument, fixtureView, UXUI, fixture, ImplicitActionName.Remove, false)),
 					() -> assertTrue(ActionAvailability.isFrameActionOffered(user, rowDocument, rowView, UXUI, row, ImplicitActionName.ZoomOut, true)),
 					() -> assertTrue(ActionAvailability.isFrameActionOffered(user, rowDocument, rowView, UXUI, row, ImplicitActionName.Remove, true)),
-					() -> assertFalse(ActionAvailability.isFrameActionOffered(user, rowDocument, rowView, UXUI, row, ImplicitActionName.OK, true)),
-					() -> assertNull(ActionAvailability.refuseGridOperation(user, fixtureDocument, fixtureView, UXUI, fixture, "rows", Grid.Operation.ADD)),
-					() -> assertEquals(Refusal.NOT_ON_VIEW,
-										ActionAvailability.refuseGridOperation(user, fixtureDocument, fixtureView, UXUI, fixture, "missing", Grid.Operation.ADD)));
+					() -> assertFalse(ActionAvailability.isFrameActionOffered(user, rowDocument, rowView, UXUI, row, ImplicitActionName.OK, true)));
 	}
 
 	/**

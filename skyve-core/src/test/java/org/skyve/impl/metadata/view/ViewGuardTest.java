@@ -449,8 +449,9 @@ class ViewGuardTest {
 		view.getContained().add(grid);
 
 		Grid usable = grid(view, Set.of(), "rows");
-		assertAll(() -> assertEquals(Grid.Kind.DATA_GRID, usable.getKind()),
-					() -> assertEquals("dataGrid", usable.getKind().getCode()),
+		Grid.Kind kind = usable.getKind();
+		assertAll(() -> assertEquals(Grid.Kind.DATA_GRID, kind),
+					() -> assertEquals("dataGrid", kind.getCode()),
 					() -> assertSame(grid, usable.getWidget()),
 					() -> assertEquals("rows", usable.getBinding()),
 					() -> assertEquals("Rows", usable.getTitle()),
@@ -595,7 +596,6 @@ class ViewGuardTest {
 		model.setXmlDisableEditCondition("editDisabled");
 		TreeGrid tree = new TreeGrid();
 		tree.setQueryName("qTree");
-		tree.setRootIdBinding("root");
 		ViewImpl view = editView();
 		List<SerializableMetaData> contained = view.getContained();
 		contained.add(first);
@@ -620,10 +620,8 @@ class ViewGuardTest {
 					() -> assertEquals("selected", firstGrid.getSelectedIdBinding()),
 					() -> assertTrue(firstGrid.isContinueConversation()),
 					() -> assertFalse(firstGrid.isInline()),
-					() -> assertNull(firstGrid.getRootIdBinding()),
 					() -> assertEquals("Model", grid(view, Set.of(), "Model").getModelName()),
 					() -> assertEquals("treeGrid", treeGrid.getKind().getCode()),
-					() -> assertEquals("root", treeGrid.getRootIdBinding()),
 					() -> assertRefusals(view, Set.of(), "q", absent, absent, absent, null, null),
 					() -> assertRefusals(view, Set.of("removeDisabled"), "q", absent, absent, absent, disabled, null),
 					() -> assertRefusals(view, Set.of(), "q#2", null, null, null, absent, null),
@@ -766,9 +764,10 @@ class ViewGuardTest {
 		Link externalLink = new Link();
 		externalLink.setReference(new ExternalReference());
 		DataGridContainerColumn container = new DataGridContainerColumn();
-		container.getWidgets().add(button);
-		container.getWidgets().add(actionLink);
-		container.getWidgets().add(externalLink);
+		List<MetaData> widgets = container.getWidgets();
+		widgets.add(button);
+		widgets.add(actionLink);
+		widgets.add(externalLink);
 		DataGrid inline = dataGrid("lines",
 									name,
 									code,
@@ -910,9 +909,7 @@ class ViewGuardTest {
 					() -> assertEquals(List.of(edited), lookupField.getEditedActions()),
 					() -> assertEquals(List.of(added), lookupField.getAddedActions()),
 					() -> assertEquals(List.of(), textField.getEditedActions()),
-					() -> assertEquals(List.of(), textField.getAddedActions()),
-					() -> assertNull(guard(view, Set.of()).getLookupDocument("text"), "not a lookup"),
-					() -> assertNull(guard(view, Set.of()).getLookupDocument("missing"), "not on the view"));
+					() -> assertEquals(List.of(), textField.getAddedActions()));
 	}
 
 	private ViewGuard guard(ViewImpl view, Set<String> trueConditions) {

@@ -8,7 +8,6 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 
 import org.skyve.domain.Bean;
 import org.skyve.impl.bind.BindUtil;
@@ -21,8 +20,11 @@ import org.skyve.impl.metadata.view.container.VBox;
 import org.skyve.impl.metadata.view.container.form.Form;
 import org.skyve.impl.metadata.view.container.form.FormItem;
 import org.skyve.impl.metadata.view.event.Changeable;
+import org.skyve.impl.metadata.view.event.Editable;
 import org.skyve.impl.metadata.view.event.EventAction;
 import org.skyve.impl.metadata.view.event.Focusable;
+import org.skyve.impl.metadata.view.event.Removable;
+import org.skyve.impl.metadata.view.event.Selectable;
 import org.skyve.impl.metadata.view.reference.ActionReference;
 import org.skyve.impl.metadata.view.widget.Button;
 import org.skyve.impl.metadata.view.widget.Link;
@@ -58,12 +60,10 @@ import org.skyve.impl.metadata.view.widget.bound.tabular.ListRepeater;
 import org.skyve.impl.metadata.view.widget.bound.tabular.TreeGrid;
 import org.skyve.metadata.MetaData;
 import org.skyve.metadata.model.document.Document;
-import org.skyve.metadata.model.document.Reference;
 import org.skyve.metadata.user.User;
 import org.skyve.metadata.view.Disableable;
 import org.skyve.metadata.view.Invisible;
 import org.skyve.metadata.view.View;
-import org.skyve.util.Binder.TargetMetaData;
 
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
@@ -411,8 +411,6 @@ public final class ViewGuard extends NoOpViewVisitor {
 		 * Returns the event actions a lookup's edited handler holds, which run when the user leaves the record they
 		 * zoomed into with Edit.
 		 *
-		 * <p>Complexity: O(h) time and space, where h is the number of the handler's event actions.
-		 *
 		 * @return a new mutable list, empty when there are none or the widget is not a lookup; never {@code null}
 		 */
 		public @Nonnull List<EventAction> getEditedActions() {
@@ -426,8 +424,6 @@ public final class ViewGuard extends NoOpViewVisitor {
 		/**
 		 * Returns the event actions a lookup's added handler holds, which run when the user leaves the record they made
 		 * with New.
-		 *
-		 * <p>Complexity: O(h) time and space, where h is the number of the handler's event actions.
 		 *
 		 * @return a new mutable list, empty when there are none or the widget is not a lookup; never {@code null}
 		 */
@@ -694,22 +690,7 @@ public final class ViewGuard extends NoOpViewVisitor {
 		 * @return the binding, relative to the bean, or {@code null} when the grid has none
 		 */
 		public @Nullable String getSelectedIdBinding() {
-			if (widget instanceof DataGrid grid) {
-				return grid.getSelectedIdBinding();
-			}
-			if (widget instanceof ListGrid grid) {
-				return grid.getSelectedIdBinding();
-			}
-			return null;
-		}
-
-		/**
-		 * Returns the binding a tree grid takes its root's bizId from.
-		 *
-		 * @return the binding, relative to the bean, or {@code null} when the grid is not a tree grid or has none
-		 */
-		public @Nullable String getRootIdBinding() {
-			return (widget instanceof TreeGrid grid) ? grid.getRootIdBinding() : null;
+			return (widget instanceof Selectable grid) ? grid.getSelectedIdBinding() : null;
 		}
 
 		/**
@@ -736,8 +717,6 @@ public final class ViewGuard extends NoOpViewVisitor {
 
 		/**
 		 * Returns the first bound column with a binding.
-		 *
-		 * <p>Complexity: O(c) time, where c is the number of columns.
 		 *
 		 * @param columnBinding the column's binding, relative to the row; must not be {@code null}
 		 * @return the column, or {@code null} when no bound column has the binding
@@ -767,13 +746,7 @@ public final class ViewGuard extends NoOpViewVisitor {
 		 * @return the actions, shared with the view; empty for a repeater; never {@code null}
 		 */
 		public @Nonnull List<EventAction> getEditedActions() {
-			if (widget instanceof DataGrid grid) {
-				return grid.getEditedActions();
-			}
-			if (widget instanceof ListGrid grid) {
-				return grid.getEditedActions();
-			}
-			return Collections.emptyList();
+			return (widget instanceof Editable grid) ? grid.getEditedActions() : Collections.emptyList();
 		}
 
 		/**
@@ -782,13 +755,7 @@ public final class ViewGuard extends NoOpViewVisitor {
 		 * @return the actions, shared with the view; empty for a repeater; never {@code null}
 		 */
 		public @Nonnull List<EventAction> getRemovedActions() {
-			if (widget instanceof DataGrid grid) {
-				return grid.getRemovedActions();
-			}
-			if (widget instanceof ListGrid grid) {
-				return grid.getRemovedActions();
-			}
-			return Collections.emptyList();
+			return (widget instanceof Removable grid) ? grid.getRemovedActions() : Collections.emptyList();
 		}
 
 		/**
@@ -797,13 +764,7 @@ public final class ViewGuard extends NoOpViewVisitor {
 		 * @return the actions, shared with the view; empty for a repeater; never {@code null}
 		 */
 		public @Nonnull List<EventAction> getSelectedActions() {
-			if (widget instanceof DataGrid grid) {
-				return grid.getSelectedActions();
-			}
-			if (widget instanceof ListGrid grid) {
-				return grid.getSelectedActions();
-			}
-			return Collections.emptyList();
+			return (widget instanceof Selectable grid) ? grid.getSelectedActions() : Collections.emptyList();
 		}
 	}
 
@@ -889,7 +850,8 @@ public final class ViewGuard extends NoOpViewVisitor {
 		 * containers' state, not the grid's own, so this is the stricter answer). A button's action is the view's
 		 * ({@link ActionAvailability#check(User, Document, View, String, Bean, String)}); a link's action is the row
 		 * document's ({@link ActionAvailability#checkRow}), and a link's own visible condition is evaluated against the
-		 * row by the caller.
+		 * row by the caller. The agent engine does not call it yet: 2b's row-level action triggers are its intended
+		 * consumer.
 		 *
 		 * @return the {@link Button} and {@link Link} metadata, unmodifiable, in view order; empty for a bound column, or
 		 * 			when the grid is invisible or disabled; never {@code null}
@@ -1238,12 +1200,13 @@ public final class ViewGuard extends NoOpViewVisitor {
 
 	/**
 	 * Indicates whether a row id from an element binding can be a bizId: it is not empty and has none of the characters
-	 * that bindings use for steps, element ids and indexes.
+	 * that bindings use for steps, element ids and indexes. This is the one row-id rule: the agent engine checks the row
+	 * ids it is given with it too.
 	 *
 	 * @param rowId the row id; must not be {@code null}
-	 * @return {@code true} if it has no {@code .}, {@code (}, {@code )}, {@code [} or {@code ]}
+	 * @return {@code true} if it is not empty and has no {@code .}, {@code (}, {@code )}, {@code [} or {@code ]}
 	 */
-	private static boolean isRowId(@Nonnull String rowId) {
+	public static boolean isRowId(@Nonnull String rowId) {
 		for (int i = 0, l = rowId.length(); i < l; i++) {
 			if (".()[]".indexOf(rowId.charAt(i)) >= 0) {
 				return false;
@@ -1265,34 +1228,12 @@ public final class ViewGuard extends NoOpViewVisitor {
 
 	/**
 	 * Returns the zoom-in widgets of the view, one for each binding, in the order the view first shows each binding.
+	 * The agent engine does not call it yet: 2b's SAIL recorder is its intended consumer.
 	 *
 	 * @return the zoom-in widgets, unmodifiable; never {@code null}
 	 */
 	public @Nonnull Collection<Zoomable> getZoomables() {
 		return Collections.unmodifiableCollection(zoomables.values());
-	}
-
-	/**
-	 * Returns the document a lookup on the view references, which its Edit opens and its New creates: the document of
-	 * the reference the lookup is bound to, for the user's customer.
-	 *
-	 * @param binding the lookup's binding as the view declares it; must not be {@code null}
-	 * @return the referenced document, or {@code null} when no lookup outside data widgets has the binding
-	 * @throws org.skyve.metadata.MetaDataException if the binding cannot be resolved against the view's document
-	 * @throws ClassCastException if the binding does not end in a reference, which the view validator does not allow
-	 * 			for a lookup
-	 * @throws NullPointerException if the binding ends in an implicit attribute, which the view validator does not
-	 * 			allow for a lookup either
-	 */
-	public @Nullable Document getLookupDocument(@Nonnull String binding) {
-		Field field = fields.get(binding);
-		if ((field == null) || (! (field.getWidget() instanceof LookupDescription))) {
-			return null;
-		}
-		TargetMetaData target = BindUtil.getMetaDataForBinding(customer, module, document, binding);
-		// the view validator allows a lookup only on a reference, so the cast fails loudly otherwise
-		Reference reference = Objects.requireNonNull((Reference) target.getAttribute(), binding);
-		return target.getDocument().getRelatedDocument(customer, reference.getName());
 	}
 
 	/**
