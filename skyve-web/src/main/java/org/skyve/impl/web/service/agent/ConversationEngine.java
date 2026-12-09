@@ -16,7 +16,6 @@ import java.util.TreeMap;
 
 import org.skyve.EXT;
 import org.skyve.domain.Bean;
-import org.skyve.domain.DynamicBean;
 import org.skyve.domain.HierarchicalBean;
 import org.skyve.domain.PersistentBean;
 import org.skyve.domain.app.AppConstants;
@@ -85,6 +84,7 @@ import org.skyve.metadata.view.model.list.ListModel;
 import org.skyve.metadata.view.model.list.Page;
 import org.skyve.metadata.view.widget.FilterParameter;
 import org.skyve.metadata.view.widget.bound.Parameter;
+import org.skyve.persistence.DocumentQuery;
 import org.skyve.util.Binder.TargetMetaData;
 import org.skyve.util.OWASP;
 import org.skyve.util.Util;
@@ -1848,15 +1848,15 @@ final class ConversationEngine {
 		// as SmartClient's list servlet does, with no HTML escaping: the agent reads JSON
 		OWASP.sanitiseAndEscapeListModelRows(beans, model.getColumns(), false);
 		boolean zoomable = grid.refuse(Operation.ZOOM) == null;
-		boolean tree = grid.getKind() == Grid.Kind.TREE_GRID;
+		Map<String, Object> parentIds = (grid.getKind() == Grid.Kind.TREE_GRID) ? parentIds(drivingDocument, beans) : null;
 		List<Map<String, Object>> rows = new ArrayList<>(beans.size());
 		for (Bean bean : beans) {
 			Map<String, Object> row = new LinkedHashMap<>(8);
 			row.put(Bean.DOCUMENT_ID, bean.getBizId());
 			row.put(AgentTools.MODULE_KEY, bean.getBizModule());
 			row.put(AgentTools.DOCUMENT_KEY, bean.getBizDocument());
-			if (tree) {
-				AgentDiscovery.putIfNotNull(row, AgentTools.PARENT_ID_KEY, parentId(bean));
+			if (parentIds != null) {
+				AgentDiscovery.putIfNotNull(row, AgentTools.PARENT_ID_KEY, parentIds.get(bean.getBizId()));
 			}
 			row.put(AgentTools.VALUES_KEY, AgentQuery.values(bean, columns));
 			row.put(AgentTools.CAN_ZOOM_KEY, Boolean.valueOf(zoomable));
@@ -1870,19 +1870,30 @@ final class ConversationEngine {
 	}
 
 	/**
-	 * Returns the bizId of a tree grid row's parent.
+	 * Reads the parents of a page of a tree grid's rows, which its list does not project (SmartClient fetches a tree a
+	 * parent at a time, so it knows each row's parent from its request): one query of the rows' bizIds and parents.
 	 *
-	 * @param row the row, as the list gives it; must not be {@code null}
-	 * @return the parent's bizId, or {@code null} for a root row or a list that does not give it
+	 * @param drivingDocument the hierarchical document the tree lists; must not be {@code null}
+	 * @param rows the page's rows; must not be {@code null}
+	 * @return each row's parent's bizId by its bizId, a root row's {@code null}; never {@code null}
 	 */
-	private static @Nullable Object parentId(@Nonnull Bean row) {
-		if (row instanceof HierarchicalBean<?> hierarchical) {
-			return hierarchical.getBizParentId();
+	private @Nonnull Map<String, Object> parentIds(@Nonnull Document drivingDocument, @Nonnull List<Bean> rows) {
+		Map<String, Object> result = new HashMap<>(rows.size() * 4 / 3 + 1);
+		if (rows.isEmpty()) {
+			return result;
 		}
-		if ((row instanceof DynamicBean dynamic) && dynamic.isProperty(HierarchicalBean.PARENT_ID)) {
-			return dynamic.get(HierarchicalBean.PARENT_ID);
+		Object[] bizIds = new Object[rows.size()];
+		for (int i = 0, l = bizIds.length; i < l; i++) {
+			bizIds[i] = rows.get(i).getBizId();
 		}
-		return null;
+		DocumentQuery query = persistence.newDocumentQuery(drivingDocument);
+		query.addBoundProjection(Bean.DOCUMENT_ID);
+		query.addBoundProjection(HierarchicalBean.PARENT_ID);
+		query.getFilter().addIn(Bean.DOCUMENT_ID, bizIds);
+		for (Bean row : query.projectedResults()) {
+			result.put(row.getBizId(), BindUtil.get(row, HierarchicalBean.PARENT_ID));
+		}
+		return result;
 	}
 
 	/**

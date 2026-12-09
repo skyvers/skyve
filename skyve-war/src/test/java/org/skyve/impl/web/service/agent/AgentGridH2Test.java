@@ -35,6 +35,7 @@ import org.junit.jupiter.api.Test;
 import org.skyve.CORE;
 import org.skyve.agent.AgentAnswer;
 import org.skyve.agent.AgentConfirmation;
+import org.skyve.domain.Bean;
 import org.skyve.domain.types.Decimal2;
 import org.skyve.domain.types.Decimal5;
 import org.skyve.impl.persistence.AbstractPersistence;
@@ -46,6 +47,7 @@ import modules.kitchensink.domain.AgentFixtureCategory;
 import modules.kitchensink.domain.AgentGridFixture;
 import modules.kitchensink.domain.AgentGridFixtureLine;
 import modules.kitchensink.domain.AgentGridFixtureRow;
+import modules.kitchensink.domain.ConditionsFixtureNode;
 import modules.kitchensink.domain.EscapingFixture;
 import modules.kitchensink.domain.LookupDescription;
 import modules.kitchensink.domain.ModelLookupFixture;
@@ -74,6 +76,7 @@ class AgentGridH2Test extends AbstractSkyveTest {
 	private static final String ESCAPING_ROWS = EscapingFixture.gridRowsPropertyName;
 	private static final String ESCAPING_LIST = "qEscapingFixture";
 	private static final String RERENDER_FIXTURE = "RerenderFixture";
+	private static final String NODES = "qConditionsFixtureNodes";
 	private static final String MODEL_LOOKUP_FIXTURE = ModelLookupFixture.DOCUMENT_NAME;
 	private static final String MODEL_LOOKUP_ROWS = ModelLookupFixture.rowsPropertyName;
 	private static final String MODEL_LOOKUP_SELECTION = ModelLookupRow.selectionPropertyName;
@@ -459,6 +462,31 @@ class AgentGridH2Test extends AbstractSkyveTest {
 	}
 
 	/**
+	 * A tree grid's rows are listed flat, each child with its parent's bizId, which a root row has none of.
+	 */
+	@Test
+	void aTreeGridsRowsNameTheirParents() {
+		ConditionsFixtureNode root = ConditionsFixtureNode.newInstance();
+		root.setText("Root " + System.nanoTime());
+		root = AgentFixtures.commit(root);
+		ConditionsFixtureNode child = ConditionsFixtureNode.newInstance();
+		child.setText("Child " + System.nanoTime());
+		child.setBizParentId(root.getBizId());
+		child = AgentFixtures.commit(child);
+		String rootId = root.getBizId();
+		String childId = child.getBizId();
+		Map<String, Object> paged = ok(client.call(AgentTools.ROWS, args(client.conversation(GRID_FIXTURE), AgentTools.BINDING_KEY, NODES,
+																			AgentTools.LIMIT_KEY, Integer.valueOf(AgentTools.MAX_ROWS_LIMIT))));
+
+		Map<String, Object> nodes = grid(paged, NODES);
+		Map<String, Object> rootRow = rowById(nodes, rootId);
+		Map<String, Object> childRow = rowById(nodes, childId);
+		assertAll(() -> assertEquals("treeGrid", nodes.get(AgentTools.KIND_KEY)),
+					() -> assertNull(rootRow.get(AgentTools.PARENT_ID_KEY), "a root has no parent"),
+					() -> assertEquals(rootId, childRow.get(AgentTools.PARENT_ID_KEY)));
+	}
+
+	/**
 	 * A secret column (Lines' PIN) is never listed, neither its column nor its cells, in an observation or a rows page,
 	 * and its cell cannot be set, though the inline grid's column is editable.
 	 */
@@ -742,6 +770,16 @@ class AgentGridH2Test extends AbstractSkyveTest {
 	private AgentAnswer cell(String conversation, String grid, String row, String binding, Object value) {
 		return client.call(AgentTools.SET, args(conversation, AgentTools.GRID_KEY, grid, AgentTools.ROW_KEY, row,
 												AgentTools.BINDING_KEY, binding, AgentTools.VALUE_KEY, value));
+	}
+
+	/** Returns a grid's row by its bizId, which the grid must list. */
+	private static Map<String, Object> rowById(Map<String, Object> grid, String bizId) {
+		for (Map<String, Object> row : list(grid, AgentTools.ROWS_KEY)) {
+			if (bizId.equals(row.get(Bean.DOCUMENT_ID))) {
+				return row;
+			}
+		}
+		throw new AssertionError(bizId + " is not in " + grid);
 	}
 
 	/** Returns the bindings of a grid's columns. */
