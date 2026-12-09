@@ -161,6 +161,16 @@ class SmartClientKitchenSinkSailIT extends AbstractSmartClientInterpretedSail {
 	}
 
 	/**
+	 * A lookup's server-side added and edited handlers ({@code sc-lookup-server-handlers.xml}): zooming out of the
+	 * lookup's New runs its added handler's server action, and zooming out of its Edit runs its edited handler's.
+	 */
+	@Test
+	@SuppressWarnings("java:S2699") // the script's test steps are the assertions: the harness fails the test when one fails
+	void lookupServerHandlers() {
+		sailResource("sail/kitchenSink/sc/sc-lookup-server-handlers.xml");
+	}
+
+	/**
 	 * The {@code execute} failures, in this renderer: see {@link ScriptStepFailures#executeFailures()}.
 	 */
 	@Test

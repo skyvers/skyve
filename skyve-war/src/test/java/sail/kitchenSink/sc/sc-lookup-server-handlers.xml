@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!--
+	A SmartClient lookup's added and edited handlers that hold a server action: zooming out of the lookup's New or Edit
+	runs the handler's server action on the opener in place of the opener's own rerender. The JavaScript modernisation
+	(#231, 0e644f4974) stopped running a lookup's added and edited handlers at all; sc-event-handlers.xml checks the
+	client-only half, this script the server half.
+	SmartClientKitchenSinkSailIT runs it. It saves nothing: the fixture is a new instance, left unsaved, so the
+	category made with New is never saved either.
+
+	kitchensink.AgentGridFixture's Category lookup runs Lookup Added from its added handler and Lookup Edited from its
+	edited handler; each adds one to a count the view shows.
+-->
+<automation uxui="desktop" userAgentType="desktop" testStrategy="Verify"
+	xsi:schemaLocation="http://www.skyve.org/xml/sail ../../../../main/java/schemas/sail.xsd"
+	xmlns="http://www.skyve.org/xml/sail"
+	xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<description>Signs in as admin in SmartClient and opens a new Agent Grid Fixture, whose Category lookup runs a server action when a category is added with its New and when one is changed with its Edit; each action counts its runs on the view. It adds a category with New and zooms out, then changes it with Edit and zooms out, and checks each count after each. Nothing is saved.</description>
+	<before>
+		<login user="admin" password="admin" />
+		<switchMode />
+	</before>
+	<interaction name="A lookup's server-side added and edited handlers">
+		<description>Makes a category with Category's New and zooms out, which must run Lookup Added once and not Lookup Edited; then changes its name with Category's Edit and zooms out, which must run Lookup Edited once.</description>
+		<method>
+			<navigateEdit module="kitchensink" document="AgentGridFixture" />
+			<testValue binding="lookupAddedCount" value="0" />
+			<testValue binding="lookupEditedCount" value="0" />
+			<lookupDescriptionNew binding="category" />
+			<dataEnter binding="name" value="SAIL server handlers {run}" />
+			<zoomOut />
+			<testValue binding="category" value="SAIL server handlers {run}" />
+			<testValue binding="lookupAddedCount" value="1" />
+			<testValue binding="lookupEditedCount" value="0" />
+			<lookupDescriptionEdit binding="category" />
+			<dataEnter binding="name" value="SAIL server handlers {run} edited" />
+			<zoomOut />
+			<testValue binding="category" value="SAIL server handlers {run} edited" />
+			<testValue binding="lookupAddedCount" value="1" />
+			<testValue binding="lookupEditedCount" value="1" />
+		</method>
+	</interaction>
+	<after>
+		<logout />
+	</after>
+</automation>
