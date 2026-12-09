@@ -279,8 +279,17 @@ public final class ActionAvailability extends NoOpViewVisitor {
 	 * a trigger the user can use directly is reachable by the rules of
 	 * {@link #check(User, Document, View, String, Bean, ImplicitActionName)}: the toolbar action (declared, or expanded
 	 * from {@code <defaults/>}) is in the action panel, visible and enabled; or a button or link for it is reachable. A
-	 * {@code <server>} event action does not count. Whether a zoomed-in row may be removed (the user's right to delete
-	 * it, or that it is not yet saved) is the caller's to decide, as SmartClient decides it from the row.
+	 * {@code <server>} event action does not count.
+	 *
+	 * <p>For {@link ImplicitActionName#Remove} the answer covers only the zoomed-in view's own trigger. The caller must
+	 * also decide: that the frame was opened from a data grid's row (SmartClient shows Remove only then,
+	 * {@code editView.js} {@code _openedFromDataGrid}; never in a frame opened by a {@code zoomIn} or a lookup's Edit);
+	 * that the user may remove the row (the right to delete it, or that it is not yet saved, as SmartClient decides from
+	 * the row); and whether to honour the parent grid's own {@link ViewGuard.Grid.Operation#REMOVE} answer, which this
+	 * method does not consult (SmartClient does not either for a new row).
+	 *
+	 * <p>Unlike SmartClient, which also hides OK, Cancel and Delete in a view that is not the only one open
+	 * ({@code onlyView}), the root's OK and Cancel follow the view's actions alone.
 	 *
 	 * <p>Complexity: as for {@link #check(User, Document, View, String, Bean, ImplicitActionName)}.
 	 *
@@ -296,7 +305,6 @@ public final class ActionAvailability extends NoOpViewVisitor {
 	 * @return {@code true} if the view offers the action
 	 * @throws IllegalArgumentException if {@code implicitName} is another action
 	 */
-	@SuppressWarnings("java:S107") // the view's context and the frame it is shown in
 	public static boolean isFrameActionOffered(@Nonnull User user,
 												@Nonnull Document document,
 												@Nonnull View view,
@@ -326,7 +334,9 @@ public final class ActionAvailability extends NoOpViewVisitor {
 	 * of {@link ViewGuard.Grid}, with the view's conditions evaluated against the bean. The user's rights on the grid's
 	 * row document, and whether a row is in the grid, are the caller's to check.
 	 *
-	 * <p>Complexity: as for {@link ViewGuard#guard(User, Document, View, String, Bean)}.
+	 * <p>Complexity: as for {@link ViewGuard#guard(User, Document, View, String, Bean)}: it walks the whole view on
+	 * each call, so a caller asking about several grids or operations should build one {@link ViewGuard} and ask its
+	 * {@link ViewGuard#getGrid(String) grids}.
 	 *
 	 * @param user the user the view is shown to; must not be {@code null}
 	 * @param document the document owning the view; must not be {@code null}
@@ -338,7 +348,6 @@ public final class ActionAvailability extends NoOpViewVisitor {
 	 * @return why the operation is refused ({@link ViewGuard.Refusal#NOT_ON_VIEW} when the view has no grid of that
 	 * 			name), or {@code null} if it is offered
 	 */
-	@SuppressWarnings("java:S107") // the view's context, the grid and the operation
 	public static @Nullable ViewGuard.Refusal refuseGridOperation(@Nonnull User user,
 																	@Nonnull Document document,
 																	@Nonnull View view,

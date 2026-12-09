@@ -23,7 +23,7 @@ import modules.admin.domain.AdminJob;
  * Launches the PerformDocumentActionForTagJob to execute the configured action
  * (custom or default) on all tagged items, optionally filtered by condition.
  */
-@AgentPolicy(AgentPolicy.Kind.human)
+@AgentPolicy(AgentPolicy.Kind.never)
 public class BulkDocumentAction implements ServerSideAction<TagExtension> {
 	/**
 	 * Schedules the perform-document-action job and records a human-readable summary.

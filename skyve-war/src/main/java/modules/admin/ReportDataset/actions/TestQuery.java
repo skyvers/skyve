@@ -20,6 +20,7 @@ import org.skyve.domain.messages.Message;
 import org.skyve.domain.messages.ValidationException;
 import org.skyve.domain.types.DateOnly;
 import org.skyve.impl.report.freemarker.BeanReportDataset;
+import org.skyve.metadata.controller.AgentPolicy;
 import org.skyve.metadata.controller.ServerSideAction;
 import org.skyve.metadata.controller.ServerSideActionResult;
 import org.skyve.persistence.BizQL;
@@ -38,6 +39,7 @@ import modules.admin.domain.ReportDataset;
  * Tests report dataset queries by executing them with test parameters and returning sample results.
  * Supports BizQL, SQL, and class-based datasets with parameter substitution and result formatting.
  */
+@AgentPolicy(AgentPolicy.Kind.never)
 public class TestQuery implements ServerSideAction<ReportDatasetExtension> {
 	private static final Logger LOGGER = SkyveLoggerFactory.getLogger(TestQuery.class);
 

@@ -27,7 +27,7 @@
 			<description>Shown in the Lines grid, but not editable there.</description>
 			<length>20</length>
 		</text>
-		<text name="pin" sensitivity="secret">
+		<text name="pin" sensitivity="secret" audited="false">
 			<displayName>PIN</displayName>
 			<description>A secret value with a column in the Lines grid.</description>
 			<length>20</length>

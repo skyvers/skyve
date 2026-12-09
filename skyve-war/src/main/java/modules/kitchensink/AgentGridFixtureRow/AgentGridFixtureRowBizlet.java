@@ -51,10 +51,10 @@ public class AgentGridFixtureRowBizlet extends Bizlet<AgentGridFixtureRow> {
 	/**
 	 * Returns a count plus one.
 	 *
-	 * @param count	The count, or null for none.
+	 * @param count	The count, which the fixture defaults to 0.
 	 * @return	The count plus one.
 	 */
-	private static @Nonnull Integer next(@Nullable Integer count) {
-		return Integer.valueOf((count == null) ? 1 : (count.intValue() + 1));
+	private static @Nonnull Integer next(Integer count) {
+		return Integer.valueOf(count.intValue() + 1);
 	}
 }

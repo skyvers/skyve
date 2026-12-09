@@ -23,7 +23,7 @@ public class NeverAction implements ServerSideAction<AgentGridFixture> {
 	@Override
 	public ServerSideActionResult<AgentGridFixture> execute(AgentGridFixture bean, WebContext webContext) {
 		Integer count = bean.getNeverCount();
-		bean.setNeverCount(Integer.valueOf((count == null) ? 1 : (count.intValue() + 1)));
+		bean.setNeverCount(Integer.valueOf(count.intValue() + 1));
 		return new ServerSideActionResult<>(bean);
 	}
 }

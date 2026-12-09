@@ -20,7 +20,7 @@ public class LookupAdded implements ServerSideAction<AgentGridFixture> {
 	@Override
 	public ServerSideActionResult<AgentGridFixture> execute(AgentGridFixture bean, WebContext webContext) {
 		Integer count = bean.getLookupAddedCount();
-		bean.setLookupAddedCount(Integer.valueOf((count == null) ? 1 : (count.intValue() + 1)));
+		bean.setLookupAddedCount(Integer.valueOf(count.intValue() + 1));
 		return new ServerSideActionResult<>(bean);
 	}
 }

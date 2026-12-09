@@ -7,6 +7,7 @@ import org.skyve.domain.messages.Message;
 import org.skyve.domain.messages.ValidationException;
 import org.skyve.impl.metadata.user.UserImpl;
 import org.skyve.impl.util.UtilImpl;
+import org.skyve.metadata.controller.AgentPolicy;
 import org.skyve.metadata.controller.ServerSideAction;
 import org.skyve.metadata.controller.ServerSideActionResult;
 import org.skyve.metadata.customer.Customer;
@@ -25,6 +26,7 @@ import modules.admin.domain.Configuration;
 /**
  * Applies a password change and triggers follow-up notification handling.
  */
+@AgentPolicy(AgentPolicy.Kind.human)
 public class MakePasswordChange implements ServerSideAction<ChangePassword> {
 
 	/**
