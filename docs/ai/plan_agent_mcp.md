@@ -227,6 +227,9 @@ Phase 0 raised these questions for the later phases. Mike answered them before i
     behaviour. Until then the engine refuses them (decision 2 of the phase 0 run).
 54. **The UX/UI name is `agent`.** Downstream projects with a UX/UI of that name rename theirs.
 55. **The engine requires sticky sessions** in a cluster; the per-conversation lock stays in-process.
+    *Phase 1b: a token request carries no session cookie, so for token clients the affinity is the `Authorization`
+    header: a cluster must route `/mcp` by it, and a conversation that is not on the node answers
+    `conversationEnded` (decision 72). Not tested in a cluster.*
 56. **A bizlet question answers as a pending question** once the server-side confirmation spec is in (phase 2), as the
     plan's dependencies say.
 
@@ -247,12 +250,16 @@ The detail is in that plan, under the same P numbers.
 60. **(P4) Until the `agent` UX/UI exists (phase 2), access is checked against any UX/UI the user can reach.**
 61. **(P5) Rate limit: 120 calls a minute per token**, counted in memory on each node; a refusal answers 429 with
     `Retry-After`.
+    *Phase 1a counted every authenticated request, not only calls. Phase 1b keys it per user, shared by all of the
+    user's tokens, and adds a throttle of failed token lookups per remote address (decision 75).*
 62. **(P6) Reads are not written to `ADM_Audit`.** One log line per call; issuing and revoking a token go to the
     security log.
 63. **(P7) The audit columns are `actedBy`, `actionName` and `conversationId`** (decision 25).
 64. **(P8) Tools have camelCase names** (`describeSystem`, `describeDocument`, `searchMetadata`, `query`); results in
     `structuredContent` with a text copy and an `outputSchema`; refusals are tool errors carrying a code.
 65. **(P9) The endpoint is `/mcp`.** Phase 0's `/conversation` stays as it is in 1a; 1b decides its future.
+    *Phase 1b removed `/conversation`, `conversation.engine`, `admin.ConversationEngine` and `ConversationRefusal`
+    (decision 70).*
 
 ### Decisions confirmed by Mike (9 December 2026, phase 1b)
 
@@ -1049,6 +1056,71 @@ For phase 1b, beyond the points above under Phase 0 results:
 - the audit grids should show `actedBy` once agents write.
 
 Phase 1b's plan is [plan_agent_mcp_1b.md](plan_agent_mcp_1b.md) (decisions 66 to 76).
+
+### Phase 1b results
+
+Phase 1b was built on branch `agent-1b` on 9 December 2026, to [plan_agent_mcp_1b.md](plan_agent_mcp_1b.md), whose "AI
+validation results" give the evidence. Every item of its acceptance checklist is met. Four are met differently: no test
+asserts that a conversation tool over `/mcp` makes no session (the web context has none, and 1a's test covers a tool
+call); a record changed by someone else is refused `invalid` before the person is asked, and `confirmationExpired` if it
+changes after, not with the optimistic lock's text; Approve writes no audit row of its own, so a claim approved then
+saved is recorded as `Save`; the audit list's `actedBy` was read through `query`, with no browser test. The final tree
+passed 26,563 tests with no failure or flake, 1,221 of 1,224 changed lines are covered (the other 3 fail loudly on what
+the metadata cannot produce), ECJ has 0 new problems and Sonar 0 on changed lines. All 98 refusal checks were shown
+red; 3 of the shared counter's checks first stayed green, and a last round added their tests.
+
+What exists now:
+- **The write scope.** A token is issued `read` or `write` (default `read`; `write` includes `read`), the scope fixed
+  once the token is saved. The column is `varchar(5)`. A `read` token lists the four read tools; a `write` token lists
+  13.
+- **Nine conversation tools** over the agent service, behind phase 0's engine moved into
+  `org.skyve.impl.web.service.agent`: `open`, `observe`, `set` (one binding, or an ordered list of up to 50 applied
+  all or nothing), `get`, `action`, `find`, `save`, `cancel`, `delete`. The observation carries labels, help, group
+  titles, enum and domain options, a lookup's description and each action's confirm text. `find` lists what a lookup
+  offers, with its filter parameters, as the browser's lookup does.
+- **The agent cache and store.** A required `state.agentConversations` section in skyve.json (Skyve ships 1,000
+  entries on heap, 30 minutes idle), a store that owns each conversation by the token, forgets the oldest of 20 per
+  token, locks per conversation (`busy`) and answers an unknown, expired or other token's conversation
+  `conversationEnded`. `AgentWebContext` has no HTTP session and puts the conversation in the agent cache, never the
+  browser's, even after a bizlet calls `cacheConversationAndCycleTransaction`. A conversation runs on its own
+  persistence and a call holds one connection. The existing `evictCron` job evicts the cache.
+- **No more than the user.** `secret` attributes are never observed, set or got (`notOnView`), and `admin.AgentToken`
+  cannot be opened. An agent's views are selected with the UX/UI name `agent` (falling back to the generic view), and
+  access is checked in any UX/UI.
+- **Confirmation.** A view action's `confirm` (and Save's) needs `confirmed: true`. `delete` also needs a person:
+  a client that offers MCP form elicitation (modern era) is asked through `input_required`, with a single-use state
+  held 5 minutes and bound to the token, the conversation and the stored record; any other client is refused
+  `humanConfirmationRequired` with no id, and the person deletes in the UI. A decline answers `humanDeclined`.
+- **The throttle and the rate key.** The 120-a-minute limit is per user. After 20 failed token lookups in a minute from
+  one address, `/mcp` answers 429 before the database is read, counting at most 50,000 addresses. Both use one
+  `FixedWindowCounter`, in memory per node.
+- **The audit.** `actionName` (the action's class name, `Save` or `Delete`) and `conversationId` are filled on agent
+  writes through a transient audit context on the persistence; `actedBy` survives `SuperUser`; `qAudits` and the
+  archived-audit grid show `actedBy`.
+- **`/conversation` is retired**, with `conversation.engine`, `admin.ConversationEngine` and `ConversationRefusal`;
+  its tests run through `AgentService.call` and `McpServlet`.
+
+It works with the official MCP SDK clients (2.5.0 for 2026-07-28 with form elicitation, 1.32.2 for 2025-11-25), the
+MCP Inspector 2.18.0 and Claude Code 2.1.339 against a deployed server (WildFly 41.0.1, H2): Claude Code made an
+expense claim, approved it and saved it in 11 turns for US$0.11, and declined the delete's form itself when run
+headless. A `set` over HTTP costs P50 9.8 ms and P95 15.9 ms with the machine busy; 240 calls to 8
+conversations, in waves of 8 at once, with a pool of 4 connections all succeeded.
+
+What phase 2 inherits:
+- grids, repeaters, zoom, lookup edit and add, content, questions and background tasks, all still refused
+  (`unsupported` or `notOnView`);
+- the `agent` UX/UI router entry and per-UX/UI access, so that a site can withhold views (decision 67 used the name
+  only);
+- the Opus review's note (FOR-MIKE 5): only `delete` waits for a person, and a custom action needs only `confirmed`.
+  Truncate and Truncate Audit Log (desktop view only) and Restore and Delete Backup (they need a grid selection) are out
+  of an agent's reach in 1b by accident. Once grids and the `agent` UX/UI land, they become reachable with
+  `confirmed: true` alone, so phase 2 decides before grids ship: withhold those views from the `agent` UX/UI, or mark
+  actions with an effect class that needs a person (decision 52);
+- the Control Panel's cache list does not show the agent cache, and the principal-key index of a token that is no
+  longer used stays in memory (at most 20 entries per key);
+- a form answer guards against the model's mistakes and prompt injection, not a client that lies; URL-mode
+  elicitation or confirmation in the person's own browser (phase 6) is the stronger path;
+- not run: a cluster, a database other than H2, an interactive client answering a form.
 
 ### Later phases
 

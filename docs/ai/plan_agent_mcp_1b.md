@@ -677,74 +677,144 @@ S1 owns all metadata and generated code, as in 1a, so that only one stream regen
 
 Scope and store:
 
-- [ ] A `read` token lists only the four read tools; calling a conversation tool answers -32602 (unknown tool), as
-      1a answers a tool the principal cannot call.
-- [ ] A `write` token lists 13 tools and can call the read tools.
-- [ ] A conversation opened with one token cannot be resumed with another token of the same user, or of another
-      user: `conversationEnded`, the same as an unknown key.
-- [ ] The 21st `open` on one token forgets the oldest, which then answers `conversationEnded`.
-- [ ] Two concurrent requests on one conversation: one answers `busy`.
-- [ ] No agent conversation is ever in the browser's `conversations` cache, including after a bizlet calls
+- [x] A `read` token lists only the four read tools; calling a conversation tool answers -32602 (unknown tool), as 1a
+      answers a tool the principal cannot call. (McpConversationH2Test#aReadTokenListsTheReadToolsAndCannotConverse;
+      AgentGateTest#aPrincipalWithTheReadScopeHasTheFourToolsInOrder; RESULTS.md F2 (read token: 4 tools, `open` is
+      -32602) and F3 (`tool_not_found`).)
+- [x] A `write` token lists 13 tools and can call the read tools. (McpConversationH2Test#aWriteTokenListsEveryTool;
+      AgentGateTest#aPrincipalWithTheWriteScopeHasTheThirteenToolsInOrder;
+      AgentAuthenticateH2Test#aWriteTokenHoldsReadAndWrite; RESULTS.md F1 (13 tools).)
+- [x] A conversation opened with one token cannot be resumed with another token of the same user, or of another user:
+      `conversationEnded`, the same as an unknown key. (AgentConversationStoreH2Test#anotherAgentsConversationHasEnded
+      (a second token of the same user, and another user's token, each answer `conversationEnded` with the text of an
+      unknown key; the owner's set did not happen); AgentConversations owner check shown red (1).)
+- [x] The 21st `open` on one token forgets the oldest, which then answers `conversationEnded`.
+      (AgentConversationH2Test#anAgentForgetsItsOldestConversationBeyondTheMaximum (the 20th is kept, the 21st open ends
+      the oldest, the next oldest is kept); red 2.)
+- [x] Two concurrent requests on one conversation: one answers `busy`.
+      (AgentConversationH2Test#aConcurrentCallOnOneConversationIsRefusedAsBusy; red 3.)
+- [x] No agent conversation is ever in the browser's `conversations` cache, including after a bizlet calls
       `cacheConversationAndCycleTransaction`; no HTTP session is created.
-- [ ] `cancel` ends a conversation, and its unsaved changes are not in the database.
+      (AgentConversationStoreH2Test#aConversationIsKeptInTheAgentsCacheNotTheBrowsers and
+      #aConversationKeptByApplicationCodeIsCommittedAndCached (`cacheConversationAndCycleTransaction`; the browsers'
+      cache holds none, `getSessionId()` is null); McpServletH2Test#noSessionIsCreatedAndASessionIsIgnored. Differently:
+      no test asserts that a conversation tool over `/mcp` makes no session; it follows from `AgentWebContext` having
+      none and from 1a's session test, which covers a tool call.)
+- [x] `cancel` ends a conversation, and its unsaved changes are not in the database.
+      (AgentConversationStoreH2Test#cancelEndsAConversationWithoutSaving.)
 
 No more than the user:
 
-- [ ] Every phase 0 refusal holds through the service: `notOnView`, `invisible`, `disabled`, `clientOnlyHandler`,
-      `notOffered`, `outOfRange`, `actionNotOffered`, `typeMismatch`, `unsupported`, `security`.
-- [ ] A user without singular access to a document cannot `open` it (`security`); with access control on, as phase 0's
-      access test.
-- [ ] A `secret` field is never in an observation; `set` and `get` of it answer `notOnView` (admin `User.newPassword`,
-      `passwordExpired`; `ChangePassword.newPassword`).
-- [ ] `admin.AgentToken` cannot be opened by an agent (`notFound`).
-- [ ] `find` never returns a record the lookup would not list (filter parameters, the lookup's query), and `set` of a
-      record `find` did not offer is still refused `notOffered`.
-- [ ] An action that only an event fires is neither listed nor runnable as `action`.
+- [x] Every phase 0 refusal holds through the service: `notOnView`, `invisible`, `disabled`, `clientOnlyHandler`,
+      `notOffered`, `outOfRange`, `actionNotOffered`, `typeMismatch`, `unsupported`, `security`. (The ported phase 0
+      cases in AgentConversationH2Test and AgentConversationAgentFixtureH2Test, as codes through `AgentService.call`
+      (`notOnView`, `disabled`: #theReferenceIsRefusedOnceLocked; `invisible`: #theNotesAreRefusedWhileHidden;
+      `clientOnlyHandler`: #priorityIsRefusedForItsClientOnlyHandler; `notOffered`, `actionNotOffered`, `outOfRange`,
+      `typeMismatch`, `unsupported`, `security`), and phase 0's twelve reds, which were red on the final tree.
+      `ConversationServletH2Test`'s cases are ported or their removal is explained in decisions-engine.md 24.)
+- [x] A user without singular access to a document cannot `open` it (`security`); with access control on, as phase 0's
+      access test. (AgentConversationAgentFixtureH2Test#aUserWhoCannotAccessTheDocumentCannotOpenIt and
+      #accessControlLetsOnlyAUserWhoseMenuReachesTheViewOpenIt; red 5. The user's access is checked in any UX/UI
+      (decision 60), as P2 says; a user with no permission on the document is refused `security`.)
+- [x] A `secret` field is never in an observation; `set` and `get` of it answer `notOnView` (admin `User.newPassword`,
+      `passwordExpired`; `ChangePassword.newPassword`). (AgentConversationH2Test#aSecretAttributeIsNotOnTheView and
+      #aUsersPasswordFieldsAreNotOnTheView (`User.newPassword`, `passwordExpired`, `ChangePassword.newPassword`: not
+      observed, `set` and `get` answer `notOnView`); reds 6 to 8. Since the Opus review, also a `secret` bizKey (delete
+      title, a bizKey field, the observation's title): #aTitleOrBizKeyThatReadsASecretIsNotObserved,
+      #aHeldDeleteIsNotTitledByASecretBizKey.)
+- [x] `admin.AgentToken` cannot be opened by an agent (`notFound`). (AgentConversationH2Test#agentTokensCannotBeOpened;
+      red 9.)
+- [x] `find` never returns a record the lookup would not list (filter parameters, the lookup's query), and `set` of a
+      record `find` did not offer is still refused `notOffered`. (AgentFindH2Test#findFollowsTheFilterParameter and
+      #aUserWhoCannotReadTheLookupsDocumentCannotFindOrPick;
+      AgentConversationAgentFixtureH2Test#theCategoryLookupRefusesInactiveCategoriesAndCategoriesOfTheOtherKind
+      (`notOffered`); red 17.)
+- [x] An action that only an event fires is neither listed nor runnable as `action`.
+      (AgentConversationAgentFixtureH2Test#flaggingRunsMarkReviewed and #markReviewedRunsOnlyWhenFlaggingFiresIt;
+      AgentConversationH2Test#anActionThatIsNotServerSideIsRefused, #aServerEventActionThatRunsABuiltInActionIsRefused
+      (added at the phase gate).)
 
 The expense claim (claim-shaped `AgentFixture`), through MCP:
 
-- [ ] `open` new, `find` the taxable category, `set` category and amount 22.00 in one `set` call, observe 20.00 and
+- [x] `open` new, `find` the taxable category, `set` category and amount 22.00 in one `set` call, observe 20.00 and
       2.00, `action Approve` refused `confirmationRequired` with its text, then run with `confirmed: true`, `save`,
-      reopen by bizId: 22.00, 20.00, 2.00.
-- [ ] The observation carries labels, the `amount` help, the second group's title, the `kind` options, the category's
+      reopen by bizId: 22.00, 20.00, 2.00. (McpConversationH2Test#anExpenseClaimIsMadeApprovedAndSaved,
+      AgentConversationAgentFixtureH2Test#aClaimIsFilledInApprovedSavedReopenedAndDeleted (through the service) and
+      RESULTS.md F1 (through `/mcp` with the official SDK: 22 / 20 / 2, `confirmationRequired` with `action` and
+      `confirm`, then approved with `confirmed: true`, saved, reopened 22 / 20 / 2); also Claude Code (F4).
+      McpConversationH2Test#anExpenseClaimIsMadeApprovedAndSaved does the whole sequence through `McpServlet`, including
+      `find` and one `set` of category and amount.)
+- [x] The observation carries labels, the `amount` help, the second group's title, the `kind` options, the category's
       description, and each action's label and confirm text.
+      (AgentConversationAgentFixtureH2Test#anObservationTellsLabelsHelpGroupsAndConfirmations; ViewGuardTest.)
 
 Confirmation:
 
-- [ ] `delete` without `confirmed` answers `confirmationRequired` with the default delete text.
-- [ ] `delete` with `confirmed` and no elicitation answers `humanConfirmationRequired`; the record is still there; the
-      answer carries no confirmation id.
-- [ ] With a client that declares form elicitation: `input_required` with one boolean field; a retry with `accept`
-      and `true` deletes; `decline` answers `humanDeclined` and the record stays; the same `requestState` a second time
+- [x] `delete` without `confirmed` answers `confirmationRequired` with the default delete text.
+      (AgentConfirmH2Test#anActionWithAConfirmationIsRefusedUntilConfirmed, #aDeleteIsConfirmedByTheAgentThenThePerson
+      and #aDeleteWithNoTextOfItsOwnAsksTheBrowsersQuestion; red 12. Also `save`:
+      #aSaveWithAConfirmationIsRefusedUntilConfirmed, red 28 (see Changed from the plan).)
+- [x] `delete` with `confirmed` and no elicitation answers `humanConfirmationRequired`; the record is still there; the
+      answer carries no confirmation id. (McpConversationH2Test#aDeleteIsRefusedToAClientThatCannotAskThePerson; red 13;
+      RESULTS.md F2 (SDK 1.32.2: no id, no `requestState`, the record stayed) and F4 (Claude Code).)
+- [x] With a client that declares form elicitation: `input_required` with one boolean field; a retry with `accept` and
+      `true` deletes; `decline` answers `humanDeclined` and the record stays; the same `requestState` a second time
       answers `confirmationExpired`; another token's retry with that state answers `confirmationExpired`; a state older
       than 5 minutes answers `confirmationExpired`; a record changed by someone else since answers the optimistic lock
-      refusal.
+      refusal. (Met differently in two places. `input_required` with one boolean field, `accept` and `true` deletes,
+      `decline` answers `humanDeclined` and the record stays:
+      McpConversationH2Test#aPersonAsksThroughAFormAndAcceptsTheDelete and #aPersonWhoDoesNotConfirmKeepsTheRecord;
+      RESULTS.md F1 (SDK 2.5.0 answered the form itself). Replay, another token's state, a state older than 5 minutes:
+      AgentConfirmH2Test#aConfirmationIsUsedOnce, #aConfirmationIsBoundToItsAgent, #aConfirmationExpires,
+      McpConversationH2Test#anotherTokensOrAStaleStateHasExpired; reds 14 to 16. A record changed by someone else: the
+      delete is refused `invalid` (with the messages, naming who changed it) before the person is asked, from the stored
+      record (AgentConversationAgentFixtureH2Test#aDeleteIsRefusedOnceSomeoneElseDeletedOrChangedTheRecord); one changed
+      between the ask and the answer answers `confirmationExpired` (AgentConfirmH2Test#aConfirmationIsBoundToItsRecord),
+      not the optimistic lock text.)
 
 Audit:
 
-- [ ] An agent `save` writes an audit row with `userName` the user, `actedBy` the token, `actionName` `Save`,
-      `conversationId` the conversation key; an `action` that saves records its class name; a `delete` records
-      `Delete`.
-- [ ] A save under `new SuperUser(user)` in a bizlet during an agent request keeps `actedBy`.
-- [ ] A browser save leaves all three null.
-- [ ] `qAudits` and the archived-audit grid show `actedBy`.
+- [x] An agent `save` writes an audit row with `userName` the user, `actedBy` the token, `actionName` `Save`,
+      `conversationId` the conversation key; an `action` that saves records its class name; a `delete` records `Delete`.
+      (AgentConversationAgentFixtureH2Test#anAgentsWritesAreAuditedWithItsTokenAndConversation (Save, a saving action's
+      class name, Delete; `userName`, `actedBy`, the conversation key, through the real interceptor);
+      AuditActionContextH2Test; RESULTS.md F5 (rows read in the Audit view). Differently: Approve writes nothing of its
+      own, so the row of a claim approved then saved names `Save`; `SaveThenAsk` is the action-that-saves case.)
+- [x] A save under `new SuperUser(user)` in a bizlet during an agent request keeps `actedBy`.
+      (AuditActionContextH2Test#aSaveUnderANewSuperUserKeepsWhoActedAndTheContext; SuperUserTest; red 21.)
+- [x] A browser save leaves all three null.
+      (AuditActionContextH2Test#anInsertUpdateAndDeleteWithTheContextSetRecordItAndASaveWithoutItRecordsNeither.)
+- [x] `qAudits` and the archived-audit grid show `actedBy`. (AuditActionContextH2Test (the `qAudits` query's `actedBy`
+      column is not hidden; red q1) and ArchivedAuditListModelTest. The list was read through `query` in the real-client
+      run (RESULTS.md F5); there is no browser test of the grids.)
 
 Abuse and transport:
 
-- [ ] The 121st call in a minute across two tokens of one user answers 429; another user's token is not affected.
-- [ ] The 21st failed token in a minute from one address answers 429 before any database read; a good token from
-      another address is not affected.
-- [ ] A refusal's detail reaches the tool error's JSON; `structuredContent` of every conversation tool validates
-      against its `outputSchema` (1a's schema check extended).
+- [x] The 121st call in a minute across two tokens of one user answers 429; another user's token is not affected.
+      (AgentAuthenticateH2Test#theRequestOverTheRateLimitIsRefused (the user's second token is refused with the seconds
+      to wait; another user's token is not); red 18 and 43.)
+- [x] The 21st failed token in a minute from one address answers 429 before any database read; a good token from another
+      address is not affected. (McpServletH2Test#anAddressThatFailsTooOftenIsRefusedBeforeItsTokenIsLookedUp (the 21st
+      failure from one address, a good token from another address answers 200); FixedWindowCounterTest; reds 19a to
+      19f.)
+- [x] A refusal's detail reaches the tool error's JSON; `structuredContent` of every conversation tool validates against
+      its `outputSchema` (1a's schema check extended). (McpServletH2Test#aRefusalsDetailNeverReplacesItsCodeOrMessage,
+      McpConversationH2Test#anInvalidRefusalHasItsMessagesInTheToolError;
+      AgentSchemaH2Test#aRealAnswerOfEachToolMatchesItsOutputSchema and AgentConversationClient's schema check on every
+      result.)
 
 Retired:
 
-- [ ] `/conversation` is gone from web.xml and Spring; `conversation.engine` and `admin.ConversationEngine` are gone;
-      every phase 0 case is ported or its removal explained.
-- [ ] With no `<agentRoles>`, nothing answers, as in 1a.
+- [x] `/conversation` is gone from web.xml and Spring; `conversation.engine` and `admin.ConversationEngine` are gone;
+      every phase 0 case is ported or its removal explained. (web.xml no longer declares it (the servlet and its mapping
+      are deleted); `ConversationServlet`, `ConversationRefusal`, `conversation.engine`, `UtilImpl.CONVERSATION_ENGINE`
+      and `admin.ConversationEngine` are not in the tree; SkyveContextListenerTest and SpringSecurityConfigAccessTest
+      follow. Every phase 0 case is ported or explained in decisions-engine.md 24.)
+- [x] With no `<agentRoles>`, nothing answers, as in 1a. (McpServletH2Test#aCustomerWithAgentsSwitchedOffIsForbidden and
+      AgentAuthenticateH2Test#aCustomerWithAgentsSwitchedOffRefusesTheUser (1a's, unchanged).)
 
 Refusals shown red: each check named in the AI validation plan's red list fails its test with the check patched out,
-on the final tree.
+on the final tree. Met: all 98 checks red (95 on the final tree's run, the last 3 after their tests were added).
 
 ## Better engineering notes
 
@@ -828,7 +898,219 @@ user with `admin.AgentUser`, a `write` token issued through the UI.
 
 ## AI validation results
 
-(Filled in during execution.)
+Built on branch `agent-1b` from `ba261a72dc` (this plan, on the `cockpit` tip) in three streams and a phase gate,
+9 December 2026. S1 (identity) and S2 (engine) ran together; S3 (MCP) followed once S2 had merged. Every stream worked
+in its own worktree and rsync'd Maven mirror; the orchestrator merged them. Logs, decisions, review reports and red
+evidence are in `~/skyve-sail-work/agent-1b/` (`ORCHESTRATION.md`, `decisions-*.md`, `gates/`, `real-client/`,
+`FOR-MIKE.md`).
+
+**Commits.**
+
+| Stream | Commits |
+|---|---|
+| S1 identity (steps 1 to 5) | `b82ea0b9d8` round A, taken early by S2: the audit context, the `write` scope and `issue(scope)`, the agent cache configuration and the fixture view; `014cab1765` round B: audit and `actedBy` through `SuperUser`, the cache's eviction; `e973738ed2` review fixes; `1eb08e2b37` `conversation.engine` and `admin.ConversationEngine` removed; `f387ab944f` phase-gate fixes (the fixture's bizKey, Approve hidden once approved, the scope checked against `AgentScope`) |
+| S2 engine (steps 6 to 12) | `f433831920` the contract, the store, the engine refit, the nine tools, `find`, confirmations, `/conversation` retired; `5242bfa928` review fixes; `47e0d7774d` phase-gate fixes; `2125dc0134` named constants after Sonar (refactor only); `0b3b97c21b` three `FixedWindowCounter` tests (test only) |
+| S3 MCP (steps 13 to 15) | `7bb0cbf493` elicitation, the failed-authentication throttle, `McpConversationH2Test`, the upgrade notes; `42e32d32c1` review fixes; `74a9d2cdb1` docs brought up to the final engine |
+
+Merges into `agent-1b`: `78e75b98f6` (S3), `efb2ebec00` (S2, the last stream), `de75e85567` (S3's phase-gate docs).
+The diff against the base is 89 files, 9,701 lines added and 3,834 removed (phase 0's servlet and its two H2 classes
+are most of the removals).
+
+**Gates per stream** (each in its own mirror; ECJ and Sonar on changed lines):
+
+| Stream | Tests | Changed lines | Reds | Sonar, ECJ |
+|---|---|---|---|---|
+| S1 | 26,497; 26,536 after step 5 | 50 of 50 | 10 red | 0, 0 new |
+| S2 | 26,539; 26,546 after the fix round (one flake, `SmartClientListServletVariantDomainsH2Test`, a random data-group name collision, passed on rerun) | 1,003 of 1,006; 967 of 969 after the fix round | 36 red, then 44 | 0 on its lines, 0 new |
+| S3 | 26,552 | 114 of 114 | 21 red, then 10 more with the fix round | 0, 0 new |
+
+One attempted red stayed green in S2's first gate (the commit in `AgentConversations.put`): the test's own helper
+committed the transaction. The test was fixed and the red re-run.
+
+**Reviews.** One combined review per stream (Sonnet, high effort); then at the phase gate one Opus correctness review
+and the review-miner rubric, PR and code-slop reviews. No blocker in any. What the fix rounds changed:
+- S1 review: the Audit documents still said "Not yet filled"; two tests read a getter twice; the `qAudits` change
+  had no test (now pinned, red); the scope constants pinned to the generated domain.
+- S2 review: a conversation's lock and the thread's persistence could leak if a cleanup call threw (nested `finally`);
+  the person's delete prompt was titled from a bean the agent can edit first (now from the stored record, with its
+  lock); a view's Save confirm text was neither shown nor required (now required, see below); two reds were stale and
+  two checks untested; a call held two database connections (the caller's transaction is now rolled back first).
+- S3 review: the first real-client run predated the final servlet (rerun on the final tree); a copy of
+  `AgentSchemas` in `McpClient` (deleted); a test seam in the throttle (made private and read by reflection, then
+  removed with the shared counter); dead re-checks; malformed `inputResponses` without a state were not refused; the
+  throttle's address map was unbounded (now capped).
+- Opus correctness review (should-fix 1 to 3): a held delete cached a conversation whose session
+  `retrieveForDelete` had cleared, so a later lazy load failed (now it re-reads the cached copy and adds only the
+  pending confirmation; red 35); a bean swapped in by application code was observed without the access check in the
+  same call (now checked; red 36); the `bizKey` half of the secret rule was missing on the delete title, a bizKey
+  field and the observation's title (now covered; reds 37 to 40). Nits fixed: a server event action naming a built-in
+  action (Save, Delete) answered 500 (now `unsupported`, red 41); silent null checks now fail loudly.
+- Rubric, PR and code-slop reviews: one fixed-window counter for the rate limit and the throttle (no `windows` test
+  seam, `KEEP_MILLIS` gone); the observation's wire names as constants; a deleted record answers `notFound`; typed
+  `value` schemas; the labels of `find` rows through `OWASP.messageText`; evidence tests that had been missing (admin
+  `User` secret fields, another user unaffected by the rate limit, an audit row through the service, data-group scope
+  on `open`); docs that lagged S2's fix round. Kept on purpose: about 25 members that are package-private so that
+  unit tests can call them (visibility, not a seam; FOR-MIKE 4).
+
+**Phase gate** (`gates/final/r1`, `r2`, `r3`):
+
+- r1, on `efb2ebec00` (all streams merged): 26,558 tests, 1 failure, 0 flakes. The failure was an integration one:
+  `McpConversationH2Test.anInvalidRefusalHasItsMessagesInTheToolError` made its `invalid` refusal by changing a record
+  elsewhere and confirming a delete, which S2's fix round had changed to refuse the changed record before the person
+  is asked. The test was reworked to cover both orders (`74a9d2cdb1`). Changed lines 1,147 of 1,149; ECJ 0 new; Sonar 2
+  on changed lines (`S9016`, `S5778` in `ConversationEngineTest`, fixed in `47e0d7774d`).
+- r2, on `47e0d7774d` (all review and gate fixes): 26,563 tests, 0 failures, 0 flakes; 1,219 of 1,222 changed lines;
+  ECJ 0 new; Sonar 3 on changed lines (`S1192` twice, `S9358`), fixed in `2125dc0134`.
+- r3, on the final code head `2125dc0134`: 26,563 tests, 0 failures, 0 errors, 0 flakes (77 skipped, as on the
+  base); 1,221 of 1,224 changed executable lines covered; ECJ (3.41, every problem kind) 0 new against the base's
+  919; Sonar 0 on changed lines. r3 has no Sonar log of its own: the 0 is r2's three issues fixed, then rechecked on
+  the merged tree after `2125dc0134` (a refactor of constants only).
+- The 3 uncovered lines each fail loudly on what the metadata cannot produce: `ConversationEngine` 1315 (a lookup
+  naming a query its module lacks; validation refuses such a view when it loads) and 1449 (the stored copy of a record
+  is unreadable between the hold and the confirm, reachable only if the record's scope or the user's permissions
+  change in between), and `DefaultAgentService` 587 (the `default` of `run`'s tool switch, for a conversation tool with
+  no operation).
+- The Opus correctness review, the rubric review, the PR review and the code-slop review are in `gates/final/`.
+  The PR review's checklist read 25 of 28 met on reading, 2 partly and the real-client run pending; the missing
+  evidence became tests.
+
+**Refusals shown red on the final tree** (`gates/final/reds/SUMMARY.md`; run on `47e0d7774d`, in a mirror of its
+own, each check patched out, its tests run, and restored). All 98 are red, 3 of them after a last round:
+- Engine, 53 of 53: the plan's items 1 to 18, 20 and 22 (22 in two parts, the refused list rolls back and the list is
+  kept), the twelve phase 0 checks on the ported tests, and those added at the gates (23 the lookup's
+  `canReadDocument`, 24 `find`'s arguments, 26 a drop-down column's own `filterable`, 27 the delete title from the
+  stored copy, 28 Save's confirm, 29 the confirmation's bizId, 30 a secret column in `find`, 31 the nested cleanup,
+  32 the caller's connection released, 33 `put` commits, 34 a secret description is not searched, 35 the held delete
+  re-reads, 36 a swapped-in bean is checked, 37 to 40 the bizKey rule, 41 a built-in event action, 42 a missing record
+  is `notFound`, 43 the per-user rate key).
+- MCP, identity and the counter, 42 of 45: the plan's items 19 (the failed-authentication throttle: its check and the
+  three things it counts, `19a` to `19d`; the counter's limit and address cap, `19e`, `19f`), 20 at the interceptor
+  and 21 (`SuperUser` copying `actedBy`); the elicitation checks (form capability, modern era, no id for a client that
+  cannot ask, `input_required`, `humanDeclined`, single use, another token's state, malformed answers, detail in the
+  tool error); 1a's rollback, bearer-scheme, unknown-tool and rate-at-authentication checks re-run; the scope checks
+  (any scope accepted, the view's scope ignored, a saved token's scope changed, the scope not checked against
+  `AgentScope`); the required cache section, the eviction job, `DefaultCaching`; the fixture's observation cases, its
+  bizKey and Approve's visibility; `qAudits` hiding `actedBy`.
+- 3 stayed green on that run: `19g`, `19h` and `19i`, which patch `FixedWindowCounter`'s forgetting of ended windows
+  and its window restart. None was redundant: the existing tests only reached them at a minute boundary, where the
+  once-a-minute forgetting covered for them. Without `19i` a key whose window has ended keeps adding to the dead window
+  and every event is allowed until the next forgetting (a bypass of up to a minute); without `19h` the per-user
+  counter, which has no key cap, never frees memory; without `19g` a full counter counts no new address until the next
+  forgetting. `0b3b97c21b` adds a test for each, placing events between two forgettings through the counter's `now`;
+  each check is red on its own test (`gates/engine/f4/red.out`), and `FixedWindowCounterTest`, `McpServletH2Test`,
+  `AgentGateTest` and `AgentAuthenticateH2Test` pass, ECJ 0 new, Sonar 0 on changed lines.
+- The red evidence is for `47e0d7774d`; `2125dc0134` changed constants only and `0b3b97c21b` only a test, and the
+  reds were not re-run on them (the 3 counter checks were run on `0b3b97c21b`).
+
+**Real clients** (`~/skyve-sail-work/agent-1b/real-client/RESULTS.md`). Run twice. S3's run was on the tree as it was
+before the review fixes (WildFly 41.0.1, offset 660, `accessControl` on, `trace.http` off, demo customer, tokens issued
+through the Agent Tokens view); the phase gate's run was on a clean copy of `47e0d7774d` (the section "Final tree"),
+with the data source bound by JNDI and its pool capped at 4 connections.
+
+| Client | Result on `47e0d7774d` |
+|---|---|
+| `@modelcontextprotocol/client` 2.5.0, pinned to 2026-07-28, form elicitation declared | 13 tools; the claim through `open`, `set`, `find`, one `set` of category and amount (22.00, ex tax 20.00, tax 2.00), Approve refused `confirmationRequired` then confirmed, `save`, reopened; the SDK answered `input_required` itself: decline gave `humanDeclined` and the record stayed, accept gave `{deleted: true}`, the form's title named the claim; opening the deleted record answered `notFound` |
+| `@modelcontextprotocol/sdk` 1.32.2, 2025-11-25, no session id | the same claim; a confirmed delete answered `humanConfirmationRequired` with no id and no `requestState`, 0 elicitations, the record stayed; a read token saw 4 tools and `open` was -32602 |
+| MCP Inspector CLI 2.18.0, both eras | 13 tools, the claim and a confirmed delete (`humanConfirmationRequired`; it declares no elicitation); a read token: 4 tools, `open` was `tool_not_found`; `--strict`: 0 errors, 11 warnings, all "`type` is an array" (valid JSON Schema, less portable to single-type dialects) |
+| Claude Code 2.1.339, headless, `--mcp-config` (no change to the user's configuration) | the claim prompt took 11 turns and US$0.11 (Sonnet): it searched, described, opened, found, set, approved with `confirmed: true` straight away (it read `Approve(confirm)` and the person had asked for the approval), saved, cancelled; a delete prompt with the bizId answered `humanDeclined`: Claude Code declares form elicitation, and run headless it declined the form itself, so the record was kept |
+
+The first run (S3's) also made the claim with Claude Code in 9 turns and US$0.10, and found two things fixed since:
+the elicitation's title read "Agent Fixture: Agent Fixture" (the fixture's bizKey is now "Claim R-1 for 22.00") and
+the `value` properties of query, set and the observation had no JSON type (11 warnings remain, all the array-type
+kind above).
+
+Audit rows (read through `query` and in the desktop Audit view): the final run's 8 `AgentFixture` rows (7 inserts, 1
+delete) all name user `admin` and `actedBy` "agent token final write (01a25960)"; `Save` for the inserts, `Delete` for
+the delete, and each row's conversation id is the first 36 characters of the `c` the client was given. An action that
+only changes a field writes nothing itself, so a claim approved then saved names `Save`.
+
+Concurrency with the pool capped at 4 (`max-pool-size`): 4 write tokens, 2 open claims each, 30 waves of one `set`
+(every fifth `save`) to all 8 conversations at once, 240 calls, 0 failed, the slowest 188 ms, no `IJ000453` or
+timeout in the server log. Twice the pool's size in calls at once only queued. The pool's in-use peak was not
+measured.
+
+`set` latency (100 calls after 10 warm-up, one at a time over keep-alive HTTP, paced under the rate limit, modern
+era, `trace.http` off): P50 9.8 ms, P95 15.9 ms, max 47.2 ms, measured while the machine was busy (load averages 13.7
+to 20.4, one other Maven build running), so upper bounds. S3's first run, with the stream's mutation builds running,
+gave P50 9.2 ms, P95 13.0 ms. In-process through `DefaultAgentService.call` on H2 (not committed): P50 about 1.0 ms,
+P95 about 6.5 to 7.0 ms. Compare 1a's `query` P50 13.6 ms, `describeSystem` P50 44.0 ms.
+
+All 5 tokens of the final run were revoked through the UI and each then answered 401; the server was stopped, the
+token files deleted, and a search of every file under `real-client/` and `gates/` for the token values and for the
+`skyve_` pattern found none.
+
+**Changed from the plan.** The decisions are unchanged; these are how they were carried out where it differs from the
+plan's text.
+- **`confirm` is for `delete` only** (decision 69). The plan's signature `confirm(principal, id, tool, arguments)`
+  stays, but any other `tool` answers `confirmationExpired`; the pending record has no tool field.
+- **A missing or denied document or module answers `notFound`** (phase 0 answered `badRequest`), with the same text as
+  `admin.AgentToken`'s deny, so the deny confirms nothing. Opening a record that is gone also answers `notFound`, not
+  Skyve's `invalid`.
+- **A conversation runs on its own persistence** (`AbstractPersistence.newInstance()`), not the caller's after
+  `evictAllCached` as phase 0's servlet did. The service rolls the caller's transaction back first, because the
+  transport begins one before `call` and a resource-local Hibernate transaction holds its connection from `begin`:
+  without that a call held two connections. A call holds one. What a test saves for a conversation to read must be
+  committed.
+- **The delete's title and lock come from the stored record**, read after the agent's confirm and before the hold, not
+  from the conversation's bean, which the agent can change without saving. A record deleted or changed elsewhere is
+  refused `invalid` at the agent's confirmed `delete`, before the person is asked; the plan had the optimistic lock
+  refuse it at `confirm`. One changed between the ask and the answer answers `confirmationExpired`.
+- **A held delete keeps one write**: the conversation as it was, plus the pending confirmation, put in the cache
+  (the plan's "refused request leaves the conversation as it was" has this one exception).
+- **Save's view confirm needs `confirmed`** (FOR-MIKE 2, the orchestrator's decision, decision 52): the text is in the
+  observation beside Save and `save` is refused `confirmationRequired` without it.
+- **A decline does not consume the pending confirmation** (S3 decision 3): there is no service method to discard it,
+  so it lasts its 5 minutes; accept still needs `true`, so no risk is added. A retry that carries no answer is called
+  afresh and asks again; an answer that is there but malformed, with or without a `requestState`, is -32602.
+- **`AgentAnswer` is `(result, code, message, detail, confirmation)`**. The plan's contract text still shows a sixth
+  component, `retryAfterSeconds`, which 1a removed (a rate limit is `AgentRateLimitException` from `authenticate`);
+  1b keeps 1a's shape and adds `detail` and `confirmation`, with a three-argument constructor so 1a's callers compile.
+  `AgentConfirmation.toString` leaves out the id.
+- **The rate limit and the throttle share one `FixedWindowCounter`** (public, unit-tested); a window is forgotten once
+  it ends, and the per-user key is `user:<customer>/<userId>`.
+- **The failed-authentication throttle keeps at most 50,000 addresses**: when full it first forgets ended windows, and
+  if it is still full a new address's failure is not counted, with a WARN at most once a minute. Addresses already
+  kept go on being refused. The throttle spares the database; the token's randomness is what stops guessing.
+- **Form elicitation means the modern era exactly**: `input_required` is answered only when the request's `_meta`
+  has protocol version 2026-07-28 and an `elicitation` capability that is empty or names `form`. A `requestState` retry
+  is honoured in any era.
+- **The `secret` rule covers the bizKey** (Opus review 3): the delete title, a field bound to `bizKey`, and the
+  observation's title are not given when they would read a secret attribute. A `secret` description is not searched
+  by `find`.
+- **A bean that application code swaps in is checked in the same call** (Opus review 2), as is a built-in action named
+  as a server event action (refused `unsupported`).
+- **Details of the engine the plan left open**: labels and help fall back as `ViewRenderer.preProcessWidget` does
+  (in the engine, not `ViewGuard`), and help ignores `showHelp="false"`, as SmartClient does; `group` is a list of
+  titles, outermost first; integers are answered as `Integer` and decimals as their Skyve type; `find`'s text is
+  matched as the database compares text (case-sensitive on H2 and PostgreSQL), over the columns PrimeFaces' lookup
+  searches; background tasks are refused `unsupported`.
+- **The scope column is `varchar(5)`**, the length of the longest code; with `ddlSync` it widens itself, and the
+  upgrade note gives the statement for each database otherwise.
+- **`READ_SCOPE` and `WRITE_SCOPE`** in `AgentTokens` are derived from `AgentScope`, which is what `issue` checks; they
+  stay because three streams' tests use them.
+- **Phase 0's tests were ported, not copied**: `ConversationServletH2Test` and `ConversationAgentFixtureH2Test`
+  became `AgentConversationH2Test` and `AgentConversationAgentFixtureH2Test` through `AgentService.call`. The cases of
+  the sign-in gate, sessions and CSRF have no agent equivalent (a bearer token per request) and are 1a's token
+  tests; the full mapping is in `decisions-engine.md` 24.
+
+**Not verified.**
+- Everything ran on H2 and one WildFly (41.0.1). Not run: the `ddlSync` and the manual DDL for the wider scope column
+  on PostgreSQL, MySQL or SQL Server; WildFly 42 or the ee11 line; a cluster, so header-hash affinity and an unknown
+  conversation answering `conversationEnded` on another node are untested (the single-node cases are covered).
+- Form elicitation was answered by the SDK's scripted handler. A person answering a form in an interactive Claude Code
+  (or any client's UI) was not tried: headless Claude Code declined the form itself.
+- Claude Code was run headless with Sonnet only, on `47e0d7774d`; `claude mcp add` was not used.
+- `set` latency was measured on a loaded machine (upper bounds); the pool's in-use peak was not measured.
+- No browser test of the audit grids or of the Agent Tokens scope combo after the scope change beyond the issuing flow
+  the real-client run drove; the SmartClient and Vue renderers were not compared with the observation's labels and
+  help (the plan's note on a parity test for labels).
+- The final-tree reds and the real-client run are on `47e0d7774d`; the head `2125dc0134` has the full unit and H2
+  gate (r3) only.
+- Three of the 98 refusal checks stayed green (above).
+- Not changed in 1b, and open in `FOR-MIKE.md`: the Control Panel's cache list does not show the agent cache (1); the
+  principal-key index is never pruned for a token that is no longer used, at most 20 entries per key (3); only
+  `delete` waits for a person, so once phase 2 adds grids and the `agent` UX/UI, admin's Truncate, Truncate Audit
+  Log, Restore and Delete Backup become reachable with `confirmed: true` alone (5). 1a's FOR-MIKE 1, 3 and 5 stand.
 
 ## User validation suggestions
 
