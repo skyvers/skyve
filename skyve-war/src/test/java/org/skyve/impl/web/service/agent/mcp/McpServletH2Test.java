@@ -22,6 +22,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -46,6 +47,7 @@ import org.skyve.impl.web.service.agent.AgentRefusal;
 import org.skyve.impl.web.service.agent.DefaultAgentService;
 import org.skyve.metadata.user.User;
 import org.skyve.util.DataBuilder;
+import org.skyve.util.JSON;
 import org.skyve.util.test.SkyveFixture.FixtureType;
 import org.skyve.web.WebContext;
 import org.springframework.mock.web.DelegatingServletInputStream;
@@ -69,10 +71,11 @@ import util.AbstractH2TestTruncate;
 /**
  * Drives the real {@link McpServlet} for what surrounds the protocol: the switch and the token (401 and 403 with
  * their challenges), the {@code Origin}, malformed bodies, {@code GET} and {@code DELETE}, that no HTTP session is
- * created or read, that a tool call is rolled back, that a failure answers a reference and not its message, that an
- * address that fails authentication too often is refused before its token is looked up, and that web.xml declares the
- * servlet at {@code /mcp}. Tokens are issued by {@link org.skyve.impl.agent.AgentTokens} to users
- * committed to H2, in a customer that lists {@code admin.AgentUser} in its agent roles.
+ * created or read, that a tool call is rolled back, that a failure answers a reference and not its message, that a
+ * refusal's detail never replaces its code or message, that an address that fails authentication too often is refused
+ * before its token is looked up, and that web.xml declares the servlet at {@code /mcp}. Tokens are issued by
+ * {@link org.skyve.impl.agent.AgentTokens} to users committed to H2, in a customer that lists {@code admin.AgentUser}
+ * in its agent roles.
  */
 @SuppressWarnings({"java:S5960", "static-method"}) // assertions are test-only; tests are instance methods
 class McpServletH2Test extends AbstractH2TestTruncate {
@@ -364,6 +367,26 @@ class McpServletH2Test extends AbstractH2TestTruncate {
 	}
 
 	/**
+	 * A refusal's detail is added to the tool error after its code and message, and never replaces either.
+	 */
+	@Test
+	void aRefusalsDetailNeverReplacesItsCodeOrMessage() throws Exception {
+		client.token(issue(user("aliceAgent", AGENT_USER, BASIC_USER)));
+		AgentServiceStaticSingleton.set(new RefusingService(new AgentAnswer(null,
+																			"refused",
+																			"The service's message",
+																			Map.of("code", "detail's code", "message", "detail's message", "extra", "kept"),
+																			null)));
+
+		Map<String, Object> result = result(client.post(client.call("describeSystem", Map.of())));
+
+		Map<String, Object> text = list(result, "content").get(0);
+		Map<?, ?> body = Objects.requireNonNull(JSON.unmarshall((String) text.get("text"), Map.class));
+		assertAll(() -> assertEquals(Boolean.TRUE, result.get("isError")),
+					() -> assertEquals(Map.of("error", Map.of("code", "refused", "message", "The service's message", "extra", "kept")), body));
+	}
+
+	/**
 	 * A failure while authenticating, such as a database that has gone, answers 500 with a JSON-RPC error and a
 	 * reference, never a page or the failure's message.
 	 */
@@ -611,6 +634,51 @@ class McpServletH2Test extends AbstractH2TestTruncate {
 											@Nonnull String tool,
 											@Nonnull Map<String, Object> arguments) {
 			return delegate.confirm(principal, id, tool, arguments);
+		}
+	}
+
+	/**
+	 * Skyve's service, whose tool calls all answer one refusal.
+	 */
+	private static final class RefusingService implements AgentService {
+		private final AgentService delegate = new DefaultAgentService();
+		private final AgentAnswer refusal;
+
+		/**
+		 * Creates a service whose tool calls answer a refusal.
+		 *
+		 * @param refusal what every tool call answers
+		 */
+		RefusingService(AgentAnswer refusal) {
+			this.refusal = refusal;
+		}
+
+		@Override
+		public AgentPrincipal authenticate(@Nonnull String token) {
+			return delegate.authenticate(token);
+		}
+
+		@Override
+		public @Nonnull List<AgentTool> tools(@Nonnull AgentPrincipal principal) {
+			return delegate.tools(principal);
+		}
+
+		@Override
+		public @Nonnull String instructions() {
+			return delegate.instructions();
+		}
+
+		@Override
+		public @Nonnull AgentAnswer call(@Nonnull AgentPrincipal principal, @Nonnull String tool, @Nonnull Map<String, Object> arguments) {
+			return refusal;
+		}
+
+		@Override
+		public @Nonnull AgentAnswer confirm(@Nonnull AgentPrincipal principal,
+											@Nonnull String id,
+											@Nonnull String tool,
+											@Nonnull Map<String, Object> arguments) {
+			return refusal;
 		}
 	}
 

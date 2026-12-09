@@ -1,12 +1,8 @@
 package org.skyve.impl.web.service.agent.mcp;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assertions.fail;
 
 import java.io.UnsupportedEncodingException;
 import java.nio.charset.StandardCharsets;
@@ -67,7 +63,7 @@ final class McpClient {
 	 * counts against its address never throttle another test's requests.
 	 */
 	private final String remoteAddress;
-	/** The client capabilities a modern request declares in its {@code _meta}. */
+	/** The client capabilities a modern request declares in its {@code _meta}, or {@code null} to declare none. */
 	private Map<String, Object> capabilities = Map.of();
 	/** The bearer token the requests carry, or {@code null} for none. */
 	private String token;
@@ -86,16 +82,9 @@ final class McpClient {
 	}
 
 	/**
-	 * Returns the remote address the client's requests come from.
-	 */
-	String remoteAddress() {
-		return remoteAddress;
-	}
-
-	/**
 	 * Sets the client capabilities that modern requests declare from now on, such as form elicitation.
 	 *
-	 * @param clientCapabilities the capabilities
+	 * @param clientCapabilities the capabilities, or {@code null} for a {@code _meta} with no client capabilities
 	 * @return this client
 	 */
 	McpClient capabilities(Map<String, Object> clientCapabilities) {
@@ -179,7 +168,9 @@ final class McpClient {
 		Map<String, Object> meta = new LinkedHashMap<>();
 		meta.put(McpHeaders.PROTOCOL_VERSION_META, McpHeaders.MODERN_VERSION);
 		meta.put("io.modelcontextprotocol/clientInfo", Map.of("name", "McpClient", "version", "1.0.0"));
-		meta.put("io.modelcontextprotocol/clientCapabilities", capabilities);
+		if (capabilities != null) {
+			meta.put("io.modelcontextprotocol/clientCapabilities", capabilities);
+		}
 		withMeta.put("_meta", meta);
 		MockHttpServletRequest result = request(json(request(method, withMeta)));
 		result.addHeader(McpHeaders.PROTOCOL_VERSION, McpHeaders.MODERN_VERSION);
@@ -328,61 +319,5 @@ final class McpClient {
 	@SuppressWarnings("unchecked")
 	static List<Map<String, Object>> list(Map<String, Object> map, String key) {
 		return (List<Map<String, Object>>) Objects.requireNonNull(map.get(key), key);
-	}
-	/**
-	 * Asserts that a value read from an answer's JSON (maps, lists, strings, {@code Long} and {@code BigDecimal}
-	 * numbers, booleans) matches a tool's schema, as a client checks {@code structuredContent} against the tool's
-	 * {@code outputSchema}: {@code type}, {@code properties}, {@code required}, {@code additionalProperties},
-	 * {@code items}, {@code enum} and {@code maxItems}. A schema with no type allows anything.
-	 */
-	static void assertValid(Object value, Map<?, ?> schema, String path) {
-		Object type = schema.get("type");
-		if (type == null) {
-			return;
-		}
-		switch ((String) type) {
-			case "object" -> assertValidObject(assertInstanceOf(Map.class, value, path), schema, path);
-			case "array" -> {
-				List<?> items = assertInstanceOf(List.class, value, path);
-				Object maxItems = schema.get("maxItems");
-				assertTrue((maxItems == null) || (items.size() <= ((Number) maxItems).intValue()), path + ": too many items");
-				for (int i = 0; i < items.size(); i++) {
-					assertValid(items.get(i), (Map<?, ?>) schema.get("items"), path + '[' + i + ']');
-				}
-			}
-			case "string" -> {
-				String string = assertInstanceOf(String.class, value, path);
-				Object values = schema.get("enum");
-				assertTrue((values == null) || ((List<?>) values).contains(string), path + ": " + string + " is not one of " + values);
-			}
-			case "integer" -> assertInstanceOf(Long.class, value, path);
-			case "number" -> assertInstanceOf(Number.class, value, path);
-			case "boolean" -> assertInstanceOf(Boolean.class, value, path);
-			default -> fail(path + ": unknown type " + type);
-		}
-	}
-
-	/**
-	 * Asserts that an object has its schema's required properties, no others if none are allowed, and that each
-	 * property matches its schema.
-	 */
-	private static void assertValidObject(Map<?, ?> object, Map<?, ?> schema, String path) {
-		Map<?, ?> properties = (Map<?, ?>) schema.get("properties");
-		Object required = schema.get("required");
-		if (required != null) {
-			for (Object name : (List<?>) required) {
-				assertTrue(object.containsKey(name), path + ": no " + name);
-			}
-		}
-		for (Map.Entry<?, ?> property : object.entrySet()) {
-			Object name = property.getKey();
-			Object propertySchema = (properties == null) ? null : properties.get(name);
-			if (propertySchema == null) {
-				assertNotEquals(Boolean.FALSE, schema.get("additionalProperties"), path + ": no property " + name + " in the schema");
-			}
-			else {
-				assertValid(property.getValue(), (Map<?, ?>) propertySchema, path + '.' + name);
-			}
-		}
 	}
 }

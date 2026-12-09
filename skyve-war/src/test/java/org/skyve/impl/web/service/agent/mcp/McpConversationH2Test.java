@@ -31,6 +31,7 @@ import org.skyve.impl.agent.AgentTokens;
 import org.skyve.impl.metadata.customer.CustomerImpl;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.util.UtilImpl;
+import org.skyve.impl.web.service.agent.AgentSchemas;
 import org.skyve.metadata.user.User;
 import org.skyve.util.JSON;
 import org.springframework.mock.web.MockHttpServletRequest;
@@ -163,9 +164,10 @@ class McpConversationH2Test extends AbstractH2TestTruncate {
 		Map<String, Object> cancelled = ok("cancel", args(c(reopened)));
 		Map<String, Object> observed = ok("observe", args(c(saved)));
 
+		Map<String, Object> row = rows.get(0);
 		assertAll(() -> assertEquals(1, rows.size(), "only the travel category that matches"),
-					() -> assertEquals(fares, rows.get(0).get("bizId")),
-					() -> assertEquals("Fares", rows.get(0).get("description")),
+					() -> assertEquals(fares, row.get("bizId")),
+					() -> assertEquals("Fares", row.get("description")),
 					() -> assertDecimal("20.00", value(taxed, AgentFixture.amountExTaxPropertyName)),
 					() -> assertDecimal("2.00", value(taxed, AgentFixture.amountTaxPropertyName)),
 					() -> assertEquals("Fares", field(taxed, AgentFixture.categoryPropertyName).get("description")),
@@ -219,10 +221,12 @@ class McpConversationH2Test extends AbstractH2TestTruncate {
 		McpClient urlOnly = new McpClient(superUser).token(issue(agentUser, AgentTokens.WRITE_SCOPE))
 												.capabilities(Map.of("elicitation", Map.of("url", Map.of())));
 		McpClient legacy = new McpClient(superUser).token(issue(agentUser, AgentTokens.WRITE_SCOPE));
+		McpClient noCapabilities = new McpClient(superUser).token(issue(agentUser, AgentTokens.WRITE_SCOPE)).capabilities(null);
 
 		Map<String, Object> unconfirmed = refusal(noElicitation.post(noElicitation.call(DELETE, args(opened(noElicitation, bizId)))));
 		MockHttpServletResponse none = noElicitation.post(noElicitation.call(DELETE, confirmed(opened(noElicitation, bizId))));
 		MockHttpServletResponse url = urlOnly.post(urlOnly.call(DELETE, confirmed(opened(urlOnly, bizId))));
+		MockHttpServletResponse undeclared = noCapabilities.post(noCapabilities.call(DELETE, confirmed(opened(noCapabilities, bizId))));
 		MockHttpServletResponse old = legacy.post(legacy.legacy("tools/call", Map.of("name", DELETE, "arguments", confirmed(opened(legacy, bizId)))));
 		Map<String, Object> legacyMeta = Map.of("io.modelcontextprotocol/clientCapabilities", FORM_ELICITATION);
 		MockHttpServletResponse oldWithForm = legacy.post(legacy.legacy("tools/call", Map.of("name", DELETE,
@@ -234,6 +238,7 @@ class McpConversationH2Test extends AbstractH2TestTruncate {
 										unconfirmed),
 					() -> assertHumanConfirmationRequired(none, "no elicitation"),
 					() -> assertHumanConfirmationRequired(url, "URL elicitation only"),
+					() -> assertHumanConfirmationRequired(undeclared, "no client capabilities in _meta"),
 					() -> assertHumanConfirmationRequired(old, "an earlier revision"),
 					() -> assertHumanConfirmationRequired(oldWithForm, "an earlier revision, whatever it declares"),
 					() -> assertNotNull(retrieve(bizId), "kept"));
@@ -260,10 +265,11 @@ class McpConversationH2Test extends AbstractH2TestTruncate {
 		String other = claim().getBizId();
 		Map<String, Object> askedOfEmpty = result(emptyElicitation.post(emptyElicitation.call(DELETE, confirmed(opened(emptyElicitation, other)))));
 
-		Map<?, ?> request = (Map<?, ?>) ((Map<?, ?>) asked.get("inputRequests")).get("confirm");
+		Map<?, ?> inputRequests = (Map<?, ?>) asked.get("inputRequests");
+		Map<?, ?> request = (Map<?, ?>) inputRequests.get("confirm");
 		Map<?, ?> params = (Map<?, ?>) request.get("params");
 		assertAll(() -> assertEquals("input_required", asked.get("resultType")),
-					() -> assertEquals(List.of("confirm"), new ArrayList<>(((Map<?, ?>) asked.get("inputRequests")).keySet())),
+					() -> assertEquals(List.of("confirm"), new ArrayList<>(inputRequests.keySet())),
 					() -> assertEquals("elicitation/create", request.get("method")),
 					() -> assertEquals("form", params.get("mode")),
 					() -> assertEquals(DELETE_TEXT, params.get("message")),
@@ -296,10 +302,10 @@ class McpConversationH2Test extends AbstractH2TestTruncate {
 		Map<String, Object> noContent = refusal(result(client.post(client.retry(DELETE, confirmed(conversation), state, answer("accept", null)))));
 		Map<String, Object> observed = ok("observe", args(conversation));
 
-		assertAll(() -> assertEquals("humanDeclined", declined.get("code")),
-					() -> assertEquals("humanDeclined", cancelled.get("code")),
-					() -> assertEquals("humanDeclined", notTrue.get("code")),
-					() -> assertEquals("humanDeclined", noContent.get("code")),
+		assertAll(() -> assertEquals(McpServlet.HUMAN_DECLINED, declined.get("code")),
+					() -> assertEquals(McpServlet.HUMAN_DECLINED, cancelled.get("code")),
+					() -> assertEquals(McpServlet.HUMAN_DECLINED, notTrue.get("code")),
+					() -> assertEquals(McpServlet.HUMAN_DECLINED, noContent.get("code")),
 					() -> assertEquals(bizId, observed.get("bizId"), "the conversation carries on"),
 					() -> assertNotNull(retrieve(bizId), "kept"));
 	}
@@ -307,7 +313,8 @@ class McpConversationH2Test extends AbstractH2TestTruncate {
 	/**
 	 * A state is the token's that asked for it: another token of the same user, retrying with it on the conversation,
 	 * finds it expired and deletes nothing; so does a state that was never issued, and one of a conversation that has
-	 * ended. A retry with no answer to the form is asked again.
+	 * ended. A retry with no answer to the form, and an answer with no state (which answers nothing asked), are asked
+	 * again.
 	 */
 	@Test
 	void anotherTokensOrAStaleStateHasExpired() throws Exception {
@@ -319,6 +326,8 @@ class McpConversationH2Test extends AbstractH2TestTruncate {
 		Map<String, Object> other = refusal(result(sameUser.post(sameUser.retry(DELETE, confirmed(conversation), state, accept(true)))));
 		Map<String, Object> forged = refusal(result(client.post(client.retry(DELETE, confirmed(conversation), "not a state", accept(true)))));
 		Map<String, Object> noResponses = result(client.post(client.retry(DELETE, confirmed(conversation), state, null)));
+		Map<String, Object> acceptedWithNoState = result(client.post(client.retry(DELETE, confirmed(conversation), null, accept(true))));
+		Map<String, Object> declinedWithNoState = result(client.post(client.retry(DELETE, confirmed(conversation), null, answer("decline", null))));
 		Map<String, Object> askedAgain = result(client.post(client.retry(DELETE, confirmed(conversation), state, Map.of())));
 		Object newState = askedAgain.get("requestState");
 		ok("cancel", args(conversation));
@@ -327,14 +336,16 @@ class McpConversationH2Test extends AbstractH2TestTruncate {
 		assertAll(() -> assertEquals(EXPIRED, other.get("code"), "another token's"),
 					() -> assertEquals(EXPIRED, forged.get("code"), "never issued"),
 					() -> assertEquals("input_required", noResponses.get("resultType"), "no responses: asked again"),
+					() -> assertEquals("input_required", acceptedWithNoState.get("resultType"), "an acceptance of nothing asked: asked again"),
+					() -> assertEquals("input_required", declinedWithNoState.get("resultType"), "a decline of nothing asked: asked again"),
 					() -> assertEquals("input_required", askedAgain.get("resultType"), "no answer: asked again"),
 					() -> assertEquals(EXPIRED, ended.get("code"), "an ended conversation's"),
 					() -> assertNotNull(retrieve(bizId), "kept"));
 	}
 
 	/**
-	 * A retry whose requestState is not a string, or whose inputResponses are not an answer to the form, is refused as
-	 * invalid params, and deletes nothing.
+	 * A retry whose requestState is not a string, or whose inputResponses are not an answer to the form (with a state
+	 * or without one), is refused as invalid params, and deletes nothing.
 	 */
 	@Test
 	void aMalformedRetryIsInvalidParams() throws Exception {
@@ -351,6 +362,7 @@ class McpConversationH2Test extends AbstractH2TestTruncate {
 		assertAll(() -> assertInvalidParams(client.retry(DELETE, confirmed(conversation), Long.valueOf(7), accept(true)), notAString, "a number as the state"),
 					() -> assertInvalidParams(client.retry(DELETE, confirmed(conversation), state, List.of(accept(true))), notAnAnswer, "responses that are not an object"),
 					() -> assertInvalidParams(client.retry(DELETE, confirmed(conversation), state, "accept"), notAnAnswer, "responses that are a string"),
+					() -> assertInvalidParams(client.retry(DELETE, confirmed(conversation), null, "accept"), notAnAnswer, "malformed responses with no state"),
 					() -> assertInvalidParams(client.retry(DELETE, confirmed(conversation), state, Map.of("confirm", "accept")), notAnAnswer, "an answer that is not an object"),
 					() -> assertInvalidParams(client.retry(DELETE, confirmed(conversation), state, noAction), notAnAnswer, "no action"),
 					() -> assertInvalidParams(client.retry(DELETE, confirmed(conversation), state, unknownAction), notAnAnswer, "an action MCP does not define"),
@@ -378,7 +390,7 @@ class McpConversationH2Test extends AbstractH2TestTruncate {
 	private Map<String, Object> structured(String tool, Map<String, Object> result) throws Exception {
 		assertEquals(Boolean.FALSE, result.get("isError"), result.toString());
 		Map<String, Object> structured = (Map<String, Object>) Objects.requireNonNull(result.get("structuredContent"), result.toString());
-		McpClient.assertValid(structured, Objects.requireNonNull(outputSchemas.get(tool), tool), tool);
+		AgentSchemas.assertValid(structured, Objects.requireNonNull(outputSchemas.get(tool), tool), tool);
 		assertEquals(structured, JSON.unmarshall(text(result), Map.class), "the text block");
 		return structured;
 	}

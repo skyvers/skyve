@@ -158,7 +158,7 @@ public class McpServlet extends HttpServlet {
 	/** The member of a retry's params holding the client's answers to the server's input requests. */
 	private static final String INPUT_RESPONSES = "inputResponses";
 	/** The key of the one input request, and of the boolean field of its form: the person's confirmation. */
-	static final String CONFIRM = "confirm";
+	private static final String CONFIRM = "confirm";
 	/** The member of an elicitation's answer saying what the person did. */
 	private static final String ACTION = "action";
 	/** The elicitation answer of a person who accepted the form. */
@@ -563,7 +563,8 @@ public class McpServlet extends HttpServlet {
 	 * carrying a {@code requestState} is the person's answer: an {@code accept} whose form says {@code true} runs the
 	 * held delete through {@link AgentService#confirm}; any other answer is refused {@value #HUMAN_DECLINED} without
 	 * calling the service; a retry with no answer to the form is called again, so that the person is asked again, as
-	 * MCP's multi round-trip pattern says.
+	 * MCP's multi round-trip pattern says. An answer with no {@code requestState} answers nothing the server asked, so
+	 * the call is made afresh, but malformed {@code inputResponses} are refused with or without one.
 	 *
 	 * @param params the request's params; must not be {@code null}
 	 * @param service the agent service; must not be {@code null}
@@ -586,14 +587,15 @@ public class McpServlet extends HttpServlet {
 		}
 		@SuppressWarnings("unchecked")
 		Map<String, Object> argumentMap = (arguments == null) ? new LinkedHashMap<>() : (Map<String, Object>) arguments;
-		Object requestState = params.get(REQUEST_STATE);
-		if ((requestState != null) && (! (requestState instanceof String))) {
+		Object state = params.get(REQUEST_STATE);
+		if ((state != null) && (! (state instanceof String))) {
 			throw new McpError(HttpServletResponse.SC_OK, McpError.INVALID_PARAMS, "The requestState must be a string", null);
 		}
-		PersonsAnswer personsAnswer = (requestState == null) ? PersonsAnswer.NONE : personsAnswer(params.get(INPUT_RESPONSES));
+		String requestState = (String) state;
+		PersonsAnswer personsAnswer = personsAnswer(params.get(INPUT_RESPONSES));
 
 		AgentAnswer answer;
-		if (personsAnswer == PersonsAnswer.DECLINED) {
+		if ((requestState != null) && (personsAnswer == PersonsAnswer.DECLINED)) {
 			LOGGER.info("MCP tools/call {}: the person did not confirm it", name);
 			answer = new AgentAnswer(null, HUMAN_DECLINED, "The person did not confirm it, so nothing was changed");
 		}
@@ -604,9 +606,8 @@ public class McpServlet extends HttpServlet {
 			persistence.evictAllCached();
 			persistence.begin();
 			persistence.setUser(principal.user());
-			// a confirmed answer only comes with a string state (checked above)
-			answer = ((personsAnswer == PersonsAnswer.CONFIRMED) && (requestState instanceof String confirmationId)) ?
-						service.confirm(principal, confirmationId, name, argumentMap) :
+			answer = ((requestState != null) && (personsAnswer == PersonsAnswer.CONFIRMED)) ?
+						service.confirm(principal, requestState, name, argumentMap) :
 						service.call(principal, name, argumentMap);
 		}
 
@@ -693,8 +694,9 @@ public class McpServlet extends HttpServlet {
 	 * @return {@code true} if an {@code elicitation/create} form may be sent
 	 */
 	private static boolean formElicitation(@Nonnull Map<String, Object> params) {
-		return McpHeaders.MODERN_VERSION.equals(metaVersion(params)) &&
-				(params.get(META) instanceof Map<?, ?> meta) &&
+		Map<?, ?> meta = meta(params);
+		return (meta != null) &&
+				McpHeaders.MODERN_VERSION.equals(meta.get(McpHeaders.PROTOCOL_VERSION_META)) &&
 				(meta.get(CLIENT_CAPABILITIES_META) instanceof Map<?, ?> capabilities) &&
 				(capabilities.get(ELICITATION) instanceof Map<?, ?> elicitation) &&
 				(elicitation.isEmpty() || elicitation.containsKey(FORM));
@@ -924,7 +926,18 @@ public class McpServlet extends HttpServlet {
 	 * @return the version, or {@code null} for a legacy request, which names none
 	 */
 	private static @Nullable String metaVersion(@Nonnull Map<String, Object> params) {
-		return ((params.get(META) instanceof Map<?, ?> meta) && (meta.get(McpHeaders.PROTOCOL_VERSION_META) instanceof String version)) ? version : null;
+		Map<?, ?> meta = meta(params);
+		return ((meta != null) && (meta.get(McpHeaders.PROTOCOL_VERSION_META) instanceof String version)) ? version : null;
+	}
+
+	/**
+	 * Returns a request's {@code _meta}.
+	 *
+	 * @param params the request's params; must not be {@code null}
+	 * @return the {@code _meta} object, or {@code null} if the params have none (or it is not an object)
+	 */
+	private static @Nullable Map<?, ?> meta(@Nonnull Map<String, Object> params) {
+		return (params.get(META) instanceof Map<?, ?> meta) ? meta : null;
 	}
 
 	/**
@@ -1013,20 +1026,28 @@ public class McpServlet extends HttpServlet {
 	 * window ends. Windows that have ended are forgotten at most once a minute. In memory on one node: behind a proxy,
 	 * the remote address is the proxy's unless the container is set to trust forwarding headers.
 	 *
+	 * <p>At most {@value #MAX_ADDRESSES} addresses are kept, so that addresses made up by the thousand cannot exhaust
+	 * memory: when the throttle is full, ended windows are forgotten at once, and if it is still full a new address's
+	 * failure is not counted (logged at most once a minute). Nor can a per-address count stop an attacker who has many
+	 * addresses: the token's randomness does that; this throttle spares the database.
+	 *
 	 * <p>Threading: thread-safe; its state is guarded by the instance's monitor.
 	 */
 	static final class FailureThrottle {
 		/** The length of a window, in milliseconds. */
 		private static final long WINDOW_MILLIS = 60_000L;
+		/** The most addresses kept. */
+		static final int MAX_ADDRESSES = 50_000;
 
 		/**
 		 * Each address's window, as {when it started, the failures in it}, from its first failure until the window
-		 * is forgotten. Guarded by this throttle's monitor. Package-private so that a test can see which addresses are
-		 * kept.
+		 * is forgotten. Guarded by this throttle's monitor.
 		 */
-		final Map<String, long[]> windows = new HashMap<>();
+		private final Map<String, long[]> windows = new HashMap<>();
 		/** When ended windows were last forgotten, in milliseconds since the epoch; guarded by this throttle's monitor. */
 		private long lastForgotten = 0L;
+		/** When a full throttle was last logged, in milliseconds since the epoch; guarded by this throttle's monitor. */
+		private long lastFull = 0L;
 
 		/**
 		 * Returns how long an address must wait before it may try to authenticate again.
@@ -1047,19 +1068,29 @@ public class McpServlet extends HttpServlet {
 
 		/**
 		 * Counts a failed authentication of an address, in its window, starting a new window if it has none or its
-		 * window has ended.
+		 * window has ended; a new address is not counted while {@value #MAX_ADDRESSES} addresses' windows have not
+		 * ended.
 		 *
 		 * @param address the remote address; must not be {@code null}
 		 * @param now the time, in milliseconds since the epoch
 		 */
 		synchronized void fail(@Nonnull String address, long now) {
 			long[] window = windows.get(address);
-			if ((window == null) || (now - window[0] >= WINDOW_MILLIS)) {
-				windows.put(address, new long[] {now, 1L});
-			}
-			else {
+			if ((window != null) && (now - window[0] < WINDOW_MILLIS)) {
 				window[1]++;
+				return;
 			}
+			if ((window == null) && (windows.size() >= MAX_ADDRESSES)) {
+				forgetEnded(now);
+				if (windows.size() >= MAX_ADDRESSES) {
+					if (now - lastFull >= WINDOW_MILLIS) {
+						LOGGER.warn("MCP failed authentications from {} addresses in a minute: new addresses are not counted", Integer.valueOf(MAX_ADDRESSES));
+						lastFull = now;
+					}
+					return;
+				}
+			}
+			windows.put(address, new long[] {now, 1L});
 		}
 
 		/**
@@ -1071,9 +1102,20 @@ public class McpServlet extends HttpServlet {
 		 */
 		private void forget(long now) {
 			if (now - lastForgotten >= WINDOW_MILLIS) {
-				windows.values().removeIf(window -> now - window[0] >= WINDOW_MILLIS);
-				lastForgotten = now;
+				forgetEnded(now);
 			}
+		}
+
+		/**
+		 * Forgets the windows that have ended, now.
+		 *
+		 * <p>Complexity: O(a) time, where a is the number of addresses kept.
+		 *
+		 * @param now the time, in milliseconds since the epoch
+		 */
+		private void forgetEnded(long now) {
+			windows.values().removeIf(window -> now - window[0] >= WINDOW_MILLIS);
+			lastForgotten = now;
 		}
 	}
 }

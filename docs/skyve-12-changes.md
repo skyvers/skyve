@@ -238,7 +238,9 @@ Work through this list. Each item links to the detail.
     `conversationId`). With `ddlSync` on they are made at startup; on MySQL 5.7 adding the columns rebuilds
     `ADM_Audit`, which needs about twice its disk space for a while. Otherwise create them before you start, with
     the DDL in [The agent service](#the-agent-service): without the columns every audited save fails, not only an
-    agent's, and without the table no token can be issued or used.
+    agent's, and without the table no token can be issued or used. A database made by a development build of
+    Skyve 12 has `ADM_AgentToken.scope` as `varchar(4)`, too short for the new write scope: widen it to `varchar(5)`
+    with the DDL in the same section. Its tokens keep the read scope.
 34. **A customer override of `admin.Audit`'s views shows the new "Acted By" field only once you add it**, and a
     project that keeps its own copy of the schemas needs the new `customer.xsd` (`<agentRoles>`) and `module.xsd`
     (the `CR_DC` permission). See [The agent service](#the-agent-service).
@@ -1668,12 +1670,12 @@ delete from ADM_SecurityGroupRole where roleName = 'admin.ConversationEngine';
 
 ### The agent service
 
-An AI agent can act for a user, with the user's own permissions, through a token the user issues, over the Model
-Context Protocol (MCP) at `POST /mcp`. With a `read` token it finds what the user can reach and reads the rows the
-user's lists would show; with a `write` token it also works on records through their views, as the user would in a
-browser: it opens a record, reads and fills in its view, runs the view's actions, saves and deletes. It is **off by
-default**; nothing changes until a customer lists `<agentRoles>`. The `/mcp` servlet is deployed in every Skyve 12 application on purpose, so a customer switches
-agents on with its own XML alone; until then it refuses every token.
+An AI agent can act for a user, with the user's own permissions, through a token the user issues, over the Model Context
+Protocol (MCP) at `POST /mcp`. With a `read` token it finds what the user can reach and reads the rows the user's lists
+would show; with a `write` token it also works on records through their views, as the user would in a browser: it opens
+a record, reads and fills in its view, runs the view's actions, saves and deletes. It is **off by default**; nothing
+changes until a customer lists `<agentRoles>`. The `/mcp` servlet is deployed in every Skyve 12 application on purpose,
+so a customer switches agents on with its own XML alone; until then it refuses every token.
 
 **What an agent can do.** Every tool runs as the token's user, with the user's roles, menus and data scope, never
 more. Four tools read, with any token:
@@ -1740,29 +1742,32 @@ conversation idle for longer than the cache keeps it does. An agent should `canc
 conversation answers one request at a time; a second at the same moment is refused `busy`. No agent conversation is
 ever in the browser's conversations cache, and no HTTP session is made.
 
-**Limits.** A user's agents may make 120 requests a minute, all of the user's tokens together, of any kind (a tool
-call, a tool list, a ping), on each server; more are refused with status 429 and `Retry-After`. A remote address
-that fails authentication 20 times in a minute (no bearer token, a token that is unknown, expired or revoked, or a
-user who may not use agents) is refused with status 429 and `Retry-After` until the minute is over, before its token
-is looked up, whatever token it sends. Both counts are kept in memory per node, so in a cluster each node counts
-apart. Behind a proxy or load balancer the remote address is the proxy's, unless the servlet container is set to
-trust forwarding headers (for WildFly, `proxy-address-forwarding="true"` on the HTTP listener, set only when every
-request comes through a proxy you trust): otherwise one client's failures throttle every client behind that proxy.
-Each call is logged at `INFO` (tool, token, user, document or list, conversation, rows and time), never with its
-values.
+**Limits.** A user's agents may make 120 requests a minute, all of the user's tokens together, of any kind (a tool call,
+a tool list, a ping), on each server; more are refused with status 429 and `Retry-After`. A remote address that fails
+authentication 20 times in a minute (no bearer token, a token that is unknown, expired or revoked, or a user who may not
+use agents or must change their password) is refused with status 429 and `Retry-After` until the minute is over, before
+its token is looked up, whatever token it sends. It keeps at most 50,000 addresses at once (while it is full, a new
+address is not counted until older addresses' minutes end), and it cannot stop an attacker with many addresses: the
+token's randomness is what stops guessing, and the count spares the database. Both counts are kept in memory per node,
+so in a cluster each node counts apart. Behind a proxy or load balancer the remote address is the proxy's, unless the
+servlet container is set to trust forwarding headers (for WildFly, `proxy-address-forwarding="true"` on the HTTP
+listener, set only when every request comes through a proxy you trust): otherwise one client's failures throttle every
+client behind that proxy. Each call is logged at `INFO` (tool, token, user, document or list, conversation, rows and
+time), never with its values.
 
-**Tokens.** A user needs two things to use an agent: a role that the customer lists in `<agentRoles>`, and the
-privilege to issue tokens, which in Skyve's metadata is `admin.AgentUser` (any role with create and the Issue action
-on `admin.AgentToken` would do). Skyve's `demo` customer lists `admin.AgentUser`, so there one role gives both. A
-user who has only a listed role sees no "Agent Tokens" menu item and cannot issue. The user opens "Agent Tokens" in
-the admin menu, adds one, names it for the agent, chooses its lifetime (1 to 90 days, 30 by default) and its scope
-("Read", the default, or "Read and write", which a saved token cannot change), and presses Issue. The token (`skyve_` and 43 more characters) is shown once, in the message; only its SHA-256 hash is stored.
-A user holds at most 10 unexpired tokens, lists only their own and revokes one by deleting it. A security
-administrator lists and deletes every token of the customer. Issuing and revoking are audited and written to the
-security log, and the list shows when each token was last used (recorded at most every 5 minutes). A token stops
-working when it expires or is deleted, or when its user is deleted, made inactive, is the public user, or holds no
-role in `<agentRoles>` any more: the next request is refused. Changing or resetting a user's password revokes all
-of that user's tokens. A user who must change their password is refused (403) until they have changed it in Skyve.
+**Tokens.** A user needs two things to use an agent: a role that the customer lists in `<agentRoles>`, and the privilege
+to issue tokens, which in Skyve's metadata is `admin.AgentUser` (any role with create and the Issue action on
+`admin.AgentToken` would do). Skyve's `demo` customer lists `admin.AgentUser`, so there one role gives both. A user who
+has only a listed role sees no "Agent Tokens" menu item and cannot issue. The user opens "Agent Tokens" in the admin
+menu, adds one, names it for the agent, chooses its lifetime (1 to 90 days, 30 by default) and its scope ("Read", the
+default, or "Read and write", which a saved token cannot change), and presses Issue. The token (`skyve_` and 43 more
+characters) is shown once, in the message; only its SHA-256 hash is stored. A user holds at most 10 unexpired tokens,
+lists only their own and revokes one by deleting it. A security administrator lists and deletes every token of the
+customer. Issuing and revoking are audited and written to the security log, and the list shows when each token was last
+used (recorded at most every 5 minutes). A token stops working when it expires or is deleted, or when its user is
+deleted, made inactive, is the public user, or holds no role in `<agentRoles>` any more: the next request is refused.
+Changing or resetting a user's password revokes all of that user's tokens. A user who must change their password is
+refused (403) until they have changed it in Skyve.
 
 **Backups.** A backup carries `ADM_AgentToken` with the rest of the data, so restoring a production backup to a test
 or development server brings live tokens with it. After such a restore, delete every `ADM_AgentToken` row.
@@ -1830,7 +1835,9 @@ of its own renames its own. A database made by a development build of Skyve 12 h
 alter table ADM_AgentToken alter column scope type varchar(5);
 -- MySQL
 alter table ADM_AgentToken modify column scope varchar(5);
--- SQL Server and H2
+-- SQL Server (nvarchar(5) if the column is nvarchar, so that its type is kept)
+alter table ADM_AgentToken alter column scope varchar(5);
+-- H2
 alter table ADM_AgentToken alter column scope varchar(5);
 ```
 

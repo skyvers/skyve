@@ -18,7 +18,7 @@ import java.util.Set;
  * {@code minLength}, {@code maxLength} and {@code maxItems}. An empty schema allows anything. Any other keyword fails
  * the check, so that a schema cannot use more than this checks.
  */
-final class AgentSchemas {
+public final class AgentSchemas {
 	/** The keywords a tool's schema may use. */
 	private static final Set<String> KEYWORDS = Set.of("type", "properties", "required", "additionalProperties", "items",
 														"enum", "minimum", "maximum", "minLength", "maxLength",
@@ -83,7 +83,7 @@ final class AgentSchemas {
 	 * Asserts that a value, as a tool answers it in Java (maps, lists, strings, numbers, booleans and {@code null}),
 	 * matches a schema.
 	 */
-	static void assertValid(Object value, Map<?, ?> schema, String path) {
+	public static void assertValid(Object value, Map<?, ?> schema, String path) {
 		Object type = schema.get("type");
 		if (type == null) {
 			return;
