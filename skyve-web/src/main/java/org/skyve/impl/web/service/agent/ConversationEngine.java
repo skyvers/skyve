@@ -1523,9 +1523,9 @@ final class ConversationEngine {
 	 */
 	private @Nonnull String title(@Nonnull Document document, @Nonnull View view, @Nonnull Bean bean) {
 		String title = view.getLocalisedTitle();
-		return AgentDiscovery.isExpressionDescribed(customer, document, title) ?
-					OWASP.messageText(BindUtil.formatMessage(title, bean)) :
-					OWASP.messageText(document.getLocalisedSingularAlias());
+		return OWASP.messageText(AgentDiscovery.isExpressionDescribed(customer, document, title) ?
+									BindUtil.formatMessage(title, bean) :
+									document.getLocalisedSingularAlias());
 	}
 
 	/**

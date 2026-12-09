@@ -183,6 +183,8 @@ final class AgentTools {
 
 	/** The JSON Schema keyword that names a value's types. */
 	private static final String SCHEMA_TYPE = "type";
+	/** The JSON Schema keyword that bounds an array's length. */
+	private static final String MAX_ITEMS = "maxItems";
 	/** The JSON Schema type {@value}. */
 	private static final String OBJECT_TYPE = "object";
 	/** The JSON Schema type {@value}. */
@@ -486,7 +488,7 @@ final class AgentTools {
 	private static @Nonnull AgentTool query() {
 		Map<String, Object> filterValue = map(SCHEMA_TYPE, List.of(STRING_TYPE, NUMBER_TYPE, BOOLEAN_TYPE, NULL_TYPE, ARRAY_TYPE),
 												"items", map(SCHEMA_TYPE, List.of(STRING_TYPE, NUMBER_TYPE, BOOLEAN_TYPE)),
-												"maxItems", Integer.valueOf(MAX_IN_VALUES));
+												MAX_ITEMS, Integer.valueOf(MAX_IN_VALUES));
 		Map<String, Object> filter = object(map(BINDING_KEY, string(), OP_KEY, enumeration(FilterOp.codes()),
 												VALUE_KEY, filterValue),
 											BINDING_KEY, OP_KEY);
@@ -497,9 +499,9 @@ final class AgentTools {
 		Map<String, Object> sort = object(map(BINDING_KEY, string(), DIRECTION_KEY, enumeration(directions)),
 											BINDING_KEY);
 		Map<String, Object> filters = array(filter);
-		filters.put("maxItems", Integer.valueOf(MAX_FILTER_TERMS));
+		filters.put(MAX_ITEMS, Integer.valueOf(MAX_FILTER_TERMS));
 		Map<String, Object> sorts = array(sort);
-		sorts.put("maxItems", Integer.valueOf(MAX_SORT_TERMS));
+		sorts.put(MAX_ITEMS, Integer.valueOf(MAX_SORT_TERMS));
 		Map<String, Object> input = object(map(MODULE_KEY, string(), QUERY_KEY, string(), DOCUMENT_KEY, string(),
 												FILTER_KEY, filters, SORT_KEY, sorts,
 												START_KEY, integer(0, Integer.MAX_VALUE),
@@ -535,7 +537,7 @@ final class AgentTools {
 		Map<String, Object> c = map(CONVERSATION_KEY, string());
 		Map<String, Object> pair = object(map(BINDING_KEY, string(), VALUE_KEY, value()), BINDING_KEY, VALUE_KEY);
 		Map<String, Object> pairs = array(pair);
-		pairs.put("maxItems", Integer.valueOf(MAX_SET_VALUES));
+		pairs.put(MAX_ITEMS, Integer.valueOf(MAX_SET_VALUES));
 		Map<String, Object> text = string();
 		text.put("minLength", Integer.valueOf(MIN_SEARCH_TEXT));
 		text.put("maxLength", Integer.valueOf(MAX_SEARCH_TEXT));

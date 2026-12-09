@@ -75,6 +75,8 @@ public class DefaultAgentService implements AgentService {
 	private static final String TOKEN_KEY_PREFIX = "token:";
 	/** What a user's rate limit key starts with, before the user's customer, a slash and the user's bizId. */
 	private static final String USER_KEY_PREFIX = "user:";
+	/** The reason a conversation with no persistence fails loudly. */
+	private static final String CONVERSATION_PERSISTENCE = "The conversation's persistence";
 	/** The most characters of a name an agent sent (a tool, module, document or query) that a log line holds. */
 	static final int MAX_LOGGED_NAME = 100;
 
@@ -369,7 +371,7 @@ public class DefaultAgentService implements AgentService {
 			else {
 				context = AgentConversations.get(principalKey, webId);
 			}
-			conversation = Objects.requireNonNull(context.getConversation(), "The conversation's persistence");
+			conversation = Objects.requireNonNull(context.getConversation(), CONVERSATION_PERSISTENCE);
 			conversation.setForThread();
 			conversation.begin();
 			User user = principal.user();
@@ -451,7 +453,7 @@ public class DefaultAgentService implements AgentService {
 		conversation.rollback();
 		PendingConfirmation pending = Objects.requireNonNull(context.getPendingConfirmation(), "The held delete's confirmation");
 		AgentWebContext before = AgentConversations.get(context.getPrincipalKey(), webId);
-		AbstractPersistence beforePersistence = Objects.requireNonNull(before.getConversation(), "The conversation's persistence");
+		AbstractPersistence beforePersistence = Objects.requireNonNull(before.getConversation(), CONVERSATION_PERSISTENCE);
 		try {
 			before.setPendingConfirmation(pending);
 			AgentConversations.put(before);
@@ -519,7 +521,7 @@ public class DefaultAgentService implements AgentService {
 		}
 		context.setPendingConfirmation(null);
 		AgentConversations.put(context);
-		Objects.requireNonNull(context.getConversation(), "The conversation's persistence").begin();
+		Objects.requireNonNull(context.getConversation(), CONVERSATION_PERSISTENCE).begin();
 	}
 
 	/**
