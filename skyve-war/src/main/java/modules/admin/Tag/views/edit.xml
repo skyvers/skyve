@@ -299,7 +299,7 @@
 	</tabPane>
 	<actions>
 		<defaults />
-		<action className="PrepareExplanation" displayName="admin.tag.actions.prepareExplanation" inActionPanel="false" relativeIconFileName="shared/icons/Search.gif"
+		<action className="PrepareExplanation" displayName="admin.tag.actions.prepareExplanation.displayName" inActionPanel="false" relativeIconFileName="shared/icons/Search.gif"
 			clientValidation="false" iconStyleClass="fa-solid fa-magnifying-glass"/>
 		<action className="PerformCombination" displayName="admin.tag.actions.performCombination.displayName" inActionPanel="false"
 			clientValidation="false" toolTip="admin.tag.actions.performCombination.toolTip" confirm="Ok to perform the combination?"

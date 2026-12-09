@@ -755,7 +755,8 @@ isc.BizUtil.addClassMethods({
 	},
 
 	/**
-	 * Gets an edit view for a module and document.
+	 * Gets an edit view for a module and document: an unused one if there is one, with no lookup recorded as its
+	 * opener (`_openedByLookup`), else a new one.
 	 * @param {string} moduleName - the module name.
 	 * @param {string} documentName - the document name.
 	 * @param {Function} onViewCreated - the callback when the view is created; not called when the server could not
@@ -774,6 +775,8 @@ isc.BizUtil.addClassMethods({
 				eval(`${moduleName}.create${documentName}()`);
 			view._moduleName = moduleName;
 			view._documentName = documentName;
+			// a reused view was perhaps opened by a lookup before: only the lookup opening it now says so
+			view._openedByLookup = null;
 			documentEntry._used.push(view);
 			onViewCreated(view);
 		} else {

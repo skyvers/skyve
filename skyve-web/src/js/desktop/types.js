@@ -4190,6 +4190,8 @@ isc.BizLookupDescriptionItem.addMethods({
 				? `${this._view._b}.${this.name}`
 				: this.name;
 			const fromRect = this.getPageRect();
+			// Zoom Out runs this lookup's added (New) or edited (Edit) handlers, and only this lookup's
+			view._openedByLookup = { lookup: this, isNew: zoomToNew };
 
 			if (zoomToNew) {
 				// Handle case for zooming into a new record
