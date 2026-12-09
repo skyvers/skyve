@@ -87,16 +87,6 @@ final class DisplayText {
 	}
 
 	/**
-	 * Indicates whether an attribute's values have display text: those whose values the tools answer and take.
-	 *
-	 * @param attribute the attribute; never {@code null}
-	 * @return {@code true} if {@link #toDisplay} formats its values
-	 */
-	static boolean displays(@Nonnull Attribute attribute) {
-		return AgentValues.isSupported(attribute.getAttributeType());
-	}
-
-	/**
 	 * Formats the JSON value the agent tools answer for an attribute as the text a browser shows: with the attribute's
 	 * converter, else as the customer's default converters show dates and times, else as the value's own text; a
 	 * boolean as {@code true} or {@code false}, as SAIL's check box values are written.

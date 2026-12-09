@@ -30,6 +30,7 @@ import org.skyve.util.test.SkyveFixture.FixtureType;
 
 import modules.admin.Configuration.ConfigurationExtension;
 import modules.admin.Startup.StartupBizlet;
+import modules.admin.Startup.StartupExtension;
 import modules.admin.User.UserExtension;
 import modules.admin.domain.AdminDocument;
 import modules.kitchensink.domain.AgentFixture;
@@ -580,8 +581,9 @@ class SailEngineExecutorH2Test extends AbstractEngineSail {
 		// retrieved again, as user() evicts what it commits and saving the configuration would merge a detached user
 		UserExtension guest = Objects.requireNonNull(CORE.getPersistence().retrieve(AdminDocument.USER, user("guest", "guest").getBizId()));
 		ConfigurationExtension configuration = new DataBuilder().fixture(FixtureType.crud).build(AdminDocument.CONFIGURATION);
-		configuration.getStartup().setMapLayer(StartupBizlet.MAP_LAYER_GMAP);
-		configuration.getStartup().setMailPort(Integer.valueOf(25));
+		StartupExtension startup = configuration.getStartup();
+		startup.setMapLayer(StartupBizlet.MAP_LAYER_GMAP);
+		startup.setMailPort(Integer.valueOf(25));
 		configuration.setPublicUser(guest);
 		commit(configuration);
 		EngineRun run = engineString("public", automation(TestStrategy.Verify,
@@ -595,7 +597,8 @@ class SailEngineExecutorH2Test extends AbstractEngineSail {
 	@SuppressWarnings("static-method") // a JUnit test method cannot be static
 	void theSignedInUserCarriesWhoActedForThem() {
 		AbstractPersistence p = AbstractPersistence.get();
-		User before = p.getUser();
+		// the thread's user before the login, to put back
+		User before = CORE.getUser();
 		SailEngineExecutor executor = new SailEngineExecutor();
 		executor.useTestStrategy(TestStrategy.Assert);
 		user("actor", "actor");

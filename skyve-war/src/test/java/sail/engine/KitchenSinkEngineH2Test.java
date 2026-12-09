@@ -112,12 +112,6 @@ class KitchenSinkEngineH2Test extends AbstractEngineSail {
 	/** A step in a context pushed after a link the engine cannot follow. */
 	private static final Why AFTER_A_LINK = new Why("browser only: its context was pushed after a link, which the engine cannot follow",
 												"was pushed without one");
-	/** A combo in a cell of an inline grid row, entered by code or label. */
-	private static final Why CELL_OPTIONS = new Why("engine gap (engine-findings.md 10): a grid column carries no options, so a cell's combo cannot be matched by code or label",
-												"dataEnter by \\w+ in a grid cell");
-	/** A check of a cell's combo that a data entry before it, not yet supported, would have set. */
-	private static final Why AFTER_CELL_OPTIONS = new Why("checks the cell's combo that the dataEnter before it, not yet supported in a cell, would have set",
-												"<test\\w+ .*: expected");
 	/** A check of what a step did, when that step is not yet supported. */
 	private static final Why AFTER_UNSUPPORTED = new Why("checks the step before it, which is not yet supported, so did nothing",
 												"the step before did not run: not yet supported: ");
@@ -248,10 +242,6 @@ class KitchenSinkEngineH2Test extends AbstractEngineSail {
 			entry("Windows, back and refresh #8", AFTER_A_LINK),
 			entry("Kitchen Sink: every widget #34", GEOMETRY),
 			entry("Kitchen Sink: every widget #35", GEOMETRY),
-			entry("Kitchen Sink: every widget #95", CELL_OPTIONS),
-			entry("Kitchen Sink: every widget #97", AFTER_CELL_OPTIONS),
-			entry("Kitchen Sink: every widget #98", CELL_OPTIONS),
-			entry("Kitchen Sink: every widget #99", AFTER_CELL_OPTIONS),
 			entry("Kitchen Sink: every widget #116", GEOMETRY),
 			entry("Actions Fixture: actions, buttons and change events #15", AFTER_UNSUPPORTED),
 			entry("Actions Fixture: actions, buttons and change events #18", AFTER_UNSUPPORTED),
@@ -423,7 +413,7 @@ class KitchenSinkEngineH2Test extends AbstractEngineSail {
 	void thePrimeFacesScriptsStepsPassOrAreNamed() {
 		EngineRun run = engineResource(PF);
 		assertAll(() -> assertNamed(run, PF_NOT_PASSING, PF_OP_CODES, PF_ENDS),
-					() -> assertEquals(List.of(Integer.valueOf(465), Integer.valueOf(78), Integer.valueOf(154), Integer.valueOf(141)), counts(run), run.table()));
+					() -> assertEquals(List.of(Integer.valueOf(469), Integer.valueOf(76), Integer.valueOf(152), Integer.valueOf(141)), counts(run), run.table()));
 	}
 
 	@Test

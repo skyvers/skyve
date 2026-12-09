@@ -71,9 +71,11 @@ class ObservationsTest {
 		// a model's grid named as a query, as scripts did before model= worked
 		assertSame(MODELLED, Observations.listGrid(OBSERVATION, "mThings", null));
 		IllegalStateException query = assertThrows(IllegalStateException.class, () -> Observations.listGrid(OBSERVATION, "qOther", null));
-		assertTrue(query.getMessage().startsWith("The view shows no list grid of query qOther"), query.getMessage());
+		String queryMessage = query.getMessage();
+		assertTrue(queryMessage.startsWith("The view shows no list grid of query qOther"), queryMessage);
 		IllegalStateException model = assertThrows(IllegalStateException.class, () -> Observations.listGrid(OBSERVATION, null, "mOther"));
-		assertTrue(model.getMessage().startsWith("The view shows no list grid of model mOther"), model.getMessage());
+		String modelMessage = model.getMessage();
+		assertTrue(modelMessage.startsWith("The view shows no list grid of model mOther"), modelMessage);
 		assertThrows(IllegalStateException.class, () -> Observations.listGrid(OBSERVATION, null, null));
 	}
 
