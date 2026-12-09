@@ -2,6 +2,7 @@ package modules.admin.DataMaintenance.actions;
 
 import org.skyve.EXT;
 import org.skyve.content.ContentManager;
+import org.skyve.metadata.controller.AgentPolicy;
 import org.skyve.metadata.controller.ServerSideAction;
 import org.skyve.metadata.controller.ServerSideActionResult;
 import org.skyve.web.WebContext;
@@ -12,6 +13,7 @@ import modules.admin.domain.DataMaintenance;
  * Drop/Delete the content indexing (not just a truncate).
  * This is good for upgrading the content management.
  */
+@AgentPolicy(AgentPolicy.Kind.human)
 public class DropIndexing implements ServerSideAction<DataMaintenance> {
 	/**
 	 * Performs the execute operation.

@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<document name="AgentGridFixtureLine"
+			xmlns="http://www.skyve.org/xml/document"
+			xsi:schemaLocation="http://www.skyve.org/xml/document ../../../schemas/document.xsd"
+			xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<documentation>
+		<![CDATA[
+			A line of the agent grid fixture's inline Lines grid: Name and Amount are editable in the grid, Code is not.
+		]]>
+	</documentation>
+	<persistent name="KS_AgentGridFixtureLine" />
+	<singularAlias>Agent Grid Fixture Line</singularAlias>
+	<pluralAlias>Agent Grid Fixture Lines</pluralAlias>
+	<parentDocument>AgentGridFixture</parentDocument>
+	<bizKey expression="{name}" />
+	<attributes>
+		<text name="name">
+			<displayName>Name</displayName>
+			<length>100</length>
+		</text>
+		<decimal2 name="amount">
+			<displayName>Amount</displayName>
+		</decimal2>
+		<text name="code">
+			<displayName>Code</displayName>
+			<description>Shown in the Lines grid, but not editable there.</description>
+			<length>20</length>
+		</text>
+	</attributes>
+</document>

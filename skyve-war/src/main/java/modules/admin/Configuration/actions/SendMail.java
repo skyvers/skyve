@@ -2,6 +2,7 @@ package modules.admin.Configuration.actions;
 
 import org.skyve.EXT;
 import org.skyve.domain.messages.MessageSeverity;
+import org.skyve.metadata.controller.AgentPolicy;
 import org.skyve.metadata.controller.ServerSideAction;
 import org.skyve.metadata.controller.ServerSideActionResult;
 import org.skyve.util.Mail;
@@ -14,6 +15,7 @@ import modules.admin.domain.Contact;
 /**
  * Sends a test email using the current system mail configuration.
  */
+@AgentPolicy(AgentPolicy.Kind.human)
 public class SendMail implements ServerSideAction<ConfigurationExtension> {
 	/**
 	 * Performs the execute operation.

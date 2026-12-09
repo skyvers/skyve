@@ -15,6 +15,7 @@ import org.skyve.impl.bizport.AbstractDataFileLoader.LoaderActivityType;
 import org.skyve.impl.bizport.DataFileField;
 import org.skyve.impl.bizport.DataFileField.LoadAction;
 import org.skyve.impl.bizport.POISheetLoader;
+import org.skyve.metadata.controller.AgentPolicy;
 import org.skyve.metadata.controller.ServerSideAction;
 import org.skyve.metadata.controller.ServerSideActionResult;
 import org.skyve.metadata.customer.Customer;
@@ -35,6 +36,7 @@ import modules.admin.domain.ImportExportColumn;
 /**
  * Imports spreadsheet data into a target document using configured bindings.
  */
+@AgentPolicy(AgentPolicy.Kind.human)
 public class RunImport implements ServerSideAction<ImportExport> {
 	private static final Logger LOGGER = SkyveLoggerFactory.getLogger(RunImport.class);
 

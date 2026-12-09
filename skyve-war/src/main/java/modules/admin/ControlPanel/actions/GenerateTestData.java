@@ -4,6 +4,7 @@ import org.skyve.CORE;
 import org.skyve.EXT;
 import org.skyve.domain.messages.Message;
 import org.skyve.domain.messages.ValidationException;
+import org.skyve.metadata.controller.AgentPolicy;
 import org.skyve.metadata.controller.ServerSideAction;
 import org.skyve.metadata.controller.ServerSideActionResult;
 import org.skyve.metadata.customer.Customer;
@@ -20,6 +21,7 @@ import modules.admin.domain.ControlPanel;
 /**
  * Schedules generation of test data for the selected scope.
  */
+@AgentPolicy(AgentPolicy.Kind.never)
 public class GenerateTestData implements ServerSideAction<ControlPanelExtension> {
 	private static final String TEST_NUMBER_TO_GENERATE_DISPLAY_NAME_KEY = "admin.controlPanel.testNumberToGenerate.displayName";
 

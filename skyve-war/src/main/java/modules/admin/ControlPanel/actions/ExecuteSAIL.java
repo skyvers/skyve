@@ -6,6 +6,7 @@ import org.skyve.domain.messages.ValidationException;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.sail.mock.MockFacesContext;
 import org.skyve.impl.util.XMLMetaData;
+import org.skyve.metadata.controller.AgentPolicy;
 import org.skyve.metadata.controller.ServerSideAction;
 import org.skyve.metadata.controller.ServerSideActionResult;
 import org.skyve.metadata.repository.Repository;
@@ -29,6 +30,7 @@ import org.skyve.util.logging.SkyveLoggerFactory;
  * Executes SAIL automation against the selected runtime context.
  */
 @SuppressWarnings("java:S120") // Generated module packages retain document-name casing for compatibility.
+@AgentPolicy(AgentPolicy.Kind.never)
 public class ExecuteSAIL implements ServerSideAction<ControlPanelExtension> {
 	private static final Logger LOGGER = SkyveLoggerFactory.getLogger(ExecuteSAIL.class);
 

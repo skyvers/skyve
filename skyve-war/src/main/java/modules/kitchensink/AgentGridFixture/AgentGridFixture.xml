@@ -1,0 +1,144 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<document name="AgentGridFixture"
+			xmlns="http://www.skyve.org/xml/document"
+			xsi:schemaLocation="http://www.skyve.org/xml/document ../../../schemas/document.xsd"
+			xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<documentation>
+		<![CDATA[
+			Persistent Kitchen Sink fixture for the agent conversation engine's rows and zoom: grids, cells, a zoomIn,
+			a lookup's Edit and New, and actions tagged for the agent.
+
+			Rows is a data grid that adds, zooms and removes; its row's Name is required. Remove is disabled while Lock
+			Rows is set (the rowsLocked condition). Selecting a row sets Selected Row Id and runs Note Selection. Lines is
+			an inline data grid: Name and Amount are editable, Code is not; selecting a line runs Human Action.
+			The first Categories list grid lists the active categories of the fixture's Kind (so its rows depend on the
+			bean); selecting one sets Selected Category Id and runs Note Selection. The second runs Never Action on
+			selection. Category is a lookup description whose Edit and New run Lookup Edited and Lookup Added, and a
+			zoomIn on Category zooms into the chosen category.
+			Human Action is tagged @AgentPolicy(human) and Never Action @AgentPolicy(never). Each is reachable from a
+			button, from a check box's change handler (Run Human, Run Never) and from a grid's selected handler.
+			Each action, handler and bizlet hook counts in a disabled counter on the view, so a test sees what ran:
+			the row bizlet counts preExecute Add, Edit, Remove and ZoomOut, and the fixture bizlet counts preExecute OK.
+		]]>
+	</documentation>
+	<persistent name="KS_AgentGridFixture" />
+	<singularAlias>Agent Grid Fixture</singularAlias>
+	<pluralAlias>Agent Grid Fixtures</pluralAlias>
+	<bizKey expression="{name}" />
+	<attributes>
+		<text name="name">
+			<displayName>Name</displayName>
+			<length>100</length>
+		</text>
+		<enum name="kind">
+			<displayName>Kind</displayName>
+			<description>Chooses which categories Category and the Categories list grids offer.</description>
+			<values>
+				<value code="Travel" />
+				<value code="Office" />
+			</values>
+		</enum>
+		<association name="category" type="aggregation">
+			<displayName>Category</displayName>
+			<description>A category of this fixture's Kind. Its Edit and New run server handlers; a zoomIn zooms into it.</description>
+			<documentName>AgentFixtureCategory</documentName>
+		</association>
+		<collection name="rows" type="child">
+			<displayName>Rows</displayName>
+			<description>A data grid that adds, zooms and removes. Remove is disabled while Lock Rows is set.</description>
+			<documentName>AgentGridFixtureRow</documentName>
+			<minCardinality>0</minCardinality>
+		</collection>
+		<collection name="lines" type="child">
+			<displayName>Lines</displayName>
+			<description>An inline data grid: Name and Amount are editable, Code is not.</description>
+			<documentName>AgentGridFixtureLine</documentName>
+			<minCardinality>0</minCardinality>
+		</collection>
+		<boolean name="lockRows">
+			<displayName>Lock Rows</displayName>
+			<description>Disables Remove on Rows.</description>
+			<defaultValue>false</defaultValue>
+		</boolean>
+		<id name="selectedRowId">
+			<displayName>Selected Row Id</displayName>
+			<description>The bizId of the row selected in Rows.</description>
+		</id>
+		<id name="selectedCategoryId">
+			<displayName>Selected Category Id</displayName>
+			<description>The bizId of the category selected in the first Categories list grid.</description>
+		</id>
+		<id name="neverCategoryId">
+			<displayName>Never Category Id</displayName>
+			<description>The bizId of the category selected in the second Categories list grid.</description>
+		</id>
+		<boolean name="runHuman">
+			<displayName>Run Human</displayName>
+			<description>Changing it runs Human Action.</description>
+		</boolean>
+		<boolean name="runNever">
+			<displayName>Run Never</displayName>
+			<description>Changing it runs Never Action.</description>
+		</boolean>
+		<integer name="humanCount">
+			<displayName>Human Count</displayName>
+			<description>How many times Human Action has run.</description>
+			<defaultValue>0</defaultValue>
+		</integer>
+		<integer name="neverCount">
+			<displayName>Never Count</displayName>
+			<description>How many times Never Action has run.</description>
+			<defaultValue>0</defaultValue>
+		</integer>
+		<integer name="selectedCount">
+			<displayName>Selected Count</displayName>
+			<description>How many times Note Selection has run: a selection in Rows or in the first Categories list grid.</description>
+			<defaultValue>0</defaultValue>
+		</integer>
+		<integer name="addCount">
+			<displayName>Add Count</displayName>
+			<description>How many times a row has been added to Rows (the row bizlet's preExecute Add).</description>
+			<defaultValue>0</defaultValue>
+		</integer>
+		<integer name="editCount">
+			<displayName>Edit Count</displayName>
+			<description>How many times a row of Rows has been zoomed into (the row bizlet's preExecute Edit).</description>
+			<defaultValue>0</defaultValue>
+		</integer>
+		<integer name="removeCount">
+			<displayName>Remove Count</displayName>
+			<description>How many times a row has been removed from Rows (the row bizlet's preExecute Remove).</description>
+			<defaultValue>0</defaultValue>
+		</integer>
+		<integer name="zoomOutCount">
+			<displayName>Zoom Out Count</displayName>
+			<description>How many times a row of Rows has been zoomed out of (the row bizlet's preExecute ZoomOut).</description>
+			<defaultValue>0</defaultValue>
+		</integer>
+		<integer name="okCount">
+			<displayName>OK Count</displayName>
+			<description>How many times the fixture has been saved with OK (the fixture bizlet's preExecute OK).</description>
+			<defaultValue>0</defaultValue>
+		</integer>
+		<integer name="lookupEditedCount">
+			<displayName>Lookup Edited Count</displayName>
+			<description>How many times Category's edited handler has run Lookup Edited.</description>
+			<defaultValue>0</defaultValue>
+		</integer>
+		<integer name="lookupAddedCount">
+			<displayName>Lookup Added Count</displayName>
+			<description>How many times Category's added handler has run Lookup Added.</description>
+			<defaultValue>0</defaultValue>
+		</integer>
+	</attributes>
+	<conditions>
+		<condition name="rowsLocked">
+			<description>Lock Rows is set, so Rows cannot remove.</description>
+			<expression>
+				<![CDATA[
+					Boolean.TRUE.equals(getLockRows())
+				]]>
+			</expression>
+		</condition>
+	</conditions>
+</document>

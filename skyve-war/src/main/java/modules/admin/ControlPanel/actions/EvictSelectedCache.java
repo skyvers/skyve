@@ -11,6 +11,7 @@ import org.skyve.cache.HibernateCacheConfig;
 import org.skyve.cache.JCacheConfig;
 import org.skyve.domain.messages.MessageSeverity;
 import org.skyve.impl.util.UtilImpl;
+import org.skyve.metadata.controller.AgentPolicy;
 import org.skyve.metadata.controller.ServerSideAction;
 import org.skyve.metadata.controller.ServerSideActionResult;
 import org.skyve.web.WebContext;
@@ -21,6 +22,7 @@ import modules.admin.ControlPanel.ControlPanelExtension;
 /**
  * Evicts selected cache regions from the configured cache provider.
  */
+@AgentPolicy(AgentPolicy.Kind.human)
 public class EvictSelectedCache implements ServerSideAction<ControlPanelExtension> {
 	private static final String CACHE_CLEARED_SUFFIX = " has been cleared";
 

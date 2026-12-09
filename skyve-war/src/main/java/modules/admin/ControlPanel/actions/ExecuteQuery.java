@@ -6,6 +6,7 @@ import org.skyve.CORE;
 import org.skyve.domain.Bean;
 import org.skyve.domain.messages.Message;
 import org.skyve.domain.messages.ValidationException;
+import org.skyve.metadata.controller.AgentPolicy;
 import org.skyve.metadata.controller.ServerSideAction;
 import org.skyve.metadata.controller.ServerSideActionResult;
 import org.skyve.persistence.Persistence;
@@ -17,6 +18,7 @@ import modules.admin.domain.ControlPanel;
 /**
  * Runs ad hoc SQL and stores query results on the Control Panel.
  */
+@AgentPolicy(AgentPolicy.Kind.never)
 public class ExecuteQuery implements ServerSideAction<ControlPanelExtension> {
 	/**
 	 * Performs the execute operation.

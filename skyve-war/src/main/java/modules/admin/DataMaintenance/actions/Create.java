@@ -1,6 +1,7 @@
 package modules.admin.DataMaintenance.actions;
 
 import org.skyve.impl.backup.DDL;
+import org.skyve.metadata.controller.AgentPolicy;
 import org.skyve.metadata.controller.ServerSideAction;
 import org.skyve.metadata.controller.ServerSideActionResult;
 import org.skyve.web.WebContext;
@@ -10,6 +11,7 @@ import modules.admin.domain.DataMaintenance;
 /**
  * Creates selected maintenance structures required for runtime data support.
  */
+@AgentPolicy(AgentPolicy.Kind.never)
 public class Create implements ServerSideAction<DataMaintenance> {
 	/**
 	 * Performs the execute operation.

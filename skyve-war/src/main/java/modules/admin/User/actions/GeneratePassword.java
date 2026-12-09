@@ -1,5 +1,6 @@
 package modules.admin.User.actions;
 
+import org.skyve.metadata.controller.AgentPolicy;
 import org.skyve.metadata.controller.ServerSideAction;
 import org.skyve.metadata.controller.ServerSideActionResult;
 import org.skyve.web.WebContext;
@@ -10,6 +11,7 @@ import modules.admin.domain.User;
 /**
  * Generates and applies a temporary password for a user.
  */
+@AgentPolicy(AgentPolicy.Kind.human)
 public class GeneratePassword implements ServerSideAction<User> {
 	/**
 	 * Generates a random password and sets corresponding password fields on the bean.

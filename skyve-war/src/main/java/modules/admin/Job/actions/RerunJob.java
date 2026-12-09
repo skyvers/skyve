@@ -6,6 +6,7 @@ import org.skyve.CORE;
 import org.skyve.EXT;
 import org.skyve.domain.messages.MessageSeverity;
 import org.skyve.job.JobDescription;
+import org.skyve.metadata.controller.AgentPolicy;
 import org.skyve.metadata.controller.ServerSideAction;
 import org.skyve.metadata.controller.ServerSideActionResult;
 import org.skyve.metadata.customer.Customer;
@@ -23,6 +24,7 @@ import modules.admin.domain.Job;
  * Re-runs a completed job when a unique metadata job definition can be resolved, and the job was started without a bean.
  * A job started with a bean is refused, as its bean cannot be given back to it (see {@link JobExtension#startedWithABean()}).
  */
+@AgentPolicy(AgentPolicy.Kind.human)
 public class RerunJob implements ServerSideAction<Job> {
     private static final Logger LOGGER = SkyveLoggerFactory.getLogger(RerunJob.class);
 
