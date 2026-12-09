@@ -401,7 +401,7 @@
 
 		<download className="DownloadBackup" displayName="admin.dataMaintenance.actions.downloadBackup.displayName" inActionPanel="false" disabled="notBackupSelected"
 			confirm="admin.dataMaintenance.actions.downloadBackup.confirm" />
-		<action className="Create" displayName="admin.dataMaintenance.actions.create.displayName" inActionPanel="false" toolTip="adin.dataMaintenance.actions.create.confirm"
+		<action className="Create" displayName="admin.dataMaintenance.actions.create.displayName" inActionPanel="false" toolTip="admin.dataMaintenance.actions.create.confirm"
 			relativeIconFileName="shared/icons/Script.gif" iconStyleClass="fa-solid fa-pencil" />
 		<action className="Drop" displayName="admin.dataMaintenance.actions.drop.displayName" inActionPanel="false" toolTip="admin.dataMaintenance.actions.drop.confirm" relativeIconFileName="shared/icons/Script.gif"
 			iconStyleClass="fa-solid fa-pencil" />
