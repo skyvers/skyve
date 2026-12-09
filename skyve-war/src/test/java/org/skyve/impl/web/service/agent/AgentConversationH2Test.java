@@ -3,11 +3,13 @@ package org.skyve.impl.web.service.agent;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.doReturn;
@@ -27,6 +29,7 @@ import static org.skyve.impl.web.service.agent.AgentFixtures.DEV;
 import java.io.IOException;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -49,18 +52,25 @@ import org.skyve.domain.messages.Message;
 import org.skyve.domain.messages.ValidationException;
 import org.skyve.impl.cache.StateUtil;
 import org.skyve.impl.dialog.DialogsStaticSingleton;
+import org.skyve.impl.metadata.model.AbstractAttribute;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
+import org.skyve.impl.metadata.view.ActionImpl;
 import org.skyve.impl.metadata.view.ViewImpl;
 import org.skyve.impl.metadata.view.container.form.Form;
 import org.skyve.impl.metadata.view.container.form.FormItem;
 import org.skyve.impl.metadata.view.container.form.FormRow;
 import org.skyve.impl.metadata.view.event.RerenderEventAction;
+import org.skyve.impl.metadata.view.event.ServerSideActionEventAction;
 import org.skyve.impl.metadata.view.widget.bound.input.TextField;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.persistence.hibernate.AbstractHibernatePersistence;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.impl.web.service.smartclient.SmartClientWebContext;
 import org.skyve.metadata.MetaData;
+import org.skyve.metadata.controller.ImplicitActionName;
+import org.skyve.metadata.model.Attribute.Sensitivity;
+import org.skyve.metadata.model.document.Bizlet;
+import org.skyve.metadata.model.document.Document;
 import org.skyve.metadata.repository.ProvidedRepository;
 import org.skyve.metadata.view.View.ViewType;
 import org.skyve.persistence.DocumentQuery;
@@ -70,6 +80,8 @@ import org.skyve.web.WebContext;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpSession;
 
+import modules.admin.User.UserExtension;
+import modules.admin.domain.AgentToken;
 import modules.kitchensink.RerenderFixture.RerenderFixtureBizlet;
 import modules.kitchensink.domain.ActionsFixture;
 import modules.kitchensink.domain.KitchensinkDocument;
@@ -166,6 +178,128 @@ class AgentConversationH2Test extends AbstractSkyveTest {
 					() -> assertRefused(get, "notOnView"),
 					() -> assertRefused(find, "notOnView"),
 					() -> assertEquals(absent.message().replace("noSuchBinding", "oldPassword"), get.message(), "as any binding not on the view"));
+	}
+
+	/**
+	 * A user's password fields are secret: an administrator's agent that opens a user, whose view shows them to the
+	 * administrator, neither observes, sets nor reads them.
+	 */
+	@Test
+	void aUsersPasswordFieldsAreNotOnTheView() {
+		UserExtension administrator = AgentFixtures.agentUser(AGENT_USER, "admin.SecurityAdministrator");
+		AgentConversationClient admin = new AgentConversationClient(u, administrator);
+		Map<String, Object> opened = ok(admin.open(open("admin", "User", administrator.getBizId())));
+		String conversation = c(opened);
+		AgentAnswer set = admin.set(conversation, "newPassword", "Secret-Pa55word");
+		AgentAnswer expired = admin.set(conversation, "passwordExpired", Boolean.TRUE);
+		AgentAnswer get = admin.get(conversation, "confirmPassword");
+		assertAll(() -> assertEquals(administrator.getUserName(), value(opened, "userName"), "the user is open"),
+					() -> assertNull(field(opened, "newPassword"), "not observed"),
+					() -> assertNull(field(opened, "confirmPassword"), "not observed"),
+					() -> assertNull(field(opened, "passwordExpired"), "not observed"),
+					() -> assertNull(field(opened, "generatedPassword"), "not observed"),
+					() -> assertRefused(set, "notOnView"),
+					() -> assertRefused(expired, "notOnView"),
+					() -> assertRefused(get, "notOnView"));
+	}
+
+	/**
+	 * A bean application code puts in place of the conversation's is checked as the user's in the same call: a
+	 * {@code preExecute} that answers an agent token, which no agent may open, is refused as not found when the
+	 * conversation is opened, not on the next call.
+	 */
+	@Test
+	void aBeanApplicationCodeSwapsInIsCheckedInTheSameCall() {
+		Bizlet<Bean> swapper = new Bizlet<>() {
+			@Override
+			public Bean preExecute(ImplicitActionName actionName, Bean bean, Bean parentBean, WebContext webContext) {
+				return AgentToken.newInstance();
+			}
+		};
+		ProvidedRepository original = substituteBizlet(LookupDescription.DOCUMENT_NAME, swapper);
+		AgentAnswer opened;
+		try {
+			opened = client.open(open(LookupDescription.MODULE_NAME, LookupDescription.DOCUMENT_NAME, null));
+		}
+		finally {
+			ProvidedRepositoryFactory.set(original);
+		}
+		assertAll(() -> assertRefused(opened, AgentRefusal.NOT_FOUND),
+					() -> assertEquals("There is no document AgentToken in module admin", opened.message()));
+	}
+
+	/**
+	 * A view's title, and a field bound to bizKey, that read an attribute an agent may not see are not observed: on a
+	 * view built in code titled by the bizKey, the title is the document's singular alias and the field has no value
+	 * once the description the bizKey reads is secret; before that, both show the bizKey.
+	 */
+	@Test
+	void aTitleOrBizKeyThatReadsASecretIsNotObserved() {
+		LookupDescription saved = saveLookupDescription();
+		ViewImpl view = new ViewImpl();
+		view.setName(ViewType.edit.toString());
+		view.setTitle("Lookup {bizKey}");
+		Form form = new Form();
+		addToForm(form, textField(Bean.BIZ_KEY));
+		view.getContained().add(form);
+		Document document = c.getModule(LookupDescription.MODULE_NAME).getDocument(c, LookupDescription.DOCUMENT_NAME);
+		AbstractAttribute description = (AbstractAttribute) Objects.requireNonNull(document.getAttribute(LookupDescription.descriptionPropertyName));
+		Sensitivity sensitivity = description.getSensitivity();
+		ProvidedRepository original = substituteView(LookupDescription.DOCUMENT_NAME, view);
+		Map<String, Object> described;
+		Map<String, Object> secret;
+		try {
+			described = ok(client.open(open(LookupDescription.MODULE_NAME, LookupDescription.DOCUMENT_NAME, saved.getBizId())));
+			description.setSensitivity(Sensitivity.secret);
+			secret = ok(client.open(open(LookupDescription.MODULE_NAME, LookupDescription.DOCUMENT_NAME, saved.getBizId())));
+		}
+		finally {
+			description.setSensitivity(sensitivity);
+			ProvidedRepositoryFactory.set(original);
+		}
+		String bizKey = saved.getBizKey();
+		Map<String, Object> secretBizKey = field(secret, Bean.BIZ_KEY);
+		assertAll(() -> assertEquals("Lookup " + bizKey, described.get(AgentTools.TITLE_KEY)),
+					() -> assertEquals(bizKey, value(described, Bean.BIZ_KEY)),
+					() -> assertEquals("LookupDescription", secret.get(AgentTools.TITLE_KEY), "the singular alias"),
+					() -> assertNotNull(secretBizKey, "the field is still observed"),
+					() -> assertFalse(secretBizKey.containsKey(AgentTools.VALUE_KEY), "with no value: " + secretBizKey));
+	}
+
+	/**
+	 * A change handler whose server event action names a built-in action (Save, on a view built in code), which the
+	 * browser runs by name and the engine does not, is refused before anything is set.
+	 */
+	@Test
+	void aServerEventActionThatRunsABuiltInActionIsRefused() {
+		LookupDescription saved = saveLookupDescription();
+		TextField describing = textField(LookupDescription.descriptionPropertyName);
+		ServerSideActionEventAction save = new ServerSideActionEventAction();
+		save.setActionName(ImplicitActionName.Save.name());
+		describing.getChangedActions().add(save);
+		ActionImpl saveAction = new ActionImpl();
+		saveAction.setImplicitName(ImplicitActionName.Save);
+		ViewImpl view = new ViewImpl();
+		view.setName(ViewType.edit.toString());
+		view.setTitle("Built-in");
+		view.putAction(saveAction);
+		Form form = new Form();
+		addToForm(form, describing);
+		view.getContained().add(form);
+		ProvidedRepository original = substituteView(LookupDescription.DOCUMENT_NAME, view);
+		AgentAnswer set;
+		Map<String, Object> observed;
+		try {
+			String conversation = c(ok(client.open(open(LookupDescription.MODULE_NAME, LookupDescription.DOCUMENT_NAME, saved.getBizId()))));
+			set = client.set(conversation, LookupDescription.descriptionPropertyName, TYPED);
+			observed = ok(client.observe(conversation));
+		}
+		finally {
+			ProvidedRepositoryFactory.set(original);
+		}
+		assertAll(() -> assertRefused(set, UNSUPPORTED),
+					() -> assertEquals("description has event actions that run built-in actions: [Save]", set.message()),
+					() -> assertEquals(saved.getDescription(), value(observed, LookupDescription.descriptionPropertyName), "nothing set"));
 	}
 
 	/**
@@ -658,6 +792,23 @@ class AgentConversationH2Test extends AbstractSkyveTest {
 	@SuppressWarnings("unchecked")
 	private static <E extends Throwable> String sneakyThrow(Throwable throwable) throws E {
 		throw (E) throwable;
+	}
+
+	/**
+	 * Makes the repository answer a bizlet built in code for a document; the caller restores the original.
+	 *
+	 * @param documentName the document whose bizlet is substituted
+	 * @param bizlet the bizlet built in code
+	 * @return the original repository
+	 */
+	private static ProvidedRepository substituteBizlet(String documentName, Bizlet<?> bizlet) {
+		ProvidedRepository result = ProvidedRepositoryFactory.get();
+		ProvidedRepository repository = spy(result);
+		doReturn(bizlet).when(repository).getBizlet(any(),
+													argThat(document -> documentName.equals(document.getName())),
+													anyBoolean());
+		ProvidedRepositoryFactory.set(repository);
+		return result;
 	}
 
 	/**

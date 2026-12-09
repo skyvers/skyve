@@ -4,13 +4,6 @@ import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.ArgumentMatchers.isNull;
-import static org.mockito.Mockito.doReturn;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
 import static org.skyve.impl.web.service.agent.AgentConversationClient.AGENT_USER;
 import static org.skyve.impl.web.service.agent.AgentConversationClient.args;
 import static org.skyve.impl.web.service.agent.AgentConversationClient.assertRefused;
@@ -32,20 +25,12 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.skyve.agent.AgentAnswer;
 import org.skyve.domain.Bean;
-import org.skyve.impl.metadata.customer.CustomerImpl;
 import org.skyve.impl.metadata.model.AbstractAttribute;
-import org.skyve.impl.metadata.model.document.DocumentImpl;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.util.UtilImpl;
-import org.skyve.metadata.model.Attribute;
-import org.skyve.metadata.model.Attribute.AttributeType;
 import org.skyve.metadata.model.Attribute.Sensitivity;
-import org.skyve.metadata.model.document.Bizlet.DomainValue;
 import org.skyve.metadata.model.document.Document;
-import org.skyve.metadata.model.document.DomainType;
 import org.skyve.metadata.user.DocumentPermission;
-import org.skyve.metadata.view.model.list.Filter;
-import org.skyve.util.Binder.TargetMetaData;
 
 import modules.kitchensink.domain.AgentFixture;
 import modules.kitchensink.domain.AgentFixtureCategory;
@@ -243,25 +228,6 @@ class AgentFindH2Test extends AbstractSkyveTest {
 					() -> assertEquals(Map.of(Bean.DOCUMENT_ID, alpha), row.get(AgentTools.VALUES_KEY)),
 					() -> assertFalse(row.containsKey(AgentTools.DESCRIPTION_KEY), row.toString()),
 					() -> assertEquals(List.of(), list(searched, AgentTools.ROWS_KEY), "not searched in the secret"));
-	}
-
-	/**
-	 * A searched column of a variant domain is searched as PrimeFaces' lookup searches it: by the codes whose
-	 * descriptions contain the text, ignoring case.
-	 */
-	@Test
-	@SuppressWarnings("static-method") // JUnit test methods are instance methods
-	void aVariantDomainIsSearchedByItsDescriptions() {
-		Attribute attribute = mock(Attribute.class);
-		when(attribute.getDomainType()).thenReturn(DomainType.variant);
-		when(attribute.getAttributeType()).thenReturn(AttributeType.text);
-		doReturn(String.class).when(attribute).getImplementingType();
-		DocumentImpl document = mock(DocumentImpl.class);
-		when(document.getDomainValues(any(CustomerImpl.class), eq(DomainType.variant), eq(attribute), isNull(), eq(true)))
-			.thenReturn(List.of(new DomainValue("t", "Travel"), new DomainValue("o", "Office"), new DomainValue("x", "Taxi")));
-		Filter filter = mock(Filter.class);
-		ConversationEngine.addSearchField(filter, new TargetMetaData(document, attribute, String.class), "kind", "TRA");
-		verify(filter).addIn("kind", new Object[] {"t"});
 	}
 
 	// harness

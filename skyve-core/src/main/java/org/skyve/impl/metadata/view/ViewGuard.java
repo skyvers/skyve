@@ -152,9 +152,7 @@ public final class ViewGuard extends NoOpViewVisitor {
 		 * @param group the localised titles of the groups the widget is in, outermost first; unmodifiable, never
 		 * 			{@code null}
 		 */
-		private record Presentation(@Nullable String label, @Nullable String help, @Nonnull List<String> group) {
-			// a value
-		}
+		private record Presentation(@Nullable String label, @Nullable String help, @Nonnull List<String> group) {}
 
 		/**
 		 * Creates the state of one widget.

@@ -4,11 +4,11 @@ import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.TreeMap;
 
 import org.skyve.domain.Bean;
 import org.skyve.domain.messages.MessageSeverity;
-import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.web.AbstractWebContext;
 import org.skyve.util.OWASP;
 import org.skyve.util.Util;
@@ -155,8 +155,8 @@ final class AgentWebContext extends AbstractWebContext {
 	 */
 	private static @Nonnull Map<String, String> item(@Nonnull MessageSeverity severity, @Nonnull String message) {
 		Map<String, String> result = new TreeMap<>();
-		result.put("severity", severity.toString());
-		result.put("summary", OWASP.sanitiseMessage(Util.nullSafeI18n(message)));
+		result.put(AgentTools.SEVERITY_KEY, severity.toString());
+		result.put(AgentTools.SUMMARY_KEY, OWASP.sanitiseMessage(Util.nullSafeI18n(message)));
 		return result;
 	}
 
@@ -188,10 +188,7 @@ final class AgentWebContext extends AbstractWebContext {
 	@Override
 	public void cacheConversationAndCycleTransaction() {
 		AgentConversations.put(this);
-		AbstractPersistence persistence = getConversation();
-		if (persistence != null) {
-			persistence.begin();
-		}
+		Objects.requireNonNull(getConversation(), "The conversation's persistence").begin();
 	}
 
 	/**

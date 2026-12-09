@@ -205,30 +205,32 @@ class AgentAuthenticateH2Test extends AbstractH2TestTruncate {
 	/**
 	 * Every authenticated request counts once against its user's rate limit, whichever of the user's tokens it
 	 * carries, and a tool call does not count again: with one request left in the window, a request and its call
-	 * answer, and the next request, with the user's other token, is refused with the seconds to wait.
+	 * answer, and the next request, with the user's other token, is refused with the seconds to wait; another user's
+	 * token is not affected.
 	 */
 	@Test
 	void theRequestOverTheRateLimitIsRefused() {
 		UserExtension alice = commit(user("aliceAgent", AGENT_USER, BASIC_USER));
+		UserExtension bob = commit(user("bobAgent", AGENT_USER, BASIC_USER));
 		String token = issue(alice);
 		String otherToken = issue(alice);
-		DefaultAgentService service = (DefaultAgentService) EXT.getAgentService();
-		String key = "user:" + CUSTOMER + '/' + alice.getBizId();
-		long now = System.currentTimeMillis();
+		String bobsToken = issue(bob);
 		for (int i = 1; i < DefaultAgentService.REQUESTS_PER_MINUTE; i++) {
-			assertEquals(0, service.refuseOverLimit(key, now));
+			assertNotNull(authenticate((i % 2 == 0) ? token : otherToken));
 		}
 
 		AgentPrincipal last = authenticate(token);
 		assertNotNull(last);
 		Map<String, Object> called = result(last, AgentTools.DESCRIBE_SYSTEM, Map.of());
 		AgentRateLimitException e = assertThrows(AgentRateLimitException.class, () -> authenticate(otherToken));
+		AgentPrincipal bobs = authenticate(bobsToken);
 
 		int retryAfterSeconds = e.getRetryAfterSeconds();
 		assertAll(() -> assertNotNull(called.get("user"), "the call answered"),
 					() -> assertTrue((retryAfterSeconds >= 1) && (retryAfterSeconds <= 60), "retry after " + retryAfterSeconds),
 					() -> assertEquals("More than " + DefaultAgentService.REQUESTS_PER_MINUTE + " requests a minute; try again in " +
-										retryAfterSeconds + " seconds", e.getMessage()));
+										retryAfterSeconds + " seconds", e.getMessage()),
+					() -> assertNotNull(bobs, "another user's token"));
 	}
 
 	@Test

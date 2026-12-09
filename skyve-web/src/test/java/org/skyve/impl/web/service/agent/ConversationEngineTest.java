@@ -8,11 +8,13 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -146,6 +148,37 @@ class ConversationEngineTest {
 	}
 
 	/**
+	 * A searched column of a variant domain is searched as PrimeFaces' lookup searches it: by the codes whose
+	 * descriptions contain the text, whatever its case.
+	 */
+	@Test
+	@SuppressWarnings("static-method") // JUnit test methods are instance methods
+	void aVariantDomainIsSearchedByItsDescriptions() throws Exception {
+		CustomerImpl customer = mock(CustomerImpl.class);
+		User user = mock(User.class);
+		when(user.getCustomer()).thenReturn(customer);
+		// the variant domain's values are those of the thread's user's customer
+		AbstractPersistence persistence = mock(AbstractPersistence.class);
+		when(persistence.getUser()).thenReturn(user);
+		Attribute attribute = attribute(AttributeType.text, DomainType.variant);
+		doReturn(String.class).when(attribute).getImplementingType();
+		DocumentImpl document = mock(DocumentImpl.class);
+		when(document.getDomainValues(customer, DomainType.variant, attribute, null, true))
+			.thenReturn(List.of(new DomainValue("t", "Travel"), new DomainValue("o", "Office"), new DomainValue("x", "Taxi")));
+		TargetMetaData target = new TargetMetaData(document, attribute, String.class);
+		Filter filter = mock(Filter.class);
+		// final, so the mock binds itself as the real method does
+		persistence.setForThread();
+		try {
+			ConversationEngine.addSearchField(filter, target, "kind", "TRA");
+		}
+		finally {
+			clearThreadPersistence();
+		}
+		verify(filter).addIn("kind", new Object[] {"t"});
+	}
+
+	/**
 	 * A combo's or radio group's options are its domain values, codes and descriptions as plain text, at most
 	 * {@value ConversationEngine#MAX_OPTIONS}, beyond which the field says its options are truncated.
 	 */
@@ -197,15 +230,18 @@ class ConversationEngineTest {
 	@Test
 	@SuppressWarnings("static-method") // JUnit test methods are instance methods
 	void aDescriptionAnAgentMayNotSeeIsNotSearched() {
+		CustomerImpl customer = mock(CustomerImpl.class);
 		User user = mock(User.class);
-		when(user.getCustomer()).thenReturn(mock(CustomerImpl.class));
+		when(user.getCustomer()).thenReturn(customer);
 		AgentWebContext context = new AgentWebContext(UUID.randomUUID().toString(), "token:x");
 		ConversationEngine engine = new ConversationEngine(user, context, mock(AbstractPersistence.class));
 		ListModel<Bean> model = mock(ListModel.class);
 		Filter filter = mock(Filter.class);
 		ConversationEngine.LookupList list = new ConversationEngine.LookupList(model, mock(Document.class), filter);
+		LookupDescription lookup = new LookupDescription();
+		List<AgentQuery.Column> columns = List.of();
 		AgentRefusal refusal = assertThrows(AgentRefusal.class,
-												() -> engine.addSearch(list, new LookupDescription(), List.of(), "secret", false, "a"));
+												() -> engine.addSearch(list, lookup, columns, "secret", false, "a"));
 		assertAll(() -> assertEquals(Refusal.NOT_ON_VIEW.getCode(), refusal.getCode()),
 					() -> assertEquals("secret is not on the view", refusal.getMessage()),
 					() -> verifyNoInteractions(model, filter));
@@ -336,6 +372,14 @@ class ConversationEngineTest {
 	private static Object optionsOf(List<DomainValue> domainValues) {
 		Map<String, Object> result = new LinkedHashMap<>();
 		ConversationEngine.putDomainValues(result, domainValues);
-		return result.get("options");
+		return result.get(AgentTools.OPTIONS_KEY);
+	}
+
+	/** Unbinds the thread's persistence, which has no public way to be unbound but committing it. */
+	@SuppressWarnings("unchecked")
+	private static void clearThreadPersistence() throws Exception {
+		Field field = AbstractPersistence.class.getDeclaredField("threadLocalPersistence");
+		field.setAccessible(true);
+		((ThreadLocal<AbstractPersistence>) field.get(null)).remove();
 	}
 }

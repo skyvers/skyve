@@ -35,16 +35,12 @@ import org.skyve.metadata.user.User;
 
 /**
  * Tests the gate of {@link DefaultAgentService}: the persistence user must be the principal's, a tool must exist and
- * the principal must have its scope (the conversation tools {@code write}), a confirmation is only of a delete, the
- * rate limit's window and its reset (counted per request at authenticate, not per call), Skyve's messages answered as
- * {@value AgentRefusal#INVALID}, what is logged of a conversation, and that what is not a refusal reaches the caller.
+ * the principal must have its scope (the conversation tools {@code write}), a confirmation is only of a delete,
+ * Skyve's messages answered as {@value AgentRefusal#INVALID}, what is logged of a conversation, and that what is not a refusal reaches the caller.
  * No database: the tools are called with arguments they refuse before they read anything.
  */
 @SuppressWarnings("static-method") // JUnit test methods are instance methods
 class AgentGateTest {
-	/** Arguments that {@value AgentTools#DESCRIBE_SYSTEM} refuses before reading anything. */
-	private static final Map<String, Object> BAD_ARGUMENTS = Map.of("unknown", Boolean.TRUE);
-
 	private User user;
 	private DefaultAgentService service;
 
@@ -213,71 +209,6 @@ class AgentGateTest {
 		IllegalStateException e = assertThrows(IllegalStateException.class,
 												() -> service.call(principal, AgentTools.DESCRIBE_SYSTEM, Map.of()));
 		assertEquals("The thread's persistence user is not the agent's user", e.getMessage());
-	}
-
-	/**
-	 * The 121st request in a minute on one principal's key is refused with the seconds to wait; another principal's
-	 * key is not affected.
-	 */
-	@Test
-	void theRequestAfterTheLimitIsRefusedForThatKeyOnly() {
-		String busy = principal("busy", AgentScope.read).key();
-		long now = System.currentTimeMillis();
-		for (int i = 0; i < DefaultAgentService.REQUESTS_PER_MINUTE; i++) {
-			assertEquals(0, service.refuseOverLimit(busy, now));
-		}
-
-		int limited = service.refuseOverLimit(busy, now);
-		int other = service.refuseOverLimit(principal("quiet", AgentScope.read).key(), now);
-
-		assertAll(() -> assertTrue((limited >= 1) && (limited <= 60), "retry after " + limited),
-					() -> assertEquals(0, other));
-	}
-
-	/**
-	 * A call does not count against the rate limit: its request did, once, when it was authenticated. More calls than
-	 * the limit all answer, and leave the principal's window unused.
-	 */
-	@Test
-	void aCallIsNotCountedAgainstTheRateLimit() {
-		AgentPrincipal busy = principal("busy", AgentScope.read);
-		for (int i = 0; i <= DefaultAgentService.REQUESTS_PER_MINUTE; i++) {
-			assertRefused(AgentRefusal.BAD_REQUEST, service.call(busy, AgentTools.DESCRIBE_SYSTEM, BAD_ARGUMENTS));
-		}
-
-		assertFalse(service.windows.containsKey(busy.key()), service.windows.keySet().toString());
-	}
-
-	/**
-	 * A window lasts a minute from the key's first request: the 121st is refused until then, with the seconds left
-	 * rounded up, and the next window starts afresh.
-	 */
-	@Test
-	void theWindowResetsAMinuteAfterItsFirstRequest() {
-		long start = 1_000_000L;
-		for (int i = 0; i < DefaultAgentService.REQUESTS_PER_MINUTE; i++) {
-			assertEquals(0, service.refuseOverLimit("k", start + i));
-		}
-		assertAll(() -> assertEquals(60, service.refuseOverLimit("k", start + 200)),
-					() -> assertEquals(1, service.refuseOverLimit("k", start + 59_999)),
-					() -> assertEquals(0, service.refuseOverLimit("k", start + 60_000), "a new window"),
-					() -> assertEquals(0, service.refuseOverLimit("k", start + 60_001)));
-	}
-
-	/**
-	 * Windows that started two minutes or more ago are forgotten as the map is used, so it holds only the keys used
-	 * lately.
-	 */
-	@Test
-	void oldWindowsAreForgotten() {
-		long start = 1_000_000L;
-		service.refuseOverLimit("old", start);
-		service.refuseOverLimit("recent", start + 70_000);
-		assertEquals(Set.of("old", "recent"), service.windows.keySet());
-
-		service.refuseOverLimit("new", start + 130_000);
-
-		assertEquals(Set.of("recent", "new"), service.windows.keySet());
 	}
 
 	/**

@@ -12,7 +12,6 @@ import org.ehcache.Cache;
 import org.hibernate.internal.util.SerializationHelper;
 import org.skyve.EXT;
 import org.skyve.domain.Bean;
-import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.util.UtilImpl;
 
 import jakarta.annotation.Nonnull;
@@ -24,9 +23,12 @@ import jakarta.annotation.Nonnull;
  * forgotten when another opens; and worked on by one request at a time.
  *
  * <p>The index of each principal key's conversations and the set of busy conversations are in this node's memory
- * (in a cluster, {@code /mcp} needs affinity by its {@code Authorization} header): a restart forgets them, and the
- * cache's entries then expire unreachable. An index entry whose conversation has expired from the cache stays until it
- * is forgotten, so a principal key holds at most {@value #MAX_PER_PRINCIPAL} entries either way.
+ * (in a cluster, {@code /mcp} needs affinity by its {@code Authorization} header), and a restart forgets them. The
+ * cache Skyve configures does not outlive a restart, so its conversations go with it. Were the cache made to persist
+ * across restarts, a conversation would stay usable by its web id, since {@link #get} does not read the index, and
+ * {@link #put} would index it again; only the cap would miss the conversations not yet used since the restart. An index
+ * entry whose conversation has expired from the cache stays until it is forgotten, so a principal key holds at most
+ * {@value #MAX_PER_PRINCIPAL} entries either way.
  *
  * <p>Threading: thread-safe. The index is changed under {@link #INDEX}'s lock; the busy set is a concurrent set;
  * Ehcache's operations are thread-safe.
@@ -123,10 +125,7 @@ final class AgentConversations {
 	 * @param conversation the conversation; never {@code null}
 	 */
 	static void put(@Nonnull AgentWebContext conversation) {
-		AbstractPersistence persistence = conversation.getConversation();
-		if (persistence != null) {
-			persistence.commit(false);
-		}
+		Objects.requireNonNull(conversation.getConversation(), "The conversation's persistence").commit(false);
 		String key = conversation.getKey();
 		Cache<String, byte[]> cache = cache();
 		cache.put(key, SerializationHelper.serialize(conversation));

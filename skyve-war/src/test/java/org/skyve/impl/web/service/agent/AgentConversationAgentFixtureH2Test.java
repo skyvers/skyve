@@ -24,8 +24,10 @@ import static org.skyve.impl.web.service.agent.AgentFixtures.agentUser;
 import static org.skyve.impl.web.service.agent.AgentFixtures.category;
 import static org.skyve.impl.web.service.agent.AgentFixtures.claim;
 
+import java.lang.reflect.Field;
 import java.math.BigDecimal;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -33,13 +35,21 @@ import java.util.Objects;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.skyve.CORE;
 import org.skyve.agent.AgentAnswer;
 import org.skyve.agent.AgentConfirmation;
+import org.skyve.agent.AgentPrincipal;
 import org.skyve.domain.types.Decimal2;
+import org.skyve.impl.metadata.customer.CustomerImpl;
+import org.skyve.impl.metadata.repository.customer.InterceptorMetaDataImpl;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.metadata.user.DocumentPermission;
+import org.skyve.persistence.SQL;
 
+import modules.admin.RDBMSAuditInterceptor;
+import modules.admin.User.UserExtension;
+import modules.admin.domain.DataGroup;
 import modules.kitchensink.domain.AgentFixture;
 import modules.kitchensink.domain.AgentFixtureCategory;
 import modules.test.AbstractSkyveTest;
@@ -49,7 +59,8 @@ import modules.test.AbstractSkyveTest;
  * with a {@code write} token: the tax rerender, the lookup filtered by kind, the server change handler and the
  * Approve action, save, reopen and a confirmed delete; what an observation tells (labels, help, groups, actions with
  * their confirmation text); each refusal the view calls for; the permissions of a user who may only read or no
- * longer may access the fixture; and deleting a record someone else changed or deleted.
+ * longer may access the fixture, or whose data group the record is not in; deleting a record someone else changed or
+ * deleted; and the audit of an agent's writes.
  */
 class AgentConversationAgentFixtureH2Test extends AbstractSkyveTest {
 	private static final String AGENT_FIXTURE = AgentFixture.DOCUMENT_NAME;
@@ -58,7 +69,6 @@ class AgentConversationAgentFixtureH2Test extends AbstractSkyveTest {
 	private static final String SECURITY = AgentRefusal.SECURITY;
 	private static final String TYPE_MISMATCH = AgentRefusal.TYPE_MISMATCH;
 	private static final String MARK_REVIEWED = "MarkReviewed";
-	private static final String GONE_MESSAGE = "No results were retrieved. Please contact your system administrator.";
 
 	private boolean originalAccessControl;
 	private boolean addedAgentRole;
@@ -88,7 +98,7 @@ class AgentConversationAgentFixtureH2Test extends AbstractSkyveTest {
 
 	/**
 	 * A claim is filled in, its tax worked out by rerenders, approved once confirmed, saved, reopened by bizId and deleted
-	 * with the person's confirmation, as a user would in the browser.
+	 * with the person's confirmation, as a user would in the browser; once deleted, it is not found.
 	 */
 	@Test
 	@SuppressWarnings("java:S5961") // one claim's whole life, each step checked
@@ -132,8 +142,8 @@ class AgentConversationAgentFixtureH2Test extends AbstractSkyveTest {
 					() -> assertEquals(Boolean.TRUE, value(reopened, AgentFixture.approvedPropertyName)),
 					() -> assertEquals(Boolean.TRUE, deleted.get(AgentTools.DELETED_KEY)),
 					() -> assertRefused(ended, AgentRefusal.CONVERSATION_ENDED),
-					() -> assertEquals(List.of(GONE_MESSAGE), assertRefused(gone, AgentRefusal.INVALID).get(AgentRefusal.MESSAGES_KEY)),
-					() -> assertEquals(GONE_MESSAGE, gone.message()));
+					() -> assertRefused(gone, AgentRefusal.NOT_FOUND),
+					() -> assertEquals("There is no " + AGENT_FIXTURE + ' ' + bizId + " in module " + KITCHEN_SINK, gone.message()));
 	}
 
 	/**
@@ -423,7 +433,101 @@ class AgentConversationAgentFixtureH2Test extends AbstractSkyveTest {
 					() -> assertEquals("Changed elsewhere", (kept == null) ? null : kept.getReference()));
 	}
 
+	/**
+	 * Each write of an agent is audited as its user's, naming the agent's token as who acted and the conversation's
+	 * key: a save as Save, an action that saves as its class, and a delete as Delete. The customer audits through
+	 * {@link RDBMSAuditInterceptor}, as an application's customer does.
+	 */
+	@Test
+	void anAgentsWritesAreAuditedWithItsTokenAndConversation() throws Exception {
+		AgentFixtureCategory fares = category("Fares", AgentFixtureCategory.Kind.travel, true, true);
+		String bizId = claim(fares).getBizId();
+		CustomerImpl customer = (CustomerImpl) c;
+		InterceptorMetaDataImpl interceptor = new InterceptorMetaDataImpl();
+		interceptor.setClassName(RDBMSAuditInterceptor.class.getName());
+		customer.putInterceptor(interceptor);
+		String conversation;
+		String dialogs;
+		String dialogsBizId;
+		try {
+			conversation = c(ok(client.open(open(KITCHEN_SINK, AGENT_FIXTURE, bizId))));
+			conversation = client.setOk(conversation, AgentFixture.referencePropertyName, "R-9");
+			conversation = c(ok(client.call(AgentTools.SAVE, args(conversation))));
+			ok(confirmedDelete(conversation));
+			dialogs = client.conversation("DialogsFixture");
+			dialogsBizId = bizId(ok(client.action(dialogs, "SaveThenAsk")));
+		}
+		finally {
+			removeInterceptor(customer, interceptor);
+		}
+		AgentPrincipal principal = client.principal();
+		String userName = principal.user().getName();
+		String actedBy = principal.actedBy();
+		String key = AgentConversationClient.key(conversation);
+		String dialogsKey = AgentConversationClient.key(dialogs);
+		assertAll(() -> assertEquals(List.of(List.of("U", userName, actedBy, ConversationEngine.SAVE_ACTION, key),
+												List.of("D", userName, actedBy, ConversationEngine.DELETE_ACTION, key)),
+										agentAudits(bizId)),
+					() -> assertEquals(List.of(List.of("I", userName, actedBy, "SaveThenAsk", dialogsKey)), agentAudits(dialogsBizId)));
+	}
+
+	/**
+	 * An agent sees only its user's data group, as its user does: a claim outside the group cannot be opened, and a
+	 * claim in it can.
+	 */
+	@Test
+	void anAgentCannotOpenARecordOutsideItsUsersDataGroup() {
+		AgentFixtureCategory fares = category("Fares", AgentFixtureCategory.Kind.travel, true, true);
+		DataGroup group = AgentFixtures.dataGroup("Agents " + System.nanoTime());
+		UserExtension grouped = AgentFixtures.user("agent" + System.nanoTime(), AGENT_USER, DEV);
+		grouped.setDataGroup(group);
+		AgentConversationClient inGroup = new AgentConversationClient(u, AgentFixtures.commit(grouped));
+		String outside = claim(fares).getBizId();
+		AgentFixture inside = AgentFixture.newInstance();
+		inside.setKind(AgentFixture.Kind.travel);
+		inside.setCategory(fares);
+		inside.setAmount(new Decimal2("22.00"));
+		inside.setBizDataGroupId(group.getBizId());
+		String insideBizId = AgentFixtures.commit(inside).getBizId();
+		AgentAnswer refused = inGroup.open(open(KITCHEN_SINK, AGENT_FIXTURE, outside));
+		AgentAnswer opened = inGroup.open(open(KITCHEN_SINK, AGENT_FIXTURE, insideBizId));
+		assertAll(() -> assertRefused(refused, SECURITY),
+					() -> assertEquals(insideBizId, bizId(ok(opened))));
+	}
+
 	// harness
+
+	/**
+	 * Takes an interceptor out of a customer again, which has no method to do so.
+	 */
+	@SuppressWarnings("java:S3011") // the customer's interceptors have no remover; tests must leave the customer as it was
+	private static void removeInterceptor(CustomerImpl customer, InterceptorMetaDataImpl interceptor) throws Exception {
+		Field interceptors = CustomerImpl.class.getDeclaredField("interceptors");
+		interceptors.setAccessible(true);
+		((Map<?, ?>) interceptors.get(customer)).remove(interceptor.getClassName());
+		Field reversed = CustomerImpl.class.getDeclaredField("reversedInterceptors");
+		reversed.setAccessible(true);
+		((List<?>) reversed.get(customer)).remove(interceptor);
+	}
+
+	/**
+	 * Returns the audits of a record written by an agent (with who acted), oldest first: each one's operation, user,
+	 * who acted, action and conversation.
+	 */
+	private static List<List<String>> agentAudits(String bizId) {
+		List<List<String>> result = new ArrayList<>();
+		SQL sql = CORE.getPersistence().newSQL("select operation, userName, actedBy, actionName, conversationId from ADM_Audit " +
+												"where auditBizId = :bizId and actedBy is not null order by millis");
+		sql.putParameter("bizId", bizId, false);
+		for (Object[] row : sql.tupleResults()) {
+			List<String> values = new ArrayList<>(row.length);
+			for (Object value : row) {
+				values.add(String.valueOf(value));
+			}
+			result.add(values);
+		}
+		return result;
+	}
 
 	/** Runs Approve, confirmed, as an agent that read its confirmation text. */
 	private AgentAnswer approve(String conversation) {

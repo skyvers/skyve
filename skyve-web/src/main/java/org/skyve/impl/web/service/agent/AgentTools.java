@@ -154,6 +154,49 @@ final class AgentTools {
 	static final String DELETED_KEY = "deleted";
 	/** The result field {@value} of {@value #CANCEL}. */
 	static final String CANCELLED_KEY = "cancelled";
+	/** The observation field {@value}: whether the bean is new in this conversation. */
+	static final String CREATED_KEY = "created";
+	/** The observation field {@value}: whether the bean is in the database. */
+	static final String PERSISTED_KEY = "persisted";
+	/** The observation field {@value}: the view's fields. */
+	static final String FIELDS_KEY = "fields";
+	/** The observation field {@value}: the actions the view offers. */
+	static final String ACTIONS_KEY = "actions";
+	/** The observation field {@value}: the messages and growls since the last observation. */
+	static final String MESSAGES_KEY = "messages";
+	/** The field {@value} of an observed field: its help text. */
+	static final String HELP_KEY = "help";
+	/** The field {@value} of an observed field: the titles of the borders and tabs it sits in. */
+	static final String GROUP_KEY = "group";
+	/** The field {@value} of an observed field or action: whether it is disabled. */
+	static final String DISABLED_KEY = "disabled";
+	/** The field {@value} of an observed field: the values a combo or radio group offers. */
+	static final String OPTIONS_KEY = "options";
+	/** The field {@value} of an observed field: whether there were more options than it lists. */
+	static final String OPTIONS_TRUNCATED_KEY = "optionsTruncated";
+	/** The field {@value} of an observed field: the query or model {@value #FIND} searches for it. */
+	static final String LOOKUP_KEY = "lookup";
+	/** The field {@value} of a message: its severity. */
+	static final String SEVERITY_KEY = "severity";
+	/** The field {@value} of a message: its text. */
+	static final String SUMMARY_KEY = "summary";
+
+	/** The JSON Schema keyword that names a value's types. */
+	private static final String SCHEMA_TYPE = "type";
+	/** The JSON Schema type {@value}. */
+	private static final String OBJECT_TYPE = "object";
+	/** The JSON Schema type {@value}. */
+	private static final String ARRAY_TYPE = "array";
+	/** The JSON Schema type {@value}. */
+	private static final String STRING_TYPE = "string";
+	/** The JSON Schema type {@value}. */
+	private static final String NUMBER_TYPE = "number";
+	/** The JSON Schema type {@value}. */
+	private static final String INTEGER_TYPE = "integer";
+	/** The JSON Schema type {@value}. */
+	private static final String BOOLEAN_TYPE = "boolean";
+	/** The JSON Schema type {@value}. */
+	private static final String NULL_TYPE = "null";
 
 	/** The most rows a page of {@value #QUERY} answers. */
 	static final int MAX_QUERY_LIMIT = 100;
@@ -441,7 +484,9 @@ final class AgentTools {
 	 * @return the tool; never {@code null}
 	 */
 	private static @Nonnull AgentTool query() {
-		Map<String, Object> filterValue = map();
+		Map<String, Object> filterValue = map(SCHEMA_TYPE, List.of(STRING_TYPE, NUMBER_TYPE, BOOLEAN_TYPE, NULL_TYPE, ARRAY_TYPE),
+												"items", map(SCHEMA_TYPE, List.of(STRING_TYPE, NUMBER_TYPE, BOOLEAN_TYPE)),
+												"maxItems", Integer.valueOf(MAX_IN_VALUES));
 		Map<String, Object> filter = object(map(BINDING_KEY, string(), OP_KEY, enumeration(FilterOp.codes()),
 												VALUE_KEY, filterValue),
 											BINDING_KEY, OP_KEY);
@@ -460,7 +505,7 @@ final class AgentTools {
 												START_KEY, integer(0, Integer.MAX_VALUE),
 												LIMIT_KEY, integer(1, MAX_QUERY_LIMIT)),
 											MODULE_KEY);
-		Map<String, Object> row = object(map(Bean.DOCUMENT_ID, string(), Bean.BIZ_KEY, string(), VALUES_KEY, map("type", "object")),
+		Map<String, Object> row = object(map(Bean.DOCUMENT_ID, string(), Bean.BIZ_KEY, string(), VALUES_KEY, map(SCHEMA_TYPE, OBJECT_TYPE)),
 											Bean.DOCUMENT_ID, VALUES_KEY);
 		Map<String, Object> output = object(map(MODULE_KEY, string(), QUERY_KEY, string(), DOCUMENT_KEY, string(),
 												COLUMNS_KEY, array(column()), ROWS_KEY, array(row),
@@ -488,14 +533,14 @@ final class AgentTools {
 	private static @Nonnull List<AgentTool> conversationTools(@Nonnull List<AgentTool> readTools) {
 		Map<String, Object> observation = observation(false);
 		Map<String, Object> c = map(CONVERSATION_KEY, string());
-		Map<String, Object> pair = object(map(BINDING_KEY, string(), VALUE_KEY, map()), BINDING_KEY, VALUE_KEY);
+		Map<String, Object> pair = object(map(BINDING_KEY, string(), VALUE_KEY, value()), BINDING_KEY, VALUE_KEY);
 		Map<String, Object> pairs = array(pair);
 		pairs.put("maxItems", Integer.valueOf(MAX_SET_VALUES));
 		Map<String, Object> text = string();
 		text.put("minLength", Integer.valueOf(MIN_SEARCH_TEXT));
 		text.put("maxLength", Integer.valueOf(MAX_SEARCH_TEXT));
 		Map<String, Object> findColumn = object(map(NAME_KEY, string(), TITLE_KEY, string(), TYPE_KEY, string()), NAME_KEY, TITLE_KEY);
-		Map<String, Object> findRow = object(map(Bean.DOCUMENT_ID, string(), DESCRIPTION_KEY, string(), VALUES_KEY, map("type", "object")),
+		Map<String, Object> findRow = object(map(Bean.DOCUMENT_ID, string(), DESCRIPTION_KEY, string(), VALUES_KEY, map(SCHEMA_TYPE, OBJECT_TYPE)),
 												Bean.DOCUMENT_ID, VALUES_KEY);
 		Map<String, Object> found = object(map(BINDING_KEY, string(), COLUMNS_KEY, array(findColumn), ROWS_KEY, array(findRow),
 												START_KEY, integer(), LIMIT_KEY, integer(), TOTAL_ROWS_KEY, integer(), MORE_KEY, bool()),
@@ -518,7 +563,7 @@ final class AgentTools {
 							"Sets one field (binding and value) or several in order (values), each as the user would " +
 								"type it and leave the field, running the view's handlers; all or nothing. Clear with " +
 								"null; set a lookup to the bizId of a row that find answers.",
-							object(map(CONVERSATION_KEY, string(), BINDING_KEY, string(), VALUE_KEY, map(), VALUES_KEY, pairs), CONVERSATION_KEY),
+							object(map(CONVERSATION_KEY, string(), BINDING_KEY, string(), VALUE_KEY, value(), VALUES_KEY, pairs), CONVERSATION_KEY),
 							observation));
 		result.add(write(GET,
 							"Get a field",
@@ -527,8 +572,8 @@ final class AgentTools {
 							observation(true)));
 		result.add(write(ACTION,
 							"Run an action",
-							"Runs one of the custom actions the observation lists, by its name (save and delete " +
-								"run Save and Delete); one with confirm text needs confirmed: true.",
+							"Runs one of the custom actions the observation lists, by its name; custom actions only: " +
+								"the save and delete tools run Save and Delete. One with confirm text needs confirmed: true.",
 							object(map(CONVERSATION_KEY, string(), NAME_KEY, string(), CONFIRMED_KEY, bool()), CONVERSATION_KEY, NAME_KEY),
 							observation));
 		result.add(write(FIND,
@@ -585,21 +630,21 @@ final class AgentTools {
 	 */
 	private static @Nonnull Map<String, Object> observation(boolean value) {
 		Map<String, Object> option = object(map(CODE_KEY, string(), DESCRIPTION_KEY, string()), CODE_KEY, DESCRIPTION_KEY);
-		Map<String, Object> field = object(map(BINDING_KEY, string(), LABEL_KEY, string(), "help", string(), "group", array(string()),
-												TYPE_KEY, string(), VALUE_KEY, map(), REQUIRED_KEY, bool(), "disabled", bool(),
-												"options", array(option), "optionsTruncated", bool(), "lookup", string(),
+		Map<String, Object> field = object(map(BINDING_KEY, string(), LABEL_KEY, string(), HELP_KEY, string(), GROUP_KEY, array(string()),
+												TYPE_KEY, string(), VALUE_KEY, value(), REQUIRED_KEY, bool(), DISABLED_KEY, bool(),
+												OPTIONS_KEY, array(option), OPTIONS_TRUNCATED_KEY, bool(), LOOKUP_KEY, string(),
 												DESCRIPTION_KEY, string()),
-											BINDING_KEY, LABEL_KEY, TYPE_KEY, REQUIRED_KEY, "disabled");
-		Map<String, Object> action = object(map(NAME_KEY, string(), LABEL_KEY, string(), "confirm", string()), NAME_KEY, LABEL_KEY);
-		Map<String, Object> message = object(map("severity", string(), "summary", string()), "severity");
+											BINDING_KEY, LABEL_KEY, TYPE_KEY, REQUIRED_KEY, DISABLED_KEY);
+		Map<String, Object> action = object(map(NAME_KEY, string(), LABEL_KEY, string(), AgentRefusal.CONFIRM_KEY, string()), NAME_KEY, LABEL_KEY);
+		Map<String, Object> message = object(map(SEVERITY_KEY, string(), SUMMARY_KEY, string()), SEVERITY_KEY);
 		Map<String, Object> properties = map(CONVERSATION_KEY, string(), TITLE_KEY, string(), MODULE_KEY, string(),
-												DOCUMENT_KEY, string(), Bean.DOCUMENT_ID, string(), "created", bool(),
-												"persisted", bool(), "fields", array(field), "actions", array(action),
-												"messages", array(message));
+												DOCUMENT_KEY, string(), Bean.DOCUMENT_ID, string(), CREATED_KEY, bool(),
+												PERSISTED_KEY, bool(), FIELDS_KEY, array(field), ACTIONS_KEY, array(action),
+												MESSAGES_KEY, array(message));
 		List<String> required = new ArrayList<>(List.of(CONVERSATION_KEY, TITLE_KEY, MODULE_KEY, DOCUMENT_KEY, Bean.DOCUMENT_ID,
-														"created", "persisted", "fields", "actions", "messages"));
+														CREATED_KEY, PERSISTED_KEY, FIELDS_KEY, ACTIONS_KEY, MESSAGES_KEY));
 		if (value) {
-			properties.put(VALUE_KEY, map());
+			properties.put(VALUE_KEY, value());
 			required.add(VALUE_KEY);
 		}
 		return object(properties, required.toArray(new String[required.size()]));
@@ -660,12 +705,22 @@ final class AgentTools {
 	 * @return the schema; never {@code null}
 	 */
 	private static @Nonnull Map<String, Object> object(@Nonnull Map<String, Object> properties, @Nonnull String... required) {
-		Map<String, Object> result = map("type", "object", "properties", properties);
+		Map<String, Object> result = map(SCHEMA_TYPE, OBJECT_TYPE, "properties", properties);
 		if (required.length > 0) {
 			result.put(REQUIRED_KEY, List.of(required));
 		}
 		result.put("additionalProperties", Boolean.FALSE);
 		return result;
+	}
+
+	/**
+	 * Returns the schema of a binding's value as {@link AgentValues} writes and reads it: a string, number, boolean or
+	 * {@code null}.
+	 *
+	 * @return a new schema; never {@code null}
+	 */
+	private static @Nonnull Map<String, Object> value() {
+		return map(SCHEMA_TYPE, List.of(STRING_TYPE, NUMBER_TYPE, BOOLEAN_TYPE, NULL_TYPE));
 	}
 
 	/**
@@ -675,7 +730,7 @@ final class AgentTools {
 	 * @return the schema; never {@code null}
 	 */
 	private static @Nonnull Map<String, Object> array(@Nonnull Map<String, Object> items) {
-		return map("type", "array", "items", items);
+		return map(SCHEMA_TYPE, ARRAY_TYPE, "items", items);
 	}
 
 	/**
@@ -684,7 +739,7 @@ final class AgentTools {
 	 * @return a new schema; never {@code null}
 	 */
 	private static @Nonnull Map<String, Object> string() {
-		return map("type", "string");
+		return map(SCHEMA_TYPE, STRING_TYPE);
 	}
 
 	/**
@@ -694,7 +749,7 @@ final class AgentTools {
 	 * @return the schema; never {@code null}
 	 */
 	private static @Nonnull Map<String, Object> enumeration(@Nonnull List<String> values) {
-		return map("type", "string", "enum", values);
+		return map(SCHEMA_TYPE, STRING_TYPE, "enum", values);
 	}
 
 	/**
@@ -703,7 +758,7 @@ final class AgentTools {
 	 * @return the schema; never {@code null}
 	 */
 	private static @Nonnull Map<String, Object> bool() {
-		return map("type", "boolean");
+		return map(SCHEMA_TYPE, BOOLEAN_TYPE);
 	}
 
 	/**
@@ -712,7 +767,7 @@ final class AgentTools {
 	 * @return the schema; never {@code null}
 	 */
 	private static @Nonnull Map<String, Object> integer() {
-		return map("type", "integer");
+		return map(SCHEMA_TYPE, INTEGER_TYPE);
 	}
 
 	/**
@@ -723,7 +778,7 @@ final class AgentTools {
 	 * @return the schema; never {@code null}
 	 */
 	private static @Nonnull Map<String, Object> integer(int min, int max) {
-		return map("type", "integer", "minimum", Integer.valueOf(min), "maximum", Integer.valueOf(max));
+		return map(SCHEMA_TYPE, INTEGER_TYPE, "minimum", Integer.valueOf(min), "maximum", Integer.valueOf(max));
 	}
 
 	/**

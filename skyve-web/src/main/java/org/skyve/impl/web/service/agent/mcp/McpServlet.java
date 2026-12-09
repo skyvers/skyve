@@ -5,7 +5,6 @@ import java.io.InputStream;
 import java.io.PrintWriter;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -25,6 +24,7 @@ import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.impl.web.WebErrorUtil;
 import org.skyve.impl.web.service.agent.AgentRefusal;
+import org.skyve.impl.web.service.agent.FixedWindowCounter;
 import org.skyve.util.JSON;
 import org.skyve.util.OWASP;
 import org.skyve.util.Util;
@@ -69,7 +69,11 @@ import jakarta.servlet.http.HttpServletResponse;
  * query string is never read. {@code GET} and {@code DELETE} answer 405 with {@code Allow: POST}.
  *
  * <p>Threading: thread-safe; each request uses its thread's persistence, and the failed authentications of each
- * remote address are counted in memory on this node, guarded by their {@link FailureThrottle}.
+ * remote address are counted in memory on this node, by a {@link FixedWindowCounter} of at most
+ * {@value #MAX_ADDRESSES} addresses, so that addresses made up by the thousand cannot exhaust memory. Behind a proxy,
+ * the remote address is the proxy's unless the container is set to trust forwarding headers; nor can a per-address
+ * count stop an attacker who has many addresses: the token's randomness does that, and the throttle spares the
+ * database.
  */
 public class McpServlet extends HttpServlet {
 	/** The servlet's serial form, which a container may use to serialise it. */
@@ -93,8 +97,10 @@ public class McpServlet extends HttpServlet {
 	static final int TOO_MANY_REQUESTS = 429;
 	/** The failed authentications a remote address may make in a minute; its next request is refused until the minute ends. */
 	static final int FAILURES_PER_MINUTE = 20;
+	/** The most remote addresses whose failed authentications are counted at once. */
+	private static final int MAX_ADDRESSES = 50_000;
 	/** The failed authentications of each remote address, in memory on this node. */
-	private static final FailureThrottle FAILURES = new FailureThrottle();
+	private static final FixedWindowCounter FAILURES = new FixedWindowCounter("MCP failed authentications", MAX_ADDRESSES);
 	/** The name the server gives itself in {@code initialize} and {@code server/discover}. */
 	static final String SERVER_NAME = "Skyve";
 
@@ -269,8 +275,8 @@ public class McpServlet extends HttpServlet {
 			return;
 		}
 		Object id = message.get(ID);
-		String address = String.valueOf(request.getRemoteAddr());
-		int retryAfterSeconds = FAILURES.retryAfterSeconds(address, System.currentTimeMillis());
+		String address = request.getRemoteAddr();
+		int retryAfterSeconds = FAILURES.retryAfterSeconds(address, FAILURES_PER_MINUTE, System.currentTimeMillis());
 		if (retryAfterSeconds > 0) {
 			// refused before the token is looked up, so that guessing tokens costs the database nothing
 			String logged = OWASP.sanitiseLog(address);
@@ -328,7 +334,7 @@ public class McpServlet extends HttpServlet {
 	throws IOException {
 		String authorization = request.getHeader(AUTHORIZATION_HEADER);
 		if ((authorization == null) || (! authorization.regionMatches(true, 0, BEARER, 0, BEARER.length()))) {
-			FAILURES.fail(address, System.currentTimeMillis());
+			FAILURES.count(address, FAILURES_PER_MINUTE, System.currentTimeMillis());
 			response.setHeader(WWW_AUTHENTICATE_HEADER, CHALLENGE);
 			write(response, HttpServletResponse.SC_UNAUTHORIZED, refused(id, McpError.SERVER_ERROR, "The request needs an Authorization header with a bearer token", UNAUTHORIZED));
 			return null;
@@ -339,17 +345,17 @@ public class McpServlet extends HttpServlet {
 		}
 		catch (@SuppressWarnings("unused") SecurityException e) {
 			// the service has logged why
-			FAILURES.fail(address, System.currentTimeMillis());
+			FAILURES.count(address, FAILURES_PER_MINUTE, System.currentTimeMillis());
 			write(response, HttpServletResponse.SC_FORBIDDEN, refused(id, McpError.SERVER_ERROR, "The token's user may not use agents", FORBIDDEN));
 			return null;
 		}
 		catch (AgentRateLimitException e) {
 			// the service has logged it; any request over the limit is refused, not only a tool call
-			tooManyRequests(response, id, String.valueOf(e.getMessage()), e.getRetryAfterSeconds());
+			tooManyRequests(response, id, Objects.requireNonNull(e.getMessage(), "A rate limit's message"), e.getRetryAfterSeconds());
 			return null;
 		}
 		if (result == null) {
-			FAILURES.fail(address, System.currentTimeMillis());
+			FAILURES.count(address, FAILURES_PER_MINUTE, System.currentTimeMillis());
 			response.setHeader(WWW_AUTHENTICATE_HEADER, INVALID_TOKEN_CHALLENGE);
 			write(response, HttpServletResponse.SC_UNAUTHORIZED, refused(id, McpError.SERVER_ERROR, "The token is not valid: it is unknown, expired or revoked", UNAUTHORIZED));
 		}
@@ -948,7 +954,7 @@ public class McpServlet extends HttpServlet {
 	 * @return the JSON text; never {@code null}
 	 */
 	private static @Nonnull String error(@Nullable Object id, @Nonnull McpError e) {
-		return error(id, e.getCode(), String.valueOf(e.getMessage()), e.getData());
+		return error(id, e.getCode(), Objects.requireNonNull(e.getMessage(), "An MCP error's message"), e.getData());
 	}
 
 	/**
@@ -1018,104 +1024,5 @@ public class McpServlet extends HttpServlet {
 	private static void noCache(@Nonnull HttpServletResponse response) {
 		response.addHeader(CACHE_CONTROL_HEADER, NEVER_CACHE);
 		response.addDateHeader(EXPIRES_HEADER, 0); // already stale
-	}
-
-	/**
-	 * Counts the failed authentications of each remote address in a fixed window of a minute that starts with its first
-	 * failure, and refuses the address once it has failed {@value McpServlet#FAILURES_PER_MINUTE} times, until the
-	 * window ends. Windows that have ended are forgotten at most once a minute. In memory on one node: behind a proxy,
-	 * the remote address is the proxy's unless the container is set to trust forwarding headers.
-	 *
-	 * <p>At most {@value #MAX_ADDRESSES} addresses are kept, so that addresses made up by the thousand cannot exhaust
-	 * memory: when the throttle is full, ended windows are forgotten at once, and if it is still full a new address's
-	 * failure is not counted (logged at most once a minute). Nor can a per-address count stop an attacker who has many
-	 * addresses: the token's randomness does that; this throttle spares the database.
-	 *
-	 * <p>Threading: thread-safe; its state is guarded by the instance's monitor.
-	 */
-	static final class FailureThrottle {
-		/** The length of a window, in milliseconds. */
-		private static final long WINDOW_MILLIS = 60_000L;
-		/** The most addresses kept. */
-		static final int MAX_ADDRESSES = 50_000;
-
-		/**
-		 * Each address's window, as {when it started, the failures in it}, from its first failure until the window
-		 * is forgotten. Guarded by this throttle's monitor.
-		 */
-		private final Map<String, long[]> windows = new HashMap<>();
-		/** When ended windows were last forgotten, in milliseconds since the epoch; guarded by this throttle's monitor. */
-		private long lastForgotten = 0L;
-		/** When a full throttle was last logged, in milliseconds since the epoch; guarded by this throttle's monitor. */
-		private long lastFull = 0L;
-
-		/**
-		 * Returns how long an address must wait before it may try to authenticate again.
-		 *
-		 * @param address the remote address; must not be {@code null}
-		 * @param now the time, in milliseconds since the epoch
-		 * @return the seconds to wait, rounded up, or 0 if the address may try now
-		 */
-		synchronized int retryAfterSeconds(@Nonnull String address, long now) {
-			forget(now);
-			long[] window = windows.get(address);
-			if ((window == null) || (window[1] < FAILURES_PER_MINUTE)) {
-				return 0;
-			}
-			long remaining = window[0] + WINDOW_MILLIS - now;
-			return (remaining <= 0L) ? 0 : (int) ((remaining + 999L) / 1000L);
-		}
-
-		/**
-		 * Counts a failed authentication of an address, in its window, starting a new window if it has none or its
-		 * window has ended; a new address is not counted while {@value #MAX_ADDRESSES} addresses' windows have not
-		 * ended.
-		 *
-		 * @param address the remote address; must not be {@code null}
-		 * @param now the time, in milliseconds since the epoch
-		 */
-		synchronized void fail(@Nonnull String address, long now) {
-			long[] window = windows.get(address);
-			if ((window != null) && (now - window[0] < WINDOW_MILLIS)) {
-				window[1]++;
-				return;
-			}
-			if ((window == null) && (windows.size() >= MAX_ADDRESSES)) {
-				forgetEnded(now);
-				if (windows.size() >= MAX_ADDRESSES) {
-					if (now - lastFull >= WINDOW_MILLIS) {
-						LOGGER.warn("MCP failed authentications from {} addresses in a minute: new addresses are not counted", Integer.valueOf(MAX_ADDRESSES));
-						lastFull = now;
-					}
-					return;
-				}
-			}
-			windows.put(address, new long[] {now, 1L});
-		}
-
-		/**
-		 * Forgets the windows that have ended, at most once a window's length.
-		 *
-		 * <p>Complexity: O(a) time when it forgets, where a is the number of addresses kept; else O(1).
-		 *
-		 * @param now the time, in milliseconds since the epoch
-		 */
-		private void forget(long now) {
-			if (now - lastForgotten >= WINDOW_MILLIS) {
-				forgetEnded(now);
-			}
-		}
-
-		/**
-		 * Forgets the windows that have ended, now.
-		 *
-		 * <p>Complexity: O(a) time, where a is the number of addresses kept.
-		 *
-		 * @param now the time, in milliseconds since the epoch
-		 */
-		private void forgetEnded(long now) {
-			windows.values().removeIf(window -> now - window[0] >= WINDOW_MILLIS);
-			lastForgotten = now;
-		}
 	}
 }

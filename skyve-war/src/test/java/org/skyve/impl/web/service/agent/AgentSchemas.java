@@ -4,16 +4,19 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
 /**
  * A structural check of the JSON Schema (2020-12) subset that the agent service's tools are described in, and of
- * answers against it: {@code type} (object, array, string, integer, number, boolean), {@code properties},
+ * answers against it: {@code type} (object, array, string, integer, number, boolean or null, or a list of them for a
+ * value of any of those types), {@code properties},
  * {@code required}, {@code additionalProperties}, {@code items}, {@code enum}, {@code minimum}, {@code maximum},
  * {@code minLength}, {@code maxLength} and {@code maxItems}. An empty schema allows anything. Any other keyword fails
  * the check, so that a schema cannot use more than this checks.
@@ -24,7 +27,7 @@ public final class AgentSchemas {
 														"enum", "minimum", "maximum", "minLength", "maxLength",
 														"maxItems");
 	/** The types a tool's schema may name. */
-	private static final Set<String> TYPES = Set.of("object", "array", "string", "integer", "number", "boolean");
+	private static final Set<String> TYPES = Set.of("object", "array", "string", "integer", "number", "boolean", "null");
 
 	private AgentSchemas() {
 	}
@@ -37,13 +40,13 @@ public final class AgentSchemas {
 		for (Object keyword : schema.keySet()) {
 			assertTrue(KEYWORDS.contains(keyword), path + ": unknown keyword " + keyword);
 		}
-		Object type = schema.get("type");
-		if (type != null) {
+		List<String> types = types(schema, path);
+		for (String type : types) {
 			assertTrue(TYPES.contains(type), path + ": unknown type " + type);
 		}
 		Object properties = schema.get("properties");
 		if (properties != null) {
-			assertEquals("object", type, path + ": properties of a non-object");
+			assertEquals(List.of("object"), types, path + ": properties of a non-object");
 			Map<?, ?> declared = assertInstanceOf(Map.class, properties, path);
 			for (Map.Entry<?, ?> property : declared.entrySet()) {
 				String name = assertInstanceOf(String.class, property.getKey(), path);
@@ -64,7 +67,7 @@ public final class AgentSchemas {
 		}
 		Object items = schema.get("items");
 		if (items != null) {
-			assertEquals("array", type, path + ": items of a non-array");
+			assertTrue(types.contains("array"), path + ": items of a non-array");
 			assertWellFormed(assertInstanceOf(Map.class, items, path + "[] is not a schema"), path + "[]");
 		}
 		Object values = schema.get("enum");
@@ -84,11 +87,12 @@ public final class AgentSchemas {
 	 * matches a schema.
 	 */
 	public static void assertValid(Object value, Map<?, ?> schema, String path) {
-		Object type = schema.get("type");
-		if (type == null) {
+		List<String> types = types(schema, path);
+		if (types.isEmpty()) {
 			return;
 		}
-		switch ((String) type) {
+		String type = (types.size() == 1) ? types.get(0) : typeOf(value, types, path);
+		switch (type) {
 			case "object" -> assertValidObject(assertInstanceOf(Map.class, value, path), schema, path);
 			case "array" -> {
 				List<?> list = assertInstanceOf(List.class, value, path);
@@ -111,8 +115,62 @@ public final class AgentSchemas {
 			case "integer" -> assertTrue((value instanceof Integer) || (value instanceof Long), path + ": not an integer: " + value);
 			case "number" -> assertInstanceOf(Number.class, value, path);
 			case "boolean" -> assertInstanceOf(Boolean.class, value, path);
+			case "null" -> assertNull(value, path);
 			default -> fail(path + ": unknown type " + type);
 		}
+	}
+
+	/**
+	 * Returns the types a schema names: none, one, or a list of them.
+	 */
+	private static List<String> types(Map<?, ?> schema, String path) {
+		Object type = schema.get("type");
+		if (type == null) {
+			return List.of();
+		}
+		if (type instanceof String one) {
+			return List.of(one);
+		}
+		List<?> list = assertInstanceOf(List.class, type, path + ".type");
+		assertFalse(list.isEmpty(), path + ": an empty list of types");
+		List<String> result = new ArrayList<>(list.size());
+		for (Object item : list) {
+			result.add(assertInstanceOf(String.class, item, path + ".type"));
+		}
+		return result;
+	}
+
+	/**
+	 * Returns which of a union's types a value has, failing if it has none of them.
+	 */
+	private static String typeOf(Object value, List<String> types, String path) {
+		String result;
+		if (value == null) {
+			result = "null";
+		}
+		else if (value instanceof Map) {
+			result = "object";
+		}
+		else if (value instanceof List) {
+			result = "array";
+		}
+		else if (value instanceof String) {
+			result = "string";
+		}
+		else if (value instanceof Boolean) {
+			result = "boolean";
+		}
+		else if (((value instanceof Integer) || (value instanceof Long)) && types.contains("integer")) {
+			result = "integer";
+		}
+		else if (value instanceof Number) {
+			result = "number";
+		}
+		else {
+			result = value.getClass().getName();
+		}
+		assertTrue(types.contains(result), path + ": a " + result + " is none of " + types);
+		return result;
 	}
 
 	/**

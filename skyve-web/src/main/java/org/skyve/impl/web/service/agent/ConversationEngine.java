@@ -16,6 +16,7 @@ import org.skyve.domain.Bean;
 import org.skyve.domain.PersistentBean;
 import org.skyve.domain.app.AppConstants;
 import org.skyve.domain.messages.Message;
+import org.skyve.domain.messages.NoResultsException;
 import org.skyve.domain.messages.OptimisticLockException;
 import org.skyve.domain.messages.OptimisticLockException.OperationType;
 import org.skyve.domain.messages.SecurityException;
@@ -114,13 +115,6 @@ final class ConversationEngine {
 	/** The i18n key of the renderers' confirmation of a delete, given the document's singular alias. */
 	private static final String DELETE_CONFIRMATION_KEY = "ui.delete.confirmation";
 
-	/** The key of a growl's or message's text. */
-	private static final String SUMMARY = "summary";
-	/** The member that holds a binding's typed value. */
-	private static final String VALUE = "value";
-	/** The member that holds a text for the agent to read. */
-	private static final String DESCRIPTION = "description";
-
 	/** The requesting user. */
 	private final @Nonnull User user;
 	/** The user's customer. */
@@ -163,8 +157,8 @@ final class ConversationEngine {
 	 * @param documentName the document; must not be {@code null}
 	 * @param bizId the bizId of the instance to edit, or {@code null} for a new instance
 	 * @return the observation; never {@code null}
-	 * @throws AgentRefusal {@value AgentRefusal#NOT_FOUND} if there is no such module or document, or it is
-	 * 			{@code admin.AgentToken}
+	 * @throws AgentRefusal {@value AgentRefusal#NOT_FOUND} if there is no such module or document, it is
+	 * 			{@code admin.AgentToken}, or there is no instance of the bizId (deleted, or never saved)
 	 * @throws Exception if the user may not open the document, the instance cannot be read, or application code fails
 	 */
 	@Nonnull Map<String, Object> open(@Nonnull String moduleName, @Nonnull String documentName, @Nullable String bizId)
@@ -186,7 +180,12 @@ final class ConversationEngine {
 			implicitAction = ImplicitActionName.New;
 		}
 		else {
-			bean = WebUtil.findReferencedBean(document, bizId, persistence, null, webContext);
+			try {
+				bean = WebUtil.findReferencedBean(document, bizId, persistence, null, webContext);
+			}
+			catch (@SuppressWarnings("unused") NoResultsException e) {
+				throw new AgentRefusal(AgentRefusal.NOT_FOUND, "There is no " + documentName + " " + bizId + " in module " + moduleName);
+			}
 			implicitAction = ImplicitActionName.Edit;
 		}
 		bean = preExecute(implicitAction, document, bean);
@@ -257,16 +256,16 @@ final class ConversationEngine {
 		Attribute attribute = attribute(document, binding);
 		Object value = AgentValues.decode(attribute, binding, json);
 		List<EventAction> focusActions = field.getFocusActions();
-		refuseClientOnly(binding, focusActions);
+		refuseUnrunnable(binding, view, focusActions);
 		List<EventAction> setActions = field.getSetActions(clearing);
-		refuseClientOnly(binding, setActions);
+		refuseUnrunnable(binding, view, setActions);
 		if (! focusActions.isEmpty()) {
 			bean = handle(binding, document, view, bean, focusActions);
-			document = document(bean);
+			document = accessibleDocument(bean);
 			view = view(document, bean);
 			field = settableField(ViewGuard.guard(user, document, view, AGENT_UX_UI, bean), binding, clearing);
 			setActions = field.getSetActions(clearing);
-			refuseClientOnly(binding, setActions);
+			refuseUnrunnable(binding, view, setActions);
 		}
 		if (value != null) {
 			value = (attribute.getAttributeType() == AttributeType.association) ?
@@ -309,8 +308,9 @@ final class ConversationEngine {
 				String className = Objects.requireNonNull(viewAction.getResourceName(), "The event's action class");
 				audit(className);
 				result = runAction(resultDocument, result, className);
-				// the action can replace the bean, so the handlers that follow work on its document
-				resultDocument = document(result);
+				// the action can replace the bean, so the handlers that follow work on its document, which the user
+				// must be able to open
+				resultDocument = accessibleDocument(result);
 			}
 		}
 		return result;
@@ -338,7 +338,7 @@ final class ConversationEngine {
 			throw new AgentRefusal(AgentRefusal.UNSUPPORTED, binding + " is a " + type + ", which a conversation cannot read yet");
 		}
 		Map<String, Object> result = observation(bean, document, view);
-		result.put(VALUE, AgentValues.encode(type, BindUtil.get(bean, binding)));
+		result.put(AgentTools.VALUE_KEY, AgentValues.encode(type, BindUtil.get(bean, binding)));
 		return result;
 	}
 
@@ -412,17 +412,52 @@ final class ConversationEngine {
 		// as SmartClient's list servlet does, with no HTML escaping: the agent reads JSON
 		OWASP.sanitiseAndEscapeListModelRows(beans, model.getColumns(), false);
 
-		List<Map<String, Object>> rows = new ArrayList<>(beans.size());
+		List<Map<String, Object>> rows = foundRows(beans, columns, described ? descriptionBinding : null);
+		long totalRows = page.getTotalRows();
+		Map<String, Object> result = new LinkedHashMap<>(8);
+		result.put(AgentTools.BINDING_KEY, binding);
+		result.put(AgentTools.COLUMNS_KEY, foundColumns(columns));
+		result.put(AgentTools.ROWS_KEY, rows);
+		result.put(AgentTools.START_KEY, Integer.valueOf(start));
+		result.put(AgentTools.LIMIT_KEY, Integer.valueOf(limit));
+		result.put(AgentTools.TOTAL_ROWS_KEY, Long.valueOf(totalRows));
+		result.put(AgentTools.MORE_KEY, Boolean.valueOf(start + (long) rows.size() < totalRows));
+		return result;
+	}
+
+	/**
+	 * Returns the rows {@link #find} answers: each row's bizId, its description when the agent may see it, and its
+	 * drop-down columns' typed values.
+	 *
+	 * @param beans the page's rows; must not be {@code null}
+	 * @param columns the drop-down columns the agent may see; must not be {@code null}
+	 * @param descriptionBinding the lookup's description binding, or {@code null} if the agent may not see it
+	 * @return a new list; never {@code null}
+	 */
+	private @Nonnull List<Map<String, Object>> foundRows(@Nonnull List<Bean> beans,
+															@Nonnull List<Column> columns,
+															@Nullable String descriptionBinding) {
+		List<Map<String, Object>> result = new ArrayList<>(beans.size());
 		for (Bean row : beans) {
 			Map<String, Object> entry = new LinkedHashMap<>(4);
 			entry.put(Bean.DOCUMENT_ID, row.getBizId());
-			if (described) {
-				entry.put(DESCRIPTION, BindUtil.getDisplay(customer, row, descriptionBinding));
+			if (descriptionBinding != null) {
+				entry.put(AgentTools.DESCRIPTION_KEY, OWASP.messageText(BindUtil.getDisplay(customer, row, descriptionBinding)));
 			}
 			entry.put(AgentTools.VALUES_KEY, AgentQuery.values(row, columns));
-			rows.add(entry);
+			result.add(entry);
 		}
-		List<Map<String, Object>> columnEntries = new ArrayList<>(columns.size());
+		return result;
+	}
+
+	/**
+	 * Returns the columns {@link #find} answers: each one's name, title and, for an attribute, type.
+	 *
+	 * @param columns the drop-down columns the agent may see; must not be {@code null}
+	 * @return a new list; never {@code null}
+	 */
+	private static @Nonnull List<Map<String, Object>> foundColumns(@Nonnull List<Column> columns) {
+		List<Map<String, Object>> result = new ArrayList<>(columns.size());
 		for (Column column : columns) {
 			Map<String, Object> entry = new LinkedHashMap<>(4);
 			entry.put(AgentTools.NAME_KEY, column.key());
@@ -431,17 +466,8 @@ final class ConversationEngine {
 			if (attribute != null) {
 				entry.put(AgentTools.TYPE_KEY, attribute.getAttributeType().name());
 			}
-			columnEntries.add(entry);
+			result.add(entry);
 		}
-		long totalRows = page.getTotalRows();
-		Map<String, Object> result = new LinkedHashMap<>(8);
-		result.put(AgentTools.BINDING_KEY, binding);
-		result.put(AgentTools.COLUMNS_KEY, columnEntries);
-		result.put(AgentTools.ROWS_KEY, rows);
-		result.put(AgentTools.START_KEY, Integer.valueOf(start));
-		result.put(AgentTools.LIMIT_KEY, Integer.valueOf(limit));
-		result.put(AgentTools.TOTAL_ROWS_KEY, Long.valueOf(totalRows));
-		result.put(AgentTools.MORE_KEY, Boolean.valueOf(start + (long) rows.size() < totalRows));
 		return result;
 	}
 
@@ -700,7 +726,8 @@ final class ConversationEngine {
 	private @Nonnull AgentRefusal hold(@Nonnull Document document, @Nonnull Bean stored, @Nonnull String confirmation) {
 		OptimisticLock lock = (stored instanceof PersistentBean persistent) ? persistent.getBizLock() : null;
 		String alias = document.getLocalisedSingularAlias();
-		String bizKey = stored.getBizKey();
+		// a bizKey that reads what an agent may not see is left out: the title goes to the agent's client
+		String bizKey = isDescribed(document, Bean.BIZ_KEY) ? stored.getBizKey() : null;
 		String title = (bizKey == null) ? alias : alias + ": " + OWASP.messageText(bizKey);
 		webContext.setPendingConfirmation(new PendingConfirmation(UUID.randomUUID().toString(),
 																	stored.getBizId(),
@@ -861,21 +888,37 @@ final class ConversationEngine {
 	}
 
 	/**
-	 * Refuses a set whose handlers hold event actions that run only in the browser, which the engine cannot reproduce.
+	 * Refuses, before anything runs, a set whose handlers hold event actions the engine cannot run: ones that run only
+	 * in the browser, and server actions that name a built-in action (such as Save or Delete), which the browser runs
+	 * by name and the engine does not.
 	 *
 	 * @param binding the binding being set; must not be {@code null}
+	 * @param view the view whose widget's handlers hold the event actions; must not be {@code null}
 	 * @param actions the handlers' event actions; must not be {@code null}
-	 * @throws AgentRefusal naming the client-only event actions, if there are any
+	 * @throws AgentRefusal {@value AgentRefusal#CLIENT_ONLY_HANDLER} naming the client-only event actions, if there are
+	 * 			any; else {@value AgentRefusal#UNSUPPORTED} naming the built-in actions, if there are any
 	 */
-	private static void refuseClientOnly(@Nonnull String binding, @Nonnull List<EventAction> actions) {
+	private static void refuseUnrunnable(@Nonnull String binding, @Nonnull View view, @Nonnull List<EventAction> actions) {
 		Set<String> clientOnly = new LinkedHashSet<>();
+		Set<String> implicit = new LinkedHashSet<>();
 		for (EventAction action : actions) {
-			if ((! (action instanceof RerenderEventAction)) && (! (action instanceof ServerSideActionEventAction))) {
+			if (action instanceof ServerSideActionEventAction server) {
+				String actionName = server.getActionName();
+				// the view validator requires an event's action to be declared in the view the handler is in
+				Action viewAction = Objects.requireNonNull(view.getAction(actionName), "The event's view action");
+				if (viewAction.getResourceName() == null) {
+					implicit.add(actionName);
+				}
+			}
+			else if (! (action instanceof RerenderEventAction)) {
 				clientOnly.add(action.getClass().getSimpleName());
 			}
 		}
 		if (! clientOnly.isEmpty()) {
 			throw new AgentRefusal(AgentRefusal.CLIENT_ONLY_HANDLER, binding + " has event actions that run only in a browser: " + clientOnly);
+		}
+		if (! implicit.isEmpty()) {
+			throw new AgentRefusal(AgentRefusal.UNSUPPORTED, binding + " has event actions that run built-in actions: " + implicit);
 		}
 	}
 
@@ -1164,8 +1207,8 @@ final class ConversationEngine {
 		ListModel<Bean> model = list.model();
 		model.setStartRow(0);
 		model.setEndRow(1);
-		List<Bean> rows = model.fetch().getRows();
-		if ((rows == null) || rows.isEmpty() || (! bizId.equals(rows.get(0).getBizId()))) {
+		List<Bean> rows = Objects.requireNonNull(model.fetch().getRows(), "A list model fetched a page with no rows list");
+		if (rows.isEmpty() || (! bizId.equals(rows.get(0).getBizId()))) {
 			throw new AgentRefusal(AgentRefusal.NOT_OFFERED, "The lookup for " + binding + " does not offer " + bizId);
 		}
 		// The related document as the browser's apply resolves it
@@ -1219,9 +1262,7 @@ final class ConversationEngine {
 	 * @param drivingDocument the model's driving document; never {@code null}
 	 * @param filter the model's filter; never {@code null}
 	 */
-	record LookupList(@Nonnull ListModel<Bean> model, @Nonnull Document drivingDocument, @Nonnull Filter filter) {
-		// a value
-	}
+	record LookupList(@Nonnull ListModel<Bean> model, @Nonnull Document drivingDocument, @Nonnull Filter filter) {}
 
 	/**
 	 * Takes a lookup's list model as an agent pages and searches it, refusing a list it cannot: one with no driving
@@ -1370,9 +1411,12 @@ final class ConversationEngine {
 	 *
 	 * @param bean the conversation's bean; must not be {@code null}
 	 * @return the observation; never {@code null}
+	 * @throws AgentRefusal {@value AgentRefusal#NOT_FOUND} if the bean is an {@code admin.AgentToken}
+	 * @throws SecurityException if the user may not open the bean's document
 	 */
 	private @Nonnull Map<String, Object> changed(@Nonnull Bean bean) {
-		Document document = document(bean);
+		// application code may have swapped the bean for another document's, which the user must be able to open
+		Document document = accessibleDocument(bean);
 		Map<String, Object> result = observation(bean, document, view(document, bean));
 		postRender(document, bean);
 		changed = true;
@@ -1440,13 +1484,13 @@ final class ConversationEngine {
 	private @Nonnull Map<String, Object> observation(@Nonnull Bean bean, @Nonnull Document document, @Nonnull View view) {
 		Map<String, Object> result = new LinkedHashMap<>();
 		result.put(AgentTools.CONVERSATION_KEY, webContext.getWebId());
-		result.put(AgentTools.TITLE_KEY, OWASP.messageText(BindUtil.formatMessage(view.getLocalisedTitle(), bean)));
+		result.put(AgentTools.TITLE_KEY, title(document, view, bean));
 		String moduleName = document.getOwningModuleName();
 		result.put(AgentTools.MODULE_KEY, moduleName);
 		result.put(AgentTools.DOCUMENT_KEY, document.getName());
 		result.put(Bean.DOCUMENT_ID, bean.getBizId());
-		result.put("created", Boolean.valueOf(bean.isCreated()));
-		result.put("persisted", Boolean.valueOf(bean.isPersisted()));
+		result.put(AgentTools.CREATED_KEY, Boolean.valueOf(bean.isCreated()));
+		result.put(AgentTools.PERSISTED_KEY, Boolean.valueOf(bean.isPersisted()));
 
 		List<Field> visibleFields = ViewGuard.guard(user, document, view, AGENT_UX_UI, bean).getVisibleFields();
 		List<Map<String, Object>> fields = new ArrayList<>(visibleFields.size());
@@ -1457,14 +1501,31 @@ final class ConversationEngine {
 				fields.add(field(bean, document, field, target));
 			}
 		}
-		result.put("fields", fields);
-		result.put("actions", availableActions(document, view, bean));
+		result.put(AgentTools.FIELDS_KEY, fields);
+		result.put(AgentTools.ACTIONS_KEY, availableActions(document, view, bean));
 
 		List<Map<String, String>> messages = new ArrayList<>();
 		addTexts(messages, webContext.getGrowls());
 		addTexts(messages, webContext.getMessages());
-		result.put("messages", messages);
+		result.put(AgentTools.MESSAGES_KEY, messages);
 		return result;
+	}
+
+	/**
+	 * Returns the title of an observation: the view's title, evaluated against the bean, as plain text; or the
+	 * document's singular alias when the title reads what an agent may not see, as a bizKey or a binding to a
+	 * {@code secret} attribute.
+	 *
+	 * @param document the bean's document; must not be {@code null}
+	 * @param view the bean's view; must not be {@code null}
+	 * @param bean the conversation's bean; must not be {@code null}
+	 * @return the title; never {@code null}
+	 */
+	private @Nonnull String title(@Nonnull Document document, @Nonnull View view, @Nonnull Bean bean) {
+		String title = view.getLocalisedTitle();
+		return AgentDiscovery.isExpressionDescribed(customer, document, title) ?
+					OWASP.messageText(BindUtil.formatMessage(title, bean)) :
+					OWASP.messageText(document.getLocalisedSingularAlias());
 	}
 
 	/**
@@ -1489,18 +1550,22 @@ final class ConversationEngine {
 		if (attribute == null) {
 			// an implicit attribute (bizKey, bizId...), which the browser shows as text and never posts back
 			result.put(AgentTools.TYPE_KEY, IMPLICIT);
-			result.put(VALUE, (value == null) ? null : value.toString());
+			// a bizKey that reads what an agent may not see is left out, as from a query
+			String step = binding.substring(binding.lastIndexOf('.') + 1);
+			if ((! Bean.BIZ_KEY.equals(step)) || AgentDiscovery.isBizKeyDescribed(customer, target.getDocument())) {
+				result.put(AgentTools.VALUE_KEY, (value == null) ? null : value.toString());
+			}
 			result.put(AgentTools.REQUIRED_KEY, Boolean.FALSE);
-			result.put("disabled", Boolean.TRUE);
+			result.put(AgentTools.DISABLED_KEY, Boolean.TRUE);
 			return result;
 		}
 		AttributeType type = attribute.getAttributeType();
 		result.put(AgentTools.TYPE_KEY, type.name());
 		if (AgentValues.isSupported(type)) {
-			result.put(VALUE, AgentValues.encode(type, value));
+			result.put(AgentTools.VALUE_KEY, AgentValues.encode(type, value));
 		}
 		result.put(AgentTools.REQUIRED_KEY, Boolean.valueOf(attribute.isRequired()));
-		result.put("disabled", Boolean.valueOf(! field.isEnabled()));
+		result.put(AgentTools.DISABLED_KEY, Boolean.valueOf(! field.isEnabled()));
 		InputWidget widget = field.getWidget();
 		if ((widget instanceof Combo) || (widget instanceof Radio)) {
 			putOptions(result, document, bean, binding);
@@ -1549,7 +1614,7 @@ final class ConversationEngine {
 			}
 		}
 		if (help != null) {
-			result.put("help", OWASP.messageText(help));
+			result.put(AgentTools.HELP_KEY, OWASP.messageText(help));
 		}
 		List<String> groups = field.getGroup();
 		if (! groups.isEmpty()) {
@@ -1557,7 +1622,7 @@ final class ConversationEngine {
 			for (String title : groups) {
 				group.add(OWASP.messageText(title));
 			}
-			result.put("group", group);
+			result.put(AgentTools.GROUP_KEY, group);
 		}
 	}
 
@@ -1576,12 +1641,12 @@ final class ConversationEngine {
 							@Nonnull String binding,
 							@Nullable Object value) {
 		String modelName = lookup.getModelName();
-		result.put("lookup", (modelName == null) ? lookupQuery(lookup, document, binding).getName() : modelName);
+		result.put(AgentTools.LOOKUP_KEY, (modelName == null) ? lookupQuery(lookup, document, binding).getName() : modelName);
 		if (value instanceof Bean related) {
 			String descriptionBinding = lookup.getDescriptionBinding();
 			Document relatedDocument = customer.getModule(related.getBizModule()).getDocument(customer, related.getBizDocument());
 			if (isDescribed(relatedDocument, descriptionBinding)) {
-				result.put(DESCRIPTION, OWASP.messageText(BindUtil.getDisplay(customer, related, descriptionBinding)));
+				result.put(AgentTools.DESCRIPTION_KEY, OWASP.messageText(BindUtil.getDisplay(customer, related, descriptionBinding)));
 			}
 		}
 	}
@@ -1635,9 +1700,9 @@ final class ConversationEngine {
 			option.put(AgentTools.DESCRIPTION_KEY, OWASP.messageText(domainValue.getLocalisedDescription()));
 			options.add(option);
 		}
-		result.put("options", options);
+		result.put(AgentTools.OPTIONS_KEY, options);
 		if (size > MAX_OPTIONS) {
-			result.put("optionsTruncated", Boolean.TRUE);
+			result.put(AgentTools.OPTIONS_TRUNCATED_KEY, Boolean.TRUE);
 		}
 	}
 
@@ -1655,9 +1720,9 @@ final class ConversationEngine {
 		if (markup != null) {
 			for (Map<String, String> message : markup) {
 				Map<String, String> text = new LinkedHashMap<>(message);
-				String summary = message.get(SUMMARY);
+				String summary = message.get(AgentTools.SUMMARY_KEY);
 				if (summary != null) {
-					text.put(SUMMARY, OWASP.messageText(summary));
+					text.put(AgentTools.SUMMARY_KEY, OWASP.messageText(summary));
 				}
 				result.add(text);
 			}

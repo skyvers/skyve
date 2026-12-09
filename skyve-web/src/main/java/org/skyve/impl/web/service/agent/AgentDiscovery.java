@@ -46,6 +46,7 @@ import org.skyve.metadata.module.query.QueryDefinition;
 import org.skyve.metadata.user.User;
 import org.skyve.metadata.user.UserAccess;
 import org.skyve.util.Binder;
+import org.skyve.util.Binder.TargetMetaData;
 import org.skyve.util.ExpressionEvaluator;
 
 import jakarta.annotation.Nonnull;
@@ -228,9 +229,23 @@ final class AgentDiscovery {
 	 */
 	static boolean isBizKeyDescribed(@Nonnull Customer customer, @Nonnull Document document) {
 		String expression = document.getBizKeyExpression();
-		if (expression == null) {
-			return true;
-		}
+		return (expression == null) || isExpressionDescribed(customer, document, expression);
+	}
+
+	/**
+	 * Indicates whether a message whose parts in braces are evaluated against a bean of a document, such as a view's
+	 * title, may be sent to an agent once evaluated: every part in braces is
+	 * {@linkplain #isPartDescribed(Customer, Module, Document, String) described}. Literal text outside braces names
+	 * nothing.
+	 *
+	 * <p>Complexity: O(n) time, where n is the number of steps of the bindings in the expression.
+	 *
+	 * @param customer the user's customer; never {@code null}
+	 * @param document the document of the bean the message is evaluated against; never {@code null}
+	 * @param expression the message; never {@code null}
+	 * @return {@code true} if it may
+	 */
+	static boolean isExpressionDescribed(@Nonnull Customer customer, @Nonnull Document document, @Nonnull String expression) {
 		Module module = customer.getModule(document.getOwningModuleName());
 		Matcher part = EXPRESSION.matcher(expression);
 		while (part.find()) {
@@ -291,8 +306,8 @@ final class AgentDiscovery {
 	}
 
 	/**
-	 * Indicates whether a binding, at any of its steps, resolves to an attribute that may not be described, or does
-	 * not resolve, so that it cannot be checked.
+	 * Indicates whether a binding, at any of its steps, resolves to an attribute that may not be described, or to a
+	 * {@code bizKey} that may not be ({@link #isBizKeyDescribed}), or does not resolve, so that it cannot be checked.
 	 *
 	 * @param customer the user's customer; never {@code null}
 	 * @param module the document's module; never {@code null}
@@ -309,15 +324,21 @@ final class AgentDiscovery {
 		while (end < path.length()) {
 			int dot = path.indexOf('.', end);
 			end = (dot < 0) ? path.length() : dot;
-			Attribute attribute = null;
+			TargetMetaData target = null;
 			try {
-				attribute = Binder.getMetaDataForBinding(customer, module, document, path.substring(0, end)).getAttribute();
+				target = Binder.getMetaDataForBinding(customer, module, document, path.substring(0, end));
 			}
 			catch (@SuppressWarnings("unused") MetaDataException e) {
 				// not a binding of the document: it cannot be checked
 				return true;
 			}
+			Attribute attribute = target.getAttribute();
 			if ((attribute != null) && (! isDescribed(attribute))) {
+				return true;
+			}
+			// an implicit bizKey step reads what its document's bizKey expression reads
+			String step = path.substring(path.lastIndexOf('.', end - 1) + 1, end);
+			if ((attribute == null) && Bean.BIZ_KEY.equals(step) && (! isBizKeyDescribed(customer, target.getDocument()))) {
 				return true;
 			}
 			end++;

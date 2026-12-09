@@ -33,15 +33,19 @@ import org.skyve.EXT;
 import org.skyve.agent.AgentAnswer;
 import org.skyve.agent.AgentConfirmation;
 import org.skyve.agent.AgentPrincipal;
+import org.skyve.impl.metadata.model.AbstractAttribute;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.impl.web.service.agent.AgentWebContext.PendingConfirmation;
+import org.skyve.metadata.model.Attribute.Sensitivity;
+import org.skyve.metadata.model.document.Document;
 
 import modules.admin.User.UserExtension;
 import modules.kitchensink.domain.AgentFixture;
 import modules.kitchensink.domain.AgentFixtureCategory;
 import modules.kitchensink.domain.EscapingFixture;
 import modules.kitchensink.domain.ModelLookupFixture;
+import modules.kitchensink.domain.ModelLookupRow;
 import modules.test.AbstractSkyveTest;
 
 /**
@@ -155,6 +159,43 @@ class AgentConfirmH2Test extends AbstractSkyveTest {
 		Map<String, Object> deleted = ok(client.confirm(confirmation.id(), arguments));
 		assertAll(() -> assertEquals("Model Lookup Fixture: Invoice 1001", confirmation.title()),
 					() -> assertEquals(Boolean.TRUE, deleted.get(AgentTools.DELETED_KEY)));
+	}
+
+	/**
+	 * A held delete's title leaves out a bizKey that reads what an agent may not see: with the fixture's name, which
+	 * its bizKey reads, secret, the person is asked about the document's singular alias alone.
+	 */
+	@Test
+	void aHeldDeleteIsNotTitledByASecretBizKey() {
+		String bizId = modelLookupFixture("Invoice 3003").getBizId();
+		Document document = c.getModule(KITCHEN_SINK).getDocument(c, MODEL_LOOKUP_FIXTURE);
+		AbstractAttribute name = (AbstractAttribute) Objects.requireNonNull(document.getAttribute(ModelLookupFixture.namePropertyName));
+		Sensitivity sensitivity = name.getSensitivity();
+		name.setSensitivity(Sensitivity.secret);
+		AgentConfirmation confirmation;
+		try {
+			String conversation = c(ok(client.open(open(KITCHEN_SINK, MODEL_LOOKUP_FIXTURE, bizId))));
+			confirmation = held(args(conversation, AgentTools.CONFIRMED_KEY, Boolean.TRUE));
+		}
+		finally {
+			name.setSensitivity(sensitivity);
+		}
+		assertEquals("Model Lookup Fixture", confirmation.title());
+	}
+
+	/**
+	 * A held delete keeps the conversation as it was before the delete was asked for, though asking read the stored
+	 * record afresh: the record's rows, never loaded in the conversation, still load when the agent carries on, changes
+	 * the record and saves it.
+	 */
+	@Test
+	void aHeldDeleteLeavesTheConversationUsable() {
+		String bizId = modelLookupFixture("Invoice 2002").getBizId();
+		String conversation = c(ok(client.open(open(KITCHEN_SINK, MODEL_LOOKUP_FIXTURE, bizId))));
+		held(args(conversation, AgentTools.CONFIRMED_KEY, Boolean.TRUE));
+		String renamed = client.setOk(conversation, ModelLookupFixture.namePropertyName, "Invoice 2003");
+		AgentAnswer saved = client.call(AgentTools.SAVE, args(renamed));
+		assertEquals("Invoice 2003", value(ok(saved), ModelLookupFixture.namePropertyName));
 	}
 
 	/**
@@ -301,6 +342,14 @@ class AgentConfirmH2Test extends AbstractSkyveTest {
 	}
 
 	// harness
+
+	/** Saves and commits a model lookup fixture with a name and a row, for a conversation's own persistence to read. */
+	private static ModelLookupFixture modelLookupFixture(String name) {
+		ModelLookupFixture result = ModelLookupFixture.newInstance();
+		result.setName(name);
+		result.addRowsElement(ModelLookupRow.newInstance());
+		return AgentFixtures.commit(result);
+	}
 
 	/** Asks for a confirmed delete, which is held for the person, and returns the confirmation. */
 	private AgentConfirmation held(Map<String, Object> arguments) {

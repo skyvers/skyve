@@ -4,8 +4,6 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.AbstractMap.SimpleImmutableEntry;
 import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -66,16 +64,12 @@ import jakarta.annotation.Nullable;
  * a call counts once. It is a fixed window that starts with the user's first request, in memory on each node: in a
  * cluster the effective limit is the number of nodes times this.
  *
- * <p>Thread-safe: the rate limit's windows are guarded by {@link #windows}; the conversations' index and locks are
- * {@link AgentConversations}'; there is no other state.
+ * <p>Thread-safe: the rate limit's windows are its {@link FixedWindowCounter}'s; the conversations' index and locks
+ * are {@link AgentConversations}'; there is no other state.
  */
 public class DefaultAgentService implements AgentService {
-	/** The requests a principal key may make in a window. */
+	/** The requests a user may make in a minute. */
 	static final int REQUESTS_PER_MINUTE = 120;
-	/** The length of a window. */
-	private static final long WINDOW_MILLIS = 60_000L;
-	/** How long a window is kept after it starts, before it is forgotten. */
-	private static final long KEEP_MILLIS = 2 * WINDOW_MILLIS;
 
 	/** What a token's principal key starts with, before the token's bizId. */
 	private static final String TOKEN_KEY_PREFIX = "token:";
@@ -88,23 +82,10 @@ public class DefaultAgentService implements AgentService {
 	private static final Logger LOGGER = SkyveLoggerFactory.getLogger(DefaultAgentService.class);
 
 	/**
-	 * A rate limit key's current window: when it started and the requests made in it.
-	 * Guarded by {@link DefaultAgentService#windows}.
+	 * Each user's requests in the current minute. Users are as many as the database holds, so the counter's cap is
+	 * not what bounds its keys.
 	 */
-	static final class Window {
-		/** When the window started, in milliseconds since the epoch. */
-		private long start;
-		/** The requests made in the window. */
-		private int requests;
-	}
-
-	/**
-	 * Each rate limit key's window, for the keys used in the last two windows' time; guarded by itself.
-	 * Package-private so that a test can see which keys are kept.
-	 */
-	final Map<String, Window> windows = new HashMap<>();
-	/** When windows were last forgotten, in milliseconds since the epoch; guarded by {@link #windows}. */
-	private long lastForgotten = 0L;
+	private final FixedWindowCounter requests = new FixedWindowCounter("Agent requests", Integer.MAX_VALUE);
 
 	/**
 	 * {@inheritDoc}
@@ -148,7 +129,7 @@ public class DefaultAgentService implements AgentService {
 		String key = TOKEN_KEY_PREFIX + bizId;
 		String customerName = row.customerName();
 		String userId = row.userId();
-		int retryAfterSeconds = refuseOverLimit(USER_KEY_PREFIX + customerName + '/' + userId, System.currentTimeMillis());
+		int retryAfterSeconds = requests.count(USER_KEY_PREFIX + customerName + '/' + userId, REQUESTS_PER_MINUTE, System.currentTimeMillis());
 		if (retryAfterSeconds > 0) {
 			LOGGER.warn("Agent token {} refused: its user is over the rate limit", bizId);
 			throw new AgentRateLimitException("More than " + REQUESTS_PER_MINUTE + " requests a minute; try again in " +
@@ -404,7 +385,7 @@ public class DefaultAgentService implements AgentService {
 			catch (AgentRefusal e) {
 				if (AgentRefusal.HUMAN_CONFIRMATION_REQUIRED.equals(e.getCode())) {
 					kept = true;
-					throw hold(context, conversation, e);
+					throw hold(context, conversation, Objects.requireNonNull(webId, "A held delete's conversation"), e);
 				}
 				throw e;
 			}
@@ -452,19 +433,33 @@ public class DefaultAgentService implements AgentService {
 
 	/**
 	 * Keeps the one write of a delete held for the person's confirmation, its pending confirmation, with nothing else
-	 * of the request: rolls the request back and keeps the conversation.
+	 * of the request: rolls the request back, and keeps the conversation as it was cached before the request (which
+	 * the busy lock has kept as it was) with the pending confirmation set on it. Not the request's conversation, whose
+	 * session the delete cleared to read the stored copy: a conversation kept so would have its bean and its lazy
+	 * state detached.
 	 *
-	 * @param context the conversation; never {@code null}
-	 * @param conversation the conversation's persistence; never {@code null}
+	 * @param context the request's conversation, holding the pending confirmation; never {@code null}
+	 * @param conversation the request's persistence; never {@code null}
+	 * @param webId the conversation's web id, as the call named it; never {@code null}
 	 * @param refusal the engine's {@value AgentRefusal#HUMAN_CONFIRMATION_REQUIRED} refusal; never {@code null}
 	 * @return the refusal to answer, with the person's confirmation; never {@code null}
 	 */
 	private static @Nonnull AgentRefusal hold(@Nonnull AgentWebContext context,
 												@Nonnull AbstractPersistence conversation,
+												@Nonnull String webId,
 												@Nonnull AgentRefusal refusal) {
 		conversation.rollback();
-		AgentConversations.put(context);
 		PendingConfirmation pending = Objects.requireNonNull(context.getPendingConfirmation(), "The held delete's confirmation");
+		AgentWebContext before = AgentConversations.get(context.getPrincipalKey(), webId);
+		AbstractPersistence beforePersistence = Objects.requireNonNull(before.getConversation(), "The conversation's persistence");
+		try {
+			before.setPendingConfirmation(pending);
+			AgentConversations.put(before);
+		}
+		finally {
+			// closes the copy's session, which was never begun; the request's persistence is closed by the caller
+			beforePersistence.commit(true);
+		}
 		return new AgentRefusal(Objects.requireNonNull(refusal.getMessage()),
 								new AgentConfirmation(pending.id(), pending.message(), pending.title()));
 	}
@@ -583,10 +578,11 @@ public class DefaultAgentService implements AgentService {
 					engine.delete(AgentTools.optionalBoolean(arguments, AgentTools.CONFIRMED_KEY), humanConfirmed);
 					yield Map.of(AgentTools.DELETED_KEY, Boolean.TRUE);
 				}
-				default -> {
+				case AgentTools.OBSERVE -> {
 					AgentTools.refuseOtherArguments(arguments, AgentTools.CONVERSATION_KEY);
 					yield engine.observe();
 				}
+				default -> throw new IllegalStateException("The conversation tool " + tool + " has no operation");
 			};
 		}
 		catch (RuntimeException e) {
@@ -705,51 +701,14 @@ public class DefaultAgentService implements AgentService {
 	}
 
 	/**
-	 * Counts a request against a principal key's rate limit.
-	 *
-	 * <p>Side effects: starts a new window for the key when it has none or its window has ended, and counts the
-	 * request if it is within the limit; at most once a window, forgets the windows that started more than two windows
-	 * ago.
-	 *
-	 * <p>Complexity: O(1) time, and O(k) once a window, where k is the number of keys used in the last two windows.
-	 *
-	 * @param key the principal's key; never {@code null}
-	 * @param now the time of the request, in milliseconds since the epoch
-	 * @return 0 if the request is within the limit, else the seconds (at least 1) until the key's window ends
-	 */
-	int refuseOverLimit(@Nonnull String key, long now) {
-		synchronized (windows) {
-			if (now - lastForgotten >= WINDOW_MILLIS) {
-				Iterator<Window> i = windows.values().iterator();
-				while (i.hasNext()) {
-					if (now - i.next().start >= KEEP_MILLIS) {
-						i.remove();
-					}
-				}
-				lastForgotten = now;
-			}
-			Window window = windows.get(key);
-			if ((window == null) || (now - window.start >= WINDOW_MILLIS)) {
-				window = new Window();
-				window.start = now;
-				windows.put(key, window);
-			}
-			if (window.requests >= REQUESTS_PER_MINUTE) {
-				long remaining = window.start + WINDOW_MILLIS - now;
-				return (int) Math.max(1L, (remaining + 999L) / 1000L);
-			}
-			window.requests++;
-			return 0;
-		}
-	}
-
-	/**
-	 * Logs a call in one line: at INFO for a result, at WARN for a refusal or an exception.
+	 * Logs a call in one line: at INFO for a result, at WARN for a refusal or an exception. A conversation tool's line
+	 * names its conversation's key; a read tool's names its module, query and document and, for a list, the rows it
+	 * answered.
 	 *
 	 * @param principal the agent; never {@code null}
 	 * @param tool the tool's name as called; never {@code null}
-	 * @param arguments the call's arguments, of which only the module, document and query names are logged; never
-	 * 			{@code null}
+	 * @param arguments the call's arguments, of which only the module, document and query names and the
+	 * 			conversation's key are logged; never {@code null}
 	 * @param answer the answer, or {@code null} if the call threw
 	 * @param millis the milliseconds the call took
 	 */
@@ -759,23 +718,31 @@ public class DefaultAgentService implements AgentService {
 								@Nullable AgentAnswer answer,
 								long millis) {
 		Map<String, Object> result = (answer == null) ? null : answer.result();
-		String list = name(arguments, AgentTools.MODULE_KEY) + '.' + name(arguments, AgentTools.QUERY_KEY) + '/' + name(arguments, AgentTools.DOCUMENT_KEY) +
-						" in " + conversationKey(arguments, result);
+		AgentTool agentTool = AgentTools.tool(tool);
+		boolean conversation = (agentTool != null) && (agentTool.scope() == AgentScope.write);
+		String target = conversation ?
+							"in " + conversationKey(arguments, result) :
+							"on " + name(arguments, AgentTools.MODULE_KEY) + '.' + name(arguments, AgentTools.QUERY_KEY) + '/' + name(arguments, AgentTools.DOCUMENT_KEY);
 		String key = OWASP.sanitiseLog(principal.key());
 		String user = OWASP.sanitiseLog(principal.user().getName());
 		String toolName = loggable(tool);
+		Long elapsed = Long.valueOf(millis);
 		if (answer == null) {
-			LOGGER.warn("Agent call {} by {} as {} on {} failed in {} ms", toolName, key, user, list, Long.valueOf(millis));
+			LOGGER.warn("Agent call {} by {} as {} {} failed in {} ms", toolName, key, user, target, elapsed);
 			return;
 		}
 		String code = answer.code();
 		if (code != null) {
-			LOGGER.warn("Agent call {} by {} as {} on {} refused {} in {} ms", toolName, key, user, list, code, Long.valueOf(millis));
+			LOGGER.warn("Agent call {} by {} as {} {} refused {} in {} ms", toolName, key, user, target, code, elapsed);
 			return;
 		}
 		Object rows = (result == null) ? null : result.get(AgentTools.ROWS_KEY);
-		int count = (rows instanceof List<?> rowList) ? rowList.size() : 0;
-		LOGGER.info("Agent call {} by {} as {} on {} answered {} rows in {} ms", toolName, key, user, list, Integer.valueOf(count), Long.valueOf(millis));
+		if ((! conversation) && (rows instanceof List<?> rowList)) {
+			LOGGER.info("Agent call {} by {} as {} {} answered {} rows in {} ms", toolName, key, user, target, Integer.valueOf(rowList.size()), elapsed);
+		}
+		else {
+			LOGGER.info("Agent call {} by {} as {} {} answered in {} ms", toolName, key, user, target, elapsed);
+		}
 	}
 
 	/**
