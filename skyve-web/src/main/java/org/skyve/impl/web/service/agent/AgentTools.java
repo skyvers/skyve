@@ -207,7 +207,8 @@ final class AgentTools {
 										"answer to each call on it. Observe shows the fields you can see, with their " +
 										"labels, help, options and whether they are disabled, and the actions you can " +
 										"run. Set fields, several at once in order if you like; for a lookup, call find " +
-										"first and set the bizId of one of its rows. An action or delete whose observation " +
+										"first and set the bizId of one of its rows (its text is matched as the database " +
+										"matches text, so case may matter). An action, save or delete whose observation " +
 										"shows confirm text needs confirmed: true, once you have checked that the user " +
 										"wants it. A delete then needs the person themselves: if they cannot be asked, " +
 										"tell them to delete it in Skyve. Save keeps your changes; call cancel when you " +
@@ -526,8 +527,8 @@ final class AgentTools {
 							observation(true)));
 		result.add(write(ACTION,
 							"Run an action",
-							"Runs one of the actions the observation lists, by its name; one with confirm text needs " +
-								"confirmed: true.",
+							"Runs one of the custom actions the observation lists, by its name (save and delete " +
+								"run Save and Delete); one with confirm text needs confirmed: true.",
 							object(map(CONVERSATION_KEY, string(), NAME_KEY, string(), CONFIRMED_KEY, bool()), CONVERSATION_KEY, NAME_KEY),
 							observation));
 		result.add(write(FIND,
@@ -541,8 +542,8 @@ final class AgentTools {
 		result.add(write(SAVE,
 							"Save the record",
 							"Saves the record as the view's Save does, with its validation, and answers the saved " +
-								"record's observation.",
-							object(c, CONVERSATION_KEY),
+								"record's observation; a Save with confirm text needs confirmed: true.",
+							object(map(CONVERSATION_KEY, string(), CONFIRMED_KEY, bool()), CONVERSATION_KEY),
 							observation));
 		result.add(write(CANCEL,
 							"End the conversation",

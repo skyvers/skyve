@@ -2,6 +2,7 @@ package org.skyve.impl.web.service.agent;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -24,6 +25,7 @@ import static org.skyve.impl.web.service.agent.AgentFixtures.list;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -31,12 +33,15 @@ import org.junit.jupiter.api.Test;
 import org.skyve.agent.AgentAnswer;
 import org.skyve.domain.Bean;
 import org.skyve.impl.metadata.customer.CustomerImpl;
+import org.skyve.impl.metadata.model.AbstractAttribute;
 import org.skyve.impl.metadata.model.document.DocumentImpl;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.metadata.model.Attribute;
 import org.skyve.metadata.model.Attribute.AttributeType;
+import org.skyve.metadata.model.Attribute.Sensitivity;
 import org.skyve.metadata.model.document.Bizlet.DomainValue;
+import org.skyve.metadata.model.document.Document;
 import org.skyve.metadata.model.document.DomainType;
 import org.skyve.metadata.user.DocumentPermission;
 import org.skyve.metadata.view.model.list.Filter;
@@ -206,6 +211,38 @@ class AgentFindH2Test extends AbstractSkyveTest {
 					() -> assertNull(bizId.get(AgentTools.TYPE_KEY)),
 					() -> assertEquals(Map.of(LookupDescription.descriptionPropertyName, "Alpha", Bean.DOCUMENT_ID, alpha),
 										row.get(AgentTools.VALUES_KEY)));
+	}
+
+	/**
+	 * A drop-down column bound to a {@code secret} attribute is left out of what find answers, as from a query: its
+	 * column, its values and, as it is the lookup's description too, the rows' descriptions; and a search does not
+	 * look in it.
+	 */
+	@Test
+	void aSecretColumnIsLeftOutOfFind() {
+		String alpha = lookupValue("Alpha");
+		String selection = ModelLookupFixture.selectionPropertyName;
+		String conversation = client.conversation(ModelLookupFixture.DOCUMENT_NAME);
+		Document lookupDocument = c.getModule(LookupDescription.MODULE_NAME).getDocument(c, LookupDescription.DOCUMENT_NAME);
+		AbstractAttribute description = (AbstractAttribute) Objects.requireNonNull(lookupDocument.getAttribute(LookupDescription.descriptionPropertyName));
+		Sensitivity sensitivity = description.getSensitivity();
+		description.setSensitivity(Sensitivity.secret);
+		Map<String, Object> listed;
+		Map<String, Object> searched;
+		try {
+			listed = ok(client.call(AgentTools.FIND, args(conversation, AgentTools.BINDING_KEY, selection)));
+			searched = ok(client.call(AgentTools.FIND, args(conversation, AgentTools.BINDING_KEY, selection, AgentTools.TEXT_KEY, "lph")));
+		}
+		finally {
+			description.setSensitivity(sensitivity);
+		}
+		List<Map<String, Object>> columns = list(listed, AgentTools.COLUMNS_KEY);
+		Map<String, Object> row = list(listed, AgentTools.ROWS_KEY).get(0);
+		assertAll(() -> assertEquals(1, columns.size(), columns.toString()),
+					() -> assertEquals(Bean.DOCUMENT_ID, columns.get(0).get(AgentTools.NAME_KEY)),
+					() -> assertEquals(Map.of(Bean.DOCUMENT_ID, alpha), row.get(AgentTools.VALUES_KEY)),
+					() -> assertFalse(row.containsKey(AgentTools.DESCRIPTION_KEY), row.toString()),
+					() -> assertEquals(List.of(), list(searched, AgentTools.ROWS_KEY), "not searched in the secret"));
 	}
 
 	/**

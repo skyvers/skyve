@@ -140,6 +140,7 @@ final class AgentFixtures {
 			persistence.save(claim);
 		}
 		persistence.commit(true);
+		// another instance: the commit closed this one and took it off the thread
 		AbstractPersistence.get().setUser(testUser);
 	}
 
@@ -156,6 +157,7 @@ final class AgentFixtures {
 		persistence.evictAllCached();
 		AgentFixture result = persistence.retrieve(AgentFixture.MODULE_NAME, AgentFixture.DOCUMENT_NAME, bizId);
 		persistence.commit(true);
+		// another instance: the commit closed this one and took it off the thread
 		AbstractPersistence.get().setUser(testUser);
 		return result;
 	}
@@ -218,7 +220,8 @@ final class AgentFixtures {
 
 	/**
 	 * Calls a tool as the principal's agent, with the principal's user as the thread's persistence user, and returns
-	 * the answer, whatever it is.
+	 * the answer, whatever it is. A conversation tool rolls back the thread's transaction, where the transport's
+	 * request would then end; the thread's persistence is begun again for the test's next step.
 	 */
 	static AgentAnswer call(AgentPrincipal principal, String tool, Map<String, Object> arguments) {
 		AbstractPersistence p = AbstractPersistence.get();
@@ -229,6 +232,7 @@ final class AgentFixtures {
 		}
 		finally {
 			p.setUser(Objects.requireNonNull(previous));
+			p.begin();
 		}
 	}
 

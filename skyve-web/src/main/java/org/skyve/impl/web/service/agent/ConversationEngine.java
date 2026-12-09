@@ -396,12 +396,14 @@ final class ConversationEngine {
 		refuseSecret(document, binding);
 		Field field = settableField(ViewGuard.guard(user, document, view, AGENT_UX_UI, bean), binding, false);
 		LookupDescription lookup = lookup(field, binding);
-		ListModel<Bean> model = lookupModel(lookup, document, bean, binding);
-		Document drivingDocument = Objects.requireNonNull(model.getDrivingDocument(), "A filtered lookup's driving document");
+		LookupList list = lookupList(lookup, document, bean, binding);
+		ListModel<Bean> model = list.model();
+		Document drivingDocument = list.drivingDocument();
 		List<Column> columns = dropDownColumns(lookup, model, drivingDocument);
 		String descriptionBinding = lookup.getDescriptionBinding();
+		boolean described = isDescribed(drivingDocument, descriptionBinding);
 		if (text != null) {
-			addSearch(model, drivingDocument, lookup, columns, descriptionBinding, text);
+			addSearch(list, lookup, columns, descriptionBinding, described, text);
 		}
 		model.setStartRow(start);
 		model.setEndRow((int) Math.min((long) start + limit, Integer.MAX_VALUE));
@@ -410,7 +412,6 @@ final class ConversationEngine {
 		// as SmartClient's list servlet does, with no HTML escaping: the agent reads JSON
 		OWASP.sanitiseAndEscapeListModelRows(beans, model.getColumns(), false);
 
-		boolean described = isDescribed(drivingDocument, descriptionBinding);
 		List<Map<String, Object>> rows = new ArrayList<>(beans.size());
 		for (Bean row : beans) {
 			Map<String, Object> entry = new LinkedHashMap<>(4);
@@ -484,22 +485,24 @@ final class ConversationEngine {
 	 * Adds a lookup's text search to its list, as PrimeFaces' lookup does ({@code TabularComponentBuilder
 	 * .addLookupDropDownColumns} and {@code SkyveLazyDataModel.applyLookupFilter}): an OR of a filter per searched
 	 * drop-down column, ANDed to the list's filter; the description binding alone when no drop-down column is searched.
-	 * A column with no binding (an expression) is searched by its name, as text.
+	 * A column with no binding (an expression) is searched by its name, as text. A description an agent may not see is
+	 * not searched either, so a search cannot tell what it holds.
 	 *
-	 * @param model the lookup's list model; must not be {@code null}
-	 * @param drivingDocument the model's driving document; must not be {@code null}
+	 * @param list the lookup's list; must not be {@code null}
 	 * @param lookup the lookup, whose drop-down columns may say whether they are searched; must not be {@code null}
 	 * @param columns the lookup's drop-down columns as an agent sees them; must not be {@code null}
 	 * @param descriptionBinding the lookup's description binding, searched when no drop-down column is; must not be
 	 * 			{@code null}
+	 * @param described whether the descriptions may be answered to an agent
 	 * @param text the text; must not be {@code null}
+	 * @throws AgentRefusal {@code notOnView} if the search would be of a description an agent may not see
 	 */
-	private void addSearch(@Nonnull ListModel<Bean> model,
-							@Nonnull Document drivingDocument,
-							@Nonnull LookupDescription lookup,
-							@Nonnull List<Column> columns,
-							@Nonnull String descriptionBinding,
-							@Nonnull String text) {
+	void addSearch(@Nonnull LookupList list,
+					@Nonnull LookupDescription lookup,
+					@Nonnull List<Column> columns,
+					@Nonnull String descriptionBinding,
+					boolean described,
+					@Nonnull String text) {
 		Map<String, Boolean> filterable = new HashMap<>();
 		for (LookupDescriptionColumn dropDown : lookup.getDropDownColumns()) {
 			// the first drop-down column of a name, as PrimeFaces finds it
@@ -508,6 +511,8 @@ final class ConversationEngine {
 				filterable.put(name, dropDown.getFilterable());
 			}
 		}
+		ListModel<Bean> model = list.model();
+		Document drivingDocument = list.drivingDocument();
 		Module drivingModule = customer.getModule(drivingDocument.getOwningModuleName());
 		Filter search = null;
 		for (Column column : columns) {
@@ -517,9 +522,12 @@ final class ConversationEngine {
 			}
 		}
 		if (search == null) {
+			if (! described) {
+				throw refusal(Refusal.NOT_ON_VIEW, descriptionBinding);
+			}
 			search = searchFilter(model, drivingModule, drivingDocument, descriptionBinding, descriptionBinding, text);
 		}
-		Objects.requireNonNull(model.getFilter(), "A filtered lookup's filter").addAnd(search);
+		list.filter().addAnd(search);
 	}
 
 	/**
@@ -606,16 +614,22 @@ final class ConversationEngine {
 	}
 
 	/**
-	 * Saves the conversation's bean as the view's Save does: the bizlet's {@code preExecute} for Save, then the save
-	 * with the document and bizlet validation it runs.
+	 * Saves the conversation's bean as the view's Save does: refused until confirmed when the view gives Save a
+	 * confirmation text, as the browser asks it; then the bizlet's {@code preExecute} for Save, then the save with the
+	 * document and bizlet validation it runs.
 	 *
+	 * @param confirmed whether the agent confirmed the save
 	 * @return the observation of the saved bean; never {@code null}
+	 * @throws AgentRefusal {@value AgentRefusal#ACTION_NOT_OFFERED} if the view does not offer Save, or
+	 * 			{@value AgentRefusal#CONFIRMATION_REQUIRED} if its confirmation text was not confirmed
 	 * @throws Exception if the user may not save the bean, validation fails or application code fails
 	 */
-	@Nonnull Map<String, Object> save() throws Exception {
+	@Nonnull Map<String, Object> save(boolean confirmed) throws Exception {
 		Bean bean = webContext.getCurrentBean();
 		Document document = accessibleDocument(bean);
-		refuseUnoffered(document, view(document, bean), bean, ImplicitActionName.Save);
+		View view = view(document, bean);
+		refuseUnoffered(document, view, bean, ImplicitActionName.Save);
+		refuseUnconfirmed(SAVE_ACTION, confirmation(implicitAction(view, ImplicitActionName.Save)), confirmed);
 		audit(SAVE_ACTION);
 		Bean saved = preExecute(ImplicitActionName.Save, document, bean);
 		if (! (saved instanceof PersistentBean persistent)) {
@@ -636,9 +650,9 @@ final class ConversationEngine {
 	 * not been changed or deleted by someone else since it was read, and the bizlet's {@code preExecute} for Delete
 	 * runs before the delete.
 	 *
-	 * <p>Without the person's confirmation, the delete is held: a pending confirmation, single use and good for
-	 * {@link #CONFIRMATION_MILLIS} milliseconds, is set on the conversation for the caller to keep, and the delete is
-	 * refused {@value AgentRefusal#HUMAN_CONFIRMATION_REQUIRED}.
+	 * <p>Without the person's confirmation, the delete is held ({@link #hold}): a pending confirmation, titled from the
+	 * stored copy, is set on the conversation for the caller to keep, and the delete is refused
+	 * {@value AgentRefusal#HUMAN_CONFIRMATION_REQUIRED}.
 	 *
 	 * @param confirmed whether the agent confirms the delete's confirmation text
 	 * @param humanConfirmed whether the person confirmed this delete
@@ -657,28 +671,45 @@ final class ConversationEngine {
 		if (persisted && (! user.canDeleteDocument(document))) {
 			throw new SecurityException("delete this data", user.getName());
 		}
-		if (! humanConfirmed) {
-			OptimisticLock lock = (bean instanceof PersistentBean persistent) ? persistent.getBizLock() : null;
-			String alias = document.getLocalisedSingularAlias();
-			String bizKey = bean.getBizKey();
-			String title = (bizKey == null) ? alias : alias + ": " + OWASP.messageText(bizKey);
-			webContext.setPendingConfirmation(new PendingConfirmation(UUID.randomUUID().toString(),
-																		bean.getBizId(),
-																		(lock == null) ? null : lock.toString(),
-																		System.currentTimeMillis() + CONFIRMATION_MILLIS,
-																		confirmation,
-																		title));
-			throw new AgentRefusal(AgentRefusal.HUMAN_CONFIRMATION_REQUIRED,
-									"The person must confirm this delete: ask them to delete it in Skyve");
-		}
 		audit(DELETE_ACTION);
+		// the stored copy, not the conversation's bean, which the agent may have changed without saving
 		Bean beanToDelete = persisted ? retrieveForDelete(document, (PersistentBean) bean) : bean;
+		if (! humanConfirmed) {
+			throw hold(document, beanToDelete, confirmation);
+		}
 		beanToDelete = preExecute(ImplicitActionName.Delete, document, beanToDelete);
 		if (persisted) {
 			persistence.delete(document, (PersistentBean) beanToDelete);
 		}
 		postRender(document, beanToDelete);
 		changed = true;
+	}
+
+	/**
+	 * Holds a delete for the person's confirmation: sets a pending confirmation, single use and good for
+	 * {@link #CONFIRMATION_MILLIS} milliseconds, on the conversation for the caller to keep, titled and bound to the
+	 * bean as it is stored (its business key and optimistic lock), so that what the person is asked to confirm is what
+	 * would be deleted.
+	 *
+	 * @param document the bean's document; must not be {@code null}
+	 * @param stored the bean to delete: the stored copy of a persisted bean, else the conversation's; must not be
+	 * 			{@code null}
+	 * @param confirmation the delete's confirmation text, as plain text; must not be {@code null}
+	 * @return the {@value AgentRefusal#HUMAN_CONFIRMATION_REQUIRED} refusal to throw; never {@code null}
+	 */
+	private @Nonnull AgentRefusal hold(@Nonnull Document document, @Nonnull Bean stored, @Nonnull String confirmation) {
+		OptimisticLock lock = (stored instanceof PersistentBean persistent) ? persistent.getBizLock() : null;
+		String alias = document.getLocalisedSingularAlias();
+		String bizKey = stored.getBizKey();
+		String title = (bizKey == null) ? alias : alias + ": " + OWASP.messageText(bizKey);
+		webContext.setPendingConfirmation(new PendingConfirmation(UUID.randomUUID().toString(),
+																	stored.getBizId(),
+																	(lock == null) ? null : lock.toString(),
+																	System.currentTimeMillis() + CONFIRMATION_MILLIS,
+																	confirmation,
+																	title));
+		return new AgentRefusal(AgentRefusal.HUMAN_CONFIRMATION_REQUIRED,
+								"The person must confirm this delete: ask them to delete it in Skyve");
 	}
 
 	/**
@@ -707,10 +738,7 @@ final class ConversationEngine {
 			throw notFound(moduleName, documentName);
 		}
 		String resource = documentName + " in module " + moduleName;
-		if (! user.canAccess(UserAccess.singular(moduleName, documentName))) {
-			throw new SecurityException(resource, user.getName());
-		}
-		if (! user.canAccessDocument(document)) {
+		if ((! user.canAccess(UserAccess.singular(moduleName, documentName))) || (! user.canAccessDocument(document))) {
 			throw new SecurityException(resource, user.getName());
 		}
 	}
@@ -1109,7 +1137,7 @@ final class ConversationEngine {
 	/**
 	 * Resolves the bean a lookup would offer for a bizId, refusing one it would not.
 	 *
-	 * <p>The lookup's list (see {@link #lookupModel}) is filtered to the bizId: the record is offered when the list has
+	 * <p>The lookup's list (see {@link #lookupList}) is filtered to the bizId: the record is offered when the list has
 	 * it. The bean is then resolved as the browser's posted bizId is ({@link WebUtil#findReferencedBean}).
 	 *
 	 * @param field the lookup's field; must not be {@code null}
@@ -1131,8 +1159,9 @@ final class ConversationEngine {
 										@Nonnull String binding,
 										@Nonnull String bizId)
 	throws Exception {
-		ListModel<Bean> model = lookupModel(lookup(field, binding), document, bean, binding);
-		Objects.requireNonNull(model.getFilter(), "A filtered lookup's filter").addEquals(Bean.DOCUMENT_ID, bizId);
+		LookupList list = lookupList(lookup(field, binding), document, bean, binding);
+		list.filter().addEquals(Bean.DOCUMENT_ID, bizId);
+		ListModel<Bean> model = list.model();
 		model.setStartRow(0);
 		model.setEndRow(1);
 		List<Bean> rows = model.fetch().getRows();
@@ -1157,45 +1186,59 @@ final class ConversationEngine {
 	 * @param document the document of the view the lookup is in; must not be {@code null}
 	 * @param bean the bean being set; must not be {@code null}
 	 * @param binding the lookup's binding; must not be {@code null}
-	 * @return the model, with a driving document and a filter; never {@code null}
+	 * @return the list; never {@code null}
 	 * @throws AgentRefusal {@value AgentRefusal#UNSUPPORTED} if the list has no driving document or cannot be filtered
 	 * @throws SecurityException if the user cannot read the list's document
 	 * @throws MetaDataException if the lookup has no query to use
 	 * @throws Exception if a parameter cannot be evaluated
 	 */
-	private @Nonnull ListModel<Bean> lookupModel(@Nonnull LookupDescription lookup,
-													@Nonnull Document document,
-													@Nonnull Bean bean,
-													@Nonnull String binding)
+	private @Nonnull LookupList lookupList(@Nonnull LookupDescription lookup,
+											@Nonnull Document document,
+											@Nonnull Bean bean,
+											@Nonnull String binding)
 	throws Exception {
 		String modelName = lookup.getModelName();
-		ListModel<Bean> result = (modelName == null) ?
+		ListModel<Bean> model = (modelName == null) ?
 									EXT.newListModel(lookupQuery(lookup, document, binding)) :
 									document.getListModel(customer, modelName, true);
-		result.setBean(bean);
-		Document drivingDocument = filterableDrivingDocument(result, binding);
+		model.setBean(bean);
+		LookupList result = filterable(model, binding);
+		Document drivingDocument = result.drivingDocument();
 		if (! user.canReadDocument(drivingDocument)) {
 			throw new SecurityException(drivingDocument.getName() + " in module " + drivingDocument.getOwningModuleName(), user.getName());
 		}
-		result.addParameters(drivingDocument, lookup.getFilterParameters(), lookup.getParameters());
+		model.addParameters(drivingDocument, lookup.getFilterParameters(), lookup.getParameters());
 		return result;
 	}
 
 	/**
-	 * Returns a lookup list's driving document, refusing a list an agent cannot page and search: one with no driving
+	 * A lookup's list as an agent pages and searches it: its model, with the driving document and the filter a list
+	 * model may not have.
+	 *
+	 * @param model the list model; never {@code null}
+	 * @param drivingDocument the model's driving document; never {@code null}
+	 * @param filter the model's filter; never {@code null}
+	 */
+	record LookupList(@Nonnull ListModel<Bean> model, @Nonnull Document drivingDocument, @Nonnull Filter filter) {
+		// a value
+	}
+
+	/**
+	 * Takes a lookup's list model as an agent pages and searches it, refusing a list it cannot: one with no driving
 	 * document or no filter (a list model may have neither).
 	 *
 	 * @param model the lookup's list model; must not be {@code null}
 	 * @param binding the lookup's binding; must not be {@code null}
-	 * @return the driving document; never {@code null}
+	 * @return the list; never {@code null}
 	 * @throws AgentRefusal {@value AgentRefusal#UNSUPPORTED} if the list has no driving document or cannot be filtered
 	 */
-	static @Nonnull Document filterableDrivingDocument(@Nonnull ListModel<Bean> model, @Nonnull String binding) {
-		Document result = model.getDrivingDocument();
-		if ((result == null) || (model.getFilter() == null)) {
+	static @Nonnull LookupList filterable(@Nonnull ListModel<Bean> model, @Nonnull String binding) {
+		Document drivingDocument = model.getDrivingDocument();
+		Filter filter = model.getFilter();
+		if ((drivingDocument == null) || (filter == null)) {
 			throw new AgentRefusal(AgentRefusal.UNSUPPORTED, "The lookup for " + binding + " cannot be filtered");
 		}
-		return result;
+		return new LookupList(model, drivingDocument, filter);
 	}
 
 	/**
@@ -1337,20 +1380,17 @@ final class ConversationEngine {
 	}
 
 	/**
-	 * Checks that the user can delete a persisted bean and retrieves the latest copy of it, as the edit servlet does.
+	 * Retrieves the latest stored copy of a persisted bean to delete, as the edit servlet does: the user must be able to
+	 * read it, and it must not have been changed or deleted by someone else since the conversation read it.
 	 *
 	 * @param document the bean's document; must not be {@code null}
 	 * @param bean the conversation's bean; must not be {@code null}
 	 * @return the latest persisted copy; never {@code null}
-	 * @throws SecurityException if the user cannot delete or read the bean
+	 * @throws SecurityException if the user cannot read the stored bean
 	 * @throws ValidationException if someone else deleted the bean
 	 * @throws OptimisticLockException if someone else changed the bean
 	 */
 	private @Nonnull PersistentBean retrieveForDelete(@Nonnull Document document, @Nonnull PersistentBean bean) {
-		String userName = user.getName();
-		if (! user.canDeleteDocument(document)) {
-			throw new SecurityException("delete this data", userName);
-		}
 		persistence.evictAllCached();
 		PersistentBean result = persistence.retrieve(document, bean.getBizId());
 		if (result == null) {
@@ -1362,7 +1402,7 @@ final class ConversationEngine {
 								result.getBizCustomer(),
 								result.getBizDataGroupId(),
 								result.getBizUserId())) {
-			throw new SecurityException("read this data", userName);
+			throw new SecurityException("read this data", user.getName());
 		}
 		OptimisticLock lock = Objects.requireNonNull(result.getBizLock(), "The persisted bean's optimistic lock");
 		if (! lock.equals(bean.getBizLock())) {
@@ -1628,7 +1668,7 @@ final class ConversationEngine {
 	 * Lists the actions the view offers the user directly for the bean (a toolbar action, button or link, see
 	 * {@link ActionAvailability#isDirectlyReachable}): custom actions by class, in view order and once each, then
 	 * {@code Save} and {@code Delete} when offered; each with its name, its label (its localised display name, else the
-	 * built-in action's, else its class) and, for a custom action or Delete, its confirmation text.
+	 * built-in action's, else its class) and its confirmation text, if it has one (Delete always has).
 	 *
 	 * @param document the bean's document; must not be {@code null}
 	 * @param view the bean's view; must not be {@code null}
@@ -1657,7 +1697,8 @@ final class ConversationEngine {
 
 	/**
 	 * Describes {@code Save} or {@code Delete} as an action of the observation: its label is the view's action's
-	 * localised display name, else the built-in action's; Delete has its confirmation text.
+	 * localised display name, else the built-in action's; Delete has its confirmation text, and Save the view's, if it
+	 * gives one.
 	 *
 	 * @param document the bean's document; must not be {@code null}
 	 * @param view the bean's view; must not be {@code null}
@@ -1671,7 +1712,7 @@ final class ConversationEngine {
 		String displayName = (action == null) ? null : action.getLocalisedDisplayName();
 		return action(implicitName.name(),
 						(displayName == null) ? implicitName.getLocalisedDisplayName() : displayName,
-						(implicitName == ImplicitActionName.Delete) ? deleteConfirmation(document, view) : null);
+						(implicitName == ImplicitActionName.Delete) ? deleteConfirmation(document, view) : confirmation(action));
 	}
 
 	/**

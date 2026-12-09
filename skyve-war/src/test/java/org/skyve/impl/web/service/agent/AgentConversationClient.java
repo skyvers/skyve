@@ -203,12 +203,15 @@ final class AgentConversationClient {
 	 * Confirms a held delete as the agent, as the transport does once the person said yes.
 	 */
 	AgentAnswer confirm(String id, Map<String, Object> arguments) {
-		AbstractPersistence.get().setUser(principal.user());
+		AbstractPersistence p = AbstractPersistence.get();
+		p.setUser(principal.user());
 		try {
 			return EXT.getAgentService().confirm(principal, id, AgentTools.DELETE, arguments);
 		}
 		finally {
-			AbstractPersistence.get().setUser(testUser);
+			p.setUser(testUser);
+			// the delete rolled back the thread's transaction, where the transport's request would then end
+			p.begin();
 		}
 	}
 

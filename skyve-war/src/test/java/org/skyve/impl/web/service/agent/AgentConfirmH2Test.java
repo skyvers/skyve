@@ -21,6 +21,8 @@ import static org.skyve.impl.web.service.agent.AgentFixtures.claim;
 
 import java.util.Map;
 import java.util.Objects;
+import java.util.UUID;
+import java.util.function.UnaryOperator;
 
 import org.ehcache.Cache;
 import org.hibernate.internal.util.SerializationHelper;
@@ -38,10 +40,12 @@ import org.skyve.impl.web.service.agent.AgentWebContext.PendingConfirmation;
 import modules.admin.User.UserExtension;
 import modules.kitchensink.domain.AgentFixture;
 import modules.kitchensink.domain.AgentFixtureCategory;
+import modules.kitchensink.domain.EscapingFixture;
+import modules.kitchensink.domain.ModelLookupFixture;
 import modules.test.AbstractSkyveTest;
 
 /**
- * Tests the confirmations of the conversation tools through the agent service: an action or a delete with a
+ * Tests the confirmations of the conversation tools through the agent service: an action, a save or a delete with a
  * confirmation text is refused {@value AgentRefusal#CONFIRMATION_REQUIRED} until the agent confirms it; a confirmed
  * delete is held for the person ({@value AgentRefusal#HUMAN_CONFIRMATION_REQUIRED}) with its text and title, and runs
  * only through {@link org.skyve.agent.AgentService#confirm}, once, for the agent that asked, before it expires, and
@@ -51,6 +55,10 @@ class AgentConfirmH2Test extends AbstractSkyveTest {
 	private static final String AGENT_FIXTURE = AgentFixture.DOCUMENT_NAME;
 	private static final String APPROVE = "Approve";
 	private static final String EXPIRED = AgentRefusal.CONFIRMATION_EXPIRED;
+	private static final String MODEL_LOOKUP_FIXTURE = ModelLookupFixture.DOCUMENT_NAME;
+	private static final String ESCAPING_FIXTURE = EscapingFixture.DOCUMENT_NAME;
+	/** The escaping fixture's Save's confirmation text, {@code Escaped <i>save confirm</i>}, as plain text. */
+	private static final String SAVE_CONFIRM = "Escaped save confirm";
 
 	private boolean originalAccessControl;
 	private boolean addedAgentRole;
@@ -133,6 +141,40 @@ class AgentConfirmH2Test extends AbstractSkyveTest {
 	}
 
 	/**
+	 * The person is asked to delete the record as it is stored, not as the agent changed it without saving: the title
+	 * names the saved record, and the stored record is deleted.
+	 */
+	@Test
+	void aHeldDeleteIsTitledByTheStoredRecord() {
+		String conversation = c(ok(client.open(open(MODEL_LOOKUP_FIXTURE))));
+		conversation = client.setOk(conversation, ModelLookupFixture.namePropertyName, "Invoice 1001");
+		conversation = c(ok(client.call(AgentTools.SAVE, args(conversation))));
+		conversation = client.setOk(conversation, ModelLookupFixture.namePropertyName, "scratch draft");
+		Map<String, Object> arguments = args(conversation, AgentTools.CONFIRMED_KEY, Boolean.TRUE);
+		AgentConfirmation confirmation = held(arguments);
+		Map<String, Object> deleted = ok(client.confirm(confirmation.id(), arguments));
+		assertAll(() -> assertEquals("Model Lookup Fixture: Invoice 1001", confirmation.title()),
+					() -> assertEquals(Boolean.TRUE, deleted.get(AgentTools.DELETED_KEY)));
+	}
+
+	/**
+	 * A Save whose view gives it a confirmation text is listed with the text, and is refused until the agent confirms
+	 * it, as the browser asks before it saves; confirmed, it goes on to save, and the fixture, which is not persistent,
+	 * answers that it cannot be saved.
+	 */
+	@Test
+	void aSaveWithAConfirmationIsRefusedUntilConfirmed() {
+		Map<String, Object> opened = ok(client.open(open(ESCAPING_FIXTURE)));
+		String conversation = c(opened);
+		AgentAnswer unconfirmed = client.call(AgentTools.SAVE, args(conversation));
+		AgentAnswer confirmed = client.call(AgentTools.SAVE, args(conversation, AgentTools.CONFIRMED_KEY, Boolean.TRUE));
+		Map<String, Object> detail = assertRefused(unconfirmed, AgentRefusal.CONFIRMATION_REQUIRED);
+		assertAll(() -> assertEquals(Map.of(AgentRefusal.ACTION_KEY, ConversationEngine.SAVE_ACTION, AgentRefusal.CONFIRM_KEY, SAVE_CONFIRM), detail),
+					() -> assertEquals(SAVE_CONFIRM, Objects.requireNonNull(AgentConversationClient.action(opened, ConversationEngine.SAVE_ACTION)).get(AgentRefusal.CONFIRM_KEY)),
+					() -> assertRefused(confirmed, AgentRefusal.UNSUPPORTED));
+	}
+
+	/**
 	 * A view whose Delete has no confirmation text of its own asks the question the browser asks, naming the document.
 	 */
 	@Test
@@ -180,6 +222,27 @@ class AgentConfirmH2Test extends AbstractSkyveTest {
 		assertAll(() -> assertRefused(other, EXPIRED),
 					() -> assertNotNull(kept, "not deleted by the other agent"),
 					() -> assertEquals(Boolean.TRUE, ok(own).get(AgentTools.DELETED_KEY)));
+	}
+
+	/**
+	 * A confirmation is for the record it was asked for: kept for another bizId, it is refused, and nothing is deleted.
+	 */
+	@Test
+	void aConfirmationIsBoundToItsRecord() {
+		String bizId = claim(fares).getBizId();
+		String conversation = c(ok(client.open(open(KITCHEN_SINK, AGENT_FIXTURE, bizId))));
+		Map<String, Object> arguments = args(conversation, AgentTools.CONFIRMED_KEY, Boolean.TRUE);
+		String confirmationId = held(arguments).id();
+		String otherBizId = UUID.randomUUID().toString();
+		rewrite(conversation, pending -> new PendingConfirmation(pending.id(),
+																	otherBizId,
+																	pending.bizLock(),
+																	pending.expires(),
+																	pending.message(),
+																	pending.title()));
+		AgentAnswer other = client.confirm(confirmationId, arguments);
+		assertAll(() -> assertRefused(other, EXPIRED),
+					() -> assertNotNull(AgentFixtures.retrieve(u, bizId), "kept"));
 	}
 
 	/**
@@ -249,12 +312,13 @@ class AgentConfirmH2Test extends AbstractSkyveTest {
 	/** Confirms a tool other than delete. */
 	private AgentAnswer confirm(String confirmationId, String tool, Map<String, Object> arguments) {
 		AgentPrincipal principal = client.principal();
-		AbstractPersistence.get().setUser(principal.user());
+		AbstractPersistence thread = AbstractPersistence.get();
+		thread.setUser(principal.user());
 		try {
 			return EXT.getAgentService().confirm(principal, confirmationId, tool, arguments);
 		}
 		finally {
-			AbstractPersistence.get().setUser(u);
+			thread.setUser(u);
 		}
 	}
 
@@ -264,18 +328,27 @@ class AgentConfirmH2Test extends AbstractSkyveTest {
 	 * @return the pending confirmation as it was
 	 */
 	private static PendingConfirmation expire(String conversation) {
+		return rewrite(conversation, pending -> new PendingConfirmation(pending.id(),
+																		pending.bizId(),
+																		pending.bizLock(),
+																		System.currentTimeMillis() - 1L,
+																		pending.message(),
+																		pending.title()));
+	}
+
+	/**
+	 * Changes a conversation's pending confirmation in the agent conversation cache.
+	 *
+	 * @return the pending confirmation as it was
+	 */
+	private static PendingConfirmation rewrite(String conversation, UnaryOperator<PendingConfirmation> change) {
 		Cache<String, byte[]> cache = EXT.getCaching().getEHCache(Objects.requireNonNull(UtilImpl.AGENT_CONVERSATION_CACHE).getName(),
 																	String.class,
 																	byte[].class);
 		String key = AgentConversationClient.key(conversation);
 		AgentWebContext context = (AgentWebContext) SerializationHelper.deserialize(cache.get(key));
 		PendingConfirmation result = Objects.requireNonNull(context.getPendingConfirmation());
-		context.setPendingConfirmation(new PendingConfirmation(result.id(),
-																result.bizId(),
-																result.bizLock(),
-																System.currentTimeMillis() - 1L,
-																result.message(),
-																result.title()));
+		context.setPendingConfirmation(change.apply(result));
 		cache.put(key, SerializationHelper.serialize(context));
 		return result;
 	}
