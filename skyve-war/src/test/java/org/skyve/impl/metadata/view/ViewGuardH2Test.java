@@ -79,8 +79,8 @@ class ViewGuardH2Test extends AbstractH2Test {
 
 	/**
 	 * The agent grid fixture's grids offer what its documentation says: a Rows grid that adds, zooms and removes until
-	 * Lock Rows is set, an inline Lines grid whose Code cannot be edited and which has a secret column, and three list
-	 * grids on one query (the third continuing the conversation).
+	 * Lock Rows is set, an inline Lines grid whose Code cannot be edited and which has a secret column, three list
+	 * grids on one query (the third continuing the conversation), and a tree grid of nodes.
 	 */
 	@Test
 	void theAgentGridFixturesGridsAndCellsOfferWhatItsDocumentationSays() {
@@ -101,8 +101,10 @@ class ViewGuardH2Test extends AbstractH2Test {
 		Cell lineCode = Objects.requireNonNull(open.getCell(lineBinding + AgentGridFixtureLine.codePropertyName));
 		fixture.setLockRows(Boolean.TRUE);
 		Grid lockedRows = Objects.requireNonNull(fixtureGuard(fixture).getGrid(AgentGridFixture.rowsPropertyName));
-		assertAll(() -> assertEquals(List.of("rows", "lines", "qAgentFixtureCategories", "qAgentFixtureCategories#2", "qAgentFixtureCategories#3"),
+		assertAll(() -> assertEquals(List.of("rows", "lines", "qAgentFixtureCategories", "qAgentFixtureCategories#2", "qAgentFixtureCategories#3",
+												"qConditionsFixtureNodes"),
 										names),
+					() -> assertEquals(Grid.Kind.TREE_GRID, Objects.requireNonNull(open.getGrid("qConditionsFixtureNodes")).getKind()),
 					() -> assertTrue(conversation.isContinueConversation()),
 					() -> assertNull(conversation.refuse(Grid.Operation.ZOOM)),
 					() -> assertNotNull(lines.getColumn(AgentGridFixtureLine.pinPropertyName), "the secret PIN column"),
