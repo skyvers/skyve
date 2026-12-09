@@ -5,7 +5,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import java.util.TreeMap;
 
 import org.skyve.domain.Bean;
@@ -46,9 +45,9 @@ final class AgentWebContext extends AbstractWebContext {
 	 * @param tool the held call's tool; never {@code null}
 	 * @param digest the digest of the held call's arguments ({@link DefaultAgentService#digest(Map)}); never
 	 * 			{@code null}
-	 * @param operations what the person confirms by it: the names of the actions tagged {@code @AgentPolicy(human)}
-	 * 			that the call reached, or {@code Delete}, with those confirmed by an earlier confirmation of the same
-	 * 			call; never {@code null} or empty
+	 * @param operations what the person confirms by it: how many times the call runs each action tagged
+	 * 			{@code @AgentPolicy(human)} that it reached, by {@code <module>.<document>.<class>}, or {@code Delete}
+	 * 			once, with those confirmed by an earlier confirmation of the same call; never {@code null} or empty
 	 * @param bizId the bizId of the conversation's record (the root bean) when the person was asked; never {@code null}
 	 * @param bizLock the record's optimistic lock when the person was asked, or {@code null} for a record never saved
 	 * @param expires when the confirmation stops working, in milliseconds since the epoch
@@ -58,7 +57,7 @@ final class AgentWebContext extends AbstractWebContext {
 	record PendingConfirmation(@Nonnull String id,
 								@Nonnull String tool,
 								@Nonnull String digest,
-								@Nonnull Set<String> operations,
+								@Nonnull Map<String, Integer> operations,
 								@Nonnull String bizId,
 								@Nullable String bizLock,
 								long expires,
@@ -100,11 +99,14 @@ final class AgentWebContext extends AbstractWebContext {
 	 * @param kind how the frame was opened; never {@code null}
 	 * @param binding the grid's, lookup's or widget's binding relative to the frame below's bean, or a list grid's
 	 * 			name; never {@code null}
+	 * @param grid the name of the data grid a {@link FrameKind#ROW} was opened from (its binding, or {@code #2} after
+	 * 			it for a second grid of the collection), whose handlers leaving the frame runs; else {@code null}
 	 * @param row the row's bizId for a {@link FrameKind#ROW} or {@link FrameKind#LIST_ROW}, else {@code null}
 	 * @param bean the frame's bean for a {@link FrameKind#LIST_ROW}, which no binding reaches, else {@code null}
 	 */
 	record Frame(@Nonnull FrameKind kind,
 					@Nonnull String binding,
+					@Nullable String grid,
 					@Nullable String row,
 					@Nullable Bean bean) implements Serializable {
 		/**
@@ -117,6 +119,7 @@ final class AgentWebContext extends AbstractWebContext {
 		@Nonnull Frame with(@Nonnull Bean replacement) {
 			return new Frame(kind,
 								binding,
+								grid,
 								(row == null) ? null : replacement.getBizId(),
 								(kind == FrameKind.LIST_ROW) ? replacement : null);
 		}

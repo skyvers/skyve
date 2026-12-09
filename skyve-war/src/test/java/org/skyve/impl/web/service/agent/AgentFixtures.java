@@ -2,6 +2,14 @@ package org.skyve.impl.web.service.agent;
 
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.spy;
 
 import java.util.List;
 import java.util.Map;
@@ -21,7 +29,16 @@ import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.user.DocumentPrivilege;
 import org.skyve.impl.metadata.user.RoleImpl;
 import org.skyve.impl.metadata.user.UserImpl;
+import org.skyve.impl.metadata.view.ViewImpl;
 import org.skyve.impl.persistence.AbstractPersistence;
+import org.skyve.impl.util.XMLMetaData;
+import org.skyve.metadata.MetaDataException;
+import org.skyve.metadata.controller.ServerSideAction;
+import org.skyve.metadata.customer.Customer;
+import org.skyve.metadata.model.document.Bizlet;
+import org.skyve.metadata.model.document.Document;
+import org.skyve.metadata.module.Module;
+import org.skyve.metadata.repository.ProvidedRepository;
 import org.skyve.metadata.user.DocumentPermission;
 import org.skyve.metadata.user.User;
 import org.skyve.persistence.Persistence;
@@ -254,5 +271,82 @@ final class AgentFixtures {
 	@SuppressWarnings("unchecked")
 	static List<Map<String, Object>> list(Map<String, Object> result, String key) {
 		return (List<Map<String, Object>>) Objects.requireNonNull(result.get(key), key);
+	}
+
+	/**
+	 * Puts a Mockito spy of the repository in its place, for a test to make answer metadata built in code; the caller
+	 * restores the original with {@link ProvidedRepositoryFactory#set} in a {@code finally}.
+	 *
+	 * @return the original repository
+	 */
+	static ProvidedRepository spyRepository() {
+		ProvidedRepository result = ProvidedRepositoryFactory.get();
+		ProvidedRepositoryFactory.set(spy(result));
+		return result;
+	}
+
+	/**
+	 * Makes the spied repository ({@link #spyRepository()}) answer an action instance for a document's action class.
+	 *
+	 * @param documentName the document
+	 * @param className the action's class name
+	 * @param action the instance to answer
+	 */
+	static void substituteAction(String documentName, String className, ServerSideAction<?> action) {
+		doReturn(action).when(ProvidedRepositoryFactory.get()).getServerSideAction(any(), named(documentName), eq(className), anyBoolean());
+	}
+
+	/**
+	 * Makes the spied repository ({@link #spyRepository()}) answer a view built in code for a document's views.
+	 *
+	 * @param documentName the document
+	 * @param view the view
+	 */
+	static void substituteView(String documentName, ViewImpl view) {
+		doReturn(view).when(ProvidedRepositoryFactory.get()).getView(anyString(), any(), named(documentName), anyString());
+	}
+
+	/**
+	 * Makes the spied repository ({@link #spyRepository()}) answer a view, written in view XML (the body inside the
+	 * {@code view} element), for a document's views, resolved for agents.
+	 *
+	 * @param customer the customer
+	 * @param moduleName the document's module
+	 * @param documentName the document
+	 * @param body the view's widgets and actions
+	 */
+	static void substituteView(Customer customer, String moduleName, String documentName, String body) {
+		String xml = "<view name=\"edit\" title=\"" + documentName + "\" xmlns=\"http://www.skyve.org/xml/view\">" + body + "</view>";
+		ViewImpl view = XMLMetaData.unmarshalViewString(xml).convert(documentName + "'s view in a test");
+		Module module = customer.getModule(moduleName);
+		view.resolve(ConversationEngine.AGENT_UX_UI, customer, module, module.getDocument(customer, documentName), false);
+		substituteView(documentName, view);
+	}
+
+	/**
+	 * Makes the spied repository ({@link #spyRepository()}) answer a bizlet for a document.
+	 *
+	 * @param documentName the document
+	 * @param bizlet the bizlet
+	 */
+	static void substituteBizlet(String documentName, Bizlet<?> bizlet) {
+		doReturn(bizlet).when(ProvidedRepositoryFactory.get()).getBizlet(any(), named(documentName), anyBoolean());
+	}
+
+	/**
+	 * Makes the spied repository ({@link #spyRepository()}) fail to load a document's action class, as a class that is
+	 * missing or does not load would.
+	 *
+	 * @param documentName the document
+	 * @param className the action's class name
+	 */
+	static void unreadableAction(String documentName, String className) {
+		doThrow(new MetaDataException(className + " does not load")).when(ProvidedRepositoryFactory.get())
+																		.getServerSideAction(any(), named(documentName), eq(className), anyBoolean());
+	}
+
+	/** Matches a document by its name. */
+	private static Document named(String documentName) {
+		return argThat(document -> (document != null) && documentName.equals(document.getName()));
 	}
 }

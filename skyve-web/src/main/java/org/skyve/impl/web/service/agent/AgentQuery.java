@@ -91,6 +91,14 @@ final class AgentQuery {
 	}
 
 	/**
+	 * A page of a list's rows, as an agent is answered them.
+	 *
+	 * @param rows the page's rows, sanitised as SmartClient's list servlet sanitises them; never {@code null}
+	 * @param totalRows how many rows the whole list has
+	 */
+	record Fetched(@Nonnull List<Bean> rows, long totalRows) {}
+
+	/**
 	 * A list model of a query over a persistent document whose detail query orders by bizId last, after the list's
 	 * own orderings and a call's sort, so that every page of it is in a total order.
 	 */
@@ -215,15 +223,9 @@ final class AgentQuery {
 	static @Nonnull List<Map<String, Object>> describe(@Nonnull List<Column> columns) {
 		List<Map<String, Object>> result = new ArrayList<>(columns.size());
 		for (Column column : columns) {
-			Map<String, Object> entry = new LinkedHashMap<>(8);
-			entry.put(AgentTools.NAME_KEY, column.key());
+			Map<String, Object> entry = entry(column, AgentTools.NAME_KEY, AgentTools.TITLE_KEY);
 			MetaDataQueryProjectedColumn queryColumn = column.column();
 			AgentDiscovery.putIfNotNull(entry, AgentTools.BINDING_KEY, queryColumn.getBinding());
-			entry.put(AgentTools.TITLE_KEY, column.title());
-			Attribute attribute = column.attribute();
-			if (attribute != null) {
-				entry.put(AgentTools.TYPE_KEY, attribute.getAttributeType().name());
-			}
 			// a hidden column is in the list's data, which a SmartClient user can show, but not in its grid
 			if (queryColumn.isHidden()) {
 				entry.put(AgentTools.HIDDEN_KEY, Boolean.TRUE);
@@ -233,6 +235,58 @@ final class AgentQuery {
 			result.add(entry);
 		}
 		return result;
+	}
+
+	/**
+	 * Starts the entry of a column as an agent is answered it: its key, its title and, for an attribute, its type, under
+	 * the names the tool answers them by.
+	 *
+	 * @param column the column; never {@code null}
+	 * @param keyName the name of the column's key, {@code name} or {@code binding}; never {@code null}
+	 * @param titleName the name of the column's title, {@code title} or {@code label}; never {@code null}
+	 * @return a new mutable map; never {@code null}
+	 */
+	static @Nonnull Map<String, Object> entry(@Nonnull Column column, @Nonnull String keyName, @Nonnull String titleName) {
+		Map<String, Object> result = new LinkedHashMap<>(16);
+		result.put(keyName, column.key());
+		result.put(titleName, column.title());
+		Attribute attribute = column.attribute();
+		if (attribute != null) {
+			result.put(AgentTools.TYPE_KEY, attribute.getAttributeType().name());
+		}
+		return result;
+	}
+
+	/**
+	 * Fetches a page of a list: from a row, at most a number of rows, sanitised as SmartClient's list servlet sanitises
+	 * them, with no HTML escaping, as the agent reads JSON.
+	 *
+	 * <p>Side effects: the rows read are sanitised in place, so the caller should roll back.
+	 *
+	 * @param model the list; never {@code null}
+	 * @param start the first row, from 0
+	 * @param limit the most rows
+	 * @return the page; never {@code null}
+	 * @throws Exception if the list cannot be read
+	 */
+	static @Nonnull Fetched fetch(@Nonnull ListModel<Bean> model, int start, int limit) throws Exception {
+		model.setStartRow(start);
+		model.setEndRow((int) Math.min((long) start + limit, Integer.MAX_VALUE));
+		Page page = model.fetch();
+		List<Bean> rows = rows(page);
+		OWASP.sanitiseAndEscapeListModelRows(rows, model.getColumns(), false);
+		return new Fetched(rows, page.getTotalRows());
+	}
+
+	/**
+	 * Returns a fetched page's rows.
+	 *
+	 * @param page the page; never {@code null}
+	 * @return the rows; never {@code null}
+	 * @throws NullPointerException if the list model answered no rows list
+	 */
+	static @Nonnull List<Bean> rows(@Nonnull Page page) {
+		return Objects.requireNonNull(page.getRows(), "A list model fetched a page with no rows list");
 	}
 
 	/**
@@ -297,18 +351,14 @@ final class AgentQuery {
 		boolean bizKey = AgentDiscovery.isBizKeyDescribed(customer, document);
 		addFilter(model, columns, arguments.get(AgentTools.FILTER_KEY));
 		model.setSortParameters(sorts(columns, arguments.get(AgentTools.SORT_KEY)));
-		model.setStartRow(start);
-		model.setEndRow((int) Math.min((long) start + limit, Integer.MAX_VALUE));
-		Page page = model.fetch();
-		List<Bean> beans = Objects.requireNonNull(page.getRows(), "A list model fetched a page with no rows list");
-		// as SmartClient's list servlet does, with no HTML escaping: the agent reads JSON
-		OWASP.sanitiseAndEscapeListModelRows(beans, model.getColumns(), false);
+		Fetched page = fetch(model, start, limit);
+		List<Bean> beans = page.rows();
 
 		List<Map<String, Object>> rows = new ArrayList<>(beans.size());
 		for (Bean bean : beans) {
 			rows.add(row(bean, columns, bizKey));
 		}
-		long totalRows = page.getTotalRows();
+		long totalRows = page.totalRows();
 		Map<String, Object> result = new LinkedHashMap<>(16);
 		result.put(AgentTools.MODULE_KEY, moduleName);
 		AgentDiscovery.putIfNotNull(result, AgentTools.QUERY_KEY, queryName);
@@ -433,8 +483,9 @@ final class AgentQuery {
 	 * @param columns the list's columns as the agent sees them; never {@code null}
 	 * @param filter the {@code filter} argument: a JSON array of terms, or {@code null} for none
 	 * @throws AgentRefusal {@value AgentRefusal#BAD_REQUEST} for more than {@value AgentTools#MAX_FILTER_TERMS} terms, a
-	 * 			term that is malformed or does not name a filterable column, or an operator the column's type does not
-	 * 			take; {@value AgentRefusal#TYPE_MISMATCH} for a value of the wrong type
+	 * 			list whose model has no filter (one that lists what it has, as admin's backups), a term that is malformed
+	 * 			or does not name a filterable column, or an operator the column's type does not take;
+	 * 			{@value AgentRefusal#TYPE_MISMATCH} for a value of the wrong type
 	 */
 	static void addFilter(@Nonnull ListModel<Bean> model, @Nonnull List<Column> columns, @Nullable Object filter) {
 		if (filter == null) {
@@ -449,7 +500,10 @@ final class AgentQuery {
 		if (terms.size() > AgentTools.MAX_FILTER_TERMS) {
 			throw new AgentRefusal(AgentRefusal.BAD_REQUEST, "A filter takes at most " + AgentTools.MAX_FILTER_TERMS + " terms");
 		}
-		Filter modelFilter = Objects.requireNonNull(model.getFilter(), "A list model has no filter");
+		Filter modelFilter = model.getFilter();
+		if (modelFilter == null) {
+			throw new AgentRefusal(AgentRefusal.BAD_REQUEST, "This list lists what it has and cannot be filtered");
+		}
 		for (Object term : terms) {
 			Map<String, Object> map = term(term, AgentTools.FILTER_KEY);
 			AgentTools.refuseOtherArguments(map, AgentTools.BINDING_KEY, AgentTools.OP_KEY, AgentTools.VALUE_KEY);

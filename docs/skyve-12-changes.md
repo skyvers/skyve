@@ -1721,10 +1721,12 @@ what the view shows the user and lets the user change, and runs only the actions
   OK does (its bizlet's `preExecute(OK)`) and ends the conversation, answering the saved record's id; `cancel`, which
   ends the conversation and discards what was not saved; `delete`.
 - Grids: the observation lists the view's data grids, data repeaters, list grids, list repeaters and tree grids
-  (`grids`), each with its columns, at most 50 of its rows (each row's id, typed values, and whether it may be zoomed
-  into or removed) and what it offers. `rows` reads more of a grid's rows (up to 200 a call), and a list grid's rows
-  filtered and sorted on its filterable and sortable columns; the list's own parameters come from the record, never
-  from the agent. `add` adds a row to a data grid (with the row bizlet's `preExecute(Add)`; a grid's added handlers
+  (`grids`), each with its columns (a combo's or radio group's column with a constant or variant domain lists its
+  options, as a field does), at most 50 of its rows (each row's id, typed values, and whether it may be zoomed into or
+  removed) and what it offers. `rows` reads more of a grid's rows (up to 200 a call), and a list grid's rows filtered
+  and sorted on its filterable and sortable columns; the list's own parameters come from the record, never from the
+  agent. A list whose model has no filter (admin's backups) cannot be filtered (`badRequest`), and a row of it is
+  looked for in its first 10,000 rows only. `add` adds a row to a data grid (with the row bizlet's `preExecute(Add)`; a grid's added handlers
   are not run, as no browser runs them) and zooms into it unless the grid is inline; `remove` removes a row, for a user
   who may delete the row's document, as both browsers require, or the data grid row zoomed into when it is not yet
   saved or the user may delete it (as SmartClient's zoomed-in view offers Remove), running the
@@ -1732,7 +1734,10 @@ what the view shows the user and lets the user change, and runs only the actions
   field to null, never removed; `select` selects a row,
   setting the grid's selected id binding and running its selected handlers. A list grid's zoom and add open its
   record in a new conversation, whose observation names the one it came from (`openedFrom`), or in the same
-  conversation when the grid continues it.
+  conversation when the grid continues it, once the record's changes are saved: with unsaved changes they are
+  refused `disabled`, as SmartClient refuses, since saving the opened record would save them too. Cancelling a record
+  opened that way discards its changes, which a later save of the record below does not write. A zoom or add whose
+  zoom out would run a `never` action is refused `notForAgents` up front, as the agent could not leave it.
 - Zoom: `zoomIn` zooms into a data grid's row (with `preExecute(Edit)`), a lookup's record with its Edit (for a user
   who may update it), or a `zoomIn` widget's record; `add` of a lookup makes a new record with its New, attached to
   the lookup. The observation then shows the zoomed-in record's view, with the path from the record (`zoom`), and the
@@ -1828,7 +1833,7 @@ customer), so a project that keeps a copy of `module.xsd` needs the new one.
 
 **Who acted, in the audit.** `admin.Audit` has three new nullable attributes: `actedBy`, who acted for the user named in
 `userName` (such as `agent token Claude Desktop (3f9c1a2b)`); `actionName`, what the agent ran (the action's class name,
-`Save` or `Delete`); and `conversationId`, the agent's conversation. An agent's change fills `actedBy` and
+`Save` for a save or an OK, or `Delete`); and `conversationId`, the agent's conversation. An agent's change fills `actedBy` and
 `conversationId`, and `actionName` unless application code changed the data while opening a record or during a `set`
 whose change handlers run no action (only rerenders), which leaves it null; a bizlet that elevates with
 `new SuperUser(user)` keeps `actedBy`. The audit list and the archived audit list show "Acted By"; the default audit
@@ -1906,10 +1911,12 @@ An untagged action runs as any other: when the view offers it to the user, on th
 view asks for a confirmation. The policy is checked wherever an agent can reach the action: its button or link
 (`action`), a field's `server` event action during `set`, and a grid's or lookup's handlers during `select`,
 `remove` and `zoomOut`. A `never` action is refused `notForAgents` before anything of the call runs (an action the
-view declares is refused so even where the view does not offer it). A `human` action holds the whole call for the
-person's confirmation (see Confirmations above), and the person is asked about the record the action runs on (for a
-`zoomOut` or a zoomed-in `remove`, the record below the row or record zoomed into); once confirmed, the same call runs
-again with that action allowed, and another `human` action it then reaches is asked about in turn. An observation
+view declares is refused so even where the view does not offer it), checked across every handler the call reaches
+before any `human` action is asked about. A `human` action holds the whole call for the person's confirmation (see
+Confirmations above), and the person is asked about the record the action runs on, as the agent has changed it (for a
+`zoomOut` or a zoomed-in `remove`, the record below the row or record zoomed into), with how many times the call runs
+it when more than once ("Run Human Action (3 times)?"); once confirmed, the same call runs again with that action
+allowed that many times, and another `human` action it then reaches, or a further run, is asked about in turn. An observation
 lists each action the view offers with its `policy` (`"human"` or `"never"`; absent when untagged), so the agent can
 tell its user that a person will be asked, or that the button is there for the user alone. The tag is
 `@Inherited`: a customer override that extends a tagged class keeps the tag unless it declares its own, and an

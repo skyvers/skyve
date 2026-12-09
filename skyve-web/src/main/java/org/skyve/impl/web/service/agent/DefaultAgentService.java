@@ -34,6 +34,7 @@ import org.skyve.impl.agent.AgentTokens.TokenRow;
 import org.skyve.impl.bind.BindUtil;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.user.UserImpl;
+import org.skyve.impl.metadata.view.ViewGuard;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.web.service.agent.AgentWebContext.PendingConfirmation;
 import org.skyve.impl.web.service.agent.ConversationEngine.Hold;
@@ -426,7 +427,7 @@ public class DefaultAgentService implements AgentService {
 			conversation.begin();
 			User user = principal.user();
 			conversation.setUser(user);
-			Set<String> confirmed = (confirmationId == null) ? Set.of() : useConfirmation(context, confirmationId, tool, arguments);
+			Map<String, Integer> confirmed = (confirmationId == null) ? Map.of() : useConfirmation(context, confirmationId, tool, arguments);
 			ConversationEngine engine = new ConversationEngine(user, context, conversation, confirmed);
 			Map<String, Object> result;
 			try {
@@ -488,12 +489,10 @@ public class DefaultAgentService implements AgentService {
 	}
 
 	/**
-	 * Keeps the one write of a call held for the person's confirmation, its pending confirmation, with nothing else of
-	 * the call: rolls the call back, and keeps the conversation as it was cached before the call (which the busy lock
-	 * has kept as it was) with the pending confirmation set on it, bound to the tool, a digest of the arguments, and the
-	 * record and optimistic lock of the conversation as cached, which is what the person is asked about. Not the call's
-	 * conversation, whose state the call may have half changed, and whose session a delete cleared to read the stored
-	 * copy: a conversation kept so would have its bean and its lazy state detached.
+	 * Keeps a held call's pending confirmation, and nothing else of the call: rolls the call back and keeps the
+	 * conversation as it was cached before the call, with the confirmation bound to the tool, a digest of the
+	 * arguments, and the record and optimistic lock as cached. The cached copy, because the call may have half changed
+	 * its own copy.
 	 *
 	 * @param context the call's conversation; never {@code null}
 	 * @param conversation the call's persistence; never {@code null}
@@ -516,13 +515,12 @@ public class DefaultAgentService implements AgentService {
 		AbstractPersistence beforePersistence = Objects.requireNonNull(before.getConversation(), CONVERSATION_PERSISTENCE);
 		try {
 			Bean cached = before.getCurrentBean();
-			OptimisticLock lock = (cached instanceof PersistentBean persistent) ? persistent.getBizLock() : null;
 			PendingConfirmation pending = new PendingConfirmation(UUID.randomUUID().toString(),
 																	tool,
 																	digest(arguments),
 																	hold.operations(),
 																	cached.getBizId(),
-																	(lock == null) ? null : lock.toString(),
+																	lockText(cached),
 																	System.currentTimeMillis() + ConversationEngine.CONFIRMATION_MILLIS,
 																	hold.message(),
 																	hold.title());
@@ -580,30 +578,41 @@ public class DefaultAgentService implements AgentService {
 	 * @param id the confirmation's id, as the person's answer carried it back; never {@code null}
 	 * @param tool the tool called; never {@code null}
 	 * @param arguments the call's arguments; never {@code null}
-	 * @return what the person confirmed: the operations the call may now run; never {@code null}
+	 * @return what the person confirmed: how many times the call may now run each held operation, by its key; never
+	 * 			{@code null}
 	 * @throws AgentRefusal {@value AgentRefusal#CONFIRMATION_EXPIRED} if the conversation has no such pending
 	 * 			confirmation
 	 */
-	private static @Nonnull Set<String> useConfirmation(@Nonnull AgentWebContext context,
-														@Nonnull String id,
-														@Nonnull String tool,
-														@Nonnull Map<String, Object> arguments) {
+	private static @Nonnull Map<String, Integer> useConfirmation(@Nonnull AgentWebContext context,
+																	@Nonnull String id,
+																	@Nonnull String tool,
+																	@Nonnull Map<String, Object> arguments) {
 		PendingConfirmation pending = context.getPendingConfirmation();
 		Bean bean = context.getCurrentBean();
-		OptimisticLock lock = (bean instanceof PersistentBean persistent) ? persistent.getBizLock() : null;
 		if ((pending == null) ||
 				(! MessageDigest.isEqual(pending.id().getBytes(StandardCharsets.UTF_8), id.getBytes(StandardCharsets.UTF_8))) ||
 				(System.currentTimeMillis() >= pending.expires()) ||
 				(! pending.tool().equals(tool)) ||
 				(! pending.digest().equals(digest(arguments))) ||
 				(! pending.bizId().equals(bean.getBizId())) ||
-				(! Objects.equals(pending.bizLock(), (lock == null) ? null : lock.toString()))) {
+				(! Objects.equals(pending.bizLock(), lockText(bean)))) {
 			throw expired();
 		}
 		context.setPendingConfirmation(null);
 		AgentConversations.put(context);
 		Objects.requireNonNull(context.getConversation(), CONVERSATION_PERSISTENCE).begin();
 		return pending.operations();
+	}
+
+	/**
+	 * Returns a record's optimistic lock as text, as a pending confirmation binds it.
+	 *
+	 * @param bean the record; never {@code null}
+	 * @return the lock's text, or {@code null} for a record never saved
+	 */
+	private static @Nullable String lockText(@Nonnull Bean bean) {
+		OptimisticLock lock = (bean instanceof PersistentBean persistent) ? persistent.getBizLock() : null;
+		return (lock == null) ? null : lock.toString();
 	}
 
 	/**
@@ -860,18 +869,16 @@ public class DefaultAgentService implements AgentService {
 	}
 
 	/**
-	 * Checks that a row argument is a bizId as an element binding can hold it: no brackets, dots or quotes.
+	 * Checks that a row argument is a bizId as an element binding can hold it, by the guard's one row-id rule
+	 * ({@link ViewGuard#isRowId}).
 	 *
 	 * @param row the row argument; never {@code null}
 	 * @return the row; never {@code null}
 	 * @throws AgentRefusal {@value AgentRefusal#BAD_REQUEST} if it is not
 	 */
 	static @Nonnull String rowId(@Nonnull String row) {
-		for (int i = 0, l = row.length(); i < l; i++) {
-			char c = row.charAt(i);
-			if ((c == '(') || (c == ')') || (c == '.') || (c == '\'') || (c == '"')) {
-				throw new AgentRefusal(AgentRefusal.BAD_REQUEST, "A row is a bizId");
-			}
+		if (! ViewGuard.isRowId(row)) {
+			throw new AgentRefusal(AgentRefusal.BAD_REQUEST, "A row is a bizId");
 		}
 		return row;
 	}

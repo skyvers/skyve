@@ -1281,21 +1281,33 @@ flowchart LR
   names yet, so the generic view is used; access is checked in any UX/UI. A `secret` attribute is never observed, set or
   got, and `admin.AgentToken` cannot be opened. Around each operation the engine sets the persistence's audit context
   (`AbstractPersistence.setAuditContext`), from which `RDBMSAuditInterceptor` fills `ADM_Audit.actionName` (the action's
-  class name, `Save` or `Delete`; none for `open`, or for a `set` whose change handlers run no action) and
+  class name, `Save` for both `save` and `ok`, or `Delete`; none for `open`, or for a `set` whose change handlers run
+  no action) and
   `conversationId`. `find` matches its text as PrimeFaces' lookup does (a `LIKE`, so case follows the database).
 - **Grids and zoom** — an observation lists the view's visible grids last (`grids`): a data grid's rows (bizId,
   column values, `canZoom`, `canRemove`) and a list or tree grid's (with module, document and, for a tree, `parentId`),
   at most 50 a grid with `total` and `truncated`; `rows` pages one grid (at most 200 a page) and filters and sorts a
   list grid on its filterable and sortable columns (a query's pages are in a total order, bizId breaking ties; a list
   model's are in the model's own order). A list whose model has no filter (as admin's backups) is listed and its rows
-  found by reading it a page at a time, but not filtered. A secret column is never listed. Each observation reads
-  every list grid of the view again, so a view with several list grids costs a query each per call.
+  found by reading it a page at a time, up to its first 10,000 rows (`ConversationEngine.MAX_SCAN_ROWS`; a row after
+  them is `notFound`), but a filtered page of it is refused `badRequest`. A data grid's column of a combo or radio
+  group whose domain is constant or variant lists its `options`, as a field does (a dynamic domain's are each row's
+  own, so none are listed). A secret column is never listed. Each observation reads every list grid of the view
+  again, so a view with several list grids costs a query each per call.
   `ViewGuard.Grid` decides what a grid offers and `ActionAvailability.isFrameActionOffered` the OK, Cancel, ZoomOut and
   Remove buttons. Zooming
   pushes a frame on the conversation's `AgentWebContext` (`Frame`: a data grid row, an association's `zoomIn`, a
   lookup's Edit or New, or a list grid row in a `continueConversation` list grid); the observed record, view and
   guard are the top frame's, and its bean is reached from the root each call. `zoomIn` and `add` run the child's
-  bizlet `preExecute` (`Edit` or `Add`); `zoomOut` runs `preExecute(ZoomOut)`, validates the child against its
+  bizlet `preExecute` (`Edit` or `Add`). A frame the agent could not leave is refused up front: `zoomIn` and `add` are
+  refused `notForAgents` when the handlers zooming out would run (the grid's edited, or the lookup's edited or added
+  handlers) hold a `never` action, and a lookup's Edit whose edited handlers do gives way to a `zoomIn` widget on the
+  same binding. A list grid that continues the conversation opens a record (zoom or add) only while the record
+  below, and any list grid record opened above it, has no unsaved changes (`Bean.hasChanged()`, SmartClient's
+  `_changed` test), refused `disabled` otherwise, as SmartClient refuses: the record shares the conversation's
+  persistence, so its save would also write the changes below it. Cancelling such a record discards its changes, so
+  that a later save of the record below does not write them: a saved one is read again in place (the record below may
+  hold the same instance), a new one is evicted; deleting it evicts only the deleted record. `zoomOut` runs `preExecute(ZoomOut)`, validates the child against its
   document and bizlet (an invalid child keeps the frame), pops it, orders a data grid's collection, and runs the
   grid's edited or the lookup's edited or added handlers; `remove` runs `preExecute(Remove)` and the grid's removed
   handlers. `remove` with no row removes the row zoomed into only as SmartClient's zoomed-in view offers it: a data
@@ -1311,10 +1323,14 @@ flowchart LR
 - **Agent policy** — `@AgentPolicy` (skyve-core, `org.skyve.metadata.controller`, `@Inherited`) tags an action class
   `human` or `never`; an untagged action runs on 1b's rule (offered, and confirmed when the view asks). The engine
   checks it, before anything of the call runs, wherever the call can reach the action: its button, a `server` event
-  handler during `set`, and a grid's or lookup's handlers during `select`, `remove` and `zoomOut`; and again as each
-  handler runs, against the document then in hand. `never` is refused `notForAgents` (an action the view declares is
-  refused so even when the view does not offer it); `human` holds the whole call, and the person is asked about the
-  record the handlers run on (below the frame, for `zoomOut` and a zoomed-in `remove`). A policy that cannot be read
+  handler during `set` (every value's focus and change handlers), and a grid's or lookup's handlers during `select`,
+  `remove` and `zoomOut`; and again as each handler runs, against the document then in hand. `never` is refused
+  `notForAgents` (an action the view declares is refused so even when the view does not offer it), checked across
+  everything the call reaches before any `human` action is held; `human` holds the whole call, and the person is
+  asked about the record the handlers run on, as the conversation has it (below the frame, for `zoomOut` and a
+  zoomed-in `remove`), naming each action with how many times the call runs it ("Run Human Action (3 times)?"). The
+  confirmation covers that many runs of each action, keyed by module, document and class, and a run beyond them is
+  held again. A policy that cannot be read
   (a class that is not a server-side action) is refused `unsupported`, never taken as untagged. The observation lists
   each offered action with its `policy` (`human` or `never`; absent when untagged), so an agent knows that a person
   will be asked, or that only the person can run it in Skyve.
@@ -1337,8 +1353,9 @@ flowchart LR
   action, then waits for the person: every other action runs on `confirmed: true` alone. A held call is rolled back
   (nothing of it is kept); for a delete the engine reads the record as stored (a record changed or deleted elsewhere is
   refused `invalid` there, before the person is asked). It stores a `PendingConfirmation` in the conversation (5
-  minutes, bound to the tool, a digest of the call's arguments that ignores their order, the operations confirmed, and
-  the root record's bizId and optimistic lock, titled with its business key) and the service answers
+  minutes, bound to the tool, a digest of the call's arguments that ignores their order, the operations confirmed with
+  how many runs of each, and the root record's bizId and optimistic lock, titled with the business key of the record
+  the call works on, as the conversation has it, or for a delete as stored) and the service answers
   `humanConfirmationRequired` with an `AgentConfirmation`, keeping only that write; any kept change to the conversation
   clears it. `AgentService.confirm`, with the confirmation's id, the same tool and the refused call's arguments, checks
   the pending entry (compared in constant time) against the conversation as cached, clears it, and runs the whole call

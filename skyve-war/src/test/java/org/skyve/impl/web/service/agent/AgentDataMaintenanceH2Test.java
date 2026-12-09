@@ -5,6 +5,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.skyve.impl.web.service.agent.AgentConversationClient.AGENT_USER;
 import static org.skyve.impl.web.service.agent.AgentConversationClient.action;
 import static org.skyve.impl.web.service.agent.AgentConversationClient.actions;
@@ -18,6 +22,8 @@ import static org.skyve.impl.web.service.agent.AgentFixtures.list;
 
 import java.io.File;
 import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -29,11 +35,14 @@ import org.skyve.CORE;
 import org.skyve.agent.AgentAnswer;
 import org.skyve.agent.AgentConfirmation;
 import org.skyve.domain.Bean;
+import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.util.UtilImpl;
+import org.skyve.metadata.repository.ProvidedRepository;
 import org.skyve.persistence.Persistence;
 import org.skyve.util.Util;
 
+import modules.admin.DataMaintenance.actions.Restore;
 import modules.admin.domain.DataMaintenance;
 import modules.kitchensink.domain.AgentFixtureCategory;
 import modules.test.AbstractSkyveTest;
@@ -42,13 +51,16 @@ import modules.test.AbstractSkyveTest;
  * Drives admin's Data Maintenance view as an agent of a DevOps user with a {@code write} token: the actions tagged
  * {@code @AgentPolicy(never)} that the view declares (Truncate, Truncate Audit Log) are refused as not for agents and
  * do not run, and Restore, tagged {@code human}, reached once a backup is selected in the Backups list grid, is held
- * for the person and does not run unless they confirm it (no test confirms it).
+ * for the person and does not run unless they confirm it (no test confirms it). The Backups list grid's model has no
+ * filter: a filtered page is refused, and a selected row is searched for in its first rows only.
  */
 @SuppressWarnings("java:S5960") // assertions are test-only
 class AgentDataMaintenanceH2Test extends AbstractSkyveTest {
 	private static final String ADMIN = "admin";
 	private static final String BACKUPS = "BackupsModel";
 	private static final String RESTORE = "Restore";
+	/** How many rows of a list with no filter are searched for a row (ConversationEngine.MAX_SCAN_ROWS). */
+	private static final int SCAN_CAP = 10_000;
 
 	private boolean originalAccessControl;
 	private boolean addedAgentRole;
@@ -77,7 +89,7 @@ class AgentDataMaintenanceH2Test extends AbstractSkyveTest {
 	 * persistence.
 	 */
 	@AfterEach
-	void restore() throws Exception {
+	void endAgentSession() throws Exception {
 		Files.deleteIfExists(backup.toPath());
 		UtilImpl.ACCESS_CONTROL = originalAccessControl;
 		AgentConversationClient.disallowAgents(c, addedAgentRole);
@@ -112,30 +124,86 @@ class AgentDataMaintenanceH2Test extends AbstractSkyveTest {
 	 * Restore is not offered until a backup is selected in the Backups list grid, which lists the backup file and
 	 * refuses to select one it does not list (its model has no filter, so its pages are searched); once selected,
 	 * Restore is listed with its policy and, confirmed by the agent, is held for the person: the agent is refused with
-	 * the person's question, titled with the view, and nothing is restored or kept.
+	 * the person's question, titled with the view, and Restore (a Mockito mock here, tagged as Restore is) never runs.
 	 */
 	@Test
 	void restoreIsHeldForThePersonOnceABackupIsSelected() {
-		Map<String, Object> opened = ok(client.open(open(ADMIN, DataMaintenance.DOCUMENT_NAME, null)));
-		String conversation = c(opened);
-		Map<String, Object> restoreArgs = args(conversation, AgentTools.NAME_KEY, RESTORE, AgentTools.CONFIRMED_KEY, Boolean.TRUE);
-		AgentAnswer unselected = client.call(AgentTools.ACTION, restoreArgs);
-		AgentAnswer unlisted = client.call(AgentTools.SELECT, args(conversation, AgentTools.BINDING_KEY, BACKUPS,
-																	AgentTools.ROW_KEY, "unlisted" + System.nanoTime() + ".zip"));
-		Map<String, Object> selected = ok(client.call(AgentTools.SELECT, args(conversation, AgentTools.BINDING_KEY, BACKUPS, AgentTools.ROW_KEY, backup.getName())));
-		AgentAnswer held = client.call(AgentTools.ACTION, restoreArgs);
-		Map<String, Object> after = ok(client.observe(conversation));
+		String backupName = backup.getName();
+		ProvidedRepository repository = AgentFixtures.spyRepository();
+		try {
+			Restore restore = mock(Restore.class);
+			AgentFixtures.substituteAction(DataMaintenance.DOCUMENT_NAME, RESTORE, restore);
+			Map<String, Object> opened = ok(client.open(open(ADMIN, DataMaintenance.DOCUMENT_NAME, null)));
+			String conversation = c(opened);
+			Map<String, Object> restoreArgs = args(conversation, AgentTools.NAME_KEY, RESTORE, AgentTools.CONFIRMED_KEY, Boolean.TRUE);
+			AgentAnswer unselected = client.call(AgentTools.ACTION, restoreArgs);
+			AgentAnswer unlisted = client.call(AgentTools.SELECT, args(conversation, AgentTools.BINDING_KEY, BACKUPS,
+																		AgentTools.ROW_KEY, "unlisted" + System.nanoTime() + ".zip"));
+			Map<String, Object> selected = ok(client.call(AgentTools.SELECT, args(conversation, AgentTools.BINDING_KEY, BACKUPS, AgentTools.ROW_KEY, backupName)));
+			AgentAnswer held = client.call(AgentTools.ACTION, restoreArgs);
 
-		List<Map<String, Object>> rows = list(grid(opened, BACKUPS), AgentTools.ROWS_KEY);
-		AgentConfirmation asked = Objects.requireNonNull(held.confirmation(), "the person is asked");
-		assertAll(() -> assertTrue(rows.stream().anyMatch(row -> backup.getName().equals(row.get(Bean.DOCUMENT_ID))), rows.toString()),
-					() -> assertRefused(unselected, AgentRefusal.ACTION_NOT_OFFERED),
-					() -> assertRefused(unlisted, AgentRefusal.NOT_FOUND),
-					() -> assertFalse(actions(opened).contains(RESTORE), actions(opened).toString()),
-					() -> assertEquals("human", action(selected, RESTORE).get(AgentTools.POLICY_KEY)),
-					() -> assertRefused(held, AgentRefusal.HUMAN_CONFIRMATION_REQUIRED),
-					() -> assertTrue(asked.message().startsWith("Run Restore? Are you sure you want to restore"), asked.message()),
-					() -> assertEquals(List.of(), list(after, AgentTools.MESSAGES_KEY), "no restore job commenced"));
+			List<Map<String, Object>> rows = list(grid(opened, BACKUPS), AgentTools.ROWS_KEY);
+			AgentConfirmation asked = Objects.requireNonNull(held.confirmation(), "the person is asked");
+			assertAll(() -> assertTrue(rows.stream().anyMatch(row -> backupName.equals(row.get(Bean.DOCUMENT_ID))), rows.toString()),
+						() -> assertRefused(unselected, AgentRefusal.ACTION_NOT_OFFERED),
+						() -> assertRefused(unlisted, AgentRefusal.NOT_FOUND),
+						() -> assertFalse(actions(opened).contains(RESTORE), actions(opened).toString()),
+						() -> assertEquals("human", action(selected, RESTORE).get(AgentTools.POLICY_KEY)),
+						() -> assertRefused(held, AgentRefusal.HUMAN_CONFIRMATION_REQUIRED),
+						() -> assertTrue(asked.message().startsWith("Run Restore? Are you sure you want to restore"), asked.message()),
+						() -> verify(restore, never()).execute(any(), any()));
+		}
+		finally {
+			ProvidedRepositoryFactory.set(repository);
+		}
+	}
+
+	/**
+	 * The Backups list grid's model has no filter, so a rows call with a filter is refused as a bad request.
+	 */
+	@Test
+	void aListWithNoFilterRefusesAFilteredPage() {
+		String conversation = c(ok(client.open(open(ADMIN, DataMaintenance.DOCUMENT_NAME, null))));
+		Map<String, Object> term = new LinkedHashMap<>();
+		term.put(AgentTools.BINDING_KEY, "name");
+		term.put(AgentTools.OP_KEY, "equals");
+		term.put(AgentTools.VALUE_KEY, backup.getName());
+		AgentAnswer filtered = client.call(AgentTools.ROWS, args(conversation, AgentTools.BINDING_KEY, BACKUPS, AgentTools.FILTER_KEY, List.of(term)));
+
+		assertAll(() -> assertRefused(filtered, AgentRefusal.BAD_REQUEST),
+					() -> assertEquals("This list lists what it has and cannot be filtered", filtered.message()));
+	}
+
+	/**
+	 * A list whose model has no filter is searched for a selected row a page at a time, up to its first
+	 * {@value #SCAN_CAP} rows: with more backups than that, the newest is selected, and one listed after the cap (the
+	 * oldest) is refused as not found, as the list is too long to search further.
+	 */
+	@Test
+	void aSelectedRowIsSearchedForOnlyInTheFirstRowsOfAListWithNoFilter() throws Exception {
+		File directory = backup.getParentFile();
+		// older than any other backup, so these list last, by name descending
+		long old = backup.lastModified() - 365L * 24L * 60L * 60L * 1000L;
+		List<File> many = new ArrayList<>(SCAN_CAP + 1);
+		try {
+			for (int i = 0; i <= SCAN_CAP; i++) {
+				File file = new File(directory, String.format("agent-cap-%05d.zip", Integer.valueOf(i)));
+				Files.write(file.toPath(), new byte[0]);
+				assertTrue(file.setLastModified(old), file.getName());
+				many.add(file);
+			}
+			String conversation = c(ok(client.open(open(ADMIN, DataMaintenance.DOCUMENT_NAME, null))));
+			Map<String, Object> newest = ok(client.call(AgentTools.SELECT, args(conversation, AgentTools.BINDING_KEY, BACKUPS, AgentTools.ROW_KEY, backup.getName())));
+			AgentAnswer oldest = client.call(AgentTools.SELECT, args(c(newest), AgentTools.BINDING_KEY, BACKUPS, AgentTools.ROW_KEY, many.get(0).getName()));
+
+			assertAll(() -> assertRefused(oldest, AgentRefusal.NOT_FOUND),
+						() -> assertTrue(Objects.requireNonNull(oldest.message()).contains("too long to search further"), oldest.message()));
+		}
+		finally {
+			for (File file : many) {
+				Files.deleteIfExists(file.toPath());
+			}
+		}
 	}
 
 	/** Returns an observation's grid by name, which it must show. */

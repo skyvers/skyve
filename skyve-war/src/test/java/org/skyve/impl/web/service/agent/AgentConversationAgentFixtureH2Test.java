@@ -472,6 +472,30 @@ class AgentConversationAgentFixtureH2Test extends AbstractSkyveTest {
 	}
 
 	/**
+	 * OK is audited as a save, as the agent's audit names the operation: a claim changed and saved with OK has one
+	 * update audited by the agent, named Save.
+	 */
+	@Test
+	void anOkIsAuditedAsASave() throws Exception {
+		String bizId = claim(category("Okayed", AgentFixtureCategory.Kind.travel, true, true)).getBizId();
+		CustomerImpl customer = (CustomerImpl) c;
+		InterceptorMetaDataImpl interceptor = new InterceptorMetaDataImpl();
+		interceptor.setClassName(RDBMSAuditInterceptor.class.getName());
+		customer.putInterceptor(interceptor);
+		String conversation;
+		try {
+			conversation = client.setOk(c(ok(client.open(open(KITCHEN_SINK, AGENT_FIXTURE, bizId)))), AgentFixture.referencePropertyName, "R-OK");
+			ok(client.call(AgentTools.OK, args(conversation)));
+		}
+		finally {
+			removeInterceptor(customer, interceptor);
+		}
+		AgentPrincipal principal = client.principal();
+		assertEquals(List.of(List.of("U", principal.user().getName(), principal.actedBy(), ConversationEngine.SAVE_ACTION, AgentConversationClient.key(conversation))),
+						agentAudits(bizId));
+	}
+
+	/**
 	 * An agent sees only its user's data group, as its user does: a claim outside the group cannot be opened, and a
 	 * claim in it can.
 	 */

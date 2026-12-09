@@ -19,7 +19,6 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
@@ -235,7 +234,7 @@ class ConversationEngineTest {
 		User user = mock(User.class);
 		when(user.getCustomer()).thenReturn(customer);
 		AgentWebContext context = new AgentWebContext(UUID.randomUUID().toString(), "token:x");
-		ConversationEngine engine = new ConversationEngine(user, context, mock(AbstractPersistence.class), Set.of());
+		ConversationEngine engine = new ConversationEngine(user, context, mock(AbstractPersistence.class), Map.of());
 		ListModel<Bean> model = mock(ListModel.class);
 		Filter filter = mock(Filter.class);
 		ConversationEngine.LookupList list = new ConversationEngine.LookupList(model, mock(Document.class), filter);

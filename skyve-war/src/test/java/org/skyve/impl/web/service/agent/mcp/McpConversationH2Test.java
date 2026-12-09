@@ -6,6 +6,15 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verify;
 import static org.skyve.impl.web.service.agent.mcp.McpClient.AGENT_USER;
 import static org.skyve.impl.web.service.agent.mcp.McpClient.commit;
 import static org.skyve.impl.web.service.agent.mcp.McpClient.error;
@@ -31,9 +40,11 @@ import org.skyve.domain.types.Decimal2;
 import org.skyve.domain.types.Decimal5;
 import org.skyve.impl.agent.AgentTokens;
 import org.skyve.impl.metadata.customer.CustomerImpl;
+import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.impl.web.service.agent.AgentSchemas;
+import org.skyve.metadata.repository.ProvidedRepository;
 import org.skyve.metadata.user.User;
 import org.skyve.util.JSON;
 import org.skyve.util.Util;
@@ -41,7 +52,9 @@ import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 
 import jakarta.servlet.http.HttpServletResponse;
+import modules.admin.DataMaintenance.actions.Restore;
 import modules.admin.User.UserExtension;
+import modules.admin.domain.DataMaintenance;
 import modules.kitchensink.domain.AgentFixture;
 import modules.kitchensink.domain.AgentFixtureCategory;
 import util.AbstractH2TestTruncate;
@@ -420,11 +433,37 @@ class McpConversationH2Test extends AbstractH2TestTruncate {
 	}
 
 	/**
+	 * Human Action, reached through the Lines grid's selected handler, is asked of the person through a form too: their
+	 * decline runs nothing, and their acceptance of the select asked again runs the held select once.
+	 */
+	@Test
+	void aGridsSelectedHandlerIsAskedOfThePersonThroughAForm() throws Exception {
+		String conversation = gridFixture(client, "Selected");
+		Map<String, Object> lined = ok("add", args(conversation, "binding", "lines"));
+		Map<String, Object> lines = list(lined, "grids").stream()
+											.filter(grid -> "lines".equals(grid.get("name")))
+											.findFirst()
+											.orElseThrow();
+		String line = (String) list(lines, "rows").get(0).get("bizId");
+		Map<String, Object> selectArgs = args(c(lined), "binding", "lines", "row", line);
+		Map<String, Object> asked = result(client.post(client.call("select", selectArgs)));
+		Map<String, Object> declined = refusal(result(client.post(client.retry("select", selectArgs, asked.get("requestState"), answer("decline", null)))));
+		Object again = result(client.post(client.call("select", selectArgs))).get("requestState");
+		Map<String, Object> accepted = structured("select", result(client.post(client.retry("select", selectArgs, again, accept(true)))));
+
+		Map<?, ?> params = (Map<?, ?>) ((Map<?, ?>) ((Map<?, ?>) asked.get("inputRequests")).get("confirm")).get("params");
+		assertAll(() -> assertEquals("input_required", asked.get("resultType")),
+					() -> assertEquals("Run Human Action?", params.get("message")),
+					() -> assertEquals(McpServlet.HUMAN_DECLINED, declined.get("code")),
+					() -> assertEquals("1", String.valueOf(value(accepted, "humanCount"))));
+	}
+
+	/**
 	 * Restore on admin's Data Maintenance, tagged {@code human} and offered once a backup is selected in the Backups
 	 * list grid (whose model has no filter), is asked of the person through a form even though the agent confirmed
-	 * the view's own confirmation; the person's decline is answered {@code humanDeclined} and nothing is restored (no
-	 * restore job commenced); a client that cannot ask the person is refused {@code humanConfirmationRequired}. No
-	 * Restore is ever confirmed here.
+	 * the view's own confirmation; the person's decline is answered {@code humanDeclined} and Restore (a Mockito mock
+	 * here, tagged as Restore is) does not run; a client that cannot ask the person is refused
+	 * {@code humanConfirmationRequired}. No Restore is ever confirmed here.
 	 */
 	@Test
 	void restoreIsAskedOfThePersonAndNotRunWhenDeclined() throws Exception {
@@ -432,6 +471,14 @@ class McpConversationH2Test extends AbstractH2TestTruncate {
 		Files.createDirectories(directory);
 		Path backup = directory.resolve("mcp" + System.nanoTime() + ".zip");
 		Files.write(backup, new byte[0]);
+		ProvidedRepository repository = ProvidedRepositoryFactory.get();
+		ProvidedRepository spied = spy(repository);
+		Restore restore = mock(Restore.class);
+		doReturn(restore).when(spied).getServerSideAction(any(),
+															argThat(document -> (document != null) && DataMaintenance.DOCUMENT_NAME.equals(document.getName())),
+															eq("Restore"),
+															anyBoolean());
+		ProvidedRepositoryFactory.set(spied);
 		try {
 			UserExtension devOps = user("restoreAgent", AGENT_USER, "admin.DevOps");
 			McpClient asker = new McpClient(superUser).token(issue(devOps, AgentTokens.WRITE_SCOPE)).capabilities(FORM_ELICITATION);
@@ -450,10 +497,12 @@ class McpConversationH2Test extends AbstractH2TestTruncate {
 			assertAll(() -> assertEquals("input_required", asked.get("resultType")),
 						() -> assertTrue(String.valueOf(params.get("message")).startsWith("Run Restore?"), String.valueOf(params.get("message"))),
 						() -> assertEquals(McpServlet.HUMAN_DECLINED, declined.get("code")),
-						() -> assertEquals(List.of(), list(structured, "messages"), "no restore job commenced"),
+						() -> assertEquals(List.of(), list(structured, "messages"), "no message of a restore"),
+						() -> verify(restore, never()).execute(any(), any()),
 						() -> assertHumanConfirmationRequired(refused, "no elicitation"));
 		}
 		finally {
+			ProvidedRepositoryFactory.set(repository);
 			Files.deleteIfExists(backup);
 		}
 	}

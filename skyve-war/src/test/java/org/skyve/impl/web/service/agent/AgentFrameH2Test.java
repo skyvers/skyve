@@ -38,8 +38,8 @@ import modules.test.AbstractSkyveTest;
 /**
  * Drives the agent frame fixture's edit view as an agent with a {@code write} token: the human handlers that run as a
  * frame closes (a data grid row's edited and removed handlers, a lookup's added and edited handlers) asked of the
- * person about the record below the frame, as it is stored; bizlets that replace the bean in a frame, followed by
- * every frame; and a list grid's new record taking the grid's new parameters.
+ * person about the record below the frame, as the conversation has it; bizlets that replace the bean in a frame,
+ * followed by every frame; and a list grid's new record taking the grid's new parameters.
  */
 @SuppressWarnings("java:S5960") // assertions are test-only
 class AgentFrameH2Test extends AbstractSkyveTest {
@@ -50,7 +50,7 @@ class AgentFrameH2Test extends AbstractSkyveTest {
 	private static final String NOTES = "qAgentFrameFixtureNotes";
 	private static final String COPY_COUNT = AgentFrameFixture.copyCountPropertyName;
 	private static final String HUMAN_COUNT = AgentFrameFixture.humanCountPropertyName;
-	private static final String STORED_TITLE = "Agent Frame Fixture: Stored";
+	private static final String TITLE = "Agent Frame Fixture: Renamed";
 
 	private boolean originalAccessControl;
 	private boolean addedAgentRole;
@@ -81,8 +81,9 @@ class AgentFrameH2Test extends AbstractSkyveTest {
 	/**
 	 * Human Handler runs from Rows' edited and removed handlers and Item's added and edited handlers, so each is held
 	 * as the frame closes: zooming out of a new row, removing a row from inside its zoom, and zooming out of a new and
-	 * an edited item. Each question is about the fixture the handlers run on, titled as it is stored (Stored, though
-	 * the agent has since renamed it), never about the row or item zoomed into; each runs once the person confirms.
+	 * an edited item. Each question is about the fixture the handlers run on, titled as the conversation has it
+	 * (Renamed, though it is stored as Stored), never about the row or item zoomed into; each runs once the person
+	 * confirms.
 	 */
 	@Test
 	@SuppressWarnings("java:S5961") // four holds, each checked
@@ -104,11 +105,11 @@ class AgentFrameH2Test extends AbstractSkyveTest {
 		Map<String, Object> edited = ok(client.confirm(confirmation(heldEdited).id(), AgentTools.ZOOM_OUT, args(editedItem)));
 
 		AgentConfirmation askedOut = confirmation(heldOut);
-		assertAll(() -> assertEquals(STORED_TITLE, askedOut.title()),
+		assertAll(() -> assertEquals(TITLE, askedOut.title()),
 					() -> assertEquals("Run Human Handler?", askedOut.message()),
-					() -> assertEquals(STORED_TITLE, confirmation(heldRemove).title()),
-					() -> assertEquals(STORED_TITLE, confirmation(heldAdded).title()),
-					() -> assertEquals(STORED_TITLE, confirmation(heldEdited).title()),
+					() -> assertEquals(TITLE, confirmation(heldRemove).title()),
+					() -> assertEquals(TITLE, confirmation(heldAdded).title()),
+					() -> assertEquals(TITLE, confirmation(heldEdited).title()),
 					() -> assertEquals(Integer.valueOf(1), value(out, HUMAN_COUNT)),
 					() -> assertEquals(Integer.valueOf(2), value(removed, HUMAN_COUNT)),
 					() -> assertEquals(List.of(), list(grid(removed, ROWS), AgentTools.ROWS_KEY)),

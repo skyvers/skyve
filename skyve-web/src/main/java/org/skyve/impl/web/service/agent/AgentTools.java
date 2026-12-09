@@ -729,7 +729,9 @@ final class AgentTools {
 								"(the binding of a zoomIn widget, or of a lookup to edit its record), and answers its " +
 								"view's observation; observe, set, get, find and action then work there until zoomOut. A " +
 								"list grid's row opens in a new conversation, whose observation names this one in " +
-								"openedFrom, unless the grid continues this conversation.",
+								"openedFrom, unless the grid continues this conversation, which needs the record's " +
+								"changes saved first (disabled). Refused notForAgents where leaving the zoom would run " +
+								"an action whose policy is never.",
 							object(map(CONVERSATION_KEY, string(), BINDING_KEY, string(), ROW_KEY, string()), CONVERSATION_KEY, BINDING_KEY),
 							observation));
 		result.add(write(ZOOM_OUT,
@@ -743,8 +745,10 @@ final class AgentTools {
 							"Add a row",
 							"Adds a new row to a grid (by its binding, or a list grid's name) and zooms into it, unless " +
 								"the grid is inline; or a new record for a lookup (by its binding), attached to it and " +
-								"zoomed into. A list grid's new record opens as zoomIn says. A data grid's added " +
-								"handlers are not run, as neither browser runs them.",
+								"zoomed into. A list grid's new record opens as zoomIn says, also needing the record's " +
+								"changes saved first when it continues this conversation. A data grid's added " +
+								"handlers are not run, as neither browser runs them. Refused notForAgents where " +
+								"leaving the zoom would run an action whose policy is never.",
 							object(map(CONVERSATION_KEY, string(), BINDING_KEY, string()), CONVERSATION_KEY, BINDING_KEY),
 							observation));
 		result.add(write(REMOVE,
@@ -767,7 +771,8 @@ final class AgentTools {
 							"Read a grid's rows",
 							"Answers the observation with a page of a grid's rows (binding, or a list grid's name), " +
 								"from offset, at most " + MAX_ROWS_LIMIT + "; a list grid's rows may be filtered and " +
-								"sorted on its filterable and sortable columns. A list grid over a query pages in a " +
+								"sorted on its filterable and sortable columns, unless its list cannot be filtered " +
+								"(badRequest). A list grid over a query pages in a " +
 								"stable order (bizId breaks ties); one over a model pages in the model's own order, " +
 								"which may not be stable. Changes nothing.",
 							object(map(CONVERSATION_KEY, string(), BINDING_KEY, string(), FILTER_KEY, filters(), SORT_KEY, sorts(),
@@ -809,10 +814,9 @@ final class AgentTools {
 	 * @return a new schema; never {@code null}
 	 */
 	private static @Nonnull Map<String, Object> observation(boolean value) {
-		Map<String, Object> option = object(map(CODE_KEY, string(), DESCRIPTION_KEY, string()), CODE_KEY, DESCRIPTION_KEY);
 		Map<String, Object> field = object(map(BINDING_KEY, string(), LABEL_KEY, string(), HELP_KEY, string(), GROUP_KEY, array(string()),
 												TYPE_KEY, string(), VALUE_KEY, value(), REQUIRED_KEY, bool(), DISABLED_KEY, bool(),
-												OPTIONS_KEY, array(option), OPTIONS_TRUNCATED_KEY, bool(), LOOKUP_KEY, string(),
+												OPTIONS_KEY, array(option()), OPTIONS_TRUNCATED_KEY, bool(), LOOKUP_KEY, string(),
 												DESCRIPTION_KEY, string()),
 											BINDING_KEY, LABEL_KEY, TYPE_KEY, REQUIRED_KEY, DISABLED_KEY);
 		Map<String, Object> action = object(map(NAME_KEY, string(), LABEL_KEY, string(), AgentRefusal.CONFIRM_KEY, string(),
@@ -839,13 +843,15 @@ final class AgentTools {
 	 * Returns the schema of a grid of an observation: a data grid or repeater by its binding, or a list grid, list
 	 * repeater or tree grid by its name with its query or model; its columns, its rows (each with its bizId, its typed
 	 * values, and what it offers; a list grid's with its module and document, a tree grid's with its parent's bizId) and
-	 * what it offers.
+	 * what it offers. A data grid's column of a combo or radio with a constant or variant domain lists its options, as a
+	 * field does.
 	 *
 	 * @return a new schema; never {@code null}
 	 */
 	private static @Nonnull Map<String, Object> grid() {
 		Map<String, Object> column = object(map(BINDING_KEY, string(), LABEL_KEY, string(), TYPE_KEY, string(), EDITABLE_KEY, bool(),
-													SORTABLE_KEY, bool(), FILTERABLE_KEY, bool()),
+													SORTABLE_KEY, bool(), FILTERABLE_KEY, bool(), OPTIONS_KEY, array(option()),
+													OPTIONS_TRUNCATED_KEY, bool()),
 												BINDING_KEY, LABEL_KEY, EDITABLE_KEY);
 		Map<String, Object> row = object(map(Bean.DOCUMENT_ID, string(), MODULE_KEY, string(), DOCUMENT_KEY, string(),
 												PARENT_ID_KEY, string(), VALUES_KEY, map(SCHEMA_TYPE, OBJECT_TYPE),
@@ -857,6 +863,15 @@ final class AgentTools {
 							CAN_SELECT_KEY, bool(), COLUMNS_KEY, array(column), ROWS_KEY, array(row), OFFSET_KEY, integer(),
 							TOTAL_KEY, integer(), TRUNCATED_KEY, bool()),
 						KIND_KEY, INLINE_KEY, CAN_ADD_KEY, CAN_SELECT_KEY, COLUMNS_KEY, ROWS_KEY, TOTAL_KEY, TRUNCATED_KEY);
+	}
+
+	/**
+	 * Returns the schema of an option of a field or a data grid's column: a domain value's code and description.
+	 *
+	 * @return a new schema; never {@code null}
+	 */
+	private static @Nonnull Map<String, Object> option() {
+		return object(map(CODE_KEY, string(), DESCRIPTION_KEY, string()), CODE_KEY, DESCRIPTION_KEY);
 	}
 
 	/**

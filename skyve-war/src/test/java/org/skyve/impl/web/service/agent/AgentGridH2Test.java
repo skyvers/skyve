@@ -39,12 +39,17 @@ import org.skyve.agent.AgentConfirmation;
 import org.skyve.domain.Bean;
 import org.skyve.domain.types.Decimal2;
 import org.skyve.domain.types.Decimal5;
+import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.util.UtilImpl;
+import org.skyve.metadata.controller.ImplicitActionName;
+import org.skyve.metadata.repository.ProvidedRepository;
 import org.skyve.metadata.user.DocumentPermission;
 import org.skyve.metadata.user.User;
 import org.skyve.persistence.Persistence;
+import org.skyve.web.WebContext;
 
+import modules.kitchensink.AgentGridFixtureRow.AgentGridFixtureRowBizlet;
 import modules.kitchensink.domain.AgentFixtureCategory;
 import modules.kitchensink.domain.AgentGridFixture;
 import modules.kitchensink.domain.AgentGridFixtureLine;
@@ -52,6 +57,7 @@ import modules.kitchensink.domain.AgentGridFixtureRow;
 import modules.kitchensink.domain.ConditionsFixture;
 import modules.kitchensink.domain.ConditionsFixtureNode;
 import modules.kitchensink.domain.EscapingFixture;
+import modules.kitchensink.domain.InlineGrid;
 import modules.kitchensink.domain.LookupDescription;
 import modules.kitchensink.domain.ModelLookupFixture;
 import modules.kitchensink.domain.ModelLookupRow;
@@ -89,6 +95,8 @@ class AgentGridH2Test extends AbstractSkyveTest {
 	private static final String NEVER_ACTION = "NeverAction";
 	private static final String TRAVEL = "Travel";
 	private static final String GRIDS = AgentTools.GRIDS_KEY;
+	private static final String KITCHEN_SINK_DOCUMENT = "KitchenSink";
+	private static final String INLINE_GRID = "inlineGrid";
 
 	private boolean originalAccessControl;
 	private boolean addedAgentRole;
@@ -193,6 +201,7 @@ class AgentGridH2Test extends AbstractSkyveTest {
 		AgentAnswer gridOnly = client.call(AgentTools.SET, args(conversation, AgentTools.GRID_KEY, LINES,
 																AgentTools.BINDING_KEY, AgentGridFixtureLine.namePropertyName, AgentTools.VALUE_KEY, "X"));
 		AgentAnswer notARow = cell(conversation, LINES, "x').name", AgentGridFixtureLine.namePropertyName, "X");
+		AgentAnswer bracketed = cell(conversation, LINES, "x[0]", AgentGridFixtureLine.namePropertyName, "X");
 		Map<String, Object> saved = ok(client.call(AgentTools.SAVE, args(conversation)));
 		AgentGridFixture stored = stored(bizId(saved));
 
@@ -207,6 +216,8 @@ class AgentGridH2Test extends AbstractSkyveTest {
 					() -> assertRefused(noRow, AgentRefusal.NOT_FOUND),
 					() -> assertRefused(gridOnly, AgentRefusal.BAD_REQUEST),
 					() -> assertRefused(notARow, AgentRefusal.BAD_REQUEST),
+					() -> assertRefused(bracketed, AgentRefusal.BAD_REQUEST),
+					() -> assertEquals("A row is a bizId", bracketed.message()),
 					() -> assertEquals("L1", storedLine.getName()),
 					() -> assertEquals(new Decimal2("2.25"), storedLine.getAmount()),
 					() -> assertNull(storedLine.getCode()));
@@ -469,13 +480,13 @@ class AgentGridH2Test extends AbstractSkyveTest {
 
 	/**
 	 * A list grid that continues the conversation opens its row's record in the same conversation, as a record of its
-	 * own: it is set and saved with ok, which goes back to the record below; its add opens a new record there too,
-	 * which cancel leaves unsaved, going back again.
+	 * own, once the record below is saved: it is set and saved with ok, which goes back to the record below; its add
+	 * opens a new record there too, which cancel leaves unsaved, going back again.
 	 */
 	@Test
 	void aListGridThatContinuesTheConversationOpensItsRecordsInIt() {
 		String listed = category("Listed " + System.nanoTime(), AgentFixtureCategory.Kind.travel, true, true).getBizId();
-		String conversation = client.setOk(client.conversation(GRID_FIXTURE), NAME, "Listing");
+		String conversation = c(ok(client.call(AgentTools.SAVE, args(client.setOk(client.conversation(GRID_FIXTURE), NAME, "Listing")))));
 		Map<String, Object> opened = ok(zoomIn(conversation, LISTED, listed));
 		String rated = client.setOk(c(opened), AgentFixtureCategory.taxRatePropertyName, new BigDecimal("0.25"));
 		Map<String, Object> back = ok(client.call(AgentTools.OK, args(rated)));
@@ -548,13 +559,11 @@ class AgentGridH2Test extends AbstractSkyveTest {
 	void aTreeGridsRowsNameTheirParents() {
 		ConditionsFixtureNode root = ConditionsFixtureNode.newInstance();
 		root.setText("Root " + System.nanoTime());
-		root = AgentFixtures.commit(root);
+		String rootId = AgentFixtures.commit(root).getBizId();
 		ConditionsFixtureNode child = ConditionsFixtureNode.newInstance();
 		child.setText("Child " + System.nanoTime());
-		child.setBizParentId(root.getBizId());
-		child = AgentFixtures.commit(child);
-		String rootId = root.getBizId();
-		String childId = child.getBizId();
+		child.setBizParentId(rootId);
+		String childId = AgentFixtures.commit(child).getBizId();
 		Map<String, Object> paged = ok(client.call(AgentTools.ROWS, args(client.conversation(GRID_FIXTURE), AgentTools.BINDING_KEY, NODES,
 																			AgentTools.LIMIT_KEY, Integer.valueOf(AgentTools.MAX_ROWS_LIMIT))));
 
@@ -685,7 +694,7 @@ class AgentGridH2Test extends AbstractSkyveTest {
 		assertAll(() -> assertRefused(otherRow, AgentRefusal.CONFIRMATION_EXPIRED),
 					() -> assertRefused(otherTool, AgentRefusal.CONFIRMATION_EXPIRED),
 					() -> assertRefused(changedMeanwhile, AgentRefusal.CONFIRMATION_EXPIRED),
-					() -> assertEquals("Agent Grid Fixture: Bound", stored.title(), "titled from the stored record"),
+					() -> assertEquals("Agent Grid Fixture: Bound", stored.title(), "titled from the record"),
 					() -> assertEquals(Integer.valueOf(1), value(ran, AgentGridFixture.humanCountPropertyName)));
 	}
 
@@ -876,6 +885,110 @@ class AgentGridH2Test extends AbstractSkyveTest {
 					() -> assertRefused(filtered, AgentRefusal.BAD_REQUEST));
 	}
 
+	/**
+	 * A row's zoom remembers the grid it was opened from when two grids show the same collection: on a view built in
+	 * code, Rows offers remove and its second grid does not, so Remove is listed and works zoomed in from Rows, and is
+	 * neither listed nor run zoomed in from the second grid.
+	 */
+	@Test
+	void aRowsZoomRemembersTheGridItWasOpenedFrom() {
+		ProvidedRepository repository = AgentFixtures.spyRepository();
+		try {
+			AgentFixtures.substituteView(c, KITCHEN_SINK, GRID_FIXTURE, """
+					<form>
+						<column />
+						<row>
+							<item>
+								<textField binding="name" />
+							</item>
+						</row>
+					</form>
+					<dataGrid binding="rows" title="Rows">
+						<boundColumn binding="name" />
+					</dataGrid>
+					<dataGrid binding="rows" title="Rows again" disableRemove="true">
+						<boundColumn binding="name" />
+					</dataGrid>
+					<actions>
+						<defaults />
+					</actions>
+					""");
+			String conversation = client.setOk(client.conversation(GRID_FIXTURE), NAME, "Two grids");
+			Map<String, Object> second = ok(add(conversation, ROWS + "#2"));
+			AgentAnswer secondRemove = client.call(AgentTools.REMOVE, args(c(second)));
+			String row = rowId(grid(ok(zoomOut(client.setOk(c(second), AgentGridFixtureRow.namePropertyName, "Twice shown"))), ROWS), 0);
+			Map<String, Object> first = ok(zoomIn(conversation, ROWS, row));
+			Map<String, Object> removed = ok(client.call(AgentTools.REMOVE, args(c(first))));
+
+			assertAll(() -> assertFalse(actions(second).contains("Remove"), actions(second).toString()),
+						() -> assertRefused(secondRemove, "disabled"),
+						() -> assertTrue(actions(first).contains("Remove"), actions(first).toString()),
+						() -> assertEquals(List.of(), rowIds(grid(removed, ROWS))));
+		}
+		finally {
+			ProvidedRepositoryFactory.set(repository);
+		}
+	}
+
+	/**
+	 * A row that application code takes out of its collection while the agent is zoomed into it is refused as not
+	 * found, and nothing is changed: here the row bizlet's ZoomOut removes the row and answers another one in its
+	 * place.
+	 */
+	@Test
+	void aZoomedRowThatApplicationCodeRemovesIsNotFound() {
+		ProvidedRepository repository = AgentFixtures.spyRepository();
+		try {
+			AgentFixtures.substituteBizlet(AgentGridFixtureRow.DOCUMENT_NAME, new AgentGridFixtureRowBizlet() {
+				@Override
+				public AgentGridFixtureRow preExecute(ImplicitActionName actionName,
+														AgentGridFixtureRow bean,
+														Bean parentBean,
+														WebContext webContext)
+				throws Exception {
+					if (actionName == ImplicitActionName.ZoomOut) {
+						Objects.requireNonNull(bean.getParent(), "the fixture").getRows().remove(bean);
+						return AgentGridFixtureRow.newInstance();
+					}
+					return super.preExecute(actionName, bean, parentBean, webContext);
+				}
+			});
+			String conversation = client.setOk(client.conversation(GRID_FIXTURE), NAME, "Removed");
+			String zoomed = client.setOk(c(ok(add(conversation, ROWS))), AgentGridFixtureRow.namePropertyName, "Taken out");
+			AgentAnswer out = zoomOut(zoomed);
+			Map<String, Object> still = ok(client.observe(zoomed));
+
+			assertAll(() -> assertRefused(out, AgentRefusal.NOT_FOUND),
+						() -> assertEquals("The zoomed-in rows is no longer there: application code removed it, so nothing was changed", out.message()),
+						() -> assertEquals(AgentGridFixtureRow.DOCUMENT_NAME, still.get(AgentTools.DOCUMENT_KEY), "still zoomed in"));
+		}
+		finally {
+			ProvidedRepositoryFactory.set(repository);
+		}
+	}
+
+	/**
+	 * An inline grid's combo columns list their options, as a combo field does, unless their domain is dynamic, whose
+	 * values are each row's own; a cell is set to an offered option's code.
+	 */
+	@Test
+	void anInlineGridsComboColumnsListTheirOptions() {
+		Map<String, Object> added = ok(add(client.conversation(KITCHEN_SINK_DOCUMENT), INLINE_GRID));
+		Map<String, Object> inline = grid(added, INLINE_GRID);
+		List<Map<String, Object>> constantOptions = list(column(inline, InlineGrid.constantDomainPropertyName), AgentTools.OPTIONS_KEY);
+		Object code = constantOptions.get(1).get(AgentTools.CODE_KEY);
+		Map<String, Object> set = ok(cell(c(added), INLINE_GRID, rowId(inline, 0), InlineGrid.constantDomainPropertyName, code));
+
+		assertAll(() -> assertEquals(List.of(Map.of(AgentTools.CODE_KEY, "one", AgentTools.DESCRIPTION_KEY, "One (1)!"),
+												Map.of(AgentTools.CODE_KEY, "two", AgentTools.DESCRIPTION_KEY, "Two (2)!"),
+												Map.of(AgentTools.CODE_KEY, "three", AgentTools.DESCRIPTION_KEY, "Three (3)!")),
+											constantOptions),
+					() -> assertFalse(list(column(inline, InlineGrid.variantDomainPropertyName), AgentTools.OPTIONS_KEY).isEmpty()),
+					() -> assertNull(column(inline, InlineGrid.dynamicDomainPropertyName).get(AgentTools.OPTIONS_KEY), "a dynamic domain's are per row"),
+					() -> assertNull(column(inline, InlineGrid.booleanFlagPropertyName).get(AgentTools.OPTIONS_KEY), "not a combo"),
+					() -> assertEquals("two", rowValues(grid(set, INLINE_GRID), 0).get(InlineGrid.constantDomainPropertyName)));
+	}
+
 	// harness
 
 	/** Adds a row through a grid or a lookup. */
@@ -934,6 +1047,16 @@ class AgentGridH2Test extends AbstractSkyveTest {
 		for (Map<String, Object> column : list(grid, AgentTools.COLUMNS_KEY)) {
 			if (binding.equals(column.get(AgentTools.BINDING_KEY))) {
 				return column.get(AgentTools.EDITABLE_KEY);
+			}
+		}
+		throw new AssertionError(binding + " is not a column of " + grid);
+	}
+
+	/** Returns a grid's column by its binding, which the grid must list. */
+	private static Map<String, Object> column(Map<String, Object> grid, String binding) {
+		for (Map<String, Object> column : list(grid, AgentTools.COLUMNS_KEY)) {
+			if (binding.equals(column.get(AgentTools.BINDING_KEY))) {
+				return column;
 			}
 		}
 		throw new AssertionError(binding + " is not a column of " + grid);
