@@ -79,6 +79,15 @@ final class AgentQuery {
 		@Nonnull Column unqueryable() {
 			return new Column(key, column, title, attribute, false, false);
 		}
+
+		/**
+		 * Returns the column as a list whose model has no filter shows it: sortable as before, but not filterable.
+		 *
+		 * @return a new column; never {@code null}
+		 */
+		@Nonnull Column unfilterable() {
+			return new Column(key, column, title, attribute, sortable, false);
+		}
 	}
 
 	/**

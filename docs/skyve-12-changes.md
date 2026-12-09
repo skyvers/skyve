@@ -1712,7 +1712,7 @@ what the view shows the user and lets the user change, and runs only the actions
   handlers and rerenders. A value the widget would not offer (a combo's or lookup's), a field the view hides or
   disables, or a number outside a spinner's range is refused; if one value of a call is refused, none of the call is
   kept. A cell of an inline data grid is set with the grid's binding and the row's id (`grid` and `row`) beside the
-  column's binding.
+  column's binding, by a user who may update the row's document, as SmartClient's grid requires.
 - `find`: the records a lookup would offer for a search text, a page at a time, as the lookup's own list (its filter
   parameters included) shows them. The text is matched as PrimeFaces' lookup matches it, so case matters where the
   database compares text with case (H2 and PostgreSQL). `set` of a lookup takes one of their ids.
@@ -1725,8 +1725,11 @@ what the view shows the user and lets the user change, and runs only the actions
   into or removed) and what it offers. `rows` reads more of a grid's rows (up to 200 a call), and a list grid's rows
   filtered and sorted on its filterable and sortable columns; the list's own parameters come from the record, never
   from the agent. `add` adds a row to a data grid (with the row bizlet's `preExecute(Add)`; a grid's added handlers
-  are not run, as no browser runs them) and zooms into it unless the grid is inline; `remove` removes a row, or the
-  row zoomed into, running the bizlet's `preExecute(Remove)` and the grid's removed handlers; `select` selects a row,
+  are not run, as no browser runs them) and zooms into it unless the grid is inline; `remove` removes a row, for a user
+  who may delete the row's document, as both browsers require, or the data grid row zoomed into when it is not yet
+  saved or the user may delete it (as SmartClient's zoomed-in view offers Remove), running the
+  bizlet's `preExecute(Remove)` and the grid's removed handlers; an association zoomed into is cleared by setting its
+  field to null, never removed; `select` selects a row,
   setting the grid's selected id binding and running its selected handlers. A list grid's zoom and add open its
   record in a new conversation, whose observation names the one it came from (`openedFrom`), or in the same
   conversation when the grid continues it.
@@ -1759,7 +1762,7 @@ this ...?") unless the view gives its own. **Only a delete and an action tagged 
 person**, and an action tagged `@AgentPolicy(never)` is refused `notForAgents` wherever the agent reaches it (a button,
 a field's or grid's server handler); see [Tagging actions for agents](#tagging-actions-for-agents). Every other action
 runs on the agent's `confirmed: true` alone. A delete, or a call that reaches a `human` action (its button, or a `set`,
-`select`, `add`, `remove` or `zoomOut` whose handlers run it), needs the person, not the agent: it is refused
+`select`, `remove` or `zoomOut` whose handlers run it), needs the person, not the agent: it is refused
 `humanConfirmationRequired` and nothing of the call is kept, so that the person does it in Skyve, unless the agent's MCP
 client can ask the person. A record changed or deleted elsewhere since the conversation read it is refused `invalid` at
 the agent's delete, before anyone is asked. A client of MCP revision 2026-07-28 that declares form elicitation is asked
@@ -1901,10 +1904,14 @@ public class Truncate implements ServerSideAction<DataMaintenance> { ... }
 
 An untagged action runs as any other: when the view offers it to the user, on the agent's `confirmed: true` if the
 view asks for a confirmation. The policy is checked wherever an agent can reach the action: its button or link
-(`action`), a field's `server` event action during `set`, and a grid's or lookup's handlers during `select`, `add`,
-`remove` and `zoomOut`. A `never` action is refused `notForAgents` before anything of the call runs. A `human` action
-holds the whole call for the person's confirmation (see Confirmations above); once confirmed, the same call runs
-again with that action allowed, and another `human` action it then reaches is asked about in turn. The tag is
+(`action`), a field's `server` event action during `set`, and a grid's or lookup's handlers during `select`,
+`remove` and `zoomOut`. A `never` action is refused `notForAgents` before anything of the call runs (an action the
+view declares is refused so even where the view does not offer it). A `human` action holds the whole call for the
+person's confirmation (see Confirmations above), and the person is asked about the record the action runs on (for a
+`zoomOut` or a zoomed-in `remove`, the record below the row or record zoomed into); once confirmed, the same call runs
+again with that action allowed, and another `human` action it then reaches is asked about in turn. An observation
+lists each action the view offers with its `policy` (`"human"` or `"never"`; absent when untagged), so the agent can
+tell its user that a person will be asked, or that the button is there for the user alone. The tag is
 `@Inherited`: a customer override that extends a tagged class keeps the tag unless it declares its own, and an
 override that does not extend the module's class must tag itself (`AgentPolicy.Kind.of(actionClass)` reads it).
 
@@ -1913,16 +1920,18 @@ or configuration changes): `never` for what an agent must not do even with a per
 needs one. Skyve tags its admin module's:
 
 - `never`: DataMaintenance Truncate, TruncateAuditLog, Drop, Create and Sync; ControlPanel DeleteTestData,
-  GenerateTestData, SwapCustomer, ExecuteQuery and ExecuteSAIL; Startup SaveChanges. They change the schema, wipe
-  data, swap the customer, run raw queries or scripts, or rewrite the server's configuration.
+  GenerateTestData, SwapCustomer, ExecuteQuery and ExecuteSAIL; Startup SaveChanges; ReportDataset TestQuery;
+  DocumentCreator Submit; AgentToken Issue; Tag BulkDocumentAction. They change the schema, wipe data, swap the
+  customer, run raw queries or scripts, rewrite the server's configuration or metadata, mint agent tokens, or run
+  any document's action in bulk without that action's own policy.
 - `human`: DataMaintenance Restore, DeleteBackup, Backup, DropIndexing, Reindex, ReindexData, ReindexContent,
   RefreshDocumentTuples and CollectContentGarbage; Communication SendNow, TestSend, CreateFiles and DeleteBatch;
   UserList InviteUsers and CreateUsers; User ResendActivation, SignOutEverywhere and GeneratePassword;
-  SelfRegistration ResendActivation; Job CancelJob and RerunJob; Jobs DeleteCompletedJobs; MonitoringDashboard Purge;
-  ControlPanel EvictFromCache, EvictSelectedCache and StopOrStartSelectedCache; Tag Clear, TagAll,
-  PerformCombination and BulkDocumentAction; Configuration SendMail; JobSchedule RunJobNow; UserAccount
-  SignOutOtherSessions; ImportExport RunImport. They delete or rebuild data or indexes, send mail, end sessions,
-  change passwords, or act in bulk.
+  SelfRegistration ResendActivation and Register; ChangePassword MakePasswordChange; Job CancelJob and RerunJob; Jobs
+  DeleteCompletedJobs; MonitoringDashboard Purge; ControlPanel EvictFromCache, EvictSelectedCache and
+  StopOrStartSelectedCache; Tag Clear, TagAll and PerformCombination; Configuration SendMail; JobSchedule RunJobNow;
+  UserAccount SignOutOtherSessions; ImportExport RunImport. They delete or rebuild data or indexes, send mail, end
+  sessions, create users, change passwords, or act in bulk.
 
 What an agent sees of a view, grids included, follows the view as the user is shown it: every condition is evaluated
 against the record the view is shown for (a zoomed-in row's own record when zoomed in), and a grid's conditions

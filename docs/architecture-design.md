@@ -1286,23 +1286,38 @@ flowchart LR
 - **Grids and zoom** — an observation lists the view's visible grids last (`grids`): a data grid's rows (bizId,
   column values, `canZoom`, `canRemove`) and a list or tree grid's (with module, document and, for a tree, `parentId`),
   at most 50 a grid with `total` and `truncated`; `rows` pages one grid (at most 200 a page) and filters and sorts a
-  list grid on its filterable and sortable columns. A secret column is never listed. `ViewGuard.Grid` decides what a
-  grid offers and `ActionAvailability.isFrameActionOffered` the OK, Cancel, ZoomOut and Remove buttons. Zooming
+  list grid on its filterable and sortable columns (a query's pages are in a total order, bizId breaking ties; a list
+  model's are in the model's own order). A list whose model has no filter (as admin's backups) is listed and its rows
+  found by reading it a page at a time, but not filtered. A secret column is never listed. Each observation reads
+  every list grid of the view again, so a view with several list grids costs a query each per call.
+  `ViewGuard.Grid` decides what a grid offers and `ActionAvailability.isFrameActionOffered` the OK, Cancel, ZoomOut and
+  Remove buttons. Zooming
   pushes a frame on the conversation's `AgentWebContext` (`Frame`: a data grid row, an association's `zoomIn`, a
   lookup's Edit or New, or a list grid row in a `continueConversation` list grid); the observed record, view and
   guard are the top frame's, and its bean is reached from the root each call. `zoomIn` and `add` run the child's
   bizlet `preExecute` (`Edit` or `Add`); `zoomOut` runs `preExecute(ZoomOut)`, validates the child against its
   document and bizlet (an invalid child keeps the frame), pops it, orders a data grid's collection, and runs the
   grid's edited or the lookup's edited or added handlers; `remove` runs `preExecute(Remove)` and the grid's removed
-  handlers. Save, ok and delete are refused `zoomedIn` below the record, and zoomOut `notZoomedIn` at it. A list grid
+  handlers. `remove` with no row removes the row zoomed into only as SmartClient's zoomed-in view offers it: a data
+  grid's row of a grid that offers remove, not yet saved or with the user's right to delete it (an association is
+  cleared with `set` to null, never removed). Save, ok and delete are refused `zoomedIn` below the record, and
+  zoomOut `notZoomedIn` at it. A list grid
   that does not continue the conversation opens its row (zoom) or a new record (add, with the grid's filter
   parameters as new parameters) in a new conversation whose answer names the one it came from (`openedFrom`); the
   old one is unchanged. Every operation checks the user's rights on the row's document as the renderers do (read to
-  zoom, update to edit through a lookup, create to add, delete to remove a persisted child of a child collection).
+  zoom, update to edit through a lookup or to set an inline cell, create to add, delete to remove a row from its grid
+  or a saved row from its zoom), and not the record's: the right to update the record is what `save` checks, as for
+  a field's `set`.
 - **Agent policy** — `@AgentPolicy` (skyve-core, `org.skyve.metadata.controller`, `@Inherited`) tags an action class
-  `human` or `never`; untagged is `agent`. The engine checks it, before anything of the call runs, wherever the
-  call can reach the action: its button, a `server` event handler during `set`, and a grid's or lookup's handlers
-  during `select`, `add`, `remove` and `zoomOut`. `never` is refused `notForAgents`; `human` holds the whole call.
+  `human` or `never`; an untagged action runs on 1b's rule (offered, and confirmed when the view asks). The engine
+  checks it, before anything of the call runs, wherever the call can reach the action: its button, a `server` event
+  handler during `set`, and a grid's or lookup's handlers during `select`, `remove` and `zoomOut`; and again as each
+  handler runs, against the document then in hand. `never` is refused `notForAgents` (an action the view declares is
+  refused so even when the view does not offer it); `human` holds the whole call, and the person is asked about the
+  record the handlers run on (below the frame, for `zoomOut` and a zoomed-in `remove`). A policy that cannot be read
+  (a class that is not a server-side action) is refused `unsupported`, never taken as untagged. The observation lists
+  each offered action with its `policy` (`human` or `never`; absent when untagged), so an agent knows that a person
+  will be asked, or that only the person can run it in Skyve.
 - **`AgentWebContext` and `AgentConversations`** (skyve-web) — a conversation is an `AgentWebContext`, an
   `AbstractWebContext` with no HTTP session: it keeps growls and messages as text, refuses background tasks, holds
   the principal key that opened it and a pending confirmation, and its `cacheConversationAndCycleTransaction()` keeps
