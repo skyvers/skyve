@@ -1,6 +1,7 @@
 package org.skyve.sail.engine;
 
 import java.util.List;
+import java.util.Locale;
 
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
@@ -17,13 +18,16 @@ import jakarta.annotation.Nullable;
  * @param step the step much as it appears in SAIL XML, with its attributes (a password masked); never {@code null}
  * @param outcome what happened; never {@code null}
  * @param reason why the step failed or was not run, or {@code null} when it passed
+ * @param holds each confirmation the step met and how the script answered it, in the order met (empty if none); a
+ * 			lost or extra hold shows when two runs are compared; never {@code null}
  */
 public record EngineStepResult(@Nonnull String procedure,
 								int number,
 								@Nonnull String opCode,
 								@Nonnull String step,
 								@Nonnull Outcome outcome,
-								@Nullable String reason) {
+								@Nullable String reason,
+								@Nonnull List<Hold> holds) {
 	/**
 	 * What happened to a step.
 	 */
@@ -39,8 +43,69 @@ public record EngineStepResult(@Nonnull String procedure,
 	}
 
 	/**
+	 * What a confirmation is for.
+	 */
+	public enum HoldKind {
+		/** The engine holds a delete for the person. */
+		DELETE("delete"),
+		/** The engine holds an action tagged {@code @AgentPolicy(human)} (or a call that reaches one) for the person. */
+		HUMAN_ACTION("human action"),
+		/** The view's action asks for confirmation, as a browser's dialog does. */
+		VIEW_CONFIRMATION("view confirmation");
+
+		/** What the table calls the kind. */
+		private final String label;
+
+		/**
+		 * Creates a kind.
+		 *
+		 * @param label what the table calls it; never {@code null}
+		 */
+		HoldKind(String label) {
+			this.label = label;
+		}
+	}
+
+	/**
+	 * How the script answered a confirmation.
+	 */
+	public enum HoldAnswer {
+		/** The step confirmed it, as a person clicking OK. */
+		CONFIRMED,
+		/** The step declined it ({@code confirm="false"}), and what it asked for did not run. */
+		DECLINED
+	}
+
+	/**
+	 * A confirmation a step met: what was held and how the script answered. It never holds the id of the engine's
+	 * pending confirmation, which is single use and lets a call run.
+	 *
+	 * <p>Threading: the record is immutable.
+	 *
+	 * @param kind what the confirmation is for; never {@code null}
+	 * @param tool the tool the step called, whose call was held or whose action asks; never {@code null}
+	 * @param subject the record the engine's hold is on (its title), or the view's action that asks; never {@code null}
+	 * @param message what the person is asked, as plain text, which names the action or delete; never {@code null}
+	 * @param answer how the script answered it; never {@code null}
+	 */
+	public record Hold(@Nonnull HoldKind kind,
+						@Nonnull String tool,
+						@Nonnull String subject,
+						@Nonnull String message,
+						@Nonnull HoldAnswer answer) {
+		/**
+		 * Describes the hold on one line, as the table shows it.
+		 *
+		 * @return the description; never {@code null}
+		 */
+		public @Nonnull String describe() {
+			return kind.label + " held by " + tool + " on " + subject + " (" + message + "): " + answer.name().toLowerCase(Locale.ROOT);
+		}
+	}
+
+	/**
 	 * Lays results out as a table a person can read, one step a line: the outcome, the procedure and step number, the
-	 * step, and the reason.
+	 * step, and the reason, then a line for each confirmation it met.
 	 *
 	 * <p>Complexity: O(n) in the total length of the results.
 	 *
@@ -63,6 +128,9 @@ public record EngineStepResult(@Nonnull String procedure,
 			String reason = result.reason();
 			if (reason != null) {
 				table.append(" -- ").append(reason);
+			}
+			for (Hold hold : result.holds()) {
+				table.append("\n              hold: ").append(hold.describe());
 			}
 		}
 		return table.toString();
