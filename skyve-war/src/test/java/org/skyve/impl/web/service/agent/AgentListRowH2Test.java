@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.skyve.impl.web.service.agent.AgentConversationClient.value;
 import static org.skyve.impl.web.service.agent.AgentConversationClient.AGENT_USER;
@@ -21,6 +22,7 @@ import static org.skyve.impl.web.service.agent.AgentFixtures.category;
 import java.math.BigDecimal;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.Supplier;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -28,6 +30,8 @@ import org.junit.jupiter.api.Test;
 import org.skyve.CORE;
 import org.skyve.agent.AgentAnswer;
 import org.skyve.domain.PersistentBean;
+import org.skyve.domain.messages.Message;
+import org.skyve.domain.messages.ValidationException;
 import org.skyve.domain.types.Decimal5;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.persistence.AbstractPersistence;
@@ -55,14 +59,39 @@ import modules.test.AbstractSkyveTest;
  * own persistence, below the fixture: a record with unsaved changes opens none of them, as SmartClient refuses; a
  * record opened there and cancelled is not saved with the fixture, nor is anything it reached, and the fixture is read
  * again; a record deleted there leaves the fixture in the conversation's persistence, still usable; and a record
- * deleted writes no other record's unsaved change. A bizlet put in place by a Mockito spy of the repository changes
- * the fixture from a category's frame.
+ * deleted writes no other record's unsaved change. A record opened from a record opened so, or from the fixture's
+ * Category, leaves the records below it as they were stored, or ends the conversation once they are gone; and a record
+ * opened in a new conversation that fails is not opened. A bizlet or view put in place by a Mockito spy of the
+ * repository changes the fixture from a category's frame, fails a category's opening, or gives a category its own list
+ * grid that continues the conversation.
  */
 @SuppressWarnings("java:S5960") // assertions are test-only
 class AgentListRowH2Test extends AbstractSkyveTest {
 	private static final String GRID_FIXTURE = AgentGridFixture.DOCUMENT_NAME;
 	private static final String NAME = AgentGridFixture.namePropertyName;
 	private static final String LISTED = "qAgentFixtureCategories#3";
+	/**
+	 * The fixture's first categories list grid, which opens its records in a new conversation, and the only one of
+	 * {@link #CATEGORY_VIEW}, which continues the conversation.
+	 */
+	private static final String CATEGORIES = "qAgentFixtureCategories";
+	/** A category's view with its fields and a list grid of the categories that continues the conversation. */
+	private static final String CATEGORY_VIEW = """
+			<form>
+				<column />
+				<row>
+					<item>
+						<textField binding="name" />
+					</item>
+				</row>
+				<row>
+					<item>
+						<textField binding="taxRate" />
+					</item>
+				</row>
+			</form>
+			<listGrid query="qAgentFixtureCategories" title="Other categories" continueConversation="true" />
+			""";
 	private static final String NOTES = "qAgentFrameFixtureNotes";
 	private static final String TAX_RATE = AgentFixtureCategory.taxRatePropertyName;
 	/** The tax rate {@link AgentFixtures#category} commits. */
@@ -298,6 +327,79 @@ class AgentListRowH2Test extends AbstractSkyveTest {
 	}
 
 	/**
+	 * A category opened from a category's own list grid, itself opened from the fixture's: the second opens while
+	 * nothing below has changed, and is refused once the first has a change; cancelling the second reads both records
+	 * below again, and leaves the first as it was stored. Opened from the fixture's Category instead, whose category
+	 * someone else then takes away, the cancel answers not found and ends the conversation.
+	 */
+	@Test
+	void aListGridRecordOpenedFromAnotherLeavesBothBelow() {
+		AgentFixtures.substituteView(c, KITCHEN_SINK, AgentFixtureCategory.DOCUMENT_NAME, CATEGORY_VIEW);
+		String first = category("First " + System.nanoTime(), AgentFixtureCategory.Kind.travel, true, true).getBizId();
+		String second = category("Second " + System.nanoTime(), AgentFixtureCategory.Kind.travel, true, true).getBizId();
+		String opened = c(ok(client.open(open(KITCHEN_SINK, GRID_FIXTURE, storedRoot("Nested root")))));
+		ok(zoomIn(client, opened, first));
+		client.setOk(c(ok(zoomInCategories(opened, second))), TAX_RATE, new BigDecimal("0.22"));
+		Map<String, Object> cancelled = ok(client.observe(c(ok(client.call(AgentTools.CANCEL, args(opened))))));
+		AgentAnswer refused = zoomInCategories(client.setOk(opened, TAX_RATE, new BigDecimal("0.33")), second);
+		ok(client.call(AgentTools.CANCEL, args(opened)));
+
+		AgentFixtureCategory held = category("Taken " + System.nanoTime(), AgentFixtureCategory.Kind.travel, true, true);
+		AgentGridFixture holder = AgentGridFixture.newInstance();
+		holder.setName("Taken from");
+		holder.setCategory(held);
+		String holderId = AgentFixtures.commit(holder).getBizId();
+		String below = c(ok(client.open(open(KITCHEN_SINK, GRID_FIXTURE, holderId))));
+		String zoomed = c(ok(client.call(AgentTools.ZOOM_IN, args(below, AgentTools.BINDING_KEY, AgentGridFixture.categoryPropertyName))));
+		ok(zoomInCategories(zoomed, second));
+		uncategoriseElsewhere(holderId);
+		AgentAnswer orphaned = client.call(AgentTools.CANCEL, args(below));
+		AgentAnswer after = client.observe(below);
+
+		assertAll(() -> assertEquals(first, bizId(cancelled), "back in the first"),
+					() -> assertRefused(refused, "disabled"),
+					() -> assertEquals(STORED_RATE, storedCategory(first).getTaxRate()),
+					() -> assertEquals(STORED_RATE, storedCategory(second).getTaxRate()),
+					() -> assertRefused(orphaned, AgentRefusal.NOT_FOUND),
+					() -> assertRefused(after, AgentRefusal.CONVERSATION_ENDED));
+	}
+
+	/**
+	 * A fixture deleted once the user may no longer read it, after the person agreed, is refused for security and not
+	 * deleted.
+	 */
+	@Test
+	void aRecordNoLongerReadableIsNotDeleted() {
+		String rootId = storedRoot("Not deleted");
+		String opened = c(ok(client.open(open(KITCHEN_SINK, GRID_FIXTURE, rootId))));
+		Map<String, Object> deleteArgs = args(opened, AgentTools.CONFIRMED_KEY, Boolean.TRUE);
+		AgentAnswer asked = client.call(AgentTools.DELETE, deleteArgs);
+		// the kitchen sink's role reads the fixture in the user's data group only
+		client.principal().user().setDataGroupId("another data group");
+		AgentAnswer deleted = client.confirm(Objects.requireNonNull(asked.confirmation(), "asked").id(), deleteArgs);
+
+		assertAll(() -> assertRefused(deleted, AgentRefusal.SECURITY),
+					() -> assertEquals("Not deleted", stored(rootId).getName()));
+	}
+
+	/**
+	 * A category opened in a new conversation from a list grid that does not continue the conversation, whose bizlet
+	 * fails as it is opened: a validation failure is refused as invalid, and a checked exception fails the call.
+	 */
+	@Test
+	void aRecordOpenedInANewConversationThatFailsIsNotOpened() {
+		String listed = category("Failing " + System.nanoTime(), AgentFixtureCategory.Kind.travel, true, true).getBizId();
+		String conversation = client.setOk(client.conversation(GRID_FIXTURE), AgentGridFixture.kindPropertyName, "Travel");
+		AgentFixtures.substituteBizlet(AgentFixtureCategory.DOCUMENT_NAME, failingOnEdit(() -> new ValidationException(new Message("Not now"))));
+		AgentAnswer invalid = zoomInCategories(conversation, listed);
+		AgentFixtures.substituteBizlet(AgentFixtureCategory.DOCUMENT_NAME, failingOnEdit(() -> new Exception("Checked")));
+		IllegalStateException failed = assertThrows(IllegalStateException.class, () -> zoomInCategories(conversation, listed));
+
+		assertAll(() -> assertRefused(invalid, AgentRefusal.INVALID),
+					() -> assertEquals("Checked", Objects.requireNonNull(failed.getCause(), "the cause").getMessage()));
+	}
+
+	/**
 	 * A fixture deleted after a change to its category, which the user may only read, does not write that change: the
 	 * person is asked only about the delete.
 	 */
@@ -339,6 +441,41 @@ class AgentListRowH2Test extends AbstractSkyveTest {
 	/** Zooms into a category of the list grid that continues the conversation, as a client's agent. */
 	private static AgentAnswer zoomIn(AgentConversationClient caller, String conversation, String row) {
 		return caller.call(AgentTools.ZOOM_IN, args(conversation, AgentTools.BINDING_KEY, LISTED, AgentTools.ROW_KEY, row));
+	}
+
+	/**
+	 * Zooms into a category of the categories list grid of the conversation's view ({@link #CATEGORIES}), as the
+	 * client's agent.
+	 */
+	private AgentAnswer zoomInCategories(String conversation, String row) {
+		return client.call(AgentTools.ZOOM_IN, args(conversation, AgentTools.BINDING_KEY, CATEGORIES, AgentTools.ROW_KEY, row));
+	}
+
+	/** A category bizlet whose preExecute fails for an edit, with an exception it makes. */
+	private static Bizlet<AgentFixtureCategory> failingOnEdit(Supplier<Exception> failure) {
+		return new Bizlet<>() {
+			@Override
+			public AgentFixtureCategory preExecute(ImplicitActionName actionName,
+													AgentFixtureCategory bean,
+													org.skyve.domain.Bean parentBean,
+													WebContext webContext)
+			throws Exception {
+				if (actionName == ImplicitActionName.Edit) {
+					throw failure.get();
+				}
+				return bean;
+			}
+		};
+	}
+
+	/** Takes a fixture's category away in a transaction of its own, as another user's request would. */
+	private static void uncategoriseElsewhere(String bizId) {
+		Persistence persistence = CORE.getPersistence();
+		persistence.evictAllCached();
+		AgentGridFixture fixture = persistence.retrieve(AgentGridFixture.MODULE_NAME, GRID_FIXTURE, bizId);
+		Objects.requireNonNull(fixture, bizId).setCategory(null);
+		persistence.save(fixture);
+		AgentFixtures.commit();
 	}
 
 	/**
