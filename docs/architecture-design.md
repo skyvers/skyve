@@ -1280,7 +1280,8 @@ flowchart LR
   the generic view is used; access is checked in any UX/UI. A `secret` attribute is never observed, set or got, and
   `admin.AgentToken` cannot be opened. Around each operation the engine sets the persistence's audit context
   (`AbstractPersistence.setAuditContext`), from which `RDBMSAuditInterceptor` fills `ADM_Audit.actionName` (the
-  action's class name, `Save` or `Delete`) and `conversationId`.
+  action's class name, `Save` or `Delete`; none for `open`, or for a `set` whose change handlers run no action) and
+  `conversationId`. `find` matches its text as PrimeFaces' lookup does (a `LIKE`, so case follows the database).
 - **`AgentWebContext` and `AgentConversations`** (skyve-web) — a conversation is an `AgentWebContext`, an
   `AbstractWebContext` with no HTTP session: it keeps growls and messages as text, refuses background tasks, holds
   the principal key that opened it and a pending confirmation, and its `cacheConversationAndCycleTransaction()` keeps
@@ -1289,15 +1290,22 @@ flowchart LR
   conversation's key; only the principal key that opened one may resume it (anything else is `conversationEnded`). An
   in-memory index keeps at most 20 open conversations per principal key, forgetting the oldest, and a lock per
   conversation refuses a second concurrent request (`busy`). Each conversation runs on its own persistence
-  (`AbstractPersistence.newInstance()`), made the thread's for the call: a call that changed the conversation commits
-  and keeps it; a refused or failed call rolls back and leaves it as it was. The index and locks are per node, so a
-  cluster routes `/mcp` by the `Authorization` header.
-- **Confirmations** — an action or delete with a view confirmation text is refused `confirmationRequired` (with the
-  text in `detail`) until the agent sends `confirmed: true`. A confirmed delete is then held for the person: the
-  engine stores a `PendingConfirmation` in the conversation (single use, 5 minutes, for the bean's bizId and
-  optimistic lock) and the service answers `humanConfirmationRequired` with an `AgentConfirmation`, keeping only that
-  write. `AgentService.confirm`, with the confirmation's id, checks the pending entry (compared in constant time),
-  clears it, and runs the delete. A transport that cannot ask the person never shows the id.
+  (`AbstractPersistence.newInstance()`), made the thread's for the call, after the service has rolled back the
+  caller's transaction, so that a call holds one database connection: a call that changed the conversation commits
+  and keeps it; a refused or failed call rolls back and leaves it as it was, except a held delete's pending
+  confirmation and what application code had already kept with `cacheConversationAndCycleTransaction()`. The index
+  and locks are in the node's memory (a restart forgets them), so a cluster routes `/mcp` by the `Authorization`
+  header.
+- **Confirmations** — an action, a save or a delete with a view confirmation text is refused `confirmationRequired`
+  (with the text in `detail`) until the agent sends `confirmed: true`. Only a delete then waits for the person: every
+  other action runs on `confirmed: true` alone. The engine reads the record as stored (a record changed or deleted
+  elsewhere is refused `invalid` there, before the person is asked), stores a `PendingConfirmation` in the conversation
+  (5 minutes, for the stored bizId and optimistic lock, titled with its business key) and the service answers
+  `humanConfirmationRequired` with an `AgentConfirmation`, keeping only that write. `AgentService.confirm`, with the
+  confirmation's id and the refused call's arguments unchanged, checks the pending entry (compared in constant time),
+  clears it, and runs the delete, so the confirmation is used up whatever the delete answers (a retry without
+  `confirmed: true` included). Nothing withdraws it otherwise: a person's decline, which the transport answers itself,
+  leaves it until it expires. A transport that cannot ask the person never shows the id.
 - **`McpServlet`** (skyve-web, `/mcp`) — the Model Context Protocol's Streamable HTTP transport with JSON answers, for
   both protocol eras on one endpoint (revision 2026-07-28, and 2025-03-26 to 2025-11-25 through `initialize`). It is
   stateless towards clients: Spring Security gives `/mcp` a chain of its own (`mcpFilterChain`, before the main chain)
@@ -1312,9 +1320,9 @@ flowchart LR
   detail's members. A held delete is asked of the person through MCP's multi round-trip form elicitation when the
   request is of revision 2026-07-28 and declares form elicitation: `input_required` with one boolean field and the
   confirmation's id as `requestState`; the retry's `accept` with `true` calls `confirm`, any other answer is refused
-  `humanDeclined`. The request's own transaction ends in a rollback; only the token's last use and a conversation's
-  own work are written, on connections of their own. An unexpected failure answers a logged reference, never its
-  message.
+  `humanDeclined` without calling the service. The request's own transaction ends in a rollback (a conversation
+  tool has already ended it); only the token's last use and a conversation's own work are written. An unexpected
+  failure answers a logged reference, never its message.
 - **Tokens** — `admin.AgentToken` rows, issued by the user (`admin.AgentUser`) with the scope `read` or `write`, shown
   once and stored as a hash, at most 10 live per user and 90 days each; revoking deletes the row. See
   [The agent service](skyve-12-changes.md#the-agent-service) for switching it on.

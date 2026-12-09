@@ -188,25 +188,32 @@ class McpConversationH2Test extends AbstractH2TestTruncate {
 	}
 
 	/**
-	 * Skyve's validation messages are in the tool error's detail, as plain text: here the optimistic lock's, as the
-	 * record changed after the person was asked. The state is then used up.
+	 * Skyve's validation messages are in the tool error's detail, as plain text: here the optimistic lock's. A record
+	 * changed elsewhere before the agent's delete is refused at that call, before the person is asked; one changed after
+	 * the person was asked is refused when they accept, and the state is then used up.
 	 */
 	@Test
 	void anInvalidRefusalHasItsMessagesInTheToolError() throws Exception {
-		AgentFixture claim = claim();
-		String conversation = c(ok("open", open(claim.getBizId())));
-		changeElsewhere(claim.getBizId());
-		MockHttpServletResponse asked = client.post(client.call(DELETE, confirmed(conversation)));
-		Map<String, Object> result = result(asked);
+		String bizId = claim().getBizId();
+		String early = c(ok("open", open(bizId)));
+		changeElsewhere(bizId, "Changed before the delete");
+		Map<String, Object> refusedAtOnce = result(client.post(client.call(DELETE, confirmed(early))));
+		Map<String, Object> atOnce = refusal(refusedAtOnce);
 
-		Object state = result.get("requestState");
+		String late = c(ok("open", open(bizId)));
+		Object state = result(client.post(client.call(DELETE, confirmed(late)))).get("requestState");
+		changeElsewhere(bizId, "Changed after the person was asked");
+		Map<String, Object> refusal = refusal(result(client.post(client.retry(DELETE, confirmed(late), state, accept(true)))));
+		Map<String, Object> replayed = refusal(result(client.post(client.retry(DELETE, confirmed(late), state, accept(true)))));
 
-		Map<String, Object> refusal = refusal(result(client.post(client.retry(DELETE, confirmed(conversation), state, accept(true)))));
-		Map<String, Object> replayed = refusal(result(client.post(client.retry(DELETE, confirmed(conversation), state, accept(true)))));
-		assertAll(() -> assertEquals("invalid", refusal.get("code")),
-					() -> assertEquals(EXPIRED, replayed.get("code"), "a state is used once, even by a delete that failed"),
+		assertAll(() -> assertEquals("invalid", atOnce.get("code"), "changed before the delete"),
+					() -> assertEquals(atOnce.get("message"), ((List<?>) atOnce.get("messages")).get(0), "the messages, as text"),
+					() -> assertFalse(refusedAtOnce.containsKey("requestState"), "the person was not asked"),
+					() -> assertNotNull(state, "asked, as the record was as the conversation read it"),
+					() -> assertEquals("invalid", refusal.get("code"), "changed after the person was asked"),
 					() -> assertEquals(refusal.get("message"), ((List<?>) refusal.get("messages")).get(0), "the messages, as text"),
-					() -> assertNotNull(retrieve(claim.getBizId()), "kept"));
+					() -> assertEquals(EXPIRED, replayed.get("code"), "a state is used once, even by a delete that failed"),
+					() -> assertNotNull(retrieve(bizId), "kept"));
 	}
 
 	/**
@@ -575,11 +582,12 @@ class McpConversationH2Test extends AbstractH2TestTruncate {
 	}
 
 	/**
-	 * Changes a claim's reference and commits, as another user's request would.
+	 * Changes a claim's reference and commits, as another user's request would. Each change needs a reference of its
+	 * own, as setting the one it has changes nothing.
 	 */
-	private static void changeElsewhere(String bizId) {
+	private static void changeElsewhere(String bizId, String reference) {
 		AgentFixture claim = Objects.requireNonNull(CORE.getPersistence().retrieve(AgentFixture.MODULE_NAME, AgentFixture.DOCUMENT_NAME, bizId));
-		claim.setReference("Changed elsewhere");
+		claim.setReference(reference);
 		commit(claim);
 	}
 

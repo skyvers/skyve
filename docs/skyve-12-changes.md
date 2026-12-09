@@ -245,8 +245,10 @@ Work through this list. Each item links to the detail.
     project that keeps its own copy of the schemas needs the new `customer.xsd` (`<agentRoles>`) and `module.xsd`
     (the `CR_DC` permission). See [The agent service](#the-agent-service).
 35. **To switch agents on, take the `/mcp` servlet and its Spring Security chain, then add `<agentRoles>`.**
-    Without `<agentRoles>` nothing changes, and without the servlet `/mcp` does not exist. See
-    [Switching agents on](#switching-agents-on).
+    Without `<agentRoles>` nothing changes, and without the servlet `/mcp` does not exist. Only a delete waits for
+    a person: every other view action, your application's own included, runs on the agent's `confirmed: true`, so
+    review what the views your agent users reach let them run. See [Switching agents on](#switching-agents-on) and
+    [The agent service](#the-agent-service).
 36. **The conversation engine's values class moved**, from `org.skyve.impl.web.service.conversation.ConversationValues`
     to `org.skyve.impl.web.service.agent.AgentValues`, and writes every decimal in plain notation: a `Decimal10` zero
     is `0.0000000000` where it was `0E-10`, and a tiny value such as `1.000E-7` is now `0.0000001000`. Other decimals
@@ -1707,14 +1709,18 @@ what the view shows the user and lets the user change, and runs only the actions
   disables, or a number outside a spinner's range is refused; if one value of a call is refused, none of the call is
   kept.
 - `find`: the records a lookup would offer for a search text, a page at a time, as the lookup's own list (its filter
-  parameters included) shows them. `set` of a lookup takes one of their ids.
+  parameters included) shows them. The text is matched as PrimeFaces' lookup matches it, so case matters where the
+  database compares text with case (H2 and PostgreSQL). `set` of a lookup takes one of their ids.
 - `action`: a view action, as its button would run it.
-- `save`; `cancel`, which ends the conversation and discards what was not saved; `delete`.
+- `save`, which also needs `confirmed: true` when the view gives Save a confirm text; `cancel`, which ends the
+  conversation and discards what was not saved; `delete`.
 
 Values are written as `query` writes them. A conversation keeps the record's unsaved changes between calls, as a
 browser's does; work that application code does during a call (a bizlet that saves another record, say) is committed
-with the call, as it is for a browser. A refused call changes nothing in the conversation. Saves and deletes run the
-document's bizlet and validation as in the browser; Skyve's validation messages come back as the refusal `invalid`.
+with the call, as it is for a browser. A refused call changes nothing in the conversation, with two exceptions: a delete
+held for the person keeps its question (below), and what application code had already kept with
+`cacheConversationAndCycleTransaction()` stays kept, as in a browser. Saves and deletes run the document's bizlet and
+validation as in the browser; Skyve's validation messages come back as the refusal `invalid`.
 
 Views are chosen for the UX/UI name `agent`: until Skyve has that UX/UI, an agent sees the generic view (or an
 application's own `views/agent/` view, if it has one: rename any such folder that means something else), and the
@@ -1723,24 +1729,36 @@ as a password), which is answered as a field the view does not show, and cannot 
 zoom, a lookup's edit and add buttons, content, background tasks, client-only event actions and bizlet questions
 are not available to agents yet: they are refused, and the agent is told why.
 
-**Confirmations.** An action whose view asks the user to confirm it (`confirm="..."`) is refused
-`confirmationRequired`, with the text, until the agent calls it again with `confirmed: true`, having asked its user
-or read the text itself; a delete likewise, with the browser's text ("Do you want to delete this ...?") unless the
-view gives its own. A delete then needs the person, not the agent: it is refused `humanConfirmationRequired` and the
-record is left alone, so that the person deletes it in Skyve, unless the agent's MCP client can ask the person. A
-client of MCP revision 2026-07-28 that declares form elicitation is asked instead (`input_required`, with a form of
-one yes-or-no question naming the record), and the delete runs when the person accepts with yes; a decline answers
-`humanDeclined`. The question is valid for 5 minutes, once, for the token that asked, and for the record as it then
-was. **Form elicitation is not proof of a person**: the MCP client relays the answer, and a client could answer by
-itself. It guards against a model's mistake or a prompt injection, not against a client that lies; a token is only as
-trustworthy as the client its user gives it to.
+**Confirmations.** An action or a save whose view asks the user to confirm it (`confirm="..."`, which the observation
+shows with the action) is refused `confirmationRequired`, with the text, until the agent calls it again with
+`confirmed: true`, having asked its user or read the text itself; a delete likewise, with the browser's text ("Do you
+want to delete this ...?") unless the view gives its own. **Only a delete waits for a person.** Every other action, an
+application's own actions that delete or change data in bulk included, runs on the agent's `confirmed: true` alone, so
+review what the actions of the views your agent users reach can do. A delete needs the person, not the agent: it is
+refused `humanConfirmationRequired` and the record is left alone, so that the person deletes it in Skyve, unless the
+agent's MCP client can ask the person. A record changed or deleted elsewhere since the conversation read it is refused
+`invalid` at the agent's delete, before anyone is asked. A client of MCP revision 2026-07-28 that declares form
+elicitation is asked instead (`input_required`, with a form of one yes-or-no question naming the record), and the delete
+runs when the person accepts with yes; if the record has changed since they were asked, it is refused `invalid` then.
+The client's retry must carry the refused call's arguments unchanged, `confirmed: true` included, as MCP clients do. The
+question is for the token that asked, for 5 minutes, and is used up by the first accepted answer, whatever the delete
+then answers (a retry without `confirmed: true` uses it up and deletes nothing). A decline answers `humanDeclined` and
+changes nothing, but does not withdraw the question: it can still be accepted for the rest of its 5 minutes. **Form
+elicitation is not proof of a person**: the MCP client relays the answer, and a client could answer by itself. It guards
+against a model's mistake or a prompt injection, not against a client that lies; a token is only as trustworthy as the
+client its user gives it to.
 
-**Conversations.** An agent's conversations are kept in the `agentConversations` cache (below), each owned by the
-token that opened it: another token, even of the same user, is told the conversation has ended. A token keeps at
-most 20 open conversations; opening another forgets the oldest, which then answers `conversationEnded`, as a
-conversation idle for longer than the cache keeps it does. An agent should `cancel` what it no longer needs. A
-conversation answers one request at a time; a second at the same moment is refused `busy`. No agent conversation is
-ever in the browser's conversations cache, and no HTTP session is made.
+**Conversations.** An agent's conversations are kept in the `agentConversations` cache (below), each owned by the token
+that opened it: another token, even of the same user, is told the conversation has ended. A token keeps at most 20 open
+conversations; opening another forgets the oldest, which then answers `conversationEnded`, as a conversation idle for
+longer than the cache keeps it does. An agent should `cancel` what it no longer needs. A conversation answers one
+request at a time; a second at the same moment is refused `busy`. No agent conversation is ever in the browser's
+conversations cache, and no HTTP session is made. Which conversations each token has open is kept in the node's memory,
+and a restart forgets it; with Skyve's settings the cache is on the heap, so a restart ends every agent conversation,
+and an agent opens the record again. Every agent request holds one database connection while its tool runs: a
+conversation tool ends the request's own transaction first and runs on the conversation's. Authenticating a token writes
+its last use, at most every 5 minutes, briefly on a second connection. Size the connection pool for the agent requests
+you expect at once, on top of the browser's.
 
 **Limits.** A user's agents may make 120 requests a minute, all of the user's tokens together, of any kind (a tool call,
 a tool list, a ping), on each server; more are refused with status 429 and `Retry-After`. A remote address that fails
@@ -1778,16 +1796,17 @@ comes from the user's other roles. `SecurityAdministrator` gains `_R_DC` on `adm
 Tokens" menu item. A user with both holds `CR_DC`, a new `DocumentPermission` (create, read and delete in the
 customer), so a project that keeps a copy of `module.xsd` needs the new one.
 
-**Who acted, in the audit.** `admin.Audit` has three new nullable attributes: `actedBy`, who acted for the user
-named in `userName` (such as `agent token Claude Desktop (3f9c1a2b)`); `actionName`, what the agent ran (the
-action's class name, `Save` or `Delete`); and `conversationId`, the agent's conversation. An agent's change fills
-all three, and a bizlet that elevates with `new SuperUser(user)` keeps `actedBy`. The audit list and the archived
-audit list show "Acted By"; the default audit view shows it under the user, and the desktop view, which has no user
-row, after the description. Existing audit rows, and every change a user makes in a browser, leave them null;
-archived audit lines read back with nulls, and older backups restore into the new columns. A project that overrides
-`qAudits` keeps its own columns. With `ddlSync` on they
-are added at startup. Without it, add them before you start; without them every audited save fails. Check the type
-of `ADM_Audit.userName` in your database and use the same one (for example `nvarchar` on SQL Server):
+**Who acted, in the audit.** `admin.Audit` has three new nullable attributes: `actedBy`, who acted for the user named in
+`userName` (such as `agent token Claude Desktop (3f9c1a2b)`); `actionName`, what the agent ran (the action's class name,
+`Save` or `Delete`); and `conversationId`, the agent's conversation. An agent's change fills `actedBy` and
+`conversationId`, and `actionName` unless application code changed the data while opening a record or during a `set`
+whose change handlers run no action (only rerenders), which leaves it null; a bizlet that elevates with
+`new SuperUser(user)` keeps `actedBy`. The audit list and the archived audit list show "Acted By"; the default audit
+view shows it under the user, and the desktop view, which has no user row, after the description. Existing audit rows,
+and every change a user makes in a browser, leave them null; archived audit lines read back with nulls, and older
+backups restore into the new columns. A project that overrides `qAudits` keeps its own columns. With `ddlSync` on they
+are added at startup. Without it, add them before you start; without them every audited save fails. Check the type of
+`ADM_Audit.userName` in your database and use the same one (for example `nvarchar` on SQL Server):
 
 ```sql
 alter table ADM_Audit add actedBy varchar(254);
@@ -1862,7 +1881,9 @@ after `state.conversations`, with the same keys; Skyve's own files hold agents' 
 		},
 ```
 
-The job that evicts expired conversations evicts expired agent conversations too.
+The job that evicts expired conversations evicts expired agent conversations too. The 1,000 entries above are full
+when five users each hold 10 tokens with 20 open conversations; past that the cache evicts other conversations, which
+then answer `conversationEnded`. Size `heapSizeEntries` (or the off-heap and disk tiers) for the agents you expect.
 
 #### Switching agents on
 
