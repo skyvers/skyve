@@ -328,9 +328,11 @@ background tasks; `comparison`; chart and map data. Their refusals name the kind
 | Data Maintenance's generic view uses the confirm key `...trucate.confirm`, which no bundle has | `DataMaintenance/views/edit.xml:232` | On master | One-line fix on master |
 | The programme plan says the list servlet does not check `canReadDocument`; it does (`SmartClientListServlet.java:305`) | `plan_agent_mcp.md` | | Corrected in this plan's commit |
 
-*Decided, as recommended, except the branch: the browser checks first, then fixes on a branch off **`skyve12`**, not
-master (Mike, 9 December 2026: master and ee11 are done), for Mike to merge into `skyve12` and forward into `cockpit`
-(2a's stream S0).*
+*Decided, as recommended, except the branch: the browser checks first, then fixes on a branch off **`cockpit`**, not
+master (Mike, 9 December 2026: master and ee11 are done; `skyve12` or `cockpit`, whichever makes more sense). `cockpit`
+has `AgentFixture` and is 2a's base; the fixes reach `skyve12` when the cockpit is merged into it, which is before
+`skyve12` ships (decision 35). The 2a orchestrator merges the branch into `agent-2`; Mike may merge it into `cockpit`
+on its own (2a's stream S0).*
 
 ## Affected modules
 
@@ -527,7 +529,7 @@ phase gate; streams touch only the files they own.
 
 | Sub-phase | Stream | Builds | Owns |
 |---|---|---|---|
-| 2a | S0 `p15-fixes` | P15: the browser checks, then the fixes that are confirmed, on branch `skyve12-p15-fixes` off `skyve12`, for Mike to merge into `skyve12` and forward | `editView.js`, `ComponentBuilder` (if confirmed), `DataMaintenance/views/edit.xml`; nothing on the agent branches |
+| 2a | S0 `p15-fixes` | P15: the browser checks, then the fixes that are confirmed, on branch `cockpit-p15-fixes` off `cockpit`, merged into `agent-2` by the orchestrator | `editView.js`, `ComponentBuilder` (if confirmed), `DataMaintenance/views/edit.xml`; nothing on the agent branches |
 | 2a | S1 `2a-guard` | The policy annotation, the guard's grid model, association records, `ActionAvailability` grid operations; admin tags (P3) and fixture additions; regenerated domain | skyve-core view and controller packages, `ViewGuardTest`; skyve-war admin action classes and kitchen-sink fixtures |
 | 2a | S2 `2a-engine` | Frames, the operations table, the policy hold, list grids, tools and schemas, `McpServlet` hold texts, H2 tests | skyve-web agent package and `mcp`; skyve-ext `org.skyve.agent` |
 | 2a | S3 `2a-sail` | The executor skeleton and runner; the kitchen-sink scripts' steps as acceptance for S2's operations | skyve-sail `engine` package; skyve-war `util.AbstractEngineSail` and its tests |
@@ -542,8 +544,8 @@ phase gate; streams touch only the files they own.
 
 ### Order
 
-1. P15 (S0): the browser checks and the fixes on `skyve12`, beside 2a; Mike merges the branch into `skyve12` and
-   forward into `cockpit`. The `setDisabled` fix must reach the agent branch before 2c's parity run.
+1. P15 (S0): the browser checks and the fixes on `cockpit-p15-fixes`, beside 2a; the orchestrator merges the branch
+   into `agent-2` after its gate (Mike may merge it into `cockpit` on its own), so 2c's parity run has the fix.
 2. 2a: S1 and S2 together (S2 codes against the contracts and merges S1 before its gate), S3 from S1's first merge.
    Phase gate; report; stop for Mike.
 3. 2b: S4, then S5 and S6 together. Phase gate; report; stop.

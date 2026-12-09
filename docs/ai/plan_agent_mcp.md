@@ -338,7 +338,8 @@ detail is in that plan, under the same P numbers.
     audit rows of a browser and an engine leg on customer `demo`, in the SAIL gate.
 91. **(P15) The bugs found outside the agent code** (SmartClient `setDisabled`, SmartClient lookup `edited`/`added`
     handlers, a PrimeFaces handler of client-only actions, the `trucate` confirm key) are checked in a browser and fixed
-    on a branch off `skyve12` for Mike to merge forward (master and `ee11` are done, so they are not fixed there).
+    on a branch off `cockpit` (master and `ee11` are done, so they are not fixed there); they reach `skyve12` with the
+    cockpit.
 
 ### Open decisions
 
