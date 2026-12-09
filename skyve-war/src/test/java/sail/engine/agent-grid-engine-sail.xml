@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!--
+	Runs the 2a grid, zoom and lookup operations against the real agent engine (not a fake), over the Kitchen Sink's
+	Agent Grid Fixture and Agent Frame Fixture, which kitchensink.dev can update: AgentGridEngineH2Test runs it under
+	Assert, so every step must pass. The test commits the categories Taxi and Bus (Travel) first.
+-->
+<automation uxui="desktop"
+			userAgentType="desktop"
+			testStrategy="Assert"
+			xsi:schemaLocation="http://www.skyve.org/xml/sail ../../../../main/java/schemas/sail.xsd"
+			xmlns="http://www.skyve.org/xml/sail"
+			xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<description>Adds, zooms, edits, selects and removes rows of a data grid, removes a new row from its zoom, sets a cell of an inline grid, adds and edits a lookup's record, opens the lookup with a zoomIn, selects, zooms and adds rows of list grids, confirms a held action, then OKs.</description>
+	<interaction name="Data grid rows">
+		<description>Adds two rows through their zooms, zooms into, edits, selects and removes rows, and removes a new row from its zoom.</description>
+		<method>
+			<login user="admin" password="admin" />
+			<navigateEdit module="kitchensink" document="AgentGridFixture" />
+			<dataEnter binding="name" value="SAIL grid" />
+			<dataEnter binding="kind" value="Travel" match="label" />
+			<dataGridNew binding="rows" />
+			<dataEnter binding="name" value="Row A" />
+			<dataEnter binding="amount" value="1" />
+			<testValue binding="name" value="Row A" />
+			<zoomOut />
+			<dataGridNew binding="rows" />
+			<dataEnter binding="name" value="Row B" />
+			<zoomOut />
+			<testGridRows binding="rows" minRows="2" maxRows="2" />
+			<dataGridZoom binding="rows" rowContaining="Row A" />
+			<testValue binding="name" value="Row A" />
+			<zoomOut />
+			<dataGridEdit binding="rows" rowContaining="Row B" />
+			<testValue binding="name" value="Row B" />
+			<zoomOut />
+			<comment>Selecting a row sets the grid's selectedIdBinding and runs its selected handler, which counts</comment>
+			<dataGridSelect binding="rows" rowContaining="Row A" />
+			<testValue binding="selectedCount" value="1" />
+			<dataGridRemove binding="rows" rowContaining="Row B" />
+			<testGridRows binding="rows" minRows="1" maxRows="1" rowContaining="Row A" />
+			<comment>A new row removed from its own zoom</comment>
+			<dataGridNew binding="rows" />
+			<dataEnter binding="name" value="Row C" />
+			<remove />
+			<testGridRows binding="rows" minRows="1" maxRows="1" />
+			<comment>A cell of an inline grid's new row</comment>
+			<dataGridNew binding="lines" />
+			<dataEnter binding="name" value="Line 1" />
+			<testValue binding="name" value="Line 1" />
+			<testGridRows binding="lines" minRows="1" maxRows="1" rowContaining="Line 1" />
+		</method>
+	</interaction>
+	<interaction name="Lookups and list grids">
+		<description>Adds and edits the lookup's record, opens it with the zoomIn, then selects, zooms into and adds rows of the Categories list grid.</description>
+		<method>
+			<lookupDescriptionNew binding="category" />
+			<dataEnter binding="name" value="SAIL category" />
+			<dataEnter binding="kind" value="Travel" match="label" />
+			<zoomOut />
+			<lookupDescriptionEdit binding="category" />
+			<testValue binding="name" value="SAIL category" />
+			<zoomOut />
+			<zoomIn binding="category" />
+			<testValue binding="name" value="SAIL category" />
+			<zoomOut />
+			<listGridSelect module="kitchensink" query="qAgentFixtureCategories" rowContaining="Taxi" />
+			<listGridZoom module="kitchensink" query="qAgentFixtureCategories" rowContaining="Bus" />
+			<testValue binding="name" value="Bus" />
+			<cancel />
+			<listGridNew module="kitchensink" query="qAgentFixtureCategories" />
+			<dataEnter binding="name" value="SAIL listed" />
+			<cancel />
+			<testValue binding="name" value="SAIL grid" />
+		</method>
+	</interaction>
+	<interaction name="Held action and OK">
+		<description>Runs the action tagged human, which the engine holds and the script confirms for the person, then OKs.</description>
+		<method>
+			<action name="HumanAction" />
+			<testValue binding="humanCount" value="1" />
+			<ok />
+			<testSuccess />
+		</method>
+	</interaction>
+</automation>

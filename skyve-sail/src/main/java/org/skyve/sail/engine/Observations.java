@@ -58,8 +58,6 @@ final class Observations {
 	static final String QUERY = "query";
 	/** The key of a list grid's model. */
 	static final String MODEL = "model";
-	/** The key of a grid's kind. */
-	static final String KIND = "kind";
 	/** The key of whether a data grid edits its rows in place. */
 	static final String INLINE = "inline";
 	/** The key of whether a grid has more rows than it shows. */
