@@ -68,6 +68,8 @@ class ObservationsTest {
 	void aListGridIsFoundByModelOrQueryOrRefused() {
 		assertSame(MODELLED, Observations.listGrid(OBSERVATION, "qContacts", "mThings"));
 		assertSame(CONTACTS, Observations.listGrid(OBSERVATION, "qContacts", null));
+		// a model's grid named as a query, as scripts did before model= worked
+		assertSame(MODELLED, Observations.listGrid(OBSERVATION, "mThings", null));
 		IllegalStateException query = assertThrows(IllegalStateException.class, () -> Observations.listGrid(OBSERVATION, "qOther", null));
 		assertTrue(query.getMessage().startsWith("The view shows no list grid of query qOther"), query.getMessage());
 		IllegalStateException model = assertThrows(IllegalStateException.class, () -> Observations.listGrid(OBSERVATION, null, "mOther"));

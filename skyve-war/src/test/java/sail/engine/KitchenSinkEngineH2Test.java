@@ -69,10 +69,20 @@ class KitchenSinkEngineH2Test extends AbstractEngineSail {
 			entry("testMessage", "2c: messages are in the observation; not mapped yet"),
 			entry("captureCell", NO_OPERATION));
 
-	/** A step that needs S2's grid and zoom tools, or the observation's grids, which are not merged yet. */
-	private static final String WAITS_FOR_S2 = "2a: waits for S2's grid and zoom tools (ok, the observation's grids), not merged yet";
-	/** A step that needs rows an earlier interaction makes, which stopped at a step above. */
-	private static final String EARLIER_ROWS = "needs rows an earlier interaction makes, which stopped at a step named above";
+	/** A check of a list that a filter or sort before it would have narrowed or ordered, in a browser only. */
+	private static final String AFTER_A_FILTER = "checks a list the listGridFilter or listGridSort before it narrows or orders, which is browser only for now";
+	/** A step that uses a variable a capture before it would have kept, when that capture is not yet supported. */
+	private static final String AFTER_A_CAPTURE = "uses a variable the captureCell or captureTitle before it keeps, which is not yet supported";
+	/** A lookup in a cell of an inline grid row. */
+	private static final String IN_A_CELL = "2a gap: find searches a field's lookup, not a lookup in a grid cell, so the cell's lookup steps cannot run";
+	/** A change to a grid of a view whose document the user cannot update. */
+	private static final String UPDATE_OF_THE_VIEW = "difference (engine-findings.md): the engine needs update on a view's document to change its grids; KitchenSink has none";
+	/** A list membership, which is a collection. */
+	private static final String MEMBERSHIP = "the engine cannot set or read a list membership (a collection) yet (AgentValues.isSupported)";
+	/** A check after a list grid tool the engine has no operation for. */
+	private static final String AFTER_A_LIST_TOOL = "checks what the listGridTool before it did, which is not yet supported";
+	/** A step after a row move the engine has no operation for. */
+	private static final String AFTER_A_MOVE = "names a row by the order the dataGridMove before it makes, which is not yet supported";
 	/** A check of what an upload did, when the upload is not yet supported. */
 	private static final String AFTER_UPLOAD = "checks what the upload before it did, which is not yet supported (2b: content)";
 	/** A server-side question answered No. */
@@ -91,57 +101,106 @@ class KitchenSinkEngineH2Test extends AbstractEngineSail {
 
 	/** The PrimeFaces script's other steps that do not pass, by interaction and step number, and why. */
 	private static final Map<String, String> PF_NOT_PASSING = Map.<String, String> ofEntries(
-			entry("Lookup values: create one to look up #8", WAITS_FOR_S2),
-			entry("Lookup values: create one to look up #9", WAITS_FOR_S2),
-			entry("Model Lookup Fixture: a model's list grid in an edit view #3", WAITS_FOR_S2),
-			entry("Lookup description columns in an inline data grid #4", WAITS_FOR_S2),
-			entry("Lookup values: generated numbers, filters and sorts #8", WAITS_FOR_S2),
-			entry("Lookup values: generated numbers, filters and sorts #9", WAITS_FOR_S2),
-			entry("List Grid Fixture: filters and sorts in a Vue list grid and a PrimeFaces data table #4", WAITS_FOR_S2),
-			entry("List attributes: a value of each column type #16", WAITS_FOR_S2),
-			entry("List attributes: a value of each column type #17", WAITS_FOR_S2),
-			entry("List attributes: multi-line text #12", WAITS_FOR_S2),
-			entry("List attributes: multi-line text #14", WAITS_FOR_S2),
-			entry("List Grid Fixture: filters on each column type #4", WAITS_FOR_S2),
-			entry("List Grid Fixture: filters on a variant domain #3", WAITS_FOR_S2),
-			entry("List Grid Fixture: a Vue list grid and a PrimeFaces data table #4", WAITS_FOR_S2),
-			entry("Links: a link in page markup, and tokens in href and bizId #3", WAITS_FOR_S2),
-			entry("Windows, back and refresh #2", WAITS_FOR_S2),
+			entry("Lookup description columns in an inline data grid #5", IN_A_CELL),
+			entry("Lookup description columns in an inline data grid #6", IN_A_CELL),
+			entry("Lookup description columns in an inline data grid #11", IN_A_CELL),
+			entry("Lookup description columns in an inline data grid #12", IN_A_CELL),
+			entry("Lookup values: generated numbers, filters and sorts #21", AFTER_A_FILTER),
+			entry("Lookup values: generated numbers, filters and sorts #26", AFTER_A_FILTER),
+			entry("Lookup values: generated numbers, filters and sorts #29", AFTER_A_CAPTURE),
+			entry("List Grid Fixture: filters and sorts in a Vue list grid and a PrimeFaces data table #4", AFTER_A_FILTER),
+			entry("List Grid Fixture: filters and sorts in a Vue list grid and a PrimeFaces data table #6", AFTER_A_FILTER),
+			entry("List Grid Fixture: filters and sorts in a Vue list grid and a PrimeFaces data table #8", AFTER_A_FILTER),
+			entry("List Grid Fixture: filters and sorts in a Vue list grid and a PrimeFaces data table #11", AFTER_A_FILTER),
+			entry("List Grid Fixture: filters and sorts in a Vue list grid and a PrimeFaces data table #18", AFTER_A_FILTER),
+			entry("List Grid Fixture: filters and sorts in a Vue list grid and a PrimeFaces data table #20", AFTER_A_FILTER),
+			entry("List Grid Fixture: filters and sorts in a Vue list grid and a PrimeFaces data table #25", AFTER_A_FILTER),
+			entry("List Grid Fixture: filters on each column type #6", AFTER_A_FILTER),
+			entry("List Grid Fixture: filters on each column type #9", AFTER_A_FILTER),
+			entry("List Grid Fixture: filters on each column type #10", AFTER_A_FILTER),
+			entry("List Grid Fixture: filters on each column type #14", AFTER_A_FILTER),
+			entry("List Grid Fixture: filters on each column type #18", AFTER_A_FILTER),
+			entry("List Grid Fixture: filters on each column type #19", AFTER_A_FILTER),
+			entry("List Grid Fixture: filters on each column type #21", AFTER_A_FILTER),
+			entry("List Grid Fixture: filters on each column type #25", AFTER_A_FILTER),
+			entry("List Grid Fixture: filters on each column type #28", AFTER_A_FILTER),
+			entry("List Grid Fixture: filters on each column type #31", AFTER_A_FILTER),
+			entry("List Grid Fixture: filters on each column type #34", AFTER_A_FILTER),
+			entry("List Grid Fixture: filters on each column type #35", AFTER_A_FILTER),
+			entry("List Grid Fixture: filters on each column type #38", AFTER_A_FILTER),
+			entry("List Grid Fixture: filters on each column type #41", AFTER_A_FILTER),
+			entry("List Grid Fixture: filters on each column type #42", AFTER_A_FILTER),
+			entry("List Grid Fixture: filters on each column type #45", AFTER_A_FILTER),
+			entry("List Grid Fixture: filters on each column type #49", AFTER_A_FILTER),
+			entry("List Grid Fixture: filters on each column type #52", AFTER_A_FILTER),
+			entry("List Grid Fixture: filters on each column type #57", AFTER_A_FILTER),
+			entry("List Grid Fixture: filters on each column type #60", AFTER_A_FILTER),
+			entry("List Grid Fixture: filters on each column type #63", AFTER_A_FILTER),
+			entry("List Grid Fixture: filters on each column type #64", AFTER_A_FILTER),
+			entry("List Grid Fixture: filters on each column type #67", AFTER_A_FILTER),
+			entry("List Grid Fixture: filters on each column type #70", AFTER_A_FILTER),
+			entry("List Grid Fixture: filters on each column type #73", AFTER_A_FILTER),
+			entry("List Grid Fixture: filters on each column type #77", AFTER_A_FILTER),
+			entry("List Grid Fixture: filters on each column type #80", AFTER_A_FILTER),
+			entry("List Grid Fixture: filters on each column type #81", AFTER_A_FILTER),
+			entry("List Grid Fixture: filters on each column type #84", AFTER_A_FILTER),
+			entry("List Grid Fixture: filters on each column type #89", AFTER_A_FILTER),
+			entry("List Grid Fixture: filters on each column type #92", AFTER_A_FILTER),
+			entry("List Grid Fixture: filters on each column type #93", AFTER_A_FILTER),
+			entry("List Grid Fixture: filters on each column type #95", AFTER_A_FILTER),
+			entry("List Grid Fixture: filters on each column type #98", AFTER_A_FILTER),
+			entry("List Grid Fixture: filters on each column type #108", AFTER_A_FILTER),
+			entry("List Grid Fixture: filters on each column type #111", AFTER_A_FILTER),
+			entry("List Grid Fixture: filters on each column type #114", AFTER_A_FILTER),
+			entry("List Grid Fixture: filters on each column type #116", AFTER_A_FILTER),
+			entry("List Grid Fixture: filters on each column type #121", AFTER_A_FILTER),
+			entry("List Grid Fixture: filters on each column type #124", AFTER_A_FILTER),
+			entry("List Grid Fixture: filters on each column type #125", AFTER_A_FILTER),
+			entry("List Grid Fixture: filters on each column type #130", AFTER_A_FILTER),
+			entry("List Grid Fixture: filters on each column type #134", AFTER_A_FILTER),
+			entry("List Grid Fixture: filters on each column type #138", AFTER_A_FILTER),
+			entry("List Grid Fixture: filters on each column type #143", AFTER_A_FILTER),
+			entry("List Grid Fixture: filters on each column type #148", AFTER_A_FILTER),
+			entry("List Grid Fixture: filters on each column type #152", AFTER_A_FILTER),
+			entry("List Grid Fixture: filters on a variant domain #6", AFTER_A_FILTER),
+			entry("List Grid Fixture: filters on a variant domain #10", AFTER_A_FILTER),
+			entry("List Grid Fixture: filters on a variant domain #11", AFTER_A_FILTER),
+			entry("List Grid Fixture: filters on a variant domain #14", AFTER_A_FILTER),
+			entry("List Grid Fixture: filters on a variant domain #15", AFTER_A_FILTER),
+			entry("List Grid Fixture: filters on a variant domain #17", AFTER_A_FILTER),
+			entry("Links: a link in page markup, and tokens in href and bizId #7", AFTER_A_LINK),
+			entry("Windows, back and refresh #8", AFTER_A_LINK),
 			entry("Kitchen Sink: every widget #34", GEOMETRY),
 			entry("Kitchen Sink: every widget #35", GEOMETRY),
-			entry("Kitchen Sink: every widget #63", EARLIER_ROWS),
+			entry("Kitchen Sink: every widget #78", UPDATE_OF_THE_VIEW),
 			entry("Actions Fixture: actions, buttons and change events #15", AFTER_UPLOAD),
 			entry("Actions Fixture: actions, buttons and change events #18", AFTER_UPLOAD),
 			entry("Actions Fixture: actions, buttons and change events #21", AFTER_UPLOAD),
 			entry("Actions Fixture: actions, buttons and change events #24", AFTER_UPLOAD),
-			entry("Actions Fixture: actions, buttons and change events #50", WAITS_FOR_S2),
+			entry("Actions Fixture: actions, buttons and change events #60", AFTER_A_CAPTURE),
 			entry("Dialogs Fixture: confirmations and server-side questions #6", QUESTIONS),
 			entry("Escaping Fixture: zoom in #1", NOT_IN_A_MENU),
 			entry("Contexts, links, maps and scripts #5", AFTER_A_LINK),
-			entry("Lookup values: zoom and delete #8", EARLIER_ROWS),
-			entry("Ordered grid: drag rows into a new order, and keep it once saved #4", WAITS_FOR_S2),
-			entry("Ordered list membership: keep its order once saved #6", WAITS_FOR_S2),
-			entry("Ordered list membership: keep its order once saved #7", WAITS_FOR_S2));
+			entry("Ordered list membership: keep its order once saved #19", MEMBERSHIP),
+			entry("Ordered list membership: keep its order once saved #21", MEMBERSHIP),
+			entry("Ordered list membership: keep its order once saved #23", MEMBERSHIP),
+			entry("Ordered list membership: keep its order once saved #26", MEMBERSHIP),
+			entry("Ordered list membership: keep its order once saved #30", MEMBERSHIP));
 
 	/** The SmartClient script's other steps that do not pass, by interaction and step number, and why. */
 	private static final Map<String, String> SC_NOT_PASSING = Map.<String, String> ofEntries(
-			entry("Lookup values to pick #12", WAITS_FOR_S2),
-			entry("Lookup values to pick #13", WAITS_FOR_S2),
 			entry("Widgets #29", GEOMETRY),
 			entry("Widgets #30", GEOMETRY),
-			entry("Lookup descriptions #7", EARLIER_ROWS),
-			entry("Windows, back, refresh and list grid tools #3", WAITS_FOR_S2),
-			entry("Remove the lookup values #8", EARLIER_ROWS),
-			entry("Data grids #5", WAITS_FOR_S2),
+			entry("Windows, back, refresh and list grid tools #6", AFTER_A_LIST_TOOL),
+			entry("Windows, back, refresh and list grid tools #11", AFTER_A_LINK),
+			entry("Data grids #6", UPDATE_OF_THE_VIEW),
 			entry("Actions Fixture: a refused upload, a link in a row, a cell and the title #6", AFTER_UPLOAD),
 			entry("Actions Fixture: a refused upload, a link in a row, a cell and the title #9", AFTER_UPLOAD),
 			entry("Actions Fixture: a refused upload, a link in a row, a cell and the title #12", AFTER_UPLOAD),
-			entry("Actions Fixture: a refused upload, a link in a row, a cell and the title #15", WAITS_FOR_S2),
+			entry("Actions Fixture: a refused upload, a link in a row, a cell and the title #16", AFTER_A_CAPTURE),
 			entry("Server-side questions #5", QUESTIONS),
-			entry("List grids in a view #5", WAITS_FOR_S2),
-			entry("Ordered grid: drag rows into a new order, and keep it once saved #4", WAITS_FOR_S2),
-			entry("Ordered inline grid and ordered list membership: keep their order once saved #6", WAITS_FOR_S2),
-			entry("Ordered inline grid and ordered list membership: keep their order once saved #7", WAITS_FOR_S2));
+			entry("List grids in a view #8", NOT_IN_A_MENU),
+			entry("Ordered inline grid and ordered list membership: keep their order once saved #29", AFTER_A_MOVE));
 
 	@BeforeEach
 	void admin() {
@@ -207,13 +266,13 @@ class KitchenSinkEngineH2Test extends AbstractEngineSail {
 	void thePrimeFacesScriptsStepsPassOrAreNamed() {
 		EngineRun run = engineResource(PF);
 		assertAll(() -> assertNamed(run, PF_NOT_PASSING),
-					() -> assertEquals(List.of(Integer.valueOf(191), Integer.valueOf(29), Integer.valueOf(34), Integer.valueOf(584)), counts(run), run.table()));
+					() -> assertEquals(List.of(Integer.valueOf(432), Integer.valueOf(77), Integer.valueOf(143), Integer.valueOf(186)), counts(run), run.table()));
 	}
 
 	@Test
 	void theSmartClientScriptsStepsPassOrAreNamed() {
 		EngineRun run = engineResource(SC);
 		assertAll(() -> assertNamed(run, SC_NOT_PASSING),
-					() -> assertEquals(List.of(Integer.valueOf(154), Integer.valueOf(15), Integer.valueOf(53), Integer.valueOf(214)), counts(run), run.table()));
+					() -> assertEquals(List.of(Integer.valueOf(229), Integer.valueOf(10), Integer.valueOf(67), Integer.valueOf(130)), counts(run), run.table()));
 	}
 }

@@ -175,10 +175,11 @@ final class Observations {
 	}
 
 	/**
-	 * Returns the list grid, list repeater or tree grid of the observation that shows a query or model.
+	 * Returns the list grid, list repeater or tree grid of the observation that shows a query or model. As in the
+	 * browsers, a script written before {@code model=} worked may name a model's grid as a query.
 	 *
 	 * @param observation the observation; never {@code null}
-	 * @param queryName the query the step names, or {@code null}
+	 * @param queryName the query the step names (or a model, named as a query), or {@code null}
 	 * @param modelName the model the step names, or {@code null}
 	 * @return the grid; never {@code null}
 	 * @throws IllegalStateException if the observation shows no such grid
@@ -192,6 +193,9 @@ final class Observations {
 		}
 		else if (queryName != null) {
 			result = entry(observation, GRIDS, QUERY, queryName);
+			if (result == null) {
+				result = entry(observation, GRIDS, MODEL, queryName);
+			}
 		}
 		if (result == null) {
 			throw new IllegalStateException("The view shows no list grid of " + ((modelName == null) ? "query " + queryName : "model " + modelName) +
