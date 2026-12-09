@@ -7,7 +7,8 @@ import org.skyve.web.WebContext;
 import modules.kitchensink.domain.AgentFixture;
 
 /**
- * Approves the agent fixture. The toolbar offers it only while the fixture's {@code approvable} condition holds.
+ * Approves the agent fixture. The toolbar offers it only while the fixture's {@code approvable} condition holds, which
+ * it no longer does once the fixture is approved.
  */
 public class Approve implements ServerSideAction<AgentFixture> {
 	/**

@@ -13,6 +13,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.skyve.CORE;
+import org.skyve.agent.AgentScope;
 import org.skyve.domain.Bean;
 import org.skyve.domain.PersistentBean;
 import org.skyve.domain.app.AppConstants;
@@ -69,11 +70,11 @@ public final class AgentTokens {
 	/** The document of agent tokens, in the admin module. */
 	public static final String AGENT_TOKEN_DOCUMENT_NAME = "AgentToken";
 
-	/** The code of the scope that lets an agent read: {@code AgentToken.Scope.read}. */
-	public static final String READ_SCOPE = "read";
+	/** The code of the scope that lets an agent read: {@link AgentScope#read}'s name. */
+	public static final String READ_SCOPE = AgentScope.read.name();
 
-	/** The code of the scope that lets an agent read and write: {@code AgentToken.Scope.write}. */
-	public static final String WRITE_SCOPE = "write";
+	/** The code of the scope that lets an agent read and write: {@link AgentScope#write}'s name. */
+	public static final String WRITE_SCOPE = AgentScope.write.name();
 
 	/** The least time between two writes of a token's last use, in milliseconds (5 minutes). */
 	static final long TOUCH_INTERVAL_MILLIS = 5L * 60L * 1000L;
@@ -135,7 +136,7 @@ public final class AgentTokens {
 	 * @param userId	The bizId of the token's user: the caller checks that the user it resolves by name is this one.
 	 * @param userName	The user name of the token's user (not prefixed by the customer).
 	 * @param name	What the user called the agent.
-	 * @param scope	The code of the token's scope: {@value #READ_SCOPE} or {@value #WRITE_SCOPE}.
+	 * @param scope	The code of the token's scope: the name of an {@link AgentScope}.
 	 * @param expires	When the token stops working; the caller refuses the token from then on.
 	 * @param lastUsed	When the token was last used, or {@code null} if it never was.
 	 */
@@ -165,12 +166,27 @@ public final class AgentTokens {
 	}
 
 	/**
+	 * Whether a code is the name of an {@link AgentScope}, exactly (case matters).
+	 *
+	 * @param scope	The code.
+	 * @return	{@code true} when an agent scope has that name.
+	 */
+	private static boolean isScope(@Nonnull String scope) {
+		for (AgentScope candidate : AgentScope.values()) {
+			if (candidate.name().equals(scope)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
 	 * Issues a token for an agent to act for a user, saves its row, and returns the token, which is not kept anywhere,
 	 * with the row.
 	 *
 	 * <p>Refused, with nothing saved, unless the user may use agents ({@link User#canUseAgents()}), is not the
 	 * customer's public user, and holds fewer than {@value #MAX_LIVE_TOKENS} tokens that have not expired,
-	 * {@code days} is from 1 to {@value #MAX_DAYS}, and {@code scope} is {@value #READ_SCOPE} or {@value #WRITE_SCOPE}.
+	 * {@code days} is from 1 to {@value #MAX_DAYS}, and {@code scope} is the name of an {@link AgentScope}.
 	 *
 	 * <p>Side effects: saves an {@code admin.AgentToken} (audited, so its insert is in the audit, without the hash) on the
 	 * calling thread's persistence, which commits it with the caller's transaction; writes an "Agent Token Issued" security
@@ -179,11 +195,11 @@ public final class AgentTokens {
 	 * @param user	The user the agent will act for, who is issuing the token; normally the thread's persistence user.
 	 * @param name	What the user calls the agent.
 	 * @param days	The token's lifetime in days, from 1 to {@value #MAX_DAYS}.
-	 * @param scope	The code of the token's scope: {@value #READ_SCOPE}, or {@value #WRITE_SCOPE}, which lets the agent
-	 * 				change data too (the {@code admin.AgentToken} scope's codes).
+	 * @param scope	The code of the token's scope, the name of an {@link AgentScope}: {@code read}, or {@code write},
+	 * 				which lets the agent change data too (the {@code admin.AgentToken} scope's codes).
 	 * @return	The token, to show once, and its saved row.
 	 * @throws ValidationException	When the user may not use agents or is the customer's public user, {@code days} is out
-	 * 								of range, {@code scope} is not one of the two codes, the user already holds
+	 * 								of range, {@code scope} names no agent scope, the user already holds
 	 * 								{@value #MAX_LIVE_TOKENS} live tokens, or the row does not validate (no name, say).
 	 */
 	public static @Nonnull Issued issue(@Nonnull User user, @Nonnull String name, int days, @Nonnull String scope) {
@@ -196,7 +212,7 @@ public final class AgentTokens {
 		if ((days < 1) || (days > MAX_DAYS)) {
 			throw new ValidationException(new Message(DAYS_ATTRIBUTE_NAME, "admin.agentToken.days.validationMessage"));
 		}
-		if ((! READ_SCOPE.equals(scope)) && (! WRITE_SCOPE.equals(scope))) {
+		if (! isScope(scope)) {
 			throw new ValidationException(new Message(SCOPE_ATTRIBUTE_NAME, "admin.agentToken.scope.validationMessage"));
 		}
 

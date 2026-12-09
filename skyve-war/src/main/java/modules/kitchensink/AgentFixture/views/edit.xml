@@ -6,8 +6,8 @@
 		xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
 	<blurb>
 		A fixture for the agent conversation engine, modelled on an expense claim: Category is offered by Kind,
-		Amount rerenders the tax, and Approve is offered once there is an amount and a category, and asks to be
-		confirmed. Amount has help, Reference has a label of its own, and Notes and Priority are in a second form.
+		Amount rerenders the tax, and Approve is offered once there is an amount and a category until the claim is
+		approved, and asks to be confirmed. Amount has help, Reference has a label of its own, and Notes and Priority are in a second form.
 	</blurb>
 	<form border="true" borderTitle="Agent Fixture">
 		<column responsiveWidth="3" />

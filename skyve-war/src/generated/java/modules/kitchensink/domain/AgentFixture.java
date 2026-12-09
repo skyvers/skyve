@@ -30,10 +30,12 @@ import org.skyve.util.Util;
 			it is left (clientValidation off): AgentFixtureBizlet.preRerender then sets the disabled Amount Ex Tax and
 			Amount Tax from the category's tax rate (10 percent with no category), as ExpenseClaimBizlet does.
 			Reference is disabled while Locked is set. Notes is invisible unless Show Notes is set. Internal Code is an
-			attribute that is not on the view. Approve is on the toolbar only while the fixture is approvable (an amount
-			above zero and a category), and sets the disabled Approved. Flagged runs the server action Mark Reviewed
-			from its change handler, which counts in the disabled Reviewed Count. Priority disables Priority Target on
-			the client when it changes, according to the referenceLocked condition (a setDisabled target must be a boolean).
+			attribute that is not on the view. Approve is on the toolbar only while the fixture is approvable (not yet
+			approved, an amount above zero and a category), and sets the disabled Approved. The business key names the
+			claim by its reference and amount ("Claim R-1 for 22.00"), so a delete confirmation says which claim it is.
+			Flagged runs the server action Mark Reviewed from its change handler, which counts in the disabled Reviewed
+			Count. Priority disables Priority Target on the client when it changes, according to the referenceLocked
+			condition (a setDisabled target must be a boolean).
 			For the observation: Approve asks to be confirmed, Amount has help on the view, Reference has a label of its own
 			on the view ("Claim Reference"), and Show Notes, Notes, Priority and Priority Target are in a second form with
 			the border title "Notes and Priority".
@@ -307,12 +309,10 @@ public class AgentFixture extends AbstractPersistentBean {
 	@Override
 	@XmlTransient
 	public String getBizKey() {
-		try {
-			return org.skyve.util.Binder.formatMessage("Agent Fixture", this);
-		}
-		catch (@SuppressWarnings("unused") Exception e) {
-			return "Unknown";
-		}
+String claimReference = getReference();
+			org.skyve.domain.types.Decimal2 claimAmount = getAmount();
+			return ((claimReference == null) ? "Claim" : ("Claim " + claimReference)) +
+					((claimAmount == null) ? "" : (" for " + claimAmount));
 	}
 
 	/**
@@ -591,13 +591,13 @@ public class AgentFixture extends AbstractPersistentBean {
 	}
 
 	/**
-	 * Amount is above zero and a Category is chosen, so the Approve action is offered.
+	 * Not yet approved, Amount is above zero and a Category is chosen, so the Approve action is offered.
 	 *
 	 * @return The condition
 	 */
 	@XmlTransient
 	public boolean isApprovable() {
-		return (getAmount() != null && getAmount().compareTo(org.skyve.domain.types.Decimal2.ZERO) > 0 && getCategory() != null);
+		return ((! Boolean.TRUE.equals(getApproved())) && getAmount() != null && getAmount().compareTo(org.skyve.domain.types.Decimal2.ZERO) > 0 && getCategory() != null);
 	}
 
 	/**

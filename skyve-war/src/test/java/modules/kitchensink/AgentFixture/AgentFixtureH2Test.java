@@ -198,18 +198,37 @@ class AgentFixtureH2Test extends AbstractH2Test {
 		assertAll(() -> assertFalse(hidden), () -> assertTrue(shown));
 	}
 
-	/** The approvable condition needs an amount above zero and a category. */
+	/** The approvable condition needs an amount above zero and a category, and holds no longer once approved. */
 	@Test
-	void approvableNeedsAPositiveAmountAndACategory() {
+	void approvableNeedsAPositiveAmountAndACategoryAndNoApproval() {
 		AgentFixture fixture = AgentFixture.newInstance();
 		boolean empty = fixture.isApprovable();
 		fixture.setAmount(new Decimal2("5.00"));
 		boolean noCategory = fixture.isApprovable();
 		fixture.setCategory(category("Fares", Kind.travel, "0.10000", true, true));
 		boolean complete = fixture.isApprovable();
+		fixture.setApproved(Boolean.TRUE);
+		boolean approved = fixture.isApprovable();
+		fixture.setApproved(Boolean.FALSE);
 		fixture.setAmount(Decimal2.ZERO);
 		boolean zero = fixture.isApprovable();
-		assertAll(() -> assertFalse(empty), () -> assertFalse(noCategory), () -> assertTrue(complete), () -> assertFalse(zero));
+		assertAll(() -> assertFalse(empty), () -> assertFalse(noCategory), () -> assertTrue(complete),
+					() -> assertFalse(approved, "approved"), () -> assertFalse(zero));
+	}
+
+	/** The business key names the claim by its reference and amount, as far as it has them. */
+	@Test
+	void theBizKeyNamesTheClaimByItsReferenceAndAmount() {
+		AgentFixture fixture = AgentFixture.newInstance();
+		String empty = fixture.getBizKey();
+		fixture.setAmount(new Decimal2("22.00"));
+		String amountOnly = fixture.getBizKey();
+		fixture.setReference("R-1");
+		String both = fixture.getBizKey();
+		fixture.setAmount(null);
+		String referenceOnly = fixture.getBizKey();
+		assertAll(() -> assertEquals("Claim", empty), () -> assertEquals("Claim for 22.00", amountOnly),
+					() -> assertEquals("Claim R-1 for 22.00", both), () -> assertEquals("Claim R-1", referenceOnly));
 	}
 
 	/** The categories query lists the active categories only, by name. */
@@ -278,7 +297,7 @@ class AgentFixtureH2Test extends AbstractH2Test {
 	 * The edit view as the repository loads it: Approve asks to be confirmed, Amount has help of its own and Reference a
 	 * label of its own, and Show Notes, Notes, Priority and Priority Target are in a second form titled "Notes and
 	 * Priority". The guard still finds each moved field on the view (Notes hidden until Show Notes is set), and Approve is
-	 * reachable once the fixture is approvable.
+	 * reachable once the fixture is approvable and not once it is approved.
 	 */
 	@Test
 	void editViewCarriesTheObservationCases() {
@@ -313,6 +332,8 @@ class AgentFixtureH2Test extends AbstractH2Test {
 		fixture.setCategory(category("Fares", Kind.travel, "0.10000", true, true));
 		ViewGuard shownNotes = ViewGuard.guard(user, document, view, UX_UI, fixture);
 		boolean approvable = ActionAvailability.isDirectlyReachable(user, document, view, UX_UI, fixture, "Approve");
+		fixture.setApproved(Boolean.TRUE);
+		boolean approved = ActionAvailability.isDirectlyReachable(user, document, view, UX_UI, fixture, "Approve");
 		String notesAndPriority = "Notes and Priority";
 		assertAll(() -> assertEquals("Approve this claim?", approve.getLocalisedConfirmationText()),
 					() -> assertEquals("Enter the amount including tax: the tax is worked out when you leave the field.",
@@ -329,7 +350,8 @@ class AgentFixtureH2Test extends AbstractH2Test {
 					() -> assertTrue(field(shownNotes, AgentFixture.notesPropertyName).isVisible(), "notes shown"),
 					() -> assertTrue(field(shownNotes, AgentFixture.priorityPropertyName).isEnabled(), "priority"),
 					() -> assertTrue(field(shownNotes, AgentFixture.referencePropertyName).isEnabled(), "reference"),
-					() -> assertTrue(approvable, "approve"));
+					() -> assertTrue(approvable, "approve"),
+					() -> assertFalse(approved, "approve once approved"));
 	}
 
 	/**
