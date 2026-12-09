@@ -203,10 +203,17 @@ final class AgentConversationClient {
 	 * Confirms a held delete as the agent, as the transport does once the person said yes.
 	 */
 	AgentAnswer confirm(String id, Map<String, Object> arguments) {
+		return confirm(id, AgentTools.DELETE, arguments);
+	}
+
+	/**
+	 * Confirms a held call as the agent, as the transport does once the person said yes.
+	 */
+	AgentAnswer confirm(String id, String tool, Map<String, Object> arguments) {
 		AbstractPersistence p = AbstractPersistence.get();
 		p.setUser(principal.user());
 		try {
-			return EXT.getAgentService().confirm(principal, id, AgentTools.DELETE, arguments);
+			return EXT.getAgentService().confirm(principal, id, tool, arguments);
 		}
 		finally {
 			p.setUser(testUser);
@@ -217,7 +224,7 @@ final class AgentConversationClient {
 
 	/**
 	 * Asserts an answer is a result, checks it against its tool's output schema, and returns it. The tool is told by
-	 * the result's keys: a delete's, a cancel's, a find's, a get's, else an observation.
+	 * the result's keys: a delete's, a cancel's, an ok's, a find's, a get's, else an observation.
 	 */
 	static Map<String, Object> ok(AgentAnswer answer) {
 		String code = answer.code();
@@ -229,6 +236,9 @@ final class AgentConversationClient {
 		}
 		else if (result.containsKey(AgentTools.CANCELLED_KEY)) {
 			tool = AgentTools.CANCEL;
+		}
+		else if (result.containsKey(AgentTools.SAVED_KEY)) {
+			tool = AgentTools.OK;
 		}
 		else if (result.containsKey(AgentTools.ROWS_KEY)) {
 			tool = AgentTools.FIND;

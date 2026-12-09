@@ -45,6 +45,7 @@ import org.junit.jupiter.api.Test;
 import org.skyve.CORE;
 import org.skyve.EXT;
 import org.skyve.agent.AgentAnswer;
+import org.skyve.agent.AgentConfirmation;
 import org.skyve.agent.AgentPrincipal;
 import org.skyve.dialog.Question;
 import org.skyve.domain.Bean;
@@ -423,15 +424,19 @@ class AgentConversationH2Test extends AbstractSkyveTest {
 	}
 
 	/**
-	 * The growls of an action are in the observation's messages.
+	 * The growls of an action are in the observation's messages; the action, which Skyve tags
+	 * {@code @AgentPolicy(human)}, runs once the person confirms it.
 	 */
 	@Test
 	void theGrowlsOfAnActionAreObserved() {
 		String cacheName = UtilImpl.CONVERSATION_CACHE.getName();
 		String conversation = c(ok(client.open(open("admin", "ControlPanel", null))));
 		conversation = client.setOk(conversation, "selectedCache", cacheName);
-		Map<String, Object> evicted = ok(client.call(AgentTools.ACTION,
-														args(conversation, AgentTools.NAME_KEY, "EvictSelectedCache", AgentTools.CONFIRMED_KEY, Boolean.TRUE)));
+		Map<String, Object> arguments = args(conversation, AgentTools.NAME_KEY, "EvictSelectedCache", AgentTools.CONFIRMED_KEY, Boolean.TRUE);
+		AgentAnswer held = client.call(AgentTools.ACTION, arguments);
+		assertRefused(held, AgentRefusal.HUMAN_CONFIRMATION_REQUIRED);
+		AgentConfirmation asked = Objects.requireNonNull(held.confirmation(), "the person is asked");
+		Map<String, Object> evicted = ok(client.confirm(asked.id(), AgentTools.ACTION, arguments));
 		assertTrue(String.valueOf(evicted.get("messages")).contains(cacheName), evicted.toString());
 	}
 

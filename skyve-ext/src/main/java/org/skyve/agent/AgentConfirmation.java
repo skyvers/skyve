@@ -3,7 +3,8 @@ package org.skyve.agent;
 import jakarta.annotation.Nonnull;
 
 /**
- * A change that the person the agent acts for must confirm before it runs, such as a delete: the answer of
+ * A change that the person the agent acts for must confirm before it runs, such as a delete or an action tagged
+ * {@code @AgentPolicy(human)}: the answer of
  * {@link AgentService#call(AgentPrincipal, String, java.util.Map)} refused {@code humanConfirmationRequired}.
  *
  * <p>A transport that can ask the person (MCP form elicitation) shows the message and title, and on the person's
@@ -15,7 +16,7 @@ import jakarta.annotation.Nonnull;
  * @param id the pending confirmation's id: opaque, single use, short-lived and bound to the principal and the
  * 			conversation; never {@code null}
  * @param message what the person is asked, in plain text; never {@code null}
- * @param title a short plain-text title of what is confirmed, such as the record to delete; never {@code null}
+ * @param title a short plain-text title of what is confirmed: the record the operation is on; never {@code null}
  */
 public record AgentConfirmation(@Nonnull String id, @Nonnull String message, @Nonnull String title) {
 	/**

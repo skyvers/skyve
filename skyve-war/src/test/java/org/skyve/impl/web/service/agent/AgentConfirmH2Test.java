@@ -276,6 +276,9 @@ class AgentConfirmH2Test extends AbstractSkyveTest {
 		String confirmationId = held(arguments).id();
 		String otherBizId = UUID.randomUUID().toString();
 		rewrite(conversation, pending -> new PendingConfirmation(pending.id(),
+																	pending.tool(),
+																	pending.digest(),
+																	pending.operations(),
 																	otherBizId,
 																	pending.bizLock(),
 																	pending.expires(),
@@ -378,6 +381,9 @@ class AgentConfirmH2Test extends AbstractSkyveTest {
 	 */
 	private static PendingConfirmation expire(String conversation) {
 		return rewrite(conversation, pending -> new PendingConfirmation(pending.id(),
+																		pending.tool(),
+																		pending.digest(),
+																		pending.operations(),
 																		pending.bizId(),
 																		pending.bizLock(),
 																		System.currentTimeMillis() - 1L,
