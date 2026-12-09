@@ -65,7 +65,6 @@ class AgentPolicyH2Test extends AbstractSkyveTest {
 	private static final String RUN_NEVER = AgentGridFixture.runNeverPropertyName;
 	private static final String HUMAN_COUNT = AgentGridFixture.humanCountPropertyName;
 	private static final String HUMAN_ACTION = "HumanAction";
-	private static final String NEVER_ACTION = "NeverAction";
 	private static final String NOTE_SELECTION = "NoteSelection";
 	private static final String LOOKUP_EDITED = "LookupEdited";
 	private static final String LOOKUP_ADDED = "LookupAdded";

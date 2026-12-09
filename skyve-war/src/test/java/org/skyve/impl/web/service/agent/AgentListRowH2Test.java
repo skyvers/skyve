@@ -182,6 +182,7 @@ class AgentListRowH2Test extends AbstractSkyveTest {
 	/**
 	 * Returns whether the conversation's persistence, as it is kept between calls, holds the conversation's record.
 	 */
+	@SuppressWarnings("resource") // the session is the entity manager's, closed with it below
 	private boolean isInConversationsSession(String conversation) {
 		AgentWebContext kept = AgentConversations.get(client.principal().key(), conversation);
 		AbstractHibernatePersistence persistence = (AbstractHibernatePersistence) Objects.requireNonNull(kept.getConversation());
