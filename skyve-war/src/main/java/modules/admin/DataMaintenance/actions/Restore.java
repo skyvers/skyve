@@ -11,12 +11,12 @@ import org.skyve.metadata.model.document.Document;
 import org.skyve.util.Util;
 import org.skyve.web.WebContext;
 
+import jakarta.annotation.Nonnull;
 import modules.admin.domain.DataMaintenance;
 
 /**
  * Restores persisted data from a selected backup according to maintenance options.
  */
-@AgentPolicy(AgentPolicy.Kind.human)
 public class Restore implements ServerSideAction<DataMaintenance> {
 	/**
 	 * Performs the execute operation.
@@ -72,5 +72,13 @@ public class Restore implements ServerSideAction<DataMaintenance> {
 	@SuppressWarnings("static-method") // test seam
 	protected void growl(WebContext webContext) {
 		webContext.growl(MessageSeverity.info, Util.nullSafeI18n("admin.dataMaintenance.actions.restore.restoreJobCommenced"));
+	}
+
+	/**
+	 * Returns {@link AgentPolicy#human}: a person must confirm each run of this action before it runs for an agent.
+	 */
+	@Override
+	public @Nonnull AgentPolicy getAgentPolicy() {
+		return AgentPolicy.human;
 	}
 }

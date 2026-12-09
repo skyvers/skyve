@@ -5,13 +5,13 @@ import org.skyve.metadata.controller.ServerSideAction;
 import org.skyve.metadata.controller.ServerSideActionResult;
 import org.skyve.web.WebContext;
 
+import jakarta.annotation.Nonnull;
 import modules.admin.UserList.BulkUserCreationJob;
 import modules.admin.domain.UserList;
 
 /**
  * Starts bulk user creation without sending invitation email.
  */
-@AgentPolicy(AgentPolicy.Kind.human)
 public class CreateUsers implements ServerSideAction<UserList> {
 	/**
 	 * Sets the creation mode to local-only and kicks off the bulk creation job.
@@ -30,5 +30,13 @@ public class CreateUsers implements ServerSideAction<UserList> {
 		BulkUserCreationJob.kickoffJob(bean, webContext);
 
 		return new ServerSideActionResult<>(bean);
+	}
+
+	/**
+	 * Returns {@link AgentPolicy#human}: a person must confirm each run of this action before it runs for an agent.
+	 */
+	@Override
+	public @Nonnull AgentPolicy getAgentPolicy() {
+		return AgentPolicy.human;
 	}
 }

@@ -62,7 +62,8 @@ import modules.test.AbstractSkyveTest;
  * already; nothing of a held call run before the person consents, wherever it is held; an action tagged never refused
  * wherever a call reaches it, before any held one is asked about, and up front where it would strand the agent in a
  * zoom; a handler's action the user may not run refused before any question; a policy that cannot be read; a policy
- * checked again on the bean an earlier action left in place; and a row view that does not offer Remove. The policies of a few actions are changed for a test by putting a Mockito spy of the
+ * checked again on the bean an earlier action left in place; a row view that does not offer Remove; and the policies
+ * of metadata actions, read from their behaviour XML. The policies of a few actions are changed for a test by putting a Mockito spy of the
  * repository in place, which answers other instances for them, or views built in code.
  */
 @SuppressWarnings("java:S5960") // assertions are test-only
@@ -81,6 +82,9 @@ class AgentPolicyH2Test extends AbstractSkyveTest {
 	private static final String LOOKUP_EDITED = "LookupEdited";
 	private static final String LOOKUP_ADDED = "LookupAdded";
 	private static final String HUMAN_HANDLER = "HumanHandler";
+	private static final String META_HUMAN = "MetaHuman";
+	private static final String META_NEVER = "MetaNever";
+	private static final String META_ALLOW = "MetaAllow";
 
 	/**
 	 * A view of the agent grid fixture built in code: Name, whose focus handler runs Human Action and whose change
@@ -660,6 +664,48 @@ class AgentPolicyH2Test extends AbstractSkyveTest {
 
 		assertAll(() -> assertRefused(refused, AgentRefusal.SECURITY),
 					() -> assertNull(refused.confirmation(), "the person is not asked"));
+	}
+
+	/**
+	 * A metadata action's policy is read from its behaviour XML, as a Java action's is from its class: Meta Never,
+	 * which declares never, is refused as not for agents from its button and from Run Meta Never's change handler, and
+	 * does not run; the observation lists it as never.
+	 */
+	@Test
+	void aMetaDataNeverActionIsRefusedOnAButtonAndInAHandler() {
+		String conversation = client.setOk(client.conversation(GRID_FIXTURE), NAME, "Meta never");
+		AgentAnswer button = client.action(conversation, META_NEVER);
+		AgentAnswer handler = client.set(conversation, AgentGridFixture.runMetaNeverPropertyName, Boolean.TRUE);
+		Map<String, Object> after = ok(client.observe(conversation));
+
+		assertAll(() -> assertRefused(button, AgentRefusal.NOT_FOR_AGENTS),
+					() -> assertRefused(handler, AgentRefusal.NOT_FOR_AGENTS),
+					() -> assertEquals(Integer.valueOf(0), value(after, AgentGridFixture.neverCountPropertyName)),
+					() -> assertNull(value(after, AgentGridFixture.runMetaNeverPropertyName), "the refused set is not kept"),
+					() -> assertEquals("never", AgentConversationClient.action(after, META_NEVER).get(AgentTools.POLICY_KEY)));
+	}
+
+	/**
+	 * Meta Human, a metadata action that declares human, is held: the person is asked, nothing runs before they
+	 * consent, and it runs once confirmed. Meta Allow, which declares no policy, runs as allow. The observation lists
+	 * Meta Human as human and Meta Allow with no policy.
+	 */
+	@Test
+	void aMetaDataHumanActionIsHeldAndAnUntaggedOneRunsAsAllow() {
+		String conversation = client.setOk(client.conversation(GRID_FIXTURE), NAME, "Meta human");
+		Map<String, Object> actionArgs = args(conversation, AgentTools.NAME_KEY, META_HUMAN);
+		AgentAnswer held = client.call(AgentTools.ACTION, actionArgs);
+		Map<String, Object> whileAsked = ok(client.observe(conversation));
+		AgentConfirmation asked = confirmation(held);
+		Map<String, Object> ran = ok(client.confirm(asked.id(), AgentTools.ACTION, actionArgs));
+		Map<String, Object> allowed = ok(client.action(c(ran), META_ALLOW));
+
+		assertAll(() -> assertEquals("Run Meta Human?", asked.message()),
+					() -> assertEquals(Integer.valueOf(0), value(whileAsked, HUMAN_COUNT), "nothing ran before the person consented"),
+					() -> assertEquals(Integer.valueOf(1), value(ran, HUMAN_COUNT)),
+					() -> assertEquals(Integer.valueOf(1), value(allowed, AgentGridFixture.allowCountPropertyName)),
+					() -> assertEquals("human", AgentConversationClient.action(allowed, META_HUMAN).get(AgentTools.POLICY_KEY)),
+					() -> assertFalse(AgentConversationClient.action(allowed, META_ALLOW).containsKey(AgentTools.POLICY_KEY), "allow"));
 	}
 
 	// harness

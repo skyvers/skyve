@@ -10,6 +10,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doCallRealMethod;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -462,7 +463,7 @@ class McpConversationH2Test extends AbstractH2TestTruncate {
 	 * Restore on admin's Data Maintenance, tagged {@code human} and offered once a backup is selected in the Backups
 	 * list grid (whose model has no filter), is asked of the person through a form even though the agent confirmed
 	 * the view's own confirmation; the person's decline is answered {@code humanDeclined} and Restore (a Mockito mock
-	 * here, tagged as Restore is) does not run; a client that cannot ask the person is refused
+	 * here, with Restore's own policy) does not run; a client that cannot ask the person is refused
 	 * {@code humanConfirmationRequired}. No Restore is ever confirmed here.
 	 */
 	@Test
@@ -474,6 +475,7 @@ class McpConversationH2Test extends AbstractH2TestTruncate {
 		ProvidedRepository repository = ProvidedRepositoryFactory.get();
 		ProvidedRepository spied = spy(repository);
 		Restore restore = mock(Restore.class);
+		doCallRealMethod().when(restore).getAgentPolicy(); // its policy as Restore declares it
 		doReturn(restore).when(spied).getServerSideAction(any(),
 															argThat(document -> (document != null) && DataMaintenance.DOCUMENT_NAME.equals(document.getName())),
 															eq("Restore"),

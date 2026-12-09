@@ -66,6 +66,7 @@ import org.skyve.metadata.ConverterName;
 import org.skyve.impl.metadata.view.component.Component;
 import org.skyve.metadata.MetaDataException;
 import org.skyve.metadata.SortDirection;
+import org.skyve.metadata.controller.AgentPolicy;
 import org.skyve.metadata.model.Persistent;
 import org.skyve.metadata.model.document.Association.AssociationType;
 import org.skyve.metadata.model.document.Collection.CollectionType;
@@ -1611,6 +1612,27 @@ class XMLMetaDataTest {
 		ActionMetaData roundTripped = XMLMetaData.unmarshalActionString(xml);
 		assertThat(roundTripped, is(notNullValue()));
 		assertThat(roundTripped.getName(), is("TestAction"));
+	}
+
+	/**
+	 * An action's {@code agentPolicy} attribute holds exactly what the XML says: an action without it unmarshals with
+	 * no policy and marshals back without it, and {@code allow}, {@code human} and {@code never} each round trip.
+	 */
+	@Test
+	void testActionAgentPolicyRoundTripsOnlyWhenGiven() {
+		String start = "<action xmlns='http://www.skyve.org/xml/behaviour' name='Policed'";
+		ActionMetaData absent = XMLMetaData.unmarshalActionString(start + "/>");
+		String absentXml = XMLMetaData.marshalAction(absent, false);
+		assertThat(absent.getAgentPolicy(), is(nullValue()));
+		assertFalse(absentXml.contains("agentPolicy"), absentXml);
+		assertThat(XMLMetaData.unmarshalActionString(absentXml).getAgentPolicy(), is(nullValue()));
+		for (AgentPolicy policy : AgentPolicy.values()) {
+			ActionMetaData given = XMLMetaData.unmarshalActionString(start + " agentPolicy='" + policy + "'/>");
+			String xml = XMLMetaData.marshalAction(given, false);
+			assertThat(given.getAgentPolicy(), is(policy));
+			assertTrue(xml.contains("agentPolicy=\"" + policy + "\""), xml);
+			assertThat(XMLMetaData.unmarshalActionString(xml).getAgentPolicy(), is(policy));
+		}
 	}
 
 	@Test

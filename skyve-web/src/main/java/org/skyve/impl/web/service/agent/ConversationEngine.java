@@ -111,9 +111,10 @@ import jakarta.annotation.Nullable;
  * user's rights on the rows' document. {@code action}, {@code save} and {@code delete} need a toolbar action, button
  * or link the user can use ({@link ActionAvailability#isDirectlyReachable}); an action that only an event fires runs
  * only through the operation that fires it. An action or delete the view asks the user to confirm needs
- * {@code confirmed}. An action tagged {@code @AgentPolicy(never)} is refused wherever it is reached (a button, or a
- * handler of a field, grid or lookup); a delete, or an action tagged {@code @AgentPolicy(human)}, holds the whole call
- * for the person's own confirmation. A refusal is thrown as an {@link AgentRefusal}; other failures propagate, and the
+ * {@code confirmed}. An action is tagged by its {@link ServerSideAction#getAgentPolicy() agent policy}, Java and
+ * metadata actions alike: one tagged {@code never} is refused wherever it is reached (a button, or a handler of a
+ * field, grid or lookup); a delete, or an action tagged {@code human}, holds the whole call for the person's own
+ * confirmation. A refusal is thrown as an {@link AgentRefusal}; other failures propagate, and the
  * caller rolls back and does not keep the conversation.
  *
  * <p>Side effects: the operations that change the conversation (all but {@code observe}, {@code get},
@@ -172,11 +173,11 @@ final class ConversationEngine {
 	/** The conversation's persistence, begun for this request and the thread's. */
 	private final @Nonnull AbstractPersistence persistence;
 	/**
-	 * What the person confirmed for this call: how many times it may run each action tagged {@code @AgentPolicy(human)},
+	 * What the person confirmed for this call: how many times it may run each action tagged {@code human},
 	 * by its key ({@link #operationKey}), and {@value #DELETE_ACTION} once, without asking again.
 	 */
 	private final @Nonnull Map<String, Integer> confirmedRuns;
-	/** How many times this call has run each action tagged {@code @AgentPolicy(human)}, by its key. */
+	/** How many times this call has run each action tagged {@code human}, by its key. */
 	private final @Nonnull Map<String, Integer> humanRuns = new HashMap<>();
 	/** Whether an operation changed the conversation, which the caller then keeps. */
 	private boolean changed;
@@ -190,7 +191,7 @@ final class ConversationEngine {
 	/**
 	 * What a call holds for the person's confirmation: the operations, and what the person is asked.
 	 *
-	 * @param operations how many times the call runs each action tagged {@code @AgentPolicy(human)} it reached, by its
+	 * @param operations how many times the call runs each action tagged {@code human} it reached, by its
 	 * 			key ({@link #operationKey}), or {@value #DELETE_ACTION} once, with those the person confirmed already;
 	 * 			never {@code null} or empty
 	 * @param message what the person is asked, naming the operations, in plain text; never {@code null}
@@ -199,7 +200,7 @@ final class ConversationEngine {
 	record Hold(@Nonnull Map<String, Integer> operations, @Nonnull String message, @Nonnull String title) {}
 
 	/**
-	 * An action tagged {@code @AgentPolicy(human)} that a call reaches, as the person is asked about it.
+	 * An action tagged {@code human} that a call reaches, as the person is asked about it.
 	 *
 	 * @param action the view's action, whose label and confirmation text the person is shown; never {@code null}
 	 * @param runs how many times the call runs it in all
@@ -587,7 +588,7 @@ final class ConversationEngine {
 	/**
 	 * Sets bindings to typed values, in order, each as {@link #assign} does, and observes the result once, as one
 	 * request. The first refusal refuses them all: the caller rolls back and does not keep the conversation, so nothing
-	 * of the call is kept. A call whose handlers reach an action tagged {@code @AgentPolicy(human)} that the person did
+	 * of the call is kept. A call whose handlers reach an action tagged {@code human} that the person did
 	 * not confirm is held before any of its handlers or actions runs ({@link #checkSetHandlers}).
 	 *
 	 * @param values the bindings as the view declares them, each with its typed JSON value (see {@link AgentValues}) or
@@ -606,8 +607,8 @@ final class ConversationEngine {
 	/**
 	 * Checks, before any value is set, the handlers that setting the values reaches on the view as it is now: each
 	 * value's focus and change (or clear) handlers, as {@link #checkHandlers} checks one list. An action tagged
-	 * {@code @AgentPolicy(never)} anywhere refuses the call. When the lists run an action tagged
-	 * {@code @AgentPolicy(human)} more times than the person confirmed, the call is held before any of its handlers or
+	 * {@code never} anywhere refuses the call. When the lists run an action tagged
+	 * {@code human} more times than the person confirmed, the call is held before any of its handlers or
 	 * actions runs, but only once its own values are set with none of their handlers ({@link #assign}): a value the call
 	 * would refuse (secret, refused by the guard, of the wrong type, or not offered) refuses it first, and the person is
 	 * asked about the record as the values leave it. Setting them runs only the application code that reads or assigns
@@ -805,7 +806,7 @@ final class ConversationEngine {
 	 * @param confirmed whether the agent confirms the action's confirmation text
 	 * @return the observation; never {@code null}
 	 * @throws AgentRefusal {@value AgentRefusal#NOT_FOR_AGENTS} if the view declares it and it is tagged
-	 * 			{@code @AgentPolicy(never)}, offered or not; {@value AgentRefusal#ACTION_NOT_OFFERED} if no toolbar action,
+	 * 			{@code never}, offered or not; {@value AgentRefusal#ACTION_NOT_OFFERED} if no toolbar action,
 	 * 			button or link offers it; {@value AgentRefusal#CONFIRMATION_REQUIRED} with its text if it is not
 	 * 			confirmed; or {@value AgentRefusal#HUMAN_CONFIRMATION_REQUIRED} with the hold set if it is tagged
 	 * 			{@code human} and the person has not confirmed it
@@ -817,13 +818,13 @@ final class ConversationEngine {
 		View view = view(document, bean);
 		Action viewAction = customAction(view, className);
 		// an action the view declares is refused to agents as such when it is tagged never, whether offered or not
-		AgentPolicy.Kind policy = (viewAction == null) ? null : policy(document, className);
+		AgentPolicy policy = (viewAction == null) ? AgentPolicy.allow : policy(document, className);
 		refuseNever(policy, className);
 		if (! ActionAvailability.isDirectlyReachable(user, document, view, AGENT_UX_UI, bean, className)) {
 			throw new AgentRefusal(AgentRefusal.ACTION_NOT_OFFERED, className + " is not offered by the view");
 		}
 		refuseUnconfirmed(className, confirmation(viewAction), confirmed);
-		if (policy == AgentPolicy.Kind.human) {
+		if (policy == AgentPolicy.human) {
 			countRun(document, bean, className, Objects.requireNonNull(viewAction, "The offered action"));
 		}
 		audit(className);
@@ -1128,7 +1129,7 @@ final class ConversationEngine {
 	 * edited handlers then run on zoom out, else the {@code zoomIn} widget is offered (visible, enabled); the
 	 * association must have a record ({@code add} makes a lookup's new one); {@code preExecute} for Edit runs with the
 	 * view's bean as the parent, and a frame is pushed. A frame whose zoom out would run an action tagged
-	 * {@code @AgentPolicy(never)} (the data grid's or the lookup's edited handlers) is not opened, as the agent could
+	 * {@code never} (the data grid's or the lookup's edited handlers) is not opened, as the agent could
 	 * not leave it; for an association the {@code zoomIn} widget, which runs no handlers, is used instead when offered.
 	 * A list grid that continues the conversation opens nothing while the conversation has unsaved changes.
 	 *
@@ -1259,7 +1260,7 @@ final class ConversationEngine {
 	 * conversation, or as a frame of its own when the grid continues the conversation. A lookup: its New is offered,
 	 * and the user may create the referenced document; the new record, given the lookup's parameters, runs
 	 * {@code preExecute(Add)} with the view's bean as the parent, is set on the association and zoomed into. A frame
-	 * whose zoom out would run an action tagged {@code @AgentPolicy(never)} (the data grid's edited handlers, or the
+	 * whose zoom out would run an action tagged {@code never} (the data grid's edited handlers, or the
 	 * lookup's added handlers) is not opened, as the agent could not leave it; a list grid that continues the
 	 * conversation opens nothing while the conversation has unsaved changes.
 	 *
@@ -1995,7 +1996,7 @@ final class ConversationEngine {
 	 * bizId, typed values and whether it offers zoom (with the user's read right) and remove (with the right to delete
 	 * the grid's row document); a data grid's columns say whether their cells can be set (with the right to update the
 	 * row document), and a combo's or radio group's column its options; a data grid whose zoom out runs an action
-	 * tagged {@code @AgentPolicy(never)} offers no zoom (nor an add that zooms); a list's rows with their module and
+	 * tagged {@code never} offers no zoom (nor an add that zooms); a list's rows with their module and
 	 * document, and a tree grid's with their parent's bizId. An invisible grid, and a list the user cannot read, is
 	 * left out.
 	 *
@@ -2766,11 +2767,11 @@ final class ConversationEngine {
 
 	/**
 	 * Checks a handler list before any of it runs: refuses what the engine cannot run ({@link #refuseUnrunnable}), an
-	 * action tagged {@code @AgentPolicy(never)} ({@value AgentRefusal#NOT_FOR_AGENTS}), and an action the user may not
-	 * run, all across the whole list first; then holds the call for the person when the list runs an action tagged {@code @AgentPolicy(human)} more
-	 * times than the person confirmed for this call, counting the runs the call has made already, titled with the
-	 * record the handlers run on. An action with no {@code @AgentPolicy} runs as in a browser: the widget's event is
-	 * what fires it.
+	 * action tagged {@code never} ({@value AgentRefusal#NOT_FOR_AGENTS}), and an action the user may not
+	 * run, all across the whole list first; then holds the call for the person when the list runs an action tagged
+	 * {@code human} more times than the person confirmed for this call, counting the runs the call has made already,
+	 * titled with the record the handlers run on. An action tagged {@code allow} runs as in a browser: the widget's
+	 * event is what fires it.
 	 *
 	 * @param binding the widget's binding; must not be {@code null}
 	 * @param document the document of the bean the handlers run against; must not be {@code null}
@@ -2794,8 +2795,8 @@ final class ConversationEngine {
 	}
 
 	/**
-	 * Refuses a handler list that runs what the engine cannot run, an action tagged {@code @AgentPolicy(never)}, or an
-	 * action the user may not run, and counts the runs of each action tagged {@code @AgentPolicy(human)} in it.
+	 * Refuses a handler list that runs what the engine cannot run, an action tagged {@code never}, or an
+	 * action the user may not run, and counts the runs of each action tagged {@code human} in it.
 	 *
 	 * @param binding the widget's binding; must not be {@code null}
 	 * @param document the document of the bean the handlers run against; must not be {@code null}
@@ -2817,13 +2818,13 @@ final class ConversationEngine {
 			if (action instanceof ServerSideActionEventAction server) {
 				Action viewAction = viewAction(view, server);
 				String className = Objects.requireNonNull(viewAction.getResourceName(), EVENT_ACTION_CLASS);
-				AgentPolicy.Kind policy = policy(document, className);
+				AgentPolicy policy = policy(document, className);
 				refuseNever(policy, className);
 				// as runAction would refuse it, so that the person is never asked about an action the user cannot run
 				if (! user.canExecuteAction(document, className)) {
 					throw new SecurityException(className, user.getName());
 				}
-				if (policy == AgentPolicy.Kind.human) {
+				if (policy == AgentPolicy.human) {
 					human.merge(operationKey(document, className),
 								new Held(viewAction, 1),
 								(counted, again) -> new Held(counted.action(), counted.runs() + 1));
@@ -2833,7 +2834,7 @@ final class ConversationEngine {
 	}
 
 	/**
-	 * Holds the call for the person when it is about to run actions tagged {@code @AgentPolicy(human)} more times than
+	 * Holds the call for the person when it is about to run actions tagged {@code human} more times than
 	 * the person confirmed: the runs counted, after those the call has made already.
 	 *
 	 * @param document the document of the record the actions run on; must not be {@code null}
@@ -2850,7 +2851,7 @@ final class ConversationEngine {
 	}
 
 	/**
-	 * Decides whether actions tagged {@code @AgentPolicy(human)} about to run would run more times than the person
+	 * Decides whether actions tagged {@code human} about to run would run more times than the person
 	 * confirmed, counting the runs the call has made already.
 	 *
 	 * @param human the actions tagged human about to run by key, each with how many times; must not be {@code null}
@@ -2871,7 +2872,7 @@ final class ConversationEngine {
 	}
 
 	/**
-	 * Returns how many times this call has run an action tagged {@code @AgentPolicy(human)}.
+	 * Returns how many times this call has run an action tagged {@code human}.
 	 *
 	 * @param key the action's key ({@link #operationKey}); must not be {@code null}
 	 * @return the runs; 0 for none
@@ -2905,16 +2906,17 @@ final class ConversationEngine {
 	}
 
 	/**
-	 * Returns what an action class's {@link AgentPolicy} says of agents.
+	 * Returns an action's {@link ServerSideAction#getAgentPolicy() agent policy}, read from the action the customer
+	 * resolves, Java or metadata.
 	 *
 	 * @param document the document the action is on; must not be {@code null}
 	 * @param className the action's class (resource) name; must not be {@code null}
-	 * @return the policy's kind, or {@code null} for an action with none
+	 * @return the policy; never {@code null}
 	 * @throws AgentRefusal {@value AgentRefusal#UNSUPPORTED} if the class is not a server-side action of the document:
-	 * 			a policy that cannot be read is never taken as none
+	 * 			a policy that cannot be read is never taken as {@code allow}
 	 */
-	private @Nullable AgentPolicy.Kind policy(@Nonnull Document document, @Nonnull String className) {
-		return AgentPolicy.Kind.of(serverSideAction(document, className).getClass());
+	private @Nonnull AgentPolicy policy(@Nonnull Document document, @Nonnull String className) {
+		return serverSideAction(document, className).getAgentPolicy();
 	}
 
 	/**
@@ -2935,7 +2937,7 @@ final class ConversationEngine {
 	}
 
 	/**
-	 * Checks an action as it is about to run: refuses one tagged {@code @AgentPolicy(never)}, and for one tagged
+	 * Checks an action as it is about to run: refuses one tagged {@code never}, and for one tagged
 	 * {@code human}, counts the run, holding the call for the person when it is one more than they confirmed.
 	 *
 	 * @param document the document of the bean the action runs on; must not be {@code null}
@@ -2946,15 +2948,15 @@ final class ConversationEngine {
 	 * 			with the hold set
 	 */
 	private void checkPolicy(@Nonnull Document document, @Nonnull Bean bean, @Nonnull String className, @Nonnull Action viewAction) {
-		AgentPolicy.Kind policy = policy(document, className);
+		AgentPolicy policy = policy(document, className);
 		refuseNever(policy, className);
-		if (policy == AgentPolicy.Kind.human) {
+		if (policy == AgentPolicy.human) {
 			countRun(document, bean, className, viewAction);
 		}
 	}
 
 	/**
-	 * Counts a run of an action tagged {@code @AgentPolicy(human)} that is about to run, holding the call for the
+	 * Counts a run of an action tagged {@code human} that is about to run, holding the call for the
 	 * person when the run is one more than they confirmed for it.
 	 *
 	 * @param document the document of the bean the action runs on; must not be {@code null}
@@ -2973,20 +2975,20 @@ final class ConversationEngine {
 	}
 
 	/**
-	 * Refuses an action tagged {@code @AgentPolicy(never)}.
+	 * Refuses an action tagged {@code never}.
 	 *
-	 * @param policy the action's policy, or {@code null} for none
+	 * @param policy the action's policy; must not be {@code null}
 	 * @param className the action's class name; must not be {@code null}
 	 * @throws AgentRefusal {@value AgentRefusal#NOT_FOR_AGENTS} if the policy is {@code never}
 	 */
-	private static void refuseNever(@Nullable AgentPolicy.Kind policy, @Nonnull String className) {
-		if (policy == AgentPolicy.Kind.never) {
+	private static void refuseNever(@Nonnull AgentPolicy policy, @Nonnull String className) {
+		if (policy == AgentPolicy.never) {
 			throw new AgentRefusal(AgentRefusal.NOT_FOR_AGENTS, className + " is not for agents: only a person can run it in Skyve");
 		}
 	}
 
 	/**
-	 * Returns the first action tagged {@code @AgentPolicy(never)} that a handler list runs.
+	 * Returns the first action tagged {@code never} that a handler list runs.
 	 *
 	 * @param document the document of the bean the handlers run against; must not be {@code null}
 	 * @param view the view whose widget's handlers hold the event actions; must not be {@code null}
@@ -2998,7 +3000,7 @@ final class ConversationEngine {
 		for (EventAction action : actions) {
 			if (action instanceof ServerSideActionEventAction server) {
 				String className = viewAction(view, server).getResourceName();
-				if ((className != null) && (policy(document, className) == AgentPolicy.Kind.never)) {
+				if ((className != null) && (policy(document, className) == AgentPolicy.never)) {
 					return className;
 				}
 			}
@@ -3008,7 +3010,7 @@ final class ConversationEngine {
 
 	/**
 	 * Refuses to open a frame the agent could not leave: one whose zoom out runs an action tagged
-	 * {@code @AgentPolicy(never)} in the handlers of the view it is opened from, as {@code zoomOut} would then always
+	 * {@code never} in the handlers of the view it is opened from, as {@code zoomOut} would then always
 	 * be refused, and {@code cancel} would end the whole conversation.
 	 *
 	 * @param source the grid's name or the lookup's binding, for the message; must not be {@code null}
@@ -3025,7 +3027,7 @@ final class ConversationEngine {
 	}
 
 	/**
-	 * Holds the call for the person's confirmation of actions tagged {@code @AgentPolicy(human)}: asks them to run the
+	 * Holds the call for the person's confirmation of actions tagged {@code human}: asks them to run the
 	 * actions, by their labels, each with how many times the call runs it when more than once, with their confirmation
 	 * texts, on the record the call works on, as it is when they run (for a set, with its own values set).
 	 *
@@ -3930,8 +3932,8 @@ final class ConversationEngine {
 	/**
 	 * Lists the actions the view offers the user directly for the bean (a toolbar action, button or link, see
 	 * {@link ActionAvailability#isDirectlyReachable}): custom actions by class, in view order and once each, each with
-	 * its {@link AgentPolicy} when it has one ({@code human}: the person is asked before it runs; {@code never}: no agent
-	 * may run it, though the person can in Skyve); then {@code Save}, {@code Delete}, {@code OK} and {@code Cancel} when
+	 * its {@link AgentPolicy} when it is not {@code allow} ({@code human}: the person is asked before it runs;
+	 * {@code never}: no agent may run it, though the person can in Skyve); then {@code Save}, {@code Delete}, {@code OK} and {@code Cancel} when
 	 * offered at the record (or a list grid's record opened in the conversation), or {@code ZoomOut} when offered zoomed
 	 * in below it ({@link ActionAvailability#isFrameActionOffered}) and {@code Remove} when the row zoomed into can be
 	 * removed there ({@link #frameRemoveRefusal}); each with its name, its label (its localised display name, else the
@@ -3984,7 +3986,7 @@ final class ConversationEngine {
 
 	/**
 	 * Lists the custom actions the view offers the user directly for the bean, by class, in view order and once each,
-	 * each with its label, its confirmation text and its {@link AgentPolicy}, if it has them, as
+	 * each with its label, its confirmation text if it has one and its {@link AgentPolicy} if it is not {@code allow}, as
 	 * {@link #availableActions} lists them.
 	 *
 	 * @param document the bean's document; must not be {@code null}
@@ -4003,8 +4005,8 @@ final class ConversationEngine {
 				names.add(className);
 				String displayName = action.getLocalisedDisplayName();
 				Map<String, Object> entry = action(className, (displayName == null) ? className : displayName, confirmation(action));
-				AgentPolicy.Kind policy = policy(document, className);
-				if (policy != null) {
+				AgentPolicy policy = policy(document, className);
+				if (policy != AgentPolicy.allow) {
 					entry.put(AgentTools.POLICY_KEY, policy.name());
 				}
 				result.add(entry);

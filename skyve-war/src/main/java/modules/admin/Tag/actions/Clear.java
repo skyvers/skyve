@@ -7,13 +7,13 @@ import org.skyve.metadata.controller.ServerSideActionResult;
 import org.skyve.persistence.Persistence;
 import org.skyve.web.WebContext;
 
+import jakarta.annotation.Nonnull;
 import modules.admin.Tag.TagExtension;
 
 /**
  * Server-side action that clears all tagged items from a tag by deleting
  * all entries in the ADM_Tagged table and resetting the tag counts to zero.
  */
-@AgentPolicy(AgentPolicy.Kind.human)
 public class Clear implements ServerSideAction<TagExtension> {
 	/**
 	 * Removes all tagged rows associated with the current tag.
@@ -39,5 +39,13 @@ public class Clear implements ServerSideAction<TagExtension> {
 		bean.setTotalTagged(Long.valueOf(0));
 
 		return new ServerSideActionResult<>(bean);
+	}
+
+	/**
+	 * Returns {@link AgentPolicy#human}: a person must confirm each run of this action before it runs for an agent.
+	 */
+	@Override
+	public @Nonnull AgentPolicy getAgentPolicy() {
+		return AgentPolicy.human;
 	}
 }

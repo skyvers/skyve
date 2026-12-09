@@ -6,12 +6,12 @@ import org.skyve.metadata.controller.ServerSideAction;
 import org.skyve.metadata.controller.ServerSideActionResult;
 import org.skyve.web.WebContext;
 
+import jakarta.annotation.Nonnull;
 import modules.admin.domain.DataMaintenance;
 
 /**
  * Drops selected maintenance structures from persistence storage.
  */
-@AgentPolicy(AgentPolicy.Kind.never)
 public class Drop implements ServerSideAction<DataMaintenance> {
 	/**
 	 * Performs the execute operation.
@@ -30,5 +30,13 @@ public class Drop implements ServerSideAction<DataMaintenance> {
 		
 		bean.setDdlScript(result.toString());
 		return new ServerSideActionResult<>(bean);
+	}
+
+	/**
+	 * Returns {@link AgentPolicy#never}: no agent may run this action, whoever confirms it; only a person can, in Skyve.
+	 */
+	@Override
+	public @Nonnull AgentPolicy getAgentPolicy() {
+		return AgentPolicy.never;
 	}
 }

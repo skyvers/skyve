@@ -88,8 +88,8 @@ What is new in Skyve 12, and what an application has to do to take it.
   a read token it describes the user's modules, documents and lists, searches them, and queries the user's lists;
   with a read and write token it also opens records in their views, fills them in (grids, zoomed-in rows and lookups'
   records included), runs their actions and saves them, through the view as the user would, and deletes, or runs an
-  action tagged `@AgentPolicy(human)`, only with the person's confirmation; an action tagged `@AgentPolicy(never)` is
-  never run by an agent. A customer has it only when its customer XML lists `<agentRoles>`. See
+  action whose agent policy is `human`, only with the person's confirmation; an action whose agent policy is `never`
+  is never run by an agent. A customer has it only when its customer XML lists `<agentRoles>`. See
   [The agent service](#the-agent-service).
 
 ## Upgrading: what breaks
@@ -248,9 +248,10 @@ Work through this list. Each item links to the detail.
     (the `CR_DC` permission). See [The agent service](#the-agent-service).
 35. **To switch agents on, take the `/mcp` servlet and its Spring Security chain, then add `<agentRoles>`.**
     Without `<agentRoles>` nothing changes, and without the servlet `/mcp` does not exist. Only a delete and an
-    action tagged `@AgentPolicy(human)` wait for a person, and an action tagged `@AgentPolicy(never)` is refused to
-    agents: every other view action, your application's own included, runs on the agent's `confirmed: true`, so tag
-    your own destructive or externally visible actions before your agent users reach them. See
+    action whose agent policy is `human` wait for a person, and an action whose policy is `never` is refused to
+    agents: every other view action, your application's own included, runs on the agent's `confirmed: true`, so give
+    your own destructive or externally visible actions a policy (`getAgentPolicy()` on a Java action, `agentPolicy`
+    on a metadata action) before your agent users reach them. See
     [Switching agents on](#switching-agents-on), [Tagging actions for agents](#tagging-actions-for-agents) and
     [The agent service](#the-agent-service).
 36. **The conversation engine's values class moved**, from `org.skyve.impl.web.service.conversation.ConversationValues`
@@ -1769,8 +1770,8 @@ not available to agents yet: they are refused, and the agent is told why.
 **Confirmations.** An action or a save whose view asks the user to confirm it (`confirm="..."`, which the observation
 shows with the action) is refused `confirmationRequired`, with the text, until the agent calls it again with `confirmed:
 true`, having asked its user or read the text itself; a delete likewise, with the browser's text ("Do you want to delete
-this ...?") unless the view gives its own. **Only a delete and an action tagged `@AgentPolicy(human)` wait for a
-person**, and an action tagged `@AgentPolicy(never)` is refused `notForAgents` wherever the agent reaches it (a button,
+this ...?") unless the view gives its own. **Only a delete and an action whose agent policy is `human` wait for a
+person**, and an action whose policy is `never` is refused `notForAgents` wherever the agent reaches it (a button,
 a field's or grid's server handler); see [Tagging actions for agents](#tagging-actions-for-agents). Every other action
 runs on the agent's `confirmed: true` alone. A delete, or a call that reaches a `human` action (its button, or a `set`,
 `select`, `remove` or `zoomOut` whose handlers run it), needs the person, not the agent: it is refused
@@ -1903,17 +1904,33 @@ alter table ADM_AgentToken alter column scope varchar(5);
 
 #### Tagging actions for agents
 
-`org.skyve.metadata.controller.AgentPolicy` (new) tags a server-side action class with what an agent may do with it:
+`org.skyve.metadata.controller.AgentPolicy` (new) is what an agent may do with a server-side action: `allow` (the
+default), `human` or `never`. A Java action returns it from `ServerSideAction.getAgentPolicy()` (new, a default method
+returning `allow`); return a constant, as the agent service asks before a person confirms a call and again when the
+action runs:
 
 ```java
-@AgentPolicy(AgentPolicy.Kind.human) // an agent may run it only once a person confirms it
-public class SendNow implements ServerSideAction<Communication> { ... }
-
-@AgentPolicy(AgentPolicy.Kind.never) // an agent never runs it
-public class Truncate implements ServerSideAction<DataMaintenance> { ... }
+public class SendNow implements ServerSideAction<Communication> {
+	...
+	@Override
+	public @Nonnull AgentPolicy getAgentPolicy() {
+		return AgentPolicy.human; // an agent may run it only once a person confirms it
+	}
+}
 ```
 
-An untagged action runs as any other: when the view offers it to the user, on the agent's `confirmed: true` if the
+A metadata action (a behaviour `<action>` in the document's `actions` folder) declares it in the new optional
+`agentPolicy` attribute of its root, `allow`, `human` or `never`; absent means `allow`. Its `invoke` and
+`invokeStatic` statements can call any Java, so give one that does more than change its own record a policy:
+
+```xml
+<action name="PurgeOldRows" agentPolicy="never"
+		xmlns="http://www.skyve.org/xml/behaviour" ...>
+	<invokeStatic className="..." method="purge" />
+</action>
+```
+
+An `allow` action runs as any other: when the view offers it to the user, on the agent's `confirmed: true` if the
 view asks for a confirmation. The policy is checked wherever an agent can reach the action: its button or link
 (`action`), a field's `server` event action during `set`, and a grid's or lookup's handlers during `select`,
 `remove` and `zoomOut`. A `never` action is refused `notForAgents` before any handler or action of the call runs (an action the
@@ -1925,14 +1942,16 @@ on, as the agent has changed it (for a `set`, with the call's own values set, no
 value the call would refuse refuses it first; for a `zoomOut` or a zoomed-in `remove`, the record below the row or
 record zoomed into), with how many times the call runs it when more than once ("Run Human Action (3 times)?"); once confirmed, the same call runs again with that action
 allowed that many times, and another `human` action it then reaches, or a further run, is asked about in turn. An observation
-lists each action the view offers with its `policy` (`"human"` or `"never"`; absent when untagged), so the agent can
-tell its user that a person will be asked, or that the button is there for the user alone. The tag is
-`@Inherited`: a customer override that extends a tagged class keeps the tag unless it declares its own, and an
-override that does not extend the module's class must tag itself (`AgentPolicy.Kind.of(actionClass)` reads it).
+lists each action the view offers with its `policy` (`"human"` or `"never"`; absent when `allow`), so the agent can
+tell its user that a person will be asked, or that the button is there for the user alone. The engine reads the policy
+from the action the customer resolves, so it covers every view and handler that reaches the action; a customer
+override that extends the module's action class inherits its policy unless it overrides `getAgentPolicy()`, and an
+override that does not extend it must declare its own.
 
-Tag your application's destructive or externally visible actions (bulk deletes, sending mail or SMS, payments, schema
-or configuration changes): `never` for what an agent must not do even with a person's confirmation, `human` for what
-needs one. Skyve tags its admin module's:
+Give your application's destructive or externally visible actions a policy (bulk deletes, sending mail or SMS,
+payments, schema or configuration changes): `never` for what an agent must not do even with a person's confirmation,
+`human` for what needs one. Skyve's admin module declares these (its one metadata action, Communication
+BatchSelected, is `allow`):
 
 - `never`: DataMaintenance Truncate, TruncateAuditLog, Drop, Create and Sync; ControlPanel DeleteTestData,
   GenerateTestData, SwapCustomer, ExecuteQuery and ExecuteSAIL; Startup SaveChanges; ReportDataset TestQuery;

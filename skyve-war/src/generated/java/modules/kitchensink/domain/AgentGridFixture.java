@@ -33,8 +33,12 @@ import org.skyve.util.Util;
 			Category zooms into the chosen category. Nodes is a tree grid over the conditions fixture's hierarchical
 			nodes. Name is in the component fragment _agentGridName. A line's PIN
 			is secret and has a column in Lines.
-			Human Action is tagged @AgentPolicy(human) and Never Action @AgentPolicy(never). Each is reachable from a
-			button, from a check box's change handler (Run Human, Run Never) and from a grid's selected handler.
+			Human Action's agent policy is human and Never Action's never (each returns it from getAgentPolicy()). Each
+			is reachable from a button, from a check box's change handler (Run Human, Run Never) and from a grid's
+			selected handler. Meta Human, Meta Never and Meta Allow are metadata actions (behaviour XML): Meta Human
+			declares the agent policy human and counts in Human Count, Meta Never declares never and counts in Never
+			Count, and Meta Allow declares none (so allow) and counts in Allow Count. Each has a button, and Run Meta
+			Never's change handler runs Meta Never.
 			Each action, handler and bizlet hook counts in a disabled counter on the view, so a test sees what ran:
 			the row bizlet counts preExecute Add, Edit, Remove and ZoomOut, and the fixture bizlet counts preExecute OK.
  * 
@@ -94,10 +98,16 @@ public class AgentGridFixture extends AbstractPersistentBean {
 	public static final String runNeverPropertyName = "runNever";
 
 	/** @hidden */
+	public static final String runMetaNeverPropertyName = "runMetaNever";
+
+	/** @hidden */
 	public static final String humanCountPropertyName = "humanCount";
 
 	/** @hidden */
 	public static final String neverCountPropertyName = "neverCount";
+
+	/** @hidden */
+	public static final String allowCountPropertyName = "allowCount";
 
 	/** @hidden */
 	public static final String selectedCountPropertyName = "selectedCount";
@@ -271,18 +281,32 @@ public class AgentGridFixture extends AbstractPersistentBean {
 	private Boolean runNever;
 
 	/**
+	 * Run Meta Never
+	 * <br/>
+	 * Changing it runs Meta Never.
+	 **/
+	private Boolean runMetaNever;
+
+	/**
 	 * Human Count
 	 * <br/>
-	 * How many times Human Action has run.
+	 * How many times Human Action or Meta Human has run.
 	 **/
 	private Integer humanCount = Integer.valueOf(0);
 
 	/**
 	 * Never Count
 	 * <br/>
-	 * How many times Never Action has run.
+	 * How many times Never Action or Meta Never has run.
 	 **/
 	private Integer neverCount = Integer.valueOf(0);
+
+	/**
+	 * Allow Count
+	 * <br/>
+	 * How many times Meta Allow has run.
+	 **/
+	private Integer allowCount = Integer.valueOf(0);
 
 	/**
 	 * Selected Count
@@ -682,6 +706,24 @@ public class AgentGridFixture extends AbstractPersistentBean {
 	}
 
 	/**
+	 * {@link #runMetaNever} accessor.
+	 * @return	The value.
+	 **/
+	public Boolean getRunMetaNever() {
+		return runMetaNever;
+	}
+
+	/**
+	 * {@link #runMetaNever} mutator.
+	 * @param runMetaNever	The new value.
+	 **/
+	@XmlElement
+	public void setRunMetaNever(Boolean runMetaNever) {
+		preset(runMetaNeverPropertyName, runMetaNever);
+		this.runMetaNever = runMetaNever;
+	}
+
+	/**
 	 * {@link #humanCount} accessor.
 	 * @return	The value.
 	 **/
@@ -715,6 +757,24 @@ public class AgentGridFixture extends AbstractPersistentBean {
 	public void setNeverCount(Integer neverCount) {
 		preset(neverCountPropertyName, neverCount);
 		this.neverCount = neverCount;
+	}
+
+	/**
+	 * {@link #allowCount} accessor.
+	 * @return	The value.
+	 **/
+	public Integer getAllowCount() {
+		return allowCount;
+	}
+
+	/**
+	 * {@link #allowCount} mutator.
+	 * @param allowCount	The new value.
+	 **/
+	@XmlElement
+	public void setAllowCount(Integer allowCount) {
+		preset(allowCountPropertyName, allowCount);
+		this.allowCount = allowCount;
 	}
 
 	/**

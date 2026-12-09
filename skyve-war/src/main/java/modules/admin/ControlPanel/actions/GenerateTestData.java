@@ -14,6 +14,7 @@ import org.skyve.util.PushMessage;
 import org.skyve.util.Util;
 import org.skyve.web.WebContext;
 
+import jakarta.annotation.Nonnull;
 import modules.admin.ControlPanel.ControlPanelExtension;
 import modules.admin.domain.AdminJob;
 import modules.admin.domain.ControlPanel;
@@ -21,7 +22,6 @@ import modules.admin.domain.ControlPanel;
 /**
  * Schedules generation of test data for the selected scope.
  */
-@AgentPolicy(AgentPolicy.Kind.never)
 public class GenerateTestData implements ServerSideAction<ControlPanelExtension> {
 	private static final String TEST_NUMBER_TO_GENERATE_DISPLAY_NAME_KEY = "admin.controlPanel.testNumberToGenerate.displayName";
 
@@ -87,5 +87,13 @@ public class GenerateTestData implements ServerSideAction<ControlPanelExtension>
 		if (! ve.getMessages().isEmpty()) {
 			throw ve;
 		}
+	}
+
+	/**
+	 * Returns {@link AgentPolicy#never}: no agent may run this action, whoever confirms it; only a person can, in Skyve.
+	 */
+	@Override
+	public @Nonnull AgentPolicy getAgentPolicy() {
+		return AgentPolicy.never;
 	}
 }

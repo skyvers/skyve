@@ -15,12 +15,12 @@ import org.skyve.metadata.controller.ServerSideActionResult;
 import org.skyve.util.OWASP;
 import org.skyve.web.WebContext;
 
+import jakarta.annotation.Nonnull;
 import modules.admin.ControlPanel.ControlPanelExtension;
 
 /**
  * Starts or stops selected caches in the cache provider.
  */
-@AgentPolicy(AgentPolicy.Kind.human)
 public class StopOrStartSelectedCache implements ServerSideAction<ControlPanelExtension> {
 	private static final String CACHE_PREFIX = "Cache ";
 	private static final String HAS_BEEN_STARTED = " has been started";
@@ -79,5 +79,13 @@ public class StopOrStartSelectedCache implements ServerSideAction<ControlPanelEx
 		}
 
 		return new ServerSideActionResult<>(bean);
+	}
+
+	/**
+	 * Returns {@link AgentPolicy#human}: a person must confirm each run of this action before it runs for an agent.
+	 */
+	@Override
+	public @Nonnull AgentPolicy getAgentPolicy() {
+		return AgentPolicy.human;
 	}
 }

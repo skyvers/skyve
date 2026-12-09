@@ -29,6 +29,7 @@
       <xs:element name="properties" type="ns1:propertyMapType" form="qualified" minOccurs="0"/>
     </xs:sequence>
     <xs:attribute name="name" type="xs:string" use="required"/>
+    <xs:attribute name="agentPolicy" type="tns:agentPolicy"/>
   </xs:complexType>
 
   <xs:complexType name="if">
@@ -119,5 +120,13 @@
       <xs:element name="properties" type="ns1:propertyMapType" form="qualified" minOccurs="0"/>
     </xs:sequence>
   </xs:complexType>
+
+  <xs:simpleType name="agentPolicy">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="allow"/>
+      <xs:enumeration value="human"/>
+      <xs:enumeration value="never"/>
+    </xs:restriction>
+  </xs:simpleType>
 </xs:schema>
 

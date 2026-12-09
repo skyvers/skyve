@@ -15,6 +15,7 @@ import org.skyve.util.OWASP;
 import org.skyve.util.Util;
 import org.skyve.web.WebContext;
 
+import jakarta.annotation.Nonnull;
 import modules.admin.domain.AgentToken;
 import modules.admin.domain.AgentToken.Scope;
 
@@ -26,7 +27,6 @@ import modules.admin.domain.AgentToken.Scope;
  * hash. {@link AgentTokens#issue} refuses a user who may not use agents, the public user, a lifetime out of range, a
  * scope other than read or write, and an eleventh live token.
  */
-@AgentPolicy(AgentPolicy.Kind.never)
 public class Issue implements ServerSideAction<AgentToken> {
 	/**
 	 * Issues the token.
@@ -60,5 +60,13 @@ public class Issue implements ServerSideAction<AgentToken> {
 		context.message(MessageSeverity.info,
 							Util.nullSafeI18n("admin.agentToken.actions.issue.issued", OWASP.escapeHtml(name), issued.token()));
 		return new ServerSideActionResult<>((AgentToken) issued.bean());
+	}
+
+	/**
+	 * Returns {@link AgentPolicy#never}: no agent may run this action, whoever confirms it; only a person can, in Skyve.
+	 */
+	@Override
+	public @Nonnull AgentPolicy getAgentPolicy() {
+		return AgentPolicy.never;
 	}
 }

@@ -170,6 +170,9 @@
 					<action name="NoteSelection" />
 					<action name="LookupEdited" />
 					<action name="LookupAdded" />
+					<action name="MetaHuman" />
+					<action name="MetaNever" />
+					<action name="MetaAllow" />
 				</document>
 				<document name="AgentGridFixtureRow" permission="CRUDD" />
 				<document name="AgentGridFixtureLine" permission="CRUDD" />

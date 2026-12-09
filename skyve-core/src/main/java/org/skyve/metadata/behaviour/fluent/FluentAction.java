@@ -1,6 +1,7 @@
 package org.skyve.metadata.behaviour.fluent;
 
 import org.skyve.impl.metadata.repository.behaviour.ActionMetaData;
+import org.skyve.metadata.controller.AgentPolicy;
 
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
@@ -39,6 +40,7 @@ public class FluentAction {
 	public @Nonnull FluentAction from(@SuppressWarnings("hiding") @Nonnull ActionMetaData action) {
 		name(action.getName());
 		documentation(action.getDocumentation());
+		agentPolicy(action.getAgentPolicy());
 		action.getStatements().forEach(a -> addStatement(FluentStatement.from(a)));
 		action.getProperties().entrySet().forEach(p -> putProperty(p.getKey(), p.getValue()));
 
@@ -64,6 +66,18 @@ public class FluentAction {
 	 */
 	public @Nonnull FluentAction documentation(@Nullable String documentation) {
 		action.setDocumentation(documentation);
+		return this;
+	}
+
+	/**
+	 * Sets whether an agent may run the action.
+	 *
+	 * @param agentPolicy the policy, or {@code null} to leave it unsaid (the default, {@link AgentPolicy#allow})
+	 * @return this builder
+	 * @since 12.0
+	 */
+	public @Nonnull FluentAction agentPolicy(@Nullable AgentPolicy agentPolicy) {
+		action.setAgentPolicy(agentPolicy);
 		return this;
 	}
 

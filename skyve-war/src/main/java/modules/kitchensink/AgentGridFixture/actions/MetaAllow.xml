@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<action name="MetaAllow"
+		xmlns="http://www.skyve.org/xml/behaviour"
+		xsi:schemaLocation="http://www.skyve.org/xml/behaviour ../../../../schemas/behaviour.xsd"
+		xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<documentation>
+		<![CDATA[
+			Adds one to Allow Count. It declares no agent policy, so an agent may run it as the view offers it (allow).
+		]]>
+	</documentation>
+	<set binding="allowCount" expression="{el:(bean.allowCount + 1).intValue()}" />
+</action>

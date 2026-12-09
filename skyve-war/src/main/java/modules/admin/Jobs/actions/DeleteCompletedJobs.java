@@ -7,12 +7,12 @@ import org.skyve.metadata.controller.ServerSideActionResult;
 import org.skyve.persistence.Persistence;
 import org.skyve.web.WebContext;
 
+import jakarta.annotation.Nonnull;
 import modules.admin.domain.Jobs;
 
 /**
  * Deletes completed job history entries from the admin job log document.
  */
-@AgentPolicy(AgentPolicy.Kind.human)
 public class DeleteCompletedJobs implements ServerSideAction<Jobs> {
 	/**
 	 * Removes persisted job log rows and returns the current jobs bean.
@@ -32,5 +32,13 @@ public class DeleteCompletedJobs implements ServerSideAction<Jobs> {
 		persistence.newBizQL("delete from {admin.Job} as job").execute();
 		
 		return new ServerSideActionResult<>(bean);
+	}
+
+	/**
+	 * Returns {@link AgentPolicy#human}: a person must confirm each run of this action before it runs for an agent.
+	 */
+	@Override
+	public @Nonnull AgentPolicy getAgentPolicy() {
+		return AgentPolicy.human;
 	}
 }

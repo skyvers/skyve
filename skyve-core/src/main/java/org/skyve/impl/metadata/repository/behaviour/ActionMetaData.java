@@ -21,6 +21,7 @@ import org.skyve.metadata.DecoratedMetaData;
 import org.skyve.metadata.MetaDataException;
 import org.skyve.metadata.NamedMetaData;
 import org.skyve.metadata.ReloadableMetaData;
+import org.skyve.metadata.controller.AgentPolicy;
 
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
@@ -57,6 +58,7 @@ public class ActionMetaData implements NamedMetaData, ConvertibleMetaData<Action
 
 	private String name;
 	private String documentation;
+	private AgentPolicy agentPolicy;
 
 	@XmlElementRefs({@XmlElementRef(type = IfStatement.class),
 						@XmlElementRef(type = SetStatement.class),
@@ -109,6 +111,30 @@ public class ActionMetaData implements NamedMetaData, ConvertibleMetaData<Action
 	@XmlJavaTypeAdapter(CDATAAdapter.class)
 	public void setDocumentation(@Nullable String documentation) {
 		this.documentation = UtilImpl.processStringValue(documentation);
+	}
+
+	/**
+	 * Returns whether an agent may run this action, exactly as the descriptor's {@code agentPolicy} attribute says
+	 * (see {@link org.skyve.metadata.controller.ServerSideAction#getAgentPolicy()}). It is not defaulted here, so that
+	 * a descriptor without the attribute marshals back without it; the action that runs takes {@code null} as
+	 * {@link AgentPolicy#allow}.
+	 *
+	 * @return the policy, or {@code null} when the descriptor does not say
+	 * @since 12.0
+	 */
+	public @Nullable AgentPolicy getAgentPolicy() {
+		return agentPolicy;
+	}
+
+	/**
+	 * Sets whether an agent may run this action.
+	 *
+	 * @param agentPolicy the policy, or {@code null} to leave it unsaid (the default, {@link AgentPolicy#allow})
+	 * @since 12.0
+	 */
+	@XmlAttribute
+	public void setAgentPolicy(@Nullable AgentPolicy agentPolicy) {
+		this.agentPolicy = agentPolicy;
 	}
 
 	/**

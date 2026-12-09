@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<action name="MetaNever" agentPolicy="never"
+		xmlns="http://www.skyve.org/xml/behaviour"
+		xsi:schemaLocation="http://www.skyve.org/xml/behaviour ../../../../schemas/behaviour.xsd"
+		xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<documentation>
+		<![CDATA[
+			Adds one to Never Count. Its agent policy, never, is declared in this metadata: no agent may run it, from its button or from Run Meta Never's change handler.
+		]]>
+	</documentation>
+	<set binding="neverCount" expression="{el:(bean.neverCount + 1).intValue()}" />
+</action>

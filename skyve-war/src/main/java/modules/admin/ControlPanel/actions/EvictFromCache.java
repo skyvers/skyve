@@ -8,12 +8,12 @@ import org.skyve.metadata.controller.ServerSideActionResult;
 import org.skyve.metadata.repository.CachedRepository;
 import org.skyve.web.WebContext;
 
+import jakarta.annotation.Nonnull;
 import modules.admin.ControlPanel.ControlPanelExtension;
 
 /**
  * Evicts a specific cache entry identified by cache name and key.
  */
-@AgentPolicy(AgentPolicy.Kind.human)
 public class EvictFromCache implements ServerSideAction<ControlPanelExtension> {
 	/**
 	 * Performs the execute operation.
@@ -35,5 +35,13 @@ public class EvictFromCache implements ServerSideAction<ControlPanelExtension> {
 			bean.trapException(e);
 		}
 		return new ServerSideActionResult<>(bean);
+	}
+
+	/**
+	 * Returns {@link AgentPolicy#human}: a person must confirm each run of this action before it runs for an agent.
+	 */
+	@Override
+	public @Nonnull AgentPolicy getAgentPolicy() {
+		return AgentPolicy.human;
 	}
 }

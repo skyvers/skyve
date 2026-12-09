@@ -13,6 +13,7 @@ import org.skyve.metadata.module.JobMetaData;
 import org.skyve.persistence.DocumentQuery;
 import org.skyve.web.WebContext;
 
+import jakarta.annotation.Nonnull;
 import modules.admin.ControlPanel.ControlPanelExtension;
 import modules.admin.domain.AdminDocument;
 import modules.admin.domain.AdminJob;
@@ -22,7 +23,6 @@ import modules.admin.domain.Tag;
 /**
  * Deletes generated test data for the selected module scope.
  */
-@AgentPolicy(AgentPolicy.Kind.never)
 public class DeleteTestData implements ServerSideAction<ControlPanelExtension> {
 	/**
 	 * Performs the execute operation.
@@ -53,5 +53,13 @@ public class DeleteTestData implements ServerSideAction<ControlPanelExtension> {
 		}
 		
 		return new ServerSideActionResult<>(bean);
+	}
+
+	/**
+	 * Returns {@link AgentPolicy#never}: no agent may run this action, whoever confirms it; only a person can, in Skyve.
+	 */
+	@Override
+	public @Nonnull AgentPolicy getAgentPolicy() {
+		return AgentPolicy.never;
 	}
 }

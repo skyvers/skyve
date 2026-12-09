@@ -14,6 +14,7 @@ import org.skyve.util.OWASP;
 import org.skyve.util.Util;
 import org.skyve.web.WebContext;
 
+import jakarta.annotation.Nonnull;
 import modules.admin.User.SignOut;
 import modules.admin.User.UserExtension;
 import modules.admin.domain.AdminRole;
@@ -27,7 +28,6 @@ import modules.admin.domain.UserProxy;
  * If the administrator targets themself, this browser's session and Remember me stay (as "Sign out of all other
  * sessions" in their account), so the request does not end its own session.
  */
-@AgentPolicy(AgentPolicy.Kind.human)
 public class SignOutEverywhere implements ServerSideAction<UserExtension> {
 	/**
 	 * Signs the user out everywhere.
@@ -66,5 +66,13 @@ public class SignOutEverywhere implements ServerSideAction<UserExtension> {
 			webContext.growl(MessageSeverity.info, Objects.requireNonNull(message));
 		}
 		return new ServerSideActionResult<>(bean);
+	}
+
+	/**
+	 * Returns {@link AgentPolicy#human}: a person must confirm each run of this action before it runs for an agent.
+	 */
+	@Override
+	public @Nonnull AgentPolicy getAgentPolicy() {
+		return AgentPolicy.human;
 	}
 }

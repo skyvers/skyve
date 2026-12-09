@@ -4,7 +4,7 @@ import jakarta.annotation.Nonnull;
 
 /**
  * A change that the person the agent acts for must confirm before it runs, such as a delete or an action tagged
- * {@code @AgentPolicy(human)}: the answer of
+ * {@code human}: the answer of
  * {@link AgentService#call(AgentPrincipal, String, java.util.Map)} refused {@code humanConfirmationRequired}.
  *
  * <p>A transport that can ask the person (MCP form elicitation) shows the message and title, and on the person's

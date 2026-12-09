@@ -13,12 +13,12 @@ import org.skyve.web.WebContext;
 import org.slf4j.Logger;
 import org.skyve.util.logging.SkyveLoggerFactory;
 
+import jakarta.annotation.Nonnull;
 import modules.admin.domain.DataMaintenance;
 
 /**
  * Deletes selected backup files from the maintenance backup location.
  */
-@AgentPolicy(AgentPolicy.Kind.human)
 public class DeleteBackup implements ServerSideAction<DataMaintenance> {
     private static final Logger LOGGER = SkyveLoggerFactory.getLogger(DeleteBackup.class);
 
@@ -64,5 +64,13 @@ public class DeleteBackup implements ServerSideAction<DataMaintenance> {
 		bean.setRefreshBackups(Boolean.TRUE);
 
 		return new ServerSideActionResult<>(bean);
+	}
+
+	/**
+	 * Returns {@link AgentPolicy#human}: a person must confirm each run of this action before it runs for an agent.
+	 */
+	@Override
+	public @Nonnull AgentPolicy getAgentPolicy() {
+		return AgentPolicy.human;
 	}
 }

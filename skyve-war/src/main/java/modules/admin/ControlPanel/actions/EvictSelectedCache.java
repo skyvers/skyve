@@ -22,7 +22,6 @@ import modules.admin.ControlPanel.ControlPanelExtension;
 /**
  * Evicts selected cache regions from the configured cache provider.
  */
-@AgentPolicy(AgentPolicy.Kind.human)
 public class EvictSelectedCache implements ServerSideAction<ControlPanelExtension> {
 	private static final String CACHE_CLEARED_SUFFIX = " has been cleared";
 
@@ -121,5 +120,13 @@ public class EvictSelectedCache implements ServerSideAction<ControlPanelExtensio
 										@Nonnull String cacheName) {
 		cache.clear();
 		webContext.growl(MessageSeverity.info, "Cache " + cacheName + CACHE_CLEARED_SUFFIX);
+	}
+
+	/**
+	 * Returns {@link AgentPolicy#human}: a person must confirm each run of this action before it runs for an agent.
+	 */
+	@Override
+	public @Nonnull AgentPolicy getAgentPolicy() {
+		return AgentPolicy.human;
 	}
 }

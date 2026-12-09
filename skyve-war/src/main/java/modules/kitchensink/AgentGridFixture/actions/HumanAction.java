@@ -5,13 +5,13 @@ import org.skyve.metadata.controller.ServerSideAction;
 import org.skyve.metadata.controller.ServerSideActionResult;
 import org.skyve.web.WebContext;
 
+import jakarta.annotation.Nonnull;
 import modules.kitchensink.domain.AgentGridFixture;
 
 /**
  * Counts a run of an action the agent may run only after a human confirms it; its triggers are a button, Run Human's
  * change handler and the Lines grid's selected handler.
  */
-@AgentPolicy(AgentPolicy.Kind.human)
 public class HumanAction implements ServerSideAction<AgentGridFixture> {
 	/**
 	 * Adds one to Human Count.
@@ -25,5 +25,13 @@ public class HumanAction implements ServerSideAction<AgentGridFixture> {
 		Integer count = bean.getHumanCount();
 		bean.setHumanCount(Integer.valueOf(count.intValue() + 1));
 		return new ServerSideActionResult<>(bean);
+	}
+
+	/**
+	 * Returns {@link AgentPolicy#human}: a person must confirm each run of this action before it runs for an agent.
+	 */
+	@Override
+	public @Nonnull AgentPolicy getAgentPolicy() {
+		return AgentPolicy.human;
 	}
 }

@@ -8,12 +8,12 @@ import org.skyve.metadata.controller.ServerSideActionResult;
 import org.skyve.util.FileUtil;
 import org.skyve.web.WebContext;
 
+import jakarta.annotation.Nonnull;
 import modules.admin.domain.Communication;
 
 /**
  * Deletes generated output files for a selected communication batch.
  */
-@AgentPolicy(AgentPolicy.Kind.human)
 public class DeleteBatch implements ServerSideAction<Communication> {
 	/**
 	 * Performs the execute operation.
@@ -37,5 +37,13 @@ public class DeleteBatch implements ServerSideAction<Communication> {
 		bean.setSelectedBatchTimestampFolderName(null);
 
 		return new ServerSideActionResult<>(bean);
+	}
+
+	/**
+	 * Returns {@link AgentPolicy#human}: a person must confirm each run of this action before it runs for an agent.
+	 */
+	@Override
+	public @Nonnull AgentPolicy getAgentPolicy() {
+		return AgentPolicy.human;
 	}
 }

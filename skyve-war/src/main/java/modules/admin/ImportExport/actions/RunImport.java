@@ -28,6 +28,7 @@ import org.skyve.util.logging.SkyveLoggerFactory;
 import org.skyve.web.WebContext;
 import org.slf4j.Logger;
 
+import jakarta.annotation.Nonnull;
 import modules.admin.ImportExport.ImportExportUtil;
 import modules.admin.domain.ImportExport;
 import modules.admin.domain.ImportExport.RollbackErrors;
@@ -36,7 +37,6 @@ import modules.admin.domain.ImportExportColumn;
 /**
  * Imports spreadsheet data into a target document using configured bindings.
  */
-@AgentPolicy(AgentPolicy.Kind.human)
 public class RunImport implements ServerSideAction<ImportExport> {
 	private static final Logger LOGGER = SkyveLoggerFactory.getLogger(RunImport.class);
 
@@ -259,5 +259,13 @@ public class RunImport implements ServerSideAction<ImportExport> {
 		}
 
 		return new ServerSideActionResult<>(bean);
+	}
+
+	/**
+	 * Returns {@link AgentPolicy#human}: a person must confirm each run of this action before it runs for an agent.
+	 */
+	@Override
+	public @Nonnull AgentPolicy getAgentPolicy() {
+		return AgentPolicy.human;
 	}
 }

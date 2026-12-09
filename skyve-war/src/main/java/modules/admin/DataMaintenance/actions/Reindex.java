@@ -11,13 +11,13 @@ import org.skyve.metadata.module.JobMetaData;
 import org.skyve.metadata.user.User;
 import org.skyve.web.WebContext;
 
+import jakarta.annotation.Nonnull;
 import modules.admin.domain.AdminJob;
 import modules.admin.domain.DataMaintenance;
 
 /**
  * Triggers background reindexing based on Data Maintenance scope settings.
  */
-@AgentPolicy(AgentPolicy.Kind.human)
 public class Reindex implements ServerSideAction<DataMaintenance> {
 	/**
 	 * Performs the execute operation.
@@ -35,5 +35,13 @@ public class Reindex implements ServerSideAction<DataMaintenance> {
 		EXT.getJobScheduler().runOneShotJob(job, bean, u);
 		webContext.growl(MessageSeverity.info, "Reindex Job has been started");
 		return new ServerSideActionResult<>(bean);
+	}
+
+	/**
+	 * Returns {@link AgentPolicy#human}: a person must confirm each run of this action before it runs for an agent.
+	 */
+	@Override
+	public @Nonnull AgentPolicy getAgentPolicy() {
+		return AgentPolicy.human;
 	}
 }

@@ -14,6 +14,7 @@ import org.skyve.persistence.DocumentQuery.AggregateFunction;
 import org.skyve.persistence.Persistence;
 import org.skyve.web.WebContext;
 
+import jakarta.annotation.Nonnull;
 import modules.admin.domain.AdminDocument;
 import modules.admin.domain.AdminJob;
 import modules.admin.domain.Audit;
@@ -22,7 +23,6 @@ import modules.admin.domain.DataMaintenance;
 /**
  * Schedules truncation of audit log data according to retention options.
  */
-@AgentPolicy(AgentPolicy.Kind.never)
 public class TruncateAuditLog implements ServerSideAction<DataMaintenance> {
 	/**
 	 * Performs the execute operation.
@@ -98,5 +98,13 @@ public class TruncateAuditLog implements ServerSideAction<DataMaintenance> {
 		bean.setAuditMatchCount(Integer.valueOf((countOfAudit == null) ? 0 : countOfAudit.intValue()));
 
 		return result;
+	}
+
+	/**
+	 * Returns {@link AgentPolicy#never}: no agent may run this action, whoever confirms it; only a person can, in Skyve.
+	 */
+	@Override
+	public @Nonnull AgentPolicy getAgentPolicy() {
+		return AgentPolicy.never;
 	}
 }

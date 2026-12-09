@@ -38,4 +38,25 @@ public interface ServerSideAction<T extends Bean> extends MetaData {
 	 *                   to the user as an error message
 	 */
 	public @Nonnull ServerSideActionResult<T> execute(@Nonnull T bean, @Nullable WebContext webContext) throws Exception;
+
+	/**
+	 * Returns whether an agent, driving a conversation for a user over Skyve's agent service, may run this action:
+	 * {@link AgentPolicy#allow} (the default) when the view offers it, and, when the view gives it a confirmation text,
+	 * only when the agent's call says it is confirmed; {@link AgentPolicy#human} only once a person confirms each run,
+	 * as the agent service holds the call and asks them; {@link AgentPolicy#never} never, whoever confirms it, so only
+	 * a person can run it, in Skyve.
+	 *
+	 * <p>It changes nothing for people in a browser. It covers every view, customer override and event handler that
+	 * reaches the action: a toolbar action, button or link, a widget's {@code <server>} handler, and the handlers a grid
+	 * or lookup runs. A customer override that extends the action class inherits it and may override it.
+	 *
+	 * @implSpec Return a constant. The agent service asks before a person confirms a call and again when the action
+	 * 			runs, so the answer must not depend on the instance's state, an injected bean or the request.
+	 *
+	 * @return the policy; never {@code null}
+	 * @since 12.0
+	 */
+	public default @Nonnull AgentPolicy getAgentPolicy() {
+		return AgentPolicy.allow;
+	}
 }

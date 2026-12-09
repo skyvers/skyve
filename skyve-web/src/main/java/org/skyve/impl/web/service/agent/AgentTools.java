@@ -178,8 +178,8 @@ final class AgentTools {
 	/** The observation field {@value}: the actions the view offers. */
 	static final String ACTIONS_KEY = "actions";
 	/**
-	 * The field {@value} of an observed action: its {@code @AgentPolicy}, {@code human} (the person is asked before it
-	 * runs) or {@code never} (no agent may run it); absent when the action has none.
+	 * The field {@value} of an observed action: its agent policy, {@code human} (the person is asked before it
+	 * runs) or {@code never} (no agent may run it); absent when it is {@code allow}.
 	 */
 	static final String POLICY_KEY = "policy";
 	/** The observation field {@value}: the messages and growls since the last observation. */
@@ -820,7 +820,7 @@ final class AgentTools {
 												DESCRIPTION_KEY, string()),
 											BINDING_KEY, LABEL_KEY, TYPE_KEY, REQUIRED_KEY, DISABLED_KEY);
 		Map<String, Object> action = object(map(NAME_KEY, string(), LABEL_KEY, string(), AgentRefusal.CONFIRM_KEY, string(),
-												POLICY_KEY, enumeration(List.of(AgentPolicy.Kind.human.name(), AgentPolicy.Kind.never.name()))),
+												POLICY_KEY, enumeration(List.of(AgentPolicy.human.name(), AgentPolicy.never.name()))),
 											NAME_KEY, LABEL_KEY);
 		Map<String, Object> message = object(map(SEVERITY_KEY, string(), SUMMARY_KEY, string()), SEVERITY_KEY);
 		Map<String, Object> frame = object(map(BINDING_KEY, string(), ROW_KEY, string(), DOCUMENT_KEY, string(), TITLE_KEY, string()),
