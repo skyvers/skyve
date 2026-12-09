@@ -1105,6 +1105,10 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		Match match = dataEnter.getEffectiveMatch();
 		List<Map<String, Object>> options = (field == null) ? null : options(field);
 		if ((match != Match.index) && (text != null)) {
+			if ((options == null) && (row != null)) {
+				// the engine's grid columns carry no options (engine-findings.md 10), so a cell's choices cannot be matched
+				throw new NotYetSupportedException(NOT_YET_SUPPORTED + "dataEnter by " + match + " in a grid cell");
+			}
 			if (options == null) {
 				throw new IllegalStateException(String.format("<dataEnter match=\"%s\"/> needs a combo or radio, and [%s] shows no options", match, binding));
 			}
