@@ -525,7 +525,8 @@ isc.EditView.addMethods({
 
 	/**
 	 * Saves the instance.
-	 * After a successful Zoom Out, a grid row's view rerenders the opener; a lookup description's view sets the
+	 * After a successful Zoom Out, a grid row's view rerenders the opener with the grid's binding as the rerender
+	 * source (so the opener's bizlet gets `preRerender` with the grid's binding); a lookup description's view sets the
 	 * lookup's value and runs its added handlers (the view was opened by `newInstance`, `_new`) or its edited handlers
 	 * (by `editInstance`), whose rerender or server action then replaces the opener's own rerender.
 	 * @param {boolean} validate - whether to validate.
@@ -600,7 +601,8 @@ isc.EditView.addMethods({
 						}
 
 						if (isc.isAn.Array(openerValues[childBinding])) {
-							// Zoomed in from a grid: rerender the opener
+							// Zoomed in from a grid: rerender the opener with the grid as the source
+							opener._source = childBinding;
 							isc.WindowStack.popoff(true);
 							opener._source = null;
 							return;

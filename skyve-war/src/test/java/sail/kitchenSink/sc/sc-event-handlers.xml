@@ -3,18 +3,22 @@
 	SmartClient client-side event handlers that went wrong in the SmartClient JavaScript modernisation (#231, 0e644f4974):
 	- a setDisabled event action threw a TypeError (it called _updateDisabledState, which nothing defines), so the target
 	  was never disabled and the handler's later actions never ran;
-	- zooming out of a lookup description's New or Edit no longer ran the lookup's added or edited handlers.
+	- zooming out of a lookup description's New or Edit no longer ran the lookup's added or edited handlers;
+	- zooming out of a data grid row no longer named the grid as the source of the opener's rerender (_s), so the opener's
+	  bizlet no longer got preRerender with the grid's binding.
 	SmartClientKitchenSinkSailIT runs it. It saves nothing: the fixtures are new instances, left unsaved.
 
 	The lookup's handlers only disable and hide Event Target under conditions that hold while the lookup can be used, and
 	the opener's rerender after Zoom Out resets Event Target anyway, so nothing on the page shows that they ran. The second
 	interaction counts the calls of the lookup's generated handler functions instead, with execute and testScript.
+	No kitchen sink bizlet acts on a grid's rerender, so the third interaction records the smartedit requests the page
+	sends while it zooms out of a grid row and checks the opener's rerender for _s.
 -->
 <automation uxui="desktop" userAgentType="desktop" testStrategy="Verify"
 	xsi:schemaLocation="http://www.skyve.org/xml/sail ../../../../main/java/schemas/sail.xsd"
 	xmlns="http://www.skyve.org/xml/sail"
 	xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
-	<description>Signs in as admin in SmartClient and checks two kinds of client-side event handler: a check box whose change handler disables another check box, and a lookup whose added and edited handlers run when the user zooms out of the lookup's New and Edit. Nothing is saved.</description>
+	<description>Signs in as admin in SmartClient and checks client-side event handling: a check box whose change handler disables another check box, a lookup whose added and edited handlers run when the user zooms out of the lookup's New and Edit, and the rerender after zooming out of a data grid row, which must name the grid as its source. Nothing is saved.</description>
 	<before>
 		<login user="admin" password="admin" />
 		<switchMode />
@@ -62,6 +66,41 @@
 			<testScript message="Zooming out of the lookup's Edit ran its edited handler once"><![CDATA[
 				const calls = window._sailLookupHandlers;
 				return (calls.added === 1) && (calls.edited === 1);
+			]]></testScript>
+		</method>
+	</interaction>
+	<interaction name="A data grid row's Zoom Out rerenders the opener with the grid as the source">
+		<description>Opens a new Actions Fixture, adds a row to its Rows grid with the grid's New, names it and zooms out. The opener's rerender request must name the grid as its source (_s=rows), so that the opener's bizlet gets preRerender with the grid's binding.</description>
+		<method>
+			<navigateEdit module="kitchensink" document="ActionsFixture" />
+			<tabSelect path="Rows" />
+			<dataGridNew binding="rows" />
+			<dataEnter binding="name" value="SAIL rerender source {run}" />
+			<comment>Record the URL and body of every smartedit request from here on</comment>
+			<execute><![CDATA[
+				window._sailEditRequests = [];
+				if (! window._sailEditRequestsRecorded) {
+					window._sailEditRequestsRecorded = true;
+					const open = XMLHttpRequest.prototype.open;
+					const send = XMLHttpRequest.prototype.send;
+					XMLHttpRequest.prototype.open = function (method, url) {
+						this._sailUrl = String(url);
+						return open.apply(this, arguments);
+					};
+					XMLHttpRequest.prototype.send = function (body) {
+						if (this._sailUrl.includes('smartedit')) {
+							window._sailEditRequests.push(this._sailUrl + '&' + ((typeof body === 'string') ? body : ''));
+						}
+						return send.apply(this, arguments);
+					};
+				}
+			]]></execute>
+			<zoomOut />
+			<testGridRows binding="rows" rowContaining="SAIL rerender source {run}" minRows="1" maxRows="1" />
+			<testScript message="The opener's rerender after the row's Zoom Out named the grid as its source (_s=rows)"><![CDATA[
+				return window._sailEditRequests.some((r) => /[?&]_operationType=fetch(&|$)/.test(r) &&
+															/[?&]_a=ZoomOut(&|$)/.test(r) &&
+															/[?&]_s=rows(&|$)/.test(r));
 			]]></testScript>
 		</method>
 	</interaction>
