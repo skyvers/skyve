@@ -96,7 +96,7 @@ class AgentFrameFixtureH2Test extends AbstractH2Test {
 	 * With Replace Beans off, every bizlet hook returns the bean it was given.
 	 */
 	@Test
-	void theBizletsKeepTheBeanWhileReplaceBeansIsOff() throws Exception {
+	void theBizletsKeepTheBeanWhileReplaceBeansIsOff() {
 		AgentFrameFixture fixture = AgentFrameFixture.newInstance();
 		AgentFrameFixtureRow row = row(fixture);
 		AgentFrameFixtureItem item = AgentFrameFixtureItem.newInstance();
@@ -181,25 +181,25 @@ class AgentFrameFixtureH2Test extends AbstractH2Test {
 		Persistence persistence = CORE.getPersistence();
 		AgentFixtureCategory category = AgentFixtureCategory.newInstance();
 		category.setName("Taxi");
-		AgentFixtureCategory savedCategory = persistence.save(category);
+		String categoryId = persistence.save(category).getBizId();
 		AgentFrameFixture fixture = AgentFrameFixture.newInstance();
 		fixture.setName("Frames");
-		AgentFrameFixture savedFixture = persistence.save(fixture);
+		String fixtureId = persistence.save(fixture).getBizId();
 		User user = CORE.getUser();
 		Customer customer = user.getCustomer();
 		Module module = customer.getModule(AgentFrameFixtureNote.MODULE_NAME);
 		Document document = module.getDocument(customer, AgentFrameFixtureNote.DOCUMENT_NAME);
 		AgentFrameFixtureNote note = AgentFrameFixtureNote.newInstance();
 		TreeMap<String, Object> parameters = new TreeMap<>();
-		parameters.put(AgentFrameFixtureNote.fixturePropertyName, savedFixture.getBizId());
+		parameters.put(AgentFrameFixtureNote.fixturePropertyName, fixtureId);
 		parameters.put(AgentFrameFixtureNote.kindPropertyName, "Travel");
-		parameters.put(AgentFrameFixtureNote.categoryPropertyName, savedCategory.getBizId());
+		parameters.put(AgentFrameFixtureNote.categoryPropertyName, categoryId);
 		SmartClientEditServlet.applyNewParameters(customer, user, (AbstractPersistence) persistence, module, document, note, parameters, UX_UI);
 		AgentFrameFixture noteFixture = Objects.requireNonNull(note.getFixture());
 		AgentFixtureCategory noteCategory = Objects.requireNonNull(note.getCategory());
-		assertAll(() -> assertEquals(savedFixture.getBizId(), noteFixture.getBizId()),
+		assertAll(() -> assertEquals(fixtureId, noteFixture.getBizId()),
 					() -> assertEquals(AgentFrameFixtureNote.Kind.travel, note.getKind()),
-					() -> assertEquals(savedCategory.getBizId(), noteCategory.getBizId()));
+					() -> assertEquals(categoryId, noteCategory.getBizId()));
 	}
 
 	/** Makes a row of the fixture's Rows. */

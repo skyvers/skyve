@@ -88,9 +88,6 @@ class KitchenSinkEngineH2Test extends AbstractEngineSail {
 	/** A lookup in a cell of an inline grid row. */
 	private static final Why IN_A_CELL = new Why("2a gap: find searches a field's lookup, not a lookup in a grid cell, so the cell's lookup steps cannot run",
 												"in a grid cell|: expected|has no row containing");
-	/** A change to a grid of a view whose document the user cannot update. */
-	private static final Why UPDATE_OF_THE_VIEW = new Why("difference (engine-findings.md): the engine needs update on a view's document to change its grids; KitchenSink has none",
-												"security: \\w+ does not have access to update");
 	/** A list membership, which is a collection. */
 	private static final Why MEMBERSHIP = new Why("the engine cannot set or read a list membership (a collection) yet (AgentValues.isSupported)",
 												"members, a collection|members is a collection");
@@ -115,6 +112,12 @@ class KitchenSinkEngineH2Test extends AbstractEngineSail {
 	/** A step in a context pushed after a link the engine cannot follow. */
 	private static final Why AFTER_A_LINK = new Why("browser only: its context was pushed after a link, which the engine cannot follow",
 												"was pushed without one");
+	/** A combo in a cell of an inline grid row, entered by code or label. */
+	private static final Why CELL_OPTIONS = new Why("engine gap (engine-findings.md 10): a grid column carries no options, so a cell's combo cannot be matched by code or label",
+												"dataEnter by \\w+ in a grid cell");
+	/** A check of a cell's combo that a data entry before it, not yet supported, would have set. */
+	private static final Why AFTER_CELL_OPTIONS = new Why("checks the cell's combo that the dataEnter before it, not yet supported in a cell, would have set",
+												"<test\\w+ .*: expected");
 	/** A check of what a step did, when that step is not yet supported. */
 	private static final Why AFTER_UNSUPPORTED = new Why("checks the step before it, which is not yet supported, so did nothing",
 												"the step before did not run: not yet supported: ");
@@ -156,7 +159,6 @@ class KitchenSinkEngineH2Test extends AbstractEngineSail {
 			entry("Actions Fixture: actions, buttons and change events #60", Integer.valueOf(11)),
 			entry("Contexts, links, maps and scripts #5", Integer.valueOf(33)),
 			entry("Escaping Fixture: zoom in #1", Integer.valueOf(20)),
-			entry("Kitchen Sink: every widget #78", Integer.valueOf(45)),
 			entry("Links: a link in page markup, and tokens in href and bizId #7", Integer.valueOf(8)),
 			entry("Lookup description columns in an inline data grid #12", Integer.valueOf(7)),
 			entry("Lookup values: generated numbers, filters and sorts #29", Integer.valueOf(30)),
@@ -164,7 +166,6 @@ class KitchenSinkEngineH2Test extends AbstractEngineSail {
 	/** The SmartClient script's steps that threw and ended their interaction, and how many steps after each did not run. */
 	private static final Map<String, Integer> SC_ENDS = Map.<String, Integer> ofEntries(
 			entry("Actions Fixture: a refused upload, a link in a row, a cell and the title #16", Integer.valueOf(9)),
-			entry("Data grids #6", Integer.valueOf(52)),
 			entry("List grids in a view #8", Integer.valueOf(15)),
 			entry("Ordered inline grid and ordered list membership: keep their order once saved #29", Integer.valueOf(23)),
 			entry("Windows, back, refresh and list grid tools #11", Integer.valueOf(31)));
@@ -247,7 +248,11 @@ class KitchenSinkEngineH2Test extends AbstractEngineSail {
 			entry("Windows, back and refresh #8", AFTER_A_LINK),
 			entry("Kitchen Sink: every widget #34", GEOMETRY),
 			entry("Kitchen Sink: every widget #35", GEOMETRY),
-			entry("Kitchen Sink: every widget #78", UPDATE_OF_THE_VIEW),
+			entry("Kitchen Sink: every widget #95", CELL_OPTIONS),
+			entry("Kitchen Sink: every widget #97", AFTER_CELL_OPTIONS),
+			entry("Kitchen Sink: every widget #98", CELL_OPTIONS),
+			entry("Kitchen Sink: every widget #99", AFTER_CELL_OPTIONS),
+			entry("Kitchen Sink: every widget #116", GEOMETRY),
 			entry("Actions Fixture: actions, buttons and change events #15", AFTER_UNSUPPORTED),
 			entry("Actions Fixture: actions, buttons and change events #18", AFTER_UNSUPPORTED),
 			entry("Actions Fixture: actions, buttons and change events #21", AFTER_UNSUPPORTED),
@@ -270,7 +275,6 @@ class KitchenSinkEngineH2Test extends AbstractEngineSail {
 			entry("Widgets #30", GEOMETRY),
 			entry("Windows, back, refresh and list grid tools #6", AFTER_A_LIST_TOOL),
 			entry("Windows, back, refresh and list grid tools #11", AFTER_A_LINK),
-			entry("Data grids #6", UPDATE_OF_THE_VIEW),
 			entry("Actions Fixture: a refused upload, a link in a row, a cell and the title #6", AFTER_UNSUPPORTED),
 			entry("Actions Fixture: a refused upload, a link in a row, a cell and the title #9", AFTER_UNSUPPORTED),
 			entry("Actions Fixture: a refused upload, a link in a row, a cell and the title #12", AFTER_UNSUPPORTED),
@@ -419,13 +423,13 @@ class KitchenSinkEngineH2Test extends AbstractEngineSail {
 	void thePrimeFacesScriptsStepsPassOrAreNamed() {
 		EngineRun run = engineResource(PF);
 		assertAll(() -> assertNamed(run, PF_NOT_PASSING, PF_OP_CODES, PF_ENDS),
-					() -> assertEquals(List.of(Integer.valueOf(432), Integer.valueOf(77), Integer.valueOf(143), Integer.valueOf(186)), counts(run), run.table()));
+					() -> assertEquals(List.of(Integer.valueOf(465), Integer.valueOf(78), Integer.valueOf(154), Integer.valueOf(141)), counts(run), run.table()));
 	}
 
 	@Test
 	void theSmartClientScriptsStepsPassOrAreNamed() {
 		EngineRun run = engineResource(SC);
 		assertAll(() -> assertNamed(run, SC_NOT_PASSING, SC_OP_CODES, SC_ENDS),
-					() -> assertEquals(List.of(Integer.valueOf(227), Integer.valueOf(12), Integer.valueOf(67), Integer.valueOf(130)), counts(run), run.table()));
+					() -> assertEquals(List.of(Integer.valueOf(275), Integer.valueOf(11), Integer.valueOf(72), Integer.valueOf(78)), counts(run), run.table()));
 	}
 }

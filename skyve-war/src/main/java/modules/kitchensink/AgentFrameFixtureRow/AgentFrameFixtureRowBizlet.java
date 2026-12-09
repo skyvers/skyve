@@ -35,14 +35,15 @@ public class AgentFrameFixtureRowBizlet extends Bizlet<AgentFrameFixtureRow> {
 													@Nonnull WebContext webContext)
 	throws Exception {
 		AgentFrameFixtureRow result = super.preExecute(actionName, bean, parentBean, webContext);
-		AgentFrameFixture fixture = (parentBean instanceof AgentFrameFixture parent) ? parent : result.getParent();
+		AgentFrameFixture rowParent = result.getParent();
+		AgentFrameFixture fixture = (parentBean instanceof AgentFrameFixture parent) ? parent : rowParent;
 		boolean replaced = (ImplicitActionName.Add == actionName) ||
 							(ImplicitActionName.Edit == actionName) ||
 							(ImplicitActionName.ZoomOut == actionName);
 		if (replaced && (fixture != null) && Boolean.TRUE.equals(fixture.getReplaceBeans())) {
 			AgentFrameFixtureRow copy = Util.cloneBySerialization(result);
 			// the clone's parent is a clone too
-			copy.setParent(result.getParent());
+			copy.setParent(rowParent);
 			Integer count = copy.getCopyCount();
 			copy.setCopyCount(Integer.valueOf(count.intValue() + 1));
 			result = copy;
