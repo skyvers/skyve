@@ -23,6 +23,7 @@ import org.skyve.EXT;
 import org.skyve.agent.AgentPrincipal;
 import org.skyve.domain.Bean;
 import org.skyve.domain.PersistentBean;
+import org.skyve.domain.messages.Message;
 import org.skyve.domain.messages.SecurityException;
 import org.skyve.domain.messages.ValidationException;
 import org.skyve.domain.types.Timestamp;
@@ -259,10 +260,11 @@ class AgentTokenH2Test extends AbstractH2TestTruncate {
 										.newSQL("select eventMessage from ADM_SecurityLog where eventType = 'Agent Token Issued'")
 										.scalarResults(String.class);
 		String refused = "Choose the scope Read, or Read and write.";
+		Message adminMessage = admin.getMessages().get(0);
 		assertAll(() -> assertEquals(AgentTokens.READ_SCOPE, reader.scope()),
 					() -> assertEquals(AgentTokens.WRITE_SCOPE, writer.scope()),
-					() -> assertEquals(refused, admin.getMessages().get(0).getText()),
-					() -> assertEquals(List.of(AgentToken.scopePropertyName), admin.getMessages().get(0).getBindings()),
+					() -> assertEquals(refused, adminMessage.getText()),
+					() -> assertEquals(List.of(AgentToken.scopePropertyName), adminMessage.getBindings()),
 					() -> assertEquals(refused, upper.getMessages().get(0).getText()),
 					() -> assertEquals(refused, empty.getMessages().get(0).getText()),
 					() -> assertEquals(2, count("select count(*) from ADM_AgentToken")),

@@ -219,14 +219,14 @@ public class Audit extends AbstractPersistentBean implements org.skyve.archive.s
 	/**
 	 * Action
 	 * <br/>
-	 * The action that made the change, when it is known. Not yet filled.
+	 * The action that made the change, when it is known: an agent's action class name, Save or Delete; null for a change made in the browser.
 	 **/
 	private String actionName;
 
 	/**
 	 * Conversation
 	 * <br/>
-	 * The agent conversation that made the change, when there was one. Not yet filled.
+	 * The key of the agent conversation that made the change; null when there was none.
 	 **/
 	private String conversationId;
 

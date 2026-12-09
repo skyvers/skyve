@@ -10,7 +10,6 @@ import jakarta.annotation.Nonnull;
  * The {@code state.agentConversations} section of the application's JSON configuration sizes it.
  */
 public class AgentConversationCacheConfig extends EHCacheConfig<String, byte[]> {
-	/** The cache's name. */
 	private static final String AGENT_CONVERSATIONS_CACHE_NAME = "agentConversations";
 
 	/**

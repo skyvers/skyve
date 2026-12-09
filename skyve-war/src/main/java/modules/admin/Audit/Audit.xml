@@ -58,12 +58,12 @@
 			<length>254</length>
 		</text>
 		<text name="actionName">
-			<documentation>The action that made the change, when it is known. Not yet filled.</documentation>
+			<documentation>The action that made the change, when it is known: an agent's action class name, Save or Delete; null for a change made in the browser.</documentation>
 			<displayName>admin.audit.actionName.displayName</displayName>
 			<length>128</length>
 		</text>
 		<text name="conversationId">
-			<documentation>The agent conversation that made the change, when there was one. Not yet filled.</documentation>
+			<documentation>The key of the agent conversation that made the change; null when there was none.</documentation>
 			<displayName>admin.audit.conversationId.displayName</displayName>
 			<length>36</length>
 		</text>

@@ -9,12 +9,12 @@ import modules.admin.domain.AgentToken;
 
 /**
  * Pins the attribute names that {@link AgentTokens} binds and writes its SQL with (it is in skyve-ext, which cannot see
- * the generated domain) to the generated {@code admin.AgentToken}.
+ * the generated domain), and its scope codes, to the generated {@code admin.AgentToken}.
  */
 @SuppressWarnings("static-method") // tests are instance methods
 class AgentTokensNamesTest {
 	/**
-	 * Each attribute name, and the document's name, is the generated domain's.
+	 * Each attribute name, the document's name and each scope code is the generated domain's.
 	 */
 	@Test
 	void theNamesAreTheGeneratedDomainsNames() {
@@ -26,6 +26,8 @@ class AgentTokensNamesTest {
 					() -> assertEquals(AgentToken.scopePropertyName, AgentTokens.SCOPE_ATTRIBUTE_NAME),
 					() -> assertEquals(AgentToken.issuedPropertyName, AgentTokens.ISSUED_ATTRIBUTE_NAME),
 					() -> assertEquals(AgentToken.expiresPropertyName, AgentTokens.EXPIRES_ATTRIBUTE_NAME),
-					() -> assertEquals(AgentToken.lastUsedPropertyName, AgentTokens.LAST_USED_ATTRIBUTE_NAME));
+					() -> assertEquals(AgentToken.lastUsedPropertyName, AgentTokens.LAST_USED_ATTRIBUTE_NAME),
+					() -> assertEquals(AgentToken.Scope.read.toCode(), AgentTokens.READ_SCOPE),
+					() -> assertEquals(AgentToken.Scope.write.toCode(), AgentTokens.WRITE_SCOPE));
 	}
 }

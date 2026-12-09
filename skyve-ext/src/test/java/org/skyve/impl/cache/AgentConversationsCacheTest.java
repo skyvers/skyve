@@ -25,13 +25,12 @@ import org.skyve.impl.util.UtilImpl;
 /**
  * Tests the agents' conversations cache: {@link DefaultCaching#startup()} creates it, apart from the browser's
  * conversations cache, only when it is configured; and the eviction of expired state
- * ({@link StateUtil#evictExpiredAgentConversations()}, run by {@link EvictStateJob} after the browser's) walks it,
+ * ({@link StateUtil#evictExpiredAgentConversations()}, run by {@link EvictStateJob} after the browser's) touches it,
  * keeping the entries that have not expired, and fails loudly when it is not configured.
  */
 // Global configuration snapshots must remain per-test-instance.
 @SuppressWarnings({"static-method", "java:S1170"})
 class AgentConversationsCacheTest {
-	/** The agent cache's name. */
 	private static final String AGENT_CONVERSATIONS = "agentConversations";
 
 	@TempDir
@@ -85,7 +84,7 @@ class AgentConversationsCacheTest {
 	}
 
 	@Test
-	void theEvictionJobWalksBothCachesAndKeepsWhatHasNotExpired() throws Exception {
+	void theEvictionJobTouchesBothCachesAndKeepsWhatHasNotExpired() throws Exception {
 		DefaultCaching caching = DefaultCaching.get();
 		caching.startup();
 		Cache<String, byte[]> agents = caching.getEHCache(AGENT_CONVERSATIONS, String.class, byte[].class);
@@ -108,8 +107,9 @@ class AgentConversationsCacheTest {
 		IllegalStateException direct = assertThrows(IllegalStateException.class, StateUtil::evictExpiredAgentConversations);
 		EvictStateJob job = new EvictStateJob();
 		JobExecutionException fromJob = assertThrows(JobExecutionException.class, () -> job.execute(null));
+		Throwable cause = fromJob.getCause();
 
 		assertAll(() -> assertEquals("The agent conversations cache (state.agentConversations) is not configured", direct.getMessage()),
-					() -> assertTrue(fromJob.getCause() instanceof IllegalStateException, String.valueOf(fromJob.getCause())));
+					() -> assertTrue(cause instanceof IllegalStateException, String.valueOf(cause)));
 	}
 }

@@ -2,6 +2,8 @@ package modules.admin;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 import java.util.ArrayList;
@@ -11,15 +13,19 @@ import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.skyve.CORE;
 import org.skyve.impl.metadata.user.SuperUser;
 import org.skyve.impl.metadata.user.UserImpl;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.metadata.model.document.Document;
+import org.skyve.metadata.module.query.MetaDataQueryColumn;
+import org.skyve.metadata.module.query.MetaDataQueryDefinition;
 import org.skyve.metadata.user.User;
 import org.skyve.util.DataBuilder;
 import org.skyve.util.test.SkyveFixture.FixtureType;
 
 import modules.admin.domain.AdminDocument;
+import modules.admin.domain.Audit;
 import modules.admin.domain.Contact;
 import util.AbstractH2Test;
 
@@ -28,6 +34,7 @@ import util.AbstractH2Test;
  * ({@link AbstractPersistence#setAuditContext(String, String)}): an insert, an update and a delete made while it is set
  * record its action name and conversation id, and a save once it is cleared records neither; and that a save made
  * under {@code new SuperUser(user)}, as a bizlet that elevates does, keeps who acted for the user and the context.
+ * Also that the audit list ({@code admin.qAudits}) shows who acted.
  */
 @SuppressWarnings("java:S5960") // assertions are test-only
 class AuditActionContextH2Test extends AbstractH2Test {
@@ -96,6 +103,18 @@ class AuditActionContextH2Test extends AbstractH2Test {
 		List<String> audits = values("select userName, actedBy, actionName, conversationId from ADM_Audit " +
 										"where auditBizId = '" + contact.getBizId() + "'");
 		assertEquals(List.of(user.getName(), ACTED_BY, ACTION_NAME, conversationId), audits);
+	}
+
+	@Test
+	@SuppressWarnings("static-method") // tests are instance methods
+	void theAuditListShowsWhoActed() {
+		MetaDataQueryDefinition audits = CORE.getCustomer().getModule(AdminDocument.AUDIT.moduleName()).getMetaDataQuery("qAudits");
+		assertNotNull(audits);
+		List<MetaDataQueryColumn> actedBy = audits.getColumns().stream()
+												.filter(c -> Audit.actedByPropertyName.equals(c.getBinding()))
+												.toList();
+		assertAll(() -> assertEquals(1, actedBy.size()),
+					() -> assertFalse(actedBy.get(0).isHidden(), "actedBy is hidden in qAudits"));
 	}
 
 	/**
