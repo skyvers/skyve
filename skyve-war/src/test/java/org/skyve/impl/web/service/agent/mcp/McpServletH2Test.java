@@ -42,6 +42,7 @@ import org.skyve.impl.metadata.customer.CustomerImpl;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.util.UtilImpl;
+import org.skyve.impl.web.service.agent.AgentRefusal;
 import org.skyve.impl.web.service.agent.DefaultAgentService;
 import org.skyve.metadata.user.User;
 import org.skyve.util.DataBuilder;
@@ -68,8 +69,9 @@ import util.AbstractH2TestTruncate;
 /**
  * Drives the real {@link McpServlet} for what surrounds the protocol: the switch and the token (401 and 403 with
  * their challenges), the {@code Origin}, malformed bodies, {@code GET} and {@code DELETE}, that no HTTP session is
- * created or read, that a tool call is rolled back, that a failure answers a reference and not its message, and that
- * web.xml declares the servlet at {@code /mcp}. Tokens are issued by {@link org.skyve.impl.agent.AgentTokens} to users
+ * created or read, that a tool call is rolled back, that a failure answers a reference and not its message, that an
+ * address that fails authentication too often is refused before its token is looked up, and that web.xml declares the
+ * servlet at {@code /mcp}. Tokens are issued by {@link org.skyve.impl.agent.AgentTokens} to users
  * committed to H2, in a customer that lists {@code admin.AgentUser} in its agent roles.
  */
 @SuppressWarnings({"java:S5960", "static-method"}) // assertions are test-only; tests are instance methods
@@ -405,6 +407,54 @@ class McpServletH2Test extends AbstractH2TestTruncate {
 					() -> assertEquals("", response.getContentAsString()));
 	}
 
+	/**
+	 * An address that has failed authentication {@value McpServlet#FAILURES_PER_MINUTE} times in a minute is refused
+	 * 429 on its next request, even with a good token, before the token is looked up; a missing bearer token, a refused
+	 * token and a forbidden user each count. Another address is not affected.
+	 */
+	@Test
+	void anAddressThatFailsTooOftenIsRefusedBeforeItsTokenIsLookedUp() throws Exception {
+		String good = issue(user("aliceAgent", AGENT_USER, BASIC_USER));
+		String unknown = good.substring(0, good.length() - 1) + (good.endsWith("A") ? 'B' : 'A');
+		CountingService counting = new CountingService();
+		AgentServiceStaticSingleton.set(counting);
+		List<Integer> statuses = new ArrayList<>();
+		for (int i = 0; i < 7; i++) {
+			statuses.add(Integer.valueOf(client.token(null).post(client.modern("ping", Map.of())).getStatus()));
+			statuses.add(Integer.valueOf(client.token(unknown).post(client.modern("ping", Map.of())).getStatus()));
+		}
+		agentRoles.remove(AGENT_USER);
+		for (int i = 0; i < 6; i++) {
+			statuses.add(Integer.valueOf(client.token(good).post(client.modern("ping", Map.of())).getStatus()));
+		}
+		agentRoles.add(AGENT_USER);
+		int authenticated = counting.authentications;
+
+		MockHttpServletResponse refused = client.token(good).post(client.modern("ping", Map.of()));
+		int afterRefusal = counting.authentications;
+		McpClient elsewhere = new McpClient(superUser).token(good);
+		MockHttpServletResponse other = elsewhere.post(elsewhere.modern("ping", Map.of()));
+
+		Map<String, Object> error = error(refused, McpServlet.TOO_MANY_REQUESTS, McpError.SERVER_ERROR);
+		int retryAfter = Integer.parseInt(String.valueOf(refused.getHeader("Retry-After")));
+		List<Integer> expected = new ArrayList<>();
+		for (int i = 0; i < 7; i++) {
+			expected.add(Integer.valueOf(HttpServletResponse.SC_UNAUTHORIZED));
+			expected.add(Integer.valueOf(HttpServletResponse.SC_UNAUTHORIZED));
+		}
+		for (int i = 0; i < 6; i++) {
+			expected.add(Integer.valueOf(HttpServletResponse.SC_FORBIDDEN));
+		}
+		assertAll(() -> assertEquals(expected, statuses, "twenty failures are answered as they are"),
+					() -> assertEquals(13, authenticated, "the seven without a bearer token never reach the service"),
+					() -> assertEquals(authenticated, afterRefusal, "the 21st is refused before the token is looked up"),
+					() -> assertEquals(AgentRefusal.RATE_LIMITED, dataCode(error)),
+					() -> assertEquals(Long.valueOf(21), McpClient.body(refused).get("id"), "the 21st request's id"),
+					() -> assertTrue((retryAfter >= 1) && (retryAfter <= 60), "Retry-After " + retryAfter),
+					() -> assertEquals(Long.valueOf(retryAfter), ((Map<?, ?>) error.get("data")).get("retryAfterSeconds")),
+					() -> assertEquals(HttpServletResponse.SC_OK, other.getStatus(), "another address"));
+	}
+
 	@Test
 	void webXmlDeclaresTheServletAtMcp() throws Exception {
 		DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
@@ -514,6 +564,44 @@ class McpServletH2Test extends AbstractH2TestTruncate {
 			group = p.save(group);
 			p.flush();
 			p.setUser(principal.user());
+			return delegate.call(principal, tool, arguments);
+		}
+
+		@Override
+		public @Nonnull AgentAnswer confirm(@Nonnull AgentPrincipal principal,
+											@Nonnull String id,
+											@Nonnull String tool,
+											@Nonnull Map<String, Object> arguments) {
+			return delegate.confirm(principal, id, tool, arguments);
+		}
+	}
+
+	/**
+	 * Skyve's service, which counts the tokens it is asked to authenticate.
+	 */
+	private static final class CountingService implements AgentService {
+		private final AgentService delegate = new DefaultAgentService();
+		/** The tokens authenticated, good or not. */
+		int authentications = 0;
+
+		@Override
+		public AgentPrincipal authenticate(@Nonnull String token) {
+			authentications++;
+			return delegate.authenticate(token);
+		}
+
+		@Override
+		public @Nonnull List<AgentTool> tools(@Nonnull AgentPrincipal principal) {
+			return delegate.tools(principal);
+		}
+
+		@Override
+		public @Nonnull String instructions() {
+			return delegate.instructions();
+		}
+
+		@Override
+		public @Nonnull AgentAnswer call(@Nonnull AgentPrincipal principal, @Nonnull String tool, @Nonnull Map<String, Object> arguments) {
 			return delegate.call(principal, tool, arguments);
 		}
 

@@ -5,12 +5,16 @@ import java.io.InputStream;
 import java.io.PrintWriter;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 
 import org.skyve.EXT;
 import org.skyve.agent.AgentAnswer;
+import org.skyve.agent.AgentConfirmation;
 import org.skyve.agent.AgentPrincipal;
 import org.skyve.agent.AgentRateLimitException;
 import org.skyve.agent.AgentService;
@@ -22,6 +26,7 @@ import org.skyve.impl.util.UtilImpl;
 import org.skyve.impl.web.WebErrorUtil;
 import org.skyve.impl.web.service.agent.AgentRefusal;
 import org.skyve.util.JSON;
+import org.skyve.util.OWASP;
 import org.skyve.util.Util;
 import org.skyve.util.logging.SkyveLoggerFactory;
 import org.slf4j.Logger;
@@ -44,18 +49,27 @@ import jakarta.servlet.http.HttpServletResponse;
  *
  * <p>A {@code POST} is checked in this order, and the first refusal answers: its {@code Origin} (status 403 unless it
  * has none or it is the server's own); its body (status 400 unless it is one JSON-RPC request or notification of at
- * most {@value #MAXIMUM_BODY_BYTES} bytes); its {@code Authorization: Bearer} token (status 401 with
- * {@code WWW-Authenticate} if it has none or the service refuses it, 403 if the token's user may not use agents, 429
- * with {@code Retry-After} for any request over the token's rate limit); its request metadata headers (status 400);
- * then the method (status 404 for one the server does not implement). A tool's refusal is a tool result with
- * {@code isError}; an unexpected failure answers status 500 with a logged reference and never its message.
+ * most {@value #MAXIMUM_BODY_BYTES} bytes); its remote address (status 429 with {@code Retry-After} once the address
+ * has failed authentication {@value #FAILURES_PER_MINUTE} times in a minute, before the database is read); its
+ * {@code Authorization: Bearer} token (status 401 with {@code WWW-Authenticate} if it has none or the service refuses
+ * it, 403 if the token's user may not use agents, 429 with {@code Retry-After} for any request over the user's rate
+ * limit); its request metadata headers (status 400); then the method (status 404 for one the server does not
+ * implement). A 401 or 403 counts as a failed authentication of the remote address. A tool's refusal is a tool result
+ * with {@code isError}; an unexpected failure answers status 500 with a logged reference and never its message.
  *
- * <p>Every request runs on the thread's persistence and ends in a rollback, so a request changes no data even if code
- * it reaches tries to; the service itself records the token's use. No HTTP session is created or read: a session the
- * request carries is ignored, and a token in the query string is never read. {@code GET} and {@code DELETE} answer 405
- * with {@code Allow: POST}.
+ * <p>A delete that the service holds for the person's confirmation is asked of the person through form elicitation
+ * when the request is of revision {@value McpHeaders#MODERN_VERSION} and its client declares form elicitation: the
+ * answer is {@code input_required} with an {@code elicitation/create} form and the confirmation's id as the
+ * {@code requestState}, and the client's retry with the person's {@code accept} runs the delete through
+ * {@link AgentService#confirm}. Any other client is refused {@code humanConfirmationRequired}, and never sees the id.
  *
- * <p>Threading: stateless and thread-safe; each request uses its thread's persistence.
+ * <p>Every request runs on the thread's persistence and ends in a rollback, so a read changes no data even if code it
+ * reaches tries to; the service itself records the token's use, and a conversation tool commits on its conversation's
+ * own persistence. No HTTP session is created or read: a session the request carries is ignored, and a token in the
+ * query string is never read. {@code GET} and {@code DELETE} answer 405 with {@code Allow: POST}.
+ *
+ * <p>Threading: thread-safe; each request uses its thread's persistence, and the failed authentications of each
+ * remote address are counted in memory on this node, guarded by their {@link FailureThrottle}.
  */
 public class McpServlet extends HttpServlet {
 	/** The servlet's serial form, which a container may use to serialise it. */
@@ -77,6 +91,10 @@ public class McpServlet extends HttpServlet {
 	private static final String BEARER = "Bearer ";
 	/** The HTTP status of a request over the rate limit. */
 	static final int TOO_MANY_REQUESTS = 429;
+	/** The failed authentications a remote address may make in a minute; its next request is refused until the minute ends. */
+	static final int FAILURES_PER_MINUTE = 20;
+	/** The failed authentications of each remote address, in memory on this node. */
+	private static final FailureThrottle FAILURES = new FailureThrottle();
 	/** The name the server gives itself in {@code initialize} and {@code server/discover}. */
 	static final String SERVER_NAME = "Skyve";
 
@@ -135,6 +153,28 @@ public class McpServlet extends HttpServlet {
 	private static final String CACHE_SCOPE_PUBLIC = "public";
 	/** The cache scope of a result that depends on the token, which a cache must not share with another. */
 	private static final String CACHE_SCOPE_PRIVATE = "private";
+	/** The member of a result, or a retry's params, holding the server's state for the retry. */
+	private static final String REQUEST_STATE = "requestState";
+	/** The member of a retry's params holding the client's answers to the server's input requests. */
+	private static final String INPUT_RESPONSES = "inputResponses";
+	/** The key of the one input request, and of the boolean field of its form: the person's confirmation. */
+	static final String CONFIRM = "confirm";
+	/** The member of an elicitation's answer saying what the person did. */
+	private static final String ACTION = "action";
+	/** The elicitation answer of a person who accepted the form. */
+	private static final String ACCEPT = "accept";
+	/** The elicitation answers the protocol defines. */
+	private static final Set<String> ELICITATION_ACTIONS = Set.of(ACCEPT, "decline", "cancel");
+	/** The member of the request's {@code _meta} holding the client's capabilities. */
+	private static final String CLIENT_CAPABILITIES_META = "io.modelcontextprotocol/clientCapabilities";
+	/** The client capability, and the input request method, of elicitation. */
+	private static final String ELICITATION = "elicitation";
+	/** The mode of elicitation that asks the person to fill in a form. */
+	private static final String FORM = "form";
+	/** The member of a JSON Schema naming its type. */
+	private static final String TYPE = "type";
+	/** The tool error code of a delete the person did not confirm when asked; the transport's, not the service's. */
+	static final String HUMAN_DECLINED = "humanDeclined";
 
 	/** A legacy client's first request. */
 	static final String INITIALIZE = "initialize";
@@ -229,12 +269,24 @@ public class McpServlet extends HttpServlet {
 			return;
 		}
 		Object id = message.get(ID);
+		String address = String.valueOf(request.getRemoteAddr());
+		int retryAfterSeconds = FAILURES.retryAfterSeconds(address, System.currentTimeMillis());
+		if (retryAfterSeconds > 0) {
+			// refused before the token is looked up, so that guessing tokens costs the database nothing
+			String logged = OWASP.sanitiseLog(address);
+			LOGGER.warn("MCP request refused: {} has failed authentication too often", logged);
+			tooManyRequests(response,
+								id,
+								"Too many failed authentications; try again in " + retryAfterSeconds + " seconds",
+								retryAfterSeconds);
+			return;
+		}
 		AbstractPersistence persistence = AbstractPersistence.get();
 		try {
 			AgentPrincipal principal;
 			try {
 				persistence.begin();
-				principal = principal(request, response, id);
+				principal = principal(request, response, id, address);
 			}
 			catch (RuntimeException e) {
 				// the database, the token's customer or its row failed: answered as any failure, never as a page
@@ -259,20 +311,24 @@ public class McpServlet extends HttpServlet {
 	/**
 	 * Authenticates the request's bearer token, or answers its refusal: status 401 with {@code WWW-Authenticate} if
 	 * there is no bearer token or the service refuses it, status 403 if the token's user may not use agents, and
-	 * status 429 with {@code Retry-After} if the token is over its rate limit.
+	 * status 429 with {@code Retry-After} if the token's user is over the rate limit. A 401 or 403 counts as a failed
+	 * authentication of the remote address; a 429 does not, as the token was good.
 	 *
 	 * @param request the request; must not be {@code null}
 	 * @param response the response; must not be {@code null}
 	 * @param id the request's id, or {@code null} for a notification
+	 * @param address the request's remote address; must not be {@code null}
 	 * @return the principal, or {@code null} if the refusal has been answered
 	 * @throws IOException if a refusal cannot be written
 	 */
 	private static @Nullable AgentPrincipal principal(@Nonnull HttpServletRequest request,
 														@Nonnull HttpServletResponse response,
-														@Nullable Object id)
+														@Nullable Object id,
+														@Nonnull String address)
 	throws IOException {
 		String authorization = request.getHeader(AUTHORIZATION_HEADER);
 		if ((authorization == null) || (! authorization.regionMatches(true, 0, BEARER, 0, BEARER.length()))) {
+			FAILURES.fail(address, System.currentTimeMillis());
 			response.setHeader(WWW_AUTHENTICATE_HEADER, CHALLENGE);
 			write(response, HttpServletResponse.SC_UNAUTHORIZED, refused(id, McpError.SERVER_ERROR, "The request needs an Authorization header with a bearer token", UNAUTHORIZED));
 			return null;
@@ -283,24 +339,43 @@ public class McpServlet extends HttpServlet {
 		}
 		catch (@SuppressWarnings("unused") SecurityException e) {
 			// the service has logged why
+			FAILURES.fail(address, System.currentTimeMillis());
 			write(response, HttpServletResponse.SC_FORBIDDEN, refused(id, McpError.SERVER_ERROR, "The token's user may not use agents", FORBIDDEN));
 			return null;
 		}
 		catch (AgentRateLimitException e) {
 			// the service has logged it; any request over the limit is refused, not only a tool call
-			int retryAfterSeconds = e.getRetryAfterSeconds();
-			response.setHeader(RETRY_AFTER_HEADER, String.valueOf(retryAfterSeconds));
-			Map<String, Object> data = new LinkedHashMap<>();
-			data.put(CODE, AgentRefusal.RATE_LIMITED);
-			data.put(RETRY_AFTER_SECONDS, Integer.valueOf(retryAfterSeconds));
-			write(response, TOO_MANY_REQUESTS, error(id, McpError.SERVER_ERROR, String.valueOf(e.getMessage()), data));
+			tooManyRequests(response, id, String.valueOf(e.getMessage()), e.getRetryAfterSeconds());
 			return null;
 		}
 		if (result == null) {
+			FAILURES.fail(address, System.currentTimeMillis());
 			response.setHeader(WWW_AUTHENTICATE_HEADER, INVALID_TOKEN_CHALLENGE);
 			write(response, HttpServletResponse.SC_UNAUTHORIZED, refused(id, McpError.SERVER_ERROR, "The token is not valid: it is unknown, expired or revoked", UNAUTHORIZED));
 		}
 		return result;
+	}
+
+	/**
+	 * Answers status 429 with {@code Retry-After}, and a JSON-RPC error whose data has the code
+	 * {@value AgentRefusal#RATE_LIMITED} and the seconds to wait.
+	 *
+	 * @param response the response; must not be {@code null}
+	 * @param id the request's id, or {@code null} for a notification
+	 * @param message the error's message; must not be {@code null}
+	 * @param retryAfterSeconds the seconds the client should wait, at least 1
+	 * @throws IOException if the answer cannot be written
+	 */
+	private static void tooManyRequests(@Nonnull HttpServletResponse response,
+											@Nullable Object id,
+											@Nonnull String message,
+											int retryAfterSeconds)
+	throws IOException {
+		response.setHeader(RETRY_AFTER_HEADER, String.valueOf(retryAfterSeconds));
+		Map<String, Object> data = new LinkedHashMap<>();
+		data.put(CODE, AgentRefusal.RATE_LIMITED);
+		data.put(RETRY_AFTER_SECONDS, Integer.valueOf(retryAfterSeconds));
+		write(response, TOO_MANY_REQUESTS, error(id, McpError.SERVER_ERROR, message, data));
 	}
 
 	/**
@@ -337,7 +412,8 @@ public class McpServlet extends HttpServlet {
 			}
 			Map<String, Object> result = dispatch(method, params, principal);
 			if (metaVersion != null) {
-				result.put(RESULT_TYPE, "complete");
+				// a tool call that asks the person for input has said so
+				result.putIfAbsent(RESULT_TYPE, "complete");
 			}
 			Map<String, Object> body = new LinkedHashMap<>();
 			body.put(JSONRPC, JSONRPC_VERSION);
@@ -477,16 +553,24 @@ public class McpServlet extends HttpServlet {
 
 	/**
 	 * Answers {@code tools/call}: runs the tool through the service in a transaction of the principal's user, which the
-	 * request always rolls back. A result is answered as {@code structuredContent} with its JSON in a text block too; a
-	 * refusal as a text block of {@code {"error":{"code":..., "message":...}}} with {@code isError} (and no
-	 * {@code structuredContent}, which would have to match the tool's output schema).
+	 * request always rolls back (a conversation tool commits on its conversation's own persistence). A result is
+	 * answered as {@code structuredContent} with its JSON in a text block too; a refusal as a text block of
+	 * {@code {"error":{"code":..., "message":..., ...detail}}} with {@code isError} (and no {@code structuredContent},
+	 * which would have to match the tool's output schema).
+	 *
+	 * <p>A delete held for the person's confirmation is answered {@code input_required} when the request can ask the
+	 * person (see {@link #formElicitation(Map)}), else refused with its code and message and never its id. A retry
+	 * carrying a {@code requestState} is the person's answer: an {@code accept} whose form says {@code true} runs the
+	 * held delete through {@link AgentService#confirm}; any other answer is refused {@value #HUMAN_DECLINED} without
+	 * calling the service; a retry with no answer to the form is called again, so that the person is asked again, as
+	 * MCP's multi round-trip pattern says.
 	 *
 	 * @param params the request's params; must not be {@code null}
 	 * @param service the agent service; must not be {@code null}
 	 * @param principal the authenticated agent; must not be {@code null}
 	 * @return a new mutable result; never {@code null}
 	 * @throws McpError {@link McpError#INVALID_PARAMS} if the request names no tool or one the principal cannot call,
-	 * 			or its arguments are not an object
+	 * 			its arguments are not an object, or its {@code requestState} or {@code inputResponses} are malformed
 	 */
 	private static @Nonnull Map<String, Object> call(@Nonnull Map<String, Object> params,
 														@Nonnull AgentService service,
@@ -502,29 +586,173 @@ public class McpServlet extends HttpServlet {
 		}
 		@SuppressWarnings("unchecked")
 		Map<String, Object> argumentMap = (arguments == null) ? new LinkedHashMap<>() : (Map<String, Object>) arguments;
+		Object requestState = params.get(REQUEST_STATE);
+		if ((requestState != null) && (! (requestState instanceof String))) {
+			throw new McpError(HttpServletResponse.SC_OK, McpError.INVALID_PARAMS, "The requestState must be a string", null);
+		}
+		PersonsAnswer personsAnswer = (requestState == null) ? PersonsAnswer.NONE : personsAnswer(params.get(INPUT_RESPONSES));
 
-		// authenticate ended its transaction: the tool runs in another, as the principal's user, which the request
-		// rolls back (see post)
-		AbstractPersistence persistence = AbstractPersistence.get();
-		persistence.evictAllCached();
-		persistence.begin();
-		persistence.setUser(principal.user());
-		AgentAnswer answer = service.call(principal, name, argumentMap);
+		AgentAnswer answer;
+		if (personsAnswer == PersonsAnswer.DECLINED) {
+			LOGGER.info("MCP tools/call {}: the person did not confirm it", name);
+			answer = new AgentAnswer(null, HUMAN_DECLINED, "The person did not confirm it, so nothing was changed");
+		}
+		else {
+			// authenticate ended its transaction: the tool runs in another, as the principal's user, which the
+			// request rolls back (see post)
+			AbstractPersistence persistence = AbstractPersistence.get();
+			persistence.evictAllCached();
+			persistence.begin();
+			persistence.setUser(principal.user());
+			// a confirmed answer only comes with a string state (checked above)
+			answer = ((personsAnswer == PersonsAnswer.CONFIRMED) && (requestState instanceof String confirmationId)) ?
+						service.confirm(principal, confirmationId, name, argumentMap) :
+						service.call(principal, name, argumentMap);
+		}
 
 		String code = answer.code();
-		Map<String, Object> result = new LinkedHashMap<>();
 		if (code != null) {
-			Map<String, Object> refusal = new LinkedHashMap<>();
-			refusal.put(CODE, code);
-			refusal.put(MESSAGE, answer.message());
-			result.put(CONTENT, List.of(text(JSON.marshall(Map.of(ERROR, refusal)))));
-			result.put(IS_ERROR, Boolean.TRUE);
-			return result;
+			AgentConfirmation confirmation = answer.confirmation();
+			if ((confirmation != null) && formElicitation(params)) {
+				return inputRequired(confirmation);
+			}
+			return refusal(code, Objects.requireNonNull(answer.message()), answer.detail());
 		}
+		Map<String, Object> result = new LinkedHashMap<>();
 		Map<String, Object> structured = answer.result();
 		result.put(CONTENT, List.of(text(JSON.marshall(structured))));
 		result.put("structuredContent", structured);
 		result.put(IS_ERROR, Boolean.FALSE);
+		return result;
+	}
+
+	/**
+	 * What a retry's {@code inputResponses} say the person answered to the confirmation's form.
+	 */
+	private enum PersonsAnswer {
+		/** No answer: the call is not a retry, or the retry has no answer to the form. */
+		NONE,
+		/** The person accepted the form with {@code true}. */
+		CONFIRMED,
+		/** The person declined or cancelled the form, or accepted it without {@code true}. */
+		DECLINED
+	}
+
+	/**
+	 * Reads the person's answer to the confirmation's form from a retry's {@code inputResponses}: the elicitation
+	 * result under {@value #CONFIRM}, {@code {"action": "accept" | "decline" | "cancel", "content": {...}}}. Members
+	 * the server does not need are ignored.
+	 *
+	 * @param inputResponses the retry's {@code inputResponses}, or {@code null} if it has none
+	 * @return the answer; never {@code null}
+	 * @throws McpError {@link McpError#INVALID_PARAMS} if the responses are not an object, or the answer is not an
+	 * 			elicitation result: not an object, with no action the protocol defines, or with content that is not an
+	 * 			object
+	 */
+	private static @Nonnull PersonsAnswer personsAnswer(@Nullable Object inputResponses) throws McpError {
+		if (inputResponses == null) {
+			return PersonsAnswer.NONE;
+		}
+		if (! (inputResponses instanceof Map<?, ?> responses)) {
+			throw malformedResponses();
+		}
+		Object response = responses.get(CONFIRM);
+		if (response == null) {
+			return PersonsAnswer.NONE;
+		}
+		// Set.of refuses to look for null, so the action is checked to be a string first
+		if ((! (response instanceof Map<?, ?> result)) ||
+				(! (result.get(ACTION) instanceof String action)) ||
+				(! ELICITATION_ACTIONS.contains(action))) {
+			throw malformedResponses();
+		}
+		Object content = result.get(CONTENT);
+		if ((content != null) && (! (content instanceof Map<?, ?>))) {
+			throw malformedResponses();
+		}
+		boolean confirmed = ACCEPT.equals(action) && (content instanceof Map<?, ?> fields) && Boolean.TRUE.equals(fields.get(CONFIRM));
+		return confirmed ? PersonsAnswer.CONFIRMED : PersonsAnswer.DECLINED;
+	}
+
+	/**
+	 * Makes the refusal of a retry whose {@code inputResponses} cannot be read.
+	 *
+	 * @return status 200 with {@link McpError#INVALID_PARAMS}; never {@code null}
+	 */
+	private static @Nonnull McpError malformedResponses() {
+		return new McpError(HttpServletResponse.SC_OK, McpError.INVALID_PARAMS, "The inputResponses are not an answer to the confirmation's form", null);
+	}
+
+	/**
+	 * Returns whether the server may ask the person through a form: the request is of revision
+	 * {@value McpHeaders#MODERN_VERSION}, where a tool call can answer {@code input_required}, and its client declares
+	 * form elicitation in {@code _meta}'s client capabilities ({@code elicitation} with {@code form}, or empty, which
+	 * the protocol reads as form).
+	 *
+	 * @param params the request's params; must not be {@code null}
+	 * @return {@code true} if an {@code elicitation/create} form may be sent
+	 */
+	private static boolean formElicitation(@Nonnull Map<String, Object> params) {
+		return McpHeaders.MODERN_VERSION.equals(metaVersion(params)) &&
+				(params.get(META) instanceof Map<?, ?> meta) &&
+				(meta.get(CLIENT_CAPABILITIES_META) instanceof Map<?, ?> capabilities) &&
+				(capabilities.get(ELICITATION) instanceof Map<?, ?> elicitation) &&
+				(elicitation.isEmpty() || elicitation.containsKey(FORM));
+	}
+
+	/**
+	 * Answers a held delete as a request for the person's confirmation: {@code input_required} with one
+	 * {@code elicitation/create} form, of one required boolean titled with what is confirmed, and the confirmation's
+	 * id as the {@code requestState} for the client to send back with the person's answer.
+	 *
+	 * @param confirmation what the person must confirm; must not be {@code null}
+	 * @return a new mutable result; never {@code null}
+	 */
+	private static @Nonnull Map<String, Object> inputRequired(@Nonnull AgentConfirmation confirmation) {
+		Map<String, Object> field = new LinkedHashMap<>();
+		field.put(TYPE, "boolean");
+		field.put("title", confirmation.title());
+		Map<String, Object> schema = new LinkedHashMap<>();
+		schema.put(TYPE, "object");
+		schema.put("properties", Map.of(CONFIRM, field));
+		schema.put("required", List.of(CONFIRM));
+		Map<String, Object> elicitation = new LinkedHashMap<>();
+		elicitation.put("mode", FORM);
+		elicitation.put(MESSAGE, confirmation.message());
+		elicitation.put("requestedSchema", schema);
+		Map<String, Object> request = new LinkedHashMap<>();
+		request.put(METHOD, ELICITATION + "/create");
+		request.put(PARAMS, elicitation);
+		Map<String, Object> result = new LinkedHashMap<>();
+		result.put(RESULT_TYPE, "input_required");
+		result.put("inputRequests", Map.of(CONFIRM, request));
+		result.put(REQUEST_STATE, confirmation.id());
+		return result;
+	}
+
+	/**
+	 * Answers a refusal as a tool error: a text block of {@code {"error": {"code": ..., "message": ..., ...detail}}}
+	 * with {@code isError}. The detail's members follow the code and message, and never replace them.
+	 *
+	 * @param code the refusal's code; must not be {@code null}
+	 * @param message the refusal's message; must not be {@code null}
+	 * @param detail the refusal's structured extra, or {@code null} for none
+	 * @return a new mutable result; never {@code null}
+	 */
+	private static @Nonnull Map<String, Object> refusal(@Nonnull String code,
+														@Nonnull String message,
+														@Nullable Map<String, Object> detail) {
+		Map<String, Object> refusal = new LinkedHashMap<>();
+		refusal.put(CODE, code);
+		refusal.put(MESSAGE, message);
+		if (detail != null) {
+			for (Map.Entry<String, Object> entry : detail.entrySet()) {
+				refusal.putIfAbsent(entry.getKey(), entry.getValue());
+			}
+		}
+		Map<String, Object> result = new LinkedHashMap<>();
+		result.put(CONTENT, List.of(text(JSON.marshall(Map.of(ERROR, refusal)))));
+		result.put(IS_ERROR, Boolean.TRUE);
 		return result;
 	}
 
@@ -777,5 +1005,75 @@ public class McpServlet extends HttpServlet {
 	private static void noCache(@Nonnull HttpServletResponse response) {
 		response.addHeader(CACHE_CONTROL_HEADER, NEVER_CACHE);
 		response.addDateHeader(EXPIRES_HEADER, 0); // already stale
+	}
+
+	/**
+	 * Counts the failed authentications of each remote address in a fixed window of a minute that starts with its first
+	 * failure, and refuses the address once it has failed {@value McpServlet#FAILURES_PER_MINUTE} times, until the
+	 * window ends. Windows that have ended are forgotten at most once a minute. In memory on one node: behind a proxy,
+	 * the remote address is the proxy's unless the container is set to trust forwarding headers.
+	 *
+	 * <p>Threading: thread-safe; its state is guarded by the instance's monitor.
+	 */
+	static final class FailureThrottle {
+		/** The length of a window, in milliseconds. */
+		private static final long WINDOW_MILLIS = 60_000L;
+
+		/**
+		 * Each address's window, as {when it started, the failures in it}, from its first failure until the window
+		 * is forgotten. Guarded by this throttle's monitor. Package-private so that a test can see which addresses are
+		 * kept.
+		 */
+		final Map<String, long[]> windows = new HashMap<>();
+		/** When ended windows were last forgotten, in milliseconds since the epoch; guarded by this throttle's monitor. */
+		private long lastForgotten = 0L;
+
+		/**
+		 * Returns how long an address must wait before it may try to authenticate again.
+		 *
+		 * @param address the remote address; must not be {@code null}
+		 * @param now the time, in milliseconds since the epoch
+		 * @return the seconds to wait, rounded up, or 0 if the address may try now
+		 */
+		synchronized int retryAfterSeconds(@Nonnull String address, long now) {
+			forget(now);
+			long[] window = windows.get(address);
+			if ((window == null) || (window[1] < FAILURES_PER_MINUTE)) {
+				return 0;
+			}
+			long remaining = window[0] + WINDOW_MILLIS - now;
+			return (remaining <= 0L) ? 0 : (int) ((remaining + 999L) / 1000L);
+		}
+
+		/**
+		 * Counts a failed authentication of an address, in its window, starting a new window if it has none or its
+		 * window has ended.
+		 *
+		 * @param address the remote address; must not be {@code null}
+		 * @param now the time, in milliseconds since the epoch
+		 */
+		synchronized void fail(@Nonnull String address, long now) {
+			long[] window = windows.get(address);
+			if ((window == null) || (now - window[0] >= WINDOW_MILLIS)) {
+				windows.put(address, new long[] {now, 1L});
+			}
+			else {
+				window[1]++;
+			}
+		}
+
+		/**
+		 * Forgets the windows that have ended, at most once a window's length.
+		 *
+		 * <p>Complexity: O(a) time when it forgets, where a is the number of addresses kept; else O(1).
+		 *
+		 * @param now the time, in milliseconds since the epoch
+		 */
+		private void forget(long now) {
+			if (now - lastForgotten >= WINDOW_MILLIS) {
+				windows.values().removeIf(window -> now - window[0] >= WINDOW_MILLIS);
+				lastForgotten = now;
+			}
+		}
 	}
 }

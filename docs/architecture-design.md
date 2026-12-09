@@ -1235,48 +1235,88 @@ flowchart TD
 ### Agent service
 
 An AI agent acts for a user, with that user's permissions or fewer, through a bearer token the user issued. It is off
-unless the customer lists roles in `<agentRoles>` (`User.canUseAgents()`); phase 1a's agents only read.
+unless the customer lists roles in `<agentRoles>` (`User.canUseAgents()`). A `read` token's agent reads; a `write`
+token's agent also works on records through their views, in conversations.
 
 ```mermaid
 flowchart LR
     Client["MCP client<br/>(agent)"] -->|"POST /mcp<br/>Bearer token"| Mcp["McpServlet<br/>(transport)"]
-    Mcp -->|authenticate| Service["AgentService<br/>(EXT.getAgentService)"]
-    Mcp -->|"tools, call"| Service
+    Mcp -->|"authenticate, tools,<br/>call, confirm"| Service["AgentService<br/>(EXT.getAgentService)"]
     Service --> Tokens["AgentTokens<br/>(ADM_AgentToken)"]
     Service --> Gate["Gate: scope,<br/>rate limit, log"]
     Gate --> Tools["Read tools<br/>(AgentDiscovery, AgentQuery)"]
+    Gate --> Engine["ConversationEngine<br/>(conversation tools)"]
+    Engine --> Store["AgentConversations<br/>(agentConversations cache)"]
+    Engine --> Guard["ViewGuard, ActionAvailability<br/>+ bizlets, persistence"]
     Tools --> Access["UserImpl access checks<br/>+ document permission scopes"]
 ```
 
 - **`AgentService`** (skyve-ext, `org.skyve.agent`) — the protocol-neutral contract: `authenticate` a token to an
   `AgentPrincipal` (the user, a stable key per token, who acted, the token's scopes), list the `tools` a principal may
-  call, `call` one, and the `instructions` that tell an agent where to start. Installed by `SkyveContextListener` as a
-  static singleton (`AgentServiceStaticSingleton`); every transport goes through it, so every tool passes one gate.
+  call, `call` one, `confirm` an operation the person confirmed, and the `instructions` that tell an agent where to
+  start. An `AgentAnswer` is a result or a refusal (a code, a plain-text message, and perhaps a `detail` and an
+  `AgentConfirmation`). Installed by `SkyveContextListener` as a static singleton (`AgentServiceStaticSingleton`);
+  every transport goes through it, so every tool passes one gate.
 - **`DefaultAgentService`** (skyve-web) — finds the token by its SHA-256 hash, refuses an expired one, then loads a
   fresh copy of its user (`retrieveUser`, so an inactive user or one with no roles is refused) and refuses the public
-  user, a user with no agent role and one who must change their password. It marks the user with who is acting
-  (`User.getActedBy()`), which `RDBMSAuditInterceptor` would write to `ADM_Audit.actedBy`; in phase 1a every request
-  is rolled back, so no audit row is written and the column stays empty. Each authenticated request counts once
-  against a limit of 120 requests a minute per token (in memory, per node; over it, `authenticate` throws
+  user, a user with no agent role and one who must change their password. A `write` token's principal holds both
+  scopes. It marks the user with who is acting (`User.getActedBy()`), which `RDBMSAuditInterceptor` writes to
+  `ADM_Audit.actedBy`, and `SuperUser(User)` keeps. Each authenticated request counts once against a limit of 120
+  requests a minute per user, all of the user's tokens together (in memory, per node; over it, `authenticate` throws
   `AgentRateLimitException`). Each call is checked against the token's scope, run with the user as the persistence's
-  user, and logged once.
+  user, and logged once; Skyve's `SecurityException`, `ConversationEndedException` and validation messages are
+  answered as refusals (`security`, `conversationEnded`, `invalid` with the messages as text).
 - **The read tools** — `describeSystem`, `describeDocument`, `searchMetadata` and `query`. They see what the user's
   menus and document permissions allow, through the same access checks (`UserAccess`) and query scopes as the UI,
   and answer a document or list the user cannot see as one that does not exist. Values are typed JSON by attribute
-  type (`AgentValues`, shared with the conversation engine), never display text.
+  type (`AgentValues`), never display text. A read's transaction is the caller's, which rolls it back.
+- **The conversation tools** (`write` scope) — `open`, `observe`, `set` (one binding or an ordered list, all or
+  nothing), `get`, `action`, `find`, `save`, `cancel` and `delete`, defined with their JSON schemas in `AgentTools` and
+  run by `ConversationEngine` (skyve-web, package-private). The engine drives a view as a browser would, with the view
+  as the guard: `ViewGuard` (skyve-core) records what the view shows, hides and disables, with each field's label,
+  help and group titles; `ActionAvailability.isDirectlyReachable` decides which actions the view offers; a combo's,
+  radio group's or lookup's value must be one the widget would offer (`find` lists a lookup's candidates through its
+  own list model and filter parameters). Views are selected for the UX/UI name `agent`, which no router names yet, so
+  the generic view is used; access is checked in any UX/UI. A `secret` attribute is never observed, set or got, and
+  `admin.AgentToken` cannot be opened. Around each operation the engine sets the persistence's audit context
+  (`AbstractPersistence.setAuditContext`), from which `RDBMSAuditInterceptor` fills `ADM_Audit.actionName` (the
+  action's class name, `Save` or `Delete`) and `conversationId`.
+- **`AgentWebContext` and `AgentConversations`** (skyve-web) — a conversation is an `AgentWebContext`, an
+  `AbstractWebContext` with no HTTP session: it keeps growls and messages as text, refuses background tasks, holds
+  the principal key that opened it and a pending confirmation, and its `cacheConversationAndCycleTransaction()` keeps
+  it in the agents' cache, never the browser's. `AgentConversations` keeps them serialised in the `agentConversations`
+  Ehcache (`UtilImpl.AGENT_CONVERSATION_CACHE`, the required `state.agentConversations` of `skyve.json`), keyed by the
+  conversation's key; only the principal key that opened one may resume it (anything else is `conversationEnded`). An
+  in-memory index keeps at most 20 open conversations per principal key, forgetting the oldest, and a lock per
+  conversation refuses a second concurrent request (`busy`). Each conversation runs on its own persistence
+  (`AbstractPersistence.newInstance()`), made the thread's for the call: a call that changed the conversation commits
+  and keeps it; a refused or failed call rolls back and leaves it as it was. The index and locks are per node, so a
+  cluster routes `/mcp` by the `Authorization` header.
+- **Confirmations** — an action or delete with a view confirmation text is refused `confirmationRequired` (with the
+  text in `detail`) until the agent sends `confirmed: true`. A confirmed delete is then held for the person: the
+  engine stores a `PendingConfirmation` in the conversation (single use, 5 minutes, for the bean's bizId and
+  optimistic lock) and the service answers `humanConfirmationRequired` with an `AgentConfirmation`, keeping only that
+  write. `AgentService.confirm`, with the confirmation's id, checks the pending entry (compared in constant time),
+  clears it, and runs the delete. A transport that cannot ask the person never shows the id.
 - **`McpServlet`** (skyve-web, `/mcp`) — the Model Context Protocol's Streamable HTTP transport with JSON answers, for
   both protocol eras on one endpoint (revision 2026-07-28, and 2025-03-26 to 2025-11-25 through `initialize`). It is
-  stateless: Spring Security gives `/mcp` a chain of its own (`mcpFilterChain`, before the main chain) that permits
-  the path, creates and reads no HTTP session, takes no remember-me cookie and saves no request, because the servlet
-  authenticates the `Authorization: Bearer` token itself (never one in the URL). `RequestLoggingAndStatisticsFilter`
-  neither reads the session nor counts a hit for it, and its HTTP trace masks credential headers and token parameters.
-  It checks, in order, the `Origin` (a browser page of another site is refused), the body (one JSON-RPC message of at
-  most 64 KiB, read as typed JSON so no class is instantiated), the token, then the request metadata headers
-  (`MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name`, checked in `McpHeaders`), even for a notification. Every
-  request ends in a rollback, so a token changes no data; only the token's last use is written, on a connection of its
-  own. An unexpected failure answers a logged reference, never its message.
-- **Tokens** — `admin.AgentToken` rows, issued by the user (`admin.AgentUser`), shown once and stored as a hash, at
-  most 10 live per user and 90 days each; revoking deletes the row. See
+  stateless towards clients: Spring Security gives `/mcp` a chain of its own (`mcpFilterChain`, before the main chain)
+  that permits the path, creates and reads no HTTP session, takes no remember-me cookie and saves no request, because
+  the servlet authenticates the `Authorization: Bearer` token itself (never one in the URL).
+  `RequestLoggingAndStatisticsFilter` neither reads the session nor counts a hit for it, and its HTTP trace masks
+  credential headers and token parameters. It checks, in order, the `Origin` (a browser page of another site is
+  refused), the body (one JSON-RPC message of at most 64 KiB, read as typed JSON so no class is instantiated), the
+  remote address (20 failed authentications a minute, then 429 before the token is looked up; a 401 or 403 counts),
+  the token, then the request metadata headers (`MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name`, checked in
+  `McpHeaders`), even for a notification. A refusal is a tool error whose JSON carries the code, the message and the
+  detail's members. A held delete is asked of the person through MCP's multi round-trip form elicitation when the
+  request is of revision 2026-07-28 and declares form elicitation: `input_required` with one boolean field and the
+  confirmation's id as `requestState`; the retry's `accept` with `true` calls `confirm`, any other answer is refused
+  `humanDeclined`. The request's own transaction ends in a rollback; only the token's last use and a conversation's
+  own work are written, on connections of their own. An unexpected failure answers a logged reference, never its
+  message.
+- **Tokens** — `admin.AgentToken` rows, issued by the user (`admin.AgentUser`) with the scope `read` or `write`, shown
+  once and stored as a hash, at most 10 live per user and 90 days each; revoking deletes the row. See
   [The agent service](skyve-12-changes.md#the-agent-service) for switching it on.
 
 ---
