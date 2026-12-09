@@ -27,7 +27,7 @@ class AgentTokensNamesTest {
 					() -> assertEquals(AgentToken.issuedPropertyName, AgentTokens.ISSUED_ATTRIBUTE_NAME),
 					() -> assertEquals(AgentToken.expiresPropertyName, AgentTokens.EXPIRES_ATTRIBUTE_NAME),
 					() -> assertEquals(AgentToken.lastUsedPropertyName, AgentTokens.LAST_USED_ATTRIBUTE_NAME),
-					() -> assertEquals(AgentToken.Scope.read.toCode(), AgentTokens.READ_SCOPE),
-					() -> assertEquals(AgentToken.Scope.write.toCode(), AgentTokens.WRITE_SCOPE));
+					() -> assertEquals(AgentTokens.READ_SCOPE, AgentToken.Scope.read.toCode()),
+					() -> assertEquals(AgentTokens.WRITE_SCOPE, AgentToken.Scope.write.toCode()));
 	}
 }

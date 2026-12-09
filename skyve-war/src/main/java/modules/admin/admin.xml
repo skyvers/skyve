@@ -281,13 +281,6 @@
 				<document name="Generic" permission="CRUDG"/>
 			</privileges>
 		</role>
-		<role name="ConversationEngine">
-			<documentation>
-				Drives the views of conversations without a browser, through the /conversation endpoint, when the configuration
-				allows it (conversation.engine). It grants no document privileges: the user's other roles decide what can be done.
-			</documentation>
-			<description>admin.adminRoles.conversationEngine.description</description>
-		</role>
 		<role name="DevOps">
 			<description>admin.adminRoles.devOps.description</description>
 			<privileges>

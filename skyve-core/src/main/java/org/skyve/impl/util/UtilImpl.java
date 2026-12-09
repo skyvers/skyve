@@ -514,9 +514,6 @@ public class UtilImpl {
 	// The most steps one SAIL recording keeps (sail.maximumSteps)
 	public static int SAIL_RECORDING_MAXIMUM_STEPS = 5000;
 
-	// Allow users with the admin.ConversationEngine role to drive conversations without a browser (conversation.engine)
-	public static boolean CONVERSATION_ENGINE = false;
-	
 	// These 3 are used to create a user with all roles for the customer assigned, if the user does not already exist
 	public static String BOOTSTRAP_CUSTOMER = null;
 	public static String BOOTSTRAP_USER = null;
@@ -1070,8 +1067,6 @@ public class UtilImpl {
     	SAIL_RECORDING = false;
     	SAIL_RECORDING_MAXIMUM_STEPS = 5000;
 
-    	CONVERSATION_ENGINE = false;
-    	
     	BOOTSTRAP_CUSTOMER = null;
     	BOOTSTRAP_USER = null;
     	BOOTSTRAP_EMAIL = null;
