@@ -416,12 +416,13 @@ class AgentListRowH2Test extends AbstractSkyveTest {
 	@Test
 	void aListGridWhoseListCannotBeReadIsNotShown() throws Exception {
 		AgentFixtures.substituteListModel(ModelLookupFixture.DOCUMENT_NAME, LOOKUP_VALUES_MODEL, mock(ListModel.class));
-		AgentAnswer undriven = client.open(open(ModelLookupFixture.DOCUMENT_NAME));
+		Map<String, Object> opening = open(ModelLookupFixture.DOCUMENT_NAME);
+		AgentAnswer undriven = client.open(opening);
 		LookupValuesModel failing = spy(new LookupValuesModel());
 		failing.postConstruct(c, true);
 		doThrow(new Exception("Checked")).when(failing).fetch();
 		AgentFixtures.substituteListModel(ModelLookupFixture.DOCUMENT_NAME, LOOKUP_VALUES_MODEL, failing);
-		IllegalStateException failed = assertThrows(IllegalStateException.class, () -> client.open(open(ModelLookupFixture.DOCUMENT_NAME)));
+		IllegalStateException failed = assertThrows(IllegalStateException.class, () -> client.open(opening));
 
 		assertAll(() -> assertRefused(undriven, AgentRefusal.UNSUPPORTED),
 					() -> assertTrue(Objects.requireNonNull(undriven.message()).contains("has no document"), undriven.message()),
