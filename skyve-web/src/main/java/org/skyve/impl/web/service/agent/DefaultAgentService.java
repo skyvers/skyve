@@ -383,7 +383,9 @@ public class DefaultAgentService implements AgentService {
 	 * thread's again, whatever failed before.
 	 *
 	 * <p>A refusal or failure rolls back and leaves the conversation as it was, except a call held for the person's
-	 * confirmation, whose pending confirmation is kept and answered as an {@link AgentConfirmation}.
+	 * confirmation, whose pending confirmation is kept and answered as an {@link AgentConfirmation} (including a call
+	 * held once it has run, when its handlers skipped an action the person did not confirm), and a refusal that ended
+	 * the conversation (the record below a list grid's record left is gone), which forgets it.
 	 *
 	 * @param principal the agent; never {@code null}
 	 * @param tool the conversation tool; never {@code null}
@@ -432,12 +434,17 @@ public class DefaultAgentService implements AgentService {
 			Map<String, Object> result;
 			try {
 				result = (opening == null) ? run(engine, tool, arguments) : open(engine, opening);
+				engine.holdUnconfirmed();
 			}
 			catch (AgentRefusal e) {
 				Hold hold = engine.getHold();
 				if (hold != null) {
 					kept = true;
 					throw hold(context, conversation, Objects.requireNonNull(webId, "A held call's conversation"), tool, arguments, hold, e);
+				}
+				if (engine.isEnded()) {
+					// the record below a list grid's record left is gone, so the conversation cannot go on
+					AgentConversations.remove(principalKey, key);
 				}
 				throw e;
 			}

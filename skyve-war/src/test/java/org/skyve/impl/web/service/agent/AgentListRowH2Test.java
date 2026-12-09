@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.skyve.impl.web.service.agent.AgentConversationClient.value;
 import static org.skyve.impl.web.service.agent.AgentConversationClient.AGENT_USER;
 import static org.skyve.impl.web.service.agent.AgentConversationClient.KITCHEN_SINK;
 import static org.skyve.impl.web.service.agent.AgentConversationClient.args;
@@ -26,15 +27,24 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.skyve.CORE;
 import org.skyve.agent.AgentAnswer;
+import org.skyve.domain.PersistentBean;
 import org.skyve.domain.types.Decimal5;
+import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.persistence.hibernate.AbstractHibernatePersistence;
 import org.skyve.impl.util.UtilImpl;
+import org.skyve.metadata.controller.ImplicitActionName;
+import org.skyve.metadata.model.document.Bizlet;
+import org.skyve.metadata.repository.ProvidedRepository;
 import org.skyve.metadata.user.DocumentPermission;
 import org.skyve.metadata.user.User;
+import org.skyve.persistence.DocumentQuery;
 import org.skyve.persistence.Persistence;
+import org.skyve.web.WebContext;
 
 import modules.kitchensink.domain.AgentFixtureCategory;
+import modules.kitchensink.domain.AgentFrameFixture;
+import modules.kitchensink.domain.AgentFrameFixtureNote;
 import modules.kitchensink.domain.AgentGridFixture;
 import modules.kitchensink.domain.AgentGridFixtureLine;
 import modules.kitchensink.domain.AgentGridFixtureRow;
@@ -43,14 +53,17 @@ import modules.test.AbstractSkyveTest;
 /**
  * Drives the agent grid fixture's list grid that continues the conversation, whose records open in the conversation's
  * own persistence, below the fixture: a record with unsaved changes opens none of them, as SmartClient refuses; a
- * record opened there and cancelled is not saved with the fixture; and a record deleted there leaves the fixture in
- * the conversation's persistence, still usable.
+ * record opened there and cancelled is not saved with the fixture, nor is anything it reached, and the fixture is read
+ * again; a record deleted there leaves the fixture in the conversation's persistence, still usable; and a record
+ * deleted writes no other record's unsaved change. A bizlet put in place by a Mockito spy of the repository changes
+ * the fixture from a category's frame.
  */
 @SuppressWarnings("java:S5960") // assertions are test-only
 class AgentListRowH2Test extends AbstractSkyveTest {
 	private static final String GRID_FIXTURE = AgentGridFixture.DOCUMENT_NAME;
 	private static final String NAME = AgentGridFixture.namePropertyName;
 	private static final String LISTED = "qAgentFixtureCategories#3";
+	private static final String NOTES = "qAgentFrameFixtureNotes";
 	private static final String TAX_RATE = AgentFixtureCategory.taxRatePropertyName;
 	/** The tax rate {@link AgentFixtures#category} commits. */
 	private static final Decimal5 STORED_RATE = new Decimal5("0.10000");
@@ -58,10 +71,12 @@ class AgentListRowH2Test extends AbstractSkyveTest {
 	private boolean originalAccessControl;
 	private boolean addedAgentRole;
 	private AgentConversationClient client;
+	private ProvidedRepository repository;
 
 	/**
 	 * Lets the customer's users use agents, switches access control off as the agent's user has no menu item that
-	 * reaches the fixture's view, and makes a client for an agent of a user with the kitchen sink's role.
+	 * reaches the fixture's view, makes a client for an agent of a user with the kitchen sink's role, and puts a spy of
+	 * the repository in place.
 	 */
 	@BeforeEach
 	void agentSession() {
@@ -69,13 +84,16 @@ class AgentListRowH2Test extends AbstractSkyveTest {
 		UtilImpl.ACCESS_CONTROL = false;
 		addedAgentRole = AgentConversationClient.allowAgents(c);
 		client = new AgentConversationClient(u, agentUser(AGENT_USER, DEV));
+		repository = AgentFixtures.spyRepository();
 	}
 
 	/**
-	 * Restores access control and the customer's agent roles, and the test user on the persistence.
+	 * Puts the repository back, and restores access control, the customer's agent roles and the test user on the
+	 * persistence.
 	 */
 	@AfterEach
 	void endAgentSession() {
+		ProvidedRepositoryFactory.set(repository);
 		UtilImpl.ACCESS_CONTROL = originalAccessControl;
 		AgentConversationClient.disallowAgents(c, addedAgentRole);
 		AbstractPersistence.get().setUser(u);
@@ -159,6 +177,124 @@ class AgentListRowH2Test extends AbstractSkyveTest {
 					() -> assertEquals(1, stored.getRows().size()));
 	}
 
+	/**
+	 * A note opened from the Notes list grid, given a new category through its lookup's New, then cancelled, is
+	 * discarded with the new category: the cancel answers, the fixture below goes on and saves, and neither the new
+	 * category nor the note's change is stored.
+	 */
+	@Test
+	void aCancelledListGridRecordWithANewRecordInItIsDiscarded() {
+		AgentFixtureCategory category = category("Noted " + System.nanoTime(), AgentFixtureCategory.Kind.travel, true, true);
+		AgentFrameFixture unsaved = AgentFrameFixture.newInstance();
+		unsaved.setName("Noted");
+		unsaved.setKind(AgentFrameFixture.Kind.travel);
+		unsaved.setCategory(category);
+		AgentFrameFixture fixture = AgentFixtures.commit(unsaved);
+		AgentFrameFixtureNote note = AgentFrameFixtureNote.newInstance();
+		note.setText("Note");
+		note.setFixture(fixture);
+		note.setKind(AgentFrameFixtureNote.Kind.travel);
+		note.setCategory(category);
+		String noteId = AgentFixtures.commit(note).getBizId();
+		String newName = "New category " + System.nanoTime();
+		String opened = c(ok(client.open(open(KITCHEN_SINK, AgentFrameFixture.DOCUMENT_NAME, fixture.getBizId()))));
+		String noted = c(ok(client.call(AgentTools.ZOOM_IN, args(opened, AgentTools.BINDING_KEY, NOTES, AgentTools.ROW_KEY, noteId))));
+		String added = c(ok(client.call(AgentTools.ADD, args(noted, AgentTools.BINDING_KEY, AgentFrameFixtureNote.categoryPropertyName))));
+		ok(client.call(AgentTools.ZOOM_OUT, args(client.setOk(added, AgentFixtureCategory.namePropertyName, newName))));
+		Map<String, Object> cancelled = ok(client.call(AgentTools.CANCEL, args(noted)));
+		Map<String, Object> saved = ok(client.call(AgentTools.SAVE, args(c(cancelled))));
+
+		assertAll(() -> assertEquals(fixture.getBizId(), bizId(saved)),
+					() -> assertEquals(0, countCategories(newName), "the new category is not stored"),
+					() -> assertEquals(category.getBizId(), storedNote(noteId).getCategory().getBizId()));
+	}
+
+	/**
+	 * A category opened from the list grid, changed, then deleted by someone else, cancels, and the fixture below goes
+	 * on and saves. When the fixture itself is deleted by someone else, the cancel answers not found and ends the
+	 * conversation.
+	 */
+	@Test
+	void aCancelledListGridRecordDeletedElsewhereLeavesTheRecordBelow() {
+		String goneCategory = category("Gone " + System.nanoTime(), AgentFixtureCategory.Kind.travel, true, true).getBizId();
+		String rootId = storedRoot("Kept root");
+		String opened = c(ok(client.open(open(KITCHEN_SINK, GRID_FIXTURE, rootId))));
+		client.setOk(c(ok(zoomIn(client, opened, goneCategory))), TAX_RATE, new BigDecimal("0.55"));
+		deleteElsewhere(AgentFixtureCategory.DOCUMENT_NAME, goneCategory);
+		Map<String, Object> cancelled = ok(client.call(AgentTools.CANCEL, args(opened)));
+		Map<String, Object> saved = ok(client.call(AgentTools.SAVE, args(client.setOk(c(cancelled), NAME, "Saved after"))));
+
+		String listed = category("Listed " + System.nanoTime(), AgentFixtureCategory.Kind.travel, true, true).getBizId();
+		String goneRoot = storedRoot("Gone root");
+		String below = c(ok(client.open(open(KITCHEN_SINK, GRID_FIXTURE, goneRoot))));
+		client.setOk(c(ok(zoomIn(client, below, listed))), TAX_RATE, new BigDecimal("0.66"));
+		deleteElsewhere(GRID_FIXTURE, goneRoot);
+		AgentAnswer orphaned = client.call(AgentTools.CANCEL, args(below));
+		AgentAnswer after = client.observe(below);
+
+		assertAll(() -> assertEquals(rootId, bizId(saved)),
+					() -> assertEquals("Saved after", stored(rootId).getName()),
+					() -> assertRefused(orphaned, AgentRefusal.NOT_FOUND),
+					() -> assertRefused(after, AgentRefusal.CONVERSATION_ENDED),
+					() -> assertEquals(STORED_RATE, storedCategory(listed).getTaxRate()));
+	}
+
+	/**
+	 * A category opened from the list grid whose bizlet changes the fixture below as it is opened is not cancelled or
+	 * deleted, as reading the fixture again would lose that change: both are refused, and its OK saves both.
+	 */
+	@Test
+	void aListGridRecordThatChangedTheRecordBelowIsNotDiscarded() {
+		AgentFixtures.substituteBizlet(AgentFixtureCategory.DOCUMENT_NAME, new Bizlet<AgentFixtureCategory>() {
+			@Override
+			public AgentFixtureCategory preExecute(ImplicitActionName actionName,
+													AgentFixtureCategory bean,
+													org.skyve.domain.Bean parentBean,
+													WebContext webContext)
+			throws Exception {
+				if (actionName == ImplicitActionName.Edit) {
+					((AgentGridFixture) webContext.getCurrentBean()).setName("Touched");
+				}
+				return bean;
+			}
+		});
+		String listed = category("Touching " + System.nanoTime(), AgentFixtureCategory.Kind.travel, true, true).getBizId();
+		String rootId = storedRoot("Untouched");
+		String opened = c(ok(zoomIn(client, c(ok(client.open(open(KITCHEN_SINK, GRID_FIXTURE, rootId)))), listed)));
+		AgentAnswer cancelled = client.call(AgentTools.CANCEL, args(opened));
+		AgentAnswer deleted = client.call(AgentTools.DELETE, args(opened, AgentTools.CONFIRMED_KEY, Boolean.TRUE));
+		Map<String, Object> below = ok(client.observe(c(ok(client.call(AgentTools.OK, args(opened))))));
+
+		assertAll(() -> assertRefused(cancelled, AgentRefusal.UNSUPPORTED),
+					() -> assertRefused(deleted, AgentRefusal.UNSUPPORTED),
+					() -> assertEquals("Touched", value(below, NAME)),
+					() -> assertEquals("Touched", stored(rootId).getName()));
+	}
+
+	/**
+	 * A fixture deleted after a change to its category, which the user may only read, does not write that change: the
+	 * person is asked only about the delete.
+	 */
+	@Test
+	void aDeletedRecordWritesNoOtherRecordsUnsavedChange() {
+		AgentFixtureCategory held = category("Deleted with " + System.nanoTime(), AgentFixtureCategory.Kind.travel, true, true);
+		AgentGridFixture root = AgentGridFixture.newInstance();
+		root.setName("To delete");
+		root.setCategory(held);
+		String rootId = AgentFixtures.commit(root).getBizId();
+		AgentConversationClient reader = rightsClient(DocumentPermission.CRUDD, DocumentPermission._R__C);
+		String opened = c(ok(reader.open(open(KITCHEN_SINK, GRID_FIXTURE, rootId))));
+		String zoomed = c(ok(reader.call(AgentTools.ZOOM_IN, args(opened, AgentTools.BINDING_KEY, AgentGridFixture.categoryPropertyName))));
+		String out = c(ok(reader.call(AgentTools.ZOOM_OUT, args(reader.setOk(zoomed, TAX_RATE, new BigDecimal("0.99"))))));
+		Map<String, Object> deleteArgs = args(out, AgentTools.CONFIRMED_KEY, Boolean.TRUE);
+		AgentAnswer asked = reader.call(AgentTools.DELETE, deleteArgs);
+		Map<String, Object> deleted = ok(reader.confirm(Objects.requireNonNull(asked.confirmation(), "asked").id(), deleteArgs));
+
+		assertAll(() -> assertEquals(Boolean.TRUE, deleted.get(AgentTools.DELETED_KEY)),
+					() -> assertNull(storedOrNull(rootId)),
+					() -> assertEquals(STORED_RATE, storedCategory(held.getBizId()).getTaxRate()));
+	}
+
 	// harness
 
 	/**
@@ -230,5 +366,39 @@ class AgentListRowH2Test extends AbstractSkyveTest {
 		Persistence persistence = CORE.getPersistence();
 		persistence.evictAllCached();
 		return persistence.retrieve(AgentFixtureCategory.MODULE_NAME, AgentFixtureCategory.DOCUMENT_NAME, bizId);
+	}
+
+	/** Retrieves a fixture as it is committed, or null if it is not. */
+	private static AgentGridFixture storedOrNull(String bizId) {
+		Persistence persistence = CORE.getPersistence();
+		persistence.evictAllCached();
+		return persistence.retrieve(AgentGridFixture.MODULE_NAME, GRID_FIXTURE, bizId);
+	}
+
+	/** Retrieves a note as it is committed. */
+	private static AgentFrameFixtureNote storedNote(String bizId) {
+		Persistence persistence = CORE.getPersistence();
+		persistence.evictAllCached();
+		AgentFrameFixtureNote result = persistence.retrieve(AgentFrameFixtureNote.MODULE_NAME, AgentFrameFixtureNote.DOCUMENT_NAME, bizId);
+		assertNotNull(result, bizId);
+		return result;
+	}
+
+	/** Counts the committed categories with a name. */
+	private static int countCategories(String name) {
+		Persistence persistence = CORE.getPersistence();
+		persistence.evictAllCached();
+		DocumentQuery query = persistence.newDocumentQuery(AgentFixtureCategory.MODULE_NAME, AgentFixtureCategory.DOCUMENT_NAME);
+		query.getFilter().addEquals(AgentFixtureCategory.namePropertyName, name);
+		return query.beanResults().size();
+	}
+
+	/** Deletes a kitchen sink record in a transaction of its own, as another user's request would. */
+	private static void deleteElsewhere(String documentName, String bizId) {
+		Persistence persistence = CORE.getPersistence();
+		persistence.evictAllCached();
+		PersistentBean bean = persistence.retrieve(KITCHEN_SINK, documentName, bizId);
+		persistence.delete(Objects.requireNonNull(bean, bizId));
+		AgentFixtures.commit();
 	}
 }

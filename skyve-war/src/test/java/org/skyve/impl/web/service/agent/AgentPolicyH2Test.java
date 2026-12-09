@@ -178,6 +178,31 @@ class AgentPolicyH2Test extends AbstractSkyveTest {
 	}
 
 	/**
+	 * A held set is asked about the record as the call leaves it: a saved fixture renamed by the call that also sets
+	 * Run Human is asked about by the new name, the name the confirmed action runs on. A set whose later value is
+	 * refused is refused, and the person is not asked about the Human Action an earlier value reaches.
+	 */
+	@Test
+	void aHeldSetIsAskedAboutTheRecordAsTheCallLeavesIt() {
+		AgentGridFixture stored = AgentGridFixture.newInstance();
+		stored.setName("Stored title");
+		String conversation = c(ok(client.open(open(KITCHEN_SINK, GRID_FIXTURE, AgentFixtures.commit(stored).getBizId()))));
+		Map<String, Object> setArgs = args(conversation, AgentTools.VALUES_KEY,
+											List.of(Map.of(AgentTools.BINDING_KEY, NAME, AgentTools.VALUE_KEY, "Renamed in the call"),
+													Map.of(AgentTools.BINDING_KEY, RUN_HUMAN, AgentTools.VALUE_KEY, Boolean.TRUE)));
+		AgentAnswer held = client.call(AgentTools.SET, setArgs);
+		Map<String, Object> ran = ok(client.confirm(confirmation(held).id(), AgentTools.SET, setArgs));
+		AgentAnswer refused = client.call(AgentTools.SET, args(c(ran), AgentTools.VALUES_KEY,
+															List.of(Map.of(AgentTools.BINDING_KEY, RUN_HUMAN, AgentTools.VALUE_KEY, Boolean.FALSE),
+																	Map.of(AgentTools.BINDING_KEY, HUMAN_COUNT, AgentTools.VALUE_KEY, Integer.valueOf(9)))));
+
+		assertAll(() -> assertEquals("Agent Grid Fixture: Renamed in the call", confirmation(held).title()),
+					() -> assertEquals("Renamed in the call", value(ran, NAME)),
+					() -> assertEquals(Integer.valueOf(1), value(ran, HUMAN_COUNT)),
+					() -> assertFalse(AgentRefusal.HUMAN_CONFIRMATION_REQUIRED.equals(refused.code()), refused.message()));
+	}
+
+	/**
 	 * A call that reaches Human Action three times asks the person once, saying so, and their confirmation runs it
 	 * those three times.
 	 */
