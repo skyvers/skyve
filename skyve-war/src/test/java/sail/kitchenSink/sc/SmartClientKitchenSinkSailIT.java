@@ -153,8 +153,9 @@ class SmartClientKitchenSinkSailIT extends AbstractSmartClientInterpretedSail {
 
 	/**
 	 * Client-side event handlers ({@code sc-event-handlers.xml}): a {@code setDisabled} change handler disables its
-	 * target, zooming out of a lookup's New and Edit runs the lookup's added and edited handlers, and zooming out of a
-	 * data grid row rerenders the opener with the grid as the source.
+	 * target, zooming out of a lookup's New and Edit runs the lookup's added and edited handlers (and zooming out of a
+	 * zoomIn on the lookup's binding runs neither), and zooming out of a data grid row rerenders the opener with the
+	 * grid as the source.
 	 */
 	@Test
 	@SuppressWarnings("java:S2699") // the script's test steps are the assertions: the harness fails the test when one fails

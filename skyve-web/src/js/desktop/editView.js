@@ -261,7 +261,6 @@ isc.EditView.addMethods({
 
 	/**
 	 * Creates a new instance.
-	 * Sets the view's `_new` flag, which Zoom Out reads to run a lookup's added handlers (see `saveInstance`).
 	 * @param {Object} newParams - parameters to seed the new instance.
 	 * @param {string} formBinding - the binding of the datagrid or lookup.
 	 * @param {string} parentContext - the parent web context.
@@ -276,8 +275,6 @@ isc.EditView.addMethods({
 		completedCallback,
 	) {
 		this._openedFromDataGrid = openedFromDataGrid;
-		// A new instance carries a bizId too, so this is how Zoom Out tells a lookup's New from its Edit
-		this._new = true;
 
 		// Skip if the view model has no members (not data-bound)
 		if (!this._vm.members) {
@@ -348,7 +345,6 @@ isc.EditView.addMethods({
 
 	/**
 	 * Edits an instance.
-	 * Clears the view's `_new` flag, so Zoom Out runs a lookup's edited handlers (see `saveInstance`).
 	 * @param {string} bizId - the ID of the bean to edit.
 	 * @param {string} formBinding - the binding of the datagrid or lookup.
 	 * @param {string} parentContext - the parent context.
@@ -363,7 +359,6 @@ isc.EditView.addMethods({
 		completedCallback,
 	) {
 		this._saved = false;
-		this._new = false;
 		this._editInstance(
 			null,
 			bizId,
@@ -526,9 +521,10 @@ isc.EditView.addMethods({
 	/**
 	 * Saves the instance.
 	 * After a successful Zoom Out, a grid row's view rerenders the opener with the grid's binding as the rerender
-	 * source (so the opener's bizlet gets `preRerender` with the grid's binding); a lookup description's view sets the
-	 * lookup's value and runs its added handlers (the view was opened by `newInstance`, `_new`) or its edited handlers
-	 * (by `editInstance`), whose rerender or server action then replaces the opener's own rerender.
+	 * source (so the opener's bizlet gets `preRerender` with the grid's binding). A view opened by a lookup
+	 * description's New or Edit (`_openedByLookup`, set by `BizLookupDescriptionItem.zoom`) sets the lookup's value and
+	 * runs its added or edited handlers, whose rerender or server action then replaces the opener's own rerender; a view
+	 * opened any other way (a zoomIn, whatever lookups the opener has) runs no lookup handlers.
 	 * @param {boolean} validate - whether to validate.
 	 * @param {string} action - the action name.
 	 * @param {Function} completedCallback(instance, success) - callback function on completion.
@@ -580,8 +576,9 @@ isc.EditView.addMethods({
 				if (dsResponse.status >= 0) {
 					this._csrf = dsResponse.httpHeaders["x-csrf-token"];
 					const opener = isc.WindowStack.getOpener();
-					// the lookup description zoomed out of, if any, whose added or edited handlers run below
+					// the lookup description whose New or Edit opened this view, if any, whose added or edited handlers run below
 					let lookupDescription = null;
+					let lookupNew = false;
 					if (action === "ZoomOut") {
 						const openerValues = opener.gather(false);
 						openerValues._c = data._c;
@@ -608,13 +605,13 @@ isc.EditView.addMethods({
 							return;
 						}
 
-						// Zoomed in from a lookup description's Edit or New: set its value, rerender the opener
-						// with the lookup as the source, and run its edited or added handlers.
-						// A binding with no lookup description in the opener (a zoomIn's, unless a lookup
-						// shows the same association) only rerenders the opener.
-						const item = opener._vm.getItem(childBinding);
-						if (isc.isA.BizLookupDescriptionItem(item)) {
-							lookupDescription = item;
+						// Opened by a lookup description's New or Edit: set its value, rerender the opener with the
+						// lookup as the source, and run its added or edited handlers. A view opened any other way
+						// (a zoomIn, even on a binding a lookup also shows) only rerenders the opener.
+						const openedByLookup = this._openedByLookup;
+						if (openedByLookup) {
+							lookupDescription = openedByLookup.lookup;
+							lookupNew = openedByLookup.isNew;
 							openerValues[childBinding] = data.bizId;
 							opener._source = childBinding;
 
@@ -624,7 +621,7 @@ isc.EditView.addMethods({
 								optionDataSource._drop = true;
 							}
 
-							if (this._new) {
+							if (lookupNew) {
 								lookupDescription.bizAdded(lookupDescription.form, lookupDescription, data.bizId);
 							} else {
 								lookupDescription.bizEdited(lookupDescription.form, lookupDescription, data.bizId);
@@ -644,7 +641,7 @@ isc.EditView.addMethods({
 						if (opener) {
 							// A lookup's handler with a rerender or server action runs it in place of the opener's rerender
 							const forServer = lookupDescription &&
-								(this._new ? lookupDescription.bizAddedForServer : lookupDescription.bizEditedForServer);
+								(lookupNew ? lookupDescription.bizAddedForServer : lookupDescription.bizEditedForServer);
 							if (forServer) {
 								isc.WindowStack.popoff(false);
 								forServer.call(lookupDescription, lookupDescription.form, lookupDescription, data.bizId);
