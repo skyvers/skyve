@@ -41,6 +41,7 @@ import org.skyve.metadata.module.Module;
 import org.skyve.metadata.repository.ProvidedRepository;
 import org.skyve.metadata.user.DocumentPermission;
 import org.skyve.metadata.user.User;
+import org.skyve.metadata.view.model.list.ListModel;
 import org.skyve.persistence.Persistence;
 import org.skyve.util.DataBuilder;
 import org.skyve.util.test.SkyveFixture.FixtureType;
@@ -331,6 +332,17 @@ final class AgentFixtures {
 	 */
 	static void substituteBizlet(String documentName, Bizlet<?> bizlet) {
 		doReturn(bizlet).when(ProvidedRepositoryFactory.get()).getBizlet(any(), named(documentName), anyBoolean());
+	}
+
+	/**
+	 * Makes the spied repository ({@link #spyRepository()}) answer a list model for a document's model of a name.
+	 *
+	 * @param documentName the document
+	 * @param modelName the model's name
+	 * @param model the list model to answer
+	 */
+	static void substituteListModel(String documentName, String modelName, ListModel<?> model) {
+		doReturn(model).when(ProvidedRepositoryFactory.get()).getListModel(any(), named(documentName), eq(modelName), anyBoolean());
 	}
 
 	/**

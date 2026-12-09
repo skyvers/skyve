@@ -6,6 +6,9 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.spy;
 import static org.skyve.impl.web.service.agent.AgentConversationClient.value;
 import static org.skyve.impl.web.service.agent.AgentConversationClient.AGENT_USER;
 import static org.skyve.impl.web.service.agent.AgentConversationClient.KITCHEN_SINK;
@@ -42,16 +45,19 @@ import org.skyve.metadata.model.document.Bizlet;
 import org.skyve.metadata.repository.ProvidedRepository;
 import org.skyve.metadata.user.DocumentPermission;
 import org.skyve.metadata.user.User;
+import org.skyve.metadata.view.model.list.ListModel;
 import org.skyve.persistence.DocumentQuery;
 import org.skyve.persistence.Persistence;
 import org.skyve.web.WebContext;
 
+import modules.kitchensink.ModelLookupFixture.models.LookupValuesModel;
 import modules.kitchensink.domain.AgentFixtureCategory;
 import modules.kitchensink.domain.AgentFrameFixture;
 import modules.kitchensink.domain.AgentFrameFixtureNote;
 import modules.kitchensink.domain.AgentGridFixture;
 import modules.kitchensink.domain.AgentGridFixtureLine;
 import modules.kitchensink.domain.AgentGridFixtureRow;
+import modules.kitchensink.domain.ModelLookupFixture;
 import modules.test.AbstractSkyveTest;
 
 /**
@@ -61,9 +67,9 @@ import modules.test.AbstractSkyveTest;
  * again; a record deleted there leaves the fixture in the conversation's persistence, still usable; and a record
  * deleted writes no other record's unsaved change. A record opened from a record opened so, or from the fixture's
  * Category, leaves the records below it as they were stored, or ends the conversation once they are gone; and a record
- * opened in a new conversation that fails is not opened. A bizlet or view put in place by a Mockito spy of the
- * repository changes the fixture from a category's frame, fails a category's opening, or gives a category its own list
- * grid that continues the conversation.
+ * opened in a new conversation that fails is not opened, nor is a list grid whose list cannot be read. A bizlet, view
+ * or list model put in place by a Mockito spy of the repository changes the fixture from a category's frame, fails a
+ * category's opening, gives a category its own list grid that continues the conversation, or fails a list.
  */
 @SuppressWarnings("java:S5960") // assertions are test-only
 class AgentListRowH2Test extends AbstractSkyveTest {
@@ -93,6 +99,8 @@ class AgentListRowH2Test extends AbstractSkyveTest {
 			<listGrid query="qAgentFixtureCategories" title="Other categories" continueConversation="true" />
 			""";
 	private static final String NOTES = "qAgentFrameFixtureNotes";
+	/** The model lookup fixture's list model, which its list grid lists. */
+	private static final String LOOKUP_VALUES_MODEL = "LookupValuesModel";
 	private static final String TAX_RATE = AgentFixtureCategory.taxRatePropertyName;
 	/** The tax rate {@link AgentFixtures#category} commits. */
 	private static final Decimal5 STORED_RATE = new Decimal5("0.10000");
@@ -396,6 +404,28 @@ class AgentListRowH2Test extends AbstractSkyveTest {
 		IllegalStateException failed = assertThrows(IllegalStateException.class, () -> zoomInCategories(conversation, listed));
 
 		assertAll(() -> assertRefused(invalid, AgentRefusal.INVALID),
+					() -> assertTrue(Objects.requireNonNull(failed.getMessage()).startsWith("Opening "), failed.getMessage()),
+					() -> assertEquals("Checked", Objects.requireNonNull(failed.getCause(), "the cause").getMessage()));
+	}
+
+	/**
+	 * A list grid whose list model has no driving document is refused as unsupported as the view is observed, and one
+	 * whose list fails with a checked exception fails the call: here the model lookup fixture's Lookup Values Model,
+	 * put in place by the repository's spy as a Mockito mock that answers no document, then as a spy whose fetch fails.
+	 */
+	@Test
+	void aListGridWhoseListCannotBeReadIsNotShown() throws Exception {
+		AgentFixtures.substituteListModel(ModelLookupFixture.DOCUMENT_NAME, LOOKUP_VALUES_MODEL, mock(ListModel.class));
+		AgentAnswer undriven = client.open(open(ModelLookupFixture.DOCUMENT_NAME));
+		LookupValuesModel failing = spy(new LookupValuesModel());
+		failing.postConstruct(c, true);
+		doThrow(new Exception("Checked")).when(failing).fetch();
+		AgentFixtures.substituteListModel(ModelLookupFixture.DOCUMENT_NAME, LOOKUP_VALUES_MODEL, failing);
+		IllegalStateException failed = assertThrows(IllegalStateException.class, () -> client.open(open(ModelLookupFixture.DOCUMENT_NAME)));
+
+		assertAll(() -> assertRefused(undriven, AgentRefusal.UNSUPPORTED),
+					() -> assertTrue(Objects.requireNonNull(undriven.message()).contains("has no document"), undriven.message()),
+					() -> assertTrue(Objects.requireNonNull(failed.getMessage()).startsWith("The list of "), failed.getMessage()),
 					() -> assertEquals("Checked", Objects.requireNonNull(failed.getCause(), "the cause").getMessage()));
 	}
 
