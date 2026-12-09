@@ -1,8 +1,12 @@
 package org.skyve.impl.web.service.agent.mcp;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 
 import java.io.UnsupportedEncodingException;
 import java.nio.charset.StandardCharsets;
@@ -10,6 +14,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.skyve.CORE;
 import org.skyve.domain.PersistentBean;
@@ -36,6 +41,9 @@ import modules.admin.domain.UserRole;
  *
  * <p>Each request rolls back and closes the thread's persistence, so the client gives the thread a persistence for the
  * test's user again, begun, after each one.
+ *
+ * <p>Each client's requests come from a remote address of its own, so that the failed authentications one test counts
+ * never throttle another's. A modern request declares the client capabilities set with {@link #capabilities(Map)}.
  */
 final class McpClient {
 	/** The URL the tests give the server, whose origin a request may send. */
@@ -49,8 +57,18 @@ final class McpClient {
 	/** What the tests call their token. */
 	static final String TOKEN_NAME = "Claude Code";
 
+	/** The last remote address given to a client; each client's requests come from an address of its own. */
+	private static final AtomicInteger LAST_ADDRESS = new AtomicInteger();
+
 	/** The test's own user, whom the thread's persistence is given back after each request. */
 	private final User testUser;
+	/**
+	 * The remote address the requests come from, the client's own, so that the failed authentications one test
+	 * counts against its address never throttle another test's requests.
+	 */
+	private final String remoteAddress;
+	/** The client capabilities a modern request declares in its {@code _meta}. */
+	private Map<String, Object> capabilities = Map.of();
 	/** The bearer token the requests carry, or {@code null} for none. */
 	private String token;
 	/** The id of the next request. */
@@ -63,6 +81,26 @@ final class McpClient {
 	 */
 	McpClient(User testUser) {
 		this.testUser = testUser;
+		int address = LAST_ADDRESS.incrementAndGet();
+		remoteAddress = "10.0." + (address / 250) + '.' + ((address % 250) + 1);
+	}
+
+	/**
+	 * Returns the remote address the client's requests come from.
+	 */
+	String remoteAddress() {
+		return remoteAddress;
+	}
+
+	/**
+	 * Sets the client capabilities that modern requests declare from now on, such as form elicitation.
+	 *
+	 * @param clientCapabilities the capabilities
+	 * @return this client
+	 */
+	McpClient capabilities(Map<String, Object> clientCapabilities) {
+		capabilities = clientCapabilities;
+		return this;
 	}
 
 	/**
@@ -118,9 +156,17 @@ final class McpClient {
 	 * Issues a token to a committed user, as the user would, and commits it.
 	 */
 	static String issue(UserExtension user) {
+		return issue(user, AgentTokens.READ_SCOPE);
+	}
+
+	/**
+	 * Issues a token of a scope ({@link AgentTokens#READ_SCOPE} or {@link AgentTokens#WRITE_SCOPE}) to a committed user,
+	 * as the user would, and commits it.
+	 */
+	static String issue(UserExtension user, String scope) {
 		User resolved = ProvidedRepositoryFactory.getNullSafe().retrieveUser(CUSTOMER + '/' + user.getUserName());
 		assertNotNull(resolved);
-		String result = AgentTokens.issue(resolved, TOKEN_NAME, 30, AgentTokens.READ_SCOPE).token();
+		String result = AgentTokens.issue(resolved, TOKEN_NAME, 30, scope).token();
 		commit();
 		return result;
 	}
@@ -133,7 +179,7 @@ final class McpClient {
 		Map<String, Object> meta = new LinkedHashMap<>();
 		meta.put(McpHeaders.PROTOCOL_VERSION_META, McpHeaders.MODERN_VERSION);
 		meta.put("io.modelcontextprotocol/clientInfo", Map.of("name", "McpClient", "version", "1.0.0"));
-		meta.put("io.modelcontextprotocol/clientCapabilities", Map.of());
+		meta.put("io.modelcontextprotocol/clientCapabilities", capabilities);
 		withMeta.put("_meta", meta);
 		MockHttpServletRequest result = request(json(request(method, withMeta)));
 		result.addHeader(McpHeaders.PROTOCOL_VERSION, McpHeaders.MODERN_VERSION);
@@ -164,6 +210,19 @@ final class McpClient {
 	}
 
 	/**
+	 * Builds a modern {@code tools/call} that retries a call answered {@code input_required}: the same tool and
+	 * arguments, the server's {@code requestState}, and the client's answers to its input requests.
+	 */
+	MockHttpServletRequest retry(String tool, Map<String, Object> arguments, Object requestState, Object inputResponses) {
+		Map<String, Object> params = new LinkedHashMap<>();
+		params.put("name", tool);
+		params.put("arguments", arguments);
+		params.put("requestState", requestState);
+		params.put("inputResponses", inputResponses);
+		return modern(McpHeaders.TOOLS_CALL, params);
+	}
+
+	/**
 	 * Builds a JSON-RPC request with the next id.
 	 */
 	private Map<String, Object> request(String method, Map<String, Object> params) {
@@ -187,6 +246,7 @@ final class McpClient {
 	 */
 	MockHttpServletRequest request(String body) {
 		MockHttpServletRequest result = new MockHttpServletRequest("POST", "/mcp");
+		result.setRemoteAddr(remoteAddress);
 		result.setContentType("application/json");
 		result.addHeader("Accept", "application/json, text/event-stream");
 		if (token != null) {
@@ -268,5 +328,61 @@ final class McpClient {
 	@SuppressWarnings("unchecked")
 	static List<Map<String, Object>> list(Map<String, Object> map, String key) {
 		return (List<Map<String, Object>>) Objects.requireNonNull(map.get(key), key);
+	}
+	/**
+	 * Asserts that a value read from an answer's JSON (maps, lists, strings, {@code Long} and {@code BigDecimal}
+	 * numbers, booleans) matches a tool's schema, as a client checks {@code structuredContent} against the tool's
+	 * {@code outputSchema}: {@code type}, {@code properties}, {@code required}, {@code additionalProperties},
+	 * {@code items}, {@code enum} and {@code maxItems}. A schema with no type allows anything.
+	 */
+	static void assertValid(Object value, Map<?, ?> schema, String path) {
+		Object type = schema.get("type");
+		if (type == null) {
+			return;
+		}
+		switch ((String) type) {
+			case "object" -> assertValidObject(assertInstanceOf(Map.class, value, path), schema, path);
+			case "array" -> {
+				List<?> items = assertInstanceOf(List.class, value, path);
+				Object maxItems = schema.get("maxItems");
+				assertTrue((maxItems == null) || (items.size() <= ((Number) maxItems).intValue()), path + ": too many items");
+				for (int i = 0; i < items.size(); i++) {
+					assertValid(items.get(i), (Map<?, ?>) schema.get("items"), path + '[' + i + ']');
+				}
+			}
+			case "string" -> {
+				String string = assertInstanceOf(String.class, value, path);
+				Object values = schema.get("enum");
+				assertTrue((values == null) || ((List<?>) values).contains(string), path + ": " + string + " is not one of " + values);
+			}
+			case "integer" -> assertInstanceOf(Long.class, value, path);
+			case "number" -> assertInstanceOf(Number.class, value, path);
+			case "boolean" -> assertInstanceOf(Boolean.class, value, path);
+			default -> fail(path + ": unknown type " + type);
+		}
+	}
+
+	/**
+	 * Asserts that an object has its schema's required properties, no others if none are allowed, and that each
+	 * property matches its schema.
+	 */
+	private static void assertValidObject(Map<?, ?> object, Map<?, ?> schema, String path) {
+		Map<?, ?> properties = (Map<?, ?>) schema.get("properties");
+		Object required = schema.get("required");
+		if (required != null) {
+			for (Object name : (List<?>) required) {
+				assertTrue(object.containsKey(name), path + ": no " + name);
+			}
+		}
+		for (Map.Entry<?, ?> property : object.entrySet()) {
+			Object name = property.getKey();
+			Object propertySchema = (properties == null) ? null : properties.get(name);
+			if (propertySchema == null) {
+				assertNotEquals(Boolean.FALSE, schema.get("additionalProperties"), path + ": no property " + name + " in the schema");
+			}
+			else {
+				assertValid(property.getValue(), (Map<?, ?>) propertySchema, path + '.' + name);
+			}
+		}
 	}
 }

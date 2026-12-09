@@ -84,9 +84,11 @@ What is new in Skyve 12, and what an application has to do to take it.
   it offers to switch and open it. PrimeFaces and SmartClient lists are refused before they render. See
   [Refused links](#refused-links).
 - **Agents, off until you switch them on.** An AI agent (an MCP client such as Claude Code) can find and read what
-  a user can see, as that user, through `POST /mcp` and a token the user issues in the new "Agent Tokens" list. It
-  reads only: it describes the user's modules, documents and lists, searches them, and queries the user's lists. A
-  customer has it only when its customer XML lists `<agentRoles>`. See [The agent service](#the-agent-service).
+  a user can see, as that user, through `POST /mcp` and a token the user issues in the new "Agent Tokens" list. With
+  a read token it describes the user's modules, documents and lists, searches them, and queries the user's lists;
+  with a read and write token it also opens records in their views, fills them in, runs their actions and saves
+  them, through the view as the user would, and deletes only with the person's confirmation. A customer has it only
+  when its customer XML lists `<agentRoles>`. See [The agent service](#the-agent-service).
 
 ## Upgrading: what breaks
 
@@ -244,10 +246,19 @@ Work through this list. Each item links to the detail.
     Without `<agentRoles>` nothing changes, and without the servlet `/mcp` does not exist. See
     [Switching agents on](#switching-agents-on).
 36. **The conversation engine's values class moved**, from `org.skyve.impl.web.service.conversation.ConversationValues`
-    to `org.skyve.impl.web.service.agent.AgentValues`, and `/conversation` now writes every decimal in plain notation:
-    a `Decimal10` zero is `0.0000000000` where it was `0E-10`, and a tiny value such as `1.000E-7` is now
-    `0.0000001000`. Other decimals were already written at their type's scale (`20.00`). The engine is off by
-    default; only code or a client of yours that used it is affected. See [The agent service](#the-agent-service).
+    to `org.skyve.impl.web.service.agent.AgentValues`, and writes every decimal in plain notation: a `Decimal10` zero
+    is `0.0000000000` where it was `0E-10`, and a tiny value such as `1.000E-7` is now `0.0000001000`. Other decimals
+    were already written at their type's scale (`20.00`). Only code of yours that used the class is affected. See
+    [The agent service](#the-agent-service).
+37. **Every `skyve.json` must add a `state.agentConversations` section**, or startup fails with "Property
+    state.agentConversations does not exist in the JSON configuration.", whether or not the application uses agents.
+    See [The agent conversations cache](#the-agent-conversations-cache-required) for the lines to add.
+38. **The `/conversation` endpoint of development builds is gone**, with the `conversation.engine` setting and the
+    `admin.ConversationEngine` role. A `web.xml` that still maps `ConversationServlet` fails to deploy, and a customer
+    XML that names the role fails to load. See
+    [The conversation engine's endpoint is gone](#the-conversation-engines-endpoint-is-gone).
+39. **In a cluster, route `/mcp` by the `Authorization` header** when agents have write tokens: an agent's
+    conversations are held on the node that opened them. See [Switching agents on](#switching-agents-on).
 
 `skyve:assemble` does items 5 and 6 and most of 11, but it does not merge: it deletes and
 replaces the Skyve files in your project, among them everything under `WEB-INF/pages` (your own
@@ -1632,49 +1643,40 @@ extends another, until the elevation is over. A delete puts it back for the docu
 did, and the document at the top of the hierarchy is now the one put back. So elevate for a read after the save, and not
 around both.
 
-### The conversation engine
+### The conversation engine's endpoint is gone
 
-A program can drive a view without a browser: it opens a record, reads what the view shows, sets fields, runs the
-view's actions, saves and deletes, through `POST /conversation`, a JSON endpoint. It sees and may do only what the
-signed-in user could in the view: a field the view hides or disables, an action the view does not offer, or a value
-a combo, lookup or spinner would not let the user choose is refused. It is a first step towards agents, and is **off
-by default**; nothing changes until you switch it on.
+Development builds of Skyve 12 had a `POST /conversation` endpoint, switched on by `conversation.engine` in
+`skyve.json` and the `admin.ConversationEngine` role. It is gone: agents now drive views through the agent service's
+conversation tools (below), and the endpoint, the setting and the role are removed. Nothing released had them. If
+your project took them from a development build:
 
-**Settings.** `skyve.json` can have a `conversation` block (it is in Skyve's sample): `engine` (default `false`).
-With it off, the endpoint refuses every request. With it on in production (no `environment.identifier`), Skyve logs a
-warning at startup.
+- remove the `ConversationServlet` entry from `web.xml` (a leftover entry fails deployment, as the class is gone), the
+  `.requestMatchers("/conversation").authenticated()` line from your `SpringSecurityConfig`, the `conversation`
+  block from `skyve.json` (it is ignored), and the `admin.adminRoles.conversationEngine.description` key from your
+  i18n bundles;
+- remove `admin.ConversationEngine` from any role list in a customer XML: a customer that names a role that no longer
+  exists fails to load.
 
-**The role.** `admin.ConversationEngine` is a new role with no privileges. A user needs it, and the setting on, to
-use the endpoint; what the user may then read and change comes from the user's own roles.
+A user or group that was given the role keeps a row naming it. Sign-in skips a role name that no longer exists, so
+the row is harmless (the role had no privileges), and an administrator can remove it in the user's or group's roles.
+To remove every such row at once:
 
-**Switching it on.**
-
-1. Take the endpoint's files, if your project keeps its own copies:
-   - `web.xml`: the `ConversationServlet` mapped to `/conversation`.
-   - Your project's `SpringSecurityConfig`: this line with the other servlets, before the rule that permits every
-     `GET`:
-
-     ```java
-     .requestMatchers("/conversation").authenticated()
-     ```
-   - The i18n bundles (`resources/i18n*.properties`), for the role's description
-     (`admin.adminRoles.conversationEngine.description`).
-2. Set `conversation.engine` to `true`, and give `admin.ConversationEngine` to the users who drive views this way.
-3. Restart.
-
-An application that copies `web.xml` or the Spring configuration and does not want the engine needs neither line:
-without them the endpoint does not exist.
+```sql
+delete from ADM_SecurityUserRole where roleName = 'admin.ConversationEngine';
+delete from ADM_SecurityGroupRole where roleName = 'admin.ConversationEngine';
+```
 
 ### The agent service
 
-An AI agent can act for a user, with the user's own permissions, through a token the user issues. In Skyve 12 an
-agent only reads: it finds what the user can reach and reads the rows the user's lists would show, through the
-Model Context Protocol (MCP) at `POST /mcp`. It is **off by default**; nothing changes until a customer lists
-`<agentRoles>`. The `/mcp` servlet is deployed in every Skyve 12 application on purpose, so a customer switches
+An AI agent can act for a user, with the user's own permissions, through a token the user issues, over the Model
+Context Protocol (MCP) at `POST /mcp`. With a `read` token it finds what the user can reach and reads the rows the
+user's lists would show; with a `write` token it also works on records through their views, as the user would in a
+browser: it opens a record, reads and fills in its view, runs the view's actions, saves and deletes. It is **off by
+default**; nothing changes until a customer lists `<agentRoles>`. The `/mcp` servlet is deployed in every Skyve 12 application on purpose, so a customer switches
 agents on with its own XML alone; until then it refuses every token.
 
-**What an agent can do.** Four tools, each run as the token's user, with the user's roles, menus and data scope,
-never more:
+**What an agent can do.** Every tool runs as the token's user, with the user's roles, menus and data scope, never
+more. Four tools read, with any token:
 
 - `describeSystem`: the modules the user can reach, each with the lists its menu offers and the documents the user
   can read. Agents are told to start here.
@@ -1685,18 +1687,76 @@ never more:
   Values are written as the conversation engine writes them (`AgentValues`): a decimal at its type's scale
   (`20.00`), a date as `2026-12-09`, an enumeration as its code and an association as the related record's id.
 
-A document or list the user cannot see is answered as one that does not exist. Every request ends in a rollback,
-so an agent changes no data. A token may make 120 requests a minute, of any kind (a tool call, a tool list, a
-ping), on each server; more are refused with status 429 and `Retry-After`. The count is kept in memory per node, so
-in a cluster a token can make that many on each node. Each call is logged at `INFO` (tool, token, user, list, rows
-and time), never with its values.
+A document or list the user cannot see is answered as one that does not exist. A read changes no data: its
+request ends in a rollback.
+
+Nine more tools work on records, with a `write` token only (a `read` token does not list them, and calling one
+answers "Unknown tool"). Each works through the record's view, which is the guard: an agent sees and changes only
+what the view shows the user and lets the user change, and runs only the actions the view offers.
+
+- `open`: a record of a document, new or by its id, in its edit view. It starts a conversation, whose id `c` the
+  agent passes to every call on it, and answers an observation: the view's title, its fields (each with its label,
+  help, the titles of the tabs and bordered forms around it, its value, whether it is required or disabled, a combo's
+  or radio group's options, a lookup's description of its value) and the actions the agent may run, each with its
+  label and the view's confirmation text.
+- `observe`, `get`: the observation again; one field's value.
+- `set`: one field, or several in order in one call (up to 50), each as the user would set it, with its change
+  handlers and rerenders. A value the widget would not offer (a combo's or lookup's), a field the view hides or
+  disables, or a number outside a spinner's range is refused; if one value of a call is refused, none of the call is
+  kept.
+- `find`: the records a lookup would offer for a search text, a page at a time, as the lookup's own list (its filter
+  parameters included) shows them. `set` of a lookup takes one of their ids.
+- `action`: a view action, as its button would run it.
+- `save`; `cancel`, which ends the conversation and discards what was not saved; `delete`.
+
+Values are written as `query` writes them. A conversation keeps the record's unsaved changes between calls, as a
+browser's does; work that application code does during a call (a bizlet that saves another record, say) is committed
+with the call, as it is for a browser. A refused call changes nothing in the conversation. Saves and deletes run the
+document's bizlet and validation as in the browser; Skyve's validation messages come back as the refusal `invalid`.
+
+Views are chosen for the UX/UI name `agent`: until Skyve has that UX/UI, an agent sees the generic view (or an
+application's own `views/agent/` view, if it has one: rename any such folder that means something else), and the
+user's access to a document is checked in any UX/UI. An agent never sees or sets an attribute marked `secret` (such
+as a password), which is answered as a field the view does not show, and cannot open `admin.AgentToken`. Grids,
+zoom, a lookup's edit and add buttons, content, background tasks, client-only event actions and bizlet questions
+are not available to agents yet: they are refused, and the agent is told why.
+
+**Confirmations.** An action whose view asks the user to confirm it (`confirm="..."`) is refused
+`confirmationRequired`, with the text, until the agent calls it again with `confirmed: true`, having asked its user
+or read the text itself; a delete likewise, with the browser's text ("Do you want to delete this ...?") unless the
+view gives its own. A delete then needs the person, not the agent: it is refused `humanConfirmationRequired` and the
+record is left alone, so that the person deletes it in Skyve, unless the agent's MCP client can ask the person. A
+client of MCP revision 2026-07-28 that declares form elicitation is asked instead (`input_required`, with a form of
+one yes-or-no question naming the record), and the delete runs when the person accepts with yes; a decline answers
+`humanDeclined`. The question is valid for 5 minutes, once, for the token that asked, and for the record as it then
+was. **Form elicitation is not proof of a person**: the MCP client relays the answer, and a client could answer by
+itself. It guards against a model's mistake or a prompt injection, not against a client that lies; a token is only as
+trustworthy as the client its user gives it to.
+
+**Conversations.** An agent's conversations are kept in the `agentConversations` cache (below), each owned by the
+token that opened it: another token, even of the same user, is told the conversation has ended. A token keeps at
+most 20 open conversations; opening another forgets the oldest, which then answers `conversationEnded`, as a
+conversation idle for longer than the cache keeps it does. An agent should `cancel` what it no longer needs. A
+conversation answers one request at a time; a second at the same moment is refused `busy`. No agent conversation is
+ever in the browser's conversations cache, and no HTTP session is made.
+
+**Limits.** A user's agents may make 120 requests a minute, all of the user's tokens together, of any kind (a tool
+call, a tool list, a ping), on each server; more are refused with status 429 and `Retry-After`. A remote address
+that fails authentication 20 times in a minute (no bearer token, a token that is unknown, expired or revoked, or a
+user who may not use agents) is refused with status 429 and `Retry-After` until the minute is over, before its token
+is looked up, whatever token it sends. Both counts are kept in memory per node, so in a cluster each node counts
+apart. Behind a proxy or load balancer the remote address is the proxy's, unless the servlet container is set to
+trust forwarding headers (for WildFly, `proxy-address-forwarding="true"` on the HTTP listener, set only when every
+request comes through a proxy you trust): otherwise one client's failures throttle every client behind that proxy.
+Each call is logged at `INFO` (tool, token, user, document or list, conversation, rows and time), never with its
+values.
 
 **Tokens.** A user needs two things to use an agent: a role that the customer lists in `<agentRoles>`, and the
 privilege to issue tokens, which in Skyve's metadata is `admin.AgentUser` (any role with create and the Issue action
 on `admin.AgentToken` would do). Skyve's `demo` customer lists `admin.AgentUser`, so there one role gives both. A
 user who has only a listed role sees no "Agent Tokens" menu item and cannot issue. The user opens "Agent Tokens" in
-the admin menu, adds one, names it for the agent, chooses its lifetime (1 to 90 days, 30 by default), and presses
-Issue. The token (`skyve_` and 43 more characters) is shown once, in the message; only its SHA-256 hash is stored.
+the admin menu, adds one, names it for the agent, chooses its lifetime (1 to 90 days, 30 by default) and its scope
+("Read", the default, or "Read and write", which a saved token cannot change), and presses Issue. The token (`skyve_` and 43 more characters) is shown once, in the message; only its SHA-256 hash is stored.
 A user holds at most 10 unexpired tokens, lists only their own and revokes one by deleting it. A security
 administrator lists and deletes every token of the customer. Issuing and revoking are audited and written to the
 security log, and the list shows when each token was last used (recorded at most every 5 minutes). A token stops
@@ -1714,11 +1774,13 @@ Tokens" menu item. A user with both holds `CR_DC`, a new `DocumentPermission` (c
 customer), so a project that keeps a copy of `module.xsd` needs the new one.
 
 **Who acted, in the audit.** `admin.Audit` has three new nullable attributes: `actedBy`, who acted for the user
-named in `userName` (such as `agent token Claude Desktop (3f9c1a2b)`), `actionName` and `conversationId`. All three
-stay empty in Skyve 12: every agent request is rolled back, so an agent writes no audit row, and they will be filled
-once agents can change data. The default audit view shows "Acted By" under the user; the desktop view, which has
-no user row, shows it after the description. Existing audit rows, and every change a user makes, leave them null;
-archived audit lines read back with nulls, and older backups restore into the new columns. With `ddlSync` on they
+named in `userName` (such as `agent token Claude Desktop (3f9c1a2b)`); `actionName`, what the agent ran (the
+action's class name, `Save` or `Delete`); and `conversationId`, the agent's conversation. An agent's change fills
+all three, and a bizlet that elevates with `new SuperUser(user)` keeps `actedBy`. The audit list and the archived
+audit list show "Acted By"; the default audit view shows it under the user, and the desktop view, which has no user
+row, after the description. Existing audit rows, and every change a user makes in a browser, leave them null;
+archived audit lines read back with nulls, and older backups restore into the new columns. A project that overrides
+`qAudits` keeps its own columns. With `ddlSync` on they
 are added at startup. Without it, add them before you start; without them every audited save fails. Check the type
 of `ADM_Audit.userName` in your database and use the same one (for example `nvarchar` on SQL Server):
 
@@ -1750,7 +1812,7 @@ create table ADM_AgentToken (
 	user_id varchar(36),
 	name varchar(100),
 	tokenHash varchar(64),
-	scope varchar(4),
+	scope varchar(5),
 	issued timestamp,
 	expires timestamp,
 	lastUsed timestamp
@@ -1760,7 +1822,40 @@ create index IDX_ADM_AgentToken_tokenHash on ADM_AgentToken (tokenHash);
 ```
 
 On MySQL the index is named `IDX_tokenHash`. An application with an `admin.AgentUser` role or `AgentToken` document
-of its own renames its own.
+of its own renames its own. A database made by a development build of Skyve 12 has `scope varchar(4)`, too short for
+`write`; with `ddlSync` on it is widened at startup, otherwise widen it before you start:
+
+```sql
+-- PostgreSQL
+alter table ADM_AgentToken alter column scope type varchar(5);
+-- MySQL
+alter table ADM_AgentToken modify column scope varchar(5);
+-- SQL Server and H2
+alter table ADM_AgentToken alter column scope varchar(5);
+```
+
+#### The agent conversations cache (required)
+
+Every application's `skyve.json` must add a `state.agentConversations` section, whether or not it uses agents:
+without it, startup fails with "Property state.agentConversations does not exist in the JSON configuration." Add it
+after `state.conversations`, with the same keys; Skyve's own files hold agents' conversations on the heap only, for
+30 minutes idle, as suits an agent's short jobs:
+
+```json
+		// Agent conversation cache settings: the conversations agents drive through the agent service (required)
+		"agentConversations": {
+			// Max agent conversations allowed in heap memory before being moved off-heap or to disk
+			"heapSizeEntries": 1000,
+			// Max off-heap memory size - 0 indicates no usage
+			"offHeapSizeMB": 0,
+			// Max disk size - 0 indicates no usage
+			"diskSizeGB": 0,
+			// Number of minutes to wait until expiring an agent conversation from the cache
+			"expiryTimeMinutes": 30
+		},
+```
+
+The job that evicts expired conversations evicts expired agent conversations too.
 
 #### Switching agents on
 
@@ -1786,6 +1881,10 @@ of its own renames its own.
    ```
 3. Give the users who may use agents both a listed role and `admin.AgentUser` (with the `demo` listing above, one
    role), and restart.
+4. In a cluster, route `/mcp` to a node by the `Authorization` header (the header-hash affinity that common load
+   balancers offer), so that a token's requests reach the node that holds its conversations: a token request carries
+   no session cookie, so cookie-based sticky sessions do not apply. On another node a conversation answers
+   `conversationEnded`, and the agent has to open the record again. Read tokens need no affinity.
 
 A user then issues a token and gives it to their agent as a bearer token. For Claude Code, for example, an MCP
 configuration file such as this one (keep it out of version control):
@@ -1800,7 +1899,8 @@ client that starts with `server/discover`, or with no handshake) and the earlier
 (a client that starts with `initialize`), on the one endpoint, with no session. It answers `initialize`, `ping`,
 `server/discover`, `tools/list` and `tools/call`. It refuses a request from a browser page of another site (an
 `Origin` that is not the server's, status 403), one without a bearer token or with one it does not accept (401),
-one whose user may not use agents or must change their password (403), and `GET` and `DELETE` (405). It never reads
+one whose user may not use agents or must change their password (403), too many requests or failed authentications
+(429, above), and `GET` and `DELETE` (405). It never reads
 a token from the URL. It needs no CSRF token, as it uses no cookie. Its answers carry
 `Cache-Control: private,no-cache,no-store`, so no browser or proxy keeps one; the `ttlMs` in a `server/discover` or `tools/list` answer is MCP's own hint, for how
 long a client may reuse the tool list before asking again.
@@ -1811,4 +1911,6 @@ long a client may reuse the tool list before asking again.
 the session nor counts a hit for `/mcp`.
 
 **Tests.** Only a test that drives `/mcp` or calls `EXT.getAgentService()` needs a service installed. Skyve's H2 test
-base (`InternalBaseH2Test`) installs it; elsewhere call `AgentServiceStaticSingleton.set(new DefaultAgentService())`.
+base (`InternalBaseH2Test`) installs it and configures the agent conversations cache
+(`UtilImpl.AGENT_CONVERSATION_CACHE`); elsewhere call `AgentServiceStaticSingleton.set(new DefaultAgentService())`,
+and set `UtilImpl.AGENT_CONVERSATION_CACHE` before the caches start if the test uses the conversation tools.
