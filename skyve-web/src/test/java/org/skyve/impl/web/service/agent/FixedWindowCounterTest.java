@@ -4,12 +4,17 @@ import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import java.lang.reflect.Field;
+import java.util.Map;
+import java.util.Set;
+
 import org.junit.jupiter.api.Test;
 
 /**
  * Tests {@link FixedWindowCounter} at chosen times: a key may have a limit's events in a window of a minute that
  * starts with its first event, is then told how long to wait until the window ends, and starts afresh once it has;
- * keys are counted apart; and a full counter forgets ended windows, else counts no new key.
+ * keys are counted apart; an ended window restarts at once; ended windows leave memory once a minute; and a full
+ * counter forgets ended windows when a new key arrives, else counts no new key.
  */
 @SuppressWarnings("static-method") // JUnit test methods are instance methods
 class FixedWindowCounterTest {
@@ -95,10 +100,76 @@ class FixedWindowCounterTest {
 	}
 
 	/**
+	 * A key whose window ended before the once-a-minute forgetting has run starts a new window at its next event, so it
+	 * is refused again once it has had the limit's events in that window, not let through until its old window is
+	 * forgotten.
+	 */
+	@Test
+	void anEndedWindowNotYetForgottenRestartsAtTheNextEvent() {
+		FixedWindowCounter counter = new FixedWindowCounter("test", 10);
+		// forgets at START, and at START + 60,000 when KEY's window, from START + 1, has not quite ended
+		counter.retryAfterSeconds(OTHER, LIMIT, START);
+		countToLimit(counter, KEY, START + 1L);
+		counter.retryAfterSeconds(OTHER, LIMIT, START + 60_000L);
+		// KEY's window has ended; the next forgetting is a minute away
+		countToLimit(counter, KEY, START + 60_001L);
+		assertEquals(60, counter.count(KEY, LIMIT, START + 60_001L), "refused in the new window");
+	}
+
+	/**
+	 * A full counter forgets ended windows when a new key arrives, without waiting for the once-a-minute forgetting, and
+	 * counts the new key.
+	 */
+	@Test
+	void aFullCounterForgetsEndedWindowsWhenANewKeyArrives() {
+		FixedWindowCounter counter = new FixedWindowCounter("test", 1);
+		// forgets at START, and at START + 60,000 when KEY's window, from START + 1, has not quite ended
+		counter.retryAfterSeconds(OTHER, 1, START);
+		counter.count(KEY, 1, START + 1L);
+		counter.retryAfterSeconds(OTHER, 1, START + 60_000L);
+		// full, of a window that has ended: OTHER takes its place and is counted
+		int first = counter.count(OTHER, 1, START + 60_001L);
+		assertAll(() -> assertEquals(0, first),
+					() -> assertEquals(60, counter.count(OTHER, 1, START + 60_001L), "counted, so refused at the limit"));
+	}
+
+	/**
+	 * Ended windows leave memory once a minute even when the counter is not full, so a counter of many keys holds only
+	 * the last minute's.
+	 */
+	@Test
+	void endedWindowsAreForgottenOnceAMinute() throws Exception {
+		FixedWindowCounter counter = new FixedWindowCounter("test", Integer.MAX_VALUE);
+		counter.count(KEY, LIMIT, START);
+		counter.count(OTHER, LIMIT, START + 30_000L);
+		int beforeAMinute = windows(counter).size();
+		// a minute after the last forgetting: KEY's window has ended, OTHER's has not
+		counter.retryAfterSeconds(OTHER, LIMIT, START + 60_000L);
+		Map<?, ?> afterAMinute = windows(counter);
+		assertAll(() -> assertEquals(2, beforeAMinute),
+					() -> assertEquals(Set.of(OTHER), afterAMinute.keySet()));
+	}
+
+	/**
 	 * A counter keeps at least one key.
 	 */
 	@Test
 	void aCounterKeepsAtLeastOneKey() {
 		assertThrows(IllegalArgumentException.class, () -> new FixedWindowCounter("test", 0));
+	}
+
+	/** Counts a key's events up to the limit at one time, each of which must be counted. */
+	private static void countToLimit(FixedWindowCounter counter, String key, long now) {
+		for (int i = 0; i < LIMIT; i++) {
+			assertEquals(0, counter.count(key, LIMIT, now), key + " event " + i);
+		}
+	}
+
+	/** Reads a counter's windows, which it does not expose, to see what it keeps in memory. */
+	@SuppressWarnings("java:S3011") // the windows are private; a test of what leaves memory must read them
+	private static Map<?, ?> windows(FixedWindowCounter counter) throws Exception {
+		Field windows = FixedWindowCounter.class.getDeclaredField("windows");
+		windows.setAccessible(true);
+		return (Map<?, ?>) windows.get(counter);
 	}
 }
