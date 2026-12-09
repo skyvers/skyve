@@ -330,36 +330,6 @@ public final class ActionAvailability extends NoOpViewVisitor {
 	}
 
 	/**
-	 * Decides whether a grid of the view offers the user an operation: add, zoom, edit, remove or select, by the rules
-	 * of {@link ViewGuard.Grid}, with the view's conditions evaluated against the bean. The user's rights on the grid's
-	 * row document, and whether a row is in the grid, are the caller's to check.
-	 *
-	 * <p>Complexity: as for {@link ViewGuard#guard(User, Document, View, String, Bean)}: it walks the whole view on
-	 * each call, so a caller asking about several grids or operations should build one {@link ViewGuard} and ask its
-	 * {@link ViewGuard#getGrid(String) grids}.
-	 *
-	 * @param user the user the view is shown to; must not be {@code null}
-	 * @param document the document owning the view; must not be {@code null}
-	 * @param view the view the user is shown, for the UX/UI; must not be {@code null}
-	 * @param uxui the UX/UI, which resolves component fragments; must not be {@code null}
-	 * @param bean the bean the view is rendered for; must not be {@code null}
-	 * @param gridName the grid's name ({@link ViewGuard.Grid#getName()}); must not be {@code null}
-	 * @param operation the operation; must not be {@code null}
-	 * @return why the operation is refused ({@link ViewGuard.Refusal#NOT_ON_VIEW} when the view has no grid of that
-	 * 			name), or {@code null} if it is offered
-	 */
-	public static @Nullable ViewGuard.Refusal refuseGridOperation(@Nonnull User user,
-																	@Nonnull Document document,
-																	@Nonnull View view,
-																	@Nonnull String uxui,
-																	@Nonnull Bean bean,
-																	@Nonnull String gridName,
-																	@Nonnull ViewGuard.Grid.Operation operation) {
-		ViewGuard.Grid grid = ViewGuard.guard(user, document, view, uxui, bean).getGrid(gridName);
-		return (grid == null) ? ViewGuard.Refusal.NOT_ON_VIEW : grid.refuse(operation);
-	}
-
-	/**
 	 * Refuses an action requested from a link in a data grid or repeater row unless such a link is reachable.
 	 *
 	 * <p>The link is found in the form view and its action is resolved in the row document's view. The request

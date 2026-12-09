@@ -676,44 +676,6 @@ class ActionAvailabilityTest {
 								cases("Cancel with no button", t -> false, t -> frame(view, t, ImplicitActionName.Cancel, false), "formDisabled")));
 	}
 
-	/**
-	 * refuseGridOperation answers as the guard's grid does, and refuses a grid the view does not have as not on the
-	 * view.
-	 */
-	@Test
-	void aGridOperationIsRefusedAsTheGuardsGridRefusesIt() {
-		ViewImpl view = editView();
-		DataGrid grid = grid("gridHidden");
-		grid.setXmlDisableAddCondition("addDisabled");
-		view.getContained().add(grid);
-
-		List<Stream<Executable>> streams = new ArrayList<>();
-		for (ViewGuard.Grid.Operation operation : ViewGuard.Grid.Operation.values()) {
-			streams.add(assignments("gridHidden", "addDisabled").stream()
-								.map(t -> () -> assertEquals(expectedRefusal(t, operation),
-																ActionAvailability.refuseGridOperation(user, document, view, UXUI, truthTableBean(t), "rows", operation),
-																operation + " with " + t)));
-		}
-		Map<String, Boolean> none = Map.of("gridHidden", Boolean.FALSE, "addDisabled", Boolean.FALSE);
-		streams.add(Stream.of(() -> assertEquals(ViewGuard.Refusal.NOT_ON_VIEW,
-													ActionAvailability.refuseGridOperation(user, document, view, UXUI, truthTableBean(none), "missing", ViewGuard.Grid.Operation.SELECT))));
-		assertAll(streams.stream().flatMap(Function.identity()));
-	}
-
-	/** The refusal a visible, enabled data grid that is not inline gives, written as plain logic. */
-	private static ViewGuard.Refusal expectedRefusal(Map<String, Boolean> table, ViewGuard.Grid.Operation operation) {
-		if (is(table, "gridHidden")) {
-			return ViewGuard.Refusal.INVISIBLE;
-		}
-		if (operation == ViewGuard.Grid.Operation.EDIT) {
-			return ViewGuard.Refusal.NOT_ON_VIEW;
-		}
-		if ((operation == ViewGuard.Grid.Operation.ADD) && is(table, "addDisabled")) {
-			return ViewGuard.Refusal.DISABLED;
-		}
-		return null;
-	}
-
 	private static ViewImpl editView() {
 		ViewImpl result = new ViewImpl();
 		result.setName(ViewType.edit.toString());
