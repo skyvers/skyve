@@ -15,24 +15,25 @@ import org.skyve.util.Util;
 import org.skyve.web.WebContext;
 
 import modules.admin.domain.AgentToken;
+import modules.admin.domain.AgentToken.Scope;
 
 /**
- * Issues an agent token with the name and lifetime the user entered, and shows the token once.
+ * Issues an agent token with the name, lifetime and scope the user entered, and shows the token once.
  *
  * <p>The token is shown in the response's message and never put on a bean, because the conversation (and its beans)
  * is cached, and the cache can be written to disk. The view moves to the saved token, which holds only the token's
- * hash. {@link AgentTokens#issue} refuses a user who may not use agents, the public user, a lifetime out of range and
- * an eleventh live token.
+ * hash. {@link AgentTokens#issue} refuses a user who may not use agents, the public user, a lifetime out of range, a
+ * scope other than read or write, and an eleventh live token.
  */
 public class Issue implements ServerSideAction<AgentToken> {
 	/**
 	 * Issues the token.
 	 *
-	 * @param bean	The new token, with its name and days.
+	 * @param bean	The new token, with its name, days and scope.
 	 * @param webContext	The web context, which shows the token in a message. Required: without one the token could not
 	 * 						be shown, so the action fails before anything is issued.
 	 * @return	The saved token.
-	 * @throws ValidationException	When the name or days are missing or invalid, or the token is refused.
+	 * @throws ValidationException	When the name, days or scope are missing or invalid, or the token is refused.
 	 * @throws NullPointerException	When there is no web context.
 	 */
 	@Override
@@ -44,13 +45,15 @@ public class Issue implements ServerSideAction<AgentToken> {
 		ValidationException e = new ValidationException();
 		BeanValidator.validateBeanPropertyAgainstAttribute(AgentToken.namePropertyName, bean, e);
 		BeanValidator.validateBeanPropertyAgainstAttribute(AgentToken.daysPropertyName, bean, e);
+		BeanValidator.validateBeanPropertyAgainstAttribute(AgentToken.scopePropertyName, bean, e);
 		String name = bean.getName();
 		Integer days = bean.getDays();
-		if ((! e.getMessages().isEmpty()) || (name == null) || (days == null)) {
+		Scope scope = bean.getScope();
+		if ((! e.getMessages().isEmpty()) || (name == null) || (days == null) || (scope == null)) {
 			throw e;
 		}
 
-		Issued issued = AgentTokens.issue(CORE.getPersistence().getUser(), name, days.intValue());
+		Issued issued = AgentTokens.issue(CORE.getPersistence().getUser(), name, days.intValue(), scope.toCode());
 
 		context.message(MessageSeverity.info,
 							Util.nullSafeI18n("admin.agentToken.actions.issue.issued", OWASP.escapeHtml(name), issued.token()));

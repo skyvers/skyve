@@ -77,12 +77,13 @@ public class AgentToken extends AbstractPersistentBean {
 	/**
 	 * Scope
 	 * <br/>
-	 * What the token lets an agent do. Phase 1b adds write.
+	 * What the token lets an agent do: read, or read and write (write includes read). Chosen when the token is issued, never changed.
 	 **/
 	@XmlEnum
 	@Generated(value = "org.skyve.impl.generate.OverridableDomainGenerator")
 	public enum Scope implements Enumeration {
-		read("read", "admin.agentToken.scope.read.description");
+		read("read", "admin.agentToken.scope.read.description"),
+		write("write", "admin.agentToken.scope.write.description");
 
 		private String code;
 		private String description;
@@ -176,7 +177,7 @@ public class AgentToken extends AbstractPersistentBean {
 	/**
 	 * Scope
 	 * <br/>
-	 * What the token lets an agent do. Phase 1b adds write.
+	 * What the token lets an agent do: read, or read and write (write includes read). Chosen when the token is issued, never changed.
 	 **/
 	private Scope scope = Scope.read;
 

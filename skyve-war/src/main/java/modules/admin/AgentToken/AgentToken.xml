@@ -42,11 +42,12 @@
 			<length>64</length>
 		</text>
 		<enum name="scope" required="true">
-			<documentation>What the token lets an agent do. Phase 1b adds write.</documentation>
+			<documentation>What the token lets an agent do: read, or read and write (write includes read). Chosen when the token is issued, never changed.</documentation>
 			<displayName>admin.agentToken.scope.displayName</displayName>
 			<defaultValue>read</defaultValue>
 			<values>
 				<value code="read" name="read" description="admin.agentToken.scope.read.description" />
+				<value code="write" name="write" description="admin.agentToken.scope.write.description" />
 			</values>
 		</enum>
 		<timestamp name="issued" required="true">

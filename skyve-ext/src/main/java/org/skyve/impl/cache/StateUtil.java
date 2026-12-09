@@ -27,6 +27,7 @@ import org.ehcache.core.statistics.CacheStatistics;
 import org.ehcache.core.statistics.TierStatistics;
 import org.hibernate.internal.util.SerializationHelper;
 import org.skyve.EXT;
+import org.skyve.cache.AgentConversationCacheConfig;
 import org.skyve.cache.CacheTier;
 import org.skyve.cache.Caching;
 import org.skyve.domain.messages.ConversationEndedException;
@@ -552,17 +553,43 @@ public class StateUtil {
 	}
 	
 	/**
-	 * Performs evictExpiredConversations.
+	 * Evicts the expired entries of the browser's conversations cache ({@link UtilImpl#CONVERSATION_CACHE}).
+	 *
+	 * <p>Complexity: O(n) in the entries of the cache.
 	 */
 	public static void evictExpiredConversations() {
-		Cache<String, byte[]> conversations = getConversations();
-		Iterator<Entry<String, byte[]>> i = conversations.iterator();
+		evictExpired(getConversations());
+	}
+
+	/**
+	 * Evicts the expired entries of the agents' conversations cache ({@link UtilImpl#AGENT_CONVERSATION_CACHE}), as
+	 * {@link #evictExpiredConversations()} does the browser's.
+	 *
+	 * <p>Complexity: O(n) in the entries of the cache.
+	 *
+	 * @throws IllegalStateException	When the agent conversations cache is not configured.
+	 */
+	public static void evictExpiredAgentConversations() {
+		AgentConversationCacheConfig config = UtilImpl.AGENT_CONVERSATION_CACHE;
+		if (config == null) {
+			throw new IllegalStateException("The agent conversations cache (state.agentConversations) is not configured");
+		}
+		evictExpired(EXT.getCaching().getEHCache(config.getName(), String.class, byte[].class));
+	}
+
+	/**
+	 * Evicts the expired entries of a cache by touching each.
+	 *
+	 * @param cache	The cache.
+	 */
+	private static void evictExpired(@Nonnull Cache<String, byte[]> cache) {
+		Iterator<Entry<String, byte[]>> i = cache.iterator();
 		while (i.hasNext()) {
 			// accessing an entry is meant to evict the entry if it has expired.
 			// iterating isn't enough but containsKey() does the trick
 			Entry<String, byte[]> entry = i.next();
 			if (entry != null) {
-				conversations.containsKey(entry.getKey());
+				cache.containsKey(entry.getKey());
 			}
 		}
 	}

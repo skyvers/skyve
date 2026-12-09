@@ -200,6 +200,17 @@
 			// Number of minutes to wait until expiring a conversation from the cache
 			"expiryTimeMinutes": 60
 		},
+		// Agent conversation cache settings: the conversations agents drive through the agent service (required)
+		"agentConversations": {
+			// Max agent conversations allowed in heap memory before being moved off-heap or to disk
+			"heapSizeEntries": 1000,
+			// Max off-heap memory size - 0 indicates no usage
+			"offHeapSizeMB": 0,
+			// Max disk size - 0 indicates no usage
+			"diskSizeGB": 0,
+			// Number of minutes to wait until expiring an agent conversation from the cache
+			"expiryTimeMinutes": 30
+		},
 		// CSRF Token cache settings
 		"csrfTokens": {
 			// Max session tokens allowed in heap memory before being moved off-heap or to disk

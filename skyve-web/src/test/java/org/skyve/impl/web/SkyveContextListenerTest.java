@@ -1376,6 +1376,7 @@ class SkyveContextListenerTest {
 				+ "\"url\":{\"server\":\"http://localhost:8080\",\"context\":\"/skyve\",\"home\":\"/\"},"
 				+ "\"state\":{\"directory\":null,\"multiple\":false,"
 				+ "\"conversations\":{\"heapSizeEntries\":10,\"offHeapSizeMB\":0,\"diskSizeGB\":0,\"expiryTimeMinutes\":10},"
+				+ "\"agentConversations\":{\"heapSizeEntries\":20,\"offHeapSizeMB\":0,\"diskSizeGB\":0,\"expiryTimeMinutes\":30},"
 				+ "\"csrfTokens\":{\"heapSizeEntries\":10,\"offHeapSizeMB\":0,\"diskSizeGB\":0,\"expiryTimeMinutes\":10},"
 				+ "\"geoIPs\":{\"heapSizeEntries\":10,\"offHeapSizeMB\":0,\"diskSizeGB\":0,\"expiryTimeMinutes\":10},"
 				+ "\"sessions\":{\"heapSizeEntries\":10,\"offHeapSizeMB\":0,\"diskSizeGB\":0,\"expiryTimeMinutes\":10},"
@@ -2369,6 +2370,7 @@ class SkyveContextListenerTest {
 			state.put("directory", cacheDirectory.toString());
 			state.put("multiple", Boolean.TRUE);
 			state.put("conversations", cacheSettings());
+			state.put("agentConversations", cacheSettings());
 			state.put("sessions", cacheSettings());
 			state.put("geoIPs", cacheSettings());
 			invokePrivateStatic("configureStateSettings", new Class<?>[] {Map.class}, Map.of("state", state));

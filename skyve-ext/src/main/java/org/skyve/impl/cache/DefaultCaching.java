@@ -30,6 +30,7 @@ import org.ehcache.core.spi.service.StatisticsService;
 import org.ehcache.core.statistics.CacheStatistics;
 import org.ehcache.core.statistics.TierStatistics;
 import org.ehcache.jsr107.Eh107Configuration;
+import org.skyve.cache.AgentConversationCacheConfig;
 import org.skyve.cache.CacheConfig;
 import org.skyve.cache.CacheExpiryPolicy;
 import org.skyve.cache.CacheTier;
@@ -100,7 +101,8 @@ public class DefaultCaching implements Caching {
 	}
 
 	/**
-	 * Performs startup.
+	 * Starts the cache managers, once, and creates Skyve's caches: user agent types, and those configured in
+	 * {@link UtilImpl}: conversations, agent conversations, Geo IPs, sessions, the application's caches and Hibernate's.
 	 */
 	@Override
 	@SuppressWarnings({"resource", "java:S1143", "java:S1163", "java:S3776"}) // OK to throw in the finally block here as it stops deployment; Complexity OK
@@ -143,6 +145,13 @@ public class DefaultCaching implements Caching {
 				if (UtilImpl.CONVERSATION_CACHE != null) {
 					LOGGER.info("Create the conversation cache with config {}", UtilImpl.CONVERSATION_CACHE);
 					createEHCache(UtilImpl.CONVERSATION_CACHE);
+				}
+
+				// Create the agent conversations cache
+				AgentConversationCacheConfig agentConversations = UtilImpl.AGENT_CONVERSATION_CACHE;
+				if (agentConversations != null) {
+					LOGGER.info("Create the agent conversation cache with config {}", agentConversations);
+					createEHCache(agentConversations);
 				}
 
 				// Create the Geo IP cache

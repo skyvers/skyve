@@ -38,7 +38,7 @@ public class AgentTokenBizlet extends Bizlet<AgentToken> {
 
 	/**
 	 * Refuses every save but the one that issues the token: a new token is saved only by
-	 * {@link AgentTokens#issue(org.skyve.metadata.user.User, String, int)} (which keeps to the cap, the lifetime and the
+	 * {@link AgentTokens#issue(org.skyve.metadata.user.User, String, int, String)} (which keeps to the cap, the lifetime and the
 	 * token's randomness), and a saved token never changes (its {@code lastUsed} is written by SQL, not saved).
 	 *
 	 * @param bean	The token being saved.

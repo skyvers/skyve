@@ -182,6 +182,54 @@ public abstract class AbstractPersistence implements Persistence {
 		this.asyncThread = asyncThread;
 	}
 
+	/**
+	 * The name of the action whose work is being saved, recorded in each audit row written while it is set.
+	 * Transient, so it is never serialised with a conversation.
+	 */
+	private transient String auditActionName;
+
+	/**
+	 * The key of the conversation whose work is being saved, recorded in each audit row written while it is set.
+	 * Transient, so it is never serialised with a conversation.
+	 */
+	private transient String auditConversationId;
+
+	/**
+	 * Sets the audit context: the action and conversation that each audit row written from now on records, until it is
+	 * set again. The agent service sets it around each operation it runs and clears it (both {@code null}) after; a
+	 * persistence that never sets it leaves both audit columns {@code null}.
+	 *
+	 * <p>Side effects: replaces both values on this persistence only. The context is not serialised with a conversation
+	 * and is not copied to another persistence.
+	 *
+	 * <p>Threading: thread-confined, like this persistence.
+	 *
+	 * @param actionName	The action's name (an action's class name, or {@code Save} or {@code Delete}), or {@code null}.
+	 * @param conversationId	The conversation's key, or {@code null}.
+	 */
+	public void setAuditContext(@Nullable String actionName, @Nullable String conversationId) {
+		this.auditActionName = actionName;
+		this.auditConversationId = conversationId;
+	}
+
+	/**
+	 * Returns the action name of the audit context set by {@link #setAuditContext(String, String)}.
+	 *
+	 * @return	The action name, or {@code null} when none is set.
+	 */
+	public @Nullable String getAuditActionName() {
+		return auditActionName;
+	}
+
+	/**
+	 * Returns the conversation id of the audit context set by {@link #setAuditContext(String, String)}.
+	 *
+	 * @return	The conversation's key, or {@code null} when none is set.
+	 */
+	public @Nullable String getAuditConversationId() {
+		return auditConversationId;
+	}
+
 	@SuppressWarnings("resource")
 	protected DynamicPersistence dynamicPersistence;
 	

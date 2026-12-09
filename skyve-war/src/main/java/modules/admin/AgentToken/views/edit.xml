@@ -24,7 +24,7 @@
 		</row>
 		<row>
 			<item>
-				<combo binding="scope" disabled="true" />
+				<combo binding="scope" disabled="persisted" />
 			</item>
 		</row>
 		<row>

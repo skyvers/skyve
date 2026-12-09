@@ -7,6 +7,7 @@ import java.util.UUID;
 
 import org.jboss.weld.environment.se.Weld;
 import org.skyve.EXT;
+import org.skyve.cache.AgentConversationCacheConfig;
 import org.skyve.cache.ConversationCacheConfig;
 import org.skyve.cache.GeoIPCacheConfig;
 import org.skyve.cache.SessionCacheConfig;
@@ -87,6 +88,8 @@ abstract class InternalBaseH2Test {
 		UtilImpl.CONTENT_DIRECTORY = CONTENT_DIRECTORY + UUID.randomUUID().toString() + "/";
 
 		UtilImpl.CONVERSATION_CACHE = new ConversationCacheConfig(10, 0, 0, 60);
+		// room for the agent service's cap of 20 conversations per token, and more
+		UtilImpl.AGENT_CONVERSATION_CACHE = new AgentConversationCacheConfig(100, 0, 0, 30);
 		UtilImpl.SESSION_CACHE = new SessionCacheConfig(10, 0, 0, 60);
 		UtilImpl.GEO_IP_CACHE = new GeoIPCacheConfig(10, 0, 0, 60);
 		UtilImpl.FORCE_NON_PERSISTENT_CACHING = true;

@@ -34,6 +34,9 @@ import org.skyve.util.Util;
 			above zero and a category), and sets the disabled Approved. Flagged runs the server action Mark Reviewed
 			from its change handler, which counts in the disabled Reviewed Count. Priority disables Priority Target on
 			the client when it changes, according to the referenceLocked condition (a setDisabled target must be a boolean).
+			For the observation: Approve asks to be confirmed, Amount has help on the view, Reference has a label of its own
+			on the view ("Claim Reference"), and Show Notes, Notes, Priority and Priority Target are in a second form with
+			the border title "Notes and Priority".
  * 
  * @depend - - - Kind
  * @navhas n category 0..1 AgentFixtureCategory

@@ -23,7 +23,7 @@
 		<many-to-one name="user" entity-name="adminUser" column="user_id" cascade="persist,save-update,refresh,merge" foreign-key="FK_ADM_AgentToken_user"/>
 		<property name="name" length="100" />
 		<property name="tokenHash" length="64" index="IDX_ADM_AgentToken_tokenHash" />
-		<property name="scope" length="4">
+		<property name="scope" length="5">
 			<type name="Enum">
 				<param name="enumClass">modules.admin.domain.AgentToken$Scope</param>
 			</type>

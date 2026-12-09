@@ -23,6 +23,7 @@ import org.apache.deltaspike.core.api.provider.BeanProvider;
 import org.hibernate.internal.util.SerializationHelper;
 import org.hibernate.proxy.HibernateProxy;
 import org.skyve.CORE;
+import org.skyve.cache.AgentConversationCacheConfig;
 import org.skyve.cache.ArchivedDocumentCacheConfig;
 import org.skyve.cache.CacheConfig;
 import org.skyve.cache.ConversationCacheConfig;
@@ -383,6 +384,11 @@ public class UtilImpl {
 	// Set in test classes to ensure EHCaches are never set to be persistent when testing
 	public static boolean FORCE_NON_PERSISTENT_CACHING = false; 
 	public static ConversationCacheConfig CONVERSATION_CACHE = null;
+	/**
+	 * The cache of the conversations agents drive through the agent service (state.agentConversations), apart from the
+	 * browser's {@link #CONVERSATION_CACHE}. Set by the context listener from the required section, or by a test harness.
+	 */
+	public static @Nullable AgentConversationCacheConfig AGENT_CONVERSATION_CACHE = null;
 	public static SessionCacheConfig SESSION_CACHE = null;
 	public static GeoIPCacheConfig GEO_IP_CACHE = null;
 	public static List<HibernateCacheConfig> HIBERNATE_CACHES = new ArrayList<>();
@@ -987,6 +993,7 @@ public class UtilImpl {
     	CACHE_MULTIPLE = false;
     	FORCE_NON_PERSISTENT_CACHING = false; 
     	CONVERSATION_CACHE = null;
+    	AGENT_CONVERSATION_CACHE = null;
     	SESSION_CACHE = null;
     	GEO_IP_CACHE = null;
     	HIBERNATE_CACHES = new ArrayList<>();

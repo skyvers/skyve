@@ -22,6 +22,7 @@ import java.util.regex.PatternSyntaxException;
 
 import org.skyve.CORE;
 import org.skyve.EXT;
+import org.skyve.cache.AgentConversationCacheConfig;
 import org.skyve.cache.ArchivedDocumentCacheConfig;
 import org.skyve.cache.CacheExpiryPolicy;
 import org.skyve.cache.Caching;
@@ -122,6 +123,7 @@ public class SkyveContextListener implements ServletContextListener {
 	private static final String DISK_SIZE_GB_KEY = "diskSizeGB";
 	private static final String EXPIRY_TIME_MINUTES_KEY = "expiryTimeMinutes";
 	private static final String STATE_CONVERSATIONS_KEY = "state.conversations";
+	private static final String STATE_AGENT_CONVERSATIONS_KEY = "state.agentConversations";
 	private static final String STATE_SESSIONS_KEY = "state.sessions";
 	private static final String STATE_GEO_IPS_KEY = "state.geoIPs";
 	private static final String CACHES_KEY = "caches";
@@ -759,6 +761,18 @@ public class SkyveContextListener implements ServletContextListener {
 		UtilImpl.HOME_URI = getRequiredString(URL_KEY, "home", url);
 	}
 
+	/**
+	 * Reads the {@code state} section: the cache directory, the conversations, agent conversations, sessions and Geo IP
+	 * caches (each a required section), and the eviction schedule.
+	 *
+	 * <p>Side effects: sets {@link UtilImpl#CACHE_DIRECTORY}, {@link UtilImpl#CACHE_MULTIPLE},
+	 * {@link UtilImpl#CONVERSATION_CACHE}, {@link UtilImpl#AGENT_CONVERSATION_CACHE}, {@link UtilImpl#SESSION_CACHE},
+	 * {@link UtilImpl#GEO_IP_CACHE} and {@link UtilImpl#STATE_EVICT_CRON}.
+	 *
+	 * @param properties	The JSON configuration.
+	 * @throws IllegalStateException	When {@code state} or one of its cache sections is missing (naming it), or the cache
+	 * 									directory is not writable.
+	 */
 	private static void configureStateSettings(@Nonnull Map<String, Object> properties) {
 		Map<String, Object> state = getRequiredObject(null, STATE_KEY, properties);
 		UtilImpl.CACHE_DIRECTORY = getOptionalString(DIRECTORY_KEY, state);
@@ -773,6 +787,11 @@ public class SkyveContextListener implements ServletContextListener {
 													getInt(STATE_CONVERSATIONS_KEY, OFF_HEAP_SIZE_MB_KEY, conversations),
 													toDiskSizeMb(STATE_CONVERSATIONS_KEY, conversations),
 													getInt(STATE_CONVERSATIONS_KEY, EXPIRY_TIME_MINUTES_KEY, conversations));
+		Map<String, Object> agentConversations = getRequiredObject(STATE_KEY, "agentConversations", state);
+		UtilImpl.AGENT_CONVERSATION_CACHE = new AgentConversationCacheConfig(getInt(STATE_AGENT_CONVERSATIONS_KEY, HEAP_SIZE_ENTRIES_KEY, agentConversations),
+																getInt(STATE_AGENT_CONVERSATIONS_KEY, OFF_HEAP_SIZE_MB_KEY, agentConversations),
+																toDiskSizeMb(STATE_AGENT_CONVERSATIONS_KEY, agentConversations),
+																getInt(STATE_AGENT_CONVERSATIONS_KEY, EXPIRY_TIME_MINUTES_KEY, agentConversations));
 		Map<String, Object> sessions = getRequiredObject(STATE_KEY, "sessions", state);
 		UtilImpl.SESSION_CACHE = new SessionCacheConfig(getInt(STATE_SESSIONS_KEY, HEAP_SIZE_ENTRIES_KEY, sessions),
 										getInt(STATE_SESSIONS_KEY, OFF_HEAP_SIZE_MB_KEY, sessions),

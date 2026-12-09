@@ -44,9 +44,9 @@ import jakarta.annotation.Nullable;
  * <p>A token is {@code skyve_} followed by 43 base64url characters (32 bytes from {@link SecureRandom}), 49 characters
  * in all; the prefix lets secret scanners find a leaked one. Only its SHA-256 hash, in lower case hexadecimal, is
  * stored: the token has that much randomness, so it needs no slow hash. The token itself is returned once, by
- * {@link #issue(User, String, int)}, and never stored or logged.
+ * {@link #issue(User, String, int, String)}, and never stored or logged.
  *
- * <p>A token is made only by {@link #issue(User, String, int)} and never changed after: the token's bizlet refuses any
+ * <p>A token is made only by {@link #issue(User, String, int, String)} and never changed after: the token's bizlet refuses any
  * other save ({@link #isBeingIssued(Bean)}).
  *
  * <p>Threading: every method works on the calling thread's persistence (or, for {@link #touch(TokenRow)}, a temporary
@@ -69,6 +69,12 @@ public final class AgentTokens {
 	/** The document of agent tokens, in the admin module. */
 	public static final String AGENT_TOKEN_DOCUMENT_NAME = "AgentToken";
 
+	/** The code of the scope that lets an agent read: {@code AgentToken.Scope.read}. */
+	public static final String READ_SCOPE = "read";
+
+	/** The code of the scope that lets an agent read and write: {@code AgentToken.Scope.write}. */
+	public static final String WRITE_SCOPE = "write";
+
 	/** The least time between two writes of a token's last use, in milliseconds (5 minutes). */
 	static final long TOUCH_INTERVAL_MILLIS = 5L * 60L * 1000L;
 
@@ -80,7 +86,7 @@ public final class AgentTokens {
 	private static final SecureRandom RANDOM = new SecureRandom();
 
 	/**
-	 * The token that {@link #issue(User, String, int)} is saving on this thread, if any: set by {@code issue} just
+	 * The token that {@link #issue(User, String, int, String)} is saving on this thread, if any: set by {@code issue} just
 	 * before its save and removed in a {@code finally} just after, so it is set only while the token's bizlet runs for
 	 * that save.
 	 */
@@ -129,7 +135,7 @@ public final class AgentTokens {
 	 * @param userId	The bizId of the token's user: the caller checks that the user it resolves by name is this one.
 	 * @param userName	The user name of the token's user (not prefixed by the customer).
 	 * @param name	What the user called the agent.
-	 * @param scope	The code of the token's scope ({@code read} in phase 1a).
+	 * @param scope	The code of the token's scope: {@value #READ_SCOPE} or {@value #WRITE_SCOPE}.
 	 * @param expires	When the token stops working; the caller refuses the token from then on.
 	 * @param lastUsed	When the token was last used, or {@code null} if it never was.
 	 */
@@ -163,22 +169,24 @@ public final class AgentTokens {
 	 * with the row.
 	 *
 	 * <p>Refused, with nothing saved, unless the user may use agents ({@link User#canUseAgents()}), is not the
-	 * customer's public user, and holds fewer than {@value #MAX_LIVE_TOKENS} tokens that have not expired, and
-	 * {@code days} is from 1 to {@value #MAX_DAYS}.
+	 * customer's public user, and holds fewer than {@value #MAX_LIVE_TOKENS} tokens that have not expired,
+	 * {@code days} is from 1 to {@value #MAX_DAYS}, and {@code scope} is {@value #READ_SCOPE} or {@value #WRITE_SCOPE}.
 	 *
 	 * <p>Side effects: saves an {@code admin.AgentToken} (audited, so its insert is in the audit, without the hash) on the
 	 * calling thread's persistence, which commits it with the caller's transaction; writes an "Agent Token Issued" security
-	 * log entry with the token's name and id, never the token.
+	 * log entry with the token's name, id, lifetime and scope, never the token.
 	 *
 	 * @param user	The user the agent will act for, who is issuing the token; normally the thread's persistence user.
 	 * @param name	What the user calls the agent.
 	 * @param days	The token's lifetime in days, from 1 to {@value #MAX_DAYS}.
+	 * @param scope	The code of the token's scope: {@value #READ_SCOPE}, or {@value #WRITE_SCOPE}, which lets the agent
+	 * 				change data too (the {@code admin.AgentToken} scope's codes).
 	 * @return	The token, to show once, and its saved row.
 	 * @throws ValidationException	When the user may not use agents or is the customer's public user, {@code days} is out
-	 * 								of range, the user already holds {@value #MAX_LIVE_TOKENS} live tokens, or the row does
-	 * 								not validate (no name, say).
+	 * 								of range, {@code scope} is not one of the two codes, the user already holds
+	 * 								{@value #MAX_LIVE_TOKENS} live tokens, or the row does not validate (no name, say).
 	 */
-	public static @Nonnull Issued issue(@Nonnull User user, @Nonnull String name, int days) {
+	public static @Nonnull Issued issue(@Nonnull User user, @Nonnull String name, int days, @Nonnull String scope) {
 		if (! user.canUseAgents()) {
 			throw new ValidationException(new Message("admin.agentToken.actions.issue.notAllowed"));
 		}
@@ -187,6 +195,9 @@ public final class AgentTokens {
 		}
 		if ((days < 1) || (days > MAX_DAYS)) {
 			throw new ValidationException(new Message(DAYS_ATTRIBUTE_NAME, "admin.agentToken.days.validationMessage"));
+		}
+		if ((! READ_SCOPE.equals(scope)) && (! WRITE_SCOPE.equals(scope))) {
+			throw new ValidationException(new Message(SCOPE_ATTRIBUTE_NAME, "admin.agentToken.scope.validationMessage"));
 		}
 
 		Persistence persistence = CORE.getPersistence();
@@ -224,6 +235,7 @@ public final class AgentTokens {
 		Binder.set(token, NAME_ATTRIBUTE_NAME, name);
 		Binder.set(token, DAYS_ATTRIBUTE_NAME, Integer.valueOf(days));
 		Binder.set(token, TOKEN_HASH_ATTRIBUTE_NAME, hash(result));
+		Binder.set(token, SCOPE_ATTRIBUTE_NAME, scope);
 		Binder.set(token, ISSUED_ATTRIBUTE_NAME, now);
 		Binder.set(token, EXPIRES_ATTRIBUTE_NAME, new Timestamp(now.getTime() + (days * DAY_MILLIS)));
 		ISSUING.set(token);
@@ -235,7 +247,7 @@ public final class AgentTokens {
 		}
 
 		SecurityUtil.log("Agent Token Issued",
-							"Agent token " + name + " (" + token.getBizId() + ") issued for " + days + " days",
+							"Agent token " + name + " (" + token.getBizId() + ") issued for " + days + " days with scope " + scope,
 							user,
 							false);
 		return new Issued(result, token);
@@ -279,7 +291,7 @@ public final class AgentTokens {
 	}
 
 	/**
-	 * Whether a bean is the token that {@link #issue(User, String, int)} is saving on this thread: the only new token the
+	 * Whether a bean is the token that {@link #issue(User, String, int, String)} is saving on this thread: the only new token the
 	 * token's bizlet lets be saved.
 	 *
 	 * @param bean	The bean being saved.

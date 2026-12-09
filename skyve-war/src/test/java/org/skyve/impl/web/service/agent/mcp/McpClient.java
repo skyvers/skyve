@@ -120,7 +120,7 @@ final class McpClient {
 	static String issue(UserExtension user) {
 		User resolved = ProvidedRepositoryFactory.getNullSafe().retrieveUser(CUSTOMER + '/' + user.getUserName());
 		assertNotNull(resolved);
-		String result = AgentTokens.issue(resolved, TOKEN_NAME, 30).token();
+		String result = AgentTokens.issue(resolved, TOKEN_NAME, 30, AgentTokens.READ_SCOPE).token();
 		commit();
 		return result;
 	}

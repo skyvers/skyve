@@ -179,7 +179,7 @@ class AgentTokenH2Test extends AbstractH2TestTruncate {
 		User alice = signIn(commit(user("alice", AGENT_ROLE, BASIC_ROLE)));
 		agentRoles.remove(AGENT_ROLE);
 
-		assertThrows(ValidationException.class, () -> AgentTokens.issue(alice, "Claude", 30));
+		assertThrows(ValidationException.class, () -> AgentTokens.issue(alice, "Claude", 30, AgentTokens.READ_SCOPE));
 		assertEquals(0, count("select count(*) from ADM_AgentToken"));
 	}
 
@@ -204,10 +204,10 @@ class AgentTokenH2Test extends AbstractH2TestTruncate {
 	void aUserMayHoldTenLiveTokensAndExpiredTokensDoNotCount() {
 		User alice = signIn(commit(user("alice", AGENT_ROLE, BASIC_ROLE)));
 		for (int i = 0; i < AgentTokens.MAX_LIVE_TOKENS; i++) {
-			AgentTokens.issue(alice, "Agent " + i, 30);
+			AgentTokens.issue(alice, "Agent " + i, 30, AgentTokens.READ_SCOPE);
 		}
 
-		ValidationException e = assertThrows(ValidationException.class, () -> AgentTokens.issue(alice, "Agent 11", 30));
+		ValidationException e = assertThrows(ValidationException.class, () -> AgentTokens.issue(alice, "Agent 11", 30, AgentTokens.READ_SCOPE));
 		assertEquals("You already hold 10 agent tokens that have not expired: delete one before issuing another.",
 						e.getMessages().get(0).getText());
 		assertEquals(10, count("select count(*) from ADM_AgentToken"));
@@ -216,7 +216,7 @@ class AgentTokenH2Test extends AbstractH2TestTruncate {
 		CORE.getPersistence().newSQL("update ADM_AgentToken set expires = :past where name = 'Agent 0'")
 								.putParameter("past", new Timestamp(System.currentTimeMillis() - 1000L))
 								.execute();
-		AgentTokens.issue(alice, "Agent 11", 30);
+		AgentTokens.issue(alice, "Agent 11", 30, AgentTokens.READ_SCOPE);
 		assertEquals(11, count("select count(*) from ADM_AgentToken"));
 	}
 
@@ -224,10 +224,10 @@ class AgentTokenH2Test extends AbstractH2TestTruncate {
 	void aTokenLastsTheDaysChosenFromOneToNinety() {
 		User alice = signIn(commit(user("alice", AGENT_ROLE, BASIC_ROLE)));
 
-		ValidationException none = assertThrows(ValidationException.class, () -> AgentTokens.issue(alice, "None", 0));
-		ValidationException tooLong = assertThrows(ValidationException.class, () -> AgentTokens.issue(alice, "Long", 91));
-		String oneDay = AgentTokens.issue(alice, "One", 1).token();
-		String ninetyDays = AgentTokens.issue(alice, "Ninety", 90).token();
+		ValidationException none = assertThrows(ValidationException.class, () -> AgentTokens.issue(alice, "None", 0, AgentTokens.READ_SCOPE));
+		ValidationException tooLong = assertThrows(ValidationException.class, () -> AgentTokens.issue(alice, "Long", 91, AgentTokens.READ_SCOPE));
+		String oneDay = AgentTokens.issue(alice, "One", 1, AgentTokens.READ_SCOPE).token();
+		String ninetyDays = AgentTokens.issue(alice, "Ninety", 90, AgentTokens.READ_SCOPE).token();
 
 		TokenRow one = AgentTokens.find(oneDay);
 		TokenRow ninety = AgentTokens.find(ninetyDays);
@@ -242,11 +242,68 @@ class AgentTokenH2Test extends AbstractH2TestTruncate {
 	}
 
 	@Test
+	void aTokenIsIssuedReadOrWriteAndAnyOtherScopeIsRefused() {
+		User alice = signIn(commit(user("alice", AGENT_ROLE, BASIC_ROLE)));
+
+		String read = AgentTokens.issue(alice, "Reader", 30, AgentTokens.READ_SCOPE).token();
+		String write = AgentTokens.issue(alice, "Writer", 30, AgentTokens.WRITE_SCOPE).token();
+		ValidationException admin = assertThrows(ValidationException.class, () -> AgentTokens.issue(alice, "Admin", 30, "admin"));
+		ValidationException upper = assertThrows(ValidationException.class, () -> AgentTokens.issue(alice, "Upper", 30, "WRITE"));
+		ValidationException empty = assertThrows(ValidationException.class, () -> AgentTokens.issue(alice, "Empty", 30, ""));
+
+		TokenRow reader = AgentTokens.find(read);
+		TokenRow writer = AgentTokens.find(write);
+		assertNotNull(reader);
+		assertNotNull(writer);
+		List<String> issuedLog = CORE.getPersistence()
+										.newSQL("select eventMessage from ADM_SecurityLog where eventType = 'Agent Token Issued'")
+										.scalarResults(String.class);
+		String refused = "Choose the scope Read, or Read and write.";
+		assertAll(() -> assertEquals(AgentTokens.READ_SCOPE, reader.scope()),
+					() -> assertEquals(AgentTokens.WRITE_SCOPE, writer.scope()),
+					() -> assertEquals(refused, admin.getMessages().get(0).getText()),
+					() -> assertEquals(List.of(AgentToken.scopePropertyName), admin.getMessages().get(0).getBindings()),
+					() -> assertEquals(refused, upper.getMessages().get(0).getText()),
+					() -> assertEquals(refused, empty.getMessages().get(0).getText()),
+					() -> assertEquals(2, count("select count(*) from ADM_AgentToken")),
+					() -> assertTrue(contains(issuedLog, reader.bizId() + ") issued for 30 days with scope read"), issuedLog::toString),
+					() -> assertTrue(contains(issuedLog, writer.bizId() + ") issued for 30 days with scope write"), issuedLog::toString),
+					() -> assertEquals(2, issuedLog.size(), issuedLog::toString));
+	}
+
+	@Test
+	void issueIssuesTheScopeChosenOnTheView() throws Exception {
+		signIn(commit(user("alice", AGENT_ROLE, BASIC_ROLE)));
+		AgentToken writer = AgentToken.newInstance();
+		writer.setName("Writer");
+		AgentToken reader = AgentToken.newInstance();
+		reader.setName("Reader");
+		AgentToken none = AgentToken.newInstance();
+		none.setName("None");
+		none.setScope(null);
+		AbstractWebContext webContext = mockWebContext();
+		AgentToken.Scope defaultScope = reader.getScope();
+		writer.setScope(AgentToken.Scope.write);
+
+		Issue issue = new Issue();
+		AgentToken issuedWriter = issue.execute(writer, webContext).getBean();
+		AgentToken issuedReader = issue.execute(reader, webContext).getBean();
+		ValidationException scopeMissing = assertThrows(ValidationException.class, () -> issue.execute(none, webContext));
+
+		List<String> scopes = CORE.getPersistence().newSQL("select scope from ADM_AgentToken order by name").scalarResults(String.class);
+		assertAll(() -> assertEquals(AgentToken.Scope.read, defaultScope, "a new token defaults to read"),
+					() -> assertEquals(AgentToken.Scope.write, issuedWriter.getScope()),
+					() -> assertEquals(AgentToken.Scope.read, issuedReader.getScope()),
+					() -> assertEquals(List.of(AgentToken.scopePropertyName), scopeMissing.getMessages().get(0).getBindings()),
+					() -> assertEquals(List.of(AgentTokens.READ_SCOPE, AgentTokens.WRITE_SCOPE), scopes));
+	}
+
+	@Test
 	void aUserSeesAndRevokesOnlyTheirOwnTokensAndASecurityAdministratorAny() throws Exception {
 		User alice = signIn(commit(user("alice", AGENT_ROLE, BASIC_ROLE)));
-		String aliceToken = AgentTokens.issue(alice, "Alice's agent", 30).token();
+		String aliceToken = AgentTokens.issue(alice, "Alice's agent", 30, AgentTokens.READ_SCOPE).token();
 		User bob = signIn(commit(user("bobby", AGENT_ROLE, BASIC_ROLE)));
-		String bobToken = AgentTokens.issue(bob, "Bob's agent", 30).token();
+		String bobToken = AgentTokens.issue(bob, "Bob's agent", 30, AgentTokens.READ_SCOPE).token();
 		CORE.getPersistence().commit(false);
 		CORE.getPersistence().begin();
 		TokenRow aliceRow = AgentTokens.find(aliceToken);
@@ -297,7 +354,7 @@ class AgentTokenH2Test extends AbstractH2TestTruncate {
 	@Test
 	void theTokenListShowsTheUserNameToAUserWithOnlyTheAgentRole() {
 		User erin = signIn(commit(user("erin", AGENT_ROLE)));
-		AgentTokens.issue(erin, "Erin's agent", 30);
+		AgentTokens.issue(erin, "Erin's agent", 30, AgentTokens.READ_SCOPE);
 
 		List<Bean> rows = CORE.getPersistence().newNamedDocumentQuery(AgentToken.MODULE_NAME, "qAgentTokens").projectedResults();
 
@@ -310,9 +367,9 @@ class AgentTokenH2Test extends AbstractH2TestTruncate {
 	@Test
 	void findGivesTheStoredTokenAndTouchRecordsItsUseAtMostEveryFiveMinutes() {
 		User alice = signIn(commit(user("alice", AGENT_ROLE, BASIC_ROLE)));
-		String token = AgentTokens.issue(alice, "Claude", 30).token();
-		String recent = AgentTokens.issue(alice, "Recent", 30).token();
-		String stale = AgentTokens.issue(alice, "Stale", 30).token();
+		String token = AgentTokens.issue(alice, "Claude", 30, AgentTokens.READ_SCOPE).token();
+		String recent = AgentTokens.issue(alice, "Recent", 30, AgentTokens.READ_SCOPE).token();
+		String stale = AgentTokens.issue(alice, "Stale", 30, AgentTokens.READ_SCOPE).token();
 		Persistence p = CORE.getPersistence();
 		long now = System.currentTimeMillis();
 		setLastUsed(p, "Recent", new Timestamp(now - (60L * 1000L)));
@@ -359,7 +416,7 @@ class AgentTokenH2Test extends AbstractH2TestTruncate {
 	@Test
 	void touchWritesATokenOncePerIntervalInThisProcessWhateverTheRowSays() {
 		User alice = signIn(commit(user("alice", AGENT_ROLE, BASIC_ROLE)));
-		String token = AgentTokens.issue(alice, "Claude", 30).token();
+		String token = AgentTokens.issue(alice, "Claude", 30, AgentTokens.READ_SCOPE).token();
 		Persistence p = CORE.getPersistence();
 		p.commit(false);
 		p.begin();
@@ -380,7 +437,7 @@ class AgentTokenH2Test extends AbstractH2TestTruncate {
 	@Test
 	void touchLeavesTheCallersPersistenceAndItsWorkAlone() {
 		User alice = signIn(commit(user("alice", AGENT_ROLE, BASIC_ROLE)));
-		String token = AgentTokens.issue(alice, "Claude", 30).token();
+		String token = AgentTokens.issue(alice, "Claude", 30, AgentTokens.READ_SCOPE).token();
 		Persistence p = CORE.getPersistence();
 		p.commit(false);
 		p.begin();
@@ -406,7 +463,7 @@ class AgentTokenH2Test extends AbstractH2TestTruncate {
 	@Test
 	void aTouchThatFailsIsRethrownAndRecordsNothing() {
 		User alice = signIn(commit(user("alice", AGENT_ROLE, BASIC_ROLE)));
-		String token = AgentTokens.issue(alice, "Claude", 30).token();
+		String token = AgentTokens.issue(alice, "Claude", 30, AgentTokens.READ_SCOPE).token();
 		Persistence p = CORE.getPersistence();
 		p.commit(false);
 		p.begin();
@@ -423,7 +480,7 @@ class AgentTokenH2Test extends AbstractH2TestTruncate {
 	@Test
 	void findGivesAnExpiredTokenForTheCallerToRefuse() {
 		User alice = signIn(commit(user("alice", AGENT_ROLE, BASIC_ROLE)));
-		String token = AgentTokens.issue(alice, "Claude", 30).token();
+		String token = AgentTokens.issue(alice, "Claude", 30, AgentTokens.READ_SCOPE).token();
 		Timestamp yesterday = new Timestamp(System.currentTimeMillis() - DAY_MILLIS);
 		CORE.getPersistence().newSQL("update ADM_AgentToken set expires = :expires").putParameter("expires", yesterday).execute();
 
@@ -436,7 +493,7 @@ class AgentTokenH2Test extends AbstractH2TestTruncate {
 	@Test
 	void aStoredTokenWithNoExpiryFailsLoudly() {
 		User alice = signIn(commit(user("alice", AGENT_ROLE, BASIC_ROLE)));
-		String token = AgentTokens.issue(alice, "Claude", 30).token();
+		String token = AgentTokens.issue(alice, "Claude", 30, AgentTokens.READ_SCOPE).token();
 		CORE.getPersistence().newSQL("update ADM_AgentToken set expires = null").execute();
 
 		IllegalStateException e = assertThrows(IllegalStateException.class, () -> AgentTokens.find(token));
@@ -446,7 +503,7 @@ class AgentTokenH2Test extends AbstractH2TestTruncate {
 	@Test
 	void twoStoredTokensWithTheSameHashFailLoudly() {
 		User alice = signIn(commit(user("alice", AGENT_ROLE, BASIC_ROLE)));
-		String token = AgentTokens.issue(alice, "Claude", 30).token();
+		String token = AgentTokens.issue(alice, "Claude", 30, AgentTokens.READ_SCOPE).token();
 		CORE.getPersistence().newSQL("insert into ADM_AgentToken (bizId, bizVersion, bizLock, bizKey, bizCustomer, bizUserId, user_id, " +
 										"name, tokenHash, scope, issued, expires) " +
 										"select 'duplicate', bizVersion, bizLock, bizKey, bizCustomer, bizUserId, user_id, " +
@@ -479,21 +536,25 @@ class AgentTokenH2Test extends AbstractH2TestTruncate {
 		AgentToken given = issued(aliceUser, "Given");
 		given.setUser(bob);
 		ValidationException userChanged = assertThrows(ValidationException.class, () -> persistence.save(given));
+		AgentToken widened = issued(aliceUser, "Widened");
+		widened.setScope(AgentToken.Scope.write);
+		ValidationException scopeChanged = assertThrows(ValidationException.class, () -> persistence.save(widened));
 
 		String unchangeable = "An agent token cannot be changed once it is issued.";
 		assertAll(() -> assertEquals("An agent token can only be made by issuing it.", notIssued.getMessages().get(0).getText()),
 					() -> assertEquals(unchangeable, hashChanged.getMessages().get(0).getText()),
 					() -> assertEquals(unchangeable, expiryChanged.getMessages().get(0).getText()),
-					() -> assertEquals(unchangeable, userChanged.getMessages().get(0).getText()));
+					() -> assertEquals(unchangeable, userChanged.getMessages().get(0).getText()),
+					() -> assertEquals(unchangeable, scopeChanged.getMessages().get(0).getText()));
 	}
 
 	@Test
 	void deletingAUserRevokesTheirTokens() {
 		User alice = signIn(commit(user("alice", AGENT_ROLE, BASIC_ROLE)));
-		String aliceToken = AgentTokens.issue(alice, "Alice's first", 30).token();
-		AgentTokens.issue(alice, "Alice's second", 30);
+		String aliceToken = AgentTokens.issue(alice, "Alice's first", 30, AgentTokens.READ_SCOPE).token();
+		AgentTokens.issue(alice, "Alice's second", 30, AgentTokens.READ_SCOPE);
 		User bob = signIn(commit(user("bobby", AGENT_ROLE, BASIC_ROLE)));
-		String bobToken = AgentTokens.issue(bob, "Bob's agent", 30).token();
+		String bobToken = AgentTokens.issue(bob, "Bob's agent", 30, AgentTokens.READ_SCOPE).token();
 		TokenRow aliceRow = AgentTokens.find(aliceToken);
 		assertNotNull(aliceRow);
 		actAs(superUser);
@@ -525,6 +586,7 @@ class AgentTokenH2Test extends AbstractH2TestTruncate {
 		assertAll(() -> assertTrue(offered(alice, bean, ISSUE), "Issue"),
 					() -> assertTrue(enabled(guard, AgentToken.namePropertyName), "name enabled"),
 					() -> assertTrue(visible(guard, AgentToken.daysPropertyName), "days visible"),
+					() -> assertTrue(enabled(guard, AgentToken.scopePropertyName), "scope enabled"),
 					() -> assertFalse(visible(guard, AgentToken.issuedPropertyName), "issued visible"),
 					() -> assertFalse(visible(guard, AgentToken.expiresPropertyName), "expires visible"),
 					() -> assertFalse(visible(guard, AgentToken.lastUsedPropertyName), "last used visible"),
@@ -541,6 +603,8 @@ class AgentTokenH2Test extends AbstractH2TestTruncate {
 		assertAll(() -> assertFalse(offered(alice, bean, ISSUE), "Issue"),
 					() -> assertFalse(enabled(guard, AgentToken.namePropertyName), "name enabled"),
 					() -> assertFalse(visible(guard, AgentToken.daysPropertyName), "days visible"),
+					() -> assertTrue(visible(guard, AgentToken.scopePropertyName), "scope visible"),
+					() -> assertFalse(enabled(guard, AgentToken.scopePropertyName), "scope enabled"),
 					() -> assertTrue(visible(guard, AgentToken.issuedPropertyName), "issued visible"),
 					() -> assertTrue(visible(guard, AgentToken.expiresPropertyName), "expires visible"),
 					() -> assertTrue(visible(guard, AgentToken.lastUsedPropertyName), "last used visible"),
@@ -660,7 +724,7 @@ class AgentTokenH2Test extends AbstractH2TestTruncate {
 	void aTokenIsRefusedWhenItsUsersNameNowNamesAnotherUser() {
 		User alice = signIn(commit(user("alice", AGENT_ROLE, BASIC_ROLE)));
 		commit(user("bobby", AGENT_ROLE, BASIC_ROLE));
-		String token = AgentTokens.issue(alice, "Claude", 30).token();
+		String token = AgentTokens.issue(alice, "Claude", 30, AgentTokens.READ_SCOPE).token();
 		Persistence p = CORE.getPersistence();
 		p.commit(false);
 		p.begin();
@@ -691,7 +755,7 @@ class AgentTokenH2Test extends AbstractH2TestTruncate {
 	@Test
 	void aWriteTheDatabaseRefusesIsRethrownAndLeavesTheCallersTransactionAlone() {
 		User alice = signIn(commit(user("alice", AGENT_ROLE, BASIC_ROLE)));
-		String token = AgentTokens.issue(alice, "Claude", 30).token();
+		String token = AgentTokens.issue(alice, "Claude", 30, AgentTokens.READ_SCOPE).token();
 		Persistence p = CORE.getPersistence();
 		p.newSQL("create trigger agent_tokens_test_write_fails before update on ADM_AgentToken for each row call \"" +
 					WriteFails.class.getName() + "\"").execute();
@@ -746,8 +810,8 @@ class AgentTokenH2Test extends AbstractH2TestTruncate {
 		aliceUser.setPassword(EXT.hashPassword(OLD_PASSWORD));
 		aliceUser.setPasswordHistory(null);
 		aliceUser = commit(aliceUser);
-		String aliceToken = AgentTokens.issue(signIn(aliceUser), "Alice's agent", 30).token();
-		String bobToken = AgentTokens.issue(signIn(commit(user("bobby", AGENT_ROLE, BASIC_ROLE))), "Bob's agent", 30).token();
+		String aliceToken = AgentTokens.issue(signIn(aliceUser), "Alice's agent", 30, AgentTokens.READ_SCOPE).token();
+		String bobToken = AgentTokens.issue(signIn(commit(user("bobby", AGENT_ROLE, BASIC_ROLE))), "Bob's agent", 30, AgentTokens.READ_SCOPE).token();
 		actAs(superUser);
 		Persistence p = CORE.getPersistence();
 		p.commit(false);
@@ -793,7 +857,7 @@ class AgentTokenH2Test extends AbstractH2TestTruncate {
 	}
 
 	private static AgentToken issued(User user, String name) {
-		return (AgentToken) AgentTokens.issue(user, name, 30).bean();
+		return (AgentToken) AgentTokens.issue(user, name, 30, AgentTokens.READ_SCOPE).bean();
 	}
 
 	/**

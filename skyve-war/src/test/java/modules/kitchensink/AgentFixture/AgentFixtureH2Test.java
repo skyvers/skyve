@@ -9,7 +9,9 @@ import static org.mockito.Mockito.mock;
 
 import java.io.InputStream;
 import java.math.BigDecimal;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 import javax.xml.parsers.DocumentBuilderFactory;
@@ -21,8 +23,19 @@ import org.skyve.CORE;
 import org.skyve.domain.types.Decimal2;
 import org.skyve.domain.types.Decimal5;
 import org.skyve.impl.bind.BindUtil;
+import org.skyve.impl.metadata.view.ActionAvailability;
+import org.skyve.impl.metadata.view.ViewGuard;
+import org.skyve.impl.metadata.view.ViewImpl;
+import org.skyve.impl.metadata.view.container.form.Form;
+import org.skyve.impl.metadata.view.container.form.FormItem;
+import org.skyve.impl.metadata.view.container.form.FormRow;
+import org.skyve.impl.metadata.view.widget.bound.AbstractBound;
+import org.skyve.metadata.MetaData;
 import org.skyve.metadata.customer.Customer;
 import org.skyve.metadata.module.query.MetaDataQueryDefinition;
+import org.skyve.metadata.user.User;
+import org.skyve.metadata.view.Action;
+import org.skyve.metadata.view.View.ViewType;
 import org.skyve.persistence.Persistence;
 import org.skyve.web.WebContext;
 import org.w3c.dom.Document;
@@ -43,6 +56,8 @@ import util.AbstractH2Test;
 class AgentFixtureH2Test extends AbstractH2Test {
 	/** A web context for the bizlet, which does not use it. */
 	private static final WebContext WEB_CONTEXT = mock(WebContext.class);
+	/** The UX/UI the edit view is chosen for: the generic view, as there is no other. */
+	private static final String UX_UI = "desktop";
 
 	/** Returns an unsaved category. */
 	private static AgentFixtureCategory category(String name, Kind kind, String taxRate, boolean taxable, boolean active) {
@@ -257,5 +272,70 @@ class AgentFixtureH2Test extends AbstractH2Test {
 			() -> assertEquals(1, count("//checkBox[@binding='priority']/onChangedHandlers/setDisabled[@binding='priorityTarget' and @disabled='referenceLocked']"), "priority"),
 			// Internal Code is an attribute that is not on the view
 			() -> assertEquals(0, count("//*[@binding='internalCode']"), "internal code"));
+	}
+
+	/**
+	 * The edit view as the repository loads it: Approve asks to be confirmed, Amount has help of its own and Reference a
+	 * label of its own, and Show Notes, Notes, Priority and Priority Target are in a second form titled "Notes and
+	 * Priority". The guard still finds each moved field on the view (Notes hidden until Show Notes is set), and Approve is
+	 * reachable once the fixture is approvable.
+	 */
+	@Test
+	void editViewCarriesTheObservationCases() {
+		Customer customer = CORE.getCustomer();
+		User user = CORE.getUser();
+		org.skyve.metadata.model.document.Document document = customer.getModule(AgentFixture.MODULE_NAME)
+																		.getDocument(customer, AgentFixture.DOCUMENT_NAME);
+		ViewImpl view = (ViewImpl) document.getView(UX_UI, customer, ViewType.edit.toString());
+		Map<String, FormItem> items = new LinkedHashMap<>();
+		Map<String, String> formTitles = new LinkedHashMap<>();
+		for (MetaData contained : view.getContained()) {
+			if (contained instanceof Form form) {
+				for (FormRow row : form.getRows()) {
+					for (FormItem item : row.getItems()) {
+						if (item.getWidget() instanceof AbstractBound bound) {
+							String binding = Objects.requireNonNull(bound.getBinding());
+							items.put(binding, item);
+							formTitles.put(binding, form.getBorderTitle());
+						}
+					}
+				}
+			}
+		}
+		Action approve = view.getActions().stream()
+								.filter(action -> "Approve".equals(action.getResourceName()))
+								.findFirst()
+								.orElseThrow();
+		AgentFixture fixture = AgentFixture.newInstance();
+		ViewGuard hiddenNotes = ViewGuard.guard(user, document, view, UX_UI, fixture);
+		fixture.setShowNotes(Boolean.TRUE);
+		fixture.setAmount(new Decimal2("22.00"));
+		fixture.setCategory(category("Fares", Kind.travel, "0.10000", true, true));
+		ViewGuard shownNotes = ViewGuard.guard(user, document, view, UX_UI, fixture);
+		boolean approvable = ActionAvailability.isDirectlyReachable(user, document, view, UX_UI, fixture, "Approve");
+		String notesAndPriority = "Notes and Priority";
+		assertAll(() -> assertEquals("Approve this claim?", approve.getLocalisedConfirmationText()),
+					() -> assertEquals("Enter the amount including tax: the tax is worked out when you leave the field.",
+										items.get(AgentFixture.amountPropertyName).getLocalisedHelp()),
+					() -> assertNull(items.get(AgentFixture.kindPropertyName).getLocalisedHelp(), "kind help"),
+					() -> assertEquals("Claim Reference", items.get(AgentFixture.referencePropertyName).getLocalisedLabel()),
+					() -> assertNull(items.get(AgentFixture.amountPropertyName).getLocalisedLabel(), "amount label"),
+					() -> assertEquals("Agent Fixture", formTitles.get(AgentFixture.amountPropertyName)),
+					() -> assertEquals(notesAndPriority, formTitles.get(AgentFixture.showNotesPropertyName)),
+					() -> assertEquals(notesAndPriority, formTitles.get(AgentFixture.notesPropertyName)),
+					() -> assertEquals(notesAndPriority, formTitles.get(AgentFixture.priorityPropertyName)),
+					() -> assertEquals(notesAndPriority, formTitles.get(AgentFixture.priorityTargetPropertyName)),
+					() -> assertFalse(field(hiddenNotes, AgentFixture.notesPropertyName).isVisible(), "notes hidden"),
+					() -> assertTrue(field(shownNotes, AgentFixture.notesPropertyName).isVisible(), "notes shown"),
+					() -> assertTrue(field(shownNotes, AgentFixture.priorityPropertyName).isEnabled(), "priority"),
+					() -> assertTrue(field(shownNotes, AgentFixture.referencePropertyName).isEnabled(), "reference"),
+					() -> assertTrue(approvable, "approve"));
+	}
+
+	/**
+	 * Returns the guard's field for a binding, which must be on the view.
+	 */
+	private static ViewGuard.Field field(ViewGuard guard, String binding) {
+		return Objects.requireNonNull(guard.getField(binding), binding);
 	}
 }

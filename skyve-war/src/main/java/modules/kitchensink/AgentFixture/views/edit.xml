@@ -6,7 +6,8 @@
 		xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
 	<blurb>
 		A fixture for the agent conversation engine, modelled on an expense claim: Category is offered by Kind,
-		Amount rerenders the tax, and Approve is offered once there is an amount and a category.
+		Amount rerenders the tax, and Approve is offered once there is an amount and a category, and asks to be
+		confirmed. Amount has help, Reference has a label of its own, and Notes and Priority are in a second form.
 	</blurb>
 	<form border="true" borderTitle="Agent Fixture">
 		<column responsiveWidth="3" />
@@ -34,7 +35,7 @@
 			</item>
 		</row>
 		<row>
-			<item>
+			<item help="Enter the amount including tax: the tax is worked out when you leave the field.">
 				<textField binding="amount">
 					<onBlurHandlers>
 						<rerender clientValidation="false" />
@@ -62,22 +63,8 @@
 			</item>
 		</row>
 		<row>
-			<item>
+			<item label="Claim Reference">
 				<textField binding="reference" disabled="referenceLocked" />
-			</item>
-		</row>
-		<row>
-			<item>
-				<checkBox binding="showNotes" triState="false">
-					<onChangedHandlers>
-						<rerender clientValidation="false" />
-					</onChangedHandlers>
-				</checkBox>
-			</item>
-		</row>
-		<row>
-			<item>
-				<textField binding="notes" visible="showingNotes" />
 			</item>
 		</row>
 		<row>
@@ -99,6 +86,24 @@
 				<textField binding="reviewedCount" enabled="false" />
 			</item>
 		</row>
+	</form>
+	<form border="true" borderTitle="Notes and Priority">
+		<column responsiveWidth="3" />
+		<column responsiveWidth="9" />
+		<row>
+			<item>
+				<checkBox binding="showNotes" triState="false">
+					<onChangedHandlers>
+						<rerender clientValidation="false" />
+					</onChangedHandlers>
+				</checkBox>
+			</item>
+		</row>
+		<row>
+			<item>
+				<textField binding="notes" visible="showingNotes" />
+			</item>
+		</row>
 		<row>
 			<item>
 				<checkBox binding="priority" triState="false">
@@ -116,7 +121,7 @@
 	</form>
 	<actions>
 		<defaults />
-		<action className="Approve" displayName="Approve" visible="approvable" />
+		<action className="Approve" displayName="Approve" visible="approvable" confirm="Approve this claim?" />
 		<action className="MarkReviewed" displayName="Mark Reviewed" inActionPanel="false" />
 	</actions>
 </view>

@@ -30,6 +30,12 @@
 			"diskSizeGB": 0,
 			"expiryTimeMinutes": 60
 		},
+		"agentConversations": {
+			"heapSizeEntries": 1000,
+			"offHeapSizeMB": 0,
+			"diskSizeGB": 0,
+			"expiryTimeMinutes": 30
+		},
 		"sessions": {
 			"heapSizeEntries": 100,
 			"offHeapSizeMB": 0,

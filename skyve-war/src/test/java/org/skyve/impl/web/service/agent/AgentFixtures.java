@@ -14,6 +14,7 @@ import org.skyve.agent.AgentAnswer;
 import org.skyve.agent.AgentPrincipal;
 import org.skyve.agent.AgentScope;
 import org.skyve.domain.PersistentBean;
+import org.skyve.impl.agent.AgentTokens;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.user.UserImpl;
 import org.skyve.impl.persistence.AbstractPersistence;
@@ -95,6 +96,19 @@ final class AgentFixtures {
 		p.commit(false);
 		p.evictAllCached();
 		p.begin();
+	}
+
+	/**
+	 * Issues a token of a scope ({@link AgentTokens#READ_SCOPE} or {@link AgentTokens#WRITE_SCOPE}) to a committed user
+	 * who may use agents, as the user would, commits it, and returns the token, for a test that authenticates it to make
+	 * a principal with the token's scopes.
+	 */
+	static String issue(UserExtension user, String scope) {
+		UserImpl resolved = ProvidedRepositoryFactory.getNullSafe().retrieveUser(CUSTOMER + '/' + user.getUserName());
+		assertNotNull(resolved, user.getUserName());
+		String result = AgentTokens.issue(resolved, "agent test", 30, scope).token();
+		commit();
+		return result;
 	}
 
 	/**
