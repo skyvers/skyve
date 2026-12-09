@@ -2324,18 +2324,18 @@ final class ConversationEngine {
 	 * 			{@code null} or empty
 	 * @param message what the person is asked, naming the operations, in plain text; must not be {@code null}
 	 * @param document the record's document; must not be {@code null}
-	 * @param record the record the title names; must not be {@code null}
+	 * @param subject the record the title names; must not be {@code null}
 	 * @param refusal what the agent is told, in plain text; must not be {@code null}
 	 * @return the {@value AgentRefusal#HUMAN_CONFIRMATION_REQUIRED} refusal to throw; never {@code null}
 	 */
 	private @Nonnull AgentRefusal hold(@Nonnull Map<String, Integer> operations,
 										@Nonnull String message,
 										@Nonnull Document document,
-										@Nonnull Bean record,
+										@Nonnull Bean subject,
 										@Nonnull String refusal) {
 		String alias = document.getLocalisedSingularAlias();
 		// a bizKey that reads what an agent may not see is left out: the title goes to the agent's client
-		String bizKey = isDescribed(document, Bean.BIZ_KEY) ? record.getBizKey() : null;
+		String bizKey = isDescribed(document, Bean.BIZ_KEY) ? subject.getBizKey() : null;
 		String title = (bizKey == null) ? alias : alias + ": " + OWASP.messageText(bizKey);
 		// what the person confirmed already for this call, and what it now also needs
 		Map<String, Integer> all = new LinkedHashMap<>(confirmedRuns);
