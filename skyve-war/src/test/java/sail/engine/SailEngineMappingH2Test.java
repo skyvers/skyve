@@ -1,0 +1,586 @@
+package sail.engine;
+
+import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.skyve.agent.AgentAnswer;
+import org.skyve.agent.AgentConfirmation;
+import org.skyve.agent.AgentPrincipal;
+import org.skyve.agent.AgentService;
+import org.skyve.agent.AgentTool;
+import org.skyve.impl.agent.AgentServiceStaticSingleton;
+import org.skyve.impl.web.service.agent.AgentRefusal;
+import org.skyve.sail.engine.EngineStepResult;
+import org.skyve.sail.engine.EngineStepResult.Outcome;
+
+import util.AbstractEngineSail;
+
+/**
+ * Tests that each grid, zoom and lookup step becomes the right tool call with the right arguments (plan_agent_mcp_2.md
+ * P4), against a fake agent service that records the calls and answers with observations the test writes, so the
+ * mapping is tested without the engine's grid tools. The documents are the Kitchen Sink's Ordered Grid Fixture (a
+ * grid of rows, each with a name) and Agent Fixture (a category lookup), so the executor's metadata lookups are real.
+ */
+class SailEngineMappingH2Test extends AbstractEngineSail {
+	/** The conversation the fake opens. */
+	private static final String C1 = "c1";
+	/** A second conversation, opened from a list grid. */
+	private static final String C2 = "c2";
+	/** The fixture with the grid. */
+	private static final String FIXTURE = "OrderedGridFixture";
+	/** The grid's row document. */
+	private static final String ROW = "OrderedGridFixtureRow";
+	/** The grid's binding. */
+	private static final String ROWS = "rows";
+	/** The grid rows' bizIds. */
+	private static final String R1 = "r1";
+	/** The second row's bizId. */
+	private static final String R2 = "r2";
+	/** The steps that sign in and open the fixture. */
+	private static final String OPEN = "<login user=\"admin\" password=\"admin\" /><navigateEdit module=\"kitchensink\" document=\"OrderedGridFixture\" />";
+	/** The open call those steps make. */
+	private static final String OPEN_CALL = "open {document=OrderedGridFixture, module=kitchensink}";
+
+	/** The fake. */
+	private final FakeAgentService fake = new FakeAgentService();
+	/** The agent service from before the test. */
+	private AgentService real;
+
+	/**
+	 * Records each call and answers with the next answer the test queued.
+	 */
+	private static final class FakeAgentService implements AgentService {
+		/** Each call, as its tool and its sorted arguments. */
+		private final List<String> calls = new ArrayList<>();
+		/** The answers, in the order the calls take them. */
+		private final Deque<AgentAnswer> answers = new ArrayDeque<>();
+
+		@Override
+		public AgentPrincipal authenticate(String token) {
+			throw new UnsupportedOperationException("The executor builds its principal in-process");
+		}
+
+		@Override
+		public List<AgentTool> tools(AgentPrincipal principal) {
+			return List.of();
+		}
+
+		@Override
+		public String instructions() {
+			return "";
+		}
+
+		@Override
+		public AgentAnswer call(AgentPrincipal principal, String tool, Map<String, Object> arguments) {
+			calls.add(tool + ' ' + new TreeMap<>(arguments));
+			return next(tool);
+		}
+
+		@Override
+		public AgentAnswer confirm(AgentPrincipal principal, String id, String tool, Map<String, Object> arguments) {
+			calls.add("confirm " + id + ' ' + tool + ' ' + new TreeMap<>(arguments));
+			return next(tool);
+		}
+
+		/**
+		 * Takes the next answer.
+		 *
+		 * @param tool the tool called, for the failure
+		 * @return the answer
+		 */
+		private AgentAnswer next(String tool) {
+			AgentAnswer result = answers.poll();
+			if (result == null) {
+				throw new IllegalStateException("The test queued no answer for " + tool);
+			}
+			return result;
+		}
+
+		/**
+		 * Queues results.
+		 *
+		 * @param results the results, in order
+		 */
+		@SafeVarargs
+		final void answer(Map<String, Object>... results) {
+			for (Map<String, Object> result : results) {
+				answers.add(new AgentAnswer(result, null, null));
+			}
+		}
+
+		/**
+		 * Queues a refusal of invalid input.
+		 *
+		 * @param message the refusal's message
+		 */
+		void refuse(String message) {
+			answers.add(new AgentAnswer(null, AgentRefusal.INVALID, message));
+		}
+	}
+
+	@BeforeEach
+	void fake() {
+		user("admin", "admin");
+		real = AgentServiceStaticSingleton.get();
+		AgentServiceStaticSingleton.set(fake);
+	}
+
+	@AfterEach
+	void real() {
+		AgentServiceStaticSingleton.set(real);
+	}
+
+	/**
+	 * Makes an observation.
+	 *
+	 * @param c the conversation
+	 * @param document the document shown
+	 * @param zoom the zoom path, empty at the root
+	 * @param grids the grids shown
+	 * @return the observation
+	 */
+	@SafeVarargs
+	private static Map<String, Object> observation(String c, String document, List<String> zoom, Map<String, Object>... grids) {
+		Map<String, Object> result = new LinkedHashMap<>();
+		result.put("c", c);
+		result.put("module", "kitchensink");
+		result.put("document", document);
+		result.put("fields", List.of(Map.of("binding", "name")));
+		result.put("actions", List.of(Map.of("name", "Delete", "confirm", "Delete this?")));
+		result.put("grids", List.of(grids));
+		if (! zoom.isEmpty()) {
+			result.put("zoom", zoom);
+		}
+		result.put("messages", List.of());
+		return result;
+	}
+
+	/**
+	 * Makes the fixture's root observation, with its grid of two rows.
+	 *
+	 * @param inline whether the grid is edited in place
+	 * @param bizIds the rows' bizIds
+	 * @return the observation
+	 */
+	private static Map<String, Object> root(boolean inline, String... bizIds) {
+		List<Map<String, Object>> rows = new ArrayList<>();
+		for (String bizId : bizIds) {
+			String name = R1.equals(bizId) ? "First" : (R2.equals(bizId) ? "Second" : "");
+			rows.add(Map.of("bizId", bizId, "description", name, "values", Map.of("name", name)));
+		}
+		Map<String, Object> grid = new LinkedHashMap<>();
+		grid.put("binding", ROWS);
+		grid.put("kind", "dataGrid");
+		grid.put("inline", Boolean.valueOf(inline));
+		grid.put("columns", List.of(Map.of("binding", "name")));
+		grid.put("rows", rows);
+		return observation(C1, FIXTURE, List.of(), grid);
+	}
+
+	/**
+	 * Makes the observation of a zoomed-in row.
+	 *
+	 * @return the observation
+	 */
+	private static Map<String, Object> frame() {
+		return observation(C1, ROW, List.of(ROWS));
+	}
+
+	/**
+	 * Adds a field's value to an observation, as get answers it.
+	 *
+	 * @param observation the observation
+	 * @param value the value
+	 * @return the observation with the value
+	 */
+	private static Map<String, Object> withValue(Map<String, Object> observation, Object value) {
+		Map<String, Object> result = new LinkedHashMap<>(observation);
+		result.put("value", value);
+		return result;
+	}
+
+	/**
+	 * Wraps steps in an automation run under Assert.
+	 *
+	 * @param steps the steps
+	 * @return the SAIL
+	 */
+	private static String automation(String... steps) {
+		return automationUnder("Assert", steps);
+	}
+
+	/**
+	 * Wraps steps in an automation run under a test strategy.
+	 *
+	 * @param strategy the strategy
+	 * @param steps the steps
+	 * @return the SAIL
+	 */
+	private static String automationUnder(String strategy, String... steps) {
+		return "<automation uxui=\"desktop\" userAgentType=\"desktop\" testStrategy=\"" + strategy + "\" xmlns=\"http://www.skyve.org/xml/sail\">" +
+				"<interaction name=\"Test\"><method>" + OPEN + String.join("", steps) + "</method></interaction></automation>";
+	}
+
+	/**
+	 * Runs steps that must all pass.
+	 *
+	 * @param steps the steps after the sign in and open
+	 * @return the run
+	 */
+	private EngineRun run(String... steps) {
+		EngineRun result = engineString("mapping", automation(steps));
+		assertNull(result.failure(), result.table() + "\n" + fake.calls);
+		return result;
+	}
+
+	@Test
+	void aDataGridsNewRowAndZoomsAreFramesOfTheConversation() {
+		fake.answer(root(false, R1, R2),
+					frame(),
+					frame(),
+					withValue(frame(), "Row one"),
+					root(false, R1, R2, "r3"),
+					frame(),
+					root(false, R1, R2, "r3"),
+					frame(),
+					root(false, R1, "r3"),
+					Map.of("saved", Boolean.TRUE, "bizId", "f1"));
+		EngineRun run = run("<dataGridNew binding=\"rows\" />",
+							"<dataEnter binding=\"name\" value=\"Row one\" />",
+							"<testValue binding=\"name\" value=\"Row one\" />",
+							"<zoomOut />",
+							"<dataGridZoom binding=\"rows\" row=\"1\" />",
+							"<zoomOut />",
+							"<dataGridZoom binding=\"rows\" rowContaining=\"Second\" />",
+							"<remove />",
+							"<ok />");
+		assertEquals(List.of(OPEN_CALL,
+								"add {binding=rows, c=c1}",
+								"set {binding=name, c=c1, value=Row one}",
+								"get {binding=name, c=c1}",
+								"zoomOut {c=c1}",
+								"zoomIn {binding=rows, c=c1, row=r2}",
+								"zoomOut {c=c1}",
+								"zoomIn {binding=rows, c=c1, row=r2}",
+								"remove {c=c1}",
+								"ok {c=c1, confirmed=true}"),
+						fake.calls, run.table());
+	}
+
+	@Test
+	void okEndsTheConversationAndPopsItsContexts() {
+		fake.answer(root(false, R1), frame(), Map.of("saved", Boolean.TRUE, "bizId", "f1"));
+		EngineRun run = engineString("mapping", automation("<dataGridZoom binding=\"rows\" row=\"0\" />", "<ok />", "<save />"));
+		assertAll(() -> assertEquals(List.of(OPEN_CALL, "zoomIn {binding=rows, c=c1, row=r1}", "ok {c=c1, confirmed=true}"), fake.calls),
+					() -> assertEquals("IllegalStateException: <save/> has no context: navigate to a view first", run.steps().get(4).reason()));
+	}
+
+	@Test
+	void selectAndRemoveNameTheRowByItsBizId() {
+		fake.answer(root(false, R1, R2), root(false, R1, R2), root(false, R2));
+		run("<dataGridSelect binding=\"rows\" rowContaining=\"Second\" />", "<dataGridRemove binding=\"rows\" row=\"0\" />");
+		assertEquals(List.of(OPEN_CALL, "select {binding=rows, c=c1, row=r2}", "remove {binding=rows, c=c1, row=r1}"), fake.calls);
+	}
+
+	@Test
+	void anInlineGridsCellsAreSetAndReadInTheRow() {
+		Map<String, Object> added = root(true, R1, "new1");
+		fake.answer(root(true, R1), added, added, added, added);
+		EngineRun run = run("<dataGridNew binding=\"rows\" />",
+							"<dataEnter binding=\"name\" value=\"Inline\" />",
+							"<testValue binding=\"name\" value=\"\" />",
+							"<dataGridEdit binding=\"rows\" row=\"0\" />",
+							"<testValue binding=\"name\" value=\"First\" />",
+							"<dataEnter binding=\"name\" value=\"Changed\" />");
+		assertEquals(List.of(OPEN_CALL,
+								"add {binding=rows, c=c1}",
+								"set {c=c1, values=[{binding=name, value=Inline, grid=rows, row=new1}]}",
+								"set {c=c1, values=[{binding=name, value=Changed, grid=rows, row=r1}]}"),
+						fake.calls, run.table());
+	}
+
+	@Test
+	void aRowBeyondTheObservedRowsIsReadWithTheRowsTool() {
+		Map<String, Object> truncated = root(false, R1);
+		@SuppressWarnings("unchecked")
+		Map<String, Object> grid = new LinkedHashMap<>(((List<Map<String, Object>>) truncated.get("grids")).get(0));
+		grid.put("truncated", Boolean.TRUE);
+		truncated.put("grids", List.of(grid));
+		// rows answers the observation, with the page in its grid
+		Map<String, Object> pageGrid = Map.of("binding", ROWS, "total", Long.valueOf(2),
+												"rows", List.of(Map.of("bizId", "r9", "description", "Far", "values", Map.of("name", "Far"))));
+		Map<String, Object> page = observation(C1, FIXTURE, List.of(), pageGrid);
+		fake.answer(truncated, page, frame());
+		run("<dataGridZoom binding=\"rows\" rowContaining=\"Far\" />");
+		assertEquals(List.of(OPEN_CALL, "rows {binding=rows, c=c1, limit=200, offset=0}", "zoomIn {binding=rows, c=c1, row=r9}"), fake.calls);
+	}
+
+	@Test
+	void aListGridThatOpensAnotherConversationPushesItsRoot() {
+		Map<String, Object> listGrid = Map.of("name", "fixtures", "query", "qModelLookupValues", "kind", "listGrid",
+												"rows", List.of(Map.of("bizId", "f2", "description", "Other", "values", Map.of())));
+		Map<String, Object> other = observation(C2, FIXTURE, List.of());
+		other.put("openedFrom", C1);
+		fake.answer(observation(C1, FIXTURE, List.of(), listGrid),
+					other,
+					Map.of("c", C2, "cancelled", Boolean.TRUE),
+					observation(C1, FIXTURE, List.of(), listGrid));
+		EngineRun run = run("<listGridZoom module=\"kitchensink\" query=\"qModelLookupValues\" row=\"0\" />",
+							"<cancel />",
+							"<save testSuccess=\"false\" />");
+		assertEquals(List.of(OPEN_CALL,
+								"zoomIn {binding=fixtures, c=c1, row=f2}",
+								"cancel {c=c2}",
+								"save {c=c1, confirmed=true}"),
+						fake.calls, run.table());
+	}
+
+	@Test
+	void aListGridThatContinuesTheConversationPushesAFrame() {
+		Map<String, Object> listGrid = Map.of("name", "fixtures", "query", "qModelLookupValues", "kind", "listGrid", "rows", List.of());
+		fake.answer(observation(C1, FIXTURE, List.of(), listGrid), observation(C1, FIXTURE, List.of("fixtures")), observation(C1, FIXTURE, List.of(), listGrid));
+		run("<listGridNew module=\"kitchensink\" query=\"qModelLookupValues\" />", "<zoomOut />");
+		assertEquals(List.of(OPEN_CALL, "add {binding=fixtures, c=c1}", "zoomOut {c=c1}"), fake.calls);
+	}
+
+	@Test
+	void aLookupsNewAndEditAreFrames() {
+		fake.answer(root(false), observation(C1, "LookupDescription", List.of("category")), root(false),
+					observation(C1, "LookupDescription", List.of("category")), root(false));
+		run("<lookupDescriptionNew binding=\"category\" />", "<zoomOut />", "<lookupDescriptionEdit binding=\"category\" />", "<zoomOut />");
+		assertEquals(List.of(OPEN_CALL, "add {binding=category, c=c1}", "zoomOut {c=c1}", "zoomIn {binding=category, c=c1}", "zoomOut {c=c1}"),
+						fake.calls);
+	}
+
+	@Test
+	void aDeleteIsConfirmedWithTheSameArguments() {
+		fake.answer(root(false));
+		fake.answers.add(new AgentAnswer(null, AgentAnswer.HUMAN_CONFIRMATION_REQUIRED, "Confirm", null,
+											new AgentConfirmation("k1", "Delete this?", "Delete")));
+		fake.answer(Map.of("deleted", Boolean.TRUE));
+		run("<delete />");
+		assertEquals(List.of(OPEN_CALL, "delete {c=c1, confirmed=true}", "confirm k1 delete {c=c1, confirmed=true}"), fake.calls);
+	}
+
+	@Test
+	void aDeclinedDeleteCallsNothing() {
+		fake.answer(root(false));
+		run("<delete confirm=\"false\" />");
+		assertEquals(List.of(OPEN_CALL), fake.calls);
+	}
+
+	@Test
+	void aZoomInWidgetIsAFrame() {
+		fake.answer(root(false), frame(), root(false));
+		EngineRun run = run("<zoomIn binding=\"rows\" />", "<zoomOut />");
+		assertAll(() -> assertEquals(List.of(OPEN_CALL, "zoomIn {binding=rows, c=c1}", "zoomOut {c=c1}"), fake.calls),
+					() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED),
+										run.steps().stream().map(EngineStepResult::outcome).toList()));
+	}
+
+	@Test
+	void aDeclinedSaveOkOrRemoveCallsNothing() {
+		List<Map<String, Object>> confirming = List.of(Map.of("name", "Save", "confirm", "Save this?"));
+		Map<String, Object> root = root(false, R1);
+		root.put("actions", confirming);
+		Map<String, Object> zoomed = frame();
+		zoomed.put("actions", confirming);
+		fake.answer(root, zoomed);
+		run("<save confirm=\"false\" />", "<dataGridZoom binding=\"rows\" row=\"0\" />", "<remove confirm=\"false\" />", "<ok confirm=\"false\" />");
+		assertEquals(List.of(OPEN_CALL, "zoomIn {binding=rows, c=c1, row=r1}"), fake.calls);
+	}
+
+	@Test
+	void dataGridEditZoomsIntoARowOfAGridNotEditedInPlace() {
+		fake.answer(root(false, R1, R2), frame());
+		run("<dataGridEdit binding=\"rows\" row=\"1\" />");
+		assertEquals(List.of(OPEN_CALL, "zoomIn {binding=rows, c=c1, row=r2}"), fake.calls);
+	}
+
+	@Test
+	void aNewRowThatNeitherZoomsNorShowsFails() {
+		fake.answer(root(true, R1), root(true, R1));
+		EngineRun run = engineString("mapping", automation("<dataGridNew binding=\"rows\" />"));
+		assertEquals("IllegalStateException: <dataGridNew/> on [rows] neither zoomed in nor showed a new row", run.steps().get(2).reason(), run.table());
+	}
+
+	@Test
+	void aListGridRowIsSelectedOnAnEditView() {
+		// a document's default list is named by the document; a collection value is matched as the tools answer it
+		Map<String, Object> listGrid = Map.of("name", "fixtures", "query", FIXTURE, "kind", "listGrid",
+												"rows", List.of(Map.of("bizId", "f2", "description", "Other", "values", Map.of(ROWS, List.of()))));
+		fake.answer(observation(C1, FIXTURE, List.of(), listGrid), observation(C1, FIXTURE, List.of(), listGrid));
+		run("<listGridSelect module=\"kitchensink\" document=\"OrderedGridFixture\" row=\"0\" />");
+		assertEquals(List.of(OPEN_CALL, "select {binding=fixtures, c=c1, row=f2}"), fake.calls);
+	}
+
+	@Test
+	void aViewsGridRowsAreCountedFromAFreshObservation() {
+		Map<String, Object> modelGrid = Map.of("name", "modelled", "model", "M", "kind", "listGrid", "rows", List.of());
+		Map<String, Object> withModel = root(false, R1, R2);
+		withModel.put("grids", List.of(((List<?>) withModel.get("grids")).get(0), modelGrid));
+		fake.answer(root(false, R1, R2), root(false, R1, R2), root(false, R1, R2), withModel, truncated());
+		EngineRun run = engineString("mapping", automation("<testGridRows binding=\"rows\" minRows=\"2\" maxRows=\"2\" />",
+															"<testGridRows binding=\"rows\" rowContaining=\"Second\" minRows=\"1\" maxRows=\"1\" />",
+															"<testGridRows module=\"kitchensink\" document=\"OrderedGridFixture\" model=\"M\" maxRows=\"0\" />",
+															"<testGridRows binding=\"rows\" minRows=\"1\" />"));
+		assertAll(() -> assertEquals(List.of(OPEN_CALL, "observe {c=c1}", "observe {c=c1}", "observe {c=c1}", "observe {c=c1}"), fake.calls),
+					() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.NOT_SUPPORTED),
+										outcomes(run), run.table()));
+	}
+
+	@Test
+	void aRowOnALaterPageOfTheRowsToolIsFound() {
+		Map<String, Object> first = observation(C1, FIXTURE, List.of(), Map.of("binding", ROWS, "total", Long.valueOf(2),
+																				"rows", List.of(Map.of("bizId", "r8", "description", "Near", "values", Map.of("name", "Near")))));
+		Map<String, Object> second = observation(C1, FIXTURE, List.of(), Map.of("binding", ROWS, "total", Long.valueOf(2),
+																				"rows", List.of(Map.of("bizId", "r9", "description", "Far", "values", Map.of("name", "Far")))));
+		fake.answer(truncated(), first, second, frame());
+		run("<dataGridZoom binding=\"rows\" rowContaining=\"Far\" />");
+		assertEquals(List.of(OPEN_CALL,
+								"rows {binding=rows, c=c1, limit=200, offset=0}",
+								"rows {binding=rows, c=c1, limit=200, offset=1}",
+								"zoomIn {binding=rows, c=c1, row=r9}"),
+						fake.calls);
+	}
+
+	@Test
+	void aRowNoGridShowsFails() {
+		fake.answer(root(false, R1, R2));
+		EngineRun run = engineString("mapping", automation("<dataGridSelect binding=\"rows\" rowContaining=\"Nowhere\" />"));
+		assertEquals("IllegalStateException: [rows] has no row containing 'Nowhere'", run.steps().get(2).reason(), run.table());
+	}
+
+	@Test
+	void testFailureLooksForAnErrorMessageInTheAnswer() {
+		Map<String, Object> saved = root(false, R1);
+		saved.put("messages", List.of(Map.of("severity", "error", "summary", "Boom"), Map.of("severity", "info", "summary", "Fine"), Map.of("summary", "Plain")));
+		fake.answer(root(false, R1), saved);
+		EngineRun run = engineString("mapping", automation("<save testSuccess=\"false\" />", "<testFailure message=\"Boom\" />", "<testFailure message=\"Fine\" />"));
+		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.FAILED), outcomes(run), run.table()),
+					() -> assertEquals(List.of(OPEN_CALL, "save {c=c1, confirmed=true}"), fake.calls));
+	}
+
+	@Test
+	void aRefusalBeforeTestFailureFailsOnlyAStepThatMustRead() {
+		Map<String, Object> listGrid = Map.of("name", "fixtures", "query", "qModelLookupValues", "kind", "listGrid", "rows", List.of());
+		fake.answer(root(false, R1));
+		fake.refuse("No room");
+		EngineRun added = engineString("mapping", automation("<dataGridNew binding=\"rows\" />", "<testFailure message=\"No room\" />"));
+		fake.answer(observation(C1, FIXTURE, List.of(), listGrid));
+		fake.refuse("No list");
+		EngineRun listed = engineString("mapping", automation("<listGridNew module=\"kitchensink\" query=\"qModelLookupValues\" />", "<testFailure />"));
+		fake.answer(truncated());
+		fake.refuse("No rows");
+		EngineRun paged = engineString("mapping", automation("<dataGridSelect binding=\"rows\" rowContaining=\"Far\" />", "<testFailure />"));
+		fake.answer(root(false, R1));
+		fake.refuse("No view");
+		EngineRun counted = engineString("mapping", automation("<testGridRows binding=\"rows\" minRows=\"1\" />", "<testFailure />"));
+		fake.answer(root(false, R1));
+		fake.refuse("No value");
+		EngineRun read = engineString("mapping", automation("<testValue binding=\"name\" value=\"x\" />", "<testFailure />"));
+		fake.answer(root(false, R1));
+		fake.refuse("No query");
+		EngineRun queried = engineString("mapping", automation("<navigateList module=\"kitchensink\" document=\"OrderedGridFixture\" />",
+																"<testGridRows minRows=\"1\" />",
+																"<testFailure />"));
+		fake.answer(root(false, R1));
+		fake.refuse("No search");
+		EngineRun searched = engineString("mapping", automation("<lookupDescriptionAutoComplete binding=\"category\" search=\"Ta\" />", "<testFailure />"));
+		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED), outcomes(added), added.table()),
+					() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED), outcomes(listed), listed.table()),
+					() -> assertEquals("IllegalStateException: The rows cannot be read: invalid: No rows", paged.steps().get(2).reason(), paged.table()),
+					() -> assertEquals("IllegalStateException: The view cannot be observed: invalid: No view", counted.steps().get(2).reason(), counted.table()),
+					() -> assertEquals("IllegalStateException: [name] cannot be read: invalid: No value", read.steps().get(2).reason(), read.table()),
+					() -> assertEquals("IllegalStateException: The list cannot be read: invalid: No query", queried.steps().get(3).reason(), queried.table()),
+					() -> assertEquals("IllegalStateException: Lookup [category] cannot be searched: invalid: No search", searched.steps().get(2).reason(),
+										searched.table()));
+	}
+
+	@Test
+	void anInlineCellsOptionsAndLookupsAreNotYetSupported() {
+		Map<String, Object> cells = root(true, R1, "new1");
+		@SuppressWarnings("unchecked")
+		Map<String, Object> grid = new LinkedHashMap<>(((List<Map<String, Object>>) cells.get("grids")).get(0));
+		grid.put("columns", List.of(Map.of("binding", "name", "options", List.of(Map.of("code", "First", "description", "The first"))),
+									Map.of("binding", "category", "lookup", Boolean.TRUE)));
+		cells.put("grids", List.of(grid));
+		fake.answer(root(true, R1), cells, cells, withValue(cells, "Top"));
+		EngineRun run = engineString("mapping", automationUnder("Verify",
+																"<dataGridNew binding=\"rows\" />",
+																"<dataEnter binding=\"name\" value=\"0\" />",
+																"<dataEnter binding=\"category\" value=\"Taxi\" />",
+																"<lookupDescriptionPick binding=\"category\" row=\"0\" />",
+																"<testValue binding=\"name\" value=\"\" />",
+																"<testSuccess />",
+																"<testGridRows binding=\"rows\" minRows=\"2\" />",
+																"<testValue binding=\"name\" value=\"Top\" />"));
+		assertAll(() -> assertEquals(List.of("dataEnter", "dataEnter", "lookupDescriptionPick"), opCodes(run, Outcome.NOT_SUPPORTED), run.table()),
+					() -> assertEquals(List.of(OPEN_CALL, "add {binding=rows, c=c1}", "observe {c=c1}", "get {binding=name, c=c1}"), fake.calls),
+					() -> assertEquals(List.of(), opCodes(run, Outcome.FAILED), run.table()));
+	}
+
+	@Test
+	void anImplicitAttributeShowsItsValueAsText() {
+		fake.answer(root(false, R1), withValue(root(false, R1), "Key 1"));
+		run("<testValue binding=\"bizKey\" value=\"Key 1\" />");
+		assertEquals(List.of(OPEN_CALL, "get {binding=bizKey, c=c1}"), fake.calls);
+	}
+
+	@Test
+	void aListIsCountedThroughEveryPageOfTheQueryTool() {
+		Map<String, Object> first = Map.of("rows", List.of(Map.of("bizId", R1, "bizKey", "First", "values", Map.of("name", "First"))), "more", Boolean.TRUE);
+		Map<String, Object> second = Map.of("rows", List.of(Map.of("bizId", R2, "bizKey", "Second", "values", Map.of("name", "Second"))));
+		fake.answer(root(false, R1), first, second);
+		run("<navigateList module=\"kitchensink\" document=\"OrderedGridFixture\" />", "<testGridRows minRows=\"2\" maxRows=\"2\" />");
+		assertEquals(List.of(OPEN_CALL,
+								"query {document=OrderedGridFixture, limit=100, module=kitchensink, start=0}",
+								"query {document=OrderedGridFixture, limit=100, module=kitchensink, start=1}"),
+						fake.calls);
+	}
+
+	@Test
+	void anInlineRowTheViewNoLongerShowsFails() {
+		fake.answer(root(true, R1), root(true, R1, "new1"), root(true, R1));
+		EngineRun run = engineString("mapping", automation("<dataGridNew binding=\"rows\" />",
+															"<dataEnter binding=\"name\" value=\"Inline\" />",
+															"<testValue binding=\"name\" value=\"Inline\" />"));
+		assertEquals("IllegalStateException: [rows] no longer shows the row new1", run.steps().get(4).reason(), run.table());
+	}
+
+	/**
+	 * Makes the fixture's root observation with a grid that shows only some of its rows.
+	 *
+	 * @return the observation
+	 */
+	private static Map<String, Object> truncated() {
+		Map<String, Object> result = root(false, R1);
+		@SuppressWarnings("unchecked")
+		Map<String, Object> grid = new LinkedHashMap<>(((List<Map<String, Object>>) result.get("grids")).get(0));
+		grid.put("truncated", Boolean.TRUE);
+		result.put("grids", List.of(grid));
+		return result;
+	}
+
+	/**
+	 * Returns each step's outcome, in order.
+	 *
+	 * @param run the run
+	 * @return the outcomes
+	 */
+	private static List<Outcome> outcomes(EngineRun run) {
+		return run.steps().stream().map(EngineStepResult::outcome).toList();
+	}
+}

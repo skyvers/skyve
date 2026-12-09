@@ -1,0 +1,2810 @@
+package org.skyve.sail.engine;
+
+import java.beans.Introspector;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.Supplier;
+
+import org.skyve.CORE;
+import org.skyve.EXT;
+import org.skyve.agent.AgentAnswer;
+import org.skyve.agent.AgentConfirmation;
+import org.skyve.agent.AgentPrincipal;
+import org.skyve.agent.AgentScope;
+import org.skyve.domain.messages.SecurityException;
+import org.skyve.impl.bind.BindUtil;
+import org.skyve.impl.metadata.customer.CustomerImpl;
+import org.skyve.impl.metadata.model.document.DocumentImpl;
+import org.skyve.impl.metadata.module.ModuleImpl;
+import org.skyve.impl.metadata.module.menu.AbstractDocumentOrQueryOrModelMenuItem;
+import org.skyve.impl.metadata.module.menu.EditItem;
+import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
+import org.skyve.impl.metadata.user.UserImpl;
+import org.skyve.impl.metadata.view.NoOpViewVisitor;
+import org.skyve.impl.metadata.view.ViewImpl;
+import org.skyve.impl.metadata.view.widget.bound.input.Combo;
+import org.skyve.impl.persistence.AbstractPersistence;
+import org.skyve.impl.sail.execution.ContextualExecutor;
+import org.skyve.impl.web.service.agent.AgentRefusal;
+import org.skyve.metadata.MetaDataException;
+import org.skyve.metadata.customer.Customer;
+import org.skyve.metadata.model.Attribute;
+import org.skyve.metadata.model.Attribute.AttributeType;
+import org.skyve.metadata.model.document.Document;
+import org.skyve.metadata.model.document.Relation;
+import org.skyve.metadata.module.Module;
+import org.skyve.metadata.module.menu.MenuGroup;
+import org.skyve.metadata.module.menu.MenuItem;
+import org.skyve.metadata.module.query.MetaDataQueryDefinition;
+import org.skyve.metadata.repository.ProvidedRepository;
+import org.skyve.metadata.sail.language.Automation;
+import org.skyve.metadata.sail.language.Automation.TestStrategy;
+import org.skyve.metadata.sail.language.Interaction;
+import org.skyve.metadata.sail.language.Procedure;
+import org.skyve.metadata.sail.language.Step;
+import org.skyve.metadata.sail.language.step.Call;
+import org.skyve.metadata.sail.language.step.CaptureCell;
+import org.skyve.metadata.sail.language.step.CaptureStep;
+import org.skyve.metadata.sail.language.step.CaptureTitle;
+import org.skyve.metadata.sail.language.step.CaptureValue;
+import org.skyve.metadata.sail.language.step.Comment;
+import org.skyve.metadata.sail.language.step.Execute;
+import org.skyve.metadata.sail.language.step.ExecuteAsync;
+import org.skyve.metadata.sail.language.step.Pause;
+import org.skyve.metadata.sail.language.step.TestFailure;
+import org.skyve.metadata.sail.language.step.TestGridRows;
+import org.skyve.metadata.sail.language.step.TestMessage;
+import org.skyve.metadata.sail.language.step.TestScript;
+import org.skyve.metadata.sail.language.step.TestSuccess;
+import org.skyve.metadata.sail.language.step.TestValue;
+import org.skyve.metadata.sail.language.step.TestWidget;
+import org.skyve.metadata.sail.language.step.WaitFor;
+import org.skyve.metadata.sail.language.step.context.ClearContext;
+import org.skyve.metadata.sail.language.step.context.PopContext;
+import org.skyve.metadata.sail.language.step.context.PushEditContext;
+import org.skyve.metadata.sail.language.step.context.PushListContext;
+import org.skyve.metadata.sail.language.step.interaction.DataEnter;
+import org.skyve.metadata.sail.language.step.interaction.DataEnter.Match;
+import org.skyve.metadata.sail.language.step.interaction.TabSelect;
+import org.skyve.metadata.sail.language.step.interaction.TestDataEnter;
+import org.skyve.metadata.sail.language.step.interaction.Upload;
+import org.skyve.metadata.sail.language.step.interaction.actions.AbstractAction;
+import org.skyve.metadata.sail.language.step.interaction.actions.Action;
+import org.skyve.metadata.sail.language.step.interaction.actions.Cancel;
+import org.skyve.metadata.sail.language.step.interaction.actions.Delete;
+import org.skyve.metadata.sail.language.step.interaction.actions.Ok;
+import org.skyve.metadata.sail.language.step.interaction.actions.Remove;
+import org.skyve.metadata.sail.language.step.interaction.actions.Save;
+import org.skyve.metadata.sail.language.step.interaction.actions.ZoomIn;
+import org.skyve.metadata.sail.language.step.interaction.actions.ZoomOut;
+import org.skyve.metadata.sail.language.step.interaction.grids.DataGridEdit;
+import org.skyve.metadata.sail.language.step.interaction.grids.DataGridLink;
+import org.skyve.metadata.sail.language.step.interaction.grids.DataGridMove;
+import org.skyve.metadata.sail.language.step.interaction.grids.DataGridNew;
+import org.skyve.metadata.sail.language.step.interaction.grids.DataGridRemove;
+import org.skyve.metadata.sail.language.step.interaction.grids.DataGridSelect;
+import org.skyve.metadata.sail.language.step.interaction.grids.DataGridZoom;
+import org.skyve.metadata.sail.language.step.interaction.grids.GridRowStep;
+import org.skyve.metadata.sail.language.step.interaction.grids.ListGridClearFilter;
+import org.skyve.metadata.sail.language.step.interaction.grids.ListGridFilter;
+import org.skyve.metadata.sail.language.step.interaction.grids.ListGridNew;
+import org.skyve.metadata.sail.language.step.interaction.grids.ListGridSelect;
+import org.skyve.metadata.sail.language.step.interaction.grids.ListGridSort;
+import org.skyve.metadata.sail.language.step.interaction.grids.ListGridTool;
+import org.skyve.metadata.sail.language.step.interaction.grids.ListGridZoom;
+import org.skyve.metadata.sail.language.step.interaction.grids.ListMembershipMove;
+import org.skyve.metadata.sail.language.step.interaction.lookup.LookupDescriptionAutoComplete;
+import org.skyve.metadata.sail.language.step.interaction.lookup.LookupDescriptionEdit;
+import org.skyve.metadata.sail.language.step.interaction.lookup.LookupDescriptionNew;
+import org.skyve.metadata.sail.language.step.interaction.lookup.LookupDescriptionPick;
+import org.skyve.metadata.sail.language.step.interaction.navigation.CloseWindow;
+import org.skyve.metadata.sail.language.step.interaction.navigation.NavigateBack;
+import org.skyve.metadata.sail.language.step.interaction.navigation.NavigateCalendar;
+import org.skyve.metadata.sail.language.step.interaction.navigation.NavigateEdit;
+import org.skyve.metadata.sail.language.step.interaction.navigation.NavigateLink;
+import org.skyve.metadata.sail.language.step.interaction.navigation.NavigateList;
+import org.skyve.metadata.sail.language.step.interaction.navigation.NavigateMap;
+import org.skyve.metadata.sail.language.step.interaction.navigation.NavigateMenu;
+import org.skyve.metadata.sail.language.step.interaction.navigation.NavigateTree;
+import org.skyve.metadata.sail.language.step.interaction.navigation.Refresh;
+import org.skyve.metadata.sail.language.step.interaction.navigation.TestMenu;
+import org.skyve.metadata.sail.language.step.interaction.session.Login;
+import org.skyve.metadata.sail.language.step.interaction.session.Logout;
+import org.skyve.metadata.sail.language.step.interaction.session.SwitchMode;
+import org.skyve.metadata.user.User;
+import org.skyve.metadata.view.View.ViewType;
+import org.skyve.sail.InterpretedWebDriverExecutor;
+import org.skyve.sail.SailUsers;
+import org.skyve.sail.SailViewRoles;
+import org.skyve.util.JSON;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import jakarta.annotation.Nonnull;
+import jakarta.annotation.Nullable;
+
+/**
+ * Runs SAIL scripts through the agent engine, in this JVM, with no browser: each step becomes a call of the agent
+ * service's tools ({@link EXT#getAgentService()}), as an agent with a {@code write} token would make it over MCP, and
+ * each assertion is checked against what the engine answered (plan_agent_mcp_2.md, 2a scope item 8 and P13).
+ *
+ * <p><b>Sign in.</b> {@code <login/>} loads the user as a sign-in does, checks the password against the stored hash, and
+ * builds an {@link AgentPrincipal} for the user in-process, acted by {@value #ACTED_BY}, with no token; the user becomes
+ * the thread's persistence user, which the engine requires. A user registered with {@link #useViewRoles(SailViewRoles)}
+ * gets exactly its registered roles; any other keeps the roles the database gives it. A wrong password, an unknown or
+ * an inactive user fails the login, and the engine is never called. The user from before the first login is put back
+ * when the automation ends.
+ *
+ * <p><b>Contexts and conversations.</b> {@code <navigateEdit/>} opens a conversation and pushes a context for its root
+ * frame. A zoom (a data grid's New or row, {@code <zoomIn/>}, a lookup's New or Edit, a list grid's New or row that
+ * continues the conversation) pushes a context for the next frame of the same conversation, and {@code <zoomOut/>} or
+ * {@code <remove/>} pops it. A list grid's New or row that does not continue the conversation pushes a context for the
+ * root of a new conversation. {@code <ok/>}, {@code <cancel/>} and {@code <delete/>} end the conversation and pop every
+ * context that is a frame of it. Deletes are held by the engine for the person; this executor stands in for the person
+ * and confirms each through {@link org.skyve.agent.AgentService#confirm}.
+ *
+ * <p><b>Values.</b> A script's display text becomes the attribute's typed value with its converter, and a typed value
+ * is formatted back for {@code <testValue/>} the same way ({@link DisplayText}). Arguments and answers make a JSON round
+ * trip, as they do over MCP.
+ *
+ * <p><b>Test strategy.</b> The loop is copied from {@link InterpretedWebDriverExecutor} (research R5.1.3: copied, not
+ * extracted, so that the browser harness is untouched): {@code Assert} (or none) stops at the first failure,
+ * {@code Verify} records each failure and carries on (a step that throws ends its interaction), and {@code None} makes no
+ * assertion (a step that throws still fails). A step the executor does not map yet fails with
+ * {@value #NOT_YET_SUPPORTED}{@code <opCode>}; under Verify the interaction then carries on with its next step, so that
+ * a run shows every step that remains. {@link #getResults()} has what each step did.
+ *
+ * <p>The engine works in the {@code agent} UX/UI, whose view is the generic one where an application has no agent view
+ * (decision 54, P13); a step that names a widget only a {@code desktop} or {@code tablet} view has fails as a widget not
+ * on the view.
+ *
+ * <p>Threading: not thread-safe; one per run, on the thread that runs the script.
+ */
+public class SailEngineExecutor extends ContextualExecutor<EngineContext> {
+	/** Who the audit records as having acted for the signed-in user. */
+	public static final String ACTED_BY = "sail engine";
+	/** The start of the reason a step the executor has no mapping for yet fails with. */
+	public static final String NOT_YET_SUPPORTED = "not yet supported: ";
+
+	/** The UX/UI the engine works in. */
+	private static final String AGENT_UX_UI = "agent";
+	/** The tool that opens a record. */
+	private static final String OPEN = "open";
+	/** The tool that sets fields. */
+	private static final String SET = "set";
+	/** The tool that reads a field. */
+	private static final String GET = "get";
+	/** The tool that runs a custom action. */
+	private static final String ACTION = "action";
+	/** The tool that lists a lookup's records. */
+	private static final String FIND = "find";
+	/** The tool that saves. */
+	private static final String SAVE = "save";
+	/** The tool that ends a conversation. */
+	private static final String CANCEL = "cancel";
+	/** The tool that deletes. */
+	private static final String DELETE = "delete";
+	/** The tool that reads a page of a list. */
+	private static final String QUERY = "query";
+	/** The tool that zooms into a grid row or an association. */
+	private static final String ZOOM_IN = "zoomIn";
+	/** The tool that leaves a zoom. */
+	private static final String ZOOM_OUT = "zoomOut";
+	/** The tool that adds a grid row or a new record. */
+	private static final String ADD = "add";
+	/** The tool that removes a grid row. */
+	private static final String REMOVE = "remove";
+	/** The tool that selects a grid row. */
+	private static final String SELECT = "select";
+	/** The tool that reads more rows of a grid. */
+	private static final String ROWS = "rows";
+	/** The tool that saves and ends the conversation. */
+	private static final String OK = "ok";
+	/** The argument that says the user confirmed. */
+	private static final String CONFIRMED = "confirmed";
+	/** The argument that names a grid row. */
+	private static final String ROW = "row";
+	/** The argument that names the grid of an inline cell. */
+	private static final String GRID = "grid";
+	/** The argument that searches a lookup's records. */
+	private static final String TEXT = "text";
+	/** The argument of the first row of a page. */
+	private static final String START = "start";
+	/** The argument of the first row of a grid's page. */
+	private static final String OFFSET = "offset";
+	/** The argument of a page's size. */
+	private static final String LIMIT = "limit";
+	/** The most rows a page of {@value #FIND} answers. */
+	private static final int FIND_PAGE = 50;
+	/** The most rows a page of {@value #QUERY} answers. */
+	private static final int QUERY_PAGE = 100;
+	/** The most rows a page of {@value #ROWS} answers. */
+	private static final int ROWS_PAGE = 200;
+	/** The procedure name of the automation's before steps. */
+	private static final String BEFORE_AUTOMATION = "Before Automation";
+	/** The procedure name of the automation's after steps. */
+	private static final String AFTER_AUTOMATION = "After Automation";
+	/** The refusals of what the engine cannot do yet, which fail a step as not yet supported. */
+	private static final Set<String> ENGINE_GAPS = Set.of(AgentRefusal.UNSUPPORTED, AgentRefusal.CLIENT_ONLY_HANDLER);
+	/** The severities of a message that is an error. */
+	private static final Set<String> ERRORS = Set.of("error", "fatal");
+	/** The steps that keep addressing the cells of an inline grid row, as in PrimeFaces' executor. */
+	private static final Set<Class<? extends Step>> KEEPS_INLINE_ROW = Set.of(DataEnter.class,
+																				TestValue.class,
+																				LookupDescriptionPick.class,
+																				LookupDescriptionAutoComplete.class,
+																				CaptureValue.class,
+																				Comment.class,
+																				TestSuccess.class,
+																				TestFailure.class);
+
+	private static final Logger LOGGER = LoggerFactory.getLogger(SailEngineExecutor.class);
+
+	/** What each step did, in the order the steps ran. */
+	private final List<EngineStepResult> results = new ArrayList<>();
+	/** The failures recorded under Verify in this automation, in order. */
+	private final List<String> failures = new ArrayList<>();
+	/** The roles each user signs in with, or {@code null} to keep the database's. */
+	private @Nullable SailViewRoles viewRoles;
+	/** The test strategy that replaces the automation's own, or {@code null} for the automation's. */
+	private @Nullable TestStrategy strategyOverride;
+	/** The signed-in agent, or {@code null} when no one is signed in. */
+	private @Nullable AgentPrincipal principal;
+	/** The thread's persistence user from before the first login, put back when the automation ends. */
+	private @Nullable User userBeforeLogin;
+	/** Why the latest login failed, or {@code null} if it succeeded. */
+	private @Nullable String loginError;
+	/** The engine's latest answer, as an MCP client reads it, or {@code null} before the first call. */
+	private @Nullable AgentAnswer lastAnswer;
+	/** The inline grid row whose cells the steps address, or {@code null} when they address the view's fields. */
+	private @Nullable InlineRow inlineRow;
+
+	/** The procedure being run, for failure messages. */
+	private @Nonnull String procedureName = BEFORE_AUTOMATION;
+	/** The current step's number in its procedure, from 1. */
+	private int stepNumber;
+	/** The step being run, or {@code null} between steps. */
+	private @Nullable Step currentStep;
+	/** The step run before the current one in its procedure, or {@code null}. */
+	private @Nullable Step previousStep;
+	/** The step after the current one in its procedure, or {@code null}. */
+	private @Nullable Step nextStep;
+
+	/**
+	 * Creates an executor that keeps the roles the database gives each user and the automations' own test strategies.
+	 */
+	public SailEngineExecutor() {
+		// see useViewRoles and useTestStrategy
+	}
+
+	/**
+	 * Signs each user a script signs in as in with the roles registered for it, instead of the database's.
+	 *
+	 * @param roles the registered roles; never {@code null}
+	 */
+	public final void useViewRoles(@Nonnull SailViewRoles roles) {
+		viewRoles = roles;
+	}
+
+	/**
+	 * Runs the automations under a test strategy other than their own, as {@code -Dsail.testStrategy} does for the
+	 * browser executors.
+	 *
+	 * @param strategy the test strategy, or {@code null} for each automation's own
+	 */
+	public final void useTestStrategy(@Nullable TestStrategy strategy) {
+		strategyOverride = strategy;
+	}
+
+	/**
+	 * Returns what each step did, in the order the steps ran, across every automation this executor ran.
+	 *
+	 * @return the results; an unmodifiable view; never {@code null}
+	 */
+	public final @Nonnull List<EngineStepResult> getResults() {
+		return java.util.Collections.unmodifiableList(results);
+	}
+
+	/**
+	 * Returns the test strategy the steps run under: the override, else the automation's.
+	 *
+	 * @return the strategy, or {@code null} (Assert) if neither gives one
+	 */
+	@Override
+	public @Nullable TestStrategy getTestStrategy() {
+		TestStrategy result = strategyOverride;
+		return (result == null) ? super.getTestStrategy() : result;
+	}
+
+	// The test strategy loop, copied from InterpretedWebDriverExecutor (R5.1.3).
+
+	/**
+	 * Runs the automation's before procedure, interactions and after procedure, applying the test strategy.
+	 *
+	 * @param automation the automation; never {@code null}
+	 * @throws AssertionError at the first failure under Assert, or at the end under Verify when anything failed
+	 */
+	@Override
+	public void executeAutomation(@Nonnull Automation automation) {
+		initialiseAutomation(automation);
+		failures.clear();
+		inlineRow = null;
+		lastAnswer = null;
+		try {
+			Procedure before = automation.getBefore();
+			if (before != null) {
+				runSteps(BEFORE_AUTOMATION, before.getSteps(), true);
+			}
+			for (Interaction interaction : automation.getInteractions()) {
+				executeInteraction(interaction);
+			}
+			Procedure after = automation.getAfter();
+			if (after != null) {
+				runSteps(AFTER_AUTOMATION, after.getSteps(), true);
+			}
+		}
+		finally {
+			signOut();
+			clear();
+		}
+		if (! failures.isEmpty()) {
+			StringBuilder message = new StringBuilder(256);
+			message.append("SAIL automation failed with ").append(failures.size()).append(" failure(s):");
+			for (String failure : failures) {
+				message.append("\n  - ").append(failure);
+			}
+			throw new AssertionError(message.toString());
+		}
+	}
+
+	/**
+	 * Runs the interaction's before procedure, steps and after procedure. Under Verify, the after procedure still runs
+	 * when an earlier step throws, and the next interaction starts with no contexts.
+	 *
+	 * @param interaction the interaction; never {@code null}
+	 */
+	@Override
+	public void executeInteraction(@Nonnull Interaction interaction) {
+		String name = interaction.getName();
+		LOGGER.info("Execute Interaction {}", name);
+		List<Step> steps = new ArrayList<>();
+		Procedure before = interaction.getBefore();
+		if (before != null) {
+			steps.addAll(before.getSteps());
+		}
+		steps.addAll(interaction.getSteps());
+		boolean completed = runSteps(name, steps, false);
+
+		Procedure after = interaction.getAfter();
+		if (after != null) {
+			completed = runSteps(name + " (after)", after.getSteps(), false) && completed;
+		}
+		if (! completed) {
+			// start the next interaction with no stale contexts
+			clear();
+			inlineRow = null;
+		}
+	}
+
+	/**
+	 * Runs steps in order, recording what each did.
+	 *
+	 * @param name the procedure's name, for failure messages; never {@code null}
+	 * @param steps the steps; never {@code null}
+	 * @param halt {@code true} to stop with an error at a step that throws, whatever the strategy
+	 * @return {@code true} if every step ran, {@code false} if a step threw and was recorded under Verify
+	 */
+	@SuppressWarnings("java:S3776") // one linear sequence of steps and checks, as in InterpretedWebDriverExecutor
+	private boolean runSteps(@Nonnull String name, @Nonnull List<Step> steps, boolean halt) {
+		procedureName = name;
+		previousStep = null;
+		for (int i = 0, l = steps.size(); i < l; i++) {
+			Step step = steps.get(i);
+			stepNumber = i + 1;
+			currentStep = step;
+			nextStep = (i + 1 < l) ? steps.get(i + 1) : null;
+			int failuresBefore = failures.size();
+			try {
+				startingStep(step);
+				step.execute(this);
+			}
+			catch (SailFailure e) {
+				// a check that failed under Assert: already described
+				recordStep(step, EngineStepResult.Outcome.FAILED, e.reason);
+				notRun(steps, i + 1);
+				throw e;
+			}
+			catch (NotYetSupportedException e) {
+				String reason = Objects.requireNonNull(e.getMessage());
+				recordStep(step, EngineStepResult.Outcome.NOT_SUPPORTED, reason);
+				String failure = failureMessage(reason);
+				if ((! halt) && (TestStrategy.Verify == getTestStrategy())) {
+					// nothing ran, so the next step can: carry on, to show every step that remains
+					failures.add(failure);
+					LOGGER.info("FAILED: {}", failure);
+					previousStep = step;
+					continue;
+				}
+				notRun(steps, i + 1);
+				throw new SailFailure(failure, reason, e);
+			}
+			catch (Throwable t) { // NOSONAR java:S1181 any step failure, including assertion errors, is a SAIL failure
+				String reason = reason(t);
+				recordStep(step, EngineStepResult.Outcome.FAILED, reason);
+				notRun(steps, i + 1);
+				String failure = failureMessage(reason);
+				if ((! halt) && (TestStrategy.Verify == getTestStrategy())) {
+					failures.add(failure);
+					LOGGER.info("FAILED: {}", failure);
+					return false;
+				}
+				throw new SailFailure(failure, reason, t);
+			}
+			int failuresAfter = failures.size();
+			if (failuresAfter > failuresBefore) {
+				recordStep(step, EngineStepResult.Outcome.FAILED, failures.get(failuresAfter - 1));
+			}
+			else {
+				recordStep(step, EngineStepResult.Outcome.PASSED, null);
+			}
+			previousStep = step;
+		}
+		return true;
+	}
+
+	/**
+	 * Records what a step of the current procedure did.
+	 *
+	 * @param step the step; never {@code null}
+	 * @param outcome what it did; never {@code null}
+	 * @param reason why it failed, or {@code null}
+	 */
+	private void recordStep(@Nonnull Step step, @Nonnull EngineStepResult.Outcome outcome, @Nullable String reason) {
+		results.add(new EngineStepResult(procedureName, stepNumber, opCode(step), InterpretedWebDriverExecutor.describe(step), outcome, reason));
+	}
+
+	/**
+	 * Records the steps of the current procedure from a position on as not run.
+	 *
+	 * @param steps the procedure's steps; never {@code null}
+	 * @param from the position of the first step not run, from 0
+	 */
+	private void notRun(@Nonnull List<Step> steps, int from) {
+		for (int i = from, l = steps.size(); i < l; i++) {
+			Step step = steps.get(i);
+			results.add(new EngineStepResult(procedureName,
+												i + 1,
+												opCode(step),
+												InterpretedWebDriverExecutor.describe(step),
+												EngineStepResult.Outcome.NOT_RUN,
+												"step " + stepNumber + " threw"));
+		}
+	}
+
+	/**
+	 * Applies the test strategy to an assertion: under Assert (or no strategy) a false condition throws; under Verify
+	 * it is recorded and the step carries on; under None nothing is checked.
+	 *
+	 * @param condition {@code true} if the assertion holds
+	 * @param reason describes the failure; called only when the condition is false
+	 * @throws AssertionError under Assert when the condition is false
+	 */
+	protected final void check(boolean condition, @Nonnull Supplier<String> reason) {
+		if (condition || isNoneStrategy()) {
+			return;
+		}
+		String why = reason.get();
+		String failure = failureMessage(why);
+		if (TestStrategy.Verify == getTestStrategy()) {
+			failures.add(failure);
+			LOGGER.info("FAILED: {}", failure);
+		}
+		else {
+			throw new SailFailure(failure, why, null);
+		}
+	}
+
+	/**
+	 * Indicates whether the automation makes no assertions.
+	 *
+	 * @return {@code true} for the None test strategy
+	 */
+	private boolean isNoneStrategy() {
+		return TestStrategy.None == getTestStrategy();
+	}
+
+	/**
+	 * Ends the inline row before a step that does not address its cells, as PrimeFaces' executor does.
+	 *
+	 * @param step the step about to run; never {@code null}
+	 */
+	private void startingStep(@Nonnull Step step) {
+		if ((inlineRow != null) && (! KEEPS_INLINE_ROW.contains(step.getClass()))) {
+			inlineRow = null;
+		}
+	}
+
+	/**
+	 * Builds a failure message naming the procedure, the step and the reason.
+	 *
+	 * @param reason what went wrong; never {@code null}
+	 * @return the message; never {@code null}
+	 */
+	private @Nonnull String failureMessage(@Nonnull String reason) {
+		StringBuilder result = new StringBuilder(128);
+		result.append("Interaction \"").append(procedureName).append("\" step ").append(stepNumber);
+		Step step = currentStep;
+		if (step != null) {
+			result.append(' ').append(InterpretedWebDriverExecutor.describe(step));
+		}
+		return result.append(": ").append(reason).toString();
+	}
+
+	/**
+	 * Describes a throwable as its simple class name and the first line of its message.
+	 *
+	 * @param t the throwable; never {@code null}
+	 * @return the description; never {@code null}
+	 */
+	private static @Nonnull String reason(@Nonnull Throwable t) {
+		String message = t.getMessage();
+		if (message == null) {
+			message = "";
+		}
+		else {
+			int newline = message.indexOf('\n');
+			if (newline > 0) {
+				message = message.substring(0, newline);
+			}
+			message = message.trim();
+		}
+		return t.getClass().getSimpleName() + (message.isEmpty() ? "" : ": " + message);
+	}
+
+	/**
+	 * Returns a step's op-code, as SAIL XML names it, such as {@code dataEnter}.
+	 *
+	 * @param step the step; never {@code null}
+	 * @return the op-code; never {@code null}
+	 */
+	private static @Nonnull String opCode(@Nonnull Step step) {
+		return Introspector.decapitalize(step.getClass().getSimpleName());
+	}
+
+	/**
+	 * Makes the exception that fails a step the executor has no mapping for yet.
+	 *
+	 * @param step the step; never {@code null}
+	 * @return the exception to throw; never {@code null}
+	 */
+	private static @Nonnull NotYetSupportedException notYetSupported(@Nonnull Step step) {
+		return new NotYetSupportedException(NOT_YET_SUPPORTED + opCode(step));
+	}
+
+	// Session
+
+	/**
+	 * Signs in: loads the user, checks the password, and builds the agent principal (see the class comment). A failed
+	 * sign in fails the step, unless the next step is a {@code <testFailure/>}, which then asserts that it failed.
+	 *
+	 * @param login the step; never {@code null}
+	 * @throws IllegalStateException if the sign in fails and the next step is not a {@code <testFailure/>}
+	 */
+	@Override
+	public void executeLogin(@Nonnull Login login) {
+		AbstractPersistence persistence = AbstractPersistence.get();
+		User before = userBeforeLogin;
+		if (before == null) {
+			before = Objects.requireNonNull(persistence.getUser(), "The thread's persistence has no user to run SAIL as");
+			userBeforeLogin = before;
+		}
+		String customerName = login.getCustomer();
+		customerName = (customerName == null) ?
+							Objects.requireNonNull(before.getCustomerName(), "The user to run SAIL as has no customer") :
+							substituteTokens(customerName);
+		String scriptUserName = login.getUser();
+		String userName = substituteTokens(scriptUserName);
+		String password = substituteTokens(login.getPassword());
+
+		principal = null;
+		lastAnswer = null;
+		UserImpl user = signIn(customerName, userName, password);
+		if (user == null) {
+			loginError = "The user name or password is not correct";
+			persistence.setUser(before);
+			if ((! (nextStep instanceof TestFailure)) && (! isNoneStrategy())) {
+				throw new IllegalStateException(String.format("Login as %s failed: %s", userName, loginError));
+			}
+			return;
+		}
+		loginError = null;
+		SailViewRoles roles = viewRoles;
+		List<String> roleNames = (roles == null) ? null : roles.roleNames(scriptUserName, userName);
+		UserImpl agentUser = user;
+		if (roleNames != null) {
+			agentUser = SailUsers.userWithRoles(user, roleNames);
+			ProvidedRepositoryFactory.getNullSafe().resetMenus(agentUser);
+		}
+		AgentPrincipal agent = new AgentPrincipal(agentUser, "sail:" + UUID.randomUUID(), ACTED_BY, Set.of(AgentScope.read, AgentScope.write));
+		principal = agent;
+		persistence.setUser(agent.user());
+	}
+
+	/**
+	 * Loads a user as a sign-in does and checks the password against the stored hash.
+	 *
+	 * @param customerName the customer; never {@code null}
+	 * @param userName the user name; never {@code null}
+	 * @param password the password typed; never {@code null}
+	 * @return the user with its roles, menus and data scope, or {@code null} if the user is unknown, inactive, has no
+	 * 			roles, or the password is wrong
+	 */
+	private static @Nullable UserImpl signIn(@Nonnull String customerName, @Nonnull String userName, @Nonnull String password) {
+		ProvidedRepository repository = ProvidedRepositoryFactory.getNullSafe();
+		UserImpl result;
+		try {
+			result = repository.retrieveUser(customerName + '/' + userName);
+		}
+		catch (@SuppressWarnings("unused") SecurityException | MetaDataException e) {
+			// an inactive user, a user with no roles, or no such customer: refused as a sign in refuses them
+			return null;
+		}
+		if (result == null) {
+			return null;
+		}
+		String hash = result.getPasswordHash();
+		return ((hash != null) && EXT.checkPassword(password, hash)) ? result : null;
+	}
+
+	/**
+	 * Signs out: the agent is forgotten, its conversations are left to expire, and the contexts are cleared.
+	 *
+	 * @param logout the step; never {@code null}
+	 */
+	@Override
+	public void executeLogout(@Nonnull Logout logout) {
+		principal = null;
+		lastAnswer = null;
+		clear();
+	}
+
+	/**
+	 * Forgets the agent and puts the thread's persistence user from before the first login back.
+	 */
+	private void signOut() {
+		principal = null;
+		loginError = null;
+		User before = userBeforeLogin;
+		if (before != null) {
+			AbstractPersistence.get().setUser(before);
+			userBeforeLogin = null;
+		}
+	}
+
+	/**
+	 * Fails: there is no other renderer to switch to without a browser.
+	 *
+	 * @param switchMode the step; never {@code null}
+	 */
+	@Override
+	public void executeSwitchMode(@Nonnull SwitchMode switchMode) {
+		throw notYetSupported(switchMode);
+	}
+
+	// Contexts
+
+	@Override
+	public void executePushListContext(@Nonnull PushListContext push) {
+		push(newContext(push, new EngineContext()));
+	}
+
+	/**
+	 * Pushes an edit context. When it names the document of the view showing (the current context's), it is that view:
+	 * it shares the current context's conversation and frame. Otherwise, as a script pushes one after a step the
+	 * executor cannot follow (such as a link), it is not a frame of any conversation, and the steps that need one fail
+	 * until a step opens a record.
+	 *
+	 * @param push the step; never {@code null}
+	 */
+	@Override
+	public void executePushEditContext(@Nonnull PushEditContext push) {
+		EngineContext pushed = newContext(push, new EngineContext());
+		EngineContext showing = peek();
+		if (showing != null) {
+			EngineContext.Conversation conversation = showing.getConversation();
+			if ((conversation != null) &&
+					(showing.getViewType() != ViewType.list) &&
+					Objects.equals(showing.getModuleName(), pushed.getModuleName()) &&
+					Objects.equals(showing.getDocumentName(), pushed.getDocumentName())) {
+				pushed.frame(conversation, showing.getDepth());
+			}
+		}
+		push(pushed);
+	}
+
+	@Override
+	public void executePopContext(@Nonnull PopContext pop) {
+		pop();
+	}
+
+	@Override
+	public void executeClearContext(@Nonnull ClearContext clear) {
+		clear();
+	}
+
+	// Navigation
+
+	/**
+	 * Pushes a list context for the list; the engine is asked for its rows when a step reads them.
+	 *
+	 * @param list the step; never {@code null}
+	 */
+	@Override
+	public void executeNavigateList(@Nonnull NavigateList list) {
+		PushListContext push = new PushListContext();
+		push.setModuleName(list.getModuleName());
+		push.setDocumentName(list.getDocumentName());
+		push.setQueryName(list.getQueryName());
+		push.setModelName(list.getModelName());
+		executePushListContext(push);
+	}
+
+	/**
+	 * Opens a new record, or the record with the {@code bizId} (its tokens substituted), in a new conversation, and
+	 * pushes a context for its root frame.
+	 *
+	 * @param edit the step; never {@code null}
+	 */
+	@Override
+	public void executeNavigateEdit(@Nonnull NavigateEdit edit) {
+		String moduleName = edit.getModuleName();
+		String documentName = edit.getDocumentName();
+		PushEditContext push = new PushEditContext();
+		push.setModuleName(moduleName);
+		push.setDocumentName(documentName);
+		EngineContext context = newContext(push, new EngineContext());
+		push(context);
+
+		Map<String, Object> arguments = new LinkedHashMap<>();
+		arguments.put(Observations.MODULE, moduleName);
+		arguments.put(Observations.DOCUMENT, documentName);
+		String bizId = edit.getBizId();
+		if (bizId != null) {
+			arguments.put(Observations.BIZ_ID, substituteTokens(bizId));
+		}
+		Map<String, Object> observation = result(call(OPEN, arguments));
+		if (observation != null) {
+			context.frame(new EngineContext.Conversation(c(observation), observation), 0);
+		}
+	}
+
+	@Override
+	public void executeNavigateTree(@Nonnull NavigateTree tree) {
+		throw notYetSupported(tree);
+	}
+
+	@Override
+	public void executeNavigateMap(@Nonnull NavigateMap map) {
+		throw notYetSupported(map);
+	}
+
+	@Override
+	public void executeNavigateCalendar(@Nonnull NavigateCalendar calendar) {
+		throw notYetSupported(calendar);
+	}
+
+	@Override
+	public void executeNavigateLink(@Nonnull NavigateLink link) {
+		throw notYetSupported(link);
+	}
+
+	@Override
+	public void executeNavigateBack(@Nonnull NavigateBack back) {
+		throw notYetSupported(back);
+	}
+
+	@Override
+	public void executeRefresh(@Nonnull Refresh refresh) {
+		throw notYetSupported(refresh);
+	}
+
+	@Override
+	public void executeCloseWindow(@Nonnull CloseWindow close) {
+		throw notYetSupported(close);
+	}
+
+	/**
+	 * Follows a module's menu item: a list item pushes a list context, as {@code <navigateList/>} does, and an edit item
+	 * opens a new record, as {@code <navigateEdit/>} does. The engine has no menu, so the item is found in the module's
+	 * menu metadata, and the tools check the user's access when they read the list or open the record; any other kind
+	 * of item fails as not yet supported.
+	 *
+	 * @param menu the step; never {@code null}
+	 * @throws IllegalStateException if the module's menu has no such item
+	 */
+	@Override
+	public void executeNavigateMenu(@Nonnull NavigateMenu menu) {
+		String moduleName = menu.getModuleName();
+		String itemName = menu.getItemName();
+		MenuItem item = menuItem(moduleName, itemName);
+		if (item == null) {
+			throw new IllegalStateException(String.format("<navigateMenu/> module %s has no menu item %s", moduleName, itemName));
+		}
+		if (item instanceof AbstractDocumentOrQueryOrModelMenuItem listItem) {
+			PushListContext push = new PushListContext();
+			push.setModuleName(moduleName);
+			push.setDocumentName(listItem.getDocumentName());
+			push.setQueryName(listItem.getQueryName());
+			push.setModelName(listItem.getModelName());
+			executePushListContext(push);
+			return;
+		}
+		if (item instanceof EditItem editItem) {
+			NavigateEdit edit = new NavigateEdit();
+			edit.setModuleName(moduleName);
+			edit.setDocumentName(Objects.requireNonNull(editItem.getDocumentName(), "The edit menu item has no document"));
+			executeNavigateEdit(edit);
+			return;
+		}
+		throw new NotYetSupportedException(NOT_YET_SUPPORTED + "navigateMenu to a " + item.getClass().getSimpleName());
+	}
+
+	/**
+	 * Finds a menu item by its path of names or localised names, separated by {@code /}, as the browser executors do.
+	 *
+	 * @param moduleName the module; never {@code null}
+	 * @param itemPath the item's path; never {@code null}
+	 * @return the item, or {@code null} if the module's menu has none on the path
+	 */
+	private static @Nullable MenuItem menuItem(@Nonnull String moduleName, @Nonnull String itemPath) {
+		List<MenuItem> items = customer().getModule(moduleName).getMenu().getItems();
+		MenuItem result = null;
+		for (String part : itemPath.split("/")) {
+			String name = part.trim();
+			if (result instanceof MenuGroup group) {
+				items = group.getItems();
+			}
+			else if (result != null) {
+				return null;
+			}
+			result = null;
+			for (MenuItem candidate : items) {
+				if (name.equals(candidate.getName()) || name.equals(candidate.getLocalisedName())) {
+					result = candidate;
+					break;
+				}
+			}
+			if (result == null) {
+				return null;
+			}
+		}
+		return result;
+	}
+
+	@Override
+	public void executeTestMenu(@Nonnull TestMenu test) {
+		throw notYetSupported(test);
+	}
+
+	@Override
+	public void executeTabSelect(@Nonnull TabSelect tabSelect) {
+		throw notYetSupported(tabSelect);
+	}
+
+	// Data entry and reading
+
+	/**
+	 * Sets a field, or a cell of the inline grid row the steps address: a combo's or radio's option by position, code
+	 * or label; a lookup description by searching its records for the text and picking the first, as SmartClient's
+	 * executor does (blank text clears it); any other value as display text turned into the attribute's typed value
+	 * (see {@link DisplayText}). The text's tokens are substituted.
+	 *
+	 * @param dataEnter the step; never {@code null}
+	 */
+	@Override
+	public void executeDataEnter(@Nonnull DataEnter dataEnter) {
+		EngineContext context = editContext(dataEnter);
+		EngineContext.Conversation conversation = conversation(context, dataEnter);
+		String binding = dataEnter.getBinding();
+		// SAIL XML turns a blank value into null, whatever the getter's annotation says
+		String text = Optional.ofNullable(dataEnter.getValue()).map(value -> substituteTokens(value).replace("\r\n", "\n")).orElse(null);
+		InlineRow row = inlineRow(context, conversation, binding);
+		Map<String, Object> field = (row == null) ?
+										Observations.entry(conversation.observation(), Observations.FIELDS, Observations.BINDING, binding) :
+										row.column(conversation.observation(), binding);
+		if ((row == null) && (field != null) && field.containsKey(Observations.LOOKUP)) {
+			if ((text == null) || text.isEmpty()) {
+				setLookup(conversation, binding, null);
+			}
+			else {
+				searchLookup(conversation, binding, text, null);
+			}
+			return;
+		}
+		Object json = jsonValue(dataEnter, context, row, field, binding, text);
+
+		Map<String, Object> arguments = conversationArguments(conversation);
+		if (row == null) {
+			arguments.put(Observations.BINDING, binding);
+			arguments.put(Observations.VALUE, json);
+		}
+		else {
+			Map<String, Object> cell = new LinkedHashMap<>();
+			cell.put(Observations.BINDING, binding);
+			cell.put(Observations.VALUE, json);
+			cell.put(GRID, row.grid());
+			cell.put(ROW, row.bizId());
+			arguments.put(Observations.VALUES, List.of(cell));
+		}
+		observed(conversation, call(SET, arguments));
+	}
+
+	/**
+	 * Works out the JSON value a data entry sets.
+	 *
+	 * @param dataEnter the step; never {@code null}
+	 * @param context the step's context; never {@code null}
+	 * @param row the inline row the step addresses, or {@code null}
+	 * @param field the observed field or column, or {@code null} if the view does not show it
+	 * @param binding the binding; never {@code null}
+	 * @param text the text typed, or {@code null} for SAIL's blank
+	 * @return the JSON value; or {@code null} to clear
+	 */
+	private static @Nullable Object jsonValue(@Nonnull DataEnter dataEnter,
+											@Nonnull EngineContext context,
+											@Nullable InlineRow row,
+											@Nullable Map<String, Object> field,
+											@Nonnull String binding,
+											@Nullable String text) {
+		Match match = dataEnter.getEffectiveMatch();
+		List<Map<String, Object>> options = (field == null) ? null : options(field);
+		if ((match != Match.index) && (text != null)) {
+			if (options == null) {
+				throw new IllegalStateException(String.format("<dataEnter match=\"%s\"/> needs a combo or radio, and [%s] shows no options", match, binding));
+			}
+			return option(options, binding, text, match);
+		}
+		if ((options != null) && (text != null)) {
+			return indexedOption(context, row, options, binding, text);
+		}
+		if ((field != null) && field.containsKey(Observations.LOOKUP)) {
+			throw new NotYetSupportedException(NOT_YET_SUPPORTED + "dataEnter into a lookup description in a grid cell");
+		}
+		Attribute attribute = attribute(context, row, binding);
+		if (attribute == null) {
+			throw new IllegalStateException("[" + binding + "] is not an attribute that takes data entry");
+		}
+		AttributeType type = attribute.getAttributeType();
+		String typed = text;
+		if ((typed != null) && (type != AttributeType.memo) && (type != AttributeType.markup)) {
+			// a new line typed into a single line field would press the form's default button: a space instead
+			typed = typed.replace('\n', ' ');
+		}
+		return DisplayText.toJson(customer(), attribute, binding, typed);
+	}
+
+	/**
+	 * Returns a field's or column's options.
+	 *
+	 * @param field the field or column; never {@code null}
+	 * @return the options, or {@code null} if it is not a combo or radio
+	 */
+	private static @Nullable List<Map<String, Object>> options(@Nonnull Map<String, Object> field) {
+		return field.containsKey(Observations.OPTIONS) ? Observations.list(field, Observations.OPTIONS) : null;
+	}
+
+	/**
+	 * Returns the code of the option a value names by code or label.
+	 *
+	 * @param options the options; never {@code null}
+	 * @param binding the binding, for the failure; never {@code null}
+	 * @param value the code or label; never {@code null}
+	 * @param match {@link Match#code} or {@link Match#label}; never {@code null}
+	 * @return the option's code; never {@code null}
+	 * @throws IllegalStateException if not exactly one option has it
+	 */
+	private static @Nonnull String option(@Nonnull List<Map<String, Object>> options,
+											@Nonnull String binding,
+											@Nonnull String value,
+											@Nonnull Match match) {
+		String key = (match == Match.code) ? Observations.CODE : Observations.DESCRIPTION;
+		String result = null;
+		int matches = 0;
+		for (Map<String, Object> option : options) {
+			if (value.equals(option.get(key))) {
+				result = (String) option.get(Observations.CODE);
+				matches++;
+			}
+		}
+		if (matches != 1) {
+			throw new IllegalStateException(String.format("[%s] has %s option with the %s '%s'",
+															binding, (matches == 0) ? "no" : "more than one", match, value));
+		}
+		return Objects.requireNonNull(result);
+	}
+
+	/**
+	 * Returns the code of the option at a zero-based position, counting a combo's empty first entry, as the browsers
+	 * show it.
+	 *
+	 * @param context the step's context; never {@code null}
+	 * @param row the inline row, or {@code null}
+	 * @param options the options; never {@code null}
+	 * @param binding the binding; never {@code null}
+	 * @param text the position; never {@code null}
+	 * @return the option's code, or {@code null} for a combo's empty entry
+	 * @throws IllegalStateException if the text is not a position, or no option is there
+	 */
+	private static @Nullable String indexedOption(@Nonnull EngineContext context,
+												@Nullable InlineRow row,
+												@Nonnull List<Map<String, Object>> options,
+												@Nonnull String binding,
+												@Nonnull String text) {
+		int index;
+		try {
+			index = Integer.parseInt(text);
+		}
+		catch (@SuppressWarnings("unused") NumberFormatException e) {
+			throw new IllegalStateException(String.format("<dataEnter/> with binding [%s] needs a zero-based index for a combo or radio, not '%s'", binding, text));
+		}
+		if (row != null) {
+			throw new NotYetSupportedException(NOT_YET_SUPPORTED + "dataEnter of an option by position in a grid cell");
+		}
+		boolean combo = isCombo(context, binding);
+		int position = combo ? index - 1 : index;
+		if ((position < -1) || (position >= options.size()) || ((position == -1) && (! combo))) {
+			throw new IllegalStateException(String.format("[%s] has no option at %d: it has %d", binding, Integer.valueOf(index), Integer.valueOf(options.size())));
+		}
+		return (position == -1) ? null : (String) options.get(position).get(Observations.CODE);
+	}
+
+	/**
+	 * Indicates whether the view of a context shows a binding in a combo (whose list starts with an empty entry),
+	 * rather than a radio.
+	 *
+	 * @param context the context; never {@code null}
+	 * @param binding the binding; never {@code null}
+	 * @return {@code true} for a combo
+	 */
+	private static boolean isCombo(@Nonnull EngineContext context, @Nonnull String binding) {
+		Customer customer = customer();
+		Module module = customer.getModule(Objects.requireNonNull(context.getModuleName()));
+		Document document = module.getDocument(customer, Objects.requireNonNull(context.getDocumentName()));
+		ComboFinder finder = new ComboFinder((CustomerImpl) customer, (ModuleImpl) module, (DocumentImpl) document, editView(context), binding);
+		finder.visit();
+		return finder.found;
+	}
+
+	/**
+	 * Finds whether a view shows a binding in a combo.
+	 */
+	private static final class ComboFinder extends NoOpViewVisitor {
+		/** The binding to find. */
+		private final String binding;
+		/** Whether a combo shows the binding. */
+		private boolean found;
+
+		/**
+		 * Creates a finder.
+		 *
+		 * @param customer the customer; never {@code null}
+		 * @param module the module; never {@code null}
+		 * @param document the document; never {@code null}
+		 * @param view the view; never {@code null}
+		 * @param binding the binding to find; never {@code null}
+		 */
+		ComboFinder(@Nonnull CustomerImpl customer,
+						@Nonnull ModuleImpl module,
+						@Nonnull DocumentImpl document,
+						@Nonnull ViewImpl view,
+						@Nonnull String binding) {
+			super(customer, module, document, view, AGENT_UX_UI);
+			this.binding = binding;
+		}
+
+		@Override
+		public void visitCombo(@Nonnull Combo combo, boolean parentVisible, boolean parentEnabled) {
+			if (binding.equals(combo.getBinding())) {
+				found = true;
+			}
+		}
+	}
+
+	/**
+	 * Asserts that the field (or inline cell) shows the value: its display text, with the attribute's converter; for a
+	 * combo or radio its position, code or label; for a lookup its description; for a check box true or false.
+	 *
+	 * @param test the step; never {@code null}
+	 */
+	@Override
+	public void executeTestValue(@Nonnull TestValue test) {
+		String binding = test.getBinding();
+		// SAIL XML turns a blank value into null, whatever the getter's annotation says
+		String expected = substituteTokens(Objects.toString(test.getValue(), ""));
+		List<String> shown = shown(test, binding);
+		if (isNoneStrategy()) {
+			return;
+		}
+		check(shown.contains(expected), () -> String.format("expected [%s] to show '%s' but it shows '%s'", binding, expected, shown.get(0)));
+	}
+
+	/**
+	 * Keeps the text a field shows in a variable, trimmed, or the part the step's pattern picks.
+	 *
+	 * @param capture the step; never {@code null}
+	 * @throws IllegalStateException if the field shows no text, or the pattern does not match it
+	 */
+	@Override
+	public void executeCaptureValue(@Nonnull CaptureValue capture) {
+		String binding = capture.getBinding();
+		String variable = capture.getVariable();
+		List<String> shown = shown(capture, binding);
+		// a combo's or radio's label is what it shows; its position and code follow
+		String text = shown.get(0).trim();
+		if (text.isEmpty()) {
+			throw new IllegalStateException(String.format("[%s] shows no value to keep in {var:%s}", binding, variable));
+		}
+		String kept = CaptureStep.extract(capture.getPattern(), text);
+		if (kept == null) {
+			throw new IllegalStateException(String.format("[%s] shows '%s', which the pattern %s does not match", binding, text, capture.getPattern()));
+		}
+		putVariable(variable, kept.trim());
+	}
+
+	/**
+	 * Reads what a field, or a cell of the inline row, shows, in every form a SAIL value may name it.
+	 *
+	 * @param step the step, for its context; never {@code null}
+	 * @param binding the binding; never {@code null}
+	 * @return the texts the value matches: first what a browser shows, then for an option its code and position; never
+	 * 			empty
+	 */
+	private @Nonnull List<String> shown(@Nonnull Step step, @Nonnull String binding) {
+		EngineContext context = editContext(step);
+		EngineContext.Conversation conversation = conversation(context, step);
+		InlineRow row = inlineRow(context, conversation, binding);
+		Map<String, Object> field;
+		Object json;
+		if (row == null) {
+			Map<String, Object> arguments = conversationArguments(conversation);
+			arguments.put(Observations.BINDING, binding);
+			Map<String, Object> answer = observed(conversation, call(GET, arguments));
+			if (answer == null) {
+				throw new IllegalStateException("[" + binding + "] cannot be read: " + lastRefusal());
+			}
+			field = Observations.entry(answer, Observations.FIELDS, Observations.BINDING, binding);
+			json = answer.get(Observations.VALUE);
+		}
+		else {
+			field = row.column(conversation.observation(), binding);
+			json = row.value(conversation.observation(), binding);
+		}
+		List<Map<String, Object>> options = (field == null) ? null : options(field);
+		if (options != null) {
+			return optionTexts(context, row, options, binding, json);
+		}
+		if ((field != null) && field.containsKey(Observations.LOOKUP)) {
+			Object description = field.get(Observations.DESCRIPTION);
+			return List.of((description == null) ? "" : description.toString());
+		}
+		Attribute attribute = attribute(context, row, binding);
+		if (attribute == null) {
+			// an implicit attribute, such as bizKey, shown as its text
+			return List.of((json == null) ? "" : json.toString());
+		}
+		return List.of(DisplayText.toDisplay(customer(), attribute, binding, json));
+	}
+
+	/**
+	 * Returns the texts an option value matches: its label, its code and its position (a combo counting its empty first
+	 * entry); for no value, empty, and a combo's position 0.
+	 *
+	 * @param context the step's context; never {@code null}
+	 * @param row the inline row, or {@code null}
+	 * @param options the options; never {@code null}
+	 * @param binding the binding; never {@code null}
+	 * @param json the code, or {@code null}
+	 * @return the texts, the label first; never empty
+	 */
+	private static @Nonnull List<String> optionTexts(@Nonnull EngineContext context,
+													@Nullable InlineRow row,
+													@Nonnull List<Map<String, Object>> options,
+													@Nonnull String binding,
+													@Nullable Object json) {
+		boolean combo = (row == null) && isCombo(context, binding);
+		if (json == null) {
+			return combo ? List.of("", "0") : List.of("");
+		}
+		String code = json.toString();
+		for (int i = 0, l = options.size(); i < l; i++) {
+			Map<String, Object> option = options.get(i);
+			if (code.equals(option.get(Observations.CODE))) {
+				return List.of(String.valueOf(option.get(Observations.DESCRIPTION)), code, String.valueOf(combo ? i + 1 : i));
+			}
+		}
+		return List.of(code);
+	}
+
+	/**
+	 * Returns the attribute a binding names in the context's document, or in the inline row's document.
+	 *
+	 * @param context the context; never {@code null}
+	 * @param row the inline row, or {@code null}
+	 * @param binding the binding; never {@code null}
+	 * @return the attribute, or {@code null} for an implicit one (such as {@code bizKey})
+	 */
+	private static @Nullable Attribute attribute(@Nonnull EngineContext context, @Nullable InlineRow row, @Nonnull String binding) {
+		Customer customer = customer();
+		Module module = customer.getModule(Objects.requireNonNull(context.getModuleName()));
+		Document document = module.getDocument(customer, Objects.requireNonNull(context.getDocumentName()));
+		if (row != null) {
+			Attribute grid = BindUtil.getMetaDataForBinding(customer, module, document, row.grid()).getAttribute();
+			if (! (grid instanceof Relation relation)) {
+				throw new IllegalStateException("[" + row.grid() + "] is not a collection");
+			}
+			document = module.getDocument(customer, relation.getDocumentName());
+			module = customer.getModule(document.getOwningModuleName());
+		}
+		return BindUtil.getMetaDataForBinding(customer, module, document, binding).getAttribute();
+	}
+
+	@Override
+	public void executeTestDataEnter(@Nonnull TestDataEnter testDataEnter) {
+		throw notYetSupported(testDataEnter);
+	}
+
+	@Override
+	public void executeUpload(@Nonnull Upload upload) {
+		throw notYetSupported(upload);
+	}
+
+	@Override
+	public void executeCaptureCell(@Nonnull CaptureCell capture) {
+		throw notYetSupported(capture);
+	}
+
+	@Override
+	public void executeCaptureTitle(@Nonnull CaptureTitle capture) {
+		throw notYetSupported(capture);
+	}
+
+	// Actions
+
+	/**
+	 * Runs a custom action, confirmed as a person clicking OK on its confirmation would, unless the step declines it
+	 * ({@code confirm="false"} on an action with confirmation text, which then does not run); then checks for error
+	 * messages unless {@code testSuccess="false"}. The engine names actions by the class they run, so the step's view
+	 * action is named by its class.
+	 *
+	 * @param action the step; never {@code null}
+	 */
+	@Override
+	public void executeAction(@Nonnull Action action) {
+		EngineContext context = editContext(action);
+		EngineContext.Conversation conversation = conversation(context, action);
+		String name = actionClassName(context, action.getActionName());
+		if (declined(conversation, name, action.getConfirm())) {
+			return;
+		}
+		Map<String, Object> arguments = conversationArguments(conversation);
+		arguments.put(Observations.NAME, name);
+		arguments.put(CONFIRMED, Boolean.TRUE);
+		succeeded(action, conversation, call(ACTION, arguments));
+	}
+
+	/**
+	 * Returns the class an action of the context's view runs, which is how the engine names its actions: a script names
+	 * a view action by its name, and two view actions may run one class.
+	 *
+	 * @param context the context; never {@code null}
+	 * @param name the view action's name; never {@code null}
+	 * @return the action's class name, or the name if the view has no action of that name; never {@code null}
+	 */
+	private static @Nonnull String actionClassName(@Nonnull EngineContext context, @Nonnull String name) {
+		org.skyve.metadata.view.Action viewAction = editView(context).getAction(name);
+		String result = (viewAction == null) ? null : viewAction.getResourceName();
+		return (result == null) ? name : result;
+	}
+
+	/**
+	 * Returns the edit view the engine shows a context's document with.
+	 *
+	 * @param context the context; never {@code null}
+	 * @return the {@code agent} UX/UI's edit view; never {@code null}
+	 */
+	private static @Nonnull ViewImpl editView(@Nonnull EngineContext context) {
+		Customer customer = customer();
+		Module module = customer.getModule(Objects.requireNonNull(context.getModuleName()));
+		Document document = module.getDocument(customer, Objects.requireNonNull(context.getDocumentName()));
+		return (ViewImpl) document.getView(AGENT_UX_UI, customer, ViewType.edit.toString());
+	}
+
+	/**
+	 * Saves, confirmed unless declined; then checks for error messages unless {@code testSuccess="false"}.
+	 *
+	 * @param save the step; never {@code null}
+	 */
+	@Override
+	public void executeSave(@Nonnull Save save) {
+		EngineContext.Conversation conversation = conversation(editContext(save), save);
+		if (declined(conversation, "Save", save.getConfirm())) {
+			return;
+		}
+		Map<String, Object> arguments = conversationArguments(conversation);
+		arguments.put(CONFIRMED, Boolean.TRUE);
+		succeeded(save, conversation, call(SAVE, arguments));
+	}
+
+	/**
+	 * Saves and ends the conversation, confirmed unless declined, and pops its contexts if it ended.
+	 *
+	 * @param ok the step; never {@code null}
+	 */
+	@Override
+	public void executeOk(@Nonnull Ok ok) {
+		EngineContext.Conversation conversation = conversation(editContext(ok), ok);
+		if (declined(conversation, "Save", ok.getConfirm())) {
+			return;
+		}
+		Map<String, Object> arguments = conversationArguments(conversation);
+		arguments.put(CONFIRMED, Boolean.TRUE);
+		if (succeeded(ok, conversation, call(OK, arguments))) {
+			popConversation(conversation);
+		}
+	}
+
+	/**
+	 * Ends the conversation, discarding what was not saved, and pops its contexts.
+	 *
+	 * @param cancel the step; never {@code null}
+	 */
+	@Override
+	public void executeCancel(@Nonnull Cancel cancel) {
+		EngineContext.Conversation conversation = conversation(editContext(cancel), cancel);
+		if (succeeded(cancel, conversation, call(CANCEL, conversationArguments(conversation)))) {
+			popConversation(conversation);
+		}
+	}
+
+	/**
+	 * Deletes the record, confirmed unless declined: the engine holds the delete for the person, and this executor
+	 * confirms it through {@link org.skyve.agent.AgentService#confirm}, standing in for the person (P13). Pops the
+	 * conversation's contexts if it ended.
+	 *
+	 * @param delete the step; never {@code null}
+	 */
+	@Override
+	public void executeDelete(@Nonnull Delete delete) {
+		EngineContext.Conversation conversation = conversation(editContext(delete), delete);
+		if (declined(conversation, "Delete", delete.getConfirm())) {
+			return;
+		}
+		Map<String, Object> arguments = conversationArguments(conversation);
+		arguments.put(CONFIRMED, Boolean.TRUE);
+		AgentAnswer answer = call(DELETE, arguments);
+		AgentConfirmation confirmation = answer.confirmation();
+		if (confirmation != null) {
+			answer = confirm(confirmation.id(), arguments);
+		}
+		if (succeeded(delete, conversation, answer)) {
+			popConversation(conversation);
+		}
+	}
+
+	/**
+	 * Leaves the zoom: the engine validates the frame's bean, and pops it; the context is popped if it did.
+	 *
+	 * @param zoomOut the step; never {@code null}
+	 */
+	@Override
+	public void executeZoomOut(@Nonnull ZoomOut zoomOut) {
+		EngineContext.Conversation conversation = conversation(editContext(zoomOut), zoomOut);
+		if (succeeded(zoomOut, conversation, call(ZOOM_OUT, conversationArguments(conversation)))) {
+			pop();
+		}
+	}
+
+	/**
+	 * Removes the zoomed-in row from its grid, unless declined ({@code confirm="false"}, as the browsers ask first), and
+	 * pops the context if it did.
+	 *
+	 * @param remove the step; never {@code null}
+	 */
+	@Override
+	public void executeRemove(@Nonnull Remove remove) {
+		EngineContext.Conversation conversation = conversation(editContext(remove), remove);
+		if (Boolean.FALSE.equals(remove.getConfirm())) {
+			return;
+		}
+		if (succeeded(remove, conversation, call(REMOVE, conversationArguments(conversation)))) {
+			pop();
+		}
+	}
+
+	/**
+	 * Zooms into an association (the {@code zoomIn} widget), pushing a context for the new frame if it did.
+	 *
+	 * @param zoom the step; never {@code null}
+	 */
+	@Override
+	public void executeZoomIn(@Nonnull ZoomIn zoom) {
+		EngineContext context = editContext(zoom);
+		EngineContext.Conversation conversation = conversation(context, zoom);
+		Map<String, Object> arguments = conversationArguments(conversation);
+		arguments.put(Observations.BINDING, zoom.getBinding());
+		if (succeeded(zoom, conversation, call(ZOOM_IN, arguments))) {
+			pushFrame(context, conversation);
+		}
+	}
+
+	/**
+	 * Indicates whether an action step declines the action's confirmation: {@code confirm="false"} on an action the
+	 * observation shows with confirmation text, which a browser then does not run.
+	 *
+	 * @param conversation the conversation; never {@code null}
+	 * @param name the action's name in the observation; never {@code null}
+	 * @param confirm the step's {@code confirm}, or {@code null}
+	 * @return {@code true} if the action is declined and does not run
+	 */
+	private static boolean declined(@Nonnull EngineContext.Conversation conversation, @Nonnull String name, @Nullable Boolean confirm) {
+		if (! Boolean.FALSE.equals(confirm)) {
+			return false;
+		}
+		Map<String, Object> action = Observations.entry(conversation.observation(), Observations.ACTIONS, Observations.NAME, name);
+		return (action != null) && (action.get(Observations.CONFIRM) != null);
+	}
+
+	/**
+	 * Keeps what an action-like step answered and, unless the step says {@code testSuccess="false"}, checks that it was
+	 * not refused and raised no error message, as a browser checks the page after a click.
+	 *
+	 * @param step the step; never {@code null}
+	 * @param conversation the conversation; never {@code null}
+	 * @param answer the engine's answer; never {@code null}
+	 * @return {@code true} if the engine did it and raised no error message
+	 */
+	private boolean succeeded(@Nonnull AbstractAction step, @Nonnull EngineContext.Conversation conversation, @Nonnull AgentAnswer answer) {
+		Map<String, Object> result = answer.result();
+		if ((result != null) && result.containsKey(Observations.FIELDS)) {
+			conversation.observed(c(result), result);
+		}
+		boolean success = success(answer);
+		if (! Boolean.FALSE.equals(step.getTestSuccess())) {
+			if (! (nextStep instanceof TestFailure)) {
+				refuseEngineGap(answer);
+			}
+			check(success, () -> "expected no error messages after <" + opCode(step) + "/> but " + describeFailure(answer));
+		}
+		return success;
+	}
+
+	// Grids
+
+	/**
+	 * Adds a row to a data grid: zooms into it (pushing a context for the frame), or, for an inline grid, makes it the
+	 * row whose cells the next steps address.
+	 *
+	 * @param nu the step; never {@code null}
+	 */
+	@Override
+	public void executeDataGridNew(@Nonnull DataGridNew nu) {
+		EngineContext context = editContext(nu);
+		EngineContext.Conversation conversation = conversation(context, nu);
+		String binding = nu.getBinding();
+		Set<String> before = bizIds(Observations.dataGrid(conversation.observation(), binding));
+		Map<String, Object> arguments = conversationArguments(conversation);
+		arguments.put(Observations.BINDING, binding);
+		Map<String, Object> observation = observed(conversation, call(ADD, arguments));
+		if (observation == null) {
+			return;
+		}
+		if (Observations.depth(observation) > context.getDepth()) {
+			pushFrame(context, conversation);
+			return;
+		}
+		for (String bizId : bizIds(Observations.dataGrid(observation, binding))) {
+			if (! before.contains(bizId)) {
+				inlineRow = new InlineRow(context, binding, bizId);
+				return;
+			}
+		}
+		throw new IllegalStateException("<dataGridNew/> on [" + binding + "] neither zoomed in nor showed a new row");
+	}
+
+	/**
+	 * Zooms into a row of a data grid, pushing a context for the frame.
+	 *
+	 * @param zoom the step; never {@code null}
+	 */
+	@Override
+	public void executeDataGridZoom(@Nonnull DataGridZoom zoom) {
+		zoomIntoRow(zoom, zoom.getBinding());
+	}
+
+	/**
+	 * Edits a row of a data grid: for an inline grid, makes it the row whose cells the next steps address; otherwise
+	 * zooms into it, as SmartClient's edit does.
+	 *
+	 * @param edit the step; never {@code null}
+	 */
+	@Override
+	public void executeDataGridEdit(@Nonnull DataGridEdit edit) {
+		EngineContext context = editContext(edit);
+		EngineContext.Conversation conversation = conversation(context, edit);
+		String binding = edit.getBinding();
+		Map<String, Object> grid = Observations.dataGrid(conversation.observation(), binding);
+		if (Boolean.TRUE.equals(grid.get(Observations.INLINE))) {
+			inlineRow = new InlineRow(context, binding, gridRow(context, conversation, binding, grid, edit));
+			return;
+		}
+		zoomIntoRow(edit, binding);
+	}
+
+	/**
+	 * Zooms into a row of a data grid, pushing a context for the frame.
+	 *
+	 * @param step the step naming the row; never {@code null}
+	 * @param binding the grid's binding; never {@code null}
+	 */
+	private void zoomIntoRow(@Nonnull GridRowStep step, @Nonnull String binding) {
+		EngineContext context = editContext(step);
+		EngineContext.Conversation conversation = conversation(context, step);
+		Map<String, Object> grid = Observations.dataGrid(conversation.observation(), binding);
+		Map<String, Object> arguments = conversationArguments(conversation);
+		arguments.put(Observations.BINDING, binding);
+		arguments.put(ROW, gridRow(context, conversation, binding, grid, step));
+		if (observed(conversation, call(ZOOM_IN, arguments)) != null) {
+			pushFrame(context, conversation);
+		}
+	}
+
+	/**
+	 * Removes a row of a data grid.
+	 *
+	 * @param remove the step; never {@code null}
+	 */
+	@Override
+	public void executeDataGridRemove(@Nonnull DataGridRemove remove) {
+		rowOperation(remove, remove.getBinding(), REMOVE);
+	}
+
+	/**
+	 * Selects a row of a data grid.
+	 *
+	 * @param select the step; never {@code null}
+	 */
+	@Override
+	public void executeDataGridSelect(@Nonnull DataGridSelect select) {
+		rowOperation(select, select.getBinding(), SELECT);
+	}
+
+	/**
+	 * Runs a tool on a row of a data grid that stays in the frame.
+	 *
+	 * @param step the step naming the row; never {@code null}
+	 * @param binding the grid's binding; never {@code null}
+	 * @param tool {@value #REMOVE} or {@value #SELECT}; never {@code null}
+	 */
+	private void rowOperation(@Nonnull GridRowStep step, @Nonnull String binding, @Nonnull String tool) {
+		EngineContext context = editContext(step);
+		EngineContext.Conversation conversation = conversation(context, step);
+		Map<String, Object> grid = Observations.dataGrid(conversation.observation(), binding);
+		Map<String, Object> arguments = conversationArguments(conversation);
+		arguments.put(Observations.BINDING, binding);
+		arguments.put(ROW, gridRow(context, conversation, binding, grid, step));
+		observed(conversation, call(tool, arguments));
+	}
+
+	@Override
+	public void executeDataGridMove(@Nonnull DataGridMove move) {
+		throw notYetSupported(move);
+	}
+
+	@Override
+	public void executeDataGridLink(@Nonnull DataGridLink link) {
+		throw notYetSupported(link);
+	}
+
+	@Override
+	public void executeListMembershipMove(@Nonnull ListMembershipMove move) {
+		throw notYetSupported(move);
+	}
+
+	/**
+	 * Makes a new record from a list: on a list view, opens a new record of the list's document in a new conversation;
+	 * on an edit view, adds through the list grid, which opens a frame or a new conversation. Pushes a context for it.
+	 *
+	 * @param nu the step; never {@code null}
+	 */
+	@Override
+	public void executeListGridNew(@Nonnull ListGridNew nu) {
+		EngineContext context = context(nu);
+		if (context.getViewType() == ViewType.list) {
+			EngineContext list = listContext(context, nu.getModuleName(), nu.getQueryName(), nu.getDocumentName(), nu.getModelName());
+			openInNewContext(Objects.requireNonNull(list.getModuleName()), Objects.requireNonNull(list.getDocumentName()), null);
+			return;
+		}
+		EngineContext.Conversation conversation = conversation(context, nu);
+		Map<String, Object> grid = Observations.listGrid(conversation.observation(), listName(nu.getQueryName(), nu.getDocumentName()), nu.getModelName());
+		Map<String, Object> arguments = conversationArguments(conversation);
+		arguments.put(Observations.BINDING, grid.get(Observations.NAME));
+		enterFromListGrid(context, conversation, call(ADD, arguments));
+	}
+
+	/**
+	 * Opens a row of a list: on a list view, finds the row in the list's pages and opens it in a new conversation; on
+	 * an edit view, zooms in through the list grid, which opens a frame or a new conversation. Pushes a context for it.
+	 *
+	 * @param zoom the step; never {@code null}
+	 */
+	@Override
+	public void executeListGridZoom(@Nonnull ListGridZoom zoom) {
+		EngineContext context = context(zoom);
+		if (context.getViewType() == ViewType.list) {
+			EngineContext list = listContext(context, zoom.getModuleName(), zoom.getQueryName(), zoom.getDocumentName(), zoom.getModelName());
+			openInNewContext(Objects.requireNonNull(list.getModuleName()),
+								Objects.requireNonNull(list.getDocumentName()),
+								listRow(list, zoom));
+			return;
+		}
+		EngineContext.Conversation conversation = conversation(context, zoom);
+		Map<String, Object> grid = Observations.listGrid(conversation.observation(), listName(zoom.getQueryName(), zoom.getDocumentName()), zoom.getModelName());
+		String name = (String) grid.get(Observations.NAME);
+		Map<String, Object> arguments = conversationArguments(conversation);
+		arguments.put(Observations.BINDING, name);
+		arguments.put(ROW, gridRow(context, conversation, Objects.requireNonNull(name), grid, zoom));
+		enterFromListGrid(context, conversation, call(ZOOM_IN, arguments));
+	}
+
+	/**
+	 * Selects a row of a list grid on an edit view, which sets its selected id binding and runs its selected handlers.
+	 * On a list view, where selecting changes nothing on the server, the row must be in the list.
+	 *
+	 * @param select the step; never {@code null}
+	 */
+	@Override
+	public void executeListGridSelect(@Nonnull ListGridSelect select) {
+		EngineContext context = context(select);
+		if (context.getViewType() == ViewType.list) {
+			// selecting a row of a list view changes nothing on the server: the row must be there
+			listRow(listContext(context, select.getModuleName(), select.getQueryName(), select.getDocumentName(), select.getModelName()), select);
+			return;
+		}
+		EngineContext.Conversation conversation = conversation(context, select);
+		Map<String, Object> grid = Observations.listGrid(conversation.observation(), listName(select.getQueryName(), select.getDocumentName()), select.getModelName());
+		String name = (String) grid.get(Observations.NAME);
+		Map<String, Object> arguments = conversationArguments(conversation);
+		arguments.put(Observations.BINDING, name);
+		arguments.put(ROW, gridRow(context, conversation, Objects.requireNonNull(name), grid, select));
+		observed(conversation, call(SELECT, arguments));
+	}
+
+	/**
+	 * Pushes a context for what a list grid's New or row opened: the root of a new conversation when the answer names
+	 * the conversation it was opened from ({@code openedFrom}), else the next frame of this conversation when the
+	 * answer's zoom path is deeper, else the root of the conversation the answer starts.
+	 *
+	 * @param context the list grid's context; never {@code null}
+	 * @param conversation its conversation; never {@code null}
+	 * @param answer the engine's answer; never {@code null}
+	 */
+	private void enterFromListGrid(@Nonnull EngineContext context, @Nonnull EngineContext.Conversation conversation, @Nonnull AgentAnswer answer) {
+		Map<String, Object> observation = result(answer);
+		if (observation == null) {
+			return;
+		}
+		if ((! observation.containsKey(Observations.OPENED_FROM)) && (Observations.depth(observation) > context.getDepth())) {
+			conversation.observed(c(observation), observation);
+			pushFrame(context, conversation);
+			return;
+		}
+		pushRoot(new EngineContext.Conversation(c(observation), observation));
+	}
+
+	/**
+	 * Returns the name a list grid on an edit view goes by: its query's, or for a document's default query, the
+	 * document's, as {@link NavigateList#listGridIdentifier} names it.
+	 *
+	 * @param queryName the step's query, or {@code null}
+	 * @param documentName the step's document, or {@code null}
+	 * @return the name, or {@code null} if the step names neither
+	 */
+	private static @Nullable String listName(@Nullable String queryName, @Nullable String documentName) {
+		return (queryName == null) ? documentName : queryName;
+	}
+
+	/**
+	 * Resolves the list a list grid step names, or the list the context shows, to a context with its driving
+	 * document.
+	 *
+	 * @param context the step's list context; never {@code null}
+	 * @param moduleName the step's module, or {@code null}
+	 * @param queryName the step's query, or {@code null}
+	 * @param documentName the step's document, or {@code null}
+	 * @param modelName the step's model, or {@code null}
+	 * @return a context (not pushed) holding the list and its driving document; never {@code null}
+	 */
+	private @Nonnull EngineContext listContext(@Nonnull EngineContext context,
+												@Nullable String moduleName,
+												@Nullable String queryName,
+												@Nullable String documentName,
+												@Nullable String modelName) {
+		PushListContext list = context.getList();
+		if ((moduleName != null) || (queryName != null) || (documentName != null) || (modelName != null) || (list == null)) {
+			list = new PushListContext();
+			list.setModuleName((moduleName == null) ? Objects.requireNonNull(context.getModuleName(), "The context has no module") : moduleName);
+			list.setQueryName(queryName);
+			list.setDocumentName((documentName == null) && (queryName == null) ? context.getDocumentName() : documentName);
+			list.setModelName(modelName);
+		}
+		return newContext(list, new EngineContext());
+	}
+
+	/**
+	 * Finds the bizId of the row a list grid step names in a list's pages, through the {@value #QUERY} tool, in the
+	 * list's own order. A model's list cannot be queried yet.
+	 *
+	 * @param list the list's context; never {@code null}
+	 * @param step the step naming the row; never {@code null}
+	 * @return the bizId; never {@code null}
+	 * @throws IllegalStateException if no row is at the position or contains the text
+	 */
+	private @Nonnull String listRow(@Nonnull EngineContext list, @Nonnull GridRowStep step) {
+		PushListContext push = Objects.requireNonNull(list.getList());
+		if (push.getModelName() != null) {
+			throw new NotYetSupportedException(NOT_YET_SUPPORTED + opCode(step) + " on a list of a model, which the query tool does not read");
+		}
+		String result = pagedRow(QUERY, queryArguments(push), START, step, listDocument(list));
+		if (result == null) {
+			throw new IllegalStateException("The list has no " + describeRow(step));
+		}
+		return result;
+	}
+
+	/**
+	 * Starts the {@value #QUERY} tool's arguments for a list: a list of a document's default query names the document
+	 * as its query (ContextualExecutor.newContext), and is passed as the document.
+	 *
+	 * @param push the list; never {@code null}
+	 * @return a new mutable map; never {@code null}
+	 */
+	private static @Nonnull Map<String, Object> queryArguments(@Nonnull PushListContext push) {
+		String moduleName = Objects.requireNonNull(push.getModuleName());
+		String queryName = Objects.requireNonNull(push.getQueryName());
+		Map<String, Object> result = new LinkedHashMap<>();
+		result.put(Observations.MODULE, moduleName);
+		result.put((customer().getModule(moduleName).getMetaDataQuery(queryName) == null) ? Observations.DOCUMENT : QUERY, queryName);
+		result.put(LIMIT, Integer.valueOf(QUERY_PAGE));
+		return result;
+	}
+
+	/**
+	 * Returns the document a list context's rows are of.
+	 *
+	 * @param list the list's context; never {@code null}
+	 * @return the list's driving document; never {@code null}
+	 */
+	private static @Nonnull Document listDocument(@Nonnull EngineContext list) {
+		Customer customer = customer();
+		Module module = customer.getModule(Objects.requireNonNull(list.getModuleName()));
+		return module.getDocument(customer, Objects.requireNonNull(list.getDocumentName()));
+	}
+
+	/**
+	 * Returns the document a grid's rows on an edit view are of: a data grid's collection's, or a list grid's query's
+	 * driving document.
+	 *
+	 * @param context the view's context; never {@code null}
+	 * @param grid the observed grid; never {@code null}
+	 * @return the document, or {@code null} for a grid of a model
+	 */
+	private static @Nullable Document rowDocument(@Nonnull EngineContext context, @Nonnull Map<String, Object> grid) {
+		Customer customer = customer();
+		Module module = customer.getModule(Objects.requireNonNull(context.getModuleName()));
+		if (grid.get(Observations.BINDING) instanceof String binding) {
+			Document document = module.getDocument(customer, Objects.requireNonNull(context.getDocumentName()));
+			Attribute attribute = BindUtil.getMetaDataForBinding(customer, module, document, binding).getAttribute();
+			return (attribute instanceof Relation relation) ? module.getDocument(customer, relation.getDocumentName()) : null;
+		}
+		if (grid.get(Observations.QUERY) instanceof String queryName) {
+			MetaDataQueryDefinition query = module.getMetaDataQuery(queryName);
+			// as the list grid does, a query name that is not a query is a document's default query
+			return (query == null) ?
+						module.getDocument(customer, queryName) :
+						query.getDocumentModule(customer).getDocument(customer, query.getDocumentName());
+		}
+		return null;
+	}
+
+	/**
+	 * Returns rows with each value as a browser's grid shows it: its display text, with the attribute's converter.
+	 * A value whose binding is not an attribute that takes display text (such as an association) is left as the tools
+	 * answer it; the row's description is left as it is.
+	 *
+	 * @param document the rows' document, or {@code null} to leave the values as the tools answer them
+	 * @param rows the rows as the tools answer them; never {@code null}
+	 * @return the rows; never {@code null}
+	 */
+	@SuppressWarnings("unchecked") // a row's values are a JSON object
+	private static @Nonnull List<Map<String, Object>> displayed(@Nullable Document document, @Nonnull List<Map<String, Object>> rows) {
+		if (document == null) {
+			return rows;
+		}
+		Customer customer = customer();
+		Module module = customer.getModule(document.getOwningModuleName());
+		List<Map<String, Object>> result = new ArrayList<>(rows.size());
+		for (Map<String, Object> row : rows) {
+			Map<String, Object> displayed = new LinkedHashMap<>(row);
+			if (row.get(Observations.VALUES) instanceof Map<?, ?> values) {
+				Map<String, Object> texts = new LinkedHashMap<>();
+				for (Map.Entry<String, Object> value : ((Map<String, Object>) values).entrySet()) {
+					String binding = value.getKey();
+					texts.put(binding, displayed(customer, module, document, binding, value.getValue()));
+				}
+				displayed.put(Observations.VALUES, texts);
+			}
+			result.add(displayed);
+		}
+		return result;
+	}
+
+	/**
+	 * Returns a value as a browser's grid shows it.
+	 *
+	 * @param customer the customer; never {@code null}
+	 * @param module the document's module; never {@code null}
+	 * @param document the row's document; never {@code null}
+	 * @param binding the column's binding; never {@code null}
+	 * @param json the value as the tools answer it, or {@code null}
+	 * @return the display text, or the value as the tools answer it if its binding takes no display text
+	 */
+	private static @Nullable Object displayed(@Nonnull Customer customer,
+												@Nonnull Module module,
+												@Nonnull Document document,
+												@Nonnull String binding,
+												@Nullable Object json) {
+		if ((json == null) || (json instanceof Map<?, ?>) || (json instanceof List<?>)) {
+			return json;
+		}
+		Attribute attribute = BindUtil.getMetaDataForBinding(customer, module, document, binding).getAttribute();
+		return ((attribute == null) || (! DisplayText.displays(attribute))) ? json : DisplayText.toDisplay(customer, attribute, binding, json);
+	}
+
+	/**
+	 * Opens a record in a new conversation and pushes a context for its root frame.
+	 *
+	 * @param moduleName the record's module; never {@code null}
+	 * @param documentName the record's document; never {@code null}
+	 * @param bizId the record's bizId, or {@code null} for a new record
+	 */
+	private void openInNewContext(@Nonnull String moduleName, @Nonnull String documentName, @Nullable String bizId) {
+		Map<String, Object> arguments = new LinkedHashMap<>();
+		arguments.put(Observations.MODULE, moduleName);
+		arguments.put(Observations.DOCUMENT, documentName);
+		if (bizId != null) {
+			arguments.put(Observations.BIZ_ID, bizId);
+		}
+		Map<String, Object> observation = result(call(OPEN, arguments));
+		if (observation != null) {
+			pushRoot(new EngineContext.Conversation(c(observation), observation));
+		}
+	}
+
+	/**
+	 * Returns the bizId of the row of a grid on the view that a step names, reading further pages through the
+	 * {@value #ROWS} tool when the observation's first rows do not have it.
+	 *
+	 * @param context the view's context; never {@code null}
+	 * @param conversation the conversation; never {@code null}
+	 * @param binding the grid's binding or name; never {@code null}
+	 * @param grid the observed grid; never {@code null}
+	 * @param step the step naming the row; never {@code null}
+	 * @return the bizId; never {@code null}
+	 * @throws IllegalStateException if no row is at the position or contains the text
+	 */
+	private @Nonnull String gridRow(@Nonnull EngineContext context,
+									@Nonnull EngineContext.Conversation conversation,
+									@Nonnull String binding,
+									@Nonnull Map<String, Object> grid,
+									@Nonnull GridRowStep step) {
+		Integer row = step.getRow();
+		String rowContaining = step.getRowContaining();
+		if (rowContaining != null) {
+			rowContaining = substituteTokens(rowContaining);
+		}
+		Document document = rowDocument(context, grid);
+		String result = Observations.rowBizId(displayed(document, Observations.list(grid, Observations.ROWS)), row, rowContaining);
+		if ((result == null) && Boolean.TRUE.equals(grid.get(Observations.TRUNCATED))) {
+			Map<String, Object> arguments = conversationArguments(conversation);
+			arguments.put(Observations.BINDING, binding);
+			arguments.put(LIMIT, Integer.valueOf(ROWS_PAGE));
+			result = pagedRow(ROWS, arguments, OFFSET, step, document);
+		}
+		if (result == null) {
+			throw new IllegalStateException("[" + binding + "] has no " + describeRow(step));
+		}
+		return result;
+	}
+
+	/**
+	 * Pages through a tool's rows to the row a step names.
+	 *
+	 * @param tool the tool that answers pages of rows; never {@code null}
+	 * @param arguments the tool's arguments without the page's start; never {@code null}
+	 * @param startKey the argument of the page's first row; never {@code null}
+	 * @param step the step naming the row; never {@code null}
+	 * @param document the rows' document, to match their values' display text, or {@code null} to match the values as
+	 * 			the tools answer them
+	 * @return the bizId, or {@code null} if no row is at the position or contains the text
+	 */
+	private @Nullable String pagedRow(@Nonnull String tool,
+										@Nonnull Map<String, Object> arguments,
+										@Nonnull String startKey,
+										@Nonnull GridRowStep step,
+										@Nullable Document document) {
+		Integer row = step.getRow();
+		String rowContaining = step.getRowContaining();
+		if (rowContaining != null) {
+			rowContaining = substituteTokens(rowContaining);
+		}
+		int start = 0;
+		while (true) {
+			arguments.put(startKey, Integer.valueOf(start));
+			Map<String, Object> page = result(call(tool, arguments));
+			if (page == null) {
+				throw new IllegalStateException("The rows cannot be read: " + lastRefusal());
+			}
+			// the rows tool answers an observation with the page in its grid; query and find answer the page itself
+			Map<String, Object> source = page.containsKey(Observations.GRIDS) ?
+											Observations.grid(page, (String) Objects.requireNonNull(arguments.get(Observations.BINDING))) :
+											page;
+			List<Map<String, Object>> rows = Observations.list(source, Observations.ROWS);
+			Integer index = (row == null) ? null : Integer.valueOf(row.intValue() - start);
+			String result = Observations.rowBizId(displayed(document, rows), index, rowContaining);
+			if ((result != null) || rows.isEmpty() || (! Observations.hasMore(source, start + rows.size()))) {
+				return result;
+			}
+			start += rows.size();
+		}
+	}
+
+	/**
+	 * Describes the row a step names, for a failure message.
+	 *
+	 * @param step the step; never {@code null}
+	 * @return the description; never {@code null}
+	 */
+	private @Nonnull String describeRow(@Nonnull GridRowStep step) {
+		Integer row = step.getRow();
+		return (row != null) ? "row " + row : "row containing '" + substituteTokens(String.valueOf(step.getRowContaining())) + "'";
+	}
+
+	/**
+	 * Returns the bizIds of a grid's observed rows.
+	 *
+	 * @param grid the grid; never {@code null}
+	 * @return the bizIds; never {@code null}
+	 */
+	private static @Nonnull Set<String> bizIds(@Nonnull Map<String, Object> grid) {
+		Set<String> result = new HashSet<>();
+		for (Map<String, Object> row : Observations.list(grid, Observations.ROWS)) {
+			result.add((String) row.get(Observations.BIZ_ID));
+		}
+		return result;
+	}
+
+	/**
+	 * Asserts how many rows of a grid contain some text, or how many it has: a list view's rows (its list, or the list
+	 * the step names) through the {@value #QUERY} tool, with no filter; a grid on the current edit view (a data grid by
+	 * binding, a list grid by query or model) from a fresh observation. Values are matched as their display text.
+	 *
+	 * @param test the step; never {@code null}
+	 */
+	@Override
+	public void executeTestGridRows(@Nonnull TestGridRows test) {
+		EngineContext context = context(test);
+		String containing = test.getRowContaining();
+		String rowContaining = (containing == null) ? null : substituteTokens(containing);
+		int rows = (context.getViewType() == ViewType.list) ? listRows(context, test, rowContaining) : viewGridRows(context, test, rowContaining);
+		Integer min = test.getMinRows();
+		Integer max = test.getMaxRows();
+		String range;
+		if (min == null) {
+			range = "at most " + max;
+		}
+		else if (max == null) {
+			range = "at least " + min;
+		}
+		else {
+			range = min + " to " + max;
+		}
+		String within = (rowContaining == null) ? "" : " containing '" + rowContaining + "'";
+		check(((min == null) || (rows >= min.intValue())) && ((max == null) || (rows <= max.intValue())),
+				() -> String.format("expected %s rows%s but found %d", range, within, Integer.valueOf(rows)));
+	}
+
+	/**
+	 * Counts the rows of a list, through every page of the {@value #QUERY} tool.
+	 *
+	 * @param context the list view's context; never {@code null}
+	 * @param test the step, which may name another list; never {@code null}
+	 * @param rowContaining the text the rows counted contain, or {@code null} for every row
+	 * @return the count
+	 */
+	private int listRows(@Nonnull EngineContext context, @Nonnull TestGridRows test, @Nullable String rowContaining) {
+		EngineContext list = listContext(context, test.getModuleName(), test.getQueryName(), test.getDocumentName(), test.getModelName());
+		PushListContext push = Objects.requireNonNull(list.getList());
+		if (push.getModelName() != null) {
+			throw new NotYetSupportedException(NOT_YET_SUPPORTED + "testGridRows on a list of a model, which the query tool does not read");
+		}
+		Map<String, Object> arguments = queryArguments(push);
+		Document document = listDocument(list);
+		int result = 0;
+		int start = 0;
+		while (true) {
+			arguments.put(START, Integer.valueOf(start));
+			Map<String, Object> page = result(call(QUERY, arguments));
+			if (page == null) {
+				throw new IllegalStateException("The list cannot be read: " + lastRefusal());
+			}
+			List<Map<String, Object>> rows = Observations.list(page, Observations.ROWS);
+			result += Observations.count(displayed(document, rows), rowContaining);
+			if (rows.isEmpty() || (! Observations.hasMore(page, start + rows.size()))) {
+				return result;
+			}
+			start += rows.size();
+		}
+	}
+
+	/**
+	 * Counts the rows of a grid on the current edit view, from a fresh observation.
+	 *
+	 * @param context the edit view's context; never {@code null}
+	 * @param test the step; never {@code null}
+	 * @param rowContaining the text the rows counted contain, or {@code null} for every row
+	 * @return the count
+	 */
+	private int viewGridRows(@Nonnull EngineContext context, @Nonnull TestGridRows test, @Nullable String rowContaining) {
+		EngineContext.Conversation conversation = conversation(context, test);
+		Map<String, Object> observation = observed(conversation, call("observe", conversationArguments(conversation)));
+		if (observation == null) {
+			throw new IllegalStateException("The view cannot be observed: " + lastRefusal());
+		}
+		String binding = test.getBinding();
+		Map<String, Object> grid = (binding == null) ?
+										Observations.listGrid(observation, listName(test.getQueryName(), test.getDocumentName()), test.getModelName()) :
+										Observations.dataGrid(observation, binding);
+		if (Boolean.TRUE.equals(grid.get(Observations.TRUNCATED))) {
+			throw new NotYetSupportedException(NOT_YET_SUPPORTED + "testGridRows of a grid with more rows than the observation shows");
+		}
+		return Observations.count(displayed(rowDocument(context, grid), Observations.list(grid, Observations.ROWS)), rowContaining);
+	}
+
+	@Override
+	public void executeListGridFilter(@Nonnull ListGridFilter filter) {
+		throw notYetSupported(filter);
+	}
+
+	@Override
+	public void executeListGridClearFilter(@Nonnull ListGridClearFilter clear) {
+		throw notYetSupported(clear);
+	}
+
+	@Override
+	public void executeListGridSort(@Nonnull ListGridSort sort) {
+		throw notYetSupported(sort);
+	}
+
+	@Override
+	public void executeListGridTool(@Nonnull ListGridTool tool) {
+		throw notYetSupported(tool);
+	}
+
+	// Lookups
+
+	/**
+	 * Picks a lookup's record: the row at a position of its drop down, or the first row containing some text, from the
+	 * records {@value #FIND} answers, then sets the lookup to it.
+	 *
+	 * @param pick the step; never {@code null}
+	 */
+	@Override
+	public void executeLookupDescriptionPick(@Nonnull LookupDescriptionPick pick) {
+		EngineContext context = editContext(pick);
+		EngineContext.Conversation conversation = conversation(context, pick);
+		String binding = pick.getBinding();
+		refuseInlineLookup(context, conversation, binding, pick);
+		Map<String, Object> arguments = conversationArguments(conversation);
+		arguments.put(Observations.BINDING, binding);
+		arguments.put(LIMIT, Integer.valueOf(FIND_PAGE));
+		String bizId = pagedRow(FIND, arguments, START, pick, null);
+		if (bizId == null) {
+			throw new IllegalStateException("Lookup [" + binding + "] offers no " + describeRow(pick));
+		}
+		setLookup(conversation, binding, bizId);
+	}
+
+	/**
+	 * Searches a lookup's records for the step's text, as a person typing into it, and picks the first, or the first
+	 * containing the step's {@code pick}, then sets the lookup to it.
+	 *
+	 * @param complete the step; never {@code null}
+	 */
+	@Override
+	public void executeLookupDescriptionAutoComplete(@Nonnull LookupDescriptionAutoComplete complete) {
+		EngineContext context = editContext(complete);
+		EngineContext.Conversation conversation = conversation(context, complete);
+		String binding = complete.getBinding();
+		refuseInlineLookup(context, conversation, binding, complete);
+		String pick = complete.getPick();
+		searchLookup(conversation, binding, substituteTokens(complete.getSearch()), (pick == null) ? null : substituteTokens(pick));
+	}
+
+	/**
+	 * Searches a lookup's records for some text, as a person typing into it, and sets the lookup to the first, or the
+	 * first containing some other text.
+	 *
+	 * @param conversation the conversation; never {@code null}
+	 * @param binding the lookup's binding; never {@code null}
+	 * @param search the text typed; never {@code null}
+	 * @param picked the text the record picked contains, or {@code null} for the first
+	 * @throws IllegalStateException if the lookup cannot be searched, or offers no such record
+	 */
+	private void searchLookup(@Nonnull EngineContext.Conversation conversation,
+								@Nonnull String binding,
+								@Nonnull String search,
+								@Nullable String picked) {
+		Map<String, Object> arguments = conversationArguments(conversation);
+		arguments.put(Observations.BINDING, binding);
+		arguments.put(TEXT, search);
+		arguments.put(LIMIT, Integer.valueOf(FIND_PAGE));
+		arguments.put(START, Integer.valueOf(0));
+		Map<String, Object> found = result(call(FIND, arguments));
+		if (found == null) {
+			throw new IllegalStateException("Lookup [" + binding + "] cannot be searched: " + lastRefusal());
+		}
+		List<Map<String, Object>> rows = Observations.list(found, Observations.ROWS);
+		String bizId = (picked == null) ? Observations.rowBizId(rows, Integer.valueOf(0), null) : Observations.rowBizId(rows, null, picked);
+		if (bizId == null) {
+			throw new IllegalStateException(String.format("Lookup [%s] offers no record for '%s'%s",
+															binding, search, (picked == null) ? "" : " containing '" + picked + "'"));
+		}
+		setLookup(conversation, binding, bizId);
+	}
+
+	/**
+	 * Fails a lookup step that addresses a cell of an inline grid row, which the tools do not search yet.
+	 *
+	 * @param context the step's context; never {@code null}
+	 * @param conversation the conversation; never {@code null}
+	 * @param binding the lookup's binding; never {@code null}
+	 * @param step the step; never {@code null}
+	 */
+	private void refuseInlineLookup(@Nonnull EngineContext context,
+									@Nonnull EngineContext.Conversation conversation,
+									@Nonnull String binding,
+									@Nonnull Step step) {
+		if (inlineRow(context, conversation, binding) != null) {
+			throw new NotYetSupportedException(NOT_YET_SUPPORTED + opCode(step) + " in a grid cell");
+		}
+	}
+
+	/**
+	 * Sets a lookup to a record.
+	 *
+	 * @param conversation the conversation; never {@code null}
+	 * @param binding the lookup's binding; never {@code null}
+	 * @param bizId the record's bizId, or {@code null} to clear the lookup
+	 */
+	private void setLookup(@Nonnull EngineContext.Conversation conversation, @Nonnull String binding, @Nullable String bizId) {
+		Map<String, Object> arguments = conversationArguments(conversation);
+		arguments.put(Observations.BINDING, binding);
+		arguments.put(Observations.VALUE, bizId);
+		observed(conversation, call(SET, arguments));
+	}
+
+	/**
+	 * Makes a new record for a lookup (its New), in a frame of the conversation; pushes a context for it.
+	 *
+	 * @param nu the step; never {@code null}
+	 */
+	@Override
+	public void executeLookupDescriptionNew(@Nonnull LookupDescriptionNew nu) {
+		zoomIntoLookup(nu.getBinding(), ADD, nu);
+	}
+
+	/**
+	 * Zooms into a lookup's record (its Edit), in a frame of the conversation; pushes a context for it.
+	 *
+	 * @param edit the step; never {@code null}
+	 */
+	@Override
+	public void executeLookupDescriptionEdit(@Nonnull LookupDescriptionEdit edit) {
+		zoomIntoLookup(edit.getBinding(), ZOOM_IN, edit);
+	}
+
+	/**
+	 * Runs a lookup's New or Edit and pushes a context for its frame.
+	 *
+	 * @param binding the lookup's binding; never {@code null}
+	 * @param tool {@value #ADD} or {@value #ZOOM_IN}; never {@code null}
+	 * @param step the step; never {@code null}
+	 */
+	private void zoomIntoLookup(@Nonnull String binding, @Nonnull String tool, @Nonnull Step step) {
+		EngineContext context = editContext(step);
+		EngineContext.Conversation conversation = conversation(context, step);
+		Map<String, Object> arguments = conversationArguments(conversation);
+		arguments.put(Observations.BINDING, binding);
+		if (observed(conversation, call(tool, arguments)) != null) {
+			pushFrame(context, conversation);
+		}
+	}
+
+	// Assertions and housekeeping
+
+	/**
+	 * Asserts that the latest login succeeded, straight after it, or that the engine's latest answer was not a refusal
+	 * and raised no error message.
+	 *
+	 * @param test the step; never {@code null}
+	 */
+	@Override
+	public void executeTestSuccess(@Nonnull TestSuccess test) {
+		if (previousStep instanceof Login) {
+			check(loginError == null, () -> "expected the login to succeed but it failed: " + loginError);
+			return;
+		}
+		AgentAnswer answer = lastAnswer;
+		check((answer == null) || success(answer), () -> "expected success but " + describeFailure(Objects.requireNonNull(answer)));
+	}
+
+	/**
+	 * Asserts that the latest login failed, straight after it, or that the engine's latest answer was a refusal or
+	 * raised an error message, containing the step's message if it has one.
+	 *
+	 * @param test the step; never {@code null}
+	 */
+	@Override
+	public void executeTestFailure(@Nonnull TestFailure test) {
+		String message = test.getMessage();
+		String expected = (message == null) ? null : substituteTokens(message);
+		if (previousStep instanceof Login) {
+			String error = loginError;
+			check((error != null) && ((expected == null) || error.contains(expected)),
+					() -> (error == null) ? "expected the login to fail but it succeeded" : "expected the login error to contain '" + expected + "' but it was: " + error);
+			return;
+		}
+		AgentAnswer answer = lastAnswer;
+		check((answer != null) && failed(answer, expected),
+				() -> "expected " + ((expected == null) ? "a failure" : "a failure containing '" + expected + "'") + " but " +
+						((answer == null) ? "the engine was not called" : describeAnswer(answer)));
+	}
+
+	/**
+	 * Writes the comment, its tokens substituted, to the log.
+	 *
+	 * @param comment the step; never {@code null}
+	 */
+	@Override
+	public void executeComment(@Nonnull Comment comment) {
+		String text = comment.getComment();
+		LOGGER.info("    {}", (text == null) ? "" : substituteTokens(text));
+	}
+
+	@Override
+	public void executeTestMessage(@Nonnull TestMessage test) {
+		throw notYetSupported(test);
+	}
+
+	@Override
+	public void executeTestWidget(@Nonnull TestWidget test) {
+		throw notYetSupported(test);
+	}
+
+	@Override
+	public void executePause(@Nonnull Pause pause) {
+		throw notYetSupported(pause);
+	}
+
+	@Override
+	public void executeExecute(@Nonnull Execute execute) {
+		throw notYetSupported(execute);
+	}
+
+	@Override
+	public void executeExecuteAsync(@Nonnull ExecuteAsync execute) {
+		throw notYetSupported(execute);
+	}
+
+	@Override
+	public void executeWaitFor(@Nonnull WaitFor wait) {
+		throw notYetSupported(wait);
+	}
+
+	@Override
+	public void executeTestScript(@Nonnull TestScript test) {
+		throw notYetSupported(test);
+	}
+
+	@Override
+	public void executeCall(@Nonnull Call call) {
+		throw notYetSupported(call);
+	}
+
+	// The engine
+
+	/**
+	 * Calls a tool as the signed-in agent, with its arguments and answer making a JSON round trip as over MCP, and
+	 * keeps the answer for {@code <testSuccess/>} and {@code <testFailure/>}.
+	 *
+	 * @param tool the tool; never {@code null}
+	 * @param arguments the arguments; never {@code null}
+	 * @return the answer, as an MCP client reads it; never {@code null}
+	 * @throws IllegalStateException if no one is signed in
+	 */
+	private @Nonnull AgentAnswer call(@Nonnull String tool, @Nonnull Map<String, Object> arguments) {
+		AgentPrincipal agent = signedIn();
+		AbstractPersistence persistence = AbstractPersistence.get();
+		persistence.setUser(agent.user());
+		AgentAnswer answer;
+		try {
+			answer = EXT.getAgentService().call(agent, tool, json(arguments));
+		}
+		finally {
+			// a write tool ended the thread's transaction; a read tool leaves it to the caller, who rolls it back
+			persistence.rollback();
+			persistence.begin();
+		}
+		return keep(answer);
+	}
+
+	/**
+	 * Confirms a held delete as the person would, through {@link org.skyve.agent.AgentService#confirm}.
+	 *
+	 * @param id the confirmation's id; never {@code null}
+	 * @param arguments the delete's arguments; never {@code null}
+	 * @return the answer, as an MCP client reads it; never {@code null}
+	 */
+	private @Nonnull AgentAnswer confirm(@Nonnull String id, @Nonnull Map<String, Object> arguments) {
+		AgentPrincipal agent = signedIn();
+		AbstractPersistence persistence = AbstractPersistence.get();
+		persistence.setUser(agent.user());
+		AgentAnswer answer;
+		try {
+			answer = EXT.getAgentService().confirm(agent, id, DELETE, json(arguments));
+		}
+		finally {
+			persistence.rollback();
+			persistence.begin();
+		}
+		return keep(answer);
+	}
+
+	/**
+	 * Keeps an answer, as an MCP client reads it, as the latest.
+	 *
+	 * @param answer the engine's answer; never {@code null}
+	 * @return the answer after a JSON round trip of its result and detail; never {@code null}
+	 */
+	private @Nonnull AgentAnswer keep(@Nonnull AgentAnswer answer) {
+		Map<String, Object> result = answer.result();
+		Map<String, Object> detail = answer.detail();
+		AgentAnswer kept = new AgentAnswer((result == null) ? null : json(result),
+											answer.code(),
+											answer.message(),
+											(detail == null) ? null : json(detail),
+											answer.confirmation());
+		lastAnswer = kept;
+		return kept;
+	}
+
+	/**
+	 * Returns the signed-in agent.
+	 *
+	 * @return the agent; never {@code null}
+	 * @throws IllegalStateException if no one is signed in
+	 */
+	private @Nonnull AgentPrincipal signedIn() {
+		AgentPrincipal result = principal;
+		if (result == null) {
+			throw new IllegalStateException("No one is signed in: a <login/> must succeed first");
+		}
+		return result;
+	}
+
+	/**
+	 * Makes a JSON round trip of a map, as an MCP transport writes and reads it.
+	 *
+	 * @param map the map; never {@code null}
+	 * @return the map as JSON reads it: strings, {@link Long}s, {@link java.math.BigDecimal}s, booleans, lists and
+	 * 			maps; never {@code null}
+	 */
+	private static @Nonnull Map<String, Object> json(@Nonnull Map<String, Object> map) {
+		try {
+			return Objects.requireNonNull(JSON.unmarshall(JSON.marshall(map), Map.class));
+		}
+		catch (Exception e) {
+			throw new IllegalStateException("Could not make a JSON round trip of " + map.keySet(), e);
+		}
+	}
+
+	/**
+	 * Returns the customer of the signed-in user.
+	 *
+	 * @return the customer; never {@code null}
+	 */
+	private static @Nonnull Customer customer() {
+		return CORE.getUser().getCustomer();
+	}
+
+	/**
+	 * Returns a result, or, for a refusal, throws unless the next step is a {@code <testFailure/>}, which then checks
+	 * it.
+	 *
+	 * @param answer the answer; never {@code null}
+	 * @return the result, or {@code null} for a refusal the next step checks
+	 * @throws IllegalStateException for a refusal the next step does not check
+	 * @throws UnsupportedOperationException (not yet supported) for a refusal because the engine cannot do it yet
+	 */
+	private @Nullable Map<String, Object> result(@Nonnull AgentAnswer answer) {
+		Map<String, Object> result = answer.result();
+		if ((result == null) && (! (nextStep instanceof TestFailure)) && (! isNoneStrategy())) {
+			refuseEngineGap(answer);
+			throw new IllegalStateException("The engine refused: " + describeAnswer(answer));
+		}
+		return result;
+	}
+
+	/**
+	 * Fails a step as not yet supported when the engine refused it because it cannot do it yet: a value type it cannot
+	 * read or set, or a client-only event handler (2b), rather than because the step was wrong.
+	 *
+	 * @param answer the refusal; never {@code null}
+	 * @throws UnsupportedOperationException (not yet supported) for such a refusal
+	 */
+	private static void refuseEngineGap(@Nonnull AgentAnswer answer) {
+		String code = answer.code();
+		// an immutable set refuses to look for null
+		if ((code != null) && ENGINE_GAPS.contains(code)) {
+			throw new NotYetSupportedException(NOT_YET_SUPPORTED + "by the engine (" + code + ": " + answer.message() + ")");
+		}
+	}
+
+	/**
+	 * Returns a result, as {@link #result(AgentAnswer)} does, keeping it as the conversation's latest observation.
+	 *
+	 * @param conversation the conversation; never {@code null}
+	 * @param answer the answer; never {@code null}
+	 * @return the observation, or {@code null} for a refusal the next step checks
+	 */
+	private @Nullable Map<String, Object> observed(@Nonnull EngineContext.Conversation conversation, @Nonnull AgentAnswer answer) {
+		Map<String, Object> result = result(answer);
+		if ((result != null) && result.containsKey(Observations.FIELDS)) {
+			conversation.observed(c(result), result);
+		}
+		return result;
+	}
+
+	/**
+	 * Returns an observation's {@code c}.
+	 *
+	 * @param observation the observation; never {@code null}
+	 * @return the conversation's {@code c}; never {@code null}
+	 */
+	private static @Nonnull String c(@Nonnull Map<String, Object> observation) {
+		return (String) Objects.requireNonNull(observation.get(Observations.C), "The observation has no c");
+	}
+
+	/**
+	 * Starts a tool's arguments with the conversation's {@code c}.
+	 *
+	 * @param conversation the conversation; never {@code null}
+	 * @return a new mutable map; never {@code null}
+	 */
+	private static @Nonnull Map<String, Object> conversationArguments(@Nonnull EngineContext.Conversation conversation) {
+		Map<String, Object> result = new LinkedHashMap<>();
+		result.put(Observations.C, conversation.c());
+		return result;
+	}
+
+	/**
+	 * Indicates whether an answer is a success: not a refusal, and no error message.
+	 *
+	 * @param answer the answer; never {@code null}
+	 * @return {@code true} for a success
+	 */
+	private static boolean success(@Nonnull AgentAnswer answer) {
+		Map<String, Object> result = answer.result();
+		return (result != null) && errorMessages(result).isEmpty();
+	}
+
+	/**
+	 * Indicates whether an answer is a failure (a refusal, or an error message) whose text contains some text.
+	 *
+	 * @param answer the answer; never {@code null}
+	 * @param expected the text, or {@code null} for any failure
+	 * @return {@code true} for such a failure
+	 */
+	@SuppressWarnings("unchecked") // a refusal's detail is maps, lists and scalars
+	private static boolean failed(@Nonnull AgentAnswer answer, @Nullable String expected) {
+		List<String> texts = new ArrayList<>();
+		Map<String, Object> result = answer.result();
+		if (result == null) {
+			texts.add(Objects.requireNonNull(answer.message()));
+			Map<String, Object> detail = answer.detail();
+			Object messages = (detail == null) ? null : detail.get(Observations.MESSAGES);
+			if (messages instanceof List<?> list) {
+				for (Object text : (List<Object>) list) {
+					texts.add(String.valueOf(text));
+				}
+			}
+		}
+		else {
+			texts.addAll(errorMessages(result));
+			if (texts.isEmpty()) {
+				return false;
+			}
+		}
+		if (expected == null) {
+			return true;
+		}
+		for (String text : texts) {
+			if (text.contains(expected)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Returns the error messages of an observation.
+	 *
+	 * @param observation the observation; never {@code null}
+	 * @return the messages' texts; never {@code null}
+	 */
+	private static @Nonnull List<String> errorMessages(@Nonnull Map<String, Object> observation) {
+		List<String> result = new ArrayList<>();
+		for (Map<String, Object> message : Observations.list(observation, Observations.MESSAGES)) {
+			Object severity = message.get(Observations.SEVERITY);
+			if ((severity != null) && ERRORS.contains(severity)) {
+				result.add(String.valueOf(message.get(Observations.SUMMARY)));
+			}
+		}
+		return result;
+	}
+
+	/**
+	 * Describes why an answer is not a success, for a failure message.
+	 *
+	 * @param answer the answer; never {@code null}
+	 * @return the description; never {@code null}
+	 */
+	private static @Nonnull String describeFailure(@Nonnull AgentAnswer answer) {
+		Map<String, Object> result = answer.result();
+		return (result == null) ? "the engine refused: " + describeAnswer(answer) : "found error messages " + errorMessages(result);
+	}
+
+	/**
+	 * Describes an answer, for a failure message: a refusal's code, message and messages, or a result's messages.
+	 *
+	 * @param answer the answer; never {@code null}
+	 * @return the description; never {@code null}
+	 */
+	private static @Nonnull String describeAnswer(@Nonnull AgentAnswer answer) {
+		Map<String, Object> result = answer.result();
+		if (result != null) {
+			return "it answered with the messages " + Observations.list(result, Observations.MESSAGES);
+		}
+		Map<String, Object> detail = answer.detail();
+		Object messages = (detail == null) ? null : detail.get(Observations.MESSAGES);
+		return answer.code() + ": " + answer.message() + ((messages == null) ? "" : " " + messages);
+	}
+
+	/**
+	 * Describes the latest refusal, for a failure message.
+	 *
+	 * @return the description; never {@code null}
+	 */
+	private @Nonnull String lastRefusal() {
+		AgentAnswer answer = lastAnswer;
+		return (answer == null) ? "the engine was not called" : describeAnswer(answer);
+	}
+
+	// Contexts and frames
+
+	/**
+	 * Returns the current context.
+	 *
+	 * @param step the step that needs it; never {@code null}
+	 * @return the context; never {@code null}
+	 * @throws IllegalStateException if there is none
+	 */
+	private @Nonnull EngineContext context(@Nonnull Step step) {
+		EngineContext result = peek();
+		if (result == null) {
+			throw new IllegalStateException("<" + opCode(step) + "/> has no context: navigate to a view first");
+		}
+		return result;
+	}
+
+	/**
+	 * Returns the current context, which must be an edit view.
+	 *
+	 * @param step the step that needs it; never {@code null}
+	 * @return the context; never {@code null}
+	 * @throws IllegalStateException if there is none, or it is a list
+	 */
+	private @Nonnull EngineContext editContext(@Nonnull Step step) {
+		EngineContext result = context(step);
+		if (result.getViewType() == ViewType.list) {
+			throw new IllegalStateException("<" + opCode(step) + "/> needs an edit view, and the context is a list");
+		}
+		return result;
+	}
+
+	/**
+	 * Returns the conversation a context is a frame of.
+	 *
+	 * @param context the context; never {@code null}
+	 * @param step the step that needs it; never {@code null}
+	 * @return the conversation; never {@code null}
+	 * @throws IllegalStateException if the context opened no record
+	 */
+	private static @Nonnull EngineContext.Conversation conversation(@Nonnull EngineContext context, @Nonnull Step step) {
+		EngineContext.Conversation result = context.getConversation();
+		if (result == null) {
+			throw new IllegalStateException("<" + opCode(step) + "/> needs a record the engine opened, and the context " +
+												context.getModuleName() + '.' + context.getDocumentName() + " was pushed without one");
+		}
+		return result;
+	}
+
+	/**
+	 * Pushes a context for the next frame of a conversation, of the document its latest observation shows.
+	 *
+	 * @param parent the frame's parent context; never {@code null}
+	 * @param conversation the conversation; never {@code null}
+	 */
+	private void pushFrame(@Nonnull EngineContext parent, @Nonnull EngineContext.Conversation conversation) {
+		EngineContext frame = editContextFor(conversation.observation());
+		frame.frame(conversation, parent.getDepth() + 1);
+		push(frame);
+	}
+
+	/**
+	 * Pushes a context for the root frame of a conversation.
+	 *
+	 * @param conversation the conversation; never {@code null}
+	 */
+	private void pushRoot(@Nonnull EngineContext.Conversation conversation) {
+		EngineContext root = editContextFor(conversation.observation());
+		root.frame(conversation, 0);
+		push(root);
+	}
+
+	/**
+	 * Makes an edit context for the document an observation shows.
+	 *
+	 * @param observation the observation; never {@code null}
+	 * @return the context, not pushed; never {@code null}
+	 */
+	private @Nonnull EngineContext editContextFor(@Nonnull Map<String, Object> observation) {
+		PushEditContext push = new PushEditContext();
+		push.setModuleName((String) observation.get(Observations.MODULE));
+		push.setDocumentName((String) observation.get(Observations.DOCUMENT));
+		return newContext(push, new EngineContext());
+	}
+
+	/**
+	 * Pops every context, from the top, that is a frame of a conversation that has ended.
+	 *
+	 * @param conversation the ended conversation; never {@code null}
+	 */
+	private void popConversation(@Nonnull EngineContext.Conversation conversation) {
+		EngineContext top = peek();
+		while ((top != null) && (top.getConversation() == conversation)) {
+			pop();
+			top = peek();
+		}
+	}
+
+	/**
+	 * Returns the inline row the steps address, when a binding is one of its grid's columns.
+	 *
+	 * @param context the step's context; never {@code null}
+	 * @param conversation the conversation; never {@code null}
+	 * @param binding the binding; never {@code null}
+	 * @return the row, or {@code null} when the step addresses the view's field
+	 */
+	private @Nullable InlineRow inlineRow(@Nonnull EngineContext context, @Nonnull EngineContext.Conversation conversation, @Nonnull String binding) {
+		InlineRow result = inlineRow;
+		if ((result == null) || (result.context() != context)) {
+			return null;
+		}
+		return (result.column(conversation.observation(), binding) == null) ? null : result;
+	}
+
+	/**
+	 * The row of an inline data grid whose cells the steps address, as PrimeFaces' executor keeps it.
+	 *
+	 * @param context the context of the grid's view; never {@code null}
+	 * @param grid the grid's binding; never {@code null}
+	 * @param bizId the row's bizId; never {@code null}
+	 */
+	private record InlineRow(@Nonnull EngineContext context, @Nonnull String grid, @Nonnull String bizId) {
+		/**
+		 * Returns the grid's column with a binding in an observation.
+		 *
+		 * @param observation the observation; never {@code null}
+		 * @param binding the column's binding; never {@code null}
+		 * @return the column, or {@code null} if the grid has none with the binding
+		 */
+		@Nullable Map<String, Object> column(@Nonnull Map<String, Object> observation, @Nonnull String binding) {
+			Map<String, Object> shownGrid = Observations.entry(observation, Observations.GRIDS, Observations.BINDING, grid());
+			return (shownGrid == null) ? null : Observations.entry(shownGrid, "columns", Observations.BINDING, binding);
+		}
+
+		/**
+		 * Returns the row's value of a column in an observation.
+		 *
+		 * @param observation the observation; never {@code null}
+		 * @param binding the column's binding; never {@code null}
+		 * @return the value as the tools answer it, or {@code null}
+		 * @throws IllegalStateException if the grid no longer shows the row
+		 */
+		@SuppressWarnings("unchecked") // a row's values are a JSON object
+		@Nullable Object value(@Nonnull Map<String, Object> observation, @Nonnull String binding) {
+			Map<String, Object> row = Observations.entry(Observations.dataGrid(observation, grid()), Observations.ROWS, Observations.BIZ_ID, bizId());
+			if (row == null) {
+				throw new IllegalStateException("[" + grid() + "] no longer shows the row " + bizId());
+			}
+			Object values = row.get(Observations.VALUES);
+			return (values instanceof Map<?, ?> map) ? ((Map<String, Object>) map).get(binding) : null;
+		}
+	}
+
+	/**
+	 * A step that the executor has no mapping for yet: it fails as {@value SailEngineExecutor#NOT_YET_SUPPORTED}.
+	 */
+	static final class NotYetSupportedException extends UnsupportedOperationException {
+		private static final long serialVersionUID = 1L;
+
+		/**
+		 * Creates the exception.
+		 *
+		 * @param message {@value SailEngineExecutor#NOT_YET_SUPPORTED} and what is not supported; never {@code null}
+		 */
+		NotYetSupportedException(@Nonnull String message) {
+			super(message);
+		}
+	}
+
+	/**
+	 * A failed step that stops the automation, already described.
+	 */
+	private static final class SailFailure extends AssertionError {
+		private static final long serialVersionUID = 1L;
+
+		/** Why the step failed, without the procedure and the step. */
+		private final String reason;
+
+		/**
+		 * Creates the failure.
+		 *
+		 * @param message the failure, naming the procedure and the step; never {@code null}
+		 * @param reason why the step failed; never {@code null}
+		 * @param cause what the step threw, or {@code null} for a failed check
+		 */
+		SailFailure(@Nonnull String message, @Nonnull String reason, @Nullable Throwable cause) {
+			super(message, cause);
+			this.reason = reason;
+		}
+	}
+}

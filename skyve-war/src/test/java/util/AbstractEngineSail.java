@@ -1,0 +1,225 @@
+package util;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+
+import org.skyve.CORE;
+import org.skyve.EXT;
+import org.skyve.impl.sail.execution.RunState;
+import org.skyve.impl.util.XMLMetaData;
+import org.skyve.metadata.customer.Customer;
+import org.skyve.metadata.module.Module;
+import org.skyve.metadata.sail.language.Automation;
+import org.skyve.metadata.sail.language.Automation.TestStrategy;
+import org.skyve.metadata.sail.language.Scenario;
+import org.skyve.metadata.user.Role;
+import org.skyve.persistence.Persistence;
+import org.skyve.sail.SailViewRoles;
+import org.skyve.sail.engine.EngineStepResult;
+import org.skyve.sail.engine.SailEngineExecutor;
+import org.skyve.util.DataBuilder;
+import org.skyve.util.test.SkyveFixture.FixtureType;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import jakarta.annotation.Nonnull;
+import jakarta.annotation.Nullable;
+import modules.admin.Group.GroupExtension;
+import modules.admin.User.UserExtension;
+import modules.admin.domain.AdminDocument;
+import modules.admin.domain.UserRole;
+
+/**
+ * Base test class for running SAIL scripts through the agent engine on H2, with no browser and no server
+ * ({@link SailEngineExecutor}). Each step becomes a call of the agent service's tools in this JVM, as the test's users;
+ * {@link #engineResource(String)} answers what each step did (passed, failed, or not yet supported) and
+ * {@link #sailResource(String)} fails the test as a browser run would.
+ *
+ * <p>The engine commits its own transactions, so the tables are truncated after each test. The scripts sign in as
+ * users that the test makes first with {@link #user(String, String, String...)}.
+ */
+public abstract class AbstractEngineSail extends AbstractH2TestTruncate {
+	private static final Logger LOGGER = LoggerFactory.getLogger(AbstractEngineSail.class);
+
+	/** The roles the users sign in with, for the users registered. */
+	private final SailViewRoles viewRoles = new SailViewRoles();
+	/** The test strategy that replaces the scripts' own, or {@code null} for theirs. */
+	private @Nullable TestStrategy testStrategy;
+
+	/**
+	 * What a run of a script through the engine did.
+	 *
+	 * @param steps what each step did, in the order the steps ran; never {@code null}
+	 * @param failure the failure that ended the run, or {@code null} if every step passed
+	 */
+	protected record EngineRun(@Nonnull List<EngineStepResult> steps, @Nullable AssertionError failure) {
+		/**
+		 * Returns the steps that had an outcome.
+		 *
+		 * @param outcome the outcome; never {@code null}
+		 * @return the steps; never {@code null}
+		 */
+		public @Nonnull List<EngineStepResult> steps(@Nonnull EngineStepResult.Outcome outcome) {
+			return steps.stream().filter(step -> step.outcome() == outcome).toList();
+		}
+
+		/**
+		 * Returns the run as a table, one line per step.
+		 *
+		 * @return the table; never {@code null}
+		 */
+		public @Nonnull String table() {
+			return EngineStepResult.table(steps);
+		}
+	}
+
+	/**
+	 * Signs a user in with exactly some roles, instead of the roles the database gives it.
+	 *
+	 * @param userName the user name as a script signs in with it; may contain {@code {run}}
+	 * @param roleNames the roles: {@code module.Role}, or a customer role's name
+	 */
+	protected final void viewRoles(@Nonnull String userName, @Nonnull String... roleNames) {
+		viewRoles.register(userName, roleNames);
+	}
+
+	/**
+	 * Runs the scripts under a test strategy other than their own.
+	 *
+	 * @param strategy the strategy, or {@code null} for the scripts' own
+	 */
+	protected final void testStrategy(@Nullable TestStrategy strategy) {
+		testStrategy = strategy;
+	}
+
+	/**
+	 * Makes and commits an active user of the test's customer that signs in with a password, with some roles, or every
+	 * role of every module (as Skyve's bootstrap user has) if none are given.
+	 *
+	 * @param userName the user name; never {@code null}
+	 * @param password the password; never {@code null}
+	 * @param roleNames the roles as {@code module.Role}; none for every role
+	 * @return the committed user; never {@code null}
+	 */
+	protected static @Nonnull UserExtension user(@Nonnull String userName, @Nonnull String password, @Nonnull String... roleNames) {
+		UserExtension user = new DataBuilder().fixture(FixtureType.crud).build(AdminDocument.USER);
+		user.setUserName(userName);
+		user.setPassword(EXT.hashPassword(password));
+		user.setPasswordHistory(null);
+		user.setInactive(Boolean.FALSE);
+		user.setDataGroup(null);
+		// DataBuilder names groups with lorem text, and group names are unique: drop them
+		List<GroupExtension> groups = user.getGroups();
+		groups.clear();
+		List<UserRole> roles = user.getRoles();
+		roles.clear();
+		for (String roleName : (roleNames.length == 0) ? everyRole() : List.of(roleNames)) {
+			UserRole role = UserRole.newInstance();
+			role.setRoleName(roleName);
+			user.addRolesElement(role);
+		}
+		Persistence p = CORE.getPersistence();
+		UserExtension result = p.save(user);
+		p.commit(false);
+		p.evictAllCached();
+		p.begin();
+		return result;
+	}
+
+	/**
+	 * Returns every role of every module of the test user's customer.
+	 *
+	 * @return the role names as {@code module.Role}; never {@code null}
+	 */
+	private static @Nonnull List<String> everyRole() {
+		Customer customer = CORE.getUser().getCustomer();
+		List<String> result = new ArrayList<>();
+		for (Module module : customer.getModules()) {
+			String moduleName = module.getName();
+			for (Role role : module.getRoles()) {
+				result.add(moduleName + '.' + role.getName());
+			}
+		}
+		return result;
+	}
+
+	/**
+	 * Runs the automation or scenario at a test classpath resource through the engine, and fails as a browser run would.
+	 *
+	 * @param resourceName the resource, such as {@code sail/kitchenSink/pf/pf-kitchensink-sail.xml}; never {@code null}
+	 * @return what each step did; never {@code null}
+	 * @throws AssertionError if a step failed
+	 */
+	protected final @Nonnull EngineRun sailResource(@Nonnull String resourceName) {
+		EngineRun result = engineResource(resourceName);
+		AssertionError failure = result.failure();
+		if (failure != null) {
+			throw failure;
+		}
+		return result;
+	}
+
+	/**
+	 * Runs the automation or scenario at a test classpath resource through the engine, and answers what each step did.
+	 *
+	 * @param resourceName the resource; never {@code null}
+	 * @return what each step did, and the failure if any; never {@code null}
+	 * @throws IllegalArgumentException if the resource is missing or unreadable
+	 */
+	protected final @Nonnull EngineRun engineResource(@Nonnull String resourceName) {
+		try (InputStream stream = Thread.currentThread().getContextClassLoader().getResourceAsStream(resourceName)) {
+			if (stream == null) {
+				throw new IllegalArgumentException("SAIL resource " + resourceName + " is not on the test classpath");
+			}
+			return engineString(resourceName, new String(stream.readAllBytes(), StandardCharsets.UTF_8));
+		}
+		catch (IOException e) {
+			throw new IllegalArgumentException("Could not read resource " + resourceName, e);
+		}
+	}
+
+	/**
+	 * Runs an automation or scenario through the engine, and answers what each step did. The automations of a scenario
+	 * share their {@code {run}} token and variables; the first that fails ends the run.
+	 *
+	 * @param name names the script in the log; never {@code null}
+	 * @param sail the XML; never {@code null}
+	 * @return what each step did, and the failure if any; never {@code null}
+	 */
+	protected final @Nonnull EngineRun engineString(@Nonnull String name, @Nonnull String sail) {
+		Scenario scenario = XMLMetaData.unmarshalSAILScenarioString(sail);
+		SailEngineExecutor executor = new SailEngineExecutor();
+		executor.useViewRoles(viewRoles);
+		executor.shareRun(new RunState());
+		AssertionError failure = null;
+		for (Automation automation : scenario.getAutomations()) {
+			TestStrategy strategy = testStrategy;
+			executor.useTestStrategy((strategy == null) ? scenario.getEffectiveTestStrategy(automation) : strategy);
+			try {
+				automation.execute(executor);
+			}
+			catch (AssertionError e) {
+				failure = e;
+				break;
+			}
+		}
+		EngineRun result = new EngineRun(executor.getResults(), failure);
+		LOGGER.info("SAIL engine run of {}:\n{}", name, result.table());
+		return result;
+	}
+
+	/**
+	 * Returns the steps of a run that had an outcome, described as the table describes them, for assertions.
+	 *
+	 * @param run the run; never {@code null}
+	 * @param outcome the outcome; never {@code null}
+	 * @return the steps' op-codes, in order; never {@code null}
+	 */
+	protected static @Nonnull List<String> opCodes(@Nonnull EngineRun run, @Nonnull EngineStepResult.Outcome outcome) {
+		return run.steps(Objects.requireNonNull(outcome)).stream().map(EngineStepResult::opCode).toList();
+	}
+}
