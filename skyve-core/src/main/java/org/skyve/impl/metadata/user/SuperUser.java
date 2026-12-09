@@ -39,7 +39,9 @@ public class SuperUser extends UserImpl {
 	}
 	
 	/**
-	 * Copies identity and context values from an existing user.
+	 * Copies identity and context values from an existing user, including who acts for the user
+	 * ({@link User#getActedBy()}), so that work done with elevated privileges is still recorded as done by the
+	 * agent acting for the user.
 	 *
 	 * @param user the source user whose identity/customer context is copied.
 	 */
@@ -58,6 +60,7 @@ public class SuperUser extends UserImpl {
     	Locale locale = user.getLocale();
     	setLanguageTag(user.getLanguageTag());
     	setWebLocale((locale == null) ? Locale.ENGLISH : locale);
+    	setActedBy(user.getActedBy());
 	}
 
 	/**

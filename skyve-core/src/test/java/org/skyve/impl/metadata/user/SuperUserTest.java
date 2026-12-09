@@ -3,8 +3,11 @@ package org.skyve.impl.metadata.user;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.is;
+import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
@@ -147,6 +150,27 @@ class SuperUserTest {
 		assertThat(superUser.getContactId(), is("contact-123"));
 		assertThat(superUser.getContactName(), is("Test User"));
 		assertNotNull(superUser.getLocale());
+	}
+
+	/**
+	 * A super user made from an agent's user keeps who acts for the user, so a bizlet that elevates still records the
+	 * agent in the audit; one made from a user acting for themselves has nobody acting.
+	 */
+	@Test
+	@SuppressWarnings("static-method")
+	void copyingConstructorKeepsWhoActsForTheUser() {
+		UserImpl agentsUser = new UserImpl();
+		agentsUser.setName("alice");
+		agentsUser.setActedBy("agent token Claude (3f9c1a2b)");
+		UserImpl ownUser = new UserImpl();
+		ownUser.setName("bob");
+
+		SuperUser elevated = new SuperUser(agentsUser);
+		SuperUser own = new SuperUser(ownUser);
+
+		assertAll(() -> assertEquals("agent token Claude (3f9c1a2b)", elevated.getActedBy()),
+					() -> assertEquals("alice", elevated.getName()),
+					() -> assertNull(own.getActedBy()));
 	}
 
 	@Test

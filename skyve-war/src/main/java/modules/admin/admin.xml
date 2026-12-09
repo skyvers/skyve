@@ -952,7 +952,7 @@
 			<columns>
 				<column binding="timestamp" />
 				<column binding="userName" />
-				<column binding="actedBy" hidden="true" />
+				<column binding="actedBy" />
 				<column binding="operation" />
 				<column binding="auditModuleName" />
 				<column binding="auditDocumentName" />

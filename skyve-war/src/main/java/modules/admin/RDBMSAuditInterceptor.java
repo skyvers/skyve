@@ -3,7 +3,6 @@ package modules.admin;
 import java.util.HashMap;
 import java.util.Map;
 
-import org.skyve.CORE;
 import org.skyve.domain.PersistentBean;
 import org.skyve.domain.types.Timestamp;
 import org.skyve.impl.persistence.AbstractPersistence;
@@ -12,7 +11,6 @@ import org.skyve.metadata.customer.Customer;
 import org.skyve.metadata.model.document.Document;
 import org.skyve.metadata.module.Module;
 import org.skyve.metadata.user.User;
-import org.skyve.persistence.Persistence;
 
 import modules.admin.domain.Audit;
 import modules.admin.domain.Audit.Operation;
@@ -80,14 +78,15 @@ public class RDBMSAuditInterceptor extends Interceptor {
 	/**
 	 * Writes an audit of a bean's insert, update or delete, when its document is audited.
 	 * The audit records the persistence user as the user, and who acted for them ({@link User#getActedBy()}), such as an
-	 * agent's token, or null when they acted themselves.
+	 * agent's token, or null when they acted themselves; and the action and conversation of the persistence's audit
+	 * context ({@link AbstractPersistence#setAuditContext(String, String)}), which only the agent service sets, or null.
 	 *
 	 * @param bean the bean value
 	 * @param operation the operation value
 	 * @throws Exception if the operation fails
 	 */
 	public static void audit(PersistentBean bean, Operation operation) throws Exception {
-		Persistence p = CORE.getPersistence();
+		AbstractPersistence p = AbstractPersistence.get();
 		User u = p.getUser();
 		Customer c = u.getCustomer();
 		
@@ -117,6 +116,8 @@ public class RDBMSAuditInterceptor extends Interceptor {
 			a.setTimestamp(new Timestamp(millis));
 			a.setUserName(u.getName());
 			a.setActedBy(u.getActedBy());
+			a.setActionName(p.getAuditActionName());
+			a.setConversationId(p.getAuditConversationId());
 			a.setOperation(operation);
 
 			p.upsertBeanTuple(a);

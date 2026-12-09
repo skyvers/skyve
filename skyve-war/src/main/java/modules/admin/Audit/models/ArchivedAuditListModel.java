@@ -37,8 +37,10 @@ import modules.admin.domain.Audit;
  */
 public class ArchivedAuditListModel<U extends Bean> extends ArchivedDocumentListModel<U> {
 
+	/** The columns of the grid, in order: who acted for the user ({@code actedBy}) follows the user. */
 	private List<String> auditBindings = List.of(Audit.timestampPropertyName,
 			Audit.userNamePropertyName,
+			Audit.actedByPropertyName,
 			Audit.operationPropertyName,
 			Audit.auditModuleNamePropertyName,
 			Audit.auditDocumentNamePropertyName,
@@ -65,9 +67,11 @@ public class ArchivedAuditListModel<U extends Bean> extends ArchivedDocumentList
 	}
 
 	/**
-	 * Performs the convertToBean operation.
-	 * @param luceneDoc the luceneDoc value
-	 * @return the operation result
+	 * Converts an archived audit's Lucene document to a bean for the grid, with the user and who acted for them
+	 * ({@code actedBy}, null when the archived audit has none).
+	 *
+	 * @param luceneDoc the archived audit
+	 * @return the bean
 	 */
 	@Override
 	protected Bean convertToBean(Document luceneDoc) {
@@ -80,6 +84,7 @@ public class ArchivedAuditListModel<U extends Bean> extends ArchivedDocumentList
 		Stream.of(
 				Bean.DOCUMENT_ID,
 				Audit.userNamePropertyName,
+				Audit.actedByPropertyName,
 				Bean.USER_ID,
 				Audit.operationPropertyName,
 				Audit.auditModuleNamePropertyName,

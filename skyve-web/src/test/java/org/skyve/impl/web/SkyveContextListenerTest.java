@@ -29,6 +29,7 @@ import java.util.Optional;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.skyve.cache.AgentConversationCacheConfig;
 import org.skyve.cache.CacheConfig;
 import org.skyve.cache.EHCacheConfig;
 import org.skyve.cache.HibernateCacheConfig;
@@ -72,6 +73,10 @@ import jakarta.servlet.ServletContext;
 import jakarta.servlet.ServletContextEvent;
 
 class SkyveContextListenerTest {
+	/** The test configuration's state.agentConversations section, with a value for each key that no default gives. */
+	private static final String AGENT_CONVERSATIONS_STANZA =
+			"\"agentConversations\":{\"heapSizeEntries\":20,\"offHeapSizeMB\":3,\"diskSizeGB\":1,\"expiryTimeMinutes\":30},";
+
 	private final MailService originalMailService = defaultMailService();
 	private final String originalMailServiceClass = UtilImpl.SKYVE_MAIL_SERVICE_CLASS;
 	private final String originalSmtp = UtilImpl.SMTP;
@@ -1264,6 +1269,70 @@ class SkyveContextListenerTest {
 		}
 	}
 
+	/**
+	 * Start-up reads the required state.agentConversations section into {@link UtilImpl#AGENT_CONVERSATION_CACHE}, each
+	 * key, and fails naming the section when it is missing, as it does for state.conversations.
+	 */
+	@Test
+	@SuppressWarnings("static-method")
+	void testPopulateUtilImplReadsTheRequiredAgentConversationsSection() throws Exception {
+		AgentConversationCacheConfig read = populateAgentConversations(false);
+		InvocationTargetException missing = assertThrows(InvocationTargetException.class, () -> populateAgentConversations(true));
+
+		assertNotNull(read);
+		Throwable cause = missing.getCause();
+		assertAll(() -> assertEquals("agentConversations", read.getName()),
+					() -> assertEquals(20L, read.getHeapSizeEntries()),
+					() -> assertEquals(3L, read.getOffHeapSizeInMB()),
+					() -> assertEquals(1024L, read.getDiskSizeInMB()),
+					() -> assertEquals(30L, read.getExpiryInMinutes()),
+					() -> assertThat(cause, instanceOf(IllegalStateException.class)),
+					() -> assertEquals("Property state.agentConversations does not exist in the JSON configuration.", cause.getMessage()));
+	}
+
+	/**
+	 * Populates UtilImpl from the test configuration, or from it without its state.agentConversations section, and
+	 * returns {@link UtilImpl#AGENT_CONVERSATION_CACHE}, which starts as {@code null} so that the result proves it was
+	 * read.
+	 *
+	 * @param withoutTheSection whether to remove the section from the configuration
+	 * @return the agent conversation cache's configuration as read
+	 */
+	private static AgentConversationCacheConfig populateAgentConversations(boolean withoutTheSection) throws Exception {
+		AgentConversationCacheConfig originalAgentConversations = UtilImpl.AGENT_CONVERSATION_CACHE;
+		String savedPropertiesFilePath = System.getProperty("PROPERTIES_FILE_PATH");
+		Class<? extends AbstractPersistence> originalPersistenceImplementation = AbstractPersistence.IMPLEMENTATION_CLASS;
+		Class<? extends DynamicPersistence> originalDynamicPersistenceImplementation = AbstractPersistence.DYNAMIC_IMPLEMENTATION_CLASS;
+		Path tempDir = Files.createTempDirectory("skyve-context-listener-agent-conversations");
+		try {
+			UtilImpl.AGENT_CONVERSATION_CACHE = null;
+			Path configFile = writeConfiguration(tempDir, false);
+			if (withoutTheSection) {
+				String json = Files.readString(configFile);
+				String without = json.replace(AGENT_CONVERSATIONS_STANZA, "");
+				assertNotEquals(json, without, "the configuration has the section to remove");
+				Files.writeString(configFile, without);
+			}
+			System.setProperty("PROPERTIES_FILE_PATH", configFile.toString());
+			ProvidedRepository originalRepository = ProvidedRepositoryFactory.get();
+			ProvidedRepositoryFactory.set(mock(ProvidedRepository.class));
+			try {
+				invokePopulateUtilImpl(configFile, tempDir);
+			}
+			finally {
+				ProvidedRepositoryFactory.set(originalRepository);
+			}
+			return UtilImpl.AGENT_CONVERSATION_CACHE;
+		}
+		finally {
+			restoreProperty("PROPERTIES_FILE_PATH", savedPropertiesFilePath);
+			AbstractPersistence.IMPLEMENTATION_CLASS = originalPersistenceImplementation;
+			AbstractPersistence.DYNAMIC_IMPLEMENTATION_CLASS = originalDynamicPersistenceImplementation;
+			UtilImpl.AGENT_CONVERSATION_CACHE = originalAgentConversations;
+			deleteTree(tempDir);
+		}
+	}
+
 	@Test
 	@SuppressWarnings("static-method")
 	void testPopulateUtilImplReadsBootstrapStanza() throws Exception {
@@ -1376,7 +1445,7 @@ class SkyveContextListenerTest {
 				+ "\"url\":{\"server\":\"http://localhost:8080\",\"context\":\"/skyve\",\"home\":\"/\"},"
 				+ "\"state\":{\"directory\":null,\"multiple\":false,"
 				+ "\"conversations\":{\"heapSizeEntries\":10,\"offHeapSizeMB\":0,\"diskSizeGB\":0,\"expiryTimeMinutes\":10},"
-				+ "\"agentConversations\":{\"heapSizeEntries\":20,\"offHeapSizeMB\":0,\"diskSizeGB\":0,\"expiryTimeMinutes\":30},"
+				+ AGENT_CONVERSATIONS_STANZA
 				+ "\"csrfTokens\":{\"heapSizeEntries\":10,\"offHeapSizeMB\":0,\"diskSizeGB\":0,\"expiryTimeMinutes\":10},"
 				+ "\"geoIPs\":{\"heapSizeEntries\":10,\"offHeapSizeMB\":0,\"diskSizeGB\":0,\"expiryTimeMinutes\":10},"
 				+ "\"sessions\":{\"heapSizeEntries\":10,\"offHeapSizeMB\":0,\"diskSizeGB\":0,\"expiryTimeMinutes\":10},"
