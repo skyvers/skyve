@@ -133,8 +133,8 @@ class AgentGateTest {
 	/**
 	 * A tool's exceptions are answered as refusals: a refusal as it is, except that a conversation that has ended
 	 * during a confirmation answers that the confirmation has expired; Skyve's security exception as
-	 * {@value AgentRefusal#SECURITY}; an ended browser conversation as {@value AgentRefusal#CONVERSATION_ENDED}, as plain
-	 * text; and any other exception is thrown on.
+	 * {@value AgentRefusal#SECURITY}; an ended browser conversation as every ended conversation answers (during a
+	 * confirmation, that it has expired); and any other exception is thrown on.
 	 */
 	@Test
 	void aToolsExceptionsAreAnsweredAsRefusals() {
@@ -143,14 +143,16 @@ class AgentGateTest {
 		SecurityException denied = mock(SecurityException.class);
 		when(denied.getMessage()).thenReturn("You do not have access");
 		AgentAnswer security = DefaultAgentService.refusal(denied, null);
-		AgentAnswer conversationEnded = DefaultAgentService.refusal(new ConversationEndedException(Locale.ENGLISH), null);
+		ConversationEndedException browserEnded = new ConversationEndedException(Locale.ENGLISH);
+		AgentAnswer conversationEnded = DefaultAgentService.refusal(browserEnded, null);
 		IllegalStateException other = new IllegalStateException("bug");
 		assertAll(() -> assertRefused(AgentRefusal.CONVERSATION_ENDED, DefaultAgentService.refusal(ended, null)),
 					() -> assertRefused(AgentRefusal.CONFIRMATION_EXPIRED, DefaultAgentService.refusal(ended, "id")),
 					() -> assertRefused(AgentRefusal.SECURITY, security),
 					() -> assertEquals("You do not have access", security.message()),
 					() -> assertRefused(AgentRefusal.CONVERSATION_ENDED, conversationEnded),
-					() -> assertFalse(conversationEnded.message().contains("<"), conversationEnded.message()),
+					() -> assertEquals(AgentConversations.ended().getMessage(), conversationEnded.message()),
+					() -> assertRefused(AgentRefusal.CONFIRMATION_EXPIRED, DefaultAgentService.refusal(browserEnded, "id")),
 					() -> assertSame(other, assertThrows(IllegalStateException.class, () -> DefaultAgentService.refusal(other, null))));
 	}
 

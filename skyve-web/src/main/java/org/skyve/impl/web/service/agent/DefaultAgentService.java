@@ -146,7 +146,9 @@ public class DefaultAgentService implements AgentService {
 			return null;
 		}
 		String key = TOKEN_KEY_PREFIX + bizId;
-		int retryAfterSeconds = refuseOverLimit(USER_KEY_PREFIX + row.customerName() + '/' + row.userId(), System.currentTimeMillis());
+		String customerName = row.customerName();
+		String userId = row.userId();
+		int retryAfterSeconds = refuseOverLimit(USER_KEY_PREFIX + customerName + '/' + userId, System.currentTimeMillis());
 		if (retryAfterSeconds > 0) {
 			LOGGER.warn("Agent token {} refused: its user is over the rate limit", bizId);
 			throw new AgentRateLimitException("More than " + REQUESTS_PER_MINUTE + " requests a minute; try again in " +
@@ -157,13 +159,13 @@ public class DefaultAgentService implements AgentService {
 		ProvidedRepository repository = ProvidedRepositoryFactory.getNullSafe();
 		UserImpl user = null;
 		try {
-			user = repository.retrieveUser(row.customerName() + '/' + userName);
+			user = repository.retrieveUser(customerName + '/' + userName);
 		}
 		catch (SecurityException e) {
 			// an inactive user, or one with no roles, is refused as one that does not exist
 			LOGGER.debug("Agent token {}: {}", bizId, OWASP.sanitiseLog(e.getMessage()));
 		}
-		if ((user == null) || (! user.getId().equals(row.userId()))) {
+		if ((user == null) || (! user.getId().equals(userId))) {
 			LOGGER.warn("Agent token {} refused: its user does not exist, is inactive, has no roles or was renamed", bizId);
 			return null;
 		}
@@ -296,8 +298,8 @@ public class DefaultAgentService implements AgentService {
 	 * Answers an exception of a tool as its refusal: an {@link AgentRefusal} as it is (a
 	 * {@value AgentRefusal#CONVERSATION_ENDED} during a confirmation as {@value AgentRefusal#CONFIRMATION_EXPIRED}, as
 	 * the confirmation has expired with its conversation); a {@link SecurityException} as
-	 * {@value AgentRefusal#SECURITY}; a {@link ConversationEndedException} as {@value AgentRefusal#CONVERSATION_ENDED};
-	 * and Skyve's other messages as {@link #invalid(MessageException)}; each as plain text.
+	 * {@value AgentRefusal#SECURITY}; a {@link ConversationEndedException} that application code threw as any ended
+	 * conversation answers; and Skyve's other messages as {@link #invalid(MessageException)}; each as plain text.
 	 *
 	 * @param e the exception; never {@code null}
 	 * @param confirmationId the id of the confirmation the person gave, or {@code null} for a call
@@ -313,8 +315,7 @@ public class DefaultAgentService implements AgentService {
 			return new AgentAnswer(null, AgentRefusal.SECURITY, e.getMessage());
 		}
 		if (e instanceof ConversationEndedException) {
-			String message = e.getMessage();
-			return new AgentAnswer(null, AgentRefusal.CONVERSATION_ENDED, (message == null) ? "The conversation has ended" : OWASP.messageText(message));
+			return refusal(AgentConversations.ended(), confirmationId);
 		}
 		if (e instanceof MessageException messages) {
 			return invalid(messages);
@@ -343,11 +344,12 @@ public class DefaultAgentService implements AgentService {
 	}
 
 	/**
-	 * Runs a conversation tool on its conversation: opens one, or holds and resumes the principal's; runs the
-	 * operation in the conversation's own transaction, as the principal's user; keeps the conversation when the
+	 * Runs a conversation tool on its conversation: rolls back the caller's transaction, which has nothing left to do,
+	 * so that the call holds one database connection; opens a conversation, or holds and resumes the principal's; runs
+	 * the operation in the conversation's own transaction, as the principal's user; keeps the conversation when the
 	 * operation changed it (or ends it for {@value AgentTools#DELETE} and {@value AgentTools#CANCEL}), else rolls back;
 	 * then closes the conversation's persistence, releases the conversation, and makes the caller's persistence the
-	 * thread's again.
+	 * thread's again, whatever failed before.
 	 *
 	 * <p>A refusal or failure rolls back and leaves the conversation as it was, except a delete held for the person's
 	 * confirmation, whose pending confirmation is kept and answered as an {@link AgentConfirmation}.
@@ -370,10 +372,13 @@ public class DefaultAgentService implements AgentService {
 		boolean opening = AgentTools.OPEN.equals(tool);
 		String webId = opening ? null : AgentTools.requiredString(arguments, AgentTools.CONVERSATION_KEY);
 		String key = (webId == null) ? UUID.randomUUID().toString() : AgentConversations.key(webId);
-		AgentConversations.lock(key);
 		AbstractPersistence caller = AbstractPersistence.get();
+		// the caller's work is done once the agent is authenticated: end its transaction, and with it its connection,
+		// so that the call holds one connection, the conversation's
+		caller.rollback();
 		AbstractPersistence conversation = null;
 		boolean kept = false;
+		AgentConversations.lock(key);
 		try {
 			AgentWebContext context;
 			if (webId == null) {
@@ -407,15 +412,41 @@ public class DefaultAgentService implements AgentService {
 			return result;
 		}
 		finally {
-			if (conversation != null) {
-				if (! kept) {
-					conversation.rollback();
+			// nested, so that the conversation is released and the caller's persistence restored even if ending the
+			// conversation's transaction fails
+			try {
+				if (conversation != null) {
+					end(conversation, kept);
 				}
-				conversation.setAuditContext(null, null);
-				conversation.commit(true);
 			}
-			AgentConversations.unlock(key);
-			caller.setForThread();
+			finally {
+				try {
+					AgentConversations.unlock(key);
+				}
+				finally {
+					caller.setForThread();
+				}
+			}
+		}
+	}
+
+	/**
+	 * Ends a call's transaction on its conversation, and closes the conversation's persistence: rolls back what the
+	 * call did unless the conversation was kept or ended (which committed it), clears the audit context, and closes,
+	 * even if the rollback fails.
+	 *
+	 * @param conversation the conversation's persistence; never {@code null}
+	 * @param kept {@code true} if the conversation was kept, ended or held for the person's confirmation
+	 */
+	private static void end(@Nonnull AbstractPersistence conversation, boolean kept) {
+		try {
+			if (! kept) {
+				conversation.rollback();
+			}
+		}
+		finally {
+			conversation.setAuditContext(null, null);
+			conversation.commit(true);
 		}
 	}
 
@@ -540,8 +571,8 @@ public class DefaultAgentService implements AgentService {
 				}
 				case AgentTools.FIND -> find(engine, arguments);
 				case AgentTools.SAVE -> {
-					AgentTools.refuseOtherArguments(arguments, AgentTools.CONVERSATION_KEY);
-					yield engine.save();
+					AgentTools.refuseOtherArguments(arguments, AgentTools.CONVERSATION_KEY, AgentTools.CONFIRMED_KEY);
+					yield engine.save(AgentTools.optionalBoolean(arguments, AgentTools.CONFIRMED_KEY));
 				}
 				case AgentTools.CANCEL -> {
 					AgentTools.refuseOtherArguments(arguments, AgentTools.CONVERSATION_KEY);

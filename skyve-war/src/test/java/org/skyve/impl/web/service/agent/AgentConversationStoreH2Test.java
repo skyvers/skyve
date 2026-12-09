@@ -263,7 +263,8 @@ class AgentConversationStoreH2Test extends AbstractSkyveTest {
 
 	/**
 	 * Application code that asks for its work so far to be committed and its conversation kept, as a long action does,
-	 * has both: the write is committed, so a later rollback keeps it, and the conversation is in the agents' cache.
+	 * has both: the write is committed, as another request sees straight away, and a new transaction begun, which a
+	 * later rollback undoes; and the conversation is in the agents' cache, not the browsers', with no HTTP session.
 	 */
 	@Test
 	void aConversationKeptByApplicationCodeIsCommittedAndCached() {
@@ -272,13 +273,21 @@ class AgentConversationStoreH2Test extends AbstractSkyveTest {
 		String principalKey = "token:" + key;
 		AgentWebContext context = new AgentWebContext(key, principalKey);
 		context.setConversation(persistence);
-		LookupDescription kept = new DataBuilder().fixture(FixtureType.crud).build(KitchensinkDocument.LOOKUP_DESCRIPTION);
-		persistence.save(kept);
+		DataBuilder builder = new DataBuilder().fixture(FixtureType.crud);
+		LookupDescription first = builder.build(KitchensinkDocument.LOOKUP_DESCRIPTION);
+		persistence.save(first);
 		try {
 			context.cacheConversationAndCycleTransaction();
+			long committed = count(LookupDescription.MODULE_NAME, LookupDescription.DOCUMENT_NAME);
+			LookupDescription second = builder.build(KitchensinkDocument.LOOKUP_DESCRIPTION);
+			persistence.save(second);
 			persistence.rollback();
-			assertAll(() -> assertNotNull(agentCache().get(key), "in the agents' cache"),
-						() -> assertEquals(1, count(LookupDescription.MODULE_NAME, LookupDescription.DOCUMENT_NAME), "committed"));
+			assertAll(() -> assertEquals(1, committed, "committed by the call"),
+						() -> assertEquals(1, count(LookupDescription.MODULE_NAME, LookupDescription.DOCUMENT_NAME),
+											"a write after the call is in a new transaction, rolled back"),
+						() -> assertNotNull(agentCache().get(key), "in the agents' cache"),
+						() -> assertNull(cache(UtilImpl.CONVERSATION_CACHE.getName()).get(key), "not in the browsers' cache"),
+						() -> assertNull(context.getSessionId(), "no HTTP session"));
 		}
 		finally {
 			AgentConversations.remove(principalKey, key);
@@ -320,15 +329,27 @@ class AgentConversationStoreH2Test extends AbstractSkyveTest {
 		return EXT.getCaching().getEHCache(name, String.class, byte[].class);
 	}
 
-	/** Counts, in a transaction of its own, a document's records. */
+	/**
+	 * Counts a document's committed records, as another request would: in a persistence of its own, leaving the
+	 * thread's persistence and its transaction as they were.
+	 */
 	private long count(String moduleName, String documentName) {
 		AbstractPersistence persistence = AbstractPersistence.get();
-		persistence.commit(false);
-		persistence.begin();
-		persistence.evictAllCached();
-		DocumentQuery query = persistence.newDocumentQuery(moduleName, documentName);
-		long result = query.beanResults().size();
-		persistence.setUser(u);
-		return result;
+		AbstractPersistence other = AbstractPersistence.newInstance();
+		other.setForThread();
+		try {
+			other.setUser(u);
+			other.begin();
+			DocumentQuery query = other.newDocumentQuery(moduleName, documentName);
+			return query.beanResults().size();
+		}
+		finally {
+			try {
+				other.commit(true);
+			}
+			finally {
+				persistence.setForThread();
+			}
+		}
 	}
 }

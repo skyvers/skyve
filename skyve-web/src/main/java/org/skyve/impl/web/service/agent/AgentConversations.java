@@ -170,11 +170,12 @@ final class AgentConversations {
 	}
 
 	/**
-	 * Builds the refusal of a conversation that has ended, is unknown, or is not the principal's.
+	 * Builds the refusal of a conversation that has ended, is unknown, or is not the principal's, which every ended
+	 * conversation answers alike.
 	 *
 	 * @return the refusal; never {@code null}
 	 */
-	private static @Nonnull AgentRefusal ended() {
+	static @Nonnull AgentRefusal ended() {
 		return new AgentRefusal(AgentRefusal.CONVERSATION_ENDED, "The conversation has ended: open the record again");
 	}
 }

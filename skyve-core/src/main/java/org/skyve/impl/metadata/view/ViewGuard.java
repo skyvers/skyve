@@ -2,6 +2,7 @@ package org.skyve.impl.metadata.view;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -138,12 +139,22 @@ public final class ViewGuard extends NoOpViewVisitor {
 		private final boolean pickable;
 		/** Whether the value can be cleared: {@code false} for a lookup whose clear is disabled for the bean. */
 		private final boolean clearable;
-		/** The form item's own localised label, or {@code null} when it gives none or the widget is not in a form. */
-		private final @Nullable String label;
-		/** The form item's own localised help, or {@code null} when it gives none or the widget is not in a form. */
-		private final @Nullable String help;
-		/** The localised titles of the groups the widget is in, outermost first; unmodifiable. */
-		private final @Nonnull List<String> group;
+		/** How the renderers present the widget: its form item's label and help, and its groups. */
+		private final @Nonnull Presentation presentation;
+
+		/**
+		 * How the renderers present a widget, beyond its bound attribute's own display name and description.
+		 *
+		 * @param label the form item's own localised label, or {@code null} when it gives none or the widget is not in
+		 * 			a form
+		 * @param help the form item's own localised help, or {@code null} when it gives none or the widget is not in a
+		 * 			form
+		 * @param group the localised titles of the groups the widget is in, outermost first; unmodifiable, never
+		 * 			{@code null}
+		 */
+		private record Presentation(@Nullable String label, @Nullable String help, @Nonnull List<String> group) {
+			// a value
+		}
 
 		/**
 		 * Creates the state of one widget.
@@ -154,29 +165,22 @@ public final class ViewGuard extends NoOpViewVisitor {
 		 * @param enabled whether the widget and all its containers are enabled, and a text widget editable
 		 * @param pickable whether a value can be picked; {@code false} for a lookup whose pick is disabled
 		 * @param clearable whether the value can be cleared; {@code false} for a lookup whose clear is disabled
-		 * @param label the form item's own localised label, or {@code null} for none
-		 * @param help the form item's own localised help, or {@code null} for none
-		 * @param group the localised titles of the groups the widget is in, outermost first; must not be {@code null}
+		 * @param presentation the widget's label, help and groups; must not be {@code null}
 		 */
-		@SuppressWarnings("java:S107") // one widget's state, recorded once
 		private Field(@Nonnull String binding,
 						@Nonnull InputWidget widget,
 						boolean visible,
 						boolean enabled,
 						boolean pickable,
 						boolean clearable,
-						@Nullable String label,
-						@Nullable String help,
-						@Nonnull List<String> group) {
+						@Nonnull Presentation presentation) {
 			this.binding = binding;
 			this.widget = widget;
 			this.visible = visible;
 			this.enabled = enabled;
 			this.pickable = pickable;
 			this.clearable = clearable;
-			this.label = label;
-			this.help = help;
-			this.group = List.copyOf(group);
+			this.presentation = presentation;
 		}
 
 		/**
@@ -223,7 +227,7 @@ public final class ViewGuard extends NoOpViewVisitor {
 		 * 			renderers show the bound attribute's localised display name
 		 */
 		public @Nullable String getLabel() {
-			return label;
+			return presentation.label();
 		}
 
 		/**
@@ -234,7 +238,7 @@ public final class ViewGuard extends NoOpViewVisitor {
 		 * 			show the bound attribute's localised description, if it has one
 		 */
 		public @Nullable String getHelp() {
-			return help;
+			return presentation.help();
 		}
 
 		/**
@@ -244,7 +248,7 @@ public final class ViewGuard extends NoOpViewVisitor {
 		 * @return the titles, unmodifiable, empty when there are none; never {@code null}
 		 */
 		public @Nonnull List<String> getGroup() {
-			return group;
+			return presentation.group();
 		}
 
 		/**
@@ -488,7 +492,8 @@ public final class ViewGuard extends NoOpViewVisitor {
 				group.add(title);
 			}
 		}
-		Field field = new Field(binding, widget, widgetVisible, widgetEnabled, pickable, clearable, label, help, group);
+		Field.Presentation presentation = new Field.Presentation(label, help, Collections.unmodifiableList(group));
+		Field field = new Field(binding, widget, widgetVisible, widgetEnabled, pickable, clearable, presentation);
 		Field existing = fields.get(binding);
 		if ((existing == null) || (field.rank() > existing.rank())) {
 			fields.put(binding, field);

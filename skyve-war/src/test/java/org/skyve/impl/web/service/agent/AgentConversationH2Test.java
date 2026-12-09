@@ -33,7 +33,9 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
+import org.hibernate.engine.spi.SessionImplementor;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -55,6 +57,7 @@ import org.skyve.impl.metadata.view.container.form.FormRow;
 import org.skyve.impl.metadata.view.event.RerenderEventAction;
 import org.skyve.impl.metadata.view.widget.bound.input.TextField;
 import org.skyve.impl.persistence.AbstractPersistence;
+import org.skyve.impl.persistence.hibernate.AbstractHibernatePersistence;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.impl.web.service.smartclient.SmartClientWebContext;
 import org.skyve.metadata.MetaData;
@@ -332,7 +335,7 @@ class AgentConversationH2Test extends AbstractSkyveTest {
 					return EXT.getAgentService().call(principal, AgentTools.SET, args(conversation, AgentTools.BINDING_KEY, TEXT, AgentTools.VALUE_KEY, TYPED));
 				}
 				finally {
-					AbstractPersistence.get().commit(true);
+					persistence.commit(true);
 				}
 			});
 			assertTrue(asking.await(30, TimeUnit.SECONDS), "the first call is holding the conversation");
@@ -348,6 +351,64 @@ class AgentConversationH2Test extends AbstractSkyveTest {
 			executor.shutdownNow();
 			DialogsStaticSingleton.set(new TestDialogs());
 		}
+	}
+
+	/**
+	 * A call whose conversation's transaction cannot be ended (its entity manager closed under it) still frees the
+	 * conversation and gives the thread back the caller's persistence: the failure reaches the transport, and the next
+	 * call on the conversation is answered, not refused as busy, with the conversation as it was.
+	 */
+	@Test
+	void aCallWhoseTransactionCannotEndStillFreesTheConversation() {
+		String conversation = client.conversation(DIALOGS_FIXTURE);
+		AbstractPersistence caller = AbstractPersistence.get();
+		// the text's rerender asks a question, in the conversation's persistence
+		DialogsStaticSingleton.set(new TestDialogs() {
+			@Override
+			public String ask(Question question) {
+				((AbstractHibernatePersistence) AbstractPersistence.get()).getEntityManager().close();
+				return super.ask(question);
+			}
+		});
+		try {
+			assertThrows(RuntimeException.class, () -> client.set(conversation, TEXT, TYPED));
+		}
+		finally {
+			DialogsStaticSingleton.set(new TestDialogs());
+		}
+		AbstractPersistence after = AbstractPersistence.get();
+		AgentAnswer next = client.observe(conversation);
+		assertAll(() -> assertSame(caller, after, "the caller's persistence is the thread's again"),
+					() -> assertNull(value(ok(next), TEXT), "free, and as it was"));
+	}
+
+	/**
+	 * A conversation call ends the caller's transaction, which has nothing left to do, before the conversation's
+	 * begins, so that the call holds one database connection, not two.
+	 */
+	@Test
+	void aConversationCallHoldsOneConnection() {
+		String conversation = client.conversation(DIALOGS_FIXTURE);
+		AbstractPersistence caller = AbstractPersistence.get();
+		caller.begin();
+		boolean connectedBefore = connected(caller);
+		AtomicReference<Boolean> connectedDuring = new AtomicReference<>();
+		// the text's rerender asks a question while the conversation's transaction runs
+		DialogsStaticSingleton.set(new TestDialogs() {
+			@Override
+			public String ask(Question question) {
+				connectedDuring.set(Boolean.valueOf(connected(caller)));
+				return super.ask(question);
+			}
+		});
+		try {
+			ok(client.set(conversation, TEXT, TYPED));
+		}
+		finally {
+			DialogsStaticSingleton.set(new TestDialogs());
+		}
+		assertAll(() -> assertTrue(connectedBefore, "a begun transaction holds a connection"),
+					() -> assertEquals(Boolean.FALSE, connectedDuring.get(), "the caller's is released while the conversation runs"));
 	}
 
 	/**
@@ -652,5 +713,14 @@ class AgentConversationH2Test extends AbstractSkyveTest {
 	private static LookupDescription saveLookupDescription() {
 		LookupDescription result = new DataBuilder().fixture(FixtureType.crud).build(KitchensinkDocument.LOOKUP_DESCRIPTION);
 		return AgentFixtures.commit(result);
+	}
+
+	/**
+	 * Indicates whether a persistence holds a database connection.
+	 */
+	@SuppressWarnings("resource") // the persistence's own session, which the persistence closes
+	private static boolean connected(AbstractPersistence persistence) {
+		SessionImplementor session = (SessionImplementor) ((AbstractHibernatePersistence) persistence).getSession();
+		return session.getJdbcCoordinator().getLogicalConnection().isPhysicallyConnected();
 	}
 }

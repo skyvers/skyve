@@ -17,6 +17,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
@@ -26,17 +27,21 @@ import org.skyve.domain.types.Decimal2;
 import org.skyve.domain.types.Decimal5;
 import org.skyve.impl.metadata.customer.CustomerImpl;
 import org.skyve.impl.metadata.model.document.DocumentImpl;
+import org.skyve.impl.metadata.view.ViewGuard.Refusal;
 import org.skyve.impl.metadata.view.widget.bound.input.InputWidget;
+import org.skyve.impl.metadata.view.widget.bound.input.LookupDescription;
 import org.skyve.impl.metadata.view.widget.bound.input.Slider;
 import org.skyve.impl.metadata.view.widget.bound.input.Spinner;
 import org.skyve.impl.metadata.view.widget.bound.input.TextField;
 import org.skyve.metadata.controller.ImplicitActionName;
+import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.metadata.model.Attribute;
 import org.skyve.metadata.model.Attribute.AttributeType;
 import org.skyve.metadata.model.document.Bizlet.DomainValue;
 import org.skyve.metadata.model.document.Document;
 import org.skyve.metadata.model.document.DomainType;
 import org.skyve.metadata.module.query.MetaDataQueryProjectedColumn;
+import org.skyve.metadata.user.User;
 import org.skyve.metadata.view.Action;
 import org.skyve.metadata.view.View;
 import org.skyve.metadata.view.model.list.Filter;
@@ -178,11 +183,32 @@ class ConversationEngineTest {
 		when(undriven.getFilter()).thenReturn(filter);
 		ListModel<Bean> unfiltered = mock(ListModel.class);
 		when(unfiltered.getDrivingDocument()).thenReturn(document);
-		AgentRefusal noDocument = assertThrows(AgentRefusal.class, () -> ConversationEngine.filterableDrivingDocument(undriven, BINDING));
-		AgentRefusal noFilter = assertThrows(AgentRefusal.class, () -> ConversationEngine.filterableDrivingDocument(unfiltered, BINDING));
-		assertAll(() -> assertSame(document, ConversationEngine.filterableDrivingDocument(filterable, BINDING)),
+		AgentRefusal noDocument = assertThrows(AgentRefusal.class, () -> ConversationEngine.filterable(undriven, BINDING));
+		AgentRefusal noFilter = assertThrows(AgentRefusal.class, () -> ConversationEngine.filterable(unfiltered, BINDING));
+		assertAll(() -> assertEquals(new ConversationEngine.LookupList(filterable, document, filter), ConversationEngine.filterable(filterable, BINDING)),
 					() -> assertEquals(AgentRefusal.UNSUPPORTED, noDocument.getCode()),
 					() -> assertEquals(AgentRefusal.UNSUPPORTED, noFilter.getCode()));
+	}
+
+	/**
+	 * A lookup searched by its description, when an agent may not see the description, is refused as if the
+	 * description were not on the view, and its list is left unsearched, so a search cannot tell what a secret holds.
+	 */
+	@Test
+	@SuppressWarnings("static-method") // JUnit test methods are instance methods
+	void aDescriptionAnAgentMayNotSeeIsNotSearched() {
+		User user = mock(User.class);
+		when(user.getCustomer()).thenReturn(mock(CustomerImpl.class));
+		AgentWebContext context = new AgentWebContext(UUID.randomUUID().toString(), "token:x");
+		ConversationEngine engine = new ConversationEngine(user, context, mock(AbstractPersistence.class));
+		ListModel<Bean> model = mock(ListModel.class);
+		Filter filter = mock(Filter.class);
+		ConversationEngine.LookupList list = new ConversationEngine.LookupList(model, mock(Document.class), filter);
+		AgentRefusal refusal = assertThrows(AgentRefusal.class,
+												() -> engine.addSearch(list, new LookupDescription(), List.of(), "secret", false, "a"));
+		assertAll(() -> assertEquals(Refusal.NOT_ON_VIEW.getCode(), refusal.getCode()),
+					() -> assertEquals("secret is not on the view", refusal.getMessage()),
+					() -> verifyNoInteractions(model, filter));
 	}
 
 	/**

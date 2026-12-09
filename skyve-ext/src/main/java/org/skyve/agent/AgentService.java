@@ -75,13 +75,18 @@ public interface AgentService {
 	 * The caller ends that transaction; it should roll it back, so that a read changes nothing even if code it reaches
 	 * tries to.
 	 *
-	 * <p>A {@link AgentScope#write} tool works on a conversation, which has a persistence of its own: the tool makes it
-	 * the thread's persistence, runs in its transaction, and commits and closes that transaction, keeping the
-	 * conversation for the principal's next call, when the operation changed the conversation; a refused or failed
-	 * operation is rolled back and the conversation stays as it was. The one exception is a delete refused
-	 * {@value AgentAnswer#HUMAN_CONFIRMATION_REQUIRED}, which keeps one write: the pending confirmation, kept with the
-	 * conversation. Either way the caller's persistence is the thread's again when the call returns, its transaction
-	 * untouched, and the caller still rolls it back.
+	 * <p>A {@link AgentScope#write} tool works on a conversation, which has a persistence of its own. The tool first
+	 * rolls back the caller's transaction, which has nothing left to do once the principal is authenticated, so that
+	 * the call holds one database connection, the conversation's, not two. It then makes the conversation's persistence
+	 * the thread's, runs in its transaction, and commits and closes that transaction, keeping the conversation for the
+	 * principal's next call, when the operation changed the conversation; a refused or failed operation is rolled back
+	 * and the conversation stays as it was. Two exceptions: a delete refused
+	 * {@value AgentAnswer#HUMAN_CONFIRMATION_REQUIRED} keeps one write, the pending confirmation, kept with the
+	 * conversation; and application code that commits and keeps the conversation itself (with
+	 * {@link org.skyve.web.WebContext#cacheConversationAndCycleTransaction()}) has kept what it had done by then, even
+	 * if the operation is refused later, as in a browser. Either way the caller's persistence is the thread's again when the
+	 * call returns, even if closing the conversation's failed; after a write tool it has no transaction, so the
+	 * caller's rollback does nothing, and the caller still rolls back and closes it as after a read tool.
 	 *
 	 * <p>Side effects: logs the call (never a value the caller sent or a value read).
 	 *
@@ -110,7 +115,9 @@ public interface AgentService {
 	 * @param principal the agent; never {@code null}
 	 * @param id the confirmation's id, as the person's answer carried it back; never {@code null}
 	 * @param tool the tool's name, as the refused call named it; never {@code null}
-	 * @param arguments the tool's arguments, as the refused call gave them; never {@code null}
+	 * @param arguments the tool's arguments, as the refused call gave them, {@code confirmed: true} included; never
+	 * 			{@code null}. Arguments the operation refuses, such as a delete without {@code confirmed}, still use up
+	 * 			the confirmation.
 	 * @return the result, or a refusal (see {@link AgentAnswer}); never {@code null}
 	 * @throws IllegalStateException if the thread's persistence user is not the principal's user
 	 * @throws RuntimeException any other failure of the tool, which is not a refusal

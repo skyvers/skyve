@@ -396,7 +396,8 @@ class AgentConversationAgentFixtureH2Test extends AbstractSkyveTest {
 	}
 
 	/**
-	 * A delete is refused once someone else deleted or changed the record since it was opened.
+	 * A delete is refused once someone else deleted or changed the record since it was opened, before the person is
+	 * asked, as the stored record is read for the question.
 	 */
 	@Test
 	void aDeleteIsRefusedOnceSomeoneElseDeletedOrChangedTheRecord() {
@@ -407,8 +408,8 @@ class AgentConversationAgentFixtureH2Test extends AbstractSkyveTest {
 		String changedC = c(ok(client.open(open(KITCHEN_SINK, AGENT_FIXTURE, changedElsewhere))));
 		AgentFixtures.elsewhere(u, deletedElsewhere, true);
 		AgentFixtures.elsewhere(u, changedElsewhere, false);
-		AgentAnswer deletedAnswer = confirmedDelete(deletedC);
-		AgentAnswer changedAnswer = confirmedDelete(changedC);
+		AgentAnswer deletedAnswer = client.call(AgentTools.DELETE, args(deletedC, AgentTools.CONFIRMED_KEY, Boolean.TRUE));
+		AgentAnswer changedAnswer = client.call(AgentTools.DELETE, args(changedC, AgentTools.CONFIRMED_KEY, Boolean.TRUE));
 		Map<String, Object> deleted = assertRefused(deletedAnswer, AgentRefusal.INVALID);
 		Map<String, Object> changed = assertRefused(changedAnswer, AgentRefusal.INVALID);
 		List<?> changedMessages = (List<?>) changed.get(AgentRefusal.MESSAGES_KEY);
