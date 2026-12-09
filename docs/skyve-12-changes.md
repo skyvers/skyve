@@ -1738,8 +1738,10 @@ what the view shows the user and lets the user change, and runs only the actions
   refused `disabled`, as SmartClient refuses, since saving the opened record would save them too. Cancelling or
   deleting a record opened that way discards its changes and everything it reached, which a later save of the record
   below does not write: the record below is read again from the database (a cancel or delete that would lose a change
-  below that the record did not make is refused `unsupported`; a record below deleted meanwhile ends the conversation
-  `notFound`). Any delete clears the conversation's persistence first, as both browsers do, so it never writes another
+  below that the record did not make is refused `unsupported`; a record below deleted meanwhile, or that the user may
+  no longer read, ends the conversation). The record below keeps only what the database holds: a value it held only in
+  memory (a non-persistent or untracked attribute, or one its bizlet's `preExecute(Edit)` set) is gone, where
+  SmartClient keeps it. Any delete clears the conversation's persistence first, as both browsers do, so it never writes another
   record's unsaved change. A zoom or add whose
   zoom out would run a `never` action is refused `notForAgents` up front, as the agent could not leave it.
 - Zoom: `zoomIn` zooms into a data grid's row (with `preExecute(Edit)`), a lookup's record with its Edit (for a user
@@ -1915,11 +1917,12 @@ An untagged action runs as any other: when the view offers it to the user, on th
 view asks for a confirmation. The policy is checked wherever an agent can reach the action: its button or link
 (`action`), a field's `server` event action during `set`, and a grid's or lookup's handlers during `select`,
 `remove` and `zoomOut`. A `never` action is refused `notForAgents` before anything of the call runs (an action the
-view declares is refused so even where the view does not offer it). A `human` action holds the whole call for the
-person's confirmation (see Confirmations above): one the agent names is held before it runs; one a handler reaches is
-skipped and the call held once it has run, so that a later value's refusal comes first. The person is asked about
-the record as the call leaves it, every value set (for a `zoomOut` or a zoomed-in `remove`, the record below the row
-or record zoomed into), with how many times the call runs it when more than once ("Run Human Action (3 times)?"); once confirmed, the same call runs again with that action
+view declares is refused so even where the view does not offer it), checked across every handler the call reaches
+before any `human` action is asked about. A `human` action holds the whole call for the person's confirmation (see
+Confirmations above) before any of the call's code runs, and the person is asked about the record the action runs
+on, as the agent has changed it (for a `set`, with the call's own values set, none of their handlers run, so that a
+value the call would refuse refuses it first; for a `zoomOut` or a zoomed-in `remove`, the record below the row or
+record zoomed into), with how many times the call runs it when more than once ("Run Human Action (3 times)?"); once confirmed, the same call runs again with that action
 allowed that many times, and another `human` action it then reaches, or a further run, is asked about in turn. An observation
 lists each action the view offers with its `policy` (`"human"` or `"never"`; absent when untagged), so the agent can
 tell its user that a person will be asked, or that the button is there for the user alone. The tag is

@@ -1307,9 +1307,12 @@ flowchart LR
   `_changed` test), refused `disabled` otherwise, as SmartClient refuses: the record shares the conversation's
   persistence, so its save would also write the changes below it. Cancelling or deleting such a record clears the
   conversation's session and reads the conversation below again from the database, so that nothing the record changed
-  or reached is written by a later save of the record below; a change below that the record does not reach (made by
-  application code while it was open) refuses the cancel or delete `unsupported` rather than lose it, and a record
-  below that is gone ends the conversation `notFound`. Every delete clears the session first, as both browsers do, so
+  or reached is written by a later save of the record below; a change below that is not the record's own (made by
+  application code while it was open; the record's graph stops at the records below, which it usually references) refuses
+  the cancel or delete `unsupported` rather than lose it, and a record below that is gone, or that the user may no
+  longer read, ends the conversation (`notFound`, `security`). The re-read keeps what the database holds: values the
+  records below held only in memory (non-persistent or untracked attributes, and what their `preExecute(Edit)` set)
+  are not kept, unlike SmartClient. Every delete clears the session first, as both browsers do, so
   its flush writes no other record's unsaved change. `zoomOut` runs `preExecute(ZoomOut)`, validates the child against its
   document and bizlet (an invalid child keeps the frame), pops it, orders a data grid's collection, and runs the
   grid's edited or the lookup's edited or added handlers; `remove` runs `preExecute(Remove)` and the grid's removed
@@ -1325,15 +1328,16 @@ flowchart LR
   a field's `set`.
 - **Agent policy** — `@AgentPolicy` (skyve-core, `org.skyve.metadata.controller`, `@Inherited`) tags an action class
   `human` or `never`; an untagged action runs on 1b's rule (offered, and confirmed when the view asks). The engine
-  checks `never` before anything of the call runs, wherever the call can reach the action: its button, a `server`
-  event handler during `set` (every value's focus and change handlers), and a grid's or lookup's handlers during
-  `select`, `remove` and `zoomOut`; and again as each handler runs, against the document then in hand. `never` is
-  refused `notForAgents` (an action the view declares is refused so even when the view does not offer it). `human`
-  holds the whole call: an action the agent names is held before it runs; one a handler reaches is counted and
-  skipped, and the call is held once it has run (so a later value's refusal comes first), the person being asked
-  about the record as the call leaves it (below the frame, for `zoomOut` and a zoomed-in `remove`), naming each action
-  with how many times the call runs it ("Run Human Action (3 times)?"). The confirmation covers that many runs of each
-  action, keyed by module, document and class, and a run beyond them is held again. A policy that cannot be read
+  checks it, before anything of the call runs, wherever the call can reach the action: its button, a `server` event
+  handler during `set` (every value's focus and change handlers), and a grid's or lookup's handlers during `select`,
+  `remove` and `zoomOut`; and again as each handler runs, against the document then in hand. `never` is refused
+  `notForAgents` (an action the view declares is refused so even when the view does not offer it), checked across
+  everything the call reaches before any `human` action is held; `human` holds the whole call before any of its
+  application code runs, and the person is asked about the record the handlers run on, as the conversation has it
+  (below the frame, for `zoomOut` and a zoomed-in `remove`; for `set`, with the call's own values set, none of their
+  handlers run, so that a value the call would refuse refuses it first), naming each action with how many times the
+  call runs it ("Run Human Action (3 times)?"). The confirmation covers that many runs of each action, keyed by module,
+  document and class, and a run beyond them is held again. A policy that cannot be read
   (a class that is not a server-side action) is refused `unsupported`, never taken as untagged. The observation lists
   each offered action with its `policy` (`human` or `never`; absent when untagged), so an agent knows that a person
   will be asked, or that only the person can run it in Skyve.
@@ -1358,7 +1362,7 @@ flowchart LR
   refused `invalid` there, before the person is asked). It stores a `PendingConfirmation` in the conversation (5
   minutes, bound to the tool, a digest of the call's arguments that ignores their order, the operations confirmed with
   how many runs of each, and the root record's bizId and optimistic lock, titled with the business key of the record
-  the call works on, as the call leaves it, or for a delete as stored) and the service answers
+  the call works on, as the conversation has it, or for a delete as stored) and the service answers
   `humanConfirmationRequired` with an `AgentConfirmation`, keeping only that write; any kept change to the conversation
   clears it. `AgentService.confirm`, with the confirmation's id, the same tool and the refused call's arguments, checks
   the pending entry (compared in constant time) against the conversation as cached, clears it, and runs the whole call

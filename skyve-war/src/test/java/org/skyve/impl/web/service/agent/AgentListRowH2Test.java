@@ -184,21 +184,12 @@ class AgentListRowH2Test extends AbstractSkyveTest {
 	 */
 	@Test
 	void aCancelledListGridRecordWithANewRecordInItIsDiscarded() {
-		AgentFixtureCategory category = category("Noted " + System.nanoTime(), AgentFixtureCategory.Kind.travel, true, true);
-		AgentFrameFixture unsaved = AgentFrameFixture.newInstance();
-		unsaved.setName("Noted");
-		unsaved.setKind(AgentFrameFixture.Kind.travel);
-		unsaved.setCategory(category);
-		AgentFrameFixture fixture = AgentFixtures.commit(unsaved);
-		AgentFrameFixtureNote note = AgentFrameFixtureNote.newInstance();
-		note.setText("Note");
-		note.setFixture(fixture);
-		note.setKind(AgentFrameFixtureNote.Kind.travel);
-		note.setCategory(category);
-		String noteId = AgentFixtures.commit(note).getBizId();
+		AgentFrameFixtureNote note = storedNote("Noted");
+		AgentFrameFixture fixture = note.getFixture();
+		AgentFixtureCategory category = note.getCategory();
+		String noteId = note.getBizId();
 		String newName = "New category " + System.nanoTime();
-		String opened = c(ok(client.open(open(KITCHEN_SINK, AgentFrameFixture.DOCUMENT_NAME, fixture.getBizId()))));
-		String noted = c(ok(client.call(AgentTools.ZOOM_IN, args(opened, AgentTools.BINDING_KEY, NOTES, AgentTools.ROW_KEY, noteId))));
+		String noted = zoomInNote(note);
 		String added = c(ok(client.call(AgentTools.ADD, args(noted, AgentTools.BINDING_KEY, AgentFrameFixtureNote.categoryPropertyName))));
 		ok(client.call(AgentTools.ZOOM_OUT, args(client.setOk(added, AgentFixtureCategory.namePropertyName, newName))));
 		Map<String, Object> cancelled = ok(client.call(AgentTools.CANCEL, args(noted)));
@@ -206,7 +197,7 @@ class AgentListRowH2Test extends AbstractSkyveTest {
 
 		assertAll(() -> assertEquals(fixture.getBizId(), bizId(saved)),
 					() -> assertEquals(0, countCategories(newName), "the new category is not stored"),
-					() -> assertEquals(category.getBizId(), storedNote(noteId).getCategory().getBizId()));
+					() -> assertEquals(category.getBizId(), committedNote(noteId).getCategory().getBizId()));
 	}
 
 	/**
@@ -241,7 +232,9 @@ class AgentListRowH2Test extends AbstractSkyveTest {
 
 	/**
 	 * A category opened from the list grid whose bizlet changes the fixture below as it is opened is not cancelled or
-	 * deleted, as reading the fixture again would lose that change: both are refused, and its OK saves both.
+	 * deleted, as reading the fixture again would lose that change: both are refused, and its OK saves both. So too a
+	 * note opened from the frame fixture's Notes grid, which references the fixture below, as its grid is filtered by
+	 * it.
 	 */
 	@Test
 	void aListGridRecordThatChangedTheRecordBelowIsNotDiscarded() {
@@ -264,11 +257,44 @@ class AgentListRowH2Test extends AbstractSkyveTest {
 		AgentAnswer cancelled = client.call(AgentTools.CANCEL, args(opened));
 		AgentAnswer deleted = client.call(AgentTools.DELETE, args(opened, AgentTools.CONFIRMED_KEY, Boolean.TRUE));
 		Map<String, Object> below = ok(client.observe(c(ok(client.call(AgentTools.OK, args(opened))))));
+		AgentFixtures.substituteBizlet(AgentFrameFixtureNote.DOCUMENT_NAME, new Bizlet<AgentFrameFixtureNote>() {
+			@Override
+			public AgentFrameFixtureNote preExecute(ImplicitActionName actionName,
+													AgentFrameFixtureNote bean,
+													org.skyve.domain.Bean parentBean,
+													WebContext webContext)
+			throws Exception {
+				if (actionName == ImplicitActionName.Edit) {
+					((AgentFrameFixture) webContext.getCurrentBean()).setName("Touched by a note");
+				}
+				return bean;
+			}
+		});
+		AgentAnswer noteCancelled = client.call(AgentTools.CANCEL, args(zoomInNote(storedNote("Untouched"))));
 
 		assertAll(() -> assertRefused(cancelled, AgentRefusal.UNSUPPORTED),
+					() -> assertRefused(noteCancelled, AgentRefusal.UNSUPPORTED),
 					() -> assertRefused(deleted, AgentRefusal.UNSUPPORTED),
 					() -> assertEquals("Touched", value(below, NAME)),
 					() -> assertEquals("Touched", stored(rootId).getName()));
+	}
+
+	/**
+	 * A category opened from the list grid and cancelled once the user may no longer read the fixture below ends the
+	 * conversation, refused for security, as one whose fixture is gone does.
+	 */
+	@Test
+	void aRecordBelowNoLongerReadableEndsTheConversation() {
+		String listed = category("Unreadable " + System.nanoTime(), AgentFixtureCategory.Kind.travel, true, true).getBizId();
+		String opened = c(ok(client.open(open(KITCHEN_SINK, GRID_FIXTURE, storedRoot("Unreadable root")))));
+		ok(zoomIn(client, opened, listed));
+		// the kitchen sink's role reads the fixture in the user's data group only
+		client.principal().user().setDataGroupId("another data group");
+		AgentAnswer cancelled = client.call(AgentTools.CANCEL, args(opened));
+		AgentAnswer after = client.observe(opened);
+
+		assertAll(() -> assertRefused(cancelled, AgentRefusal.SECURITY),
+					() -> assertRefused(after, AgentRefusal.CONVERSATION_ENDED));
 	}
 
 	/**
@@ -376,7 +402,7 @@ class AgentListRowH2Test extends AbstractSkyveTest {
 	}
 
 	/** Retrieves a note as it is committed. */
-	private static AgentFrameFixtureNote storedNote(String bizId) {
+	private static AgentFrameFixtureNote committedNote(String bizId) {
 		Persistence persistence = CORE.getPersistence();
 		persistence.evictAllCached();
 		AgentFrameFixtureNote result = persistence.retrieve(AgentFrameFixtureNote.MODULE_NAME, AgentFrameFixtureNote.DOCUMENT_NAME, bizId);
@@ -400,5 +426,28 @@ class AgentListRowH2Test extends AbstractSkyveTest {
 		PersistentBean bean = persistence.retrieve(KITCHEN_SINK, documentName, bizId);
 		persistence.delete(Objects.requireNonNull(bean, bizId));
 		AgentFixtures.commit();
+	}
+
+	/**
+	 * Commits a frame fixture with a name and a note in its Notes grid, of its kind and category, returning the note.
+	 */
+	private static AgentFrameFixtureNote storedNote(String fixtureName) {
+		AgentFixtureCategory category = category("Noted " + System.nanoTime(), AgentFixtureCategory.Kind.travel, true, true);
+		AgentFrameFixture fixture = AgentFrameFixture.newInstance();
+		fixture.setName(fixtureName);
+		fixture.setKind(AgentFrameFixture.Kind.travel);
+		fixture.setCategory(category);
+		AgentFrameFixtureNote result = AgentFrameFixtureNote.newInstance();
+		result.setText("Note");
+		result.setFixture(AgentFixtures.commit(fixture));
+		result.setKind(AgentFrameFixtureNote.Kind.travel);
+		result.setCategory(category);
+		return AgentFixtures.commit(result);
+	}
+
+	/** Opens a note's frame fixture, and zooms into the note through the Notes list grid, returning the conversation. */
+	private String zoomInNote(AgentFrameFixtureNote note) {
+		String opened = c(ok(client.open(open(KITCHEN_SINK, AgentFrameFixture.DOCUMENT_NAME, note.getFixture().getBizId()))));
+		return c(ok(client.call(AgentTools.ZOOM_IN, args(opened, AgentTools.BINDING_KEY, NOTES, AgentTools.ROW_KEY, note.getBizId()))));
 	}
 }

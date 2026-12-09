@@ -22,6 +22,7 @@ import static org.skyve.impl.web.service.agent.AgentFixtures.list;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.Supplier;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -29,6 +30,8 @@ import org.junit.jupiter.api.Test;
 import org.skyve.agent.AgentAnswer;
 import org.skyve.agent.AgentConfirmation;
 import org.skyve.domain.Bean;
+import org.skyve.domain.messages.Message;
+import org.skyve.domain.messages.ValidationException;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.util.UtilImpl;
@@ -201,6 +204,33 @@ class AgentPolicyH2Test extends AbstractSkyveTest {
 					() -> assertEquals("Renamed in the call", value(ran, NAME)),
 					() -> assertEquals(Integer.valueOf(1), value(ran, HUMAN_COUNT)),
 					() -> assertNotEquals(AgentRefusal.HUMAN_CONFIRMATION_REQUIRED, refused.code(), refused.message()));
+	}
+
+	/**
+	 * No application code of a held call runs before the person consents: Run Human's change handlers are Human Action,
+	 * then Lookup Added, here an action that counts its runs and fails without Human Action's effect. The set is held
+	 * before Lookup Added runs, whether it then fails validation or fails outright; once confirmed, it runs once, after
+	 * Human Action.
+	 */
+	@Test
+	void aHeldCallRunsNoHandlerBeforeThePersonConsents() {
+		AgentFixtures.substituteView(c, KITCHEN_SINK, GRID_FIXTURE, HANDLERS_VIEW);
+		int[] runs = new int[1];
+		AgentFixtures.substituteAction(GRID_FIXTURE, LOOKUP_ADDED, follower(runs, () -> new ValidationException(new Message("Lookup Added runs after Human Action"))));
+		String conversation = client.conversation(GRID_FIXTURE);
+		Map<String, Object> setArgs = args(conversation, AgentTools.BINDING_KEY, RUN_HUMAN, AgentTools.VALUE_KEY, Boolean.TRUE);
+		AgentAnswer held = client.call(AgentTools.SET, setArgs);
+		int beforeConsent = runs[0];
+		Map<String, Object> ran = ok(client.confirm(confirmation(held).id(), AgentTools.SET, setArgs));
+		int afterConsent = runs[0];
+		AgentFixtures.substituteAction(GRID_FIXTURE, LOOKUP_ADDED, follower(runs, () -> new IllegalStateException("Lookup Added runs after Human Action")));
+		AgentAnswer failing = client.call(AgentTools.SET, args(client.conversation(GRID_FIXTURE), AgentTools.BINDING_KEY, RUN_HUMAN, AgentTools.VALUE_KEY, Boolean.TRUE));
+
+		assertAll(() -> assertEquals(0, beforeConsent, "nothing ran before the person consented"),
+					() -> assertEquals(1, afterConsent),
+					() -> assertEquals(Integer.valueOf(1), value(ran, HUMAN_COUNT)),
+					() -> assertEquals("Run Human Action?", confirmation(failing).message()),
+					() -> assertEquals(1, runs[0], "nor for the failing follower"));
 	}
 
 	/**
@@ -388,6 +418,19 @@ class AgentPolicyH2Test extends AbstractSkyveTest {
 	}
 
 	// harness
+
+	/**
+	 * An action that counts its runs, and fails with the given exception when Human Action has not run before it.
+	 */
+	private static ServerSideAction<Bean> follower(int[] runs, Supplier<RuntimeException> failure) {
+		return (bean, webContext) -> {
+			runs[0]++;
+			if (((AgentGridFixture) bean).getHumanCount().intValue() == 0) {
+				throw failure.get();
+			}
+			return new ServerSideActionResult<>(bean);
+		};
+	}
 
 	/** Calls a tool that a human handler holds, and confirms it as the person, returning the replay's observation. */
 	private Map<String, Object> confirmed(String tool, Map<String, Object> arguments) {
