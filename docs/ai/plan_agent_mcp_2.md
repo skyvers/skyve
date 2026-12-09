@@ -1,7 +1,8 @@
 # Plan: Agent phase 2 - Full operation coverage
 
-Draft, 9 December 2026, for Mike's answers to P1 to P15 under [Decisions proposed](#decisions-proposed). Nothing is
-built until they are answered. Research notes, read from `cockpit` b0cec0fb9a: `~/skyve-sail-work/agent-2/research/`,
+9 December 2026. Mike accepted every recommendation, P1 to P15, under
+[Decisions confirmed by Mike](#decisions-confirmed-by-mike-9-december-2026); they are decisions 77 to 91 of
+[plan_agent_mcp.md](plan_agent_mcp.md). Nothing in the plan is open. Research notes, read from `cockpit` b0cec0fb9a: `~/skyve-sail-work/agent-2/research/`,
 cited below as R1 (grids and zoom), R2 (questions and content), R3 (the `agent` UX/UI and access), R4 (client-only
 event actions, lookups, `ok`, the remaining refusals) and R5 (the browserless SAIL executor and parity), with their
 section numbers (R1.6 is section 6 of R1).
@@ -138,10 +139,10 @@ that serves no page, and the tools a `write` token lists.
 | 66 to 76 | 1b's contracts: the nine tools, the store, the cache, the secret rule, scopes, the audit context, the rate key, `set` lists |
 | Mike's conventions | Fail loudly; no repeated getters; no test seams in production code; plain imperative code; no Spotless; never bump `WEB_RESOURCE_FILE_VERSION`; servlets in web.xml with a Spring matcher |
 
-### Decisions proposed
+### Decisions confirmed by Mike (9 December 2026)
 
-Each has options and a recommendation. The plan is written to the recommendations; an answer that differs changes the
-named sections only.
+Each kept its options and trade-offs for the record. Mike chose the recommendation for every one, and the plan is
+written to those answers.
 
 **P1. Split phase 2 into 2a, 2b and 2c.**
 
@@ -151,7 +152,7 @@ named sections only.
 - (b) Two: 2a as above plus questions; 2b the rest with the executor. Fewer gates, but the second half mixes the
   executor with four product items, and the parity run would find 2b's drift only at the end.
 - (c) One phase. About 4,000 lines of product code and 6,000 of tests in one gate; too much for one review.
-- *Recommended: (a).* Each sub-phase is about 1b's size, which ran in a day with all gates. 2b's items touch the engine
+- *Decided, as recommended: (a).* Each sub-phase is about 1b's size, which ran in a day with all gates. 2b's items touch the engine
   in different places, so they can run as parallel streams.
 
 **P2. How an action says that an agent needs a person, or may not run it** (FOR-MIKE 5 of 1b; R3.5).
@@ -166,7 +167,7 @@ named sections only.
 - (d) Every action with a `confirm` text needs a person. Smallest code, but gates about 45 harmless actions ("Are you
   sure?" on a cache evict, Approve on the fixture), misses the dangerous ones with no confirm (`Backup`, `Create`,
   `Drop`, `Sync`, `DeleteTestData`), and ties security to UI wording.
-- *Recommended: (a).* `never` exists because a form answer relayed by an MCP client is not strong enough for some
+- *Decided, as recommended: (a).* `never` exists because a form answer relayed by an MCP client is not strong enough for some
   actions (P3). Absent means today's rule (`confirmed: true` for a confirm text). Phase 3's task contract uses the same
   word, `human`, for its confirmation policy.
 
@@ -184,7 +185,7 @@ named sections only.
   from agents would mean listing every other UX/UI by name, which would hide them from downstream applications' own
   UX/UIs (`supportCentre`, `kiosk` and the like, R3.4). The policy is the control; the DevOps role already limits who
   reaches them.
-- *Recommended: as listed.* The stream checks each class before tagging and puts any it is unsure of in FOR-MIKE.
+- *Decided, as recommended: as listed.* The stream checks each class before tagging and puts any it is unsure of in FOR-MIKE.
 
 **P4. The tools for rows and zoom.**
 
@@ -201,7 +202,7 @@ named sections only.
   becomes a union that clients handle badly (the Inspector already warns on 1b's typed `value` union).
 - (c) Rows addressed by position, or by either. Positions move when a row is removed or the grid is sorted; the
   observation gives every row's bizId, and the SAIL executor turns a script's row number into a bizId itself.
-- *Recommended: (a), bizId only.* A `write` token then lists 20 tools (13 in 1b), and 23 after 2b. New refusal codes:
+- *Decided, as recommended: (a), bizId only.* A `write` token then lists 20 tools (13 in 1b), and 23 after 2b. New refusal codes:
   `zoomedIn` (save, ok or delete below the root), `notZoomedIn` (`zoomOut` at the root), `notForAgents` (P2).
 
 **P5. Where SmartClient and PrimeFaces differ, which the engine follows** (R1.2, R4.2, R4.3).
@@ -217,6 +218,8 @@ named sections only.
 | A data grid's `onAdded` handlers | Never fired | Never fired | **Not fired**, and noted as dead metadata |
 | `ok` | Save, then close | Save, then close; `preExecute(OK)` | Both agree |
 
+*Decided: the engine follows the recommended column.*
+
 **P6. List grids on a view.**
 
 - (a) **In 2a.** Rows from the grid's list model with the bean's parameters and filter parameters; the agent's only
@@ -226,7 +229,7 @@ named sections only.
   grid with each row's parent id; expanding is not a concept.
 - (b) Data grids only in 2a, list grids in 2b. Smaller 2a, but Restore's backups list is a list grid, so the action
   policy would ship ahead of what it guards, and half the kitchen-sink scripts' list steps wait.
-- *Recommended: (a).*
+- *Decided, as recommended: (a).*
 
 **P7. Who answers a bizlet question, and what else may happen while one is pending** (R2.1.7).
 
@@ -240,7 +243,7 @@ named sections only.
 - While a question is pending, `set`, `action`, `save`, `ok`, `delete` and the row tools are refused
   `questionPending`; `observe`, `get`, `find`, `rows`, `answer` and `cancel` work. The browser's dialog is modal; the
   stored call must not run on state that has moved on.
-- *Recommended: (a), with mutating calls refused while pending.*
+- *Decided, as recommended: (a), with mutating calls refused while pending.*
 
 **P8. Content: how the bytes travel** (R2.2.4). The `/mcp` body is capped at 64 KiB and read before the token is
 checked.
@@ -255,7 +258,7 @@ checked.
   files, but a second protocol outside MCP that clients must learn; MCP's file-input proposal may land differently.
 - Downloads: an `image` block or an embedded resource, capped at 1 MiB (a constant), with `ContentServlet`'s two checks
   and the view guard.
-- *Recommended: (b), with the 1 MiB download cap.*
+- *Decided, as recommended: (b), with the 1 MiB download cap.*
 
 **P9. Client-only event actions** (R4.1).
 
@@ -265,7 +268,7 @@ checked.
 - (b) As (a), with conditions evaluated live when the action runs. Simpler, and differs only when an earlier `set` had
   no handler; the parity run would need that case excluded.
 - (c) Keep refusing `clientOnlyHandler`. 1b's behaviour; leaves `ConditionsFixture`'s 76 handlers unreachable.
-- *Recommended: (a).* The toggles appear in no view, so the stream adds fixture handlers for them.
+- *Decided, as recommended: (a).* The toggles appear in no view, so the stream adds fixture handlers for them.
 
 **P10. Access per UX/UI for agents** (R3.3).
 
@@ -277,7 +280,7 @@ checked.
 - (b) `agent` counts as `external` unless a list names `agent`. Keeps the most reach, but is unlike any other UX/UI and
   makes withholding awkward (a list must drop `external` to drop agents).
 - (c) A negative form (`<uxui name="agent" exclude="true"/>`). An XSD and repository change for a need nobody has yet.
-- *Recommended: (a).* The read tools (`describeSystem`, `describeDocument`, `query`) drop a module with no visible
+- *Decided, as recommended: (a).* The read tools (`describeSystem`, `describeDocument`, `query`) drop a module with no visible
   document or query.
 
 **P11. Where the `agent` router entry lives.**
@@ -285,12 +288,12 @@ checked.
 - (a) **Admin's `router.xml`**, which every application assembles, with one route whose criteria name module `admin`,
   so that an application's own `agent` UX/UI (none found, R3.4) is not masked by it.
 - (b) skyve-war's global `router.xml`. Every downstream application owns a copy and would have to add it.
-- *Recommended: (a).* `DefaultUxUiSelector` is unchanged: `/mcp` never selects a UX/UI, and `agent` is not offered as a
+- *Decided, as recommended: (a).* `DefaultUxUiSelector` is unchanged: `/mcp` never selects a UX/UI, and `agent` is not offered as a
   mode to people.
 
 **P12. What phase 2 leaves out** (R2.3, R2.4, R4.5). Download, report, print, BizExport, BizImport and upload actions;
 background tasks; `comparison`; chart and map data. Their refusals name the kind and say that nothing ran.
-*Recommended: confirm.* The first four need the content path of P8 and a later phase of their own.
+*Decided: confirmed, as recommended.* The first four need the content path of P8 and a later phase of their own.
 
 **P13. The SAIL engine executor** (R5).
 
@@ -302,7 +305,7 @@ background tasks; `comparison`; chart and map data. Their refusals name the kind
 - **Views.** (a) **The engine keeps the `agent` UX/UI** (the generic view), and a step that names a widget only a
   `desktop` or `tablet` view has is a listed difference. (b) The executor names the script's UX/UI, which needs a UX/UI
   carried on `AgentPrincipal` for tests only: a test seam in production code. 
-- *Recommended: in-process, (a) for deletes, (a) for views.*
+- *Decided, as recommended: in-process, (a) for deletes, (a) for views.*
 
 **P14. Parity.**
 
@@ -312,7 +315,7 @@ background tasks; `comparison`; chart and map data. Their refusals name the kind
 - **Layer 2 in the SAIL gate Mike runs**, on customer `demo` (it has the audit interceptor; `bizhub` has not):
   audit rows of the browser leg and the engine leg compared after normalising ids, versions, times, `{run}` tokens and
   the agent-only audit columns. `{run}` is normalised after capture, so `RunState` needs no new API.
-- *Recommended: as written.* The converters suite's `dataEnter` and `testValue` pairs are, in effect, a test vector
+- *Decided, as recommended: as written.* The converters suite's `dataEnter` and `testValue` pairs are, in effect, a test vector
   table for every converter, so they come first.
 
 **P15. Bugs found on the way, outside the agent code.**
@@ -324,6 +327,9 @@ background tasks; `comparison`; chart and map data. Their refusals name the kind
 | A PrimeFaces handler made only of client-only actions builds `action('null')`, which would throw (by reading; not run) | `ComponentBuilder.java:1489-1493` | | Check with `ConditionsFixture` in PrimeFaces; fix on master if confirmed |
 | Data Maintenance's generic view uses the confirm key `...trucate.confirm`, which no bundle has | `DataMaintenance/views/edit.xml:232` | On master | One-line fix on master |
 | The programme plan says the list servlet does not check `canReadDocument`; it does (`SmartClientListServlet.java:305`) | `plan_agent_mcp.md` | | Corrected in this plan's commit |
+
+*Decided, as recommended: the browser checks first, then fixes on a branch off master for Mike to merge (2a's
+stream S0).*
 
 ## Affected modules
 
@@ -520,6 +526,7 @@ phase gate; streams touch only the files they own.
 
 | Sub-phase | Stream | Builds | Owns |
 |---|---|---|---|
+| 2a | S0 `p15-fixes` | P15: the browser checks, then the fixes that are confirmed, on branch `master-p15-fixes` off master, for Mike to merge forward | `editView.js`, `ComponentBuilder` (if confirmed), `DataMaintenance/views/edit.xml`; nothing on the agent branches |
 | 2a | S1 `2a-guard` | The policy annotation, the guard's grid model, association records, `ActionAvailability` grid operations; admin tags (P3) and fixture additions; regenerated domain | skyve-core view and controller packages, `ViewGuardTest`; skyve-war admin action classes and kitchen-sink fixtures |
 | 2a | S2 `2a-engine` | Frames, the operations table, the policy hold, list grids, tools and schemas, `McpServlet` hold texts, H2 tests | skyve-web agent package and `mcp`; skyve-ext `org.skyve.agent` |
 | 2a | S3 `2a-sail` | The executor skeleton and runner; the kitchen-sink scripts' steps as acceptance for S2's operations | skyve-sail `engine` package; skyve-war `util.AbstractEngineSail` and its tests |
@@ -534,7 +541,8 @@ phase gate; streams touch only the files they own.
 
 ### Order
 
-1. P15's browser checks and master fixes, by Mike or a small branch, any time before 2c.
+1. P15 (S0): the browser checks and the master fixes, beside 2a; Mike merges the branch into master and forward. The
+   `setDisabled` fix must reach the agent branch before 2c's parity run.
 2. 2a: S1 and S2 together (S2 codes against the contracts and merges S1 before its gate), S3 from S1's first merge.
    Phase gate; report; stop for Mike.
 3. 2b: S4, then S5 and S6 together. Phase gate; report; stop.

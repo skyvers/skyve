@@ -297,6 +297,49 @@ except P6, where he made the configuration section required. The detail is in th
 76. **(P11) `set` takes an ordered list of up to 50 values**, applied all or nothing, and still accepts a single
     binding.
 
+### Decisions confirmed by Mike (9 December 2026, phase 2)
+
+Phase 2's plan ([plan_agent_mcp_2.md](plan_agent_mcp_2.md)) proposed these; Mike accepted them as recommended. The
+detail is in that plan, under the same P numbers.
+
+77. **(P1) Phase 2 is three sub-phases**, each with its own streams, phase gate and report: 2a rows and zoom (with the
+    action policy), 2b questions, content, client-only event actions and the `agent` UX/UI, 2c the browserless SAIL
+    executor and parity.
+78. **(P2) An action class says whether an agent may run it** with `@AgentPolicy(human)` (a person confirms, as for
+    `delete`) or `@AgentPolicy(never)` (`notForAgents`). Absent, 1b's rule applies. The engine checks it wherever it runs
+    an action, event handlers included.
+79. **(P3) Admin's destructive and external-effect actions are tagged** (`never` for Truncate, Truncate Audit Log, the
+    schema DDL, the test-data tools, Swap Customer, Execute Query and Execute SAIL; `human` for Restore, Delete Backup,
+    Backup, the reindexes, the mail sends, user invites, job actions and the like). No admin view is hidden from agents.
+80. **(P4) Seven tools for rows and zoom**: `zoomIn`, `zoomOut`, `add`, `remove`, `select`, `rows`, `ok`; inline cells by
+    `set` with `grid` and `row`; rows addressed by bizId only.
+81. **(P5) Where the renderers differ**, the engine runs `preExecute(Remove)` and validates a child before zooming out
+    (PrimeFaces), zooms into a lookup's Edit and New and refuses zooming into an empty association (SmartClient), fires
+    a lookup's `edited` and `added` handlers (the metadata), offers no discard below the root, and does not fire a data
+    grid's `onAdded`.
+82. **(P6) List grids, list repeaters and tree grids on a view are in 2a**, with rows from the grid's own list model and
+    the bean's parameters, criteria built by the engine, and zoom or add opening a new conversation unless the grid
+    continues the conversation.
+83. **(P7) A bizlet question is answered by the person** through form elicitation when the client offers it, otherwise
+    by the agent through `answer`. While one is pending, calls that change data are refused `questionPending`.
+84. **(P8) Content**: the token is checked before the body is read, and a `write` token may send a body up to the content
+    upload limit for `attach`; downloads are capped at 1 MiB; a signature is refused.
+85. **(P9) SmartClient's client-only event actions are emulated** per zoom frame, with their conditions as of the last
+    server answer.
+86. **(P10) Access for agents is per UX/UI name**, as for every other UX/UI (decision 19). Admin's menu names `agent`
+    wherever it names `external`.
+87. **(P11) The `agent` router entry is in admin's `router.xml`**, with a route whose criteria name module `admin`.
+88. **(P12) Phase 2 leaves out** download, report, print, BizExport, BizImport and upload actions, background tasks,
+    `comparison`, and chart and map data; their refusals say what they are.
+89. **(P13) The SAIL engine executor runs in-process on H2**, signs in as a principal built for the user, confirms
+    deletes through `AgentService.confirm`, and uses the `agent` UX/UI, listing the steps that differ because a desktop
+    or tablet view differs.
+90. **(P14) Parity has two layers**: the scripts' own assertions through the engine in H2, in the unit build (2c's gate);
+    audit rows of a browser and an engine leg on customer `demo`, in the SAIL gate.
+91. **(P15) The bugs found outside the agent code** (SmartClient `setDisabled`, SmartClient lookup `edited`/`added`
+    handlers, a PrimeFaces handler of client-only actions, the `trucate` confirm key) are checked in a browser and fixed
+    on a branch off master for Mike to merge.
+
 ### Open decisions
 
 None. The statement table's exact names are settled in the phase 3 plan, within decision 44.
@@ -1123,7 +1166,7 @@ What phase 2 inherits:
   elicitation or confirmation in the person's own browser (phase 6) is the stronger path;
 - not run: a cluster, a database other than H2, an interactive client answering a form.
 
-Phase 2's plan is [plan_agent_mcp_2.md](plan_agent_mcp_2.md): a draft whose questions P1 to P15 await Mike.
+Phase 2's plan is [plan_agent_mcp_2.md](plan_agent_mcp_2.md) (decisions 77 to 91).
 
 ### Later phases
 
