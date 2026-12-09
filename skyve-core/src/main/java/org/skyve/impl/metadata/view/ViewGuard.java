@@ -10,6 +10,11 @@ import org.skyve.domain.Bean;
 import org.skyve.impl.metadata.customer.CustomerImpl;
 import org.skyve.impl.metadata.model.document.DocumentImpl;
 import org.skyve.impl.metadata.module.ModuleImpl;
+import org.skyve.impl.metadata.view.container.HBox;
+import org.skyve.impl.metadata.view.container.Tab;
+import org.skyve.impl.metadata.view.container.VBox;
+import org.skyve.impl.metadata.view.container.form.Form;
+import org.skyve.impl.metadata.view.container.form.FormItem;
 import org.skyve.impl.metadata.view.event.Changeable;
 import org.skyve.impl.metadata.view.event.EventAction;
 import org.skyve.impl.metadata.view.event.Focusable;
@@ -55,6 +60,14 @@ import jakarta.annotation.Nullable;
  * evaluates them when it applies posted values; for a lookup, it also records whether its pick and its clear are
  * disabled. When several widgets have one binding, the binding takes the one the user can do most with: enabled and
  * visible, then visible, then the first.
+ *
+ * <p>Each field also records what the renderers show around its widget: its form item's own localised label and help,
+ * when the item gives them (the renderers otherwise fall back to the bound attribute's localised display name and
+ * description, which the caller resolves; {@code ViewRenderer.preProcessWidget}), and the localised titles of the
+ * groups it is in, outermost first: each enclosing tab's title, and each enclosing form, vertical box or horizontal box
+ * that the renderers show with its border title, that is one with a border title that is bordered or collapsible
+ * ({@code SmartClientViewRenderer.bordered} and {@code border}, {@code FacesViewRenderer}'s {@code cb.border}). A field
+ * is recorded whatever its attribute's sensitivity: what may be shown to whom is the caller's to decide.
  *
  * <p>Unlike the renderers, a client-side event action that would enable or show a widget in the browser
  * ({@code <setDisabled>}, {@code <setInvisible>}, {@code <toggleDisabled>}, {@code <toggleVisibility>}) is not taken
@@ -125,6 +138,12 @@ public final class ViewGuard extends NoOpViewVisitor {
 		private final boolean pickable;
 		/** Whether the value can be cleared: {@code false} for a lookup whose clear is disabled for the bean. */
 		private final boolean clearable;
+		/** The form item's own localised label, or {@code null} when it gives none or the widget is not in a form. */
+		private final @Nullable String label;
+		/** The form item's own localised help, or {@code null} when it gives none or the widget is not in a form. */
+		private final @Nullable String help;
+		/** The localised titles of the groups the widget is in, outermost first; unmodifiable. */
+		private final @Nonnull List<String> group;
 
 		/**
 		 * Creates the state of one widget.
@@ -135,19 +154,29 @@ public final class ViewGuard extends NoOpViewVisitor {
 		 * @param enabled whether the widget and all its containers are enabled, and a text widget editable
 		 * @param pickable whether a value can be picked; {@code false} for a lookup whose pick is disabled
 		 * @param clearable whether the value can be cleared; {@code false} for a lookup whose clear is disabled
+		 * @param label the form item's own localised label, or {@code null} for none
+		 * @param help the form item's own localised help, or {@code null} for none
+		 * @param group the localised titles of the groups the widget is in, outermost first; must not be {@code null}
 		 */
+		@SuppressWarnings("java:S107") // one widget's state, recorded once
 		private Field(@Nonnull String binding,
 						@Nonnull InputWidget widget,
 						boolean visible,
 						boolean enabled,
 						boolean pickable,
-						boolean clearable) {
+						boolean clearable,
+						@Nullable String label,
+						@Nullable String help,
+						@Nonnull List<String> group) {
 			this.binding = binding;
 			this.widget = widget;
 			this.visible = visible;
 			this.enabled = enabled;
 			this.pickable = pickable;
 			this.clearable = clearable;
+			this.label = label;
+			this.help = help;
+			this.group = List.copyOf(group);
 		}
 
 		/**
@@ -184,6 +213,38 @@ public final class ViewGuard extends NoOpViewVisitor {
 		 */
 		public boolean isEnabled() {
 			return enabled;
+		}
+
+		/**
+		 * Returns the label the widget's form item gives, localised, as the renderers show it in place of the bound
+		 * attribute's display name.
+		 *
+		 * @return the label, or {@code null} when the item gives none (or the widget is not in a form), and the
+		 * 			renderers show the bound attribute's localised display name
+		 */
+		public @Nullable String getLabel() {
+			return label;
+		}
+
+		/**
+		 * Returns the help the widget's form item gives, localised, as the renderers show it in place of the bound
+		 * attribute's description.
+		 *
+		 * @return the help, or {@code null} when the item gives none (or the widget is not in a form), and the renderers
+		 * 			show the bound attribute's localised description, if it has one
+		 */
+		public @Nullable String getHelp() {
+			return help;
+		}
+
+		/**
+		 * Returns the localised titles of the groups the widget is in, as the renderers show them: enclosing tabs, and
+		 * enclosing forms and boxes shown with a border title, outermost first.
+		 *
+		 * @return the titles, unmodifiable, empty when there are none; never {@code null}
+		 */
+		public @Nonnull List<String> getGroup() {
+			return group;
 		}
 
 		/**
@@ -267,6 +328,15 @@ public final class ViewGuard extends NoOpViewVisitor {
 
 	/** Whether the walk is inside a data grid or repeater; they do not nest. */
 	private boolean inDataWidget;
+
+	/** The form item being walked, or {@code null} outside a form item. */
+	private @Nullable FormItem currentItem;
+
+	/**
+	 * The enclosing groups' titles, outermost first: one entry for each enclosing tab, form and box being walked,
+	 * {@code null} for one the renderers show without a title.
+	 */
+	private final @Nonnull List<String> titles = new ArrayList<>();
 
 	/**
 	 * Creates a visitor for one walk of a view.
@@ -409,11 +479,99 @@ public final class ViewGuard extends NoOpViewVisitor {
 			pickable = ! holds(lookup.getDisablePickCondition());
 			clearable = ! holds(lookup.getDisableClearCondition());
 		}
-		Field field = new Field(binding, widget, widgetVisible, widgetEnabled, pickable, clearable);
+		FormItem item = currentItem;
+		String label = (item == null) ? null : item.getLocalisedLabel();
+		String help = (item == null) ? null : item.getLocalisedHelp();
+		List<String> group = new ArrayList<>(titles.size());
+		for (String title : titles) {
+			if (title != null) {
+				group.add(title);
+			}
+		}
+		Field field = new Field(binding, widget, widgetVisible, widgetEnabled, pickable, clearable, label, help, group);
 		Field existing = fields.get(binding);
 		if ((existing == null) || (field.rank() > existing.rank())) {
 			fields.put(binding, field);
 		}
+	}
+
+	/**
+	 * Returns the title the renderers show for a form or box: its localised border title, when it is bordered or
+	 * collapsible.
+	 *
+	 * @param bordered the form or box; must not be {@code null}
+	 * @param collapsible whether the form or box is collapsible
+	 * @return the title, or {@code null} when the renderers show none
+	 */
+	private static @Nullable String borderTitle(@Nonnull Bordered bordered, boolean collapsible) {
+		return (collapsible || Boolean.TRUE.equals(bordered.getBorder())) ? bordered.getLocalisedBorderTitle() : null;
+	}
+
+	/**
+	 * Leaves a group: forgets its title.
+	 */
+	private void leaveGroup() {
+		titles.remove(titles.size() - 1);
+	}
+
+	/** Enters a tab, whose title groups its widgets. */
+	@Override
+	public void visitTab(@Nonnull Tab tab, boolean parentVisible, boolean parentEnabled) {
+		titles.add(tab.getLocalisedTitle());
+	}
+
+	/** Leaves a tab. */
+	@Override
+	public void visitedTab(@Nonnull Tab tab, boolean parentVisible, boolean parentEnabled) {
+		leaveGroup();
+	}
+
+	/** Enters a vertical box, whose border title, if shown, groups its widgets. */
+	@Override
+	public void visitVBox(@Nonnull VBox vbox, boolean parentVisible, boolean parentEnabled) {
+		titles.add(borderTitle(vbox, vbox.getCollapsible() != null));
+	}
+
+	/** Leaves a vertical box. */
+	@Override
+	public void visitedVBox(@Nonnull VBox vbox, boolean parentVisible, boolean parentEnabled) {
+		leaveGroup();
+	}
+
+	/** Enters a horizontal box, whose border title, if shown, groups its widgets. */
+	@Override
+	public void visitHBox(@Nonnull HBox hbox, boolean parentVisible, boolean parentEnabled) {
+		titles.add(borderTitle(hbox, hbox.getCollapsible() != null));
+	}
+
+	/** Leaves a horizontal box. */
+	@Override
+	public void visitedHBox(@Nonnull HBox hbox, boolean parentVisible, boolean parentEnabled) {
+		leaveGroup();
+	}
+
+	/** Enters a form, whose border title, if shown, groups its widgets. */
+	@Override
+	public void visitForm(@Nonnull Form form, boolean parentVisible, boolean parentEnabled) {
+		titles.add(borderTitle(form, form.getCollapsible() != null));
+	}
+
+	/** Leaves a form. */
+	@Override
+	public void visitedForm(@Nonnull Form form, boolean parentVisible, boolean parentEnabled) {
+		leaveGroup();
+	}
+
+	/** Enters a form item, whose label and help its widget's field records. */
+	@Override
+	public void visitFormItem(@Nonnull FormItem item, boolean parentVisible, boolean parentEnabled) {
+		currentItem = item;
+	}
+
+	/** Leaves a form item. */
+	@Override
+	public void visitedFormItem(@Nonnull FormItem item, boolean parentVisible, boolean parentEnabled) {
+		currentItem = null;
 	}
 
 	/**

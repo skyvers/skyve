@@ -715,19 +715,32 @@ final class AgentQuery {
 	 * @return a new row; never {@code null}
 	 */
 	static @Nonnull Map<String, Object> row(@Nonnull Bean bean, @Nonnull List<Column> columns, boolean bizKey) {
-		Map<String, Object> values = new LinkedHashMap<>(columns.size() * 4 / 3 + 1);
-		for (Column column : columns) {
-			String key = column.key();
-			Object value = Binder.get(bean, key);
-			Attribute attribute = column.attribute();
-			values.put(key, (attribute == null) ? AgentValues.encodeByJavaType(value) : AgentValues.encode(attribute.getAttributeType(), value));
-		}
 		Map<String, Object> result = new LinkedHashMap<>(4);
 		result.put(Bean.DOCUMENT_ID, bean.getBizId());
 		if (bizKey) {
 			AgentDiscovery.putIfNotNull(result, Bean.BIZ_KEY, Binder.get(bean, Bean.BIZ_KEY));
 		}
-		result.put(AgentTools.VALUES_KEY, values);
+		result.put(AgentTools.VALUES_KEY, values(bean, columns));
+		return result;
+	}
+
+	/**
+	 * Answers a row's column values, typed, by column key.
+	 *
+	 * <p>Complexity: O(c) time and space, where c is the number of columns.
+	 *
+	 * @param bean the row; never {@code null}
+	 * @param columns the list's columns as the agent sees them; never {@code null}
+	 * @return a new map, in the columns' order; never {@code null}
+	 */
+	static @Nonnull Map<String, Object> values(@Nonnull Bean bean, @Nonnull List<Column> columns) {
+		Map<String, Object> result = new LinkedHashMap<>(columns.size() * 4 / 3 + 1);
+		for (Column column : columns) {
+			String key = column.key();
+			Object value = Binder.get(bean, key);
+			Attribute attribute = column.attribute();
+			result.put(key, (attribute == null) ? AgentValues.encodeByJavaType(value) : AgentValues.encode(attribute.getAttributeType(), value));
+		}
 		return result;
 	}
 }

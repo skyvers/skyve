@@ -24,6 +24,7 @@ import org.skyve.impl.metadata.model.document.DocumentImpl;
 import org.skyve.impl.metadata.module.ModuleImpl;
 import org.skyve.impl.metadata.view.ViewGuard.Field;
 import org.skyve.impl.metadata.view.ViewGuard.Refusal;
+import org.skyve.impl.metadata.view.container.Collapsible;
 import org.skyve.impl.metadata.view.container.Tab;
 import org.skyve.impl.metadata.view.container.TabPane;
 import org.skyve.impl.metadata.view.container.VBox;
@@ -129,6 +130,51 @@ class ViewGuardTest {
 					() -> assertState(view, Set.of("tabHidden"), "tabbed", false, true),
 					() -> assertState(view, Set.of("tabDisabled"), "tabbed", true, false),
 					() -> assertState(view, Set.of(), "tabbed", true, true));
+	}
+
+	/**
+	 * A field records its item's own label and help, and the titles the renderers show around it, outermost first: a
+	 * tab's always, a form's or box's only when it has a border or can collapse.
+	 */
+	@Test
+	void aFieldRecordsItsItemsLabelAndHelpAndTheTitlesShownAroundIt() {
+		ViewImpl view = editView();
+		Form labelled = form(textField("labelled"));
+		FormItem item = labelled.getRows().get(0).getItems().get(0);
+		item.setLabel("Own label");
+		item.setHelp("Own help");
+		labelled.setBorder(Boolean.TRUE);
+		labelled.setBorderTitle("Bordered");
+		Form untitled = form(textField("untitled"));
+		untitled.setBorderTitle("Not shown");
+		VBox box = new VBox();
+		box.setBorderTitle("Collapsible");
+		box.setCollapsible(Collapsible.closed);
+		Form inner = form(textField("boxed"));
+		inner.setBorder(Boolean.FALSE);
+		inner.setBorderTitle("Not shown either");
+		box.getContained().add(inner);
+		Tab tab = new Tab();
+		tab.setTitle("Tab");
+		tab.getContained().add(box);
+		TabPane tabs = new TabPane();
+		tabs.getTabs().add(tab);
+		List<SerializableMetaData> contained = view.getContained();
+		contained.add(labelled);
+		contained.add(untitled);
+		contained.add(tabs);
+		ViewGuard guard = guard(view, Set.of());
+		Field labelledField = Objects.requireNonNull(guard.getField("labelled"));
+		Field untitledField = Objects.requireNonNull(guard.getField("untitled"));
+		Field boxedField = Objects.requireNonNull(guard.getField("boxed"));
+
+		assertAll(() -> assertEquals("Own label", labelledField.getLabel()),
+					() -> assertEquals("Own help", labelledField.getHelp()),
+					() -> assertEquals(List.of("Bordered"), labelledField.getGroup()),
+					() -> assertNull(untitledField.getLabel(), "the caller falls back to the attribute's"),
+					() -> assertNull(untitledField.getHelp(), "the caller falls back to the attribute's"),
+					() -> assertEquals(List.of(), untitledField.getGroup(), "a form with no border shows no title"),
+					() -> assertEquals(List.of("Tab", "Collapsible"), boxedField.getGroup()));
 	}
 
 	@Test

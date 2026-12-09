@@ -14,7 +14,8 @@ import jakarta.annotation.Nullable;
  * <p>Obtained through {@link org.skyve.EXT#getAgentService()}. Nothing answers unless the user's customer lists roles
  * in {@code <agentRoles>} and the user holds one ({@link org.skyve.metadata.user.User#canUseAgents()}).
  *
- * <p>Thread-safe: Skyve's implementation keeps only the rate limit's counters, which are safe for concurrent use.
+ * <p>Thread-safe: Skyve's implementation keeps the rate limit's counters and the open conversations' index and locks,
+ * which are safe for concurrent use.
  */
 public interface AgentService {
 	/**
@@ -71,8 +72,16 @@ public interface AgentService {
 	 * against the rate limit when it was authenticated.
 	 *
 	 * <p>Precondition: the thread's persistence is begun and its user is the principal's user (the same instance).
-	 * The caller ends the transaction; a read should be rolled back, so that it changes nothing even if code it
-	 * reaches tries to.
+	 * The caller ends that transaction; it should roll it back, so that a read changes nothing even if code it reaches
+	 * tries to.
+	 *
+	 * <p>A {@link AgentScope#write} tool works on a conversation, which has a persistence of its own: the tool makes it
+	 * the thread's persistence, runs in its transaction, and commits and closes that transaction, keeping the
+	 * conversation for the principal's next call, when the operation changed the conversation; a refused or failed
+	 * operation is rolled back and the conversation stays as it was. The one exception is a delete refused
+	 * {@value AgentAnswer#HUMAN_CONFIRMATION_REQUIRED}, which keeps one write: the pending confirmation, kept with the
+	 * conversation. Either way the caller's persistence is the thread's again when the call returns, its transaction
+	 * untouched, and the caller still rolls it back.
 	 *
 	 * <p>Side effects: logs the call (never a value the caller sent or a value read).
 	 *
@@ -88,4 +97,26 @@ public interface AgentService {
 	 * 			which answers it as an error
 	 */
 	@Nonnull AgentAnswer call(@Nonnull AgentPrincipal principal, @Nonnull String tool, @Nonnull Map<String, Object> arguments);
+
+	/**
+	 * Runs, once, an operation the person confirmed: one that {@link #call} refused
+	 * {@value AgentAnswer#HUMAN_CONFIRMATION_REQUIRED} with an {@link AgentConfirmation}. The id must be the
+	 * principal's, pending, unexpired, and for this tool and these arguments' conversation; anything else, a second use
+	 * included, is refused {@code confirmationExpired}. Else the operation runs as {@link #call} would run it, through
+	 * the same gate, and the confirmation is used up whatever it answers.
+	 *
+	 * <p>Preconditions and the transactions are as for {@link #call}.
+	 *
+	 * @param principal the agent; never {@code null}
+	 * @param id the confirmation's id, as the person's answer carried it back; never {@code null}
+	 * @param tool the tool's name, as the refused call named it; never {@code null}
+	 * @param arguments the tool's arguments, as the refused call gave them; never {@code null}
+	 * @return the result, or a refusal (see {@link AgentAnswer}); never {@code null}
+	 * @throws IllegalStateException if the thread's persistence user is not the principal's user
+	 * @throws RuntimeException any other failure of the tool, which is not a refusal
+	 */
+	@Nonnull AgentAnswer confirm(@Nonnull AgentPrincipal principal,
+									@Nonnull String id,
+									@Nonnull String tool,
+									@Nonnull Map<String, Object> arguments);
 }

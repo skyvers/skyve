@@ -565,18 +565,6 @@
 		<url-pattern>/sailrecording</url-pattern>
 	</servlet-mapping>
 
-	<!-- Drives conversations without a browser, for users with admin.ConversationEngine when conversation.engine is on;
-		comment both out to remove the endpoint from the whole installation -->
-	<servlet>
-		<servlet-name>ConversationServlet</servlet-name>
-		<servlet-class>org.skyve.impl.web.service.conversation.ConversationServlet</servlet-class>
-		<async-supported>true</async-supported>
-	</servlet>
-	<servlet-mapping>
-		<servlet-name>ConversationServlet</servlet-name>
-		<url-pattern>/conversation</url-pattern>
-	</servlet-mapping>
-
 	<!-- The agent service over MCP (Streamable HTTP): agents call it with a bearer token that a user issued in
 		"Agent Tokens", for the users of customers with <agentRoles>; the servlet authenticates the token itself, and
 		Spring Security gives /mcp a stateless chain of its own that permits it (mcpFilterChain in SpringSecurityConfig).

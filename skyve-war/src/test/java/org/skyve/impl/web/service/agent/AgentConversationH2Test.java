@@ -1,0 +1,656 @@
+package org.skyve.impl.web.service.agent;
+
+import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.spy;
+import static org.skyve.impl.web.service.agent.AgentConversationClient.AGENT_USER;
+import static org.skyve.impl.web.service.agent.AgentConversationClient.KITCHEN_SINK;
+import static org.skyve.impl.web.service.agent.AgentConversationClient.args;
+import static org.skyve.impl.web.service.agent.AgentConversationClient.assertRefused;
+import static org.skyve.impl.web.service.agent.AgentConversationClient.bizId;
+import static org.skyve.impl.web.service.agent.AgentConversationClient.c;
+import static org.skyve.impl.web.service.agent.AgentConversationClient.field;
+import static org.skyve.impl.web.service.agent.AgentConversationClient.ok;
+import static org.skyve.impl.web.service.agent.AgentConversationClient.open;
+import static org.skyve.impl.web.service.agent.AgentConversationClient.value;
+import static org.skyve.impl.web.service.agent.AgentFixtures.DEV;
+
+import java.io.IOException;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.skyve.CORE;
+import org.skyve.EXT;
+import org.skyve.agent.AgentAnswer;
+import org.skyve.agent.AgentPrincipal;
+import org.skyve.dialog.Question;
+import org.skyve.domain.Bean;
+import org.skyve.domain.messages.Message;
+import org.skyve.domain.messages.ValidationException;
+import org.skyve.impl.cache.StateUtil;
+import org.skyve.impl.dialog.DialogsStaticSingleton;
+import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
+import org.skyve.impl.metadata.view.ViewImpl;
+import org.skyve.impl.metadata.view.container.form.Form;
+import org.skyve.impl.metadata.view.container.form.FormItem;
+import org.skyve.impl.metadata.view.container.form.FormRow;
+import org.skyve.impl.metadata.view.event.RerenderEventAction;
+import org.skyve.impl.metadata.view.widget.bound.input.TextField;
+import org.skyve.impl.persistence.AbstractPersistence;
+import org.skyve.impl.util.UtilImpl;
+import org.skyve.impl.web.service.smartclient.SmartClientWebContext;
+import org.skyve.metadata.MetaData;
+import org.skyve.metadata.repository.ProvidedRepository;
+import org.skyve.metadata.view.View.ViewType;
+import org.skyve.persistence.DocumentQuery;
+import org.skyve.util.DataBuilder;
+import org.skyve.util.test.SkyveFixture.FixtureType;
+import org.skyve.web.WebContext;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpSession;
+
+import modules.kitchensink.RerenderFixture.RerenderFixtureBizlet;
+import modules.kitchensink.domain.ActionsFixture;
+import modules.kitchensink.domain.KitchensinkDocument;
+import modules.kitchensink.domain.LookupDescription;
+import modules.test.AbstractSkyveTest;
+import util.TestDialogs;
+
+/**
+ * Drives the agent service's conversation tools for what does not depend on the agent fixture: the tools' arguments,
+ * conversations that cannot be resumed, the per-conversation lock, rollback on an exception or an error, rerenders,
+ * lookups by model and by the related document's default query, domain values and ranges, unsupported attribute types,
+ * growls, and the most conversations an agent keeps.
+ */
+class AgentConversationH2Test extends AbstractSkyveTest {
+	private static final String ACTIONS_FIXTURE = "ActionsFixture";
+	private static final String KITCHEN_SINK_DOCUMENT = "KitchenSink";
+	private static final String DIALOGS_FIXTURE = "DialogsFixture";
+	private static final String TEXT = "text";
+	private static final String TYPED = "typed";
+	private static final String UNSUPPORTED = AgentRefusal.UNSUPPORTED;
+	private static final String CONVERSATION_ENDED = AgentRefusal.CONVERSATION_ENDED;
+	private static final String NOT_OFFERED = AgentRefusal.NOT_OFFERED;
+	private static final String BAD_REQUEST = AgentRefusal.BAD_REQUEST;
+
+	private boolean originalAccessControl;
+	private boolean addedAgentRole;
+	private AgentConversationClient client;
+
+	/**
+	 * Lets the customer's users use agents, switches access control off as the agent's user has no menu items that
+	 * reach the fixtures' views, and makes a client for an agent of a user with the kitchen sink's role and DevOps.
+	 */
+	@BeforeEach
+	void agentSession() {
+		originalAccessControl = UtilImpl.ACCESS_CONTROL;
+		UtilImpl.ACCESS_CONTROL = false;
+		addedAgentRole = AgentConversationClient.allowAgents(c);
+		client = new AgentConversationClient(u, AgentFixtures.commit(AgentFixtures.user("agent" + System.nanoTime(), AGENT_USER, DEV, "admin.DevOps")));
+	}
+
+	/**
+	 * Restores access control, the customer's agent roles and the test user on the persistence.
+	 */
+	@AfterEach
+	void restore() {
+		UtilImpl.ACCESS_CONTROL = originalAccessControl;
+		AgentConversationClient.disallowAgents(c, addedAgentRole);
+		AbstractPersistence.get().setUser(u);
+	}
+
+	/**
+	 * Arguments the tools do not take, or of the wrong type, are refused as a bad request; a module, document or tool
+	 * that does not exist is not found.
+	 */
+	@Test
+	void malformedArgumentsAreRefused() {
+		String conversation = client.conversation(ACTIONS_FIXTURE);
+		Map<String, Object> noModule = open(ACTIONS_FIXTURE);
+		noModule.remove(AgentTools.MODULE_KEY);
+		Map<String, Object> numericBizId = open(ACTIONS_FIXTURE);
+		numericBizId.put(Bean.DOCUMENT_ID, Long.valueOf(123));
+		Map<String, Object> extra = open(ACTIONS_FIXTURE);
+		extra.put("query", "qAll");
+		assertAll(() -> assertRefused(client.open(numericBizId), BAD_REQUEST),
+					() -> assertRefused(client.open(open(KITCHEN_SINK, "Nonexistent", null)), AgentRefusal.NOT_FOUND),
+					() -> assertRefused(client.open(open("nonexistent", ACTIONS_FIXTURE, null)), AgentRefusal.NOT_FOUND),
+					() -> assertRefused(client.open(noModule), BAD_REQUEST),
+					() -> assertRefused(client.open(extra), BAD_REQUEST),
+					() -> assertRefused(client.call("fly", args(conversation)), AgentRefusal.NOT_FOUND),
+					() -> assertRefused(client.call(AgentTools.OBSERVE, Map.of()), BAD_REQUEST),
+					() -> assertRefused(client.call(AgentTools.SET, args(conversation, AgentTools.BINDING_KEY, "eventText")), BAD_REQUEST),
+					() -> assertRefused(client.call(AgentTools.SET, args(conversation)), BAD_REQUEST),
+					() -> assertRefused(client.call(AgentTools.GET, args(conversation)), BAD_REQUEST),
+					() -> assertRefused(client.call(AgentTools.ACTION, args(conversation)), BAD_REQUEST));
+	}
+
+	/**
+	 * A secret attribute is never observed, set, read or found, even where the view shows it: it is refused as not on
+	 * the view, so that its name is not confirmed.
+	 */
+	@Test
+	void aSecretAttributeIsNotOnTheView() {
+		AgentConversationClient changer = new AgentConversationClient(u, AgentFixtures.agentUser(AGENT_USER, AgentFixtures.BASIC_USER));
+		Map<String, Object> opened = ok(changer.open(open("admin", "ChangePassword", null)));
+		String conversation = c(opened);
+		AgentAnswer set = changer.set(conversation, "newPassword", "Secret-Pa55word");
+		AgentAnswer get = changer.get(conversation, "oldPassword");
+		AgentAnswer find = changer.call(AgentTools.FIND, args(conversation, AgentTools.BINDING_KEY, "confirmPassword"));
+		AgentAnswer absent = changer.get(conversation, "noSuchBinding");
+		assertAll(() -> assertNull(field(opened, "oldPassword"), "not observed"),
+					() -> assertNull(field(opened, "newPassword"), "not observed"),
+					() -> assertNull(field(opened, "confirmPassword"), "not observed"),
+					() -> assertRefused(set, "notOnView"),
+					() -> assertRefused(get, "notOnView"),
+					() -> assertRefused(find, "notOnView"),
+					() -> assertEquals(absent.message().replace("noSuchBinding", "oldPassword"), get.message(), "as any binding not on the view"));
+	}
+
+	/**
+	 * The agent's own tokens cannot be opened in a conversation, even by a user whose role may issue them: the
+	 * document answers as one that does not exist.
+	 */
+	@Test
+	void agentTokensCannotBeOpened() {
+		AgentAnswer token = client.open(open("admin", "AgentToken", null));
+		AgentAnswer missing = client.open(open("admin", "NoSuchDocument", null));
+		assertAll(() -> assertRefused(token, AgentRefusal.NOT_FOUND),
+					() -> assertEquals(missing.message().replace("NoSuchDocument", "AgentToken"), token.message()));
+	}
+
+	/**
+	 * A key alone, an unknown key, a bizId that is none of the conversation's beans, or a web id too short to hold a key
+	 * names a conversation that has ended.
+	 */
+	@Test
+	void anUnknownConversationHasEnded() {
+		// a key alone names no current bean; a key and a bizId names a conversation that is not in the cache
+		String key = UUID.randomUUID().toString();
+		// the agent's own conversation, with a bizId that names none of its beans
+		String opened = AgentConversationClient.key(client.conversation(ACTIONS_FIXTURE));
+		assertAll(() -> assertRefused(client.observe(key), CONVERSATION_ENDED),
+					() -> assertRefused(client.observe(key + "x"), CONVERSATION_ENDED),
+					() -> assertRefused(client.observe(opened + "x"), CONVERSATION_ENDED),
+					() -> assertRefused(client.observe("short"), CONVERSATION_ENDED));
+	}
+
+	/**
+	 * A conversation a user has open in a browser is in the browser's cache, not the agents', so it is not an agent's
+	 * to drive.
+	 */
+	@Test
+	void aBrowserConversationHasEnded() {
+		MockHttpSession session = new MockHttpSession();
+		session.setAttribute(WebContext.USER_SESSION_ATTRIBUTE_NAME, u);
+		MockHttpServletRequest request = new MockHttpServletRequest("POST", "/smartedit");
+		request.setSession(session);
+		SmartClientWebContext browser = new SmartClientWebContext(UUID.randomUUID().toString(), request);
+		browser.setConversation(AbstractPersistence.get());
+		browser.setCurrentBean(ActionsFixture.newInstance());
+		StateUtil.commitAndCacheConversation(browser);
+		AbstractPersistence.get().setUser(u);
+		assertRefused(client.observe(browser.getWebId()), CONVERSATION_ENDED);
+	}
+
+	/**
+	 * A field with a change and a blur rerender runs preRerender for each, as the browser does.
+	 */
+	@Test
+	void aChangeAndABlurRerenderEachRunPreRerender() {
+		Map<String, Object> opened = ok(client.open(open("RerenderFixture")));
+		Map<String, Object> set = ok(client.set(c(opened), "weekEndingDate", "2026-12-13"));
+		assertAll(() -> assertEquals("2026-12-13", value(set, "weekEndingDate")),
+					() -> assertEquals(2, RerenderFixtureBizlet.rerenders(bizId(opened))));
+	}
+
+	/**
+	 * A lookup with no query offers what its document's default query lists, and can be cleared.
+	 */
+	@Test
+	void aLookupWithNoQueryOffersWhatTheDefaultQueryLists() {
+		String offered = saveLookupDescription().getBizId();
+		String conversation = client.conversation(KITCHEN_SINK_DOCUMENT);
+		AgentAnswer missing = client.set(conversation, "lookupDescription", StateUtil.createToken());
+		Map<String, Object> picked = ok(client.set(conversation, "lookupDescription", offered));
+		Map<String, Object> cleared = ok(client.set(c(picked), "lookupDescription", null));
+		assertAll(() -> assertRefused(missing, NOT_OFFERED),
+					() -> assertEquals(offered, value(picked, "lookupDescription")),
+					() -> assertNull(value(cleared, "lookupDescription")));
+	}
+
+	/**
+	 * A model lookup offers what its model lists, and its picked handler rerenders.
+	 */
+	@Test
+	void aModelLookupOffersWhatItsModelLists() {
+		String offered = saveLookupDescription().getBizId();
+		String conversation = client.conversation("ModelLookupFixture");
+		AgentAnswer missing = client.set(conversation, "selection", StateUtil.createToken());
+		Map<String, Object> picked = ok(client.set(conversation, "selection", offered));
+		// the single selection's picked handler rerenders
+		Map<String, Object> rerendered = ok(client.set(c(picked), "singleSelection", offered));
+		assertAll(() -> assertRefused(missing, NOT_OFFERED),
+					() -> assertEquals(offered, value(picked, "selection")),
+					() -> assertEquals("LookupValuesModel", field(picked, "selection").get("lookup")),
+					() -> assertEquals(offered, value(rerendered, "singleSelection")));
+	}
+
+	/**
+	 * A content attribute is shown without a value and refused, as is saving a transient document, changing nothing.
+	 */
+	@Test
+	void unsupportedTypesAndTransientSavesAreRefused() {
+		String conversation = client.conversation(KITCHEN_SINK_DOCUMENT);
+		Map<String, Object> observed = ok(client.observe(conversation));
+		AgentAnswer get = client.get(conversation, "contentImage");
+		AgentAnswer set = client.set(conversation, "contentImage", null);
+		AgentAnswer save = client.call(AgentTools.SAVE, args(conversation));
+		Map<String, Object> after = ok(client.observe(conversation));
+		Map<String, Object> image = field(observed, "contentImage");
+		assertAll(() -> assertRefused(get, UNSUPPORTED),
+					() -> assertRefused(set, UNSUPPORTED),
+					() -> assertTrue(image.containsKey(AgentTools.TYPE_KEY), "shown without a value"),
+					() -> assertFalse(image.containsKey(AgentTools.VALUE_KEY), "shown without a value"),
+					() -> assertRefused(save, UNSUPPORTED),
+					() -> assertEquals(observed.get(AgentConversationClient.FIELDS), after.get(AgentConversationClient.FIELDS), "the refusals changed nothing"),
+					() -> assertEquals(Boolean.FALSE, after.get("persisted"), "nothing was saved"));
+	}
+
+	/**
+	 * A download action, offered but prepared and fetched rather than run, is refused {@value AgentRefusal#UNSUPPORTED}.
+	 */
+	@Test
+	void anActionThatIsNotServerSideIsRefused() {
+		String conversation = client.conversation(ACTIONS_FIXTURE);
+		// a download action is offered on the toolbar, but it is prepared and fetched, not run
+		assertRefused(client.action(conversation, "DownloadOnce"), UNSUPPORTED);
+	}
+
+	/**
+	 * The growls of an action are in the observation's messages.
+	 */
+	@Test
+	void theGrowlsOfAnActionAreObserved() {
+		String cacheName = UtilImpl.CONVERSATION_CACHE.getName();
+		String conversation = c(ok(client.open(open("admin", "ControlPanel", null))));
+		conversation = client.setOk(conversation, "selectedCache", cacheName);
+		Map<String, Object> evicted = ok(client.call(AgentTools.ACTION,
+														args(conversation, AgentTools.NAME_KEY, "EvictSelectedCache", AgentTools.CONFIRMED_KEY, Boolean.TRUE)));
+		assertTrue(String.valueOf(evicted.get("messages")).contains(cacheName), evicted.toString());
+	}
+
+	/**
+	 * A call on a conversation another call holds is refused as busy, rather than waiting; the conversation is free
+	 * once the first call has answered.
+	 */
+	@Test
+	void aConcurrentCallOnOneConversationIsRefusedAsBusy() throws Exception {
+		String conversation = client.conversation(DIALOGS_FIXTURE);
+		CountDownLatch asking = new CountDownLatch(1);
+		CountDownLatch release = new CountDownLatch(1);
+		// the first call holds the conversation while its rerender asks a question
+		DialogsStaticSingleton.set(new TestDialogs() {
+			@Override
+			public String ask(Question question) {
+				asking.countDown();
+				try {
+					assertTrue(release.await(30, TimeUnit.SECONDS), "released");
+				}
+				catch (InterruptedException e) {
+					Thread.currentThread().interrupt();
+					throw new IllegalStateException(e);
+				}
+				return super.ask(question);
+			}
+		});
+		AgentPrincipal principal = client.principal();
+		ExecutorService executor = Executors.newSingleThreadExecutor();
+		try {
+			Future<AgentAnswer> running = executor.submit(() -> {
+				AbstractPersistence persistence = AbstractPersistence.get();
+				persistence.setUser(principal.user());
+				try {
+					return EXT.getAgentService().call(principal, AgentTools.SET, args(conversation, AgentTools.BINDING_KEY, TEXT, AgentTools.VALUE_KEY, TYPED));
+				}
+				finally {
+					AbstractPersistence.get().commit(true);
+				}
+			});
+			assertTrue(asking.await(30, TimeUnit.SECONDS), "the first call is holding the conversation");
+			AgentAnswer second = client.observe(conversation);
+			release.countDown();
+			AgentAnswer first = running.get(30, TimeUnit.SECONDS);
+			AgentAnswer third = client.observe(c(ok(first)));
+			assertAll(() -> assertRefused(second, AgentRefusal.BUSY),
+						() -> assertEquals(TYPED, value(ok(third), TEXT), "free once the first has answered"));
+		}
+		finally {
+			release.countDown();
+			executor.shutdownNow();
+			DialogsStaticSingleton.set(new TestDialogs());
+		}
+	}
+
+	/**
+	 * An exception that is not a refusal or Skyve's message reaches the transport, but the call is rolled back and
+	 * the conversation kept as it was.
+	 */
+	@Test
+	void anExceptionRollsBackAndLeavesTheConversationAsItWas() {
+		String conversation = client.conversation(DIALOGS_FIXTURE);
+		// the text's rerender asks a question, which the engine cannot ask
+		DialogsStaticSingleton.setDefault();
+		RuntimeException failed;
+		try {
+			failed = assertThrows(RuntimeException.class, () -> client.set(conversation, TEXT, TYPED));
+		}
+		finally {
+			DialogsStaticSingleton.set(new TestDialogs());
+		}
+		Map<String, Object> observed = ok(client.observe(conversation));
+		assertAll(() -> assertFalse(failed instanceof AgentRefusal, failed.toString()),
+					() -> assertNull(value(observed, TEXT), "the conversation keeps its last good state"));
+	}
+
+	/**
+	 * An error, rather than an exception, reaches the transport, but the call is still rolled back, undoing what it
+	 * wrote to the database, and the conversation is freed and kept as it was.
+	 */
+	@Test
+	void anErrorAlsoRollsBackAndLeavesTheConversationAsItWas() {
+		String conversation = client.conversation(DIALOGS_FIXTURE);
+		String written = UUID.randomUUID().toString();
+		// the text's rerender asks a question, which these dialogs answer by writing a record, then with an error
+		DialogsStaticSingleton.set(new TestDialogs() {
+			@Override
+			public String ask(Question question) {
+				LookupDescription description = new DataBuilder().fixture(FixtureType.crud).build(KitchensinkDocument.LOOKUP_DESCRIPTION);
+				description.setDescription(written);
+				CORE.getPersistence().save(description);
+				throw new AssertionError("Not an exception");
+			}
+		});
+		AssertionError error;
+		try {
+			error = assertThrows(AssertionError.class, () -> client.set(conversation, TEXT, TYPED));
+		}
+		finally {
+			DialogsStaticSingleton.set(new TestDialogs());
+		}
+		Map<String, Object> observed = ok(client.observe(conversation));
+		long kept = lookupDescriptionsDescribedAs(written);
+		assertAll(() -> assertEquals("Not an exception", error.getMessage()),
+					() -> assertEquals(0, kept, "the record written before the error is rolled back"),
+					() -> assertNull(value(observed, TEXT), "the conversation keeps its last good state"));
+	}
+
+	/**
+	 * A checked exception of application code (a bizlet's methods may throw any exception) reaches the transport
+	 * wrapped, naming the tool, and the call is rolled back, leaving the conversation as it was.
+	 */
+	@Test
+	void aCheckedExceptionOfApplicationCodeReachesTheTransportWrapped() {
+		String conversation = client.conversation(DIALOGS_FIXTURE);
+		IOException checked = new IOException("The disk is full");
+		// the text's rerender asks a question, which these dialogs answer with a checked exception
+		DialogsStaticSingleton.set(new TestDialogs() {
+			@Override
+			public String ask(Question question) {
+				return AgentConversationH2Test.<RuntimeException> sneakyThrow(checked);
+			}
+		});
+		IllegalStateException wrapped;
+		try {
+			wrapped = assertThrows(IllegalStateException.class, () -> client.set(conversation, TEXT, TYPED));
+		}
+		finally {
+			DialogsStaticSingleton.set(new TestDialogs());
+		}
+		Map<String, Object> observed = ok(client.observe(conversation));
+		assertAll(() -> assertSame(checked, wrapped.getCause()),
+					() -> assertEquals("The tool " + AgentTools.SET + " failed", wrapped.getMessage()),
+					() -> assertNull(value(observed, TEXT), "the conversation keeps its last good state"));
+	}
+
+	/**
+	 * An agent keeps at most {@value AgentConversations#MAX_PER_PRINCIPAL} conversations: opening another forgets the
+	 * oldest, which then answers {@value AgentRefusal#CONVERSATION_ENDED}, while the next oldest carries on.
+	 */
+	@Test
+	void anAgentForgetsItsOldestConversationBeyondTheMaximum() {
+		String oldest = client.conversation(ACTIONS_FIXTURE);
+		String second = client.conversation(ACTIONS_FIXTURE);
+		for (int i = 2; i < AgentConversations.MAX_PER_PRINCIPAL; i++) {
+			client.conversation(ACTIONS_FIXTURE);
+		}
+		Map<String, Object> atTheMaximum = ok(client.observe(oldest));
+		client.conversation(ACTIONS_FIXTURE);
+		AgentAnswer beyond = client.observe(oldest);
+		AgentAnswer nextOldest = client.observe(second);
+		assertAll(() -> assertEquals(oldest, c(atTheMaximum), "kept at the maximum"),
+					() -> assertRefused(beyond, CONVERSATION_ENDED),
+					() -> assertEquals(second, c(ok(nextOldest)), "the next oldest is kept"));
+	}
+
+	/**
+	 * A visible input bound to an implicit attribute (bizKey, on a view built in code for a saved lookup description)
+	 * is observed as read-only text, as the browser shows it, so the view can be opened and driven; a set or get of it
+	 * is refused. The view offers no actions, so a save or delete is refused too.
+	 */
+	@Test
+	void anImplicitBindingIsObservedAsReadOnlyText() {
+		LookupDescription saved = saveLookupDescription();
+		ViewImpl view = new ViewImpl();
+		view.setName(ViewType.edit.toString());
+		view.setTitle("Implicit");
+		Form form = new Form();
+		addToForm(form, textField(Bean.BIZ_KEY));
+		addToForm(form, textField(LookupDescription.descriptionPropertyName));
+		view.getContained().add(form);
+		ProvidedRepository original = substituteView(LookupDescription.DOCUMENT_NAME, view);
+		try {
+			Map<String, Object> opened = ok(client.open(open(LookupDescription.MODULE_NAME, LookupDescription.DOCUMENT_NAME, saved.getBizId())));
+			String conversation = c(opened);
+			Map<String, Object> bizKey = field(opened, Bean.BIZ_KEY);
+			AgentAnswer get = client.get(conversation, Bean.BIZ_KEY);
+			AgentAnswer set = client.set(conversation, Bean.BIZ_KEY, TYPED);
+			Map<String, Object> described = ok(client.set(conversation, LookupDescription.descriptionPropertyName, "Described"));
+			String describedConversation = c(described);
+			AgentAnswer save = client.call(AgentTools.SAVE, args(describedConversation));
+			AgentAnswer delete = client.call(AgentTools.DELETE, args(describedConversation, AgentTools.CONFIRMED_KEY, Boolean.TRUE));
+			assertAll(() -> assertEquals(ConversationEngine.IMPLICIT, bizKey.get(AgentTools.TYPE_KEY)),
+						() -> assertEquals(saved.getBizKey(), bizKey.get(AgentTools.VALUE_KEY)),
+						() -> assertEquals(Boolean.TRUE, bizKey.get("disabled")),
+						() -> assertEquals(Boolean.FALSE, bizKey.get(AgentTools.REQUIRED_KEY)),
+						() -> assertRefused(get, UNSUPPORTED),
+						() -> assertRefused(set, UNSUPPORTED),
+						() -> assertEquals("Described", value(described, LookupDescription.descriptionPropertyName)),
+						() -> assertRefused(save, AgentRefusal.ACTION_NOT_OFFERED),
+						() -> assertRefused(delete, AgentRefusal.ACTION_NOT_OFFERED));
+		}
+		finally {
+			ProvidedRepositoryFactory.set(original);
+		}
+	}
+
+	/**
+	 * A set first runs the input's focus handlers, as the browser focuses an input before typing in it: on a view built
+	 * in code, as no fixture view has a server focus handler, Week Ending Date rerenders only when focused, so a set
+	 * rerenders once.
+	 */
+	@Test
+	void aFocusRerenderRunsBeforeTheValueIsSet() {
+		TextField weekEndingDate = textField("weekEndingDate");
+		weekEndingDate.getFocusActions().add(new RerenderEventAction());
+		ViewImpl view = new ViewImpl();
+		view.setName(ViewType.edit.toString());
+		view.setTitle("Focus");
+		Form form = new Form();
+		addToForm(form, weekEndingDate);
+		view.getContained().add(form);
+		ProvidedRepository original = substituteView("RerenderFixture", view);
+		try {
+			Map<String, Object> opened = ok(client.open(open("RerenderFixture")));
+			Map<String, Object> set = ok(client.set(c(opened), "weekEndingDate", "2026-12-13"));
+			assertAll(() -> assertEquals("2026-12-13", value(set, "weekEndingDate")),
+						() -> assertEquals(1, RerenderFixtureBizlet.rerenders(bizId(opened))));
+		}
+		finally {
+			ProvidedRepositoryFactory.set(original);
+		}
+	}
+
+	/**
+	 * Skyve's messages are markup; an agent gets their plain text: a question's validation failure with an ampersand,
+	 * an element and an escaped angle bracket answers with the text the browser would show.
+	 */
+	@Test
+	void messagesAreAnsweredAsPlainText() {
+		String conversation = client.conversation(DIALOGS_FIXTURE);
+		// the text's rerender asks a question, which these dialogs answer with a validation failure
+		DialogsStaticSingleton.set(new TestDialogs() {
+			@Override
+			public String ask(Question question) {
+				throw new ValidationException(new Message("Tom & Jerry <b>said</b> a &lt; b"));
+			}
+		});
+		AgentAnswer invalid;
+		try {
+			invalid = client.set(conversation, TEXT, TYPED);
+		}
+		finally {
+			DialogsStaticSingleton.set(new TestDialogs());
+		}
+		Map<String, Object> detail = assertRefused(invalid, AgentRefusal.INVALID);
+		assertAll(() -> assertEquals(List.of("Tom & Jerry said a < b"), detail.get(AgentRefusal.MESSAGES_KEY)),
+					() -> assertEquals("Tom & Jerry said a < b", invalid.message()));
+	}
+
+	/**
+	 * A combo or radio group takes only one of its domain values, whether the domain is constant, variant or dynamic,
+	 * and can be cleared.
+	 */
+	@Test
+	void aComboTakesOnlyItsDomainValues() {
+		String conversation = client.conversation("ListAttributes");
+		AgentAnswer constant = client.set(conversation, "constantDomain", "four");
+		AgentAnswer variant = client.set(conversation, "variantDomain", "four");
+		AgentAnswer dynamic = client.set(conversation, "dynamicDomain", "four");
+		Map<String, Object> refused = ok(client.observe(conversation));
+		conversation = client.setOk(conversation, "constantDomain", "one");
+		conversation = client.setOk(conversation, "variantDomain", "two");
+		Map<String, Object> offered = ok(client.set(conversation, "dynamicDomain", "three"));
+		Map<String, Object> cleared = ok(client.set(c(offered), "constantDomain", null));
+		assertAll(() -> assertRefused(constant, NOT_OFFERED),
+					() -> assertRefused(variant, NOT_OFFERED),
+					() -> assertRefused(dynamic, NOT_OFFERED),
+					() -> assertNull(value(refused, "constantDomain"), "refused before assigning"),
+					() -> assertNull(value(refused, "variantDomain"), "refused before assigning"),
+					() -> assertNull(value(refused, "dynamicDomain"), "refused before assigning"),
+					() -> assertEquals("one", value(offered, "constantDomain")),
+					() -> assertEquals("two", value(offered, "variantDomain")),
+					() -> assertEquals("three", value(offered, "dynamicDomain")),
+					() -> assertNull(value(cleared, "constantDomain"), "cleared"),
+					() -> assertEquals("two", value(cleared, "variantDomain")));
+	}
+
+	/**
+	 * A slider takes only a number from its minimum to its maximum.
+	 */
+	@Test
+	void aSliderTakesOnlyNumbersInItsRange() {
+		String conversation = client.conversation("ConditionsFixture");
+		conversation = client.setOk(conversation, "show", Boolean.TRUE);
+		conversation = client.setOk(conversation, "allow", Boolean.TRUE);
+		AgentAnswer above = client.set(conversation, "slider1", Long.valueOf(11));
+		AgentAnswer below = client.set(conversation, "slider1", Long.valueOf(-1));
+		Map<String, Object> refused = ok(client.observe(conversation));
+		Map<String, Object> top = ok(client.set(conversation, "slider1", Long.valueOf(10)));
+		assertAll(() -> assertRefused(above, AgentRefusal.OUT_OF_RANGE),
+					() -> assertRefused(below, AgentRefusal.OUT_OF_RANGE),
+					() -> assertNull(value(refused, "slider1"), "refused before assigning"),
+					() -> assertEquals(Integer.valueOf(10), value(top, "slider1")));
+	}
+
+	// harness
+
+	/** Throws a checked exception from code that declares none, as application code compiled elsewhere may. */
+	@SuppressWarnings("unchecked")
+	private static <E extends Throwable> String sneakyThrow(Throwable throwable) throws E {
+		throw (E) throwable;
+	}
+
+	/**
+	 * Makes the repository answer a view built in code for a document's views; the caller restores the original.
+	 *
+	 * @param documentName the document whose views are substituted
+	 * @param view the view built in code
+	 * @return the original repository
+	 */
+	private static ProvidedRepository substituteView(String documentName, ViewImpl view) {
+		ProvidedRepository result = ProvidedRepositoryFactory.get();
+		ProvidedRepository repository = spy(result);
+		doReturn(view).when(repository).getView(anyString(),
+												any(),
+												argThat(document -> documentName.equals(document.getName())),
+												anyString());
+		ProvidedRepositoryFactory.set(repository);
+		return result;
+	}
+
+	/** Builds a text field for a binding. */
+	private static TextField textField(String binding) {
+		TextField result = new TextField();
+		result.setBinding(binding);
+		return result;
+	}
+
+	/** Adds a widget to a form, in a row of its own. */
+	private static void addToForm(Form form, MetaData widget) {
+		FormItem item = new FormItem();
+		item.setWidget(widget);
+		FormRow row = new FormRow();
+		row.getItems().add(item);
+		form.getRows().add(row);
+	}
+
+	/** Counts, in a transaction of its own, the lookup descriptions with a description. */
+	private long lookupDescriptionsDescribedAs(String description) {
+		AbstractPersistence persistence = AbstractPersistence.get();
+		persistence.setUser(u);
+		persistence.begin();
+		persistence.evictAllCached();
+		DocumentQuery query = persistence.newDocumentQuery(LookupDescription.MODULE_NAME, LookupDescription.DOCUMENT_NAME);
+		query.getFilter().addEquals(LookupDescription.descriptionPropertyName, description);
+		long result = query.beanResults().size();
+		persistence.commit(true);
+		// the commit closed that persistence; the thread's next one is the test's
+		AbstractPersistence.get().setUser(u);
+		return result;
+	}
+
+	/** Saves and commits a lookup description, for the conversation's own persistence to read. */
+	private static LookupDescription saveLookupDescription() {
+		LookupDescription result = new DataBuilder().fixture(FixtureType.crud).build(KitchensinkDocument.LOOKUP_DESCRIPTION);
+		return AgentFixtures.commit(result);
+	}
+}

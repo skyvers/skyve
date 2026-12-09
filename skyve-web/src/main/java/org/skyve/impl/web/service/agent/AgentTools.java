@@ -17,8 +17,9 @@ import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
 
 /**
- * The agent service's tool registry: the four read tools with their JSON Schemas, the instructions a transport gives
- * an agent, and the reading of a call's arguments, which refuses anything a tool's input schema does not allow.
+ * The agent service's tool registry: the four read tools and the nine conversation tools with their JSON Schemas, the
+ * instructions a transport gives an agent, and the reading of a call's arguments, which refuses anything a tool's
+ * input schema does not allow.
  *
  * <p>Threading: thread-safe; the tools are built once, and their schemas are unmodifiable all the way down.
  */
@@ -31,6 +32,24 @@ final class AgentTools {
 	static final String SEARCH_METADATA = "searchMetadata";
 	/** The tool that reads rows of a list. */
 	static final String QUERY = "query";
+	/** The conversation tool that opens a new or existing record in its view. */
+	static final String OPEN = "open";
+	/** The conversation tool that observes the record in its view. */
+	static final String OBSERVE = "observe";
+	/** The conversation tool that sets one or more fields. */
+	static final String SET = "set";
+	/** The conversation tool that reads one field. */
+	static final String GET = "get";
+	/** The conversation tool that runs one of the view's actions. */
+	static final String ACTION = "action";
+	/** The conversation tool that finds the records a lookup offers. */
+	static final String FIND = "find";
+	/** The conversation tool that saves the record. */
+	static final String SAVE = "save";
+	/** The conversation tool that ends the conversation, discarding what was not saved. */
+	static final String CANCEL = "cancel";
+	/** The conversation tool that deletes the record. */
+	static final String DELETE = "delete";
 
 	// the names of arguments and of the fields of results, which the tools share
 	/** The argument or result field {@value}. */
@@ -65,6 +84,8 @@ final class AgentTools {
 	static final String PLURAL_ALIAS_KEY = "pluralAlias";
 	/** The argument or result field {@value}. */
 	static final String NAME_KEY = "name";
+	/** The field {@value} of an observation's field or action: what the view labels it. */
+	static final String LABEL_KEY = "label";
 	/** The argument or result field {@value}. */
 	static final String ROWS_KEY = "rows";
 	/** The argument or result field {@value}. */
@@ -125,6 +146,14 @@ final class AgentTools {
 	static final String VALUE_KEY = "value";
 	/** The field {@value} of a sort term. */
 	static final String DIRECTION_KEY = "direction";
+	/** The argument or result field {@value}: a conversation's web id. */
+	static final String CONVERSATION_KEY = "c";
+	/** The argument {@value} of {@value #ACTION} and {@value #DELETE}. */
+	static final String CONFIRMED_KEY = "confirmed";
+	/** The result field {@value} of {@value #DELETE}. */
+	static final String DELETED_KEY = "deleted";
+	/** The result field {@value} of {@value #CANCEL}. */
+	static final String CANCELLED_KEY = "cancelled";
 
 	/** The most rows a page of {@value #QUERY} answers. */
 	static final int MAX_QUERY_LIMIT = 100;
@@ -150,14 +179,21 @@ final class AgentTools {
 	static final int MIN_SEARCH_TEXT = 2;
 	/** The longest text {@value #SEARCH_METADATA} searches for. */
 	static final int MAX_SEARCH_TEXT = 100;
+	/** The most bindings one {@value #SET} sets. */
+	static final int MAX_SET_VALUES = 50;
+	/** The most rows a page of {@value #FIND} answers. */
+	static final int MAX_FIND_LIMIT = 50;
+	/** The rows a page of {@value #FIND} answers when the call does not say. */
+	static final int DEFAULT_FIND_LIMIT = 20;
 
 	/**
 	 * What a transport tells an agent about this server, in {@code initialize} and {@code server/discover}.
 	 */
 	static final String INSTRUCTIONS = "This is a Skyve application. Everything here runs as the user who issued your " +
 										"token, with that user's permissions and data: you see what they can see, or " +
-										"less, and you change nothing. Start with describeSystem for the modules, lists " +
-										"and documents you can reach, use describeDocument for a document's attributes " +
+										"less, and with a read token you change nothing. Start with describeSystem " +
+										"for the modules, lists and documents you can reach, use describeDocument for " +
+										"a document's attributes " +
 										"and the lists over it, and searchMetadata to find one by name. Read rows with " +
 										"query, a page at a time: start at 0, and ask for the next page from start + " +
 										"limit while more is true. Filter and sort only on a list's own columns marked " +
@@ -165,10 +201,23 @@ final class AgentTools {
 										"typed: decimals are numbers at their type's scale, dates are yyyy-MM-dd, times " +
 										"HH:mm:ss, date-times and timestamps yyyy-MM-ddTHH:mm:ss, enumerations their " +
 										"codes, and associations the related record's bizId. A refusal of notFound also " +
-										"means that the thing is not yours to see.";
+										"means that the thing is not yours to see. With a write token you can also " +
+										"work on records through their views, as the user would in a browser: open a " +
+										"record (new, or by bizId) to start a conversation, then pass the c of the latest " +
+										"answer to each call on it. Observe shows the fields you can see, with their " +
+										"labels, help, options and whether they are disabled, and the actions you can " +
+										"run. Set fields, several at once in order if you like; for a lookup, call find " +
+										"first and set the bizId of one of its rows. An action or delete whose observation " +
+										"shows confirm text needs confirmed: true, once you have checked that the user " +
+										"wants it. A delete then needs the person themselves: if they cannot be asked, " +
+										"tell them to delete it in Skyve. Save keeps your changes; call cancel when you " +
+										"are done with a conversation, as each token keeps at most " +
+										AgentConversations.MAX_PER_PRINCIPAL + " open, forgetting the oldest. A refusal " +
+										"of notOnView also means that the field is not yours to see, and " +
+										"conversationEnded that you must open the record again.";
 
 	/** The tools, in the order they are listed. */
-	private static final List<AgentTool> TOOLS = List.of(describeSystem(), describeDocument(), searchMetadata(), query());
+	private static final List<AgentTool> TOOLS = conversationTools(List.of(describeSystem(), describeDocument(), searchMetadata(), query()));
 
 	/**
 	 * Prevents instances: the registry is static.
@@ -257,6 +306,25 @@ final class AgentTools {
 			return (String) value;
 		}
 		throw new AgentRefusal(AgentRefusal.BAD_REQUEST, "The argument " + name + " must be a string");
+	}
+
+	/**
+	 * Reads a boolean argument that may be left out.
+	 *
+	 * @param arguments the arguments; never {@code null}
+	 * @param name the argument's name; never {@code null}
+	 * @return the boolean, or {@code false} if it is not given (or is JSON {@code null})
+	 * @throws AgentRefusal {@value AgentRefusal#BAD_REQUEST} if the argument is not a boolean
+	 */
+	static boolean optionalBoolean(@Nonnull Map<String, Object> arguments, @Nonnull String name) {
+		Object value = arguments.get(name);
+		if (value == null) {
+			return false;
+		}
+		if (value instanceof Boolean result) {
+			return result.booleanValue();
+		}
+		throw new AgentRefusal(AgentRefusal.BAD_REQUEST, "The argument " + name + " must be true or false");
 	}
 
 	/**
@@ -408,6 +476,132 @@ final class AgentTools {
 								freeze(input),
 								freeze(output),
 								AgentScope.read);
+	}
+
+	/**
+	 * Returns the read tools followed by the nine conversation tools, each needing {@link AgentScope#write}.
+	 *
+	 * @param readTools the read tools, in order; never {@code null}
+	 * @return the tools, in the order they are listed; never {@code null}
+	 */
+	private static @Nonnull List<AgentTool> conversationTools(@Nonnull List<AgentTool> readTools) {
+		Map<String, Object> observation = observation(false);
+		Map<String, Object> c = map(CONVERSATION_KEY, string());
+		Map<String, Object> pair = object(map(BINDING_KEY, string(), VALUE_KEY, map()), BINDING_KEY, VALUE_KEY);
+		Map<String, Object> pairs = array(pair);
+		pairs.put("maxItems", Integer.valueOf(MAX_SET_VALUES));
+		Map<String, Object> text = string();
+		text.put("minLength", Integer.valueOf(MIN_SEARCH_TEXT));
+		text.put("maxLength", Integer.valueOf(MAX_SEARCH_TEXT));
+		Map<String, Object> findColumn = object(map(NAME_KEY, string(), TITLE_KEY, string(), TYPE_KEY, string()), NAME_KEY, TITLE_KEY);
+		Map<String, Object> findRow = object(map(Bean.DOCUMENT_ID, string(), DESCRIPTION_KEY, string(), VALUES_KEY, map("type", "object")),
+												Bean.DOCUMENT_ID, VALUES_KEY);
+		Map<String, Object> found = object(map(BINDING_KEY, string(), COLUMNS_KEY, array(findColumn), ROWS_KEY, array(findRow),
+												START_KEY, integer(), LIMIT_KEY, integer(), TOTAL_ROWS_KEY, integer(), MORE_KEY, bool()),
+											BINDING_KEY, COLUMNS_KEY, ROWS_KEY, START_KEY, LIMIT_KEY, TOTAL_ROWS_KEY, MORE_KEY);
+		List<AgentTool> result = new ArrayList<>(readTools);
+		result.add(write(OPEN,
+							"Open a record",
+							"Opens a new record of a document, or an existing one by its bizId, in the view the user " +
+								"would see, and answers its observation; its c starts the conversation.",
+							object(map(MODULE_KEY, string(), DOCUMENT_KEY, string(), Bean.DOCUMENT_ID, string()), MODULE_KEY, DOCUMENT_KEY),
+							observation));
+		result.add(write(OBSERVE,
+							"Observe a record",
+							"Answers what the view shows now: its visible fields with their labels, help, groups, " +
+								"values and options, the actions you can run, and the messages of the last call.",
+							object(c, CONVERSATION_KEY),
+							observation));
+		result.add(write(SET,
+							"Set fields",
+							"Sets one field (binding and value) or several in order (values), each as the user would " +
+								"type it and leave the field, running the view's handlers; all or nothing. Clear with " +
+								"null; set a lookup to the bizId of a row that find answers.",
+							object(map(CONVERSATION_KEY, string(), BINDING_KEY, string(), VALUE_KEY, map(), VALUES_KEY, pairs), CONVERSATION_KEY),
+							observation));
+		result.add(write(GET,
+							"Get a field",
+							"Answers the observation with the typed value of one field the view shows, enabled or not.",
+							object(map(CONVERSATION_KEY, string(), BINDING_KEY, string()), CONVERSATION_KEY, BINDING_KEY),
+							observation(true)));
+		result.add(write(ACTION,
+							"Run an action",
+							"Runs one of the actions the observation lists, by its name; one with confirm text needs " +
+								"confirmed: true.",
+							object(map(CONVERSATION_KEY, string(), NAME_KEY, string(), CONFIRMED_KEY, bool()), CONVERSATION_KEY, NAME_KEY),
+							observation));
+		result.add(write(FIND,
+							"Find lookup records",
+							"Answers a page of the records a lookup field offers, as its drop-down lists them, " +
+								"optionally those containing some text; set the lookup to a row's bizId. Changes nothing.",
+							object(map(CONVERSATION_KEY, string(), BINDING_KEY, string(), TEXT_KEY, text,
+										START_KEY, integer(0, Integer.MAX_VALUE), LIMIT_KEY, integer(1, MAX_FIND_LIMIT)),
+									CONVERSATION_KEY, BINDING_KEY),
+							found));
+		result.add(write(SAVE,
+							"Save the record",
+							"Saves the record as the view's Save does, with its validation, and answers the saved " +
+								"record's observation.",
+							object(c, CONVERSATION_KEY),
+							observation));
+		result.add(write(CANCEL,
+							"End the conversation",
+							"Ends the conversation, discarding what was not saved.",
+							object(c, CONVERSATION_KEY),
+							object(map(CANCELLED_KEY, bool()), CANCELLED_KEY)));
+		result.add(write(DELETE,
+							"Delete the record",
+							"Deletes the record as the view's Delete does, which ends the conversation; it needs " +
+								"confirmed: true, and then the person's own confirmation.",
+							object(map(CONVERSATION_KEY, string(), CONFIRMED_KEY, bool()), CONVERSATION_KEY),
+							object(map(DELETED_KEY, bool()), DELETED_KEY)));
+		return List.copyOf(result);
+	}
+
+	/**
+	 * Builds a conversation tool, which needs {@link AgentScope#write}.
+	 *
+	 * @param name the tool's name; never {@code null}
+	 * @param title the tool's title; never {@code null}
+	 * @param description the tool's description; never {@code null}
+	 * @param input the tool's input schema; never {@code null}
+	 * @param output the tool's output schema; never {@code null}
+	 * @return the tool, its schemas unmodifiable; never {@code null}
+	 */
+	private static @Nonnull AgentTool write(@Nonnull String name,
+											@Nonnull String title,
+											@Nonnull String description,
+											@Nonnull Map<String, Object> input,
+											@Nonnull Map<String, Object> output) {
+		return new AgentTool(name, title, description, freeze(input), freeze(output), AgentScope.write);
+	}
+
+	/**
+	 * Returns the schema of an observation, as the conversation tools answer it.
+	 *
+	 * @param value whether the observation holds a field's {@code value}, as {@value #GET} answers it
+	 * @return a new schema; never {@code null}
+	 */
+	private static @Nonnull Map<String, Object> observation(boolean value) {
+		Map<String, Object> option = object(map(CODE_KEY, string(), DESCRIPTION_KEY, string()), CODE_KEY, DESCRIPTION_KEY);
+		Map<String, Object> field = object(map(BINDING_KEY, string(), LABEL_KEY, string(), "help", string(), "group", array(string()),
+												TYPE_KEY, string(), VALUE_KEY, map(), REQUIRED_KEY, bool(), "disabled", bool(),
+												"options", array(option), "optionsTruncated", bool(), "lookup", string(),
+												DESCRIPTION_KEY, string()),
+											BINDING_KEY, LABEL_KEY, TYPE_KEY, REQUIRED_KEY, "disabled");
+		Map<String, Object> action = object(map(NAME_KEY, string(), LABEL_KEY, string(), "confirm", string()), NAME_KEY, LABEL_KEY);
+		Map<String, Object> message = object(map("severity", string(), "summary", string()), "severity");
+		Map<String, Object> properties = map(CONVERSATION_KEY, string(), TITLE_KEY, string(), MODULE_KEY, string(),
+												DOCUMENT_KEY, string(), Bean.DOCUMENT_ID, string(), "created", bool(),
+												"persisted", bool(), "fields", array(field), "actions", array(action),
+												"messages", array(message));
+		List<String> required = new ArrayList<>(List.of(CONVERSATION_KEY, TITLE_KEY, MODULE_KEY, DOCUMENT_KEY, Bean.DOCUMENT_ID,
+														"created", "persisted", "fields", "actions", "messages"));
+		if (value) {
+			properties.put(VALUE_KEY, map());
+			required.add(VALUE_KEY);
+		}
+		return object(properties, required.toArray(new String[required.size()]));
 	}
 
 	/**

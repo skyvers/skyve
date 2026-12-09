@@ -14,10 +14,12 @@ import static org.skyve.impl.web.service.agent.AgentFixtures.user;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 import org.skyve.agent.AgentPrincipal;
+import org.skyve.agent.AgentScope;
 import org.skyve.agent.AgentTool;
 import org.skyve.util.DataBuilder;
 import org.skyve.util.test.SkyveFixture.FixtureType;
@@ -28,7 +30,8 @@ import util.AbstractH2TestTruncate;
 
 /**
  * Tests the tools' JSON Schemas, which an MCP client may compile and validate answers against: each is well formed, a
- * real answer of each tool matches its output schema, and no caller can change them.
+ * real answer of each read tool matches its output schema (the conversation tools' answers are checked by
+ * {@link AgentConversationClient#ok}), and no caller can change them.
  */
 @SuppressWarnings({"java:S5960", "static-method"}) // assertions are test-only; tests are instance methods
 class AgentSchemaH2Test extends AbstractH2TestTruncate {
@@ -38,7 +41,8 @@ class AgentSchemaH2Test extends AbstractH2TestTruncate {
 	@Test
 	void eachToolsSchemasAreWellFormed() {
 		AgentPrincipal dev = principal(commit(user("devUser", DEV)));
-		List<AgentTool> tools = AgentTools.tools(dev);
+		AgentPrincipal writer = new AgentPrincipal(dev.user(), dev.key(), dev.actedBy(), Set.of(AgentScope.read, AgentScope.write));
+		List<AgentTool> tools = AgentTools.tools(writer);
 
 		List<Executable> checks = new ArrayList<>();
 		for (AgentTool tool : tools) {
@@ -50,7 +54,8 @@ class AgentSchemaH2Test extends AbstractH2TestTruncate {
 			checks.add(() -> assertEquals("object", input.get("type"), name + " takes an object"));
 			checks.add(() -> assertEquals("object", output.get("type"), name + " answers an object"));
 		}
-		assertEquals(4, tools.size());
+		assertAll(() -> assertEquals(4, AgentTools.tools(dev).size(), "the read tools"),
+					() -> assertEquals(13, tools.size(), "the read and conversation tools"));
 		assertAll(checks);
 	}
 

@@ -14,10 +14,15 @@ import org.skyve.agent.AgentAnswer;
 import org.skyve.agent.AgentPrincipal;
 import org.skyve.agent.AgentScope;
 import org.skyve.domain.PersistentBean;
+import org.skyve.domain.types.Decimal2;
+import org.skyve.domain.types.Decimal5;
 import org.skyve.impl.agent.AgentTokens;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
+import org.skyve.impl.metadata.user.DocumentPrivilege;
+import org.skyve.impl.metadata.user.RoleImpl;
 import org.skyve.impl.metadata.user.UserImpl;
 import org.skyve.impl.persistence.AbstractPersistence;
+import org.skyve.metadata.user.DocumentPermission;
 import org.skyve.metadata.user.User;
 import org.skyve.persistence.Persistence;
 import org.skyve.util.DataBuilder;
@@ -27,6 +32,8 @@ import modules.admin.User.UserExtension;
 import modules.admin.domain.AdminDocument;
 import modules.admin.domain.DataGroup;
 import modules.admin.domain.UserRole;
+import modules.kitchensink.domain.AgentFixture;
+import modules.kitchensink.domain.AgentFixtureCategory;
 
 /**
  * Users and calls for the agent service's H2 tests: security users committed to H2 with chosen roles, resolved by the
@@ -68,6 +75,92 @@ final class AgentFixtures {
 	}
 
 	/**
+	 * Saves and commits a security user with roles, named uniquely.
+	 */
+	static UserExtension agentUser(String... roleNames) {
+		return commit(user("agent" + System.nanoTime(), roleNames));
+	}
+
+	/**
+	 * Saves and commits an agent fixture category with a tax rate of 10%, for a conversation's own persistence to
+	 * read.
+	 */
+	static AgentFixtureCategory category(String name, AgentFixtureCategory.Kind kind, boolean taxable, boolean active) {
+		AgentFixtureCategory result = AgentFixtureCategory.newInstance();
+		result.setName(name);
+		result.setKind(kind);
+		result.setTaxRate(new Decimal5("0.10000"));
+		result.setTaxable(Boolean.valueOf(taxable));
+		result.setActive(Boolean.valueOf(active));
+		return commit(result);
+	}
+
+	/**
+	 * Saves and commits an approvable travel claim of 22.00 in a category, for a conversation's own persistence to
+	 * read.
+	 */
+	static AgentFixture claim(AgentFixtureCategory category) {
+		AgentFixture result = AgentFixture.newInstance();
+		result.setKind(AgentFixture.Kind.travel);
+		result.setCategory(category);
+		result.setAmount(new Decimal2("22.00"));
+		return commit(result);
+	}
+
+	/**
+	 * Gives a user, as an agent's principal holds it, a role with a permission on a kitchen sink document and no
+	 * action privileges or menu item.
+	 */
+	static void permit(User user, String documentName, DocumentPermission permission) {
+		UserImpl impl = (UserImpl) user;
+		DocumentPrivilege privilege = new DocumentPrivilege();
+		privilege.setName(documentName);
+		privilege.setPermission(permission);
+		RoleImpl role = new RoleImpl();
+		role.setName(documentName + "Permitted");
+		role.setOwningModule(impl.getCustomer().getModule(AgentConversationClient.KITCHEN_SINK));
+		role.getPrivileges().add(privilege);
+		impl.addRole(role);
+	}
+
+	/**
+	 * Deletes, or changes the reference of, a claim in a transaction of its own, as another user's request would, and
+	 * gives the thread's next persistence to the test's user.
+	 */
+	static void elsewhere(User testUser, String bizId, boolean delete) {
+		AbstractPersistence persistence = AbstractPersistence.get();
+		persistence.setUser(testUser);
+		persistence.begin();
+		AgentFixture claim = Objects.requireNonNull(persistence.retrieve(AgentFixture.MODULE_NAME, AgentFixture.DOCUMENT_NAME, bizId));
+		if (delete) {
+			persistence.delete(claim);
+		}
+		else {
+			claim.setReference("Changed elsewhere");
+			persistence.save(claim);
+		}
+		persistence.commit(true);
+		AbstractPersistence.get().setUser(testUser);
+	}
+
+	/**
+	 * Retrieves a claim in a transaction of its own, as another user's request would, and gives the thread's next
+	 * persistence to the test's user.
+	 *
+	 * @return the claim, or {@code null} if it is not in the database
+	 */
+	static AgentFixture retrieve(User testUser, String bizId) {
+		AbstractPersistence persistence = AbstractPersistence.get();
+		persistence.setUser(testUser);
+		persistence.begin();
+		persistence.evictAllCached();
+		AgentFixture result = persistence.retrieve(AgentFixture.MODULE_NAME, AgentFixture.DOCUMENT_NAME, bizId);
+		persistence.commit(true);
+		AbstractPersistence.get().setUser(testUser);
+		return result;
+	}
+
+	/**
 	 * Saves a data group.
 	 */
 	static DataGroup dataGroup(String name) {
@@ -104,8 +197,9 @@ final class AgentFixtures {
 	 * a principal with the token's scopes.
 	 */
 	static String issue(UserExtension user, String scope) {
-		UserImpl resolved = ProvidedRepositoryFactory.getNullSafe().retrieveUser(CUSTOMER + '/' + user.getUserName());
-		assertNotNull(resolved, user.getUserName());
+		String userName = user.getUserName();
+		UserImpl resolved = ProvidedRepositoryFactory.getNullSafe().retrieveUser(CUSTOMER + '/' + userName);
+		assertNotNull(resolved, userName);
 		String result = AgentTokens.issue(resolved, "agent test", 30, scope).token();
 		commit();
 		return result;
@@ -116,8 +210,9 @@ final class AgentFixtures {
 	 * principal with the read scope.
 	 */
 	static AgentPrincipal principal(UserExtension user) {
-		UserImpl resolved = ProvidedRepositoryFactory.getNullSafe().retrieveUser(CUSTOMER + '/' + user.getUserName());
-		assertNotNull(resolved, user.getUserName());
+		String userName = user.getUserName();
+		UserImpl resolved = ProvidedRepositoryFactory.getNullSafe().retrieveUser(CUSTOMER + '/' + userName);
+		assertNotNull(resolved, userName);
 		return new AgentPrincipal(resolved, "test:" + user.getBizId(), "agent test", Set.of(AgentScope.read));
 	}
 

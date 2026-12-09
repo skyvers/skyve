@@ -516,6 +516,14 @@ class McpServletH2Test extends AbstractH2TestTruncate {
 			p.setUser(principal.user());
 			return delegate.call(principal, tool, arguments);
 		}
+
+		@Override
+		public @Nonnull AgentAnswer confirm(@Nonnull AgentPrincipal principal,
+											@Nonnull String id,
+											@Nonnull String tool,
+											@Nonnull Map<String, Object> arguments) {
+			return delegate.confirm(principal, id, tool, arguments);
+		}
 	}
 
 	/**
@@ -558,6 +566,14 @@ class McpServletH2Test extends AbstractH2TestTruncate {
 
 		@Override
 		public @Nonnull AgentAnswer call(@Nonnull AgentPrincipal principal, @Nonnull String tool, @Nonnull Map<String, Object> arguments) {
+			throw failure;
+		}
+
+		@Override
+		public @Nonnull AgentAnswer confirm(@Nonnull AgentPrincipal principal,
+											@Nonnull String id,
+											@Nonnull String tool,
+											@Nonnull Map<String, Object> arguments) {
 			throw failure;
 		}
 	}

@@ -100,6 +100,21 @@ class AgentAuthenticateH2Test extends AbstractH2TestTruncate {
 	}
 
 	/**
+	 * A token issued for {@code write} holds {@code read} too, so that its agent can find what to change.
+	 */
+	@Test
+	void aWriteTokenHoldsReadAndWrite() {
+		UserExtension alice = commit(user("aliceAgent", AGENT_USER, BASIC_USER));
+		String token = AgentFixtures.issue(alice, AgentTokens.WRITE_SCOPE);
+
+		AgentPrincipal principal = authenticate(token);
+
+		assertNotNull(principal);
+		assertAll(() -> assertEquals(Set.of(AgentScope.read, AgentScope.write), principal.scopes()),
+					() -> assertEquals("aliceAgent", ((Map<?, ?>) result(principal, AgentTools.DESCRIBE_SYSTEM, Map.of()).get("user")).get("name")));
+	}
+
+	/**
 	 * Authenticate ends the request's transaction once it has read the token, so that recording the token's use, on a
 	 * connection of its own, never waits on it: what the transaction held is committed.
 	 */
@@ -188,15 +203,17 @@ class AgentAuthenticateH2Test extends AbstractH2TestTruncate {
 	}
 
 	/**
-	 * Every authenticated request counts once against the principal's rate limit, and a tool call does not count
-	 * again: with one request left in the window, a request and its call answer, and the next request is refused with
-	 * the seconds to wait.
+	 * Every authenticated request counts once against its user's rate limit, whichever of the user's tokens it
+	 * carries, and a tool call does not count again: with one request left in the window, a request and its call
+	 * answer, and the next request, with the user's other token, is refused with the seconds to wait.
 	 */
 	@Test
 	void theRequestOverTheRateLimitIsRefused() {
-		String token = issue(commit(user("aliceAgent", AGENT_USER, BASIC_USER)));
+		UserExtension alice = commit(user("aliceAgent", AGENT_USER, BASIC_USER));
+		String token = issue(alice);
+		String otherToken = issue(alice);
 		DefaultAgentService service = (DefaultAgentService) EXT.getAgentService();
-		String key = "token:" + tokenBizId();
+		String key = "user:" + CUSTOMER + '/' + alice.getBizId();
 		long now = System.currentTimeMillis();
 		for (int i = 1; i < DefaultAgentService.REQUESTS_PER_MINUTE; i++) {
 			assertEquals(0, service.refuseOverLimit(key, now));
@@ -205,7 +222,7 @@ class AgentAuthenticateH2Test extends AbstractH2TestTruncate {
 		AgentPrincipal last = authenticate(token);
 		assertNotNull(last);
 		Map<String, Object> called = result(last, AgentTools.DESCRIBE_SYSTEM, Map.of());
-		AgentRateLimitException e = assertThrows(AgentRateLimitException.class, () -> authenticate(token));
+		AgentRateLimitException e = assertThrows(AgentRateLimitException.class, () -> authenticate(otherToken));
 
 		int retryAfterSeconds = e.getRetryAfterSeconds();
 		assertAll(() -> assertNotNull(called.get("user"), "the call answered"),

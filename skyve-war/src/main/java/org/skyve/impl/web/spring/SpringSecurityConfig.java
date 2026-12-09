@@ -184,8 +184,6 @@ public class SpringSecurityConfig {
 				.requestMatchers("/smartsearch").authenticated()
 				// Secure the SAIL recording servlet
 				.requestMatchers("/sailrecording").authenticated()
-				// Secure the conversation engine servlet, which also checks its own setting and role
-				.requestMatchers("/conversation").authenticated()
 				// Secure map servlet
 				.requestMatchers("/map").authenticated()
 				// Secure the Bizport Export Servlet

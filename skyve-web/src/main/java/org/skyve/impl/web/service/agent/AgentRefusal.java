@@ -1,6 +1,12 @@
 package org.skyve.impl.web.service.agent;
 
+import java.util.Map;
+
+import org.skyve.agent.AgentAnswer;
+import org.skyve.agent.AgentConfirmation;
+
 import jakarta.annotation.Nonnull;
+import jakarta.annotation.Nullable;
 
 /**
  * Refuses a tool call, or a value, for a reason the agent can act on; {@link DefaultAgentService} answers it as an
@@ -30,19 +36,80 @@ public final class AgentRefusal extends RuntimeException {
 	 * {@link org.skyve.agent.AgentService#authenticate(String)} throws {@link org.skyve.agent.AgentRateLimitException}.
 	 */
 	public static final String RATE_LIMITED = "rateLimited";
+	/** The code of a client-only event action that a conversation cannot run. */
+	public static final String CLIENT_ONLY_HANDLER = "clientOnlyHandler";
+	/** The code of a value the widget would not offer: a lookup's record, or a combo's or radio group's value. */
+	public static final String NOT_OFFERED = "notOffered";
+	/** The code of an action the view does not offer the user directly. */
+	public static final String ACTION_NOT_OFFERED = "actionNotOffered";
+	/** The code of a number outside a spinner's or slider's range. */
+	public static final String OUT_OF_RANGE = "outOfRange";
+	/** The code of Skyve's validation failing, with the messages under {@value #MESSAGES_KEY} in the detail. */
+	public static final String INVALID = "invalid";
+	/** The code of a conversation that another request is working on. */
+	public static final String BUSY = "busy";
+	/** The code of a conversation that has ended, is unknown, or is not the principal's. */
+	public static final String CONVERSATION_ENDED = "conversationEnded";
+	/**
+	 * The code of an action or delete the view asks the user to confirm, called without {@code confirmed: true}, with
+	 * {@value #ACTION_KEY} and {@value #CONFIRM_KEY} in the detail.
+	 */
+	public static final String CONFIRMATION_REQUIRED = "confirmationRequired";
+	/** The code of a change the person, not the agent, must confirm. */
+	public static final String HUMAN_CONFIRMATION_REQUIRED = AgentAnswer.HUMAN_CONFIRMATION_REQUIRED;
+	/** The code of a confirmation that is unknown, used, expired, or not the principal's or the call's. */
+	public static final String CONFIRMATION_EXPIRED = "confirmationExpired";
+
+	/** The detail key of {@value #INVALID}'s messages, as plain text. */
+	public static final String MESSAGES_KEY = "messages";
+	/** The detail key of {@value #CONFIRMATION_REQUIRED}'s action name. */
+	public static final String ACTION_KEY = "action";
+	/** The detail key of {@value #CONFIRMATION_REQUIRED}'s confirmation text, as plain text. */
+	public static final String CONFIRM_KEY = "confirm";
 
 	/** The reason code, one of the constants of this class. */
 	private final @Nonnull String code;
+	/** The refusal's structured extra, or {@code null} for none; not serialised, as a refusal is answered, not kept. */
+	private final transient @Nullable Map<String, Object> detail;
+	/** What the person must confirm, or {@code null} for none; not serialised, as a refusal is answered, not kept. */
+	private final transient @Nullable AgentConfirmation confirmation;
 
 	/**
-	 * Creates a refusal.
+	 * Creates a refusal with no detail.
 	 *
 	 * @param code the reason code, one of the constants of this class; never {@code null}
 	 * @param message what was refused and why, in plain text, for the caller only; never {@code null}
 	 */
 	public AgentRefusal(@Nonnull String code, @Nonnull String message) {
+		this(code, message, null);
+	}
+
+	/**
+	 * Creates a refusal with a detail.
+	 *
+	 * @param code the reason code, one of the constants of this class; never {@code null}
+	 * @param message what was refused and why, in plain text, for the caller only; never {@code null}
+	 * @param detail the refusal's structured extra, as maps, lists and scalars, which is not changed afterwards, or
+	 * 			{@code null} for none
+	 */
+	public AgentRefusal(@Nonnull String code, @Nonnull String message, @Nullable Map<String, Object> detail) {
 		super(message, null, false, false);
 		this.code = code;
+		this.detail = detail;
+		this.confirmation = null;
+	}
+
+	/**
+	 * Creates the refusal of a change the person must confirm, {@value #HUMAN_CONFIRMATION_REQUIRED}.
+	 *
+	 * @param message what was refused and why, in plain text, for the caller only; never {@code null}
+	 * @param confirmation what the person must confirm; never {@code null}
+	 */
+	public AgentRefusal(@Nonnull String message, @Nonnull AgentConfirmation confirmation) {
+		super(message, null, false, false);
+		this.code = HUMAN_CONFIRMATION_REQUIRED;
+		this.detail = null;
+		this.confirmation = confirmation;
 	}
 
 	/**
@@ -52,5 +119,23 @@ public final class AgentRefusal extends RuntimeException {
 	 */
 	public @Nonnull String getCode() {
 		return code;
+	}
+
+	/**
+	 * Returns the refusal's structured extra.
+	 *
+	 * @return the detail, or {@code null} for none
+	 */
+	public @Nullable Map<String, Object> getDetail() {
+		return detail;
+	}
+
+	/**
+	 * Returns what the person must confirm.
+	 *
+	 * @return the confirmation, or {@code null} for none
+	 */
+	public @Nullable AgentConfirmation getConfirmation() {
+		return confirmation;
 	}
 }
