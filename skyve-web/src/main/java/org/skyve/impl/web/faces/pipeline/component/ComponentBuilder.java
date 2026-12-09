@@ -1198,6 +1198,10 @@ public abstract class ComponentBuilder extends AbstractFacesBuilder {
 	
 	/**
 	 * Adds an AJAX behavior for event-driven rerender or action callbacks.
+	 * <p>
+	 * A handler with no rerender and no server action, such as one made only of the client-only
+	 * {@code setDisabled}, {@code setInvisible}, {@code toggleDisabled} and {@code toggleVisibility} actions that
+	 * PrimeFaces does not apply, adds no behavior: there is nothing for the server to do.
 	 *
 	 * @param component the event source component
 	 * @param eventName the JSF event name
@@ -1213,6 +1217,9 @@ public abstract class ComponentBuilder extends AbstractFacesBuilder {
 									@Nullable String rerenderSource, 
 									@Nonnull List<EventAction> actions) {
 		ActionFacesAttributes attributes = determineActionFacesAttributes(actions);
+		if (attributes.actionName == null) {
+			return;
+		}
 		AjaxBehavior ajax = (AjaxBehavior) a.createBehavior(AjaxBehavior.BEHAVIOR_ID);
 		ajax.setProcess((attributes.process == null) ? process : attributes.process);
 		ajax.setUpdate((attributes.update == null) ? update : attributes.update);
