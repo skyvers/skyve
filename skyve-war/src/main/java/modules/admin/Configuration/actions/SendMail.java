@@ -9,13 +9,13 @@ import org.skyve.util.Mail;
 import org.skyve.util.OWASP;
 import org.skyve.web.WebContext;
 
+import jakarta.annotation.Nonnull;
 import modules.admin.Configuration.ConfigurationExtension;
 import modules.admin.domain.Contact;
 
 /**
  * Sends a test email using the current system mail configuration.
  */
-@AgentPolicy(AgentPolicy.Kind.human)
 public class SendMail implements ServerSideAction<ConfigurationExtension> {
 	/**
 	 * Performs the execute operation.
@@ -46,5 +46,13 @@ public class SendMail implements ServerSideAction<ConfigurationExtension> {
 			webContext.growl(MessageSeverity.error, String.format("There was an error sending the test email: %s", OWASP.escapeHtml(e.getMessage())));
 		}
 		return new ServerSideActionResult<>(bean);
+	}
+
+	/**
+	 * Returns {@link AgentPolicy#human}: a person must confirm each run of this action before it runs for an agent.
+	 */
+	@Override
+	public @Nonnull AgentPolicy getAgentPolicy() {
+		return AgentPolicy.human;
 	}
 }

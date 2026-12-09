@@ -66,7 +66,7 @@ import jakarta.annotation.Nullable;
  * operation changed it, else rolls back, then closes that persistence and makes the caller's the thread's again. A
  * refused or failed operation is rolled back and the conversation is not kept, so it stays as it was; the one
  * exception is an operation held for the person's confirmation (a delete, or a call reaching an action tagged
- * {@code @AgentPolicy(human)}), whose pending confirmation is kept.
+ * {@code human}), whose pending confirmation is kept.
  *
  * <p>The rate limit is {@value #REQUESTS_PER_MINUTE} requests a minute for each user, all of the user's tokens
  * together, counted when a request is authenticated, whatever it then does (a tool call, a tool list, a ping), so that

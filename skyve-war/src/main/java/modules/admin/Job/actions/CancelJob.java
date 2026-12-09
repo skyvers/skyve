@@ -7,12 +7,12 @@ import org.skyve.metadata.controller.ServerSideAction;
 import org.skyve.metadata.controller.ServerSideActionResult;
 import org.skyve.web.WebContext;
 
+import jakarta.annotation.Nonnull;
 import modules.admin.domain.Job;
 
 /**
  * Cancels a running job instance via the configured job scheduler.
  */
-@AgentPolicy(AgentPolicy.Kind.human)
 public class CancelJob implements ServerSideAction<Job> {
 	/**
 	 * Attempts to cancel the selected job instance and reports the outcome.
@@ -40,5 +40,13 @@ public class CancelJob implements ServerSideAction<Job> {
 		}
 
 		return new ServerSideActionResult<>(bean);
+	}
+
+	/**
+	 * Returns {@link AgentPolicy#human}: a person must confirm each run of this action before it runs for an agent.
+	 */
+	@Override
+	public @Nonnull AgentPolicy getAgentPolicy() {
+		return AgentPolicy.human;
 	}
 }

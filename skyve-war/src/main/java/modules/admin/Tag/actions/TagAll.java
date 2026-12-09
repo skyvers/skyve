@@ -12,6 +12,7 @@ import org.skyve.persistence.DocumentQuery;
 import org.skyve.persistence.Persistence;
 import org.skyve.web.WebContext;
 
+import jakarta.annotation.Nonnull;
 import modules.admin.Tag.TagExtension;
 
 /**
@@ -19,7 +20,6 @@ import modules.admin.Tag.TagExtension;
  * Queries all instances of the configured module and document, adds them
  * to the tag, and updates the tag's count statistics.
  */
-@AgentPolicy(AgentPolicy.Kind.human)
 public class TagAll implements ServerSideAction<TagExtension> {
 	/**
 	 * Tags every bean for the configured upload module/document pair.
@@ -44,5 +44,13 @@ public class TagAll implements ServerSideAction<TagExtension> {
 		bean.setTotalTagged(Long.valueOf(bean.count()));
 
 		return new ServerSideActionResult<>(bean);
+	}
+
+	/**
+	 * Returns {@link AgentPolicy#human}: a person must confirm each run of this action before it runs for an agent.
+	 */
+	@Override
+	public @Nonnull AgentPolicy getAgentPolicy() {
+		return AgentPolicy.human;
 	}
 }

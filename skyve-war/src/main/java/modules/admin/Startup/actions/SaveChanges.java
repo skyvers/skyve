@@ -5,12 +5,12 @@ import org.skyve.metadata.controller.ServerSideAction;
 import org.skyve.metadata.controller.ServerSideActionResult;
 import org.skyve.web.WebContext;
 
+import jakarta.annotation.Nonnull;
 import modules.admin.Startup.StartupExtension;
 
 /**
  * Persists startup configuration changes to the override configuration file.
  */
-@AgentPolicy(AgentPolicy.Kind.never)
 public class SaveChanges implements ServerSideAction<StartupExtension> {
 	/**
 	 * Saves startup configuration updates.
@@ -27,5 +27,13 @@ public class SaveChanges implements ServerSideAction<StartupExtension> {
 		bean.saveConfiguration();
 
 		return new ServerSideActionResult<>(bean);
+	}
+
+	/**
+	 * Returns {@link AgentPolicy#never}: no agent may run this action, whoever confirms it; only a person can, in Skyve.
+	 */
+	@Override
+	public @Nonnull AgentPolicy getAgentPolicy() {
+		return AgentPolicy.never;
 	}
 }

@@ -7,6 +7,7 @@ import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 import org.junit.jupiter.api.Test;
 import org.skyve.domain.Bean;
@@ -14,6 +15,7 @@ import org.skyve.impl.metadata.behaviour.IfStatement;
 import org.skyve.impl.metadata.behaviour.SetStatement;
 import org.skyve.impl.metadata.repository.behaviour.ActionMetaData;
 import org.skyve.impl.metadata.repository.behaviour.statement.StatementMetaData;
+import org.skyve.metadata.controller.AgentPolicy;
 
 /** Exercises fluent action and statement builders for copy and branch-management paths. */
 @SuppressWarnings("static-method")
@@ -75,6 +77,25 @@ class FluentActionTest {
 
 		fluent.clearStatements();
 		assertTrue(fluent.get().getStatements().isEmpty());
+	}
+
+	/**
+	 * Verifies that {@link FluentAction} sets the agent policy, and copies it as the source holds it: a policy, or
+	 * none.
+	 */
+	@Test
+	void actionSetsAndCopiesTheAgentPolicyAsHeld() {
+		ActionMetaData source = new ActionMetaData();
+		source.setName("policed");
+		source.setAgentPolicy(AgentPolicy.never);
+		FluentAction copied = new FluentAction().from(source);
+		ActionMetaData unsaid = new ActionMetaData();
+		unsaid.setName("unsaid");
+		FluentAction copiedUnsaid = new FluentAction().agentPolicy(AgentPolicy.human).from(unsaid);
+
+		assertEquals(AgentPolicy.human, new FluentAction().agentPolicy(AgentPolicy.human).get().getAgentPolicy());
+		assertEquals(AgentPolicy.never, copied.get().getAgentPolicy());
+		assertNull(copiedUnsaid.get().getAgentPolicy(), "none stays none");
 	}
 
 	/** Verifies that {@link FluentIfStatement} manages ordered then and else branches. */

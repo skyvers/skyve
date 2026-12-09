@@ -18,6 +18,7 @@ import org.skyve.util.BeanValidator;
 import org.skyve.util.Util;
 import org.skyve.web.WebContext;
 
+import jakarta.annotation.Nonnull;
 import modules.admin.Configuration.ConfigurationExtension;
 import modules.admin.domain.AdminDocument;
 import modules.admin.domain.ChangePassword;
@@ -26,7 +27,6 @@ import modules.admin.domain.Configuration;
 /**
  * Applies a password change and triggers follow-up notification handling.
  */
-@AgentPolicy(AgentPolicy.Kind.human)
 public class MakePasswordChange implements ServerSideAction<ChangePassword> {
 
 	/**
@@ -147,5 +147,13 @@ public class MakePasswordChange implements ServerSideAction<ChangePassword> {
 		((UserImpl) user).setPasswordChangeRequired(false);
 
 		return new ServerSideActionResult<>(bean); // stay on the same form
+	}
+
+	/**
+	 * Returns {@link AgentPolicy#human}: a person must confirm each run of this action before it runs for an agent.
+	 */
+	@Override
+	public @Nonnull AgentPolicy getAgentPolicy() {
+		return AgentPolicy.human;
 	}
 }

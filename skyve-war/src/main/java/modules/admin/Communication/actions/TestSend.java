@@ -12,6 +12,7 @@ import org.skyve.metadata.controller.ServerSideActionResult;
 import org.skyve.util.CommunicationUtil;
 import org.skyve.web.WebContext;
 
+import jakarta.annotation.Nonnull;
 import jakarta.inject.Inject;
 import modules.admin.Tag.TagService;
 import modules.admin.User.UserService;
@@ -22,7 +23,6 @@ import modules.admin.domain.Contact;
  * Server-side action for testing communication sending by overriding the recipient
  * to the current user's email address and sending to the first tagged item.
  */
-@AgentPolicy(AgentPolicy.Kind.human)
 public class TestSend implements ServerSideAction<Communication> {
 	@Inject
 	@SuppressWarnings("java:S6813") // allow member injection
@@ -68,5 +68,13 @@ public class TestSend implements ServerSideAction<Communication> {
 		}
 
 		return new ServerSideActionResult<>(communication);
+	}
+
+	/**
+	 * Returns {@link AgentPolicy#human}: a person must confirm each run of this action before it runs for an agent.
+	 */
+	@Override
+	public @Nonnull AgentPolicy getAgentPolicy() {
+		return AgentPolicy.human;
 	}
 }

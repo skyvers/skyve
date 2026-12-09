@@ -14,6 +14,7 @@ import org.skyve.metadata.user.User;
 import org.skyve.persistence.Persistence;
 import org.skyve.web.WebContext;
 
+import jakarta.annotation.Nonnull;
 import modules.admin.Tag.TagDefaultAction;
 import modules.admin.Tag.TagExtension;
 import modules.admin.domain.AdminJob;
@@ -23,7 +24,6 @@ import modules.admin.domain.AdminJob;
  * Launches the PerformDocumentActionForTagJob to execute the configured action
  * (custom or default) on all tagged items, optionally filtered by condition.
  */
-@AgentPolicy(AgentPolicy.Kind.never)
 public class BulkDocumentAction implements ServerSideAction<TagExtension> {
 	/**
 	 * Schedules the perform-document-action job and records a human-readable summary.
@@ -99,5 +99,13 @@ public class BulkDocumentAction implements ServerSideAction<TagExtension> {
 	@SuppressWarnings("static-method") // test seam
 	protected void growl(WebContext webContext) {
 		webContext.growl(MessageSeverity.info, "Tag action Job has been started");
+	}
+
+	/**
+	 * Returns {@link AgentPolicy#never}: no agent may run this action, whoever confirms it; only a person can, in Skyve.
+	 */
+	@Override
+	public @Nonnull AgentPolicy getAgentPolicy() {
+		return AgentPolicy.never;
 	}
 }

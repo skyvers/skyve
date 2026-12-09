@@ -425,7 +425,7 @@ class AgentConversationH2Test extends AbstractSkyveTest {
 
 	/**
 	 * The growls of an action are in the observation's messages; the action, which Skyve tags
-	 * {@code @AgentPolicy(human)}, runs once the person confirms it.
+	 * {@code human}, runs once the person confirms it.
 	 */
 	@Test
 	void theGrowlsOfAnActionAreObserved() {

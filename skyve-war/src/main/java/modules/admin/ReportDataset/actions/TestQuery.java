@@ -29,6 +29,7 @@ import org.skyve.web.WebContext;
 import org.slf4j.Logger;
 import org.skyve.util.logging.SkyveLoggerFactory;
 
+import jakarta.annotation.Nonnull;
 import jakarta.enterprise.inject.spi.CDI;
 import modules.admin.ReportDataset.ReportDatasetExtension;
 import modules.admin.ReportDataset.ReportDatasetExtension.SubstitutedQueryResult;
@@ -39,7 +40,6 @@ import modules.admin.domain.ReportDataset;
  * Tests report dataset queries by executing them with test parameters and returning sample results.
  * Supports BizQL, SQL, and class-based datasets with parameter substitution and result formatting.
  */
-@AgentPolicy(AgentPolicy.Kind.never)
 public class TestQuery implements ServerSideAction<ReportDatasetExtension> {
 	private static final Logger LOGGER = SkyveLoggerFactory.getLogger(TestQuery.class);
 
@@ -196,5 +196,13 @@ public class TestQuery implements ServerSideAction<ReportDatasetExtension> {
 				}
 			}
 		}
+	}
+
+	/**
+	 * Returns {@link AgentPolicy#never}: no agent may run this action, whoever confirms it; only a person can, in Skyve.
+	 */
+	@Override
+	public @Nonnull AgentPolicy getAgentPolicy() {
+		return AgentPolicy.never;
 	}
 }

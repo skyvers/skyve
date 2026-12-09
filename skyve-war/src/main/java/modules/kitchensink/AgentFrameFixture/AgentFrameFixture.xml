@@ -10,7 +10,7 @@
 			receives the grid's parameters. It sits beside Agent Grid Fixture, whose grids and handlers it leaves alone.
 
 			Rows is a data grid that adds, zooms and removes; its edited handler (after a zoomed-in row is zoomed out of)
-			and its removed handler each run Human Handler, which is tagged @AgentPolicy(human). Item is a lookup
+			and its removed handler each run Human Handler, whose agent policy is human. Item is a lookup
 			description whose Edit and New also run Human Handler. Human Count counts each run.
 
 			Replace Beans is off by default. While it is set, the row bizlet returns a copy of the row (same bizId, a new

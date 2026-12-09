@@ -9,6 +9,7 @@ import org.skyve.metadata.controller.ServerSideAction;
 import org.skyve.metadata.controller.ServerSideActionResult;
 import org.skyve.web.WebContext;
 
+import jakarta.annotation.Nonnull;
 import jakarta.inject.Inject;
 import modules.admin.User.UserService;
 import modules.admin.domain.DataMaintenance;
@@ -16,7 +17,6 @@ import modules.admin.domain.DataMaintenance;
 /**
  * Truncates selected persisted data as part of maintenance operations.
  */
-@AgentPolicy(AgentPolicy.Kind.never)
 public class Truncate implements ServerSideAction<DataMaintenance> {
 	@Inject
 	@SuppressWarnings("java:S6813") // allow member injection
@@ -58,5 +58,13 @@ public class Truncate implements ServerSideAction<DataMaintenance> {
 		}
 
 		return new ServerSideActionResult<>(bean);
+	}
+
+	/**
+	 * Returns {@link AgentPolicy#never}: no agent may run this action, whoever confirms it; only a person can, in Skyve.
+	 */
+	@Override
+	public @Nonnull AgentPolicy getAgentPolicy() {
+		return AgentPolicy.never;
 	}
 }

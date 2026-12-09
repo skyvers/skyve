@@ -1,51 +1,64 @@
 package org.skyve.metadata.controller;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNull;
 
 import org.junit.jupiter.api.Test;
+import org.skyve.domain.Bean;
+import org.skyve.web.WebContext;
+
+import jakarta.annotation.Nonnull;
 
 /**
- * Tests {@link AgentPolicy.Kind#of(Class)}: a class's own tag, a tag inherited from a superclass, a subclass's own tag
- * over its superclass's, and an untagged class.
+ * Tests {@link AgentPolicy} and {@link ServerSideAction#getAgentPolicy()}: the words an author writes, an action that
+ * says nothing (allow), an action's own policy, a policy inherited from the action it extends, and a subclass's own
+ * policy over its superclass's.
  */
 @SuppressWarnings("static-method") // JUnit test methods
 class AgentPolicyTest {
-	@AgentPolicy(AgentPolicy.Kind.human)
-	private static class Human {
-		// a tagged action class
+	/** An action that says nothing of agents. */
+	private static class Untagged implements ServerSideAction<Bean> {
+		@Override
+		public ServerSideActionResult<Bean> execute(Bean bean, WebContext webContext) {
+			return new ServerSideActionResult<>(bean);
+		}
 	}
 
-	@AgentPolicy(AgentPolicy.Kind.never)
-	private static class Never {
-		// a tagged action class
+	/** An action a person must confirm for an agent. */
+	private static class Human extends Untagged {
+		@Override
+		public @Nonnull AgentPolicy getAgentPolicy() {
+			return AgentPolicy.human;
+		}
 	}
 
-	private static class Untagged {
-		// an untagged action class
-	}
-
+	/** An override that extends a human action. */
 	private static class InheritsHuman extends Human {
-		// an override that extends a tagged class
+		// keeps its superclass's policy
 	}
 
-	@AgentPolicy(AgentPolicy.Kind.never)
+	/** An override that declares its own policy. */
 	private static class RetagsHuman extends Human {
-		// an override that declares its own tag
-	}
-
-	private static class ExtendsUntagged extends Untagged {
-		// an override of an untagged class
+		@Override
+		public @Nonnull AgentPolicy getAgentPolicy() {
+			return AgentPolicy.never;
+		}
 	}
 
 	@Test
-	void aClassHasItsOwnTagOrItsSuperclasssOrNone() {
-		assertAll(() -> assertEquals(AgentPolicy.Kind.human, AgentPolicy.Kind.of(Human.class)),
-					() -> assertEquals(AgentPolicy.Kind.never, AgentPolicy.Kind.of(Never.class)),
-					() -> assertNull(AgentPolicy.Kind.of(Untagged.class), "untagged: the 1b rule applies"),
-					() -> assertEquals(AgentPolicy.Kind.human, AgentPolicy.Kind.of(InheritsHuman.class), "inherited"),
-					() -> assertEquals(AgentPolicy.Kind.never, AgentPolicy.Kind.of(RetagsHuman.class), "its own tag wins"),
-					() -> assertNull(AgentPolicy.Kind.of(ExtendsUntagged.class)));
+	void thePoliciesAreTheWordsAnAuthorWrites() {
+		assertArrayEquals(new AgentPolicy[] {AgentPolicy.allow, AgentPolicy.human, AgentPolicy.never}, AgentPolicy.values());
+		assertEquals(AgentPolicy.never, AgentPolicy.valueOf("never"));
+	}
+
+	@Test
+	void anActionHasItsOwnPolicyOrItsSuperclasssOrAllow() {
+		ServerSideAction<Bean> lambda = (bean, webContext) -> new ServerSideActionResult<>(bean);
+		assertAll(() -> assertEquals(AgentPolicy.allow, new Untagged().getAgentPolicy(), "says nothing: the 1b rule applies"),
+					() -> assertEquals(AgentPolicy.allow, lambda.getAgentPolicy(), "a lambda says nothing"),
+					() -> assertEquals(AgentPolicy.human, new Human().getAgentPolicy()),
+					() -> assertEquals(AgentPolicy.human, new InheritsHuman().getAgentPolicy(), "inherited"),
+					() -> assertEquals(AgentPolicy.never, new RetagsHuman().getAgentPolicy(), "its own wins"));
 	}
 }

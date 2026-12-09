@@ -30,7 +30,6 @@ import org.skyve.util.logging.SkyveLoggerFactory;
  * Executes SAIL automation against the selected runtime context.
  */
 @SuppressWarnings("java:S120") // Generated module packages retain document-name casing for compatibility.
-@AgentPolicy(AgentPolicy.Kind.never)
 public class ExecuteSAIL implements ServerSideAction<ControlPanelExtension> {
 	private static final Logger LOGGER = SkyveLoggerFactory.getLogger(ExecuteSAIL.class);
 
@@ -172,5 +171,13 @@ public class ExecuteSAIL implements ServerSideAction<ControlPanelExtension> {
 				GenerateSAIL.discardWrites(p);
 			}
 		}
+	}
+
+	/**
+	 * Returns {@link AgentPolicy#never}: no agent may run this action, whoever confirms it; only a person can, in Skyve.
+	 */
+	@Override
+	public @Nonnull AgentPolicy getAgentPolicy() {
+		return AgentPolicy.never;
 	}
 }

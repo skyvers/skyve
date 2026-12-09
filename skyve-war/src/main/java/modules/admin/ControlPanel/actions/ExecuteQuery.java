@@ -12,13 +12,13 @@ import org.skyve.metadata.controller.ServerSideActionResult;
 import org.skyve.persistence.Persistence;
 import org.skyve.web.WebContext;
 
+import jakarta.annotation.Nonnull;
 import modules.admin.ControlPanel.ControlPanelExtension;
 import modules.admin.domain.ControlPanel;
 
 /**
  * Runs ad hoc SQL and stores query results on the Control Panel.
  */
-@AgentPolicy(AgentPolicy.Kind.never)
 public class ExecuteQuery implements ServerSideAction<ControlPanelExtension> {
 	/**
 	 * Performs the execute operation.
@@ -53,5 +53,13 @@ public class ExecuteQuery implements ServerSideAction<ControlPanelExtension> {
 		}
 		bean.setTabIndex(Integer.valueOf(2));
 		return new ServerSideActionResult<>(bean);
+	}
+
+	/**
+	 * Returns {@link AgentPolicy#never}: no agent may run this action, whoever confirms it; only a person can, in Skyve.
+	 */
+	@Override
+	public @Nonnull AgentPolicy getAgentPolicy() {
+		return AgentPolicy.never;
 	}
 }

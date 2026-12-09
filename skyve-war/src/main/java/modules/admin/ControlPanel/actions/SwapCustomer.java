@@ -10,13 +10,13 @@ import org.skyve.metadata.controller.ServerSideAction;
 import org.skyve.metadata.controller.ServerSideActionResult;
 import org.skyve.web.WebContext;
 
+import jakarta.annotation.Nonnull;
 import modules.admin.ControlPanel.ControlPanelExtension;
 import modules.admin.domain.ControlPanel;
 
 /**
  * Swap to the given customer.
  */
-@AgentPolicy(AgentPolicy.Kind.never)
 public class SwapCustomer implements ServerSideAction<ControlPanelExtension> {
 	/**
 	 * Performs the execute operation.
@@ -45,5 +45,13 @@ public class SwapCustomer implements ServerSideAction<ControlPanelExtension> {
 			bean.trapException(e);
 		}
 		return new ServerSideActionResult<>(bean);
+	}
+
+	/**
+	 * Returns {@link AgentPolicy#never}: no agent may run this action, whoever confirms it; only a person can, in Skyve.
+	 */
+	@Override
+	public @Nonnull AgentPolicy getAgentPolicy() {
+		return AgentPolicy.never;
 	}
 }

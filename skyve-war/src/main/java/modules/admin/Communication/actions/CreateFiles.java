@@ -7,12 +7,12 @@ import org.skyve.metadata.controller.ServerSideActionResult;
 import org.skyve.util.CommunicationUtil;
 import org.skyve.web.WebContext;
 
+import jakarta.annotation.Nonnull;
 import modules.admin.domain.Communication;
 
 /**
  * Generates output files for the configured communication batch.
  */
-@AgentPolicy(AgentPolicy.Kind.human)
 public class CreateFiles implements ServerSideAction<Communication> {
 	/**
 	 * Kick off the job to generate email files for bulk send.
@@ -26,5 +26,13 @@ public class CreateFiles implements ServerSideAction<Communication> {
 		result.setRefreshBatches(Boolean.TRUE);
 		
 		return new ServerSideActionResult<>(result);
+	}
+
+	/**
+	 * Returns {@link AgentPolicy#human}: a person must confirm each run of this action before it runs for an agent.
+	 */
+	@Override
+	public @Nonnull AgentPolicy getAgentPolicy() {
+		return AgentPolicy.human;
 	}
 }

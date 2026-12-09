@@ -7,7 +7,8 @@
 	<blurb>
 		A fixture for the agent conversation engine's rows and zoom: a data grid that adds, zooms and removes, an inline
 		grid, list grids whose rows depend on Kind, a list grid that continues the conversation, a tree grid, a lookup with
-		Edit and New, a zoomIn, a name in a component, and actions tagged human and never. The counters show what ran.
+		Edit and New, a zoomIn, a name in a component, and Java and metadata actions whose agent policies are human, never
+		and allow. The counters show what ran.
 	</blurb>
 	<component name="_agentGridName" />
 	<form border="true" borderTitle="Agent Grid Fixture">
@@ -69,12 +70,36 @@
 		</row>
 		<row>
 			<item>
+				<checkBox binding="runMetaNever" triState="false">
+					<onChangedHandlers>
+						<server action="MetaNever" />
+					</onChangedHandlers>
+				</checkBox>
+			</item>
+		</row>
+		<row>
+			<item>
 				<button action="HumanAction" />
 			</item>
 		</row>
 		<row>
 			<item>
 				<button action="NeverAction" />
+			</item>
+		</row>
+		<row>
+			<item>
+				<button action="MetaHuman" />
+			</item>
+		</row>
+		<row>
+			<item>
+				<button action="MetaNever" />
+			</item>
+		</row>
+		<row>
+			<item>
+				<button action="MetaAllow" />
 			</item>
 		</row>
 	</form>
@@ -132,6 +157,11 @@
 		</row>
 		<row>
 			<item>
+				<textField binding="allowCount" enabled="false" />
+			</item>
+		</row>
+		<row>
+			<item>
 				<textField binding="selectedCount" enabled="false" />
 			</item>
 		</row>
@@ -178,5 +208,8 @@
 		<action className="NoteSelection" displayName="Note Selection" inActionPanel="false" />
 		<action className="LookupEdited" displayName="Lookup Edited" inActionPanel="false" />
 		<action className="LookupAdded" displayName="Lookup Added" inActionPanel="false" />
+		<action className="MetaHuman" displayName="Meta Human" inActionPanel="false" />
+		<action className="MetaNever" displayName="Meta Never" inActionPanel="false" />
+		<action className="MetaAllow" displayName="Meta Allow" inActionPanel="false" />
 	</actions>
 </view>

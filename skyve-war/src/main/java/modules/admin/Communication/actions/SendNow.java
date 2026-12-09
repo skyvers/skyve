@@ -7,12 +7,12 @@ import org.skyve.metadata.controller.ServerSideActionResult;
 import org.skyve.util.CommunicationUtil;
 import org.skyve.web.WebContext;
 
+import jakarta.annotation.Nonnull;
 import modules.admin.domain.Communication;
 
 /**
  * Triggers immediate sending of the configured communication batch.
  */
-@AgentPolicy(AgentPolicy.Kind.human)
 public class SendNow implements ServerSideAction<Communication> {
 	/**
 	 * Performs the execute operation.
@@ -28,5 +28,13 @@ public class SendNow implements ServerSideAction<Communication> {
 		Communication result = CommunicationUtil.kickOffJob(communication);
 		
 		return new ServerSideActionResult<>(result);
+	}
+
+	/**
+	 * Returns {@link AgentPolicy#human}: a person must confirm each run of this action before it runs for an agent.
+	 */
+	@Override
+	public @Nonnull AgentPolicy getAgentPolicy() {
+		return AgentPolicy.human;
 	}
 }

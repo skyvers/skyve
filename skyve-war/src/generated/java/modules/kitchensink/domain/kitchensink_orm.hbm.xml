@@ -241,8 +241,10 @@
 		<property name="neverCategoryId" length="36" />
 		<property name="runHuman" />
 		<property name="runNever" />
+		<property name="runMetaNever" />
 		<property name="humanCount" />
 		<property name="neverCount" />
+		<property name="allowCount" />
 		<property name="selectedCount" />
 		<property name="addCount" />
 		<property name="editCount" />

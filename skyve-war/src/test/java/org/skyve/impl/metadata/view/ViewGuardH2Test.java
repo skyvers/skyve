@@ -3,6 +3,7 @@ package org.skyve.impl.metadata.view;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -62,7 +63,7 @@ import util.AbstractH2Test;
 /**
  * Tests {@link ViewGuard}, {@link ActionAvailability}'s frame and grid answers and {@link AgentPolicy} against the real
  * repository: a field in an admin view's component, the kitchen sink agent grid fixture the engine is tested with, and
- * the tags of admin and fixture actions as the customer resolves their classes.
+ * the agent policies of admin and fixture actions, Java and metadata, as the customer resolves them.
  */
 @SuppressWarnings("static-method") // JUnit test methods
 class ViewGuardH2Test extends AbstractH2Test {
@@ -220,11 +221,11 @@ class ViewGuardH2Test extends AbstractH2Test {
 	}
 
 	/**
-	 * The tag of an action class as the customer resolves it: each admin action tagged, the fixture's tagged actions,
-	 * and untagged ones.
+	 * The agent policy of an action as the customer resolves it: each admin action that is not {@code allow}, the
+	 * fixture's Java and metadata actions, and actions that say nothing ({@code allow}).
 	 */
 	@Test
-	void anActionsTagIsFoundOnTheClassTheCustomerResolves() {
+	void anActionsPolicyIsReadFromTheActionTheCustomerResolves() {
 		List<String> never = List.of("admin.DataMaintenance.Truncate",
 									"admin.DataMaintenance.TruncateAuditLog",
 									"admin.DataMaintenance.Drop",
@@ -240,7 +241,8 @@ class ViewGuardH2Test extends AbstractH2Test {
 									"admin.ReportDataset.TestQuery",
 									"admin.DocumentCreator.Submit",
 									"admin.AgentToken.Issue",
-									"kitchensink.AgentGridFixture.NeverAction");
+									"kitchensink.AgentGridFixture.NeverAction",
+									"kitchensink.AgentGridFixture.MetaNever");
 		List<String> human = List.of("admin.DataMaintenance.Restore",
 									"admin.DataMaintenance.DeleteBackup",
 									"admin.DataMaintenance.Backup",
@@ -276,51 +278,57 @@ class ViewGuardH2Test extends AbstractH2Test {
 									"admin.ImportExport.RunImport",
 									"admin.ChangePassword.MakePasswordChange",
 									"admin.SelfRegistration.Register",
-									"kitchensink.AgentGridFixture.HumanAction");
-		List<String> untagged = List.of("kitchensink.AgentGridFixture.NoteSelection", "kitchensink.AgentFixture.MarkReviewed");
+									"kitchensink.AgentGridFixture.HumanAction",
+									"kitchensink.AgentGridFixture.MetaHuman");
+		List<String> allow = List.of("kitchensink.AgentGridFixture.NoteSelection",
+										"kitchensink.AgentFixture.MarkReviewed",
+										"kitchensink.AgentGridFixture.MetaAllow",
+										"admin.Communication.BatchSelected");
 		List<Executable> checks = new ArrayList<>();
 		for (String key : never) {
-			checks.add(() -> assertEquals(AgentPolicy.Kind.never, AgentPolicy.Kind.of(actionClass(key)), key));
+			checks.add(() -> assertEquals(AgentPolicy.never, policy(key), key));
 		}
 		for (String key : human) {
-			checks.add(() -> assertEquals(AgentPolicy.Kind.human, AgentPolicy.Kind.of(actionClass(key)), key));
+			checks.add(() -> assertEquals(AgentPolicy.human, policy(key), key));
 		}
-		for (String key : untagged) {
-			checks.add(() -> assertNull(AgentPolicy.Kind.of(actionClass(key)), key));
+		for (String key : allow) {
+			checks.add(() -> assertEquals(AgentPolicy.allow, policy(key), key));
 		}
 		assertAll(checks);
 	}
 
 	/**
-	 * Every server-side action of the admin module, as the customer resolves it, is tagged or is on the reviewed list of
-	 * untagged actions ({@link #reviewedUntaggedAdminActions()}), and every action on that list exists and is untagged,
-	 * so a new admin action cannot be added without someone deciding its agent policy.
+	 * Every server-side action of the admin module, Java or metadata, as the customer resolves it, has a policy other
+	 * than {@code allow} or is on the reviewed list of {@code allow} actions ({@link #reviewedAllowAdminActions()}), and
+	 * every action on that list exists and is {@code allow}, so a new admin action cannot be added without someone
+	 * deciding its agent policy.
 	 */
 	@Test
-	void everyAdminServerSideActionIsTaggedOrReviewedUntagged() throws Exception {
-		Map<String, String> reviewed = reviewedUntaggedAdminActions();
+	void everyAdminServerSideActionHasAPolicyOrIsReviewedAllow() throws Exception {
+		Map<String, String> reviewed = reviewedAllowAdminActions();
 		List<String> found = new ArrayList<>();
 		List<Executable> checks = new ArrayList<>();
 		for (String key : adminServerSideActions()) {
 			found.add(key);
-			AgentPolicy.Kind kind = AgentPolicy.Kind.of(actionClass(key));
+			AgentPolicy policy = policy(key);
 			if (reviewed.containsKey(key)) {
-				checks.add(() -> assertNull(kind, key + " is on the reviewed untagged list but is tagged"));
+				checks.add(() -> assertEquals(AgentPolicy.allow, policy, key + " is on the reviewed allow list but is " + policy));
 			}
 			else {
-				checks.add(() -> assertNotNull(kind, key + " is neither tagged nor on the reviewed untagged list"));
+				checks.add(() -> assertNotEquals(AgentPolicy.allow, policy, key + " is allow but not on the reviewed allow list"));
 			}
 		}
 		for (String key : reviewed.keySet()) {
-			checks.add(() -> assertTrue(found.contains(key), key + " is on the reviewed untagged list but is not an admin action"));
+			checks.add(() -> assertTrue(found.contains(key), key + " is on the reviewed allow list but is not an admin action"));
 		}
 		checks.add(() -> assertTrue(found.size() > reviewed.size(), "the admin actions were found: " + found));
 		assertAll(checks);
 	}
 
 	/**
-	 * Returns the admin module's concrete server-side action classes, as {@code admin.Document.Class}, found under
-	 * {@code modules/admin/<Document>/actions} in every class path root (main and test classes both hold the package).
+	 * Returns the admin module's server-side actions, as {@code admin.Document.Action}: its concrete action classes and
+	 * its metadata actions, found under {@code modules/admin/<Document>/actions} in every class path root (main and
+	 * test classes both hold the package).
 	 */
 	private static List<String> adminServerSideActions() throws Exception {
 		Set<String> result = new TreeSet<>();
@@ -340,32 +348,38 @@ class ViewGuardH2Test extends AbstractH2Test {
 	}
 
 	/**
-	 * Returns {@code admin.Document.Class} when the path, relative to {@code modules/admin}, is a concrete server-side
-	 * action class of the form {@code <Document>/actions/<Class>.class}, else null.
+	 * Returns {@code admin.Document.Action} when the path, relative to {@code modules/admin}, is a concrete server-side
+	 * action class of the form {@code <Document>/actions/<Class>.class} or a metadata action of the form
+	 * {@code <Document>/actions/<Action>.xml}, else null.
 	 */
 	private static @Nullable String adminServerSideAction(Path relative) throws ClassNotFoundException {
 		String fileName = relative.getFileName().toString();
-		if ((relative.getNameCount() == 3) &&
-				"actions".equals(relative.getName(1).toString()) &&
-				fileName.endsWith(".class") &&
-				(fileName.indexOf('$') < 0)) {
+		if ((relative.getNameCount() == 3) && "actions".equals(relative.getName(1).toString())) {
 			String documentName = relative.getName(0).toString();
-			String className = fileName.substring(0, fileName.length() - ".class".length());
-			Class<?> type = Class.forName("modules.admin." + documentName + ".actions." + className);
-			if (ServerSideAction.class.isAssignableFrom(type) && (! Modifier.isAbstract(type.getModifiers()))) {
-				return Group.MODULE_NAME + '.' + documentName + '.' + className;
+			String prefix = Group.MODULE_NAME + '.' + documentName + '.';
+			if (fileName.endsWith(".xml")) {
+				return prefix + fileName.substring(0, fileName.length() - ".xml".length());
+			}
+			if (fileName.endsWith(".class") && (fileName.indexOf('$') < 0)) {
+				String className = fileName.substring(0, fileName.length() - ".class".length());
+				Class<?> type = Class.forName("modules.admin." + documentName + ".actions." + className);
+				if (ServerSideAction.class.isAssignableFrom(type) && (! Modifier.isAbstract(type.getModifiers()))) {
+					return prefix + className;
+				}
 			}
 		}
 		return null;
 	}
 
 	/**
-	 * Returns the admin server-side actions reviewed and left untagged (the 1b rule applies to them), each with why.
+	 * Returns the admin server-side actions reviewed and left {@code allow} (the 1b rule applies to them), each with
+	 * why.
 	 * Upload, download, BizImport and BizExport actions are not server-side actions; the engine refuses them by kind.
 	 */
-	private static Map<String, String> reviewedUntaggedAdminActions() {
+	private static Map<String, String> reviewedAllowAdminActions() {
 		Map<String, String> result = new TreeMap<>();
 		result.put("admin.Communication.AddUnsubscribeLink", "edits the communication's own text");
+		result.put("admin.Communication.BatchSelected", "a metadata selection handler that sets the communication's own refresh flag");
 		result.put("admin.Communication.GetCount", "counts the recipients; changes nothing");
 		result.put("admin.Communication.GetResults", "shows the batch's results in test mode; sends nothing");
 		result.put("admin.ControlPanel.CacheStats", "reads cache statistics");
@@ -405,11 +419,11 @@ class ViewGuardH2Test extends AbstractH2Test {
 		return result;
 	}
 
-	/** Returns the class the customer resolves for {@code module.Document.ActionClass}. */
-	private static Class<?> actionClass(String key) {
+	/** Returns the agent policy of the action the customer resolves for {@code module.Document.Action}. */
+	private static AgentPolicy policy(String key) {
 		String[] parts = key.split("\\.");
 		Customer customer = CORE.getUser().getCustomer();
-		return document(parts[0], parts[1]).getServerSideAction(customer, parts[2], true).getClass();
+		return document(parts[0], parts[1]).getServerSideAction(customer, parts[2], true).getAgentPolicy();
 	}
 
 	/** Decides a set of a field, which must be on the view, as the engine does. */

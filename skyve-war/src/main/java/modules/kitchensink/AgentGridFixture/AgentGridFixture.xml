@@ -18,8 +18,12 @@
 			Category zooms into the chosen category. Nodes is a tree grid over the conditions fixture's hierarchical
 			nodes. Name is in the component fragment _agentGridName. A line's PIN
 			is secret and has a column in Lines.
-			Human Action is tagged @AgentPolicy(human) and Never Action @AgentPolicy(never). Each is reachable from a
-			button, from a check box's change handler (Run Human, Run Never) and from a grid's selected handler.
+			Human Action's agent policy is human and Never Action's never (each returns it from getAgentPolicy()). Each
+			is reachable from a button, from a check box's change handler (Run Human, Run Never) and from a grid's
+			selected handler. Meta Human, Meta Never and Meta Allow are metadata actions (behaviour XML): Meta Human
+			declares the agent policy human and counts in Human Count, Meta Never declares never and counts in Never
+			Count, and Meta Allow declares none (so allow) and counts in Allow Count. Each has a button, and Run Meta
+			Never's change handler runs Meta Never.
 			Each action, handler and bizlet hook counts in a disabled counter on the view, so a test sees what ran:
 			the row bizlet counts preExecute Add, Edit, Remove and ZoomOut, and the fixture bizlet counts preExecute OK.
 		]]>
@@ -83,14 +87,23 @@
 			<displayName>Run Never</displayName>
 			<description>Changing it runs Never Action.</description>
 		</boolean>
+		<boolean name="runMetaNever">
+			<displayName>Run Meta Never</displayName>
+			<description>Changing it runs Meta Never.</description>
+		</boolean>
 		<integer name="humanCount">
 			<displayName>Human Count</displayName>
-			<description>How many times Human Action has run.</description>
+			<description>How many times Human Action or Meta Human has run.</description>
 			<defaultValue>0</defaultValue>
 		</integer>
 		<integer name="neverCount">
 			<displayName>Never Count</displayName>
-			<description>How many times Never Action has run.</description>
+			<description>How many times Never Action or Meta Never has run.</description>
+			<defaultValue>0</defaultValue>
+		</integer>
+		<integer name="allowCount">
+			<displayName>Allow Count</displayName>
+			<description>How many times Meta Allow has run.</description>
 			<defaultValue>0</defaultValue>
 		</integer>
 		<integer name="selectedCount">

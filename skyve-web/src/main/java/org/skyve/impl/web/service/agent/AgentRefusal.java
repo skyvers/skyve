@@ -66,7 +66,7 @@ public final class AgentRefusal extends RuntimeException {
 	public static final String ZOOMED_IN = "zoomedIn";
 	/** The code of a zoom out called at the record itself, with nothing zoomed in. */
 	public static final String NOT_ZOOMED_IN = "notZoomedIn";
-	/** The code of an action whose {@code @AgentPolicy} is {@code never}: no agent may run it, confirmed or not. */
+	/** The code of an action whose agent policy is {@code never}: no agent may run it, confirmed or not. */
 	public static final String NOT_FOR_AGENTS = "notForAgents";
 
 	/** The detail key of {@value #INVALID}'s messages, as plain text. */

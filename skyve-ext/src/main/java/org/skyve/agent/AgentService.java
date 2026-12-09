@@ -82,7 +82,7 @@ public interface AgentService {
 	 * principal's next call, when the operation changed the conversation; a refused or failed operation is rolled back
 	 * and the conversation stays as it was. Two exceptions: an operation refused
 	 * {@value AgentAnswer#HUMAN_CONFIRMATION_REQUIRED} (a delete, or a call that would run an action tagged
-	 * {@code @AgentPolicy(human)}) keeps one write, the pending confirmation, kept with the conversation as it was
+	 * {@code human}) keeps one write, the pending confirmation, kept with the conversation as it was
 	 * before the call; and application code that commits and keeps the conversation itself (with
 	 * {@link org.skyve.web.WebContext#cacheConversationAndCycleTransaction()}) has kept what it had done by then, even
 	 * if the operation is refused later, as in a browser. Either way the caller's persistence is the thread's again when the

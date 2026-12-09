@@ -46,7 +46,7 @@ final class AgentWebContext extends AbstractWebContext {
 	 * @param digest the digest of the held call's arguments ({@link DefaultAgentService#digest(Map)}); never
 	 * 			{@code null}
 	 * @param operations what the person confirms by it: how many times the call runs each action tagged
-	 * 			{@code @AgentPolicy(human)} that it reached, by {@code <module>.<document>.<class>}, or {@code Delete}
+	 * 			{@code human} that it reached, by {@code <module>.<document>.<class>}, or {@code Delete}
 	 * 			once, with those confirmed by an earlier confirmation of the same call; never {@code null} or empty
 	 * @param bizId the bizId of the conversation's record (the root bean) when the person was asked; never {@code null}
 	 * @param bizLock the record's optimistic lock when the person was asked, or {@code null} for a record never saved

@@ -23,6 +23,7 @@ import org.skyve.web.WebContext;
 import org.slf4j.Logger;
 import org.skyve.util.logging.SkyveLoggerFactory;
 
+import jakarta.annotation.Nonnull;
 import jakarta.inject.Inject;
 import jakarta.servlet.http.HttpServletRequest;
 import modules.admin.Group.GroupExtension;
@@ -35,7 +36,6 @@ import modules.admin.domain.User;
  * Action to register a new user, giving them appropriate permissions and sending a
  * registration email to confirm their user account.
  */
-@AgentPolicy(AgentPolicy.Kind.human)
 public class Register implements ServerSideAction<SelfRegistrationExtension> {
 	private static final Logger LOGGER = SkyveLoggerFactory.getLogger(Register.class);
 
@@ -202,5 +202,13 @@ public class Register implements ServerSideAction<SelfRegistrationExtension> {
 		} catch (Exception e) {
 			LOGGER.warn("Self Registration successful but email failed to send.", e);
 		}
+	}
+
+	/**
+	 * Returns {@link AgentPolicy#human}: a person must confirm each run of this action before it runs for an agent.
+	 */
+	@Override
+	public @Nonnull AgentPolicy getAgentPolicy() {
+		return AgentPolicy.human;
 	}
 }

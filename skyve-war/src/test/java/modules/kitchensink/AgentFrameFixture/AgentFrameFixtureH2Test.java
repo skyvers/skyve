@@ -78,7 +78,7 @@ class AgentFrameFixtureH2Test extends AbstractH2Test {
 					() -> assertNull(item.refuseAdd()),
 					() -> assertTrue(notes.isContinueConversation()),
 					() -> assertNull(notes.refuse(Grid.Operation.ADD)),
-					() -> assertEquals(AgentPolicy.Kind.human, AgentPolicy.Kind.of(HumanHandler.class)));
+					() -> assertEquals(AgentPolicy.human, new HumanHandler().getAgentPolicy()));
 	}
 
 	/**

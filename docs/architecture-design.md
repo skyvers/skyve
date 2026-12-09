@@ -1326,8 +1326,13 @@ flowchart LR
   zoom, update to edit through a lookup or to set an inline cell, create to add, delete to remove a row from its grid
   or a saved row from its zoom), and not the record's: the right to update the record is what `save` checks, as for
   a field's `set`.
-- **Agent policy** — `@AgentPolicy` (skyve-core, `org.skyve.metadata.controller`, `@Inherited`) tags an action class
-  `human` or `never`; an untagged action runs on 1b's rule (offered, and confirmed when the view asks). The engine
+- **Agent policy** — `AgentPolicy` (skyve-core, `org.skyve.metadata.controller`) is an enum, `allow`, `human` or
+  `never`, that `ServerSideAction.getAgentPolicy()` returns (a default method returning `allow`; a Java action
+  overrides it with a constant). A metadata action declares it in its behaviour `<action>`'s `agentPolicy` attribute
+  (`ActionMetaData` holds exactly what the XML says, null when absent), and `ServerSideMetaDataAction` returns it,
+  `allow` when absent. The engine reads it from the action the customer resolves
+  (`Document.getServerSideAction(customer, className, true)`), Java or metadata alike; an `allow` action runs on 1b's
+  rule (offered, and confirmed when the view asks). The engine
   checks it, before any handler or action of the call runs, wherever the call can reach the action: its button, a `server` event
   handler during `set` (every value's focus and change handlers), and a grid's or lookup's handlers during `select`,
   `remove` and `zoomOut`; and again as each handler runs, against the document then in hand. `never` is refused
@@ -1340,8 +1345,8 @@ flowchart LR
   handlers run, so that a value the call would refuse refuses it first), naming each action with how many times the
   call runs it ("Run Human Action (3 times)?"). The confirmation covers that many runs of each action, keyed by module,
   document and class, and a run beyond them is held again. A policy that cannot be read
-  (a class that is not a server-side action) is refused `unsupported`, never taken as untagged. The observation lists
-  each offered action with its `policy` (`human` or `never`; absent when untagged), so an agent knows that a person
+  (a class that is not a server-side action) is refused `unsupported`, never taken as `allow`. The observation lists
+  each offered action with its `policy` (`human` or `never`; absent when `allow`), so an agent knows that a person
   will be asked, or that only the person can run it in Skyve.
 - **`AgentWebContext` and `AgentConversations`** (skyve-web) — a conversation is an `AgentWebContext`, an
   `AbstractWebContext` with no HTTP session: it keeps growls and messages as text, refuses background tasks, holds

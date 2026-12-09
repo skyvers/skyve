@@ -16,6 +16,7 @@ import org.skyve.web.WebContext;
 import org.slf4j.Logger;
 import org.skyve.util.logging.SkyveLoggerFactory;
 
+import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
 import modules.admin.Job.JobExtension;
 import modules.admin.domain.Job;
@@ -24,7 +25,6 @@ import modules.admin.domain.Job;
  * Re-runs a completed job when a unique metadata job definition can be resolved, and the job was started without a bean.
  * A job started with a bean is refused, as its bean cannot be given back to it (see {@link JobExtension#startedWithABean()}).
  */
-@AgentPolicy(AgentPolicy.Kind.human)
 public class RerunJob implements ServerSideAction<Job> {
     private static final Logger LOGGER = SkyveLoggerFactory.getLogger(RerunJob.class);
 
@@ -106,5 +106,13 @@ public class RerunJob implements ServerSideAction<Job> {
 		}
 
 		return false;
+	}
+
+	/**
+	 * Returns {@link AgentPolicy#human}: a person must confirm each run of this action before it runs for an agent.
+	 */
+	@Override
+	public @Nonnull AgentPolicy getAgentPolicy() {
+		return AgentPolicy.human;
 	}
 }

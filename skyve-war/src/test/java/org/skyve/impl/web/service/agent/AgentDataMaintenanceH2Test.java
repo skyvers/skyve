@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doCallRealMethod;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -49,7 +50,7 @@ import modules.test.AbstractSkyveTest;
 
 /**
  * Drives admin's Data Maintenance view as an agent of a DevOps user with a {@code write} token: the actions tagged
- * {@code @AgentPolicy(never)} that the view declares (Truncate, Truncate Audit Log) are refused as not for agents and
+ * {@code never} that the view declares (Truncate, Truncate Audit Log) are refused as not for agents and
  * do not run, and Restore, tagged {@code human}, reached once a backup is selected in the Backups list grid, is held
  * for the person and does not run unless they confirm it (no test confirms it). The Backups list grid's model has no
  * filter: a filtered page is refused, and a selected row is searched for in its first rows only.
@@ -124,7 +125,8 @@ class AgentDataMaintenanceH2Test extends AbstractSkyveTest {
 	 * Restore is not offered until a backup is selected in the Backups list grid, which lists the backup file and
 	 * refuses to select one it does not list (its model has no filter, so its pages are searched); once selected,
 	 * Restore is listed with its policy and, confirmed by the agent, is held for the person: the agent is refused with
-	 * the person's question, titled with the view, and Restore (a Mockito mock here, tagged as Restore is) never runs.
+	 * the person's question, titled with the view, and Restore (a Mockito mock here, with Restore's own policy) never
+	 * runs.
 	 */
 	@Test
 	void restoreIsHeldForThePersonOnceABackupIsSelected() {
@@ -132,6 +134,7 @@ class AgentDataMaintenanceH2Test extends AbstractSkyveTest {
 		ProvidedRepository repository = AgentFixtures.spyRepository();
 		try {
 			Restore restore = mock(Restore.class);
+			doCallRealMethod().when(restore).getAgentPolicy(); // its policy as Restore declares it
 			AgentFixtures.substituteAction(DataMaintenance.DOCUMENT_NAME, RESTORE, restore);
 			Map<String, Object> opened = ok(client.open(open(ADMIN, DataMaintenance.DOCUMENT_NAME, null)));
 			String conversation = c(opened);

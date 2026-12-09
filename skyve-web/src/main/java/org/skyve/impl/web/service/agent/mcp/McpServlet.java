@@ -58,7 +58,7 @@ import jakarta.servlet.http.HttpServletResponse;
  * with {@code isError}; an unexpected failure answers status 500 with a logged reference and never its message.
  *
  * <p>A call that the service holds for the person's confirmation (a delete, or a call that reaches an action tagged
- * {@code @AgentPolicy(human)}) is asked of the person through form elicitation when the request is of revision
+ * {@code human}) is asked of the person through form elicitation when the request is of revision
  * {@value McpHeaders#MODERN_VERSION} and its client declares form elicitation: the answer is {@code input_required}
  * with an {@code elicitation/create} form, whose message names the operation and whose field is titled with the
  * record, and the confirmation's id as the {@code requestState}; the client's retry with the person's {@code accept}

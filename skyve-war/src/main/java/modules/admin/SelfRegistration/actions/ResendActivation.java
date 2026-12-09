@@ -6,6 +6,7 @@ import org.skyve.metadata.controller.ServerSideAction;
 import org.skyve.metadata.controller.ServerSideActionResult;
 import org.skyve.web.WebContext;
 
+import jakarta.annotation.Nonnull;
 import modules.admin.Contact.ContactExtension;
 import modules.admin.SelfRegistration.SelfRegistrationExtension;
 import modules.admin.User.UserExtension;
@@ -15,7 +16,6 @@ import modules.admin.domain.AdminDocument;
  * Resends the registration email with the activation code to the user. Used when a user
  * attempts to register an account which already exists but has not been activated.
  */
-@AgentPolicy(AgentPolicy.Kind.human)
 public class ResendActivation implements ServerSideAction<SelfRegistrationExtension> {
 	/**
 	 * Reissues activation details and sends a fresh registration email.
@@ -47,5 +47,13 @@ public class ResendActivation implements ServerSideAction<SelfRegistrationExtens
 		}
 
 		return new ServerSideActionResult<>(bean);
+	}
+
+	/**
+	 * Returns {@link AgentPolicy#human}: a person must confirm each run of this action before it runs for an agent.
+	 */
+	@Override
+	public @Nonnull AgentPolicy getAgentPolicy() {
+		return AgentPolicy.human;
 	}
 }
