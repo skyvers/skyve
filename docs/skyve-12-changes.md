@@ -1916,10 +1916,11 @@ public class Truncate implements ServerSideAction<DataMaintenance> { ... }
 An untagged action runs as any other: when the view offers it to the user, on the agent's `confirmed: true` if the
 view asks for a confirmation. The policy is checked wherever an agent can reach the action: its button or link
 (`action`), a field's `server` event action during `set`, and a grid's or lookup's handlers during `select`,
-`remove` and `zoomOut`. A `never` action is refused `notForAgents` before anything of the call runs (an action the
+`remove` and `zoomOut`. A `never` action is refused `notForAgents` before any handler or action of the call runs (an action the
 view declares is refused so even where the view does not offer it), checked across every handler the call reaches
-before any `human` action is asked about. A `human` action holds the whole call for the person's confirmation (see
-Confirmations above) before any of the call's code runs, and the person is asked about the record the action runs
+before any `human` action is asked about; so too a handler's action the user may not run, refused `security`, so that
+the person is never asked about it. A `human` action holds the whole call for the person's confirmation (see
+Confirmations above) before any of the call's handlers or actions runs, and the person is asked about the record the action runs
 on, as the agent has changed it (for a `set`, with the call's own values set, none of their handlers run, so that a
 value the call would refuse refuses it first; for a `zoomOut` or a zoomed-in `remove`, the record below the row or
 record zoomed into), with how many times the call runs it when more than once ("Run Human Action (3 times)?"); once confirmed, the same call runs again with that action

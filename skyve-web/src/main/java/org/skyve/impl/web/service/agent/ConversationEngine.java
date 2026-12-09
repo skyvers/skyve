@@ -588,7 +588,7 @@ final class ConversationEngine {
 	 * Sets bindings to typed values, in order, each as {@link #assign} does, and observes the result once, as one
 	 * request. The first refusal refuses them all: the caller rolls back and does not keep the conversation, so nothing
 	 * of the call is kept. A call whose handlers reach an action tagged {@code @AgentPolicy(human)} that the person did
-	 * not confirm is held before any of its application code runs ({@link #checkSetHandlers}).
+	 * not confirm is held before any of its handlers or actions runs ({@link #checkSetHandlers}).
 	 *
 	 * @param values the bindings as the view declares them, each with its typed JSON value (see {@link AgentValues}) or
 	 * 			{@code null} to clear, in order; must not be {@code null}
@@ -607,16 +607,19 @@ final class ConversationEngine {
 	 * Checks, before any value is set, the handlers that setting the values reaches on the view as it is now: each
 	 * value's focus and change (or clear) handlers, as {@link #checkHandlers} checks one list. An action tagged
 	 * {@code @AgentPolicy(never)} anywhere refuses the call. When the lists run an action tagged
-	 * {@code @AgentPolicy(human)} more times than the person confirmed, the call is held before any application code of
-	 * it runs, but only once its own values are set with none of their handlers ({@link #assign}): a value the call
+	 * {@code @AgentPolicy(human)} more times than the person confirmed, the call is held before any of its handlers or
+	 * actions runs, but only once its own values are set with none of their handlers ({@link #assign}): a value the call
 	 * would refuse (secret, refused by the guard, of the wrong type, or not offered) refuses it first, and the person is
-	 * asked about the record as the values leave it. The caller rolls those values back with the hold. A value whose
-	 * refusal, or whose being offered, depends on what a handler does is decided on the confirmed call. A value whose
-	 * binding the view does not let the agent set adds no handlers here; handlers that the values' own handlers bring
-	 * into view are checked by {@link #assign} as they are reached.
+	 * asked about the record as the values leave it. Setting them runs only the application code that reads or assigns
+	 * a value, as a browser does to show a field: conditions, a lookup's query or list model, dynamic domain values and
+	 * the bean's setters. The caller rolls those values back with the hold. A value whose refusal, or whose being
+	 * offered, depends on what a handler does is decided on the confirmed call. A value whose binding the view does not
+	 * let the agent set adds no handlers here; handlers that the values' own handlers bring into view are checked by
+	 * {@link #assign} as they are reached.
 	 *
 	 * @param values the bindings and values, in order; must not be {@code null}
 	 * @throws AgentRefusal as {@link #checkHandlers} refuses, or as {@link #assign} refuses a value
+	 * @throws SecurityException if the user may not run a handler's action
 	 * @throws Exception if application code fails reading a value's options
 	 */
 	private void checkSetHandlers(@Nonnull List<Map.Entry<String, Object>> values) throws Exception {
@@ -2762,9 +2765,9 @@ final class ConversationEngine {
 	}
 
 	/**
-	 * Checks a handler list before any of it runs: refuses what the engine cannot run ({@link #refuseUnrunnable}), and
-	 * an action tagged {@code @AgentPolicy(never)} ({@value AgentRefusal#NOT_FOR_AGENTS}), both across the whole list
-	 * first; then holds the call for the person when the list runs an action tagged {@code @AgentPolicy(human)} more
+	 * Checks a handler list before any of it runs: refuses what the engine cannot run ({@link #refuseUnrunnable}), an
+	 * action tagged {@code @AgentPolicy(never)} ({@value AgentRefusal#NOT_FOR_AGENTS}), and an action the user may not
+	 * run, all across the whole list first; then holds the call for the person when the list runs an action tagged {@code @AgentPolicy(human)} more
 	 * times than the person confirmed for this call, counting the runs the call has made already, titled with the
 	 * record the handlers run on. An action with no {@code @AgentPolicy} runs as in a browser: the widget's event is
 	 * what fires it.
@@ -2778,6 +2781,7 @@ final class ConversationEngine {
 	 * @throws AgentRefusal {@value AgentRefusal#CLIENT_ONLY_HANDLER}, {@value AgentRefusal#UNSUPPORTED},
 	 * 			{@value AgentRefusal#NOT_FOR_AGENTS}, or {@value AgentRefusal#HUMAN_CONFIRMATION_REQUIRED} with the hold
 	 * 			set
+	 * @throws SecurityException if the user may not run an action of the list
 	 */
 	private void checkHandlers(@Nonnull String binding,
 								@Nonnull Document document,
@@ -2790,8 +2794,8 @@ final class ConversationEngine {
 	}
 
 	/**
-	 * Refuses a handler list that runs what the engine cannot run, or an action tagged {@code @AgentPolicy(never)}, and
-	 * counts the runs of each action tagged {@code @AgentPolicy(human)} in it.
+	 * Refuses a handler list that runs what the engine cannot run, an action tagged {@code @AgentPolicy(never)}, or an
+	 * action the user may not run, and counts the runs of each action tagged {@code @AgentPolicy(human)} in it.
 	 *
 	 * @param binding the widget's binding; must not be {@code null}
 	 * @param document the document of the bean the handlers run against; must not be {@code null}
@@ -2801,6 +2805,7 @@ final class ConversationEngine {
 	 * 			this adds to; must not be {@code null}
 	 * @throws AgentRefusal {@value AgentRefusal#CLIENT_ONLY_HANDLER}, {@value AgentRefusal#UNSUPPORTED} or
 	 * 			{@value AgentRefusal#NOT_FOR_AGENTS}
+	 * @throws SecurityException if the user may not run an action of the list
 	 */
 	private void refuseHandlers(@Nonnull String binding,
 								@Nonnull Document document,
@@ -2814,6 +2819,10 @@ final class ConversationEngine {
 				String className = Objects.requireNonNull(viewAction.getResourceName(), EVENT_ACTION_CLASS);
 				AgentPolicy.Kind policy = policy(document, className);
 				refuseNever(policy, className);
+				// as runAction would refuse it, so that the person is never asked about an action the user cannot run
+				if (! user.canExecuteAction(document, className)) {
+					throw new SecurityException(className, user.getName());
+				}
 				if (policy == AgentPolicy.Kind.human) {
 					human.merge(operationKey(document, className),
 								new Held(viewAction, 1),

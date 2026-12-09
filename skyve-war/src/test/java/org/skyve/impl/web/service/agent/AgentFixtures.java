@@ -317,11 +317,31 @@ final class AgentFixtures {
 	 * @param body the view's widgets and actions
 	 */
 	static void substituteView(Customer customer, String moduleName, String documentName, String body) {
-		String xml = "<view name=\"edit\" title=\"" + documentName + "\" xmlns=\"http://www.skyve.org/xml/view\">" + body + "</view>";
-		ViewImpl view = XMLMetaData.unmarshalViewString(xml).convert(documentName + "'s view in a test");
+		substituteView(documentName, agentView(customer, moduleName, documentName, "edit", body));
+	}
+
+	/**
+	 * Makes the spied repository ({@link #spyRepository()}) answer a view, written in view XML (the body inside the
+	 * {@code view} element), for one of a document's views by name, resolved for agents.
+	 *
+	 * @param customer the customer
+	 * @param moduleName the document's module
+	 * @param documentName the document
+	 * @param viewName the view's name, such as {@code create} or {@code edit}
+	 * @param body the view's widgets and actions
+	 */
+	static void substituteView(Customer customer, String moduleName, String documentName, String viewName, String body) {
+		ViewImpl view = agentView(customer, moduleName, documentName, viewName, body);
+		doReturn(view).when(ProvidedRepositoryFactory.get()).getView(anyString(), any(), named(documentName), eq(viewName));
+	}
+
+	/** Builds a view from view XML (the body inside the {@code view} element), resolved for agents. */
+	private static ViewImpl agentView(Customer customer, String moduleName, String documentName, String viewName, String body) {
+		String xml = "<view name=\"" + viewName + "\" title=\"" + documentName + "\" xmlns=\"http://www.skyve.org/xml/view\">" + body + "</view>";
+		ViewImpl result = XMLMetaData.unmarshalViewString(xml).convert(documentName + "'s " + viewName + " view in a test");
 		Module module = customer.getModule(moduleName);
-		view.resolve(ConversationEngine.AGENT_UX_UI, customer, module, module.getDocument(customer, documentName), false);
-		substituteView(documentName, view);
+		result.resolve(ConversationEngine.AGENT_UX_UI, customer, module, module.getDocument(customer, documentName), false);
+		return result;
 	}
 
 	/**

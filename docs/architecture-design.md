@@ -1328,12 +1328,14 @@ flowchart LR
   a field's `set`.
 - **Agent policy** — `@AgentPolicy` (skyve-core, `org.skyve.metadata.controller`, `@Inherited`) tags an action class
   `human` or `never`; an untagged action runs on 1b's rule (offered, and confirmed when the view asks). The engine
-  checks it, before anything of the call runs, wherever the call can reach the action: its button, a `server` event
+  checks it, before any handler or action of the call runs, wherever the call can reach the action: its button, a `server` event
   handler during `set` (every value's focus and change handlers), and a grid's or lookup's handlers during `select`,
   `remove` and `zoomOut`; and again as each handler runs, against the document then in hand. `never` is refused
   `notForAgents` (an action the view declares is refused so even when the view does not offer it), checked across
-  everything the call reaches before any `human` action is held; `human` holds the whole call before any of its
-  application code runs, and the person is asked about the record the handlers run on, as the conversation has it
+  everything the call reaches before any `human` action is held, as is a handler's action the user may not run
+  (`security`); `human` holds the whole call before any of its
+  handlers or actions runs (for `set`, the dry pass that sets the call's own values runs only the code that reads or
+  assigns a value: conditions, lookup queries and list models, dynamic domains and setters), and the person is asked about the record the handlers run on, as the conversation has it
   (below the frame, for `zoomOut` and a zoomed-in `remove`; for `set`, with the call's own values set, none of their
   handlers run, so that a value the call would refuse refuses it first), naming each action with how many times the
   call runs it ("Run Human Action (3 times)?"). The confirmation covers that many runs of each action, keyed by module,

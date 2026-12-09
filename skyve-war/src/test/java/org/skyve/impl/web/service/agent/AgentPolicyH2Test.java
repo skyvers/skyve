@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.skyve.impl.web.service.agent.AgentConversationClient.AGENT_USER;
 import static org.skyve.impl.web.service.agent.AgentConversationClient.KITCHEN_SINK;
@@ -19,6 +20,7 @@ import static org.skyve.impl.web.service.agent.AgentFixtures.agentUser;
 import static org.skyve.impl.web.service.agent.AgentFixtures.category;
 import static org.skyve.impl.web.service.agent.AgentFixtures.list;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -38,6 +40,10 @@ import org.skyve.impl.util.UtilImpl;
 import org.skyve.metadata.controller.ServerSideAction;
 import org.skyve.metadata.controller.ServerSideActionResult;
 import org.skyve.metadata.repository.ProvidedRepository;
+import org.skyve.metadata.user.DocumentPermission;
+import org.skyve.metadata.user.User;
+import org.skyve.metadata.view.View.ViewType;
+import org.skyve.web.WebContext;
 
 import modules.kitchensink.AgentGridFixture.actions.HumanAction;
 import modules.kitchensink.AgentGridFixture.actions.NeverAction;
@@ -46,15 +52,17 @@ import modules.kitchensink.domain.AgentFrameFixture;
 import modules.kitchensink.domain.AgentFrameFixtureItem;
 import modules.kitchensink.domain.AgentFrameFixtureRow;
 import modules.kitchensink.domain.AgentGridFixture;
+import modules.kitchensink.domain.AgentGridFixtureLine;
 import modules.kitchensink.domain.AgentGridFixtureRow;
 import modules.test.AbstractSkyveTest;
 
 /**
  * Drives the agent grid and frame fixtures through the policies of the actions an agent's call reaches: the question
- * a held action asks, titled from the record the action runs on and counting each run; an action tagged never refused
+ * a held action asks, titled from the record the action runs on and counting each run, including runs the call made
+ * already; nothing of a held call run before the person consents, wherever it is held; an action tagged never refused
  * wherever a call reaches it, before any held one is asked about, and up front where it would strand the agent in a
- * zoom; a policy that cannot be read; a policy checked again on the bean an earlier action left in place; and a row
- * view that does not offer Remove. The policies of a few actions are changed for a test by putting a Mockito spy of the
+ * zoom; a handler's action the user may not run refused before any question; a policy that cannot be read; a policy
+ * checked again on the bean an earlier action left in place; and a row view that does not offer Remove. The policies of a few actions are changed for a test by putting a Mockito spy of the
  * repository in place, which answers other instances for them, or views built in code.
  */
 @SuppressWarnings("java:S5960") // assertions are test-only
@@ -126,6 +134,148 @@ class AgentPolicyH2Test extends AbstractSkyveTest {
 				<action className="NeverAction" displayName="Never Action" inActionPanel="false" />
 				<action className="NoteSelection" displayName="Note Selection" inActionPanel="false" />
 				<action className="LookupEdited" displayName="Lookup Edited" inActionPanel="false" />
+				<action className="LookupAdded" displayName="Lookup Added" inActionPanel="false" />
+			</actions>
+			""";
+
+	/**
+	 * A view of the agent grid fixture built in code where every handler list runs Lookup Added, then Human Action (or,
+	 * for Run Never, Never Action): Name's change handlers, Category's edited and added handlers, and Rows' selected,
+	 * edited (which a zoom out of a new row runs too) and removed handlers; with Human Action's button and Human Count.
+	 */
+	private static final String CONSENT_VIEW = """
+			<form>
+				<column />
+				<row>
+					<item>
+						<textField binding="name">
+							<onChangedHandlers>
+								<server action="LookupAdded" />
+								<server action="HumanAction" />
+							</onChangedHandlers>
+						</textField>
+					</item>
+				</row>
+				<row>
+					<item>
+						<checkBox binding="runNever" triState="false">
+							<onChangedHandlers>
+								<server action="LookupAdded" />
+								<server action="NeverAction" />
+							</onChangedHandlers>
+						</checkBox>
+					</item>
+				</row>
+				<row>
+					<item>
+						<lookupDescription binding="category" descriptionBinding="name" query="qAgentFixtureCategories">
+							<onEditedHandlers>
+								<server action="LookupAdded" />
+								<server action="HumanAction" />
+							</onEditedHandlers>
+							<onAddedHandlers>
+								<server action="LookupAdded" />
+								<server action="HumanAction" />
+							</onAddedHandlers>
+						</lookupDescription>
+					</item>
+				</row>
+				<row>
+					<item>
+						<button action="HumanAction" />
+					</item>
+				</row>
+				<row>
+					<item>
+						<textField binding="humanCount" enabled="false" />
+					</item>
+				</row>
+			</form>
+			<dataGrid binding="rows" title="Rows" selectedIdBinding="selectedRowId">
+				<boundColumn binding="name" />
+				<onEditedHandlers>
+					<server action="LookupAdded" />
+					<server action="HumanAction" />
+				</onEditedHandlers>
+				<onRemovedHandlers>
+					<server action="LookupAdded" />
+					<server action="HumanAction" />
+				</onRemovedHandlers>
+				<onSelectedHandlers>
+					<server action="LookupAdded" />
+					<server action="HumanAction" />
+				</onSelectedHandlers>
+			</dataGrid>
+			<actions>
+				<defaults />
+				<action className="HumanAction" displayName="Human Action" inActionPanel="false" />
+				<action className="NeverAction" displayName="Never Action" inActionPanel="false" />
+				<action className="LookupAdded" displayName="Lookup Added" inActionPanel="false" />
+			</actions>
+			""";
+
+	/**
+	 * The edit view of the agent grid fixture built in code: Lock Rows' change handlers run Human Action, then Lookup
+	 * Edited, which here puts in place a fixture that is not yet created, whose create view ({@link #RECREATED_VIEW})
+	 * follows; and Name, with no handlers.
+	 */
+	private static final String CREATED_VIEW = """
+			<form>
+				<column />
+				<row>
+					<item>
+						<checkBox binding="lockRows" triState="false">
+							<onChangedHandlers>
+								<server action="HumanAction" />
+								<server action="LookupEdited" />
+							</onChangedHandlers>
+						</checkBox>
+					</item>
+				</row>
+				<row>
+					<item>
+						<textField binding="name" />
+					</item>
+				</row>
+			</form>
+			<actions>
+				<defaults />
+				<action className="HumanAction" displayName="Human Action" inActionPanel="false" />
+				<action className="LookupEdited" displayName="Lookup Edited" inActionPanel="false" />
+			</actions>
+			""";
+
+	/**
+	 * The create view of the agent grid fixture built in code: Name's change handlers run Lookup Added, then Human
+	 * Action; with Human Count.
+	 */
+	private static final String RECREATED_VIEW = """
+			<form>
+				<column />
+				<row>
+					<item>
+						<checkBox binding="lockRows" triState="false" />
+					</item>
+				</row>
+				<row>
+					<item>
+						<textField binding="name">
+							<onChangedHandlers>
+								<server action="LookupAdded" />
+								<server action="HumanAction" />
+							</onChangedHandlers>
+						</textField>
+					</item>
+				</row>
+				<row>
+					<item>
+						<textField binding="humanCount" enabled="false" />
+					</item>
+				</row>
+			</form>
+			<actions>
+				<defaults />
+				<action className="HumanAction" displayName="Human Action" inActionPanel="false" />
 				<action className="LookupAdded" displayName="Lookup Added" inActionPanel="false" />
 			</actions>
 			""";
@@ -417,6 +567,101 @@ class AgentPolicyH2Test extends AbstractSkyveTest {
 					() -> assertEquals("Remove is not offered by the view", removed.message()));
 	}
 
+	/**
+	 * Nothing of a held call runs before the person consents, wherever it is held: every handler list of a view built in
+	 * code runs Lookup Added, here an action that counts its runs, before Human Action, here counting its runs too. A
+	 * set, a row's and a lookup's zoom out (added and edited), a select, a zoomed-in and a row's remove, and the button
+	 * are each held with no run, and each runs once confirmed. Run Never's Lookup Added does not run either before Never
+	 * Action is refused.
+	 */
+	@Test
+	void aHeldCallRunsNoHandlerOrActionBeforeConsentWhereverItIsHeld() {
+		AgentFixtures.substituteView(c, KITCHEN_SINK, GRID_FIXTURE, CONSENT_VIEW);
+		int[] runs = new int[1];
+		AgentFixtures.substituteAction(GRID_FIXTURE, LOOKUP_ADDED, counter(runs));
+		AgentFixtures.substituteAction(GRID_FIXTURE, HUMAN_ACTION, countingHuman(runs));
+		List<String> counts = new ArrayList<>();
+		String set = consented("set", AgentTools.SET, args(client.conversation(GRID_FIXTURE), AgentTools.BINDING_KEY, NAME, AgentTools.VALUE_KEY, "Named"), runs, counts);
+		String rowAdded = consented("row added", AgentTools.ZOOM_OUT, args(addRow(set, "First")), runs, counts);
+		String rowId = rowId(rowAdded, 0);
+		String rowEdited = consented("row edited", AgentTools.ZOOM_OUT, args(zoomInRow(rowAdded, rowId)), runs, counts);
+		String selected = consented("select", AgentTools.SELECT, args(rowEdited, AgentTools.BINDING_KEY, ROWS, AgentTools.ROW_KEY, rowId), runs, counts);
+		String zoomedRemove = consented("zoomed remove", AgentTools.REMOVE, args(zoomInRow(selected, rowId)), runs, counts);
+		String secondAdded = consented("second row added", AgentTools.ZOOM_OUT, args(addRow(zoomedRemove, "Second")), runs, counts);
+		String removed = consented("row remove", AgentTools.REMOVE, args(secondAdded, AgentTools.BINDING_KEY, ROWS, AgentTools.ROW_KEY, rowId(secondAdded, 0)), runs, counts);
+		String newCategory = client.setOk(c(ok(client.call(AgentTools.ADD, args(removed, AgentTools.BINDING_KEY, CATEGORY)))),
+											AgentFixtureCategory.namePropertyName, "New category");
+		String lookupAdded = consented("lookup added", AgentTools.ZOOM_OUT, args(newCategory), runs, counts);
+		String inCategory = c(ok(client.call(AgentTools.ZOOM_IN, args(lookupAdded, AgentTools.BINDING_KEY, CATEGORY))));
+		String lookupEdited = consented("lookup edited", AgentTools.ZOOM_OUT, args(inCategory), runs, counts);
+		String button = consented("button", AgentTools.ACTION, args(lookupEdited, AgentTools.NAME_KEY, HUMAN_ACTION), runs, counts);
+		int beforeNever = runs[0];
+		AgentAnswer never = client.set(button, RUN_NEVER, Boolean.TRUE);
+		int afterNever = runs[0];
+
+		assertAll(() -> assertEquals(List.of("set: 0 before consent, 2 after",
+												"row added: 0 before consent, 2 after",
+												"row edited: 0 before consent, 2 after",
+												"select: 0 before consent, 2 after",
+												"zoomed remove: 0 before consent, 2 after",
+												"second row added: 0 before consent, 2 after",
+												"row remove: 0 before consent, 2 after",
+												"lookup added: 0 before consent, 2 after",
+												"lookup edited: 0 before consent, 2 after",
+												"button: 0 before consent, 1 after"),
+											counts),
+					() -> assertRefused(never, AgentRefusal.NOT_FOR_AGENTS),
+					() -> assertEquals(beforeNever, afterNever, "nothing ran before Never Action was refused"));
+	}
+
+	/**
+	 * A run of Human Action the call has made already is counted when a later handler list lists it again: Lock Rows
+	 * runs Human Action, then puts in place a fixture not yet created, whose create view gives Name handlers the edit
+	 * view does not, so the set of both is asked about one run. Its confirmed replay runs Lock Rows' handlers, then is held
+	 * again before Name's handlers, for two runs, before Lookup Added runs; and that confirmation runs both.
+	 */
+	@Test
+	void aRunTheCallMadeAlreadyIsCountedWhenItsActionIsListedAgain() {
+		AgentFixtures.substituteView(c, KITCHEN_SINK, GRID_FIXTURE, ViewType.edit.toString(), CREATED_VIEW);
+		AgentFixtures.substituteView(c, KITCHEN_SINK, GRID_FIXTURE, ViewType.create.toString(), RECREATED_VIEW);
+		AgentFixtures.substituteAction(GRID_FIXTURE, LOOKUP_EDITED, AgentPolicyH2Test::notCreated);
+		int[] followed = new int[1];
+		AgentFixtures.substituteAction(GRID_FIXTURE, LOOKUP_ADDED, counter(followed));
+		Map<String, Object> setArgs = args(client.conversation(GRID_FIXTURE), AgentTools.VALUES_KEY,
+											List.of(Map.of(AgentTools.BINDING_KEY, AgentGridFixture.lockRowsPropertyName, AgentTools.VALUE_KEY, Boolean.TRUE),
+													Map.of(AgentTools.BINDING_KEY, NAME, AgentTools.VALUE_KEY, "Recreated")));
+		AgentAnswer once = client.call(AgentTools.SET, setArgs);
+		AgentAnswer twice = client.confirm(confirmation(once).id(), AgentTools.SET, setArgs);
+		int followedWhenAsked = followed[0];
+		Map<String, Object> ran = ok(client.confirm(confirmation(twice).id(), AgentTools.SET, setArgs));
+
+		assertAll(() -> assertEquals("Run Human Action?", confirmation(once).message()),
+					() -> assertEquals("Run Human Action (2 times)?", confirmation(twice).message()),
+					() -> assertEquals(0, followedWhenAsked, "Lookup Added waits for the second question"),
+					() -> assertEquals(1, followed[0]),
+					() -> assertEquals(Integer.valueOf(2), value(ran, HUMAN_COUNT)),
+					() -> assertEquals("Recreated", value(ran, NAME)));
+	}
+
+	/**
+	 * A handler's action the user may not run refuses the call for security before the person is asked about it: a
+	 * user who may change the fixture but run none of its actions sets Run Human, whose change handler runs Human
+	 * Action.
+	 */
+	@Test
+	void aHandlersActionTheUserMayNotRunIsRefusedBeforeAnyQuestion() {
+		AgentConversationClient limited = new AgentConversationClient(u, agentUser(AGENT_USER));
+		User user = limited.principal().user();
+		AgentFixtures.permit(user, GRID_FIXTURE, DocumentPermission.CRUDD);
+		AgentFixtures.permit(user, AgentGridFixtureRow.DOCUMENT_NAME, DocumentPermission.CRUDD);
+		AgentFixtures.permit(user, AgentGridFixtureLine.DOCUMENT_NAME, DocumentPermission.CRUDD);
+		AgentFixtures.permit(user, AgentFixtureCategory.DOCUMENT_NAME, DocumentPermission.CRUDD);
+		AgentAnswer refused = limited.set(limited.conversation(GRID_FIXTURE), RUN_HUMAN, Boolean.TRUE);
+
+		assertAll(() -> assertRefused(refused, AgentRefusal.SECURITY),
+					() -> assertNull(refused.confirmation(), "the person is not asked"));
+	}
+
 	// harness
 
 	/**
@@ -430,6 +675,72 @@ class AgentPolicyH2Test extends AbstractSkyveTest {
 			}
 			return new ServerSideActionResult<>(bean);
 		};
+	}
+
+	/** An action that counts its runs. */
+	private static ServerSideAction<Bean> counter(int[] runs) {
+		return (bean, webContext) -> {
+			runs[0]++;
+			return new ServerSideActionResult<>(bean);
+		};
+	}
+
+	/**
+	 * An action that puts in place a fixture with the bean's Lock Rows and Human Count that is not yet created, so that
+	 * its create view is shown.
+	 */
+	private static ServerSideActionResult<Bean> notCreated(Bean bean, @SuppressWarnings("unused") WebContext webContext) {
+		AgentGridFixture fixture = (AgentGridFixture) bean;
+		AgentGridFixture result = new AgentGridFixture() {
+			private static final long serialVersionUID = 1L;
+
+			@Override
+			public boolean isCreated() {
+				return false;
+			}
+		};
+		result.setLockRows(fixture.getLockRows());
+		result.setHumanCount(fixture.getHumanCount());
+		return new ServerSideActionResult<>(result);
+	}
+
+	/** Human Action, tagged human as its class is, that counts its runs too. */
+	private static HumanAction countingHuman(int[] runs) {
+		return new HumanAction() {
+			@Override
+			public ServerSideActionResult<AgentGridFixture> execute(AgentGridFixture bean, WebContext webContext) {
+				runs[0]++;
+				return super.execute(bean, webContext);
+			}
+		};
+	}
+
+	/**
+	 * Calls a tool that the person is asked about, then confirms it, noting how many counted runs there were before the
+	 * person consented and after; returns the replay's conversation.
+	 */
+	private String consented(String label, String tool, Map<String, Object> arguments, int[] runs, List<String> counts) {
+		int start = runs[0];
+		AgentAnswer held = client.call(tool, arguments);
+		int before = runs[0] - start;
+		String result = c(ok(client.confirm(confirmation(held).id(), tool, arguments)));
+		counts.add(label + ": " + before + " before consent, " + (runs[0] - start) + " after");
+		return result;
+	}
+
+	/** Adds a row to Rows and names it, returning the conversation, zoomed into the row. */
+	private String addRow(String conversation, String name) {
+		return client.setOk(c(ok(client.call(AgentTools.ADD, args(conversation, AgentTools.BINDING_KEY, ROWS)))), AgentGridFixtureRow.namePropertyName, name);
+	}
+
+	/** Zooms into a row of Rows, returning the conversation. */
+	private String zoomInRow(String conversation, String rowId) {
+		return c(ok(client.call(AgentTools.ZOOM_IN, args(conversation, AgentTools.BINDING_KEY, ROWS, AgentTools.ROW_KEY, rowId))));
+	}
+
+	/** Returns the bizId of a row of Rows as the conversation is observed. */
+	private String rowId(String conversation, int index) {
+		return (String) list(grid(ok(client.observe(conversation)), ROWS), AgentTools.ROWS_KEY).get(index).get(Bean.DOCUMENT_ID);
 	}
 
 	/** Calls a tool that a human handler holds, and confirms it as the person, returning the replay's observation. */
