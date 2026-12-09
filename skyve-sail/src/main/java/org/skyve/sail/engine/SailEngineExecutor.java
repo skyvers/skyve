@@ -2,6 +2,7 @@ package org.skyve.sail.engine;
 
 import java.beans.Introspector;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -118,6 +119,7 @@ import org.skyve.metadata.sail.language.step.interaction.navigation.TestMenu;
 import org.skyve.metadata.sail.language.step.interaction.session.Login;
 import org.skyve.metadata.sail.language.step.interaction.session.Logout;
 import org.skyve.metadata.sail.language.step.interaction.session.SwitchMode;
+import org.skyve.metadata.user.Role;
 import org.skyve.metadata.user.User;
 import org.skyve.metadata.view.View.ViewType;
 import org.skyve.sail.InterpretedWebDriverExecutor;
@@ -136,19 +138,24 @@ import jakarta.annotation.Nullable;
  * each assertion is checked against what the engine answered (plan_agent_mcp_2.md, 2a scope item 8 and P13).
  *
  * <p><b>Sign in.</b> {@code <login/>} loads the user as a sign-in does, checks the password against the stored hash, and
- * builds an {@link AgentPrincipal} for the user in-process, acted by {@value #ACTED_BY}, with no token; the user becomes
- * the thread's persistence user, which the engine requires. A user registered with {@link #useViewRoles(SailViewRoles)}
- * gets exactly its registered roles; any other keeps the roles the database gives it. A wrong password, an unknown or
- * an inactive user fails the login, and the engine is never called. The user from before the first login is put back
- * when the automation ends.
+ * builds an {@link AgentPrincipal} for the user in-process, acted by {@value #ACTED_BY} (the user's
+ * {@link UserImpl#setActedBy(String) actedBy} too, so the audit records it), with no token; the user becomes the thread's
+ * persistence user, which the engine requires. It refuses whom a token's sign-in refuses
+ * ({@code DefaultAgentService.authenticate}) where that makes sense in-process: the public user and a user who must
+ * change their password. A user registered with {@link #useViewRoles(SailViewRoles)} gets exactly its registered
+ * roles, which must be roles the database gives it (here the executor is the server, so a role the database does not
+ * give would be real authority); any other user keeps the database's roles. A wrong password, an unknown or an
+ * inactive user fails the login, nobody is then signed in, and the engine is never called. The user from before the
+ * first login is put back when the automation ends.
  *
  * <p><b>Contexts and conversations.</b> {@code <navigateEdit/>} opens a conversation and pushes a context for its root
  * frame. A zoom (a data grid's New or row, {@code <zoomIn/>}, a lookup's New or Edit, a list grid's New or row that
  * continues the conversation) pushes a context for the next frame of the same conversation, and {@code <zoomOut/>} or
  * {@code <remove/>} pops it. A list grid's New or row that does not continue the conversation pushes a context for the
  * root of a new conversation. {@code <ok/>}, {@code <cancel/>} and {@code <delete/>} end the conversation and pop every
- * context that is a frame of it. Deletes are held by the engine for the person; this executor stands in for the person
- * and confirms each through {@link org.skyve.agent.AgentService#confirm}.
+ * context that is a frame of it. An operation the engine holds for the person (a delete, or an action or value its
+ * policy keeps for a person) is confirmed through {@link org.skyve.agent.AgentService#confirm}, this executor standing
+ * in for the person (P13); one the engine refuses to agents ({@code notForAgents}) fails its step.
  *
  * <p><b>Values.</b> A script's display text becomes the attribute's typed value with its converter, and a typed value
  * is formatted back for {@code <testValue/>} the same way ({@link DisplayText}). Arguments and answers make a JSON round
@@ -167,7 +174,7 @@ import jakarta.annotation.Nullable;
  *
  * <p>Threading: not thread-safe; one per run, on the thread that runs the script.
  */
-public class SailEngineExecutor extends ContextualExecutor<EngineContext> {
+public final class SailEngineExecutor extends ContextualExecutor<EngineContext> {
 	/** Who the audit records as having acted for the signed-in user. */
 	public static final String ACTED_BY = "sail engine";
 	/** The start of the reason a step the executor has no mapping for yet fails with. */
@@ -207,6 +214,8 @@ public class SailEngineExecutor extends ContextualExecutor<EngineContext> {
 	private static final String ROWS = "rows";
 	/** The tool that saves and ends the conversation. */
 	private static final String OK = "ok";
+	/** The tool that observes the conversation's view. */
+	private static final String OBSERVE = "observe";
 	/** The argument that says the user confirmed. */
 	private static final String CONFIRMED = "confirmed";
 	/** The argument that names a grid row. */
@@ -235,6 +244,8 @@ public class SailEngineExecutor extends ContextualExecutor<EngineContext> {
 	private static final Set<String> ENGINE_GAPS = Set.of(AgentRefusal.UNSUPPORTED, AgentRefusal.CLIENT_ONLY_HANDLER);
 	/** The severities of a message that is an error. */
 	private static final Set<String> ERRORS = Set.of("error", "fatal");
+	/** The steps that check what the step before them did, so they keep its answer. */
+	private static final Set<Class<? extends Step>> CHECKS_THE_STEP_BEFORE = Set.of(TestSuccess.class, TestFailure.class, Comment.class);
 	/** The steps that keep addressing the cells of an inline grid row, as in PrimeFaces' executor. */
 	private static final Set<Class<? extends Step>> KEEPS_INLINE_ROW = Set.of(DataEnter.class,
 																				TestValue.class,
@@ -245,12 +256,15 @@ public class SailEngineExecutor extends ContextualExecutor<EngineContext> {
 																				TestSuccess.class,
 																				TestFailure.class);
 
+	/** The log of each step and failure. */
 	private static final Logger LOGGER = LoggerFactory.getLogger(SailEngineExecutor.class);
 
 	/** What each step did, in the order the steps ran. */
 	private final List<EngineStepResult> results = new ArrayList<>();
 	/** The failures recorded under Verify in this automation, in order. */
 	private final List<String> failures = new ArrayList<>();
+	/** What the steps that failed by throwing threw under Verify in this automation, kept as the browser loop does. */
+	private final List<Throwable> thrown = new ArrayList<>();
 	/** The roles each user signs in with, or {@code null} to keep the database's. */
 	private @Nullable SailViewRoles viewRoles;
 	/** The test strategy that replaces the automation's own, or {@code null} for the automation's. */
@@ -261,8 +275,10 @@ public class SailEngineExecutor extends ContextualExecutor<EngineContext> {
 	private @Nullable User userBeforeLogin;
 	/** Why the latest login failed, or {@code null} if it succeeded. */
 	private @Nullable String loginError;
-	/** The engine's latest answer, as an MCP client reads it, or {@code null} before the first call. */
+	/** The engine's answer to the step before a check, as an MCP client reads it, or {@code null} if it made no call. */
 	private @Nullable AgentAnswer lastAnswer;
+	/** Why the step before a check was not yet supported, or {@code null} if it ran. */
+	private @Nullable String unsupportedBefore;
 	/** The inline grid row whose cells the steps address, or {@code null} when they address the view's fields. */
 	private @Nullable InlineRow inlineRow;
 
@@ -309,7 +325,7 @@ public class SailEngineExecutor extends ContextualExecutor<EngineContext> {
 	 * @return the results; an unmodifiable view; never {@code null}
 	 */
 	public final @Nonnull List<EngineStepResult> getResults() {
-		return java.util.Collections.unmodifiableList(results);
+		return Collections.unmodifiableList(results);
 	}
 
 	/**
@@ -335,8 +351,10 @@ public class SailEngineExecutor extends ContextualExecutor<EngineContext> {
 	public void executeAutomation(@Nonnull Automation automation) {
 		initialiseAutomation(automation);
 		failures.clear();
+		thrown.clear();
 		inlineRow = null;
 		lastAnswer = null;
+		unsupportedBefore = null;
 		try {
 			Procedure before = automation.getBefore();
 			if (before != null) {
@@ -360,7 +378,11 @@ public class SailEngineExecutor extends ContextualExecutor<EngineContext> {
 			for (String failure : failures) {
 				message.append("\n  - ").append(failure);
 			}
-			throw new AssertionError(message.toString());
+			AssertionError error = new AssertionError(message.toString());
+			for (Throwable t : thrown) {
+				error.addSuppressed(t);
+			}
+			throw error;
 		}
 	}
 
@@ -413,6 +435,11 @@ public class SailEngineExecutor extends ContextualExecutor<EngineContext> {
 			int failuresBefore = failures.size();
 			try {
 				startingStep(step);
+				if (! CHECKS_THE_STEP_BEFORE.contains(step.getClass())) {
+					// a check reads what the step before it did, and only that
+					lastAnswer = null;
+					unsupportedBefore = null;
+				}
 				step.execute(this);
 			}
 			catch (SailFailure e) {
@@ -424,6 +451,7 @@ public class SailEngineExecutor extends ContextualExecutor<EngineContext> {
 			catch (NotYetSupportedException e) {
 				String reason = Objects.requireNonNull(e.getMessage());
 				recordStep(step, EngineStepResult.Outcome.NOT_SUPPORTED, reason);
+				unsupportedBefore = reason;
 				String failure = failureMessage(reason);
 				if ((! halt) && (TestStrategy.Verify == getTestStrategy())) {
 					// nothing ran, so the next step can: carry on, to show every step that remains
@@ -442,6 +470,7 @@ public class SailEngineExecutor extends ContextualExecutor<EngineContext> {
 				String failure = failureMessage(reason);
 				if ((! halt) && (TestStrategy.Verify == getTestStrategy())) {
 					failures.add(failure);
+					thrown.add(t);
 					LOGGER.info("FAILED: {}", failure);
 					return false;
 				}
@@ -496,7 +525,7 @@ public class SailEngineExecutor extends ContextualExecutor<EngineContext> {
 	 * @param reason describes the failure; called only when the condition is false
 	 * @throws AssertionError under Assert when the condition is false
 	 */
-	protected final void check(boolean condition, @Nonnull Supplier<String> reason) {
+	private void check(boolean condition, @Nonnull Supplier<String> reason) {
 		if (condition || isNoneStrategy()) {
 			return;
 		}
@@ -616,8 +645,9 @@ public class SailEngineExecutor extends ContextualExecutor<EngineContext> {
 		principal = null;
 		lastAnswer = null;
 		UserImpl user = signIn(customerName, userName, password);
-		if (user == null) {
-			loginError = "The user name or password is not correct";
+		String refusal = (user == null) ? "The user name or password is not correct" : refusedToAgents(user);
+		if ((user == null) || (refusal != null)) {
+			loginError = refusal;
 			persistence.setUser(before);
 			if ((! (nextStep instanceof TestFailure)) && (! isNoneStrategy())) {
 				throw new IllegalStateException(String.format("Login as %s failed: %s", userName, loginError));
@@ -630,11 +660,60 @@ public class SailEngineExecutor extends ContextualExecutor<EngineContext> {
 		UserImpl agentUser = user;
 		if (roleNames != null) {
 			agentUser = SailUsers.userWithRoles(user, roleNames);
+			requireDatabaseRoles(user, agentUser, roleNames);
 			ProvidedRepositoryFactory.getNullSafe().resetMenus(agentUser);
 		}
+		agentUser.setActedBy(ACTED_BY);
 		AgentPrincipal agent = new AgentPrincipal(agentUser, "sail:" + UUID.randomUUID(), ACTED_BY, Set.of(AgentScope.read, AgentScope.write));
 		principal = agent;
 		persistence.setUser(agent.user());
+	}
+
+	/**
+	 * Says why a token's sign-in would refuse a user, where that makes sense in-process, as
+	 * {@code DefaultAgentService.authenticate} does (its checks are private to it): the public user, and a user who must
+	 * change their password. A user who cannot {@link UserImpl#canUseAgents() use agents} is not refused: the test
+	 * customer lists no agent roles, so every script would be refused, and the principal is a test principal on a test
+	 * database (decision D23).
+	 *
+	 * @param user the user; never {@code null}
+	 * @return why the user is refused, or {@code null} if not
+	 */
+	private static @Nullable String refusedToAgents(@Nonnull UserImpl user) {
+		if (ProvidedRepositoryFactory.isPublicUser(user, ProvidedRepositoryFactory.getNullSafe())) {
+			return "The public user may not use agents";
+		}
+		if (user.isPasswordChangeRequired()) {
+			return "The user must change their password first";
+		}
+		return null;
+	}
+
+	/**
+	 * Requires the roles registered for a user to be roles the database gives the user: here the executor is the
+	 * server, so a role the database does not give would become real authority, which no token could have.
+	 *
+	 * @param user the user as the database gives it; never {@code null}
+	 * @param agentUser the user with its registered roles; never {@code null}
+	 * @param roleNames the registered roles' names; never {@code null}
+	 * @throws IllegalStateException if a registered role is not one the database gives the user
+	 */
+	private static void requireDatabaseRoles(@Nonnull UserImpl user, @Nonnull UserImpl agentUser, @Nonnull List<String> roleNames) {
+		Customer customer = user.getCustomer();
+		List<String> extra = new ArrayList<>();
+		for (Module module : customer.getModules()) {
+			String moduleName = module.getName();
+			for (Role role : module.getRoles()) {
+				String roleName = role.getName();
+				if (agentUser.isInRole(moduleName, roleName) && (! user.isInRole(moduleName, roleName))) {
+					extra.add(moduleName + '.' + roleName);
+				}
+			}
+		}
+		if (! extra.isEmpty()) {
+			throw new IllegalStateException(String.format("The roles registered for %s %s include %s, which the database does not give them",
+															user.getName(), roleNames, extra));
+		}
 	}
 
 	/**
@@ -689,7 +768,7 @@ public class SailEngineExecutor extends ContextualExecutor<EngineContext> {
 	}
 
 	/**
-	 * Fails: there is no other renderer to switch to without a browser.
+	 * Fails the step as not yet supported: there is no other renderer to switch to without a browser.
 	 *
 	 * @param switchMode the step; never {@code null}
 	 */
@@ -700,6 +779,11 @@ public class SailEngineExecutor extends ContextualExecutor<EngineContext> {
 
 	// Contexts
 
+	/**
+	 * Pushes a list context, which no engine call opens: a list's steps query it.
+	 *
+	 * @param push the step; never {@code null}
+	 */
 	@Override
 	public void executePushListContext(@Nonnull PushListContext push) {
 		push(newContext(push, new EngineContext()));
@@ -729,11 +813,21 @@ public class SailEngineExecutor extends ContextualExecutor<EngineContext> {
 		push(pushed);
 	}
 
+	/**
+	 * Pops the current context.
+	 *
+	 * @param pop the step; never {@code null}
+	 */
 	@Override
 	public void executePopContext(@Nonnull PopContext pop) {
 		pop();
 	}
 
+	/**
+	 * Clears every context.
+	 *
+	 * @param clear the step; never {@code null}
+	 */
 	@Override
 	public void executeClearContext(@Nonnull ClearContext clear) {
 		clear();
@@ -785,36 +879,71 @@ public class SailEngineExecutor extends ContextualExecutor<EngineContext> {
 		}
 	}
 
+	/**
+	 * Fails the step as not yet supported: the executor has no mapping for it.
+	 *
+	 * @param tree the step; never {@code null}
+	 */
 	@Override
 	public void executeNavigateTree(@Nonnull NavigateTree tree) {
 		throw notYetSupported(tree);
 	}
 
+	/**
+	 * Fails the step as not yet supported: the executor has no mapping for it.
+	 *
+	 * @param map the step; never {@code null}
+	 */
 	@Override
 	public void executeNavigateMap(@Nonnull NavigateMap map) {
 		throw notYetSupported(map);
 	}
 
+	/**
+	 * Fails the step as not yet supported: the executor has no mapping for it.
+	 *
+	 * @param calendar the step; never {@code null}
+	 */
 	@Override
 	public void executeNavigateCalendar(@Nonnull NavigateCalendar calendar) {
 		throw notYetSupported(calendar);
 	}
 
+	/**
+	 * Fails the step as not yet supported: the executor has no mapping for it.
+	 *
+	 * @param link the step; never {@code null}
+	 */
 	@Override
 	public void executeNavigateLink(@Nonnull NavigateLink link) {
 		throw notYetSupported(link);
 	}
 
+	/**
+	 * Fails the step as not yet supported: the executor has no mapping for it.
+	 *
+	 * @param back the step; never {@code null}
+	 */
 	@Override
 	public void executeNavigateBack(@Nonnull NavigateBack back) {
 		throw notYetSupported(back);
 	}
 
+	/**
+	 * Fails the step as not yet supported: the executor has no mapping for it.
+	 *
+	 * @param refresh the step; never {@code null}
+	 */
 	@Override
 	public void executeRefresh(@Nonnull Refresh refresh) {
 		throw notYetSupported(refresh);
 	}
 
+	/**
+	 * Fails the step as not yet supported: the executor has no mapping for it.
+	 *
+	 * @param close the step; never {@code null}
+	 */
 	@Override
 	public void executeCloseWindow(@Nonnull CloseWindow close) {
 		throw notYetSupported(close);
@@ -888,11 +1017,21 @@ public class SailEngineExecutor extends ContextualExecutor<EngineContext> {
 		return result;
 	}
 
+	/**
+	 * Fails the step as not yet supported: the executor has no mapping for it.
+	 *
+	 * @param test the step; never {@code null}
+	 */
 	@Override
 	public void executeTestMenu(@Nonnull TestMenu test) {
 		throw notYetSupported(test);
 	}
 
+	/**
+	 * Fails the step as not yet supported: the executor has no mapping for it.
+	 *
+	 * @param tabSelect the step; never {@code null}
+	 */
 	@Override
 	public void executeTabSelect(@Nonnull TabSelect tabSelect) {
 		throw notYetSupported(tabSelect);
@@ -1109,6 +1248,13 @@ public class SailEngineExecutor extends ContextualExecutor<EngineContext> {
 			this.binding = binding;
 		}
 
+		/**
+		 * Notes a combo with the binding.
+		 *
+		 * @param combo the combo; never {@code null}
+		 * @param parentVisible not used
+		 * @param parentEnabled not used
+		 */
 		@Override
 		public void visitCombo(@Nonnull Combo combo, boolean parentVisible, boolean parentEnabled) {
 			if (binding.equals(combo.getBinding())) {
@@ -1127,11 +1273,12 @@ public class SailEngineExecutor extends ContextualExecutor<EngineContext> {
 	public void executeTestValue(@Nonnull TestValue test) {
 		String binding = test.getBinding();
 		// SAIL XML turns a blank value into null, whatever the getter's annotation says
-		String expected = substituteTokens(Objects.toString(test.getValue(), ""));
-		List<String> shown = shown(test, binding);
 		if (isNoneStrategy()) {
+			// as in the browser: under None a check does no work
 			return;
 		}
+		String expected = substituteTokens(Objects.toString(test.getValue(), ""));
+		List<String> shown = shown(test, binding);
 		check(shown.contains(expected), () -> String.format("expected [%s] to show '%s' but it shows '%s'", binding, expected, shown.get(0)));
 	}
 
@@ -1255,21 +1402,41 @@ public class SailEngineExecutor extends ContextualExecutor<EngineContext> {
 		return BindUtil.getMetaDataForBinding(customer, module, document, binding).getAttribute();
 	}
 
+	/**
+	 * Fails the step as not yet supported: the executor has no mapping for it.
+	 *
+	 * @param testDataEnter the step; never {@code null}
+	 */
 	@Override
 	public void executeTestDataEnter(@Nonnull TestDataEnter testDataEnter) {
 		throw notYetSupported(testDataEnter);
 	}
 
+	/**
+	 * Fails the step as not yet supported: the executor has no mapping for it.
+	 *
+	 * @param upload the step; never {@code null}
+	 */
 	@Override
 	public void executeUpload(@Nonnull Upload upload) {
 		throw notYetSupported(upload);
 	}
 
+	/**
+	 * Fails the step as not yet supported: the executor has no mapping for it.
+	 *
+	 * @param capture the step; never {@code null}
+	 */
 	@Override
 	public void executeCaptureCell(@Nonnull CaptureCell capture) {
 		throw notYetSupported(capture);
 	}
 
+	/**
+	 * Fails the step as not yet supported: the executor has no mapping for it.
+	 *
+	 * @param capture the step; never {@code null}
+	 */
 	@Override
 	public void executeCaptureTitle(@Nonnull CaptureTitle capture) {
 		throw notYetSupported(capture);
@@ -1355,8 +1522,9 @@ public class SailEngineExecutor extends ContextualExecutor<EngineContext> {
 		}
 		Map<String, Object> arguments = conversationArguments(conversation);
 		arguments.put(CONFIRMED, Boolean.TRUE);
-		if (succeeded(ok, conversation, call(OK, arguments))) {
-			popConversation(conversation);
+		AgentAnswer answer = call(OK, arguments);
+		if (succeeded(ok, conversation, answer)) {
+			closed(conversation, answer);
 		}
 	}
 
@@ -1368,15 +1536,15 @@ public class SailEngineExecutor extends ContextualExecutor<EngineContext> {
 	@Override
 	public void executeCancel(@Nonnull Cancel cancel) {
 		EngineContext.Conversation conversation = conversation(editContext(cancel), cancel);
-		if (succeeded(cancel, conversation, call(CANCEL, conversationArguments(conversation)))) {
-			popConversation(conversation);
+		AgentAnswer answer = call(CANCEL, conversationArguments(conversation));
+		if (succeeded(cancel, conversation, answer)) {
+			closed(conversation, answer);
 		}
 	}
 
 	/**
-	 * Deletes the record, confirmed unless declined: the engine holds the delete for the person, and this executor
-	 * confirms it through {@link org.skyve.agent.AgentService#confirm}, standing in for the person (P13). Pops the
-	 * conversation's contexts if it ended.
+	 * Deletes the record, confirmed unless declined: the engine holds the delete for the person, and {@link #call}
+	 * confirms it, standing in for the person (P13). Pops the conversation's contexts if it ended.
 	 *
 	 * @param delete the step; never {@code null}
 	 */
@@ -1389,12 +1557,8 @@ public class SailEngineExecutor extends ContextualExecutor<EngineContext> {
 		Map<String, Object> arguments = conversationArguments(conversation);
 		arguments.put(CONFIRMED, Boolean.TRUE);
 		AgentAnswer answer = call(DELETE, arguments);
-		AgentConfirmation confirmation = answer.confirmation();
-		if (confirmation != null) {
-			answer = confirm(confirmation.id(), arguments);
-		}
 		if (succeeded(delete, conversation, answer)) {
-			popConversation(conversation);
+			closed(conversation, answer);
 		}
 	}
 
@@ -1602,16 +1766,31 @@ public class SailEngineExecutor extends ContextualExecutor<EngineContext> {
 		observed(conversation, call(tool, arguments));
 	}
 
+	/**
+	 * Fails the step as not yet supported: the executor has no mapping for it.
+	 *
+	 * @param move the step; never {@code null}
+	 */
 	@Override
 	public void executeDataGridMove(@Nonnull DataGridMove move) {
 		throw notYetSupported(move);
 	}
 
+	/**
+	 * Fails the step as not yet supported: the executor has no mapping for it.
+	 *
+	 * @param link the step; never {@code null}
+	 */
 	@Override
 	public void executeDataGridLink(@Nonnull DataGridLink link) {
 		throw notYetSupported(link);
 	}
 
+	/**
+	 * Fails the step as not yet supported: the executor has no mapping for it.
+	 *
+	 * @param move the step; never {@code null}
+	 */
 	@Override
 	public void executeListMembershipMove(@Nonnull ListMembershipMove move) {
 		throw notYetSupported(move);
@@ -2073,7 +2252,7 @@ public class SailEngineExecutor extends ContextualExecutor<EngineContext> {
 	 */
 	private int viewGridRows(@Nonnull EngineContext context, @Nonnull TestGridRows test, @Nullable String rowContaining) {
 		EngineContext.Conversation conversation = conversation(context, test);
-		Map<String, Object> observation = observed(conversation, call("observe", conversationArguments(conversation)));
+		Map<String, Object> observation = observed(conversation, call(OBSERVE, conversationArguments(conversation)));
 		if (observation == null) {
 			throw new IllegalStateException("The view cannot be observed: " + lastRefusal());
 		}
@@ -2087,21 +2266,41 @@ public class SailEngineExecutor extends ContextualExecutor<EngineContext> {
 		return Observations.count(displayed(rowDocument(context, grid), Observations.list(grid, Observations.ROWS)), rowContaining);
 	}
 
+	/**
+	 * Fails the step as not yet supported: the executor has no mapping for it.
+	 *
+	 * @param filter the step; never {@code null}
+	 */
 	@Override
 	public void executeListGridFilter(@Nonnull ListGridFilter filter) {
 		throw notYetSupported(filter);
 	}
 
+	/**
+	 * Fails the step as not yet supported: the executor has no mapping for it.
+	 *
+	 * @param clear the step; never {@code null}
+	 */
 	@Override
 	public void executeListGridClearFilter(@Nonnull ListGridClearFilter clear) {
 		throw notYetSupported(clear);
 	}
 
+	/**
+	 * Fails the step as not yet supported: the executor has no mapping for it.
+	 *
+	 * @param sort the step; never {@code null}
+	 */
 	@Override
 	public void executeListGridSort(@Nonnull ListGridSort sort) {
 		throw notYetSupported(sort);
 	}
 
+	/**
+	 * Fails the step as not yet supported: the executor has no mapping for it.
+	 *
+	 * @param tool the step; never {@code null}
+	 */
 	@Override
 	public void executeListGridTool(@Nonnull ListGridTool tool) {
 		throw notYetSupported(tool);
@@ -2168,7 +2367,8 @@ public class SailEngineExecutor extends ContextualExecutor<EngineContext> {
 		arguments.put(START, Integer.valueOf(0));
 		Map<String, Object> found = result(call(FIND, arguments));
 		if (found == null) {
-			throw new IllegalStateException("Lookup [" + binding + "] cannot be searched: " + lastRefusal());
+			// refused, and the next step is a <testFailure/> (or the strategy None), which checks the refusal
+			return;
 		}
 		List<Map<String, Object>> rows = Observations.list(found, Observations.ROWS);
 		String bizId = (picked == null) ? Observations.rowBizId(rows, Integer.valueOf(0), null) : Observations.rowBizId(rows, null, picked);
@@ -2261,6 +2461,17 @@ public class SailEngineExecutor extends ContextualExecutor<EngineContext> {
 			check(loginError == null, () -> "expected the login to succeed but it failed: " + loginError);
 			return;
 		}
+		String skipped = unsupportedBefore;
+		if (skipped != null) {
+			check(false, () -> "expected success but the step before did not run: " + skipped);
+			return;
+		}
+		if ((principal == null) && (! (previousStep instanceof Logout))) {
+			// as in the browser: signed out, there is nothing to succeed
+			check(false, () -> "expected success but no one is signed in");
+			return;
+		}
+		// no answer: the step before did its work without the engine (a context or a list)
 		AgentAnswer answer = lastAnswer;
 		check((answer == null) || success(answer), () -> "expected success but " + describeFailure(Objects.requireNonNull(answer)));
 	}
@@ -2281,10 +2492,15 @@ public class SailEngineExecutor extends ContextualExecutor<EngineContext> {
 					() -> (error == null) ? "expected the login to fail but it succeeded" : "expected the login error to contain '" + expected + "' but it was: " + error);
 			return;
 		}
+		String what = (expected == null) ? "a failure" : "a failure containing '" + expected + "'";
+		String skipped = unsupportedBefore;
+		if (skipped != null) {
+			check(false, () -> "expected " + what + " but the step before did not run: " + skipped);
+			return;
+		}
 		AgentAnswer answer = lastAnswer;
 		check((answer != null) && failed(answer, expected),
-				() -> "expected " + ((expected == null) ? "a failure" : "a failure containing '" + expected + "'") + " but " +
-						((answer == null) ? "the engine was not called" : describeAnswer(answer)));
+				() -> "expected " + what + " but " + ((answer == null) ? "the engine was not called" : describeAnswer(answer)));
 	}
 
 	/**
@@ -2298,41 +2514,81 @@ public class SailEngineExecutor extends ContextualExecutor<EngineContext> {
 		LOGGER.info("    {}", (text == null) ? "" : substituteTokens(text));
 	}
 
+	/**
+	 * Fails the step as not yet supported: the executor has no mapping for it.
+	 *
+	 * @param test the step; never {@code null}
+	 */
 	@Override
 	public void executeTestMessage(@Nonnull TestMessage test) {
 		throw notYetSupported(test);
 	}
 
+	/**
+	 * Fails the step as not yet supported: the executor has no mapping for it.
+	 *
+	 * @param test the step; never {@code null}
+	 */
 	@Override
 	public void executeTestWidget(@Nonnull TestWidget test) {
 		throw notYetSupported(test);
 	}
 
+	/**
+	 * Fails the step as not yet supported: the executor has no mapping for it.
+	 *
+	 * @param pause the step; never {@code null}
+	 */
 	@Override
 	public void executePause(@Nonnull Pause pause) {
 		throw notYetSupported(pause);
 	}
 
+	/**
+	 * Fails the step as not yet supported: the executor has no mapping for it.
+	 *
+	 * @param execute the step; never {@code null}
+	 */
 	@Override
 	public void executeExecute(@Nonnull Execute execute) {
 		throw notYetSupported(execute);
 	}
 
+	/**
+	 * Fails the step as not yet supported: the executor has no mapping for it.
+	 *
+	 * @param execute the step; never {@code null}
+	 */
 	@Override
 	public void executeExecuteAsync(@Nonnull ExecuteAsync execute) {
 		throw notYetSupported(execute);
 	}
 
+	/**
+	 * Fails the step as not yet supported: the executor has no mapping for it.
+	 *
+	 * @param wait the step; never {@code null}
+	 */
 	@Override
 	public void executeWaitFor(@Nonnull WaitFor wait) {
 		throw notYetSupported(wait);
 	}
 
+	/**
+	 * Fails the step as not yet supported: the executor has no mapping for it.
+	 *
+	 * @param test the step; never {@code null}
+	 */
 	@Override
 	public void executeTestScript(@Nonnull TestScript test) {
 		throw notYetSupported(test);
 	}
 
+	/**
+	 * Fails the step as not yet supported: the executor has no mapping for it.
+	 *
+	 * @param call the step; never {@code null}
+	 */
 	@Override
 	public void executeCall(@Nonnull Call call) {
 		throw notYetSupported(call);
@@ -2342,7 +2598,9 @@ public class SailEngineExecutor extends ContextualExecutor<EngineContext> {
 
 	/**
 	 * Calls a tool as the signed-in agent, with its arguments and answer making a JSON round trip as over MCP, and
-	 * keeps the answer for {@code <testSuccess/>} and {@code <testFailure/>}.
+	 * keeps the answer for {@code <testSuccess/>} and {@code <testFailure/>}. An operation the engine holds for the
+	 * person ({@code humanConfirmationRequired} with a confirmation) is confirmed with the same tool and arguments
+	 * through {@link org.skyve.agent.AgentService#confirm}, this executor standing in for the person (P13).
 	 *
 	 * @param tool the tool; never {@code null}
 	 * @param arguments the arguments; never {@code null}
@@ -2351,40 +2609,33 @@ public class SailEngineExecutor extends ContextualExecutor<EngineContext> {
 	 */
 	private @Nonnull AgentAnswer call(@Nonnull String tool, @Nonnull Map<String, Object> arguments) {
 		AgentPrincipal agent = signedIn();
+		AgentAnswer answer = keep(inTransaction(agent, () -> EXT.getAgentService().call(agent, tool, json(arguments))));
+		AgentConfirmation confirmation = answer.confirmation();
+		if (confirmation != null) {
+			String id = confirmation.id();
+			answer = keep(inTransaction(agent, () -> EXT.getAgentService().confirm(agent, id, tool, json(arguments))));
+		}
+		return answer;
+	}
+
+	/**
+	 * Calls the agent service as the agent's user, then rolls the thread's transaction back and begins another.
+	 *
+	 * @param agent the signed-in agent; never {@code null}
+	 * @param service the call; never {@code null}
+	 * @return the service's answer; never {@code null}
+	 */
+	private static @Nonnull AgentAnswer inTransaction(@Nonnull AgentPrincipal agent, @Nonnull Supplier<AgentAnswer> service) {
 		AbstractPersistence persistence = AbstractPersistence.get();
 		persistence.setUser(agent.user());
-		AgentAnswer answer;
 		try {
-			answer = EXT.getAgentService().call(agent, tool, json(arguments));
+			return service.get();
 		}
 		finally {
 			// a write tool ended the thread's transaction; a read tool leaves it to the caller, who rolls it back
 			persistence.rollback();
 			persistence.begin();
 		}
-		return keep(answer);
-	}
-
-	/**
-	 * Confirms a held delete as the person would, through {@link org.skyve.agent.AgentService#confirm}.
-	 *
-	 * @param id the confirmation's id; never {@code null}
-	 * @param arguments the delete's arguments; never {@code null}
-	 * @return the answer, as an MCP client reads it; never {@code null}
-	 */
-	private @Nonnull AgentAnswer confirm(@Nonnull String id, @Nonnull Map<String, Object> arguments) {
-		AgentPrincipal agent = signedIn();
-		AbstractPersistence persistence = AbstractPersistence.get();
-		persistence.setUser(agent.user());
-		AgentAnswer answer;
-		try {
-			answer = EXT.getAgentService().confirm(agent, id, DELETE, json(arguments));
-		}
-		finally {
-			persistence.rollback();
-			persistence.begin();
-		}
-		return keep(answer);
 	}
 
 	/**
@@ -2703,6 +2954,33 @@ public class SailEngineExecutor extends ContextualExecutor<EngineContext> {
 	}
 
 	/**
+	 * Leaves what an OK, Cancel or Delete closed. When the engine answers the conversation, it goes on: the record was a
+	 * list grid's record opened in the conversation, and the engine went back to the record below, so only the record's
+	 * context is popped, and the record below is observed again, as the browser shows it when the record's window
+	 * closes; the answer the step's check reads stays the step's. Otherwise the conversation ended, and every context
+	 * of it is popped.
+	 *
+	 * @param conversation the conversation; never {@code null}
+	 * @param answer the engine's answer to the OK, Cancel or Delete; never {@code null}
+	 */
+	private void closed(@Nonnull EngineContext.Conversation conversation, @Nonnull AgentAnswer answer) {
+		Map<String, Object> result = answer.result();
+		if ((result == null) || (! result.containsKey(Observations.C))) {
+			popConversation(conversation);
+			return;
+		}
+		pop();
+		EngineContext below = peek();
+		EngineContext.Conversation goesOn = (below == null) ? null : below.getConversation();
+		if (goesOn == null) {
+			throw new IllegalStateException("The engine went back to the record below, but no context shows it");
+		}
+		goesOn.observed(c(result), goesOn.observation());
+		observed(goesOn, call(OBSERVE, conversationArguments(goesOn)));
+		lastAnswer = answer;
+	}
+
+	/**
 	 * Pops every context, from the top, that is a frame of a conversation that has ended.
 	 *
 	 * @param conversation the ended conversation; never {@code null}
@@ -2761,9 +3039,11 @@ public class SailEngineExecutor extends ContextualExecutor<EngineContext> {
 		 */
 		@SuppressWarnings("unchecked") // a row's values are a JSON object
 		@Nullable Object value(@Nonnull Map<String, Object> observation, @Nonnull String binding) {
-			Map<String, Object> row = Observations.entry(Observations.dataGrid(observation, grid()), Observations.ROWS, Observations.BIZ_ID, bizId());
+			String gridBinding = grid();
+			String rowId = bizId();
+			Map<String, Object> row = Observations.entry(Observations.dataGrid(observation, gridBinding), Observations.ROWS, Observations.BIZ_ID, rowId);
 			if (row == null) {
-				throw new IllegalStateException("[" + grid() + "] no longer shows the row " + bizId());
+				throw new IllegalStateException("[" + gridBinding + "] no longer shows the row " + rowId);
 			}
 			Object values = row.get(Observations.VALUES);
 			return (values instanceof Map<?, ?> map) ? ((Map<String, Object>) map).get(binding) : null;

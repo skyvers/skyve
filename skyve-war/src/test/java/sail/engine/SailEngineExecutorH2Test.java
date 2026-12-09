@@ -8,18 +8,30 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
 import java.util.Objects;
+import java.util.function.Predicate;
 import java.util.stream.IntStream;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 import org.skyve.CORE;
+import org.skyve.domain.PersistentBean;
 import org.skyve.domain.types.Decimal5;
+import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.metadata.sail.language.Automation.TestStrategy;
+import org.skyve.metadata.sail.language.step.interaction.session.Login;
+import org.skyve.metadata.user.User;
 import org.skyve.persistence.Persistence;
 import org.skyve.sail.engine.EngineStepResult;
 import org.skyve.sail.engine.EngineStepResult.Outcome;
+import org.skyve.sail.engine.SailEngineExecutor;
+import org.skyve.util.DataBuilder;
+import org.skyve.util.test.SkyveFixture.FixtureType;
 
+import modules.admin.Configuration.ConfigurationExtension;
+import modules.admin.Startup.StartupBizlet;
+import modules.admin.User.UserExtension;
+import modules.admin.domain.AdminDocument;
 import modules.kitchensink.domain.AgentFixture;
 import modules.kitchensink.domain.AgentFixtureCategory;
 import util.AbstractEngineSail;
@@ -88,6 +100,21 @@ class SailEngineExecutorH2Test extends AbstractEngineSail {
 	 */
 	private static String reason(EngineRun run, int index) {
 		return Objects.requireNonNull(run.steps().get(index).reason(), run.table());
+	}
+
+	/**
+	 * Checks a step's reason, reading it once.
+	 *
+	 * @param run the run
+	 * @param index the step's position from 0
+	 * @param test what the reason must satisfy
+	 * @return the check
+	 */
+	private static Executable reasonThat(EngineRun run, int index, Predicate<String> test) {
+		return () -> {
+			String reason = reason(run, index);
+			assertTrue(test.test(reason), reason);
+		};
 	}
 
 	/**
@@ -207,7 +234,7 @@ class SailEngineExecutorH2Test extends AbstractEngineSail {
 																"<refresh />"));
 		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.NOT_SUPPORTED, Outcome.PASSED, Outcome.FAILED, Outcome.NOT_RUN, Outcome.NOT_RUN),
 										outcomes(run), run.table()),
-					() -> assertTrue(reason(run, 3).contains("was pushed without one"), reason(run, 3)));
+					reasonThat(run, 3, r -> r.contains("was pushed without one")));
 	}
 
 	@Test
@@ -274,7 +301,7 @@ class SailEngineExecutorH2Test extends AbstractEngineSail {
 															"<save />",
 															"<testFailure />"));
 		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.FAILED), outcomes(run)),
-					() -> assertTrue(reason(run, 4).contains("expected a failure but it answered with the messages"), reason(run, 4)));
+					reasonThat(run, 4, r -> r.contains("expected a failure but it answered with the messages")));
 	}
 
 	@Test
@@ -286,14 +313,14 @@ class SailEngineExecutorH2Test extends AbstractEngineSail {
 															"<testSuccess />",
 															"<testFailure message=\"Approve\" />"));
 		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.FAILED, Outcome.PASSED), outcomes(run), run.table()),
-					() -> assertTrue(reason(run, 3).contains("expected success but the engine refused: actionNotOffered"), reason(run, 3)));
+					reasonThat(run, 3, r -> r.contains("expected success but the engine refused: actionNotOffered")));
 	}
 
 	@Test
 	void anActionTheEngineRefusesFailsItsImplicitSuccessCheck() {
 		EngineRun run = engineString("refused", automation(TestStrategy.Assert, LOGIN, NEW_CLAIM, "<action name=\"Approve\" />"));
 		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.FAILED), outcomes(run)),
-					() -> assertTrue(reason(run, 2).startsWith("expected no error messages after <action/> but the engine refused: actionNotOffered"), reason(run, 2)));
+					reasonThat(run, 2, r -> r.startsWith("expected no error messages after <action/> but the engine refused: actionNotOffered")));
 	}
 
 	@Test
@@ -303,14 +330,14 @@ class SailEngineExecutorH2Test extends AbstractEngineSail {
 																NEW_CLAIM,
 																"<dataEnter binding=\"amount\" value=\"twenty-two\" />"));
 		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.FAILED), outcomes(run)),
-					() -> assertTrue(reason(run, 2).startsWith("IllegalArgumentException: 'twenty-two' is not a decimal2 for [amount]: "), reason(run, 2)));
+					reasonThat(run, 2, r -> r.startsWith("IllegalArgumentException: 'twenty-two' is not a decimal2 for [amount]: ")));
 	}
 
 	@Test
 	void aCheckBoxTakesOnlyTrueOrFalse() {
 		EngineRun run = engineString("conversion", automation(TestStrategy.Verify, LOGIN, NEW_CLAIM, "<dataEnter binding=\"locked\" value=\"yes\" />"));
 		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.FAILED), outcomes(run)),
-					() -> assertTrue(reason(run, 2).startsWith("IllegalArgumentException"), reason(run, 2)));
+					reasonThat(run, 2, r -> r.startsWith("IllegalArgumentException")));
 	}
 
 	@Test
@@ -440,8 +467,8 @@ class SailEngineExecutorH2Test extends AbstractEngineSail {
 										opCodes(run, Outcome.NOT_SUPPORTED), run.table()),
 					() -> assertEquals(List.of("login", "navigateEdit", "testValue", "navigateMenu"), opCodes(run, Outcome.PASSED), run.table()),
 					() -> assertEquals("not yet supported: navigateMenu to a LinkItem", reason(run, 30)),
-					() -> assertTrue(reason(run, 32).startsWith("not yet supported: listGridSelect on a list of a model"), reason(run, 32)),
-					() -> assertTrue(reason(run, 33).startsWith("not yet supported: testGridRows on a list of a model"), reason(run, 33)));
+					reasonThat(run, 32, r -> r.startsWith("not yet supported: listGridSelect on a list of a model")),
+					reasonThat(run, 33, r -> r.startsWith("not yet supported: testGridRows on a list of a model")));
 	}
 
 	@Test
@@ -488,11 +515,10 @@ class SailEngineExecutorH2Test extends AbstractEngineSail {
 		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.FAILED, Outcome.PASSED, Outcome.FAILED, Outcome.PASSED,
 												Outcome.PASSED, Outcome.PASSED, Outcome.FAILED, Outcome.FAILED),
 										outcomes(run), run.table()),
-					() -> assertTrue(reason(run, 1).endsWith(": expected the login to fail but it succeeded"), reason(run, 1)),
-					() -> assertTrue(reason(run, 3).endsWith(": expected the login error to contain 'locked' but it was: The user name or password is not correct"),
-										reason(run, 3)),
-					() -> assertTrue(reason(run, 7).endsWith(": expected at least 2 rows containing 'Taxi' but found 1"), reason(run, 7)),
-					() -> assertTrue(reason(run, 8).endsWith(": expected at most 0 rows but found 1"), reason(run, 8)));
+					reasonThat(run, 1, r -> r.endsWith(": expected the login to fail but it succeeded")),
+					reasonThat(run, 3, r -> r.endsWith(": expected the login error to contain 'locked' but it was: The user name or password is not correct")),
+					reasonThat(run, 7, r -> r.endsWith(": expected at least 2 rows containing 'Taxi' but found 1")),
+					reasonThat(run, 8, r -> r.endsWith(": expected at most 0 rows but found 1")));
 	}
 
 	@Test
@@ -514,7 +540,7 @@ class SailEngineExecutorH2Test extends AbstractEngineSail {
 														"<listGridSelect row=\"0\" />",
 														"<listGridSelect rowContaining=\"Bus\" />"));
 		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.FAILED), outcomes(run), run.table()),
-					() -> assertTrue(reason(run, 3).contains("Bus"), reason(run, 3)));
+					reasonThat(run, 3, r -> r.contains("Bus")));
 	}
 
 	@Test
@@ -533,7 +559,125 @@ class SailEngineExecutorH2Test extends AbstractEngineSail {
 		viewRoles(ADMIN, "admin.BasicUser");
 		EngineRun run = engineString("roles", automation(TestStrategy.Assert, LOGIN, NEW_CLAIM));
 		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.FAILED), outcomes(run), run.table()),
-					() -> assertTrue(reason(run, 1).startsWith("IllegalStateException: The engine refused: "), reason(run, 1)));
+					reasonThat(run, 1, r -> r.startsWith("IllegalStateException: The engine refused: ")));
+	}
+
+	@Test
+	void aUserWhoMustChangeTheirPasswordCannotSignIn() {
+		UserExtension changer = user("changer", "changer");
+		changer.setPasswordExpired(Boolean.TRUE);
+		commit(changer);
+		EngineRun run = engineString("password", automation(TestStrategy.Verify,
+																"<login user=\"changer\" password=\"changer\" />",
+																"<testFailure message=\"must change their password\" />",
+																NEW_CLAIM));
+		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.FAILED), outcomes(run), run.table()),
+					() -> assertEquals("IllegalStateException: No one is signed in: a <login/> must succeed first", reason(run, 2)));
+	}
+
+	@Test
+	void thePublicUserCannotSignIn() {
+		// retrieved again, as user() evicts what it commits and saving the configuration would merge a detached user
+		UserExtension guest = Objects.requireNonNull(CORE.getPersistence().retrieve(AdminDocument.USER, user("guest", "guest").getBizId()));
+		ConfigurationExtension configuration = new DataBuilder().fixture(FixtureType.crud).build(AdminDocument.CONFIGURATION);
+		configuration.getStartup().setMapLayer(StartupBizlet.MAP_LAYER_GMAP);
+		configuration.getStartup().setMailPort(Integer.valueOf(25));
+		configuration.setPublicUser(guest);
+		commit(configuration);
+		EngineRun run = engineString("public", automation(TestStrategy.Verify,
+															"<login user=\"guest\" password=\"guest\" />",
+															"<testFailure message=\"public user\" />",
+															NEW_CLAIM));
+		assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.FAILED), outcomes(run), run.table());
+	}
+
+	@Test
+	@SuppressWarnings("static-method") // a JUnit test method cannot be static
+	void theSignedInUserCarriesWhoActedForThem() {
+		AbstractPersistence p = AbstractPersistence.get();
+		User before = p.getUser();
+		SailEngineExecutor executor = new SailEngineExecutor();
+		executor.useTestStrategy(TestStrategy.Assert);
+		user("actor", "actor");
+		Login login = new Login();
+		login.setUser("actor");
+		login.setPassword("actor");
+		try {
+			executor.executeLogin(login);
+			assertEquals(SailEngineExecutor.ACTED_BY, p.getUser().getActedBy());
+		}
+		finally {
+			p.setUser(before);
+		}
+	}
+
+	@Test
+	void aRegisteredRoleTheDatabaseDoesNotGiveIsRefused() {
+		user("limited", "limited", "admin.BasicUser");
+		viewRoles("limited", "admin.BasicUser", "kitchensink.dev");
+		EngineRun run = engineString("roles", automation(TestStrategy.Assert, "<login user=\"limited\" password=\"limited\" />", NEW_CLAIM));
+		String refused = reason(run, 0);
+		assertAll(() -> assertEquals(List.of(Outcome.FAILED, Outcome.NOT_RUN), outcomes(run), run.table()),
+					() -> assertTrue(refused.endsWith("include [kitchensink.dev], which the database does not give them"), refused));
+	}
+
+	@Test
+	void aWrongPasswordAfterAGoodLoginLeavesNobodySignedIn() {
+		EngineRun run = engineString("relogin", automation(TestStrategy.Verify,
+															LOGIN,
+															"<login user=\"admin\" password=\"not the password\" />",
+															"<testFailure />",
+															NEW_CLAIM));
+		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.FAILED), outcomes(run), run.table()),
+					() -> assertEquals("IllegalStateException: No one is signed in: a <login/> must succeed first", reason(run, 3)));
+	}
+
+	@Test
+	void aCheckReadsOnlyWhatTheStepBeforeItDid() {
+		EngineRun run = engineString("checks", automation(TestStrategy.Verify,
+															LOGIN,
+															NEW_CLAIM,
+															"<action name=\"Approve\" testSuccess=\"false\" />",
+															"<pushEditContext module=\"kitchensink\" document=\"AgentFixture\" />",
+															"<testSuccess />",
+															"<pause millis=\"1\" />",
+															"<testSuccess />",
+															"<pause millis=\"1\" />",
+															"<testFailure />",
+															"<logout />",
+															"<testSuccess />",
+															"<comment>signed out</comment>",
+															"<testSuccess />"));
+		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED,
+												Outcome.NOT_SUPPORTED, Outcome.FAILED, Outcome.NOT_SUPPORTED, Outcome.FAILED,
+												Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.FAILED),
+										outcomes(run), run.table()),
+					reasonThat(run, 6, r -> r.endsWith(": expected success but the step before did not run: not yet supported: pause")),
+					reasonThat(run, 8, r -> r.endsWith(": expected a failure but the step before did not run: not yet supported: pause")),
+					reasonThat(run, 12, r -> r.endsWith(": expected success but no one is signed in")));
+	}
+
+	@Test
+	void verifyKeepsWhatEachFailedStepThrew() {
+		EngineRun run = engineString("thrown", interactions(NEW_CLAIM, LOGIN + "<navigateMenu module=\"kitchensink\" item=\"No such item\" />"));
+		AssertionError failure = Objects.requireNonNull(run.failure(), run.table());
+		Throwable[] suppressed = failure.getSuppressed();
+		assertAll(() -> assertEquals(2, suppressed.length, run.table()),
+					() -> assertTrue(suppressed[0] instanceof IllegalStateException, String.valueOf(suppressed[0])),
+					() -> assertTrue(String.valueOf(suppressed[1].getMessage()).contains("has no menu item No such item"), String.valueOf(suppressed[1])));
+	}
+
+	/**
+	 * Saves and commits a bean.
+	 *
+	 * @param bean the bean
+	 */
+	private static void commit(PersistentBean bean) {
+		Persistence p = CORE.getPersistence();
+		p.save(bean);
+		p.commit(false);
+		p.evictAllCached();
+		p.begin();
 	}
 
 	/**

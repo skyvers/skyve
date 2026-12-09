@@ -3,6 +3,7 @@ package sail.engine;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -10,6 +11,7 @@ import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.TreeMap;
 
 import org.junit.jupiter.api.AfterEach;
@@ -335,7 +337,7 @@ class SailEngineMappingH2Test extends AbstractEngineSail {
 		other.put("openedFrom", C1);
 		fake.answer(observation(C1, FIXTURE, List.of(), listGrid),
 					other,
-					Map.of("c", C2, "cancelled", Boolean.TRUE),
+					Map.of("cancelled", Boolean.TRUE),
 					observation(C1, FIXTURE, List.of(), listGrid));
 		EngineRun run = run("<listGridZoom module=\"kitchensink\" query=\"qModelLookupValues\" row=\"0\" />",
 							"<cancel />",
@@ -356,6 +358,26 @@ class SailEngineMappingH2Test extends AbstractEngineSail {
 	}
 
 	@Test
+	void okInAContinuingListGridsRecordGoesBackToTheRecordBelow() {
+		Map<String, Object> listGrid = Map.of("name", "fixtures", "query", "qModelLookupValues", "kind", "listGrid", "rows", List.of());
+		fake.answer(observation(C1, FIXTURE, List.of(), listGrid),
+					observation(C1, FIXTURE, List.of("fixtures")),
+					Map.of("saved", Boolean.TRUE, "bizId", "n1", "c", C1),
+					observation(C1, FIXTURE, List.of(), listGrid),
+					root(false));
+		EngineRun run = run("<listGridNew module=\"kitchensink\" query=\"qModelLookupValues\" />",
+							"<ok />",
+							"<testSuccess />",
+							"<save testSuccess=\"false\" />");
+		assertEquals(List.of(OPEN_CALL,
+								"add {binding=fixtures, c=c1}",
+								"ok {c=c1, confirmed=true}",
+								"observe {c=c1}",
+								"save {c=c1, confirmed=true}"),
+						fake.calls, run.table());
+	}
+
+	@Test
 	void aLookupsNewAndEditAreFrames() {
 		fake.answer(root(false), observation(C1, "LookupDescription", List.of("category")), root(false),
 					observation(C1, "LookupDescription", List.of("category")), root(false));
@@ -372,6 +394,27 @@ class SailEngineMappingH2Test extends AbstractEngineSail {
 		fake.answer(Map.of("deleted", Boolean.TRUE));
 		run("<delete />");
 		assertEquals(List.of(OPEN_CALL, "delete {c=c1, confirmed=true}", "confirm k1 delete {c=c1, confirmed=true}"), fake.calls);
+	}
+
+	@Test
+	void anyHeldOperationIsConfirmedWithTheSameToolAndArguments() {
+		fake.answer(root(false));
+		fake.answers.add(new AgentAnswer(null, AgentAnswer.HUMAN_CONFIRMATION_REQUIRED, "Confirm", null,
+											new AgentConfirmation("k2", "Run this?", "Hold")));
+		fake.answer(root(false));
+		run("<action name=\"Hold\" />");
+		assertEquals(List.of(OPEN_CALL, "action {c=c1, confirmed=true, name=Hold}", "confirm k2 action {c=c1, confirmed=true, name=Hold}"),
+						fake.calls);
+	}
+
+	@Test
+	void anActionNotForAgentsFailsTheStep() {
+		fake.answer(root(false));
+		fake.answers.add(new AgentAnswer(null, AgentRefusal.NOT_FOR_AGENTS, "Never is not for agents"));
+		EngineRun never = engineString("mapping", automation("<action name=\"Never\" />"));
+		String reason = never.steps().get(2).reason();
+		assertAll(() -> assertEquals(Outcome.FAILED, never.steps().get(2).outcome(), never.table()),
+					() -> assertTrue(Objects.requireNonNull(reason).contains("notForAgents: Never is not for agents"), reason));
 	}
 
 	@Test
@@ -505,8 +548,7 @@ class SailEngineMappingH2Test extends AbstractEngineSail {
 					() -> assertEquals("IllegalStateException: The view cannot be observed: invalid: No view", counted.steps().get(2).reason(), counted.table()),
 					() -> assertEquals("IllegalStateException: [name] cannot be read: invalid: No value", read.steps().get(2).reason(), read.table()),
 					() -> assertEquals("IllegalStateException: The list cannot be read: invalid: No query", queried.steps().get(3).reason(), queried.table()),
-					() -> assertEquals("IllegalStateException: Lookup [category] cannot be searched: invalid: No search", searched.steps().get(2).reason(),
-										searched.table()));
+					() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED), outcomes(searched), searched.table()));
 	}
 
 	@Test
