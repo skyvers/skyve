@@ -399,8 +399,9 @@ Everything is additive and off by default.
 - **MCP.** The current specification revision (2026-07-28) is stateless and has no `initialize` handshake. Clients on
   the 2025 revisions still send one. The prototype serves both.
 - **Weaknesses phase 1a found, outside the agent code.** `SmartClientListServlet` and `DocumentQueryListModel`
-  accept a filter or sort on any binding of the document, and the list servlet does not check `canReadDocument`;
-  `RestService.query` does not call `EXT.checkAccess`. Not fixed. Two more were fixed in 1a: customer scope had no
+  accept a filter or sort on any binding of the document; `RestService.query` does not call `EXT.checkAccess`. (The
+  list servlet does check `canReadDocument`, at `SmartClientListServlet.java:305`; an earlier version of this line said
+  it did not.) Not fixed. Two more were fixed in 1a: customer scope had no
   `CR_DC` document permission, so roles merging to it failed sign-in; and the HTTP trace (`trace.http`) logged
   `Authorization` and `Cookie` headers.
 
@@ -1121,6 +1122,8 @@ What phase 2 inherits:
 - a form answer guards against the model's mistakes and prompt injection, not a client that lies; URL-mode
   elicitation or confirmation in the person's own browser (phase 6) is the stronger path;
 - not run: a cluster, a database other than H2, an interactive client answering a form.
+
+Phase 2's plan is [plan_agent_mcp_2.md](plan_agent_mcp_2.md): a draft whose questions P1 to P15 await Mike.
 
 ### Later phases
 

@@ -1,0 +1,630 @@
+# Plan: Agent phase 2 - Full operation coverage
+
+Draft, 9 December 2026, for Mike's answers to P1 to P15 under [Decisions proposed](#decisions-proposed). Nothing is
+built until they are answered. Research notes, read from `cockpit` b0cec0fb9a: `~/skyve-sail-work/agent-2/research/`,
+cited below as R1 (grids and zoom), R2 (questions and content), R3 (the `agent` UX/UI and access), R4 (client-only
+event actions, lookups, `ok`, the remaining refusals) and R5 (the browserless SAIL executor and parity), with their
+section numbers (R1.6 is section 6 of R1).
+
+## Summary
+
+Phase 2 makes the conversation engine cover what a person can do on an edit view, so that an agent with a user's
+`write` token can work through any view an application already has ([plan_agent_mcp.md](plan_agent_mcp.md),
+implementation table row 2: "Full operation coverage: grids, zoom, lookups, content, questions; the `agent` UX/UI;
+browserless SAIL executor"). It also builds the SAIL executor that runs scripts through the engine with no browser, and
+the parity test that keeps the engine and the renderers from drifting.
+
+Phase 2 is Large, so it is proposed as three sub-phases, each run as 1b was (streams, one combined review per stream,
+an Opus correctness review, a phase gate, a report to Mike, stop) (P1):
+
+| Sub-phase | Delivers | Size |
+|---|---|---|
+| **2a Rows and zoom** | The action policy that decides which actions need a person or are closed to agents (FOR-MIKE 5 of 1b), first; a zoom stack in the conversation; data grids and repeaters in the observation, with add, zoom, inline edit, remove and select; list grids, list repeaters and tree grids on a view; the `zoomIn` widget; a lookup's Edit and New; `ok` and `zoomOut`; a skeleton SAIL engine executor that drives the new operations | Large |
+| **2b Questions, content, client events, the `agent` UX/UI** | Bizlet questions answered by the person (elicitation) or the agent (`answer`); content fields in the observation, clear, `attach` and `download`; emulation of SmartClient's client-only event actions (decision 53); the `agent` UX/UI in the admin router with access worked out per UX/UI (decision 19); membership widgets, geometry as WKT, read-only display widgets | Medium to Large |
+| **2c The executor and parity** | The full engine executor in `skyve-sail`; parity layer 1 (the kitchen-sink and converters scripts' own assertions, run through the engine in H2, in the unit build); parity layer 2 (audit rows of a browser run and an engine run on one server, in the SAIL gate) | Medium to Large |
+
+With no `<agentRoles>`, an application differs from 1b only by an annotation on some admin actions, a router entry
+that serves no page, and the tools a `write` token lists.
+
+## Scope
+
+### In scope
+
+**2a Rows and zoom**
+
+1. **The action policy** (P2, P3). An annotation on an action class says that an agent may run it only after a person
+   confirms (`human`), or never (`never`). The engine checks it wherever it runs an action: `action`, a widget's
+   `server` handler during `set`, a grid's handlers during `select`, `add`, `remove` and `zoomOut`. `human` holds the
+   operation for the person exactly as 1b holds `delete` (form elicitation where the client offers it, otherwise
+   `humanConfirmationRequired`); `never` answers `notForAgents`. Admin's destructive and external-effect actions are
+   tagged. It ships before, or with, grids: grid select is what makes Restore and Delete Backup reachable (R3.5).
+2. **The zoom stack** (R1.6). A conversation holds a stack of frames: binding prefix, the child bean, its view, and
+   (in 2b) its client override record. The top frame is the current bean: `observe`, `set`, `get`, `find`, `action`
+   and the guard work against it. Only the root frame can `save`, `ok` or `delete`; `cancel` ends the whole
+   conversation at any depth.
+3. **Data grids and repeaters** (R1.1 to R1.5). The observation lists each grid on the current view with its
+   columns, its first rows (typed values and bizId) and what it offers (add, zoom, remove, select, inline edit per
+   column), worked out by the guard from the view and the bean. Rows are addressed by bizId (P4). Repeaters are
+   read-only.
+4. **List grids, list repeaters and tree grids on a view** (R1.3, R1.7). Rows come from the grid's list model with its
+   parameters and filter parameters taken from the server bean; the engine builds its own criteria, and never takes
+   them from the agent beyond `rows`' typed filter (P6). Zoom and add open the row in a new conversation, or as a frame
+   when the grid continues the conversation. Select writes `selectedIdBinding` and runs the grid's selected handlers.
+   A tree grid is a list grid with each row's parent id.
+5. **Associations**: the `zoomIn` widget, and a lookup's Edit and New, as frames in the same conversation, as
+   SmartClient does (R4.2). Leaving the frame fires the lookup's `edited` or `added` handlers (P5).
+6. **`ok` and `zoomOut`** (R4.3). `ok` saves with `preExecute(OK)` and ends the conversation. `zoomOut` validates the
+   child (as PrimeFaces' `ZoomOutAction` does), runs `preExecute(ZoomOut)`, pops the frame and runs the grid's or
+   lookup's handlers. The observation lists `OK`, `Cancel` and `ZoomOut` where the view offers them, so an agent can
+   see its exits.
+7. **A component test** (R4.5). Fields inside a `component` work today by inheritance with no test; 2a adds one over
+   an admin view that uses components.
+8. **The engine executor skeleton** (R5.6). `SailEngineExecutor` in `skyve-sail`, with the steps that map to 1b's tools
+   and an H2 runner that reports any other step as "not yet supported". Each 2a operation is accepted when the kitchen
+   sink script that uses it runs through the engine.
+
+**2b Questions, content, client events, the `agent` UX/UI**
+
+9. **Bizlet questions** (decision 56; R2.1). The engine marks `set`, `action`, `save`, `ok`, `delete`, `add`, `remove`,
+   `select` and `zoomOut` askable, and unmarks before the observation and `postRender`. A question rolls the call back
+   and holds a pending question in the conversation (the tool, its arguments, the answers so far, bound to the
+   principal, the conversation and the bean's lock, 5 minutes). Who answers is P7.
+10. **Content** (R2.2; P8). The observation reports a content field's file name, type and size, never its bytes. `set`
+    of `null` clears it. `download` returns a content field's file (an `image` block for images, an embedded resource
+    for the rest), capped. `attach` stores a file given as base64 and sets the field through the `set` path, with the
+    size, file-name and media-kind checks the browser upload makes, moved into a shared helper. A signature is refused
+    (a person's act).
+11. **Client-only event actions** (decision 53; R4.1). The engine emulates SmartClient's `setDisabled`, `setInvisible`,
+    `toggleDisabled` and `toggleVisibility`, per frame, with conditions taken as of the last server answer (P9). The
+    `clientOnlyHandler` refusal goes.
+12. **The `agent` UX/UI** (decisions 19, 54; R3). A `<uxui name="agent">` entry in admin's `router.xml`, so every
+    assembled application gets it. Access is then checked for `agent`, not any UX/UI, on the read and the write side
+    (P10). Admin's menu names `agent` wherever it names `external`.
+13. **The remaining widgets** (R4.5): `listMembership` and `checkMembership` set with a list of bizIds, checked against
+    the candidates as a lookup's value is; geometry set and got as WKT; `progressBar`, `blurb`, `label` and `link` shown
+    read-only in the observation.
+14. **Refusals that say what they are** (R2.3, R2.4). Download, report, BizPort and upload actions, and background tasks,
+    stay refused, with a message that names the kind and says nothing ran.
+
+**2c The executor and parity**
+
+15. **The full engine executor** (R5.2, R5.3): every SAIL step that has a meaning without a browser, display text turned
+    into typed values with the attribute's converter (`BindUtil.fromString`), and typed values formatted back for
+    `testValue`; the test strategy loop copied from `InterpretedWebDriverExecutor`, not extracted (R5.1.3); login as a
+    principal built in-process; deletes confirmed through `AgentService.confirm` (P13).
+16. **Parity layer 1** (R5.5.6; P14). The kitchen-sink and converters suites, and admin members 02, 03, 08 and 11,
+    run through the engine executor in H2 in the unit build. Their assertions are the oracle. Known differences are a
+    named table in the test, each with its reason.
+17. **Parity layer 2** (R5.5; P14). One SAIL IT per chosen member, on a deployed server inside a backup bracket: the
+    browser leg, then the engine leg over `/mcp`, each leg's audit rows normalised and compared operation by operation.
+    In the SAIL gate Mike runs, not the unit build.
+18. **Docs**: `docs/sail.md` ("Other executors" and the op-code checklist), `docs/architecture-design.md`'s agent
+    section, `docs/skyve-12-changes.md`.
+
+### Out of scope
+
+- Download, report and print, BizExport, BizImport and upload actions (R2.3). A later phase, after the content transfer
+  path is settled.
+- Background tasks (R2.4). The refusal stays; a real version is Large and needs a status record that does not exist.
+- A separate upload endpoint and MCP's draft file inputs (SEP-2356) (R2.2.4). P8 decides what 2b does instead.
+- Questions with choices or text answers (the server-side questions spec lists them as later); a per-question "needs a
+  person" flag (P7 d).
+- Elicitation for clients on the 2025 revisions (it needs a stream `/mcp` does not have) and URL-mode elicitation.
+- The `comparison` widget, chart and map data, `inject` and custom JavaScript (R4.5).
+- SAIL steps with no meaning without a browser: `navigateTree`, `navigateMap`, `navigateCalendar`, `switchMode`, the
+  four JavaScript steps, browser `call`s; `dataGridMove`, `dataGridLink` and `listMembershipMove` (reordering).
+- Admin suite members that need the server: backup, restore, jobs, mail, the Control Panel (R5.4.4).
+- Tasks (phase 3), OAuth, REST over the service.
+- The browser-path list weaknesses (SmartClient and Vue request criteria, the implicit-parameter override): their own
+  plan (`plan_list_access` on `skyve12`). The engine builds its own criteria, so it does not wait for them.
+- Hiding admin views from agents (P3 explains why the policy is used instead).
+
+### Locked assumptions (from the programme's decisions)
+
+| Decision | What it fixes for phase 2 |
+|---|---|
+| 15, 16 | The view is the guard for everything an agent does for a person; grids, zoom and handlers included |
+| 19, 54, 60, 67 | `agent` is the UX/UI name; with no agent view the generic view; access per UX/UI once the router names it (2b) |
+| 20 | Exposure on by default for users with an agent role; an application can withhold through the `agent` UX/UI |
+| 23 | Associations take an identity checked against what the widget would offer (rows of a grid, candidates of a membership) |
+| 44 | Operation names are domain words, not SAIL step names; SAIL reaches the engine through an executor |
+| 50 | Skyve's type names on the wire; decimals at the type's scale |
+| 51 | The observation grows to grids, last in the order |
+| 52, 69 | `confirmed: true` for a confirm text; a person confirms deletes and external effects, by elicitation or in the UI |
+| 53 | Client-only event actions emulated per conversation, cleared at each server answer, conditions as of the last answer |
+| 55, 72 | Affinity by the `Authorization` header; in-process locks |
+| 56 | A bizlet question answers as a pending question |
+| 64 | camelCase tools, `structuredContent` with an `outputSchema`, refusals as tool errors with a code |
+| 66 to 76 | 1b's contracts: the nine tools, the store, the cache, the secret rule, scopes, the audit context, the rate key, `set` lists |
+| Mike's conventions | Fail loudly; no repeated getters; no test seams in production code; plain imperative code; no Spotless; never bump `WEB_RESOURCE_FILE_VERSION`; servlets in web.xml with a Spring matcher |
+
+### Decisions proposed
+
+Each has options and a recommendation. The plan is written to the recommendations; an answer that differs changes the
+named sections only.
+
+**P1. Split phase 2 into 2a, 2b and 2c.**
+
+- (a) **Three sub-phases**, in the order above, each with its own streams, phase gate and report. 2a carries the risk
+  (the zoom stack) and the safety fix (the action policy); 2b is four independent items; 2c needs 2a and 2b's
+  operations.
+- (b) Two: 2a as above plus questions; 2b the rest with the executor. Fewer gates, but the second half mixes the
+  executor with four product items, and the parity run would find 2b's drift only at the end.
+- (c) One phase. About 4,000 lines of product code and 6,000 of tests in one gate; too much for one review.
+- *Recommended: (a).* Each sub-phase is about 1b's size, which ran in a day with all gates. 2b's items touch the engine
+  in different places, so they can run as parallel streams.
+
+**P2. How an action says that an agent needs a person, or may not run it** (FOR-MIKE 5 of 1b; R3.5).
+
+- (a) **An annotation on the action class**, `@AgentPolicy(human)` or `@AgentPolicy(never)`, in
+  `org.skyve.metadata.controller`. One place per action; it covers every view and customer override that declares the
+  action; downstream code tags its own actions with no metadata change. Not visible in the view XML.
+- (b) A property on the view's `<action>` (`ActionMetaData` already has `properties`). No XSD change, but per
+  declaration: an action declared in the generic and desktop views must be tagged in both, and a forgotten one is open.
+- (c) An attribute in `view.xsd`. Visible and proper, but costs the XSD copies, JAXB, the fluent builder and every
+  reader of view metadata, and phase 3's task contract will define effect classes anyway.
+- (d) Every action with a `confirm` text needs a person. Smallest code, but gates about 45 harmless actions ("Are you
+  sure?" on a cache evict, Approve on the fixture), misses the dangerous ones with no confirm (`Backup`, `Create`,
+  `Drop`, `Sync`, `DeleteTestData`), and ties security to UI wording.
+- *Recommended: (a).* `never` exists because a form answer relayed by an MCP client is not strong enough for some
+  actions (P3). Absent means today's rule (`confirmed: true` for a confirm text). Phase 3's task contract uses the same
+  word, `human`, for its confirmation policy.
+
+**P3. Which admin actions are tagged, and no hiding of admin views.**
+
+- `never`: `Truncate`, `TruncateAuditLog` (it can erase the audit rows of the agent's own calls), `Drop`, `Create`,
+  `Sync` (schema DDL), `DeleteTestData`, `GenerateTestData`, `SwapCustomer`, `ExecuteQuery` (BizQL; whether it can
+  update was not checked), `ExecuteSAIL`.
+- `human`: `Restore`, `DeleteBackup`, `Backup`, `DropIndexing`, `Reindex`, `ReindexData`, `ReindexContent`,
+  `RefreshDocumentTuples`, `SendNow`, `TestSend`, `CreateFiles`, `DeleteBatch`, `InviteUsers`, `CreateUsers`,
+  `ResendActivation`, `SignOutEverywhere`, `CancelJob`, `RerunJob`, `DeleteCompletedJobs`, monitoring `Purge`, the cache
+  stop, start and evict actions, and the Tag bulk actions (`Clear`, `TagAll`, `PerformCombination`,
+  `BulkDocumentAction`).
+- Views are not hidden. Data Maintenance and the Control Panel have no `<uxui>` list in admin's menu, so hiding them
+  from agents would mean listing every other UX/UI by name, which would hide them from downstream applications' own
+  UX/UIs (`supportCentre`, `kiosk` and the like, R3.4). The policy is the control; the DevOps role already limits who
+  reaches them.
+- *Recommended: as listed.* The stream checks each class before tagging and puts any it is unsure of in FOR-MIKE.
+
+**P4. The tools for rows and zoom.**
+
+- (a) **Seven tools**, row addressed by bizId:
+  - `zoomIn {conversation, binding, row?}`: a data grid's row, or an association (the `zoomIn` widget, a lookup's Edit);
+  - `add {conversation, binding}`: a new row of a data grid (zooms into it unless the grid is inline), or a new record
+    for a lookup (New) or list grid;
+  - `remove {conversation, binding?, row?}`: a data grid's row, or the zoomed-in row itself;
+  - `select {conversation, binding, row}`: a grid row, for `selectedIdBinding` and the selected handlers;
+  - `rows {conversation, binding, filter?, sort?, offset?, limit?}`: more rows of a grid than the observation shows;
+  - `zoomOut {conversation}` and `ok {conversation, confirmed?}`.
+  - Inline cells are set with `set`, whose items gain optional `grid` and `row` fields.
+- (b) One `grid` tool with an `op` argument. Fewer tools to list, but each op has different arguments, so the schema
+  becomes a union that clients handle badly (the Inspector already warns on 1b's typed `value` union).
+- (c) Rows addressed by position, or by either. Positions move when a row is removed or the grid is sorted; the
+  observation gives every row's bizId, and the SAIL executor turns a script's row number into a bizId itself.
+- *Recommended: (a), bizId only.* A `write` token then lists 20 tools (13 in 1b), and 23 after 2b. New refusal codes:
+  `zoomedIn` (save, ok or delete below the root), `notZoomedIn` (`zoomOut` at the root), `notForAgents` (P2).
+
+**P5. Where SmartClient and PrimeFaces differ, which the engine follows** (R1.2, R4.2, R4.3).
+
+| Behaviour | SmartClient | PrimeFaces | *Recommended for the engine* |
+|---|---|---|---|
+| Removing a grid row | In the browser; no `preExecute(Remove)` | `RemoveAction` on the server, `preExecute(Remove)` | **PrimeFaces**: the bizlet's rule runs |
+| Leaving a zoom | ZoomOut applies the child | Validates the child (`validateBeanAgainstDocument`) first | **PrimeFaces**: an agent gets the child's errors before it leaves |
+| Discarding a zoomed child's edits | No Cancel below the root | None | **Neither**: no discard; `remove` a new row instead |
+| A lookup's Edit and New | Zoom into the association in the same conversation | Not offered | **SmartClient** (the only one) |
+| A lookup's `edited`/`added` handlers | Not fired since #231 (by reading; not run) | Ignored | **Fire them**, as the metadata says, and fix SmartClient (P15) |
+| `zoomIn` on an empty association | Refused ("cannot zoom empty reference") | Instantiates a bean | **SmartClient**: refuse; `add` makes a new one |
+| A data grid's `onAdded` handlers | Never fired | Never fired | **Not fired**, and noted as dead metadata |
+| `ok` | Save, then close | Save, then close; `preExecute(OK)` | Both agree |
+
+**P6. List grids on a view.**
+
+- (a) **In 2a.** Rows from the grid's list model with the bean's parameters and filter parameters; the agent's only
+  input is `rows`' typed filter on the model's filterable columns, as 1a's `query` takes it. Zoom and add open a new
+  conversation (returned in the answer) when the grid does not continue the conversation, and a frame when it does.
+  Select is checked as a lookup value is (the row must be in the list with its parameters). A tree grid is a list
+  grid with each row's parent id; expanding is not a concept.
+- (b) Data grids only in 2a, list grids in 2b. Smaller 2a, but Restore's backups list is a list grid, so the action
+  policy would ship ahead of what it guards, and half the kitchen-sink scripts' list steps wait.
+- *Recommended: (a).*
+
+**P7. Who answers a bizlet question, and what else may happen while one is pending** (R2.1.7).
+
+- (a) **The person, through form elicitation, when the client offers it (2026-07-28 clients); otherwise the agent,
+  through `answer {conversation, id, code}`.** The tool's description tells the agent to ask its user and not to
+  guess. The answer is recorded with the call it replays.
+- (b) Always the agent. Simple, but a model may answer yes to every "charge a fee?".
+- (c) Always a person. Headless and older clients then cannot finish any operation that asks.
+- (d) As (a), plus a flag on `Question` so the bizlet author marks questions that need a person. A Skyve API change;
+  wait for a real case.
+- While a question is pending, `set`, `action`, `save`, `ok`, `delete` and the row tools are refused
+  `questionPending`; `observe`, `get`, `find`, `rows`, `answer` and `cancel` work. The browser's dialog is modal; the
+  stored call must not run on state that has moved on.
+- *Recommended: (a), with mutating calls refused while pending.*
+
+**P8. Content: how the bytes travel** (R2.2.4). The `/mcp` body is capped at 64 KiB and read before the token is
+checked.
+
+- (a) Inline base64 only, within 64 KiB: files up to about 48 KiB. No transport change. Enough for a signature-sized
+  image; not for a receipt photo, the prototype's motivating job.
+- (b) **Check the token before reading the body, and allow a larger body only to an authenticated `write` token**, up to
+  the content upload limit (`UPLOADS_CONTENT_MAXIMUM_SIZE_IN_MB`, default 10). `attach` then takes real receipts from a
+  client program; a model still cannot write 13 MB of base64, but a host can. The reorder also stops an unauthenticated
+  caller making the server read 64 KiB.
+- (c) A separate token-authenticated upload endpoint returning an upload id that `attach` binds. Cleanest for large
+  files, but a second protocol outside MCP that clients must learn; MCP's file-input proposal may land differently.
+- Downloads: an `image` block or an embedded resource, capped at 1 MiB (a constant), with `ContentServlet`'s two checks
+  and the view guard.
+- *Recommended: (b), with the 1 MiB download cap.*
+
+**P9. Client-only event actions** (R4.1).
+
+- (a) **Emulate SmartClient** (the only client that applies them; PrimeFaces ignores them), with conditions snapshotted
+  at each server answer, one override record per zoom frame, cleared at every operation that would give the browser a
+  server answer. The observation adds `clientOverrides` when it is not empty.
+- (b) As (a), with conditions evaluated live when the action runs. Simpler, and differs only when an earlier `set` had
+  no handler; the parity run would need that case excluded.
+- (c) Keep refusing `clientOnlyHandler`. 1b's behaviour; leaves `ConditionsFixture`'s 76 handlers unreachable.
+- *Recommended: (a).* The toggles appear in no view, so the stream adds fixture handlers for them.
+
+**P10. Access per UX/UI for agents** (R3.3).
+
+- (a) **Per name, as for every other UX/UI** (decision 19). A menu item or role access with a `<uxui>` list reaches
+  agents only if it names `agent`; one with no list reaches every UX/UI, agents included. Phases 1a and 1b are not
+  released, so nothing an agent reaches today is taken from an installation. Admin's menu gains `<uxui name="agent"/>`
+  wherever it names `external` (DataGroup, SecurityLog, the mail log, DocumentCreator, Reports, the audit list);
+  desktop-only items (Tag, Snapshots, heap dumps, report designer) stay for people.
+- (b) `agent` counts as `external` unless a list names `agent`. Keeps the most reach, but is unlike any other UX/UI and
+  makes withholding awkward (a list must drop `external` to drop agents).
+- (c) A negative form (`<uxui name="agent" exclude="true"/>`). An XSD and repository change for a need nobody has yet.
+- *Recommended: (a).* The read tools (`describeSystem`, `describeDocument`, `query`) drop a module with no visible
+  document or query.
+
+**P11. Where the `agent` router entry lives.**
+
+- (a) **Admin's `router.xml`**, which every application assembles, with one route whose criteria name module `admin`,
+  so that an application's own `agent` UX/UI (none found, R3.4) is not masked by it.
+- (b) skyve-war's global `router.xml`. Every downstream application owns a copy and would have to add it.
+- *Recommended: (a).* `DefaultUxUiSelector` is unchanged: `/mcp` never selects a UX/UI, and `agent` is not offered as a
+  mode to people.
+
+**P12. What phase 2 leaves out** (R2.3, R2.4, R4.5). Download, report, print, BizExport, BizImport and upload actions;
+background tasks; `comparison`; chart and map data. Their refusals name the kind and say that nothing ran.
+*Recommended: confirm.* The first four need the content path of P8 and a later phase of their own.
+
+**P13. The SAIL engine executor** (R5).
+
+- **Where it runs.** In-process on H2 (the engine already runs in H2 tests), not over `/mcp`, except in parity layer 2.
+  A script's `login` builds an `AgentPrincipal` for the user, as the agent tests do; no token.
+- **Deletes.** (a) **The executor confirms each delete through `AgentService.confirm`**, standing in for the person;
+  no new bypass, and the confirm path is exercised. (b) A server setting that lets a test principal skip the person:
+  a bypass in production code. (c) Refuse deletes in engine runs: 39 of the kitchen-sink script's steps fail.
+- **Views.** (a) **The engine keeps the `agent` UX/UI** (the generic view), and a step that names a widget only a
+  `desktop` or `tablet` view has is a listed difference. (b) The executor names the script's UX/UI, which needs a UX/UI
+  carried on `AgentPrincipal` for tests only: a test seam in production code. 
+- *Recommended: in-process, (a) for deletes, (a) for views.*
+
+**P14. Parity.**
+
+- **Layer 1 in the unit build**, as 2c's gate: the kitchen-sink and converters suites and admin members 02, 03, 08 and 11
+  through the engine in H2, every assertion that the browser suites pass held to, and a named table of known
+  differences.
+- **Layer 2 in the SAIL gate Mike runs**, on customer `demo` (it has the audit interceptor; `bizhub` has not):
+  audit rows of the browser leg and the engine leg compared after normalising ids, versions, times, `{run}` tokens and
+  the agent-only audit columns. `{run}` is normalised after capture, so `RunState` needs no new API.
+- *Recommended: as written.* The converters suite's `dataEnter` and `testValue` pairs are, in effect, a test vector
+  table for every converter, so they come first.
+
+**P15. Bugs found on the way, outside the agent code.**
+
+| Bug | Where | Since | *Recommended* |
+|---|---|---|---|
+| SmartClient `setDisabled` calls `_updateDisabledState`, which nothing defines, so a `setDisabled` handler throws and a rerender after it never runs (by reading; not run) | `editView.js:1633` | #231 (0e644f4974), on master, ee11, skyve12, cockpit | Fix on master (`this._setDisabled(...)`, as before #231), after a browser check on `AgentFixture`'s priority check box; it must be in before 2c's parity |
+| SmartClient no longer fires a lookup's `edited` and `added` handlers after zooming out: the callbacks sit inside a grid-only branch (by reading; not run) | `editView.js:566-616` | #231 | Check in a browser with `ConditionsFixture`'s lookup; if confirmed, fix on master, or ask whoever owns #231 whether it was meant |
+| A PrimeFaces handler made only of client-only actions builds `action('null')`, which would throw (by reading; not run) | `ComponentBuilder.java:1489-1493` | | Check with `ConditionsFixture` in PrimeFaces; fix on master if confirmed |
+| Data Maintenance's generic view uses the confirm key `...trucate.confirm`, which no bundle has | `DataMaintenance/views/edit.xml:232` | On master | One-line fix on master |
+| The programme plan says the list servlet does not check `canReadDocument`; it does (`SmartClientListServlet.java:305`) | `plan_agent_mcp.md` | | Corrected in this plan's commit |
+
+## Affected modules
+
+| Module | 2a | 2b | 2c |
+|---|---|---|---|
+| `skyve-core` | `@AgentPolicy`; `ViewGuard` grid model, zoom prefix, lookup Edit/New, `zoomIn` widget; `ActionAvailability` grid operations | `ViewGuard` override record; display widgets | `ContextualExecutor` untouched; nothing else expected |
+| `skyve-ext` | `AgentAnswer` codes; `AgentService` Javadoc | `DialogsProtocol` setter for answers; the shared upload checks (if they move here) | |
+| `skyve-web` | Engine frames, grid and list operations, `ok`, `zoomOut`, the policy hold; tools and schemas; `McpServlet` hold texts | Questions, content tools, emulation, per-UX/UI access, read-tool changes; `McpServlet` body order and question elicitation | |
+| `skyve-sail` | `SailEngineExecutor` skeleton and runner | Steps for 2b's operations | The full executor; layer 2 helpers |
+| `skyve-war` | Admin action tags; fixture additions; H2 tests; the H2 SAIL runner base | Admin `router.xml`; admin menu `agent` names; toggle fixture handlers; H2 tests | Layer 1 test; layer 2 IT |
+| docs | `skyve-12-changes.md`, architecture | the same | `sail.md` |
+
+## Dependencies
+
+- Phase 1b, merged into `cockpit` (b0cec0fb9a).
+- P15's SmartClient `setDisabled` fix before 2c's parity run, and a browser check of the lookup handlers before 2a
+  fires them in the engine (the engine follows the metadata either way; the check decides whether SmartClient is fixed).
+- Nothing from Flows (F1 to F3) or the list access plan. F1 can run beside phase 2 once the cockpit is merged into
+  `skyve12`.
+- The server-side questions spec's implementation (in; R2.1.1).
+
+## Backward compatibility
+
+Phases 1a and 1b are not released, so the agent surface can still change. For applications:
+
+- **New annotation.** `@AgentPolicy` is additive; untagged actions behave as in 1b.
+- **Admin's router gains an `agent` UX/UI** with one admin route. Nothing selects it for a person. An application with a
+  UX/UI already named `agent` must rename it (decision 54; none found among 593 routers, R3.4).
+- **Access per UX/UI** (P10): a downstream menu item that lists UX/UIs reaches agents only if it names `agent`. The
+  upgrade note says so, with an example.
+- **New tools and observation keys** for `write` tokens. Existing keys keep their meaning; `actions` gains `OK`,
+  `Cancel` and `ZoomOut` entries.
+- **Content uploads by agents** go through the same checks as the browser's; P8 (b) changes `McpServlet` to read the
+  token before the body, which no client can see.
+- No schema change, no `skyve.json` change, no generated-code change beyond admin's regenerated domain if the menu edit
+  needs it.
+
+## Current state observed
+
+Read at b0cec0fb9a; the research notes hold the cites.
+
+- **The engine refuses every widget inside a grid or repeater** (`notOnView`, `ViewGuard.inDataWidget`), lists no
+  grids, has no zoom, and answers `unsupported` for collections, inverses, content, image and geometry (R4.4 lists every
+  refusal site).
+- **Zoom in both renderers is a stack in one conversation**: SmartClient's in the client (each request carries `_b`),
+  PrimeFaces' in `FacesView.zoomInBindings` (R1.2, R4.2.4). The child view is the child document's edit view; a
+  zoomed view offers only ZoomOut, and Remove for a grid row (`editView.js:1176-1186`).
+- **Grid operations are not in `ActionAvailability`** (Add, ZoomIn, Remove, Select) (R1.4).
+- **Server-side questions are built** for SmartClient and PrimeFaces (`Dialogs`, `DefaultDialogs`, `DialogsProtocol`,
+  `DialogsFixture`); the engine never marks a request askable, so a question answers 500 (R2.1).
+- **Content is uploaded by a Faces page** that stores the bytes at once and lets the opener set the id; the size,
+  name and media checks live in the page, not the shared helper; `ContentServlet` serves downloads to session users only
+  (R2.2.2).
+- **Client-only event actions** run only in SmartClient, and SmartClient's `setDisabled` appears broken (R4.1.2). They
+  are used in two fixtures only (R4.1.8).
+- **1b's human confirmation is wired for `delete` only** (`DefaultAgentService` line 263, the `run` switch, the hold
+  text) (R3.5).
+- **Access for agents is checked in any UX/UI** at five call sites (R3.3); a `views/agent/` view is found without a
+  router entry, but is neither validated by `generateDomain` nor processed for accesses (R3.1).
+- **SAIL has 65 step types**; about 51 map to an engine call, 22 of them needing phase 2. By tag count, about 77% of
+  the kitchen-sink conformance steps, 94% of the converters steps and 78% of the admin steps use operations 1b already
+  has (R5.2, R5.4.4). The scripts delete their own data, so a bean diff after a run finds nothing (R5.5.1).
+
+## Implementation plan
+
+### Contracts fixed here
+
+These are settled before any stream starts, so that streams can code against them.
+
+**The observation** gains, for the current frame:
+
+```json
+{
+  "zoom": [{"binding": "lines", "row": "<bizId>", "document": "kitchensink.OrderedGridFixtureRow", "title": "..."}],
+  "grids": [{
+    "binding": "lines", "kind": "dataGrid", "label": "Lines", "inline": false,
+    "canAdd": true, "canSelect": true,
+    "columns": [{"binding": "amount", "label": "Amount", "type": "decimal2", "editable": false}],
+    "rows": [{"bizId": "...", "values": {"amount": 20.00}, "canZoom": true, "canRemove": true}],
+    "total": 3, "truncated": false
+  }],
+  "pendingQuestion": {"id": "...", "title": "...", "message": "...", "buttons": ["YES", "NO"]},
+  "clientOverrides": [{"binding": "priorityTarget", "disabled": true}]
+}
+```
+
+- `zoom` is the path from the root, outermost first; absent at the root.
+- A list grid has `kind` `listGrid`, `listRepeater` or `treeGrid`, a `query` or `model` in place of `binding`, a
+  `name` (the widget id when the view gives one, else the query or model name, with `#2` and so on when repeated), and
+  rows with `module` and `document` for `open`. A tree grid's rows carry `parentId`.
+- At most 50 rows per grid in the observation; `rows` pages up to 200.
+- Values are typed as 1b's are (`AgentValues`); a `secret` column is never sent (decision 73).
+- `actions` gains `OK`, `Cancel` (root) and `ZoomOut` (in a frame) when the view offers them.
+- A content field's value is `{"fileName", "contentType", "size"}` or null (2b).
+
+**The tools** (P4, P7, P8): `zoomIn`, `zoomOut`, `add`, `remove`, `select`, `rows`, `ok` (2a); `answer`, `attach`,
+`download` (2b). Each answers the observation, except `download` (the file) and `ok` (`{"saved": true, "bizId"}`).
+
+**Refusal codes** added: `zoomedIn`, `notZoomedIn`, `notForAgents`, `questionPending`, `tooLarge`.
+
+**`@AgentPolicy`** (skyve-core, `org.skyve.metadata.controller`): retention runtime, target type, one value of
+`AgentPolicy.Kind` (`human`, `never`). Javadoc says what each does and that absent means 1b's rule.
+
+**The hold generalised.** 1b's `PendingConfirmation` gains the tool name and a digest of the arguments, so a person's
+confirmation of one operation cannot run another; `AgentService.confirm`'s contract is unchanged in shape. 2b's pending
+question is a sibling record using the same binding (principal, conversation, the bean's lock, 5 minutes).
+
+### 2a: the guard
+
+- **Grid model** (R1.4). `ViewGuard` records each data grid, data repeater, list grid, list repeater and tree grid on
+  the view as applied to the bean: binding or query/model, kind, visible, enabled, `inline`, the show and disable
+  conditions for add, zoom, edit and remove (after `ActionVisitor`'s default expansion), selected id binding, the
+  handler lists (added, edited, removed, selected), and columns (bound columns with `editable`; container columns'
+  buttons and links as action triggers). Per row the engine adds the document permissions (`canCreateDocument`,
+  `canReadDocument`, `canUpdateDocument`, `canDeleteDocument` on the child; update on the parent for an inline edit
+  or remove).
+- **Inline cells** go through the same field rules as `recordField`, with the prefix
+  `<binding>ElementById(<bizId>).` (BindUtil's element form).
+- **Associations**: a `Zoomable` record for the `zoomIn` widget (visible, enabled, non-empty value) and, on a lookup's
+  `Field`, `editable`, `editAllowed` and `addAllowed` (R4.2.4).
+- **Zoom prefix**: the guard runs against the top frame's bean and view; bindings it reports are relative to that bean,
+  and the engine prefixes them when it writes.
+
+### 2a: the engine
+
+- **Frames** on `AgentWebContext` (serialised with it): binding from the root, the child's module and document, and
+  (2b) the override record and pending question. The current bean is `BindUtil.get(root, binding)`. `observe`, `set`,
+  `get`, `find` and `action` use the top frame's view and bean.
+- **Operations** (P4, P5):
+
+| Tool | Checks | Runs |
+|---|---|---|
+| `zoomIn` grid row | grid visible and enabled, zoom offered, row in the collection, read on the child | `preExecute(Edit, child, parent)`; push |
+| `zoomIn` association | `zoomIn` widget or lookup Edit offered; value not null; update on the referenced document for a lookup Edit | `preExecute(Edit)`; push |
+| `add` data grid | add offered; create on the child | `WebUtil.addNewElement`; `preExecute(Add)`; push unless inline |
+| `add` lookup | New offered; create on the referenced document | new instance, `SmartClientEditServlet.applyNewParameters`, `preExecute(Add)`, `BindUtil.setAssociation`; push |
+| `add` list grid | add offered; create | a new conversation (or a frame if the grid continues the conversation) with the grid's new parameters |
+| `zoomIn` list grid row | zoom offered; the row in the grid's list | a new conversation by bizId (or a frame) |
+| `remove` | remove offered for the row, or the current frame is a grid row; delete on the child or update on the parent | `preExecute(Remove)`; remove the element; the grid's removed handlers; pop if it was the frame |
+| `select` | select offered; the row in the grid (collection or list) | set `selectedIdBinding`; the grid's selected handlers |
+| `zoomOut` | a frame is open | apply; `validateBeanAgainstDocument` and the bizlet's `validate` on the child (errors answer `invalid`, frame kept); `preExecute(ZoomOut)`; pop; the grid's edited handlers or the lookup's edited/added handlers |
+| `ok` | at the root; OK offered | as `save` with `preExecute(OK)`; end the conversation |
+| `save`, `delete` | refused `zoomedIn` below the root | as 1b |
+
+- **The policy** is checked before any action runs: in `action`, in `handle` for a `server` event action, and in
+  every handler list a grid operation runs. `human` calls the generalised hold; `never` refuses `notForAgents`.
+- **List grids**: the list model as `find` builds one for a lookup (1b's `lookupQuery` path): model, query, or default
+  query; `setBean`; `addParameters` from the grid's parameters and filter parameters; the agent's filter only on
+  filterable columns, as `AgentQuery` does; paging; a bizId tiebreak on sort.
+- **Handlers**: one routine runs an event handler list for any source (field, grid, lookup), so that 2b's emulation
+  plugs in once.
+
+### 2a: the executor skeleton
+
+`org.skyve.sail.engine.SailEngineExecutor extends ContextualExecutor` (new files only; the browser harness is not
+edited). Steps that map to 1b's and 2a's tools; display text by the attribute's converter; others report "not yet
+supported" as a failed step with the step's name, so the H2 runner shows what remains. A runner base in skyve-war's
+test tree (`util.AbstractEngineSail`) runs a script file on H2.
+
+### 2b
+
+- **Questions**: `DialogsProtocol.markAskable`/`unmarkAskable` around the mutating operations; a public way for the
+  engine to set the answers so far on the request (`DialogsProtocol` gains a setter; `_q` is not faked); the catch by
+  cause chain in `DefaultAgentService.converse`; the pending question held as the delete's confirmation is (read the
+  conversation again, set the record, put it); `answer` appends `{id, code}` and replays the stored call; `McpServlet`
+  maps a pending question to `input_required` with a one-field enum form for clients that declare form elicitation,
+  and a `decline` or `cancel` to `humanDeclined`. A question in `open`, `postRender` or after a commit still fails
+  loudly (as in the browser).
+- **Content**: the observation's content value; `set` null; `attach` (binding, fileName, contentType, base64) with the
+  size, name and media checks shared with `ContentUploadView`, `canAccessContent`, a new `AttachmentContent` stored
+  outside the transaction as the browser does, the id set through the `set` path so handlers run; `download` with
+  `UserAccess.content` and `canAccessContent` and the guard; `McpServlet` reads the `Authorization` header and checks
+  the token before reading the body, and accepts up to the content upload limit for a `write` token (P8 b).
+- **Emulation**: the override record per frame; `ViewGuard.guard` takes it; four visitor overrides collect the
+  condition names to snapshot; the handler routine applies `set*` and `toggle*` actions and clears the record at each
+  server answer (R4.1.6 has the table).
+- **The `agent` UX/UI**: `UxUi.AGENT_NAME`; the admin router entry; `canAccess(access, AGENT_NAME)` at the five call
+  sites; `describeSystem` drops a module with nothing visible; admin menu `agent` names (P10); tests that a desktop-only
+  item is refused and an unlisted one reached.
+- **Widgets**: membership `set` with a bizId list checked against the candidates' list model; geometry as WKT through
+  the attribute's converter; display widgets as read-only entries.
+
+### 2c
+
+The full executor (R5.2's table), the layer 1 H2 test over the chosen suites with its table of known differences, the
+layer 2 IT (browser leg, audit read, restore, engine leg over `/mcp` with a `write` token issued and revoked by the
+test, audit read, normalise, compare), and the docs.
+
+### Streams
+
+As 1b: each stream in its own worktree and rsync'd Maven mirror, merged into the sub-phase branch by the orchestrator
+after its gate; product-code streams on Opus; one combined review per stream; one Opus correctness review before each
+phase gate; streams touch only the files they own.
+
+| Sub-phase | Stream | Builds | Owns |
+|---|---|---|---|
+| 2a | S1 `2a-guard` | The policy annotation, the guard's grid model, association records, `ActionAvailability` grid operations; admin tags (P3) and fixture additions; regenerated domain | skyve-core view and controller packages, `ViewGuardTest`; skyve-war admin action classes and kitchen-sink fixtures |
+| 2a | S2 `2a-engine` | Frames, the operations table, the policy hold, list grids, tools and schemas, `McpServlet` hold texts, H2 tests | skyve-web agent package and `mcp`; skyve-ext `org.skyve.agent` |
+| 2a | S3 `2a-sail` | The executor skeleton and runner; the kitchen-sink scripts' steps as acceptance for S2's operations | skyve-sail `engine` package; skyve-war `util.AbstractEngineSail` and its tests |
+| 2b | S4 `2b-questions` | Questions and `answer`, `McpServlet` question elicitation | the dialog protocol setter; the engine's question path |
+| 2b | S5 `2b-content` | Content observation, clear, `attach`, `download`, the shared checks, body order | content helpers, the content tools, `McpServlet` body handling |
+| 2b | S6 `2b-client` | Emulation, the `agent` UX/UI, widgets | `ViewGuard` overrides, router, admin menu, access call sites |
+| 2c | S7 `2c-executor` | The full executor and layer 1 | skyve-sail `engine`; skyve-war layer 1 test |
+| 2c | S8 `2c-parity` | Layer 2 | skyve-war layer 2 IT and helpers |
+
+2b's three streams all touch `ConversationEngine` and `DefaultAgentService`. The orchestrator sets the seams first
+(the handler routine and the hold from 2a make most of them), and merges S4 before S5 and S6 rebase.
+
+### Order
+
+1. P15's browser checks and master fixes, by Mike or a small branch, any time before 2c.
+2. 2a: S1 and S2 together (S2 codes against the contracts and merges S1 before its gate), S3 from S1's first merge.
+   Phase gate; report; stop for Mike.
+3. 2b: S4, then S5 and S6 together. Phase gate; report; stop.
+4. 2c: S7, then S8. Phase gate with the SAIL gate; report; stop.
+
+### Gate for each stream and sub-phase
+
+| Gate | What |
+|---|---|
+| Stream | Its tests; the touched agent tests; every refusal in its scope shown red (the guard patched out, the test failing); changed lines covered; ECJ 0 new against the sub-phase base; Sonar 0 on changed lines |
+| Sub-phase | The full unit and H2 suite; the acceptance checklist; every refusal red on the final tree; the Opus correctness review fixed; the three review-miner reviews; a real-client run with writes (Claude Code headless via `--mcp-config`, the TS SDK for elicitation); for 2c, the SAIL gate with layer 2 |
+
+## Acceptance checklist
+
+2a:
+
+- [ ] An agent adds a row to `OrderedGridFixture`'s grid, fills it in the zoomed view, zooms out, saves, and the row is
+      in the database; the same through `InlineGrid` with an inline `set`.
+- [ ] `zoomOut` with a required child field empty answers `invalid` with the field's message, and the frame stays.
+- [ ] `remove` runs `preExecute(Remove)`; a grid whose remove condition is true refuses.
+- [ ] `save` and `delete` in a frame answer `zoomedIn`; `zoomOut` at the root `notZoomedIn`.
+- [ ] A list grid on a view lists the rows its model gives with the bean's parameters, and `select` of a row the list
+      does not give is refused.
+- [ ] A `human` action reached through a grid's selected handler asks a person (form elicitation), and is refused
+      `humanConfirmationRequired` for a client without it; a `never` action answers `notForAgents`; a `server` handler
+      that runs a `human` action holds the operation. On the deployed server of the real-client run, Restore on Data
+      Maintenance asks a person and `Truncate` answers `notForAgents`.
+- [ ] A person's confirmation of one operation cannot run another (a different tool or arguments answers
+      `confirmationExpired`).
+- [ ] A lookup's Edit and New, and the `zoomIn` widget, zoom in the same conversation; New on an association attaches
+      the new record and it is saved with the parent.
+- [ ] `ok` runs `preExecute(OK)` and ends the conversation.
+- [ ] A field inside a `component` is set and got.
+- [ ] The kitchen-sink scripts' grid, zoom and lookup steps run through the skeleton executor.
+
+2b:
+
+- [ ] Each of `DialogsFixture`'s questions (once, twice, yes/no, on save, on delete, on rerender) is answered by the
+      agent through `answer` and by a person through elicitation, with the outcome the browser gives; a pending question
+      refuses `set` with `questionPending`.
+- [ ] A receipt image is attached, saved, observed with its name and size, and downloaded; a file over the cap is refused
+      `tooLarge`; a blocked file name is refused; a signature field is refused.
+- [ ] Every `ConditionsFixture` handler's client-only effect matches SmartClient's, and is cleared at the next server
+      answer.
+- [ ] With access per UX/UI, a desktop-only menu item is refused to an agent and an unlisted one is reached.
+- [ ] A list membership is set to bizIds the candidates give, and refused for one they do not.
+
+2c:
+
+- [ ] The converters and kitchen-sink suites, and admin members 02, 03, 08 and 11, pass through the engine in H2,
+      apart from the named differences, each with a reason.
+- [ ] Layer 2 compares the browser and engine legs' audit rows for the chosen members on a deployed server, with no
+      unexplained difference.
+- [ ] The programme item "The same SAIL script gives the same saved data through the browser and through the engine"
+      is ticked, with the scope stated.
+
+## Better engineering notes
+
+- **Three deciders of visible and enabled remain** (`ViewGuard`, `ViewJSONManipulator`, Faces). Layer 1 parity is the
+  control; treat a difference as a defect in one of them, and decide which.
+- **The engine's guard is live; the browser's is as of the last server answer** (R4.1.7). After a `set` with no
+  handler, the engine may show a field the browser still hides, or the reverse. P9 snapshots only the client-only
+  actions' conditions; the general case is left to the parity run to measure before anything is changed.
+- **Content written outside the transaction** repeats on a question's replays and on a rolled-back `attach`; the
+  content garbage collector clears it after 12 hours. Keep `attach` out of `set` lists.
+- **Not run in phase 1**: a cluster, a database other than H2, an interactive client answering a form. 2b's questions
+  add more forms; the sub-phase gate should include one interactive run.
+- **Two executors for 65 steps.** `docs/sail.md`'s op-code checklist gains the engine executor.
+- **The SmartClient regressions in P15** suggest #231 needs a wider check of event-handler paths; that is outside this
+  plan.
+
+## AI validation plan
+
+- Build and test only in rsync'd mirrors, `mvn -o`, never `mvn install`; nothing in Mike's checkout or `skyve-cockpit`.
+- Each stream: its H2 and unit tests through `AgentService.call` and `McpServlet`, following
+  `docs/ai/test-patterns.md`; each refusal shown red with its check patched out; coverage of changed lines; ECJ against
+  the sub-phase base; local Sonar on changed lines.
+- Each sub-phase: the full suite, every refusal red again on the final tree, the Opus correctness review, the
+  review-miner rubric, PR and code-slop reviews, and a real-client run against a deployed server (port offset agreed at
+  kick-off), with every token revoked before the server stops and no token in any evidence.
+- 2c: the SAIL gate on WildFly with layer 2.
+
+## AI validation results
+
+To be filled in by each sub-phase.
+
+## User validation suggestions
+
+- After 2a: in Claude Code, ask for an order with three lines on the kitchen sink's ordered grid, then ask it to remove
+  the second line; try Restore on Data Maintenance and see that it asks you.
+- After 2b: run an action that asks a question in `DialogsFixture` from an elicitation client and answer it; attach a
+  receipt photo to an expense claim on the Apps rig.
+- After 2c: run the converters suite through the engine (seconds) and compare with the browser run (minutes).
