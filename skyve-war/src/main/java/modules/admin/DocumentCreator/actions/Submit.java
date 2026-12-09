@@ -7,6 +7,7 @@ import org.skyve.impl.metadata.repository.document.DocumentMetaData;
 import org.skyve.impl.metadata.repository.module.ModuleMetaData;
 import org.skyve.impl.script.SkyveScriptInterpreter;
 import org.skyve.impl.util.XMLMetaData;
+import org.skyve.metadata.controller.AgentPolicy;
 import org.skyve.metadata.controller.ServerSideAction;
 import org.skyve.metadata.controller.ServerSideActionResult;
 import org.skyve.web.WebContext;
@@ -19,6 +20,7 @@ import modules.admin.domain.DocumentCreator;
  * The action validates required inputs, runs the script interpreter, writes
  * generated module/document metadata to disk, and reports outcomes to the UI.
  */
+@AgentPolicy(AgentPolicy.Kind.never)
 public class Submit implements ServerSideAction<DocumentCreator> {
 	/**
 	 * Validates the submission and writes generated metadata output.

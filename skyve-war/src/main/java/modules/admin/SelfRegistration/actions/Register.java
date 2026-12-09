@@ -9,6 +9,7 @@ import org.skyve.domain.messages.ValidationException;
 import org.skyve.impl.security.HIBPPasswordValidator;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.impl.web.WebUtil;
+import org.skyve.metadata.controller.AgentPolicy;
 import org.skyve.metadata.controller.ServerSideAction;
 import org.skyve.metadata.controller.ServerSideActionResult;
 import org.skyve.persistence.Persistence;
@@ -34,6 +35,7 @@ import modules.admin.domain.User;
  * Action to register a new user, giving them appropriate permissions and sending a
  * registration email to confirm their user account.
  */
+@AgentPolicy(AgentPolicy.Kind.human)
 public class Register implements ServerSideAction<SelfRegistrationExtension> {
 	private static final Logger LOGGER = SkyveLoggerFactory.getLogger(Register.class);
 

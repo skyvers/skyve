@@ -245,10 +245,9 @@ class ViewGuardTest {
 		contained.add(form(textField("after")));
 
 		ViewGuard guard = guard(view, Set.of());
-		assertAll(() -> assertNull(guard.getField("cell")),
+		assertAll(() -> assertNull(guard.getField("cell"), "not on the view"),
 					() -> assertNull(guard.getField("repeated")),
 					() -> assertNull(guard.getField("rows")),
-					() -> assertNull(guard.getField("cell"), "not on the view"),
 					() -> assertEquals(Refusal.NOT_ON_VIEW, guard.refuseGet("repeated")),
 					() -> assertNotNull(guard.getField("after"), "widgets after a data widget are guarded"));
 	}
@@ -471,8 +470,8 @@ class ViewGuardTest {
 	}
 
 	/**
-	 * A data grid that does not show an operation refuses it as not on the view: add, zoom and remove by their show
-	 * attributes, all four when the grid is not editable, and edit unless the grid is inline, whatever showEdit says.
+	 * A data grid that does not show an operation refuses it as not on the view: add, zoom, edit and remove by their
+	 * show attributes, all four when the grid is not editable, and edit unless the grid is inline.
 	 */
 	@Test
 	void aDataGridRefusesAnOperationItDoesNotShowAsNotOnTheView() {
@@ -501,7 +500,7 @@ class ViewGuardTest {
 		assertAll(() -> assertRefusals(view, none, "noAdd", absent, null, absent, null, null),
 					() -> assertRefusals(view, none, "noZoom", null, absent, absent, null, null),
 					() -> assertRefusals(view, none, "noRemove", null, null, absent, absent, null),
-					() -> assertRefusals(view, none, "noShowEdit", null, null, null, null, null),
+					() -> assertRefusals(view, none, "noShowEdit", null, null, absent, null, null),
 					() -> assertRefusals(view, none, "readOnly", absent, absent, absent, absent, null));
 	}
 
@@ -678,6 +677,78 @@ class ViewGuardTest {
 	 */
 	@Test
 	void aCellCanBeSetOnlyInAnInlineGridThroughAnEditableColumnAndWidget() {
+		ViewImpl view = cellFixture().view();
+		Set<String> none = Set.of();
+		ViewGuard usable = guard(view, none);
+		Grid lines = Objects.requireNonNull(usable.getGrid("lines"));
+		Column nameColumn = Objects.requireNonNull(lines.getColumn("name"));
+		Cell cell = Objects.requireNonNull(usable.getCell("linesElementById(row1).name"));
+		assertAll(() -> assertNull(cellRefusal(view, none, "lines", "name")),
+					() -> assertEquals("row1", cell.rowId()),
+					() -> assertEquals("lines", cell.grid().getName()),
+					() -> assertEquals("name", cell.column().getBinding()),
+					() -> assertEquals("Line name", cell.field().getLabel(), "a cell's label is its column's title"),
+					() -> assertEquals("name", cell.field().getBinding()),
+					() -> assertNull(usable.getField("name"), "a cell is not a field of the view"),
+					() -> assertTrue(nameColumn.isEditable()),
+					() -> assertSame(nameColumn.getField(), cell.field()),
+					() -> assertEquals(Refusal.DISABLED, cellRefusal(view, none, "lines", "code"), "a column that is not editable"),
+					() -> assertEquals(Refusal.DISABLED, cellRefusal(view, Set.of("lockedDisabled"), "lines", "locked"), "a disabled widget"),
+					() -> assertNull(cellRefusal(view, none, "lines", "locked")),
+					() -> assertEquals(Refusal.DISABLED, cellRefusal(view, none, "lines", "fixed"), "a read-only text widget"),
+					() -> assertEquals(Refusal.DISABLED, cellRefusal(view, none, "lines", Bean.BIZ_KEY), "a read-only binding"),
+					() -> assertNull(cellRefusal(view, Set.of("widgetHidden"), "lines", "hiddenWidget"), "the widget's invisible condition is ignored"),
+					() -> assertEquals(Refusal.DISABLED, cellRefusal(view, Set.of("editDisabled"), "lines", "name"), "a grid whose edit is disabled"),
+					() -> assertEquals(Refusal.INVISIBLE, cellRefusal(view, Set.of("linesHidden"), "lines", "name"), "a hidden grid"),
+					() -> assertEquals(Refusal.DISABLED, cellRefusal(view, none, "rows", "name"), "a grid that is not inline"),
+					() -> assertEquals(Refusal.DISABLED, cellRefusal(view, none, "ticks", "name"), "showEdit false"));
+	}
+
+	/**
+	 * A check box cell can be ticked in a grid whose {@code showEdit} is false (as SmartClient), a lookup cell can be
+	 * picked but offers no Edit or New, and a container column's triggers are its buttons and action links while its
+	 * grid is visible and enabled.
+	 */
+	@Test
+	void aCellsCheckBoxLookupAndContainerColumnFollowTheirGrid() {
+		CellFixture fixture = cellFixture();
+		ViewImpl view = fixture.view();
+		Set<String> none = Set.of();
+		ViewGuard usable = guard(view, none);
+		List<Column> lineColumns = Objects.requireNonNull(usable.getGrid("lines")).getColumns();
+		Column containerColumn = lineColumns.get(lineColumns.size() - 1);
+		Field lookupCell = Objects.requireNonNull(usable.getCell("linesElementById(row1).category")).field();
+		assertAll(() -> assertNull(lookupCell.refuseSet(false), "a lookup cell can be picked"),
+					() -> assertEquals(Refusal.NOT_ON_VIEW, lookupCell.refuseEdit(), "no Edit in a grid cell"),
+					() -> assertEquals(Refusal.NOT_ON_VIEW, lookupCell.refuseAdd(), "no New in a grid cell"),
+					() -> assertNull(cellRefusal(view, none, "ticks", "include"), "a check box can be ticked with showEdit false"),
+					() -> assertEquals(Refusal.DISABLED, cellRefusal(view, Set.of("ticksEditDisabled"), "ticks", "include"), "but not when edit is disabled"),
+					() -> assertNull(containerColumn.getBinding()),
+					() -> assertNull(containerColumn.getField()),
+					() -> assertFalse(containerColumn.isEditable()),
+					() -> assertEquals(List.of(fixture.button(), fixture.actionLink()), containerColumn.getTriggers(), "a link without an action is not a trigger"),
+					() -> assertEquals(List.of(), lastColumn(view, Set.of("linesHidden")).getTriggers(), "a hidden grid's triggers"),
+					() -> assertEquals(List.of(), lastColumn(view, Set.of("linesDisabled")).getTriggers(), "a disabled grid's triggers"));
+	}
+
+	/**
+	 * The view the cell tests guard, with the container column's button and action link.
+	 *
+	 * @param view an edit view with an inline grid {@code lines}, a grid {@code rows} that is not inline, and an inline
+	 * 			grid {@code ticks} whose {@code showEdit} is false
+	 * @param button the {@code lines} container column's button
+	 * @param actionLink the {@code lines} container column's link with an action reference
+	 */
+	private record CellFixture(ViewImpl view, Button button, Link actionLink) {
+		// data only
+	}
+
+	/**
+	 * Builds the view the cell tests guard.
+	 *
+	 * @return the view and the container column's triggers
+	 */
+	private static CellFixture cellFixture() {
 		DataGridBoundColumn code = column("code", textField(null));
 		code.setEditable(Boolean.FALSE);
 		TextField locked = textField(null);
@@ -705,44 +776,23 @@ class ViewGuardTest {
 									column("fixed", fixed),
 									column(Bean.BIZ_KEY, textField(null)),
 									column("hiddenWidget", hiddenWidget),
+									column("category", new LookupDescription()),
 									container);
 		inline.setInline(Boolean.TRUE);
 		inline.setXmlInvisibleCondition("linesHidden");
+		inline.setXmlDisabledCondition("linesDisabled");
 		inline.setXmlDisableEditCondition("editDisabled");
 		DataGrid notInline = dataGrid("rows", column("name", textField(null)));
+		DataGrid noShowEdit = dataGrid("ticks", column("name", textField(null)), column("include", new CheckBox()));
+		noShowEdit.setInline(Boolean.TRUE);
+		noShowEdit.setShowEdit(Boolean.FALSE);
+		noShowEdit.setXmlDisableEditCondition("ticksEditDisabled");
 		ViewImpl view = editView();
 		List<SerializableMetaData> contained = view.getContained();
 		contained.add(inline);
 		contained.add(notInline);
-
-		Set<String> none = Set.of();
-		ViewGuard usable = guard(view, none);
-		Grid lines = Objects.requireNonNull(usable.getGrid("lines"));
-		Column nameColumn = Objects.requireNonNull(lines.getColumn("name"));
-		Column containerColumn = lines.getColumns().get(lines.getColumns().size() - 1);
-		Cell cell = Objects.requireNonNull(usable.getCell("linesElementById(row1).name"));
-		assertAll(() -> assertNull(cellRefusal(view, none, "lines", "name")),
-					() -> assertEquals("row1", cell.rowId()),
-					() -> assertEquals("lines", cell.grid().getName()),
-					() -> assertEquals("name", cell.column().getBinding()),
-					() -> assertEquals("Line name", cell.field().getLabel(), "a cell's label is its column's title"),
-					() -> assertEquals("name", cell.field().getBinding()),
-					() -> assertNull(usable.getField("name"), "a cell is not a field of the view"),
-					() -> assertTrue(nameColumn.isEditable()),
-					() -> assertSame(nameColumn.getField(), cell.field()),
-					() -> assertEquals(Refusal.DISABLED, cellRefusal(view, none, "lines", "code"), "a column that is not editable"),
-					() -> assertEquals(Refusal.DISABLED, cellRefusal(view, Set.of("lockedDisabled"), "lines", "locked"), "a disabled widget"),
-					() -> assertNull(cellRefusal(view, none, "lines", "locked")),
-					() -> assertEquals(Refusal.DISABLED, cellRefusal(view, none, "lines", "fixed"), "a read-only text widget"),
-					() -> assertEquals(Refusal.DISABLED, cellRefusal(view, none, "lines", Bean.BIZ_KEY), "a read-only binding"),
-					() -> assertNull(cellRefusal(view, Set.of("widgetHidden"), "lines", "hiddenWidget"), "the widget's invisible condition is ignored"),
-					() -> assertEquals(Refusal.DISABLED, cellRefusal(view, Set.of("editDisabled"), "lines", "name"), "a grid whose edit is disabled"),
-					() -> assertEquals(Refusal.INVISIBLE, cellRefusal(view, Set.of("linesHidden"), "lines", "name"), "a hidden grid"),
-					() -> assertEquals(Refusal.DISABLED, cellRefusal(view, none, "rows", "name"), "a grid that is not inline"),
-					() -> assertNull(containerColumn.getBinding()),
-					() -> assertNull(containerColumn.getField()),
-					() -> assertFalse(containerColumn.isEditable()),
-					() -> assertEquals(List.of(button, actionLink), containerColumn.getTriggers(), "a link without an action is not a trigger"));
+		contained.add(noShowEdit);
+		return new CellFixture(view, button, actionLink);
 	}
 
 	@Test
@@ -770,7 +820,12 @@ class ViewGuardTest {
 					() -> assertNull(guard.getCell("linesElementById(1)name"), "no dot after the row id"),
 					() -> assertNull(guard.getCell("linesElementById(1).missing"), "no such column"),
 					() -> assertNull(guard.getCell("othersElementById(1).name"), "no such grid"),
-					() -> assertNull(guard.getCell("qElementById(1).name"), "a list grid has no cells"));
+					() -> assertNull(guard.getCell("qElementById(1).name"), "a list grid has no cells"),
+					() -> assertNull(guard.getCell("linesElementById(a.b).name"), "a row id with a dot"),
+					() -> assertNull(guard.getCell("linesElementById((1).name"), "a row id with a parenthesis"),
+					() -> assertNull(guard.getCell("linesElementById(x[0]).name"), "a row id with an index"),
+					() -> assertNull(guard.getCell("linesElementById(1]).name"), "a row id with a bracket"),
+					() -> assertNull(guard.getCell("linesElementById(linesElementById(1).name).name"), "a nested element binding"));
 	}
 
 	/**
@@ -898,6 +953,12 @@ class ViewGuardTest {
 		assertEquals(edit, grid.refuse(Grid.Operation.EDIT), message + "edit");
 		assertEquals(remove, grid.refuse(Grid.Operation.REMOVE), message + "remove");
 		assertEquals(select, grid.refuse(Grid.Operation.SELECT), message + "select");
+	}
+
+	/** Returns the last column of the {@code lines} grid of a view walked for the conditions given. */
+	private Column lastColumn(ViewImpl view, Set<String> trueConditions) {
+		List<Column> columns = grid(view, trueConditions, "lines").getColumns();
+		return columns.get(columns.size() - 1);
 	}
 
 	/** Decides a set of a cell as the engine does: through the cell's field, which must be on the view. */

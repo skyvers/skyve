@@ -20,7 +20,7 @@ public class NoteSelection implements ServerSideAction<AgentGridFixture> {
 	@Override
 	public ServerSideActionResult<AgentGridFixture> execute(AgentGridFixture bean, WebContext webContext) {
 		Integer count = bean.getSelectedCount();
-		bean.setSelectedCount(Integer.valueOf((count == null) ? 1 : (count.intValue() + 1)));
+		bean.setSelectedCount(Integer.valueOf(count.intValue() + 1));
 		return new ServerSideActionResult<>(bean);
 	}
 }

@@ -7,6 +7,7 @@ import org.skyve.domain.messages.MessageSeverity;
 import org.skyve.domain.messages.ValidationException;
 import org.skyve.impl.agent.AgentTokens;
 import org.skyve.impl.agent.AgentTokens.Issued;
+import org.skyve.metadata.controller.AgentPolicy;
 import org.skyve.metadata.controller.ServerSideAction;
 import org.skyve.metadata.controller.ServerSideActionResult;
 import org.skyve.util.BeanValidator;
@@ -25,6 +26,7 @@ import modules.admin.domain.AgentToken.Scope;
  * hash. {@link AgentTokens#issue} refuses a user who may not use agents, the public user, a lifetime out of range, a
  * scope other than read or write, and an eleventh live token.
  */
+@AgentPolicy(AgentPolicy.Kind.never)
 public class Issue implements ServerSideAction<AgentToken> {
 	/**
 	 * Issues the token.

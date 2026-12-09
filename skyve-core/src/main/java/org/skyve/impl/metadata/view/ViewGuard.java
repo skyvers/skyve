@@ -468,8 +468,11 @@ public final class ViewGuard extends NoOpViewVisitor {
 	 * <li>a data grid shows add, zoom and remove unless it is {@code editable="false"} (both renderers then show no
 	 * toolbar: {@code datagrid.js} {@code config.editable}, {@code TabularComponentBuilder.addDataGridActionColumn}) or
 	 * the operation's {@code show...} is false; it shows edit, which is editing its cells, only when it is
-	 * {@code inline} and editable, whatever {@code showEdit} says, as SmartClient lets a check box cell be ticked and a
-	 * new row be typed into without the Edit button, and PrimeFaces renders an inline grid's inputs in place;</li>
+	 * {@code inline}, editable and {@code showEdit} is not false, as SmartClient starts editing an existing row only from
+	 * the Edit button or a double click, both gated by {@code showEdit} ({@code datagrid.js} {@code rowDoubleClick},
+	 * {@code editEvent: "none"}); PrimeFaces, which renders an inline grid's inputs in place whatever {@code showEdit}
+	 * says, is the laxer of the two. SmartClient still lets a check box cell be ticked with {@code showEdit} false,
+	 * so a check box cell follows the grid as if {@code showEdit} were true (see {@link ViewGuard#getCell(String)});</li>
 	 * <li>a list or tree grid shows each operation unless its {@code show...} is false;</li>
 	 * <li>select is offered by every grid that is visible and enabled, except a repeater;</li>
 	 * <li>a data or list repeater is read-only: it offers nothing, and its cells cannot be set.</li>
@@ -546,6 +549,11 @@ public final class ViewGuard extends NoOpViewVisitor {
 		private final boolean enabled;
 		/** Why each operation is refused; an operation absent from the map is offered. */
 		private final @Nonnull Map<Operation, Refusal> refusals;
+		/**
+		 * Why a check box cell cannot be ticked: the edit refusal as if {@code showEdit} were not false, which
+		 * SmartClient does not ask of a check box cell; the edit refusal itself for a grid other than a data grid.
+		 */
+		private @Nullable Refusal checkBoxEditRefusal;
 		/** The columns of a data grid or repeater, in view order; empty for a list widget. */
 		private final @Nonnull List<Column> columns = new ArrayList<>();
 
@@ -574,6 +582,7 @@ public final class ViewGuard extends NoOpViewVisitor {
 			this.visible = visible;
 			this.enabled = enabled;
 			this.refusals = refusals;
+			checkBoxEditRefusal = refusals.get(Operation.EDIT);
 		}
 
 		/**
@@ -802,7 +811,8 @@ public final class ViewGuard extends NoOpViewVisitor {
 	 * A column of a data grid or repeater: a bound column, whose cells are guarded as fields, or a container column of
 	 * buttons and links.
 	 *
-	 * <p>Immutable once the walk ends; the metadata is shared with the view and must not be changed.
+	 * <p>Immutable once the walk ends (the walk sets a bound column's field when it reaches the column's widget); the
+	 * metadata is shared with the view and must not be changed.
 	 */
 	public static final class Column {
 		/** The column's binding, relative to the row, or {@code null} for a container column or a whole-row column. */
@@ -815,6 +825,8 @@ public final class ViewGuard extends NoOpViewVisitor {
 		private @Nullable Field field;
 		/** The column's buttons and action links, in view order. */
 		private final @Nonnull List<MetaData> triggers = new ArrayList<>();
+		/** Whether the column's grid is visible and enabled, without which its buttons and links cannot be used. */
+		private final boolean gridUsable;
 
 		/**
 		 * Creates a column.
@@ -822,11 +834,13 @@ public final class ViewGuard extends NoOpViewVisitor {
 		 * @param binding the column's binding, relative to the row, or {@code null}
 		 * @param title the column's localised title, or {@code null}
 		 * @param editable whether a bound column is not {@code editable="false"}
+		 * @param gridUsable whether the column's grid is visible and enabled
 		 */
-		private Column(@Nullable String binding, @Nullable String title, boolean editable) {
+		private Column(@Nullable String binding, @Nullable String title, boolean editable, boolean gridUsable) {
 			this.binding = binding;
 			this.title = title;
 			this.editable = editable;
+			this.gridUsable = gridUsable;
 		}
 
 		/**
@@ -870,15 +884,18 @@ public final class ViewGuard extends NoOpViewVisitor {
 		}
 
 		/**
-		 * Returns the buttons and the links with an action reference that a container column shows in each row. A
-		 * button's action is the view's ({@link ActionAvailability#check(User, Document, View, String, Bean, String)});
-		 * a link's action is the row document's ({@link ActionAvailability#checkRow}).
+		 * Returns the buttons and the links with an action reference that a container column shows in each row, when
+		 * its grid is visible and enabled; none otherwise ({@link ActionAvailability} itself visits them with the grid's
+		 * containers' state, not the grid's own, so this is the stricter answer). A button's action is the view's
+		 * ({@link ActionAvailability#check(User, Document, View, String, Bean, String)}); a link's action is the row
+		 * document's ({@link ActionAvailability#checkRow}), and a link's own visible condition is evaluated against the
+		 * row by the caller.
 		 *
-		 * @return the {@link Button} and {@link Link} metadata, unmodifiable, in view order; empty for a bound column;
-		 * 			never {@code null}
+		 * @return the {@link Button} and {@link Link} metadata, unmodifiable, in view order; empty for a bound column, or
+		 * 			when the grid is invisible or disabled; never {@code null}
 		 */
 		public @Nonnull List<MetaData> getTriggers() {
-			return Collections.unmodifiableList(triggers);
+			return gridUsable ? Collections.unmodifiableList(triggers) : Collections.emptyList();
 		}
 	}
 
@@ -888,7 +905,8 @@ public final class ViewGuard extends NoOpViewVisitor {
 	 * @param grid the grid; never {@code null}
 	 * @param column the cell's column; never {@code null}
 	 * @param field the rule for the cell: the column's field, whose binding is the column's; never {@code null}
-	 * @param rowId the row's bizId, as the binding gives it; never {@code null}
+	 * @param rowId the row's id as the binding gives it, with none of {@code .()[]}; the caller must find the
+	 * 			collection's row whose bizId equals it; never {@code null}
 	 */
 	public record Cell(@Nonnull Grid grid, @Nonnull Column column, @Nonnull Field field, @Nonnull String rowId) {
 		// a record of the cell's parts
@@ -1153,11 +1171,16 @@ public final class ViewGuard extends NoOpViewVisitor {
 	 * <p>The binding is {@code <grid binding>ElementById(<bizId>).<column binding>}, the element form
 	 * {@link BindUtil#createIdBinding(String, String)} writes, relative to the bean. The cell is found among the bound
 	 * columns of the view's data grids and repeaters with that grid binding; of several, the one the user can do most
-	 * with. Whether the row exists is the caller's to check; the guard does not read the collection. A cell's field is
-	 * visible when its grid is (the renderers ignore a column widget's own invisible condition), and enabled when:
+	 * with. A row id that cannot be a bizId (one with {@code .}, {@code (}, {@code )}, {@code [} or {@code ]}) gives no
+	 * cell. The guard does not read the collection: the caller must find a row of the grid's collection whose bizId
+	 * equals {@link Cell#rowId()}, and refuse the cell when there is none (resolving the binding with {@link BindUtil}
+	 * is not that check, as BindUtil parses the binding its own way). A cell's field is visible when its grid is (the
+	 * renderers ignore a column widget's own invisible condition), and enabled when:
 	 * <ul>
 	 * <li>the grid offers {@link Grid.Operation#EDIT}: it is an inline, editable, visible and enabled data grid whose
-	 * edit is not disabled (a repeater never is);</li>
+	 * edit is not disabled and whose {@code showEdit} is not false (a repeater never is); a check box cell needs only an
+	 * inline, editable, visible and enabled data grid whose edit is not disabled, as SmartClient lets a check box be
+	 * ticked without the Edit button;</li>
 	 * <li>the column is not {@code editable="false"};</li>
 	 * <li>the column's input widget is not disabled, nor a text widget {@code editable="false"} (PrimeFaces' inline input
 	 * takes the widget's disabled condition against the bean; SmartClient ignores it, so this is the stricter of the
@@ -1184,9 +1207,22 @@ public final class ViewGuard extends NoOpViewVisitor {
 		String gridBinding = binding.substring(0, elementIndex);
 		String rowId = binding.substring(idIndex, closeIndex);
 		String columnBinding = binding.substring(closeIndex + 2);
-		if (columnBinding.isEmpty()) {
+		if (columnBinding.isEmpty() || (! isRowId(rowId))) {
 			return null;
 		}
+		return bestCell(gridBinding, columnBinding, rowId);
+	}
+
+	/**
+	 * Returns the cell of the data grid or repeater with the binding whose bound column's widget the user can do most
+	 * with, as {@link #getCell(String)} describes.
+	 *
+	 * @param gridBinding the grid's binding; must not be {@code null}
+	 * @param columnBinding the column's binding; must not be {@code null}
+	 * @param rowId the row's id from the element binding; must not be {@code null}
+	 * @return the cell, or {@code null} if no such grid has a bound column of that binding whose widget the guard records
+	 */
+	private @Nullable Cell bestCell(@Nonnull String gridBinding, @Nonnull String columnBinding, @Nonnull String rowId) {
 		Cell result = null;
 		for (Grid grid : grids.values()) {
 			if (gridBinding.equals(grid.getBinding())) {
@@ -1198,6 +1234,22 @@ public final class ViewGuard extends NoOpViewVisitor {
 			}
 		}
 		return result;
+	}
+
+	/**
+	 * Indicates whether a row id from an element binding can be a bizId: it is not empty and has none of the characters
+	 * that bindings use for steps, element ids and indexes.
+	 *
+	 * @param rowId the row id; must not be {@code null}
+	 * @return {@code true} if it has no {@code .}, {@code (}, {@code )}, {@code [} or {@code ]}
+	 */
+	private static boolean isRowId(@Nonnull String rowId) {
+		for (int i = 0, l = rowId.length(); i < l; i++) {
+			if (".()[]".indexOf(rowId.charAt(i)) >= 0) {
+				return false;
+			}
+		}
+		return ! rowId.isEmpty();
 	}
 
 	/**
@@ -1229,6 +1281,8 @@ public final class ViewGuard extends NoOpViewVisitor {
 	 * @throws org.skyve.metadata.MetaDataException if the binding cannot be resolved against the view's document
 	 * @throws ClassCastException if the binding does not end in a reference, which the view validator does not allow
 	 * 			for a lookup
+	 * @throws NullPointerException if the binding ends in an implicit attribute, which the view validator does not
+	 * 			allow for a lookup either
 	 */
 	public @Nullable Document getLookupDocument(@Nonnull String binding) {
 		Field field = fields.get(binding);
@@ -1286,11 +1340,13 @@ public final class ViewGuard extends NoOpViewVisitor {
 		if ((binding == null) || ((grid != null) && ((column == null) || (column.getBinding() == null)))) {
 			return;
 		}
+		boolean cell = (grid != null) && (column != null);
 		Field.LookupState lookup = Field.LookupState.ANY;
 		if (widget instanceof LookupDescription lookupWidget) {
+			// no renderer shows a lookup's Edit or New in a grid cell, so a cell's lookup is not editable
 			lookup = new Field.LookupState(! holds(lookupWidget.getDisablePickCondition()),
 											! holds(lookupWidget.getDisableClearCondition()),
-											! Boolean.FALSE.equals(lookupWidget.getEditable()),
+											(! cell) && (! Boolean.FALSE.equals(lookupWidget.getEditable())),
 											! holds(lookupWidget.getDisableEditCondition()),
 											! holds(lookupWidget.getDisableAddCondition()));
 		}
@@ -1303,7 +1359,8 @@ public final class ViewGuard extends NoOpViewVisitor {
 		boolean textEditable = ! Boolean.FALSE.equals(editable);
 		if ((grid != null) && (column != null)) {
 			// a cell: the grid's visibility, as the renderers ignore the column widget's own invisible condition
-			boolean cellEnabled = (grid.refuse(Grid.Operation.EDIT) == null) &&
+			Refusal editRefusal = (widget instanceof CheckBox) ? grid.checkBoxEditRefusal : grid.refuse(Grid.Operation.EDIT);
+			boolean cellEnabled = (editRefusal == null) &&
 									column.isEditable() &&
 									enabled(widget) &&
 									textEditable &&
@@ -1347,7 +1404,6 @@ public final class ViewGuard extends NoOpViewVisitor {
 	 * @param refusals why each refused operation is refused; must not be {@code null}
 	 * @return the grid recorded; never {@code null}
 	 */
-	@SuppressWarnings("java:S107") // one argument per property of the grid recorded
 	private @Nonnull Grid recordGrid(@Nonnull Grid.Kind kind,
 										@Nonnull MetaData widget,
 										@Nonnull String baseName,
@@ -1584,18 +1640,25 @@ public final class ViewGuard extends NoOpViewVisitor {
 		Map<Grid.Operation, Boolean> shows = new EnumMap<>(Grid.Operation.class);
 		shows.put(Grid.Operation.ADD, Boolean.valueOf(editable && (! Boolean.FALSE.equals(grid.getShowAdd()))));
 		shows.put(Grid.Operation.ZOOM, Boolean.valueOf(editable && (! Boolean.FALSE.equals(grid.getShowZoom()))));
-		shows.put(Grid.Operation.EDIT, Boolean.valueOf(editable && Boolean.TRUE.equals(grid.getInline())));
+		boolean inlineEditable = editable && Boolean.TRUE.equals(grid.getInline());
+		shows.put(Grid.Operation.EDIT, Boolean.valueOf(inlineEditable && (! Boolean.FALSE.equals(grid.getShowEdit()))));
 		shows.put(Grid.Operation.REMOVE, Boolean.valueOf(editable && (! Boolean.FALSE.equals(grid.getShowRemove()))));
-		currentDataGrid = recordGrid(Grid.Kind.DATA_GRID,
-										grid,
-										dataWidgetName(grid),
-										grid.getLocalisedTitle(),
-										gridVisible,
-										gridEnabled,
-										refusals(gridVisible, gridEnabled, false, shows, disableConditions(grid.getDisableAddCondition(),
-																											grid.getDisableZoomCondition(),
-																											grid.getDisableEditCondition(),
-																											grid.getDisableRemoveCondition())));
+		Map<Grid.Operation, String> disableConditions = disableConditions(grid.getDisableAddCondition(),
+																			grid.getDisableZoomCondition(),
+																			grid.getDisableEditCondition(),
+																			grid.getDisableRemoveCondition());
+		Grid result = recordGrid(Grid.Kind.DATA_GRID,
+									grid,
+									dataWidgetName(grid),
+									grid.getLocalisedTitle(),
+									gridVisible,
+									gridEnabled,
+									refusals(gridVisible, gridEnabled, false, shows, disableConditions));
+		// SmartClient lets a check box cell be ticked whatever showEdit says
+		Map<Grid.Operation, Boolean> checkBoxShows = new EnumMap<>(shows);
+		checkBoxShows.put(Grid.Operation.EDIT, Boolean.valueOf(inlineEditable));
+		result.checkBoxEditRefusal = refusals(gridVisible, gridEnabled, false, checkBoxShows, disableConditions).get(Grid.Operation.EDIT);
+		currentDataGrid = result;
 	}
 
 	/**
@@ -1636,7 +1699,10 @@ public final class ViewGuard extends NoOpViewVisitor {
 	public void visitDataGridBoundColumn(@Nonnull DataGridBoundColumn column, boolean parentVisible, boolean parentEnabled) {
 		Grid grid = currentDataGrid;
 		if (grid != null) {
-			Column result = new Column(column.getBinding(), column.getLocalisedTitle(), ! Boolean.FALSE.equals(column.getEditable()));
+			Column result = new Column(column.getBinding(),
+										column.getLocalisedTitle(),
+										! Boolean.FALSE.equals(column.getEditable()),
+										grid.isVisible() && grid.isEnabled());
 			grid.columns.add(result);
 			currentColumn = result;
 		}
@@ -1657,7 +1723,7 @@ public final class ViewGuard extends NoOpViewVisitor {
 	public void visitDataGridContainerColumn(@Nonnull DataGridContainerColumn column, boolean parentVisible, boolean parentEnabled) {
 		Grid grid = currentDataGrid;
 		if (grid != null) {
-			Column result = new Column(null, column.getLocalisedTitle(), false);
+			Column result = new Column(null, column.getLocalisedTitle(), false, grid.isVisible() && grid.isEnabled());
 			grid.columns.add(result);
 			currentColumn = result;
 		}

@@ -8,9 +8,19 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 
+import java.lang.reflect.Modifier;
+import java.net.URL;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Enumeration;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
@@ -25,6 +35,7 @@ import org.skyve.impl.metadata.view.event.EventAction;
 import org.skyve.impl.metadata.view.event.ServerSideActionEventAction;
 import org.skyve.metadata.controller.AgentPolicy;
 import org.skyve.metadata.controller.ImplicitActionName;
+import org.skyve.metadata.controller.ServerSideAction;
 import org.skyve.metadata.customer.Customer;
 import org.skyve.metadata.model.document.Document;
 import org.skyve.metadata.user.User;
@@ -45,6 +56,7 @@ import modules.kitchensink.domain.AgentFixtureCategory;
 import modules.kitchensink.domain.AgentGridFixture;
 import modules.kitchensink.domain.AgentGridFixtureLine;
 import modules.kitchensink.domain.AgentGridFixtureRow;
+import jakarta.annotation.Nullable;
 import util.AbstractH2Test;
 
 /**
@@ -230,6 +242,10 @@ class ViewGuardH2Test extends AbstractH2Test {
 									"admin.ControlPanel.ExecuteQuery",
 									"admin.ControlPanel.ExecuteSAIL",
 									"admin.Startup.SaveChanges",
+									"admin.Tag.BulkDocumentAction",
+									"admin.ReportDataset.TestQuery",
+									"admin.DocumentCreator.Submit",
+									"admin.AgentToken.Issue",
 									"kitchensink.AgentGridFixture.NeverAction");
 		List<String> human = List.of("admin.DataMaintenance.Restore",
 									"admin.DataMaintenance.DeleteBackup",
@@ -260,17 +276,14 @@ class ViewGuardH2Test extends AbstractH2Test {
 									"admin.Tag.Clear",
 									"admin.Tag.TagAll",
 									"admin.Tag.PerformCombination",
-									"admin.Tag.BulkDocumentAction",
 									"admin.Configuration.SendMail",
 									"admin.JobSchedule.RunJobNow",
 									"admin.UserAccount.SignOutOtherSessions",
 									"admin.ImportExport.RunImport",
+									"admin.ChangePassword.MakePasswordChange",
+									"admin.SelfRegistration.Register",
 									"kitchensink.AgentGridFixture.HumanAction");
-		List<String> untagged = List.of("admin.Tag.CopyTagToUser",
-										"admin.Snapshot.CopySnapshotToUser",
-										"admin.DataMaintenance.CheckContent",
-										"kitchensink.AgentGridFixture.NoteSelection",
-										"kitchensink.AgentFixture.MarkReviewed");
+		List<String> untagged = List.of("kitchensink.AgentGridFixture.NoteSelection", "kitchensink.AgentFixture.MarkReviewed");
 		List<Executable> checks = new ArrayList<>();
 		for (String key : never) {
 			checks.add(() -> assertEquals(AgentPolicy.Kind.never, AgentPolicy.Kind.of(actionClass(key)), key));
@@ -282,6 +295,120 @@ class ViewGuardH2Test extends AbstractH2Test {
 			checks.add(() -> assertNull(AgentPolicy.Kind.of(actionClass(key)), key));
 		}
 		assertAll(checks);
+	}
+
+	/**
+	 * Every server-side action of the admin module, as the customer resolves it, is tagged or is on the reviewed list of
+	 * untagged actions ({@link #reviewedUntaggedAdminActions()}), and every action on that list exists and is untagged,
+	 * so a new admin action cannot be added without someone deciding its agent policy.
+	 */
+	@Test
+	void everyAdminServerSideActionIsTaggedOrReviewedUntagged() throws Exception {
+		Map<String, String> reviewed = reviewedUntaggedAdminActions();
+		List<String> found = new ArrayList<>();
+		List<Executable> checks = new ArrayList<>();
+		for (String key : adminServerSideActions()) {
+			found.add(key);
+			AgentPolicy.Kind kind = AgentPolicy.Kind.of(actionClass(key));
+			if (reviewed.containsKey(key)) {
+				checks.add(() -> assertNull(kind, key + " is on the reviewed untagged list but is tagged"));
+			}
+			else {
+				checks.add(() -> assertNotNull(kind, key + " is neither tagged nor on the reviewed untagged list"));
+			}
+		}
+		for (String key : reviewed.keySet()) {
+			checks.add(() -> assertTrue(found.contains(key), key + " is on the reviewed untagged list but is not an admin action"));
+		}
+		checks.add(() -> assertTrue(found.size() > reviewed.size(), "the admin actions were found: " + found));
+		assertAll(checks);
+	}
+
+	/**
+	 * Returns the admin module's concrete server-side action classes, as {@code admin.Document.Class}, found under
+	 * {@code modules/admin/<Document>/actions} in every class path root (main and test classes both hold the package).
+	 */
+	private static List<String> adminServerSideActions() throws Exception {
+		Set<String> result = new TreeSet<>();
+		Enumeration<URL> roots = Thread.currentThread().getContextClassLoader().getResources("modules/admin");
+		while (roots.hasMoreElements()) {
+			Path adminPath = Path.of(roots.nextElement().toURI());
+			try (Stream<Path> paths = Files.walk(adminPath)) {
+				for (Path path : paths.toList()) {
+					String key = adminServerSideAction(adminPath.relativize(path));
+					if (key != null) {
+						result.add(key);
+					}
+				}
+			}
+		}
+		return new ArrayList<>(result);
+	}
+
+	/**
+	 * Returns {@code admin.Document.Class} when the path, relative to {@code modules/admin}, is a concrete server-side
+	 * action class of the form {@code <Document>/actions/<Class>.class}, else null.
+	 */
+	private static @Nullable String adminServerSideAction(Path relative) throws ClassNotFoundException {
+		String fileName = relative.getFileName().toString();
+		if ((relative.getNameCount() == 3) &&
+				"actions".equals(relative.getName(1).toString()) &&
+				fileName.endsWith(".class") &&
+				(fileName.indexOf('$') < 0)) {
+			String documentName = relative.getName(0).toString();
+			String className = fileName.substring(0, fileName.length() - ".class".length());
+			Class<?> type = Class.forName("modules.admin." + documentName + ".actions." + className);
+			if (ServerSideAction.class.isAssignableFrom(type) && (! Modifier.isAbstract(type.getModifiers()))) {
+				return Group.MODULE_NAME + '.' + documentName + '.' + className;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * Returns the admin server-side actions reviewed and left untagged (the 1b rule applies to them), each with why.
+	 * Upload, download, BizImport and BizExport actions are not server-side actions; the engine refuses them by kind.
+	 */
+	private static Map<String, String> reviewedUntaggedAdminActions() {
+		Map<String, String> result = new TreeMap<>();
+		result.put("admin.Communication.AddUnsubscribeLink", "edits the communication's own text");
+		result.put("admin.Communication.GetCount", "counts the recipients; changes nothing");
+		result.put("admin.Communication.GetResults", "shows the batch's results in test mode; sends nothing");
+		result.put("admin.ControlPanel.CacheStats", "reads cache statistics");
+		result.put("admin.ControlPanel.GenerateMenuSAIL", "generates SAIL text into the view (DevOps; may be removed)");
+		result.put("admin.ControlPanel.GenerateModuleSAIL", "generates SAIL text into the view (DevOps; may be removed)");
+		result.put("admin.ControlPanel.StartSAILRecording", "records this session only, and needs an HTTP request");
+		result.put("admin.ControlPanel.StopSAILRecording", "ends this session's recording, and needs an HTTP request");
+		result.put("admin.DataMaintenance.BackupSelected", "a selection handler that updates the view");
+		result.put("admin.DataMaintenance.CheckAuditMatches", "reports audit mismatches; changes nothing");
+		result.put("admin.DataMaintenance.CheckContent", "reports invalid content links; changes nothing");
+		result.put("admin.DataMaintenance.ContentSelected", "a selection handler that updates the view");
+		result.put("admin.DataMaintenance.RefreshBackupList", "re-reads the backup folder");
+		result.put("admin.DocumentCreator.UpdatePreview", "renders a preview; writes nothing");
+		result.put("admin.HeapDumpList.SelectedHeapDump", "a selection handler that updates the view");
+		result.put("admin.ImportExport.ClearImport", "clears the uploaded file from the import record itself");
+		result.put("admin.ImportExport.ResetColumns", "regenerates the import record's own column definitions");
+		result.put("admin.Jobs.Refresh", "re-reads the scheduler's state");
+		result.put("admin.MessageAudit.OpenThread", "applies the thread id to the view; changes nothing");
+		result.put("admin.MessageAudit.Search", "applies the search criteria to the view; changes nothing");
+		result.put("admin.MonitoringDashboard.Save", "saves the dashboard's own settings");
+		result.put("admin.ReportTemplate.AddUserToEmail", "edits the template's own distribution list");
+		result.put("admin.ReportTemplate.Back", "wizard navigation");
+		result.put("admin.ReportTemplate.CopyReport", "copies a template, which can be deleted again");
+		result.put("admin.ReportTemplate.Next", "wizard navigation");
+		result.put("admin.Snapshot.CopySnapshotToUser", "copies a snapshot to another user; undoable, not destructive");
+		result.put("admin.Snapshots.Reorder", "reorders the user's own snapshots");
+		result.put("admin.Startup.Dismiss", "dismisses the startup prompt");
+		result.put("admin.Tag.CopyTagToUser", "copies a tag to another user; undoable, not destructive");
+		result.put("admin.Tag.PrepareExplanation", "writes an explanation of a tag combination; changes no tagged data");
+		result.put("admin.User.Back", "wizard navigation");
+		result.put("admin.User.Check", "searches for candidate contacts for the wizard");
+		result.put("admin.User.GenerateUniqueUserName", "suggests a user name in the wizard");
+		result.put("admin.User.New", "wizard navigation to a new contact");
+		result.put("admin.User.Next", "wizard navigation");
+		result.put("admin.UserCandidateContact.Select", "applies a candidate contact to the wizard");
+		result.put("admin.UserDashboard.UpdateMyDetails", "saves the user's own contact details, as the form would");
+		return result;
 	}
 
 	/** Returns the class the customer resolves for {@code module.Document.ActionClass}. */

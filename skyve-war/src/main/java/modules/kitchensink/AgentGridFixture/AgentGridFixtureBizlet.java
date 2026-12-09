@@ -31,7 +31,7 @@ public class AgentGridFixtureBizlet extends Bizlet<AgentGridFixture> {
 	throws Exception {
 		if (ImplicitActionName.OK.equals(actionName)) {
 			Integer count = bean.getOkCount();
-			bean.setOkCount(Integer.valueOf((count == null) ? 1 : (count.intValue() + 1)));
+			bean.setOkCount(Integer.valueOf(count.intValue() + 1));
 		}
 		return super.preExecute(actionName, bean, parentBean, webContext);
 	}
