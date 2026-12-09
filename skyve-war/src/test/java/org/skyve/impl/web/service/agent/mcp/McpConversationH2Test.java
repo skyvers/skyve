@@ -15,6 +15,8 @@ import static org.skyve.impl.web.service.agent.mcp.McpClient.result;
 import static org.skyve.impl.web.service.agent.mcp.McpClient.user;
 
 import java.math.BigDecimal;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -34,6 +36,7 @@ import org.skyve.impl.util.UtilImpl;
 import org.skyve.impl.web.service.agent.AgentSchemas;
 import org.skyve.metadata.user.User;
 import org.skyve.util.JSON;
+import org.skyve.util.Util;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 
@@ -417,6 +420,45 @@ class McpConversationH2Test extends AbstractH2TestTruncate {
 	}
 
 	/**
+	 * Restore on admin's Data Maintenance, tagged {@code human} and offered once a backup is selected in the Backups
+	 * list grid (whose model has no filter), is asked of the person through a form even though the agent confirmed
+	 * the view's own confirmation; the person's decline is answered {@code humanDeclined} and nothing is restored (no
+	 * restore job commenced); a client that cannot ask the person is refused {@code humanConfirmationRequired}. No
+	 * Restore is ever confirmed here.
+	 */
+	@Test
+	void restoreIsAskedOfThePersonAndNotRunWhenDeclined() throws Exception {
+		Path directory = Path.of(Util.getBackupDirectory() + "backup_" + superUser.getCustomerName());
+		Files.createDirectories(directory);
+		Path backup = directory.resolve("mcp" + System.nanoTime() + ".zip");
+		Files.write(backup, new byte[0]);
+		try {
+			UserExtension devOps = user("restoreAgent", AGENT_USER, "admin.DevOps");
+			McpClient asker = new McpClient(superUser).token(issue(devOps, AgentTokens.WRITE_SCOPE)).capabilities(FORM_ELICITATION);
+			Map<String, Object> restoreArgs = args(selectedBackup(asker, backup), "name", "Restore", "confirmed", Boolean.TRUE);
+			Map<String, Object> asked = result(asker.post(asker.call("action", restoreArgs)));
+			Map<String, Object> declined = refusal(result(asker.post(asker.retry("action", restoreArgs, asked.get("requestState"), answer("decline", null)))));
+			Map<String, Object> observed = result(asker.post(asker.call("observe", args((String) restoreArgs.get("c")))));
+			McpClient noElicitation = new McpClient(superUser).token(issue(devOps, AgentTokens.WRITE_SCOPE));
+			Map<String, Object> plainArgs = args(selectedBackup(noElicitation, backup), "name", "Restore", "confirmed", Boolean.TRUE);
+			MockHttpServletResponse refused = noElicitation.post(noElicitation.call("action", plainArgs));
+
+			Map<?, ?> request = (Map<?, ?>) ((Map<?, ?>) asked.get("inputRequests")).get("confirm");
+			Map<?, ?> params = (Map<?, ?>) request.get("params");
+			@SuppressWarnings("unchecked")
+			Map<String, Object> structured = (Map<String, Object>) Objects.requireNonNull(observed.get("structuredContent"), observed.toString());
+			assertAll(() -> assertEquals("input_required", asked.get("resultType")),
+						() -> assertTrue(String.valueOf(params.get("message")).startsWith("Run Restore?"), String.valueOf(params.get("message"))),
+						() -> assertEquals(McpServlet.HUMAN_DECLINED, declined.get("code")),
+						() -> assertEquals(List.of(), list(structured, "messages"), "no restore job commenced"),
+						() -> assertHumanConfirmationRequired(refused, "no elicitation"));
+		}
+		finally {
+			Files.deleteIfExists(backup);
+		}
+	}
+
+	/**
 	 * Every new tool answers structured content that its output schema, as {@code tools/list} gave it, accepts: rows
 	 * are added through a grid and filled, paged with rows, selected, removed, zoomed into and out of, and the record
 	 * saved with ok.
@@ -453,6 +495,20 @@ class McpConversationH2Test extends AbstractH2TestTruncate {
 		@SuppressWarnings("unchecked")
 		Map<String, Object> namedStructured = (Map<String, Object>) Objects.requireNonNull(named.get("structuredContent"), named.toString());
 		return c(namedStructured);
+	}
+
+	/**
+	 * Opens admin's Data Maintenance with a client, selects a backup in its Backups list grid, and returns the
+	 * conversation.
+	 */
+	private static String selectedBackup(McpClient opener, Path backup) throws Exception {
+		Map<String, Object> opened = result(opener.post(opener.call("open", Map.of("module", "admin", "document", "DataMaintenance"))));
+		@SuppressWarnings("unchecked")
+		Map<String, Object> structured = (Map<String, Object>) Objects.requireNonNull(opened.get("structuredContent"), opened.toString());
+		Map<String, Object> selected = result(opener.post(opener.call("select", args(c(structured), "binding", "BackupsModel",
+																					"row", backup.getFileName().toString()))));
+		assertEquals(Boolean.FALSE, selected.get("isError"), selected.toString());
+		return c(structured);
 	}
 
 	/**

@@ -12,6 +12,7 @@ import org.skyve.agent.AgentScope;
 import org.skyve.agent.AgentTool;
 import org.skyve.domain.Bean;
 import org.skyve.metadata.SortDirection;
+import org.skyve.metadata.controller.AgentPolicy;
 
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
@@ -56,7 +57,7 @@ final class AgentTools {
 	static final String ZOOM_OUT = "zoomOut";
 	/** The conversation tool that adds a row to a grid, or a new record to a lookup. */
 	static final String ADD = "add";
-	/** The conversation tool that removes a grid's row, or the zoomed-in row or association itself. */
+	/** The conversation tool that removes a grid's row, or the data grid row zoomed into. */
 	static final String REMOVE = "remove";
 	/** The conversation tool that selects a grid's row. */
 	static final String SELECT = "select";
@@ -176,6 +177,11 @@ final class AgentTools {
 	static final String FIELDS_KEY = "fields";
 	/** The observation field {@value}: the actions the view offers. */
 	static final String ACTIONS_KEY = "actions";
+	/**
+	 * The field {@value} of an observed action: its {@code @AgentPolicy}, {@code human} (the person is asked before it
+	 * runs) or {@code never} (no agent may run it); absent when the action has none.
+	 */
+	static final String POLICY_KEY = "policy";
 	/** The observation field {@value}: the messages and growls since the last observation. */
 	static final String MESSAGES_KEY = "messages";
 	/** The field {@value} of an observed field: its help text. */
@@ -325,8 +331,10 @@ final class AgentTools {
 										"naming this one, which stays open. Use rows for more rows of a grid than the " +
 										"observation shows. An action, save, ok or delete whose observation shows confirm " +
 										"text needs confirmed: true, once you have checked that the user wants it. A " +
-										"delete, and some actions, then need the person themselves: if they cannot be " +
-										"asked, tell them to do it in Skyve; notForAgents means no agent may run it. Save " +
+										"delete, and an action whose policy is human, then need the person themselves: " +
+										"if they cannot be asked, tell them to do it in Skyve. An action whose policy is " +
+										"never cannot be run by any agent (notForAgents): tell the user it is there for " +
+										"them to run in Skyve. Save " +
 										"and ok (which also ends the conversation) work at the record, not zoomed in. " +
 										"Call cancel when you are done with a conversation, as each token keeps at most " +
 										AgentConversations.MAX_PER_PRINCIPAL + " open, forgetting the oldest. A refusal " +
@@ -556,7 +564,7 @@ final class AgentTools {
 	 *
 	 * @return the tool; never {@code null}
 	 */
-		private static @Nonnull AgentTool query() {
+	private static @Nonnull AgentTool query() {
 		Map<String, Object> input = object(map(MODULE_KEY, string(), QUERY_KEY, string(), DOCUMENT_KEY, string(),
 												FILTER_KEY, filters(), SORT_KEY, sorts(),
 												START_KEY, integer(0, Integer.MAX_VALUE),
@@ -741,9 +749,11 @@ final class AgentTools {
 							observation));
 		result.add(write(REMOVE,
 							"Remove a row",
-							"Removes a row of a grid (binding and row), or, with neither, the row or association " +
-								"zoomed into, which zooms out; runs the bizlet's Remove and the grid's removed handlers. " +
-								"Nothing is deleted from the database until the record is saved.",
+							"Removes a row of a grid (binding and row), or, with neither, the data grid row " +
+								"zoomed into when its observation lists Remove, which zooms out; runs the bizlet's " +
+								"Remove and the grid's removed handlers. An association is cleared by setting its " +
+								"field to null, not removed. Nothing is deleted from the database until the " +
+								"record is saved.",
 							object(map(CONVERSATION_KEY, string(), BINDING_KEY, string(), ROW_KEY, string()), CONVERSATION_KEY),
 							observation));
 		result.add(write(SELECT,
@@ -757,7 +767,9 @@ final class AgentTools {
 							"Read a grid's rows",
 							"Answers the observation with a page of a grid's rows (binding, or a list grid's name), " +
 								"from offset, at most " + MAX_ROWS_LIMIT + "; a list grid's rows may be filtered and " +
-								"sorted on its filterable and sortable columns. Changes nothing.",
+								"sorted on its filterable and sortable columns. A list grid over a query pages in a " +
+								"stable order (bizId breaks ties); one over a model pages in the model's own order, " +
+								"which may not be stable. Changes nothing.",
 							object(map(CONVERSATION_KEY, string(), BINDING_KEY, string(), FILTER_KEY, filters(), SORT_KEY, sorts(),
 											OFFSET_KEY, integer(0, Integer.MAX_VALUE), LIMIT_KEY, integer(1, MAX_ROWS_LIMIT)),
 									CONVERSATION_KEY, BINDING_KEY),
@@ -803,7 +815,9 @@ final class AgentTools {
 												OPTIONS_KEY, array(option), OPTIONS_TRUNCATED_KEY, bool(), LOOKUP_KEY, string(),
 												DESCRIPTION_KEY, string()),
 											BINDING_KEY, LABEL_KEY, TYPE_KEY, REQUIRED_KEY, DISABLED_KEY);
-		Map<String, Object> action = object(map(NAME_KEY, string(), LABEL_KEY, string(), AgentRefusal.CONFIRM_KEY, string()), NAME_KEY, LABEL_KEY);
+		Map<String, Object> action = object(map(NAME_KEY, string(), LABEL_KEY, string(), AgentRefusal.CONFIRM_KEY, string(),
+												POLICY_KEY, enumeration(List.of(AgentPolicy.Kind.human.name(), AgentPolicy.Kind.never.name()))),
+											NAME_KEY, LABEL_KEY);
 		Map<String, Object> message = object(map(SEVERITY_KEY, string(), SUMMARY_KEY, string()), SEVERITY_KEY);
 		Map<String, Object> frame = object(map(BINDING_KEY, string(), ROW_KEY, string(), DOCUMENT_KEY, string(), TITLE_KEY, string()),
 											BINDING_KEY, DOCUMENT_KEY, TITLE_KEY);

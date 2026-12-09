@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.skyve.impl.web.service.agent.AgentConversationClient.AGENT_USER;
 import static org.skyve.impl.web.service.agent.AgentConversationClient.KITCHEN_SINK;
+import static org.skyve.impl.web.service.agent.AgentConversationClient.action;
 import static org.skyve.impl.web.service.agent.AgentConversationClient.actions;
 import static org.skyve.impl.web.service.agent.AgentConversationClient.args;
 import static org.skyve.impl.web.service.agent.AgentConversationClient.assertRefused;
@@ -41,12 +42,14 @@ import org.skyve.domain.types.Decimal5;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.metadata.user.DocumentPermission;
+import org.skyve.metadata.user.User;
 import org.skyve.persistence.Persistence;
 
 import modules.kitchensink.domain.AgentFixtureCategory;
 import modules.kitchensink.domain.AgentGridFixture;
 import modules.kitchensink.domain.AgentGridFixtureLine;
 import modules.kitchensink.domain.AgentGridFixtureRow;
+import modules.kitchensink.domain.ConditionsFixture;
 import modules.kitchensink.domain.ConditionsFixtureNode;
 import modules.kitchensink.domain.EscapingFixture;
 import modules.kitchensink.domain.LookupDescription;
@@ -77,6 +80,7 @@ class AgentGridH2Test extends AbstractSkyveTest {
 	private static final String ESCAPING_LIST = "qEscapingFixture";
 	private static final String RERENDER_FIXTURE = "RerenderFixture";
 	private static final String NODES = "qConditionsFixtureNodes";
+	private static final String CONDITIONS_GRID = "dataGrid1";
 	private static final String MODEL_LOOKUP_FIXTURE = ModelLookupFixture.DOCUMENT_NAME;
 	private static final String MODEL_LOOKUP_ROWS = ModelLookupFixture.rowsPropertyName;
 	private static final String MODEL_LOOKUP_SELECTION = ModelLookupRow.selectionPropertyName;
@@ -135,8 +139,9 @@ class AgentGridH2Test extends AbstractSkyveTest {
 
 		List<Map<String, Object>> zoom = list(added, AgentTools.ZOOM_KEY);
 		Map<String, Object> rows = grid(back, ROWS);
+		List<AgentGridFixtureRow> storedRows = stored.getRows();
 		List<String> names = new ArrayList<>();
-		for (AgentGridFixtureRow row : stored.getRows()) {
+		for (AgentGridFixtureRow row : storedRows) {
 			names.add(row.getName());
 		}
 		assertAll(() -> assertNull(root.get(AgentTools.ZOOM_KEY), "no zoom at the record"),
@@ -161,7 +166,7 @@ class AgentGridH2Test extends AbstractSkyveTest {
 					() -> assertEquals(Boolean.TRUE, saved.get(AgentTools.SAVED_KEY)),
 					() -> assertRefused(ended, AgentRefusal.CONVERSATION_ENDED),
 					() -> assertEquals(List.of("First", "Second"), names),
-					() -> assertEquals(new Decimal2("10.50"), stored.getRows().get(0).getAmount()),
+					() -> assertEquals(new Decimal2("10.50"), storedRows.get(0).getAmount()),
 					() -> assertEquals(Integer.valueOf(2), stored.getAddCount()),
 					() -> assertEquals(Integer.valueOf(0), stored.getEditCount()),
 					() -> assertEquals(Integer.valueOf(2), stored.getZoomOutCount()),
@@ -228,35 +233,51 @@ class AgentGridH2Test extends AbstractSkyveTest {
 
 	/**
 	 * Remove of a row by the grid runs the row bizlet's Remove once and takes the row out; with Lock Rows set, the
-	 * grid's remove is disabled and refused; and a row zoomed into is removed with remove and no row, which zooms out.
+	 * grid's remove is disabled and refused, by the grid and from inside a zoom into the row, which then lists no
+	 * Remove; and a row zoomed into is removed with remove and no row, which zooms out. Once saved, a row's zoom
+	 * lists Remove to a user who may delete it, as SmartClient's zoomed-in view does, and removes it.
 	 */
 	@Test
+	@SuppressWarnings("java:S5961") // the grid's and the zoom's removes, each checked
 	void removeRunsTheBizletsRemoveAndIsRefusedWhenTheGridDisablesIt() {
-		String conversation = client.conversation(GRID_FIXTURE);
+		String conversation = client.setOk(client.conversation(GRID_FIXTURE), NAME, "Removing");
 		conversation = addRow(conversation, "a");
 		Map<String, Object> two = ok(client.observe(addRow(conversation, "b")));
-		String a = rowId(grid(two, ROWS), 0);
-		String b = rowId(grid(two, ROWS), 1);
+		Map<String, Object> rows = grid(two, ROWS);
+		String a = rowId(rows, 0);
+		String b = rowId(rows, 1);
 		Map<String, Object> removed = ok(client.call(AgentTools.REMOVE, args(c(two), AgentTools.BINDING_KEY, ROWS, AgentTools.ROW_KEY, a)));
 		String locked = client.setOk(c(removed), AgentGridFixture.lockRowsPropertyName, Boolean.TRUE);
 		Map<String, Object> lockedObservation = ok(client.observe(locked));
 		AgentAnswer refused = client.call(AgentTools.REMOVE, args(locked, AgentTools.BINDING_KEY, ROWS, AgentTools.ROW_KEY, b));
-		String unlocked = client.setOk(locked, AgentGridFixture.lockRowsPropertyName, Boolean.FALSE);
+		Map<String, Object> lockedZoom = ok(zoomIn(locked, ROWS, b));
+		AgentAnswer lockedFrame = client.call(AgentTools.REMOVE, args(c(lockedZoom)));
+		String unlocked = client.setOk(c(ok(zoomOut(c(lockedZoom)))), AgentGridFixture.lockRowsPropertyName, Boolean.FALSE);
 		Map<String, Object> zoomed = ok(zoomIn(unlocked, ROWS, b));
 		Map<String, Object> removedZoomed = ok(client.call(AgentTools.REMOVE, args(c(zoomed))));
 		AgentAnswer half = client.call(AgentTools.REMOVE, args(c(removedZoomed), AgentTools.BINDING_KEY, ROWS));
+		String saved = c(ok(client.call(AgentTools.SAVE, args(addRow(c(removedZoomed), "c")))));
+		Map<String, Object> stored = ok(client.observe(saved));
+		Map<String, Object> savedZoom = ok(zoomIn(saved, ROWS, rowId(grid(stored, ROWS), 0)));
+		Map<String, Object> savedFrame = ok(client.call(AgentTools.REMOVE, args(c(savedZoom))));
 
 		assertAll(() -> assertEquals(List.of(b), rowIds(grid(removed, ROWS))),
 					() -> assertEquals(Integer.valueOf(1), value(removed, AgentGridFixture.removeCountPropertyName)),
-					() -> assertEquals(Boolean.TRUE, rowOf(grid(two, ROWS), 0).get(AgentTools.CAN_REMOVE_KEY)),
+					() -> assertEquals(Boolean.TRUE, rowOf(rows, 0).get(AgentTools.CAN_REMOVE_KEY)),
 					() -> assertEquals(Boolean.FALSE, rowOf(grid(lockedObservation, ROWS), 0).get(AgentTools.CAN_REMOVE_KEY)),
 					() -> assertRefused(refused, "disabled"),
+					() -> assertFalse(actions(lockedZoom).contains("Remove"), actions(lockedZoom).toString()),
+					() -> assertRefused(lockedFrame, "disabled"),
 					() -> assertTrue(actions(zoomed).contains("Remove"), actions(zoomed).toString()),
-					() -> assertEquals(Integer.valueOf(1), value(removedZoomed, AgentGridFixture.editCountPropertyName)),
+					() -> assertEquals(Integer.valueOf(2), value(removedZoomed, AgentGridFixture.editCountPropertyName)),
 					() -> assertEquals(Integer.valueOf(2), value(removedZoomed, AgentGridFixture.removeCountPropertyName)),
 					() -> assertNull(removedZoomed.get(AgentTools.ZOOM_KEY), "zoomed out"),
 					() -> assertEquals(List.of(), rowIds(grid(removedZoomed, ROWS))),
-					() -> assertRefused(half, AgentRefusal.BAD_REQUEST));
+					() -> assertRefused(half, AgentRefusal.BAD_REQUEST),
+					() -> assertEquals(Boolean.TRUE, stored.get(AgentTools.PERSISTED_KEY)),
+					() -> assertTrue(actions(savedZoom).contains("Remove"), actions(savedZoom).toString()),
+					() -> assertNull(savedFrame.get(AgentTools.ZOOM_KEY), "zoomed out"),
+					() -> assertEquals(List.of(), rowIds(grid(savedFrame, ROWS))));
 	}
 
 	/**
@@ -393,6 +414,60 @@ class AgentGridH2Test extends AbstractSkyveTest {
 	}
 
 	/**
+	 * An invisible grid is left out of the observation, and refused as invisible by rows and select: Conditions
+	 * Fixture's first data grid is shown only while Show is set.
+	 */
+	@Test
+	void anInvisibleGridIsLeftOutAndRefused() {
+		String conversation = client.setOk(client.conversation(ConditionsFixture.DOCUMENT_NAME), ConditionsFixture.showPropertyName, Boolean.FALSE);
+		Map<String, Object> observed = ok(client.observe(conversation));
+		AgentAnswer paged = client.call(AgentTools.ROWS, args(conversation, AgentTools.BINDING_KEY, CONDITIONS_GRID));
+		AgentAnswer selected = select(conversation, CONDITIONS_GRID, "norow");
+		Map<String, Object> shown = ok(client.observe(client.setOk(conversation, ConditionsFixture.showPropertyName, Boolean.TRUE)));
+
+		assertAll(() -> assertNull(gridOrNull(observed, CONDITIONS_GRID), "left out"),
+					() -> assertRefused(paged, "invisible"),
+					() -> assertRefused(selected, "invisible"),
+					() -> assertNotNull(gridOrNull(shown, CONDITIONS_GRID), "shown"));
+	}
+
+	/**
+	 * A data grid's select sets its selected id binding to the row, which saves with the record, and runs its selected
+	 * handler once.
+	 */
+	@Test
+	void aDataGridsSelectSetsItsSelectedIdAndRunsItsHandler() {
+		String conversation = addRow(client.setOk(client.conversation(GRID_FIXTURE), NAME, "Selecting"), "s");
+		String row = rowId(grid(ok(client.observe(conversation)), ROWS), 0);
+		Map<String, Object> selected = ok(select(conversation, ROWS, row));
+		AgentGridFixture stored = stored(bizId(ok(client.call(AgentTools.SAVE, args(c(selected))))));
+
+		assertAll(() -> assertEquals(Integer.valueOf(1), value(selected, AgentGridFixture.selectedCountPropertyName)),
+					() -> assertEquals(row, stored.getSelectedRowId()));
+	}
+
+	/**
+	 * A lookup's Edit is offered only to a user who may update the record it zooms into: a user who may only read
+	 * lookup values is refused the zoom into Model Lookup Fixture's Selection, which has no zoomIn widget to zoom
+	 * through instead.
+	 */
+	@Test
+	void aLookupsEditNeedsTheRightToUpdateItsRecord() {
+		LookupDescription description = LookupDescription.newInstance();
+		description.setDescription("Read only " + System.nanoTime());
+		String picked = AgentFixtures.commit(description).getBizId();
+		AgentConversationClient reader = new AgentConversationClient(u, agentUser(AGENT_USER));
+		User readerUser = reader.principal().user();
+		AgentFixtures.permit(readerUser, MODEL_LOOKUP_FIXTURE, DocumentPermission.CRUDD);
+		AgentFixtures.permit(readerUser, ModelLookupRow.DOCUMENT_NAME, DocumentPermission.CRUDD);
+		AgentFixtures.permit(readerUser, LookupDescription.DOCUMENT_NAME, DocumentPermission._R__C);
+		String conversation = reader.setOk(reader.conversation(MODEL_LOOKUP_FIXTURE), ModelLookupFixture.selectionPropertyName, picked);
+		AgentAnswer zoomed = zoomIn(reader, conversation, ModelLookupFixture.selectionPropertyName, null);
+
+		assertRefused(zoomed, AgentRefusal.SECURITY);
+	}
+
+	/**
 	 * A list grid that continues the conversation opens its row's record in the same conversation, as a record of its
 	 * own: it is set and saved with ok, which goes back to the record below; its add opens a new record there too,
 	 * which cancel leaves unsaved, going back again.
@@ -430,7 +505,8 @@ class AgentGridH2Test extends AbstractSkyveTest {
 	/**
 	 * Zooms nest: into an inline grid's row, then into a new record made by the row's lookup New, whose zoom path names
 	 * both; zooming out of each in turn attaches the new record to the row and the row to the record, which saves with
-	 * both. A second New in the row is removed from the frame, which leaves the row's lookup empty.
+	 * both. A second New in the row cannot be removed from its zoom, which removes only a data grid's row: it is
+	 * zoomed out of and its lookup cleared with set, which leaves the row's lookup empty.
 	 */
 	@Test
 	void zoomsNestAndUnwindInTurn() {
@@ -442,8 +518,10 @@ class AgentGridH2Test extends AbstractSkyveTest {
 		String description = "Nested " + System.nanoTime();
 		Map<String, Object> outOfLookup = ok(zoomOut(client.setOk(c(inLookup), "description", description)));
 		Map<String, Object> again = ok(add(c(outOfLookup), MODEL_LOOKUP_SINGLE));
-		Map<String, Object> removed = ok(client.call(AgentTools.REMOVE, args(c(again))));
-		Map<String, Object> outOfRow = ok(zoomOut(c(removed)));
+		AgentAnswer removeNew = client.call(AgentTools.REMOVE, args(c(again)));
+		String named = client.setOk(c(again), "description", description + " again");
+		Map<String, Object> cleared = ok(client.set(c(ok(zoomOut(named))), MODEL_LOOKUP_SINGLE, null));
+		Map<String, Object> outOfRow = ok(zoomOut(c(cleared)));
 		Map<String, Object> saved = ok(client.call(AgentTools.SAVE, args(c(outOfRow))));
 
 		Persistence persistence = CORE.getPersistence();
@@ -455,7 +533,9 @@ class AgentGridH2Test extends AbstractSkyveTest {
 					() -> assertEquals(2, list(inLookup, AgentTools.ZOOM_KEY).size()),
 					() -> assertEquals(LookupDescription.DOCUMENT_NAME, inLookup.get(AgentTools.DOCUMENT_KEY)),
 					() -> assertEquals(ModelLookupRow.DOCUMENT_NAME, outOfLookup.get(AgentTools.DOCUMENT_KEY)),
-					() -> assertEquals(ModelLookupRow.DOCUMENT_NAME, removed.get(AgentTools.DOCUMENT_KEY)),
+					() -> assertFalse(actions(again).contains("Remove"), actions(again).toString()),
+					() -> assertRefused(removeNew, AgentRefusal.ACTION_NOT_OFFERED),
+					() -> assertEquals(ModelLookupRow.DOCUMENT_NAME, cleared.get(AgentTools.DOCUMENT_KEY)),
 					() -> assertNull(outOfRow.get(AgentTools.ZOOM_KEY)),
 					() -> assertEquals(description, selection.getDescription()),
 					() -> assertNull(storedRow.getSingleSelection(), "the removed New left the lookup empty"));
@@ -522,7 +602,7 @@ class AgentGridH2Test extends AbstractSkyveTest {
 	 * through Run Human's server change handler, and as the button's action; each runs once the person confirms the
 	 * same call. The held call is not kept, not even the value it set before reaching the hold: Run Human is still
 	 * empty and Name unchanged while the person is asked. Never Action is refused at each of the three places, and
-	 * never runs.
+	 * never runs. The observation lists both actions with their policies, and an untagged one with none.
 	 */
 	@Test
 	void aHumanActionIsHeldAndANeverActionRefusedWhereverItIsReached() {
@@ -553,7 +633,10 @@ class AgentGridH2Test extends AbstractSkyveTest {
 		Map<String, Object> last = ok(client.observe(after));
 
 		AgentConfirmation asked = confirmation(heldSelect);
-		assertAll(() -> assertEquals("Run Human Action?", asked.message()),
+		assertAll(() -> assertEquals("human", action(last, HUMAN_ACTION).get(AgentTools.POLICY_KEY)),
+					() -> assertEquals("never", action(last, NEVER_ACTION).get(AgentTools.POLICY_KEY)),
+					() -> assertNull(action(last, "Save").get(AgentTools.POLICY_KEY), "no policy"),
+					() -> assertEquals("Run Human Action?", asked.message()),
 					() -> assertEquals("Agent Grid Fixture: Held", asked.title()),
 					() -> assertEquals(Integer.valueOf(1), value(selected, AgentGridFixture.humanCountPropertyName)),
 					() -> assertNull(value(whileAsked, AgentGridFixture.runHumanPropertyName), "the held set is not kept"),
@@ -643,8 +726,9 @@ class AgentGridH2Test extends AbstractSkyveTest {
 
 	/**
 	 * A user who may update the fixture but only read categories is offered no lookup Edit, so zoomIn on Category zooms
-	 * through the zoomIn widget, which runs no edited handler, and an empty Category is refused there too; and the
-	 * lookup's New needs create on categories.
+	 * through the zoomIn widget, which runs no edited handler and from which the association cannot be removed (it is
+	 * cleared through its field), and an empty Category is refused there too; and the lookup's New needs create on
+	 * categories.
 	 */
 	@Test
 	void theZoomInWidgetZoomsWhenTheLookupsEditIsNotOffered() {
@@ -654,11 +738,14 @@ class AgentGridH2Test extends AbstractSkyveTest {
 		AgentAnswer empty = zoomIn(reader, conversation, CATEGORY, null);
 		conversation = reader.setOk(conversation, CATEGORY, category);
 		Map<String, Object> zoomed = ok(zoomIn(reader, conversation, CATEGORY, null));
+		AgentAnswer removed = reader.call(AgentTools.REMOVE, args(c(zoomed)));
 		Map<String, Object> out = ok(zoomOut(reader, c(zoomed)));
 		AgentAnswer created = reader.call(AgentTools.ADD, args(c(out), AgentTools.BINDING_KEY, CATEGORY));
 
 		assertAll(() -> assertRefused(empty, "disabled"),
 					() -> assertEquals(category, bizId(zoomed)),
+					() -> assertFalse(actions(zoomed).contains("Remove"), actions(zoomed).toString()),
+					() -> assertRefused(removed, AgentRefusal.ACTION_NOT_OFFERED),
 					() -> assertEquals(Integer.valueOf(0), value(out, AgentGridFixture.lookupEditedCountPropertyName)),
 					() -> assertRefused(created, AgentRefusal.SECURITY));
 	}
@@ -694,6 +781,71 @@ class AgentGridH2Test extends AbstractSkyveTest {
 					() -> assertRefused(added, AgentRefusal.SECURITY),
 					() -> assertRefused(zoomed, AgentRefusal.SECURITY),
 					() -> assertRefused(listed, AgentRefusal.SECURITY));
+	}
+
+	/**
+	 * A grid's cell is set, and its row removed, with the rights on the row document that the browsers check, not the
+	 * record's: a user who may only read the record, but change and delete its rows and lines, is shown the cells as
+	 * editable and the rows as removable, sets a line's cell, removes a row by the grid and a saved row from the zoom
+	 * into it, and is refused only the save. A user who may change the record, but only read its lines and not delete
+	 * its rows, is shown neither, is refused the cell's set and the row's remove, and the zoom into a saved row lists
+	 * no Remove and refuses it, while the zoom into a new row lists it.
+	 */
+	@Test
+	@SuppressWarnings("java:S5961") // both users' cells and removes, each checked
+	void aGridsCellsAndRemovesNeedTheRightsOnTheRowDocumentAsTheBrowsersCheck() {
+		AgentGridFixture fixture = AgentGridFixture.newInstance();
+		fixture.setName("Row rights");
+		for (String name : new String[] {"First", "Second"}) {
+			AgentGridFixtureRow row = AgentGridFixtureRow.newInstance();
+			row.setName(name);
+			fixture.addRowsElement(row);
+		}
+		AgentGridFixtureLine line = AgentGridFixtureLine.newInstance();
+		line.setName("Line");
+		fixture.addLinesElement(line);
+		fixture = AgentFixtures.commit(fixture);
+		String fixtureId = fixture.getBizId();
+		List<AgentGridFixtureRow> storedRows = fixture.getRows();
+		String first = storedRows.get(0).getBizId();
+		String second = storedRows.get(1).getBizId();
+		String lineId = fixture.getLines().get(0).getBizId();
+		String lineName = AgentGridFixtureLine.namePropertyName;
+
+		AgentConversationClient rowsOnly = rightsClient(DocumentPermission._R__D, DocumentPermission.CRUDD, DocumentPermission.CRUDD);
+		Map<String, Object> opened = ok(rowsOnly.open(open(KITCHEN_SINK, GRID_FIXTURE, fixtureId)));
+		Map<String, Object> celled = ok(cell(rowsOnly, c(opened), LINES, lineId, lineName, "Changed"));
+		Map<String, Object> removed = ok(rowsOnly.call(AgentTools.REMOVE, args(c(celled), AgentTools.BINDING_KEY, ROWS, AgentTools.ROW_KEY, first)));
+		Map<String, Object> savedZoom = ok(zoomIn(rowsOnly, c(removed), ROWS, second));
+		Map<String, Object> zoomRemoved = ok(rowsOnly.call(AgentTools.REMOVE, args(c(savedZoom))));
+		AgentAnswer unsaved = rowsOnly.call(AgentTools.SAVE, args(c(zoomRemoved)));
+
+		AgentConversationClient recordOnly = rightsClient(DocumentPermission.CRUDD, DocumentPermission.CRU_D, DocumentPermission._R__D);
+		Map<String, Object> observed = ok(recordOnly.open(open(KITCHEN_SINK, GRID_FIXTURE, fixtureId)));
+		String conversation = c(observed);
+		AgentAnswer cellRefused = cell(recordOnly, conversation, LINES, lineId, lineName, "Refused");
+		AgentAnswer removeRefused = recordOnly.call(AgentTools.REMOVE, args(conversation, AgentTools.BINDING_KEY, ROWS, AgentTools.ROW_KEY, first));
+		Map<String, Object> refusedZoom = ok(zoomIn(recordOnly, conversation, ROWS, first));
+		AgentAnswer zoomRemoveRefused = recordOnly.call(AgentTools.REMOVE, args(c(refusedZoom)));
+		String out = c(ok(zoomOut(recordOnly, c(refusedZoom))));
+		Map<String, Object> newZoom = ok(recordOnly.call(AgentTools.ADD, args(out, AgentTools.BINDING_KEY, ROWS)));
+
+		Map<String, Object> openedLines = grid(opened, LINES);
+		Map<String, Object> observedLines = grid(observed, LINES);
+		assertAll(() -> assertEquals(Boolean.TRUE, editable(openedLines, lineName)),
+					() -> assertEquals(Boolean.TRUE, rowOf(grid(opened, ROWS), 0).get(AgentTools.CAN_REMOVE_KEY)),
+					() -> assertEquals("Changed", rowValues(grid(celled, LINES), 0).get(lineName)),
+					() -> assertEquals(List.of(second), rowIds(grid(removed, ROWS))),
+					() -> assertTrue(actions(savedZoom).contains("Remove"), actions(savedZoom).toString()),
+					() -> assertEquals(List.of(), rowIds(grid(zoomRemoved, ROWS))),
+					() -> assertRefused(unsaved, AgentRefusal.SECURITY),
+					() -> assertEquals(Boolean.FALSE, editable(observedLines, lineName)),
+					() -> assertEquals(Boolean.FALSE, rowOf(grid(observed, ROWS), 0).get(AgentTools.CAN_REMOVE_KEY)),
+					() -> assertRefused(cellRefused, AgentRefusal.SECURITY),
+					() -> assertRefused(removeRefused, AgentRefusal.SECURITY),
+					() -> assertFalse(actions(refusedZoom).contains("Remove"), actions(refusedZoom).toString()),
+					() -> assertRefused(zoomRemoveRefused, AgentRefusal.ACTION_NOT_OFFERED),
+					() -> assertTrue(actions(newZoom).contains("Remove"), actions(newZoom).toString()));
 	}
 
 	/**
@@ -768,8 +920,23 @@ class AgentGridH2Test extends AbstractSkyveTest {
 
 	/** Sets a data grid's cell. */
 	private AgentAnswer cell(String conversation, String grid, String row, String binding, Object value) {
-		return client.call(AgentTools.SET, args(conversation, AgentTools.GRID_KEY, grid, AgentTools.ROW_KEY, row,
+		return cell(client, conversation, grid, row, binding, value);
+	}
+
+	/** Sets a data grid's cell as a client's agent. */
+	private static AgentAnswer cell(AgentConversationClient caller, String conversation, String grid, String row, String binding, Object value) {
+		return caller.call(AgentTools.SET, args(conversation, AgentTools.GRID_KEY, grid, AgentTools.ROW_KEY, row,
 												AgentTools.BINDING_KEY, binding, AgentTools.VALUE_KEY, value));
+	}
+
+	/** Returns whether a grid's column, which the grid must list, says its cells can be set. */
+	private static Object editable(Map<String, Object> grid, String binding) {
+		for (Map<String, Object> column : list(grid, AgentTools.COLUMNS_KEY)) {
+			if (binding.equals(column.get(AgentTools.BINDING_KEY))) {
+				return column.get(AgentTools.EDITABLE_KEY);
+			}
+		}
+		throw new AssertionError(binding + " is not a column of " + grid);
 	}
 
 	/** Returns a grid's row by its bizId, which the grid must list. */
@@ -858,6 +1025,18 @@ class AgentGridH2Test extends AbstractSkyveTest {
 		AgentFixtures.permit(result.principal().user(), AgentGridFixtureRow.DOCUMENT_NAME, fixture);
 		AgentFixtures.permit(result.principal().user(), AgentGridFixtureLine.DOCUMENT_NAME, fixture);
 		AgentFixtures.permit(result.principal().user(), AgentFixtureCategory.DOCUMENT_NAME, categories);
+		return result;
+	}
+
+	/**
+	 * A client for an agent of a user who may use agents, with permissions on the fixture, its rows and its lines.
+	 */
+	private AgentConversationClient rightsClient(DocumentPermission fixture, DocumentPermission rows, DocumentPermission lines) {
+		AgentConversationClient result = new AgentConversationClient(u, agentUser(AGENT_USER));
+		User user = result.principal().user();
+		AgentFixtures.permit(user, GRID_FIXTURE, fixture);
+		AgentFixtures.permit(user, AgentGridFixtureRow.DOCUMENT_NAME, rows);
+		AgentFixtures.permit(user, AgentGridFixtureLine.DOCUMENT_NAME, lines);
 		return result;
 	}
 
