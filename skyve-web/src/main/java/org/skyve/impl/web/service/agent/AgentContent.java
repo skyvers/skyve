@@ -3,7 +3,9 @@ package org.skyve.impl.web.service.agent;
 import java.net.URLEncoder;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
+import java.nio.charset.Charset;
 import java.nio.charset.CodingErrorAction;
+import java.nio.charset.IllegalCharsetNameException;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Base64;
@@ -11,6 +13,7 @@ import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import org.skyve.content.AttachmentContent;
@@ -66,6 +69,8 @@ public final class AgentContent {
 	private static final byte[] WEBP = {'W', 'E', 'B', 'P'};
 	/** The application media types, besides {@code text/*} and the {@code +json} and {@code +xml} suffixes, that are text. */
 	private static final Set<String> TEXT_APPLICATION_TYPES = Set.of("application/json", "application/xml", "application/csv");
+	/** A media type's {@code charset} parameter, its name quoted or not, in any case. */
+	private static final Pattern CHARSET_PARAMETER = Pattern.compile(";\\s*charset\\s*=\\s*\"?([^\";\\s]+)\"?", Pattern.CASE_INSENSITIVE);
 	/**
 	 * A media type, {@code type/subtype}, with optional parameters of printable ASCII, so that no control character is
 	 * stored in a type the content servlet later sends as a header.
@@ -101,9 +106,9 @@ public final class AgentContent {
 	/**
 	 * Returns a file's text, for an embedded resource's {@code text}, so that a client shows a model the words rather
 	 * than a blob it may only save: for a {@code text/*} type, JSON, XML or CSV ({@code application/json},
-	 * {@code application/xml}, {@code application/csv}, or a {@code +json} or {@code +xml} type) whose bytes are valid
-	 * UTF-8, decoded strictly. Any other file, and a text file that is not valid UTF-8 (whatever charset its type
-	 * names), goes back as a {@code blob}.
+	 * {@code application/xml}, {@code application/csv}, or a {@code +json} or {@code +xml} type), decoded strictly in the
+	 * charset its type names ({@code charset=}) when Java supports it, else as UTF-8. Any other file, and a text file
+	 * whose bytes do not decode cleanly in that charset, goes back as a {@code blob}.
 	 *
 	 * <p>Complexity: O(n) time and space in the file's size, which {@code download} caps at
 	 * {@value #DOWNLOAD_MAXIMUM_BYTES} bytes.
@@ -118,7 +123,7 @@ public final class AgentContent {
 			return null;
 		}
 		try {
-			return StandardCharsets.UTF_8.newDecoder()
+			return charset(contentType).newDecoder()
 						.onMalformedInput(CodingErrorAction.REPORT)
 						.onUnmappableCharacter(CodingErrorAction.REPORT)
 						.decode(ByteBuffer.wrap(bytes))
@@ -127,6 +132,32 @@ public final class AgentContent {
 		catch (@SuppressWarnings("unused") CharacterCodingException e) {
 			return null;
 		}
+	}
+
+	/**
+	 * Returns the charset a media type names in its {@code charset} parameter (quoted or not, any case), when Java
+	 * supports it.
+	 *
+	 * @param contentType the media type, with any parameters, or {@code null}
+	 * @return the named charset, or UTF-8 when the type names none, or one that is not a legal or supported name;
+	 * 			never {@code null}
+	 */
+	static @Nonnull Charset charset(@Nullable String contentType) {
+		if (contentType != null) {
+			Matcher matcher = CHARSET_PARAMETER.matcher(contentType);
+			if (matcher.find()) {
+				String name = matcher.group(1);
+				try {
+					if (Charset.isSupported(name)) {
+						return Charset.forName(name);
+					}
+				}
+				catch (@SuppressWarnings("unused") IllegalCharsetNameException e) {
+					// not a charset name: as none
+				}
+			}
+		}
+		return StandardCharsets.UTF_8;
 	}
 
 	/**
