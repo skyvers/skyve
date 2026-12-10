@@ -4639,6 +4639,58 @@ other implementations, which generate test code instead of driving a browser:
   ([What generation leaves out](#what-generation-leaves-out)). It adds
   `<switchMode/>` after the generated `<login/>` for desktop automations.
 
+### The agent engine executor
+
+skyve-sail's `org.skyve.sail.engine.SailEngineExecutor` runs a script with no
+browser, through the agent engine's tools (`open`, `set`, `get`, `action`,
+`save`, `query`, `rows`, `describeSystem` and the rest), as an MCP client would.
+It reaches the engine through an `AgentEndpoint`: `InProcessAgentEndpoint` signs
+the script's user in as an agent in the test JVM and runs each call in a
+transaction of its own; a remote endpoint over `/mcp` can stand in for it. An
+operation the engine holds for a person is confirmed with the same tool and
+arguments, the executor standing in for the person; a question is answered with
+the button the step chooses. `AbstractEngineSail` (skyve-war tests) runs a
+script, or a suite member under its suite strategy, on H2.
+
+Each step's result is one of PASSED, FAILED, NOT_SUPPORTED (the executor does not
+map it: "not yet supported: ..."), NOT_RUN (an earlier step of its procedure
+threw) and VACUOUS. A check of the state the steps before it left (`testValue`,
+`testGridRows`, `testWidget`) that holds after a step of its procedure that did
+nothing is VACUOUS, not a pass: it may hold only because that step did nothing.
+Its reason names the step ("step 5 did nothing"). A step that only reads (a
+check, a capture, a comment, a pause) does not count as doing nothing, and a
+list filter that did nothing stops counting once a later filter of the same
+column of that list, or a clear of it, leaves the list as a browser's.
+
+What each step does without a browser:
+
+| Step | What the engine executor does |
+|---|---|
+| `login`, `logout` | Signs the user in as an agent with the roles the database gives them (or the registered view roles), or out. A wrong password fails the step, and `testFailure` after it passes. |
+| `switchMode` | Nothing, and passes: the engine has one UX/UI (`agent`). |
+| `navigateMenu` | A list item the agent's menu offers (`describeSystem`) pushes its list; an edit item opens a new record. An item the agent's menu does not offer fails. A tree, map, calendar or link item, or a model list, is not supported. |
+| `testMenu` | Checks the agent's menu (`describeSystem`): the module, a list item by its title, groups and query or document, an edit item by its document. A tree, map, calendar or link item, or a model list, is not supported. |
+| `tabSelect` | Checks the agent view has the tab, and does nothing else: the engine shows every tab's fields at once. |
+| `testWidget` | A binding is visible when the observation shows its field, grid or display widget, and enabled when its field is not disabled. An action is visible and enabled when the engine offers it: the engine offers only actions that are both, so a hidden and a disabled action cannot be told apart. A tab's state is not supported. |
+| `testMessage` | Checks the messages of the step before it (an error message matches `type="error"` or a fatal one), or the view's when that step made no call. |
+| `captureTitle`, `captureCell` | Keep the view's title, or a data grid's or a list's cell as the engine shows it (a list's as its filter and sort leave it; see the Engine executor details under list grids), through the step's pattern. |
+| `call` | Runs a `SailCall` that does not need a browser with this executor. A call that casts its executor to a browser's is not supported; an `AssertionError` from it is a failed check. |
+| `testDataEnter` | Fills the agent view with generated data (`TestDataEnterViewVisitor`, `DataBuilder`), as `dataEnter` steps. The values are random. |
+| `upload` | With `binding`, attaches the file (`attach`). With `action`, not supported. |
+
+Not supported, out of scope for the engine executor: `navigateTree`,
+`navigateMap`, `navigateCalendar`, `execute`, `executeAsync`, `waitFor`,
+`testScript`, the browser calls, `dataGridMove`, `dataGridLink`,
+`listMembershipMove`, `navigateLink` to a URL, `navigateBack`, `refresh`,
+`closeWindow`, `pause` and `<upload action>`.
+
+The engine runs the agent UX/UI, so its run differs from a browser's where the
+UX/UIs differ: a menu item with a `<uxui>` list without `agent` is not in the
+agent's menu, and agents never see or set a `secret` attribute. The
+kitchen-sink and admin suite tests in `skyve-war/src/test/java/sail/engine`
+(`KitchenSinkEngineH2Test`, `AdminSuiteEngineH2Test`) name every step that does
+not pass, with its kind and reason (`KnownDifferences`).
+
 ## Adding an Op-code
 
 An op-code touches the language, every executor, the harness, the recorder,
@@ -4666,6 +4718,15 @@ they generate code for it, they emit the "not supported by this generator"
 comment and move the contexts; see [Other Executors](#other-executors). Update
 `SailExecutorTest`, and `PrimeFacesInlineWebDriverExecutorTest` for PrimeFaces
 code.
+
+**2b. The agent engine executor (skyve-sail).** `SailEngineExecutor`
+implements the method through the engine's tools, or throws
+`NotYetSupportedException` ("not yet supported: ...") when the step has no
+meaning without a browser; see
+[The agent engine executor](#the-agent-engine-executor). Test each way it passes
+and fails in `SailEngineStepsH2Test` (skyve-war), and update the known
+differences of `KitchenSinkEngineH2Test` and `AdminSuiteEngineH2Test`, which fail
+when a step they name starts to pass.
 
 **3. Harness (skyve-war tests).** `InterpretedWebDriverExecutor` does what is
 the same for both renderers: `substituteTokens` on values, checking columns

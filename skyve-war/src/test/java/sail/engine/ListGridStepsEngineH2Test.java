@@ -367,7 +367,9 @@ class ListGridStepsEngineH2Test extends AbstractEngineSail {
 				.append(filter(dates, "name", null, "SAIL"))
 				.append(rows(dates, 0, null));
 		EngineRun run = engineString("terms", automation(steps.toString()));
-		assertEquals(Map.of("Test #13", "NOT_SUPPORTED not yet supported: listGridFilter on [name] would filter the list by 21 terms, and the query and rows tools take at most 20"),
+		// the check after the filter that did nothing is vacuous; the filter of the same column after the clear puts it back
+		assertEquals(Map.of("Test #13", "NOT_SUPPORTED not yet supported: listGridFilter on [name] would filter the list by 21 terms, and the query and rows tools take at most 20",
+							"Test #14", "VACUOUS step 13 did nothing"),
 						notPassed(run), run.table());
 	}
 }

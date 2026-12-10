@@ -3,6 +3,7 @@ package sail.engine;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
@@ -222,5 +223,23 @@ class AgentEndpointH2Test extends AbstractEngineSail {
 								"</method></interaction></automation>",
 						inProcess);
 		assertEquals(new Exchange("signIn", Arrays.asList(null, "seam", "seam", List.of("admin.BasicUser")), null), inProcess.exchanges.get(0));
+	}
+
+	@Test
+	void anEndpointWithNoOneSignedInRefusesEveryCallAndALoginMayNameItsCustomer() {
+		InProcessAgentEndpoint nobody = new InProcessAgentEndpoint();
+		Map<String, Object> none = Map.of();
+		String refused = "No one is signed in: a <login/> must succeed first";
+		RecordingEndpoint inProcess = new RecordingEndpoint(new InProcessAgentEndpoint());
+		EngineRun run = engineString("customer", "<automation uxui=\"desktop\" userAgentType=\"desktop\" testStrategy=\"Assert\" " +
+													"xmlns=\"http://www.skyve.org/xml/sail\"><interaction name=\"Seam\"><method>" +
+													"<login customer=\"" + CUSTOMER + "\" user=\"seam\" password=\"seam\" />" +
+													"</method></interaction></automation>",
+										inProcess);
+		assertAll(() -> assertEquals(refused, assertThrows(IllegalStateException.class, () -> nobody.call("observe", none)).getMessage()),
+					() -> assertEquals(refused, assertThrows(IllegalStateException.class, () -> nobody.confirm("hold", "observe", none)).getMessage()),
+					() -> assertEquals(refused, assertThrows(IllegalStateException.class, () -> nobody.answer("question", null, "observe", none)).getMessage()),
+					() -> assertNull(run.failure(), run.table()),
+					() -> assertEquals(new Exchange("signIn", Arrays.asList(CUSTOMER, "seam", "seam", null), null), inProcess.exchanges.get(0)));
 	}
 }

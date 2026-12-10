@@ -17,7 +17,7 @@ import jakarta.annotation.Nullable;
  * @param opCode the step's element name in SAIL XML, such as {@code dataGridNew}; never {@code null}
  * @param step the step much as it appears in SAIL XML, with its attributes (a password masked); never {@code null}
  * @param outcome what happened; never {@code null}
- * @param reason why the step failed or was not run, or {@code null} when it passed
+ * @param reason why the step failed, was not run or is vacuous, or {@code null} when it passed
  * @param holds each confirmation the step met and how the script answered it, in the order met (empty if none); a
  * 			lost or extra hold shows when two runs are compared; never {@code null}
  */
@@ -39,7 +39,12 @@ public record EngineStepResult(@Nonnull String procedure,
 		/** The executor has no mapping for the step yet: it failed with "not yet supported". */
 		NOT_SUPPORTED,
 		/** An earlier step of the procedure threw, so the step did not run. */
-		NOT_RUN
+		NOT_RUN,
+		/**
+		 * A check that held, but after a step of its procedure that did nothing (not supported), so it may hold only
+		 * because that step did nothing: not a pass, and not parity. Its reason names that step.
+		 */
+		VACUOUS
 	}
 
 	/**

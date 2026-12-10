@@ -10,7 +10,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -32,8 +31,9 @@ import util.AbstractEngineSail;
  * number, with why and the group of the difference, and its reason must match the pattern of that why.</li>
  * <li>A named step that passes, a step that does not pass and is not named, or a change in a script's count of each
  * outcome, fails the test.</li>
- * <li>A check (a {@code test*} step) that passes after a NOT_SUPPORTED step in its interaction may pass only because
- * that step did nothing, so it is not a pass for parity: each script's count of them is asserted too.</li>
+ * <li>A check of the state the steps before it left that holds after a NOT_SUPPORTED step in its interaction may hold
+ * only because that step did nothing, so the executor records it VACUOUS, not passed: each script's count of them is
+ * asserted with the other outcomes', and they are not named.</li>
  * </ul>
  * The scripts run under Verify, not their own Assert, so that every step runs and is reported: under Assert the first
  * known difference would end the script and hide every step after it.
@@ -106,45 +106,37 @@ class ConvertersEngineH2Test extends AbstractEngineSail {
 													"engine gap: no tool reads a menu's list of a list model (the query tool reads a query or a "
 														+ "document's default query; rows reads a list grid on a view)",
 													"^not yet supported: testGridRows on a list of a model, which the query tool does not read$");
-	/** The SmartClient scripts' switchMode, before their interactions. */
-	private static final Why SWITCH_MODE = new Why(Group.EXECUTOR_GAP,
-													"S7's switchMode is not yet supported, and a before procedure halts at a step that is not "
-														+ "supported, so no interaction runs (gates/2c-converters/for-s7.md 1)",
-													"^not yet supported: switchMode$");
 
 	/** The PrimeFaces date times and timestamps shown as dates: the Vue list grid's filters. */
 	private static final String PF_DATE_ONLY_FILTERS = "Date times and timestamps shown as dates: filter the Vue list grid by each column, as its cells show the values #";
+	/** The SmartClient date times and timestamps shown as dates: the list grid's filters. */
+	private static final String SC_DATE_ONLY_FILTERS = "Date times and timestamps shown as dates: filter the list grid by each column, as its cells show the values #";
 	/** The PrimeFaces numbers: the Vue list grid's filters. */
 	private static final String PF_NUMBER_FILTERS = "Numbers: filter the Vue list grid by each column, as its cells show the values #";
 	/** The numbers' menu list of a list model. */
 	private static final String MODEL_LIST = "Numbers: the menu's list of a list model, whose document has a default query #";
 
-	/** A step's column. */
-	private static final Pattern COLUMN = Pattern.compile(" column=\"(\\w+)\"");
 	/** The groups of converters, a script each in each renderer. */
 	private static final List<String> GROUPS = List.of("dates", "dateTimes", "timestamps", "dateOnly", "times", "numbers");
 
 	/**
-	 * A script's expected run: its known differences, its count of each outcome, and its checks that passed after a
-	 * step that was not supported.
+	 * A script's expected run: its known differences, and its count of each outcome.
 	 *
 	 * @param named the steps that do not pass, by interaction and step number, and why
 	 * @param counts the count of each outcome, in {@link Outcome} order
-	 * @param vacuous the checks that passed after a NOT_SUPPORTED step in their interaction
 	 */
-	private record Expected(Map<String, Why> named, List<Integer> counts, int vacuous) {
+	private record Expected(Map<String, Why> named, List<Integer> counts) {
 		/**
 		 * @param named the steps that do not pass, by interaction and step number, and why
 		 * @param passed the PASSED count
 		 * @param failed the FAILED count
 		 * @param notSupported the NOT_SUPPORTED count
 		 * @param notRun the NOT_RUN count
-		 * @param vacuous the checks that passed after a NOT_SUPPORTED step in their interaction
+		 * @param vacuous the VACUOUS count: checks that held after a NOT_SUPPORTED step in their interaction
 		 */
 		Expected(Map<String, Why> named, int passed, int failed, int notSupported, int notRun, int vacuous) {
 			this(named,
-					List.of(Integer.valueOf(passed), Integer.valueOf(failed), Integer.valueOf(notSupported), Integer.valueOf(notRun)),
-					vacuous);
+					List.of(Integer.valueOf(passed), Integer.valueOf(failed), Integer.valueOf(notSupported), Integer.valueOf(notRun), Integer.valueOf(vacuous)));
 		}
 	}
 
@@ -170,10 +162,22 @@ class ConvertersEngineH2Test extends AbstractEngineSail {
 											1328, 6, 2, 0, 0)));
 
 	/**
-	 * Each SmartClient script's expected run: each signs in, then halts at its switchMode, until S7 maps it. Then the
-	 * tables are regenerated (gates/2c-converters/for-s7.md 1 has them).
+	 * Each SmartClient script's expected run, by its group of converters. Its switchMode, before its interactions,
+	 * passes: the engine has one UX/UI.
 	 */
-	private static final Expected HALTED_AT_SWITCH_MODE = new Expected(Map.of("Before Automation #2", SWITCH_MODE), 1, 0, 1, 0, 0);
+	private static final Map<String, Expected> SC = Map.ofEntries(
+			entry("dates", new Expected(Map.of(), 219, 0, 0, 0, 0)),
+			entry("dateTimes", new Expected(Map.of(), 379, 0, 0, 0, 0)),
+			entry("timestamps", new Expected(Map.of(), 379, 0, 0, 0, 0)),
+			entry("dateOnly", new Expected(Map.ofEntries(entry(SC_DATE_ONLY_FILTERS + 41, NOT_ON_THE_DAY),
+															entry(SC_DATE_ONLY_FILTERS + 42, afterNotOnTheDay(42, "2 to 2 rows but found 1")),
+															entry(SC_DATE_ONLY_FILTERS + 43, afterNotOnTheDay(43, "1 to 1 rows containing 'SAIL dateOnly \\w+ b' but found 0")),
+															entry(SC_DATE_ONLY_FILTERS + 44, afterNotOnTheDay(44, "1 to 1 rows containing 'SAIL dateOnly \\w+ c' but found 0"))),
+											375, 3, 1, 0, 0)),
+			entry("times", new Expected(Map.of(), 187, 0, 0, 0, 0)),
+			entry("numbers", new Expected(Map.ofEntries(entry(MODEL_LIST + 2, A_MODEL_LIST),
+														entry(MODEL_LIST + 4, A_MODEL_LIST)),
+											1108, 0, 2, 0, 0)));
 
 	@BeforeEach
 	void admin() {
@@ -183,40 +187,8 @@ class ConvertersEngineH2Test extends AbstractEngineSail {
 	}
 
 	/**
-	 * Counts the checks of a run that passed after a NOT_SUPPORTED step in their interaction, which may pass only
-	 * because that step did nothing: until the end of the interaction, or for a column filter not supported, until the
-	 * next filter of the same column or a clear, which leave the list as a browser's.
-	 *
-	 * @param run the run
-	 * @return the count
-	 */
-	private static int vacuous(EngineRun run) {
-		int result = 0;
-		String noOpIn = null;
-		String noOpColumn = null;
-		for (EngineStepResult step : run.steps()) {
-			String procedure = step.procedure();
-			Outcome outcome = step.outcome();
-			String opCode = step.opCode();
-			Matcher column = COLUMN.matcher(step.step());
-			String filtered = ("listGridFilter".equals(opCode) && column.find()) ? column.group(1) : null;
-			if (outcome == Outcome.NOT_SUPPORTED) {
-				noOpIn = procedure;
-				noOpColumn = filtered;
-			}
-			else if (procedure.equals(noOpIn) && (noOpColumn != null) && (noOpColumn.equals(filtered) || "listGridClearFilter".equals(opCode))) {
-				noOpIn = null;
-			}
-			else if ((outcome == Outcome.PASSED) && procedure.equals(noOpIn) && opCode.startsWith("test")) {
-				result++;
-			}
-		}
-		return result;
-	}
-
-	/**
 	 * Returns the assertions of a script's run: every step that does not pass is named, with the cause its why claims;
-	 * every named step does not pass; the counts and the vacuous checks are as expected.
+	 * every named step does not pass; the count of each outcome is as expected.
 	 *
 	 * @param script the script's resource
 	 * @param run the run
@@ -230,7 +202,8 @@ class ConvertersEngineH2Test extends AbstractEngineSail {
 		Set<String> stale = new TreeSet<>(named.keySet());
 		for (EngineStepResult step : run.steps()) {
 			Outcome outcome = step.outcome();
-			if (outcome == Outcome.PASSED) {
+			if ((outcome == Outcome.PASSED) || (outcome == Outcome.VACUOUS)) {
+				// a vacuous check is counted, not named
 				continue;
 			}
 			String key = step.procedure() + " #" + step.number();
@@ -248,16 +221,14 @@ class ConvertersEngineH2Test extends AbstractEngineSail {
 		for (Outcome outcome : Outcome.values()) {
 			counts.add(Integer.valueOf(run.steps(outcome).size()));
 		}
-		int vacuous = vacuous(run);
 		return List.of(() -> assertTrue(unnamed.isEmpty(), script + ": steps that do not pass and are not named:\n" + String.join("\n", unnamed)),
 						() -> assertTrue(wrongCause.isEmpty(), script + ": named steps that fail for another cause:\n" + String.join("\n", wrongCause)),
 						() -> assertTrue(stale.isEmpty(), script + ": named steps that pass:\n" + String.join("\n", stale)),
-						() -> assertEquals(expected.counts(), counts, () -> script + ": the count of each outcome:\n" + run.table()),
-						() -> assertEquals(expected.vacuous(), vacuous, script + ": the checks that passed after a step that was not supported"));
+						() -> assertEquals(expected.counts(), counts, () -> script + ": the count of each outcome:\n" + run.table()));
 	}
 
 	/**
-	 * A check that passes after a filter that was not supported in its interaction is counted, until the column is
+	 * A check that holds after a filter that was not supported in its interaction is VACUOUS, until the column is
 	 * filtered again or the list's filters are cleared; a filter of another column does not end it, and another
 	 * interaction does not count.
 	 */
@@ -277,11 +248,11 @@ class ConvertersEngineH2Test extends AbstractEngineSail {
 											"</method></interaction>" +
 											"<interaction name=\"another\"><method>" + login + list + check + "</method></interaction>" +
 										"</automation>");
-		assertAll(() -> assertEquals(List.of(Integer.valueOf(14), Integer.valueOf(0), Integer.valueOf(2), Integer.valueOf(0)),
-										List.of(Integer.valueOf(run.steps(Outcome.PASSED).size()), Integer.valueOf(run.steps(Outcome.FAILED).size()),
-												Integer.valueOf(run.steps(Outcome.NOT_SUPPORTED).size()), Integer.valueOf(run.steps(Outcome.NOT_RUN).size())),
-										run.table()),
-					() -> assertEquals(2, vacuous(run), run.table()));
+		assertEquals(List.of(Integer.valueOf(12), Integer.valueOf(0), Integer.valueOf(2), Integer.valueOf(0), Integer.valueOf(2)),
+						List.of(Integer.valueOf(run.steps(Outcome.PASSED).size()), Integer.valueOf(run.steps(Outcome.FAILED).size()),
+								Integer.valueOf(run.steps(Outcome.NOT_SUPPORTED).size()), Integer.valueOf(run.steps(Outcome.NOT_RUN).size()),
+								Integer.valueOf(run.steps(Outcome.VACUOUS).size())),
+						run.table());
 	}
 
 	@Test
@@ -299,7 +270,7 @@ class ConvertersEngineH2Test extends AbstractEngineSail {
 		List<Executable> assertions = new ArrayList<>();
 		for (String group : GROUPS) {
 			String script = "sail/kitchenSink/sc/sc-converters-" + group + ".xml";
-			assertions.addAll(assertNamed(script, engineResource(script), HALTED_AT_SWITCH_MODE));
+			assertions.addAll(assertNamed(script, engineResource(script), SC.get(group)));
 		}
 		assertAll(assertions);
 	}
