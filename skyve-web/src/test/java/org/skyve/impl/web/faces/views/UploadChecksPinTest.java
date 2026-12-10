@@ -154,7 +154,7 @@ class UploadChecksPinTest {
 	 * messages name the file.
 	 */
 	@Test
-	void theMediaKindIsCheckedLastAndOnlyForImagesAndVideos() throws Exception {
+	void theMediaKindIsCheckedLastAndOnlyForImagesAndVideos() {
 		assertAll(() -> assertEquals("Filename a.mp4 is not an image", refused(content("image", "none"), "a.mp4", "video/mp4", 1)),
 					() -> assertEquals("Filename a.png is not a video", refused(content("video", "none"), "a.png", "image/png", 1)),
 					() -> assertEquals("Filename a.txt is not allowed", refused(content("image", "none"), "a.txt", "text/plain", 1)),

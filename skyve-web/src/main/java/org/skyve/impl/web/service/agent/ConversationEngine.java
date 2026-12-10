@@ -1,5 +1,6 @@
 package org.skyve.impl.web.service.agent;
 
+import java.io.IOException;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -640,9 +641,9 @@ final class ConversationEngine {
 	 * 			if it has no file or its file is not in the content store, or {@value AgentRefusal#TOO_LARGE} if the
 	 * 			file is over {@value AgentContent#DOWNLOAD_MAXIMUM_BYTES} bytes
 	 * @throws SecurityException if the user may not access the field's content or the file
-	 * @throws Exception if the content store fails
+	 * @throws IOException if the file's bytes cannot be read
 	 */
-	@Nonnull Map<String, Object> download(@Nonnull String binding) throws Exception {
+	@Nonnull Map<String, Object> download(@Nonnull String binding) throws IOException {
 		Bean bean = frames.currentBean();
 		Document document = accessibleDocument(bean);
 		View view = view(document, bean);
