@@ -350,7 +350,7 @@ detail is in that plan, under the same P numbers.
 
 ### Decisions confirmed by Mike (10 and 11 December 2026, phase 2c)
 
-These answer the questions of FOR-MIKE-2c (`~/skyve-sail-work/agent-2/FOR-MIKE-2c.md`), which numbers them 1 to 10.
+These answer the questions of FOR-MIKE-2c (`~/skyve-sail-work/agent-2/FOR-MIKE-2c.md`), which numbers them 1 to 16.
 
 92. **(FOR-MIKE-2c 1) The agent's `notEquals` filter lists rows with no value as well**, as SmartClient's list does:
     "no value, or not equal". One meaning of "not equal" for the browser and the agent. It changes 1b's `query` and
@@ -374,13 +374,19 @@ These answer the questions of FOR-MIKE-2c (`~/skyve-sail-work/agent-2/FOR-MIKE-2
 100. **(FOR-MIKE-2c 9) The SAIL step `switchMode` passes and changes nothing** (R5.2's "Skip").
 101. **(FOR-MIKE-2c 10) The agent rate limit is a `skyve.json` setting**, `agent.requestsPerMinute` (default 120; below
      1 fails startup). The parity server sets a high one. There is no wait on `Retry-After`.
-
-FOR-MIKE-2c 11 to 16 were taken on the recommendation while Mike was away, and await his answer; they are not numbered
-decisions. 11: the observation does not carry a tab's disabled or hidden state, so `tabSelect` of a tab with a condition
-is not supported. 12: the programme tick is given with its scope written beside it. 13: a SAIL Remove with
-`confirm="false"` makes no call, as both browsers always ask before a Remove. 14: `describeSystem` builds each list model
-on the user's menu and fails loudly if one throws. 15: Cancel is never listed disabled and always runs. 16: `query`
-reads only a model on the user's menu.
+102. **(FOR-MIKE-2c 11) The observation lists tabs with their state**, and SAIL `tabSelect` and `testWidget` of a tab
+     are checked as the renderer would: `tabs`, present when the view shows a tab, lists the visible tabs in view order,
+     each with its title, group and `disabled: true` when it, its tab pane or an enclosing tab or tab pane is disabled
+     (SmartClient's rule; a box passes enabled through); a tab hidden by itself, its tab pane or an enclosing tab, tab
+     pane or box is left out. SmartClient fails `tabSelect` of a hidden or disabled tab, PrimeFaces fails a hidden one
+     and selects a disabled one, each with the browser executor's failure. Client-only event actions target a binding,
+     never a tab. *Changed after discussion on 11 December from "leave it".*
+103. **(FOR-MIKE-2c 12) The programme tick is given with its scope written beside it.**
+104. **(FOR-MIKE-2c 13) A SAIL Remove with `confirm="false"` makes no call**, as both browsers always ask before a
+     Remove.
+105. **(FOR-MIKE-2c 14) `describeSystem` builds each list model on the user's menu and fails loudly if one throws.**
+106. **(FOR-MIKE-2c 15) Cancel is never listed disabled and always runs; ZoomOut is refused like any action.**
+107. **(FOR-MIKE-2c 16) `query` reads only a list model on the user's menu.**
 
 ### Open decisions
 
@@ -1384,7 +1390,7 @@ view shows, which is fixed.
 Not verified: an unprivileged action over MCP, an unreadable model, and a disabled `ZoomOut` on a deployed view; admin
 03, 08 and 11 are mostly not run through the engine.
 
-FOR-MIKE-2c 11 to 16 await Mike (see the decisions above). Phase 3 (task metadata) is next, with its own plan.
+FOR-MIKE-2c 11 to 16 are decisions 102 to 107 (see the decisions above); 102 was built after the phase 2 merge (stream 2c-tabs). Phase 3 (task metadata) is next, with its own plan.
 
 ### Later phases
 
