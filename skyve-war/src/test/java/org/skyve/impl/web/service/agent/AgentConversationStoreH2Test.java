@@ -331,7 +331,7 @@ class AgentConversationStoreH2Test extends AbstractSkyveTest {
 		List<Map<String, String>> messages = Objects.requireNonNull(context.getMessages());
 		Map<String, String> first = messages.get(0);
 		String confirmationId = UUID.randomUUID().toString();
-		String pending = new PendingConfirmation(confirmationId, AgentTools.DELETE, "digest", Map.of(ConversationEngine.DELETE_ACTION, Integer.valueOf(1)), "bizId", null, 1L, "Delete it?", "Claim: 22.00").toString();
+		String pending = new PendingConfirmation(confirmationId, AgentTools.DELETE, "digest", Map.of(ConversationEngine.DELETE_ACTION, Integer.valueOf(1)), "bizId", null, 1L, "Delete it?", "Claim: 22.00", null).toString();
 		assertAll(() -> assertEquals(2, messages.size()),
 					() -> assertEquals("warn", first.get("severity")),
 					() -> assertTrue(first.get("summary").contains("amount"), first.toString()),

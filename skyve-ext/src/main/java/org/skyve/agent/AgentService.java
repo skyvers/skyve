@@ -80,16 +80,22 @@ public interface AgentService {
 	 * the call holds one database connection, the conversation's, not two. It then makes the conversation's persistence
 	 * the thread's, runs in its transaction, and commits and closes that transaction, keeping the conversation for the
 	 * principal's next call, when the operation changed the conversation; a refused or failed operation is rolled back
-	 * and the conversation stays as it was. Two exceptions: an operation refused
+	 * and the conversation stays as it was. Three exceptions: an operation refused
 	 * {@value AgentAnswer#HUMAN_CONFIRMATION_REQUIRED} (a delete, or a call that would run an action tagged
 	 * {@code human}) keeps one write, the pending confirmation, kept with the conversation as it was
-	 * before the call; and application code that commits and keeps the conversation itself (with
+	 * before the call; a call refused {@code questionPending} because application code asked a question keeps one
+	 * write too, the pending question, kept with the conversation as it was before the call (what the code did before
+	 * it asked is rolled back, but work it started outside the transaction, such as {@code EXT.runAsync}, is not undone
+	 * and runs again when the answer replays the call); and application code that commits and keeps the conversation itself (with
 	 * {@link org.skyve.web.WebContext#cacheConversationAndCycleTransaction()}) has kept what it had done by then, even
 	 * if the operation is refused later, as in a browser. Either way the caller's persistence is the thread's again when the
 	 * call returns, even if closing the conversation's failed; after a write tool it has no transaction, so the
 	 * caller's rollback does nothing, and the caller still rolls back and closes it as after a read tool.
 	 *
-	 * <p>Side effects: logs the call (never a value the caller sent or a value read).
+	 * <p>Side effects: logs the call (never a value the caller sent or a value read). A write tool marks the request
+	 * bound to the thread askable or not, and sets the answers to its questions on it, and clears both when it
+	 * returns, so call it on a request of its own, never from inside a browser's request, whose own answers it would
+	 * clear.
 	 *
 	 * @param principal the agent; never {@code null}
 	 * @param tool the tool's name; never {@code null}

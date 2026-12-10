@@ -53,6 +53,7 @@ import org.skyve.metadata.controller.ServerSideAction;
 import org.skyve.metadata.controller.ServerSideActionResult;
 import org.skyve.metadata.model.document.Bizlet;
 import org.skyve.metadata.repository.ProvidedRepository;
+import org.skyve.metadata.view.View.ViewType;
 import org.skyve.persistence.Persistence;
 import org.skyve.web.WebContext;
 import org.springframework.mock.web.MockHttpServletRequest;
@@ -71,10 +72,12 @@ import util.TestDialogs;
  * Drives the kitchen sink's dialogs fixture through the agent service with the request-based dialogs, as the agent
  * service runs over MCP: each of its server-side questions (once, twice, yes or no, on save, on delete, on a rerender,
  * from a change handler, from a grid's remove and a zoom out) is refused {@value AgentRefusal#QUESTION_PENDING} with
- * the question, keeps nothing of the call, and is answered by the agent ({@value AgentTools#ANSWER}) or the person
+ * the question, keeps nothing of the call's transaction, and is answered by the agent ({@value AgentTools#ANSWER}) or the person
  * ({@link org.skyve.agent.AgentService#answer}), which runs the call again with the outcome the browser gives; while it
  * waits, the conversation refuses every call that would change it; an answer for another question, conversation or
- * call, an expired, used or cancelled question, or a code that is not one of its buttons is refused; and a question
+ * call, an expired, used or cancelled question, or a code that is not one of its buttons is refused, and a request's
+ * own answers parameter answers nothing; an answer's replay that reaches a {@code human} action is held for the person;
+ * work the asking code started outside its transaction is not undone; and a question
  * where the browsers cannot ask (open, a list grid's record opening, while the result is observed, postRender,
  * after a commit) fails loudly.
  */
@@ -82,6 +85,7 @@ import util.TestDialogs;
 class AgentQuestionH2Test extends AbstractSkyveTest {
 	private static final String DIALOGS_FIXTURE = DialogsFixture.DOCUMENT_NAME;
 	private static final String ROW_DOCUMENT = DialogsFixtureRow.DOCUMENT_NAME;
+	private static final String GRID_FIXTURE = AgentGridFixture.DOCUMENT_NAME;
 	private static final String TEXT = DialogsFixture.textPropertyName;
 	private static final String ACTION_TEXT = DialogsFixture.actionTextPropertyName;
 	private static final String ASK_ON_SAVE = DialogsFixture.askOnSavePropertyName;
@@ -122,6 +126,66 @@ class AgentQuestionH2Test extends AbstractSkyveTest {
 			<actions>
 				<defaults />
 				<action className="AskEveryRun" displayName="Follower" />
+			</actions>""";
+
+	/**
+	 * The agent grid fixture's edit view, whose Lock Rows runs Lookup Edited, which the test replaces with an action
+	 * that asks and then puts a fixture that is not yet created in place.
+	 */
+	private static final String GRID_EDIT_VIEW = """
+			<form>
+				<column />
+				<row>
+					<item>
+						<checkBox binding="lockRows" triState="false">
+							<onChangedHandlers>
+								<server action="LookupEdited" />
+							</onChangedHandlers>
+						</checkBox>
+					</item>
+				</row>
+				<row>
+					<item>
+						<textField binding="name" />
+					</item>
+				</row>
+			</form>
+			<actions>
+				<defaults />
+				<action className="HumanAction" displayName="Human Action" inActionPanel="false" />
+				<action className="LookupEdited" displayName="Lookup Edited" inActionPanel="false" />
+			</actions>""";
+
+	/**
+	 * The agent grid fixture's create view, whose Name runs Human Action (tagged {@code human}): reached only at run
+	 * time, once the fixture in place is not yet created.
+	 */
+	private static final String GRID_CREATE_VIEW = """
+			<form>
+				<column />
+				<row>
+					<item>
+						<checkBox binding="lockRows" triState="false" />
+					</item>
+				</row>
+				<row>
+					<item>
+						<textField binding="name">
+							<onChangedHandlers>
+								<server action="HumanAction" />
+							</onChangedHandlers>
+						</textField>
+					</item>
+				</row>
+				<row>
+					<item>
+						<textField binding="humanCount" enabled="false" />
+					</item>
+				</row>
+			</form>
+			<actions>
+				<defaults />
+				<action className="HumanAction" displayName="Human Action" inActionPanel="false" />
 			</actions>""";
 
 	/**
@@ -197,7 +261,7 @@ class AgentQuestionH2Test extends AbstractSkyveTest {
 		Map<String, Object> question = question(asked, true);
 		Map<String, Object> waiting = ok(client.observe(conversation));
 		Map<String, Object> answered = ok(answer(conversation, question, OK));
-		AgentSchemas.assertValid(answered, Objects.requireNonNull(AgentTools.tool(AgentTools.ANSWER)).outputSchema(), AgentTools.ANSWER);
+		assertAnswerSchema(answered);
 
 		assertAll(() -> assertEquals(List.of(OK, CANCEL), question.get(AgentTools.BUTTONS_KEY)),
 					() -> assertEquals(List.of(CANCEL), question.get(AgentTools.ABORTS_KEY)),
@@ -232,6 +296,62 @@ class AgentQuestionH2Test extends AbstractSkyveTest {
 	}
 
 	/**
+	 * A question the {@value AgentTools#ANSWER} tool's replay asks (Ask Twice's second) is answered by the person, the
+	 * transport retrying that {@value AgentTools#ANSWER} call: the question is bound to the {@value AgentTools#ANSWER}
+	 * call and its arguments, which is the call the client made.
+	 */
+	@Test
+	void thePersonAnswersAQuestionTheAnswerToolsReplayAsked() {
+		String conversation = client.conversation(DIALOGS_FIXTURE);
+		AgentAnswer asked = client.call(AgentTools.ACTION, args(conversation, AgentTools.NAME_KEY, "AskTwice", AgentTools.CONFIRMED_KEY, Boolean.TRUE));
+		String firstId = (String) question(asked, true).get(AgentTools.ID_KEY);
+		Map<String, Object> answerArguments = args(conversation, AgentTools.ID_KEY, firstId, AgentTools.CODE_KEY, "NO");
+		String secondId = (String) question(client.call(AgentTools.ANSWER, answerArguments), true).get(AgentTools.ID_KEY);
+		AgentAnswer asTheAsker = client.personAnswers(secondId, OK, AgentTools.ACTION,
+														args(conversation, AgentTools.NAME_KEY, "AskTwice", AgentTools.CONFIRMED_KEY, Boolean.TRUE));
+		Map<String, Object> answered = ok(client.personAnswers(secondId, OK, AgentTools.ANSWER, answerArguments));
+
+		assertAll(() -> assertRefused(asTheAsker, EXPIRED),
+					() -> assertEquals("Ask twice answered NO then OK", value(answered, OUTCOME)));
+	}
+
+	/**
+	 * A call that asks, answered by the agent, whose replay then reaches an action tagged {@code human} only at run
+	 * time (D1): the answer is held for the person, bound to the {@value AgentTools#ANSWER} call; the agent cannot
+	 * repeat the used-up answer; the person's confirmation runs the replay with the answer, which is not asked again.
+	 * The asking handler runs three times: to ask, on the answer's replay up to the hold, and on the confirmed replay.
+	 */
+	@Test
+	void aHoldRaisedInAnAnswersReplayIsConfirmedByThePersonWithoutAskingAgain() {
+		AgentFixtures.substituteView(c, KITCHEN_SINK, GRID_FIXTURE, ViewType.edit.toString(), GRID_EDIT_VIEW);
+		AgentFixtures.substituteView(c, KITCHEN_SINK, GRID_FIXTURE, ViewType.create.toString(), GRID_CREATE_VIEW);
+		AtomicInteger asking = new AtomicInteger();
+		AgentFixtures.substituteAction(GRID_FIXTURE, "LookupEdited", (ServerSideAction<Bean>) (bean, webContext) -> {
+			asking.incrementAndGet();
+			EXT.getDialogs().ask(Question.okCancel("AgentQuestionH2Test.replayHeld", "Carry on", "Carry on?").cancelAborts());
+			return new ServerSideActionResult<>(notCreated((AgentGridFixture) bean));
+		});
+		String conversation = client.conversation(GRID_FIXTURE);
+		Map<String, Object> setArguments = args(conversation,
+												AgentTools.VALUES_KEY,
+												List.of(Map.of(AgentTools.BINDING_KEY, AgentGridFixture.lockRowsPropertyName, AgentTools.VALUE_KEY, Boolean.TRUE),
+														Map.of(AgentTools.BINDING_KEY, AgentGridFixture.namePropertyName, AgentTools.VALUE_KEY, "Recreated")));
+		String questionId = (String) question(client.call(AgentTools.SET, setArguments), true).get(AgentTools.ID_KEY);
+		AgentAnswer held = client.answer(conversation, questionId, OK);
+		AgentConfirmation confirmation = Objects.requireNonNull(held.confirmation(), () -> "held: " + held.code() + ' ' + held.message());
+		AgentAnswer repeated = client.answer(conversation, questionId, OK);
+		Map<String, Object> answerArguments = args(conversation, AgentTools.ID_KEY, questionId, AgentTools.CODE_KEY, OK);
+		Map<String, Object> confirmed = ok(client.confirm(confirmation.id(), AgentTools.ANSWER, answerArguments));
+
+		assertAll(() -> assertRefused(held, AgentRefusal.HUMAN_CONFIRMATION_REQUIRED),
+					() -> assertRefused(repeated, EXPIRED),
+					() -> assertEquals("Recreated", value(confirmed, AgentGridFixture.namePropertyName)),
+					() -> assertEquals(Integer.valueOf(1), value(confirmed, AgentGridFixture.humanCountPropertyName)),
+					() -> assertNull(confirmed.get(AgentRefusal.PENDING_QUESTION_KEY), "not asked again"),
+					() -> assertEquals(3, asking.get()));
+	}
+
+	/**
 	 * Ask Yes or No's No is an answer that goes on, as in the browser.
 	 */
 	@Test
@@ -257,6 +377,7 @@ class AgentQuestionH2Test extends AbstractSkyveTest {
 		Map<String, Object> okQuestion = question(client.call(AgentTools.OK, args(okaying)), true);
 		Map<String, Object> okayed = ok(answer(okaying, okQuestion, OK));
 		AgentAnswer ended = client.observe(okaying);
+		assertAnswerSchema(okayed);
 
 		assertAll(() -> assertEquals("Save: Save this dialogs fixture?", question.get(AgentTools.MESSAGE_KEY)),
 					() -> assertEquals(Boolean.FALSE, notSaved.get(AgentTools.PERSISTED_KEY)),
@@ -306,6 +427,7 @@ class AgentQuestionH2Test extends AbstractSkyveTest {
 		Map<String, Object> question = question(client.confirm(confirmation.id(), arguments), true);
 		boolean storedWhileAsked = exists(bizId);
 		Map<String, Object> deleted = ok(answer(conversation, question, OK));
+		assertAnswerSchema(deleted);
 
 		assertAll(() -> assertEquals("Delete: Delete this dialogs fixture?", question.get(AgentTools.MESSAGE_KEY)),
 					() -> assertTrue(storedWhileAsked, "nothing is deleted while the question waits"),
@@ -543,12 +665,14 @@ class AgentQuestionH2Test extends AbstractSkyveTest {
 	}
 
 	/**
-	 * Nothing the asking call did survives the question: a handler after the one that asks, its asynchronous work and
-	 * the after-commit work of the code that asked neither ran nor committed before the answer, and each runs once
-	 * after it.
+	 * The asking call stops at its question and is rolled back: the handler after the one that asks has not run before
+	 * the answer, and the after-commit work the asking code added is dropped, so each runs once, after the answer. Work
+	 * the asking code started outside the transaction before it asked is not undone, as in the browsers, whose resent
+	 * request runs it again too: its {@code EXT.runAsync} ran once before the answer and runs again on the replay. (The
+	 * tests have no async pool, so {@code runAsync} runs its work before it returns.)
 	 */
 	@Test
-	void nothingTheAskingCallDidRunsBeforeTheAnswer() {
+	void theAskingCallStopsAtItsQuestionAndOnlyWorkOutsideItsTransactionRunsBeforeTheAnswer() {
 		AtomicInteger followed = new AtomicInteger();
 		AtomicInteger async = new AtomicInteger();
 		AtomicInteger afterCommit = new AtomicInteger();
@@ -557,25 +681,47 @@ class AgentQuestionH2Test extends AbstractSkyveTest {
 			@Override
 			public void preRerender(String source, DialogsFixture bean, WebContext webContext) throws Exception {
 				CORE.getPersistence().addAfterCommit(afterCommit::incrementAndGet);
+				EXT.runAsync(async::incrementAndGet);
 				EXT.getDialogs().ask(Question.okCancel("AgentQuestionH2Test.preRerender", "Rerender", "Carry on?").cancelAborts());
 				bean.setOutcome("rerendered");
 			}
 		});
 		AgentFixtures.substituteAction(DIALOGS_FIXTURE, "AskEveryRun", (ServerSideAction<DialogsFixture>) (bean, webContext) -> {
 			followed.incrementAndGet();
-			EXT.runAsync(async::incrementAndGet);
 			return new ServerSideActionResult<>(bean);
 		});
 		String conversation = client.conversation(DIALOGS_FIXTURE);
 		Map<String, Object> question = question(client.set(conversation, TEXT, "Hello"), true);
-		List<Integer> beforeTheAnswer = List.of(Integer.valueOf(followed.get()), Integer.valueOf(async.get()), Integer.valueOf(afterCommit.get()));
+		List<Integer> beforeTheAnswer = List.of(Integer.valueOf(followed.get()), Integer.valueOf(afterCommit.get()), Integer.valueOf(async.get()));
 		Map<String, Object> answered = ok(answer(conversation, question, OK));
 
-		assertAll(() -> assertEquals(List.of(Integer.valueOf(0), Integer.valueOf(0), Integer.valueOf(0)), beforeTheAnswer),
+		assertAll(() -> assertEquals(List.of(Integer.valueOf(0), Integer.valueOf(0), Integer.valueOf(1)), beforeTheAnswer,
+										"followed, after-commit, runAsync before the answer"),
 					() -> assertEquals(1, followed.get()),
-					() -> assertEquals(1, async.get()),
 					() -> assertEquals(1, afterCommit.get()),
+					() -> assertEquals(2, async.get(), "runAsync is not undone: once before the answer and once on the replay"),
 					() -> assertEquals("rerendered", value(answered, OUTCOME)));
+	}
+
+	/**
+	 * A request's own answers parameter ({@code _q}, as the browsers send it) never answers an agent's question: only
+	 * the answers the service kept for the question are set on the request.
+	 */
+	@Test
+	void aRequestsOwnAnswersParameterDoesNotAnswerAQuestion() {
+		String first = client.conversation(DIALOGS_FIXTURE);
+		question(client.action(first, ASK_ONCE), true);
+		String questionId = waiting(first).asked().questionId();
+		String second = client.conversation(DIALOGS_FIXTURE);
+		// a fresh request, as every MCP call is, carrying the browsers' answers parameter with the question's id
+		MockHttpServletRequest request = new MockHttpServletRequest("POST", "/mcp");
+		request.setParameter("_q", "[{\"id\":\"" + questionId + "\",\"code\":\"OK\"}]");
+		WebContainer.setHttpServletRequestResponse(request, new MockHttpServletResponse());
+		AgentAnswer smuggled = client.action(second, ASK_ONCE);
+		Map<String, Object> waiting = ok(client.observe(second));
+
+		assertAll(() -> question(smuggled, true),
+					() -> assertNull(value(waiting, OUTCOME), "Ask Once did not run"));
 	}
 
 	/**
@@ -713,7 +859,7 @@ class AgentQuestionH2Test extends AbstractSkyveTest {
 	@Test
 	void aQuestionAsAListGridOpensANewRecordFailsLoudly() {
 		String saved = c(ok(client.call(AgentTools.SAVE,
-										args(client.setOk(client.conversation(AgentGridFixture.DOCUMENT_NAME),
+										args(client.setOk(client.conversation(GRID_FIXTURE),
 															AgentGridFixture.namePropertyName,
 															"Lists categories")))));
 		AgentFixtures.substituteBizlet(AgentFixtureCategory.DOCUMENT_NAME, new Bizlet<AgentFixtureCategory>() {
@@ -735,6 +881,31 @@ class AgentQuestionH2Test extends AbstractSkyveTest {
 		IllegalStateException cause = ExceptionUtils.throwableOfType(e, IllegalStateException.class);
 		assertNotNull(cause, () -> "Not an IllegalStateException: " + e);
 		return String.valueOf(cause.getMessage());
+	}
+
+	/**
+	 * Returns a copy of a grid fixture that is not yet created, so that its create view applies.
+	 */
+	private static AgentGridFixture notCreated(AgentGridFixture fixture) {
+		AgentGridFixture result = new AgentGridFixture() {
+			private static final long serialVersionUID = 1L;
+
+			@Override
+			public boolean isCreated() {
+				return false;
+			}
+		};
+		result.setLockRows(fixture.getLockRows());
+		result.setHumanCount(fixture.getHumanCount());
+		return result;
+	}
+
+	/**
+	 * Asserts a result the {@value AgentTools#ANSWER} tool returned is valid by its own output schema: an observation,
+	 * or a replayed ok's or delete's result.
+	 */
+	private static void assertAnswerSchema(Map<String, Object> result) {
+		AgentSchemas.assertValid(result, Objects.requireNonNull(AgentTools.tool(AgentTools.ANSWER)).outputSchema(), AgentTools.ANSWER);
 	}
 
 	/**
@@ -823,15 +994,28 @@ class AgentQuestionH2Test extends AbstractSkyveTest {
 	}
 
 	/**
-	 * Changes a conversation's pending question in the agent conversation cache.
+	 * Changes a conversation's waiting question in the agent conversation cache.
 	 */
 	private static void rewrite(String conversation, UnaryOperator<PendingQuestion> change) {
-		Cache<String, byte[]> cache = EXT.getCaching().getEHCache(Objects.requireNonNull(UtilImpl.AGENT_CONVERSATION_CACHE).getName(),
-																	String.class,
-																	byte[].class);
+		Cache<String, byte[]> cache = conversations();
 		String key = AgentConversationClient.key(conversation);
 		AgentWebContext context = (AgentWebContext) SerializationHelper.deserialize(cache.get(key));
-		context.setPendingQuestion(change.apply(Objects.requireNonNull(context.getPendingQuestion())));
+		context.setPendingQuestion(change.apply(Objects.requireNonNull(context.getWaitingQuestion())));
 		cache.put(key, SerializationHelper.serialize(context));
+	}
+
+	/**
+	 * Returns a conversation's waiting question as the agent conversation cache holds it.
+	 */
+	private static PendingQuestion waiting(String conversation) {
+		AgentWebContext context = (AgentWebContext) SerializationHelper.deserialize(conversations().get(AgentConversationClient.key(conversation)));
+		return Objects.requireNonNull(context.getWaitingQuestion(), "a waiting question");
+	}
+
+	/**
+	 * Returns the agent conversation cache.
+	 */
+	private static Cache<String, byte[]> conversations() {
+		return EXT.getCaching().getEHCache(Objects.requireNonNull(UtilImpl.AGENT_CONVERSATION_CACHE).getName(), String.class, byte[].class);
 	}
 }

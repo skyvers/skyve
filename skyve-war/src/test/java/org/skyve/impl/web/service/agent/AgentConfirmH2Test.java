@@ -283,7 +283,8 @@ class AgentConfirmH2Test extends AbstractSkyveTest {
 																	pending.bizLock(),
 																	pending.expires(),
 																	pending.message(),
-																	pending.title()));
+																	pending.title(),
+																	pending.replay()));
 		AgentAnswer other = client.confirm(confirmationId, arguments);
 		assertAll(() -> assertRefused(other, EXPIRED),
 					() -> assertNotNull(AgentFixtures.retrieve(u, bizId), "kept"));
@@ -388,7 +389,8 @@ class AgentConfirmH2Test extends AbstractSkyveTest {
 																		pending.bizLock(),
 																		System.currentTimeMillis() - 1L,
 																		pending.message(),
-																		pending.title()));
+																		pending.title(),
+																		pending.replay()));
 	}
 
 	/**
