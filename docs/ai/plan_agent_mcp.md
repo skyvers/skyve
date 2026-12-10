@@ -348,6 +348,40 @@ detail is in that plan, under the same P numbers.
     on a branch off `cockpit` (master and `ee11` are done, so they are not fixed there); they reach `skyve12` with the
     cockpit.
 
+### Decisions confirmed by Mike (10 and 11 December 2026, phase 2c)
+
+These answer the questions of FOR-MIKE-2c (`~/skyve-sail-work/agent-2/FOR-MIKE-2c.md`), which numbers them 1 to 10.
+
+92. **(FOR-MIKE-2c 1) The agent's `notEquals` filter lists rows with no value as well**, as SmartClient's list does:
+    "no value, or not equal". One meaning of "not equal" for the browser and the agent. It changes 1b's `query` and
+    `rows`, which are not released; a release note says to add `notNull` for the old answer.
+93. **(FOR-MIKE-2c 2) The engine filters a day column by the whole day**, so `notEquals` on a date-time column shown as
+    a date means "outside that day, or no value", as in SmartClient. Mike asked why it was left named, so it was fixed.
+94. **(FOR-MIKE-2c 3) `select` with no row clears the selection**, as the browsers' deselect does (after the same list
+    read check).
+95. **(FOR-MIKE-2c 4) `query` reads a list model**, with the access checks the browser's menu path makes. *Narrowed
+    after the real-client recheck (FOR-MIKE-2c 16): only a model on the user's menu; any other answers `notFound`.*
+96. **(FOR-MIKE-2c 5) The check box difference stays.** A two-state check box nobody touched is saved null by
+    SmartClient and the engine and false by PrimeFaces; the engine matches SmartClient (decision 53), and layer 2 names
+    it a renderer difference. Whether the renderers should agree is outside 2c.
+97. **(FOR-MIKE-2c 6) `describeSystem` lists menu edit items** (`edits`: `title`, `path`, `document`), with `open`'s
+    access checks, so an agent knows every menu entry it can open.
+98. **(FOR-MIKE-2c 7) The observation lists disabled actions with `disabled: true`.** Hidden actions stay out. Running
+    a disabled action is refused `disabled`, and SAIL `testWidget action` checks the flag. *Changed after discussion on
+    11 December from "leave it".*
+99. **(FOR-MIKE-2c 8) An engine sign-in writes no Sign In History row.** Web authentications only are recorded; an
+    agent's token requests should not each be a sign-in.
+100. **(FOR-MIKE-2c 9) The SAIL step `switchMode` passes and changes nothing** (R5.2's "Skip").
+101. **(FOR-MIKE-2c 10) The agent rate limit is a `skyve.json` setting**, `agent.requestsPerMinute` (default 120; below
+     1 fails startup). The parity server sets a high one. There is no wait on `Retry-After`.
+
+FOR-MIKE-2c 11 to 16 were taken on the recommendation while Mike was away, and await his answer; they are not numbered
+decisions. 11: the observation does not carry a tab's disabled or hidden state, so `tabSelect` of a tab with a condition
+is not supported. 12: the programme tick is given with its scope written beside it. 13: a SAIL Remove with
+`confirm="false"` makes no call, as both browsers always ask before a Remove. 14: `describeSystem` builds each list model
+on the user's menu and fails loudly if one throws. 15: Cancel is never listed disabled and always runs. 16: `query`
+reads only a model on the user's menu.
+
 ### Open decisions
 
 None. The statement table's exact names are settled in the phase 3 plan, within decision 44.
@@ -1313,11 +1347,50 @@ What 2c inherits (`/Users/mike/skyve-sail-work/agent-2/KICKOFF-2c.md` has the de
 - FOR-MIKE items 1 to 14 of the 2b run, all answered: after the close, Mike dropped `attach`'s save right (13), and
   left the single-call limit as it is (14); 11 and 12 are SmartClient follow-ups for the cockpit.
 
+### Phase 2c results
+
+Phase 2c ("The executor and parity") was built on branch `agent-2` on 10 and 11 December 2026, to
+[plan_agent_mcp_2.md](plan_agent_mcp_2.md), whose "AI validation results" give the evidence. Every item of its 2c
+acceptance checklist is met; the programme tick is given with its scope (FOR-MIKE-2c 12). **Phase 2 is closed.**
+
+What exists now:
+- **The SAIL engine executor** in `skyve-sail` runs the SAIL steps that have a meaning without a browser, through the
+  conversation engine in H2: display text turned into typed values and back, list grid steps through `query` and
+  `rows`, questions and holds answered as the browsers do, and `switchMode` passing as a step that changes nothing.
+  Browser-only calls and steps are reported not supported, with the reason.
+- **Layer 1 parity** in the unit build. The kitchen-sink and converters suites and admin members 02, 03, 08 and 11 run
+  through the engine, each against a `KnownDifferences` table that names every step that does not pass, with its reason.
+  The converters scripts pass except PrimeFaces' numbers script (6 failed steps). Admin 03, 08 and 11 pass only a
+  fifth to a third of their steps, because most are browser-only or follow a desktop-only step.
+- **Layer 2 parity** in the SAIL gate: `McpAgentEndpoint` drives the engine leg over `/mcp` on a deployed server inside
+  a backup bracket, and the audit rows of the browser and engine legs are normalised and compared for four members
+  (converters dates, the kitchen-sink scenario, admin 02 in PrimeFaces and in SmartClient). The accepted differences are
+  the check box renderer difference, SmartClient's HTML editor wrap and the generated contact. It cannot see
+  associations or content bytes.
+- **The engine gaps** Mike asked to fix: day columns filter by the whole day, `select` with no row deselects, and
+  `query` reads a list model on the user's menu.
+- **Disabled actions** are listed with `disabled: true` and refused `disabled`; the listing is filtered by
+  `ViewActionPrivileges`; Cancel always runs.
+- **The rate-limit setting** `agent.requestsPerMinute` in `skyve.json`.
+- **`describeSystem`** lists menu edit items and list models; **`AgentToolNames`** holds the tool and argument names the
+  executor and endpoint share. Still 23 tools for a `write` token.
+
+Gate: the final tree (138dff6956) passed 27,061 tests with no failure or flake, covers all 1,765 changed executable
+lines, and has 0 new ECJ problems and 0 Sonar issues on changed lines in Java and JavaScript. The browser SAIL suites (kitchen sink PrimeFaces and SmartClient, both suites, the scenario, the
+admin suite and the converters suite) are all green, the kitchen sink again on the final head; the four layer 2 ITs are
+green; and the real-client recheck (SDK 2.x and 1.x, Inspector, Claude Code) found one defect, `query` of a model only a
+view shows, which is fixed.
+
+Not verified: an unprivileged action over MCP, an unreadable model, and a disabled `ZoomOut` on a deployed view; admin
+03, 08 and 11 are mostly not run through the engine.
+
+FOR-MIKE-2c 11 to 16 await Mike (see the decisions above). Phase 3 (task metadata) is next, with its own plan.
+
 ### Later phases
 
 Each gets its own plan. Notes for them:
 
-- **Phase 2 parity.** Run the same SAIL script through the browser executor and the engine and compare the saved
+- **Phase 2 parity** (done in 2c; see Phase 2c results). Run the same SAIL script through the browser executor and the engine and compare the saved
   beans. This is the regression test that keeps the two paths from drifting.
 - **F1 scope.** A move into `admin` (decision 36), with nothing from Forms and no change to how Flows works. Flows is
   two source modules: `skyveFlows` (processes, flows, the inbox, templates and settings: all nine tables) and
@@ -1369,7 +1442,12 @@ Programme (each phase's plan refines these):
 - [ ] An agent with a user's token can do nothing that user cannot do in the UI.
 - [ ] Every write records whose permissions were used, who or what triggered it, and through what it ran.
 - [ ] Task, process and ontology files that reference a missing document, binding or action fail `generateDomain`.
-- [ ] The same SAIL script gives the same saved data through the browser and through the engine.
+- [x] The same SAIL script gives the same saved data through the browser and through the engine.
+  *Scope (FOR-MIKE-2c 12): layer 1 runs the whole kitchen-sink suite, the converters scripts and admin members 02, 03, 08
+  and 11 through the engine, each against a named table of known differences; the converters and kitchen-sink scripts pass
+  almost entirely, while admin 03, 08 and 11 pass only a fifth to a third of their steps (the rest are browser-only or not
+  run after a desktop-only step). Layer 2 compares the saved audit rows of four members on a deployed server (converters
+  dates, the kitchen-sink scenario, admin 02 in PrimeFaces and SmartClient); it cannot see associations or content bytes.*
 - [ ] A runtime-defined process with no roles granted cannot run an automatic action or change a record.
 - [ ] A site's exported runtime definitions are validated in the build, and a removed binding fails it.
 - [ ] An invalid process that contains an approval holds the saves that would start it, with a clear message.

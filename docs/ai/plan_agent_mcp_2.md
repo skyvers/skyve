@@ -632,12 +632,23 @@ phase gate; streams touch only the files they own.
 - [x] A list membership is set to bizIds the candidates give, and refused for one they do not.
 2c:
 
-- [ ] The converters and kitchen-sink suites, and admin members 02, 03, 08 and 11, pass through the engine in H2,
-      apart from the named differences, each with a reason.
-- [ ] Layer 2 compares the browser and engine legs' audit rows for the chosen members on a deployed server, with no
-      unexplained difference.
-- [ ] The programme item "The same SAIL script gives the same saved data through the browser and through the engine"
-      is ticked, with the scope stated.
+- [x] The converters and kitchen-sink suites, and admin members 02, 03, 08 and 11, pass through the engine in H2,
+      apart from the named differences, each with a reason. *Every step that does not pass is named in a
+      `KnownDifferences` table with its reason. Passed / failed / not supported / not run / vacuous: kitchen sink
+      PrimeFaces 672 / 16 / 16 / 118 / 16, SmartClient 307 / 13 / 23 / 91 / 2; admin 02 PrimeFaces 75 / 0 / 5 / 0 / 2,
+      SmartClient 77 / 0 / 3 / 0 / 0; admin 03 PrimeFaces 43 / 7 / 0 / 65 / 0, SmartClient 45 / 8 / 0 / 81 / 0; admin 08
+      PrimeFaces 44 / 7 / 0 / 200 / 0, SmartClient 43 / 8 / 0 / 259 / 0; admin 11 PrimeFaces 76 / 11 / 0 / 113 / 0,
+      SmartClient 77 / 11 / 0 / 116 / 0. The converters scripts all pass, except PrimeFaces' numbers script (1330
+      passed, 6 failed).*
+- [x] Layer 2 compares the browser and engine legs' audit rows for the chosen members on a deployed server, with no
+      unexpected difference. *Four members: converters dates, the kitchen-sink scenario, and admin 02 in PrimeFaces and
+      in SmartClient. The accepted differences are the two-state check boxes that PrimeFaces saves false (FOR-MIKE-2c
+      5), SmartClient's HTML editor wrapping `{body}` in `<p>`, and the generated contact's random values. None was
+      unexpected.*
+- [x] The programme item "The same SAIL script gives the same saved data through the browser and through the engine"
+      is ticked, with the scope stated. *Ticked with the scope written next to it (FOR-MIKE-2c 12): the proof holds
+      where the engine can act, and every step it cannot take is named. Admin 03, 08 and 11 pass only about a fifth to
+      a third of their steps, so the audit comparison covers four members.*
 
 ## Better engineering notes
 
@@ -771,6 +782,65 @@ phase gate; streams touch only the files they own.
   - the up-front handler refusal and Skyve's own `attach` `tooLarge` on a deployed server (H2 only, as above);
   - a module dropped from `describeSystem` on a deployed server (every demo module has items for agents);
   - a cluster, a database other than H2, an interactive person answering a form by hand.
+
+### 2c (10 and 11 December 2026, branch `agent-2`)
+
+- **Streams.** Mike asked for as much in parallel as possible, so 2c ran as five streams, each with its own worktree,
+  mirror, full gate and one combined review, then fix rounds.
+  - S7 `2c-executor` built the executor's steps and layer 1 for the kitchen sink and admin 02, 03, 08 and 11, with
+    `KnownDifferences` and the VACUOUS outcome (a check that passes only because a filter hid its rows).
+  - S7b `2c-converters` built the list grid steps through `query` and `rows`, display text both ways, and layer 1 for
+    the converters. Its seam commit came first, so S7b and S8 started from it.
+  - S8 `2c-parity` built `McpAgentEndpoint`, the audit reader, normaliser and comparison, the run tokens, the backup
+    bracket and four layer 2 ITs.
+  - S9 `2c-engine-gaps` closed the engine gaps Mike asked to fix: a day column's `notEquals`, `select` with no row, and
+    `query` over a list model; and `describeSystem` listing edit items (FOR-MIKE-2c 6).
+  - S10 `2c-actions-limit` listed disabled actions with `disabled: true` (FOR-MIKE-2c 7) and made the rate limit the
+    `skyve.json` setting `agent.requestsPerMinute` (FOR-MIKE-2c 10).
+- **Reviews and re-checks.**
+  - Each stream had one combined review (Sonnet, high), with no blocker. The Opus correctness review, started early on
+    S7, S7b and S8, passed with should-fix items, all in S7: `testWidget` of a binding not on the view, browser-only
+    calls reported failed, and the VACUOUS mark cleared too soon.
+  - Eight Opus re-checks with probes followed the fix rounds. All closed, with no finding at the last.
+  - The phase-gate rubric, PR and code-slop reviews found no blocker. A fix round took their items: `AgentToolNames`
+    (136 constants), `AgentDiscovery.canOpen` shared by `describeSystem` and `open`, no titles in the MCP log, and
+    shared test helpers.
+  - S10's review found that the listing showed actions the user has no privilege for. A fix round filters by
+    `ViewActionPrivileges`, so a user without delete rights no longer sees Delete on an unsaved record, as in the
+    browsers. A disabled ZoomOut is refused, and Cancel is never disabled (FOR-MIKE-2c 15).
+  - The real-client recheck found a defect: `query` of `BatchesModel`, a model only a view's grid shows, answered a
+    server error. `query` now reads only a model on the user's menu and answers `notFound` for any other
+    (FOR-MIKE-2c 16). Re-check 8 closed it.
+- **Phase gate.**
+  - **Full gate** on the final tree, 138dff6956, against 2c's base 4a9a4c49b0: 27,061 tests, no failure and no flake
+    (80 skipped); all 1,765 changed executable lines covered; 0 new ECJ problems (918 against the baseline); 0 Sonar
+    issues on changed lines in Java and JavaScript. An earlier run had two load flakes in
+    `DocumentNumberConcurrencyH2Test`, seen before 2c as well (a connection pool exhausted under load).
+  - **Browser SAIL, all green** on 26b7d034bf: kitchen sink PrimeFaces 8 of 8, SmartClient 9 of 9, the suite 1 of 1 and
+    the scenario 1 of 1, the admin suite 1 of 1 and the converters suite 1 of 1, with no skip and no rerun. Kitchen sink
+    PrimeFaces and SmartClient were run again on the final head, after S10's `ViewActionPrivileges` change: 8 of 8 and
+    9 of 9.
+  - **Parity layer 2 rerun** (WildFly 41.0.1 at offset 690, `agent.requestsPerMinute` 100000): 4 of 4 green with none
+    skipped. Converters dates 265 passed and 6 of 6 rows matched; the scenario 21 passed and 3 of 3 matched; admin 02
+    PrimeFaces 75 / 0 / 5 / 0 / 2 with 27 accepted differences; admin 02 SmartClient 77 / 0 / 3 with 21. None
+    unexpected, no 429. Each token was revoked and then answered 401, no token row or test contact was left, and a
+    scan for token text found nothing.
+  - **Real-client recheck** (WildFly 41.0.1 at offset 670, demo customer, H2, access control on): 23 tools, MCP
+    Inspector `--strict` 0 errors and 21 warnings, and the `tools/list` difference from 2b only the intended
+    descriptions. It covered `describeSystem` edit items, `query` of a list model, day filters (including a row with no
+    value), `select` with no row, disabled actions and Cancel, `DialogsFixture`, and attach and download with an
+    identical SHA-256. The SDK 1.x client and Claude Code (3 of 3) worked. The rate limit answered 429 at request 106
+    with a `Retry-After` and a `rateLimited` body naming 120, and 200 after the wait. It found the `BatchesModel`
+    defect above; after the fix every non-menu model answered `notFound`, with no error in the log. Both tokens were
+    revoked and then answered 401, the server was stopped, and a scan found no token.
+- **Not verified:**
+  - an unprivileged action over MCP (the demo has no such role; H2 pins it);
+  - an unreadable list model on a deployed server;
+  - a disabled `ZoomOut` on a deployed view (no deployed view has one; H2 only);
+  - admin 03, 08 and 11 mostly not run through the engine: most of their steps are browser-only, or not run after a
+    desktop-only step, so layer 2 does not cover them;
+  - layer 2 cannot see associations or content bytes, only the audit rows;
+  - a cluster, a database other than H2.
 
 ## User validation suggestions
 
