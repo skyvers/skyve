@@ -22,6 +22,7 @@ import org.skyve.metadata.model.document.Document;
 import org.skyve.metadata.model.document.Relation;
 import org.skyve.metadata.module.Module;
 import org.skyve.metadata.module.Module.DocumentRef;
+import org.skyve.metadata.router.UxUi;
 import org.skyve.metadata.user.User;
 import org.skyve.metadata.user.UserAccess;
 
@@ -128,8 +129,8 @@ class AgentDiscoveryTest {
 			when(user.getCustomer()).thenReturn(customer);
 			when(user.getAccessibleModuleNames()).thenReturn(Set.of(SHOWN));
 			doReturn(Boolean.TRUE).when(user).canReadDocument(any());
-			doReturn(Boolean.TRUE).when(user).canAccess(UserAccess.singular(SHOWN, DOCUMENT));
-			doReturn(Boolean.TRUE).when(user).canAccess(UserAccess.singular(HIDDEN, "Hidden"));
+			doReturn(Boolean.TRUE).when(user).canAccess(UserAccess.singular(SHOWN, DOCUMENT), UxUi.AGENT_NAME);
+			doReturn(Boolean.TRUE).when(user).canAccess(UserAccess.singular(HIDDEN, "Hidden"), UxUi.AGENT_NAME);
 		}
 
 		/**

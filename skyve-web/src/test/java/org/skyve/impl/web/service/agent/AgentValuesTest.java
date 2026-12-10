@@ -21,6 +21,7 @@ import java.time.Month;
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
+import org.locationtech.jts.geom.Geometry;
 import org.skyve.domain.Bean;
 import org.skyve.domain.app.admin.Communication.ActionType;
 import org.skyve.domain.types.DateOnly;
@@ -46,7 +47,7 @@ class AgentValuesTest {
 	@SuppressWarnings("static-method") // JUnit test methods are instance methods
 	void unsupportedTypesAreRefusedEvenToClear() {
 		AttributeType[] unsupported = { AttributeType.collection, AttributeType.inverseOne, AttributeType.inverseMany,
-										AttributeType.content, AttributeType.image, AttributeType.geometry };
+										AttributeType.content, AttributeType.image };
 		for (AttributeType type : unsupported) {
 			assertFalse(AgentValues.isSupported(type), type.toString());
 			assertRefused(type, null, AgentRefusal.UNSUPPORTED);
@@ -57,9 +58,25 @@ class AgentValuesTest {
 	@Test
 	@SuppressWarnings("static-method") // JUnit test methods are instance methods
 	void anUnsupportedTypeIsRefusedWithPhase0sMessage() {
-		AgentRefusal refusal = assertThrows(AgentRefusal.class, () -> decode(AttributeType.geometry, "POINT (0 0)"));
+		AgentRefusal refusal = assertThrows(AgentRefusal.class, () -> decode(AttributeType.image, "x"));
 
-		assertEquals("b is a geometry, which a conversation cannot set yet", refusal.getMessage());
+		assertEquals("b is a image, which a conversation cannot set yet", refusal.getMessage());
+	}
+
+	/**
+	 * A geometry is set and read as WKT, through Skyve's geometry converter, and text that is not WKT, or a JSON value
+	 * that is not text, is a type mismatch.
+	 */
+	@Test
+	@SuppressWarnings("static-method") // JUnit test methods are instance methods
+	void aGeometryIsWktBothWays() {
+		Object point = decode(AttributeType.geometry, "POINT (1 2)");
+
+		assertAll(() -> assertInstanceOf(Geometry.class, point),
+					() -> assertEquals("POINT (1 2)", AgentValues.encode(AttributeType.geometry, point)),
+					() -> assertNull(decode(AttributeType.geometry, null)),
+					() -> assertRefused(AttributeType.geometry, "POINT (1", AgentRefusal.TYPE_MISMATCH),
+					() -> assertRefused(AttributeType.geometry, Long.valueOf(1), AgentRefusal.TYPE_MISMATCH));
 	}
 
 	@Test

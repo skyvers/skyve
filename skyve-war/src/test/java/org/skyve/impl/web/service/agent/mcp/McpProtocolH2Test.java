@@ -141,7 +141,7 @@ class McpProtocolH2Test extends AbstractH2TestTruncate {
 		Map<String, Object> tools = result(client.post(client.legacy(TOOLS_LIST, Map.of())));
 		Map<String, Object> params = new LinkedHashMap<>();
 		params.put("name", "query");
-		params.put("arguments", Map.of("module", "admin", "document", "Tag"));
+		params.put("arguments", Map.of("module", "admin", "query", "qEnabledReports"));
 		Map<String, Object> call = result(client.post(client.legacy(CALL, params)));
 
 		assertAll(() -> assertEquals(McpHeaders.LATEST_LEGACY_VERSION, initialize.get("protocolVersion")),
@@ -156,7 +156,7 @@ class McpProtocolH2Test extends AbstractH2TestTruncate {
 					() -> assertEquals(4, list(tools, "tools").size()),
 					() -> assertNull(tools.get(RESULT_TYPE)),
 					() -> assertEquals(Boolean.FALSE, call.get(IS_ERROR)),
-					() -> assertEquals("Tag", map(call.get(STRUCTURED)).get("document")));
+					() -> assertEquals("ReportTemplate", map(call.get(STRUCTURED)).get("document"), "the Reports list (Tags are desktop only)"));
 	}
 
 	/**
