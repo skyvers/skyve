@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!--
+	Parity layer 2 (AbstractParitySail): the browser leg runs this first, in the same run as the member, so that
+	TakeRunToken notes the exact run token the member's {run} becomes. It does nothing on the page. Its device is the
+	member's first automation's (desktop), so that the member carries on in the same browser; a PrimeFaces UX/UI, as a
+	PrimeFaces call needs no page loaded.
+-->
+<automation uxui="external"
+			userAgentType="desktop"
+			testStrategy="Assert"
+			xsi:schemaLocation="http://www.skyve.org/xml/sail ../../../../main/java/schemas/sail.xsd"
+			xmlns="http://www.skyve.org/xml/sail"
+			xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<description>Notes the parity browser leg's run token, which the member's scripts use, without touching the page.</description>
+	<interaction name="Note the run token">
+		<method>
+			<call className="sail.parity.TakeRunToken" />
+		</method>
+	</interaction>
+</automation>

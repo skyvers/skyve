@@ -13,7 +13,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.concurrent.TimeUnit;
 
 import org.skyve.agent.AgentAnswer;
 import org.skyve.agent.AgentConfirmation;
@@ -41,8 +40,9 @@ import jakarta.annotation.Nullable;
  * header and in its {@code _meta}, with the {@code Mcp-Method} and {@code Mcp-Name} headers, and declares form
  * elicitation in its client capabilities, without which a hold comes back with no id to confirm. A sign in asks
  * {@code server/discover} with the token, which checks that the server speaks the revision and that the token is good.
- * A request over the user's rate limit (status 429) is sent again after the {@code Retry-After} the server gives, at most
- * {@value #RATE_LIMIT_RETRIES} times.
+ * A request over the user's rate limit (status 429) fails at once, saying the server's reason and its
+ * {@code Retry-After}: the endpoint never waits to send it again, as SAIL has no fixed waits, so a script that goes over
+ * the limit must make fewer calls, or the server's limit be raised.
  *
  * <p><b>Answers.</b> A tool's result is its {@code structuredContent}; a refusal ({@code isError}) is its code, message and
  * the rest of its error as the detail; an {@code input_required} for a confirmation is a
@@ -59,8 +59,6 @@ import jakarta.annotation.Nullable;
 public final class McpAgentEndpoint implements AgentEndpoint, AutoCloseable {
 	/** The MCP revision spoken, whose requests carry their version and capabilities in {@code _meta}. */
 	public static final String PROTOCOL_VERSION = "2026-07-28";
-	/** How many times a request over the rate limit is sent again before the call fails. */
-	static final int RATE_LIMIT_RETRIES = 3;
 
 	/** The JSON-RPC method of a tool call. */
 	private static final String TOOLS_CALL = "tools/call";
@@ -94,7 +92,7 @@ public final class McpAgentEndpoint implements AgentEndpoint, AutoCloseable {
 	private static final String ACTION = "action";
 	/** The header carrying the bearer token. */
 	private static final String AUTHORIZATION = "Authorization";
-	/** The header saying how long to wait after a 429. */
+	/** The header of a 429 that says how long the server refuses the user's requests. */
 	private static final String RETRY_AFTER = "Retry-After";
 	/** The status of a request over the rate limit. */
 	private static final int TOO_MANY_REQUESTS = 429;
@@ -386,8 +384,10 @@ public final class McpAgentEndpoint implements AgentEndpoint, AutoCloseable {
 		Map<String, Object> detail = new LinkedHashMap<>();
 		Map<String, Object> pending = new LinkedHashMap<>();
 		pending.put("id", id);
-		pending.put(TITLE, question.title());
-		pending.put(MESSAGE, question.message());
+		String title = question.title();
+		String questionMessage = question.message();
+		pending.put(TITLE, title);
+		pending.put(MESSAGE, questionMessage);
 		pending.put("buttons", question.buttons());
 		List<String> aborts = question.aborts();
 		if (! aborts.isEmpty()) {
@@ -395,8 +395,8 @@ public final class McpAgentEndpoint implements AgentEndpoint, AutoCloseable {
 		}
 		detail.put(AgentRefusal.PENDING_QUESTION_KEY, pending);
 		detail.put(AgentRefusal.ASKED_KEY, Boolean.TRUE);
-		LOGGER.info("MCP {} asked a question: {}", tool, question.title());
-		return new AgentAnswer(null, AgentAnswer.QUESTION_PENDING, question.message(), detail, null, question);
+		LOGGER.info("MCP {} asked a question: {}", tool, title);
+		return new AgentAnswer(null, AgentAnswer.QUESTION_PENDING, questionMessage, detail, null, question);
 	}
 
 	/**
@@ -497,16 +497,15 @@ public final class McpAgentEndpoint implements AgentEndpoint, AutoCloseable {
 	}
 
 	/**
-	 * Posts a JSON-RPC request with the user's token, sending it again after the server's {@code Retry-After} while it
-	 * answers 429.
+	 * Posts a JSON-RPC request with the user's token.
 	 *
 	 * @param credential the user's credential; never {@code null}
 	 * @param method the method; never {@code null}
 	 * @param params the parameters, to which the request's {@code _meta} is added; never {@code null}
 	 * @param tool the tool called, for the {@code Mcp-Name} header, or {@code null} for another method
 	 * @return the server's answer; never {@code null}
-	 * @throws IllegalStateException if the server cannot be reached, still answers 429 after the most retries, or
-	 * 			answers something that is not JSON
+	 * @throws IllegalStateException if the server cannot be reached, refuses the request as over the user's rate limit
+	 * 			(429), or answers something that is not JSON
 	 */
 	private @Nonnull Response post(@Nonnull Credential credential,
 									@Nonnull String method,
@@ -533,18 +532,16 @@ public final class McpAgentEndpoint implements AgentEndpoint, AutoCloseable {
 		if (tool != null) {
 			builder.header("Mcp-Name", tool);
 		}
-		HttpRequest request = builder.build();
-		for (int retry = 0; ; retry++) {
-			HttpResponse<String> response = send(request, method);
-			int status = response.statusCode();
-			if (status != TOO_MANY_REQUESTS) {
-				return new Response(status, body(response.body(), method));
-			}
-			if (retry == RATE_LIMIT_RETRIES) {
-				throw new IllegalStateException("The server still refused " + method + " as over the rate limit after " + retry + " retries");
-			}
-			waitToRetry(response, method);
+		HttpResponse<String> response = send(builder.build(), method);
+		int status = response.statusCode();
+		String text = response.body();
+		if (status == TOO_MANY_REQUESTS) {
+			// never waited out: SAIL has no fixed waits, and the server says why (its JSON-RPC error never holds the token)
+			String retryAfter = response.headers().firstValue(RETRY_AFTER).orElse("not given");
+			throw new IllegalStateException("The server refused " + method + " as over the user's rate limit (HTTP 429, " + RETRY_AFTER + " " +
+												retryAfter + "); the endpoint does not wait to send it again: " + text);
 		}
+		return new Response(status, json(text, "the response to " + method));
 	}
 
 	/**
@@ -566,42 +563,6 @@ public final class McpAgentEndpoint implements AgentEndpoint, AutoCloseable {
 			Thread.currentThread().interrupt();
 			throw new IllegalStateException("Interrupted sending " + method + " to " + url, e);
 		}
-	}
-
-	/**
-	 * Waits as long as a 429 says, before the request is sent again. The one wait of the endpoint: the server's rate
-	 * limit ({@code DefaultAgentService}, 120 requests a minute per user) refuses every request until its window ends,
-	 * and its {@code Retry-After} says when that is, so the wait is the server's, not a guess.
-	 *
-	 * @param response the 429; never {@code null}
-	 * @param method the request's method, for the log; never {@code null}
-	 * @throws IllegalStateException if the 429 has no {@code Retry-After} in seconds, or the thread is interrupted
-	 */
-	@SuppressWarnings("java:S2925") // the wait is the server's Retry-After: there is no event to wait for instead
-	private static void waitToRetry(@Nonnull HttpResponse<String> response, @Nonnull String method) {
-		String header = response.headers().firstValue(RETRY_AFTER)
-									.orElseThrow(() -> new IllegalStateException("The server refused " + method + " as over the rate limit with no " + RETRY_AFTER));
-		long seconds = Long.parseLong(header.strip());
-		LOGGER.info("MCP {} over the rate limit: sending it again in {} s, as the server says", method, Long.valueOf(seconds));
-		try {
-			TimeUnit.SECONDS.sleep(seconds);
-		}
-		catch (InterruptedException e) {
-			Thread.currentThread().interrupt();
-			throw new IllegalStateException("Interrupted waiting to send " + method + " again", e);
-		}
-	}
-
-	/**
-	 * Parses a response's JSON-RPC body.
-	 *
-	 * @param text the body; may be empty
-	 * @param method the request's method, for a failure; never {@code null}
-	 * @return the body; never {@code null}
-	 * @throws IllegalStateException if the body is not a JSON object
-	 */
-	private static @Nonnull Map<String, Object> body(@Nonnull String text, @Nonnull String method) {
-		return json(text, "the response to " + method);
 	}
 
 	/**

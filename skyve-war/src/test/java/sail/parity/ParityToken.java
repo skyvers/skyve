@@ -59,7 +59,7 @@ final class ParityToken implements AutoCloseable {
 	}
 
 	/**
-	 * Returns the token's name.
+	 * Returns the token's name, which the audit's {@code actedBy} shows for the token's changes.
 	 *
 	 * @return the name; never {@code null}
 	 */
@@ -76,8 +76,14 @@ final class ParityToken implements AutoCloseable {
 	 */
 	@Nonnull String issue() {
 		issuing = true;
-		scenario.runResources(ISSUE);
-		String result = TakeIssuedToken.take();
+		String result;
+		try {
+			scenario.runResources(ISSUE);
+		}
+		finally {
+			// taken even when the script fails after the call read it, so that no token is left in the call's static holder
+			result = TakeIssuedToken.take();
+		}
 		if (result == null) {
 			throw new IllegalStateException(ISSUE + " passed but read no agent token");
 		}

@@ -11,7 +11,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.UnaryOperator;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import jakarta.annotation.Nonnull;
@@ -49,33 +48,34 @@ public final class AuditNormaliser {
 	static final String ACTION_NAME = "actionName";
 	/** The agent conversation that made the change. */
 	static final String CONVERSATION_ID = "conversationId";
-	/** A bean's business key in the detail. */
-	static final String BIZ_KEY = "bizKey";
 
 	/** A record's id: a UUID, as Skyve generates them. */
 	private static final Pattern UUID = Pattern.compile("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
-	/** A run of the characters a run token is made of: lower-case letters and digits (base 36). */
-	private static final Pattern BASE_36 = Pattern.compile("[0-9a-z]+");
 	/** A date-time or timestamp as the audit detail writes it: ISO 8601 in UTC. */
 	private static final Pattern DATE_TIME = Pattern.compile("\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z");
 	/** How far before a leg's start a time it wrote may be: a date-time keeps whole minutes, so it can be up to a minute earlier. */
 	private static final long CLOCK_SLACK_MILLIS = 60_000L;
 
 	/**
-	 * A parity leg's time: from just before it started to just after it ended, on the one machine's clock (the IT and
-	 * the server it runs against share it).
+	 * A parity leg: its time, from just before it started to just after it ended, on the one machine's clock (the IT and
+	 * the server it runs against share it), and the run token it ran with.
 	 *
 	 * @param name the leg's name, such as {@code browser}; never {@code null}
 	 * @param startMillis when the leg started
 	 * @param endMillis when the leg ended
+	 * @param runToken the run token the leg's script ran with, which replaced {@value #RUN} ({@code RunState}); never
+	 * 			{@code null} or blank
 	 */
-	public record Leg(@Nonnull String name, long startMillis, long endMillis) {
+	public record Leg(@Nonnull String name, long startMillis, long endMillis, @Nonnull String runToken) {
 		/**
-		 * Checks the leg's times are in order.
+		 * Checks the leg's times are in order and it has a run token.
 		 */
 		public Leg {
 			if (endMillis < startMillis) {
 				throw new IllegalArgumentException("Leg " + name + " ends before it starts");
+			}
+			if (runToken.isBlank()) {
+				throw new IllegalArgumentException("Leg " + name + " has no run token");
 			}
 		}
 
@@ -147,27 +147,17 @@ public final class AuditNormaliser {
 			}
 		},
 		/** The run token. */
-		RUN_TOKEN("the run token in any text",
-					"{run} is a base-36 time token made afresh for each run (RunState), so each leg has its own; a token of the leg's time becomes " + RUN + ", found after capture, so RunState needs no new API (P14)") {
+		RUN_TOKEN("the leg's run token in any text",
+					"{run} is a base-36 time token made afresh for each run (RunState), so each leg has its own; the exact token the leg ran with becomes " + RUN + " (the engine leg's from the RunState the IT gives the executor, the browser leg's from TakeRunToken, which the leg runs first), so another token, or any other word, stays and is compared") {
 			@Override
 			void row(@Nonnull Map<String, Object> columns, @Nonnull Map<String, Map<String, Object>> nodes, @Nonnull Leg leg) {
-				replaceValues(columns, nodes, value -> runTokens(value, leg));
-			}
-		},
-		/** Business keys. */
-		BIZ_KEYS("the audited record's bizKey and each bean's bizKey in the detail",
-					"computed from the bean's fields, which are compared themselves, and may hold an id, a time or the run token; dropped") {
-			@Override
-			void row(@Nonnull Map<String, Object> columns, @Nonnull Map<String, Map<String, Object>> nodes, @Nonnull Leg leg) {
-				columns.remove(AUDIT_BIZ_KEY);
-				for (Map<String, Object> node : nodes.values()) {
-					node.remove(BIZ_KEY);
-				}
+				String token = leg.runToken();
+				replaceValues(columns, nodes, value -> value.replace(token, RUN));
 			}
 		},
 		/** Times set during the leg. */
 		NOW_TIMES("a date-time or timestamp of the leg's own time",
-					"stamped when the record was saved (a created or changed time, a default of now), so each leg has its own; becomes " + NOW + ". A date-time a script types is far from the run's time and stays") {
+					"stamped when the record was made or saved (a created or changed time, a default of now), so each leg has its own; becomes " + NOW + ". A date-time a script types is far from the run's time and stays. The limit: any two times within the leg, a minute either side, compare equal, so a wrong time of the run's own is not seen; the window cannot be the row's own time, as a default of now is stamped when the record is made, which can be long before it is saved") {
 			@Override
 			void row(@Nonnull Map<String, Object> columns, @Nonnull Map<String, Map<String, Object>> nodes, @Nonnull Leg leg) {
 				replaceValues(columns, nodes, value -> now(value, leg));
@@ -236,19 +226,6 @@ public final class AuditNormaliser {
 		void rows(@Nonnull List<Operation> operations) {
 			// a normalisation of a row changes no order
 		}
-	}
-
-	/**
-	 * Returns the normalisations as a table, one line each, for the IT's report.
-	 *
-	 * @return the table; never {@code null}
-	 */
-	public static @Nonnull String table() {
-		StringBuilder result = new StringBuilder(1024);
-		for (Normalisation normalisation : Normalisation.values()) {
-			result.append(normalisation.name()).append(": ").append(normalisation.what()).append(": ").append(normalisation.reason()).append('\n');
-		}
-		return result.toString();
 	}
 
 	/** Not made: the normaliser's methods are static. */
@@ -342,39 +319,6 @@ public final class AuditNormaliser {
 				entry.setValue(change.apply(text));
 			}
 		}
-	}
-
-	/**
-	 * Replaces each run token of a leg in a text: each base-36 word of a token's length, inside any run of lower-case
-	 * letters and digits (a token may follow text, as in {@code jane{run}}), whose time is during the leg.
-	 *
-	 * @param text the text; never {@code null}
-	 * @param leg the leg; never {@code null}
-	 * @return the text with {@value #RUN} for each token; never {@code null}
-	 */
-	static @Nonnull String runTokens(@Nonnull String text, @Nonnull Leg leg) {
-		long from = leg.startMillis();
-		long to = leg.endMillis();
-		int length = Long.toString(from, Character.MAX_RADIX).length();
-		StringBuilder result = new StringBuilder(text.length());
-		Matcher run = BASE_36.matcher(text);
-		int copied = 0;
-		while (run.find()) {
-			int end = run.end();
-			int i = run.start();
-			while (i + length <= end) {
-				long millis = Long.parseLong(text.substring(i, i + length), Character.MAX_RADIX);
-				if ((millis >= from) && (millis <= to)) {
-					result.append(text, copied, i).append(RUN);
-					i += length;
-					copied = i;
-				}
-				else {
-					i++;
-				}
-			}
-		}
-		return result.append(text, copied, text.length()).toString();
 	}
 
 	/**

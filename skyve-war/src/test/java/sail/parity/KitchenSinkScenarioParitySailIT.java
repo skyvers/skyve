@@ -17,7 +17,8 @@ import sail.parity.AuditComparison.KnownDifference;
  * <p>Why this member: it crosses both renderers in one run, so its browser leg is the oracle for both, and it inserts and
  * deletes, with a document number the server gives (the bracket's restore makes the engine leg's number the browser
  * leg's); it signs in only as admin ({@code {var:password}}, set here to admin's). It does not cover updates of a lookup
- * value, nor the conformance scripts' many widgets, which save little (layer 1 covers them).
+ * value, nor the conformance scripts' many widgets, which save little (layer 1 covers them); a lookup value has no
+ * association or content, so nothing it saves is out of the audit's sight.
  */
 @Tag("sail")
 class KitchenSinkScenarioParitySailIT extends AbstractParitySail {
@@ -35,13 +36,13 @@ class KitchenSinkScenarioParitySailIT extends AbstractParitySail {
 	private static final List<KnownDifference> KNOWN = List.of(
 			new KnownDifference(Kind.EXECUTOR_GAP,
 								"switchMode is not yet supported (SailEngineExecutor.executeSwitchMode), so the SmartClient automation that deletes the lookup value does not run",
-								"^browser only: browser #\\d+ D kitchensink\\.LookupDescription "));
+								"^browser only: browser #\\d+ D kitchensink\\.LookupDescription ", 1));
 
 	/**
 	 * Compares what the browser and the engine save for the scenario.
 	 */
 	@Test
-	@SuppressWarnings("java:S2699") // parity() asserts: no unexpected difference, every engine row the agent's
+	@SuppressWarnings("java:S2699") // parity() asserts: no unexpected difference, every row by its leg's actor
 	void parity() {
 		settings().variable("password", ADMIN_PASSWORD);
 		parity("sail/kitchenSink/scenario/kitchensink-scenario.xml", KNOWN);

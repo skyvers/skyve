@@ -22,6 +22,7 @@ import org.junit.jupiter.api.function.Executable;
 
 import jakarta.annotation.Nonnull;
 import sail.parity.AuditComparison.Report;
+import sail.parity.AuditNormaliser.Leg;
 import sail.parity.AuditNormaliser.Normalisation;
 import sail.parity.AuditNormaliser.Operation;
 
@@ -32,18 +33,14 @@ import sail.parity.AuditNormaliser.Operation;
  */
 @SuppressWarnings("static-method") // tests are instance methods
 class AuditNormaliserTest {
-	/** A text with a time in it, as a business key shows one: no normalisation but BIZ_KEYS recognises it. */
-	private static final String BROWSER_KEY = "Changed at 10-Dec-2026 20:10:35";
-
 	/**
-	 * Returns the browser leg's rows: record a inserted, then saved again with OK, with a time stamped at each save and
-	 * a business key with the time in it.
+	 * Returns the browser leg's rows: record a inserted, then saved again with OK, with a time stamped at each save.
 	 *
 	 * @return the rows; never {@code null}
 	 */
 	private static @Nonnull List<AuditRow> browserRows() {
-		return List.of(stamped(browserRow("I", BROWSER_MILLIS), BROWSER_MILLIS, BROWSER_KEY),
-						stamped(browserRow("U", BROWSER_MILLIS + 501L), BROWSER_MILLIS + 501L, BROWSER_KEY));
+		return List.of(stamped(browserRow("I", BROWSER_MILLIS), BROWSER_MILLIS),
+						stamped(browserRow("U", BROWSER_MILLIS + 501L), BROWSER_MILLIS + 501L));
 	}
 
 	/**
@@ -52,21 +49,19 @@ class AuditNormaliserTest {
 	 * @return the rows; never {@code null}
 	 */
 	private static @Nonnull List<AuditRow> engineRows() {
-		return List.of(stamped(engineRow("I", ENGINE_MILLIS), ENGINE_MILLIS, "Changed at 10-Dec-2026 20:21:50"),
-						stamped(engineRow("U", ENGINE_MILLIS + 230L), ENGINE_MILLIS + 230L, "Changed at 10-Dec-2026 20:21:50"));
+		return List.of(stamped(engineRow("I", ENGINE_MILLIS), ENGINE_MILLIS),
+						stamped(engineRow("U", ENGINE_MILLIS + 230L), ENGINE_MILLIS + 230L));
 	}
 
 	/**
-	 * Returns a row with a time stamped at its save, as a created or changed time is, and the inline row's key changed.
+	 * Returns a row with a time stamped at its save, as a created or changed time is.
 	 *
 	 * @param row the row; never {@code null}
 	 * @param millis the save's time
-	 * @param key the inline row's business key; never {@code null}
 	 * @return the row; never {@code null}
 	 */
-	private static @Nonnull AuditRow stamped(@Nonnull AuditRow row, long millis, @Nonnull String key) {
-		AuditRow stamped = with(row, "", "ddMmYyyyDateTime", Instant.ofEpochMilli(millis - (millis % 60_000L)).toString().replace("Z", ".000Z"));
-		return with(stamped, "dateRows[0]", AuditNormaliser.BIZ_KEY, key);
+	private static @Nonnull AuditRow stamped(@Nonnull AuditRow row, long millis) {
+		return with(row, "", "ddMmYyyyDateTime", Instant.ofEpochMilli(millis - (millis % 60_000L)).toString().replace("Z", ".000Z"));
 	}
 
 	/**
@@ -103,7 +98,7 @@ class AuditNormaliserTest {
 
 	/**
 	 * Without each normalisation the comparison finds what it removes: the audit row's own id and time, the agent's
-	 * columns, the record ids, the run token, the business keys, the stamped times, and (for rows written in the same
+	 * columns, the record ids, the run token, the stamped times, and (for rows written in the same
 	 * millisecond in another order) the order.
 	 */
 	@Test
@@ -115,7 +110,6 @@ class AuditNormaliserTest {
 				() -> assertDifference(Normalisation.AGENT_COLUMNS, compare(EnumSet.complementOf(EnumSet.of(Normalisation.AGENT_COLUMNS))), "column actedBy: browser null engine \"agent token parity"),
 				() -> assertDifference(Normalisation.RECORD_IDS, compare(EnumSet.complementOf(EnumSet.of(Normalisation.RECORD_IDS))), "value dateRows[0].bizId: "),
 				() -> assertDifference(Normalisation.RUN_TOKEN, compare(EnumSet.complementOf(EnumSet.of(Normalisation.RUN_TOKEN))), "value name: browser \"SAIL dates mxhdbq6f a\""),
-				() -> assertDifference(Normalisation.BIZ_KEYS, compare(EnumSet.complementOf(EnumSet.of(Normalisation.BIZ_KEYS))), "value dateRows[0].bizKey: "),
 				() -> assertDifference(Normalisation.NOW_TIMES, compare(EnumSet.complementOf(EnumSet.of(Normalisation.NOW_TIMES))), "value ddMmYyyyDateTime: "),
 				() -> assertDifference(Normalisation.ROW_ORDER, sameMillisecond(EnumSet.complementOf(EnumSet.of(Normalisation.ROW_ORDER))), "browser only: "));
 		assertAll(checks.stream());
@@ -160,17 +154,31 @@ class AuditNormaliserTest {
 	}
 
 	/**
-	 * A run token is replaced wherever it is, after text as well as on its own, but only one of the leg's time; other
-	 * base-36 words stay.
+	 * The leg's own run token is replaced wherever it is, after text as well as on its own; another leg's token, and
+	 * another base-36 word of the leg's time, stay to be compared.
 	 */
 	@Test
-	void runTokensOfTheLegBecomeRun() {
-		assertAll(() -> assertEquals("SAIL dates {run} a", AuditNormaliser.runTokens("SAIL dates mxhdbq6f a", BROWSER)),
-					() -> assertEquals("jane{run}", AuditNormaliser.runTokens("janemxhdbq6f", BROWSER)),
-					() -> assertEquals("0400 002 {run} and {run}", AuditNormaliser.runTokens("0400 002 mxhdbq6f and mxhdbq6f", BROWSER)),
-					() -> assertEquals("SAIL dates mxhdbq6f a", AuditNormaliser.runTokens("SAIL dates mxhdbq6f a", ENGINE), "another leg's token"),
-					() -> assertEquals("converters fixture", AuditNormaliser.runTokens("converters fixture", BROWSER)),
-					() -> assertEquals("", AuditNormaliser.runTokens("", BROWSER)));
+	void theLegsRunTokenBecomesRun() {
+		String ofTheLegsTime = Long.toString(BROWSER.startMillis() + 1_000L, Character.MAX_RADIX);
+		assertAll(() -> assertEquals("SAIL dates {run} a", normalisedName("SAIL dates mxhdbq6f a", BROWSER)),
+					() -> assertEquals("jane{run}", normalisedName("janemxhdbq6f", BROWSER)),
+					() -> assertEquals("0400 002 {run} and {run}", normalisedName("0400 002 mxhdbq6f and mxhdbq6f", BROWSER)),
+					() -> assertEquals("SAIL dates mxhdbq6f a", normalisedName("SAIL dates mxhdbq6f a", ENGINE), "another leg's token"),
+					() -> assertEquals("SAIL dates " + ofTheLegsTime + " a", normalisedName("SAIL dates " + ofTheLegsTime + " a", BROWSER),
+										"a word of the leg's time that is not its token"),
+					() -> assertEquals("converters fixture", normalisedName("converters fixture", BROWSER)));
+	}
+
+	/**
+	 * Returns the record's name once the run token is normalised.
+	 *
+	 * @param name the record's name; never {@code null}
+	 * @param leg the leg; never {@code null}
+	 * @return the normalised name; never {@code null}
+	 */
+	private static @Nonnull Object normalisedName(@Nonnull String name, @Nonnull Leg leg) {
+		AuditRow row = with(browserRow("I", BROWSER_MILLIS), "", "name", name);
+		return AuditNormaliser.normalise(List.of(row), leg, EnumSet.of(Normalisation.RUN_TOKEN)).get(0).nodes().get("").get("name");
 	}
 
 	/**
@@ -197,20 +205,13 @@ class AuditNormaliserTest {
 		Map<String, Object> top = nodes.get("");
 		Map<String, Object> row = nodes.get("dateRows[0]");
 		assertAll(() -> assertEquals("I kitchensink.ConvertersFixture", operation.key()),
-					() -> assertEquals(Map.of(AuditNormaliser.USER_NAME, "admin", AuditNormaliser.AUDIT_BIZ_ID, AuditNormaliser.ID), columns),
+					() -> assertEquals(Map.of(AuditNormaliser.USER_NAME, "admin",
+											AuditNormaliser.AUDIT_BIZ_ID, AuditNormaliser.ID,
+											AuditNormaliser.AUDIT_BIZ_KEY, "SAIL dates {run} a"),
+										columns),
 					() -> assertEquals("SAIL dates {run} a", top.get("name")),
 					() -> assertEquals("2026-06-05", top.get("ddMmYyyy")),
 					() -> assertEquals(AuditNormaliser.ID, row.get("bizId")),
-					() -> assertTrue(! top.containsKey(AuditNormaliser.BIZ_KEY), "the business key is dropped"));
-	}
-
-	/**
-	 * The table names every normalisation, with what it normalises and why.
-	 */
-	@Test
-	void theTableNamesEveryNormalisation() {
-		String table = AuditNormaliser.table();
-		assertAll(EnumSet.allOf(Normalisation.class).stream()
-							.map(n -> () -> assertTrue(table.contains(n.name() + ": " + n.what() + ": " + n.reason()), table)));
+					() -> assertEquals("SAIL dates {run} a", top.get("bizKey"), "the business key is kept, its run token normalised"));
 	}
 }
