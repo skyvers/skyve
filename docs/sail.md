@@ -1640,17 +1640,27 @@ column's display text, with the attribute's converter, and compared as typed
 (not rounded to what a cell shows); an option by its label, else its code; a
 variant domain by its values' descriptions, with `contains` and `notEquals`
 (Not Contains) only, as both browsers filter one; a date time shown as a date
-by the whole local day. `notEquals` lists the rows with no value, as both
-browsers do. `listGridTool`'s `refresh`, and `clearSelection` on a list view,
+by the whole local day, with `equals`, `lessThan`, `greaterThan` and
+`notEquals` (`contains` and `startsWith` fail the step, as on any date).
+`notEquals` lists the rows with no value, as both browsers do. `listGridTool`'s `refresh`, and `clearSelection` on a list view,
 read the list again and change nothing. Not supported yet: `notEquals` on a
 date time shown as a date (outside the day, or no value, which the agent's
 filter terms cannot say, since they must all match), `clearSelection` on a
 list grid of an edit view (the agent's `select` cannot deselect, which
 SmartClient's Deselect does by clearing the grid's selected id binding and
-running its selected handlers), and any step on a menu's list of a list model
-(no agent tool reads one). `dataEnter` stores a number as its field shows it,
-as the browsers do once the form is saved again (2.345 typed into a two
-decimal places field is 2.35; see [Known Limitations](#known-limitations)).
+running its selected handlers), any step on a menu's list of a list model
+(no agent tool reads one), and a filter that would give a list more than 20
+filter terms, the most the agent's `query` and `rows` tools take (a day is
+two terms, and a variant domain's `notEquals` a term for each value whose
+description contains the text; a browser has no such limit): the step is not
+supported and the list keeps its filters. `dataEnter` stores a number as its
+field shows it, as the browsers do once the form is saved again (2.345 typed
+into a two decimal places field is 2.35; see
+[Known Limitations](#known-limitations)). Typed into a date time shown as a
+date, the day is stored at local midnight, even when it is the day the field
+already has: SmartClient keeps the field's time then, and PrimeFaces stores
+midnight on any save of the form, as it reads every field's shown text; a
+field the script does not type keeps its time, as in SmartClient.
 
 ### Assertions
 

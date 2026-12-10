@@ -15,7 +15,10 @@ import jakarta.annotation.Nullable;
 enum FilterOp {
 	/** The column equals the value. */
 	EQUALS("equals"),
-	/** The column does not equal the value. */
+	/**
+	 * The column has no value, or does not equal the value, as a browser's list grid negates a filter (a row with no
+	 * value does not equal it); add {@link #NOT_NULL} to leave out the rows with no value.
+	 */
 	NOT_EQUALS("notEquals"),
 	/** The column is greater than the value. */
 	GREATER_THAN("greaterThan"),

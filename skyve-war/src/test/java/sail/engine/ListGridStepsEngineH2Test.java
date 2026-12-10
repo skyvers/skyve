@@ -292,8 +292,9 @@ class ListGridStepsEngineH2Test extends AbstractEngineSail {
 
 	/**
 	 * Each list step fails as a browser's step does: a column the list does not have, a value the column cannot read,
-	 * an operator a variant domain does not take, a row the filtered list does not have, and a cell that shows nothing or
-	 * that a capture's pattern does not match.
+	 * an operator a variant domain or a column filtered by the day does not take, a row the filtered list does not have,
+	 * a cell that shows nothing or that a capture's pattern does not match, and a filter, clear or tool on a list the
+	 * view does not show.
 	 */
 	@Test
 	void eachListStepFailsAsABrowsersStepDoes() {
@@ -307,9 +308,14 @@ class ListGridStepsEngineH2Test extends AbstractEngineSail {
 																LOGIN + EDIT_VIEW + filter(GRID, "text", "equals", "SAIL b") + "<listGridZoom " + GRID + "row=\"1\" />",
 																LOGIN + EDIT_VIEW + "<listGridFilter column=\"text\" value=\"x\" />",
 																LOGIN + LIST_VIEW + "<captureCell row=\"2\" column=\"variantDomain\" variable=\"x\" />",
-																LOGIN + LIST_VIEW + "<captureCell row=\"0\" column=\"text\" pattern=\"^Nope(.*)\" variable=\"x\" />"));
+																LOGIN + LIST_VIEW + "<captureCell row=\"0\" column=\"text\" pattern=\"^Nope(.*)\" variable=\"x\" />",
+																LOGIN + LIST_VIEW + filter("", "dateTimeAsDate", null, "06/15/2021"),
+																LOGIN + LIST_VIEW + filter("", "dateTimeAsDate", "startsWith", "06/15/2021"),
+																LOGIN + EDIT_VIEW + "<listGridClearFilter />",
+																LOGIN + EDIT_VIEW + "<listGridTool tool=\"refresh\" />"));
 		Map<String, String> failed = notPassed(run);
-		List<String> expected = List.of("Test 0 #3", "Test 1 #3", "Test 2 #3", "Test 3 #3", "Test 4 #3", "Test 5 #3", "Test 6 #4", "Test 7 #4", "Test 8 #3", "Test 9 #3", "Test 10 #3");
+		List<String> expected = List.of("Test 0 #3", "Test 1 #3", "Test 2 #3", "Test 3 #3", "Test 4 #3", "Test 5 #3", "Test 6 #4", "Test 7 #4", "Test 8 #3", "Test 9 #3", "Test 10 #3",
+										"Test 11 #3", "Test 12 #3", "Test 13 #3", "Test 14 #3");
 		List<String> reasons = new ArrayList<>();
 		for (String key : expected) {
 			reasons.add(String.valueOf(failed.get(key)));
@@ -326,6 +332,42 @@ class ListGridStepsEngineH2Test extends AbstractEngineSail {
 					() -> assertEquals("FAILED IllegalStateException: The list has no row 1", reasons.get(7)),
 					() -> assertTrue(reasons.get(8).startsWith("FAILED IllegalStateException: The view shows no list grid"), reasons.get(8)),
 					() -> assertEquals("FAILED IllegalStateException: Column [variantDomain] of the row 2 shows no value to keep in {var:x}", reasons.get(9)),
-					() -> assertEquals("FAILED IllegalStateException: Column [text] of the row 0 shows 'SAIL a', which the pattern ^Nope(.*) does not match", reasons.get(10)));
+					() -> assertEquals("FAILED IllegalStateException: Column [text] of the row 0 shows 'SAIL a', which the pattern ^Nope(.*) does not match", reasons.get(10)),
+					() -> assertEquals("FAILED IllegalArgumentException: [dateTimeAsDate] is filtered by the day it shows, by equals, lessThan, greaterThan or notEquals, not contains",
+										reasons.get(11)),
+					() -> assertEquals("FAILED IllegalArgumentException: [dateTimeAsDate] is filtered by the day it shows, by equals, lessThan, greaterThan or notEquals, not startsWith",
+										reasons.get(12)),
+					() -> assertTrue(reasons.get(13).startsWith("FAILED IllegalStateException: The view shows no list grid"), reasons.get(13)),
+					() -> assertTrue(reasons.get(14).startsWith("FAILED IllegalStateException: The view shows no list grid"), reasons.get(14)));
+	}
+
+	/**
+	 * A filter that would give the list more terms than the query and rows tools take (20) is not supported, and the
+	 * list keeps its filters: ten days (two terms each) are taken, an eleventh column is not, and once a day is cleared
+	 * it is.
+	 */
+	@Test
+	void aFilterOverTheToolsTermLimitIsNotSupported() {
+		String dates = "module=\"kitchensink\" query=\"qConvertersDateOnly\" ";
+		StringBuilder steps = new StringBuilder(LOGIN).append("<navigateList ").append(dates).append("/>");
+		for (String format : List.of("ddMmYyyy", "ddMmmYyyy", "mmDdYyyy", "mmmDdYyyy", "yyyyMmDd")) {
+			// a day far from any record's, so the days filter out every row
+			String day = switch (format) {
+				case "ddMmYyyy" -> "01/02/1990";
+				case "ddMmmYyyy" -> "01-Feb-1990";
+				case "mmDdYyyy" -> "02/01/1990";
+				case "mmmDdYyyy" -> "Feb-01-1990";
+				default -> "1990/02/01";
+			};
+			steps.append(filter(dates, format + "DateTime", "equals", day)).append(filter(dates, format + "Timestamp", "equals", day));
+		}
+		steps.append(filter(dates, "name", null, "SAIL"))
+				.append(rows(dates, 0, null))
+				.append(filter(dates, "ddMmYyyyDateTime", null, null))
+				.append(filter(dates, "name", null, "SAIL"))
+				.append(rows(dates, 0, null));
+		EngineRun run = engineString("terms", automation(steps.toString()));
+		assertEquals(Map.of("Test #13", "NOT_SUPPORTED not yet supported: listGridFilter on [name] would filter the list by 21 terms, and the query and rows tools take at most 20"),
+						notPassed(run), run.table());
 	}
 }
