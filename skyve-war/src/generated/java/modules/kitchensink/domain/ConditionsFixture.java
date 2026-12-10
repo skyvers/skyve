@@ -420,7 +420,7 @@ public class ConditionsFixture extends AbstractTransientBean {
 	/**
 	 * Choice
 	 * <br/>
-	 * Choose one to flip the two el:bean.choice eq Choice.one labels on the Condition forms tab. Changing it does not refresh the view: tick Show or Allow, or save, to see the effect.
+	 * Choose one to flip the two el:bean.choice eq Choice.one labels on the Condition forms tab. Changing it does not refresh the view: tick Show or Allow, or save, to see the effect. Its change handler toggles Event Target's disabled and visible states on the client, so each change flips them.
 	 **/
 	@XmlEnum
 	@Generated(value = "org.skyve.impl.generate.OverridableDomainGenerator")
@@ -1073,14 +1073,14 @@ public class ConditionsFixture extends AbstractTransientBean {
 	/**
 	 * Number
 	 * <br/>
-	 * Enter 6 or more to flip the two el:bean.number gt 5 labels on the Condition forms tab. Changing it does not refresh the view: tick Show or Allow, or save, to see the effect.
+	 * Enter 6 or more to flip the two el:bean.number gt 5 labels on the Condition forms tab. Changing it does not refresh the view: tick Show or Allow, or save, to see the effect. Its change handler disables Event Target on the client when Text is x, as Text was at the last server answer (typing into Text alone does not count until the view is refreshed).
 	 **/
 	private Integer number;
 
 	/**
 	 * Choice
 	 * <br/>
-	 * Choose one to flip the two el:bean.choice eq Choice.one labels on the Condition forms tab. Changing it does not refresh the view: tick Show or Allow, or save, to see the effect.
+	 * Choose one to flip the two el:bean.choice eq Choice.one labels on the Condition forms tab. Changing it does not refresh the view: tick Show or Allow, or save, to see the effect. Its change handler toggles Event Target's disabled and visible states on the client, so each change flips them.
 	 **/
 	private Choice choice;
 
@@ -1092,7 +1092,7 @@ public class ConditionsFixture extends AbstractTransientBean {
 	/**
 	 * Event Target
 	 * <br/>
-	 * Nothing reads this. It is what every setDisabled and setInvisible event action disables and hides, according to its condition, in the handlers on the four attribute tabs: focus, blur and change of the text field; picked, cleared, edited and added of the lookup; added, edited, removed, selected and deleted of the grids; and change of the geometry map and list membership. It is a checkbox because only a boolean attribute can be their target. PrimeFaces does not apply these conditions, so only SmartClient changes it.
+	 * Nothing reads this. It is what every setDisabled and setInvisible event action disables and hides, according to its condition, in the handlers on the four attribute tabs: focus, blur and change of the text field; picked, cleared, edited and added of the lookup; added, edited, removed, selected and deleted of the grids; and change of the geometry map and list membership; and of Number's change handler. Choice's change handler toggles it. It is a checkbox because only a boolean attribute can be their target. PrimeFaces does not apply these conditions, so only SmartClient changes it; the next server answer (a refresh, a save or an action) undoes what they did.
 	 **/
 	private Boolean eventTarget;
 

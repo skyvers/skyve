@@ -11,6 +11,7 @@ import org.skyve.domain.Bean;
 import org.skyve.domain.messages.MessageSeverity;
 import org.skyve.impl.dialog.DialogsProtocol;
 import org.skyve.impl.dialog.DialogsProtocol.Answer;
+import org.skyve.impl.metadata.view.ViewGuard.ClientOverrides;
 import org.skyve.impl.web.AbstractWebContext;
 import org.skyve.util.OWASP;
 import org.skyve.util.Util;
@@ -27,7 +28,8 @@ import jakarta.annotation.Nullable;
  * person's confirmation, if there is one, the question awaiting its answer, if there is one (kept here, not on a frame,
  * as it waits for the whole conversation: no call but a read, an answer or a cancel runs on it meanwhile), and the
  * zoom stack: the frames the agent zoomed into below the record (its
- * current bean), outermost first, each serialised with it. Growls and messages are kept as sanitised markup, as the SmartClient web
+ * current bean), outermost first, each serialised with it. The record and each frame keep what SmartClient's client-only
+ * event actions changed on their view since its last server answer ({@link ClientOverrides}). Growls and messages are kept as sanitised markup, as the SmartClient web
  * context keeps them, for the observation to answer as text; they are not serialised, so each request answers its own.
  * A background task reads its conversation from the browser's cache, so {@link #background(Class)} and
  * {@link #backgroundWithoutCachingConversation(Class)} are refused.
@@ -204,15 +206,31 @@ final class AgentWebContext extends AbstractWebContext {
 	 * 			it for a second grid of the collection), whose handlers leaving the frame runs; else {@code null}
 	 * @param row the row's bizId for a {@link FrameKind#ROW} or {@link FrameKind#LIST_ROW}, else {@code null}
 	 * @param bean the frame's bean for a {@link FrameKind#LIST_ROW}, which no binding reaches, else {@code null}
+	 * @param overrides what the client-only event actions changed on the frame's view since its last server answer, which
+	 * 			the engine changes in place; never {@code null}
 	 */
 	record Frame(@Nonnull FrameKind kind,
 					@Nonnull String binding,
 					@Nullable String grid,
 					@Nullable String row,
-					@Nullable Bean bean) implements Serializable {
+					@Nullable Bean bean,
+					@Nonnull ClientOverrides overrides) implements Serializable {
+		/**
+		 * Creates a frame just zoomed into, whose view has had no client-only event action yet.
+		 *
+		 * @param kind how the frame was opened; must not be {@code null}
+		 * @param binding the grid's, lookup's or widget's binding, or a list grid's name; must not be {@code null}
+		 * @param grid the data grid a {@link FrameKind#ROW} was opened from, else {@code null}
+		 * @param row the row's bizId for a {@link FrameKind#ROW} or {@link FrameKind#LIST_ROW}, else {@code null}
+		 * @param bean the frame's bean for a {@link FrameKind#LIST_ROW}, else {@code null}
+		 */
+		Frame(@Nonnull FrameKind kind, @Nonnull String binding, @Nullable String grid, @Nullable String row, @Nullable Bean bean) {
+			this(kind, binding, grid, row, bean, new ClientOverrides());
+		}
+
 		/**
 		 * Returns the frame with another bean in it: for a {@link FrameKind#LIST_ROW} the bean itself, else only its
-		 * bizId as the row, when the frame is a row's.
+		 * bizId as the row, when the frame is a row's; the client-only event actions' record stays the frame's.
 		 *
 		 * @param replacement the bean that replaced the frame's; never {@code null}
 		 * @return the frame; never {@code null}
@@ -222,7 +240,8 @@ final class AgentWebContext extends AbstractWebContext {
 								binding,
 								grid,
 								(row == null) ? null : replacement.getBizId(),
-								(kind == FrameKind.LIST_ROW) ? replacement : null);
+								(kind == FrameKind.LIST_ROW) ? replacement : null,
+								overrides);
 		}
 	}
 
@@ -234,6 +253,8 @@ final class AgentWebContext extends AbstractWebContext {
 	private @Nullable PendingQuestion pendingQuestion;
 	/** The zoom stack, outermost first; empty at the record itself. */
 	private final @Nonnull ArrayList<Frame> frames = new ArrayList<>();
+	/** What the client-only event actions changed on the record's view since its last server answer. */
+	private final @Nonnull ClientOverrides overrides = new ClientOverrides();
 
 	/** The growls of this request, as sanitised markup, or {@code null} until the first. */
 	private transient @Nullable List<Map<String, String>> growls;
@@ -304,6 +325,16 @@ final class AgentWebContext extends AbstractWebContext {
 	 */
 	@Nonnull List<Frame> getFrames() {
 		return frames;
+	}
+
+	/**
+	 * Returns what the client-only event actions changed on the record's view (the root, below every frame) since its
+	 * last server answer, which the engine changes in place.
+	 *
+	 * @return the record; never {@code null}
+	 */
+	@Nonnull ClientOverrides getClientOverrides() {
+		return overrides;
 	}
 
 	/**

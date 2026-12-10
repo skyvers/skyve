@@ -269,14 +269,14 @@ public class AgentGridFixture extends AbstractPersistentBean {
 	/**
 	 * Run Human
 	 * <br/>
-	 * Changing it runs Human Action.
+	 * Changing it disables Lock Rows on the client, according to the rowsLocked condition, then runs Human Action.
 	 **/
 	private Boolean runHuman;
 
 	/**
 	 * Run Never
 	 * <br/>
-	 * Changing it runs Never Action.
+	 * Changing it disables Lock Rows on the client, according to the rowsLocked condition, then runs Never Action.
 	 **/
 	private Boolean runNever;
 

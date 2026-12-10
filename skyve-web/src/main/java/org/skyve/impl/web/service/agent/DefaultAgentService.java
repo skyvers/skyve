@@ -7,6 +7,7 @@ import java.security.NoSuchAlgorithmException;
 import java.util.AbstractMap.SimpleImmutableEntry;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -1273,8 +1274,9 @@ public class DefaultAgentService implements AgentService {
 	}
 
 	/**
-	 * Reads the bindings and values of a {@value AgentTools#SET}: one {@code binding} with its {@code value}, or an
-	 * ordered list of them under {@code values}, at most {@value AgentTools#MAX_SET_VALUES}. A binding given with a
+	 * Reads the bindings and values of a {@value AgentTools#SET}: one {@code binding} with its {@code value} (or a
+	 * membership's {@code members}), or an ordered list of them under {@code values}, at most
+	 * {@value AgentTools#MAX_SET_VALUES}. A binding given with a
 	 * {@code grid} and a {@code row} is a data grid's cell: the column's binding in the row of that bizId, which is read
 	 * as the element binding {@code <grid>ElementById(<row>).<binding>} ({@link BindUtil#createIdBinding}).
 	 *
@@ -1287,7 +1289,7 @@ public class DefaultAgentService implements AgentService {
 		Object values = arguments.get(AgentTools.VALUES_KEY);
 		if (values == null) {
 			AgentTools.refuseOtherArguments(arguments, AgentTools.CONVERSATION_KEY, AgentTools.BINDING_KEY, AgentTools.VALUE_KEY,
-												AgentTools.GRID_KEY, AgentTools.ROW_KEY);
+												AgentTools.MEMBERS_KEY, AgentTools.GRID_KEY, AgentTools.ROW_KEY);
 			return List.of(value(arguments));
 		}
 		AgentTools.refuseOtherArguments(arguments, AgentTools.CONVERSATION_KEY, AgentTools.VALUES_KEY);
@@ -1304,24 +1306,34 @@ public class DefaultAgentService implements AgentService {
 			for (Map.Entry<?, ?> entry : map.entrySet()) {
 				pair.put(String.valueOf(entry.getKey()), entry.getValue());
 			}
-			AgentTools.refuseOtherArguments(pair, AgentTools.BINDING_KEY, AgentTools.VALUE_KEY, AgentTools.GRID_KEY, AgentTools.ROW_KEY);
+			AgentTools.refuseOtherArguments(pair, AgentTools.BINDING_KEY, AgentTools.VALUE_KEY, AgentTools.MEMBERS_KEY, AgentTools.GRID_KEY,
+												AgentTools.ROW_KEY);
 			result.add(value(pair));
 		}
 		return result;
 	}
 
 	/**
-	 * Reads one binding and its value, which must be given, {@code null} to clear; with a grid and a row, a data grid's
-	 * cell, as its element binding.
+	 * Reads one binding and its value, which must be given, {@code null} to clear, or a membership's members, a list of
+	 * at most {@value AgentTools#MAX_MEMBERS} bizIds, given instead, which is answered as the value; with a grid and a
+	 * row, a data grid's cell, as its element binding.
 	 *
 	 * @param arguments the arguments or one item of {@code values}; never {@code null}
 	 * @return the binding with its value; never {@code null}
-	 * @throws AgentRefusal {@value AgentRefusal#BAD_REQUEST} if the binding or the value is not given, one of the grid
-	 * 			and the row is given without the other, or the row is not a bizId
+	 * @throws AgentRefusal {@value AgentRefusal#BAD_REQUEST} if the binding is not given, neither or both of the value
+	 * 			and the members are given, the members are not a list of bizIds, one of the grid and the row is given
+	 * 			without the other, or the row is not a bizId
 	 */
 	private static @Nonnull Map.Entry<String, Object> value(@Nonnull Map<String, Object> arguments) {
 		String binding = AgentTools.requiredString(arguments, AgentTools.BINDING_KEY);
-		if (! arguments.containsKey(AgentTools.VALUE_KEY)) {
+		boolean value = arguments.containsKey(AgentTools.VALUE_KEY);
+		if (arguments.containsKey(AgentTools.MEMBERS_KEY)) {
+			if (value) {
+				throw new AgentRefusal(AgentRefusal.BAD_REQUEST, "Give a value or members, not both");
+			}
+			return new SimpleImmutableEntry<>(binding, members(arguments.get(AgentTools.MEMBERS_KEY)));
+		}
+		if (! value) {
 			throw new AgentRefusal(AgentRefusal.BAD_REQUEST, "The argument value is required, null to clear");
 		}
 		String grid = AgentTools.optionalString(arguments, AgentTools.GRID_KEY);
@@ -1333,6 +1345,28 @@ public class DefaultAgentService implements AgentService {
 			binding = BindUtil.createIdBinding(grid, rowId(row)) + '.' + binding;
 		}
 		return new SimpleImmutableEntry<>(binding, arguments.get(AgentTools.VALUE_KEY));
+	}
+
+	/**
+	 * Reads a membership's members: a list of at most {@value AgentTools#MAX_MEMBERS} bizIds, by the guard's row-id
+	 * rule ({@link ViewGuard#isRowId}).
+	 *
+	 * @param members the argument; may be {@code null}
+	 * @return the bizIds, in order, unmodifiable; never {@code null}
+	 * @throws AgentRefusal {@value AgentRefusal#BAD_REQUEST} for anything else
+	 */
+	private static @Nonnull List<String> members(@Nullable Object members) {
+		if ((members instanceof List<?> list) && (list.size() <= AgentTools.MAX_MEMBERS)) {
+			List<String> result = new ArrayList<>(list.size());
+			for (Object item : list) {
+				if (! ((item instanceof String bizId) && ViewGuard.isRowId(bizId))) {
+					throw new AgentRefusal(AgentRefusal.BAD_REQUEST, "Each of members must be a bizId");
+				}
+				result.add(bizId);
+			}
+			return Collections.unmodifiableList(result);
+		}
+		throw new AgentRefusal(AgentRefusal.BAD_REQUEST, "The argument members must be a list of at most " + AgentTools.MAX_MEMBERS + " bizIds");
 	}
 
 	/**

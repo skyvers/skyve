@@ -17,7 +17,7 @@ import jakarta.annotation.Nullable;
  * take), {@code typeMismatch} (a value of the wrong type for its attribute) and {@code unsupported} (something the
  * tool cannot do yet). The conversation tools add {@code notOnView}, {@code invisible} and {@code disabled} (what the
  * view does not let the user see or change; {@code notOnView} also answers what is not the agent's to see),
- * {@code clientOnlyHandler}, {@code notOffered}, {@code outOfRange}, {@code actionNotOffered}, {@code invalid}
+ * {@code notOffered}, {@code outOfRange}, {@code actionNotOffered}, {@code invalid}
  * (Skyve's validation, with the messages under {@code detail.messages}), {@code busy}, {@code conversationEnded},
  * {@code confirmationRequired} (with {@code detail.action} and {@code detail.confirm}),
  * {@value #HUMAN_CONFIRMATION_REQUIRED}, {@code confirmationExpired}, {@code questionPending} (a question application

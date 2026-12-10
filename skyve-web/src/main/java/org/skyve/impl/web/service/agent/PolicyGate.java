@@ -13,7 +13,6 @@ import org.skyve.domain.Bean;
 import org.skyve.domain.messages.SecurityException;
 import org.skyve.impl.metadata.customer.CustomerImpl;
 import org.skyve.impl.metadata.view.event.EventAction;
-import org.skyve.impl.metadata.view.event.RerenderEventAction;
 import org.skyve.impl.metadata.view.event.ServerSideActionEventAction;
 import org.skyve.metadata.MetaDataException;
 import org.skyve.metadata.controller.AgentPolicy;
@@ -184,9 +183,8 @@ final class PolicyGate {
 	 * 			remove; must not be {@code null}
 	 * @param view the view whose widget's handlers hold the event actions; must not be {@code null}
 	 * @param actions the handlers' event actions; must not be {@code null}
-	 * @throws AgentRefusal {@value AgentRefusal#CLIENT_ONLY_HANDLER}, {@value AgentRefusal#UNSUPPORTED},
-	 * 			{@value AgentRefusal#NOT_FOR_AGENTS}, or {@value AgentRefusal#HUMAN_CONFIRMATION_REQUIRED} with the hold
-	 * 			set
+	 * @throws AgentRefusal {@value AgentRefusal#UNSUPPORTED}, {@value AgentRefusal#NOT_FOR_AGENTS}, or
+	 * 			{@value AgentRefusal#HUMAN_CONFIRMATION_REQUIRED} with the hold set
 	 * @throws SecurityException if the user may not run an action of the list
 	 */
 	void checkHandlers(@Nonnull String binding,
@@ -209,8 +207,7 @@ final class PolicyGate {
 	 * @param actions the handlers' event actions; must not be {@code null}
 	 * @param human the actions tagged human by key, each with how many times the lists counted so far run it, which
 	 * 			this adds to; must not be {@code null}
-	 * @throws AgentRefusal {@value AgentRefusal#CLIENT_ONLY_HANDLER}, {@value AgentRefusal#UNSUPPORTED} or
-	 * 			{@value AgentRefusal#NOT_FOR_AGENTS}
+	 * @throws AgentRefusal {@value AgentRefusal#UNSUPPORTED} or {@value AgentRefusal#NOT_FOR_AGENTS}
 	 * @throws SecurityException if the user may not run an action of the list
 	 */
 	void refuseHandlers(@Nonnull String binding,
@@ -474,19 +471,18 @@ final class PolicyGate {
 
 	/**
 	 * Refuses, before anything runs, a set whose handlers hold event actions the engine cannot run: one that moves a
-	 * file or runs a report ({@link #transferKind}), ones that run only in the browser, and server actions that name
-	 * another built-in action (such as Save or Delete), which the browser runs by name and the engine does not.
+	 * file or runs a report ({@link #transferKind}), and server actions that name another built-in action (such as Save
+	 * or Delete), which the browser runs by name and the engine does not. Client-only event actions ({@code setDisabled},
+	 * {@code setInvisible}, {@code toggleDisabled}, {@code toggleVisibility}) run: the engine applies them as SmartClient
+	 * does ({@code ConversationEngine.runHandlers}).
 	 *
-	 * @param binding the binding being set; must not be {@code null}
+	 * @param binding the binding whose handlers hold the event actions; must not be {@code null}
 	 * @param view the view whose widget's handlers hold the event actions; must not be {@code null}
 	 * @param actions the handlers' event actions; must not be {@code null}
 	 * @throws AgentRefusal {@value AgentRefusal#UNSUPPORTED} naming the first action that moves a file or runs a
-	 * 			report, and its kind, if there is one; else {@value AgentRefusal#CLIENT_ONLY_HANDLER} naming the
-	 * 			client-only event actions, if there are any; else {@value AgentRefusal#UNSUPPORTED} naming the built-in
-	 * 			actions, if there are any
+	 * 			report, and its kind, if there is one; else naming the built-in actions, if there are any
 	 */
 	static void refuseUnrunnable(@Nonnull String binding, @Nonnull View view, @Nonnull List<EventAction> actions) {
-		Set<String> clientOnly = new LinkedHashSet<>();
 		Set<String> implicit = new LinkedHashSet<>();
 		for (EventAction action : actions) {
 			if (action instanceof ServerSideActionEventAction server) {
@@ -500,11 +496,7 @@ final class PolicyGate {
 					implicit.add(actionName);
 				}
 			}
-			else if (! (action instanceof RerenderEventAction)) {
-				clientOnly.add(action.getClass().getSimpleName());
-			}
 		}
-		refuseClientOnly(binding, clientOnly);
 		if (! implicit.isEmpty()) {
 			throw new AgentRefusal(AgentRefusal.UNSUPPORTED, binding + " has event actions that run built-in actions: " + implicit);
 		}
@@ -555,19 +547,5 @@ final class PolicyGate {
 	static @Nullable String confirmation(@Nullable Action action) {
 		String text = (action == null) ? null : action.getLocalisedConfirmationText();
 		return (text == null) ? null : OWASP.messageText(text);
-	}
-
-	/**
-	 * Refuses a handler list's event actions that run only in a browser: the one place where the engine refuses them,
-	 * until it emulates them.
-	 *
-	 * @param binding the binding whose handlers hold them; must not be {@code null}
-	 * @param clientOnly the simple class names of the client-only event actions, in order; must not be {@code null}
-	 * @throws AgentRefusal {@value AgentRefusal#CLIENT_ONLY_HANDLER} naming them, if there are any
-	 */
-	private static void refuseClientOnly(@Nonnull String binding, @Nonnull Set<String> clientOnly) {
-		if (! clientOnly.isEmpty()) {
-			throw new AgentRefusal(AgentRefusal.CLIENT_ONLY_HANDLER, binding + " has event actions that run only in a browser: " + clientOnly);
-		}
 	}
 }

@@ -39,6 +39,7 @@ import org.skyve.domain.types.Decimal5;
 import org.skyve.domain.types.TimeOnly;
 import org.skyve.domain.types.Timestamp;
 import org.skyve.impl.metadata.user.UserImpl;
+import org.skyve.metadata.router.UxUi;
 import org.skyve.metadata.user.UserAccess;
 import org.skyve.util.DataBuilder;
 import org.skyve.util.JSON;
@@ -47,7 +48,7 @@ import org.skyve.util.test.SkyveFixture.FixtureType;
 import modules.admin.User.UserExtension;
 import modules.admin.domain.AdminDocument;
 import modules.admin.domain.DataGroup;
-import modules.admin.domain.Tag;
+import modules.admin.domain.Snapshot;
 import modules.kitchensink.domain.KitchensinkDocument;
 import modules.kitchensink.domain.ListAttributes;
 import modules.kitchensink.domain.ListAttributes.ConstantEnum;
@@ -183,15 +184,18 @@ class AgentQueryH2Test extends AbstractH2TestTruncate {
 		Map<String, Object> escaping = Map.of("module", KITCHENSINK, "query", "qEscapingFixture");
 		Map<String, Object> categories = Map.of("module", KITCHENSINK, "query", "qAgentFixtureCategories");
 		Map<String, Object> schedules = Map.of("module", ADMIN, "query", "qReportSchedules");
+		Map<String, Object> logins = Map.of("module", ADMIN, "query", "qLoginHistory");
 
 		assertAll(() -> assertRefused(AgentRefusal.BAD_REQUEST, call(dev, AgentTools.QUERY, with(escaping, "filter", List.of(filter("normalInteger", "equals", Long.valueOf(1)))))),
 					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(dev, AgentTools.QUERY, with(escaping, "sort", List.of(sort("normalInteger", null))))),
 					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(dev, AgentTools.QUERY, with(categories, "filter", List.of(filter("active", "equals", Boolean.TRUE))))),
 					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(dev, AgentTools.QUERY, with(categories, "sort", List.of(sort("active", "descending"))))),
-					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(admin, AgentTools.QUERY, with(schedules, "filter", List.of(filter("scheduleDescription", "equals", "x"))))),
-					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(admin, AgentTools.QUERY, with(schedules, "sort", List.of(sort("scheduleDescription", null))))),
+					// Report Schedules is a desktop-only menu item, which an agent does not reach
+					() -> assertRefused(AgentRefusal.NOT_FOUND, call(admin, AgentTools.QUERY, schedules)),
+					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(admin, AgentTools.QUERY, with(logins, "filter", List.of(filter("countryName", "equals", "x"))))),
+					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(admin, AgentTools.QUERY, with(logins, "sort", List.of(sort("countryName", null))))),
 					() -> assertEquals(List.of(), list(result(dev, AgentTools.QUERY, with(escaping, "filter", List.of(filter("text", "equals", "a")))), "rows")),
-					() -> assertEquals(List.of(), list(result(admin, AgentTools.QUERY, with(schedules, "sort", List.of(sort("name", null)))), "rows")));
+					() -> assertEquals(List.of(), list(result(admin, AgentTools.QUERY, with(logins, "filter", List.of(filter("userName", "equals", "nobody")))), "rows")));
 	}
 
 	@Test
@@ -341,7 +345,7 @@ class AgentQueryH2Test extends AbstractH2TestTruncate {
 		AgentPrincipal admin = principal(commit(user("adminUser", SECURITY_ADMINISTRATOR)));
 		// no role in the H2 customer reaches an aggregate list, so the administrator is granted one
 		UserImpl granted = spy((UserImpl) admin.user());
-		doReturn(Boolean.TRUE).when(granted).canAccess(UserAccess.queryAggregate(ADMIN, "qContactsByContactType"));
+		doReturn(Boolean.TRUE).when(granted).canAccess(UserAccess.queryAggregate(ADMIN, "qContactsByContactType"), UxUi.AGENT_NAME);
 		AgentPrincipal aggregator = new AgentPrincipal(granted, admin.key(), admin.actedBy(), admin.scopes());
 
 		assertAll(() -> assertRefused(AgentRefusal.UNSUPPORTED, call(admin, AgentTools.QUERY, Map.of("module", ADMIN, "query", "qUsersInGroup"))),
@@ -399,16 +403,16 @@ class AgentQueryH2Test extends AbstractH2TestTruncate {
 	void aUserScopedListShowsOnlyTheUsersOwnRows() {
 		UserExtension mine = commit(user("basicUser", BASIC_USER));
 		UserExtension theirs = commit(user("otherUser", BASIC_USER));
-		commit(tag("my tag", mine));
-		commit(tag("their tag", theirs));
+		commit(snapshot("my snapshot", mine));
+		commit(snapshot("their snapshot", theirs));
 
-		Map<String, Object> answer = result(principal(mine), AgentTools.QUERY, Map.of("module", ADMIN, "document", "Tag"));
+		Map<String, Object> answer = result(principal(mine), AgentTools.QUERY, Map.of("module", ADMIN, "query", "qSnapshots"));
 
 		List<Object> names = new ArrayList<>();
 		for (Map<String, Object> row : list(answer, "rows")) {
 			names.add(((Map<?, ?>) row.get("values")).get("name"));
 		}
-		assertAll(() -> assertEquals(List.of("my tag"), names),
+		assertAll(() -> assertEquals(List.of("my snapshot"), names),
 					() -> assertEquals(Long.valueOf(1), answer.get("totalRows")));
 	}
 
@@ -472,10 +476,10 @@ class AgentQueryH2Test extends AbstractH2TestTruncate {
 	}
 
 	/**
-	 * Builds a tag owned by a user, unsaved.
+	 * Builds a snapshot owned by a user, unsaved.
 	 */
-	private static Tag tag(String name, UserExtension owner) {
-		Tag result = new DataBuilder().fixture(FixtureType.crud).build(AdminDocument.TAG);
+	private static Snapshot snapshot(String name, UserExtension owner) {
+		Snapshot result = new DataBuilder().fixture(FixtureType.crud).build(AdminDocument.SNAPSHOT);
 		result.setName(name);
 		result.setBizUserId(owner.getBizId());
 		result.setBizDataGroupId(null);

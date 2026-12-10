@@ -23,13 +23,19 @@ import jakarta.annotation.Nullable;
  *   <li>{@link #newSmartClient} &mdash; SmartClient-backed variant</li>
  * </ul>
  *
- * <p>{@link #DESKTOP_NAME} is the conventional name for the default desktop variant.
+ * <p>{@link #DESKTOP_NAME} is the conventional name for the default desktop variant; {@link #AGENT_NAME} names the
+ * agents' UX/UI.
  */
 public final class UxUi implements Serializable {
 	private static final long serialVersionUID = 6408014926938963507L;
 
 	/** The conventional name for the standard desktop UX/UI variant. */
 	public static final @Nonnull String DESKTOP_NAME = "desktop";
+	/**
+	 * The name of the UX/UI an agent's conversations use (its views, {@code views/agent/}, and its access): admin's
+	 * {@code router.xml} declares it in every assembled application, and no browser selects it.
+	 */
+	public static final @Nonnull String AGENT_NAME = "agent";
 
 	private @Nonnull String name;
 	private @Nullable String scSkin;

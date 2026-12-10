@@ -279,16 +279,25 @@ class AgentConversationAgentFixtureH2Test extends AbstractSkyveTest {
 	}
 
 	/**
-	 * Priority, whose change handler runs only in the browser, is refused {@value AgentRefusal#CLIENT_ONLY_HANDLER}.
+	 * Priority's change handler, SmartClient's client-only {@code setDisabled} of Priority Target by referenceLocked,
+	 * runs as SmartClient runs it: by the condition as the view's last server answer had it. Locked's rerender is a
+	 * server answer, which forgets what the handler did and takes the condition again.
 	 */
 	@Test
-	void priorityIsRefusedForItsClientOnlyHandler() {
+	void prioritySetsItsTargetByTheLastAnswer() {
 		String conversation = client.conversation(AGENT_FIXTURE);
-		AgentAnswer refused = client.set(conversation, AgentFixture.priorityPropertyName, Boolean.TRUE);
-		Map<String, Object> got = ok(client.get(conversation, AgentFixture.priorityPropertyName));
-		assertAll(() -> assertRefused(refused, AgentRefusal.CLIENT_ONLY_HANDLER),
-					() -> assertTrue(Objects.requireNonNull(refused.message()).contains("SetDisabledEventAction"), refused.message()),
-					() -> assertNull(got.get(AgentTools.VALUE_KEY), "refused before assigning"));
+		Map<String, Object> enabled = ok(client.set(conversation, AgentFixture.priorityPropertyName, Boolean.TRUE));
+		Map<String, Object> locked = ok(client.set(c(enabled), AgentFixture.lockedPropertyName, Boolean.TRUE));
+		Map<String, Object> disabled = ok(client.set(c(locked), AgentFixture.priorityPropertyName, Boolean.FALSE));
+		String target = AgentFixture.priorityTargetPropertyName;
+		assertAll(() -> assertEquals(Boolean.TRUE, value(enabled, AgentFixture.priorityPropertyName)),
+					() -> assertEquals(List.of(Map.of(AgentTools.BINDING_KEY, target, AgentTools.DISABLED_KEY, Boolean.FALSE)),
+										enabled.get(AgentTools.CLIENT_OVERRIDES_KEY)),
+					() -> assertEquals(Boolean.FALSE, field(enabled, target).get(AgentTools.DISABLED_KEY)),
+					() -> assertFalse(locked.containsKey(AgentTools.CLIENT_OVERRIDES_KEY), "the rerender forgot it"),
+					() -> assertEquals(List.of(Map.of(AgentTools.BINDING_KEY, target, AgentTools.DISABLED_KEY, Boolean.TRUE)),
+										disabled.get(AgentTools.CLIENT_OVERRIDES_KEY)),
+					() -> assertEquals(Boolean.TRUE, field(disabled, target).get(AgentTools.DISABLED_KEY)));
 	}
 
 	/**

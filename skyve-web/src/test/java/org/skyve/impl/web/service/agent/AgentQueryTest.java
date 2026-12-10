@@ -148,7 +148,7 @@ class AgentQueryTest {
 		columns.bound("location", AttributeType.geometry, null);
 		columns.bound("photo", AttributeType.image, null);
 
-		assertEquals(List.of(Columns.GOOD), columns.keys());
+		assertEquals(List.of(Columns.GOOD, "location"), columns.keys(), "a geometry is listed as WKT");
 	}
 
 	@Test

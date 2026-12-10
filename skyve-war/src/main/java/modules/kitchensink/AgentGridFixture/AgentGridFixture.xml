@@ -81,11 +81,11 @@
 		</id>
 		<boolean name="runHuman">
 			<displayName>Run Human</displayName>
-			<description>Changing it runs Human Action.</description>
+			<description>Changing it disables Lock Rows on the client, according to the rowsLocked condition, then runs Human Action.</description>
 		</boolean>
 		<boolean name="runNever">
 			<displayName>Run Never</displayName>
-			<description>Changing it runs Never Action.</description>
+			<description>Changing it disables Lock Rows on the client, according to the rowsLocked condition, then runs Never Action.</description>
 		</boolean>
 		<boolean name="runMetaNever">
 			<displayName>Run Meta Never</displayName>

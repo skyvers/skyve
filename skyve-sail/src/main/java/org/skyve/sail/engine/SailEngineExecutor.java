@@ -3,6 +3,7 @@ package org.skyve.sail.engine;
 import java.beans.Introspector;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -39,6 +40,7 @@ import org.skyve.metadata.MetaDataException;
 import org.skyve.metadata.customer.Customer;
 import org.skyve.metadata.model.Attribute;
 import org.skyve.metadata.model.Attribute.AttributeType;
+import org.skyve.metadata.model.document.Collection;
 import org.skyve.metadata.model.document.Document;
 import org.skyve.metadata.model.document.Relation;
 import org.skyve.metadata.module.Module;
@@ -46,6 +48,7 @@ import org.skyve.metadata.module.menu.MenuGroup;
 import org.skyve.metadata.module.menu.MenuItem;
 import org.skyve.metadata.module.query.MetaDataQueryDefinition;
 import org.skyve.metadata.repository.ProvidedRepository;
+import org.skyve.metadata.router.UxUi;
 import org.skyve.metadata.sail.language.Automation;
 import org.skyve.metadata.sail.language.Automation.TestStrategy;
 import org.skyve.metadata.sail.language.Interaction;
@@ -185,8 +188,6 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	/** The start of the reason a step the executor has no mapping for yet fails with. */
 	public static final String NOT_YET_SUPPORTED = "not yet supported: ";
 
-	/** The UX/UI the engine works in. */
-	private static final String AGENT_UX_UI = "agent";
 	/** The tool that opens a record. */
 	private static final String OPEN = "open";
 	/** The tool that sets fields. */
@@ -251,7 +252,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	/** The procedure name of the automation's after steps. */
 	private static final String AFTER_AUTOMATION = "After Automation";
 	/** The refusals of what the engine cannot do yet, which fail a step as not yet supported. */
-	private static final Set<String> ENGINE_GAPS = Set.of(AgentRefusal.UNSUPPORTED, AgentRefusal.CLIENT_ONLY_HANDLER);
+	private static final Set<String> ENGINE_GAPS = Set.of(AgentRefusal.UNSUPPORTED);
 	/** The severities of a message that is an error. */
 	private static final Set<String> ERRORS = Set.of("error", "fatal");
 	/** The steps that check what the step before them did, so they keep its answer. */
@@ -1063,7 +1064,8 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	/**
 	 * Sets a field, or a cell of the inline grid row the steps address: a combo's or radio's option by position, code
 	 * or label; a lookup description by searching its records for the text and picking the first, as SmartClient's
-	 * executor does (blank text clears it); any other value as display text turned into the attribute's typed value
+	 * executor does (blank text clears it); a list or check membership to the candidates its {@code |}-separated
+	 * descriptions name; any other value as display text turned into the attribute's typed value
 	 * (see {@link DisplayText}). The text's tokens are substituted.
 	 *
 	 * @param dataEnter the step; never {@code null}
@@ -1088,6 +1090,10 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 			}
 			return;
 		}
+		if ((row == null) && (field != null) && field.containsKey(Observations.MEMBERS)) {
+			setMembers(conversation, binding, field, text);
+			return;
+		}
 		Object json = jsonValue(dataEnter, context, row, field, binding, text);
 
 		Map<String, Object> arguments = conversationArguments(conversation);
@@ -1104,6 +1110,53 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 			arguments.put(Observations.VALUES, List.of(cell));
 		}
 		observed(conversation, call(SET, arguments));
+	}
+
+	/**
+	 * Sets a list or check membership to the members a SAIL value names, as the browser executors do: the value is a
+	 * {@code |}-separated list of the candidates' descriptions, every other candidate left out; each must name exactly
+	 * one of the field's options (its candidates), and the members are given in the value's order, which an ordered
+	 * membership keeps.
+	 *
+	 * @param conversation the conversation; never {@code null}
+	 * @param binding the membership's binding; never {@code null}
+	 * @param field the observed field; never {@code null}
+	 * @param text the value, or {@code null} for SAIL's blank, which names no members
+	 * @throws IllegalStateException if a description names no candidate, or more than one
+	 */
+	private void setMembers(@Nonnull EngineContext.Conversation conversation,
+							@Nonnull String binding,
+							@Nonnull Map<String, Object> field,
+							@Nullable String text) {
+		List<Map<String, Object>> options = Observations.list(field, Observations.OPTIONS);
+		List<String> members = new ArrayList<>();
+		for (String description : membershipItems(text)) {
+			members.add(option(options, binding, description, Match.label));
+		}
+		Map<String, Object> arguments = conversationArguments(conversation);
+		arguments.put(Observations.BINDING, binding);
+		arguments.put(Observations.MEMBERS, members);
+		observed(conversation, call(SET, arguments));
+	}
+
+	/**
+	 * Splits a membership's SAIL value ({@code A|B}) into its members' descriptions, in order, as the browser executors
+	 * do.
+	 *
+	 * @param value the value, or {@code null}
+	 * @return the descriptions, trimmed, without blanks; never {@code null}
+	 */
+	private static @Nonnull List<String> membershipItems(@Nullable String value) {
+		List<String> result = new ArrayList<>();
+		if (value != null) {
+			for (String item : value.split("\\|")) {
+				String trimmed = item.trim();
+				if (! trimmed.isEmpty()) {
+					result.add(trimmed);
+				}
+			}
+		}
+		return result;
 	}
 
 	/**
@@ -1269,7 +1322,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 						@Nonnull DocumentImpl document,
 						@Nonnull ViewImpl view,
 						@Nonnull String binding) {
-			super(customer, module, document, view, AGENT_UX_UI);
+			super(customer, module, document, view, UxUi.AGENT_NAME);
 			this.binding = binding;
 		}
 
@@ -1290,7 +1343,9 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 
 	/**
 	 * Asserts that the field (or inline cell) shows the value: its display text, with the attribute's converter; for a
-	 * combo or radio its position, code or label; for a lookup its description; for a check box true or false.
+	 * combo or radio its position, code or label; for a lookup its description; for a check box true or false; for a
+	 * list or check membership its members' descriptions, {@code |}-separated, in order for an ordered collection and in
+	 * any order otherwise, as the browser executors compare them.
 	 *
 	 * @param test the step; never {@code null}
 	 */
@@ -1303,8 +1358,52 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 			return;
 		}
 		String expected = substituteTokens(Objects.toString(test.getValue(), ""));
+		EngineContext context = editContext(test);
+		EngineContext.Conversation conversation = conversation(context, test);
+		Map<String, Object> membership = (inlineRow(context, conversation, binding) == null) ?
+												membership(conversation.observation(), binding) :
+												null;
+		if (membership != null) {
+			List<String> members = memberDescriptions(membership);
+			List<String> expectedMembers = membershipItems(expected);
+			boolean ordered = (attribute(context, null, binding) instanceof Collection collection) && Boolean.TRUE.equals(collection.getOrdered());
+			check(ordered ? members.equals(expectedMembers) : new HashSet<>(members).equals(new HashSet<>(expectedMembers)),
+					() -> String.format("expected [%s] members to be %s%s but they are %s", binding, expectedMembers, ordered ? " in that order" : "", members));
+			return;
+		}
 		List<String> shown = shown(test, binding);
 		check(shown.contains(expected), () -> String.format("expected [%s] to show '%s' but it shows '%s'", binding, expected, shown.get(0)));
+	}
+
+	/**
+	 * Returns the observed field of a membership widget with a binding.
+	 *
+	 * @param observation the observation; never {@code null}
+	 * @param binding the binding; never {@code null}
+	 * @return the field, or {@code null} if the view shows no membership with the binding
+	 */
+	private static @Nullable Map<String, Object> membership(@Nonnull Map<String, Object> observation, @Nonnull String binding) {
+		Map<String, Object> field = Observations.entry(observation, Observations.FIELDS, Observations.BINDING, binding);
+		return ((field != null) && field.containsKey(Observations.MEMBERS)) ? field : null;
+	}
+
+	/**
+	 * Returns the descriptions of a membership's members, in order, as its candidates (the field's options) describe
+	 * them; a member the options do not list (past their cap) by its bizId.
+	 *
+	 * @param field the membership's field; never {@code null}
+	 * @return the descriptions; never {@code null}
+	 */
+	private static @Nonnull List<String> memberDescriptions(@Nonnull Map<String, Object> field) {
+		Map<Object, Object> descriptions = new HashMap<>();
+		for (Map<String, Object> option : Observations.list(field, Observations.OPTIONS)) {
+			descriptions.put(option.get(Observations.CODE), option.get(Observations.DESCRIPTION));
+		}
+		List<String> result = new ArrayList<>();
+		for (Object member : (List<?>) field.get(Observations.MEMBERS)) {
+			result.add(String.valueOf(descriptions.getOrDefault(member, member)));
+		}
+		return result;
 	}
 
 	/**
@@ -1491,7 +1590,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	 * @return the {@code agent} UX/UI's edit view; never {@code null}
 	 */
 	private static @Nonnull ViewImpl editView(@Nonnull EngineContext context) {
-		return (ViewImpl) documentOf(context).getView(AGENT_UX_UI, customer(), ViewType.edit.toString());
+		return (ViewImpl) documentOf(context).getView(UxUi.AGENT_NAME, customer(), ViewType.edit.toString());
 	}
 
 	/**

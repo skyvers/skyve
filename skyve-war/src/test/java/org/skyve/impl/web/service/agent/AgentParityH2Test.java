@@ -84,7 +84,7 @@ import modules.admin.User.UserExtension;
 import modules.admin.domain.AdminDocument;
 import modules.admin.domain.Contact;
 import modules.admin.domain.DataGroup;
-import modules.admin.domain.Tag;
+import modules.admin.domain.Snapshot;
 import modules.kitchensink.domain.AgentFixtureCategory;
 import modules.kitchensink.domain.KitchensinkDocument;
 import modules.kitchensink.domain.ListAttributes;
@@ -148,19 +148,21 @@ class AgentParityH2Test extends AbstractH2TestTruncate {
 	void aBasicUsersAgentReadsNothingTheUserCannot() throws Exception {
 		UserExtension basic = commit(user("basicUser", BASIC_USER));
 		UserExtension other = commit(user("otherUser", BASIC_USER));
-		String mine = commit(tag("my tag", basic)).getBizId();
-		commit(tag("my other tag", basic));
-		commit(tag("their tag", other));
-		String foreign = foreign(commit(tag("my tag elsewhere", basic)), "ADM_Tag");
+		String mine = commit(snapshot("my snapshot", basic)).getBizId();
+		commit(snapshot("my other snapshot", basic));
+		commit(snapshot("their snapshot", other));
+		String foreign = foreign(commit(snapshot("my snapshot elsewhere", basic)), "ADM_Snapshot");
 
 		Parity parity = parity(principal(basic));
 
 		Set<String> served = parity.served();
-		List<Object> tags = parity.rows().get("admin.Tag");
-		assertAll(() -> assertTrue(served.containsAll(Set.of("admin.Tag", "admin.qEnabledReports")), served.toString()),
-					() -> assertEquals(2, tags.size(), tags.toString()),
-					() -> assertTrue(tags.contains(mine), tags.toString()),
-					() -> assertFalse(tags.contains(foreign), "another customer's tag"));
+		List<Object> snapshots = parity.rows().get("admin.qSnapshots");
+		// Tags is a desktop-only menu item; the Snapshots view's list is reached in every UX/UI, as its view is
+		assertAll(() -> assertTrue(served.containsAll(Set.of("admin.qSnapshots", "admin.qEnabledReports")), served.toString()),
+					() -> assertFalse(served.contains("admin.Tag"), "desktop only"),
+					() -> assertEquals(2, snapshots.size(), snapshots.toString()),
+					() -> assertTrue(snapshots.contains(mine), snapshots.toString()),
+					() -> assertFalse(snapshots.contains(foreign), "another customer's snapshot"));
 	}
 
 	@Test
@@ -555,10 +557,10 @@ class AgentParityH2Test extends AbstractH2TestTruncate {
 	}
 
 	/**
-	 * Builds a tag owned by a user, unsaved.
+	 * Builds a snapshot owned by a user, unsaved.
 	 */
-	private static Tag tag(String name, UserExtension owner) {
-		Tag result = new DataBuilder().fixture(FixtureType.crud).build(AdminDocument.TAG);
+	private static Snapshot snapshot(String name, UserExtension owner) {
+		Snapshot result = new DataBuilder().fixture(FixtureType.crud).build(AdminDocument.SNAPSHOT);
 		result.setName(name);
 		result.setBizUserId(owner.getBizId());
 		result.setBizDataGroupId(null);

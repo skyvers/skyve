@@ -9,7 +9,9 @@ import java.time.format.DateTimeFormatter;
 import java.time.format.ResolverStyle;
 import java.util.regex.Pattern;
 
+import org.locationtech.jts.geom.Geometry;
 import org.skyve.domain.Bean;
+import org.skyve.domain.messages.ConversionException;
 import org.skyve.domain.types.DateOnly;
 import org.skyve.domain.types.DateTime;
 import org.skyve.domain.types.Decimal;
@@ -19,6 +21,7 @@ import org.skyve.domain.types.Decimal5;
 import org.skyve.domain.types.Enumeration;
 import org.skyve.domain.types.TimeOnly;
 import org.skyve.domain.types.Timestamp;
+import org.skyve.domain.types.converters.geometry.GeometryConverter;
 import org.skyve.metadata.model.Attribute;
 import org.skyve.metadata.model.Attribute.AttributeType;
 
@@ -35,9 +38,10 @@ import jakarta.annotation.Nullable;
  * the type holds (never rounded); boolean is a JSON boolean; date is {@code yyyy-MM-dd}, date-time and timestamp
  * {@code yyyy-MM-ddTHH:mm:ss} (Skyve's date-times and timestamps hold whole seconds: they clear the milliseconds when
  * made), and time {@code HH:mm:ss}, as strings; an enumeration is its code; an association is the related bean's
- * bizId. JSON {@code null} clears any of them. Collections, inverses and geometry are not supported. Content and images
- * are not set from JSON: JSON {@code null} clears them, and only the engine's {@code attach} sets one, to the
- * {@link ContentId} of the file it stored.
+ * bizId; a geometry is its Well-Known Text, as Skyve's {@link GeometryConverter} reads and writes it. JSON {@code null}
+ * clears any of them. Collections and inverses are not supported here (a membership widget's collection is set by the
+ * engine with a list of bizIds). Content and images are not set from JSON: JSON {@code null} clears them, and only the
+ * engine's {@code attach} sets one, to the {@link ContentId} of the file it stored.
  *
  * <p>Threading: thread-safe; stateless.
  */
@@ -50,6 +54,8 @@ public final class AgentValues {
 	/** Dates on the wire, strictly. */
 	private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("uuuu-MM-dd")
 																	.withResolverStyle(ResolverStyle.STRICT);
+	/** Geometries on the wire, as Well-Known Text. */
+	private static final GeometryConverter GEOMETRY = new GeometryConverter();
 	/** Times on the wire, strictly. */
 	private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm:ss")
 																	.withResolverStyle(ResolverStyle.STRICT);
@@ -84,11 +90,11 @@ public final class AgentValues {
 	 * Indicates whether values of an attribute type can be set and read.
 	 *
 	 * @param type the attribute type; must not be {@code null}
-	 * @return {@code true} unless the type is a collection, inverse, content, image or geometry
+	 * @return {@code true} unless the type is a collection, inverse, content or image
 	 */
 	public static boolean isSupported(@Nonnull AttributeType type) {
 		return switch (type) {
-			case collection, inverseOne, inverseMany, content, image, geometry -> false;
+			case collection, inverseOne, inverseMany, content, image -> false;
 			default -> true;
 		};
 	}
@@ -134,6 +140,7 @@ public final class AgentValues {
 			case bool -> (json instanceof Boolean) ? json : null;
 			case date, dateTime, timestamp, time -> temporal(type, json);
 			case enumeration -> (json instanceof String code) ? enumeration(attribute.getImplementingType(), code) : null;
+			case geometry -> (json instanceof String wkt) ? geometry(wkt) : null;
 			default -> null;
 		};
 		if (result == null) {
@@ -282,8 +289,24 @@ public final class AgentValues {
 			case time -> ((TimeOnly) value).toLocalTime().format(TIME);
 			case enumeration -> code(value);
 			case association -> ((Bean) value).getBizId();
+			case geometry -> GEOMETRY.toDisplayValue((Geometry) value);
 			default -> value;
 		};
+	}
+
+	/**
+	 * Reads a geometry from its Well-Known Text, as Skyve's {@link GeometryConverter} reads it.
+	 *
+	 * @param wkt the text; must not be {@code null}
+	 * @return the geometry, or {@code null} if the text is not WKT
+	 */
+	private static @Nullable Geometry geometry(@Nonnull String wkt) {
+		try {
+			return GEOMETRY.fromDisplayValue(wkt);
+		}
+		catch (@SuppressWarnings("unused") ConversionException e) {
+			return null;
+		}
 	}
 
 	/**

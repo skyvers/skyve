@@ -36,8 +36,6 @@ public final class AgentRefusal extends RuntimeException {
 	 * {@link org.skyve.agent.AgentService#authenticate(String)} throws {@link org.skyve.agent.AgentRateLimitException}.
 	 */
 	public static final String RATE_LIMITED = "rateLimited";
-	/** The code of a client-only event action that a conversation cannot run. */
-	public static final String CLIENT_ONLY_HANDLER = "clientOnlyHandler";
 	/** The code of a value the widget would not offer: a lookup's record, or a combo's or radio group's value. */
 	public static final String NOT_OFFERED = "notOffered";
 	/** The code of an action the view does not offer the user directly. */

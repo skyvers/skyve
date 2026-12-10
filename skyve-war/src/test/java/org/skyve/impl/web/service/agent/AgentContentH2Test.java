@@ -60,6 +60,7 @@ import org.skyve.metadata.controller.ServerSideAction;
 import org.skyve.metadata.controller.ServerSideActionResult;
 import org.skyve.metadata.module.Module;
 import org.skyve.metadata.repository.ProvidedRepository;
+import org.skyve.metadata.router.UxUi;
 import org.skyve.metadata.user.User;
 import org.skyve.metadata.user.UserAccess;
 import org.skyve.web.WebContext;
@@ -547,7 +548,7 @@ class AgentContentH2Test extends AbstractSkyveTest {
 		ViewImpl view = XMLMetaData.unmarshalViewString(xml).convert(CONDITIONS + "'s edit view in a test");
 		((Form) view.getContained().get(0)).getRows().get(row).getItems().get(0).setWidget(widget);
 		Module module = c.getModule(AgentConversationClient.KITCHEN_SINK);
-		view.resolve(ConversationEngine.AGENT_UX_UI, c, module, module.getDocument(c, CONDITIONS), false);
+		view.resolve(UxUi.AGENT_NAME, c, module, module.getDocument(c, CONDITIONS), false);
 		AgentFixtures.substituteView(CONDITIONS, view);
 	}
 

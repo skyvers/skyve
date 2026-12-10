@@ -54,6 +54,7 @@
 			<item>
 				<checkBox binding="runHuman" triState="false">
 					<onChangedHandlers>
+						<setDisabled binding="lockRows" disabled="rowsLocked" />
 						<server action="HumanAction" />
 					</onChangedHandlers>
 				</checkBox>
@@ -63,6 +64,7 @@
 			<item>
 				<checkBox binding="runNever" triState="false">
 					<onChangedHandlers>
+						<setDisabled binding="lockRows" disabled="rowsLocked" />
 						<server action="NeverAction" />
 					</onChangedHandlers>
 				</checkBox>

@@ -1,0 +1,311 @@
+package org.skyve.impl.web.service.agent;
+
+import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.skyve.impl.web.service.agent.AgentConversationClient.AGENT_USER;
+import static org.skyve.impl.web.service.agent.AgentConversationClient.KITCHEN_SINK;
+import static org.skyve.impl.web.service.agent.AgentConversationClient.args;
+import static org.skyve.impl.web.service.agent.AgentConversationClient.assertRefused;
+import static org.skyve.impl.web.service.agent.AgentConversationClient.c;
+import static org.skyve.impl.web.service.agent.AgentConversationClient.field;
+import static org.skyve.impl.web.service.agent.AgentConversationClient.ok;
+import static org.skyve.impl.web.service.agent.AgentConversationClient.value;
+import static org.skyve.impl.web.service.agent.AgentFixtures.DEV;
+import static org.skyve.impl.web.service.agent.AgentFixtures.SECURITY_ADMINISTRATOR;
+import static org.skyve.impl.web.service.agent.AgentFixtures.agentUser;
+import static org.skyve.impl.web.service.agent.AgentFixtures.list;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.skyve.agent.AgentAnswer;
+import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
+import org.skyve.impl.persistence.AbstractPersistence;
+import org.skyve.impl.util.UtilImpl;
+import org.skyve.metadata.repository.ProvidedRepository;
+
+import modules.kitchensink.domain.ConditionsFixture;
+import modules.kitchensink.domain.ListAttributes;
+import modules.kitchensink.domain.LookupDescription;
+import modules.kitchensink.domain.OrderedGridFixture;
+import modules.test.AbstractSkyveTest;
+
+/**
+ * The widgets 2b adds to what an agent can use, on the kitchen sink's fixtures: a list or check membership is set to
+ * a list of bizIds its candidates give (a lookup value's list), in the given order for an ordered collection, and
+ * refused one they do not give; a geometry is set and read as WKT through its converter, and malformed WKT refused; and
+ * blurbs, labels, links and progress bars are shown in the observation's {@value AgentTools#DISPLAY_KEY}, as plain
+ * text, and refused to {@code set}.
+ */
+@SuppressWarnings("java:S5960") // assertions are test-only
+class AgentWidgetsH2Test extends AbstractSkyveTest {
+	private static final String CONDITIONS = ConditionsFixture.DOCUMENT_NAME;
+	private static final String LIST_MEMBERSHIP = ConditionsFixture.listMembership1PropertyName;
+	private static final String CHECK_MEMBERSHIP = ConditionsFixture.checkMembership1PropertyName;
+	private static final String GEOMETRY = ConditionsFixture.geometry1PropertyName;
+	private static final String PROGRESS_BAR = ConditionsFixture.progressBar1PropertyName;
+
+	private boolean originalAccessControl;
+	private boolean addedAgentRole;
+	private AgentConversationClient client;
+
+	/**
+	 * Lets the customer's users use agents, switches access control off as the agent's user has no menu item that
+	 * reaches the fixtures' views, and makes a client for an agent of a user with the kitchen sink's role.
+	 */
+	@BeforeEach
+	void agentSession() {
+		originalAccessControl = UtilImpl.ACCESS_CONTROL;
+		UtilImpl.ACCESS_CONTROL = false;
+		addedAgentRole = AgentConversationClient.allowAgents(c);
+		client = new AgentConversationClient(u, agentUser(AGENT_USER, DEV));
+	}
+
+	/**
+	 * Restores access control and the customer's agent roles, and the test user on the persistence.
+	 */
+	@AfterEach
+	void restore() {
+		UtilImpl.ACCESS_CONTROL = originalAccessControl;
+		AgentConversationClient.disallowAgents(c, addedAgentRole);
+		AbstractPersistence.get().setUser(u);
+	}
+
+	/**
+	 * A list membership takes lookup values, its candidates, as members, listed in its field with the candidates as
+	 * options; it is emptied with no members; a bizId the candidates do not give (another document's row), a bizId
+	 * given twice, a value instead of members, members and a value at once, members that are not bizIds, or not a
+	 * list, are refused and change nothing; a get says to observe it. A check membership is set the same way, and a
+	 * null value clears it.
+	 */
+	@Test
+	void aMembershipIsSetToItsCandidates() {
+		String first = lookupValue("First");
+		String second = lookupValue("Second");
+		ListAttributes other = ListAttributes.newInstance();
+		other.setText("Not a candidate " + System.nanoTime());
+		String stranger = AgentFixtures.commit(other).getBizId();
+
+		String conversation = client.conversation(CONDITIONS);
+		Map<String, Object> set = ok(members(conversation, LIST_MEMBERSHIP, List.of(first, second)));
+		AgentAnswer notOffered = members(c(set), LIST_MEMBERSHIP, List.of(first, stranger));
+		AgentAnswer twice = members(c(set), LIST_MEMBERSHIP, List.of(first, first));
+		AgentAnswer scalar = client.set(c(set), LIST_MEMBERSHIP, first);
+		AgentAnswer both = client.call(AgentTools.SET, args(c(set), AgentTools.BINDING_KEY, LIST_MEMBERSHIP, AgentTools.VALUE_KEY, first,
+															AgentTools.MEMBERS_KEY, List.of(first)));
+		AgentAnswer got = client.get(c(set), LIST_MEMBERSHIP);
+		AgentAnswer notABizId = client.call(AgentTools.SET, args(c(set), AgentTools.BINDING_KEY, LIST_MEMBERSHIP, AgentTools.MEMBERS_KEY, List.of(Long.valueOf(1))));
+		AgentAnswer notAList = client.call(AgentTools.SET, args(c(set), AgentTools.BINDING_KEY, LIST_MEMBERSHIP, AgentTools.MEMBERS_KEY, first));
+		Map<String, Object> unchanged = ok(client.observe(c(set)));
+		Map<String, Object> emptied = ok(members(c(set), LIST_MEMBERSHIP, List.of()));
+		Map<String, Object> checked = ok(members(c(emptied), CHECK_MEMBERSHIP, List.of(second)));
+		Map<String, Object> cleared = ok(client.set(c(checked), CHECK_MEMBERSHIP, null));
+
+		Map<String, Object> membership = field(set, LIST_MEMBERSHIP);
+		assertNotNull(membership, LIST_MEMBERSHIP);
+		List<Object> options = codes(membership);
+		assertAll(() -> assertEquals(List.of(first, second), membership.get(AgentTools.MEMBERS_KEY)),
+					() -> assertEquals("collection", membership.get(AgentTools.TYPE_KEY)),
+					() -> assertFalse(membership.containsKey(AgentTools.VALUE_KEY), "members, not a value"),
+					() -> assertTrue(options.contains(first) || Boolean.TRUE.equals(membership.get(AgentTools.OPTIONS_TRUNCATED_KEY)), options.toString()),
+					() -> assertFalse(options.contains(stranger), "not a candidate"),
+					() -> assertRefused(notOffered, AgentRefusal.NOT_OFFERED),
+					() -> assertRefused(twice, AgentRefusal.TYPE_MISMATCH),
+					() -> assertRefused(scalar, AgentRefusal.TYPE_MISMATCH),
+					() -> assertRefused(both, AgentRefusal.BAD_REQUEST),
+					() -> assertRefused(got, AgentRefusal.UNSUPPORTED),
+					() -> assertRefused(notABizId, AgentRefusal.BAD_REQUEST),
+					() -> assertRefused(notAList, AgentRefusal.BAD_REQUEST),
+					() -> assertEquals(List.of(first, second), field(unchanged, LIST_MEMBERSHIP).get(AgentTools.MEMBERS_KEY)),
+					() -> assertEquals(List.of(), field(emptied, LIST_MEMBERSHIP).get(AgentTools.MEMBERS_KEY)),
+					() -> assertEquals(List.of(second), field(checked, CHECK_MEMBERSHIP).get(AgentTools.MEMBERS_KEY)),
+					() -> assertEquals(List.of(), field(cleared, CHECK_MEMBERSHIP).get(AgentTools.MEMBERS_KEY), "a null value clears it"));
+	}
+
+	/**
+	 * An ordered collection's members take the order they are given in, as SmartClient's apply puts them, and those
+	 * no longer given are removed; an unordered one keeps its members where they are and adds the new ones after them.
+	 */
+	@Test
+	void anOrderedMembershipTakesTheGivenOrder() {
+		String first = lookupValue("First");
+		String second = lookupValue("Second");
+		String third = lookupValue("Third");
+		String ordered = client.conversation(OrderedGridFixture.DOCUMENT_NAME);
+		Map<String, Object> given = ok(members(ordered, OrderedGridFixture.membersPropertyName, List.of(second, first)));
+		Map<String, Object> reordered = ok(members(c(given), OrderedGridFixture.membersPropertyName, List.of(first, third, second)));
+		Map<String, Object> shortened = ok(members(c(reordered), OrderedGridFixture.membersPropertyName, List.of(third)));
+		String unordered = client.conversation(CONDITIONS);
+		Map<String, Object> kept = ok(members(c(ok(members(unordered, LIST_MEMBERSHIP, List.of(second, first)))), LIST_MEMBERSHIP,
+												List.of(third, first, second)));
+		assertAll(() -> assertEquals(List.of(second, first), field(given, OrderedGridFixture.membersPropertyName).get(AgentTools.MEMBERS_KEY)),
+					() -> assertEquals(List.of(first, third, second), field(reordered, OrderedGridFixture.membersPropertyName).get(AgentTools.MEMBERS_KEY)),
+					() -> assertEquals(List.of(third), field(shortened, OrderedGridFixture.membersPropertyName).get(AgentTools.MEMBERS_KEY), "those after it removed"),
+					() -> assertEquals(List.of(second, first, third), field(kept, LIST_MEMBERSHIP).get(AgentTools.MEMBERS_KEY)));
+	}
+
+	/**
+	 * A geometry is set as WKT, observed and got as WKT, and cleared; malformed WKT, or a WKT value of the wrong JSON
+	 * type, is refused and changes nothing.
+	 */
+	@Test
+	void aGeometryIsSetAndReadAsWkt() {
+		String polygon = "POLYGON ((0 0, 0 1, 1 1, 1 0, 0 0))";
+		String conversation = client.conversation(CONDITIONS);
+		Map<String, Object> point = ok(client.set(conversation, GEOMETRY, "POINT (1 2)"));
+		Map<String, Object> shape = ok(client.set(c(point), GEOMETRY, polygon));
+		Map<String, Object> got = ok(client.get(c(shape), GEOMETRY));
+		AgentAnswer malformed = client.set(c(shape), GEOMETRY, "POINT (1");
+		AgentAnswer number = client.set(c(shape), GEOMETRY, Integer.valueOf(1));
+		Map<String, Object> unchanged = ok(client.observe(c(shape)));
+		Map<String, Object> cleared = ok(client.set(c(shape), GEOMETRY, null));
+		assertAll(() -> assertEquals("POINT (1 2)", value(point, GEOMETRY)),
+					() -> assertEquals("geometry", field(point, GEOMETRY).get(AgentTools.TYPE_KEY)),
+					() -> assertEquals(polygon, value(shape, GEOMETRY)),
+					() -> assertEquals(polygon, got.get(AgentTools.VALUE_KEY)),
+					() -> assertRefused(malformed, AgentRefusal.TYPE_MISMATCH),
+					() -> assertRefused(number, AgentRefusal.TYPE_MISMATCH),
+					() -> assertEquals(polygon, value(unchanged, GEOMETRY)),
+					() -> assertNull(value(cleared, GEOMETRY)));
+	}
+
+	/**
+	 * A membership bound through an association that is empty reaches no collection to set, and is refused.
+	 */
+	@Test
+	void aMembershipThroughAnEmptyAssociationIsRefused() {
+		ProvidedRepository original = AgentFixtures.spyRepository();
+		try {
+			AgentFixtures.substituteView(c, KITCHEN_SINK, CONDITIONS, """
+					<listMembership binding="nested.listMembership1" />
+					<actions>
+						<defaults />
+					</actions>""");
+			assertRefused(members(client.conversation(CONDITIONS), "nested.listMembership1", List.of()), AgentRefusal.UNSUPPORTED);
+		}
+		finally {
+			ProvidedRepositoryFactory.set(original);
+		}
+	}
+
+	/**
+	 * A label bound to a {@code secret} attribute (a user's password) is not listed as a display widget, while one
+	 * bound to a plain attribute is (to a security administrator's agent, who can open users).
+	 */
+	@Test
+	void aDisplayOfASecretAttributeIsLeftOut() {
+		ProvidedRepository original = AgentFixtures.spyRepository();
+		try {
+			AgentFixtures.substituteView(c, "admin", "User", """
+					<form>
+						<column />
+						<row>
+							<item>
+								<label binding="userName" />
+							</item>
+						</row>
+						<row>
+							<item>
+								<label binding="password" />
+							</item>
+						</row>
+					</form>
+					<actions>
+						<defaults />
+					</actions>""");
+			AgentConversationClient administrator = new AgentConversationClient(u, agentUser(AGENT_USER, SECURITY_ADMINISTRATOR));
+			Map<String, Object> observed = ok(administrator.open(AgentConversationClient.open("admin", "User", null)));
+			List<Object> bindings = new ArrayList<>();
+			for (Map<String, Object> display : list(observed, AgentTools.DISPLAY_KEY)) {
+				bindings.add(display.get(AgentTools.BINDING_KEY));
+			}
+			assertEquals(List.of("userName"), bindings);
+		}
+		finally {
+			ProvidedRepositoryFactory.set(original);
+		}
+	}
+
+	/**
+	 * The first tab's blurb, label, link and progress bar are listed as display widgets, with their text as the browser
+	 * shows it; the progress bar, bound, shows its value as text, empty for none; it is refused to {@code set}, as shown
+	 * read-only, and is not a field; once Show is unticked, those Show hides leave the list.
+	 */
+	@Test
+	void displayWidgetsAreShownReadOnly() {
+		String conversation = client.conversation(CONDITIONS);
+		Map<String, Object> observed = ok(client.observe(conversation));
+		AgentAnswer set = client.set(conversation, PROGRESS_BAR, Integer.valueOf(5));
+		Map<String, Object> hidden = ok(client.set(conversation, ConditionsFixture.showPropertyName, Boolean.FALSE));
+
+		List<Map<String, Object>> displays = list(observed, AgentTools.DISPLAY_KEY);
+		List<Object> kinds = new ArrayList<>();
+		for (Map<String, Object> display : displays) {
+			kinds.add(display.get(AgentTools.KIND_KEY));
+		}
+		Map<String, Object> progress = display(displays, PROGRESS_BAR);
+		Object hiddenDisplays = hidden.get(AgentTools.DISPLAY_KEY);
+		assertAll(() -> assertTrue(shows(displays, "blurb", "blurb"), displays.toString()),
+					() -> assertTrue(shows(displays, "label", "label"), displays.toString()),
+					() -> assertTrue(shows(displays, "link", "link"), displays.toString()),
+					() -> assertTrue(kinds.contains("progressBar"), kinds.toString()),
+					() -> assertEquals("", progress.get(AgentTools.TEXT_KEY), "no value"),
+					() -> assertNull(field(observed, PROGRESS_BAR), "not a field"),
+					() -> assertRefused(set, "disabled"),
+					() -> assertTrue(set.message().contains("progressBar"), set.message()),
+					() -> assertTrue((hiddenDisplays == null) || (((List<?>) hiddenDisplays).size() < displays.size()),
+										"Show hides some: " + hiddenDisplays));
+	}
+
+	// harness
+
+	/** Commits a lookup value, a membership candidate, and returns its bizId. */
+	private static String lookupValue(String description) {
+		LookupDescription result = LookupDescription.newInstance();
+		result.setDescription(description + ' ' + System.nanoTime());
+		return AgentFixtures.commit(result).getBizId();
+	}
+
+	/** Sets a membership's members. */
+	private AgentAnswer members(String conversation, String binding, List<String> members) {
+		return client.call(AgentTools.SET, args(conversation, AgentTools.BINDING_KEY, binding, AgentTools.MEMBERS_KEY, members));
+	}
+
+	/** Returns the codes of a field's options. */
+	private static List<Object> codes(Map<String, Object> field) {
+		List<Object> result = new ArrayList<>();
+		for (Map<String, Object> option : list(field, AgentTools.OPTIONS_KEY)) {
+			result.add(option.get(AgentTools.CODE_KEY));
+		}
+		return result;
+	}
+
+	/** Indicates whether a display entry of a kind, with no binding, shows a text. */
+	private static boolean shows(List<Map<String, Object>> displays, String kind, String text) {
+		for (Map<String, Object> display : displays) {
+			if (kind.equals(display.get(AgentTools.KIND_KEY)) && text.equals(display.get(AgentTools.TEXT_KEY)) &&
+					(! display.containsKey(AgentTools.BINDING_KEY))) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** Returns the display entry of a binding, which must be listed. */
+	private static Map<String, Object> display(List<Map<String, Object>> displays, String binding) {
+		for (Map<String, Object> display : displays) {
+			if (binding.equals(display.get(AgentTools.BINDING_KEY))) {
+				return display;
+			}
+		}
+		throw new AssertionError(binding + " is not in " + displays);
+	}
+}

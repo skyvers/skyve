@@ -11,6 +11,7 @@ import org.skyve.domain.Bean;
 import org.skyve.domain.PersistentBean;
 import org.skyve.impl.bind.BindUtil;
 import org.skyve.impl.metadata.customer.CustomerImpl;
+import org.skyve.impl.metadata.view.ViewGuard.ClientOverrides;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.web.service.agent.AgentWebContext.Frame;
 import org.skyve.impl.web.service.agent.AgentWebContext.FrameKind;
@@ -203,6 +204,18 @@ final class FrameStack {
 	@Nonnull Frame top() {
 		List<Frame> frames = webContext.getFrames();
 		return frames.get(frames.size() - 1);
+	}
+
+	/**
+	 * Returns what the client-only event actions changed on the current view since its last server answer: the top
+	 * frame's record, or the record's (the root's) when nothing is zoomed in.
+	 *
+	 * @return the record, which the caller changes in place; never {@code null}
+	 */
+	@Nonnull ClientOverrides overrides() {
+		List<Frame> frames = webContext.getFrames();
+		int size = frames.size();
+		return (size == 0) ? webContext.getClientOverrides() : frames.get(size - 1).overrides();
 	}
 
 	/**
