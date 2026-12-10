@@ -2247,3 +2247,21 @@ then through the engine, from the same backed-up data, and compare what each run
 after normalising what legitimately differs (ids, the run token, business keys, times of the run, the agent's audit
 columns). They issue the token through the UI and revoke it in a `finally`. See "Parity layer 2" in `docs/sail.md`.
 Nothing changes for an application: the ITs and their helpers are in Skyve's own test tree.
+
+#### Running SAIL scripts through the agent engine
+
+skyve-sail's `SailEngineExecutor` runs a SAIL script with no browser, through the agent tools, as an MCP client does;
+see [The agent engine executor](sail.md#the-agent-engine-executor). What changed in 12:
+
+- It reaches the engine through `org.skyve.sail.engine.AgentEndpoint` (sign in, sign out, call, confirm, answer).
+  `InProcessAgentEndpoint` is the in-process one; `McpAgentEndpoint` (above) is the one over `/mcp`.
+- It maps `switchMode` (nothing to do), `tabSelect`, `testWidget`, `testMessage`, `testMenu` and every
+  `navigateMenu` item kind (through `describeSystem`, so the agent's menu), `captureTitle`, `captureCell` of a data
+  grid, `call` of a call that needs no browser, and `testDataEnter`. The steps that need a browser fail as "not yet
+  supported".
+- A new outcome, VACUOUS (`EngineStepResult.Outcome`): a check that held after a step of its interaction that did
+  nothing, which is not a pass (a list filter that did nothing stops counting once a later filter of its column, or
+  a clear, puts the list back). Code that counts outcomes by position gets one more.
+- The kitchen-sink and admin suite members run through it on H2 in `KitchenSinkEngineH2Test` and
+  `AdminSuiteEngineH2Test`, against tables of the differences from a browser run; `AbstractEngineSail.engineMember`
+  runs a suite member under its suite strategy.

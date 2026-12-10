@@ -14,6 +14,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.function.Supplier;
 
 import org.skyve.CORE;
@@ -22,22 +23,29 @@ import org.skyve.agent.AgentConfirmation;
 import org.skyve.agent.AgentQuestion;
 import org.skyve.content.MimeType;
 import org.skyve.dialog.Question.Button;
+import org.skyve.domain.Bean;
 import org.skyve.impl.bind.BindUtil;
 import org.skyve.impl.metadata.customer.CustomerImpl;
 import org.skyve.impl.metadata.model.document.DocumentImpl;
 import org.skyve.impl.metadata.module.ModuleImpl;
-import org.skyve.impl.metadata.module.menu.AbstractDocumentOrQueryOrModelMenuItem;
+import org.skyve.impl.metadata.module.menu.CalendarItem;
 import org.skyve.impl.metadata.module.menu.EditItem;
-import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
+import org.skyve.impl.metadata.module.menu.LinkItem;
+import org.skyve.impl.metadata.module.menu.ListItem;
+import org.skyve.impl.metadata.module.menu.MapItem;
+import org.skyve.impl.metadata.module.menu.TreeItem;
 import org.skyve.impl.metadata.view.NoOpViewVisitor;
 import org.skyve.impl.metadata.view.ViewImpl;
+import org.skyve.impl.metadata.view.container.Tab;
 import org.skyve.impl.metadata.view.widget.bound.input.Combo;
 import org.skyve.impl.sail.execution.ContextualExecutor;
+import org.skyve.impl.sail.execution.TestDataEnterViewVisitor;
 import org.skyve.impl.web.service.agent.AgentContent;
 import org.skyve.impl.web.service.agent.AgentRefusal;
 import org.skyve.impl.web.service.agent.AgentValues;
 import org.skyve.metadata.MetaDataException;
 import org.skyve.metadata.SortDirection;
+import org.skyve.metadata.controller.ImplicitActionName;
 import org.skyve.metadata.customer.Customer;
 import org.skyve.metadata.model.Attribute;
 import org.skyve.metadata.model.Attribute.AttributeType;
@@ -55,7 +63,9 @@ import org.skyve.metadata.sail.language.Automation.TestStrategy;
 import org.skyve.metadata.sail.language.Interaction;
 import org.skyve.metadata.sail.language.Procedure;
 import org.skyve.metadata.sail.language.Step;
+import org.skyve.metadata.sail.execution.SailCall;
 import org.skyve.metadata.sail.language.step.Call;
+import org.skyve.metadata.sail.language.step.CallParameter;
 import org.skyve.metadata.sail.language.step.CaptureCell;
 import org.skyve.metadata.sail.language.step.CaptureStep;
 import org.skyve.metadata.sail.language.step.CaptureTitle;
@@ -132,7 +142,9 @@ import org.skyve.sail.SailViewRoles;
 import org.skyve.sail.engine.EngineStepResult.HoldAnswer;
 import org.skyve.sail.engine.EngineStepResult.HoldKind;
 import org.skyve.util.Binder.TargetMetaData;
+import org.skyve.util.DataBuilder;
 import org.skyve.util.JSON;
+import org.skyve.util.test.SkyveFixture.FixtureType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -171,7 +183,16 @@ import jakarta.annotation.Nullable;
  * assertion (a step that throws still fails). A step the executor does not map yet fails with
  * {@value #NOT_YET_SUPPORTED}{@code <opCode>}; under Verify the interaction then carries on with its next step, so that
  * a run shows every step that remains. The overrides that only throw {@link #notYetSupported} are those steps, and
- * carry no Javadoc of their own. {@link #getResults()} has what each step did.
+ * carry no Javadoc of their own. {@link #getResults()} has what each step did. A check of the state the steps before it
+ * left ({@code testValue}, {@code testGridRows}, {@code testWidget}) that holds after a step of its procedure that did
+ * nothing (not supported) is recorded {@link EngineStepResult.Outcome#VACUOUS}, not passed, as it may hold only because
+ * that step did nothing.
+ *
+ * <p><b>Steps without a browser.</b> {@code <switchMode/>} does nothing (the engine has one UX/UI); {@code <tabSelect/>}
+ * checks the tab is on the view; {@code <testMenu/>} and {@code <navigateMenu/>} read the agent's menu
+ * ({@value #DESCRIBE_SYSTEM}); {@code <call/>} runs a call that needs no browser; {@code <testDataEnter/>} enters
+ * generated data. The steps that need a browser (a tree, map or calendar, the JavaScript steps, row and member moves,
+ * row links, windows, history, pauses and upload actions) are not supported.
  *
  * <p>The engine works in the {@code agent} UX/UI, whose view is the generic one where an application has no agent view
  * (decision 54, P13); a step that names a widget only a {@code desktop} or {@code tablet} view has fails as a widget not
@@ -234,6 +255,26 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	private static final List<String> NEGATIVE = List.of(Button.NO.name(), Button.CANCEL.name());
 	/** The tool that observes the conversation's view. */
 	private static final String OBSERVE = "observe";
+	/** The tool that describes the modules, lists and documents the user can see. */
+	private static final String DESCRIBE_SYSTEM = "describeSystem";
+	/** The modules {@value #DESCRIBE_SYSTEM} describes. */
+	private static final String MODULES = "modules";
+	/** A module's lists, as {@value #DESCRIBE_SYSTEM} describes them. */
+	private static final String LISTS = "lists";
+	/** A module's documents, as {@value #DESCRIBE_SYSTEM} describes them. */
+	private static final String DOCUMENTS = "documents";
+	/** The user {@value #DESCRIBE_SYSTEM} describes. */
+	private static final String USER = "user";
+	/** A list's label, or an observation's title. */
+	private static final String TITLE = "title";
+	/** The labels of the menu groups a list is in. */
+	private static final String PATH = "path";
+	/** The observation's display widgets. */
+	private static final String DISPLAY = "display";
+	/** A field's disabled state. */
+	private static final String DISABLED = "disabled";
+	/** Whether the record an observation shows has been created, as against new. */
+	private static final String CREATED = "created";
 	/** The argument that says the user confirmed. */
 	private static final String CONFIRMED = "confirmed";
 	/** The argument that names a grid row. */
@@ -285,7 +326,13 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	/** The severities of a message that is an error. */
 	private static final Set<String> ERRORS = Set.of("error", "fatal");
 	/** The steps that check what the step before them did, so they keep its answer. */
-	private static final Set<Class<? extends Step>> CHECKS_THE_STEP_BEFORE = Set.of(TestSuccess.class, TestFailure.class, Comment.class);
+	private static final Set<Class<? extends Step>> CHECKS_THE_STEP_BEFORE = Set.of(TestSuccess.class, TestFailure.class, TestMessage.class, Comment.class);
+	/**
+	 * The steps that check the state the steps before them left, whose pass after a step of their procedure that did
+	 * nothing is vacuous. A check of the step before it alone (testSuccess, testFailure, testMessage) fails after a step
+	 * that did nothing instead, and testMenu reads the user's menu, which no step changes.
+	 */
+	private static final Set<Class<? extends Step>> CHECKS = Set.of(TestValue.class, TestGridRows.class, TestWidget.class);
 	/** The steps that keep addressing the cells of an inline grid row, as in PrimeFaces' executor. */
 	private static final Set<Class<? extends Step>> KEEPS_INLINE_ROW = Set.of(DataEnter.class,
 																				TestValue.class,
@@ -319,6 +366,15 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	private @Nullable AgentAnswer lastAnswer;
 	/** Why the step before a check was not yet supported, or {@code null} if it ran. */
 	private @Nullable String unsupportedBefore;
+	/**
+	 * The steps of the procedure that did nothing (not supported) and do not only read (see {@link #readsOnly}), by
+	 * number, each with what a later step can put back as a browser would have left it: a list filter's list and
+	 * column (see {@link #filterKey}), which a later filter of that column of that list, or a clear of that list,
+	 * replaces; else {@code null}.
+	 */
+	private final TreeMap<Integer, String> didNothing = new TreeMap<>();
+	/** What {@value #DESCRIBE_SYSTEM} answered the signed-in user, or {@code null} until a step asks for it. */
+	private @Nullable Map<String, Object> system;
 	/** The inline grid row whose cells the steps address, or {@code null} when they address the view's fields. */
 	private @Nullable InlineRow inlineRow;
 	/** The confirmations the step being run has met and how it answered them, in the order met. */
@@ -479,6 +535,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	private boolean runSteps(@Nonnull String name, @Nonnull List<Step> steps, boolean halt) {
 		procedureName = name;
 		previousStep = null;
+		didNothing.clear();
 		for (int i = 0, l = steps.size(); i < l; i++) {
 			Step step = steps.get(i);
 			stepNumber = i + 1;
@@ -504,6 +561,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 				threw(t, step, steps, i, halt);
 				return false;
 			}
+			putBack(step);
 			recordChecked(step, failuresBefore);
 			previousStep = step;
 		}
@@ -541,6 +599,9 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		String reason = Objects.requireNonNull(e.getMessage());
 		recordStep(step, EngineStepResult.Outcome.NOT_SUPPORTED, reason);
 		unsupportedBefore = reason;
+		if (! readsOnly(step)) {
+			didNothing.put(Integer.valueOf(stepNumber), (step instanceof ListGridFilter filter) ? filterKey(filter) : null);
+		}
 		String failure = failureMessage(reason);
 		if (carriesOn(halt)) {
 			failures.add(failure);
@@ -549,6 +610,59 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		}
 		notRun(steps, i + 1);
 		throw new SailFailure(failure, reason, e);
+	}
+
+	/**
+	 * Indicates whether a step only reads (a check, a capture, a comment or a pause), so that when it does nothing the
+	 * state the checks after it read is as a browser would leave it, and they are not vacuous.
+	 *
+	 * @param step the step; never {@code null}
+	 * @return {@code true} if it only reads
+	 */
+	private static boolean readsOnly(@Nonnull Step step) {
+		Class<? extends Step> type = step.getClass();
+		return CHECKS_THE_STEP_BEFORE.contains(type) || CHECKS.contains(type) || (step instanceof CaptureStep) ||
+				(step instanceof TestMenu) || (step instanceof TestScript) || (step instanceof Pause);
+	}
+
+	/**
+	 * Forgets the list filters that did nothing which a step that ran puts back as a browser would have left them: a
+	 * filter of the same column of the same list replaces one, and a clear of the list clears them all. The list is then
+	 * as a browser's, so a check after it is not vacuous because of them.
+	 *
+	 * @param step the step that ran; never {@code null}
+	 */
+	private void putBack(@Nonnull Step step) {
+		if (step instanceof ListGridFilter filter) {
+			String key = filterKey(filter);
+			didNothing.values().removeIf(key::equals);
+		}
+		else if (step instanceof ListGridClearFilter clear) {
+			String list = filteredList(clear.getQueryName(), clear.getDocumentName(), clear.getModelName());
+			didNothing.values().removeIf(key -> (key != null) && key.startsWith(list));
+		}
+	}
+
+	/**
+	 * Returns the key of a list filter's list and column, for {@link #didNothing}.
+	 *
+	 * @param filter the filter; never {@code null}
+	 * @return the key; never {@code null}
+	 */
+	private static @Nonnull String filterKey(@Nonnull ListGridFilter filter) {
+		return filteredList(filter.getQueryName(), filter.getDocumentName(), filter.getModelName()) + filter.getColumn();
+	}
+
+	/**
+	 * Returns the start of the keys of a list's filters, for {@link #didNothing}: the list as the step names it.
+	 *
+	 * @param queryName the step's query, or {@code null}
+	 * @param documentName the step's document, or {@code null}
+	 * @param modelName the step's model, or {@code null}
+	 * @return the start of the keys; never {@code null}
+	 */
+	private static @Nonnull String filteredList(@Nullable String queryName, @Nullable String documentName, @Nullable String modelName) {
+		return queryName + "/" + documentName + "/" + modelName + ":";
 	}
 
 	/**
@@ -587,7 +701,9 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	}
 
 	/**
-	 * Records a step that ran to its end: failed if a check of it recorded a failure (under Verify), else passed.
+	 * Records a step that ran to its end: failed if a check of it recorded a failure (under Verify); vacuous if it is a
+	 * check that held after a step of its procedure that did nothing, as it may hold only because that step did nothing;
+	 * else passed.
 	 *
 	 * @param step the step; never {@code null}
 	 * @param failuresBefore how many failures were recorded before it
@@ -596,6 +712,9 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		int failuresAfter = failures.size();
 		if (failuresAfter > failuresBefore) {
 			recordStep(step, EngineStepResult.Outcome.FAILED, failures.get(failuresAfter - 1));
+		}
+		else if ((! didNothing.isEmpty()) && CHECKS.contains(step.getClass())) {
+			recordStep(step, EngineStepResult.Outcome.VACUOUS, "step " + didNothing.lastKey() + " did nothing");
 		}
 		else {
 			recordStep(step, EngineStepResult.Outcome.PASSED, null);
@@ -754,6 +873,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		signedIn = false;
 		lastAnswer = null;
 		loginError = null;
+		system = null;
 		String refusal = endpoint.signIn(customerName, userName, password, roleNames);
 		if (refusal != null) {
 			loginError = refusal;
@@ -773,6 +893,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	@Override
 	public void executeLogout(@Nonnull Logout logout) {
 		signedIn = false;
+		system = null;
 		endpoint.signOut();
 		lastAnswer = null;
 		clear();
@@ -784,17 +905,19 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	private void signOut() {
 		signedIn = false;
 		loginError = null;
+		system = null;
 		endpoint.endAutomation();
 	}
 
 	/**
-	 * Fails the step as not yet supported: there is no other renderer to switch to without a browser.
+	 * Does nothing: a browser's switch changes only the renderer that shows the views, and the engine has one, the
+	 * {@code agent} UX/UI, whatever the script's {@code uxui}. No data and nothing the engine answers changes.
 	 *
 	 * @param switchMode the step; never {@code null}
 	 */
 	@Override
 	public void executeSwitchMode(@Nonnull SwitchMode switchMode) {
-		throw notYetSupported(switchMode);
+		// the engine shows every script the agent UX/UI: there is no renderer to switch
 	}
 
 	/**
@@ -931,81 +1054,325 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	}
 
 	/**
-	 * Follows a module's menu item: a list item pushes a list context, as {@code <navigateList/>} does, and an edit item
-	 * opens a new record, as {@code <navigateEdit/>} does. The engine has no menu, so the item is found in the module's
-	 * menu metadata, and the tools check the user's access when they read the list or open the record; any other kind
-	 * of item fails as not yet supported.
+	 * Follows a module's menu item, found in the module's menu metadata by its path of names or labels: a list item
+	 * pushes a list context, as {@code <navigateList/>} does, and an edit item opens a new record, as
+	 * {@code <navigateEdit/>} does. A list item of a query or document must be one the user's menu offers an agent
+	 * ({@value #DESCRIBE_SYSTEM}'s lists, which leave out what the {@code agent} UX/UI does not give the user), as a
+	 * browser can follow only an item its menu shows; the tools check the user's access when they read a list or open a
+	 * record. A tree, map, calendar or link item has no meaning without a browser, and fails as not yet supported.
 	 *
 	 * @param menu the step; never {@code null}
-	 * @throws IllegalStateException if the module's menu has no such item
+	 * @throws IllegalStateException if the module's menu has no such item, or the user's menu does not offer it
 	 */
 	@Override
 	public void executeNavigateMenu(@Nonnull NavigateMenu menu) {
 		String moduleName = menu.getModuleName();
 		String itemName = menu.getItemName();
-		MenuItem item = menuItem(moduleName, itemName);
-		if (item == null) {
+		MenuPath path = menuItem(moduleName, itemName);
+		if (path == null) {
 			throw new IllegalStateException(String.format("<navigateMenu/> module %s has no menu item %s", moduleName, itemName));
 		}
-		if (item instanceof AbstractDocumentOrQueryOrModelMenuItem listItem) {
+		MenuItem item = path.item();
+		if (isBrowserOnly(item)) {
+			throw new NotYetSupportedException(NOT_YET_SUPPORTED + "navigateMenu to a " + item.getClass().getSimpleName());
+		}
+		if (item instanceof ListItem listItem) {
+			String modelName = listItem.getModelName();
+			if ((modelName == null) && (! offersList(moduleName, path))) {
+				throw new IllegalStateException(String.format("The menu of %s does not offer an agent the item %s of module %s", signedInName(), itemName, moduleName));
+			}
 			PushListContext push = new PushListContext();
 			push.setModuleName(moduleName);
 			push.setDocumentName(listItem.getDocumentName());
 			push.setQueryName(listItem.getQueryName());
-			push.setModelName(listItem.getModelName());
+			push.setModelName(modelName);
 			executePushListContext(push);
 			return;
 		}
-		if (item instanceof EditItem editItem) {
-			NavigateEdit edit = new NavigateEdit();
-			edit.setModuleName(moduleName);
-			edit.setDocumentName(Objects.requireNonNull(editItem.getDocumentName(), "The edit menu item has no document"));
-			executeNavigateEdit(edit);
-			return;
-		}
-		throw new NotYetSupportedException(NOT_YET_SUPPORTED + "navigateMenu to a " + item.getClass().getSimpleName());
+		EditItem editItem = (EditItem) item;
+		NavigateEdit edit = new NavigateEdit();
+		edit.setModuleName(moduleName);
+		edit.setDocumentName(Objects.requireNonNull(editItem.getDocumentName(), "The edit menu item has no document"));
+		executeNavigateEdit(edit);
 	}
+
+	/**
+	 * Indicates whether a menu item has no meaning without a browser: a tree, map, calendar or link.
+	 *
+	 * @param item the item; never {@code null}
+	 * @return {@code true} if it has none
+	 */
+	private static boolean isBrowserOnly(@Nonnull MenuItem item) {
+		return (item instanceof TreeItem) || (item instanceof MapItem) || (item instanceof CalendarItem) || (item instanceof LinkItem);
+	}
+
+	/**
+	 * A menu item, and the labels of the groups it is in, outermost first, joined as {@value #DESCRIBE_SYSTEM} joins
+	 * them.
+	 *
+	 * @param item the item; never {@code null}
+	 * @param groups the groups' labels joined with {@code " / "}, or {@code null} at the top of the menu
+	 */
+	private record MenuPath(@Nonnull MenuItem item, @Nullable String groups) {}
 
 	/**
 	 * Finds a menu item by its path of names or localised names, separated by {@code /}, as the browser executors do.
 	 *
 	 * @param moduleName the module; never {@code null}
 	 * @param itemPath the item's path; never {@code null}
-	 * @return the item, or {@code null} if the module's menu has none on the path
+	 * @return the item and its groups, or {@code null} if the module's menu has none on the path
 	 */
-	private static @Nullable MenuItem menuItem(@Nonnull String moduleName, @Nonnull String itemPath) {
+	private static @Nullable MenuPath menuItem(@Nonnull String moduleName, @Nonnull String itemPath) {
 		List<MenuItem> items = customer().getModule(moduleName).getMenu().getItems();
 		MenuItem result = null;
+		String groups = null;
 		for (String part : itemPath.split("/")) {
 			String name = part.trim();
 			if (result instanceof MenuGroup group) {
 				items = group.getItems();
+				String label = group.getLocalisedName();
+				groups = (groups == null) ? label : groups + " / " + label;
 			}
 			else if (result != null) {
 				return null;
 			}
-			result = null;
-			for (MenuItem candidate : items) {
-				if (name.equals(candidate.getName()) || name.equals(candidate.getLocalisedName())) {
-					result = candidate;
-					break;
-				}
-			}
+			result = named(items, name);
 			if (result == null) {
 				return null;
 			}
 		}
-		return result;
+		return (result == null) ? null : new MenuPath(result, groups);
 	}
 
+	/**
+	 * Returns the first of some menu items with a name or localised name.
+	 *
+	 * @param items the items; never {@code null}
+	 * @param name the name; never {@code null}
+	 * @return the item, or {@code null} if none has the name
+	 */
+	private static @Nullable MenuItem named(@Nonnull List<MenuItem> items, @Nonnull String name) {
+		for (MenuItem candidate : items) {
+			if (name.equals(candidate.getName()) || name.equals(candidate.getLocalisedName())) {
+				return candidate;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * Indicates whether the user's menu offers an agent a list item of a query or document: {@value #DESCRIBE_SYSTEM}
+	 * lists a list of the module with the item's label, groups, and query or document.
+	 *
+	 * @param moduleName the module; never {@code null}
+	 * @param path the list item and its groups; never {@code null}
+	 * @return {@code true} if it is offered
+	 */
+	private boolean offersList(@Nonnull String moduleName, @Nonnull MenuPath path) {
+		ListItem item = (ListItem) path.item();
+		Map<String, Object> module = systemModule(moduleName);
+		if (module == null) {
+			return false;
+		}
+		String label = item.getLocalisedName();
+		String groups = path.groups();
+		String queryName = item.getQueryName();
+		for (Map<String, Object> list : Observations.list(module, LISTS)) {
+			if (Objects.equals(label, list.get(TITLE)) &&
+					Objects.equals(groups, list.get(PATH)) &&
+					((queryName == null) ? Objects.equals(item.getDocumentName(), list.get(Observations.DOCUMENT)) && (! list.containsKey(QUERY)) : queryName.equals(list.get(QUERY)))) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Returns a module as {@value #DESCRIBE_SYSTEM} describes it to the signed-in user, asking the engine once for each
+	 * sign in.
+	 *
+	 * @param moduleName the module; never {@code null}
+	 * @return the module, or {@code null} if the user cannot see it
+	 * @throws IllegalStateException if the engine refuses
+	 */
+	private @Nullable Map<String, Object> systemModule(@Nonnull String moduleName) {
+		Map<String, Object> described = system;
+		if (described == null) {
+			AgentAnswer answer = call(DESCRIBE_SYSTEM, new LinkedHashMap<>());
+			described = answer.result();
+			if (described == null) {
+				throw new IllegalStateException("The engine refused to describe the system: " + describeAnswer(answer));
+			}
+			system = described;
+		}
+		return Observations.entry(described, MODULES, Observations.NAME, moduleName);
+	}
+
+	/**
+	 * Returns the signed-in user's name, for a failure message.
+	 *
+	 * @return the name; never {@code null}
+	 */
+	private @Nonnull String signedInName() {
+		Map<String, Object> described = system;
+		Object user = (described == null) ? null : described.get(USER);
+		Object name = (user instanceof Map<?, ?> map) ? map.get(Observations.NAME) : null;
+		return (name == null) ? "the user" : name.toString();
+	}
+
+	/**
+	 * Asserts that the user's menu shows the module, or an item of it, or does not ({@code present="false"}), as an
+	 * agent's menu has them ({@value #DESCRIBE_SYSTEM}, which leaves out what the {@code agent} UX/UI does not give the
+	 * user): a module is shown when it is described; a list item of a query or document when it is one of the module's
+	 * lists (see {@link #offersList}); an edit item when its document is one of the module's documents the user can
+	 * see. A menu item the module's menu metadata does not have is not shown. A list of a model, and a tree, map,
+	 * calendar or link item, which the agent's menu does not list, fail as not yet supported.
+	 *
+	 * @param test the step; never {@code null}
+	 */
 	@Override
 	public void executeTestMenu(@Nonnull TestMenu test) {
-		throw notYetSupported(test);
+		String moduleName = test.getModuleName();
+		String itemName = test.getItemName();
+		boolean present = ! Boolean.FALSE.equals(test.getPresent());
+		MenuPath path = (itemName == null) ? null : menuItem(moduleName, itemName);
+		MenuItem item = (path == null) ? null : path.item();
+		if ((item != null) && (isBrowserOnly(item) || ((item instanceof ListItem list) && (list.getModelName() != null)))) {
+			throw new NotYetSupportedException(NOT_YET_SUPPORTED + "testMenu of a " + item.getClass().getSimpleName() + ", which the agent's menu does not list");
+		}
+		if (isNoneStrategy()) {
+			// as in the browser: under None a check does no work
+			return;
+		}
+		boolean shown = menuShows(moduleName, itemName, path);
+		String what = (itemName == null) ? "module " + moduleName : "item " + itemName + " of module " + moduleName;
+		check(shown == present, () -> String.format("expected the menu %s the %s but it does%s", present ? "to show" : "not to show", what, shown ? "" : " not"));
 	}
 
+	/**
+	 * Indicates whether the agent's menu shows a module, or an item of it, as {@link #executeTestMenu} describes.
+	 *
+	 * @param moduleName the module; never {@code null}
+	 * @param itemName the item's path as the step names it, or {@code null} for the module itself
+	 * @param path the item and its groups, or {@code null} for the module itself, or for an item the module's menu
+	 * 			metadata does not have
+	 * @return {@code true} if the menu shows it
+	 */
+	private boolean menuShows(@Nonnull String moduleName, @Nullable String itemName, @Nullable MenuPath path) {
+		Map<String, Object> module = systemModule(moduleName);
+		if (itemName == null) {
+			return (module != null);
+		}
+		if ((path == null) || (module == null)) {
+			return false;
+		}
+		MenuItem item = path.item();
+		if (item instanceof ListItem) {
+			return offersList(moduleName, path);
+		}
+		// every other kind the agent's menu lists is an edit item
+		return (item instanceof EditItem edit) &&
+				(Observations.entry(module, DOCUMENTS, Observations.NAME, Objects.requireNonNull(edit.getDocumentName())) != null);
+	}
+
+	/**
+	 * Checks that the view the engine shows has the tab, and does nothing else: the engine shows the fields of every
+	 * tab at once, so selecting one changes nothing it answers, and no data. A tab the view does not have fails the
+	 * step, as a browser fails to find it.
+	 *
+	 * @param tabSelect the step; never {@code null}
+	 * @throws IllegalStateException if the view has no such tab
+	 */
 	@Override
 	public void executeTabSelect(@Nonnull TabSelect tabSelect) {
-		throw notYetSupported(tabSelect);
+		requireTab(editContext(tabSelect), tabSelect.getTabPath());
+	}
+
+	/**
+	 * Requires the {@code agent} UX/UI's edit view of a context to have a tab.
+	 *
+	 * @param context the context; never {@code null}
+	 * @param tabPath the tab's title, or its path of titles from an outer tab, separated by {@code ::}; never
+	 * 			{@code null}
+	 * @throws IllegalStateException if the view has no such tab
+	 */
+	private static void requireTab(@Nonnull EngineContext context, @Nonnull String tabPath) {
+		TabFinder finder = new TabFinder((CustomerImpl) customer(), (ModuleImpl) moduleOf(context), (DocumentImpl) documentOf(context), editView(context), tabPath);
+		finder.visit();
+		if (! finder.found) {
+			throw new IllegalStateException(String.format("The %s view of %s.%s has no tab %s", UxUi.AGENT_NAME, context.getModuleName(), context.getDocumentName(), tabPath));
+		}
+	}
+
+	/**
+	 * Finds whether a view has a tab, by its title (as written or localised), or by its path of titles from an outer
+	 * tab ({@code Outer::Inner}), as the browser executors find one.
+	 */
+	private static final class TabFinder extends NoOpViewVisitor {
+		/** The titles to find, the innermost last. */
+		private final List<String> path;
+		/** The tabs being visited, the innermost last. */
+		private final List<Tab> open = new ArrayList<>();
+		/** Whether the view has the tab. */
+		private boolean found;
+
+		/**
+		 * Creates a finder.
+		 *
+		 * @param customer the customer; never {@code null}
+		 * @param module the module; never {@code null}
+		 * @param document the document; never {@code null}
+		 * @param view the view; never {@code null}
+		 * @param tabPath the tab's title or path; never {@code null}
+		 */
+		TabFinder(@Nonnull CustomerImpl customer,
+					@Nonnull ModuleImpl module,
+					@Nonnull DocumentImpl document,
+					@Nonnull ViewImpl view,
+					@Nonnull String tabPath) {
+			super(customer, module, document, view, UxUi.AGENT_NAME);
+			List<String> titles = new ArrayList<>();
+			for (String title : tabPath.split("::")) {
+				titles.add(title.trim());
+			}
+			path = titles;
+		}
+
+		/**
+		 * Enters a tab, and notes it if the tabs entered end with the path.
+		 *
+		 * @param tab the tab; never {@code null}
+		 * @param parentVisible not used
+		 * @param parentEnabled not used
+		 */
+		@Override
+		public void visitTab(@Nonnull Tab tab, boolean parentVisible, boolean parentEnabled) {
+			open.add(tab);
+			int offset = open.size() - path.size();
+			if (offset < 0) {
+				return;
+			}
+			for (int i = 0, l = path.size(); i < l; i++) {
+				Tab entered = open.get(offset + i);
+				String title = path.get(i);
+				if ((! title.equals(entered.getTitle())) && (! title.equals(entered.getLocalisedTitle()))) {
+					return;
+				}
+			}
+			found = true;
+		}
+
+		/**
+		 * Leaves a tab.
+		 *
+		 * @param tab the tab; never {@code null}
+		 * @param parentVisible not used
+		 * @param parentEnabled not used
+		 */
+		@Override
+		public void visitedTab(@Nonnull Tab tab, boolean parentVisible, boolean parentEnabled) {
+			open.remove(open.size() - 1);
+		}
 	}
 
 	/**
@@ -1474,9 +1841,32 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		return BindUtil.getMetaDataForBinding(customer, module, document, binding).getAttribute();
 	}
 
+	/**
+	 * Builds a record of the view's document with {@link DataBuilder} (the step's fixture, else the {@code sail}
+	 * fixture), as the browser executors do, and enters its values into every scalar widget the {@code agent} UX/UI's
+	 * edit view shows for it, each through {@code <dataEnter/>} ({@link TestDataEnterViewVisitor}, which the browsers
+	 * use too). The values are random, so a run cannot be compared value for value with a browser's.
+	 *
+	 * @param testDataEnter the step; never {@code null}
+	 */
 	@Override
 	public void executeTestDataEnter(@Nonnull TestDataEnter testDataEnter) {
-		throw notYetSupported(testDataEnter);
+		EngineContext context = editContext(testDataEnter);
+		Document document = documentOf(context);
+		String fixture = testDataEnter.getFixture();
+		Bean bean = (fixture == null) ?
+						new DataBuilder().fixture(FixtureType.sail).build(document) :
+						new DataBuilder().fixture(fixture).build(document);
+		TestDataEnterViewVisitor visitor = new TestDataEnterViewVisitor((CustomerImpl) customer(),
+																			(ModuleImpl) moduleOf(context),
+																			(DocumentImpl) document,
+																			editView(context),
+																			UxUi.AGENT_NAME,
+																			Objects.requireNonNull(bean, "DataBuilder built no record"));
+		visitor.visit();
+		for (Step step : visitor.getScalarSteps()) {
+			step.execute(this);
+		}
 	}
 
 	/**
@@ -1548,24 +1938,86 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	}
 
 	/**
-	 * Keeps the text a list's cell shows in a variable, as {@code <captureValue/>} keeps a field's: the cell of the
-	 * column, in the row the step names, of the list as its filter and sort leave it. A data grid's cell (named by the
-	 * grid's binding) is not supported yet.
+	 * Keeps the text a grid cell shows in a variable, as {@code <captureValue/>} keeps a field's: a data grid's cell,
+	 * named by the step's {@code binding} on an edit view (see {@link #captureDataGridCell}); else a list's cell, the
+	 * cell of the column, in the row the step names, of the list as its filter and sort leave it.
 	 *
 	 * @param capture the step; never {@code null}
 	 */
 	@Override
 	public void executeCaptureCell(@Nonnull CaptureCell capture) {
-		if (capture.getBinding() != null) {
-			// a data grid's cell
-			throw notYetSupported(capture);
+		String binding = capture.getBinding();
+		if (binding != null) {
+			captureDataGridCell(capture, binding);
+			return;
 		}
 		captureListCell(capture);
 	}
 
+	/**
+	 * Keeps the text a data grid's cell shows in a variable, trimmed, or the part the step's pattern picks: the cell of
+	 * the column whose binding the step names, in the row it names (by position, or the first containing its text, as
+	 * the other grid steps find a row), as its display text, from the view's latest observation.
+	 *
+	 * @param capture the step; never {@code null}
+	 * @param binding the data grid's binding; never {@code null}
+	 * @throws IllegalStateException if the grid has no such row or column, the cell shows no text, or the pattern does
+	 * 			not match it
+	 */
+	private void captureDataGridCell(@Nonnull CaptureCell capture, @Nonnull String binding) {
+		EngineContext context = editContext(capture);
+		EngineContext.Conversation conversation = conversation(context, capture);
+		Map<String, Object> grid = Observations.dataGrid(conversation.observation(), binding);
+		String bizId = gridRow(context, conversation, binding, grid, capture);
+		String column = capture.getColumn();
+		Map<String, Object> row = Observations.entry(grid, Observations.ROWS, Observations.BIZ_ID, bizId);
+		Object values = (row == null) ? null : displayed(rowDocument(context, grid), List.of(row)).get(0).get(Observations.VALUES);
+		if ((! (values instanceof Map<?, ?> cells)) || (! cells.containsKey(column))) {
+			throw new IllegalStateException(String.format("[%s] shows no column [%s] in its %s", binding, column, describeRow(capture)));
+		}
+		Object cell = cells.get(column);
+		keepCapture(capture, "[" + binding + "] column [" + column + "]", (cell == null) ? "" : cell.toString());
+	}
+
+	/**
+	 * Keeps the title the view shows in a variable, trimmed, or the part the step's pattern picks: the title of the
+	 * view's latest observation, which is the view's title evaluated against the record, as the browsers show it. A
+	 * list view's title is not observed, and fails as not yet supported.
+	 *
+	 * @param capture the step; never {@code null}
+	 * @throws IllegalStateException if the title is empty, or the pattern does not match it
+	 */
 	@Override
 	public void executeCaptureTitle(@Nonnull CaptureTitle capture) {
-		throw notYetSupported(capture);
+		EngineContext context = context(capture);
+		if (context.getViewType() == ViewType.list) {
+			throw new NotYetSupportedException(NOT_YET_SUPPORTED + "captureTitle of a list view, whose title the engine does not answer");
+		}
+		Object title = conversation(context, capture).observation().get(TITLE);
+		keepCapture(capture, "The title", (title == null) ? "" : title.toString());
+	}
+
+	/**
+	 * Keeps captured text in the step's variable, trimmed, or the part its pattern picks, as {@code <captureValue/>}
+	 * keeps it.
+	 *
+	 * @param capture the step; never {@code null}
+	 * @param what what shows the text, for a failure; never {@code null}
+	 * @param shown the text shown; never {@code null}
+	 * @throws IllegalStateException if the text is empty, or the pattern does not match it
+	 */
+	private void keepCapture(@Nonnull CaptureStep capture, @Nonnull String what, @Nonnull String shown) {
+		String variable = capture.getVariable();
+		String text = shown.trim();
+		if (text.isEmpty()) {
+			throw new IllegalStateException(String.format("%s shows no text to keep in {var:%s}", what, variable));
+		}
+		String pattern = capture.getPattern();
+		String kept = CaptureStep.extract(pattern, text);
+		if (kept == null) {
+			throw new IllegalStateException(String.format("%s shows '%s', which the pattern %s does not match", what, text, pattern));
+		}
+		putVariable(variable, kept.trim());
 	}
 
 	/**
@@ -1605,13 +2057,17 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	}
 
 	/**
-	 * Returns the edit view the engine shows a context's document with.
+	 * Returns the view the engine shows a context's document with, as the engine picks it: the {@code agent} UX/UI's
+	 * create view while the record the conversation last showed is new (not yet created), else its edit view.
 	 *
 	 * @param context the context; never {@code null}
-	 * @return the {@code agent} UX/UI's edit view; never {@code null}
+	 * @return the view; never {@code null}
 	 */
 	private static @Nonnull ViewImpl editView(@Nonnull EngineContext context) {
-		return (ViewImpl) documentOf(context).getView(UxUi.AGENT_NAME, customer(), ViewType.edit.toString());
+		EngineContext.Conversation conversation = context.getConversation();
+		boolean created = (conversation == null) || (! Boolean.FALSE.equals(conversation.observation().get(CREATED)));
+		String viewType = created ? ViewType.edit.toString() : ViewType.create.toString();
+		return (ViewImpl) documentOf(context).getView(UxUi.AGENT_NAME, customer(), viewType);
 	}
 
 	/**
@@ -3121,14 +3577,179 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		LOGGER.info("    {}", (text == null) ? "" : substituteTokens(text));
 	}
 
+	/**
+	 * Asserts that a message the step before raised contains the text, case-sensitively, and has the step's severity
+	 * if it gives one ({@code error} counts {@code fatal} too): the messages of the engine's latest answer, as the page
+	 * shows them after that step; a refusal's own message and messages as errors, as the browsers show a refused save's
+	 * messages. When the step before made no call, the messages of the view's latest answer.
+	 *
+	 * @param test the step; never {@code null}
+	 */
 	@Override
 	public void executeTestMessage(@Nonnull TestMessage test) {
-		throw notYetSupported(test);
+		if (isNoneStrategy()) {
+			// as in the browser: under None a check does no work
+			return;
+		}
+		String contains = substituteTokens(test.getContains());
+		TestMessage.MessageType type = test.getType();
+		String what = "a" + ((type == null) ? "" : "n " + type) + " message containing '" + contains + "'";
+		String skipped = unsupportedBefore;
+		if (skipped != null) {
+			check(false, () -> "expected " + what + " but the step before did not run: " + skipped);
+			return;
+		}
+		List<Map<String, Object>> messages = shownMessages(test);
+		for (Map<String, Object> message : messages) {
+			Object summary = message.get(Observations.SUMMARY);
+			if ((summary != null) && summary.toString().contains(contains) && hasSeverity(message, type)) {
+				return;
+			}
+		}
+		check(false, () -> "expected " + what + " but the messages are " + messages);
 	}
 
+	/**
+	 * Returns the messages a {@code <testMessage/>} reads: the latest answer's (a result's messages, or a refusal's
+	 * message and messages as errors), or, when the step before made no call, the messages of the current view's
+	 * latest answer.
+	 *
+	 * @param step the step; never {@code null}
+	 * @return each message with its {@code severity} and {@code summary}; never {@code null}
+	 */
+	private @Nonnull List<Map<String, Object>> shownMessages(@Nonnull Step step) {
+		AgentAnswer answer = lastAnswer;
+		if (answer == null) {
+			EngineContext context = context(step);
+			EngineContext.Conversation conversation = context.getConversation();
+			return (conversation == null) ? List.of() : Observations.list(conversation.observation(), Observations.MESSAGES);
+		}
+		Map<String, Object> result = answer.result();
+		if (result != null) {
+			return Observations.list(result, Observations.MESSAGES);
+		}
+		List<Map<String, Object>> errors = new ArrayList<>();
+		errors.add(Map.of(Observations.SEVERITY, TestMessage.MessageType.error.name(), Observations.SUMMARY, Objects.requireNonNull(answer.message())));
+		Map<String, Object> detail = answer.detail();
+		if ((detail != null) && (detail.get(Observations.MESSAGES) instanceof List<?> texts)) {
+			for (Object text : texts) {
+				errors.add(Map.of(Observations.SEVERITY, TestMessage.MessageType.error.name(), Observations.SUMMARY, String.valueOf(text)));
+			}
+		}
+		return errors;
+	}
+
+	/**
+	 * Indicates whether a message has a severity: any, for none; for {@code error}, {@code error} or {@code fatal}.
+	 *
+	 * @param message the message; never {@code null}
+	 * @param type the severity, or {@code null} for any
+	 * @return {@code true} if it has it
+	 */
+	private static boolean hasSeverity(@Nonnull Map<String, Object> message, @Nullable TestMessage.MessageType type) {
+		if (type == null) {
+			return true;
+		}
+		Object severity = message.get(Observations.SEVERITY);
+		return (type == TestMessage.MessageType.error) ? ERRORS.contains(severity) : type.name().equals(severity);
+	}
+
+	/**
+	 * Asserts what the view the engine shows has of a widget, from a fresh observation:
+	 * <ul>
+	 * <li>a binding is visible when the observation shows a field, a grid or a display widget with it, and enabled when
+	 * its field is not {@code disabled} (the observation takes in the client-only overrides); a grid's or display
+	 * widget's enabled state is not observed, so asserting it fails as not supported;</li>
+	 * <li>an action, named as a script names it, is visible and enabled when the observation lists it, as it lists only
+	 * the actions the user can run (visible and enabled); an action the view has that it does not list is hidden or
+	 * disabled, which it cannot tell apart: {@code visible="false"} and {@code enabled="false"} hold for either (an
+	 * engine difference);</li>
+	 * <li>a tab must be on the view; its visible and enabled states are not observed (the engine shows the fields of
+	 * every tab at once), so asserting them fails as not supported, as a browser-only check.</li>
+	 * </ul>
+	 *
+	 * @param test the step; never {@code null}
+	 */
 	@Override
 	public void executeTestWidget(@Nonnull TestWidget test) {
-		throw notYetSupported(test);
+		EngineContext context = editContext(test);
+		String tabPath = test.getTabPath();
+		if (tabPath != null) {
+			requireTab(context, tabPath);
+			throw new NotYetSupportedException(NOT_YET_SUPPORTED + "testWidget of a tab's state, as the engine shows every tab's fields at once");
+		}
+		if (isNoneStrategy()) {
+			// as in the browser: under None a check does no work
+			return;
+		}
+		EngineContext.Conversation conversation = conversation(context, test);
+		Map<String, Object> observation = observed(conversation, call(OBSERVE, conversationArguments(conversation)));
+		if (observation == null) {
+			throw new IllegalStateException("The view cannot be observed: " + lastRefusal());
+		}
+		boolean visible = test.isExpectedVisible();
+		Boolean enabled = test.getEnabled();
+		String binding = test.getBinding();
+		if (binding != null) {
+			testBindingWidget(observation, binding, visible, enabled);
+			return;
+		}
+		String actionName = Objects.requireNonNull(test.getActionName(), "<testWidget/> names a binding, an action or a tab");
+		String name = actionClassName(context, actionName);
+		boolean listed = (Observations.entry(observation, Observations.ACTIONS, Observations.NAME, name) != null);
+		if ((! listed) && (! isImplicitAction(name)) && (editView(context).getAction(actionName) == null)) {
+			throw new IllegalStateException(String.format("The %s view has no action %s", UxUi.AGENT_NAME, actionName));
+		}
+		if (visible && (! Boolean.FALSE.equals(enabled))) {
+			check(listed, () -> String.format("expected the action %s to be visible%s but the engine does not offer it (hidden or disabled)",
+												actionName, Boolean.TRUE.equals(enabled) ? " and enabled" : ""));
+		}
+		else {
+			check(! listed, () -> String.format("expected the action %s to be %s but the engine offers it", actionName, visible ? DISABLED : "hidden"));
+		}
+	}
+
+	/**
+	 * Asserts what an observation shows of a binding's widget (see {@link #executeTestWidget}).
+	 *
+	 * @param observation the observation; never {@code null}
+	 * @param binding the binding; never {@code null}
+	 * @param visible whether it must be visible
+	 * @param enabled whether it must be enabled or disabled, or {@code null} for either
+	 */
+	private void testBindingWidget(@Nonnull Map<String, Object> observation, @Nonnull String binding, boolean visible, @Nullable Boolean enabled) {
+		Map<String, Object> field = Observations.entry(observation, Observations.FIELDS, Observations.BINDING, binding);
+		boolean shown = (field != null) ||
+							(Observations.entry(observation, Observations.GRIDS, Observations.BINDING, binding) != null) ||
+							(Observations.entry(observation, DISPLAY, Observations.BINDING, binding) != null);
+		if (! visible) {
+			check(! shown, () -> "expected [" + binding + "] to be hidden but the view shows it");
+			return;
+		}
+		check(shown, () -> "expected [" + binding + "] to be visible but the view does not show it");
+		if (shown && (enabled != null)) {
+			if (field == null) {
+				throw new NotYetSupportedException(NOT_YET_SUPPORTED + "testWidget of a grid's or display widget's enabled state, which the observation does not give");
+			}
+			boolean disabled = Boolean.TRUE.equals(field.get(DISABLED));
+			check(disabled != enabled.booleanValue(),
+					() -> String.format("expected [%s] to be %s but it is %s", binding, enabled.booleanValue() ? "enabled" : DISABLED, disabled ? DISABLED : "enabled"));
+		}
+	}
+
+	/**
+	 * Indicates whether an action's name is a built-in action's, which the observation names by its implicit name.
+	 *
+	 * @param name the name; never {@code null}
+	 * @return {@code true} for a built-in action
+	 */
+	private static boolean isImplicitAction(@Nonnull String name) {
+		for (ImplicitActionName implicit : ImplicitActionName.values()) {
+			if (implicit.name().equals(name)) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	@Override
@@ -3156,9 +3777,81 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		throw notYetSupported(test);
 	}
 
+	/**
+	 * Runs the step's {@link SailCall} in this JVM, as the browser executors do, with this executor as its executor: a
+	 * call that only computes (such as {@code EchoCall}) means the same without a browser. A call that needs the browser
+	 * casts its executor to the browser harness's class, which this is not, and fails as not yet supported. Its result
+	 * is kept in the step's variable, if it names one; an {@link AssertionError} it throws is a failed check, and
+	 * anything else it throws fails the step, as in the browser.
+	 *
+	 * @param call the step; never {@code null}
+	 * @throws MetaDataException if the class is missing, is not a {@link SailCall}, or cannot be made
+	 * @throws IllegalStateException if the call throws, or gives no value for the step's variable
+	 */
 	@Override
+	@SuppressWarnings("java:S1181") // a call's AssertionError is a failed check, as the browser executors take it
 	public void executeCall(@Nonnull Call call) {
-		throw notYetSupported(call);
+		String className = call.getClassName();
+		Map<String, String> values = new HashMap<>();
+		for (CallParameter parameter : call.getParameters()) {
+			values.put(parameter.getName(), substituteTokens(parameter.getValue()));
+		}
+		SailCall handler = sailCall(className);
+		String result;
+		try {
+			result = handler.call(values, this);
+		}
+		catch (SailFailure e) {
+			// a step the call ran through this executor failed, and said so
+			throw e;
+		}
+		catch (ClassCastException e) {
+			// the call cast its executor to the browser harness's: it needs the browser
+			throw new NotYetSupportedException(NOT_YET_SUPPORTED + "call of " + className + ", which needs the browser (" + e.getMessage() + ")");
+		}
+		catch (AssertionError e) {
+			String message = e.getMessage();
+			check(false, () -> String.format("<call className=\"%s\" /> failed: %s", className, (message == null) ? e.toString() : message));
+			return;
+		}
+		catch (Exception e) {
+			throw new IllegalStateException(String.format("<call className=\"%s\" /> threw %s", className, reason(e)), e);
+		}
+		String variable = call.getVariable();
+		if (variable != null) {
+			if (result == null) {
+				throw new IllegalStateException(String.format("<call className=\"%s\" variable=\"%s\" /> gave no value to keep in {var:%s}", className, variable, variable));
+			}
+			putVariable(variable, result);
+		}
+	}
+
+	/**
+	 * Makes the {@link SailCall} a step names, as the browser executors make it: with its public no-argument
+	 * constructor, from the thread context class loader.
+	 *
+	 * @param className the class; never {@code null}
+	 * @return a new call; never {@code null}
+	 * @throws MetaDataException if the class is missing, is not a {@link SailCall}, or cannot be made
+	 */
+	private static @Nonnull SailCall sailCall(@Nonnull String className) {
+		Class<?> type;
+		try {
+			// not initialised yet: a class that is not a SailCall never runs its static initialiser
+			type = Class.forName(className, false, Thread.currentThread().getContextClassLoader());
+		}
+		catch (ClassNotFoundException | LinkageError e) {
+			throw new MetaDataException(String.format("<call className=\"%s\" /> names a class that cannot be loaded: %s", className, e), e);
+		}
+		if (! SailCall.class.isAssignableFrom(type)) {
+			throw new MetaDataException(String.format("<call className=\"%s\" /> names a class that is not a %s", className, SailCall.class.getName()));
+		}
+		try {
+			return (SailCall) type.getConstructor().newInstance();
+		}
+		catch (ReflectiveOperationException | LinkageError e) {
+			throw new MetaDataException(String.format("<call className=\"%s\" /> names a class that cannot be made with a public no-argument constructor: %s", className, e), e);
+		}
 	}
 
 	/**

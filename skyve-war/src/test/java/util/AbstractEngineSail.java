@@ -5,6 +5,7 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 import org.skyve.CORE;
@@ -21,6 +22,9 @@ import org.skyve.metadata.module.Module;
 import org.skyve.metadata.sail.language.Automation;
 import org.skyve.metadata.sail.language.Automation.TestStrategy;
 import org.skyve.metadata.sail.language.Scenario;
+import org.skyve.metadata.sail.language.Suite;
+import org.skyve.metadata.sail.language.SuiteMember;
+import org.skyve.metadata.sail.language.ViewRoles;
 import org.skyve.metadata.user.Role;
 import org.skyve.persistence.Persistence;
 import org.skyve.sail.SailViewRoles;
@@ -69,7 +73,7 @@ public abstract class AbstractEngineSail extends AbstractH2TestTruncate {
 	 * @param steps what each step did, in the order the steps ran; never {@code null}
 	 * @param failure the failure that ended the run, or {@code null} if every step passed
 	 */
-	protected record EngineRun(@Nonnull List<EngineStepResult> steps, @Nullable AssertionError failure) {
+	public record EngineRun(@Nonnull List<EngineStepResult> steps, @Nullable AssertionError failure) {
 		/**
 		 * Returns the steps that had an outcome.
 		 *
@@ -184,11 +188,81 @@ public abstract class AbstractEngineSail extends AbstractH2TestTruncate {
 	 * @throws IllegalArgumentException if the resource is missing or unreadable
 	 */
 	protected final @Nonnull EngineRun engineResource(@Nonnull String resourceName) {
+		return engineString(resourceName, resource(resourceName));
+	}
+
+	/**
+	 * Runs a member of a suite at a test classpath resource through the engine, as the suite runs it: with the roles the
+	 * suite registers for its users, each automation under the test strategy the suite gives it
+	 * ({@link Suite#getEffectiveTestStrategy}, Assert where it gives none, as the browser runner does) unless the test
+	 * sets one and the member is not locked to its own, and the run's variables set first, as {@code -Dsail.var.*} sets
+	 * them. The suite's set-ups and restore do not run.
+	 *
+	 * @param suiteResource the suite, such as {@code sail/kitchenSink/kitchensink.suite.xml}; never {@code null}
+	 * @param memberFile the member's file, as the suite names it; never {@code null}
+	 * @param variables the run's variables, by name; never {@code null}
+	 * @return what each step did, and the failure if any; never {@code null}
+	 * @throws IllegalArgumentException if the suite has no such member
+	 */
+	protected final @Nonnull EngineRun engineMember(@Nonnull String suiteResource, @Nonnull String memberFile, @Nonnull Map<String, String> variables) {
+		Suite suite = XMLMetaData.unmarshalSAILSuiteString(resource(suiteResource), suiteResource);
+		SuiteMember member = suite.getMember(memberFile);
+		if (member == null) {
+			throw new IllegalArgumentException("SAIL suite " + suiteResource + " has no member " + memberFile);
+		}
+		for (ViewRoles user : suite.getViewRoles()) {
+			viewRoles.register(user.getUser(), user.getRoles().toArray(String[]::new));
+		}
+		String memberResource = suiteResource.substring(0, suiteResource.lastIndexOf('/') + 1) + memberFile;
+		Scenario scenario = XMLMetaData.unmarshalSAILScenarioString(resource(memberResource));
+		RunState run = new RunState();
+		for (Map.Entry<String, String> variable : variables.entrySet()) {
+			run.putVariable(variable.getKey(), variable.getValue());
+		}
+		return run(memberResource, scenario, new SailEngineExecutor(), run, new SuiteRun(suite, member));
+	}
+
+	/**
+	 * The suite a member runs in, which gives its automations' test strategies.
+	 *
+	 * @param suite the suite; never {@code null}
+	 * @param member the member; never {@code null}
+	 */
+	private record SuiteRun(@Nonnull Suite suite, @Nonnull SuiteMember member) {}
+
+	/**
+	 * Returns the test strategy an automation runs under: the test's, unless the automation is of a suite member locked
+	 * to its own; else the suite's for a member ({@link Suite#getEffectiveTestStrategy}), or the scenario's.
+	 *
+	 * @param scenario the scenario; never {@code null}
+	 * @param automation the automation; never {@code null}
+	 * @param suiteRun the suite and member, or {@code null} for a script run on its own
+	 * @return the strategy, or {@code null} for the automation's own (Assert if it states none)
+	 */
+	private @Nullable TestStrategy strategyOf(@Nonnull Scenario scenario, @Nonnull Automation automation, @Nullable SuiteRun suiteRun) {
+		if (suiteRun == null) {
+			TestStrategy result = testStrategy;
+			return (result == null) ? scenario.getEffectiveTestStrategy(automation) : result;
+		}
+		Suite suite = suiteRun.suite();
+		SuiteMember member = suiteRun.member();
+		TestStrategy result = suite.isTestStrategyLocked(member) ? null : testStrategy;
+		return (result == null) ? suite.getEffectiveTestStrategy(member, scenario, automation) : result;
+	}
+
+	/**
+	 * Reads a test classpath resource as UTF-8.
+	 *
+	 * @param resourceName the resource; never {@code null}
+	 * @return its text; never {@code null}
+	 * @throws IllegalArgumentException if the resource is missing or unreadable
+	 */
+	private static @Nonnull String resource(@Nonnull String resourceName) {
 		try (InputStream stream = Thread.currentThread().getContextClassLoader().getResourceAsStream(resourceName)) {
 			if (stream == null) {
 				throw new IllegalArgumentException("SAIL resource " + resourceName + " is not on the test classpath");
 			}
-			return engineString(resourceName, new String(stream.readAllBytes(), StandardCharsets.UTF_8));
+			return new String(stream.readAllBytes(), StandardCharsets.UTF_8);
 		}
 		catch (IOException e) {
 			throw new IllegalArgumentException("Could not read resource " + resourceName, e);
@@ -231,8 +305,27 @@ public abstract class AbstractEngineSail extends AbstractH2TestTruncate {
 	 */
 	private @Nonnull EngineRun run(@Nonnull String name, @Nonnull String sail, @Nonnull SailEngineExecutor executor) {
 		Scenario scenario = XMLMetaData.unmarshalSAILScenarioString(sail);
+		return run(name, scenario, executor, new RunState(), null);
+	}
+
+	/**
+	 * Runs a scenario's automations with an executor, each under its strategy ({@link #strategyOf}); the first that
+	 * fails ends the run. The files their uploads attach are stored in the file system content manager for the run.
+	 *
+	 * @param name names the script in the log; never {@code null}
+	 * @param scenario the scenario; never {@code null}
+	 * @param executor the executor; never {@code null}
+	 * @param run the run's token and variables, which the automations share; never {@code null}
+	 * @param suiteRun the suite and member the scenario is, or {@code null} for a script run on its own
+	 * @return what each step did, and the failure if any; never {@code null}
+	 */
+	private @Nonnull EngineRun run(@Nonnull String name,
+									@Nonnull Scenario scenario,
+									@Nonnull SailEngineExecutor executor,
+									@Nonnull RunState run,
+									@Nullable SuiteRun suiteRun) {
 		executor.useViewRoles(viewRoles);
-		executor.shareRun(new RunState());
+		executor.shareRun(run);
 		AssertionError failure = null;
 		Class<? extends AbstractContentManager> contentManager = AbstractContentManager.IMPLEMENTATION_CLASS;
 		boolean fileStorage = UtilImpl.CONTENT_FILE_STORAGE;
@@ -242,8 +335,7 @@ public abstract class AbstractEngineSail extends AbstractH2TestTruncate {
 		WebContainer.setHttpServletRequestResponse(new MockHttpServletRequest("POST", "/mcp"), new MockHttpServletResponse());
 		try {
 			for (Automation automation : scenario.getAutomations()) {
-				TestStrategy strategy = testStrategy;
-				executor.useTestStrategy((strategy == null) ? scenario.getEffectiveTestStrategy(automation) : strategy);
+				executor.useTestStrategy(strategyOf(scenario, automation, suiteRun));
 				try {
 					automation.execute(executor);
 				}
